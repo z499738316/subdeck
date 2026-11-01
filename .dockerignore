@@ -1,0 +1,17 @@
+.git
+.gitignore
+data
+substore-data
+backups
+.shots
+docs
+node_modules
+_upstream
+substore-frontend/dist
+.env
+.env.*
+.tmp-*
+*.log
+Dockerfile
+docker-compose.yml
+README.md

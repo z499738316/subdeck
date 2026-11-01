@@ -1,0 +1,351 @@
+/* 通用 UI 工具：图标、toast、模态框、剪贴板、格式化 */
+
+const ICONS = {
+  layers:
+    '<path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>',
+  tv: '<rect x="2" y="7" width="20" height="13" rx="2"/><path d="m17 2-5 5-5-5"/>',
+  file:
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/>',
+  settings:
+    '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/>',
+  logout:
+    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  copy:
+    '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  check: '<path d="m20 6-11 11-5-5"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  trash:
+    '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+  download:
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  upload:
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  sparkles:
+    '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 17v4"/><path d="M17 19h4"/>',
+  code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  more:
+    '<circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/>',
+  external:
+    '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  refresh:
+    '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>',
+  alert:
+    '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  link:
+    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  save:
+    '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/>',
+  menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
+  sun:
+    '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+  monitor:
+    '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  eye:
+    '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff:
+    '<path d="m3 3 18 18"/><path d="M10.58 10.58a2 2 0 0 0 2.84 2.84"/><path d="M9.88 5.09A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M6.61 6.61A18.4 18.4 0 0 0 2 12s3.5 7 10 7a10.9 10.9 0 0 0 5.39-1.39"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+  edit:
+    '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5Z"/>',
+  arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  globe:
+    '<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 0 20 15.3 15.3 0 0 1 0-20Z"/>',
+  lock:
+    '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  unlock:
+    '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  folder:
+    '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>',
+  database:
+    '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+  play: '<path d="m7 4 13 8-13 8V4Z"/>',
+  stop2: '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>',
+};
+
+export function icon(name, size = 18, className = '') {
+  const content = ICONS[name];
+  if (!content) return '';
+  return (
+    `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" ` +
+    `fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" ` +
+    `stroke-linejoin="round" aria-hidden="true" focusable="false">${content}</svg>`
+  );
+}
+
+const LOGO_SVG =
+  '<svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" aria-hidden="true">' +
+  '<rect x="1" y="1" width="46" height="46" rx="13" fill="#0d1624" stroke="#2a4468"/>' +
+  '<path d="M19 16l-7 8 7 8" stroke="#86c0ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M29 16l7 8-7 8" stroke="#86c0ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M26.5 13l-5 22" stroke="#4d86ff" stroke-width="2.4" stroke-linecap="round"/>' +
+  '</svg>';
+
+export function logoMark(size = 38) {
+  return `<span class="logo-mark" style="width:${size}px;height:${size}px">${LOGO_SVG}</span>`;
+}
+
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+/* ---------------------------------- toast --------------------------------- */
+
+const TOAST_ICONS = {
+  success: 'check',
+  error: 'alert',
+  warn: 'alert',
+  info: 'info',
+};
+
+export function toast(message, type = 'info', duration = 3200) {
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span class="toast-icon">${icon(TOAST_ICONS[type] || 'info', 16)}</span><span class="toast-text"></span>`;
+  el.querySelector('.toast-text').textContent = String(message);
+  root.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  const timer = setTimeout(() => {
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 220);
+  }, duration);
+  el.addEventListener('click', () => {
+    clearTimeout(timer);
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 220);
+  });
+}
+
+/* --------------------------------- 模态框 --------------------------------- */
+
+export function mountModal({
+  title,
+  subtitle = '',
+  bodyHtml = '',
+  footerHtml = '',
+  width = 540,
+  onMount,
+  onClose,
+  closeOnBackdrop = true,
+}) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}" style="max-width:${Number(width) || 540}px">
+      <div class="modal-head">
+        <div class="modal-heading">
+          <h2>${escapeHtml(title)}</h2>
+          ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
+        </div>
+        <button type="button" class="icon-btn" data-modal-close aria-label="关闭">${icon('x', 18)}</button>
+      </div>
+      <div class="modal-body">${bodyHtml}</div>
+      ${footerHtml ? `<div class="modal-foot">${footerHtml}</div>` : ''}
+    </div>`;
+
+  const el = overlay.querySelector('.modal');
+  const bodyEl = overlay.querySelector('.modal-body');
+  const footerEl = overlay.querySelector('.modal-foot');
+
+  let closed = false;
+  const onKey = (event) => {
+    if (event.key !== 'Escape' || closed) return;
+    // 只关闭最上层弹窗，避免嵌套弹窗（例如预览）一起关闭、丢失表单内容。
+    const overlays = document.querySelectorAll('.modal-overlay');
+    const top = overlays[overlays.length - 1];
+    if (top && top !== overlay) return;
+    close();
+  };
+  const close = (result) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    overlay.classList.remove('show');
+    setTimeout(() => {
+      overlay.remove();
+      if (!document.querySelector('.modal-overlay')) {
+        document.body.classList.remove('modal-open');
+      }
+    }, 180);
+    if (typeof onClose === 'function') onClose(result);
+  };
+
+  overlay.querySelector('[data-modal-close]').addEventListener('click', () => close());
+  overlay.addEventListener('mousedown', (event) => {
+    if (closeOnBackdrop && event.target === overlay) close();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.classList.add('modal-open');
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add('show'));
+
+  const controller = { overlay, el, bodyEl, footerEl, close };
+  if (typeof onMount === 'function') onMount(controller);
+
+  const focusTarget =
+    overlay.querySelector('[data-autofocus]') ||
+    overlay.querySelector('[autofocus]') ||
+    overlay.querySelector('input, textarea, select') ||
+    overlay.querySelector('.modal-foot .btn');
+  if (focusTarget) setTimeout(() => focusTarget.focus(), 50);
+
+  return controller;
+}
+
+export function confirmDialog({
+  title,
+  message,
+  confirmText = '确认',
+  cancelText = '取消',
+  danger = false,
+}) {
+  return new Promise((resolve) => {
+    let confirmed = false;
+    const modal = mountModal({
+      title,
+      bodyHtml: `<p class="modal-text">${escapeHtml(message)}</p>`,
+      footerHtml: `
+        <button type="button" class="btn ghost" data-cancel>${escapeHtml(cancelText)}</button>
+        <button type="button" class="btn ${danger ? 'danger' : 'primary'}" data-confirm data-autofocus>${escapeHtml(confirmText)}</button>`,
+      onClose: () => resolve(confirmed),
+      width: 440,
+    });
+    modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
+    modal.footerEl.querySelector('[data-confirm]').addEventListener('click', () => {
+      confirmed = true;
+      modal.close();
+    });
+  });
+}
+
+/* --------------------------------- 小工具 --------------------------------- */
+
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(String(text));
+      return true;
+    }
+  } catch {
+    /* 回退 */
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = String(text);
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-999px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function timeAgo(iso) {
+  const time = new Date(iso).getTime();
+  if (!Number.isFinite(time)) return '';
+  const diff = Date.now() - time;
+  if (diff < 45 * 1000) return '刚刚';
+  const mins = Math.floor(diff / 60 / 1000);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} 天前`;
+  const date = new Date(time);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export function debounce(fn, delay = 300) {
+  let timer = null;
+  const wrapped = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+  wrapped.cancel = () => clearTimeout(timer);
+  return wrapped;
+}
+
+export function slugify(text) {
+  return String(text)
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[-._]+$/, '')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 64);
+}
+
+/* --------------------------------- 主题 ---------------------------------- */
+
+const THEME_KEY = 'configdeck:theme';
+const THEME_ORDER = ['auto', 'light', 'dark'];
+const THEME_LABELS = { auto: '跟随系统', light: '浅色', dark: '深色' };
+const THEME_ICONS = { auto: 'monitor', light: 'sun', dark: 'moon' };
+
+export function getThemeMode() {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    return THEME_ORDER.includes(value) ? value : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function cycleTheme() {
+  const current = getThemeMode();
+  const next = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch {
+    /* 忽略 */
+  }
+  if (typeof window.__configdeckApplyTheme === 'function') window.__configdeckApplyTheme(next);
+  return next;
+}
+
+export function themeModeLabel(mode) {
+  return THEME_LABELS[mode] || THEME_LABELS.auto;
+}
+
+export function themeModeIcon(mode) {
+  return THEME_ICONS[mode] || THEME_ICONS.auto;
+}

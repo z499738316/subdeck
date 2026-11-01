@@ -1,0 +1,56 @@
+services:
+  configdeck:
+    build:
+      context: .
+      args:
+        # 带 ConfigDeck 扩展的 Sub-Store 前端：固定到已验证的上游提交。
+        # 升级时修改 SUBSTORE_FRONTEND_REF 后重新构建，不需要改动上游源码。
+        SUBSTORE_FRONTEND_REPO: ${SUBSTORE_FRONTEND_REPO:-https://github.com/sub-store-org/Sub-Store-Front-End.git}
+        SUBSTORE_FRONTEND_REF: ${SUBSTORE_FRONTEND_REF:-6d13e7e257b52485d6835d1bbdbd1fc3f8270dd2}
+    image: configdeck:latest
+    container_name: configdeck
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8787}:${PORT:-8787}"
+      # Sub-Store 嵌入面板：由 ConfigDeck 登录保护后代理，Sub-Store 本身不暴露端口
+      - "${EMBED_PORT:-8788}:${EMBED_PORT:-8788}"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PORT: ${PORT:-8787}
+      EMBED_PORT: ${EMBED_PORT:-8788}
+      # 可选：设置后每次启动都会把管理员密码同步为该值（可用于找回密码）
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # ConfigDeck 在容器网络内访问 Sub-Store 后端，不经过公网
+      SUBSTORE_API_URL: http://substore:3000
+      # 带扩展的前端已打包进 ConfigDeck 镜像，由内置静态服务托管
+      SUBSTORE_FRONTEND_DIST: ${SUBSTORE_FRONTEND_DIST:-/app/substore-frontend}
+      SUBSTORE_FRONTEND_PROXY_PORT: ${SUBSTORE_FRONTEND_PROXY_PORT:-3101}
+      # 子域名部署（如 config.example.com + substore.example.com）时共享登录 Cookie
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      # 嵌入页通过反向代理访问时填写完整对外地址，例如 https://sub.example.com
+      EMBED_PUBLIC_URL: ${EMBED_PUBLIC_URL:-}
+    volumes:
+      - ./data:/data
+    depends_on:
+      - substore
+
+  substore:
+    # 官方镜像，仅使用其后端；可独立更新：
+    #   docker compose pull substore && docker compose up -d substore
+    image: xream/sub-store:latest
+    container_name: configdeck-substore
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      SUB_STORE_DOCKER: "true"
+      SUB_STORE_FRONTEND_PATH: /opt/app/frontend
+      SUB_STORE_DATA_BASE_PATH: /opt/app/data
+      SUB_STORE_BACKEND_API_HOST: 0.0.0.0
+      SUB_STORE_BACKEND_API_PORT: "3000"
+      SUB_STORE_FRONTEND_HOST: 0.0.0.0
+      SUB_STORE_FRONTEND_PORT: "3001"
+    expose:
+      - "3000"
+      - "3001"
+    volumes:
+      - ./substore-data:/opt/app/data

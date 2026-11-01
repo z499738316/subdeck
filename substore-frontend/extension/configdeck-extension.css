@@ -1,0 +1,516 @@
+/*
+ * ConfigDeck extension styles.
+ *
+ * Everything is scoped to .cd-ext-* or is gated behind the cd-ext-app-open
+ * class on <html>.  Native Sub-Store selectors are only read for layout and
+ * colour variables; upstream styles are never overridden globally.
+ */
+
+/* ---------------------------------------------------------------- */
+/* 原生侧栏里的「工作台」分组                                        */
+/* ---------------------------------------------------------------- */
+
+.cd-ext-app-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  flex: none;
+}
+
+.cd-ext-app-divider {
+  height: 1px;
+  margin: 4px 24px;
+  background: var(--divider-color);
+  flex: none;
+}
+
+.cd-ext-app-section {
+  display: none;
+  padding: 4px 24px 2px;
+  color: var(--comment-text-color);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.side-bar-wrapper.is-expanded .cd-ext-app-section {
+  display: block;
+}
+
+/*
+ * 菜单项刻意复刻上游 .menu-item 的布局：我们的节点没有 Vue 的 scoped
+ * data-v 属性，拿不到上游规则，所以这里完整声明一份。
+ */
+.cd-ext-app-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 14px 0;
+  color: var(--lowest-text-color);
+  cursor: pointer;
+  transition: color 0.2s ease, background 0.2s ease;
+  outline: none;
+}
+
+.side-bar-wrapper.is-expanded .cd-ext-app-item {
+  justify-content: flex-start;
+  padding: 14px 24px;
+}
+
+.cd-ext-app-item:hover:not(.active) {
+  color: var(--primary-text-color);
+}
+
+.cd-ext-app-item.active {
+  color: var(--primary-color);
+}
+
+.cd-ext-app-item:focus-visible {
+  color: var(--primary-color);
+  outline: 2px solid var(--primary-color);
+  outline-color: color-mix(in srgb, var(--primary-color) 55%, transparent);
+  outline-offset: -2px;
+}
+
+.cd-ext-app-item .icon-container {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+}
+
+.cd-ext-app-item .icon-container svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.cd-ext-app-item .label {
+  display: none;
+  margin-left: 14px;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-bar-wrapper.is-expanded .cd-ext-app-item .label {
+  display: inline;
+}
+
+.side-bar-wrapper:not(.is-expanded) .cd-ext-app-divider {
+  margin: 4px 12px;
+}
+
+/* ---------------------------------------------------------------- */
+/* ConfigDeck 内容面板                                               */
+/* ---------------------------------------------------------------- */
+
+.cd-ext-app-panel {
+  position: fixed;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--background-color, #0b0f16);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, visibility 0.16s ease;
+}
+
+html.cd-ext-app-open .cd-ext-app-panel {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/*
+ * Sub-Store 的导航和页面内容让位给工作台面板；侧栏（z-index 101）和
+ * 移动端 tabbar 仍然保持在上层，所以看起来仍是同一个应用。移动端
+ * tabbar 是 .page-body 的直接子节点，必须保留它。
+ */
+html.cd-ext-app-open .nav-bar-wrapper,
+html.cd-ext-app-open #app .page-body > :not(.tab-bar-wrapper) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.cd-ext-app-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--background-color, #0b0f16);
+  color-scheme: light dark;
+}
+
+.cd-ext-app-frame:focus {
+  outline: none;
+}
+
+.cd-ext-app-loading {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--background-color, #0b0f16);
+  color: var(--comment-text-color);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+}
+
+.cd-ext-app-loading.hidden {
+  display: none;
+}
+
+.cd-ext-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--divider-color);
+  border-top-color: var(--primary-color);
+  border-radius: 50%;
+  animation: cd-ext-spin 0.8s linear infinite;
+}
+
+@keyframes cd-ext-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* 移动端「工作台」入口                                              */
+/* ---------------------------------------------------------------- */
+
+.cd-ext-tab {
+  appearance: none;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lowest-text-color);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  outline: none;
+}
+
+.cd-ext-tab svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.cd-ext-tab:hover,
+.cd-ext-tab:focus-visible,
+html.cd-ext-app-open .cd-ext-tab {
+  color: var(--primary-color);
+}
+
+@media screen and (min-width: 768px) {
+  .cd-ext-tab {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* 工作台菜单（移动端弹层）                                          */
+/* ---------------------------------------------------------------- */
+
+.cd-ext-sheet-wrap {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cd-ext-sheet-wrap.open {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.cd-ext-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.cd-ext-sheet-wrap.open .cd-ext-scrim {
+  opacity: 1;
+}
+
+.cd-ext-sheet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--divider-color);
+  border-radius: var(--item-card-radios, 16px);
+  background: var(--popup-color);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28), 0 3px 12px rgba(0, 0, 0, 0.12);
+  color: var(--primary-text-color);
+  opacity: 0;
+  transform: translate(-50%, -46%) scale(0.985);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.cd-ext-sheet-wrap.open .cd-ext-sheet {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.cd-ext-sheet-grip {
+  display: none;
+  width: 38px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: var(--divider-color);
+}
+
+.cd-ext-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 18px 16px 14px;
+}
+
+.cd-ext-brand {
+  display: grid;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid var(--divider-color);
+  border-color: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  border-radius: 12px;
+  background: var(--divider-color);
+  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+  color: var(--primary-color);
+}
+
+.cd-ext-brand svg {
+  display: block;
+  width: 21px;
+  height: 21px;
+}
+
+.cd-ext-brand-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cd-ext-brand-text strong {
+  color: var(--primary-text-color);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.cd-ext-brand-text span {
+  overflow: hidden;
+  color: var(--comment-text-color);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cd-ext-close {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--comment-text-color);
+  cursor: pointer;
+  place-items: center;
+}
+
+.cd-ext-close:hover,
+.cd-ext-close:focus-visible {
+  background: var(--divider-color);
+  color: var(--primary-text-color);
+  outline: none;
+}
+
+.cd-ext-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.cd-ext-menu-group {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 8px;
+}
+
+.cd-ext-menu-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--primary-text-color);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.cd-ext-menu-item:hover,
+.cd-ext-menu-item:focus-visible {
+  background: var(--divider-color);
+  outline: none;
+}
+
+.cd-ext-menu-icon {
+  display: grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--comment-text-color);
+  place-items: center;
+}
+
+.cd-ext-menu-icon svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+
+.cd-ext-menu-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.cd-ext-menu-arrow {
+  display: grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--lowest-text-color);
+  place-items: center;
+}
+
+.cd-ext-menu-arrow svg {
+  width: 13px;
+  height: 13px;
+}
+
+.cd-ext-current {
+  color: var(--primary-color);
+  font-weight: 600;
+}
+
+.cd-ext-current .cd-ext-menu-icon {
+  color: var(--primary-color);
+}
+
+.cd-ext-danger .cd-ext-menu-text,
+.cd-ext-danger .cd-ext-menu-icon {
+  color: var(--danger-color);
+}
+
+.cd-ext-menu-sep {
+  height: 1px;
+  margin: 5px 18px;
+  background: var(--divider-color);
+}
+
+.cd-ext-sheet-foot {
+  padding: 10px 18px calc(16px + env(safe-area-inset-bottom, 0px));
+  color: var(--comment-text-color);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+html.cd-ext-sheet-open,
+html.cd-ext-sheet-open body {
+  overflow: hidden !important;
+}
+
+html.cd-ext-sheet-open #app .page-body {
+  overflow: hidden !important;
+}
+
+@media screen and (max-width: 767px) {
+  .cd-ext-sheet {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: min(82dvh, 680px);
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 18px 18px 0 0;
+    opacity: 1;
+    transform: translateY(100%);
+  }
+
+  .cd-ext-sheet-wrap.open .cd-ext-sheet {
+    transform: none;
+  }
+
+  .cd-ext-sheet-grip {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-ext-app-panel,
+  .cd-ext-sheet,
+  .cd-ext-scrim,
+  .cd-ext-menu-item,
+  .cd-ext-app-item {
+    transition: none;
+  }
+
+  .cd-ext-spinner {
+    animation-duration: 2s;
+  }
+}
