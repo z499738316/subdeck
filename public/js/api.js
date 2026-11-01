@@ -73,11 +73,11 @@ export const api = {
   createAggregate: (data) => request('/api/aggregates', { method: 'POST', body: data }),
   updateAggregate: (id, data) => request(`/api/aggregates/${id}`, { method: 'PUT', body: data }),
   deleteAggregate: (id) => request(`/api/aggregates/${id}`, { method: 'DELETE' }),
-  previewAggregate: (data) => request('/api/aggregates/preview', { method: 'POST', body: data }),
   substoreOverview: () => request('/api/substore/overview'),
   embedStatus: () => request('/api/embed/status'),
 
   settings: () => request('/api/settings'),
+  revealAiKey: () => request('/api/settings/ai-key'),
   saveSettings: (data) => request('/api/settings', { method: 'PUT', body: data }),
   testAi: () => request('/api/settings/ai/test', { method: 'POST' }),
   changePassword: (data) => request('/api/settings/password', { method: 'PUT', body: data }),

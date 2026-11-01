@@ -30,13 +30,16 @@ export function isSubStoreConfigured() {
   return Boolean(getSubStoreApiUrl() && getSubStoreFrontendUrl());
 }
 
-async function request(path, { method = 'GET', body, timeout = DEFAULT_TIMEOUT } = {}) {
+async function request(
+  path,
+  { method = 'GET', body, timeout = DEFAULT_TIMEOUT, headers: extraHeaders } = {}
+) {
   const base = getSubStoreApiUrl();
   if (!base) throw new HttpError(503, '尚未配置 Sub-Store');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json', ...(extraHeaders || {}) };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   try {
@@ -103,6 +106,27 @@ export async function listSubscriptions() {
 }
 
 /**
+ * 读取组合订阅在指定 Sub-Store target 下的原始输出。
+ * target 为空时使用 Sub-Store 的默认输出（通常是 Base64 通用订阅）。
+ */
+export async function fetchCollectionContent(name, target = '', options = {}) {
+  const collection = String(name || '').trim();
+  if (!collection) throw new HttpError(400, '组合订阅名称不能为空');
+
+  const params = new URLSearchParams();
+  if (target) params.set('target', String(target));
+  if (options.includeUnsupportedProxy) params.set('includeUnsupportedProxy', 'true');
+  if (options.prettyYaml) params.set('prettyYaml', 'true');
+  if (options.noFlow) params.set('noFlow', 'true');
+  const query = params.toString();
+
+  return request(
+    `/download/collection/${encodeURIComponent(collection)}${query ? `?${query}` : ''}`,
+    { timeout: DOWNLOAD_TIMEOUT, headers: { Accept: '*/*' } }
+  );
+}
+
+/**
  * 读取组合订阅的节点。使用 ClashMeta 输出可以拿到已经按 mihomo 规范
  * 清洗过的节点对象，避免把 Sub-Store 的内部字段写进最终配置。
  */
@@ -110,10 +134,7 @@ export async function fetchCollectionProxies(name) {
   const collection = String(name || '').trim();
   if (!collection) throw new HttpError(400, '组合订阅名称不能为空');
 
-  const text = await request(
-    `/download/collection/${encodeURIComponent(collection)}?target=ClashMeta`,
-    { timeout: DOWNLOAD_TIMEOUT }
-  );
+  const text = await fetchCollectionContent(collection, 'ClashMeta');
 
   const proxies = [];
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {

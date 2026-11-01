@@ -54,7 +54,9 @@ import {
   normalizeAggregateInput,
   serializeAggregate,
   previewAggregateConfig,
-  buildAggregateBody,
+  fetchAggregateFormat,
+  getAggregateFormats,
+  resolveAggregateFormat,
 } from './src/aggregates.js';
 import {
   getSubStoreOverview,
@@ -68,7 +70,7 @@ import { runAiChat, testAiConnection } from './src/ai.js';
 import { HttpError } from './src/errors.js';
 import { safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.3';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -395,6 +397,11 @@ async function handleGetSettings(req, res) {
   sendJson(res, 200, { settings: getSettingsForClient() });
 }
 
+async function handleRevealAiKey(req, res) {
+  const { apiKey } = readAiConfig();
+  sendJson(res, 200, { apiKey });
+}
+
 async function handleUpdateSettings(req, res) {
   const body = await readJson(req);
   if (typeof body.publicBaseUrl === 'string' && body.publicBaseUrl.trim()) {
@@ -473,7 +480,10 @@ async function handleSnippet(req, res, { params }) {
 /* ------------------------------------------------------------------ */
 
 async function handleListAggregates(req, res) {
-  sendJson(res, 200, { items: listAggregates().map(serializeAggregate) });
+  sendJson(res, 200, {
+    items: listAggregates().map(serializeAggregate),
+    formats: getAggregateFormats(),
+  });
 }
 
 async function handleGetAggregate(req, res, { params }) {
@@ -568,6 +578,7 @@ const apiRoutes = [
   { method: 'GET', path: '/api/substore/overview', auth: true, handler: handleSubStoreOverview },
   { method: 'GET', path: '/api/embed/status', auth: true, handler: handleEmbedStatus },
   { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
+  { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
   { method: 'PUT', path: '/api/settings', auth: true, handler: handleUpdateSettings },
   { method: 'POST', path: '/api/settings/ai/test', auth: true, handler: handleTestAi },
   { method: 'PUT', path: '/api/settings/password', auth: true, handler: handleChangePassword },
@@ -605,54 +616,88 @@ async function handleApi(req, res, pathname) {
 /* 公开订阅端点                                                        */
 /* ------------------------------------------------------------------ */
 
-async function handlePublicAggregate(req, res, slug, query) {
+function getPublicAggregate(req, slug, query) {
   const aggregate = findAggregateBySlug(slug);
-  const notFound = () => {
-    sendText(res, 404, 'Not Found');
-  };
-  if (!aggregate || !aggregate.enabled) {
-    notFound();
-    return;
-  }
-
+  if (!aggregate || !aggregate.enabled) return null;
   if (aggregate.accessToken) {
     const provided =
       query.get('token') || req.headers['x-access-token'] || req.headers['x-token'] || '';
-    if (!safeEqual(aggregate.accessToken, String(provided))) {
-      notFound();
-      return;
-    }
+    if (!safeEqual(aggregate.accessToken, String(provided))) return null;
+  }
+  return aggregate;
+}
+
+function queryFlag(query, name) {
+  const value = String(query.get(name) || '').toLowerCase();
+  return value === '1' || value === 'true' || value === 'yes';
+}
+
+function sendPublicContent(req, res, body, contentType, extraHeaders = {}) {
+  const etag = `"${sha1(body)}"`;
+  const headers = {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-cache',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+    ETag: etag,
+    ...extraHeaders,
+  };
+
+  const inm = String(req.headers['if-none-match'] || '');
+  if (inm && inm.split(',').map((value) => value.trim()).includes(etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
   }
 
+  headers['Content-Length'] = Buffer.byteLength(body);
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+async function sendAggregateContent(req, res, aggregate, format, query) {
   try {
-    const result = await buildAggregateBody(aggregate, publicBaseFor(req));
-    const body = result.content;
-    const etag = `"${sha1(body)}"`;
+    const result = await fetchAggregateFormat(aggregate, format, {
+      includeUnsupportedProxy: queryFlag(query, 'includeUnsupportedProxy'),
+      prettyYaml: queryFlag(query, 'prettyYaml'),
+      noFlow: queryFlag(query, 'noFlow'),
+    });
     const headers = {
-      'Content-Type': 'text/yaml; charset=utf-8',
-      'Cache-Control': 'no-cache',
-      'Access-Control-Allow-Origin': '*',
-      'X-Content-Type-Options': 'nosniff',
-      ETag: etag,
+      'X-ConfigDeck-Format': format.id,
+      'X-ConfigDeck-Mode': result.passthrough ? 'passthrough' : 'aggregate',
     };
-    const modified = new Date(result.cachedAt || aggregate.updatedAt).getTime();
-    if (Number.isFinite(modified)) headers['Last-Modified'] = new Date(modified).toUTCString();
-    if (result.stale) headers['X-ConfigDeck-Cache'] = 'stale';
-
-    const inm = String(req.headers['if-none-match'] || '');
-    if (inm && inm.split(',').map((value) => value.trim()).includes(etag)) {
-      res.writeHead(304, headers);
-      res.end();
-      return;
-    }
-
-    headers['Content-Length'] = Buffer.byteLength(body);
-    res.writeHead(200, headers);
-    res.end(req.method === 'HEAD' ? undefined : body);
+    sendPublicContent(req, res, result.content, format.contentType, headers);
   } catch (err) {
-    console.error(`[aggregate] 「${aggregate.name}」生成失败:`, err.message);
-    sendText(res, 502, 'Aggregate Unavailable');
+    console.error(`[aggregate] 「${aggregate.name}」格式 ${format.id} 生成失败:`, err.message);
+    sendText(res, 502, 'Format Unavailable');
   }
+}
+
+async function handlePublicAggregate(req, res, slug, query) {
+  const aggregate = getPublicAggregate(req, slug, query);
+  if (!aggregate) {
+    sendText(res, 404, 'Not Found');
+    return;
+  }
+
+  const format = resolveAggregateFormat('mihomo');
+  await sendAggregateContent(req, res, aggregate, format, query);
+}
+
+async function handlePublicAggregateFormat(req, res, slug, query) {
+  const aggregate = getPublicAggregate(req, slug, query);
+  if (!aggregate) {
+    sendText(res, 404, 'Not Found');
+    return;
+  }
+
+  const format = resolveAggregateFormat(query.get('target'));
+  if (!format) {
+    sendText(res, 400, 'Unsupported Format');
+    return;
+  }
+
+  await sendAggregateContent(req, res, aggregate, format, query);
 }
 
 async function handlePublic(req, res, pathname, query) {
@@ -660,6 +705,9 @@ async function handlePublic(req, res, pathname, query) {
   let expectedKind;
   if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
     await handlePublicAggregate(req, res, match[1], query);
+    return true;
+  } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)$/))) {
+    await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
   } else if ((match = pathname.match(/^\/rules\/([A-Za-z0-9._-]+)\.list$/))) {
     expectedKind = 'mihomo_rules';
@@ -733,10 +781,11 @@ function serveStatic(req, res, pathname) {
 
   const ext = path.extname(filePath).toLowerCase();
   const data = fs.readFileSync(filePath);
+  const noCache = ext === '.html' || ext === '.js' || ext === '.css';
   const headers = {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Content-Length': data.length,
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+    'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300',
   };
   if (ext === '.html') headers['Content-Security-Policy'] = cspFor(req);
   res.writeHead(200, headers);

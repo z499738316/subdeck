@@ -4,7 +4,7 @@ import {
 } from './db.js';
 import { HttpError } from './errors.js';
 import { isValidSlug, KIND_INFO, normalizeInterval } from './resources.js';
-import { fetchCollectionProxies } from './substore.js';
+import { fetchCollectionContent, fetchCollectionProxies } from './substore.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                */
@@ -31,6 +31,164 @@ export const DEFAULT_AGGREGATE_OPTIONS = {
   ipv6: true,
   dns: 'fake-ip',
 };
+
+/**
+ * 对外订阅格式。顺序与 Sub-Store 的「预览/拷贝订阅」保持一致。
+ * - target 为 Sub-Store 的下载目标；
+ * - 所有格式都原样输出 Sub-Store 内容，ConfigDeck 不注入规则或代理组。
+ */
+export const AGGREGATE_FORMATS = [
+  {
+    id: 'default',
+    label: '通用订阅',
+    target: '',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    description: 'Base64 节点列表，兼容大多数客户端',
+  },
+  {
+    id: 'stash',
+    label: 'Stash',
+    target: 'Stash',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+  },
+  {
+    id: 'mihomo',
+    label: 'mihomo',
+    target: 'ClashMeta',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+    description: 'Sub-Store 原样输出',
+  },
+  {
+    id: 'egern',
+    label: 'Egern',
+    target: 'Egern',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+  },
+  {
+    id: 'surfboard',
+    label: 'Surfboard',
+    target: 'Surfboard',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'surge',
+    label: 'Surge',
+    target: 'Surge',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'surgemac',
+    label: 'Surge Mac',
+    target: 'SurgeMac',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'loon',
+    label: 'Loon',
+    target: 'Loon',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'shadowrocket',
+    label: 'Shadowrocket',
+    target: 'Shadowrocket',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+  },
+  {
+    id: 'quantumultx',
+    label: 'Quantumult X',
+    target: 'QuantumultX',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'singbox',
+    label: 'sing-box',
+    target: 'singbox',
+    ext: 'json',
+    contentType: 'application/json; charset=utf-8',
+  },
+  {
+    id: 'v2ray',
+    label: 'V2Ray',
+    target: 'V2Ray',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'uri',
+    label: 'URI',
+    target: 'URI',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
+    id: 'json',
+    label: 'JSON',
+    target: 'JSON',
+    ext: 'json',
+    contentType: 'application/json; charset=utf-8',
+  },
+];
+
+const AGGREGATE_FORMAT_BY_ID = new Map(AGGREGATE_FORMATS.map((format) => [format.id, format]));
+
+const AGGREGATE_FORMAT_ALIASES = new Map([
+  ['', 'mihomo'],
+  ['default', 'default'],
+  ['base64', 'default'],
+  ['general', 'default'],
+  ['通用', 'default'],
+  ['通用订阅', 'default'],
+  ['mihomo', 'mihomo'],
+  ['clash', 'mihomo'],
+  ['clashmeta', 'mihomo'],
+  ['stash', 'stash'],
+  ['egern', 'egern'],
+  ['surfboard', 'surfboard'],
+  ['surge', 'surge'],
+  ['surgemac', 'surgemac'],
+  ['loon', 'loon'],
+  ['shadowrocket', 'shadowrocket'],
+  ['quantumultx', 'quantumultx'],
+  ['singbox', 'singbox'],
+  ['v2ray', 'v2ray'],
+  ['uri', 'uri'],
+  ['json', 'json'],
+]);
+
+function formatKey(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9一-鿿]+/g, '');
+}
+
+export function resolveAggregateFormat(value) {
+  const key = formatKey(value);
+  const id = AGGREGATE_FORMAT_ALIASES.get(key) || key;
+  return AGGREGATE_FORMAT_BY_ID.get(id) || null;
+}
+
+export function getAggregateFormats() {
+  return AGGREGATE_FORMATS.map((format) => ({
+    id: format.id,
+    label: format.label,
+    ext: format.ext,
+    contentType: format.contentType,
+    aggregate: Boolean(format.aggregate),
+    description: format.description || 'Sub-Store 原样输出',
+  }));
+}
 
 const RESERVED_NODE_NAMES = new Set([
   ...Object.values(AGGREGATE_GROUPS),
@@ -169,10 +327,6 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       ? candidate
       : AGGREGATE_GROUPS.proxy;
   }
-  if (!ruleIds.length) {
-    warnings.push('未选择规则集，生成的配置只包含节点与 MATCH 兜底规则');
-  }
-
   const rawOptions = input.options ?? existing?.options ?? {};
   const sourceOptions =
     rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions) ? rawOptions : {};
@@ -492,6 +646,38 @@ export function invalidateAggregateCache(id) {
   const numeric = Number(id);
   memory.delete(numeric);
   inflight.delete(numeric);
+}
+
+/**
+ * 按订阅格式读取 Sub-Store 的原始输出。
+ * ConfigDeck 不注入规则或代理组，所有格式均保持 Sub-Store 原样。
+ */
+export async function fetchAggregateFormat(
+  aggregate,
+  format,
+  {
+    includeUnsupportedProxy = false,
+    prettyYaml = false,
+    noFlow = false,
+  } = {}
+) {
+  if (!format || typeof format !== 'object') {
+    throw new HttpError(400, '订阅格式不正确');
+  }
+
+  const content = await fetchCollectionContent(aggregate.collection, format.target, {
+    includeUnsupportedProxy,
+    prettyYaml,
+    noFlow,
+  });
+  if (!content) {
+    throw new HttpError(502, `Sub-Store 格式「${format.label}」没有返回内容`);
+  }
+  return {
+    content,
+    contentType: format.contentType,
+    passthrough: true,
+  };
 }
 
 /* ------------------------------------------------------------------ */

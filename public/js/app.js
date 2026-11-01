@@ -55,28 +55,6 @@ const PUBLIC_PATH = {
   raw: (slug) => `/raw/${slug}.txt`,
 };
 
-const AGG_GROUPS = {
-  proxy: '🚀 节点选择',
-  auto: '♻️ 自动选择',
-  direct: '🎯 全球直连',
-  match: '🐟 漏网之鱼',
-};
-
-const AGG_POLICIES = [
-  AGG_GROUPS.proxy,
-  AGG_GROUPS.auto,
-  AGG_GROUPS.direct,
-  'DIRECT',
-  'REJECT',
-];
-
-const AGG_DEFAULT_OPTIONS = {
-  mixedPort: 7890,
-  allowLan: false,
-  ipv6: true,
-  dns: 'fake-ip',
-};
-
 const TEMPLATES = {
   mihomo_rules: `# Nikki / mihomo 规则集
 # 每行一条规则，以 # 开头的是注释
@@ -114,13 +92,14 @@ const state = {
   settings: null,
   resources: [],
   aggregates: [],
+  aggregateFormats: [],
   filter: 'all',
   search: '',
   route: null,
   leaveGuard: null,
 };
 
-let version = '1.5.0';
+let version = '1.6.3';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -178,6 +157,7 @@ function handleSessionExpired() {
   state.settings = null;
   state.resources = [];
   state.aggregates = [];
+  state.aggregateFormats = [];
   toast('登录已失效，请重新登录', 'warn');
   render();
   notifyEmbeddedLoggedOut();
@@ -194,6 +174,7 @@ async function performLogout() {
   state.settings = null;
   state.resources = [];
   state.aggregates = [];
+  state.aggregateFormats = [];
   history.replaceState(null, '', '#/login');
   render();
   toast('已退出登录', 'success');
@@ -269,7 +250,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.5.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.6.3' };
   }
   version = state.me.version || version;
 
@@ -314,6 +295,7 @@ async function ensureGlobals(force = false) {
   state.resources = resources.items || [];
   state.settings = settings.settings;
   state.aggregates = aggregates.items || [];
+  state.aggregateFormats = Array.isArray(aggregates.formats) ? aggregates.formats : [];
 }
 
 function parseRoute() {
@@ -1738,23 +1720,148 @@ function aggregatePath(aggregate) {
   return `/sub/${aggregate.slug}.yaml`;
 }
 
-function aggregateUrl(aggregate) {
-  const base = ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(/\/+$/, '');
-  const token = aggregate.accessToken ? `?token=${encodeURIComponent(aggregate.accessToken)}` : '';
-  return `${base}${aggregatePath(aggregate)}${token}`;
-}
-
 function syncAggregateToState(aggregate) {
   const index = state.aggregates.findIndex((item) => item.id === aggregate.id);
   if (index >= 0) state.aggregates[index] = aggregate;
   else state.aggregates.unshift(aggregate);
 }
 
-async function copyAggregateLink(aggregate) {
-  const url = aggregateUrl(aggregate);
-  const ok = await copyText(url);
-  if (ok) toast('聚合订阅链接已复制', 'success');
-  else toast(`复制失败，请手动复制：${url}`, 'error', 6000);
+function aggregateFormats() {
+  const formats = Array.isArray(state.aggregateFormats) ? state.aggregateFormats : [];
+  if (formats.length) return formats;
+  return [
+    {
+      id: 'mihomo',
+      label: 'mihomo',
+      ext: 'yaml',
+      aggregate: false,
+      description: 'Sub-Store 原样输出',
+    },
+  ];
+}
+
+function aggregateFormatPath(aggregate, format, options = {}) {
+  if (format.id === 'mihomo') return `/sub/${aggregate.slug}.yaml`;
+  const params = new URLSearchParams();
+  params.set('target', format.id);
+  if (options.includeUnsupportedProxy) params.set('includeUnsupportedProxy', 'true');
+  if (options.prettyYaml) params.set('prettyYaml', 'true');
+  if (options.noFlow) params.set('noFlow', 'true');
+  return `/sub/${aggregate.slug}?${params.toString()}`;
+}
+
+function aggregateFormatUrl(aggregate, format, options = {}) {
+  const base = ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(/\/+$/, '');
+  const path = aggregateFormatPath(aggregate, format, options);
+  const separator = path.includes('?') ? '&' : '?';
+  const token = aggregate.accessToken ? `${separator}token=${encodeURIComponent(aggregate.accessToken)}` : '';
+  return `${base}${path}${token}`;
+}
+
+async function previewAggregateFormat(format, url) {
+  let text = '';
+  try {
+    const res = await fetch(url, { cache: 'no-store', headers: { Accept: '*/*' } });
+    text = await res.text();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    toast(`预览失败：${err.message || '无法获取订阅内容'}`, 'error', 5200);
+    return;
+  }
+
+  const modal = mountModal({
+    title: `${format.label} 预览`,
+    subtitle: '内容来自当前订阅链接，与 Sub-Store 输出一致。',
+    width: 880,
+    bodyHtml: `
+      <div class="preview-stats">
+        <span class="mini-badge">${icon('globe', 12)}${escapeHtml(format.label)}</span>
+        <span class="mini-badge">Sub-Store 原样输出</span>      </div>
+      <pre class="code-block agg-preview-code">${escapeHtml(text || '(空)')}</pre>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制内容</button>`,
+  });
+
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  modal.footerEl.querySelector('[data-copy]').addEventListener('click', async () => {
+    const ok = await copyText(text);
+    toast(ok ? '内容已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
+  });
+  registerCleanup(() => modal.close());
+}
+
+function openAggregateFormats(aggregate) {
+  const formats = aggregateFormats();
+  const options = {
+    includeUnsupportedProxy: false,
+    prettyYaml: false,
+    noFlow: false,
+  };
+
+  const rows = formats
+    .map(
+      (format) => `
+      <div class="format-row">
+        <div class="format-main">
+          <strong>
+            ${escapeHtml(format.label)}
+          </strong>
+          <small>${escapeHtml(format.description || 'Sub-Store 原样输出')}</small>
+        </div>
+        <div class="format-actions">
+          <button type="button" class="icon-btn" data-format-preview="${escapeHtml(format.id)}" title="预览 ${escapeHtml(format.label)}" aria-label="预览 ${escapeHtml(format.label)}">${icon('eye', 15)}</button>
+          <button type="button" class="icon-btn" data-format-copy="${escapeHtml(format.id)}" title="复制 ${escapeHtml(format.label)} 链接" aria-label="复制 ${escapeHtml(format.label)} 链接">${icon('copy', 15)}</button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const modal = mountModal({
+    title: '预览/复制订阅',
+    subtitle: '选择客户端格式并复制对应链接。',
+    width: 620,
+    bodyHtml: `
+      <p class="modal-text">所有格式均由 Sub-Store 原样输出，ConfigDeck 不额外添加规则或代理组。${aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'}</p>
+      <div class="format-options">
+        <label><input type="checkbox" data-format-option="includeUnsupportedProxy"> 含不支持的协议</label>
+        <label><input type="checkbox" data-format-option="prettyYaml"> 更易读的 YAML</label>
+        <label><input type="checkbox" data-format-option="noFlow"> 不查询订阅流量信息</label>
+      </div>
+      <div class="format-list">${rows}</div>
+      <p class="modal-note">提示：以上 3 个选项会原样传给 Sub-Store；订阅内容保持 Sub-Store 的输出不变。</p>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+  });
+
+  modal.bodyEl.querySelectorAll('[data-format-option]').forEach((input) => {
+    input.addEventListener('change', () => {
+      options[input.dataset.formatOption] = input.checked;
+    });
+  });
+
+  modal.bodyEl.addEventListener('click', async (event) => {
+    const copyBtn = event.target.closest('[data-format-copy]');
+    if (copyBtn) {
+      const format = formats.find((item) => item.id === copyBtn.dataset.formatCopy);
+      if (!format) return;
+      const url = aggregateFormatUrl(aggregate, format, options);
+      const ok = await copyText(url);
+      toast(
+        ok ? `已复制 ${format.label} 链接` : `复制失败，请手动复制：${url}`,
+        ok ? 'success' : 'error',
+        ok ? 3200 : 8000
+      );
+      return;
+    }
+
+    const previewBtn = event.target.closest('[data-format-preview]');
+    if (!previewBtn) return;
+    const format = formats.find((item) => item.id === previewBtn.dataset.formatPreview);
+    if (!format) return;
+    const url = aggregateFormatUrl(aggregate, format, options);
+    await previewAggregateFormat(format, url);
+  });
+
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  registerCleanup(() => modal.close());
 }
 
 function canCreateAggregate(overview) {
@@ -1828,20 +1935,19 @@ function aggregateStatusHtml(overview, loading, error) {
 }
 
 function aggregateCardHtml(aggregate) {
-  const ruleCount = Number(aggregate.ruleCount ?? (aggregate.ruleIds || []).length) || 0;
-  const cacheLabel = aggregate.cachedBytes ? `缓存 ${formatBytes(aggregate.cachedBytes)}` : '尚未缓存';
+  const formatCount = aggregateFormats().length;
   return `
     <article class="aggregate-card" data-agg-id="${aggregate.id}" tabindex="0" role="link" aria-label="${escapeHtml(aggregate.name)}">
       <div class="card-top">
         <span class="status-pill ${aggregate.enabled ? 'on' : ''}">${aggregate.enabled ? '已发布' : '已停用'}</span>
-        <button type="button" class="icon-btn card-copy" data-agg-copy="${aggregate.id}" title="复制聚合订阅链接" aria-label="复制聚合订阅链接">${icon('link', 15)}</button>
+        <button type="button" class="icon-btn card-copy" data-agg-formats="${aggregate.id}" title="选择格式并复制订阅链接" aria-label="选择格式并复制订阅链接">${icon('link', 15)}</button>
       </div>
       <h3 class="card-title">${escapeHtml(aggregate.name)}</h3>
       <div class="card-path">${escapeHtml(aggregatePath(aggregate))}</div>
       <div class="agg-card-meta">
         <span class="agg-meta-item">${icon('layers', 13)}${escapeHtml(aggregate.collection)}</span>
-        <span class="agg-meta-item">${icon('shield', 13)}${ruleCount} 个规则集</span>
-        <span class="agg-meta-item">${icon('database', 13)}${cacheLabel}</span>
+        <span class="agg-meta-item">${icon('refresh', 13)}Sub-Store 原样输出</span>
+        <span class="agg-meta-item">${icon('code', 13)}${formatCount} 种格式</span>
       </div>
       <div class="card-foot">
         <span class="card-meta">${timeAgo(aggregate.updatedAt)}更新</span>
@@ -1863,7 +1969,7 @@ async function renderAggregates(page) {
       <header class="page-head">
         <div class="page-title">
           <h1>订阅聚合</h1>
-          <p>把 Sub-Store 组合订阅里的节点，与 ConfigDeck 规则集组合成一份完整的 mihomo 配置，发布为可直接订阅的 YAML。</p>
+          <p>把 Sub-Store 组合订阅原样发布为订阅链接，可选择通用订阅、mihomo、Stash、Surge、Loon、sing-box 等格式。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新状态</span></button>
@@ -1936,6 +2042,7 @@ async function renderAggregates(page) {
       try {
         const list = await api.aggregates();
         state.aggregates = list.items || [];
+        state.aggregateFormats = Array.isArray(list.formats) ? list.formats : [];
       } catch {
         /* 保留当前列表 */
       }
@@ -1968,11 +2075,11 @@ async function renderAggregates(page) {
   });
 
   grid.addEventListener('click', (event) => {
-    const copyBtn = event.target.closest('[data-agg-copy]');
-    if (copyBtn) {
+    const formatsBtn = event.target.closest('[data-agg-formats]');
+    if (formatsBtn) {
       event.stopPropagation();
-      const aggregate = state.aggregates.find((item) => item.id === Number(copyBtn.dataset.aggCopy));
-      if (aggregate) copyAggregateLink(aggregate);
+      const aggregate = state.aggregates.find((item) => item.id === Number(formatsBtn.dataset.aggFormats));
+      if (aggregate) openAggregateFormats(aggregate);
       return;
     }
     if (event.target.closest('[data-agg-empty-create]')) {
@@ -2012,27 +2119,6 @@ async function renderAggregates(page) {
   refreshBtn.disabled = false;
 }
 
-function aggregatePolicySelect(selected) {
-  return AGG_POLICIES.map(
-    (policy) =>
-      `<option value="${escapeHtml(policy)}" ${policy === selected ? 'selected' : ''}>${escapeHtml(policy)}</option>`
-  ).join('');
-}
-
-function aggregateRuleRow(resource, checked, policy) {
-  return `
-    <div class="agg-rule ${checked ? 'selected' : ''}" data-rule-id="${resource.id}">
-      <input type="checkbox" id="agg-rule-${resource.id}" data-rule-check ${checked ? 'checked' : ''}>
-      <label class="agg-rule-main" for="agg-rule-${resource.id}">
-        <span class="agg-rule-name">${escapeHtml(resource.name)}</span>
-        <span class="agg-rule-meta">${icon('shield', 11)}${escapeHtml(resource.slug)}${resource.enabled ? '' : ' · 未发布，将跳过'}</span>
-      </label>
-      <select class="agg-rule-policy" data-rule-policy aria-label="${escapeHtml(resource.name)} 的命中策略" ${checked ? '' : 'disabled'}>
-        ${aggregatePolicySelect(policy)}
-      </select>
-    </div>`;
-}
-
 function openAggregateModal(existing, overview) {
   const isEdit = Boolean(existing);
   const initial = existing
@@ -2040,22 +2126,16 @@ function openAggregateModal(existing, overview) {
         name: existing.name,
         slug: existing.slug,
         collection: existing.collection,
-        ruleIds: [...(existing.ruleIds || [])],
-        rulePolicies: { ...(existing.rulePolicies || {}) },
         accessToken: existing.accessToken || '',
         enabled: existing.enabled !== false,
-        options: { ...AGG_DEFAULT_OPTIONS, ...(existing.options || {}) },
         revision: existing.revision,
       }
     : {
         name: '',
         slug: '',
         collection: overview?.collections?.[0]?.name || '',
-        ruleIds: [],
-        rulePolicies: {},
         accessToken: '',
         enabled: true,
-        options: { ...AGG_DEFAULT_OPTIONS },
         revision: null,
       };
 
@@ -2072,22 +2152,6 @@ function openAggregateModal(existing, overview) {
         })
         .join('')
     : '<option value="">Sub-Store 中没有组合订阅</option>';
-
-  const rules = state.resources
-    .filter((resource) => resource.kind === 'mihomo_rules')
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-
-  const selectedRules = new Set(initial.ruleIds.map(Number));
-  const ruleRows = rules
-    .map((resource) =>
-      aggregateRuleRow(
-        resource,
-        selectedRules.has(resource.id),
-        initial.rulePolicies[String(resource.id)] || AGG_GROUPS.proxy
-      )
-    )
-    .join('');
 
   const tokenEnabled = Boolean(initial.accessToken);
   const bodyHtml = `
@@ -2106,24 +2170,8 @@ function openAggregateModal(existing, overview) {
     <label class="field">
       <span>节点来源 · Sub-Store 组合订阅</span>
       <select id="agg-collection" ${collectionChoices.length ? '' : 'disabled'}>${collectionOptions}</select>
-      <small>组合订阅中的节点会全部写入 <code>proxies</code>。Sub-Store 更新后，聚合配置会在下次请求时自动同步。</small>
+      <small>订阅内容原样来自 Sub-Store；Sub-Store 更新后，下次请求会自动同步。</small>
     </label>
-
-    <div class="agg-rules-box">
-      <div class="agg-rules-head">
-        <div>
-          <strong>规则集与策略</strong>
-          <p>选择要合并进配置的 Nikki 规则集，并指定命中后的策略。</p>
-        </div>
-        <span class="status-pill">${rules.length} 个可用</span>
-      </div>
-      <div class="agg-rules-list">
-        ${
-          ruleRows ||
-          '<p class="modal-note">还没有 Nikki 规则集。先到资源列表创建规则集，再回来配置聚合。</p>'
-        }
-      </div>
-    </div>
 
     <div class="secure-box">
       <label class="switch-row">
@@ -2142,59 +2190,28 @@ function openAggregateModal(existing, overview) {
       <span>发布到公开链接</span>
     </label>
 
-    <details class="agg-advanced">
-      <summary>高级选项</summary>
-      <div class="form-grid three agg-advanced-grid">
-        <label class="field">
-          <span>混合端口</span>
-          <input id="agg-port" type="number" min="1" max="65535" value="${Number(initial.options.mixedPort) || 7890}">
-          <small>写入客户端配置，不监听服务器端口</small>
-        </label>
-        <label class="field">
-          <span>DNS 模式</span>
-          <select id="agg-dns">
-            <option value="fake-ip" ${initial.options.dns !== 'system' ? 'selected' : ''}>fake-ip（推荐）</option>
-            <option value="system" ${initial.options.dns === 'system' ? 'selected' : ''}>system</option>
-          </select>
-        </label>
-        <div class="agg-switches">
-          <label class="switch-row">
-            <input type="checkbox" id="agg-allow-lan" ${initial.options.allowLan ? 'checked' : ''}>
-            <span>允许局域网连接</span>
-          </label>
-          <label class="switch-row">
-            <input type="checkbox" id="agg-ipv6" ${initial.options.ipv6 !== false ? 'checked' : ''}>
-            <span>启用 IPv6</span>
-          </label>
-        </div>
-      </div>
-    </details>
-
     <p class="form-error" id="agg-error" hidden></p>`;
 
   const modal = mountModal({
     title: isEdit ? '编辑聚合配置' : '新建聚合配置',
     subtitle: isEdit
-      ? '保存后会重新生成配置；公开链接与客户端无需修改。'
-      : '节点来自 Sub-Store，规则来自 ConfigDeck，保存后立即生成完整配置。',
+      ? '保存后立即生效；公开链接与客户端无需修改。'
+      : '订阅内容原样来自 Sub-Store，保存后立即发布。',
     width: 780,
     bodyHtml,
     footerHtml: `
       ${isEdit ? `<button type="button" class="btn ghost danger-text" data-delete>${icon('trash', 15)}删除</button><span class="foot-spacer"></span>` : ''}
       <button type="button" class="btn ghost" data-cancel>取消</button>
-      <button type="button" class="btn" data-preview>${icon('eye', 15)}预览</button>
       <button type="button" class="btn primary" data-save>${isEdit ? '保存并发布' : '创建聚合'}</button>`,
   });
 
   const nameInput = modal.bodyEl.querySelector('#agg-name');
   const slugInput = modal.bodyEl.querySelector('#agg-slug');
   const collectionSelect = modal.bodyEl.querySelector('#agg-collection');
-  const rulesList = modal.bodyEl.querySelector('.agg-rules-list');
   const tokenCheckbox = modal.bodyEl.querySelector('#agg-token-enabled');
   const tokenInput = modal.bodyEl.querySelector('#agg-token');
   const genTokenBtn = modal.bodyEl.querySelector('#agg-gen-token');
   const errorEl = modal.bodyEl.querySelector('#agg-error');
-  const previewBtn = modal.footerEl.querySelector('[data-preview]');
   const saveBtn = modal.footerEl.querySelector('[data-save]');
   const deleteBtn = modal.footerEl.querySelector('[data-delete]');
 
@@ -2219,16 +2236,6 @@ function openAggregateModal(existing, overview) {
     slugTouched = true;
   });
 
-  rulesList.addEventListener('change', (event) => {
-    const check = event.target.closest('[data-rule-check]');
-    if (!check) return;
-    const row = check.closest('[data-rule-id]');
-    if (!row) return;
-    row.classList.toggle('selected', check.checked);
-    const policy = row.querySelector('[data-rule-policy]');
-    if (policy) policy.disabled = !check.checked;
-  });
-
   tokenCheckbox.addEventListener('change', () => {
     tokenInput.disabled = !tokenCheckbox.checked;
     if (tokenCheckbox.checked && !tokenInput.value) tokenInput.value = generateToken();
@@ -2240,31 +2247,14 @@ function openAggregateModal(existing, overview) {
   });
 
   const readForm = () => {
-    const ruleIds = [];
-    const rulePolicies = {};
-    rulesList.querySelectorAll('[data-rule-id]').forEach((row) => {
-      const check = row.querySelector('[data-rule-check]');
-      if (!check || !check.checked) return;
-      const id = Number(row.dataset.ruleId);
-      ruleIds.push(id);
-      rulePolicies[String(id)] = row.querySelector('[data-rule-policy]').value;
-    });
     let slug = slugInput.value.trim();
     if (!slug) slug = slugify(nameInput.value.trim()) || `sub-${Math.random().toString(36).slice(2, 6)}`;
     return {
       name: nameInput.value.trim(),
       slug,
       collection: collectionSelect.value,
-      ruleIds,
-      rulePolicies,
       accessToken: tokenCheckbox.checked ? tokenInput.value.trim() : '',
       enabled: modal.bodyEl.querySelector('#agg-enabled').checked,
-      options: {
-        mixedPort: Number(modal.bodyEl.querySelector('#agg-port').value),
-        allowLan: modal.bodyEl.querySelector('#agg-allow-lan').checked,
-        ipv6: modal.bodyEl.querySelector('#agg-ipv6').checked,
-        dns: modal.bodyEl.querySelector('#agg-dns').value,
-      },
     };
   };
 
@@ -2276,16 +2266,12 @@ function openAggregateModal(existing, overview) {
     }
     if (!payload.collection) return '请选择 Sub-Store 组合订阅';
     if (payload.accessToken && payload.accessToken.length < 6) return '访问密钥至少需要 6 个字符';
-    if (!Number.isInteger(payload.options.mixedPort) || payload.options.mixedPort < 1 || payload.options.mixedPort > 65535) {
-      return '混合端口需要在 1 - 65535 之间';
-    }
     return '';
   };
 
   const setBusy = (value) => {
     busy = value;
     saveBtn.disabled = value;
-    previewBtn.disabled = value;
     if (deleteBtn) deleteBtn.disabled = value;
   };
 
@@ -2355,36 +2341,7 @@ function openAggregateModal(existing, overview) {
     }
   };
 
-  const preview = async () => {
-    if (busy) return;
-    clearError();
-    const payload = readForm();
-    const message = validate(payload);
-    if (message) {
-      showError(message);
-      return;
-    }
-    setBusy(true);
-    const previewLabel = previewBtn.innerHTML;
-    previewBtn.textContent = '生成中…';
-    try {
-      const result = await api.previewAggregate(payload);
-      showAggregatePreview(result);
-    } catch (err) {
-      if (err.status === 401) {
-        modal.close();
-        handleSessionExpired();
-        return;
-      }
-      showError(err.message || '预览生成失败');
-    } finally {
-      setBusy(false);
-      previewBtn.innerHTML = previewLabel;
-    }
-  };
-
   saveBtn.addEventListener('click', submit);
-  previewBtn.addEventListener('click', preview);
   modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
 
   if (deleteBtn) {
@@ -2416,39 +2373,6 @@ function openAggregateModal(existing, overview) {
     });
   }
 
-  registerCleanup(() => modal.close());
-}
-
-function showAggregatePreview(result) {
-  const stats = result.stats || {};
-  const warnings = Array.isArray(result.warnings) ? result.warnings : [];
-  const modal = mountModal({
-    title: '聚合配置预览',
-    subtitle: '规则集链接会使用当前公开地址；实际发布时会按请求地址重新生成。',
-    width: 880,
-    bodyHtml: `
-      <div class="preview-stats">
-        <span class="mini-badge">${icon('globe', 12)}${Number(stats.proxies) || 0} 个节点</span>
-        <span class="mini-badge">${icon('shield', 12)}${Number(stats.providers) || 0} 个规则集</span>
-        <span class="mini-badge">${icon('code', 12)}${Number(stats.rules) || 0} 条规则</span>
-        ${Number(stats.skipped) ? `<span class="mini-badge warn-badge">${Number(stats.skipped)} 个规则集已跳过</span>` : ''}
-      </div>
-      ${
-        warnings.length
-          ? `<div class="agg-status warn compact">${icon('alert', 16)}<div class="agg-status-body">${warnings
-              .map((warning) => `<p>${escapeHtml(warning)}</p>`)
-              .join('')}</div></div>`
-          : ''
-      }
-      <pre class="code-block agg-preview-code">${escapeHtml(result.content || '')}</pre>`,
-    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制 YAML</button>`,
-  });
-
-  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
-  modal.footerEl.querySelector('[data-copy]').addEventListener('click', async () => {
-    const ok = await copyText(result.content || '');
-    toast(ok ? '配置已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
-  });
   registerCleanup(() => modal.close());
 }
 
@@ -2610,7 +2534,7 @@ async function renderSettings(page) {
               </div>
               <small>
                 密钥使用 AES-256-GCM 加密保存在数据目录。
-                ${settings.aiApiKeySet ? '<button type="button" class="link-btn danger-text" id="clear-key">清除密钥</button>' : ''}
+                ${settings.aiApiKeySet ? '<button type="button" class="link-btn" id="view-key">查看已保存密钥</button> · <button type="button" class="link-btn danger-text" id="clear-key">清除密钥</button>' : ''}
               </small>
             </label>
             <div class="panel-actions">
@@ -2699,7 +2623,9 @@ async function renderSettings(page) {
   const aiNote = page.querySelector('#ai-note');
   const keyInput = page.querySelector('#ai-key');
   const keyToggle = page.querySelector('#toggle-key');
+  const viewKeyBtn = page.querySelector('#view-key');
   const clearKeyBtn = page.querySelector('#clear-key');
+  let revealedSavedKey = '';
 
   const updateAiPill = () => {
     const pill = page.querySelector('.status-pill');
@@ -2714,13 +2640,16 @@ async function renderSettings(page) {
     const model = page.querySelector('#ai-model').value.trim();
     const key = keyInput.value.trim();
     const payload = { aiBaseUrl: baseUrl, aiModel: model };
-    if (key) payload.aiApiKey = key;
+    if (key && key !== revealedSavedKey) payload.aiApiKey = key;
     aiNote.className = 'form-note';
     aiNote.textContent = test ? '正在保存并测试连接…' : '正在保存…';
     try {
       const saved = await api.saveSettings(payload);
       state.settings = saved.settings;
       keyInput.value = '';
+      keyInput.type = 'password';
+      keyToggle.innerHTML = icon('eye', 16);
+      revealedSavedKey = '';
       if (state.settings.aiApiKeySet) {
         keyInput.placeholder = `已保存 ${state.settings.aiApiKeyMask}，留空保持不变`;
       }
@@ -2754,10 +2683,68 @@ async function renderSettings(page) {
   });
   page.querySelector('#test-ai').addEventListener('click', () => persistAiSettings(true));
 
-  keyToggle.addEventListener('click', () => {
-    const visible = keyInput.type === 'text';
-    keyInput.type = visible ? 'password' : 'text';
-    keyToggle.innerHTML = icon(visible ? 'eye' : 'eyeOff', 16);
+  keyToggle.addEventListener('click', async () => {
+    if (keyInput.type === 'text') {
+      keyInput.type = 'password';
+      if (revealedSavedKey && keyInput.value === revealedSavedKey) {
+        keyInput.value = '';
+        revealedSavedKey = '';
+      }
+      keyToggle.innerHTML = icon('eye', 16);
+      return;
+    }
+
+    // 输入框为空但已保存密钥时，小眼睛直接读取并显示已保存的密钥。
+    if (!keyInput.value.trim() && state.settings && state.settings.aiApiKeySet) {
+      keyToggle.disabled = true;
+      try {
+        const { apiKey } = await api.revealAiKey();
+        if (!apiKey) {
+          toast('尚未配置 API Key', 'warn');
+          return;
+        }
+        revealedSavedKey = apiKey;
+        keyInput.value = apiKey;
+      } catch (err) {
+        if (err.status === 401) return handleSessionExpired();
+        toast(err.message || '无法读取密钥', 'error');
+        return;
+      } finally {
+        keyToggle.disabled = false;
+      }
+    }
+
+    keyInput.type = 'text';
+    keyToggle.innerHTML = icon('eyeOff', 16);
+  });
+
+  viewKeyBtn?.addEventListener('click', async () => {
+    viewKeyBtn.disabled = true;
+    try {
+      const { apiKey } = await api.revealAiKey();
+      if (!apiKey) {
+        toast('尚未配置 API Key', 'warn');
+        return;
+      }
+      const modal = mountModal({
+        title: '已保存的 API Key',
+        subtitle: '仅当前登录会话可见，请勿分享或截图。',
+        width: 620,
+        bodyHtml: `<pre class="code-block agg-preview-code">${escapeHtml(apiKey)}</pre>`,
+        footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制密钥</button>`,
+      });
+      modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+      modal.footerEl.querySelector('[data-copy]').addEventListener('click', async () => {
+        const ok = await copyText(apiKey);
+        toast(ok ? '密钥已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
+      });
+      registerCleanup(() => modal.close());
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast(err.message || '无法读取密钥', 'error');
+    } finally {
+      viewKeyBtn.disabled = false;
+    }
   });
 
   clearKeyBtn?.addEventListener('click', async () => {
@@ -2772,6 +2759,9 @@ async function renderSettings(page) {
       const saved = await api.saveSettings({ aiApiKey: '' });
       state.settings = saved.settings;
       keyInput.value = '';
+      keyInput.type = 'password';
+      keyToggle.innerHTML = icon('eye', 16);
+      revealedSavedKey = '';
       keyInput.placeholder = 'sk-...';
       clearKeyBtn.remove();
       updateAiPill();
