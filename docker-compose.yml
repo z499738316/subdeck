@@ -11,13 +11,11 @@ services:
     container_name: configdeck
     restart: unless-stopped
     ports:
+      # 单入口：登录保护、工作台与改版 Sub-Store 都在这个端口
       - "${PORT:-8787}:${PORT:-8787}"
-      # Sub-Store 嵌入面板：由 ConfigDeck 登录保护后代理，Sub-Store 本身不暴露端口
-      - "${EMBED_PORT:-8788}:${EMBED_PORT:-8788}"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       PORT: ${PORT:-8787}
-      EMBED_PORT: ${EMBED_PORT:-8788}
       # 可选：设置后每次启动都会把管理员密码同步为该值（可用于找回密码）
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # ConfigDeck 在容器网络内访问 Sub-Store 后端，不经过公网
@@ -25,10 +23,8 @@ services:
       # 带扩展的前端已打包进 ConfigDeck 镜像，由内置静态服务托管
       SUBSTORE_FRONTEND_DIST: ${SUBSTORE_FRONTEND_DIST:-/app/substore-frontend}
       SUBSTORE_FRONTEND_PROXY_PORT: ${SUBSTORE_FRONTEND_PROXY_PORT:-3101}
-      # 子域名部署（如 config.example.com + substore.example.com）时共享登录 Cookie
+      # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
-      # 嵌入页通过反向代理访问时填写完整对外地址，例如 https://sub.example.com
-      EMBED_PUBLIC_URL: ${EMBED_PUBLIC_URL:-}
     volumes:
       - ./data:/data
     depends_on:

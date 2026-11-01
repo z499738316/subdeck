@@ -58,11 +58,11 @@ COPY --from=substore-frontend /build/frontend/dist ./substore-frontend
 COPY substore-frontend/UPSTREAM-LICENSE ./licenses/Sub-Store-Front-End-LICENSE
 COPY THIRD_PARTY_NOTICES.md ./licenses/THIRD_PARTY_NOTICES.md
 
-EXPOSE 8787 8788
+EXPOSE 8787
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/api/auth/me').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/deck/api/auth/me').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["configdeck-entrypoint"]
 CMD ["node", "--no-warnings", "server.js"]

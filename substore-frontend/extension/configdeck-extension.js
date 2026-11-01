@@ -13,34 +13,10 @@
   if (window.__configdeckExtensionLoaded) return;
   window.__configdeckExtensionLoaded = true;
 
-  var APP_ORIGIN_KEY = 'configdeck:app-origin';
-  var params = new URLSearchParams(window.location.search);
-
-  function normalizeOrigin(value) {
-    try {
-      var url = new URL(value || '', window.location.href);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-      return url.origin && url.origin !== window.location.origin ? url.origin : '';
-    } catch (error) {
-      return '';
-    }
-  }
-
-  var parentApp = normalizeOrigin(params.get('cd_app'));
-  if (!parentApp) {
-    try {
-      parentApp = normalizeOrigin(localStorage.getItem(APP_ORIGIN_KEY) || '');
-    } catch (error) {
-      parentApp = '';
-    }
-  }
-  if (parentApp) {
-    try {
-      localStorage.setItem(APP_ORIGIN_KEY, parentApp);
-    } catch (error) {
-      /* 隐私模式下忽略 */
-    }
-  }
+  var appOrigin = window.location.origin;
+  // 工作台固定挂载在同源 /deck 下，不需要任何地址查询参数。
+  var appBase = appOrigin + '/deck/';
+  var parentApp = appOrigin;
 
   var state = {
     menuOpen: false,
@@ -116,11 +92,10 @@
   }
 
   function buildAppUrl(hash) {
-    if (!parentApp) return '';
+    if (!appBase) return '';
     try {
-      var url = new URL(parentApp + '/', window.location.href);
+      var url = new URL(appBase, window.location.href);
       url.searchParams.set('cd_embed', '1');
-      url.searchParams.set('cd_parent', window.location.origin);
       url.searchParams.set('cd_theme', currentTheme());
       url.hash = hash || '#/';
       return url.toString();
@@ -158,7 +133,7 @@
     panel.setAttribute('data-cd-app-panel', '');
     panel.innerHTML =
       '<div class="cd-ext-app-loading" data-cd-app-loading><span class="cd-ext-spinner"></span><span>正在打开工作台…</span></div>' +
-      '<iframe class="cd-ext-app-frame" title="ConfigDeck 工作台" allow="clipboard-read; clipboard-write"></iframe>';
+      '<iframe class="cd-ext-app-frame" title="工作台" allow="clipboard-read; clipboard-write"></iframe>';
     document.body.appendChild(panel);
     frame = panel.querySelector('iframe');
     loading = panel.querySelector('[data-cd-app-loading]');
@@ -590,7 +565,8 @@
       return;
     }
     if (data.type === 'configdeck:logged-out') {
-      window.location.href = parentApp + '/#/login';
+      // 当前地址重新加载后会由服务端直接渲染登录页，不再跳到别的端口。
+      window.location.reload();
     }
   }
 

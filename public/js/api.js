@@ -7,7 +7,11 @@ export class ApiError extends Error {
   }
 }
 
+const API_BASE = '/deck/api';
+
 async function request(path, options = {}) {
+  // 工作台固定挂载在 /deck 下，与同源的 Sub-Store /api 区分开。
+  if (path.startsWith('/api/')) path = `${API_BASE}${path.slice(4)}`;
   const headers = { ...(options.headers || {}) };
   let body = options.body;
   if (body !== undefined && body !== null) {

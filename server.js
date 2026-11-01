@@ -63,24 +63,16 @@ import {
   setSubStoreFrontendUrl,
 } from './src/substore.js';
 import { startSubStoreFrontendServer } from './src/frontend-static.js';
-import {
-  createEmbedServer,
-  getEmbedPort,
-  getEmbedPublicUrl,
-  getEmbedOrigin,
-  isEmbedConfigured,
-} from './src/embed.js';
+import { isSubStoreApiPath, proxySubStoreRequest } from './src/substore-proxy.js';
 import { runAiChat, testAiConnection } from './src/ai.js';
 import { HttpError } from './src/errors.js';
 import { safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
 const COOKIE_DOMAIN = String(process.env.COOKIE_DOMAIN || '').trim();
-let embedServer = null;
-let embedListening = false;
 let subStoreFrontendServer = null;
 
 /* ------------------------------------------------------------------ */
@@ -106,9 +98,8 @@ const MIME = {
 const CSP_BASE =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'";
 
-// 只有带 cd_embed=1 的页面才允许被 Sub-Store 嵌入；普通页面仍然禁止被框。
+// 工作台以同源 iframe 嵌入 Sub-Store；只有带 cd_embed=1 的面板允许被框。
 function isEmbeddedAppRequest(req) {
-  if (!isEmbedConfigured()) return false;
   try {
     const url = new URL(req.url, 'http://localhost');
     return url.searchParams.get('cd_embed') === '1';
@@ -117,40 +108,15 @@ function isEmbeddedAppRequest(req) {
   }
 }
 
-/* 登录后的唯一入口：Sub-Store 嵌入页。 */
-function subStoreEntryUrl(req) {
-  const target = new URL(getEmbedPublicUrl(req));
-  try {
-    target.searchParams.set('cd_app', new URL(publicBaseFor(req)).origin);
-  } catch {
-    /* 保持原地址 */
-  }
-  return target.toString();
-}
-
-function shouldRedirectToSubStore(req, url) {
-  if (!isEmbedConfigured()) return false;
-  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-  // 嵌入 iframe 必须继续加载 ConfigDeck 内容模式。
-  if (isEmbeddedAppRequest(req)) return false;
-  if (url.pathname !== '/' && url.pathname !== '/index.html') return false;
-  const accept = String(req.headers.accept || '').toLowerCase();
-  if (accept && !accept.includes('text/html')) return false;
-  return Boolean(getAuth(req).session);
+function isDeckPath(pathname) {
+  return pathname === '/deck' || pathname.startsWith('/deck/');
 }
 
 function cspFor(req) {
-  let frameSrc = "'self'";
-  if (isEmbedConfigured()) {
-    const origin = getEmbedOrigin(req);
-    if (origin) frameSrc += ` ${origin}`;
-  }
   if (isEmbeddedAppRequest(req)) {
-    const origin = getEmbedOrigin(req);
-    const ancestors = origin ? `'self' ${origin}` : "'self'";
-    return `${CSP_BASE}; frame-src ${frameSrc}; frame-ancestors ${ancestors}`;
+    return `${CSP_BASE}; frame-src 'self'; frame-ancestors 'self'`;
   }
-  return `${CSP_BASE}; frame-src ${frameSrc}; frame-ancestors 'none'`;
+  return `${CSP_BASE}; frame-src 'self'; frame-ancestors 'none'`;
 }
 
 function sendJson(res, status, data, headers = {}) {
@@ -570,12 +536,10 @@ async function handleSubStoreOverview(req, res) {
 }
 
 async function handleEmbedStatus(req, res) {
-  const configured = isEmbedConfigured() && embedListening;
+  const configured = isSubStoreConfigured();
   sendJson(res, 200, {
     configured,
-    substoreConfigured: isSubStoreConfigured(),
-    url: configured ? getEmbedPublicUrl(req) : '',
-    port: getEmbedPort(),
+    substoreConfigured: configured,
   });
 }
 
@@ -799,26 +763,59 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
-    if (shouldRedirectToSubStore(req, url)) {
-      res.writeHead(302, {
-        Location: subStoreEntryUrl(req),
-        'Cache-Control': 'no-store',
-      });
-      res.end();
+    // 1. 工作台固定在同源 /deck 下：登录页、面板静态文件与 API。
+    if (isDeckPath(pathname)) {
+      const deckPath = pathname === '/deck' ? '/index.html' : pathname.slice('/deck'.length);
+      if (deckPath === '/api' || deckPath.startsWith('/api/')) {
+        await handleApi(req, res, deckPath);
+        return;
+      }
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        if (serveStatic(req, res, deckPath || '/index.html')) return;
+      }
+      sendText(res, 404, 'Not Found');
       return;
     }
 
-    if (pathname.startsWith('/api/')) {
-      await handleApi(req, res, pathname);
-      return;
-    }
-
+    // 2. 已发布的规则集 / 影视仓源 / 聚合订阅始终公开，带 token 的照常校验。
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (await handlePublic(req, res, pathname, url.searchParams)) return;
-      if (serveStatic(req, res, pathname)) return;
     }
 
-    sendText(res, 404, 'Not Found');
+    // 3. 未配置 Sub-Store 时保留独立工作台模式。
+    if (!isSubStoreConfigured()) {
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        await handleApi(req, res, pathname);
+        return;
+      }
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        if (serveStatic(req, res, pathname)) return;
+      }
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+
+    const authenticated = Boolean(getAuth(req).session);
+    const isApi = isSubStoreApiPath(pathname);
+
+    // 4. 未登录时把当前地址直接渲染成登录页，不再跳转到别的端口。
+    if (!authenticated) {
+      if (isApi) {
+        sendJson(res, 401, {
+          status: 'failed',
+          error: { message: '请先登录' },
+        });
+        return;
+      }
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        if (serveStatic(req, res, '/index.html')) return;
+      }
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+
+    // 5. 登录后当前地址就是改版 Sub-Store，没有重定向，也没有 cd_app 参数。
+    proxySubStoreRequest(req, res, url);
   } catch (err) {
     if (res.headersSent) {
       try {
@@ -857,11 +854,9 @@ async function main() {
     if (isSubStoreConfigured()) {
       console.log(`  Sub-Store: ${process.env.SUBSTORE_API_URL}`);
       console.log(`  管理前端: ${getSubStoreFrontendUrl()}`);
+      console.log('  登录后直接进入改版 Sub-Store（无跳转、无 cd_app 参数）');
     } else {
       console.log('  Sub-Store: 未配置（设置 SUBSTORE_API_URL 与 SUBSTORE_FRONTEND_URL 或 SUBSTORE_FRONTEND_DIST 后启用）');
-    }
-    if (isEmbedConfigured()) {
-      console.log(`  管理入口: http://localhost:${getEmbedPort()}`);
     }
     console.log('');
   });
@@ -875,27 +870,9 @@ async function main() {
     process.exit(1);
   });
 
-  if (isEmbedConfigured()) {
-    embedServer = createEmbedServer();
-    embedServer.on('error', (err) => {
-      embedListening = false;
-      if (err.code === 'EADDRINUSE') {
-        console.error(
-          `[embed] 端口 ${getEmbedPort()} 已被占用，Sub-Store 嵌入页面不可用；请设置 EMBED_PORT 或停止占用进程`
-        );
-      } else {
-        console.error('[embed] 启动失败:', err);
-      }
-    });
-    embedServer.listen(getEmbedPort(), HOST, () => {
-      embedListening = true;
-      console.log(`[embed] Sub-Store 管理页面监听 ${HOST}:${getEmbedPort()}`);
-    });
-  }
-
   const shutdown = () => {
     console.log('\n[server] 正在关闭…');
-    let remaining = 1 + (embedServer ? 1 : 0) + (subStoreFrontendServer ? 1 : 0);
+    let remaining = 1 + (subStoreFrontendServer ? 1 : 0);
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -912,7 +889,6 @@ async function main() {
       if (remaining <= 0) finish();
     };
     server.close(done);
-    if (embedServer) embedServer.close(done);
     if (subStoreFrontendServer) subStoreFrontendServer.close(done);
     setTimeout(finish, 3000).unref();
   };

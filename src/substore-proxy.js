@@ -1,25 +1,15 @@
 import http from 'node:http';
-import { getSession, SESSION_COOKIE } from './auth.js';
-import { getPublicBaseUrl } from './settings.js';
-import {
-  getSubStoreApiUrl,
-  getSubStoreFrontendUrl,
-  isSubStoreConfigured,
-} from './substore.js';
+import { getSubStoreApiUrl, getSubStoreFrontendUrl } from './substore.js';
 
-/* ------------------------------------------------------------------ */
-/* 配置                                                                */
-/* ------------------------------------------------------------------ */
+/*
+ * Sub-Store 反向代理。
+ *
+ * 主服务在同一个端口上同时提供登录页、工作台面板和改版 Sub-Store：
+ *   /deck/*      ConfigDeck 工作台（登录页与内容面板）
+ *   /api/*       Sub-Store 后端 API，登录后代理
+ *   其余路径     改版 Sub-Store 前端，登录后代理
+ */
 
-const DEFAULT_EMBED_PORT = 8788;
-const parsedPort = Number(process.env.EMBED_PORT || DEFAULT_EMBED_PORT);
-const EMBED_PORT =
-  Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
-    ? parsedPort
-    : DEFAULT_EMBED_PORT;
-const EMBED_PUBLIC_URL = String(process.env.EMBED_PUBLIC_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
 const UPSTREAM_TIMEOUT = 120 * 1000;
 const HTML_LIMIT = 8 * 1024 * 1024;
 
@@ -62,18 +52,6 @@ const DROP_RESPONSE_HEADERS = new Set([
   'access-control-expose-headers',
 ]);
 
-/* ------------------------------------------------------------------ */
-/* 地址                                                                */
-/* ------------------------------------------------------------------ */
-
-export function getEmbedPort() {
-  return EMBED_PORT;
-}
-
-export function isEmbedConfigured() {
-  return isSubStoreConfigured();
-}
-
 function requestProto(req) {
   const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
   if (forwarded === 'https' || forwarded === 'http') return forwarded;
@@ -86,38 +64,9 @@ function requestHost(req) {
   return forwarded || String(req.headers.host || 'localhost').trim() || 'localhost';
 }
 
-export function getEmbedPublicUrl(req) {
-  if (EMBED_PUBLIC_URL) return EMBED_PUBLIC_URL;
-  let host = requestHost(req).replace(/:\d+$/, '');
-  if (!host) host = 'localhost';
-  return `${requestProto(req)}://${host}:${EMBED_PORT}`;
+function currentOrigin(req) {
+  return `${requestProto(req)}://${requestHost(req)}`;
 }
-
-export function getEmbedOrigin(req) {
-  try {
-    return new URL(getEmbedPublicUrl(req)).origin;
-  } catch {
-    return '';
-  }
-}
-
-function getPanelPublicUrl(req) {
-  const configured = String(getPublicBaseUrl() || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  let host = requestHost(req);
-  const portSuffix = `:${EMBED_PORT}`;
-  if (host.endsWith(portSuffix)) host = host.slice(0, -portSuffix.length);
-  if (!host) host = 'localhost';
-  const panelPortRaw = Number(process.env.PORT || 8787);
-  const panelPort =
-    Number.isInteger(panelPortRaw) && panelPortRaw > 0 && panelPortRaw <= 65535 ? panelPortRaw : 8787;
-  const defaultPort = requestProto(req) === 'https' ? 443 : 80;
-  return `${requestProto(req)}://${host}${panelPort === defaultPort ? '' : `:${panelPort}`}`;
-}
-
-/* ------------------------------------------------------------------ */
-/* 小工具                                                              */
-/* ------------------------------------------------------------------ */
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => {
@@ -136,25 +85,7 @@ function escapeHtml(value) {
   });
 }
 
-function parseSession(req) {
-  const header = String(req.headers.cookie || '');
-  for (const part of header.split(';')) {
-    const index = part.indexOf('=');
-    if (index < 0) continue;
-    const key = part.slice(0, index).trim();
-    if (key !== SESSION_COOKIE) continue;
-    let value = part.slice(index + 1).trim();
-    try {
-      value = decodeURIComponent(value);
-    } catch {
-      /* 使用原始值 */
-    }
-    return getSession(value);
-  }
-  return null;
-}
-
-function isApiPath(pathname) {
+export function isSubStoreApiPath(pathname) {
   return (
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
@@ -297,7 +228,7 @@ const EMBED_SCRIPT = `<script id="configdeck-embed-bootstrap">(function(){
       try { window.location.reload(); } catch (e) {}
     }
   });
-  try{var origin=window.location.origin;localStorage.setItem('hostAPI',JSON.stringify({current:'ConfigDeck',apis:[{name:'ConfigDeck',url:origin}]}));localStorage.setItem('backendConfigured','true');}catch(e){}try{if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(regs){regs.forEach(function(reg){try{reg.unregister();}catch(e){}});}).catch(function(){});}}catch(e){}try{if('caches' in window){caches.keys().then(function(keys){keys.forEach(function(key){try{caches.delete(key);}catch(e){}});}).catch(function(){});}}catch(e){}
+  try{var origin=window.location.origin;localStorage.setItem('hostAPI',JSON.stringify({current:'Sub-Store',apis:[{name:'Sub-Store',url:origin}]}));localStorage.setItem('backendConfigured','true');}catch(e){}try{if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(regs){regs.forEach(function(reg){try{reg.unregister();}catch(e){}});}).catch(function(){});}}catch(e){}try{if('caches' in window){caches.keys().then(function(keys){keys.forEach(function(key){try{caches.delete(key);}catch(e){}});}).catch(function(){});}}catch(e){}
 })();</script>`;
 
 function stripServiceWorker(html) {
@@ -367,7 +298,7 @@ function buildResponseHeaders(up, isApi, wantsHtml) {
 
 function rewriteLocation(location, req) {
   try {
-    const parsed = new URL(location, getEmbedPublicUrl(req));
+    const parsed = new URL(location, currentOrigin(req));
     const allowed = new Set([
       new URL(getSubStoreFrontendUrl()).origin,
       new URL(getSubStoreApiUrl()).origin,
@@ -509,57 +440,9 @@ function proxyRequest(req, res, targetBase, url, isApi, theme = '') {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* 嵌入式 HTTP 服务                                                    */
-/* ------------------------------------------------------------------ */
-
-export function createEmbedServer() {
-  return http.createServer((req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'same-origin');
-
-    let url;
-    try {
-      url = new URL(req.url, 'http://configdeck-embed.local');
-    } catch {
-      sendErrorPage(res, 400, '请求地址不正确');
-      return;
-    }
-
-    const isApi = isApiPath(url.pathname);
-    if (!parseSession(req)) {
-      if (isApi) {
-        sendJson(res, 401, {
-          status: 'failed',
-          error: { message: '请先在 ConfigDeck 登录' },
-        });
-      } else {
-        // 登录统一在 ConfigDeck 完成；登录成功后 ConfigDeck 会回到嵌入页。
-        res.writeHead(302, {
-          Location: `${getPanelPublicUrl(req)}/#/login`,
-          'Cache-Control': 'no-store',
-        });
-        res.end();
-      }
-      return;
-    }
-
-    if (!isSubStoreConfigured()) {
-      if (isApi) {
-        sendJson(res, 503, {
-          status: 'failed',
-          error: { message: 'Sub-Store 尚未配置' },
-        });
-      } else {
-        sendErrorPage(res, 503, '尚未配置 SUBSTORE_API_URL 与 SUBSTORE_FRONTEND_URL');
-      }
-      return;
-    }
-
-    const targetBase = isApi ? getSubStoreApiUrl() : getSubStoreFrontendUrl();
-    const theme = normalizeEmbedTheme(url.searchParams.get('cd_theme'));
-    proxyRequest(req, res, targetBase, url, isApi, theme);
-  });
+export function proxySubStoreRequest(req, res, url, options = {}) {
+  const isApi = isSubStoreApiPath(url.pathname);
+  const targetBase = isApi ? getSubStoreApiUrl() : getSubStoreFrontendUrl();
+  const theme = normalizeEmbedTheme(url.searchParams.get('cd_theme'));
+  proxyRequest(req, res, targetBase, url, isApi, theme);
 }
-
-export { EMBED_PORT };

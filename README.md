@@ -2,7 +2,7 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 规则集、影视仓 / TVBox 源和任意文本配置，保存后立即生成可供客户端读取的订阅链接；内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-同时集成 **Sub-Store**：在受登录保护的嵌入页里维护机场订阅与组合订阅，再把组合订阅的节点与 ConfigDeck 规则集合并成一份可直接导入 mihomo / Nikki 的完整配置。
+同时集成 **Sub-Store**：登录后直接进入带工作台菜单的 Sub-Store 界面维护机场订阅与组合订阅，再把组合订阅的节点与 ConfigDeck 规则集合并成一份可直接导入 mihomo / Nikki 的完整配置。
 
 运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端，无需安装 npm 包。Sub-Store 扩展前端只在构建 Docker 镜像时编译，并打包进 `configdeck` 镜像。
 
@@ -44,14 +44,14 @@ Compose 会同时启动两个服务：
 
 | 服务 | 作用 | 对外端口 |
 | --- | --- | --- |
-| `configdeck` | 工作台、公开订阅、登录保护、嵌入代理、带扩展的 Sub-Store 前端 | `8787`、`8788` |
+| `configdeck` | 登录保护、工作台、公开订阅、Sub-Store 代理、带扩展的 Sub-Store 前端 | `8787` |
 | `substore` | 官方 `xream/sub-store` 镜像，仅提供后端 API，仅内部网络 | 不暴露 |
 
-首次构建会从 GitHub 拉取固定提交的 Sub-Store-Front-End，安装依赖并注入 ConfigDeck 扩展，因此需要能访问 GitHub 与 npm 源。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后直接登录并进入带扩展的 Sub-Store 界面，不再停留在 ConfigDeck 外壳：原有订阅、文件、同步、归档、我的菜单保持不变，侧栏下方新增「工作台」分组，点开资源列表、聚合配置、AI 助手或设置时 ConfigDeck 会在内容区打开，不会离开 Sub-Store。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。手机端使用底部 tabbar 的「工作台」入口。Sub-Store 首次启动需要拉取镜像，若嵌入页提示未连接，稍等片刻刷新即可。
+首次构建会从 GitHub 拉取固定提交的 Sub-Store-Front-End，安装依赖并注入 ConfigDeck 扩展，因此需要能访问 GitHub 与 npm 源。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后直接登录并进入带扩展的 Sub-Store 界面，不再停留在 ConfigDeck 外壳：原有订阅、文件、同步、归档、我的菜单保持不变，侧栏下方新增「工作台」分组，点开资源列表、聚合配置、AI 助手或设置时 ConfigDeck 会在内容区打开，不会离开 Sub-Store。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。手机端使用底部 tabbar 的「工作台」入口。Sub-Store 首次启动需要拉取镜像，若页面提示未连接，稍等片刻刷新即可。
 
 > 初始化页面只在尚未设置管理员时出现。请在第一台设备上完成初始化，不要让未初始化的实例长期暴露在公网。
 
-已登录时再次访问 `8787` 会自动跳转到 Sub-Store；未登录直接访问 `8788` 会回到 `8787/#/login`，登录始终由 ConfigDeck 处理。
+只有一个入口 `8787`，没有跳转：未登录时在您访问的地址显示登录页，登录成功后原地进入带扩展的 Sub-Store 界面；地址中不会附加 `cd_app` 之类的参数。
 
 也可以复制 `.env.example` 为 `.env`，取消注释并设置 `ADMIN_PASSWORD`，直接指定初始密码并跳过初始化页面（此时账号默认为 `admin`）：
 
@@ -94,44 +94,40 @@ npm start
 
 开发时可使用 `npm run dev`，修改后端代码后自动重启。
 
-本地使用 Sub-Store 嵌入与聚合时，需要另外运行 Sub-Store。两种方式：
+本地使用 Sub-Store 与订阅聚合时，需要另外运行 Sub-Store。两种方式：
 
 ```bash
 # 方式 A：使用构建好的、带 ConfigDeck 扩展的前端（推荐）
 SUBSTORE_API_URL=http://127.0.0.1:3000 \
 SUBSTORE_FRONTEND_DIST=/path/to/Sub-Store-Front-End/dist \
-EMBED_PORT=8788 \
 npm start
 
 # 方式 B：直接使用官方前端（只有 Sub-Store 原生功能，没有「工作台」菜单）
 SUBSTORE_API_URL=http://127.0.0.1:3000 \
 SUBSTORE_FRONTEND_URL=http://127.0.0.1:3001 \
-EMBED_PORT=8788 \
 npm start
 ```
 
-构建带扩展的前端见 [`substore-frontend/README.md`](substore-frontend/README.md)。`SUBSTORE_FRONTEND_DIST` 会让 ConfigDeck 在 `127.0.0.1` 上启动内置静态服务，浏览器仍然只能通过受登录保护的 `EMBED_PORT` 访问。
+构建带扩展的前端见 [`substore-frontend/README.md`](substore-frontend/README.md)。`SUBSTORE_FRONTEND_DIST` 会让 ConfigDeck 在 `127.0.0.1` 上启动内置静态服务；浏览器始终通过 `8787` 访问，未登录时看到登录页，登录后由服务端代理到 Sub-Store。
 
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `8787` | 主服务监听端口 |
+| `PORT` | `8787` | 单一入口端口（登录页、工作台与改版 Sub-Store 共用） |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_DIR` | 项目下的 `data/` | 数据目录（Docker 中为 `/data`） |
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
-| `EMBED_PORT` | `8788` | Sub-Store 认证嵌入端口，需在 Compose / 防火墙上放行 |
 | `SUBSTORE_API_URL` | 空 | Sub-Store 后端地址，如 `http://substore:3000` |
 | `SUBSTORE_FRONTEND_URL` | 空 | 未设置 `SUBSTORE_FRONTEND_DIST` 时使用的 Sub-Store 前端地址，如 `http://substore:3001` |
 | `SUBSTORE_FRONTEND_DIST` | 空 | 构建后的 Sub-Store 前端目录；设置后由内置静态服务在 `127.0.0.1` 托管，优先于 `SUBSTORE_FRONTEND_URL` |
 | `SUBSTORE_FRONTEND_PROXY_PORT` | `3101` | 内置前端服务的回环端口，仅在 `SUBSTORE_FRONTEND_DIST` 启用时使用 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
-| `EMBED_PUBLIC_URL` | 空 | 嵌入页完整对外地址；留空则为「当前域名 + EMBED_PORT」 |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 
-修改对外端口时，编辑 `.env` 中的 `PORT` / `EMBED_PORT`；Compose 会同时调整容器监听与端口映射。若只改映射而内外端口不同，需要额外设置 `EMBED_PUBLIC_URL`。
+修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
-不配置 Sub-Store（`SUBSTORE_API_URL` 与前端）时，ConfigDeck 的规则集、影视仓与 AI 功能仍然可用，只是 Sub-Store 嵌入和订阅聚合会提示未接入。
+不配置 Sub-Store（`SUBSTORE_API_URL` 与前端）时，ConfigDeck 的规则集、影视仓与 AI 功能仍然可用，只是 Sub-Store 界面和订阅聚合会提示未接入。
 
 ## 使用指南
 
@@ -202,9 +198,9 @@ rules:
 
 登录后 Sub-Store 就是主界面，不需要再点击额外入口：
 
-- **进入方式**：在 `8787` 使用管理员账号 + 密码登录，浏览器直接进入 `8788` 的 Sub-Store 界面。访问 8788 端口时先校验 ConfigDeck 登录会话，再代理到内部 Sub-Store；Sub-Store 自带的 `/api` 没有鉴权，因此 3000 / 3001 端口只在 Compose 内部网络开放，不要发布到公网。未登录访问 8788 会跳回登录页，已登录访问 8787 会自动进入 Sub-Store。
+- **进入方式**：浏览器访问 `8787`，未登录时原地显示登录页；使用管理员账号 + 密码登录后，同一地址直接显示带扩展的 Sub-Store 界面，没有重定向，也不会附加 `cd_app` 参数。Sub-Store 自带的 `/api` 没有鉴权，因此 3000 / 3001 端口只在 Compose 内部网络开放，由 ConfigDeck 完成登录校验后再代理，不要把这些端口发布到公网。
 - **工作台菜单**：Sub-Store 原有「订阅 / 文件 / 同步 / 归档 / 我的」菜单不变；扩展在侧栏追加「工作台」分组，点击资源列表、聚合配置、AI 助手或设置时，ConfigDeck 以内容模式嵌入同一页面的内容区，Sub-Store 侧栏与移动端 tabbar 始终保留。手机端从底部「工作台」入口打开菜单。
-- **主题与退出**：Sub-Store 切换明暗主题时，面板会同步跟随；退出登录由 ConfigDeck 处理，完成后回到登录页。直接打开 8788 端口时，扩展会从 `localStorage` 恢复上次的 ConfigDeck 地址。
+- **主题与退出**：Sub-Store 切换明暗主题时，面板会同步跟随；退出登录由 ConfigDeck 处理，完成后原地回到登录页。
 - **聚合配置**：创建聚合时选择「Sub-Store 组合订阅」作为节点来源，勾选要合并的 Nikki 规则集，并为每条规则集选择命中策略。
 
 > 前端基于 [Sub-Store-Front-End](https://github.com/sub-store-org/Sub-Store-Front-End) 构建，通过独立扩展文件注入菜单，没有修改上游源码；后端仍使用官方 `xream/sub-store` 镜像。升级方式见「快速开始 → 停止与升级」，扩展结构与构建方法见 [`substore-frontend/README.md`](substore-frontend/README.md)。
@@ -322,70 +318,18 @@ server {
 }
 ```
 
-嵌入页有两种 HTTPS 接入方式，任选其一：
-
-**方式 A：同一域名 + 独立端口**（Cookie 天然共享，无需 `COOKIE_DOMAIN`）
-
-给 8788 端口单独配置一个 TLS server：
-
-```nginx
-server {
-    listen 8788 ssl;
-    http2 on;
-    server_name config.example.com;
-
-    ssl_certificate     /etc/letsencrypt/live/config.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/config.example.com/privkey.pem;
-
-    location / {
-        proxy_pass http://127.0.0.1:8788;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-然后使用 `https://config.example.com:8788` 打开嵌入页；也可以不配置 `EMBED_PUBLIC_URL`，应用会自动拼出该地址。
-
-<details>
-<summary>方式 B：独立子域名（如 sub.example.com，使用 443 端口）</summary>
-
-```nginx
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name sub.example.com;
-
-    ssl_certificate     /etc/letsencrypt/live/sub.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/sub.example.com/privkey.pem;
-
-    location / {
-        proxy_pass http://127.0.0.1:8788;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-子域名之间需要共享登录 Cookie，在 `.env` 中设置：
+登录页、工作台与 Sub-Store 共用一个域名和一个端口，只需配置上面的 `location /`。同样的站点也可以通过独立子域名访问，此时如需跨子域名共享登录状态，设置：
 
 ```bash
 COOKIE_DOMAIN=.example.com
-EMBED_PUBLIC_URL=https://sub.example.com
 ```
 
-同时到「设置 → 公开地址」填写 `https://config.example.com`。主站与嵌入站必须使用同一协议（都启用 HTTPS），否则会话 Cookie 不会被发送。
-
-</details>
+并为该子域名添加一个指向 `127.0.0.1:8787` 的 TLS server。两个站点必须使用同一协议（都启用 HTTPS），否则会话 Cookie 不会被发送。
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
-- 应用信任 `X-Forwarded-For` 用于登录限速，请确保 8787 / 8788 端口只对反向代理开放，不要直接暴露到公网。
+- 应用信任 `X-Forwarded-For` 用于登录限速，请确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
 - 部署后到「设置 → 公开地址」填写 `https://config.example.com`，生成的订阅片段、聚合配置中的规则集地址和复制链接都会使用该域名。
-- 应用假设部署在域名根路径；暂不支持子路径反向代理。Sub-Store 嵌入同样按根路径代理。
+- 应用假设部署在域名根路径；暂不支持子路径反向代理。Sub-Store 代理同样按根路径工作。
 
 ## 数据、备份与恢复
 
@@ -425,7 +369,7 @@ docker compose up -d
 - 使用 HTTPS，并只通过反向代理访问面板。
 - 首次部署后尽快在初始化页面设置强密码；初始化完成前不要让实例长期暴露在公网。
 - 对包含敏感信息的公开资源开启访问密钥；订阅 token 可能出现在 URL 与日志中，优先使用 `X-Access-Token` 请求头。
-- Sub-Store 的 3000 / 3001 端口没有账号密码鉴权，必须保持只在 Compose 内部网络；对外只暴露经过 ConfigDeck 登录校验的 8788 嵌入端口。
+- Sub-Store 的 3000 / 3001 端口没有账号密码鉴权，必须保持只在 Compose 内部网络；对外只暴露经过 ConfigDeck 登录校验的 `8787` 端口。
 - 聚合配置同样可开启访问密钥；公开的 `/sub/<slug>.yaml` 会包含节点信息，未启用 token 时任何知道链接的人都能读取。
 - 登录接口限制了每个 IP 每分钟 6 次失败尝试。
 - 备份文件包含密码哈希与加密密钥，请妥善保管。
@@ -442,7 +386,7 @@ docker compose up -d
 │   ├── auth.js            # 会话、登录限速、管理员密码
 │   ├── crypto.js          # scrypt 密码哈希、AES-256-GCM
 │   ├── db.js              # SQLite 数据访问
-│   ├── embed.js           # Sub-Store 认证嵌入与反向代理
+│   ├── substore-proxy.js  # Sub-Store 登录保护反向代理与主题注入
 │   ├── frontend-static.js # 托管带扩展的 Sub-Store 前端（仅回环地址）
 │   ├── paths.js           # 目录路径
 │   ├── resources.js       # 资源校验、统计、公开内容渲染
@@ -475,12 +419,12 @@ docker compose up -d
 
 ## 限制
 
-- 单管理员账号，无多用户与权限体系；Sub-Store 嵌入共用这一个登录状态。
+- 单管理员账号，无多用户与权限体系；Sub-Store 界面共用这一个登录状态。
 - SQLite 单实例，适合个人或家庭使用；不支持多副本同时写入。
 - 不支持子路径部署；公开链接始终位于站点根路径下。
 - 订阅聚合以 Sub-Store 的「组合订阅」为单位读取节点；单个订阅需要先在 Sub-Store 中组合后再聚合。
-- Sub-Store 更新频繁，后端官方镜像使用 `latest` 便于跟进；前端固定到已验证的上游提交，升级后建议打开嵌入页确认扩展菜单与功能正常。
-- 嵌入登录依赖同站 Cookie：同域不同端口可直接使用；不同子域名需要设置 `COOKIE_DOMAIN` 且两端使用同一协议。
+- Sub-Store 更新频繁，后端官方镜像使用 `latest` 便于跟进；前端固定到已验证的上游提交，升级后建议打开页面确认扩展菜单与功能正常。
+- 登录状态依赖同站 Cookie：单入口下天然一致；通过多个子域名访问时需要设置 `COOKIE_DOMAIN` 且各站点使用同一协议。
 
 ## 第三方组件
 

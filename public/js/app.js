@@ -120,7 +120,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.4.0';
+let version = '1.5.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -143,11 +143,8 @@ if (embeddedInSubStore) {
     }
   }
   if (!embedParentOrigin) {
-    try {
-      embedParentOrigin = document.referrer ? new URL(document.referrer).origin : '';
-    } catch {
-      embedParentOrigin = '';
-    }
+    // 工作台与 Sub-Store 同源，默认就是当前 origin。
+    embedParentOrigin = location.origin;
   }
 }
 
@@ -272,23 +269,9 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.4.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.5.0' };
   }
   version = state.me.version || version;
-
-  // 已登录时，Sub-Store 就是主界面：顶层访问 ConfigDeck 直接进入嵌入页。
-  // iframe 内部（cd_embed=1）必须留在 ConfigDeck，不能重定向。
-  if (state.me.authenticated && !embeddedInSubStore) {
-    try {
-      const status = await api.embedStatus();
-      if (status && status.configured && status.url) {
-        window.location.replace(buildSubStoreEntryUrl(status.url));
-        return;
-      }
-    } catch {
-      /* Sub-Store 未配置或暂时不可用时继续进入工作台 */
-    }
-  }
 
   if (state.me.authenticated) {
     try {
@@ -423,17 +406,17 @@ async function render() {
 /* 登录页                                                               */
 /* ------------------------------------------------------------------ */
 
-/* 登录或首次初始化成功后进入应用；配置了 Sub-Store 时直接进入其界面。 */
+/* 登录或首次初始化成功后进入应用；配置了 Sub-Store 时直接原地重新加载为改版 Sub-Store。 */
 async function enterAfterAuth() {
   state.me = await api.me();
   version = state.me.version || version;
 
-  // Sub-Store 是主界面：登录后直接进入，不再停留在 ConfigDeck 外壳。
-  if (!embeddedInSubStore) {
+  // 当前 URL 不变：服务端识别到登录态后直接返回改版 Sub-Store。
+  if (!embeddedInSubStore && !location.pathname.startsWith('/deck')) {
     try {
       const status = await api.embedStatus();
-      if (status && status.configured && status.url) {
-        window.location.replace(buildSubStoreEntryUrl(status.url));
+      if (status && status.configured) {
+        window.location.reload();
         return;
       }
     } catch {
@@ -447,13 +430,13 @@ async function enterAfterAuth() {
 }
 
 function renderSetup(app) {
-  document.title = '初始化 · ConfigDeck';
+  document.title = '初始化 · Sub-Store';
   app.innerHTML = `
     <div class="login-screen">
       <div class="login-halo"></div>
       <div class="login-card setup-card">
         <div class="login-brand">${logoMark(52)}</div>
-        <h1>ConfigDeck</h1>
+        <h1>Sub-Store</h1>
         <p class="login-sub">首次部署 · 创建管理员账号</p>
         <form id="setup-form" class="login-form" novalidate>
           <label class="field">
@@ -476,7 +459,7 @@ function renderSetup(app) {
           <p>账号 3 到 32 个字符；密码至少 6 个字符。请妥善保存，忘记密码需要通过 <code>ADMIN_PASSWORD</code> 重置。</p>
         </div>
       </div>
-      <div class="login-foot">ConfigDeck v${escapeHtml(version)} · 自托管配置中心</div>
+      <div class="login-foot">Sub-Store · 安全登录</div>
     </div>`;
 
   const form = app.querySelector('#setup-form');
@@ -541,14 +524,14 @@ function renderSetup(app) {
 }
 
 function renderLogin(app) {
-  document.title = '登录 · ConfigDeck';
+  document.title = '登录 · Sub-Store';
   app.innerHTML = `
     <div class="login-screen">
       <div class="login-halo"></div>
       <div class="login-card">
         <div class="login-brand">${logoMark(52)}</div>
-        <h1>ConfigDeck</h1>
-        <p class="login-sub">Nikki 规则集 · 影视仓源 · AI 配置助手</p>
+        <h1>Sub-Store</h1>
+        <p class="login-sub">订阅管理 · 规则集 · 配置工作台</p>
         <form id="login-form" class="login-form" novalidate>
           <label class="field">
             <span>管理员账号</span>
@@ -566,7 +549,7 @@ function renderLogin(app) {
           <p>忘记密码时，可通过 <code>ADMIN_PASSWORD</code> 环境变量重置。</p>
         </div>
       </div>
-      <div class="login-foot">ConfigDeck v${escapeHtml(version)} · 自托管配置中心</div>
+      <div class="login-foot">Sub-Store · 安全登录</div>
     </div>`;
 
   const form = app.querySelector('#login-form');
@@ -2470,21 +2453,23 @@ function showAggregatePreview(result) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sub-Store 嵌入页                                                     */
+/* Sub-Store 入口                                                       */
 /* ------------------------------------------------------------------ */
 
 async function renderSubStore(page) {
-  document.title = 'Sub-Store · ConfigDeck';
+  document.title = 'Sub-Store';
   page.classList.add('embed-mode');
   page.innerHTML = `<div class="embed-page embed-centered"><span class="agg-spinner"></span><p>正在进入 Sub-Store…</p></div>`;
 
   try {
     const status = await api.embedStatus();
     if (!page.isConnected) return;
-    if (status && status.configured && status.url) {
-      // Sub-Store 现在是主界面，ConfigDeck 通过它的菜单嵌入；直接进入，
-      // 不再在外层再套一层 iframe。
-      window.location.replace(buildSubStoreEntryUrl(status.url));
+    if (status && status.configured) {
+      if (embeddedInSubStore) {
+        renderSubStoreGuide(page, status, '');
+        return;
+      }
+      window.location.assign('/');
       return;
     }
     renderSubStoreGuide(page, status, '');
@@ -2494,37 +2479,19 @@ async function renderSubStore(page) {
       handleSessionExpired();
       return;
     }
-    renderSubStoreGuide(page, null, err?.message || '无法读取嵌入服务状态');
-  }
-}
-
-function resolvedTheme() {
-  const value = document.documentElement.getAttribute('data-theme');
-  if (value === 'light' || value === 'dark') return value;
-  try {
-    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
-}
-
-function buildSubStoreEntryUrl(url) {
-  try {
-    const next = new URL(url, location.href);
-    // 扩展层用 cd_app 找到工作台地址，并把当前主题带过去。
-    next.searchParams.set('cd_app', location.origin);
-    next.searchParams.set('cd_theme', resolvedTheme());
-    return next.toString();
-  } catch {
-    return url;
+    renderSubStoreGuide(page, null, err?.message || '无法读取 Sub-Store 状态');
   }
 }
 
 async function enterSubStore() {
   try {
     const status = await api.embedStatus();
-    if (status && status.configured && status.url) {
-      window.location.assign(buildSubStoreEntryUrl(status.url));
+    if (status && status.configured) {
+      if (embeddedInSubStore) {
+        toast('请使用外层 Sub-Store 的菜单', 'info');
+        return;
+      }
+      window.location.assign('/');
       return;
     }
   } catch (err) {
@@ -2537,18 +2504,12 @@ async function enterSubStore() {
 }
 
 function renderSubStoreGuide(page, status, statusError) {
-  const embedDown = Boolean(status && status.substoreConfigured && !status.configured);
-  const port = status?.port || 8788;
   page.innerHTML = `
     <div class="embed-guide-wrap">
       <div class="embed-guide">
         <span class="embed-guide-icon">${icon('globe', 26)}</span>
-        <h1>${embedDown ? '嵌入服务未启动' : 'Sub-Store 尚未接入'}</h1>
-        <p>${
-          embedDown
-            ? `Sub-Store 连接已配置，但嵌入端口 ${port} 未能监听。请检查端口是否被占用，或查看服务端日志。`
-            : 'ConfigDeck 已内置 Sub-Store 管理页的登录保护与代理。按下面的步骤完成接入，即可在这里直接使用 Sub-Store。'
-        }</p>
+        <h1>Sub-Store 尚未接入</h1>
+        <p>启动 Sub-Store 服务并配置内部连接地址后，登录就会直接进入改版 Sub-Store。</p>
         ${statusError ? `<div class="embed-tip error-tip">${icon('alert', 14)}<span>${escapeHtml(statusError)}</span></div>` : ''}
         <ol class="embed-steps">
           <li>
@@ -2556,15 +2517,14 @@ function renderSubStoreGuide(page, status, statusError) {
             <span>使用项目自带的 <code>docker-compose.yml</code>。Sub-Store 只在内部网络运行，不对外暴露端口。</span>
           </li>
           <li>
-            <strong>配置连接地址</strong>
-            <span>给 ConfigDeck 设置以下环境变量并重启：</span>
+            <strong>配置内部连接地址</strong>
+            <span>设置以下环境变量并重启：</span>
             <pre class="code-block">SUBSTORE_API_URL=http://substore:3000
-SUBSTORE_FRONTEND_URL=http://substore:3001
-EMBED_PORT=${port}</pre>
+SUBSTORE_FRONTEND_DIST=/app/substore-frontend</pre>
           </li>
           <li>
-            <strong>放行嵌入端口</strong>
-            <span>确保反向代理或防火墙允许访问 <code>${port}</code> 端口，或通过 <code>EMBED_PUBLIC_URL</code> 指定对外地址。</span>
+            <strong>重新登录</strong>
+            <span>登录后当前地址会直接显示改版 Sub-Store，不再跳转端口，也不需要额外参数。</span>
           </li>
         </ol>
         <div class="embed-guide-actions">

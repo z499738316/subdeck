@@ -35,8 +35,8 @@
 
   apply(requested === 'light' || requested === 'dark' ? requested : readMode());
 
-  // 嵌在 Sub-Store 中时，父页面会通过 postMessage 同步主题。
-  // Referrer-Policy 是 no-referrer，父页面 origin 由扩展通过 cd_parent 传入。
+  // 工作台与 Sub-Store 同源，父页面 origin 默认就是当前 origin；
+  // 保留 cd_parent 以便单独调试工作台。
   var parentOrigin = '';
   if (embedded) {
     var explicitParent = params.get('cd_parent');
@@ -50,13 +50,7 @@
         parentOrigin = '';
       }
     }
-    if (!parentOrigin) {
-      try {
-        parentOrigin = document.referrer ? new URL(document.referrer).origin : '';
-      } catch (e) {
-        parentOrigin = '';
-      }
-    }
+    if (!parentOrigin) parentOrigin = window.location.origin;
   }
   if (embedded && parentOrigin) {
     window.addEventListener('message', function (event) {

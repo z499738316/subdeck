@@ -5,8 +5,8 @@ import path from 'node:path';
 /*
  * 托管构建后的 Sub-Store 前端（含 ConfigDeck 扩展）。
  *
- * 只监听回环地址：浏览器永远通过 ConfigDeck 的认证嵌入端口访问，
- * 这个服务仅作为嵌入代理的上游。设置 SUBSTORE_FRONTEND_DIST 后启用，
+ * 只监听回环地址：浏览器永远通过 ConfigDeck 的 8787 单一入口访问，
+ * 登录校验后由 substore-proxy 代理到这里。设置 SUBSTORE_FRONTEND_DIST 后启用，
  * 未设置时继续使用 SUBSTORE_FRONTEND_URL 指向的官方前端。
  */
 
