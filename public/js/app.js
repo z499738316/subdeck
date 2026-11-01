@@ -120,7 +120,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.3.0';
+let version = '1.4.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -272,7 +272,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.3.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.4.0' };
   }
   version = state.me.version || version;
 
@@ -369,7 +369,8 @@ async function render() {
   if (!app || !state.me) return;
 
   if (!state.me.authenticated) {
-    renderLogin(app);
+    if (state.me.initialized === false) renderSetup(app);
+    else renderLogin(app);
     return;
   }
 
@@ -422,6 +423,123 @@ async function render() {
 /* 登录页                                                               */
 /* ------------------------------------------------------------------ */
 
+/* 登录或首次初始化成功后进入应用；配置了 Sub-Store 时直接进入其界面。 */
+async function enterAfterAuth() {
+  state.me = await api.me();
+  version = state.me.version || version;
+
+  // Sub-Store 是主界面：登录后直接进入，不再停留在 ConfigDeck 外壳。
+  if (!embeddedInSubStore) {
+    try {
+      const status = await api.embedStatus();
+      if (status && status.configured && status.url) {
+        window.location.replace(buildSubStoreEntryUrl(status.url));
+        return;
+      }
+    } catch {
+      /* 未配置或暂时不可用时继续进入工作台 */
+    }
+  }
+
+  await ensureGlobals(true);
+  history.replaceState(null, '', '#/');
+  render();
+}
+
+function renderSetup(app) {
+  document.title = '初始化 · ConfigDeck';
+  app.innerHTML = `
+    <div class="login-screen">
+      <div class="login-halo"></div>
+      <div class="login-card setup-card">
+        <div class="login-brand">${logoMark(52)}</div>
+        <h1>ConfigDeck</h1>
+        <p class="login-sub">首次部署 · 创建管理员账号</p>
+        <form id="setup-form" class="login-form" novalidate>
+          <label class="field">
+            <span>管理员账号</span>
+            <input id="setup-username" type="text" autocomplete="username" placeholder="设置账号，例如 admin" spellcheck="false" maxlength="32">
+          </label>
+          <label class="field">
+            <span>管理员密码</span>
+            <input id="setup-password" type="password" autocomplete="new-password" placeholder="至少 6 个字符" maxlength="128">
+          </label>
+          <label class="field">
+            <span>确认密码</span>
+            <input id="setup-confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" maxlength="128">
+          </label>
+          <button type="submit" class="btn primary block" id="setup-btn">创建管理员并登录</button>
+          <p class="form-error login-error" id="setup-error" hidden></p>
+        </form>
+        <div class="login-hint">
+          <p>这是首次启动的初始化入口，仅在尚未设置管理员时出现。</p>
+          <p>账号 3 到 32 个字符；密码至少 6 个字符。请妥善保存，忘记密码需要通过 <code>ADMIN_PASSWORD</code> 重置。</p>
+        </div>
+      </div>
+      <div class="login-foot">ConfigDeck v${escapeHtml(version)} · 自托管配置中心</div>
+    </div>`;
+
+  const form = app.querySelector('#setup-form');
+  const usernameInput = app.querySelector('#setup-username');
+  const passwordInput = app.querySelector('#setup-password');
+  const confirmInput = app.querySelector('#setup-confirm');
+  const button = app.querySelector('#setup-btn');
+  const errorEl = app.querySelector('#setup-error');
+
+  if (!embeddedInSubStore) setTimeout(() => usernameInput.focus(), 40);
+
+  const showError = (message, focusEl) => {
+    errorEl.hidden = false;
+    errorEl.textContent = message;
+    const card = app.querySelector('.login-card');
+    card.classList.remove('shake');
+    void card.offsetWidth;
+    card.classList.add('shake');
+    focusEl?.focus();
+  };
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    const confirm = confirmInput.value;
+
+    if (username.length < 3 || username.length > 32 || /\s/.test(username)) {
+      showError('账号需要 3 到 32 个字符，且不能包含空格', usernameInput);
+      return;
+    }
+    if (password.length < 6) {
+      showError('密码至少需要 6 个字符', passwordInput);
+      return;
+    }
+    if (password !== confirm) {
+      showError('两次输入的密码不一致', confirmInput);
+      return;
+    }
+
+    errorEl.hidden = true;
+    button.disabled = true;
+    button.textContent = '正在创建…';
+    try {
+      await api.setup(username, password);
+      await enterAfterAuth();
+    } catch (err) {
+      if (err.status === 409) {
+        // 已被其它页面完成初始化，切换到登录页。
+        state.me = await api.me().catch(() => ({ ...state.me, initialized: true }));
+        render();
+        return;
+      }
+      showError(err.message || '初始化失败', passwordInput);
+    } finally {
+      if (document.body.contains(button)) {
+        button.disabled = false;
+        button.textContent = '创建管理员并登录';
+      }
+    }
+  });
+}
+
 function renderLogin(app) {
   document.title = '登录 · ConfigDeck';
   app.innerHTML = `
@@ -444,8 +562,8 @@ function renderLogin(app) {
           <p class="form-error login-error" id="login-error" hidden></p>
         </form>
         <div class="login-hint">
-          <p>默认管理员账号为 <code>admin</code>。首次启动的密码已输出到服务端控制台，并保存在 <code>data/admin-password.txt</code>。</p>
-          <p>也可以通过 <code>ADMIN_PASSWORD</code> 环境变量指定密码。</p>
+          <p>管理员账号和密码在首次部署时由您自行设置。</p>
+          <p>忘记密码时，可通过 <code>ADMIN_PASSWORD</code> 环境变量重置。</p>
         </div>
       </div>
       <div class="login-foot">ConfigDeck v${escapeHtml(version)} · 自托管配置中心</div>
@@ -474,25 +592,7 @@ function renderLogin(app) {
     button.textContent = '验证中…';
     try {
       await api.login(username, password);
-      state.me = await api.me();
-      version = state.me.version || version;
-
-      // Sub-Store 是主界面：登录后直接进入，不再停留在 ConfigDeck 外壳。
-      if (!embeddedInSubStore) {
-        try {
-          const status = await api.embedStatus();
-          if (status && status.configured && status.url) {
-            window.location.replace(buildSubStoreEntryUrl(status.url));
-            return;
-          }
-        } catch {
-          /* 未配置或暂时不可用时继续进入工作台 */
-        }
-      }
-
-      await ensureGlobals(true);
-      history.replaceState(null, '', '#/');
-      render();
+      await enterAfterAuth();
     } catch (err) {
       errorEl.hidden = false;
       errorEl.textContent = err.message || '登录失败';

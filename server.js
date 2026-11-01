@@ -15,6 +15,7 @@ import {
 import {
   isInitialized,
   ensureAdminPassword,
+  initializeAdmin,
   createSession,
   getSession,
   destroySession,
@@ -73,7 +74,7 @@ import { runAiChat, testAiConnection } from './src/ai.js';
 import { HttpError } from './src/errors.js';
 import { safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -294,6 +295,31 @@ function getConfigSnippet(resource) {
 /* ------------------------------------------------------------------ */
 /* API 处理函数                                                        */
 /* ------------------------------------------------------------------ */
+
+async function handleSetup(req, res) {
+  if (isInitialized()) throw new HttpError(409, '服务已初始化，请直接登录');
+  const body = await readJson(req);
+  const username = String(body.username || '').trim();
+  const password = String(body.password || '');
+  if (!isValidAdminUsername(username)) {
+    throw new HttpError(400, '账号需要 3 到 32 个字符，且不能包含空格');
+  }
+  if (password.length < 6) {
+    throw new HttpError(400, '密码至少需要 6 个字符');
+  }
+  if (password.length > 128) {
+    throw new HttpError(400, '密码不能超过 128 个字符');
+  }
+
+  const created = await initializeAdmin(username, password);
+  if (!created) throw new HttpError(409, '服务已初始化，请直接登录');
+
+  const ip = clientIp(req);
+  clearLoginFailures(ip);
+  const token = createSession();
+  setSessionCookie(req, res, token);
+  sendJson(res, 201, { ok: true, username });
+}
 
 async function handleLogin(req, res) {
   const body = await readJson(req);
@@ -558,6 +584,7 @@ async function handleEmbedStatus(req, res) {
 /* ------------------------------------------------------------------ */
 
 const apiRoutes = [
+  { method: 'POST', path: '/api/auth/setup', auth: false, handler: handleSetup },
   { method: 'POST', path: '/api/auth/login', auth: false, handler: handleLogin },
   { method: 'POST', path: '/api/auth/logout', auth: false, handler: handleLogout },
   { method: 'GET', path: '/api/auth/me', auth: false, handler: handleMe },

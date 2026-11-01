@@ -24,9 +24,9 @@ export function isInitialized() {
 }
 
 /**
- * 启动时保证存在管理员密码：
+ * 启动时检查管理员凭据：
  * - 设置了 ADMIN_PASSWORD 环境变量：每次启动同步（可用于找回密码）
- * - 从未初始化：生成随机密码，写入 data/admin-password.txt 并打印
+ * - 从未初始化：不生成随机密码，等待用户在首次部署页面自行设置账号和密码
  */
 export async function ensureAdminPassword(log = console.log) {
   let hash = getSetting('password_hash');
@@ -41,20 +41,30 @@ export async function ensureAdminPassword(log = console.log) {
   }
 
   if (!hash) {
-    const password = randomToken(9);
-    setSetting('password_hash', await hashPassword(password));
-    const file = path.join(DATA_DIR, 'admin-password.txt');
-    fs.writeFileSync(
-      file,
-      `ConfigDeck 初始管理员密码：${password}\n请登录后在「设置」中修改密码，然后删除此文件。\n`,
-      { mode: 0o600 }
-    );
     log('========================================================');
-    log('  首次启动，已生成管理员密码：');
-    log(`  ${password}`);
-    log(`  已写入 ${file}`);
-    log('  登录后请到「设置」修改密码。');
+    log('  首次部署尚未设置管理员账号');
+    log('  请打开 ConfigDeck 页面，按页面提示设置账号和密码。');
+    log('  也可以通过 ADMIN_PASSWORD 环境变量指定初始密码。');
     log('========================================================');
+  }
+}
+
+let initializing = false;
+
+/**
+ * 首次部署时用用户自选的账号和密码完成初始化。
+ * 仅在尚未初始化时可用，并发请求只会有一个成功。
+ */
+export async function initializeAdmin(username, password) {
+  if (isInitialized() || initializing) return false;
+  initializing = true;
+  try {
+    if (isInitialized()) return false;
+    setAdminUsername(username);
+    await setAdminPassword(password);
+    return true;
+  } finally {
+    initializing = false;
   }
 }
 

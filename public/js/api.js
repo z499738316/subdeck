@@ -50,6 +50,8 @@ async function request(path, options = {}) {
 
 export const api = {
   me: () => request('/api/auth/me'),
+  setup: (username, password) =>
+    request('/api/auth/setup', { method: 'POST', body: { username, password } }),
   login: (username, password) =>
     request('/api/auth/login', { method: 'POST', body: { username, password } }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),

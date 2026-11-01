@@ -47,18 +47,13 @@ Compose 会同时启动两个服务：
 | `configdeck` | 工作台、公开订阅、登录保护、嵌入代理、带扩展的 Sub-Store 前端 | `8787`、`8788` |
 | `substore` | 官方 `xream/sub-store` 镜像，仅提供后端 API，仅内部网络 | 不暴露 |
 
-首次构建会从 GitHub 拉取固定提交的 Sub-Store-Front-End，安装依赖并注入 ConfigDeck 扩展，因此需要能访问 GitHub 与 npm 源。首次启动会生成随机管理员密码，日志中会打印一行：
+首次构建会从 GitHub 拉取固定提交的 Sub-Store-Front-End，安装依赖并注入 ConfigDeck 扩展，因此需要能访问 GitHub 与 npm 源。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后直接登录并进入带扩展的 Sub-Store 界面，不再停留在 ConfigDeck 外壳：原有订阅、文件、同步、归档、我的菜单保持不变，侧栏下方新增「工作台」分组，点开资源列表、聚合配置、AI 助手或设置时 ConfigDeck 会在内容区打开，不会离开 Sub-Store。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。手机端使用底部 tabbar 的「工作台」入口。Sub-Store 首次启动需要拉取镜像，若嵌入页提示未连接，稍等片刻刷新即可。
 
-```
-  首次启动，已生成管理员密码：
-  xxxxxxxxxxxx
-```
-
-密码同时写入 `./data/admin-password.txt`。浏览器访问 `http://服务器IP:8787`，使用账号 `admin` 和该密码登录。登录成功后浏览器会直接进入带扩展的 Sub-Store 界面，不再停留在 ConfigDeck 外壳：原有订阅、文件、同步、归档、我的菜单保持不变，侧栏下方新增「工作台」分组，点开资源列表、聚合配置、AI 助手或设置时 ConfigDeck 会在内容区打开，不会离开 Sub-Store。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。手机端使用底部 tabbar 的「工作台」入口。Sub-Store 首次启动需要拉取镜像，若嵌入页提示未连接，稍等片刻刷新即可。
+> 初始化页面只在尚未设置管理员时出现。请在第一台设备上完成初始化，不要让未初始化的实例长期暴露在公网。
 
 已登录时再次访问 `8787` 会自动跳转到 Sub-Store；未登录直接访问 `8788` 会回到 `8787/#/login`，登录始终由 ConfigDeck 处理。
 
-也可以复制 `.env.example` 为 `.env`，取消注释并设置 `ADMIN_PASSWORD` 来指定初始密码：
+也可以复制 `.env.example` 为 `.env`，取消注释并设置 `ADMIN_PASSWORD`，直接指定初始密码并跳过初始化页面（此时账号默认为 `admin`）：
 
 ```bash
 cp .env.example .env
@@ -95,7 +90,7 @@ docker compose up -d configdeck
 npm start
 ```
 
-访问 `http://localhost:8787`，使用账号 `admin` 登录（首次密码见终端输出或 `data/admin-password.txt`）。登录后直接进入带扩展的 Sub-Store 界面。
+访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录。登录后直接进入带扩展的 Sub-Store 界面。
 
 开发时可使用 `npm run dev`，修改后端代码后自动重启。
 
@@ -400,7 +395,7 @@ EMBED_PUBLIC_URL=https://sub.example.com
 | --- | --- |
 | `configdeck.db` | 资源、聚合配置、设置、密码哈希、加密后的 AI Key |
 | `secret.key` | 用于解密 AI Key 的密钥 |
-| `admin-password.txt` | 首次生成的密码，修改密码后自动删除 |
+| `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
 
 Sub-Store 的数据（订阅、组合订阅、脚本等）保存在另一个挂载目录 `./substore-data`，与 ConfigDeck 数据库相互独立。
 
@@ -423,12 +418,12 @@ docker compose start
 docker compose up -d
 ```
 
-使用该密码登录，到「设置 → 管理员账号与密码」改成新密码，然后从 `.env` 中移除 `ADMIN_PASSWORD` 并再次 `docker compose up -d`。移除后重启不会覆盖新密码。管理员账号默认是 `admin`，也可以在同一面板中修改。
+使用该密码登录，到「设置 → 管理员账号与密码」改成新密码，然后从 `.env` 中移除 `ADMIN_PASSWORD` 并再次 `docker compose up -d`。移除后重启不会覆盖新密码。管理员账号默认为 `admin`（首次部署自定义的账号会继续保留），也可以在同一面板中修改。
 
 ## 安全建议
 
 - 使用 HTTPS，并只通过反向代理访问面板。
-- 在「设置 → 管理员账号与密码」中修改初始密码；`admin-password.txt` 用完即删（改密后会自动删除）。
+- 首次部署后尽快在初始化页面设置强密码；初始化完成前不要让实例长期暴露在公网。
 - 对包含敏感信息的公开资源开启访问密钥；订阅 token 可能出现在 URL 与日志中，优先使用 `X-Access-Token` 请求头。
 - Sub-Store 的 3000 / 3001 端口没有账号密码鉴权，必须保持只在 Compose 内部网络；对外只暴露经过 ConfigDeck 登录校验的 8788 嵌入端口。
 - 聚合配置同样可开启访问密钥；公开的 `/sub/<slug>.yaml` 会包含节点信息，未启用 token 时任何知道链接的人都能读取。

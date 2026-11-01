@@ -1,6 +1,6 @@
 {
   "name": "configdeck",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "ConfigDeck — 自托管配置工作台：Nikki/mihomo 规则集、影视仓源、Sub-Store 聚合与 AI 助手",
   "private": true,
   "type": "module",
