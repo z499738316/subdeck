@@ -3,6 +3,7 @@ import {
   findResourceById,
   isSubscriptionEnabled,
 } from './db.js';
+import { randomToken } from './crypto.js';
 import { HttpError } from './errors.js';
 import {
   BEHAVIORS,
@@ -30,11 +31,12 @@ import {
 /* 常量                                                                */
 /* ------------------------------------------------------------------ */
 
-export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox'];
+export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai'];
 
 export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'rules') return `/rules/${aggregate.slug}.list`;
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
+  if (aggregate?.kind === 'ai') return `/cc/${aggregate.slug}`;
   return `/sub/${aggregate?.slug || ''}.yaml`;
 }
 
@@ -258,6 +260,14 @@ export function rowToAggregate(row) {
       behavior: BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical',
       format: FORMATS.includes(config.format) ? config.format : 'text',
     };
+  } else if (kind === 'ai') {
+    config = {
+      modelIds: Array.isArray(config.modelIds)
+        ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        : [],
+      strategy: config.strategy === 'round_robin' ? 'round_robin' : 'random',
+      failover: config.failover !== false,
+    };
   }
   return {
     id: Number(row.id),
@@ -332,6 +342,26 @@ function aggregateStats(aggregate) {
       enabledSources: sources.filter((source) => source && source.enabled !== false).length,
       customResources: customResourceIds.length,
       enabledCustomResources,
+    };
+  }
+  if (aggregate.kind === 'ai') {
+    const modelIds = Array.isArray(aggregate.config?.modelIds) ? aggregate.config.modelIds : [];
+    let enabledModels = 0;
+    let readyModels = 0;
+    for (const id of modelIds) {
+      const resource = findResourceById(id);
+      if (!resource || resource.kind !== 'ai_model') continue;
+      if (resource.enabled) {
+        enabledModels += 1;
+        if (resource.ai?.auth === 'none' || resource.ai?.hasKey) readyModels += 1;
+      }
+    }
+    return {
+      models: modelIds.length,
+      enabledModels,
+      readyModels,
+      strategy: aggregate.config?.strategy === 'round_robin' ? 'round_robin' : 'random',
+      failover: aggregate.config?.failover !== false,
     };
   }
   return {
@@ -415,7 +445,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   const kind = String(existing ? existing.kind : (input.kind ?? 'substore'));
   const enabled =
     input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
-  const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  let accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
   const hidden =
     input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden);
   const collectionInput = String(input.collection ?? existing?.collection ?? '').trim();
@@ -560,6 +590,58 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     rulePolicies = {};
     options = {};
     collection = existing?.collection || '';
+  } else if (kind === 'ai') {
+    const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});
+    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+      errors.push('AI 聚合配置格式不正确');
+    }
+    const sourceConfig =
+      rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+    const rawModelIds = input.modelIds
+      ?? sourceConfig.modelIds
+      ?? (existing?.kind === 'ai' ? existing.config?.modelIds : []);
+    if (!Array.isArray(rawModelIds)) errors.push('AI 模型列表格式不正确');
+    const seenModels = new Set();
+    const modelIds = [];
+    for (const raw of Array.isArray(rawModelIds) ? rawModelIds : []) {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0 || seenModels.has(id)) continue;
+      seenModels.add(id);
+      const resource = findResourceById(id);
+      if (!resource) {
+        warnings.push(`AI 模型 #${id} 不存在，已忽略`);
+        continue;
+      }
+      if (resource.kind !== 'ai_model') {
+        warnings.push(`「${resource.name}」不是 AI 模型资源，已忽略`);
+        continue;
+      }
+      if (!resource.enabled) {
+        warnings.push(`「${resource.name}」已停用，暂不参与网关`);
+      } else if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
+        warnings.push(`「${resource.name}」还没有配置 API Key，请求时会跳过`);
+      }
+      modelIds.push(id);
+    }
+    if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
+
+    let strategy = String(sourceConfig.strategy ?? 'random');
+    if (strategy !== 'random' && strategy !== 'round_robin') {
+      if (sourceConfig.strategy !== undefined) warnings.push('切换策略不合法，已使用随机切换');
+      strategy = 'random';
+    }
+    const failover = sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
+
+    collection = '';
+    ruleIds = [];
+    rulePolicies = {};
+    options = {};
+    config = { modelIds, strategy, failover };
+    // 网关 token 与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
+    if (!accessToken) {
+      accessToken = randomToken(24);
+      warnings.push('AI 网关必须启用访问密钥，已自动生成');
+    }
   }
 
   return {
@@ -907,6 +989,48 @@ export async function previewAggregateConfig(input, baseUrl) {
   if (value.kind === 'tvbox') {
     const preview = await previewTvboxAggregate(value.config);
     return { kind: 'tvbox', ...preview, warnings: [...warnings, ...preview.warnings] };
+  }
+
+  if (value.kind === 'ai') {
+    const models = [];
+    for (const id of value.config.modelIds) {
+      const resource = findResourceById(id);
+      if (!resource || resource.kind !== 'ai_model') continue;
+      models.push({
+        id: resource.id,
+        name: resource.name,
+        model: resource.ai?.model || '',
+        protocol: resource.ai?.protocol || 'anthropic',
+        enabled: Boolean(resource.enabled),
+        hasKey: Boolean(resource.ai?.hasKey),
+        auth: resource.ai?.auth || 'x-api-key',
+      });
+    }
+    const gateway = `${String(baseUrl || '').replace(/\/+$/, '')}/cc/${value.slug}`;
+    return {
+      kind: 'ai',
+      content: JSON.stringify(
+        {
+          gateway,
+          strategy: value.config.strategy,
+          failover: value.config.failover,
+          models,
+        },
+        null,
+        2
+      ),
+      contentType: 'application/json; charset=utf-8',
+      stats: {
+        models: models.length,
+        enabledModels: models.filter((model) => model.enabled).length,
+        readyModels: models.filter(
+          (model) => model.enabled && (model.hasKey || model.auth === 'none')
+        ).length,
+        strategy: value.config.strategy,
+        failover: value.config.failover,
+      },
+      warnings,
+    };
   }
 
   const generated = await generateAggregateConfig(value);

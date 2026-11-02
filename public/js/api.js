@@ -67,6 +67,7 @@ export const api = {
   updateResource: (id, data) => request(`/api/resources/${id}`, { method: 'PUT', body: data }),
   deleteResource: (id) => request(`/api/resources/${id}`, { method: 'DELETE' }),
   duplicateResource: (id) => request(`/api/resources/${id}/duplicate`, { method: 'POST' }),
+  testAiModel: (data) => request('/api/ai/models/test', { method: 'POST', body: data }),
   previewTvbox: (data) => request('/api/tvbox/preview', { method: 'POST', body: data }),
 
   aggregates: () => request('/api/aggregates'),

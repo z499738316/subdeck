@@ -77,8 +77,16 @@ test('normalizeTvboxSpec 拒绝没有可用来源的空聚合', () => {
   assert.match(result.errors.join('\n'), /至少添加一个/);
 });
 
+test('远程源未填写名称时使用主机名', () => {
+  const result = normalizeTvboxSpec({
+    sources: [{ url: 'https://tv.example.com/config.json' }],
+  });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.value.sources[0].name, 'tv.example.com');
+});
+
 test('2423 AES 加密源可以解码并跳过整行注释', () => {
-  const plain = `// generated\n{"sites":[{"key":"k","name":"线路","api":"http://example.com/api"}]}`;
+  const plain = `// generated\n## json\n{"sites":[{"key":"k","name":"线路","api":"http://example.com/api"}]}`;
   const payload = encrypt2423(plain, 'testkey', 'abcdefghijklm');
   const decoded = decodeTvboxPayload(payload);
   assert.equal(decoded.kind, '2423');
@@ -231,6 +239,187 @@ test('多线路合并保留不同线路、合并真重复并给冲突 key 改名
   );
 });
 
+test('多仓索引会展开 TVBox 单资源，并使用 urls 中的 name 作为名称', async () => {
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value === 'https://1.1.1.1/dc/') {
+      return jsonResponse({
+        urls: [
+          { name: '单资源 A', url: './a.json' },
+          { name: '单资源 B', url: 'https://8.8.8.8/b.json' },
+        ],
+      });
+    }
+    if (value === 'https://1.1.1.1/dc/a.json') {
+      return jsonResponse({
+        spider: './jar/spider.jar',
+        sites: [{ key: 'a-site', name: 'A 线路', type: 3, api: 'csp_a' }],
+      });
+    }
+    if (value === 'https://8.8.8.8/b.json') {
+      return jsonResponse({
+        sites: [{ key: 'b-site', name: 'B 线路', type: 0, api: 'http://b.example/api' }],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: '多仓入口', url: 'https://1.1.1.1/dc/' }],
+  });
+
+  assert.equal(result.stats.configuredSources, 1);
+  assert.equal(result.stats.sources, 2);
+  assert.equal(result.stats.remoteSources, 2);
+  assert.equal(result.stats.multiRepoChildren, 2);
+  assert.deepEqual(
+    result.config.sites.map((site) => site.key).sort(),
+    ['a-site', 'b-site']
+  );
+  const byKey = Object.fromEntries(result.config.sites.map((site) => [site.key, site]));
+  assert.equal(byKey['a-site'].jar, 'https://1.1.1.1/dc/jar/spider.jar');
+  assert.deepEqual(
+    result.sources.map((source) => ({
+      name: source.name,
+      multiRepo: source.multiRepo,
+      parentName: source.parentName,
+    })),
+    [
+      { name: '单资源 A', multiRepo: true, parentName: '多仓入口' },
+      { name: '单资源 B', multiRepo: true, parentName: '多仓入口' },
+    ]
+  );
+});
+
+test('多仓中的单资源部分失败时保留其他资源并记录错误', async () => {
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value === 'https://1.1.1.1/root.json') {
+      return jsonResponse({
+        urls: [
+          { name: '可用单资源', url: 'https://1.1.1.1/good.json' },
+          { name: '失效单资源', url: 'https://8.8.8.8/bad.json' },
+        ],
+      });
+    }
+    if (value === 'https://1.1.1.1/good.json') {
+      return jsonResponse({
+        sites: [{ key: 'good', name: '可用线路', type: 0, api: 'http://good.example/api' }],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: '多仓', url: 'https://1.1.1.1/root.json' }],
+  });
+
+  assert.equal(result.stats.sites, 1);
+  assert.equal(result.stats.sourceErrors, 1);
+  assert.equal(result.criticalErrors.length, 0);
+  assert.equal(result.sourceErrors[0].name, '失效单资源');
+  assert.match(result.sourceErrors[0].message, /HTTP 404/);
+  assert.match(result.warnings.join('\n'), /失效单资源：源返回 HTTP 404/);
+});
+
+test('整个多仓没有任何可用子源时记为关键错误', async () => {
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value === 'https://1.1.1.1/root.json') {
+      return jsonResponse({
+        urls: [{ name: '失效单资源', url: 'https://1.1.1.1/missing.json' }],
+      });
+    }
+    if (value === 'https://8.8.8.8/good.json') {
+      return jsonResponse({
+        sites: [{ key: 'good', name: '可用线路', type: 0, api: 'http://good.example/api' }],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [
+      { name: '空多仓', url: 'https://1.1.1.1/root.json' },
+      { name: '可用源', url: 'https://8.8.8.8/good.json' },
+    ],
+  });
+
+  assert.equal(result.stats.sites, 1);
+  assert.equal(result.stats.sourceErrors, 1);
+  assert.equal(result.stats.criticalErrors, 1);
+  assert.equal(result.criticalErrors[0].name, '失效单资源');
+});
+
+test('多仓 urls 中的 url 必须是 TVBox 单资源地址', async () => {
+  let fetchCount = 0;
+  globalThis.fetch = async (url) => {
+    fetchCount += 1;
+    const value = String(url);
+    if (value === 'https://1.1.1.1/root.json') {
+      return jsonResponse({
+        urls: [
+          { name: '嵌套多仓', url: 'https://1.1.1.1/loop.json' },
+          { name: '正常单资源', url: 'https://1.1.1.1/leaf.json' },
+        ],
+      });
+    }
+    if (value === 'https://1.1.1.1/loop.json') {
+      return jsonResponse({
+        urls: [{ name: '回到入口', url: 'https://1.1.1.1/root.json' }],
+      });
+    }
+    if (value === 'https://1.1.1.1/leaf.json') {
+      return jsonResponse({
+        sites: [{ key: 'leaf', name: '正常线路', type: 0, api: 'http://leaf.example/api' }],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: '多仓入口', url: 'https://1.1.1.1/root.json' }],
+  });
+
+  assert.equal(fetchCount, 3);
+  assert.equal(result.stats.sites, 1);
+  assert.equal(result.stats.sourceErrors, 1);
+  assert.equal(result.sourceErrors[0].name, '嵌套多仓');
+  assert.match(result.sourceErrors[0].message, /单资源地址/);
+  assert.match(result.warnings.join('\n'), /单资源地址/);
+});
+
+test('重复的多仓单资源地址只抓取一次', async () => {
+  let fetchCount = 0;
+  globalThis.fetch = async (url) => {
+    fetchCount += 1;
+    const value = String(url);
+    if (value === 'https://1.1.1.1/root.json') {
+      return jsonResponse({
+        urls: [
+          { name: '单资源', url: 'https://1.1.1.1/leaf.json' },
+          { name: '重复单资源', url: 'https://1.1.1.1/leaf.json' },
+        ],
+      });
+    }
+    if (value === 'https://1.1.1.1/leaf.json') {
+      return jsonResponse({
+        sites: [{ key: 'leaf', name: '正常线路', type: 0, api: 'http://leaf.example/api' }],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: '多仓入口', url: 'https://1.1.1.1/root.json' }],
+  });
+
+  assert.equal(fetchCount, 2);
+  assert.equal(result.stats.sites, 1);
+  assert.equal(result.stats.sourceErrors, 0);
+  assert.match(result.warnings.join('\n'), /地址重复/);
+});
+
 test('内联 custom 与远程源一起参与合并', async () => {
   globalThis.fetch = async (url) => {
     assert.match(String(url), /remote\.json/);
@@ -279,4 +468,18 @@ test('更新资源时忽略传入的 kind，仍按已有类型校验', () => {
 
   assert.equal(result.value.kind, 'tvbox_json');
   assert.match(result.errors.join('\n'), /JSON 解析失败/);
+});
+
+test('多仓索引不能保存为单个 TVBox 资源', () => {
+  const result = normalizeResourceInput({
+    name: '多仓索引',
+    slug: 'multi-repo-resource',
+    kind: 'tvbox_json',
+    content: JSON.stringify({
+      urls: [{ name: '单资源', url: 'https://example.com/tvbox.json' }],
+    }),
+    enabled: true,
+  });
+
+  assert.match(result.errors.join('\n'), /TVBox 聚合/);
 });

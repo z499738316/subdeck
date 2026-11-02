@@ -153,7 +153,7 @@ export async function buildTvboxAggregateBody(aggregate, { force = false } = {})
     task = (async () => {
       const result = await buildTvboxConfig(spec.value, { resolveResource: findResourceById });
 
-      if (result.sourceErrors.length && force) {
+      if (result.criticalErrors.length && force) {
         throw new HttpError(502, `部分 TVBox 源加载失败：${errorSummary(result.sourceErrors)}`, {
           sourceErrors: result.sourceErrors,
           warnings: result.warnings,
@@ -163,7 +163,11 @@ export async function buildTvboxAggregateBody(aggregate, { force = false } = {})
       const previous = readCache(aggregate.id);
       const stillCurrent = currentAggregateRevision(aggregate.id) === aggregate.revision;
 
-      if (result.sourceErrors.length && previous?.content && previous.signature === signature) {
+      if (
+        result.criticalErrors.length &&
+        previous?.content &&
+        previous.signature === signature
+      ) {
         if (stillCurrent) markCacheError(aggregate.id, errorSummary(result.sourceErrors));
         const entry = staleEntry(
           previous,

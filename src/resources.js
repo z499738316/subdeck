@@ -1,6 +1,9 @@
+import net from 'node:net';
 import { findResourceBySlug } from './db.js';
+import { HttpError } from './errors.js';
+import { isBlockedHostname, isPrivateIp } from './tvbox.js';
 
-export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw'];
+export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw', 'ai_model'];
 
 export const KIND_INFO = {
   mihomo_rules: {
@@ -23,6 +26,33 @@ export const KIND_INFO = {
     theme: 'raw',
     ext: 'txt',
     publicPath: (r) => `/raw/${r.slug}.txt`,
+  },
+  ai_model: {
+    label: 'AI 模型',
+    short: 'AI 模型',
+    theme: 'ai',
+    ext: 'json',
+    // AI 模型资源本身不对外提供内容，只作为 AI 聚合的上游。
+    publicPath: () => '',
+  },
+};
+
+export const AI_PROTOCOLS = ['anthropic', 'openai'];
+export const AI_AUTH_MODES = ['x-api-key', 'bearer', 'none'];
+export const AI_MAX_KEY_LENGTH = 4096;
+
+export const AI_PROTOCOL_INFO = {
+  anthropic: {
+    label: 'Anthropic Messages',
+    short: 'Anthropic',
+    defaultAuth: 'x-api-key',
+    baseHint: 'https://api.anthropic.com',
+  },
+  openai: {
+    label: 'OpenAI Chat Completions',
+    short: 'OpenAI',
+    defaultAuth: 'bearer',
+    baseHint: 'https://api.openai.com/v1',
   },
 };
 
@@ -52,6 +82,122 @@ export function normalizeSourceInterval(value, fallback = SOURCE_SYNC_DEFAULT_IN
   return Math.round(Math.min(SOURCE_SYNC_MAX_INTERVAL, Math.max(SOURCE_SYNC_MIN_INTERVAL, n)));
 }
 
+/** 归一化 AI 上游接口地址；缺少协议时补 https://，去掉末尾斜杠与 hash。 */
+export function normalizeAiBaseUrl(value) {
+  let raw = String(value ?? '').trim();
+  if (!raw) return { error: '接口地址不能为空' };
+  if (raw.length > 2048) return { error: '接口地址不能超过 2048 个字符' };
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw)) raw = `https://${raw}`;
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { error: '接口地址不是合法的 URL' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { error: '接口地址只支持 http/https' };
+  }
+  if (parsed.username || parsed.password) {
+    return { error: '接口地址不能包含账号密码' };
+  }
+  if (!parsed.hostname) return { error: '接口地址缺少域名' };
+
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+  let normalized = parsed.toString();
+  if (!parsed.pathname && !parsed.search) normalized = normalized.replace(/\/$/, '');
+  return { value: normalized, parsed };
+}
+
+/**
+ * 校验单个 AI 模型上游的配置。
+ * apiKey 为 undefined 表示“保留已保存的密钥”；clearKey 为 true 表示显式清除。
+ */
+export function normalizeAiModelConfig(input = {}, existingAi = null, { requireKey = true } = {}) {
+  const errors = [];
+  const warnings = [];
+  const raw = input && typeof input === 'object' ? input : {};
+
+  const protocol = String(raw.protocol ?? existingAi?.protocol ?? 'anthropic').trim();
+  if (!AI_PROTOCOLS.includes(protocol)) errors.push('未知的上游协议');
+
+  const baseResult = normalizeAiBaseUrl(raw.baseUrl ?? existingAi?.baseUrl ?? '');
+  if (baseResult.error) {
+    errors.push(baseResult.error);
+  }
+
+  const model = String(raw.model ?? existingAi?.model ?? '').trim();
+  if (!model) {
+    errors.push('模型名称不能为空');
+  } else if (model.length > 200) {
+    errors.push('模型名称不能超过 200 个字符');
+  } else if (/[\u0000-\u001f\u007f]/.test(model)) {
+    errors.push('模型名称不能包含换行或控制字符');
+  }
+
+  let auth = String(raw.auth ?? existingAi?.auth ?? AI_PROTOCOL_INFO[protocol]?.defaultAuth ?? 'x-api-key').trim();
+  if (!AI_AUTH_MODES.includes(auth)) {
+    errors.push('未知的鉴权方式');
+    auth = AI_PROTOCOL_INFO[protocol]?.defaultAuth || 'x-api-key';
+  }
+
+  const allowPrivate = raw.allowPrivate === undefined
+    ? Boolean(existingAi?.allowPrivate)
+    : Boolean(raw.allowPrivate);
+  const existingHasKey = Boolean(existingAi?.hasKey);
+  const clearKey = Boolean(raw.clearKey);
+  const submittedKey = String(raw.apiKey ?? '').trim();
+
+  if (clearKey && submittedKey) {
+    errors.push('不能同时保存并清除 API Key');
+  }
+  if (submittedKey.length > AI_MAX_KEY_LENGTH) {
+    errors.push(`API Key 不能超过 ${AI_MAX_KEY_LENGTH} 个字符`);
+  } else if (/\s/.test(submittedKey)) {
+    errors.push('API Key 不能包含空白字符');
+  }
+
+  let apiKey;
+  if (auth === 'none') {
+    if (submittedKey && !clearKey) {
+      warnings.push('鉴权方式为「不鉴权」，填写的 API Key 不会被使用');
+    }
+  } else if (clearKey) {
+    errors.push('清除 API Key 前请先把鉴权方式改为「不鉴权」');
+  } else if (submittedKey) {
+    apiKey = submittedKey;
+  } else if (!existingHasKey && requireKey) {
+    errors.push('请填写 API Key，或把鉴权方式改为「不鉴权」');
+  }
+
+  if (baseResult.parsed && !allowPrivate) {
+    const host = baseResult.parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (
+      isBlockedHostname(host) ||
+      (net.isIP(host) > 0 && isPrivateIp(host))
+    ) {
+      warnings.push(
+        '接口地址指向本机或局域网；如需连接 Ollama、LM Studio 等服务，请开启「允许访问本机与局域网」'
+      );
+    }
+  }
+
+  return {
+    errors,
+    warnings,
+    value: {
+      protocol,
+      baseUrl: baseResult.value || '',
+      model,
+      auth,
+      allowPrivate,
+      apiKey,
+      clearKey,
+    },
+  };
+}
+
 /** 归一化并校验用户提交的资源字段；返回 { errors, warnings, value }。 */
 export function normalizeResourceInput(input, existing = null) {
   const errors = [];
@@ -77,26 +223,45 @@ export function normalizeResourceInput(input, existing = null) {
   let format = String(input.format ?? existing?.format ?? 'text');
   if (!FORMATS.includes(format)) format = 'text';
 
-  const interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
+  let interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
   const description = String(input.description ?? existing?.description ?? '').slice(0, 500);
   let content = String(input.content ?? existing?.content ?? '');
-  const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
-  const sourceUrl = String(input.sourceUrl ?? existing?.sourceUrl ?? '').trim();
-  const sourceAutoUpdate =
+  let accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  let sourceUrl = String(input.sourceUrl ?? existing?.sourceUrl ?? '').trim();
+  let sourceAutoUpdate =
     input.sourceAutoUpdate === undefined
       ? existing
         ? existing.sourceAutoUpdate !== false
         : true
       : Boolean(input.sourceAutoUpdate);
-  const sourceInterval = normalizeSourceInterval(
+  let sourceInterval = normalizeSourceInterval(
     input.sourceInterval ?? existing?.sourceInterval ?? SOURCE_SYNC_DEFAULT_INTERVAL
   );
   const enabled = input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
 
-  if (accessToken && accessToken.length < 6) {
+  let ai = null;
+  if (kind === 'ai_model') {
+    // AI 模型资源是一份上游连接配置，不保存文本内容、来源链接或访问密钥。
+    content = '';
+    sourceUrl = '';
+    sourceAutoUpdate = false;
+    sourceInterval = SOURCE_SYNC_DEFAULT_INTERVAL;
+    accessToken = '';
+    behavior = 'classical';
+    format = 'text';
+    interval = 86400;
+    const aiResult = normalizeAiModelConfig(input.ai, existing?.ai, {
+      requireKey: !existing?.ai?.hasKey,
+    });
+    errors.push(...aiResult.errors);
+    warnings.push(...aiResult.warnings);
+    ai = aiResult.value;
+  }
+
+  if (kind !== 'ai_model' && accessToken && accessToken.length < 6) {
     errors.push('访问密钥至少需要 6 个字符');
   }
-  if (sourceUrl) {
+  if (kind !== 'ai_model' && sourceUrl) {
     if (sourceUrl.length > 2048) {
       errors.push('来源链接不能超过 2048 个字符');
     } else {
@@ -116,7 +281,7 @@ export function normalizeResourceInput(input, existing = null) {
       }
     }
   }
-  if (content.length > 4 * 1024 * 1024) {
+  if (kind !== 'ai_model' && content.length > 4 * 1024 * 1024) {
     errors.push('内容不能超过 4 MB');
   }
 
@@ -125,6 +290,8 @@ export function normalizeResourceInput(input, existing = null) {
       const parsed = JSON.parse(content);
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         errors.push('TVBox 配置必须是一个 JSON 对象');
+      } else if (Array.isArray(parsed.urls) && parsed.urls.length) {
+        errors.push('TVBox 多仓（urls）请使用 TVBox 聚合，不要保存为单个 TVBox 资源');
       } else {
         if (parsed.sites !== undefined && !Array.isArray(parsed.sites)) {
           errors.push('sites 字段必须是数组');
@@ -186,6 +353,7 @@ export function normalizeResourceInput(input, existing = null) {
       sourceInterval,
       accessToken,
       enabled,
+      ai,
     },
   };
 }
@@ -211,6 +379,17 @@ export function computeStats(resource) {
     lives: 0,
   };
 
+  if (resource.kind === 'ai_model') {
+    const ai = resource.ai || {};
+    return {
+      ...stats,
+      entries: 1,
+      protocol: ai.protocol || 'anthropic',
+      model: ai.model || '',
+      hasKey: Boolean(ai.hasKey),
+    };
+  }
+
   if (resource.kind === 'mihomo_rules') {
     stats.entries = lines.filter(isRuleLine).length;
   } else if (resource.kind === 'tvbox_json') {
@@ -231,6 +410,10 @@ export function computeStats(resource) {
 
 /** 生成对外发布的内容，按 kind / format 转换。 */
 export function renderPublicContent(resource) {
+  if (resource.kind === 'ai_model') {
+    throw new HttpError(404, 'AI 模型资源不提供公开内容');
+  }
+
   if (resource.kind === 'mihomo_rules') {
     if (resource.format === 'yaml') {
       const rules = splitLines(resource.content)
@@ -282,6 +465,13 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
   ];
   if (resource.kind === 'mihomo_rules') {
     meta.push(`behavior：${resource.behavior}`, `输出格式：${resource.format}`);
+  }
+  if (resource.kind === 'ai_model' && resource.ai) {
+    meta.push(
+      `上游协议：${AI_PROTOCOL_INFO[resource.ai.protocol]?.label || resource.ai.protocol}`,
+      `模型：${resource.ai.model || '未填写'}`,
+      `接口地址：${resource.ai.baseUrl || '未填写'}`
+    );
   }
   let body = content ?? resource.content ?? '';
   let truncated = false;

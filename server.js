@@ -6,6 +6,7 @@ import {
   db,
   findResourceById,
   findResourceBySlug,
+  findResourceRowById,
   listResourceRows,
   insertResource,
   updateResource,
@@ -39,6 +40,7 @@ import {
 } from './src/settings.js';
 import {
   KIND_INFO,
+  normalizeAiModelConfig,
   normalizeResourceInput,
   computeStats,
   renderPublicContent,
@@ -87,15 +89,25 @@ import {
   getEmbeddedSubStoreStatus,
 } from './src/substore-embedded.js';
 import { runAiChat, testAiConnection } from './src/ai.js';
+import {
+  AiUpstreamError,
+  handleMessagesRequest,
+  sendAnthropicError,
+  sendCountTokens,
+  sendGatewayInfo,
+  sendModels,
+  testAiUpstream,
+} from './src/ai-gateway.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
-import { safeEqual, sha1 } from './src/crypto.js';
+import { encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.9.12';
+const VERSION = '1.10.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
+const AI_BODY_LIMIT = 32 * 1024 * 1024;
 const COOKIE_DOMAIN = String(process.env.COOKIE_DOMAIN || '').trim();
 
 /* ------------------------------------------------------------------ */
@@ -226,12 +238,12 @@ function publicBaseFor(req) {
   return `${isSecure(req) ? 'https' : 'http'}://${req.headers.host || 'localhost'}`;
 }
 
-async function readJson(req) {
+async function readJson(req, limit = BODY_LIMIT) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > BODY_LIMIT) throw new HttpError(413, '请求体过大');
+    if (size > limit) throw new HttpError(413, '请求体过大');
     chunks.push(chunk);
   }
   if (!size) return {};
@@ -244,9 +256,10 @@ async function readJson(req) {
 
 function serializeResource(resource, { includeContent = true } = {}) {
   const { content, ...rest } = resource;
+  const kindInfo = KIND_INFO[resource.kind];
   const out = {
     ...rest,
-    publicPath: KIND_INFO[resource.kind]?.publicPath(resource) || `/raw/${resource.slug}.txt`,
+    publicPath: kindInfo ? kindInfo.publicPath(resource) : `/raw/${resource.slug}.txt`,
     stats: computeStats(resource),
   };
   if (includeContent) out.content = content;
@@ -365,6 +378,7 @@ async function handleCreateResource(req, res) {
   const body = await readJson(req);
   const { errors, warnings, value } = normalizeResourceInput(body);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
   assertResourceSlugAvailable(value.slug, value.kind);
   const created = insertResource(value);
   sendJson(res, 201, { resource: serializeResource(created), warnings });
@@ -393,6 +407,17 @@ async function handleUpdateResource(req, res, { params }) {
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
   assertResourceSlugAvailable(value.slug, value.kind, existing.id);
 
+  if (value.ai) {
+    const existingRow = findResourceRowById(existing.id);
+    if (value.ai.clearKey) {
+      value.aiKeyCipher = '';
+    } else if (value.ai.apiKey) {
+      value.aiKeyCipher = encryptSecret(value.ai.apiKey);
+    } else {
+      value.aiKeyCipher = existingRow?.ai_key || '';
+    }
+  }
+
   const updated = updateResource(existing.id, value, {
     // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
     resetSourceSync: value.sourceUrl !== existing.sourceUrl,
@@ -410,10 +435,12 @@ async function handleDeleteResource(req, res, { params }) {
 async function handleDuplicateResource(req, res, { params }) {
   const existing = findResourceById(params[0]);
   if (!existing) throw new HttpError(404, '资源不存在');
+  const existingRow = findResourceRowById(existing.id);
   const copy = {
     ...existing,
     slug: uniqueSlug(`${existing.slug}-copy`),
     name: `${existing.name} 副本`,
+    aiKeyCipher: existingRow?.ai_key || '',
   };
   const created = insertResource(copy);
   sendJson(res, 201, { resource: serializeResource(created) });
@@ -442,6 +469,23 @@ async function handleUpdateSettings(req, res) {
 async function handleTestAi(req, res) {
   const result = await testAiConnection();
   sendJson(res, 200, result);
+}
+
+async function handleTestAiModel(req, res) {
+  const body = await readJson(req);
+  let resource = null;
+  if (body.resourceId !== undefined && body.resourceId !== null && body.resourceId !== '') {
+    resource = findResourceById(body.resourceId);
+    if (!resource) throw new HttpError(404, 'AI 模型不存在');
+    if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
+  }
+  const aiInput = body.ai && typeof body.ai === 'object' ? body.ai : {};
+  const { errors, warnings, value } = normalizeAiModelConfig(aiInput, resource?.ai, {
+    requireKey: !resource?.ai?.hasKey,
+  });
+  if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  const result = await testAiUpstream({ resource, ai: value, apiKey: value.apiKey });
+  sendJson(res, 200, { result, warnings });
 }
 
 async function handleChangePassword(req, res) {
@@ -708,6 +752,7 @@ const apiRoutes = [
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
   { method: 'POST', path: /^\/api\/resources\/(\d+)\/duplicate$/, auth: true, handler: handleDuplicateResource },
   { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: handlePreviewTvbox },
+  { method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel },
   { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
   { method: 'POST', path: '/api/aggregates', auth: true, handler: handleCreateAggregate },
   { method: 'POST', path: '/api/aggregates/preview', auth: true, handler: handlePreviewAggregate },
@@ -929,6 +974,149 @@ async function sendTvboxAggregateContent(req, res, aggregate) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* AI 网关（公开，使用聚合自己的访问密钥）                              */
+/* ------------------------------------------------------------------ */
+
+const AI_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers':
+    'Content-Type, x-api-key, authorization, anthropic-version, anthropic-beta, x-access-token',
+  'Access-Control-Max-Age': '86400',
+};
+
+function aiGatewayToken(req, query) {
+  const xApiKey = req.headers['x-api-key'];
+  if (xApiKey) return String(xApiKey).trim();
+  const authorization = String(req.headers.authorization || '');
+  if (/^Bearer\s+/i.test(authorization)) {
+    return authorization.replace(/^Bearer\s+/i, '').trim();
+  }
+  const xAccessToken = req.headers['x-access-token'];
+  if (xAccessToken) return String(xAccessToken).trim();
+  return String(query.get('token') || '').trim();
+}
+
+async function handleAiGateway(req, res, pathname, query) {
+  if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
+
+  for (const [key, value] of Object.entries(AI_CORS_HEADERS)) res.setHeader(key, value);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
+
+  const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);
+  if (!match) {
+    sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+    return true;
+  }
+  const slug = match[1];
+  let rest = match[2] || '';
+  if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
+
+  const aggregate = findAggregateBySlugAndKind(slug, 'ai');
+  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
+    sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+    return true;
+  }
+
+  const provided = aiGatewayToken(req, query);
+  if (!provided || !safeEqual(aggregate.accessToken, provided)) {
+    sendAnthropicError(res, 401, '无效的网关访问密钥', {
+      ...AI_CORS_HEADERS,
+      'WWW-Authenticate': 'Bearer',
+    });
+    return true;
+  }
+
+  if (!rest) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendAnthropicError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'GET, HEAD',
+      });
+      return true;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end();
+      return true;
+    }
+    sendGatewayInfo(res, aggregate);
+    return true;
+  }
+
+  if (rest === '/v1/models') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendAnthropicError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'GET, HEAD',
+      });
+      return true;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end();
+      return true;
+    }
+    sendModels(res, aggregate);
+    return true;
+  }
+
+  if (rest === '/v1/messages' || rest === '/v1/messages/count_tokens') {
+    if (req.method !== 'POST') {
+      sendAnthropicError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'POST, OPTIONS',
+      });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJson(req, AI_BODY_LIMIT);
+    } catch (err) {
+      sendAnthropicError(
+        res,
+        err instanceof HttpError ? err.status : 400,
+        err.message || '请求体不合法',
+        AI_CORS_HEADERS
+      );
+      return true;
+    }
+    if (rest.endsWith('/count_tokens')) {
+      sendCountTokens(res, body);
+      return true;
+    }
+
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    try {
+      await handleMessagesRequest({
+        res,
+        aggregate,
+        body,
+        clientHeaders: req.headers,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return true;
+      if (err instanceof AiUpstreamError || err instanceof HttpError) {
+        sendAnthropicError(res, err.status, err.message, AI_CORS_HEADERS);
+      } else {
+        console.error('[ai-gateway] 请求失败:', err.message);
+        sendAnthropicError(res, 500, '网关内部错误', AI_CORS_HEADERS);
+      }
+    }
+    return true;
+  }
+
+  sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+  return true;
+}
+
 async function handlePublic(req, res, pathname, query) {
   let match;
   let expectedKind;
@@ -1080,18 +1268,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 2. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。
+    // 2. AI 模型网关：公开地址，使用聚合自己的访问密钥；支持 POST / OPTIONS。
+    if (pathname === '/cc' || pathname.startsWith('/cc/')) {
+      if (await handleAiGateway(req, res, pathname, url.searchParams)) return;
+    }
+
+    // 3. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (await handlePublic(req, res, pathname, url.searchParams)) return;
     }
 
-    // 3. 工作台 API（登录保护）。
+    // 4. 工作台 API（登录保护）。
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       await handleApi(req, res, pathname);
       return;
     }
 
-    // 4. 单入口工作台：登录页与全部管理页面都由同一套静态资源提供。
+    // 5. 单入口工作台：登录页与全部管理页面都由同一套静态资源提供。
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (serveStatic(req, res, pathname)) return;
     }

@@ -118,6 +118,13 @@ ensureColumn('resources', 'source_interval', 'INTEGER NOT NULL DEFAULT 21600');
 ensureColumn('resources', 'source_synced_at', 'TEXT');
 ensureColumn('resources', 'source_checked_at', 'TEXT');
 ensureColumn('resources', 'source_error', "TEXT NOT NULL DEFAULT ''");
+/* AI 模型资源：单模型上游配置，密钥单独使用 AES-256-GCM 加密存储。 */
+ensureColumn('resources', 'ai_protocol', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_base_url', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_model', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_auth', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_key', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_allow_private', 'INTEGER NOT NULL DEFAULT 0');
 
 /*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
@@ -282,6 +289,16 @@ export function setSetting(key, value) {
 
 export function rowToResource(row) {
   if (!row) return null;
+  const ai = row.kind === 'ai_model'
+    ? {
+        protocol: row.ai_protocol || 'anthropic',
+        baseUrl: row.ai_base_url || '',
+        model: row.ai_model || '',
+        auth: row.ai_auth || 'x-api-key',
+        allowPrivate: Boolean(row.ai_allow_private),
+        hasKey: Boolean(row.ai_key),
+      }
+    : null;
   return {
     id: Number(row.id),
     slug: row.slug,
@@ -298,6 +315,7 @@ export function rowToResource(row) {
     sourceSyncedAt: row.source_synced_at || '',
     sourceCheckedAt: row.source_checked_at || '',
     sourceError: row.source_error || '',
+    ai,
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
     revision: Number(row.revision),
@@ -309,12 +327,16 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
 export function findResourceById(id) {
   return rowToResource(db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id)));
+}
+
+export function findResourceRowById(id) {
+  return db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id));
 }
 
 export function findResourceBySlug(slug) {
@@ -324,13 +346,15 @@ export function findResourceBySlug(slug) {
 export function insertResource(resource) {
   const now = new Date().toISOString();
   const sourceUrl = resource.sourceUrl || '';
+  const ai = resource.ai || {};
   const result = db
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
+         ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
          access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -346,6 +370,12 @@ export function insertResource(resource) {
       Number(resource.sourceInterval) || 21600,
       sourceUrl ? now : null,
       sourceUrl ? now : null,
+      ai.protocol || '',
+      ai.baseUrl || '',
+      ai.model || '',
+      ai.auth || '',
+      resource.aiKeyCipher || '',
+      ai.allowPrivate ? 1 : 0,
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -362,10 +392,20 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
        WHERE id = ?`
     ).run(Number(id));
   }
+  /*
+   * AI 密钥列只在显式传入 aiKeyCipher 时改写。普通保存（例如切换启停）
+   * 不会把已保存的密钥清空；需要清除时应传 null。
+   */
+  const ai = resource.ai || {};
+  let aiKeyCipher = resource.aiKeyCipher;
+  if (aiKeyCipher === undefined) {
+    aiKeyCipher = db.prepare('SELECT ai_key FROM resources WHERE id = ?').get(Number(id))?.ai_key || '';
+  }
   db.prepare(
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
+      ai_protocol = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?, ai_allow_private = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -381,6 +421,12 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     resource.sourceUrl || '',
     resource.sourceAutoUpdate === false ? 0 : 1,
     Number(resource.sourceInterval) || 21600,
+    ai.protocol || '',
+    ai.baseUrl || '',
+    ai.model || '',
+    ai.auth || '',
+    aiKeyCipher || '',
+    ai.allowPrivate ? 1 : 0,
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,

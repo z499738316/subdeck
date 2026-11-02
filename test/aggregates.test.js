@@ -75,6 +75,33 @@ function addTvboxResource(overrides = {}) {
   });
 }
 
+function addAiResource(overrides = {}) {
+  slugCounter += 1;
+  const { ai: aiOverrides, ...rest } = overrides;
+  return insertResource({
+    slug: `ai-${slugCounter}`,
+    name: `AI 模型 ${slugCounter}`,
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    accessToken: '',
+    enabled: true,
+    aiKeyCipher: 'v1.test.encrypted',
+    ai: {
+      protocol: 'anthropic',
+      baseUrl: 'https://api.example.com',
+      model: 'claude-sonnet-4-5',
+      auth: 'x-api-key',
+      allowPrivate: false,
+      ...aiOverrides,
+    },
+    ...rest,
+  });
+}
+
 function jsonResponse(value) {
   return new Response(JSON.stringify(value), {
     status: 200,
@@ -82,13 +109,14 @@ function jsonResponse(value) {
   });
 }
 
-test('三种聚合类型使用各自的公开路径', () => {
+test('四种聚合类型使用各自的公开路径', () => {
   assert.equal(aggregatePublicPath({ kind: 'substore', slug: 'sub-a' }), '/sub/sub-a.yaml');
   assert.equal(aggregatePublicPath({ kind: 'rules', slug: 'rules-a' }), '/rules/rules-a.list');
   assert.equal(aggregatePublicPath({ kind: 'tvbox', slug: 'tvbox-a' }), '/tvbox/tvbox-a.json');
+  assert.equal(aggregatePublicPath({ kind: 'ai', slug: 'ai-a' }), '/cc/ai-a');
 });
 
-test('normalizeAggregateInput 校验三种聚合类型', () => {
+test('normalizeAggregateInput 校验四种聚合类型', () => {
   const rule = addRuleResource({ name: '启用规则' });
   const disabledRule = addRuleResource({ name: '停用规则', enabled: false });
   const domainRule = addRuleResource({ name: '域名规则', behavior: 'domain' });
@@ -299,6 +327,122 @@ test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', (
     () => buildRulesAggregateContent({ ...aggregate, ruleIds: [] }),
     (err) => err instanceof HttpError && err.status === 502
   );
+});
+
+test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥', () => {
+  const enabled = addAiResource({ name: '主模型' });
+  const disabled = addAiResource({ name: '停用模型', enabled: false });
+  const noKey = addAiResource({ name: '无密钥模型', aiKeyCipher: '' });
+  const rule = addRuleResource({ name: '非 AI 资源' });
+
+  const result = normalizeAggregateInput({
+    name: 'AI 网关',
+    slug: 'ai-gateway',
+    kind: 'ai',
+    config: {
+      modelIds: [enabled.id, disabled.id, noKey.id, rule.id, 999999, enabled.id],
+      strategy: 'round_robin',
+      failover: false,
+    },
+  });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.value.kind, 'ai');
+  assert.deepEqual(result.value.config.modelIds, [enabled.id, disabled.id, noKey.id]);
+  assert.equal(result.value.config.strategy, 'round_robin');
+  assert.equal(result.value.config.failover, false);
+  assert.deepEqual(result.value.ruleIds, []);
+  assert.deepEqual(result.value.options, {});
+  assert.ok(result.value.accessToken.length >= 24);
+  assert.match(result.warnings.join('\n'), /停用模型」已停用/);
+  assert.match(result.warnings.join('\n'), /无密钥模型」还没有配置 API Key/);
+  assert.match(result.warnings.join('\n'), /不是 AI 模型资源/);
+  assert.match(result.warnings.join('\n'), /#999999 不存在/);
+  assert.match(result.warnings.join('\n'), /已自动生成/);
+
+  const explicitToken = normalizeAggregateInput({
+    name: 'AI 网关 2',
+    slug: 'ai-gateway-2',
+    kind: 'ai',
+    accessToken: 'gateway-token-123456',
+    config: { modelIds: [enabled.id] },
+  });
+  assert.deepEqual(explicitToken.errors, []);
+  assert.equal(explicitToken.value.accessToken, 'gateway-token-123456');
+  assert.equal(explicitToken.value.config.strategy, 'random');
+  assert.equal(explicitToken.value.config.failover, true);
+
+  const empty = normalizeAggregateInput({
+    name: '空 AI',
+    slug: 'ai-empty',
+    kind: 'ai',
+    config: { modelIds: [] },
+  });
+  assert.match(empty.errors.join('\n'), /请至少选择一个 AI 模型/);
+
+  const saved = insertAggregate(result.value);
+  const renamed = normalizeAggregateInput({ name: 'AI 网关改名' }, saved);
+  assert.deepEqual(renamed.value.config, result.value.config);
+  assert.equal(renamed.value.accessToken, result.value.accessToken);
+  assert.equal(renamed.value.name, 'AI 网关改名');
+
+  const serialized = serializeAggregate(saved);
+  assert.equal(serialized.publicPath, '/cc/ai-gateway');
+  assert.equal(serialized.stats.models, 3);
+  assert.equal(serialized.stats.enabledModels, 2);
+  assert.equal(serialized.stats.readyModels, 1);
+  assert.equal(serialized.stats.strategy, 'round_robin');
+  assert.equal(serialized.stats.failover, false);
+});
+
+test('TVBox 多仓单资源部分失败时仍会刷新缓存', async () => {
+  const normalized = normalizeAggregateInput({
+    name: 'TVBox 多仓缓存聚合',
+    slug: 'tvbox-multi-cache',
+    kind: 'tvbox',
+    config: {
+      sources: [{ name: '多仓入口', url: 'https://1.1.1.1/multi-root.json' }],
+    },
+  });
+  assert.deepEqual(normalized.errors, []);
+  const aggregate = insertAggregate(normalized.value);
+
+  let version = 1;
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value === 'https://1.1.1.1/multi-root.json') {
+      return jsonResponse({
+        urls: [
+          { name: '可用单资源', url: 'https://1.1.1.1/multi-good.json' },
+          { name: '失效单资源', url: 'https://8.8.8.8/multi-bad.json' },
+        ],
+      });
+    }
+    if (value === 'https://1.1.1.1/multi-good.json') {
+      return jsonResponse({
+        sites: [
+          {
+            key: `good-v${version}`,
+            name: `可用线路 ${version}`,
+            type: 0,
+            api: 'http://good.example/api',
+          },
+        ],
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const first = await buildTvboxAggregateBody(aggregate);
+  assert.equal(first.cache, 'fresh');
+  assert.equal(first.sourceErrors.length, 1);
+  assert.ok(JSON.parse(first.body).sites.some((site) => site.key === 'good-v1'));
+
+  version = 2;
+  const refreshed = await buildTvboxAggregateBody(aggregate, { force: true });
+  assert.equal(refreshed.cache, 'fresh');
+  assert.equal(refreshed.stale, false);
+  assert.equal(refreshed.sourceErrors.length, 1);
+  assert.ok(JSON.parse(refreshed.body).sites.some((site) => site.key === 'good-v2'));
 });
 
 test('TVBox 聚合缓存签名随本机源 revision 与启停变化失效', async () => {
