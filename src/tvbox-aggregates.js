@@ -470,8 +470,8 @@ export async function buildTvboxAggregateBody(
 }
 
 /**
- * 兼容单仓输出。部分旧版影视仓 / TVBox 只认 sites、lives，不支持 urls
- * 多仓；主链接保持多仓索引不变，通过 ?format=single 提供合并后的单仓。
+ * 兼容单仓输出。部分只认 sites、lives 的旧客户端不支持多仓 urls；
+ * 主链接保持多仓索引不变，通过 ?format=single 提供合并后的单仓。
  */
 export async function buildTvboxMergedBody(aggregate, { force = false } = {}) {
   const spec = parseAggregateSpec(aggregate);

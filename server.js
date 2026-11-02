@@ -104,7 +104,7 @@ import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
 import { encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.10.3';
+const VERSION = '1.10.4';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -964,8 +964,7 @@ async function sendTvboxAggregateContent(req, res, aggregate, query) {
   try {
     if (wantSingle) {
       /*
-       * 兼容单仓：部分旧版影视仓 / TVBox 只解析 sites、lives，不认识多仓
-       * urls。主链接保持多仓索引，这里通过 ?format=single 提供合并结果。
+       * 兼容单仓：部分只识别 sites、lives 的旧客户端不解析多仓 urls。
        */
       const merged = await buildTvboxMergedBody(aggregate);
       const headers = {
@@ -1011,6 +1010,22 @@ async function sendTvboxAggregateContent(req, res, aggregate, query) {
     console.error(`[tvbox-aggregate] 「${aggregate.name}」生成失败:`, err.message);
     sendText(res, 502, 'TVBox Aggregate Unavailable');
   }
+}
+
+/*
+ * 同一个 TVBox 聚合的公开入口统一由这里处理，便于 .json 在找不到
+ * 同名聚合时回退为 TVBox 源资源。
+ */
+async function serveTvboxAggregate(req, res, slug, query) {
+  const aggregate = findAggregateBySlugAndKind(slug, 'tvbox');
+  if (!aggregate) return false;
+  const allowed = getPublicAggregate(req, slug, query, 'tvbox');
+  if (!allowed) {
+    sendText(res, 404, 'Not Found');
+    return true;
+  }
+  await sendTvboxAggregateContent(req, res, allowed, query);
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1179,16 +1194,7 @@ async function handlePublic(req, res, pathname, query) {
     }
     expectedKind = 'mihomo_rules';
   } else if ((match = pathname.match(/^\/tvbox\/([A-Za-z0-9._-]+)\.json$/))) {
-    const aggregate = findAggregateBySlugAndKind(match[1], 'tvbox');
-    if (aggregate) {
-      const allowed = getPublicAggregate(req, match[1], query, 'tvbox');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      await sendTvboxAggregateContent(req, res, allowed, query);
-      return true;
-    }
+    if (await serveTvboxAggregate(req, res, match[1], query)) return true;
     tvboxRoute = true;
   } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
     expectedKind = 'raw';

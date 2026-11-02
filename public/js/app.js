@@ -195,7 +195,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.3';
+let version = '1.10.4';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -351,7 +351,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.3' };
+    state.me = { authenticated: false, initialized: true, version: '1.10.4' };
   }
   version = state.me.version || version;
 
@@ -3025,20 +3025,20 @@ function openTvboxLinks(aggregate) {
     {
       id: 'index',
       title: '多仓索引（默认）',
-      desc: '输出 {"urls":[...]}，适用于支持多仓索引的新版 TVBox / FongMi。',
+      desc: '输出 {"urls":[...]}，适用于影视仓、FongMi 等支持多仓索引的客户端。',
       url: indexUrl,
     },
     {
       id: 'single',
       title: '兼容单仓',
-      desc: '合并所有线路后输出 sites / lives，适用于只认单配置的旧版影视仓；生成较慢。',
+      desc: '仅用于只识别 sites / lives 的旧客户端；影视仓通常不需要。',
       url: singleUrl,
     },
   ];
 
   const modal = mountModal({
     title: '复制 TVBox 链接',
-    subtitle: '主链接保持多仓索引；旧版影视仓请使用兼容单仓链接。',
+    subtitle: '影视仓请直接使用多仓索引；若之前导入过旧单仓配置，请先删除旧线路再重新导入。',
     width: 720,
     bodyHtml: `
       <p class="modal-text">${
@@ -3061,7 +3061,7 @@ function openTvboxLinks(aggregate) {
           )
           .join('')}
       </div>
-      <p class="modal-note">兼容单仓会由 Sub-Deck 合并所选 TVBox 源，多仓资源中的子配置会临时拉取；上游不可用时可能生成失败。主链接的输出格式不受影响。</p>`,
+      <p class="modal-note">如果影视仓仍提示解析失败，请先在客户端删除同一地址的旧线路或旧配置，再重新添加多仓索引。兼容单仓会由 Sub-Deck 合并所选 TVBox 源，多仓资源中的子配置会临时拉取；上游不可用时可能生成失败。</p>`,
     footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
   });
 
@@ -4012,7 +4012,7 @@ function openAggregateModal(existing, overview) {
     kindBody.innerHTML = `
       <div class="agg-editor-head">
         <strong>TVBox 源</strong>
-        <span>勾选「资源配置」中的 TVBox 源。聚合只输出 <code>{"urls":[...]}</code> 多仓索引；多仓型资源会展开为其中的单资源地址，普通 TVBox 源使用自身的公开链接。旧版影视仓不识别 urls，可在卡片链接按钮中复制「兼容单仓」地址。</span>
+        <span>勾选「资源配置」中的 TVBox 源。聚合只输出 <code>{"urls":[...]}</code> 多仓索引；多仓型资源会展开为其中的单资源地址，普通 TVBox 源使用自身的公开链接。影视仓直接使用多仓索引；若之前导入过旧单仓配置，请先在影视仓删除旧线路再重新导入。只有只认 sites / lives 的旧客户端才需要「兼容单仓」地址。</span>
       </div>
       <div class="agg-custom-list" id="agg-custom-list"></div>
       <div class="agg-inline-actions">
