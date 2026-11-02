@@ -151,7 +151,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.9.8';
+let version = '1.9.9';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -302,7 +302,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.9.8' };
+    state.me = { authenticated: false, initialized: true, version: '1.9.9' };
   }
   version = state.me.version || version;
 

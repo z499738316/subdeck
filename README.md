@@ -2,11 +2,29 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、TVBox 源和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为三种类型：**订阅** 直接选择资源配置里的多条订阅并发布为订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 把本机多个 TVBox 源合并成一份多线路配置。三种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
+聚合配置分为三种类型：**订阅** 直接选择资源配置里的多条订阅并发布为公开订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 把本机多个 TVBox 源合并成一份多线路配置。三种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
 
-订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的可执行 bundle，构建镜像时下载并校验 SHA-256。
+订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.9.8**。
+当前版本：**1.9.9**。
+
+## 界面预览
+
+以下截图来自 1.9.9，演示数据均为虚构示例。
+
+| 资源配置 | 聚合配置 |
+| --- | --- |
+| ![资源配置：规则、TVBox、通用资源与订阅统一管理](docs/screenshots/resources.png) | ![聚合配置：订阅、代理规则和 TVBox 三种聚合](docs/screenshots/aggregates.png) |
+
+| 在线编辑 | AI 助手 |
+| --- | --- |
+| ![在线编辑：行号、草稿自动保存与保存发布](docs/screenshots/editor.png) | ![AI 助手：生成配置，确认后创建资源](docs/screenshots/ai.png) |
+
+![设置：AI 助手、公开地址与订阅引擎](docs/screenshots/settings.png)
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" alt="手机端资源配置页面" width="320">
+</p>
 
 ## 功能
 
@@ -18,7 +36,7 @@
 - **订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、代理规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
 - **访问密钥**：可为单个资源或聚合开启 token 保护，通过查询参数或请求头校验。
 - **聚合配置（三种类型）**：
-  - **订阅**：直接勾选资源配置里的订阅，发布为固定订阅链接，支持多种客户端格式透传。
+  - **订阅**：直接勾选资源配置里的订阅，发布为固定公开链接，支持多种客户端格式透传。
   - **代理规则**：合并本机多个代理规则资源，按 behavior 校验并精确去重，输出一条规则集。
   - **TVBox**：勾选本机多个 TVBox 源，自动合并多线路、解决 key 冲突并补齐 jar。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；侧栏进入独立对话页面，给出完整新内容并展示行级差异，确认后才写入编辑器。
@@ -152,7 +170,7 @@ npm start
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；选择后点击「下一步」进入订阅编辑器，填写地址、UA、标签和缓存选项。
 
-新建时只需要填写名称，公开链接会自动生成：ASCII 名称按名称转写，中文等无法转写的名称使用 `res` / `agg` 前缀加随机串；如果自动生成的链接已被占用，会再追加随机后缀。链接生成后保持固定，界面中不需要填写或管理其中的标识。
+新建时只需要填写名称，公开链接会自动生成：ASCII 名称按名称转写，中文等无法转写的名称使用 `res` / `agg` 前缀加随机串；如果自动生成的路径已被占用，会再追加随机后缀。链接生成后保持固定，界面无需填写或维护链接路径。
 
 新建弹窗中的「第三方链接」字段适用于前三种本地资源类型：
 
@@ -187,7 +205,7 @@ rule-providers:
     type: http
     behavior: classical
     format: text
-    url: "https://config.example.com/rules/private_proxy_rules.list"
+    url: "https://subdeck.example.com/rules/private_proxy_rules.list"
     interval: 86400
 ```
 
@@ -216,13 +234,13 @@ rules:
 **访问密钥**：开启后，公开链接需要附加 `?token=xxx`：
 
 ```yaml
-    url: "https://config.example.com/rules/private_proxy_rules.list?token=xxxxxxxx"
+    url: "https://subdeck.example.com/rules/private_proxy_rules.list?token=xxxxxxxx"
 ```
 
 也可以使用请求头，避免 token 出现在访问日志中：
 
 ```yaml
-    url: "https://config.example.com/rules/private_proxy_rules.list"
+    url: "https://subdeck.example.com/rules/private_proxy_rules.list"
     header:
       X-Access-Token: "xxxxxxxx"
 ```
@@ -243,18 +261,18 @@ rules:
 
 #### 4.1 订阅聚合
 
-直接勾选资源配置里的订阅，发布为固定订阅链接：
+直接勾选资源配置里的订阅，发布为固定公开链接：
 
 ```
-https://config.example.com/sub/<slug>.yaml
+https://subdeck.example.com/sub/<slug>.yaml
 ```
 
 默认输出 mihomo 格式，内容由内置转换核心直接生成并透传，Sub-Deck 不注入代理组或规则。需要其他客户端格式时，在链接后追加 `?target=`：
 
 ```
-https://config.example.com/sub/<slug>?target=Stash
-https://config.example.com/sub/<slug>?target=ClashMeta
-https://config.example.com/sub/<slug>?target=Egern
+https://subdeck.example.com/sub/<slug>?target=Stash
+https://subdeck.example.com/sub/<slug>?target=ClashMeta
+https://subdeck.example.com/sub/<slug>?target=Egern
 ```
 
 支持通用订阅、Stash、mihomo、Egern、Surfboard、Surge、Loon、sing-box 等目标格式；未识别的 `target` 返回 400。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
@@ -270,7 +288,7 @@ https://config.example.com/sub/<slug>?target=Egern
 把本机多条代理规则资源合并成一条规则集，发布为：
 
 ```
-https://config.example.com/rules/<slug>.list
+https://subdeck.example.com/rules/<slug>.list
 ```
 
 创建时：
@@ -295,7 +313,7 @@ https://config.example.com/rules/<slug>.list
 TVBox 聚合把本机多个 TVBox 源合并为一份多线路配置，发布为：
 
 ```
-https://config.example.com/tvbox/<slug>.json
+https://subdeck.example.com/tvbox/<slug>.json
 ```
 
 TVBox 源是「资源配置」中的独立资源：可以手写 JSON，也可以在新建时填写第三方链接导入。来源链接会随资源保存，默认每 6 小时自动检查更新；之后也可在编辑器顶部「更新来源」立即拉取。聚合只引用这些本机资源，不在聚合里直接填写第三方 URL。
@@ -310,7 +328,7 @@ TVBox 源是「资源配置」中的独立资源：可以手写 JSON，也可以
 
 - `sites[]` 中每一项都是一条独立线路，不同线路全部保留。
 - 只有 `key + api + type + ext` 完全相同的条目才视为真重复并合并。
-- 相同 `key` 但内容不同的线路会自动改名为 `<key>__<来源标识>` 后保留。
+- 相同 `key` 但内容不同的线路会自动改名为 `<key>__<来源资源标识>` 后保留。
 - 每个来源的 `spider` 会作为该来源需要 jar 的线路的默认 `jar`；通过第三方链接导入时，相对 jar 路径会按来源 JSON 的最终地址（含重定向）解析为绝对地址后保存。
 - 资源支持明文 JSON、2423 AES 加密和 Base64 JSON；导入后统一保存为标准 JSON。
 
@@ -349,11 +367,11 @@ TVBox 源是「资源配置」中的独立资源：可以手写 JSON，也可以
 
 - **订阅**：来源可以是远程 URL（支持每行一个地址）、本地节点内容，或两者合并；可设置请求 UA、标签、`noCache`（每次都重新拉取）、`noFlow`（不查询流量）以及 Sub-Store 兼容的处理流程 JSON。
 - **订阅聚合**：在「聚合配置」中新建「订阅」类型，直接勾选资源配置里的订阅，即可得到固定公开链接。之后增删或更换所选订阅并保存，客户端地址保持不变。
-- **编辑器操作**：保存前可以点击「预览节点」确认解析结果；修改订阅名称后，请在聚合编辑器中确认勾选。
+- **编辑器操作**：保存前可以点击「预览节点」确认解析结果。订阅的「名称」是内部引用键，重命名后需要打开引用它的订阅聚合，重新勾选并保存；只修改「显示名称」不会影响聚合。
 
 内置转换核心是官方 Sub-Store 后端 bundle，随 Sub-Deck 镜像发布并在容器内以 `127.0.0.1` 子进程运行，只接受本机请求。订阅管理页面本身由 Sub-Deck 提供并受登录保护，不需要单独暴露 Sub-Store 的端口。主题切换（跟随系统 / 浅色 / 深色）与退出登录在「设置 → 外观与登录」中。
 
-> 转换核心固定为 Sub-Store 2.44.2（AGPL-3.0），构建时校验 SHA-256。许可证与对应源码地址见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+> 转换核心固定为 Sub-Store 2.44.2（AGPL-3.0），构建时校验 SHA-256。许可证与对应源码地址见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；项目自身许可见文末「开源许可」。
 
 ### 6. AI 助手
 
@@ -376,7 +394,7 @@ TVBox 源是「资源配置」中的独立资源：可以手写 JSON，也可以
 | 服务商 | baseURL | 模型示例 |
 | --- | --- | --- |
 | DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
-| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| OpenAI | `https://api.openai.com/v1` | 以控制台可用模型为准 |
 | Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | 中转站 | 按其文档填写 | 按其支持的模型填写 |
 
@@ -398,10 +416,10 @@ Nginx 示例：
 server {
     listen 443 ssl;
     http2 on;
-    server_name config.example.com;
+    server_name subdeck.example.com;
 
-    ssl_certificate     /etc/letsencrypt/live/config.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/config.example.com/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/subdeck.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/subdeck.example.com/privkey.pem;
 
     # 导入大文件时使用；应用自身限制为 8 MB 请求体
     client_max_body_size 10m;
@@ -426,7 +444,7 @@ COOKIE_DOMAIN=.example.com
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
 - 应用信任 `X-Forwarded-For` 用于登录限速，请确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
-- 部署后到「设置 → 公开地址」填写 `https://config.example.com`，生成的配置片段和复制链接都会使用该域名。
+- 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
 - 应用假设部署在域名根路径；暂不支持子路径反向代理。
 
 ## 数据、备份与恢复
@@ -448,8 +466,10 @@ COOKIE_DOMAIN=.example.com
 
 ```bash
 docker compose stop
-cp -a data backups/subdeck-$(date +%F)
-cp -a substore-data backups/substore-$(date +%F)
+STAMP=$(date +%F-%H%M%S)
+mkdir -p backups
+cp -a data "backups/subdeck-$STAMP"
+cp -a substore-data "backups/substore-$STAMP"
 docker compose start
 ```
 
@@ -488,23 +508,28 @@ docker compose up -d
 │   ├── auth.js            # 会话、登录限速、管理员密码
 │   ├── crypto.js          # scrypt 密码哈希、AES-256-GCM
 │   ├── db.js              # SQLite 数据访问与旧数据迁移
+│   ├── errors.js          # 统一 HTTP 错误
+│   ├── paths.js           # 目录路径
 │   ├── resource-import.js # 第三方链接导入（规则转换、TVBox 解码）
 │   ├── resource-sync.js   # 第三方来源定时更新
-│   ├── paths.js           # 目录路径
 │   ├── resources.js       # 资源校验、统计、公开内容渲染
 │   ├── settings.js        # AI / 公开地址设置
 │   ├── substore.js        # 内置订阅引擎 API 客户端
 │   ├── substore-embedded.js # 转换核心子进程启动、健康检查与重启
 │   ├── tvbox.js           # TVBox 源解码、校验、多线路合并与安全拉取
 │   └── tvbox-aggregates.js # TVBox 聚合：拉取编排、缓存与预览
-├── public/                # 原生前端（HTML / CSS / ES Modules）
+├── public/                # 原生前端（HTML / CSS / ES Modules）与 favicon
+├── docs/screenshots/      # README 界面截图
 ├── substore/              # 本地运行/构建用的转换核心 bundle（不提交）
 ├── test/                  # Node 内置测试（npm test）
 ├── data/                  # 运行时数据（不提交）
 ├── substore-data/         # 订阅引擎数据（不提交）
-├── THIRD_PARTY_NOTICES.md # 第三方组件与许可证声明
+├── LICENSE                # GNU AGPL-3.0 许可证原文
+├── THIRD_PARTY_NOTICES.md # 第三方组件来源与许可证声明
+├── README.md
 ├── Dockerfile
 ├── docker-compose.yml
+├── .env.example
 └── docker-entrypoint.sh
 ```
 
@@ -536,6 +561,17 @@ TVBox 聚合在部分来源失败时可能返回 `X-SubDeck-Partial: 1`，或回
 - 内置订阅转换核心固定在 Sub-Store 2.44.2；升级需修改构建参数并重新构建镜像，构建时会校验 bundle 哈希。
 - 登录状态依赖同站 Cookie：单入口下天然一致；通过多个子域名访问时需要设置 `COOKIE_DOMAIN` 且各站点使用同一协议。
 
-## 第三方组件
+## 开源许可
+
+本仓库中由 Sub-Deck 项目创作的代码以 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 发布，完整条款见 [`LICENSE`](LICENSE)。
+
+- 你可以使用、修改和分发本项目，但分发修改版时必须保留同一许可证并提供完整的对应源码。
+- 如果修改后的版本作为网络服务向他人提供，AGPL-3.0 第 13 条要求向这些用户提供对应源码。
+- 本项目按「现状」提供，不附带任何明示或默示担保。
+- 如需闭源商用或其他与 AGPL-3.0 不兼容的使用方式，请先联系项目作者取得单独授权。
+
+### 第三方组件
 
 订阅转换核心来自 [Sub-Store](https://github.com/sub-store-org/Sub-Store)（AGPL-3.0），以未修改的官方后端 bundle 形式随镜像分发；本仓库不包含 Sub-Store 前端。固定版本、bundle 哈希、许可证原文与对应源码地址见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+Sub-Store 的版权归其上游作者所有，并继续适用其自身许可证；本项目的 AGPL-3.0-only 授权不会改变该第三方组件的授权与归属。

@@ -53,6 +53,7 @@ RUN chmod +x /usr/local/bin/sub-deck-entrypoint
 COPY --from=substore /sub-store.bundle.js ./substore/sub-store.bundle.cjs
 COPY --from=substore /Sub-Store-LICENSE ./licenses/Sub-Store-AGPL-3.0.txt
 COPY THIRD_PARTY_NOTICES.md ./licenses/THIRD_PARTY_NOTICES.md
+COPY LICENSE ./licenses/Sub-Deck-AGPL-3.0.txt
 
 EXPOSE 8787
 VOLUME ["/data"]

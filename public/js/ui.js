@@ -299,7 +299,7 @@ export function timeAgo(iso) {
   const time = new Date(iso).getTime();
   if (!Number.isFinite(time)) return '';
   const diff = Date.now() - time;
-  if (diff < 45 * 1000) return '刚刚';
+  if (diff < 60 * 1000) return '刚刚';
   const mins = Math.floor(diff / 60 / 1000);
   if (mins < 60) return `${mins} 分钟前`;
   const hours = Math.floor(mins / 60);

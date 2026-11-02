@@ -1,8 +1,13 @@
 {
   "name": "sub-deck",
-  "version": "1.9.8",
+  "version": "1.9.9",
   "description": "Sub-Deck — 自托管配置工作台：代理规则、TVBox 源、Sub-Store 订阅聚合与 AI 助手",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://gitee.com/God-of-War/subdeck.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.20.0"
