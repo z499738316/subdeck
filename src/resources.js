@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
-import { isBlockedHostname, isPrivateIp, normalizeTvboxMultiRepoUrls } from './tvbox.js';
+import { isBlockedHostname, isPrivateIp, normalizeTvboxMultiRepoUrls, parseTvboxJson } from './tvbox.js';
 
 export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw', 'ai_model'];
 
@@ -286,8 +286,17 @@ export function normalizeResourceInput(input, existing = null) {
   }
 
   if (kind === 'tvbox_json' && content.trim()) {
+    let parsed = null;
+    let needsNormalize = false;
     try {
-      const parsed = JSON.parse(content);
+      try {
+        JSON.parse(content);
+      } catch {
+        // 宽松解析只用于兼容字符串内未转义的控制字符与整行注释；
+        // 能解析时保留用户原来的排版，不主动重写内容。
+        needsNormalize = true;
+      }
+      parsed = parseTvboxJson(content, 'TVBox 配置');
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         errors.push('TVBox 配置必须是一个 JSON 对象');
       } else if (parsed.urls !== undefined && !Array.isArray(parsed.urls)) {
@@ -335,6 +344,16 @@ export function normalizeResourceInput(input, existing = null) {
       }
     } catch (err) {
       errors.push(`JSON 解析失败：${err.message}`);
+    }
+    if (
+      needsNormalize &&
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed)
+    ) {
+      // 原始内容无法被标准 JSON.parse 接受，保存前统一转成合法 JSON，
+      // 避免公开地址继续输出带未转义控制字符的内容。
+      content = `${JSON.stringify(parsed, null, 2)}\n`;
     }
   }
 

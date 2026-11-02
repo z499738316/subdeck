@@ -94,6 +94,15 @@ test('2423 AES 加密源可以解码并跳过整行注释', () => {
   assert.equal(parsed.sites[0].key, 'k');
 });
 
+test('TVBox JSON 字符串内的原始控制字符会被转义后解析', () => {
+  const source =
+    '{"sites":[{"key":"k","name":"线路","api":"http://example.com/api","ext":{"简介":"喜欢热闹还是喜欢安静\r\n       ","备注":"a\tb"}}]}';
+  const parsed = parseTvboxJson(source);
+  assert.equal(parsed.sites[0].ext['简介'], '喜欢热闹还是喜欢安静\r\n       ');
+  assert.equal(parsed.sites[0].ext['备注'], 'a\tb');
+  assert.throws(() => parseTvboxJson('{"sites":['), /不是合法 JSON/);
+});
+
 test('远程源的相对 jar 路径会按源 URL 解析为绝对地址', async () => {
   globalThis.fetch = async () =>
     jsonResponse({
@@ -468,6 +477,21 @@ test('更新资源时忽略传入的 kind，仍按已有类型校验', () => {
 
   assert.equal(result.value.kind, 'tvbox_json');
   assert.match(result.errors.join('\n'), /JSON 解析失败/);
+});
+
+test('保存带原始控制字符的 TVBox 源时输出合法 JSON', () => {
+  const result = normalizeResourceInput({
+    name: '控制字符源',
+    slug: 'control-char-source',
+    kind: 'tvbox_json',
+    content:
+      '{"sites":[{"key":"k","name":"线路","api":"http://example.com/api","ext":{"简介":"第一行\r\n第二行"}}]}',
+    enabled: true,
+  });
+
+  assert.deepEqual(result.errors, []);
+  const parsed = JSON.parse(result.value.content);
+  assert.equal(parsed.sites[0].ext['简介'], '第一行\r\n第二行');
 });
 
 test('多仓索引可以保存为 TVBox 源，并按来源地址解析相对子地址', () => {

@@ -239,28 +239,91 @@ export function decodeTvboxPayload(input) {
   throw new HttpError(502, '无法识别的 TVBox 配置格式（支持明文 JSON、2423 加密和 Base64 JSON）');
 }
 
+/**
+ * 部分第三方 TVBox 配置会在字符串里直接写入换行、制表符等控制字符。
+ * 标准 JSON 只允许它们以转义形式出现；这里仅在字符串内部转义，
+ * 不改动字符串外的空白与结构。
+ */
+function repairJsonStringControls(source) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  let changed = false;
+
+  for (const ch of source) {
+    const code = ch.codePointAt(0);
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+      continue;
+    }
+    if (escaped) {
+      escaped = false;
+      out += ch;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inString = false;
+      out += ch;
+      continue;
+    }
+    if (code < 0x20) {
+      changed = true;
+      if (code === 0x08) out += '\\b';
+      else if (code === 0x09) out += '\\t';
+      else if (code === 0x0a) out += '\\n';
+      else if (code === 0x0c) out += '\\f';
+      else if (code === 0x0d) out += '\\r';
+      else out += `\\u${code.toString(16).padStart(4, '0')}`;
+      continue;
+    }
+    out += ch;
+  }
+
+  return changed ? out : null;
+}
+
 /** 解析影视仓 JSON；允许 2423 解密结果中常见的整行 // 或 # 注释。 */
 export function parseTvboxJson(text, label = 'TVBox 配置') {
   const source = String(text ?? '').replace(/^﻿/, '');
-  try {
-    return JSON.parse(source);
-  } catch (firstError) {
-    const cleaned = source
-      .split(/\r?\n/)
-      .filter((line) => {
-        const trimmed = line.trimStart();
-        return !trimmed.startsWith('//') && !trimmed.startsWith('#');
-      })
-      .join('\n');
-    if (cleaned !== source) {
-      try {
-        return JSON.parse(cleaned);
-      } catch {
-        /* 继续使用第一处错误，避免把注释处理错误误报成真正原因 */
-      }
+  const candidates = [];
+  const addCandidate = (value) => {
+    if (value !== null && value !== undefined && !candidates.includes(value)) {
+      candidates.push(value);
     }
-    throw new HttpError(502, `${label}不是合法 JSON：${firstError.message}`);
+  };
+
+  addCandidate(source);
+  const cleaned = source
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trimStart();
+      return !trimmed.startsWith('//') && !trimmed.startsWith('#');
+    })
+    .join('\n');
+  addCandidate(cleaned);
+  for (const candidate of [source, cleaned]) {
+    const repaired = repairJsonStringControls(candidate);
+    if (repaired !== null) addCandidate(repaired);
   }
+
+  let firstError = null;
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch (err) {
+      if (!firstError) firstError = err;
+    }
+  }
+  throw new HttpError(
+    502,
+    `${label}不是合法 JSON：${firstError ? firstError.message : '无法解析'}`
+  );
 }
 
 export function isTvboxMultiRepo(config) {

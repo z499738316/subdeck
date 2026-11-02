@@ -160,6 +160,21 @@ test('从链接导入 2423 加密的 TVBox 源并输出标准 JSON', async () =>
   assert.equal(result.suggestedName, 'encrypted');
 });
 
+test('从链接导入带原始控制字符的 TVBox 源并输出合法 JSON', async () => {
+  globalThis.fetch = async () =>
+    textResponse(
+      '{"sites":[{"key":"demo","name":"示例","api":"http://example.com/api","ext":{"简介":"第一行\r\n第二行"}}]}'
+    );
+
+  const result = await importResourceFromUrl({
+    url: 'https://1.1.1.1/tvbox/control.json',
+    kind: 'tvbox_json',
+  });
+
+  const parsed = JSON.parse(result.content);
+  assert.equal(parsed.sites[0].ext['简介'], '第一行\r\n第二行');
+});
+
 test('从链接导入 TVBox 多仓并解析相对子地址', async () => {
   globalThis.fetch = async () =>
     textResponse(
