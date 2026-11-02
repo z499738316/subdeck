@@ -1629,6 +1629,12 @@ body.modal-open {
   opacity: 0.6;
 }
 
+.card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .resource-card:hover .card-copy {
   opacity: 1;
 }

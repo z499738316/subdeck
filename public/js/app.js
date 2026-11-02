@@ -151,7 +151,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.9.9';
+let version = '1.9.10';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -302,7 +302,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.9.9' };
+    state.me = { authenticated: false, initialized: true, version: '1.9.10' };
   }
   version = state.me.version || version;
 
@@ -1127,6 +1127,13 @@ async function renderList(page) {
     if (deleteBtn) {
       event.stopPropagation();
       removeSubscription(deleteBtn.dataset.deleteSubscription);
+      return;
+    }
+    const subLinkBtn = event.target.closest('[data-sub-link]');
+    if (subLinkBtn) {
+      event.stopPropagation();
+      const item = state.subscriptions.find((sub) => sub.name === subLinkBtn.dataset.subLink);
+      if (item) copySubscriptionLink(item, subLinkBtn);
       return;
     }
     if (event.target.closest('[data-sub-empty-create]')) {
@@ -3374,7 +3381,10 @@ function subscriptionCardHtml(item) {
     <article class="resource-card subscription-card" data-subscription-name="${escapeHtml(item.name)}" tabindex="0" role="link" aria-label="${escapeHtml(title)}">
       <div class="card-top">
         <span class="kind-chip kind-mihomo">${icon('globe', 14)}订阅</span>
-        <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除订阅" aria-label="删除订阅">${icon('trash', 15)}</button>
+        <div class="card-actions">
+          <button type="button" class="icon-btn card-copy" data-sub-link="${escapeHtml(item.name)}" title="复制订阅链接" aria-label="复制订阅链接">${icon('link', 15)}</button>
+          <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除订阅" aria-label="删除订阅">${icon('trash', 15)}</button>
+        </div>
       </div>
       <h3 class="card-title">${escapeHtml(title)}</h3>
       <div class="card-path">${escapeHtml(item.name)}</div>
@@ -3394,6 +3404,74 @@ function subscriptionCardHtml(item) {
         </span>
       </div>
     </article>`;
+}
+
+function subscriptionLinkAggregate(name) {
+  return (
+    state.aggregates.find((aggregate) => {
+      const members = Array.isArray(aggregate.subscriptions) ? aggregate.subscriptions : [];
+      return (
+        aggregate.kind === 'substore' &&
+        members.length === 1 &&
+        members[0] === name
+      );
+    }) || null
+  );
+}
+
+function subscriptionLinkName(item) {
+  const title = String(item.displayName || item.name || '订阅').trim() || '订阅';
+  const suffix = ' · 订阅链接';
+  return `${title.slice(0, 80 - suffix.length)}${suffix}`;
+}
+
+/**
+ * 订阅卡片上的链接按钮：复用只包含该订阅的聚合；没有时自动创建一个，
+ * 然后打开与聚合卡片一致的格式选择面板。
+ */
+async function copySubscriptionLink(item, button) {
+  const linked = subscriptionLinkAggregate(item.name);
+  if (linked) {
+    openAggregateFormats(linked);
+    return;
+  }
+
+  if (button) button.disabled = true;
+  try {
+    const baseSlug = autoGenerateSlug(item.name, AGGREGATE_SLUG_FALLBACK);
+    let slug = baseSlug;
+    let created = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const result = await api.createAggregate({
+          name: subscriptionLinkName(item),
+          slug,
+          kind: 'substore',
+          subscriptions: [item.name],
+          accessToken: '',
+          enabled: true,
+        });
+        created = result.aggregate;
+        break;
+      } catch (err) {
+        if (err.status === 409 && attempt < 4) {
+          slug = withRandomSlugSuffix(baseSlug);
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!created) throw new Error('创建订阅链接失败，请重试');
+
+    syncAggregateToState(created);
+    toast('已创建该订阅的独立链接', 'success');
+    openAggregateFormats(created);
+  } catch (err) {
+    if (err.status === 401) return handleSessionExpired();
+    toast(err.message || '创建订阅链接失败', 'error', 5200);
+  } finally {
+    if (button?.isConnected) button.disabled = false;
+  }
 }
 
 function parseProcessText(text) {
