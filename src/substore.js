@@ -1,7 +1,10 @@
 import { HttpError } from './errors.js';
 
 /* ------------------------------------------------------------------ */
-/* Sub-Store 连接                                                      */
+/* 内置订阅引擎连接                                                    */
+/*                                                                     */
+/* 转换核心（sub-store.bundle.js）作为 Deck 容器内的 127.0.0.1 子进程运行。 */
+/* 这里只和内部 API 通信，不对外暴露引擎端口。                          */
 /* ------------------------------------------------------------------ */
 
 const DEFAULT_TIMEOUT = 20 * 1000;
@@ -11,23 +14,19 @@ function trimBase(value) {
   return String(value || '').trim().replace(/\/+$/, '');
 }
 
-// 内置前端服务启动后，用它替代 SUBSTORE_FRONTEND_URL。
-let frontendUrlOverride = '';
+// 内置引擎启动后由 server.js 写入实际监听地址，优先于环境变量。
+let apiUrlOverride = '';
 
-export function setSubStoreFrontendUrl(url) {
-  frontendUrlOverride = trimBase(url);
+export function setSubStoreApiUrl(url) {
+  apiUrlOverride = trimBase(url);
 }
 
 export function getSubStoreApiUrl() {
-  return trimBase(process.env.SUBSTORE_API_URL);
-}
-
-export function getSubStoreFrontendUrl() {
-  return frontendUrlOverride || trimBase(process.env.SUBSTORE_FRONTEND_URL);
+  return apiUrlOverride || trimBase(process.env.SUBSTORE_API_URL);
 }
 
 export function isSubStoreConfigured() {
-  return Boolean(getSubStoreApiUrl() && getSubStoreFrontendUrl());
+  return Boolean(getSubStoreApiUrl());
 }
 
 async function request(
@@ -35,7 +34,7 @@ async function request(
   { method = 'GET', body, timeout = DEFAULT_TIMEOUT, headers: extraHeaders } = {}
 ) {
   const base = getSubStoreApiUrl();
-  if (!base) throw new HttpError(503, '尚未配置 Sub-Store');
+  if (!base) throw new HttpError(503, '订阅引擎尚未启动');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -52,35 +51,287 @@ async function request(
     const text = await response.text();
     if (!response.ok) {
       let detail = '';
+      let upstreamStatus = 0;
       try {
         const parsed = JSON.parse(text);
         detail = parsed?.error?.message || parsed?.message || '';
+        const details = Number(parsed?.error?.details);
+        if (Number.isInteger(details) && details >= 400 && details < 500) {
+          upstreamStatus = details;
+        }
       } catch {
         /* 非 JSON 错误体 */
       }
-      throw new HttpError(502, `Sub-Store 返回 ${response.status}${detail ? `：${detail}` : ''}`);
+      // 上游的 4xx 是用户可修正的输入错误，保留语义；其余统一视为引擎异常。
+      const statusMap = { 400: 400, 404: 404, 409: 409, 413: 413, 422: 400 };
+      throw new HttpError(
+        statusMap[response.status] || statusMap[upstreamStatus] || 502,
+        detail || `订阅引擎返回 ${response.status}`
+      );
     }
     return text;
   } catch (err) {
     if (err instanceof HttpError) throw err;
-    if (err.name === 'AbortError') throw new HttpError(504, 'Sub-Store 请求超时');
-    throw new HttpError(502, `无法连接 Sub-Store：${err.message}`);
+    if (err.name === 'AbortError') throw new HttpError(504, '订阅引擎请求超时');
+    throw new HttpError(502, `无法连接订阅引擎：${err.message}`);
   } finally {
     clearTimeout(timer);
   }
 }
 
-function parseList(text, label) {
+function parseEnvelope(text, label) {
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new HttpError(502, `Sub-Store ${label}数据格式异常`);
+    throw new HttpError(502, `${label}返回格式异常`);
   }
   if (!parsed || parsed.status !== 'success') {
-    throw new HttpError(502, `Sub-Store ${label}读取失败`);
+    throw new HttpError(502, parsed?.error?.message || `${label}读取失败`);
   }
-  return Array.isArray(parsed.data) ? parsed.data : [];
+  return parsed.data;
+}
+
+async function requestJson(path, options = {}, label = '订阅引擎') {
+  return parseEnvelope(await request(path, options), label);
+}
+
+async function subscriptionNames() {
+  const data = parseList(await request('/api/subs'), '订阅');
+  return new Set(
+    data.map((item) => String(item?.name || '').trim()).filter(Boolean)
+  );
+}
+
+async function collectionNames() {
+  const data = parseList(await request('/api/collections'), '组合订阅');
+  return new Set(
+    data.map((item) => String(item?.name || '').trim()).filter(Boolean)
+  );
+}
+
+function parseList(text, label) {
+  const data = parseEnvelope(text, label);
+  return Array.isArray(data) ? data : [];
+}
+
+/* ------------------------------------------------------------------ */
+/* 输入校验                                                            */
+/* ------------------------------------------------------------------ */
+
+function readName(value, label = '名称') {
+  const name = String(value ?? '').trim();
+  if (!name) throw new HttpError(400, `${label}不能为空`);
+  if (name.includes('/')) throw new HttpError(400, `${label}不能包含 /`);
+  if (name.length > 128) throw new HttpError(400, `${label}不能超过 128 个字符`);
+  return name;
+}
+
+function readText(value, maxLength = 2000) {
+  if (value === undefined) return undefined;
+  const text = String(value ?? '');
+  if (text.length > maxLength) {
+    throw new HttpError(400, `字段内容过长（最多 ${maxLength} 个字符）`);
+  }
+  return text;
+}
+
+function readStringArray(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new HttpError(400, '标签必须是数组');
+  return value
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 100);
+}
+
+function readProcess(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new HttpError(400, '处理流程必须是 JSON 数组');
+  return value;
+}
+
+function normalizeSubscriptionInput(input, { create = false } = {}) {
+  const source = input.source === 'local' ? 'local' : 'remote';
+  const data = {};
+
+  if (create || input.name !== undefined) data.name = readName(input.name, '订阅名称');
+  if (create || input.displayName !== undefined) {
+    data.displayName = readText(input.displayName, 200)?.trim() || '';
+  }
+  if (create || input.remark !== undefined) {
+    data.remark = readText(input.remark, 2000)?.trim() || '';
+  }
+  if (create || input.source !== undefined) data.source = source;
+  if (create || input.url !== undefined) {
+    data.url = readText(input.url, 64 * 1024)?.trim() || '';
+  }
+  if (create || input.content !== undefined) {
+    data.content = readText(input.content, 4 * 1024 * 1024) ?? '';
+  }
+  if (create || input.ua !== undefined) data.ua = readText(input.ua, 2000)?.trim() || '';
+  if (create || input.subUserinfo !== undefined) {
+    data.subUserinfo = readText(input.subUserinfo, 4000)?.trim() || '';
+  }
+  if (create || input.noCache !== undefined) data.noCache = Boolean(input.noCache);
+  if (create || input.noFlow !== undefined) data.noFlow = Boolean(input.noFlow);
+  if (create || input.mergeSources !== undefined) {
+    const merge = String(input.mergeSources || '');
+    data.mergeSources = ['localFirst', 'remoteFirst'].includes(merge) ? merge : '';
+  }
+  if (create || input.tag !== undefined) data.tag = readStringArray(input.tag) || [];
+  if (create || input.process !== undefined) data.process = readProcess(input.process) || [];
+
+  if (create && data.source === 'remote' && !data.url && !data.mergeSources) {
+    throw new HttpError(400, '远程订阅必须填写订阅地址');
+  }
+  return data;
+}
+
+function normalizeCollectionInput(input, { create = false } = {}) {
+  const data = {};
+
+  if (create || input.name !== undefined) data.name = readName(input.name, '组合订阅名称');
+  if (create || input.displayName !== undefined) {
+    data.displayName = readText(input.displayName, 200)?.trim() || '';
+  }
+  if (create || input.remark !== undefined) {
+    data.remark = readText(input.remark, 2000)?.trim() || '';
+  }
+  if (create || input.subscriptions !== undefined) {
+    const names = readStringArray(input.subscriptions);
+    if (!names) throw new HttpError(400, '订阅列表必须是数组');
+    data.subscriptions = names;
+  } else if (create) {
+    data.subscriptions = [];
+  }
+  if (create || input.process !== undefined) data.process = readProcess(input.process) || [];
+  if (create || input.firstSubFlow !== undefined) {
+    data.firstSubFlow = Boolean(input.firstSubFlow);
+  }
+  if (create || input.noFlow !== undefined) data.noFlow = Boolean(input.noFlow);
+  if (create || input.tag !== undefined) data.tag = readStringArray(input.tag) || [];
+
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* 订阅与组合订阅                                                      */
+/* ------------------------------------------------------------------ */
+
+function hostOf(url) {
+  const first = String(url || '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (!first) return '';
+  try {
+    return new URL(first).host;
+  } catch {
+    return '';
+  }
+}
+
+export async function listSubscriptions() {
+  const data = parseList(await request('/api/subs'), '订阅');
+  return data
+    .map((item) => ({
+      name: String(item?.name || '').trim(),
+      displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+      remark: String(item?.remark || '').trim(),
+      source: item?.source === 'local' ? 'local' : 'remote',
+      tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
+    }))
+    .filter((item) => item.name)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+/**
+ * 列表页只需要摘要，不把订阅地址和本地内容送到前端，减少敏感信息暴露面。
+ */
+export async function listSubscriptionSummaries() {
+  const data = parseList(await request('/api/subs'), '订阅');
+  return data
+    .map((item) => {
+      const source = item?.source === 'local' ? 'local' : 'remote';
+      return {
+        name: String(item?.name || '').trim(),
+        displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+        remark: String(item?.remark || '').trim(),
+        source,
+        host: source === 'remote' ? hostOf(item?.url) : '',
+        tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
+        noCache: Boolean(item?.noCache),
+        noFlow: Boolean(item?.noFlow),
+        mergeSources: ['localFirst', 'remoteFirst'].includes(item?.mergeSources)
+          ? item.mergeSources
+          : '',
+        processCount: Array.isArray(item?.process) ? item.process.length : 0,
+      };
+    })
+    .filter((item) => item.name)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+export async function getSubscription(name) {
+  const key = readName(name, '订阅名称');
+  // 上游 GET /api/sub/:name 在订阅不存在时返回 HTML 500，这里改用列表查找，
+  // 既能稳定区分 404，也避免把引擎错误页透传给前端。
+  const data = parseList(await request('/api/subs'), '订阅');
+  const found = data.find((item) => String(item?.name || '').trim() === key);
+  if (!found) throw new HttpError(404, `订阅「${key}」不存在`);
+  return found;
+}
+
+export async function createSubscription(input) {
+  const body = normalizeSubscriptionInput(input, { create: true });
+  // 上游对同名写入是覆盖语义，这里显式拒绝，避免误改已有订阅。
+  if ((await subscriptionNames()).has(body.name)) {
+    throw new HttpError(409, `订阅「${body.name}」已存在`);
+  }
+  const data = await requestJson(
+    '/api/subs',
+    { method: 'POST', body },
+    '订阅'
+  );
+  return data && typeof data === 'object' ? data : body;
+}
+
+export async function updateSubscription(name, input) {
+  const key = readName(name, '订阅名称');
+  const body = normalizeSubscriptionInput(input);
+  // 上游允许改名为已有名称并产生重复记录，这里显式拦截。
+  if (body.name && body.name !== key && (await subscriptionNames()).has(body.name)) {
+    throw new HttpError(409, `订阅「${body.name}」已存在`);
+  }
+  const data = await requestJson(
+    `/api/sub/${encodeURIComponent(key)}`,
+    { method: 'PATCH', body },
+    '订阅'
+  );
+  return data && typeof data === 'object' ? data : body;
+}
+
+export async function deleteSubscription(name) {
+  const key = readName(name, '订阅名称');
+  await requestJson(`/api/sub/${encodeURIComponent(key)}`, { method: 'DELETE' }, '订阅');
+}
+
+export async function previewSubscription(input) {
+  const body = {
+    name: 'preview',
+    source: 'remote',
+    process: [],
+    ...normalizeSubscriptionInput(input),
+  };
+  const data = await requestJson(
+    '/api/preview/sub?target=JSON',
+    { method: 'POST', body, timeout: DOWNLOAD_TIMEOUT },
+    '订阅预览'
+  );
+  const original = Array.isArray(data?.original) ? data.original : [];
+  const processed = Array.isArray(data?.processed) ? data.processed : [];
+  return { originalCount: original.length, processedCount: processed.length };
 }
 
 export async function listCollections() {
@@ -88,22 +339,150 @@ export async function listCollections() {
   return data
     .map((item) => ({
       name: String(item?.name || '').trim(),
+      displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+      remark: String(item?.remark || '').trim(),
       subscriptions: Array.isArray(item?.subscriptions) ? item.subscriptions.map(String) : [],
     }))
     .filter((item) => item.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
-export async function listSubscriptions() {
-  const data = parseList(await request('/api/subs'), '单订阅');
+export async function listCollectionSummaries() {
+  const data = parseList(await request('/api/collections'), '组合订阅');
   return data
     .map((item) => ({
       name: String(item?.name || '').trim(),
-      source: String(item?.source || '').trim(),
+      displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+      remark: String(item?.remark || '').trim(),
+      subscriptions: Array.isArray(item?.subscriptions) ? item.subscriptions.map(String) : [],
+      tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
+      processCount: Array.isArray(item?.process) ? item.process.length : 0,
+      firstSubFlow: Boolean(item?.firstSubFlow),
+      noFlow: Boolean(item?.noFlow),
     }))
     .filter((item) => item.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
+
+export async function createCollection(input) {
+  const body = normalizeCollectionInput(input, { create: true });
+  // 与订阅相同：避免同名覆盖已有组合订阅。
+  if ((await collectionNames()).has(body.name)) {
+    throw new HttpError(409, `组合订阅「${body.name}」已存在`);
+  }
+  const data = await requestJson(
+    '/api/collections',
+    { method: 'POST', body },
+    '组合订阅'
+  );
+  return data && typeof data === 'object' ? data : body;
+}
+
+export async function updateCollection(name, input) {
+  const key = readName(name, '组合订阅名称');
+  const body = normalizeCollectionInput(input);
+  if (body.name && body.name !== key && (await collectionNames()).has(body.name)) {
+    throw new HttpError(409, `组合订阅「${body.name}」已存在`);
+  }
+  const data = await requestJson(
+    `/api/collection/${encodeURIComponent(key)}`,
+    { method: 'PATCH', body },
+    '组合订阅'
+  );
+  return data && typeof data === 'object' ? data : body;
+}
+
+export async function deleteCollection(name) {
+  const key = readName(name, '组合订阅名称');
+  await requestJson(
+    `/api/collection/${encodeURIComponent(key)}`,
+    { method: 'DELETE' },
+    '组合订阅'
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 聚合内部组合                                                        */
+/*                                                                     */
+/* 订阅聚合直接在界面里选择单条订阅。Sub-Store 只提供按组合订阅下载，   */
+/* 因此每个聚合使用一个隐藏的内部组合，由聚合配置自动维护成员。         */
+/* ------------------------------------------------------------------ */
+
+const aggregateCollectionSync = new Map();
+const aggregateCollectionInflight = new Map();
+
+export function aggregateCollectionName(aggregateId) {
+  const id = Number(aggregateId);
+  return Number.isInteger(id) && id > 0 ? `__subdeck_agg_${id}` : '__subdeck_preview';
+}
+
+export async function ensureAggregateCollection(
+  name,
+  subscriptions,
+  { displayName = '', force = false } = {}
+) {
+  const key = readName(name, '聚合内部集合名称');
+  const names = [];
+  for (const item of Array.isArray(subscriptions) ? subscriptions : []) {
+    const value = String(item ?? '').trim();
+    if (!value) continue;
+    if (value.includes('/')) throw new HttpError(400, '订阅名称不能包含 /');
+    if (value.length > 128) throw new HttpError(400, '订阅名称不能超过 128 个字符');
+    if (!names.includes(value)) names.push(value);
+  }
+  if (!names.length) throw new HttpError(400, '请至少选择一个订阅');
+
+  const signature = JSON.stringify(names);
+  if (!force && aggregateCollectionSync.get(key) === signature) return key;
+
+  const pending = aggregateCollectionInflight.get(key);
+  if (pending) return pending;
+
+  const task = (async () => {
+    const collections = await listCollectionSummaries();
+    const existing = collections.find((item) => item.name === key);
+    if (!existing) {
+      try {
+        await createCollection({
+          name: key,
+          displayName: String(displayName || '').slice(0, 200),
+          subscriptions: names,
+        });
+      } catch (err) {
+        // 并发请求可能同时创建；已存在时改为更新成员。
+        if (err.status !== 409) throw err;
+        await updateCollection(key, { subscriptions: names });
+      }
+    } else {
+      const current = Array.isArray(existing.subscriptions) ? existing.subscriptions : [];
+      const same =
+        current.length === names.length && current.every((value, index) => value === names[index]);
+      if (!same) await updateCollection(key, { subscriptions: names });
+    }
+    aggregateCollectionSync.set(key, signature);
+    return key;
+  })().finally(() => {
+    aggregateCollectionInflight.delete(key);
+  });
+
+  aggregateCollectionInflight.set(key, task);
+  return task;
+}
+
+export async function deleteAggregateCollection(name) {
+  const key = String(name || '').trim();
+  if (!key) return;
+  aggregateCollectionSync.delete(key);
+  try {
+    await deleteCollection(key);
+  } catch (err) {
+    if (err.status !== 404) throw err;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 聚合输出                                                            */
+/* ------------------------------------------------------------------ */
 
 /**
  * 读取组合订阅在指定 Sub-Store target 下的原始输出。
@@ -162,7 +541,12 @@ export async function fetchCollectionProxies(name) {
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed)) {
         for (const proxy of parsed) {
-          if (proxy && typeof proxy === 'object' && typeof proxy.name === 'string' && proxy.name.trim()) {
+          if (
+            proxy &&
+            typeof proxy === 'object' &&
+            typeof proxy.name === 'string' &&
+            proxy.name.trim()
+          ) {
             proxies.push(proxy);
           }
         }
@@ -197,7 +581,7 @@ export async function getSubStoreOverview() {
     subscriptionsResult.status === 'fulfilled' ? subscriptionsResult.value : [];
   const error =
     collectionsResult.status === 'rejected'
-      ? collectionsResult.reason?.message || '无法连接 Sub-Store'
+      ? collectionsResult.reason?.message || '无法连接订阅引擎'
       : '';
 
   return {

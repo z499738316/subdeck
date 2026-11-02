@@ -7,7 +7,7 @@ backups
 docs
 node_modules
 _upstream
-substore-frontend/dist
+substore
 .env
 .env.*
 .tmp-*

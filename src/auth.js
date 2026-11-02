@@ -43,7 +43,7 @@ export async function ensureAdminPassword(log = console.log) {
   if (!hash) {
     log('========================================================');
     log('  首次部署尚未设置管理员账号');
-    log('  请打开 ConfigDeck 页面，按页面提示设置账号和密码。');
+    log('  请打开 Sub-Deck 页面，按页面提示设置账号和密码。');
     log('  也可以通过 ADMIN_PASSWORD 环境变量指定初始密码。');
     log('========================================================');
   }

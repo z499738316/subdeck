@@ -5,13 +5,13 @@ import { renderDiff } from './diff.js';
 const KIND_OPTIONS = [
   { value: '', label: '自动判断类型' },
   { value: 'mihomo_rules', label: 'Nikki 规则集' },
-  { value: 'tvbox_json', label: '影视仓源' },
+  { value: 'tvbox_json', label: 'TVBox 源' },
   { value: 'raw', label: '通用文件' },
 ];
 
 const KIND_LABELS = {
   mihomo_rules: 'Nikki 规则集',
-  tvbox_json: '影视仓源',
+  tvbox_json: 'TVBox 源',
   raw: '通用文件',
 };
 
@@ -20,9 +20,9 @@ const SUGGESTIONS = {
   edit_tvbox_json: ['检查 JSON 结构是否完整', '把站点按名称排序', '补全站点缺失的字段'],
   edit_raw: ['检查并优化这份内容', '按两空格缩进整理'],
   create_mihomo_rules: ['生成一份常用代理规则集', '生成一份局域网直连规则集', '生成流媒体分流规则'],
-  create_tvbox_json: ['生成影视仓基础配置', '生成一份直播源配置结构'],
+  create_tvbox_json: ['生成 TVBox 基础配置', '生成一份直播源配置结构'],
   create_raw: ['生成一份通用配置文件'],
-  create_default: ['生成一份常用代理规则集', '生成影视仓基础配置', '生成一份直播源配置'],
+  create_default: ['生成一份常用代理规则集', '生成 TVBox 基础配置', '生成一份直播源配置'],
 };
 
 let activeAssistant = null;
@@ -70,7 +70,6 @@ function toApiMessages(history) {
       const newResource = m.newResource
         ? {
             name: m.newResource.name,
-            slug: m.newResource.slug,
             kind: m.newResource.kind,
             behavior: m.newResource.behavior,
             format: m.newResource.format,
@@ -90,46 +89,41 @@ function truncatePreview(text, max = 4000) {
   return `${str.slice(0, max)}\n\n…（预览已截断）`;
 }
 
-export function closeActiveAiAssistant() {
-  activeAssistant?.close();
+/* 把 AI 助手挂到指定容器里，作为普通页面使用。 */
+export function mountAiAssistant(container, options = {}) {
+  if (!container) throw new Error('AI 助手容器不存在');
+  return openAiAssistant({ ...options, mount: container });
 }
 
 export function openAiAssistant(options = {}) {
   if (activeAssistant) activeAssistant.close();
 
+  const inline = Boolean(options.mount);
   const mode = options.mode === 'create' ? 'create' : 'edit';
   const resource = options.resource || null;
-  const storageKey = `configdeck:ai:${mode}:${mode === 'edit' && resource ? resource.id : 'new'}`;
+  const storageKey = `subdeck:ai:${mode}:${mode === 'edit' && resource ? resource.id : 'new'}`;
   const aiConfigured = Boolean(options.aiConfigured);
   let history = loadHistory(storageKey);
   let busy = false;
   let abortController = null;
   let desiredKind = options.defaultKind || '';
+  let closed = false;
 
-  const screen = document.createElement('section');
-  screen.className = 'ai-screen';
-  screen.setAttribute('role', 'dialog');
-  screen.setAttribute('aria-modal', 'true');
-  screen.setAttribute('aria-label', 'AI 助手');
+  const backdrop = inline ? null : document.createElement('div');
+  if (backdrop) {
+    backdrop.className = 'ai-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+  }
 
-  screen.innerHTML = `
-    <header class="ai-head">
-      <div class="ai-head-inner">
-        <button type="button" class="ai-back" data-ai-close title="返回">
-          ${icon('chevronLeft', 17)}<span>返回</span>
-        </button>
-        <div class="ai-title">
-          <span class="ai-orb">${icon('sparkles', 17)}</span>
-          <div>
-            <strong>AI 助手</strong>
-            <span>${mode === 'edit' && resource ? escapeHtml(resource.name) : '生成新配置'}</span>
-          </div>
-        </div>
-        <div class="ai-head-actions">
-          <button type="button" class="ai-head-btn" data-ai-clear title="清空对话">${icon('trash', 16)}<span>清空</span></button>
-        </div>
-      </div>
-    </header>
+  const screen = document.createElement(inline ? 'div' : 'section');
+  screen.className = inline ? 'ai-workspace' : 'ai-screen';
+  if (!inline) {
+    screen.setAttribute('role', 'dialog');
+    screen.setAttribute('aria-modal', 'true');
+    screen.setAttribute('aria-label', 'AI 助手');
+  }
+
+  const workspaceHtml = `
     <div class="ai-scroll">
       <div class="ai-body">
         <div class="ai-messages" data-ai-messages></div>
@@ -163,9 +157,36 @@ export function openAiAssistant(options = {}) {
       </div>
     </div>`;
 
-  document.body.appendChild(screen);
-  document.documentElement.classList.add('ai-open');
+  screen.innerHTML = inline
+    ? workspaceHtml
+    : `<header class="ai-head">
+        <div class="ai-head-inner">
+          <button type="button" class="ai-back" data-ai-close title="关闭" aria-label="关闭 AI 助手">
+            ${icon('x', 17)}<span>关闭</span>
+          </button>
+          <div class="ai-title">
+            <span class="ai-orb">${icon('sparkles', 17)}</span>
+            <div>
+              <strong>AI 助手</strong>
+              <span>${mode === 'edit' && resource ? escapeHtml(resource.name) : '生成新配置'}</span>
+            </div>
+          </div>
+          <div class="ai-head-actions">
+            <button type="button" class="ai-head-btn" data-ai-clear title="清空对话">${icon('trash', 16)}<span>清空</span></button>
+          </div>
+        </div>
+      </header>
+      ${workspaceHtml}`;
 
+  if (inline) {
+    options.mount.replaceChildren(screen);
+  } else {
+    document.body.appendChild(backdrop);
+    document.body.appendChild(screen);
+    document.documentElement.classList.add('ai-open');
+  }
+
+  const scrollEl = screen.querySelector('.ai-scroll');
   const messagesEl = screen.querySelector('[data-ai-messages]');
   const inputEl = screen.querySelector('[data-ai-input]');
   const sendBtn = screen.querySelector('[data-ai-send]');
@@ -223,7 +244,6 @@ export function openAiAssistant(options = {}) {
           <div class="ai-resource-name">${escapeHtml(nr.name)}</div>
           <div class="ai-resource-meta">
             <span class="kind-chip small kind-${nr.kind === 'mihomo_rules' ? 'mihomo' : nr.kind === 'tvbox_json' ? 'tvbox' : 'raw'}">${KIND_LABELS[nr.kind] || nr.kind}</span>
-            <code>${escapeHtml(nr.slug)}</code>
             <span>${formatBytes(new Blob([nr.content || '']).size)}</span>
           </div>
         </div>
@@ -260,14 +280,21 @@ export function openAiAssistant(options = {}) {
     const empty = `<div class="ai-empty">
       <div class="ai-empty-icon">${icon('sparkles', 22)}</div>
       <h3>${mode === 'edit' ? '一起打磨这份配置' : '描述你需要的配置'}</h3>
-      <p>${mode === 'edit' ? 'AI 会读取当前内容，给出完整修改建议，由你确认后写入编辑器。' : 'AI 将生成名称、标识与完整内容，确认后创建资源。'}</p>
+      <p>${mode === 'edit' ? 'AI 会读取当前内容，给出完整修改建议，由你确认后写入编辑器。' : 'AI 将生成名称与完整内容，确认后创建资源。'}</p>
     </div>`;
 
     messagesEl.innerHTML =
       notice + (history.length ? history.map((m, i) => messageHtml(m, i)).join('') : empty) + (busy ? typingHtml() : '');
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    scrollToBottom();
     renderSuggestions();
     updateSendButton();
+    if (typeof options.onHistoryChange === 'function') {
+      try {
+        options.onHistoryChange(history.length);
+      } catch {
+        /* 页面状态回调失败不影响对话 */
+      }
+    }
   }
 
   function typingHtml() {
@@ -281,7 +308,7 @@ export function openAiAssistant(options = {}) {
   }
 
   function scrollToBottom() {
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
   }
 
   function setBusy(value) {
@@ -439,9 +466,7 @@ export function openAiAssistant(options = {}) {
     }
   }
 
-  /* 事件绑定 */
-  screen.querySelector('[data-ai-close]').addEventListener('click', () => close());
-  screen.querySelector('[data-ai-clear]').addEventListener('click', async () => {
+  async function clear() {
     if (!history.length) return;
     const ok = await confirmDialog({
       title: '清空对话',
@@ -454,7 +479,12 @@ export function openAiAssistant(options = {}) {
     saveHistory(storageKey, history);
     renderMessages();
     toast('对话已清空', 'success');
-  });
+  }
+
+  /* 事件绑定 */
+  backdrop?.addEventListener('click', () => close());
+  screen.querySelector('[data-ai-close]')?.addEventListener('click', () => close());
+  screen.querySelector('[data-ai-clear]')?.addEventListener('click', clear);
 
   sendBtn.addEventListener('click', () => {
     if (busy) {
@@ -539,18 +569,30 @@ export function openAiAssistant(options = {}) {
   }
 
   const onKeydown = (event) => {
-    if (event.key === 'Escape') close();
+    if (event.key !== 'Escape') return;
+    // 子对话框（如清空确认）打开时，Esc 只关闭最上层对话框。
+    if (document.querySelector('.modal-overlay')) return;
+    close();
   };
-  document.addEventListener('keydown', onKeydown);
+  if (!inline) document.addEventListener('keydown', onKeydown);
 
   function close() {
-    if (!activeAssistant) return;
+    if (closed) return;
+    closed = true;
     document.removeEventListener('keydown', onKeydown);
     abortController?.abort();
-    document.documentElement.classList.remove('ai-open');
-    screen.classList.add('closing');
-    setTimeout(() => screen.remove(), 180);
-    activeAssistant = null;
+    if (inline) {
+      screen.remove();
+    } else {
+      document.documentElement.classList.remove('ai-open');
+      backdrop.classList.add('closing');
+      screen.classList.add('closing');
+      setTimeout(() => {
+        screen.remove();
+        backdrop.remove();
+      }, 180);
+      activeAssistant = null;
+    }
     if (typeof options.onClose === 'function') {
       try {
         options.onClose();
@@ -561,10 +603,13 @@ export function openAiAssistant(options = {}) {
   }
 
   renderMessages();
-  setTimeout(() => {
-    if (aiConfigured) inputEl.focus();
-  }, 120);
+  if (!inline) {
+    setTimeout(() => {
+      if (aiConfigured) inputEl.focus();
+    }, 120);
+  }
 
-  activeAssistant = { close };
-  return activeAssistant;
+  const controller = { close, clear, count: () => history.length };
+  if (!inline) activeAssistant = controller;
+  return controller;
 }

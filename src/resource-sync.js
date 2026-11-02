@@ -1,0 +1,96 @@
+import {
+  applyResourceSync,
+  findResourceById,
+  listResourcesDueForSync,
+  markResourceSyncChecked,
+  recordResourceSyncFailure,
+} from './db.js';
+import { importResourceFromUrl } from './resource-import.js';
+
+const CONTENT_LIMIT = 4 * 1024 * 1024;
+const TICK_MS = 60 * 1000;
+const MAX_PER_TICK = 5;
+
+let running = false;
+let timer = null;
+
+/**
+ * 检查并同步到期的第三方来源。
+ *
+ * 拉取失败不会覆盖已有内容，只记录错误；内容没有变化时不增加 revision，
+ * 避免客户端和编辑器因为每次轮询都误以为资源被修改。
+ */
+export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK } = {}) {
+  if (running) return { skipped: true, checked: 0, updated: 0, unchanged: 0, failed: 0 };
+  running = true;
+  const stats = { skipped: false, checked: 0, updated: 0, unchanged: 0, failed: 0 };
+
+  try {
+    const ids = listResourcesDueForSync({ now, limit });
+    for (const id of ids) {
+      // 列表只包含元信息，真正拉取前再读一次，确认仍然启用自动更新。
+      const resource = findResourceById(id);
+      if (
+        !resource ||
+        !resource.enabled ||
+        !resource.sourceUrl ||
+        resource.sourceAutoUpdate === false
+      ) {
+        continue;
+      }
+
+      stats.checked += 1;
+      try {
+        const result = await importResourceFromUrl({
+          url: resource.sourceUrl,
+          kind: resource.kind,
+        });
+        if (Buffer.byteLength(result.content, 'utf8') > CONTENT_LIMIT) {
+          throw new Error('同步内容超过 4 MB，已保留旧版本');
+        }
+        const applied = applyResourceSync(resource.id, resource.revision, result.content);
+        if (applied.skipped) {
+          // 同步期间资源被手动保存或删除：手动修改优先，本轮不应用。
+          markResourceSyncChecked(resource.id);
+          stats.skipped = true;
+        } else if (applied.changed) {
+          stats.updated += 1;
+          console.info(`[resource-sync] 已更新 ${resource.slug}`);
+        } else {
+          stats.unchanged += 1;
+        }
+      } catch (err) {
+        stats.failed += 1;
+        const message = err && err.message ? err.message : '同步失败';
+        recordResourceSyncFailure(resource.id, message);
+        console.warn(`[resource-sync] ${resource.slug} 同步失败：${message}`);
+      }
+    }
+    return stats;
+  } finally {
+    running = false;
+  }
+}
+
+/** 启动后台轮询；返回停止函数。 */
+export function startResourceSync() {
+  if (timer) return () => stopResourceSync();
+  const tick = () => {
+    syncDueResources().catch((err) => {
+      console.error('[resource-sync] 轮询失败:', err);
+    });
+  };
+  // 启动后稍等片刻再跑第一轮，不阻塞服务启动。
+  const initial = setTimeout(tick, 15_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  timer = setInterval(tick, TICK_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  return () => stopResourceSync();
+}
+
+export function stopResourceSync() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}

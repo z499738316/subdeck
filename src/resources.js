@@ -4,15 +4,15 @@ export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw'];
 
 export const KIND_INFO = {
   mihomo_rules: {
-    label: 'Nikki 规则集',
-    short: '规则集',
+    label: '代理规则',
+    short: '代理规则',
     theme: 'mihomo',
     ext: 'list',
     publicPath: (r) => `/rules/${r.slug}.list`,
   },
   tvbox_json: {
-    label: '影视仓源',
-    short: '影视仓',
+    label: 'TVBox 源',
+    short: 'TVBox',
     theme: 'tvbox',
     ext: 'json',
     publicPath: (r) => `/tvbox/${r.slug}.json`,
@@ -42,6 +42,16 @@ export function normalizeInterval(value, fallback = 86400) {
   return Math.round(n);
 }
 
+export const SOURCE_SYNC_DEFAULT_INTERVAL = 6 * 3600;
+export const SOURCE_SYNC_MIN_INTERVAL = 5 * 60;
+export const SOURCE_SYNC_MAX_INTERVAL = 30 * 24 * 3600;
+
+export function normalizeSourceInterval(value, fallback = SOURCE_SYNC_DEFAULT_INTERVAL) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.round(Math.min(SOURCE_SYNC_MAX_INTERVAL, Math.max(SOURCE_SYNC_MIN_INTERVAL, n)));
+}
+
 /** 归一化并校验用户提交的资源字段；返回 { errors, warnings, value }。 */
 export function normalizeResourceInput(input, existing = null) {
   const errors = [];
@@ -49,13 +59,15 @@ export function normalizeResourceInput(input, existing = null) {
 
   const name = String(input.name ?? existing?.name ?? '').trim();
   let slug = String(input.slug ?? existing?.slug ?? '').trim();
-  const kind = String(input.kind ?? existing?.kind ?? 'raw');
+  // 资源类型创建后不可变更；更新时忽略客户端传来的 kind，避免用另一种
+  // 类型的校验规则绕过当前类型的校验（例如把聚合内容按 tvbox_json 校验）。
+  const kind = String(existing ? existing.kind : (input.kind ?? 'raw'));
 
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
 
   if (!isValidSlug(slug)) {
-    errors.push('标识（slug）只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
+    errors.push('公开链接只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
   }
 
   if (!KINDS.includes(kind)) errors.push('未知的资源类型');
@@ -67,12 +79,42 @@ export function normalizeResourceInput(input, existing = null) {
 
   const interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
   const description = String(input.description ?? existing?.description ?? '').slice(0, 500);
-  const content = String(input.content ?? existing?.content ?? '');
+  let content = String(input.content ?? existing?.content ?? '');
   const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  const sourceUrl = String(input.sourceUrl ?? existing?.sourceUrl ?? '').trim();
+  const sourceAutoUpdate =
+    input.sourceAutoUpdate === undefined
+      ? existing
+        ? existing.sourceAutoUpdate !== false
+        : true
+      : Boolean(input.sourceAutoUpdate);
+  const sourceInterval = normalizeSourceInterval(
+    input.sourceInterval ?? existing?.sourceInterval ?? SOURCE_SYNC_DEFAULT_INTERVAL
+  );
   const enabled = input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
 
   if (accessToken && accessToken.length < 6) {
     errors.push('访问密钥至少需要 6 个字符');
+  }
+  if (sourceUrl) {
+    if (sourceUrl.length > 2048) {
+      errors.push('来源链接不能超过 2048 个字符');
+    } else {
+      let parsedSource = null;
+      try {
+        parsedSource = new URL(sourceUrl);
+      } catch {
+        errors.push('来源链接不是合法的 URL');
+      }
+      if (parsedSource) {
+        if (parsedSource.protocol !== 'http:' && parsedSource.protocol !== 'https:') {
+          errors.push('来源链接只支持 http/https 地址');
+        }
+        if (parsedSource.username || parsedSource.password) {
+          errors.push('来源链接不能包含账号密码');
+        }
+      }
+    }
   }
   if (content.length > 4 * 1024 * 1024) {
     errors.push('内容不能超过 4 MB');
@@ -82,7 +124,7 @@ export function normalizeResourceInput(input, existing = null) {
     try {
       const parsed = JSON.parse(content);
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        errors.push('影视仓配置必须是一个 JSON 对象');
+        errors.push('TVBox 配置必须是一个 JSON 对象');
       } else {
         if (parsed.sites !== undefined && !Array.isArray(parsed.sites)) {
           errors.push('sites 字段必须是数组');
@@ -91,7 +133,7 @@ export function normalizeResourceInput(input, existing = null) {
           errors.push('lives 字段必须是数组');
         }
         if (!parsed.sites && !parsed.lives) {
-          warnings.push('配置中既没有 sites 也没有 lives，影视仓可能无法加载任何内容');
+          warnings.push('配置中既没有 sites 也没有 lives，TVBox 客户端可能无法加载任何内容');
         }
         if (Array.isArray(parsed.sites)) {
           parsed.sites.forEach((site, i) => {
@@ -139,6 +181,9 @@ export function normalizeResourceInput(input, existing = null) {
       interval,
       description,
       content,
+      sourceUrl,
+      sourceAutoUpdate,
+      sourceInterval,
       accessToken,
       enabled,
     },
@@ -225,34 +270,6 @@ export function uniqueSlug(base) {
   return candidate;
 }
 
-export const KIND_TEMPLATES = {
-  mihomo_rules: `# Nikki / mihomo 规则集
-# 每行一条规则，以 # 开头的是注释
-# 示例：
-# DOMAIN-SUFFIX,google.com,PROXY
-# DOMAIN-KEYWORD,netflix,PROXY
-# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-`,
-  tvbox_json: `{
-  "sites": [
-    {
-      "key": "example",
-      "name": "示例站点",
-      "type": 3,
-      "api": "https://example.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    }
-  ],
-  "lives": [],
-  "spider": "",
-  "wallpaper": ""
-}
-`,
-  raw: '',
-};
-
 /** 提供给 AI 的当前资源上下文（超长时截断）。 */
 export function buildResourceContext(resource, content, maxChars = 60000) {
   if (!resource) {
@@ -261,7 +278,6 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
   const info = KIND_INFO[resource.kind] || { label: resource.kind };
   const meta = [
     `名称：${resource.name}`,
-    `标识（slug）：${resource.slug}`,
     `类型：${resource.kind}（${info.label}）`,
   ];
   if (resource.kind === 'mihomo_rules') {

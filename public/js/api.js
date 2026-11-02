@@ -10,7 +10,7 @@ export class ApiError extends Error {
 const API_BASE = '/deck/api';
 
 async function request(path, options = {}) {
-  // 工作台固定挂载在 /deck 下，与同源的 Sub-Store /api 区分开。
+  // 工作台固定挂载在 /deck 下。
   if (path.startsWith('/api/')) path = `${API_BASE}${path.slice(4)}`;
   const headers = { ...(options.headers || {}) };
   let body = options.body;
@@ -63,18 +63,37 @@ export const api = {
   resources: () => request('/api/resources'),
   resource: (id) => request(`/api/resources/${id}`),
   createResource: (data) => request('/api/resources', { method: 'POST', body: data }),
+  importResource: (data) => request('/api/resources/import', { method: 'POST', body: data }),
   updateResource: (id, data) => request(`/api/resources/${id}`, { method: 'PUT', body: data }),
   deleteResource: (id) => request(`/api/resources/${id}`, { method: 'DELETE' }),
   duplicateResource: (id) => request(`/api/resources/${id}/duplicate`, { method: 'POST' }),
-  snippet: (id) => request(`/api/resources/${id}/snippet`),
+  previewTvbox: (data) => request('/api/tvbox/preview', { method: 'POST', body: data }),
 
   aggregates: () => request('/api/aggregates'),
   aggregate: (id) => request(`/api/aggregates/${id}`),
   createAggregate: (data) => request('/api/aggregates', { method: 'POST', body: data }),
   updateAggregate: (id, data) => request(`/api/aggregates/${id}`, { method: 'PUT', body: data }),
+  setAggregateEnabled: (id, data) =>
+    request(`/api/aggregates/${id}/enabled`, { method: 'PATCH', body: data }),
   deleteAggregate: (id) => request(`/api/aggregates/${id}`, { method: 'DELETE' }),
   substoreOverview: () => request('/api/substore/overview'),
-  embedStatus: () => request('/api/embed/status'),
+
+  subscriptions: () => request('/api/substore/subscriptions'),
+  subscription: (name) =>
+    request(`/api/substore/subscriptions/${encodeURIComponent(name)}`),
+  createSubscription: (data) =>
+    request('/api/substore/subscriptions', { method: 'POST', body: data }),
+  updateSubscription: (name, data) =>
+    request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: data,
+    }),
+  deleteSubscription: (name) =>
+    request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  previewSubscription: (data) =>
+    request('/api/substore/subscriptions/preview', { method: 'POST', body: data }),
 
   settings: () => request('/api/settings'),
   revealAiKey: () => request('/api/settings/ai-key'),

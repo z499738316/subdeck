@@ -16,7 +16,7 @@ import {
   themeModeLabel,
   themeModeIcon,
 } from './ui.js';
-import { openAiAssistant, closeActiveAiAssistant } from './ai.js';
+import { openAiAssistant, mountAiAssistant } from './ai.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                 */
@@ -24,17 +24,17 @@ import { openAiAssistant, closeActiveAiAssistant } from './ai.js';
 
 const KIND_UI = {
   mihomo_rules: {
-    label: 'Nikki 规则集',
-    short: '规则集',
+    label: '代理规则',
+    short: '代理规则',
     desc: 'mihomo / Clash rule-provider 规则列表',
     icon: 'shield',
     theme: 'mihomo',
     ext: 'list',
   },
   tvbox_json: {
-    label: '影视仓源',
-    short: '影视仓',
-    desc: 'TVBox / 影视仓 JSON 订阅配置',
+    label: 'TVBox 源',
+    short: 'TVBox',
+    desc: 'TVBox JSON 订阅配置（sites / lives）',
     icon: 'tv',
     theme: 'tvbox',
     ext: 'json',
@@ -49,14 +49,62 @@ const KIND_UI = {
   },
 };
 
+const AGGREGATE_KIND_UI = {
+  substore: {
+    label: '订阅聚合',
+    short: '订阅',
+    desc: '从资源配置中选择订阅，发布为固定订阅链接',
+    icon: 'globe',
+    theme: 'mihomo',
+    path: (slug) => `/sub/${slug}.yaml`,
+  },
+  rules: {
+    label: '代理规则',
+    short: '代理规则',
+    desc: '合并本机多个代理规则资源，发布为一条规则集',
+    icon: 'shield',
+    theme: 'mihomo',
+    path: (slug) => `/rules/${slug}.list`,
+  },
+  tvbox: {
+    label: 'TVBox',
+    short: 'TVBox',
+    desc: '引用本机 TVBox 源，合并为固定多线路配置',
+    icon: 'tv',
+    theme: 'tvbox',
+    path: (slug) => `/tvbox/${slug}.json`,
+  },
+};
+
 const PUBLIC_PATH = {
   mihomo_rules: (slug) => `/rules/${slug}.list`,
   tvbox_json: (slug) => `/tvbox/${slug}.json`,
   raw: (slug) => `/raw/${slug}.txt`,
 };
 
+const RESOURCE_SLUG_FALLBACK = 'res';
+const AGGREGATE_SLUG_FALLBACK = 'agg';
+
+/**
+ * 公开链接标识由名称自动生成：ASCII 名称直接转写，中文等无法转写时使用 res / agg 前缀 + 随机串。
+ * 公开地址必须稳定可读，所以内部整数 id 不用于对外链接。
+ */
+function autoGenerateSlug(name, prefix = 'config') {
+  const base = slugify(String(name || '').trim());
+  if (base) return base;
+  return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function withRandomSlugSuffix(slug) {
+  const base =
+    String(slug || 'config')
+      .replace(/^[-._]+|[-._]+$/g, '')
+      .slice(0, 56) || 'config';
+  return `${base}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 const TEMPLATES = {
-  mihomo_rules: `# Nikki / mihomo 规则集
+  mihomo_rules: `# mihomo / Clash 代理规则
 # 每行一条规则，以 # 开头的是注释
 # 示例：
 # DOMAIN-SUFFIX,google.com,PROXY
@@ -93,39 +141,21 @@ const state = {
   resources: [],
   aggregates: [],
   aggregateFormats: [],
+  subscriptions: [],
+  substoreLoaded: false,
+  substoreLoading: false,
+  substoreError: '',
   filter: 'all',
   search: '',
   route: null,
   leaveGuard: null,
 };
 
-let version = '1.6.3';
+let version = '1.9.8';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
-
-// Sub-Store 通过 cd_embed=1 把 ConfigDeck 作为内容面板嵌入。
-const embedParams = new URLSearchParams(location.search);
-const embeddedInSubStore = embedParams.get('cd_embed') === '1';
-let embedParentOrigin = '';
-if (embeddedInSubStore) {
-  // Referrer-Policy 是 no-referrer，不能依赖 document.referrer。
-  const explicitParent = embedParams.get('cd_parent');
-  if (explicitParent) {
-    try {
-      const parentUrl = new URL(explicitParent);
-      if (parentUrl.protocol === 'http:' || parentUrl.protocol === 'https:') {
-        embedParentOrigin = parentUrl.origin;
-      }
-    } catch {
-      embedParentOrigin = '';
-    }
-  }
-  if (!embedParentOrigin) {
-    // 工作台与 Sub-Store 同源，默认就是当前 origin。
-    embedParentOrigin = location.origin;
-  }
-}
+let substoreLoadPromise = null;
 
 function registerCleanup(fn) {
   cleanups.push(fn);
@@ -143,24 +173,25 @@ function runCleanups() {
   state.leaveGuard = null;
 }
 
-function notifyEmbeddedLoggedOut() {
-  if (!embeddedInSubStore || !embedParentOrigin) return;
-  try {
-    window.parent.postMessage({ type: 'configdeck:logged-out' }, embedParentOrigin);
-  } catch {
-    /* 父页面可能已关闭 */
-  }
-}
-
-function handleSessionExpired() {
-  state.me = { ...(state.me || {}), authenticated: false };
+function resetWorkspaceState() {
   state.settings = null;
   state.resources = [];
   state.aggregates = [];
   state.aggregateFormats = [];
+  state.subscriptions = [];
+  state.substoreLoaded = false;
+  state.substoreLoading = false;
+  state.substoreError = '';
+  state.filter = 'all';
+  state.search = '';
+  substoreLoadPromise = null;
+}
+
+function handleSessionExpired() {
+  state.me = { ...(state.me || {}), authenticated: false };
+  resetWorkspaceState();
   toast('登录已失效，请重新登录', 'warn');
   render();
-  notifyEmbeddedLoggedOut();
 }
 
 async function performLogout() {
@@ -171,14 +202,10 @@ async function performLogout() {
     /* 忽略网络错误，本地仍然退出 */
   }
   state.me = { ...(state.me || {}), authenticated: false };
-  state.settings = null;
-  state.resources = [];
-  state.aggregates = [];
-  state.aggregateFormats = [];
+  resetWorkspaceState();
   history.replaceState(null, '', '#/login');
   render();
   toast('已退出登录', 'success');
-  notifyEmbeddedLoggedOut();
 }
 
 function aiIsConfigured() {
@@ -202,44 +229,69 @@ function syncResourceToState(resource) {
   else state.resources.unshift(resource);
 }
 
-function notifyEmbedAi(type) {
-  if (!embeddedInSubStore || !embedParentOrigin) return;
-  try {
-    window.parent.postMessage({ type }, embedParentOrigin);
-  } catch {
-    /* 父页面可能已关闭 */
-  }
-}
-
-/* 统一打开 AI 全屏界面，并把开合状态同步给 Sub-Store 侧栏。 */
+/* 编辑器内的 AI 修改仍使用抽屉，方便直接回填未保存的编辑内容。 */
 function openAiAssistantBridged(options = {}) {
-  const assistant = openAiAssistant({
-    ...options,
-    onClose: () => {
-      notifyEmbedAi('configdeck:ai-closed');
-      if (typeof options.onClose === 'function') options.onClose();
-    },
-  });
-  notifyEmbedAi('configdeck:ai-open');
-  return assistant;
+  return openAiAssistant(options);
 }
 
-/* 工作台「AI 助手」菜单：在任意页面打开全局 AI 创建对话。 */
+/* 工作台「AI 助手」与「AI 生成」统一进入独立页面。 */
 function openGlobalAiCreate() {
-  openAiAssistantBridged({
-    mode: 'create',
-    aiConfigured: aiIsConfigured(),
-    onCreated: (resource) => {
-      syncResourceToState(resource);
-      go(`#/r/${resource.id}`);
-    },
-  });
+  go('#/ai');
 }
 
 async function copyResourceLink(resource) {
   const ok = await copyText(resourceUrl(resource));
-  if (ok) toast('订阅链接已复制', 'success');
+  if (ok) toast('公开链接已复制', 'success');
   else toast('复制失败，请手动复制：' + resourceUrl(resource), 'error', 6000);
+}
+
+/* 资源列表里的启停快捷操作：停用后公开链接仍保留，但不再参与任何聚合。 */
+async function toggleResourceEnabled(resource) {
+  try {
+    const result = await api.updateResource(resource.id, {
+      enabled: !resource.enabled,
+      revision: resource.revision,
+    });
+    if (result && result.resource) syncResourceToState(result.resource);
+    toast(
+      result?.resource?.enabled ? '资源已启用' : '资源已停用，将不参与聚合',
+      'success'
+    );
+    render();
+  } catch (err) {
+    if (err.status === 401) return handleSessionExpired();
+    if (err.status === 409) {
+      toast('资源已在其他地方被修改，请刷新后重试', 'warn', 5200);
+      return;
+    }
+    toast(err.message || '切换状态失败', 'error');
+  }
+}
+
+/* 聚合列表里的启停快捷操作：停用后公开链接返回 404，配置本身保留。 */
+async function toggleAggregateEnabled(aggregate, button) {
+  if (button) button.disabled = true;
+  try {
+    const result = await api.setAggregateEnabled(aggregate.id, {
+      enabled: !aggregate.enabled,
+      revision: aggregate.revision,
+    });
+    if (result?.aggregate) syncAggregateToState(result.aggregate);
+    toast(
+      result?.aggregate?.enabled ? '聚合已启用' : '聚合已停用，公开链接暂不可用',
+      'success'
+    );
+    render();
+  } catch (err) {
+    if (err.status === 401) return handleSessionExpired();
+    if (err.status === 409) {
+      toast('聚合已在其他地方被修改，请刷新后重试', 'warn', 5200);
+      return;
+    }
+    toast(err.message || '切换状态失败', 'error');
+  } finally {
+    if (button?.isConnected) button.disabled = false;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -250,7 +302,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.6.3' };
+    state.me = { authenticated: false, initialized: true, version: '1.9.8' };
   }
   version = state.me.version || version;
 
@@ -262,27 +314,8 @@ async function boot() {
     }
   }
 
-  setupEmbedBridge();
   window.addEventListener('hashchange', onRouteChange);
   render();
-}
-
-// 嵌入在 Sub-Store 中时，接收工作台菜单发来的退出登录指令。
-function setupEmbedBridge() {
-  if (!embeddedInSubStore || !embedParentOrigin) return;
-  window.addEventListener('message', (event) => {
-    if (event.origin !== embedParentOrigin) return;
-    const data = event.data;
-    if (!data || typeof data.type !== 'string') return;
-    if (data.type === 'configdeck:logout') performLogout();
-    if (data.type === 'configdeck:ai') openGlobalAiCreate();
-    if (data.type === 'configdeck:close-ai') closeActiveAiAssistant();
-  });
-  try {
-    window.parent.postMessage({ type: 'configdeck:ready' }, embedParentOrigin);
-  } catch {
-    /* 父页面可能已关闭 */
-  }
 }
 
 async function ensureGlobals(force = false) {
@@ -303,10 +336,13 @@ function parseRoute() {
   if (raw === '/login') return { name: 'login' };
   if (raw === '/settings') return { name: 'settings' };
   if (raw === '/aggregates') return { name: 'aggregates' };
-  if (raw === '/substore') return { name: 'substore' };
+  if (raw === '/ai') return { name: 'ai' };
+  if (raw === '/subscriptions' || raw === '/substore' || raw === '/collections') {
+    return { name: 'list', filter: 'subscriptions' };
+  }
   const editor = raw.match(/^\/r\/(\d+)$/);
   if (editor) return { name: 'editor', id: Number(editor[1]) };
-  return { name: 'list' };
+  return { name: 'list', filter: 'all' };
 }
 
 function go(hash) {
@@ -355,6 +391,11 @@ async function render() {
     history.replaceState(null, '', '#/');
     return render();
   }
+  const hashChanged = location.hash !== lastHash;
+  if (route.name === 'list' && route.filter && hashChanged) {
+    state.filter = route.filter;
+    state.search = '';
+  }
   state.route = route;
   lastHash = location.hash;
 
@@ -370,8 +411,8 @@ async function render() {
       await renderSettings(page);
     } else if (route.name === 'aggregates') {
       await renderAggregates(page);
-    } else if (route.name === 'substore') {
-      await renderSubStore(page);
+    } else if (route.name === 'ai') {
+      await renderAiPage(page);
     } else {
       await renderList(page);
     }
@@ -388,37 +429,23 @@ async function render() {
 /* 登录页                                                               */
 /* ------------------------------------------------------------------ */
 
-/* 登录或首次初始化成功后进入应用；配置了 Sub-Store 时直接原地重新加载为改版 Sub-Store。 */
+/* 登录或首次初始化成功后进入应用。 */
 async function enterAfterAuth() {
   state.me = await api.me();
   version = state.me.version || version;
-
-  // 当前 URL 不变：服务端识别到登录态后直接返回改版 Sub-Store。
-  if (!embeddedInSubStore && !location.pathname.startsWith('/deck')) {
-    try {
-      const status = await api.embedStatus();
-      if (status && status.configured) {
-        window.location.reload();
-        return;
-      }
-    } catch {
-      /* 未配置或暂时不可用时继续进入工作台 */
-    }
-  }
-
   await ensureGlobals(true);
   history.replaceState(null, '', '#/');
   render();
 }
 
 function renderSetup(app) {
-  document.title = '初始化 · Sub-Store';
+  document.title = '初始化 · Sub-Deck';
   app.innerHTML = `
     <div class="login-screen">
       <div class="login-halo"></div>
       <div class="login-card setup-card">
         <div class="login-brand">${logoMark(52)}</div>
-        <h1>Sub-Store</h1>
+        <h1>Sub-Deck</h1>
         <p class="login-sub">首次部署 · 创建管理员账号</p>
         <form id="setup-form" class="login-form" novalidate>
           <label class="field">
@@ -441,7 +468,7 @@ function renderSetup(app) {
           <p>账号 3 到 32 个字符；密码至少 6 个字符。请妥善保存，忘记密码需要通过 <code>ADMIN_PASSWORD</code> 重置。</p>
         </div>
       </div>
-      <div class="login-foot">Sub-Store · 安全登录</div>
+      <div class="login-foot">Sub-Deck · 安全登录</div>
     </div>`;
 
   const form = app.querySelector('#setup-form');
@@ -451,7 +478,7 @@ function renderSetup(app) {
   const button = app.querySelector('#setup-btn');
   const errorEl = app.querySelector('#setup-error');
 
-  if (!embeddedInSubStore) setTimeout(() => usernameInput.focus(), 40);
+  setTimeout(() => usernameInput.focus(), 40);
 
   const showError = (message, focusEl) => {
     errorEl.hidden = false;
@@ -506,14 +533,14 @@ function renderSetup(app) {
 }
 
 function renderLogin(app) {
-  document.title = '登录 · Sub-Store';
+  document.title = '登录 · Sub-Deck';
   app.innerHTML = `
     <div class="login-screen">
       <div class="login-halo"></div>
       <div class="login-card">
         <div class="login-brand">${logoMark(52)}</div>
-        <h1>Sub-Store</h1>
-        <p class="login-sub">订阅管理 · 规则集 · 配置工作台</p>
+        <h1>Sub-Deck</h1>
+        <p class="login-sub">订阅聚合 · 规则发布 · 配置工作台</p>
         <form id="login-form" class="login-form" novalidate>
           <label class="field">
             <span>管理员账号</span>
@@ -531,7 +558,7 @@ function renderLogin(app) {
           <p>忘记密码时，可通过 <code>ADMIN_PASSWORD</code> 环境变量重置。</p>
         </div>
       </div>
-      <div class="login-foot">Sub-Store · 安全登录</div>
+      <div class="login-foot">Sub-Deck · 安全登录</div>
     </div>`;
 
   const form = app.querySelector('#login-form');
@@ -539,8 +566,7 @@ function renderLogin(app) {
   const passwordInput = app.querySelector('#login-password');
   const button = app.querySelector('#login-btn');
   const errorEl = app.querySelector('#login-error');
-  // 嵌入 iframe 里自动聚焦会被浏览器以跨域子框架为由拦截。
-  if (!embeddedInSubStore) setTimeout(() => usernameInput.focus(), 40);
+  setTimeout(() => usernameInput.focus(), 40);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -578,79 +604,95 @@ function renderLogin(app) {
 /* ------------------------------------------------------------------ */
 
 function countByFilter(key) {
-  if (key === 'all') return state.resources.length;
+  if (key === 'all') return state.resources.length + state.subscriptions.length;
+  if (key === 'subscriptions') return state.subscriptions.length;
   return state.resources.filter((r) => r.kind === key).length;
 }
 
+/* 订阅和资源配置共用页面，进入页面时按需从订阅引擎加载一次。 */
+async function loadSubstoreLists(force = false) {
+  if (state.substoreLoaded && !force) return;
+  if (substoreLoadPromise) return substoreLoadPromise;
+  state.substoreLoading = true;
+  state.substoreError = '';
+  substoreLoadPromise = (async () => {
+    try {
+      const subscriptions = await api.subscriptions();
+      state.subscriptions = Array.isArray(subscriptions.items) ? subscriptions.items : [];
+      state.substoreLoaded = true;
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      state.substoreError = err.message || '订阅引擎暂时不可用';
+    } finally {
+      state.substoreLoading = false;
+      substoreLoadPromise = null;
+    }
+  })();
+  return substoreLoadPromise;
+}
+
+function filteredSubscriptions() {
+  const keyword = state.search.trim().toLowerCase();
+  return state.subscriptions.filter((item) => {
+    if (!keyword) return true;
+    return [
+      item.name,
+      item.displayName,
+      item.remark,
+      item.host,
+      ...(Array.isArray(item.tag) ? item.tag : []),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(keyword);
+  });
+}
+
 function shellHtml(route) {
-  const counts = {
-    all: countByFilter('all'),
-    mihomo_rules: countByFilter('mihomo_rules'),
-    tvbox_json: countByFilter('tvbox_json'),
-    raw: countByFilter('raw'),
-  };
-  const onList = route.name === 'list';
+  const onResources = route.name === 'list' || route.name === 'editor';
   const onSettings = route.name === 'settings';
   const onAggregates = route.name === 'aggregates';
-  const onSubstore = route.name === 'substore';
-  const theme = getThemeMode();
-
-  const navItem = (key, label, iconName, count) => `
-    <button type="button" class="nav-item ${onList && state.filter === key ? 'active' : ''}" data-filter-nav="${key}">
-      <span class="nav-icon">${icon(iconName, 17)}</span>
-      <span class="nav-text">${label}</span>
-      <em>${count}</em>
-    </button>`;
+  const onAi = route.name === 'ai';
+  const resourceCount = countByFilter('all');
 
   return `
     <div class="shell">
       <aside class="sidebar" id="sidebar">
         <div class="brand">
-          <button type="button" class="brand-btn" data-home aria-label="回到资源列表">
-            ${logoMark(40)}
-            <span class="brand-text"><strong>ConfigDeck</strong><span>配置工作台</span></span>
+          <button type="button" class="brand-btn" data-home aria-label="回到资源配置">
+            ${logoMark(42)}
+            <span class="brand-text"><strong>Sub-Deck</strong><span>配置工作台</span></span>
           </button>
         </div>
         <nav class="nav" aria-label="主导航">
-          <div class="nav-section">工作区</div>
-          ${navItem('all', '全部资源', 'layers', counts.all)}
-          <div class="nav-section">配置类型</div>
-          ${navItem('mihomo_rules', 'Nikki 规则集', 'shield', counts.mihomo_rules)}
-          ${navItem('tvbox_json', '影视仓源', 'tv', counts.tvbox_json)}
-          ${navItem('raw', '通用文件', 'file', counts.raw)}
-          <div class="nav-section">订阅聚合</div>
+          <button type="button" class="nav-item ${onResources ? 'active' : ''}" data-resources-nav>
+            <span class="nav-icon">${icon('layers', 20)}</span>
+            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 订阅</small></span>
+            <em id="nav-resource-count">${resourceCount}</em>
+          </button>
           <button type="button" class="nav-item ${onAggregates ? 'active' : ''}" data-aggregates-nav>
-            <span class="nav-icon">${icon('layers', 17)}</span>
-            <span class="nav-text">聚合配置</span>
+            <span class="nav-icon">${icon('globe', 20)}</span>
+            <span class="nav-text"><strong>聚合配置</strong><small>发布固定链接</small></span>
             <em>${state.aggregates.length}</em>
           </button>
-          <button type="button" class="nav-item ${onSubstore ? 'active' : ''}" data-substore-nav>
-            <span class="nav-icon">${icon('globe', 17)}</span>
-            <span class="nav-text">Sub-Store</span>
+          <button type="button" class="nav-item ${onAi ? 'active' : ''}" data-ai-nav>
+            <span class="nav-icon">${icon('sparkles', 20)}</span>
+            <span class="nav-text"><strong>AI 助手</strong><small>生成与修改配置</small></span>
           </button>
-          <div class="nav-section">管理</div>
           <button type="button" class="nav-item ${onSettings ? 'active' : ''}" data-settings-nav>
-            <span class="nav-icon">${icon('settings', 17)}</span>
-            <span class="nav-text">设置</span>
+            <span class="nav-icon">${icon('settings', 20)}</span>
+            <span class="nav-text"><strong>设置</strong><small>服务、外观与账号</small></span>
           </button>
         </nav>
-        <div class="sidebar-foot">
-          <button type="button" class="nav-item theme-toggle" id="theme-toggle" title="切换主题">
-            <span class="nav-icon">${icon(themeModeIcon(theme), 17)}</span>
-            <span class="nav-text" id="theme-label">${themeModeLabel(theme)}</span>
-          </button>
-          <button type="button" class="nav-item logout-item" id="logout-btn">
-            <span class="nav-icon">${icon('logout', 17)}</span>
-            <span class="nav-text">退出登录</span>
-          </button>
-          <div class="sidebar-version">v${escapeHtml(version)}</div>
-        </div>
       </aside>
       <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
       <main class="main">
         <div class="mobile-bar">
           <button type="button" class="icon-btn" id="mobile-menu" aria-label="打开菜单">${icon('menu', 19)}</button>
-          <button type="button" class="mobile-brand" data-home>${logoMark(26)}<span>ConfigDeck</span></button>
+          <button type="button" class="mobile-brand" data-home>${logoMark(26)}<span>Sub-Deck</span></button>
           <button type="button" class="icon-btn" id="mobile-settings" aria-label="设置">${icon('settings', 18)}</button>
         </div>
         <div id="page" class="page"></div>
@@ -681,10 +723,10 @@ function bindShell(app) {
     })
   );
 
-  app.querySelectorAll('[data-filter-nav]').forEach((button) => {
+  app.querySelectorAll('[data-resources-nav]').forEach((button) => {
     button.addEventListener('click', () => {
       closeMenu();
-      state.filter = button.dataset.filterNav;
+      state.filter = 'all';
       state.search = '';
       go('#/');
     });
@@ -704,20 +746,12 @@ function bindShell(app) {
     });
   });
 
-  app.querySelectorAll('[data-substore-nav]').forEach((button) => {
+  app.querySelectorAll('[data-ai-nav]').forEach((button) => {
     button.addEventListener('click', () => {
       closeMenu();
-      enterSubStore();
+      go('#/ai');
     });
   });
-
-  const themeBtn = app.querySelector('#theme-toggle');
-  themeBtn?.addEventListener('click', () => {
-    const mode = cycleTheme();
-    themeBtn.innerHTML = `<span class="nav-icon">${icon(themeModeIcon(mode), 17)}</span><span class="nav-text">${themeModeLabel(mode)}</span>`;
-  });
-
-  app.querySelector('#logout-btn')?.addEventListener('click', () => performLogout());
 }
 
 /* ------------------------------------------------------------------ */
@@ -748,13 +782,20 @@ function cardStat(resource) {
   return `${stats.entries || 0} 行 · ${formatBytes(stats.bytes || 0)}`;
 }
 
+function formatSourceInterval(seconds) {
+  const n = Number(seconds) || 0;
+  if (n >= 86400 && n % 86400 === 0) return `${n / 86400} 天`;
+  if (n >= 3600) return `${Number((n / 3600).toFixed(1))} 小时`;
+  return `${Math.max(1, Math.round(n / 60))} 分钟`;
+}
+
 function cardHtml(resource) {
   const info = KIND_UI[resource.kind] || KIND_UI.raw;
   return `
     <article class="resource-card" data-resource-id="${resource.id}" tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
       <div class="card-top">
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
-        <button type="button" class="icon-btn card-copy" data-copy-link="${resource.id}" title="复制订阅链接" aria-label="复制订阅链接">${icon('link', 15)}</button>
+        <button type="button" class="icon-btn card-copy" data-copy-link="${resource.id}" title="复制公开链接" aria-label="复制公开链接">${icon('link', 15)}</button>
       </div>
       <h3 class="card-title">${escapeHtml(resource.name)}</h3>
       <div class="card-path">${escapeHtml(resource.publicPath)}</div>
@@ -763,10 +804,22 @@ function cardHtml(resource) {
         <span>${cardStat(resource)}</span>
         <span class="meta-dot">·</span>
         <span>${timeAgo(resource.updatedAt)}</span>
+        ${
+          resource.sourceUrl && resource.sourceError
+            ? `<span class="meta-dot">·</span><span class="meta-warn" title="${escapeHtml(resource.sourceError)}">${icon('alert', 12)}更新失败</span>`
+            : resource.sourceUrl && resource.sourceAutoUpdate
+              ? `<span class="meta-dot">·</span><span title="每 ${formatSourceInterval(resource.sourceInterval)} 自动检查">自动更新</span>`
+              : ''
+        }
       </div>
       <div class="card-foot">
-        <span class="status ${resource.enabled ? '' : 'off'}"><i></i>${resource.enabled ? '已发布' : '已停用'}</span>
+        <button type="button" class="status-btn ${resource.enabled ? '' : 'off'}" data-toggle-resource="${resource.id}" title="${resource.enabled ? '点击停用，停用后不参与任何聚合' : '点击启用'}">
+          <i></i>${resource.enabled ? '已发布' : '已停用'}
+        </button>
         <span class="card-badges">
+          <span class="mini-badge source-badge ${resource.sourceUrl ? 'remote' : 'custom'}">
+            ${icon(resource.sourceUrl ? 'globe' : 'edit', 11)}${resource.sourceUrl ? '第三方链接' : '自定义'}
+          </span>
           ${resource.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
           <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
         </span>
@@ -775,25 +828,24 @@ function cardHtml(resource) {
 }
 
 async function renderList(page) {
-  document.title = 'ConfigDeck · 配置工作台';
+  document.title = 'Sub-Deck · 配置工作台';
   const tabs = [
     ['all', '全部'],
-    ['mihomo_rules', '规则集'],
-    ['tvbox_json', '影视仓'],
+    ['mihomo_rules', '代理规则'],
+    ['tvbox_json', 'TVBox'],
     ['raw', '通用'],
+    ['subscriptions', '订阅'],
   ];
+  if (!tabs.some(([key]) => key === state.filter)) state.filter = 'all';
 
   page.innerHTML = `
     <div class="page-inner">
       <header class="page-head">
         <div class="page-title">
           <h1>资源配置</h1>
-          <p>集中管理 Nikki 规则集、影视仓源与通用配置。保存即发布，客户端会按设定间隔自动拉取。</p>
+          <p>集中管理代理规则、TVBox 源、通用配置和订阅。订阅可以直接被聚合配置引用，保存即发布。</p>
         </div>
-        <div class="page-actions">
-          <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
-          <button type="button" class="btn primary" id="create-btn">${icon('plus', 16)}<span>新建资源</span></button>
-        </div>
+        <div class="page-actions" id="list-actions"></div>
       </header>
 
       <div class="list-toolbar">
@@ -809,7 +861,7 @@ async function renderList(page) {
         </div>
         <label class="search">
           ${icon('search', 16)}
-          <input id="search-input" type="search" placeholder="搜索名称或标识" value="${escapeHtml(state.search)}" aria-label="搜索资源">
+          <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
       </div>
 
@@ -819,8 +871,208 @@ async function renderList(page) {
   const grid = page.querySelector('#resource-grid');
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
+  const actionsEl = page.querySelector('#list-actions');
+
+  const isSubscriptions = () => state.filter === 'subscriptions';
+  const isAll = () => state.filter === 'all';
+
+  const syncHash = () => {
+    const hash = isSubscriptions() ? '#/subscriptions' : '#/';
+    if (location.hash !== hash) {
+      history.replaceState(null, '', hash);
+      lastHash = hash;
+    }
+  };
+
+  const openCreate = () => openCreateModal({}, afterSubstoreChange);
+  const openAiCreate = openGlobalAiCreate;
+
+  const afterSubstoreChange = async () => {
+    await loadSubstoreLists(true);
+    if (page.isConnected) paintAll();
+  };
+
+  const createSubscription = () => openSubscriptionModal(null, afterSubstoreChange);
+  const editSubscription = (name) => openSubscriptionModal(name, afterSubstoreChange);
+
+  const removeSubscription = async (name) => {
+    const item = state.subscriptions.find((entry) => entry.name === name);
+    const ok = await confirmDialog({
+      title: '删除订阅',
+      message: `确定删除「${item?.displayName || name}」吗？引用它的聚合链接会暂时没有内容。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteSubscription(name);
+      toast('订阅已删除', 'success');
+      await afterSubstoreChange();
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast(err.message || '删除失败', 'error');
+    }
+  };
+
+  const refreshSubstore = async () => {
+    await loadSubstoreLists(true);
+    if (!page.isConnected) return;
+    paintAll();
+    if (state.substoreError) toast(state.substoreError, 'error', 5200);
+    else toast('订阅列表已刷新', 'success');
+  };
+
+  const paintActions = () => {
+    if (isSubscriptions()) {
+      actionsEl.innerHTML = `
+        <button type="button" class="btn ghost" id="list-refresh" ${state.substoreLoading ? 'disabled' : ''}>${icon('refresh', 16)}<span>${state.substoreLoading ? '刷新中…' : '刷新'}</span></button>
+        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建订阅</span></button>`;
+      actionsEl.querySelector('#list-refresh').addEventListener('click', refreshSubstore);
+      actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
+      return;
+    }
+    if (isAll()) {
+      actionsEl.innerHTML = `
+        <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
+        <button type="button" class="btn ghost" id="list-create-sub">${icon('plus', 16)}<span>新建订阅</span></button>
+        <button type="button" class="btn primary" id="create-btn">${icon('plus', 16)}<span>新建资源</span></button>`;
+      actionsEl.querySelector('#ai-new-btn').addEventListener('click', openAiCreate);
+      actionsEl.querySelector('#list-create-sub').addEventListener('click', createSubscription);
+      actionsEl.querySelector('#create-btn').addEventListener('click', openCreate);
+      return;
+    }
+    actionsEl.innerHTML = `
+      <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
+      <button type="button" class="btn primary" id="create-btn">${icon('plus', 16)}<span>新建资源</span></button>`;
+    actionsEl.querySelector('#ai-new-btn').addEventListener('click', openAiCreate);
+    actionsEl.querySelector('#create-btn').addEventListener('click', openCreate);
+  };
+
+  const paintTabs = () => {
+    tabsEl.querySelectorAll('[data-tab]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.tab === state.filter);
+      const count = el.querySelector('.tab-count');
+      if (count) count.textContent = String(countByFilter(el.dataset.tab));
+    });
+  };
+
+  const paintSearch = () => {
+    if (isSubscriptions()) {
+      searchInput.placeholder = '搜索订阅名称、备注或标签';
+      searchInput.setAttribute('aria-label', '搜索订阅');
+    } else if (isAll()) {
+      searchInput.placeholder = '搜索名称、备注或标签';
+      searchInput.setAttribute('aria-label', '搜索全部内容');
+    } else {
+      searchInput.placeholder = '搜索名称';
+      searchInput.setAttribute('aria-label', '搜索资源');
+    }
+  };
+
+  const loadingHtml = (label) => `
+    <div class="empty">
+      <div class="empty-icon">${icon('refresh', 26)}</div>
+      <h2>正在读取${label}…</h2>
+      <p>首次进入时会从内置转换核心读取，通常只需要几秒。</p>
+    </div>`;
+
+  const errorHtml = (label, message, retryAttr) => `
+    <div class="empty">
+      <div class="empty-icon">${icon('alert', 26)}</div>
+      <h2>无法读取${label}</h2>
+      <p>${escapeHtml(message)}</p>
+      <div class="empty-actions"><button type="button" class="btn primary" ${retryAttr}>${icon('refresh', 16)}重试</button></div>
+    </div>`;
+
+  const subscriptionStatusHtml = () => {
+    if (!isAll() || state.substoreLoaded) return '';
+    if (state.substoreError) {
+      return `
+        <div class="grid-note error" role="status">
+          <span class="grid-note-icon">${icon('alert', 17)}</span>
+          <span class="grid-note-text"><strong>订阅暂时无法读取</strong><small>${escapeHtml(state.substoreError)}</small></span>
+          <button type="button" class="btn small ghost" data-sub-retry>重试</button>
+        </div>`;
+    }
+    return `
+      <div class="grid-note" role="status">
+        <span class="grid-note-icon spin">${icon('refresh', 17)}</span>
+        <span class="grid-note-text"><strong>正在读取订阅…</strong><small>转换核心启动后会自动显示。</small></span>
+      </div>`;
+  };
+
+  const renderAllGrid = () => {
+    const resources = filteredResources();
+    const subscriptions = state.substoreLoaded ? filteredSubscriptions() : [];
+    const cards = [
+      ...resources.map(cardHtml),
+      ...subscriptions.map(subscriptionCardHtml),
+    ];
+    const hasKeyword = Boolean(state.search.trim());
+    const status = subscriptionStatusHtml();
+
+    if (!cards.length && !hasKeyword && !state.substoreLoaded && !state.substoreError) {
+      grid.innerHTML = loadingHtml('全部内容');
+      return;
+    }
+
+    if (!cards.length) {
+      const hasAny = state.resources.length + state.subscriptions.length > 0;
+      grid.innerHTML =
+        `
+        <div class="empty">
+          <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
+          <h2>${hasAny ? '没有匹配的内容' : '还没有任何内容'}</h2>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '代理规则、TVBox 源、通用文件和订阅都会显示在这里。'}</p>
+          ${
+            hasAny
+              ? ''
+              : `<div class="empty-actions">
+                  <button type="button" class="btn ghost" data-empty-ai>${icon('sparkles', 16)}AI 生成</button>
+                  <button type="button" class="btn ghost" data-sub-empty-create>${icon('plus', 16)}新建订阅</button>
+                  <button type="button" class="btn primary" data-empty-create>${icon('plus', 16)}新建资源</button>
+                </div>`
+          }
+        </div>` + status;
+      return;
+    }
+
+    grid.innerHTML = cards.join('') + status;
+  };
 
   const renderGrid = () => {
+    if (isSubscriptions()) {
+      if (!state.substoreLoaded) {
+        grid.innerHTML = state.substoreError
+          ? errorHtml('订阅', state.substoreError, 'data-sub-retry')
+          : loadingHtml('订阅');
+        return;
+      }
+      const items = filteredSubscriptions();
+      if (!items.length) {
+        const hasAny = state.subscriptions.length > 0;
+        grid.innerHTML = `
+          <div class="empty">
+            <div class="empty-icon">${icon(hasAny ? 'search' : 'globe', 26)}</div>
+            <h2>${hasAny ? '没有匹配的订阅' : '还没有订阅'}</h2>
+            <p>${hasAny ? '换个关键词试试。' : '添加第一个远程订阅，或直接粘贴本地节点内容。订阅可以直接被聚合配置引用并发布。'}</p>
+            ${
+              hasAny
+                ? ''
+                : `<div class="empty-actions"><button type="button" class="btn primary" data-sub-empty-create>${icon('plus', 16)}新建订阅</button></div>`
+            }
+          </div>`;
+        return;
+      }
+      grid.innerHTML = items.map(subscriptionCardHtml).join('');
+      return;
+    }
+
+    if (isAll()) {
+      renderAllGrid();
+      return;
+    }
+
     const items = filteredResources();
     if (!items.length) {
       const hasAny = state.resources.length > 0;
@@ -828,7 +1080,7 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的资源' : '还没有任何资源'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份规则集或影视仓源，保存后即可获得订阅链接。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份代理规则、TVBox 源或通用文件，保存后即可获得公开链接。'}</p>
           ${
             hasAny
               ? ''
@@ -843,18 +1095,26 @@ async function renderList(page) {
     grid.innerHTML = items.map(cardHtml).join('');
   };
 
-  const openCreate = () => openCreateModal();
-  const openAiCreate = openGlobalAiCreate;
-
-  page.querySelector('#create-btn').addEventListener('click', openCreate);
-  page.querySelector('#ai-new-btn').addEventListener('click', openAiCreate);
+  const paintAll = () => {
+    paintTabs();
+    paintActions();
+    paintSearch();
+    renderGrid();
+    const navCount = document.getElementById('nav-resource-count');
+    if (navCount) {
+      navCount.textContent = String(countByFilter('all'));
+    }
+  };
 
   tabsEl.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-tab]');
-    if (!tab) return;
+    if (!tab || tab.dataset.tab === state.filter) return;
     state.filter = tab.dataset.tab;
-    tabsEl.querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('active', el === tab));
-    renderGrid();
+    state.search = '';
+    searchInput.value = '';
+    page.scrollTop = 0;
+    syncHash();
+    paintAll();
   });
 
   searchInput.addEventListener('input', () => {
@@ -863,6 +1123,27 @@ async function renderList(page) {
   });
 
   grid.addEventListener('click', (event) => {
+    const deleteBtn = event.target.closest('[data-delete-subscription]');
+    if (deleteBtn) {
+      event.stopPropagation();
+      removeSubscription(deleteBtn.dataset.deleteSubscription);
+      return;
+    }
+    if (event.target.closest('[data-sub-empty-create]')) {
+      createSubscription();
+      return;
+    }
+    if (event.target.closest('[data-sub-retry]')) {
+      refreshSubstore();
+      return;
+    }
+    const subCard = event.target.closest('[data-subscription-name]');
+    if (subCard) {
+      editSubscription(subCard.dataset.subscriptionName);
+      return;
+    }
+    if (isSubscriptions()) return;
+
     const emptyCreate = event.target.closest('[data-empty-create]');
     if (emptyCreate) {
       openCreate();
@@ -871,6 +1152,15 @@ async function renderList(page) {
     const emptyAi = event.target.closest('[data-empty-ai]');
     if (emptyAi) {
       openAiCreate();
+      return;
+    }
+    const toggleBtn = event.target.closest('[data-toggle-resource]');
+    if (toggleBtn) {
+      event.stopPropagation();
+      const resource = state.resources.find(
+        (r) => r.id === Number(toggleBtn.dataset.toggleResource)
+      );
+      if (resource) toggleResourceEnabled(resource);
       return;
     }
     const copyBtn = event.target.closest('[data-copy-link]');
@@ -886,24 +1176,46 @@ async function renderList(page) {
 
   grid.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.target.closest('button')) return;
+    const subCard = event.target.closest('[data-subscription-name]');
+    if (subCard) {
+      event.preventDefault();
+      editSubscription(subCard.dataset.subscriptionName);
+      return;
+    }
+    if (isSubscriptions()) return;
     const card = event.target.closest('[data-resource-id]');
     if (!card) return;
     event.preventDefault();
     go(`#/r/${card.dataset.resourceId}`);
   });
 
-  renderGrid();
+  if (!state.substoreLoaded) {
+    void loadSubstoreLists().then(() => {
+      if (page.isConnected) paintAll();
+    });
+  }
+  paintAll();
 }
 
 /* ------------------------------------------------------------------ */
 /* 新建资源弹窗                                                         */
 /* ------------------------------------------------------------------ */
 
-function openCreateModal(preset = {}) {
+function openCreateModal(preset = {}, onSubscriptionSaved = null) {
+  const createKinds = {
+    ...KIND_UI,
+    subscription: {
+      label: '订阅',
+      desc: '远程订阅或本地节点内容，由内置订阅引擎管理',
+      icon: 'globe',
+      theme: 'mihomo',
+    },
+  };
   let selectedKind = preset.kind || 'mihomo_rules';
   const bodyHtml = `
-    <div class="kind-picker" role="radiogroup" aria-label="资源类型">
-      ${Object.entries(KIND_UI)
+    <div class="kind-picker resource-kinds" role="radiogroup" aria-label="资源类型">
+      ${Object.entries(createKinds)
         .map(
           ([key, info]) => `
         <button type="button" class="kind-option ${key === selectedKind ? 'active' : ''}" data-kind="${key}" role="radio" aria-checked="${key === selectedKind}">
@@ -915,19 +1227,21 @@ function openCreateModal(preset = {}) {
         .join('')}
     </div>
     <div class="form-grid">
-      <label class="field">
+      <label class="field full">
         <span>名称</span>
         <input id="new-name" maxlength="80" placeholder="例如：私人代理规则" autocomplete="off">
-      </label>
-      <label class="field">
-        <span>标识 slug</span>
-        <input id="new-slug" maxlength="64" placeholder="例如：private_proxy_rules" autocomplete="off" spellcheck="false">
-        <small>用于生成链接 <code>/rules/&lt;slug&gt;.list</code>，仅限字母、数字、点、下划线、短横线</small>
+        <small id="new-name-hint">公开链接会根据名称自动生成并保持固定。</small>
       </label>
     </div>
+    <label class="field" id="new-source-field">
+      <span>第三方链接（可选）</span>
+      <input id="new-source-url" type="url" placeholder="https://example.com/config.json" autocomplete="off" spellcheck="false">
+      <small>填写后创建时拉取该链接内容，也可以留空手动编写。链接会随资源保存，之后可在编辑器顶部点击「更新来源」重新拉取。</small>
+    </label>
+    <p class="form-note" id="new-sub-note" hidden>订阅由内置订阅引擎管理。点击「下一步」后填写订阅地址或本地内容，并可设置 UA、标签和缓存选项。</p>
+    <p class="form-note" id="new-import-note" hidden></p>
     <p class="form-error" id="new-error" hidden></p>`;
 
-  let slugTouched = false;
   const modal = mountModal({
     title: '新建资源',
     subtitle: '选择类型并命名，创建后进入编辑器。',
@@ -936,15 +1250,22 @@ function openCreateModal(preset = {}) {
     width: 640,
     onMount(m) {
       const nameInput = m.bodyEl.querySelector('#new-name');
-      const slugInput = m.bodyEl.querySelector('#new-slug');
-      nameInput.addEventListener('input', () => {
-        if (slugTouched) return;
-        const auto = slugify(nameInput.value);
-        if (auto) slugInput.value = auto;
-      });
-      slugInput.addEventListener('input', () => {
-        slugTouched = true;
-      });
+      const nameHint = m.bodyEl.querySelector('#new-name-hint');
+      const sourceField = m.bodyEl.querySelector('#new-source-field');
+      const subNote = m.bodyEl.querySelector('#new-sub-note');
+      const createBtn = m.footerEl.querySelector('[data-create]');
+
+      const syncKind = () => {
+        const isSubscription = selectedKind === 'subscription';
+        sourceField.hidden = isSubscription;
+        subNote.hidden = !isSubscription;
+        createBtn.textContent = isSubscription ? '下一步：填写订阅' : '创建并编辑';
+        nameInput.placeholder = isSubscription ? '例如：main' : '例如：私人代理规则';
+        nameHint.textContent = isSubscription
+          ? '订阅名称由内置订阅引擎管理，创建后可在编辑订阅时修改。'
+          : '公开链接会根据名称自动生成并保持固定。';
+      };
+
       m.bodyEl.querySelectorAll('[data-kind]').forEach((option) => {
         option.addEventListener('click', () => {
           selectedKind = option.dataset.kind;
@@ -953,8 +1274,10 @@ function openCreateModal(preset = {}) {
             el.classList.toggle('active', active);
             el.setAttribute('aria-checked', String(active));
           });
+          syncKind();
         });
       });
+      syncKind();
     },
   });
 
@@ -962,36 +1285,94 @@ function openCreateModal(preset = {}) {
   const createBtn = modal.footerEl.querySelector('[data-create]');
   createBtn.addEventListener('click', async () => {
     const nameInput = modal.bodyEl.querySelector('#new-name');
-    const slugInput = modal.bodyEl.querySelector('#new-slug');
+
+    if (selectedKind === 'subscription') {
+      const presetName = nameInput.value.trim();
+      modal.close();
+      openSubscriptionModal(null, onSubscriptionSaved, { name: presetName });
+      return;
+    }
+
+    const sourceInput = modal.bodyEl.querySelector('#new-source-url');
     const errorEl = modal.bodyEl.querySelector('#new-error');
-    const name = nameInput.value.trim();
-    let slug = slugInput.value.trim();
-    if (!slug) slug = `config-${Math.random().toString(36).slice(2, 6)}`;
+    const importNote = modal.bodyEl.querySelector('#new-import-note');
+    let name = nameInput.value.trim();
+    const sourceUrl = sourceInput.value.trim();
+    errorEl.hidden = true;
+    importNote.hidden = true;
+    createBtn.disabled = true;
+
+    let imported = null;
+    if (sourceUrl) {
+      createBtn.textContent = '正在导入…';
+      importNote.hidden = false;
+      importNote.textContent = `正在从 ${sourceUrl} 拉取内容…`;
+      try {
+        imported = await api.importResource({ url: sourceUrl, kind: selectedKind });
+      } catch (err) {
+        if (err.status === 401) {
+          modal.close();
+          handleSessionExpired();
+          return;
+        }
+        errorEl.hidden = false;
+        errorEl.textContent = err.message || '导入失败';
+        importNote.hidden = true;
+        createBtn.disabled = false;
+        createBtn.textContent = '创建并编辑';
+        return;
+      }
+      if (!name && imported.suggestedName) {
+        name = imported.suggestedName;
+        nameInput.value = name;
+      }
+    }
+
     if (!name) {
       errorEl.hidden = false;
       errorEl.textContent = '请填写名称';
+      createBtn.disabled = false;
+      createBtn.textContent = '创建并编辑';
       nameInput.focus();
       return;
     }
-    errorEl.hidden = true;
-    createBtn.disabled = true;
+
+    const slugBase = autoGenerateSlug(name, RESOURCE_SLUG_FALLBACK);
+    let slug = slugBase;
     createBtn.textContent = '创建中…';
     try {
-      const result = await api.createResource({
-        name,
-        slug,
-        kind: selectedKind,
-        behavior: 'classical',
-        format: 'text',
-        interval: 86400,
-        description: '',
-        content: TEMPLATES[selectedKind] || '',
-        accessToken: '',
-        enabled: true,
-      });
+      let result;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          result = await api.createResource({
+            name,
+            slug,
+            kind: selectedKind,
+            behavior: 'classical',
+            format: 'text',
+            interval: 86400,
+            description: '',
+            content: imported ? imported.content : TEMPLATES[selectedKind] || '',
+            sourceUrl,
+            accessToken: '',
+            enabled: true,
+          });
+          break;
+        } catch (err) {
+          // 名称重复时生成带随机后缀的新标识，避免让用户回到弹窗手动改 slug。
+          if (err.status === 409 && attempt < 4) {
+            slug = withRandomSlugSuffix(slugBase);
+            continue;
+          }
+          throw err;
+        }
+      }
       syncResourceToState(result.resource);
       modal.close();
-      toast('资源已创建', 'success');
+      toast(
+        imported ? `已导入并创建（${formatBytes(imported.bytes)}）` : '资源已创建',
+        'success'
+      );
       go(`#/r/${result.resource.id}`);
     } catch (err) {
       if (err.status === 401) {
@@ -1035,13 +1416,13 @@ async function renderEditor(page, id) {
     return;
   }
 
-  document.title = `${resource.name} · ConfigDeck`;
+  document.title = `${resource.name} · Sub-Deck`;
   syncResourceToState(resource);
 
   const info = KIND_UI[resource.kind] || KIND_UI.raw;
   const isMihomo = resource.kind === 'mihomo_rules';
   const isTvbox = resource.kind === 'tvbox_json';
-  const draftKey = `configdeck:draft:${resource.id}`;
+  const draftKey = `subdeck:draft:${resource.id}`;
   let content = resource.content;
   let savedContent = resource.content;
   let revision = resource.revision;
@@ -1082,18 +1463,13 @@ async function renderEditor(page, id) {
           </div>
         </div>
         <div class="editor-actions">
-          <button type="button" class="btn ghost" id="copy-link" title="复制订阅链接">${icon('link', 15)}<span>链接</span></button>
+          <button type="button" class="btn ghost" id="copy-link" title="复制公开链接">${icon('link', 15)}<span>链接</span></button>
           <button type="button" class="btn ghost" id="open-ai" title="打开 AI 助手">${icon('sparkles', 15)}<span>AI</span></button>
+          <button type="button" class="btn ghost" id="refresh-source-btn" title="立即从第三方链接拉取最新内容" ${resource.sourceUrl ? '' : 'hidden'}>${icon('refresh', 15)}<span>更新来源</span></button>
+          <button type="button" class="btn ghost" id="edit-settings-btn" title="资源设置">${icon('settings', 15)}<span>设置</span></button>
+          <button type="button" class="btn ghost" id="duplicate-btn" title="创建副本">${icon('copy', 15)}<span>副本</span></button>
           <button type="button" class="btn primary" id="save-btn" title="保存并发布（Ctrl+S）">${icon('save', 15)}<span>保存</span></button>
-          <button type="button" class="icon-btn" id="more-btn" title="更多操作" aria-haspopup="menu">${icon('more', 18)}</button>
-          <div class="menu" id="more-menu" hidden>
-            <button type="button" data-action="settings">${icon('settings', 15)}资源设置</button>
-            <button type="button" data-action="duplicate">${icon('copy', 15)}创建副本</button>
-            <button type="button" data-action="download">${icon('download', 15)}下载已发布版本</button>
-            ${isMihomo ? `<button type="button" data-action="snippet">${icon('code', 15)}rule-providers 片段</button>` : ''}
-            <div class="menu-sep"></div>
-            <button type="button" class="danger" data-action="delete">${icon('trash', 15)}删除资源</button>
-          </div>
+          <button type="button" class="icon-btn" id="delete-resource-btn" title="删除资源" aria-label="删除资源">${icon('trash', 18)}</button>
         </div>
       </header>
 
@@ -1136,8 +1512,6 @@ async function renderEditor(page, id) {
   const footState = page.querySelector('#foot-state');
   const footStat = page.querySelector('#foot-stat');
   const toolStat = page.querySelector('#tool-stat');
-  const moreBtn = page.querySelector('#more-btn');
-  const moreMenu = page.querySelector('#more-menu');
   const importFile = page.querySelector('#import-file');
   const draftBanner = page.querySelector('#draft-banner');
 
@@ -1211,7 +1585,7 @@ async function renderEditor(page, id) {
   function updateHeader() {
     page.querySelector('#editor-name').textContent = resource.name;
     page.querySelector('#editor-path').textContent = publicPathFor(resource);
-    document.title = `${resource.name} · ConfigDeck`;
+    document.title = `${resource.name} · Sub-Deck`;
   }
 
   const saveDraft = debounce(() => {
@@ -1340,6 +1714,9 @@ async function renderEditor(page, id) {
             interval: resource.interval,
             description: resource.description,
             accessToken: resource.accessToken,
+            sourceUrl: resource.sourceUrl,
+            sourceAutoUpdate: resource.sourceAutoUpdate,
+            sourceInterval: resource.sourceInterval,
             enabled: resource.enabled,
             content,
             revision,
@@ -1397,22 +1774,6 @@ async function renderEditor(page, id) {
   }
 
   saveBtn.addEventListener('click', save);
-
-  /* 更多菜单 */
-  const closeMenu = () => {
-    moreMenu.hidden = true;
-  };
-  moreBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    moreMenu.hidden = !moreMenu.hidden;
-  });
-  const onDocumentClick = (event) => {
-    if (moreMenu.hidden) return;
-    if (moreMenu.contains(event.target) || moreBtn.contains(event.target)) return;
-    closeMenu();
-  };
-  document.addEventListener('click', onDocumentClick);
-  registerCleanup(() => document.removeEventListener('click', onDocumentClick));
 
   async function downloadResource() {
     try {
@@ -1523,6 +1884,15 @@ async function renderEditor(page, id) {
 
   function openResourceSettings() {
     const tokenEnabled = Boolean(resource.accessToken);
+    const sourceStatus = resource.sourceError
+      ? `上次同步失败：${resource.sourceError}`
+      : resource.sourceSyncedAt
+        ? `上次成功同步：${timeAgo(resource.sourceSyncedAt)}`
+        : '尚未同步';
+    const sourceIntervalMinutes = Math.max(
+      5,
+      Math.round((Number(resource.sourceInterval) || 21600) / 60)
+    );
     const behaviorOptions = ['classical', 'domain', 'ipcidr']
       .map((value) => `<option value="${value}" ${resource.behavior === value ? 'selected' : ''}>${value}</option>`)
       .join('');
@@ -1535,27 +1905,38 @@ async function renderEditor(page, id) {
       subtitle: '修改元信息。应用后还需点击「保存」才会发布。',
       width: 640,
       bodyHtml: `
-        <div class="form-grid">
-          <label class="field">
-            <span>名称</span>
-            <input id="set-name" maxlength="80" value="${escapeHtml(resource.name)}">
-          </label>
-          <label class="field">
-            <span>标识 slug</span>
-            <input id="set-slug" maxlength="64" value="${escapeHtml(resource.slug)}" spellcheck="false">
-            <small>修改后旧链接会立即失效</small>
-          </label>
-        </div>
+        <label class="field">
+          <span>名称</span>
+          <input id="set-name" maxlength="80" value="${escapeHtml(resource.name)}">
+          <small>修改名称不会改变已生成的公开链接。</small>
+        </label>
         <label class="field">
           <span>描述</span>
           <textarea id="set-desc" rows="2" maxlength="500">${escapeHtml(resource.description)}</textarea>
         </label>
+        <label class="field">
+          <span>第三方链接（可选）</span>
+          <input id="set-source-url" type="url" maxlength="2048" value="${escapeHtml(resource.sourceUrl || '')}" placeholder="https://example.com/config.json" autocomplete="off" spellcheck="false">
+          <small>填写后可由服务端定时拉取；也可以随时点击编辑器顶部的「更新来源」立即拉取。</small>
+        </label>
+        <div class="source-sync-box" id="source-sync-box" ${resource.sourceUrl ? '' : 'hidden'}>
+          <label class="switch-row">
+            <input type="checkbox" id="set-auto-update" ${resource.sourceAutoUpdate !== false ? 'checked' : ''}>
+            <span>定时从来源更新</span>
+          </label>
+          <label class="field compact">
+            <span>自动检查间隔（分钟）</span>
+            <input id="set-source-interval" type="number" min="5" max="43200" step="5" value="${sourceIntervalMinutes}">
+            <small>最短 5 分钟，最长 30 天</small>
+          </label>
+          <small class="source-sync-status ${resource.sourceError ? 'has-error' : ''}">${escapeHtml(sourceStatus)}</small>
+        </div>
         ${
           isMihomo
             ? `<div class="form-grid three">
-                <label class="field"><span>behavior</span><select id="set-behavior">${behaviorOptions}</select></label>
-                <label class="field"><span>输出 format</span><select id="set-format">${formatOptions}</select></label>
-                <label class="field"><span>更新间隔（秒）</span><input id="set-interval" type="number" min="60" value="${resource.interval}"></label>
+                <label class="field"><span>规则 behavior</span><select id="set-behavior">${behaviorOptions}</select></label>
+                <label class="field"><span>输出格式</span><select id="set-format">${formatOptions}</select></label>
+                <label class="field"><span>客户端拉取间隔（秒）</span><input id="set-interval" type="number" min="60" value="${resource.interval}"></label>
               </div>`
             : ''
         }
@@ -1573,7 +1954,7 @@ async function renderEditor(page, id) {
             <input id="set-token" value="${escapeHtml(resource.accessToken)}" placeholder="至少 6 个字符" spellcheck="false" autocomplete="off" ${tokenEnabled ? '' : 'disabled'}>
             <button type="button" class="btn small" id="gen-token">随机生成</button>
           </div>
-          <small>启用后，订阅链接需追加 <code>?token=密钥</code></small>
+          <small>启用后，公开链接需追加 <code>?token=密钥</code></small>
         </div>
         <p class="form-error" id="set-error" hidden></p>`,
       footerHtml: `<button type="button" class="btn ghost" data-cancel>取消</button><button type="button" class="btn primary" data-apply>应用设置</button>`,
@@ -1582,6 +1963,18 @@ async function renderEditor(page, id) {
     const tokenCheckbox = modal.bodyEl.querySelector('#token-enabled');
     const tokenInput = modal.bodyEl.querySelector('#set-token');
     const errorEl = modal.bodyEl.querySelector('#set-error');
+    const sourceUrlInput = modal.bodyEl.querySelector('#set-source-url');
+    const sourceSyncBox = modal.bodyEl.querySelector('#source-sync-box');
+    const autoUpdateInput = modal.bodyEl.querySelector('#set-auto-update');
+    const sourceIntervalInput = modal.bodyEl.querySelector('#set-source-interval');
+
+    const syncSourceVisibility = () => {
+      sourceSyncBox.hidden = !sourceUrlInput.value.trim();
+      sourceIntervalInput.disabled = !autoUpdateInput.checked;
+    };
+    sourceUrlInput.addEventListener('input', syncSourceVisibility);
+    autoUpdateInput.addEventListener('change', syncSourceVisibility);
+    syncSourceVisibility();
 
     tokenCheckbox.addEventListener('change', () => {
       tokenInput.disabled = !tokenCheckbox.checked;
@@ -1599,8 +1992,10 @@ async function renderEditor(page, id) {
     modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
     modal.footerEl.querySelector('[data-apply]').addEventListener('click', () => {
       const name = modal.bodyEl.querySelector('#set-name').value.trim();
-      const slug = modal.bodyEl.querySelector('#set-slug').value.trim();
       const description = modal.bodyEl.querySelector('#set-desc').value.trim();
+      const sourceUrl = modal.bodyEl.querySelector('#set-source-url').value.trim();
+      const sourceAutoUpdate = modal.bodyEl.querySelector('#set-auto-update').checked;
+      const sourceMinutes = Number(modal.bodyEl.querySelector('#set-source-interval').value);
       const enabled = modal.bodyEl.querySelector('#set-enabled').checked;
       const useToken = tokenCheckbox.checked;
       const token = useToken ? tokenInput.value.trim() : '';
@@ -1610,11 +2005,6 @@ async function renderEditor(page, id) {
         errorEl.textContent = '名称不能为空';
         return;
       }
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(slug)) {
-        errorEl.hidden = false;
-        errorEl.textContent = 'slug 只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符';
-        return;
-      }
       if (useToken && token.length < 6) {
         errorEl.hidden = false;
         errorEl.textContent = '访问密钥至少需要 6 个字符';
@@ -1622,8 +2012,18 @@ async function renderEditor(page, id) {
       }
 
       resource.name = name;
-      resource.slug = slug;
       resource.description = description;
+      if (sourceUrl !== resource.sourceUrl) {
+        // 换了来源地址后旧同步记录不再适用，服务端保存时也会清空。
+        resource.sourceSyncedAt = '';
+        resource.sourceCheckedAt = '';
+        resource.sourceError = '';
+      }
+      resource.sourceUrl = sourceUrl;
+      resource.sourceAutoUpdate = sourceUrl ? sourceAutoUpdate : false;
+      resource.sourceInterval = Number.isFinite(sourceMinutes)
+        ? Math.min(30 * 24 * 3600, Math.max(300, Math.round(sourceMinutes * 60)))
+        : 21600;
       resource.enabled = enabled;
       resource.accessToken = token;
       if (isMihomo) {
@@ -1633,6 +2033,8 @@ async function renderEditor(page, id) {
         resource.interval = Number.isFinite(interval) && interval >= 60 ? Math.round(interval) : 86400;
       }
       metaDirty = true;
+      const refreshSourceBtn = page.querySelector('#refresh-source-btn');
+      if (refreshSourceBtn) refreshSourceBtn.hidden = !resource.sourceUrl;
       updateHeader();
       updateStats();
       updateSaveUi();
@@ -1641,17 +2043,47 @@ async function renderEditor(page, id) {
     });
   }
 
-  moreMenu.addEventListener('click', async (event) => {
-    const actionBtn = event.target.closest('[data-action]');
-    if (!actionBtn) return;
-    closeMenu();
-    const action = actionBtn.dataset.action;
-    if (action === 'settings') openResourceSettings();
-    else if (action === 'duplicate') await duplicateResource();
-    else if (action === 'download') await downloadResource();
-    else if (action === 'snippet') showSnippet();
-    else if (action === 'delete') await deleteResourceById();
-  });
+  async function refreshFromSource() {
+    if (!resource.sourceUrl) return;
+    if (isDirty()) {
+      const ok = await confirmDialog({
+        title: '从来源更新',
+        message: '这会用第三方链接的最新内容替换编辑器中的内容，未保存的修改将丢失。',
+        confirmText: '继续更新',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      const result = await api.importResource({
+        url: resource.sourceUrl,
+        kind: resource.kind,
+      });
+      if (isMihomo && result.format && result.format !== resource.format) {
+        resource.format = result.format;
+        metaDirty = true;
+      }
+      setContent(result.content);
+      updateSaveUi();
+      toast(
+        `已从来源更新（${formatBytes(result.bytes)}），点击「保存」后发布`,
+        'success',
+        5200
+      );
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      toast(err.message || '从来源更新失败', 'error', 5200);
+    }
+  }
+
+  // 常用操作直接放在保存按钮旁边；删除同样放在操作区，但会二次确认。
+  page.querySelector('#refresh-source-btn').addEventListener('click', refreshFromSource);
+  page.querySelector('#edit-settings-btn').addEventListener('click', openResourceSettings);
+  page.querySelector('#duplicate-btn').addEventListener('click', duplicateResource);
+  page.querySelector('#delete-resource-btn').addEventListener('click', deleteResourceById);
 
   page.querySelector('#download-btn').addEventListener('click', downloadResource);
   page.querySelector('#snippet-btn')?.addEventListener('click', showSnippet);
@@ -1717,7 +2149,26 @@ function generateToken() {
 /* ------------------------------------------------------------------ */
 
 function aggregatePath(aggregate) {
-  return `/sub/${aggregate.slug}.yaml`;
+  if (aggregate && aggregate.publicPath) return aggregate.publicPath;
+  const ui = AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
+  return ui.path(aggregate?.slug || '');
+}
+
+function aggregateKindUi(aggregate) {
+  return AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
+}
+
+function aggregateUrl(aggregate) {
+  const base = ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(
+    /\/+$/,
+    ''
+  );
+  const path = aggregatePath(aggregate);
+  const separator = path.includes('?') ? '&' : '?';
+  const token = aggregate.accessToken
+    ? `${separator}token=${encodeURIComponent(aggregate.accessToken)}`
+    : '';
+  return `${base}${path}${token}`;
 }
 
 function syncAggregateToState(aggregate) {
@@ -1735,7 +2186,7 @@ function aggregateFormats() {
       label: 'mihomo',
       ext: 'yaml',
       aggregate: false,
-      description: 'Sub-Store 原样输出',
+      description: '订阅引擎原样输出',
     },
   ];
 }
@@ -1751,10 +2202,15 @@ function aggregateFormatPath(aggregate, format, options = {}) {
 }
 
 function aggregateFormatUrl(aggregate, format, options = {}) {
-  const base = ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(/\/+$/, '');
+  const base = ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(
+    /\/+$/,
+    ''
+  );
   const path = aggregateFormatPath(aggregate, format, options);
   const separator = path.includes('?') ? '&' : '?';
-  const token = aggregate.accessToken ? `${separator}token=${encodeURIComponent(aggregate.accessToken)}` : '';
+  const token = aggregate.accessToken
+    ? `${separator}token=${encodeURIComponent(aggregate.accessToken)}`
+    : '';
   return `${base}${path}${token}`;
 }
 
@@ -1771,12 +2227,13 @@ async function previewAggregateFormat(format, url) {
 
   const modal = mountModal({
     title: `${format.label} 预览`,
-    subtitle: '内容来自当前订阅链接，与 Sub-Store 输出一致。',
+    subtitle: '内容来自当前聚合链接，与订阅引擎输出一致。',
     width: 880,
     bodyHtml: `
       <div class="preview-stats">
         <span class="mini-badge">${icon('globe', 12)}${escapeHtml(format.label)}</span>
-        <span class="mini-badge">Sub-Store 原样输出</span>      </div>
+        <span class="mini-badge">订阅引擎原样输出</span>
+      </div>
       <pre class="code-block agg-preview-code">${escapeHtml(text || '(空)')}</pre>`,
     footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制内容</button>`,
   });
@@ -1789,7 +2246,9 @@ async function previewAggregateFormat(format, url) {
   registerCleanup(() => modal.close());
 }
 
+/* 订阅聚合支持多客户端格式；规则与 TVBox 聚合只有固定的一种输出。 */
 function openAggregateFormats(aggregate) {
+  if (!aggregate || aggregate.kind !== 'substore') return;
   const formats = aggregateFormats();
   const options = {
     includeUnsupportedProxy: false,
@@ -1802,10 +2261,8 @@ function openAggregateFormats(aggregate) {
       (format) => `
       <div class="format-row">
         <div class="format-main">
-          <strong>
-            ${escapeHtml(format.label)}
-          </strong>
-          <small>${escapeHtml(format.description || 'Sub-Store 原样输出')}</small>
+          <strong>${escapeHtml(format.label)}</strong>
+          <small>${escapeHtml(format.description || '订阅引擎原样输出')}</small>
         </div>
         <div class="format-actions">
           <button type="button" class="icon-btn" data-format-preview="${escapeHtml(format.id)}" title="预览 ${escapeHtml(format.label)}" aria-label="预览 ${escapeHtml(format.label)}">${icon('eye', 15)}</button>
@@ -1820,14 +2277,16 @@ function openAggregateFormats(aggregate) {
     subtitle: '选择客户端格式并复制对应链接。',
     width: 620,
     bodyHtml: `
-      <p class="modal-text">所有格式均由 Sub-Store 原样输出，ConfigDeck 不额外添加规则或代理组。${aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'}</p>
+      <p class="modal-text">所有格式均由订阅引擎原样输出，Sub-Deck 不额外添加规则或代理组。${
+        aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'
+      }</p>
       <div class="format-options">
         <label><input type="checkbox" data-format-option="includeUnsupportedProxy"> 含不支持的协议</label>
         <label><input type="checkbox" data-format-option="prettyYaml"> 更易读的 YAML</label>
         <label><input type="checkbox" data-format-option="noFlow"> 不查询订阅流量信息</label>
       </div>
       <div class="format-list">${rows}</div>
-      <p class="modal-note">提示：以上 3 个选项会原样传给 Sub-Store；订阅内容保持 Sub-Store 的输出不变。</p>`,
+      <p class="modal-note">提示：以上 3 个选项会原样传给订阅引擎；订阅内容保持引擎输出不变。</p>`,
     footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
   });
 
@@ -1864,170 +2323,214 @@ function openAggregateFormats(aggregate) {
   registerCleanup(() => modal.close());
 }
 
-function canCreateAggregate(overview) {
-  return Boolean(
-    overview &&
-      overview.configured &&
-      overview.reachable &&
-      Array.isArray(overview.collections) &&
-      overview.collections.length
+async function copyAggregateLink(aggregate) {
+  if (aggregate.kind === 'substore') {
+    openAggregateFormats(aggregate);
+    return;
+  }
+  const url = aggregateUrl(aggregate);
+  const ok = await copyText(url);
+  toast(
+    ok ? '公开链接已复制' : `复制失败，请手动复制：${url}`,
+    ok ? 'success' : 'error',
+    ok ? 3200 : 8000
   );
 }
 
-function aggregateStatusHtml(overview, loading, error) {
-  if (loading) {
-    return `<div class="agg-status">
-      <span class="agg-status-icon"><span class="agg-spinner"></span></span>
-      <div class="agg-status-body">
-        <strong>正在检查 Sub-Store…</strong>
-        <p>读取组合订阅与单订阅列表。</p>
-      </div>
-    </div>`;
+function getSubstoreAvailability(overview) {
+  if (!overview) {
+    return { ready: false, reason: '暂时无法读取订阅列表，请稍后重试' };
   }
-
-  if (error) {
-    return `<div class="agg-status warn">
-      <span class="agg-status-icon">${icon('alert', 18)}</span>
-      <div class="agg-status-body">
-        <strong>无法读取 Sub-Store 状态</strong>
-        <p>${escapeHtml(error)}</p>
-      </div>
-      <button type="button" class="btn small ghost" data-agg-recheck>重试</button>
-    </div>`;
+  if (!overview.configured) {
+    return { ready: false, reason: '订阅引擎未配置，请先在设置中检查' };
   }
-
-  if (!overview || !overview.configured) {
-    return `<div class="agg-status warn">
-      <span class="agg-status-icon">${icon('alert', 18)}</span>
-      <div class="agg-status-body">
-        <strong>Sub-Store 尚未接入</strong>
-        <p>启动 Sub-Store 服务并配置 <code>SUBSTORE_API_URL</code> 与 <code>SUBSTORE_FRONTEND_URL</code> 后重启 ConfigDeck。</p>
-      </div>
-      <button type="button" class="btn small ghost" data-open-substore>接入说明</button>
-    </div>`;
-  }
-
   if (!overview.reachable) {
-    return `<div class="agg-status warn">
-      <span class="agg-status-icon">${icon('alert', 18)}</span>
-      <div class="agg-status-body">
-        <strong>无法连接 Sub-Store</strong>
-        <p>${escapeHtml(overview.error || '请确认 Sub-Store 容器正在运行，且连接地址填写正确。')}</p>
-      </div>
-      <button type="button" class="btn small ghost" data-agg-recheck>重试</button>
-    </div>`;
+    return { ready: false, reason: '订阅引擎暂时不可用，请稍后重试' };
   }
+  if (!Array.isArray(overview.subscriptions) || !overview.subscriptions.length) {
+    return { ready: false, reason: '还没有订阅，请先在资源配置 → 订阅中创建' };
+  }
+  return { ready: true, reason: '' };
+}
 
-  const collections = Array.isArray(overview.collections) ? overview.collections : [];
-  const subscriptions = Array.isArray(overview.subscriptions) ? overview.subscriptions : [];
-  const names = collections.map((item) => item.name).filter(Boolean);
-  const preview = names.slice(0, 4).join('、');
-  return `<div class="agg-status ok">
-    <span class="agg-status-icon">${icon('check', 17)}</span>
-    <div class="agg-status-body">
-      <strong>Sub-Store 已连接</strong>
-      <p>${collections.length} 个组合订阅 · ${subscriptions.length} 个单订阅${
-        preview ? ` · ${escapeHtml(preview)}${names.length > 4 ? ' 等' : ''}` : ' · 还没有组合订阅'
-      }</p>
-    </div>
-    <button type="button" class="link-btn" data-open-substore>打开 Sub-Store ${icon('arrowRight', 13)}</button>
-  </div>`;
+function aggregateMetaHtml(aggregate) {
+  const stats = aggregate.stats || {};
+  const items = [];
+  if (aggregate.kind === 'rules') {
+    items.push([icon('shield', 13), `${stats.enabledRules || 0}/${stats.rules || 0} 个规则资源`]);
+    items.push([icon('code', 13), `${stats.behavior || 'classical'} · ${stats.format || 'text'}`]);
+  } else if (aggregate.kind === 'tvbox') {
+    items.push([
+      icon('database', 13),
+      `${stats.enabledCustomResources || 0}/${stats.customResources || 0} 个 TVBox 源`,
+    ]);
+    if (stats.sources) {
+      items.push([icon('globe', 13), `${stats.sources} 个旧版远程源`]);
+    }
+    if (aggregate.cache && aggregate.cache.bytes) {
+      items.push([icon('save', 13), formatBytes(aggregate.cache.bytes)]);
+    }
+  } else {
+    const subscriptions = Array.isArray(aggregate.subscriptions)
+      ? aggregate.subscriptions
+      : Array.isArray(aggregate.config?.subscriptions)
+        ? aggregate.config.subscriptions
+        : [];
+    items.push([icon('globe', 13), `${subscriptions.length} 个订阅`]);
+    items.push([icon('code', 13), `${aggregateFormats().length} 种格式`]);
+  }
+  return items
+    .map(
+      ([iconHtml, label]) => `<span class="agg-meta-item">${iconHtml}${escapeHtml(label)}</span>`
+    )
+    .join('');
 }
 
 function aggregateCardHtml(aggregate) {
-  const formatCount = aggregateFormats().length;
+  const ui = aggregateKindUi(aggregate);
+  const copyTitle =
+    aggregate.kind === 'substore' ? '选择格式并复制订阅链接' : '复制公开链接';
+  const cacheError = aggregate.kind === 'tvbox' && aggregate.cache?.lastError;
   return `
     <article class="aggregate-card" data-agg-id="${aggregate.id}" tabindex="0" role="link" aria-label="${escapeHtml(aggregate.name)}">
       <div class="card-top">
-        <span class="status-pill ${aggregate.enabled ? 'on' : ''}">${aggregate.enabled ? '已发布' : '已停用'}</span>
-        <button type="button" class="icon-btn card-copy" data-agg-formats="${aggregate.id}" title="选择格式并复制订阅链接" aria-label="选择格式并复制订阅链接">${icon('link', 15)}</button>
+        <span class="kind-chip kind-${ui.theme}">${icon(ui.icon, 14)}${ui.label}</span>
+        <button type="button" class="icon-btn card-copy" data-agg-copy="${aggregate.id}" title="${copyTitle}" aria-label="${copyTitle}">${icon('link', 15)}</button>
       </div>
       <h3 class="card-title">${escapeHtml(aggregate.name)}</h3>
       <div class="card-path">${escapeHtml(aggregatePath(aggregate))}</div>
-      <div class="agg-card-meta">
-        <span class="agg-meta-item">${icon('layers', 13)}${escapeHtml(aggregate.collection)}</span>
-        <span class="agg-meta-item">${icon('refresh', 13)}Sub-Store 原样输出</span>
-        <span class="agg-meta-item">${icon('code', 13)}${formatCount} 种格式</span>
-      </div>
+      <div class="agg-card-meta">${aggregateMetaHtml(aggregate)}</div>
       <div class="card-foot">
-        <span class="card-meta">${timeAgo(aggregate.updatedAt)}更新</span>
+        <button type="button" class="status-btn ${aggregate.enabled ? '' : 'off'}" data-toggle-aggregate="${aggregate.id}" title="${aggregate.enabled ? '点击停用，停用后公开链接返回 404' : '点击启用'}">
+          <i></i>${aggregate.enabled ? '已发布' : '已停用'}
+        </button>
         <span class="card-badges">
+          ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
           ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
+          <span class="card-meta">${timeAgo(aggregate.updatedAt)}更新</span>
           <span class="card-edit">配置 ${icon('arrowRight', 13)}</span>
         </span>
       </div>
     </article>`;
 }
 
+/* ------------------------------------------------------------------ */
+/* AI 助手页面                                                          */
+/* ------------------------------------------------------------------ */
+
+async function renderAiPage(page) {
+  document.title = 'AI 助手 · Sub-Deck';
+  page.classList.add('ai-page-mode');
+  const configured = aiIsConfigured();
+
+  page.innerHTML = `
+    <div class="page-inner ai-page">
+      <header class="page-head ai-page-head">
+        <div class="page-title">
+          <h1>AI 助手</h1>
+          <p>描述你需要的配置，AI 会给出完整内容，确认后创建资源。对话会自动保存在当前浏览器中。</p>
+        </div>
+        <div class="page-actions ai-page-actions">
+          <span class="status-pill ${configured ? 'on' : ''}">${configured ? '已配置' : '未配置'}</span>
+          <button type="button" class="btn ghost" id="ai-page-clear" disabled>${icon('trash', 16)}<span>清空对话</span></button>
+          <button type="button" class="btn ghost" id="ai-page-settings">${icon('settings', 16)}<span>AI 设置</span></button>
+        </div>
+      </header>
+      <section class="ai-page-mount" aria-label="AI 对话"></section>
+    </div>`;
+
+  const clearBtn = page.querySelector('#ai-page-clear');
+  const controller = mountAiAssistant(page.querySelector('.ai-page-mount'), {
+    mode: 'create',
+    aiConfigured: configured,
+    onHistoryChange: (count) => {
+      clearBtn.disabled = count === 0;
+    },
+    onCreated: (resource) => {
+      syncResourceToState(resource);
+      go(`#/r/${resource.id}`);
+    },
+  });
+
+  registerCleanup(() => controller.close());
+  clearBtn.addEventListener('click', () => controller.clear());
+  page.querySelector('#ai-page-settings').addEventListener('click', () => go('#/settings'));
+}
+
 async function renderAggregates(page) {
-  document.title = '订阅聚合 · ConfigDeck';
+  document.title = '聚合配置 · Sub-Deck';
   let overview = null;
-  let loadError = '';
 
   page.innerHTML = `
     <div class="page-inner aggregates-page">
       <header class="page-head">
         <div class="page-title">
-          <h1>订阅聚合</h1>
-          <p>把 Sub-Store 组合订阅原样发布为订阅链接，可选择通用订阅、mihomo、Stash、Surge、Loon、sing-box 等格式。</p>
+          <h1>聚合配置</h1>
+          <p>用固定链接发布订阅聚合、代理规则或 TVBox 配置。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
         </div>
         <div class="page-actions">
-          <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新状态</span></button>
-          <button type="button" class="btn primary" id="agg-create" disabled>${icon('plus', 16)}<span>新建聚合</span></button>
+          <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新</span></button>
+          <button type="button" class="btn primary" id="agg-create">${icon('plus', 16)}<span>新建聚合</span></button>
         </div>
       </header>
-      <div id="agg-status">${aggregateStatusHtml(null, true)}</div>
       <div class="grid aggregates-grid" id="aggregate-grid"></div>
     </div>`;
 
   const grid = page.querySelector('#aggregate-grid');
-  const statusEl = page.querySelector('#agg-status');
   const createBtn = page.querySelector('#agg-create');
   const refreshBtn = page.querySelector('#agg-refresh');
 
   const paintGrid = () => {
     if (!state.aggregates.length) {
-      if (!overview && !loadError) {
-        grid.innerHTML = `<div class="agg-loading-card"><span class="agg-spinner"></span><span>正在获取聚合列表与 Sub-Store 状态…</span></div>`;
-        return;
-      }
-      const canCreate = canCreateAggregate(overview);
       grid.innerHTML = `
         <div class="empty">
           <div class="empty-icon">${icon('layers', 26)}</div>
           <h2>还没有聚合配置</h2>
-          <p>${
-            canCreate
-              ? '选择一个组合订阅和若干规则集，生成可直接导入 mihomo / Nikki 的完整配置。'
-              : '请先接入 Sub-Store，并在 Sub-Store 中创建至少一个组合订阅。'
-          }</p>
-          ${
-            canCreate
-              ? `<div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>`
-              : ''
-          }
+          <p>聚合配置有三种类型：订阅聚合、代理规则、TVBox。保存后获得固定公开链接，之后可以随时更换订阅或源列表。</p>
+          <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
         </div>`;
       return;
     }
     grid.innerHTML = state.aggregates.map(aggregateCardHtml).join('');
   };
 
-  const paintStatus = () => {
-    statusEl.innerHTML = aggregateStatusHtml(overview, false, loadError);
+  let overviewPromise = null;
+  let openingModal = false;
+
+  const loadOverview = async () => {
+    try {
+      overview = await api.substoreOverview();
+    } catch (err) {
+      overview = null;
+      if (err.status === 401) handleSessionExpired();
+    }
+    return overview;
   };
 
-  const updateCreateBtn = () => {
-    const allowed = canCreateAggregate(overview);
-    createBtn.disabled = !allowed;
-    createBtn.title = allowed ? '' : '需要先接入 Sub-Store 并创建组合订阅';
+  const ensureOverview = async () => {
+    if (overview) return overview;
+    if (!overviewPromise) {
+      overviewPromise = loadOverview().finally(() => {
+        overviewPromise = null;
+      });
+    }
+    return overviewPromise;
+  };
+
+  const openAggregate = async (existing = null) => {
+    if (openingModal) return;
+    openingModal = true;
+    try {
+      const loaded = await ensureOverview();
+      if (!page.isConnected) return;
+      openAggregateModal(existing, loaded);
+    } finally {
+      openingModal = false;
+    }
   };
 
   const openCreate = () => {
-    if (!canCreateAggregate(overview)) {
-      toast('请先接入 Sub-Store 并创建组合订阅', 'warn');
-      return;
-    }
-    openAggregateModal(null, overview);
+    void openAggregate();
   };
 
   const refreshAll = async () => {
@@ -2036,9 +2539,9 @@ async function renderAggregates(page) {
     const label = refreshBtn.querySelector('span');
     const originalLabel = label.textContent;
     label.textContent = '刷新中…';
-    loadError = '';
     try {
-      overview = await api.substoreOverview();
+      await loadOverview();
+      if (!page.isConnected) return;
       try {
         const list = await api.aggregates();
         state.aggregates = list.items || [];
@@ -2047,13 +2550,7 @@ async function renderAggregates(page) {
         /* 保留当前列表 */
       }
       paintGrid();
-      paintStatus();
-      updateCreateBtn();
-      toast('状态已刷新', 'success');
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      loadError = err.message || '刷新失败';
-      paintStatus();
+      toast('已刷新', 'success');
     } finally {
       refreshBtn.disabled = false;
       label.textContent = originalLabel;
@@ -2061,25 +2558,27 @@ async function renderAggregates(page) {
   };
 
   paintGrid();
-  updateCreateBtn();
 
   refreshBtn.addEventListener('click', refreshAll);
   createBtn.addEventListener('click', openCreate);
 
-  statusEl.addEventListener('click', (event) => {
-    if (event.target.closest('[data-open-substore]')) {
-      go('#/substore');
+  grid.addEventListener('click', (event) => {
+    const toggleBtn = event.target.closest('[data-toggle-aggregate]');
+    if (toggleBtn) {
+      event.stopPropagation();
+      const aggregate = state.aggregates.find(
+        (item) => item.id === Number(toggleBtn.dataset.toggleAggregate)
+      );
+      if (aggregate) toggleAggregateEnabled(aggregate, toggleBtn);
       return;
     }
-    if (event.target.closest('[data-agg-recheck]')) refreshAll();
-  });
-
-  grid.addEventListener('click', (event) => {
-    const formatsBtn = event.target.closest('[data-agg-formats]');
-    if (formatsBtn) {
+    const copyBtn = event.target.closest('[data-agg-copy]');
+    if (copyBtn) {
       event.stopPropagation();
-      const aggregate = state.aggregates.find((item) => item.id === Number(formatsBtn.dataset.aggFormats));
-      if (aggregate) openAggregateFormats(aggregate);
+      const aggregate = state.aggregates.find(
+        (item) => item.id === Number(copyBtn.dataset.aggCopy)
+      );
+      if (aggregate) copyAggregateLink(aggregate);
       return;
     }
     if (event.target.closest('[data-agg-empty-create]')) {
@@ -2089,89 +2588,111 @@ async function renderAggregates(page) {
     const card = event.target.closest('[data-agg-id]');
     if (card) {
       const aggregate = state.aggregates.find((item) => item.id === Number(card.dataset.aggId));
-      if (aggregate) openAggregateModal(aggregate, overview);
+      if (aggregate) void openAggregate(aggregate);
     }
   });
 
   grid.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.target.closest('button')) return;
     const card = event.target.closest('[data-agg-id]');
     if (!card) return;
     event.preventDefault();
     const aggregate = state.aggregates.find((item) => item.id === Number(card.dataset.aggId));
-    if (aggregate) openAggregateModal(aggregate, overview);
+    if (aggregate) void openAggregate(aggregate);
   });
 
-  try {
-    overview = await api.substoreOverview();
-  } catch (err) {
-    if (err.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-    loadError = err.message || '无法连接 Sub-Store';
-  }
-
+  await ensureOverview();
   if (!page.isConnected) return;
   paintGrid();
-  paintStatus();
-  updateCreateBtn();
   refreshBtn.disabled = false;
+}
+
+function readTvboxSpecConfig(aggregate) {
+  const config =
+    aggregate && aggregate.kind === 'tvbox' && aggregate.config && typeof aggregate.config === 'object'
+      ? aggregate.config
+      : {};
+  return {
+    legacySources: Array.isArray(config.sources) ? config.sources.length : 0,
+    customResourceIds: Array.isArray(config.customResourceIds)
+      ? config.customResourceIds
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      : [],
+    options: {
+      cacheTtl: Number(config.options?.cacheTtl) || 300,
+      dedupe: config.options?.dedupe === 'keep' ? 'keep' : 'smart',
+      tagNames: Boolean(config.options?.tagNames),
+    },
+  };
+}
+
+function aggregateSubscriptionSelection(aggregate) {
+  const direct = Array.isArray(aggregate?.subscriptions)
+    ? aggregate.subscriptions.map(String).filter(Boolean)
+    : [];
+  if (direct.length) return direct;
+  return Array.isArray(aggregate?.config?.subscriptions)
+    ? aggregate.config.subscriptions.map(String).filter(Boolean)
+    : [];
 }
 
 function openAggregateModal(existing, overview) {
   const isEdit = Boolean(existing);
-  const initial = existing
-    ? {
-        name: existing.name,
-        slug: existing.slug,
-        collection: existing.collection,
-        accessToken: existing.accessToken || '',
-        enabled: existing.enabled !== false,
-        revision: existing.revision,
-      }
-    : {
-        name: '',
-        slug: '',
-        collection: overview?.collections?.[0]?.name || '',
-        accessToken: '',
-        enabled: true,
-        revision: null,
-      };
+  const substoreAvailability = getSubstoreAvailability(overview);
+  const initialKind = existing?.kind || (substoreAvailability.ready ? 'substore' : 'rules');
+  let kind = initialKind;
 
-  const collectionNames = (overview?.collections || []).map((item) => item.name);
-  const collectionChoices = [...collectionNames];
-  if (initial.collection && !collectionChoices.includes(initial.collection)) {
-    collectionChoices.unshift(initial.collection);
-  }
-  const collectionOptions = collectionChoices.length
-    ? collectionChoices
-        .map((name) => {
-          const missing = !collectionNames.includes(name);
-          return `<option value="${escapeHtml(name)}" ${name === initial.collection ? 'selected' : ''}>${escapeHtml(name)}${missing ? '（Sub-Store 中未找到）' : ''}</option>`;
-        })
-        .join('')
-    : '<option value="">Sub-Store 中没有组合订阅</option>';
+  const selectedSubscriptionNames = new Set(
+    aggregateSubscriptionSelection(existing)
+  );
+  let rulesConfig = {
+    behavior: existing?.kind === 'rules' ? existing.config?.behavior || 'classical' : 'classical',
+    format: existing?.kind === 'rules' ? existing.config?.format || 'text' : 'text',
+  };
+  let selectedRuleIds = new Set(
+    existing?.kind === 'rules' && Array.isArray(existing.ruleIds) ? existing.ruleIds : []
+  );
+  let tvboxSpec = readTvboxSpecConfig(existing);
 
-  const tokenEnabled = Boolean(initial.accessToken);
+  const tokenEnabled = Boolean(existing?.accessToken);
+  const initialName = existing?.name || '';
+
+  const kindPickerHtml = () =>
+    Object.entries(AGGREGATE_KIND_UI)
+      .map(([key, info]) => {
+        const active = key === kind;
+        const ready = key !== 'substore' || substoreAvailability.ready;
+        return `<button type="button" class="kind-option ${active ? 'active' : ''}" data-agg-kind="${key}" role="radio" aria-checked="${active}" ${ready ? '' : 'disabled'}>
+          <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 19)}</span>
+          <span class="kind-option-text"><strong>${info.label}</strong><small>${ready ? info.desc : substoreAvailability.reason}</small></span>
+          <span class="kind-check">${icon('check', 15)}</span>
+        </button>`;
+      })
+      .join('');
+
+  const fixedKindHtml = () => {
+    const info = AGGREGATE_KIND_UI[kind];
+    return `<div class="agg-kind-fixed">
+      <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
+      <span>聚合类型创建后不可变更，保证公开链接始终指向同一类内容。</span>
+    </div>`;
+  };
+
   const bodyHtml = `
-    <div class="form-grid">
-      <label class="field">
-        <span>名称</span>
-        <input id="agg-name" maxlength="80" value="${escapeHtml(initial.name)}" placeholder="例如：家庭代理" autocomplete="off" data-autofocus>
-      </label>
-      <label class="field">
-        <span>标识 slug</span>
-        <input id="agg-slug" maxlength="64" value="${escapeHtml(initial.slug)}" placeholder="例如：home" autocomplete="off" spellcheck="false">
-        <small>发布地址 <code>/sub/&lt;slug&gt;.yaml</code></small>
-      </label>
-    </div>
-
+    <div id="agg-kind-picker">${
+      isEdit
+        ? fixedKindHtml()
+        : `<div class="kind-picker" role="radiogroup" aria-label="聚合类型">${kindPickerHtml()}</div>`
+    }</div>
     <label class="field">
-      <span>节点来源 · Sub-Store 组合订阅</span>
-      <select id="agg-collection" ${collectionChoices.length ? '' : 'disabled'}>${collectionOptions}</select>
-      <small>订阅内容原样来自 Sub-Store；Sub-Store 更新后，下次请求会自动同步。</small>
+      <span>名称</span>
+      <input id="agg-name" maxlength="80" value="${escapeHtml(initialName)}" placeholder="例如：家庭聚合" autocomplete="off" data-autofocus>
+      ${isEdit ? '' : '<small>公开链接会在创建后自动生成并保持固定。</small>'}
     </label>
+
+    <div id="agg-kind-body"></div>
 
     <div class="secure-box">
       <label class="switch-row">
@@ -2179,14 +2700,14 @@ function openAggregateModal(existing, overview) {
         <span>启用访问密钥</span>
       </label>
       <div class="token-row">
-        <input id="agg-token" value="${escapeHtml(initial.accessToken)}" placeholder="至少 6 个字符" spellcheck="false" autocomplete="off" ${tokenEnabled ? '' : 'disabled'}>
+        <input id="agg-token" value="${escapeHtml(existing?.accessToken || '')}" placeholder="至少 6 个字符" spellcheck="false" autocomplete="off" ${tokenEnabled ? '' : 'disabled'}>
         <button type="button" class="btn small" id="agg-gen-token">随机生成</button>
       </div>
-      <small>启用后，订阅链接需追加 <code>?token=密钥</code>。复制链接时会自动带上。</small>
+      <small>启用后，公开链接需追加 <code>?token=密钥</code>。复制链接时会自动带上。</small>
     </div>
 
     <label class="switch-row">
-      <input type="checkbox" id="agg-enabled" ${initial.enabled ? 'checked' : ''}>
+      <input type="checkbox" id="agg-enabled" ${existing ? (existing.enabled ? 'checked' : '') : 'checked'}>
       <span>发布到公开链接</span>
     </label>
 
@@ -2196,8 +2717,8 @@ function openAggregateModal(existing, overview) {
     title: isEdit ? '编辑聚合配置' : '新建聚合配置',
     subtitle: isEdit
       ? '保存后立即生效；公开链接与客户端无需修改。'
-      : '订阅内容原样来自 Sub-Store，保存后立即发布。',
-    width: 780,
+      : '选择聚合类型并配置来源，保存后立即发布固定链接。',
+    width: 820,
     bodyHtml,
     footerHtml: `
       ${isEdit ? `<button type="button" class="btn ghost danger-text" data-delete>${icon('trash', 15)}删除</button><span class="foot-spacer"></span>` : ''}
@@ -2205,9 +2726,8 @@ function openAggregateModal(existing, overview) {
       <button type="button" class="btn primary" data-save>${isEdit ? '保存并发布' : '创建聚合'}</button>`,
   });
 
+  const kindBody = modal.bodyEl.querySelector('#agg-kind-body');
   const nameInput = modal.bodyEl.querySelector('#agg-name');
-  const slugInput = modal.bodyEl.querySelector('#agg-slug');
-  const collectionSelect = modal.bodyEl.querySelector('#agg-collection');
   const tokenCheckbox = modal.bodyEl.querySelector('#agg-token-enabled');
   const tokenInput = modal.bodyEl.querySelector('#agg-token');
   const genTokenBtn = modal.bodyEl.querySelector('#agg-gen-token');
@@ -2216,7 +2736,6 @@ function openAggregateModal(existing, overview) {
   const deleteBtn = modal.footerEl.querySelector('[data-delete]');
 
   let busy = false;
-  let slugTouched = isEdit;
 
   const showError = (message) => {
     errorEl.hidden = false;
@@ -2227,13 +2746,434 @@ function openAggregateModal(existing, overview) {
     errorEl.textContent = '';
   };
 
-  nameInput.addEventListener('input', () => {
-    if (slugTouched) return;
-    const auto = slugify(nameInput.value);
-    if (auto) slugInput.value = auto;
+  const readTvboxOptions = () => {
+    const ttlInput = kindBody.querySelector('#agg-cache-ttl');
+    const dedupeSelect = kindBody.querySelector('#agg-dedupe');
+    const tagInput = kindBody.querySelector('#agg-tag-names');
+    if (ttlInput) {
+      const ttl = Number(ttlInput.value);
+      tvboxSpec.options = {
+        cacheTtl: Number.isFinite(ttl) && ttl > 0 ? Math.round(ttl) : ttl,
+        dedupe: dedupeSelect && dedupeSelect.value === 'keep' ? 'keep' : 'smart',
+        tagNames: Boolean(tagInput && tagInput.checked),
+      };
+    }
+    return tvboxSpec.options;
+  };
+
+  const validateTvboxInput = () => {
+    const options = readTvboxOptions();
+    if (!Number.isFinite(options.cacheTtl) || options.cacheTtl < 30 || options.cacheTtl > 86400) {
+      return '缓存时间需在 30–86400 秒之间';
+    }
+    if (!tvboxSpec.customResourceIds.length) {
+      return '请至少勾选一个 TVBox 源';
+    }
+    return '';
+  };
+
+  const renderTvboxPreview = (container, preview) => {
+    const stats = preview.stats || {};
+    const statItems = [
+      ['线路', stats.sites || 0],
+      ['直播', stats.lives || 0],
+      ['解析', stats.parses || 0],
+      ['规则', stats.rules || 0],
+      ['DoH', stats.doh || 0],
+      ['源', stats.sources || 0],
+    ];
+    const details = [
+      ['合并重复', `${stats.duplicatesMerged || 0} 条`],
+      ['改 key 保留', `${stats.keyCollisionsRenamed || 0} 条`],
+      ['从重复补 jar', `${stats.jarFilledFromDuplicate || 0} 条`],
+      ['无 jar 线路', `${stats.sitesWithoutJar || 0} 条`],
+      ['输出大小', formatBytes(preview.bytes || stats.bytes || 0)],
+    ];
+    const warnings = preview.warnings || [];
+    const errors = preview.sourceErrors || [];
+    const sources = preview.sources || [];
+    container.innerHTML = `
+      <div class="agg-preview-stats">
+        ${statItems
+          .map(
+            ([label, value]) =>
+              `<div class="agg-preview-stat"><strong>${value}</strong><span>${label}</span></div>`
+          )
+          .join('')}
+      </div>
+      <div class="agg-preview-details">
+        ${details
+          .map(([label, value]) => `<span><em>${label}</em>${escapeHtml(value)}</span>`)
+          .join('')}
+      </div>
+      ${
+        errors.length
+          ? `<div class="agg-error-box"><strong>源加载失败</strong>${errors
+              .map((item) => `<span>${escapeHtml(item.name)}：${escapeHtml(item.message)}</span>`)
+              .join('')}</div>`
+          : ''
+      }
+      ${
+        warnings.length
+          ? `<div class="agg-warning-box"><strong>合并提示</strong>${warnings
+              .slice(0, 12)
+              .map((item) => `<span>${escapeHtml(item)}</span>`)
+              .join('')}${warnings.length > 12 ? `<span>还有 ${warnings.length - 12} 条提示…</span>` : ''}</div>`
+          : ''
+      }
+      <div class="agg-preview-sources">
+        <strong>参与的源</strong>
+        ${sources
+          .map(
+            (source) => `
+          <div class="agg-preview-source">
+            <span>${escapeHtml(source.name)}</span>
+            <em>${source.kind === 'remote' ? '远程' : source.kind === 'resource' ? '本机资源' : '内联'}${
+              source.decodedKind ? ` · ${escapeHtml(source.decodedKind)}` : ''
+            }</em>
+            <small>${source.sites || 0} 站点 · ${source.lives || 0} 直播 · ${formatBytes(
+              source.bytes || 0
+            )}</small>
+          </div>`
+          )
+          .join('')}
+      </div>
+      <p class="modal-note">测试结果不会写入缓存，也不会影响公开链接。合并会保留不同线路，只合并 key、api、type、ext 完全相同的条目。</p>`;
+  };
+
+  const renderSubstoreFields = () => {
+    const availability = getSubstoreAvailability(overview);
+    const subscriptions = Array.isArray(overview?.subscriptions) ? overview.subscriptions : [];
+    const items = subscriptions.map((item) => ({
+      name: item.name,
+      label: item.displayName || item.name,
+      detail: [item.name, item.host, ...(Array.isArray(item.tag) ? item.tag : [])]
+        .filter(Boolean)
+        .join(' · '),
+      missing: false,
+    }));
+    const known = new Set(items.map((item) => item.name));
+    for (const name of selectedSubscriptionNames) {
+      if (known.has(name)) continue;
+      items.push({
+        name,
+        label: `${name}（当前列表未找到）`,
+        detail: name,
+        missing: true,
+      });
+      known.add(name);
+    }
+
+    const rows = items.length
+      ? items
+          .map(
+            (item) => `
+          <label class="pick-row ${item.missing ? 'missing' : ''}">
+            <input type="checkbox" value="${escapeHtml(item.name)}" ${selectedSubscriptionNames.has(item.name) ? 'checked' : ''}>
+            <span>${escapeHtml(item.label)}</span>
+            <small>${escapeHtml(item.detail)}</small>
+          </label>`
+          )
+          .join('')
+      : '<p class="pick-empty">还没有订阅，请先在「资源配置 → 订阅」中创建。</p>';
+
+    kindBody.innerHTML = `
+      <div class="agg-rules-box">
+        <div class="agg-rules-head">
+          <div>
+            <strong>订阅来源</strong>
+            <p>直接勾选资源配置里的订阅；保存后更换成员，公开链接保持不变。</p>
+          </div>
+          <button type="button" class="btn small ghost" id="agg-subscriptions-all" ${
+            items.length ? '' : 'disabled'
+          }>全选</button>
+        </div>
+        <div class="pick-list" id="agg-subscriptions">${rows}</div>
+      </div>
+      <p class="modal-note">已选 <strong id="agg-subscriptions-count">${selectedSubscriptionNames.size}</strong> 个订阅。节点内容由内置转换核心原样输出。</p>
+      ${
+        availability.ready
+          ? ''
+          : `<p class="modal-note warn-note">${escapeHtml(availability.reason)}</p>`
+      }`;
+
+    const list = kindBody.querySelector('#agg-subscriptions');
+    const countEl = kindBody.querySelector('#agg-subscriptions-count');
+    list?.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('input[type="checkbox"]');
+      if (!checkbox) return;
+      if (checkbox.checked) selectedSubscriptionNames.add(checkbox.value);
+      else selectedSubscriptionNames.delete(checkbox.value);
+      if (countEl) countEl.textContent = String(selectedSubscriptionNames.size);
+    });
+
+    kindBody.querySelector('#agg-subscriptions-all')?.addEventListener('click', () => {
+      for (const item of items) {
+        if (item.missing) continue;
+        selectedSubscriptionNames.add(item.name);
+      }
+      list?.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+        if (!input.closest('.missing')) input.checked = true;
+      });
+      if (countEl) countEl.textContent = String(selectedSubscriptionNames.size);
+    });
+  };
+
+  const renderRulesFields = () => {
+    const resources = state.resources.filter((item) => item.kind === 'mihomo_rules');
+    const validIds = new Set(resources.map((item) => item.id));
+    for (const id of [...selectedRuleIds]) {
+      if (!validIds.has(id)) selectedRuleIds.delete(id);
+    }
+    const rows = resources.length
+      ? resources
+          .map((item) => {
+            const checked = selectedRuleIds.has(item.id);
+            const entryCount = item.stats?.entries || 0;
+            return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-rule-row="${item.id}" data-rule-enabled="${item.enabled ? '1' : '0'}" data-rule-behavior="${escapeHtml(item.behavior)}">
+              <input type="checkbox" data-rule-id="${item.id}" ${checked ? 'checked' : ''}>
+              <span class="agg-rule-main">
+                <span class="agg-rule-name">${escapeHtml(item.name)}</span>
+                <span class="agg-rule-meta">${escapeHtml(item.behavior)} · ${entryCount} 条规则</span>
+              </span>
+              <span class="agg-rule-state" data-rule-state></span>
+            </label>`;
+          })
+          .join('')
+      : '<p class="agg-empty-note">还没有代理规则资源。请先在「资源配置」中新建代理规则。</p>';
+
+    kindBody.innerHTML = `
+      <div class="form-grid">
+        <label class="field">
+          <span>规则 behavior</span>
+          <select id="agg-rules-behavior">
+            ${['classical', 'domain', 'ipcidr']
+              .map(
+                (value) =>
+                  `<option value="${value}" ${rulesConfig.behavior === value ? 'selected' : ''}>${value}</option>`
+              )
+              .join('')}
+          </select>
+          <small>只会合并 behavior 一致的资源，其余资源生成时跳过。</small>
+        </label>
+        <label class="field">
+          <span>输出格式</span>
+          <select id="agg-rules-format">
+            <option value="text" ${rulesConfig.format === 'text' ? 'selected' : ''}>text（逐行规则）</option>
+            <option value="yaml" ${rulesConfig.format === 'yaml' ? 'selected' : ''}>yaml（payload）</option>
+          </select>
+          <small>mihomo / Nikki rule-provider 均可直接使用。</small>
+        </label>
+      </div>
+      <div class="agg-rules-box">
+        <div class="agg-rules-head">
+          <div><strong>代理规则资源</strong><p>勾选要合并的资源；资源列表里停用的资源会保留勾选，但暂时不参与输出。</p></div>
+          <button type="button" class="btn small ghost" id="agg-rules-select-enabled">全选已启用</button>
+        </div>
+        <div class="agg-rules-list" id="agg-rules-list">${rows}</div>
+      </div>
+      <p class="modal-note">已选 <strong id="agg-rules-count">${selectedRuleIds.size}</strong> 个资源。生成时会精确去重规则行，并跳过停用或 behavior 不一致的资源。</p>`;
+
+    const behaviorSelect = kindBody.querySelector('#agg-rules-behavior');
+    const formatSelect = kindBody.querySelector('#agg-rules-format');
+    const listEl = kindBody.querySelector('#agg-rules-list');
+    const countEl = kindBody.querySelector('#agg-rules-count');
+
+    const refreshRuleStates = () => {
+      const behavior = behaviorSelect.value;
+      kindBody.querySelectorAll('[data-rule-row]').forEach((row) => {
+        const enabled = row.dataset.ruleEnabled === '1';
+        const rowBehavior = row.dataset.ruleBehavior;
+        const selected = Boolean(row.querySelector('input')?.checked);
+        const stateEl = row.querySelector('[data-rule-state]');
+        let text = '参与合并';
+        let stateClass = 'ok';
+        if (!enabled) {
+          text = '已停用';
+          stateClass = 'off';
+        } else if (rowBehavior !== behavior) {
+          text = 'behavior 不一致';
+          stateClass = 'warn';
+        }
+        if (stateEl) {
+          stateEl.textContent = text;
+          stateEl.className = `agg-rule-state ${stateClass}`;
+        }
+        row.classList.toggle('selected', selected);
+      });
+      countEl.textContent = String(selectedRuleIds.size);
+    };
+
+    behaviorSelect.addEventListener('change', () => {
+      rulesConfig.behavior = behaviorSelect.value;
+      refreshRuleStates();
+    });
+    formatSelect.addEventListener('change', () => {
+      rulesConfig.format = formatSelect.value;
+    });
+    listEl.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('[data-rule-id]');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.ruleId);
+      if (checkbox.checked) selectedRuleIds.add(id);
+      else selectedRuleIds.delete(id);
+      refreshRuleStates();
+    });
+    kindBody.querySelector('#agg-rules-select-enabled')?.addEventListener('click', () => {
+      kindBody.querySelectorAll('[data-rule-row]').forEach((row) => {
+        if (row.dataset.ruleEnabled !== '1') return;
+        const checkbox = row.querySelector('input');
+        if (!checkbox) return;
+        checkbox.checked = true;
+        selectedRuleIds.add(Number(row.dataset.ruleRow));
+      });
+      refreshRuleStates();
+    });
+
+    refreshRuleStates();
+  };
+
+  const renderTvboxFields = () => {
+    kindBody.innerHTML = `
+      <div class="agg-editor-head">
+        <strong>TVBox 源</strong>
+        <span>勾选「资源配置」中已有的 TVBox 源。第三方地址请在新建 TVBox 源时导入，聚合本身不再直接访问远程地址。</span>
+      </div>
+      ${
+        tvboxSpec.legacySources
+          ? `<p class="modal-note warn-note">此聚合还包含 ${tvboxSpec.legacySources} 个旧版远程源；保存后会移除。请先在资源配置中创建对应的 TVBox 源，再在这里勾选。</p>`
+          : ''
+      }
+      <div class="agg-custom-list" id="agg-custom-list"></div>
+      <div class="agg-inline-actions">
+        <button type="button" class="btn small ghost" id="agg-test-merge">${icon('play', 14)}测试合并</button>
+      </div>
+      <div id="agg-tvbox-preview"></div>
+      <div class="settings-divider"></div>
+      <div class="form-grid">
+        <label class="field">
+          <span>缓存时间（秒）</span>
+          <input id="agg-cache-ttl" type="number" min="30" max="86400" value="${escapeHtml(tvboxSpec.options.cacheTtl)}">
+          <small>30–86400 秒。缓存过期后下次请求会重新读取本机源。</small>
+        </label>
+        <label class="field">
+          <span>重复线路</span>
+          <select id="agg-dedupe">
+            <option value="smart" ${tvboxSpec.options.dedupe !== 'keep' ? 'selected' : ''}>智能合并真重复</option>
+            <option value="keep" ${tvboxSpec.options.dedupe === 'keep' ? 'selected' : ''}>全部保留（自动改 key）</option>
+          </select>
+          <small>默认保留不同线路，只合并 key/api/type/ext 完全相同的条目。</small>
+        </label>
+      </div>
+      <label class="switch-row">
+        <input type="checkbox" id="agg-tag-names" ${tvboxSpec.options.tagNames ? 'checked' : ''}>
+        <span>在线路名称后标注来源</span>
+      </label>`;
+
+    const customListEl = kindBody.querySelector('#agg-custom-list');
+    const previewEl = kindBody.querySelector('#agg-tvbox-preview');
+    const testBtn = kindBody.querySelector('#agg-test-merge');
+
+    const paintCustom = () => {
+      const candidates = state.resources.filter((item) => item.kind === 'tvbox_json');
+      customListEl.innerHTML = candidates.length
+        ? candidates
+            .map(
+              (item) => `
+          <label class="agg-custom-item">
+            <input type="checkbox" data-custom-resource="${item.id}" ${
+                tvboxSpec.customResourceIds.includes(item.id) ? 'checked' : ''
+              }>
+            <span>
+              <strong>${escapeHtml(item.name)}</strong>
+              <small>${item.enabled ? '已启用' : '已停用，暂不参与'}${
+                item.sourceUrl ? ' · 有第三方来源' : ''
+              }</small>
+            </span>
+          </label>`
+            )
+            .join('')
+        : '<p class="agg-empty-note">还没有 TVBox 源。请先在「资源配置」中新建 TVBox 源，可直接编写内容，也可以在创建时填写第三方链接导入。</p>';
+    };
+
+    const runTest = async () => {
+      clearError();
+      const message = validateTvboxInput();
+      if (message) {
+        showError(message);
+        return;
+      }
+      testBtn.disabled = true;
+      const originalLabel = testBtn.innerHTML;
+      testBtn.innerHTML = '<span class="agg-spinner"></span>测试中…';
+      previewEl.innerHTML = '<div class="agg-loading"><span class="agg-spinner"></span><span>正在读取并合并本机 TVBox 源…</span></div>';
+      try {
+        const result = await api.previewTvbox({
+          config: {
+            sources: [],
+            customResourceIds: tvboxSpec.customResourceIds,
+            options: readTvboxOptions(),
+          },
+        });
+        if (!previewEl.isConnected) return;
+        renderTvboxPreview(previewEl, result.preview);
+      } catch (err) {
+        if (err.status === 401) {
+          modal.close();
+          handleSessionExpired();
+          return;
+        }
+        if (!previewEl.isConnected) return;
+        previewEl.innerHTML = `<div class="agg-error-box"><strong>测试失败</strong><span>${escapeHtml(
+          err.message || '未知错误'
+        )}</span></div>`;
+      } finally {
+        if (testBtn.isConnected) {
+          testBtn.disabled = false;
+          testBtn.innerHTML = originalLabel;
+        }
+      }
+    };
+
+    paintCustom();
+
+    customListEl.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('[data-custom-resource]');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.customResource);
+      if (checkbox.checked) {
+        if (!tvboxSpec.customResourceIds.includes(id)) tvboxSpec.customResourceIds.push(id);
+      } else {
+        tvboxSpec.customResourceIds = tvboxSpec.customResourceIds.filter(
+          (value) => value !== id
+        );
+      }
+    });
+    testBtn.addEventListener('click', runTest);
+  };
+
+  const renderKindBody = () => {
+    readTvboxOptions();
+    if (kind === 'substore') renderSubstoreFields();
+    else if (kind === 'rules') renderRulesFields();
+    else renderTvboxFields();
+  };
+
+  modal.bodyEl.querySelector('#agg-kind-picker')?.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-agg-kind]');
+    if (!option || option.disabled) return;
+    kind = option.dataset.aggKind;
+    modal.bodyEl.querySelectorAll('[data-agg-kind]').forEach((el) => {
+      const active = el === option;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-checked', String(active));
+    });
+    clearError();
+    renderKindBody();
   });
-  slugInput.addEventListener('input', () => {
-    slugTouched = true;
+
+  nameInput.addEventListener('input', () => {
+    clearError();
   });
 
   tokenCheckbox.addEventListener('change', () => {
@@ -2246,26 +3186,49 @@ function openAggregateModal(existing, overview) {
     tokenCheckbox.checked = true;
   });
 
-  const readForm = () => {
-    let slug = slugInput.value.trim();
-    if (!slug) slug = slugify(nameInput.value.trim()) || `sub-${Math.random().toString(36).slice(2, 6)}`;
-    return {
-      name: nameInput.value.trim(),
+  const collect = () => {
+    const name = nameInput.value.trim();
+    const slug = existing?.slug || autoGenerateSlug(name, AGGREGATE_SLUG_FALLBACK);
+    const payload = {
+      name,
       slug,
-      collection: collectionSelect.value,
+      kind,
       accessToken: tokenCheckbox.checked ? tokenInput.value.trim() : '',
       enabled: modal.bodyEl.querySelector('#agg-enabled').checked,
     };
+
+    if (kind === 'substore') {
+      payload.subscriptions = [...selectedSubscriptionNames];
+    } else if (kind === 'rules') {
+      payload.config = { ...rulesConfig };
+      payload.ruleIds = [...selectedRuleIds];
+    } else {
+      readTvboxOptions();
+      payload.config = {
+        sources: [],
+        customResourceIds: [...tvboxSpec.customResourceIds],
+        options: { ...tvboxSpec.options },
+      };
+    }
+    return payload;
   };
 
   const validate = (payload) => {
     if (!payload.name) return '请填写名称';
     if (payload.name.length > 80) return '名称不能超过 80 个字符';
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(payload.slug)) {
-      return '标识只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符';
+      return '自动生成的公开链接无效，请重试';
     }
-    if (!payload.collection) return '请选择 Sub-Store 组合订阅';
-    if (payload.accessToken && payload.accessToken.length < 6) return '访问密钥至少需要 6 个字符';
+    if (payload.accessToken && payload.accessToken.length < 6) {
+      return '访问密钥至少需要 6 个字符';
+    }
+    if (payload.kind === 'substore' && !payload.subscriptions.length) {
+      return '请至少选择一个订阅';
+    }
+    if (payload.kind === 'rules' && !payload.ruleIds.length) {
+      return '请至少勾选一个代理规则资源';
+    }
+    if (payload.kind === 'tvbox') return validateTvboxInput();
     return '';
   };
 
@@ -2288,18 +3251,18 @@ function openAggregateModal(existing, overview) {
   const submit = async () => {
     if (busy) return;
     clearError();
-    const payload = readForm();
+    const payload = collect();
     const message = validate(payload);
     if (message) {
       showError(message);
       return;
     }
-    slugInput.value = payload.slug;
     setBusy(true);
     const label = saveBtn.textContent;
     saveBtn.textContent = '保存中…';
-    let revision = initial.revision;
+    let revision = existing?.revision;
     let force = false;
+    let createAttempts = 0;
     try {
       while (true) {
         try {
@@ -2309,6 +3272,14 @@ function openAggregateModal(existing, overview) {
           finishSuccess(result);
           return;
         } catch (err) {
+          // 新建时标识冲突自动换一个随机后缀，用户无需手填 slug。
+          if (err.status === 409 && !isEdit && createAttempts < 4) {
+            createAttempts += 1;
+            payload.slug = withRandomSlugSuffix(
+              autoGenerateSlug(payload.name, AGGREGATE_SLUG_FALLBACK)
+            );
+            continue;
+          }
           if (err.status === 409 && isEdit && !force) {
             const serverAggregate = err.data && err.data.aggregate;
             const ok = await confirmDialog({
@@ -2342,6 +3313,12 @@ function openAggregateModal(existing, overview) {
   };
 
   saveBtn.addEventListener('click', submit);
+  modal.bodyEl.querySelector('#agg-kind-picker')?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!event.target.closest('[data-agg-kind]')) return;
+    event.preventDefault();
+    event.target.closest('[data-agg-kind]').click();
+  });
   modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
 
   if (deleteBtn) {
@@ -2373,101 +3350,395 @@ function openAggregateModal(existing, overview) {
     });
   }
 
+  renderKindBody();
   registerCleanup(() => modal.close());
 }
 
+
 /* ------------------------------------------------------------------ */
-/* Sub-Store 入口                                                       */
+/* 订阅                                                                 */
 /* ------------------------------------------------------------------ */
 
-async function renderSubStore(page) {
-  document.title = 'Sub-Store';
-  page.classList.add('embed-mode');
-  page.innerHTML = `<div class="embed-page embed-centered"><span class="agg-spinner"></span><p>正在进入 Sub-Store…</p></div>`;
-
-  try {
-    const status = await api.embedStatus();
-    if (!page.isConnected) return;
-    if (status && status.configured) {
-      if (embeddedInSubStore) {
-        renderSubStoreGuide(page, status, '');
-        return;
-      }
-      window.location.assign('/');
-      return;
-    }
-    renderSubStoreGuide(page, status, '');
-  } catch (err) {
-    if (!page.isConnected) return;
-    if (err?.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-    renderSubStoreGuide(page, null, err?.message || '无法读取 Sub-Store 状态');
-  }
-}
-
-async function enterSubStore() {
-  try {
-    const status = await api.embedStatus();
-    if (status && status.configured) {
-      if (embeddedInSubStore) {
-        toast('请使用外层 Sub-Store 的菜单', 'info');
-        return;
-      }
-      window.location.assign('/');
-      return;
-    }
-  } catch (err) {
-    if (err?.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-  }
-  go('#/substore');
-}
-
-function renderSubStoreGuide(page, status, statusError) {
-  page.innerHTML = `
-    <div class="embed-guide-wrap">
-      <div class="embed-guide">
-        <span class="embed-guide-icon">${icon('globe', 26)}</span>
-        <h1>Sub-Store 尚未接入</h1>
-        <p>启动 Sub-Store 服务并配置内部连接地址后，登录就会直接进入改版 Sub-Store。</p>
-        ${statusError ? `<div class="embed-tip error-tip">${icon('alert', 14)}<span>${escapeHtml(statusError)}</span></div>` : ''}
-        <ol class="embed-steps">
-          <li>
-            <strong>启动 Sub-Store 服务</strong>
-            <span>使用项目自带的 <code>docker-compose.yml</code>。Sub-Store 只在内部网络运行，不对外暴露端口。</span>
-          </li>
-          <li>
-            <strong>配置内部连接地址</strong>
-            <span>设置以下环境变量并重启：</span>
-            <pre class="code-block">SUBSTORE_API_URL=http://substore:3000
-SUBSTORE_FRONTEND_DIST=/app/substore-frontend</pre>
-          </li>
-          <li>
-            <strong>重新登录</strong>
-            <span>登录后当前地址会直接显示改版 Sub-Store，不再跳转端口，也不需要额外参数。</span>
-          </li>
-        </ol>
-        <div class="embed-guide-actions">
-          <button type="button" class="btn ghost" id="embed-guide-back">返回资源列表</button>
-          <button type="button" class="btn primary" id="embed-guide-retry">${icon('refresh', 15)}重新检查</button>
-        </div>
+function subscriptionCardHtml(item) {
+  const title = item.displayName || item.name;
+  const details = [];
+  if (item.host) details.push(item.host);
+  if (item.processCount) details.push(`${item.processCount} 个处理器`);
+  if (item.noCache) details.push('不缓存');
+  if (item.noFlow) details.push('不查询流量');
+  const sourceBadge =
+    item.source === 'local'
+      ? `<span class="mini-badge source-badge custom">${icon('edit', 11)}本地内容</span>`
+      : `<span class="mini-badge source-badge remote">${icon('globe', 11)}远程订阅</span>`;
+  return `
+    <article class="resource-card subscription-card" data-subscription-name="${escapeHtml(item.name)}" tabindex="0" role="link" aria-label="${escapeHtml(title)}">
+      <div class="card-top">
+        <span class="kind-chip kind-mihomo">${icon('globe', 14)}订阅</span>
+        <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除订阅" aria-label="删除订阅">${icon('trash', 15)}</button>
       </div>
-    </div>`;
+      <h3 class="card-title">${escapeHtml(title)}</h3>
+      <div class="card-path">${escapeHtml(item.name)}</div>
+      <p class="card-desc">${escapeHtml(item.remark || (item.source === 'local' ? '本地维护的节点内容' : '远程订阅地址'))}</p>
+      <div class="card-meta">
+        ${
+          details.length
+            ? details.map((text) => `<span>${escapeHtml(text)}</span>`).join('<span class="meta-dot">·</span>')
+            : '<span>暂无附加配置</span>'
+        }
+      </div>
+      <div class="card-foot">
+        <span class="card-badges">
+          ${sourceBadge}
+          ${item.tag.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`).join('')}
+          <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
+        </span>
+      </div>
+    </article>`;
+}
 
-  page.querySelector('#embed-guide-back').addEventListener('click', () => go('#/'));
-  page.querySelector('#embed-guide-retry').addEventListener('click', () => render());
+function parseProcessText(text) {
+  const value = String(text || '').trim();
+  if (!value) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('处理流程不是合法的 JSON');
+  }
+  if (!Array.isArray(parsed)) throw new Error('处理流程必须是 JSON 数组');
+  return parsed;
+}
+
+async function openSubscriptionModal(name, onSaved, preset = {}) {
+  let existing = null;
+  if (name) {
+    try {
+      const data = await api.subscription(name);
+      existing = data.subscription || null;
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast(err.message || '无法读取订阅', 'error');
+      return;
+    }
+  }
+
+  const isEdit = Boolean(existing);
+  const initialProcess =
+    existing && Array.isArray(existing.process) && existing.process.length
+      ? JSON.stringify(existing.process, null, 2)
+      : '';
+  const initialTags = existing && Array.isArray(existing.tag) ? existing.tag.join(', ') : '';
+  const initialHost = existing?.url ? String(existing.url).split(/[\r\n]+/)[0].trim() : '';
+
+  const modal = mountModal({
+    title: isEdit ? '编辑订阅' : '新建订阅',
+    subtitle: isEdit ? existing.name : '名称保存后仍可修改，引用它的聚合会自动使用最新节点。',
+    width: 720,
+    bodyHtml: `
+      <div class="form-grid">
+        <label class="field">
+          <span>名称</span>
+          <input id="sub-name" type="text" spellcheck="false" maxlength="128" value="${escapeHtml(existing?.name || preset.name || '')}" placeholder="例如 main" data-autofocus>
+          <small>用于内部引用，不能包含 <code>/</code></small>
+        </label>
+        <label class="field">
+          <span>显示名称</span>
+          <input id="sub-display-name" type="text" maxlength="200" value="${escapeHtml(existing?.displayName || existing?.['display-name'] || '')}" placeholder="留空则显示名称">
+        </label>
+      </div>
+      <label class="field">
+        <span>备注</span>
+        <input id="sub-remark" type="text" maxlength="2000" value="${escapeHtml(existing?.remark || '')}" placeholder="可选，仅用于说明">
+      </label>
+      <div class="form-grid">
+        <label class="field">
+          <span>来源类型</span>
+          <select id="sub-source">
+            <option value="remote" ${existing?.source !== 'local' ? 'selected' : ''}>远程订阅 URL</option>
+            <option value="local" ${existing?.source === 'local' ? 'selected' : ''}>本地内容</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>来源合并（可选）</span>
+          <select id="sub-merge-sources">
+            <option value="">不合并</option>
+            <option value="localFirst" ${existing?.mergeSources === 'localFirst' ? 'selected' : ''}>本地内容优先</option>
+            <option value="remoteFirst" ${existing?.mergeSources === 'remoteFirst' ? 'selected' : ''}>远程内容优先</option>
+          </select>
+          <small>同时填写 URL 与本地内容时生效。</small>
+        </label>
+      </div>
+      <label class="field" id="sub-url-field">
+        <span>订阅地址</span>
+        <textarea id="sub-url" rows="3" spellcheck="false" placeholder="https://example.com/sub?token=...">${escapeHtml(existing?.url || '')}</textarea>
+        <small>支持每行一个地址；地址可能包含令牌，请妥善保管。</small>
+      </label>
+      <label class="field" id="sub-content-field">
+        <span>本地内容</span>
+        <textarea id="sub-content" class="mono-input" rows="10" spellcheck="false" placeholder="粘贴节点链接、Base64 或 Clash YAML">${escapeHtml(existing?.content || '')}</textarea>
+      </label>
+      <div class="form-grid">
+        <label class="field">
+          <span>请求 UA（可选）</span>
+          <input id="sub-ua" type="text" spellcheck="false" value="${escapeHtml(existing?.ua || '')}" placeholder="默认使用内置 UA">
+        </label>
+        <label class="field">
+          <span>标签（可选）</span>
+          <input id="sub-tags" type="text" value="${escapeHtml(initialTags)}" placeholder="用逗号分隔">
+        </label>
+      </div>
+      <div class="switch-grid">
+        <label class="switch-row"><input type="checkbox" id="sub-no-cache" ${existing?.noCache ? 'checked' : ''}><span>不使用缓存，每次都重新拉取</span></label>
+        <label class="switch-row"><input type="checkbox" id="sub-no-flow" ${existing?.noFlow ? 'checked' : ''}><span>不查询订阅流量信息</span></label>
+      </div>
+      <details class="advanced-box">
+        <summary>高级：处理流程</summary>
+        <label class="field">
+          <span>处理流程（JSON 数组）</span>
+          <textarea id="sub-process" class="mono-input" rows="8" spellcheck="false" placeholder='例如 [{"type":"rename","args":{"pattern":"old","replacement":"new"}}]'>${escapeHtml(initialProcess)}</textarea>
+          <small>原样传给内置转换核心，留空表示不处理。编辑已有订阅时会保留原有配置。</small>
+        </label>
+      </details>
+      <p class="form-error" id="sub-form-error" hidden></p>
+      <p class="form-note" id="sub-preview-result" hidden></p>
+    `,
+    footerHtml: `
+      <button type="button" class="btn ghost" id="sub-preview">${icon('play', 15)}<span>预览节点</span></button>
+      <span class="foot-spacer"></span>
+      <button type="button" class="btn ghost" data-cancel>取消</button>
+      <button type="button" class="btn primary" id="sub-save">${icon('save', 15)}<span>保存</span></button>
+    `,
+  });
+
+  const body = modal.bodyEl;
+  const nameInput = body.querySelector('#sub-name');
+  const displayInput = body.querySelector('#sub-display-name');
+  const remarkInput = body.querySelector('#sub-remark');
+  const sourceSelect = body.querySelector('#sub-source');
+  const mergeSelect = body.querySelector('#sub-merge-sources');
+  const urlField = body.querySelector('#sub-url-field');
+  const urlInput = body.querySelector('#sub-url');
+  const contentField = body.querySelector('#sub-content-field');
+  const contentInput = body.querySelector('#sub-content');
+  const uaInput = body.querySelector('#sub-ua');
+  const tagsInput = body.querySelector('#sub-tags');
+  const noCacheInput = body.querySelector('#sub-no-cache');
+  const noFlowInput = body.querySelector('#sub-no-flow');
+  const processInput = body.querySelector('#sub-process');
+  const errorEl = body.querySelector('#sub-form-error');
+  const previewEl = body.querySelector('#sub-preview-result');
+  const saveBtn = modal.footerEl.querySelector('#sub-save');
+  const previewBtn = modal.footerEl.querySelector('#sub-preview');
+
+  const syncFields = () => {
+    const source = sourceSelect.value;
+    const merge = mergeSelect.value;
+    const showUrl = source === 'remote' || Boolean(merge);
+    const showContent = source === 'local' || Boolean(merge);
+    urlField.hidden = !showUrl;
+    contentField.hidden = !showContent;
+  };
+  sourceSelect.addEventListener('change', syncFields);
+  mergeSelect.addEventListener('change', syncFields);
+  syncFields();
+
+  const showError = (message) => {
+    errorEl.hidden = !message;
+    errorEl.textContent = message || '';
+  };
+
+  const collect = () => {
+    const nameValue = nameInput.value.trim();
+    const source = sourceSelect.value;
+    const url = urlInput.value.trim();
+    const content = contentInput.value;
+    if (!nameValue) throw new Error('请填写订阅名称');
+    if (nameValue.includes('/')) throw new Error('订阅名称不能包含 /');
+    if (source === 'remote' && !url && !mergeSelect.value) {
+      throw new Error('请填写远程订阅地址');
+    }
+    if (source === 'local' && !content.trim() && !mergeSelect.value) {
+      throw new Error('请粘贴本地订阅内容');
+    }
+    return {
+      name: nameValue,
+      displayName: displayInput.value.trim(),
+      remark: remarkInput.value.trim(),
+      source,
+      url,
+      content,
+      ua: uaInput.value.trim(),
+      mergeSources: mergeSelect.value,
+      noCache: noCacheInput.checked,
+      noFlow: noFlowInput.checked,
+      tag: tagsInput.value
+        .split(/[,，\s]+/)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      process: parseProcessText(processInput.value),
+    };
+  };
+
+  const setBusy = (busy) => {
+    saveBtn.disabled = busy;
+    previewBtn.disabled = busy;
+    saveBtn.querySelector('span').textContent = busy ? '保存中…' : '保存';
+  };
+
+  modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
+
+  previewBtn.addEventListener('click', async () => {
+    showError('');
+    previewEl.hidden = true;
+    let payload;
+    try {
+      payload = collect();
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api.previewSubscription(payload);
+      previewEl.hidden = false;
+      previewEl.className = 'form-note success-text';
+      previewEl.textContent = `预览成功：原始 ${result.originalCount} 个节点，处理后 ${result.processedCount} 个节点。`;
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      previewEl.hidden = false;
+      previewEl.className = 'form-note error-text';
+      previewEl.textContent = err.message || '预览失败';
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  saveBtn.addEventListener('click', async () => {
+    showError('');
+    let payload;
+    try {
+      payload = collect();
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    setBusy(true);
+    try {
+      if (isEdit) await api.updateSubscription(existing.name, payload);
+      else await api.createSubscription(payload);
+      toast(isEdit ? '订阅已保存' : '订阅已创建', 'success');
+      modal.close();
+      if (typeof onSaved === 'function') await onSaved();
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      showError(err.message || '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  // 编辑远程订阅时自动把首行 URL 作为占位提示，不改变实际值。
+  if (!isEdit && initialHost) urlInput.placeholder = initialHost;
 }
 
 /* ------------------------------------------------------------------ */
 /* 设置页                                                               */
 /* ------------------------------------------------------------------ */
 
+function engineStatusView(overview, error, loading) {
+  if (loading) {
+    return {
+      pill: '检查中',
+      pillClass: 'pending',
+      body: `<div class="engine-state is-loading">
+        <span class="engine-state-icon"><span class="agg-spinner"></span></span>
+        <div class="engine-state-copy">
+          <strong>正在检查订阅引擎…</strong>
+          <p>正在读取内置转换核心与订阅列表。</p>
+        </div>
+      </div>`,
+    };
+  }
+
+  if (error) {
+    return {
+      pill: '连接失败',
+      pillClass: 'warn',
+      body: `<div class="engine-state warn">
+        <span class="engine-state-icon">${icon('alert', 17)}</span>
+        <div class="engine-state-copy">
+          <strong>无法读取订阅引擎状态</strong>
+          <p>${escapeHtml(error)}</p>
+        </div>
+      </div>
+      <div class="panel-actions engine-actions">
+        <button type="button" class="btn small ghost" data-engine-recheck>${icon('refresh', 14)}重新检查</button>
+      </div>`,
+    };
+  }
+
+  if (!overview || !overview.configured) {
+    return {
+      pill: '未就绪',
+      pillClass: 'warn',
+      body: `<div class="engine-state warn">
+        <span class="engine-state-icon">${icon('alert', 17)}</span>
+        <div class="engine-state-copy">
+          <strong>订阅引擎尚未就绪</strong>
+          <p>内置转换核心未启动，订阅聚合暂不可用；代理规则与 TVBox 聚合不受影响。</p>
+        </div>
+      </div>
+      <div class="panel-actions engine-actions">
+        <button type="button" class="btn small ghost" data-engine-recheck>${icon('refresh', 14)}重新检查</button>
+      </div>`,
+    };
+  }
+
+  if (!overview.reachable) {
+    return {
+      pill: '连接失败',
+      pillClass: 'warn',
+      body: `<div class="engine-state warn">
+        <span class="engine-state-icon">${icon('alert', 17)}</span>
+        <div class="engine-state-copy">
+          <strong>无法连接订阅引擎</strong>
+          <p>${escapeHtml(overview.error || '请查看容器日志，确认内置转换核心是否正常启动。')}</p>
+        </div>
+      </div>
+      <div class="panel-actions engine-actions">
+        <button type="button" class="btn small ghost" data-engine-recheck>${icon('refresh', 14)}重新检查</button>
+      </div>`,
+    };
+  }
+
+  const subscriptions = Array.isArray(overview.subscriptions) ? overview.subscriptions : [];
+  const collections = (Array.isArray(overview.collections) ? overview.collections : []).filter(
+    (item) => !String(item?.name || '').startsWith('__subdeck_')
+  );
+  return {
+    pill: '已就绪',
+    pillClass: 'on',
+    body: `<div class="engine-state ok">
+      <span class="engine-state-icon">${icon('check', 17)}</span>
+      <div class="engine-state-copy">
+        <strong>订阅引擎已就绪</strong>
+        <p>订阅转换与组合功能运行正常。</p>
+      </div>
+    </div>
+    <div class="engine-facts">
+      <div class="engine-fact"><span>订阅</span><strong>${subscriptions.length}</strong></div>
+      <div class="engine-fact"><span>组合订阅</span><strong>${collections.length}</strong></div>
+      <div class="engine-fact"><span>连接方式</span><strong>内置</strong></div>
+    </div>
+    <div class="panel-actions engine-actions">
+      <button type="button" class="btn small ghost" data-engine-recheck>${icon('refresh', 14)}重新检查</button>
+      <button type="button" class="btn small" data-manage-subscriptions>${icon('arrowRight', 14)}管理订阅</button>
+    </div>`,
+  };
+}
+
 async function renderSettings(page) {
-  document.title = '设置 · ConfigDeck';
+  document.title = '设置 · Sub-Deck';
   try {
     const data = await api.settings();
     state.settings = data.settings;
@@ -2485,22 +3756,24 @@ async function renderSettings(page) {
     aiApiKeyMask: '',
     publicBaseUrl: '',
   };
+  const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
 
   page.innerHTML = `
     <div class="page-inner settings-page">
-      <header class="page-head">
+      <header class="page-head settings-head">
         <div class="page-title">
           <h1>设置</h1>
-          <p>配置 AI 助手、公开链接地址与管理员账号密码。</p>
+          <p>管理 AI 助手、公开地址、订阅引擎与账号安全。</p>
         </div>
-        ${
-          embeddedInSubStore
-            ? `<div class="page-actions"><button type="button" class="btn ghost" id="embed-logout">${icon('logout', 15)}退出登录</button></div>`
-            : ''
-        }
+        <span class="settings-head-badge">${icon('lock', 13)}本地部署</span>
       </header>
 
-      <div class="settings-grid">
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>服务与集成</h2>
+          <p>AI 能力、公开链接与订阅转换。</p>
+        </div>
+        <div class="settings-grid">
         <section class="panel wide">
           <div class="panel-head">
             <div class="panel-icon">${icon('sparkles', 18)}</div>
@@ -2508,7 +3781,7 @@ async function renderSettings(page) {
               <h2>AI 助手</h2>
               <p>兼容 OpenAI Chat Completions 协议：DeepSeek、OpenAI、Moonshot、各类中转站均可。</p>
             </div>
-            <span class="status-pill ${settings.aiApiKeySet ? 'on' : ''}">${settings.aiApiKeySet ? '已配置' : '未配置'}</span>
+            <span class="status-pill ${settings.aiApiKeySet ? 'on' : ''}" id="ai-pill">${settings.aiApiKeySet ? '已配置' : '未配置'}</span>
           </div>
           <form class="panel-body" id="ai-form">
             <div class="form-grid">
@@ -2550,7 +3823,7 @@ async function renderSettings(page) {
             <div class="panel-icon">${icon('globe', 18)}</div>
             <div class="panel-heading">
               <h2>公开地址</h2>
-              <p>生成订阅链接时使用的站点地址。</p>
+              <p>生成公开链接时使用的站点地址。</p>
             </div>
           </div>
           <form class="panel-body" id="public-form">
@@ -2559,6 +3832,10 @@ async function renderSettings(page) {
               <input id="public-base" value="${escapeHtml(settings.publicBaseUrl)}" placeholder="https://config.example.com" spellcheck="false">
               <small>留空则使用浏览器当前地址。放在反向代理后面时建议填写。</small>
             </label>
+            <div class="settings-preview">
+              <span>公开链接预览</span>
+              <code id="public-preview">${escapeHtml(publicBasePreview)}</code>
+            </div>
             <div class="panel-actions">
               <button type="submit" class="btn primary">保存</button>
             </div>
@@ -2566,7 +3843,59 @@ async function renderSettings(page) {
           </form>
         </section>
 
-        <section class="panel">
+        <section class="panel engine-panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('database', 18)}</div>
+            <div class="panel-heading">
+              <h2>订阅引擎</h2>
+              <p>内置转换核心，负责订阅管理与格式转换。</p>
+            </div>
+            <span class="status-pill pending" id="engine-pill">检查中</span>
+          </div>
+          <div class="panel-body engine-body" id="engine-body" aria-live="polite">
+            ${engineStatusView(null, '', true).body}
+          </div>
+        </section>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>外观与安全</h2>
+          <p>主题、登录状态与管理员凭据。</p>
+        </div>
+        <div class="settings-grid">
+        <section class="panel wide">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('monitor', 18)}</div>
+            <div class="panel-heading">
+              <h2>外观与登录</h2>
+              <p>主题可以跟随系统或手动切换；退出登录后需要重新验证。</p>
+            </div>
+          </div>
+          <div class="panel-body settings-session settings-session-split">
+            <div class="settings-row">
+              <div class="settings-row-main">
+                <strong>主题</strong>
+                <small id="theme-current">当前：${themeModeLabel(getThemeMode())}</small>
+              </div>
+              <button type="button" class="btn ghost" id="theme-cycle">
+                ${icon(themeModeIcon(getThemeMode()), 15)}<span>${themeModeLabel(getThemeMode())}</span>
+              </button>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-main">
+                <strong>登录状态</strong>
+                <small>当前账号：${escapeHtml((state.me && state.me.username) || 'admin')}</small>
+              </div>
+              <button type="button" class="btn ghost danger-text" id="settings-logout">
+                ${icon('logout', 15)}<span>退出登录</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel wide">
           <div class="panel-head">
             <div class="panel-icon">${icon('lock', 18)}</div>
             <div class="panel-heading">
@@ -2575,14 +3904,16 @@ async function renderSettings(page) {
             </div>
           </div>
           <form class="panel-body" id="password-form">
-            <label class="field">
-              <span>管理员账号</span>
-              <input id="pw-username" value="${escapeHtml((state.me && state.me.username) || 'admin')}" autocomplete="username" spellcheck="false">
-            </label>
-            <label class="field">
-              <span>当前密码</span>
-              <input id="pw-current" type="password" autocomplete="current-password">
-            </label>
+            <div class="form-grid">
+              <label class="field">
+                <span>管理员账号</span>
+                <input id="pw-username" value="${escapeHtml((state.me && state.me.username) || 'admin')}" autocomplete="username" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>当前密码</span>
+                <input id="pw-current" type="password" autocomplete="current-password">
+              </label>
+            </div>
             <div class="form-grid">
               <label class="field">
                 <span>新密码（留空则不修改）</span>
@@ -2600,24 +3931,23 @@ async function renderSettings(page) {
             <p class="form-note" id="pw-note"></p>
           </form>
         </section>
+        </div>
+      </section>
 
-        <section class="panel wide about-panel">
-          <div class="about-row">
-            <div>
-              <h2>ConfigDeck <span class="version-tag">v${escapeHtml(version)}</span></h2>
-              <p>自托管配置工作台。所有配置保存在本地 SQLite 数据库，不依赖任何外部服务。</p>
-            </div>
-            <div class="about-tags">
-              <span class="mini-badge">${icon('shield', 12)}Nikki</span>
-              <span class="mini-badge">${icon('tv', 12)}影视仓</span>
-              <span class="mini-badge">${icon('sparkles', 12)}AI</span>
-            </div>
+      <section class="panel settings-about">
+        <div class="about-row">
+          <div>
+            <h2>Sub-Deck <span class="version-tag">v${escapeHtml(version)}</span></h2>
+            <p>自托管配置工作台。所有配置保存在本地 SQLite 数据库，不依赖任何外部服务。</p>
           </div>
-        </section>
-      </div>
+          <div class="about-tags">
+            <span class="mini-badge">${icon('shield', 12)}Nikki</span>
+            <span class="mini-badge">${icon('tv', 12)}TVBox</span>
+            <span class="mini-badge">${icon('sparkles', 12)}AI</span>
+          </div>
+        </div>
+      </section>
     </div>`;
-
-  page.querySelector('#embed-logout')?.addEventListener('click', () => performLogout());
 
   const aiForm = page.querySelector('#ai-form');
   const aiNote = page.querySelector('#ai-note');
@@ -2625,10 +3955,46 @@ async function renderSettings(page) {
   const keyToggle = page.querySelector('#toggle-key');
   const viewKeyBtn = page.querySelector('#view-key');
   const clearKeyBtn = page.querySelector('#clear-key');
+  const enginePill = page.querySelector('#engine-pill');
+  const engineBody = page.querySelector('#engine-body');
   let revealedSavedKey = '';
 
+  const paintEngineStatus = (overview, error, loading) => {
+    const view = engineStatusView(overview, error, loading);
+    if (enginePill) {
+      enginePill.textContent = view.pill;
+      enginePill.className = `status-pill ${view.pillClass}`.trim();
+    }
+    if (engineBody) engineBody.innerHTML = view.body;
+  };
+
+  const loadEngineStatus = async () => {
+    paintEngineStatus(null, '', true);
+    try {
+      const overview = await api.substoreOverview();
+      if (!page.isConnected) return;
+      paintEngineStatus(overview, '', false);
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      if (!page.isConnected) return;
+      paintEngineStatus(null, err.message || '无法连接订阅引擎', false);
+    }
+  };
+
+  engineBody?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-engine-recheck]')) {
+      loadEngineStatus();
+      return;
+    }
+    if (event.target.closest('[data-manage-subscriptions]')) {
+      go('#/subscriptions');
+    }
+  });
+
+  loadEngineStatus();
+
   const updateAiPill = () => {
-    const pill = page.querySelector('.status-pill');
+    const pill = page.querySelector('#ai-pill');
     if (!pill) return;
     const configured = Boolean(state.settings && state.settings.aiApiKeySet);
     pill.textContent = configured ? '已配置' : '未配置';
@@ -2775,6 +4141,13 @@ async function renderSettings(page) {
 
   const publicForm = page.querySelector('#public-form');
   const publicNote = page.querySelector('#public-note');
+  const publicInput = page.querySelector('#public-base');
+  const publicPreview = page.querySelector('#public-preview');
+  const paintPublicPreview = () => {
+    const base = publicInput.value.trim() || location.origin;
+    publicPreview.textContent = `${base.replace(/\/+$/, '')}/sub/example.yaml`;
+  };
+  publicInput.addEventListener('input', paintPublicPreview);
   publicForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const value = page.querySelector('#public-base').value.trim();
@@ -2834,11 +4207,9 @@ async function renderSettings(page) {
       if (newPassword) {
         toast('密码已更新，请重新登录', 'success');
         state.me = { ...(state.me || {}), authenticated: false };
-        state.settings = null;
-        state.resources = [];
+        resetWorkspaceState();
         history.replaceState(null, '', '#/login');
         render();
-        notifyEmbeddedLoggedOut();
       } else {
         state.me = { ...(state.me || {}), username };
         toast('管理员账号已更新', 'success');
@@ -2852,6 +4223,17 @@ async function renderSettings(page) {
       passwordNote.textContent = err.message;
     }
   });
+
+  const themeBtn = page.querySelector('#theme-cycle');
+  themeBtn?.addEventListener('click', () => {
+    const mode = cycleTheme();
+    themeBtn.innerHTML = `${icon(themeModeIcon(mode), 15)}<span>${themeModeLabel(mode)}</span>`;
+    const current = page.querySelector('#theme-current');
+    if (current) current.textContent = `当前：${themeModeLabel(mode)}`;
+    toast(`已切换为${themeModeLabel(mode)}主题`, 'success');
+  });
+
+  page.querySelector('#settings-logout')?.addEventListener('click', () => performLogout());
 }
 
 /* ------------------------------------------------------------------ */

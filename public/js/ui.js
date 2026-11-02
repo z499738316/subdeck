@@ -85,10 +85,27 @@ export function icon(name, size = 18, className = '') {
 
 const LOGO_SVG =
   '<svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" aria-hidden="true">' +
-  '<rect x="1" y="1" width="46" height="46" rx="13" fill="#0d1624" stroke="#2a4468"/>' +
-  '<path d="M19 16l-7 8 7 8" stroke="#86c0ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
-  '<path d="M29 16l7 8-7 8" stroke="#86c0ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
-  '<path d="M26.5 13l-5 22" stroke="#4d86ff" stroke-width="2.4" stroke-linecap="round"/>' +
+  '<defs>' +
+  '<linearGradient id="sd-bg" x1="6" y1="3" x2="42" y2="46" gradientUnits="userSpaceOnUse">' +
+  '<stop stop-color="#16294b"/><stop offset="1" stop-color="#070c16"/>' +
+  '</linearGradient>' +
+  '<linearGradient id="sd-top" x1="10" y1="10" x2="38" y2="25" gradientUnits="userSpaceOnUse">' +
+  '<stop stop-color="#a9e7ff"/><stop offset=".55" stop-color="#5fa7ff"/><stop offset="1" stop-color="#3d7bf0"/>' +
+  '</linearGradient>' +
+  '<linearGradient id="sd-mid" x1="9" y1="14" x2="39" y2="30" gradientUnits="userSpaceOnUse">' +
+  '<stop stop-color="#4f8ef5"/><stop offset="1" stop-color="#2b55b8"/>' +
+  '</linearGradient>' +
+  '<linearGradient id="sd-bottom" x1="8" y1="19" x2="40" y2="36" gradientUnits="userSpaceOnUse">' +
+  '<stop stop-color="#2c55a8"/><stop offset="1" stop-color="#162f63"/>' +
+  '</linearGradient>' +
+  '</defs>' +
+  '<rect x="1" y="1" width="46" height="46" rx="13" fill="url(#sd-bg)" stroke="#2a4468"/>' +
+  '<path d="M24 38 41 28.5 24 19 7 28.5Z" fill="url(#sd-bottom)"/>' +
+  '<path d="M24 33 41 23.5 24 14 7 23.5Z" fill="url(#sd-mid)"/>' +
+  '<path d="M24 28 41 18.5 24 9 7 18.5Z" fill="url(#sd-top)"/>' +
+  '<path d="M24 28 41 18.5 24 9 7 18.5Z" stroke="#c9efff" stroke-opacity=".35" stroke-width=".8"/>' +
+  '<circle cx="24" cy="18.5" r="4.2" fill="#081120" fill-opacity=".72"/>' +
+  '<circle cx="24" cy="18.5" r="1.5" fill="#eaf7ff"/>' +
   '</svg>';
 
 export function logoMark(size = 38) {
@@ -316,14 +333,19 @@ export function slugify(text) {
 
 /* --------------------------------- 主题 ---------------------------------- */
 
-const THEME_KEY = 'configdeck:theme';
+const THEME_KEY = 'subdeck:theme';
+const LEGACY_THEME_KEY = 'configdeck:theme';
 const THEME_ORDER = ['auto', 'light', 'dark'];
 const THEME_LABELS = { auto: '跟随系统', light: '浅色', dark: '深色' };
 const THEME_ICONS = { auto: 'monitor', light: 'sun', dark: 'moon' };
 
 export function getThemeMode() {
   try {
-    const value = localStorage.getItem(THEME_KEY);
+    let value = localStorage.getItem(THEME_KEY);
+    if (!value) {
+      value = localStorage.getItem(LEGACY_THEME_KEY);
+      if (value) localStorage.setItem(THEME_KEY, value);
+    }
     return THEME_ORDER.includes(value) ? value : 'auto';
   } catch {
     return 'auto';
@@ -338,7 +360,7 @@ export function cycleTheme() {
   } catch {
     /* 忽略 */
   }
-  if (typeof window.__configdeckApplyTheme === 'function') window.__configdeckApplyTheme(next);
+  if (typeof window.__subdeckApplyTheme === 'function') window.__subdeckApplyTheme(next);
   return next;
 }
 

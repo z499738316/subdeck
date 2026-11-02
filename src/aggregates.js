@@ -3,12 +3,44 @@ import {
   findResourceById,
 } from './db.js';
 import { HttpError } from './errors.js';
-import { isValidSlug, KIND_INFO, normalizeInterval } from './resources.js';
-import { fetchCollectionContent, fetchCollectionProxies } from './substore.js';
+import {
+  BEHAVIORS,
+  FORMATS,
+  isValidSlug,
+  KIND_INFO,
+  isRuleLine,
+  normalizeInterval,
+  splitLines,
+} from './resources.js';
+import {
+  aggregateCollectionName,
+  ensureAggregateCollection,
+  fetchCollectionContent,
+  fetchCollectionProxies,
+} from './substore.js';
+import { normalizeTvboxSpec } from './tvbox.js';
+import {
+  clearTvboxCache,
+  getTvboxCacheInfo,
+  previewTvboxAggregate,
+} from './tvbox-aggregates.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                */
 /* ------------------------------------------------------------------ */
+
+export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox'];
+
+export function aggregatePublicPath(aggregate) {
+  if (aggregate?.kind === 'rules') return `/rules/${aggregate.slug}.list`;
+  if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
+  return `/sub/${aggregate?.slug || ''}.yaml`;
+}
+
+export const DEFAULT_RULES_AGGREGATE_CONFIG = {
+  behavior: 'classical',
+  format: 'text',
+};
 
 export const AGGREGATE_GROUPS = {
   proxy: '🚀 节点选择',
@@ -35,7 +67,7 @@ export const DEFAULT_AGGREGATE_OPTIONS = {
 /**
  * 对外订阅格式。顺序与 Sub-Store 的「预览/拷贝订阅」保持一致。
  * - target 为 Sub-Store 的下载目标；
- * - 所有格式都原样输出 Sub-Store 内容，ConfigDeck 不注入规则或代理组。
+ * - 所有格式都原样输出 Sub-Store 内容，Sub-Deck 不注入规则或代理组。
  */
 export const AGGREGATE_FORMATS = [
   {
@@ -59,7 +91,7 @@ export const AGGREGATE_FORMATS = [
     target: 'ClashMeta',
     ext: 'yaml',
     contentType: 'text/yaml; charset=utf-8',
-    description: 'Sub-Store 原样输出',
+    description: '订阅引擎原样输出',
   },
   {
     id: 'egern',
@@ -186,7 +218,7 @@ export function getAggregateFormats() {
     ext: format.ext,
     contentType: format.contentType,
     aggregate: Boolean(format.aggregate),
-    description: format.description || 'Sub-Store 原样输出',
+    description: format.description || '订阅引擎原样输出',
   }));
 }
 
@@ -197,10 +229,6 @@ const RESERVED_NODE_NAMES = new Set([
   'GLOBAL',
   'PASS',
 ]);
-
-const MEMORY_TTL = 30 * 1000;
-const memory = new Map();
-const inflight = new Map();
 
 /* ------------------------------------------------------------------ */
 /* 数据行                                                              */
@@ -220,11 +248,23 @@ export function rowToAggregate(row) {
   const ruleIdsRaw = parseJson(row.rule_ids, []);
   const policiesRaw = parseJson(row.rule_policies, {});
   const optionsRaw = parseJson(row.options, {});
+  const configRaw = parseJson(row.config, {});
+  const kind = AGGREGATE_KINDS.includes(row.kind) ? row.kind : 'substore';
+  let config =
+    configRaw && typeof configRaw === 'object' && !Array.isArray(configRaw) ? configRaw : {};
+  if (kind === 'rules') {
+    config = {
+      behavior: BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical',
+      format: FORMATS.includes(config.format) ? config.format : 'text',
+    };
+  }
   return {
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
-    collection: row.collection,
+    kind,
+    collection: row.collection || '',
+    config,
     ruleIds: Array.isArray(ruleIdsRaw) ? ruleIdsRaw.map(Number).filter((n) => n > 0) : [],
     rulePolicies:
       policiesRaw && typeof policiesRaw === 'object' && !Array.isArray(policiesRaw)
@@ -244,13 +284,71 @@ export function rowToAggregate(row) {
   };
 }
 
+/**
+ * 订阅聚合直接引用资源配置中的订阅名称。
+ * 旧版聚合只保存 collection，读取时可由调用方补充成员，保持旧数据可用。
+ */
+export function aggregateSubscriptionNames(aggregate) {
+  const raw = aggregate?.config?.subscriptions;
+  if (!Array.isArray(raw)) return [];
+  const names = [];
+  for (const item of raw) {
+    const name = String(item ?? '').trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function aggregateStats(aggregate) {
+  if (aggregate.kind === 'rules') {
+    let enabledRules = 0;
+    for (const id of aggregate.ruleIds) {
+      const resource = findResourceById(id);
+      if (resource && resource.kind === 'mihomo_rules' && resource.enabled) enabledRules += 1;
+    }
+    return {
+      rules: aggregate.ruleIds.length,
+      enabledRules,
+      behavior: aggregate.config?.behavior || 'classical',
+      format: aggregate.config?.format || 'text',
+    };
+  }
+  if (aggregate.kind === 'tvbox') {
+    const sources = Array.isArray(aggregate.config?.sources) ? aggregate.config.sources : [];
+    const customResourceIds = Array.isArray(aggregate.config?.customResourceIds)
+      ? aggregate.config.customResourceIds
+      : [];
+    let enabledCustomResources = 0;
+    for (const id of customResourceIds) {
+      const resource = findResourceById(id);
+      if (resource && resource.kind === 'tvbox_json' && resource.enabled) {
+        enabledCustomResources += 1;
+      }
+    }
+    return {
+      sources: sources.length,
+      enabledSources: sources.filter((source) => source && source.enabled !== false).length,
+      customResources: customResourceIds.length,
+      enabledCustomResources,
+    };
+  }
+  return {
+    formats: AGGREGATE_FORMATS.length,
+    subscriptions: aggregateSubscriptionNames(aggregate).length,
+  };
+}
+
 export function serializeAggregate(aggregate) {
   const { cachedContent, ...rest } = aggregate;
+  const stats = aggregateStats(aggregate);
   return {
     ...rest,
-    publicPath: `/sub/${aggregate.slug}.yaml`,
+    subscriptions: aggregateSubscriptionNames(aggregate),
+    publicPath: aggregatePublicPath(aggregate),
+    stats,
     ruleCount: aggregate.ruleIds.length,
     cachedBytes: cachedContent ? Buffer.byteLength(cachedContent, 'utf8') : 0,
+    ...(aggregate.kind === 'tvbox' ? { cache: getTvboxCacheInfo(aggregate.id) } : {}),
   };
 }
 
@@ -269,9 +367,41 @@ export function findAggregateBySlug(slug) {
   return rowToAggregate(db.prepare('SELECT * FROM aggregates WHERE slug = ?').get(String(slug)));
 }
 
+export function findAggregateBySlugAndKind(slug, kind) {
+  return rowToAggregate(
+    db
+      .prepare('SELECT * FROM aggregates WHERE slug = ? AND kind = ?')
+      .get(String(slug), String(kind))
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* 校验                                                                */
 /* ------------------------------------------------------------------ */
+
+function readSubscriptionNames(value, errors) {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) {
+    errors.push('订阅列表格式不正确');
+    return null;
+  }
+  const names = [];
+  for (const raw of value) {
+    const name = String(raw ?? '').trim();
+    if (!name) continue;
+    if (name.includes('/')) {
+      errors.push('订阅名称不能包含 /');
+      continue;
+    }
+    if (name.length > 128) {
+      errors.push('订阅名称不能超过 128 个字符');
+      continue;
+    }
+    if (!names.includes(name)) names.push(name);
+  }
+  if (names.length > 100) errors.push('订阅聚合最多选择 100 条订阅');
+  return names;
+}
 
 export function normalizeAggregateInput(input = {}, existing = null) {
   const errors = [];
@@ -279,80 +409,154 @@ export function normalizeAggregateInput(input = {}, existing = null) {
 
   const name = String(input.name ?? existing?.name ?? '').trim();
   const slug = String(input.slug ?? existing?.slug ?? '').trim();
-  const collection = String(input.collection ?? existing?.collection ?? '').trim();
+  // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
+  const kind = String(existing ? existing.kind : (input.kind ?? 'substore'));
   const enabled =
     input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
   const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  const collectionInput = String(input.collection ?? existing?.collection ?? '').trim();
+  const subscriptions = readSubscriptionNames(
+    input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
+    errors
+  );
 
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
   if (!isValidSlug(slug)) {
-    errors.push('标识（slug）只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
+    errors.push('公开链接只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
   }
-  if (!collection) errors.push('请选择 Sub-Store 组合订阅');
-  if (collection.length > 200) errors.push('组合订阅名称过长');
+  if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
   if (accessToken && accessToken.length < 6) errors.push('访问密钥至少需要 6 个字符');
 
-  const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
-  if (!Array.isArray(rawRuleIds)) errors.push('规则集列表格式不正确');
-  const ruleIds = [];
-  const seen = new Set();
-  for (const raw of Array.isArray(rawRuleIds) ? rawRuleIds : []) {
-    const id = Number(raw);
-    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
-    seen.add(id);
-    const resource = findResourceById(id);
-    if (!resource) {
-      warnings.push(`规则集 #${id} 不存在，已忽略`);
-      continue;
-    }
-    if (resource.kind !== 'mihomo_rules') {
-      warnings.push(`「${resource.name}」不是 Nikki 规则集，已忽略`);
-      continue;
-    }
-    ruleIds.push(id);
-  }
+  let collection = existing?.collection || '';
+  let ruleIds = Array.isArray(existing?.ruleIds) ? existing.ruleIds : [];
+  let rulePolicies = existing?.rulePolicies || {};
+  let options = existing?.options ? { ...DEFAULT_AGGREGATE_OPTIONS, ...existing.options } : {};
+  let config = existing?.config && typeof existing.config === 'object' ? existing.config : {};
 
-  const rawPolicies = input.rulePolicies ?? existing?.rulePolicies ?? {};
-  if (rawPolicies && (typeof rawPolicies !== 'object' || Array.isArray(rawPolicies))) {
-    errors.push('规则策略格式不正确');
+  if (kind === 'substore') {
+    if (subscriptions !== null) {
+      if (!subscriptions.length) errors.push('请至少选择一个订阅');
+      // 新流程把订阅列表直接保存在聚合配置中，不再依赖用户维护的组合订阅。
+      collection = '';
+      config = { subscriptions };
+    } else if (collectionInput) {
+      // 兼容旧版 API：仍允许直接引用已有组合订阅，但界面不再提供该入口。
+      collection = collectionInput;
+      if (collection.length > 200) errors.push('组合订阅名称过长');
+      config = {};
+    } else {
+      errors.push('请至少选择一个订阅');
+    }
+
+    const rawOptions = input.options ?? existing?.options ?? {};
+    const sourceOptions =
+      rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions) ? rawOptions : {};
+    const mixedPortRaw = Number(sourceOptions.mixedPort ?? DEFAULT_AGGREGATE_OPTIONS.mixedPort);
+    const mixedPort =
+      Number.isInteger(mixedPortRaw) && mixedPortRaw >= 1 && mixedPortRaw <= 65535
+        ? mixedPortRaw
+        : DEFAULT_AGGREGATE_OPTIONS.mixedPort;
+    if (
+      sourceOptions.mixedPort !== undefined &&
+      (!Number.isInteger(mixedPortRaw) || mixedPortRaw < 1 || mixedPortRaw > 65535)
+    ) {
+      warnings.push('混合端口不合法，已使用 7890');
+    }
+    options = {
+      mixedPort,
+      allowLan:
+        sourceOptions.allowLan === undefined
+          ? DEFAULT_AGGREGATE_OPTIONS.allowLan
+          : Boolean(sourceOptions.allowLan),
+      ipv6:
+        sourceOptions.ipv6 === undefined
+          ? DEFAULT_AGGREGATE_OPTIONS.ipv6
+          : Boolean(sourceOptions.ipv6),
+      dns: sourceOptions.dns === 'system' ? 'system' : 'fake-ip',
+    };
+  } else if (kind === 'rules') {
+    const rawConfig = input.config ?? {};
+    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+      errors.push('代理规则聚合配置格式不正确');
+    }
+    const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+    const behavior = BEHAVIORS.includes(String(sourceConfig.behavior))
+      ? String(sourceConfig.behavior)
+      : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
+    const format = FORMATS.includes(String(sourceConfig.format))
+      ? String(sourceConfig.format)
+      : DEFAULT_RULES_AGGREGATE_CONFIG.format;
+    if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
+      warnings.push('规则 behavior 不合法，已使用 classical');
+    }
+    if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
+      warnings.push('规则输出格式不合法，已使用 text');
+    }
+
+    const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
+    if (!Array.isArray(rawRuleIds)) errors.push('规则资源列表格式不正确');
+    const seen = new Set();
+    ruleIds = [];
+    for (const raw of Array.isArray(rawRuleIds) ? rawRuleIds : []) {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+      seen.add(id);
+      const resource = findResourceById(id);
+      if (!resource) {
+        warnings.push(`规则资源 #${id} 不存在，已忽略`);
+        continue;
+      }
+      if (resource.kind !== 'mihomo_rules') {
+        warnings.push(`「${resource.name}」不是代理规则资源，已忽略`);
+        continue;
+      }
+      if (!resource.enabled) {
+        warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+      } else if (resource.behavior !== behavior) {
+        warnings.push(
+          `「${resource.name}」的 behavior 为 ${resource.behavior}，与聚合输出 ${behavior} 不一致，生成时会跳过`
+        );
+      }
+      ruleIds.push(id);
+    }
+    if (!ruleIds.length) errors.push('请至少选择一个代理规则资源');
+    rulePolicies = {};
+    options = {};
+    config = { behavior, format };
+  } else if (kind === 'tvbox') {
+    let rawConfig = input.config ?? input.content ?? existing?.config ?? {};
+    if (typeof rawConfig === 'string') {
+      try {
+        rawConfig = JSON.parse(rawConfig);
+      } catch (err) {
+        errors.push(`TVBox 聚合配置不是合法 JSON：${err.message}`);
+        rawConfig = {};
+      }
+    }
+    if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+      errors.push('TVBox 聚合配置必须是一个 JSON 对象');
+      rawConfig = {};
+    }
+    const parsed = normalizeTvboxSpec(rawConfig);
+    errors.push(...parsed.errors);
+    warnings.push(...parsed.warnings);
+    config = parsed.value;
+    for (const id of config.customResourceIds || []) {
+      const resource = findResourceById(id);
+      if (!resource) {
+        warnings.push(`自定义资源 #${id} 不存在`);
+      } else if (resource.kind !== 'tvbox_json') {
+        warnings.push(`资源「${resource.name}」不是 TVBox 源`);
+      } else if (!resource.enabled) {
+        warnings.push(`自定义资源「${resource.name}」已停用，暂不参与聚合`);
+      }
+    }
+    ruleIds = [];
+    rulePolicies = {};
+    options = {};
+    collection = existing?.collection || '';
   }
-  const rulePolicies = {};
-  for (const id of ruleIds) {
-    const candidate = String(
-      (rawPolicies && !Array.isArray(rawPolicies) ? rawPolicies[String(id)] : '') ||
-        AGGREGATE_GROUPS.proxy
-    ).trim();
-    rulePolicies[String(id)] = AGGREGATE_POLICIES.includes(candidate)
-      ? candidate
-      : AGGREGATE_GROUPS.proxy;
-  }
-  const rawOptions = input.options ?? existing?.options ?? {};
-  const sourceOptions =
-    rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions) ? rawOptions : {};
-  const mixedPortRaw = Number(sourceOptions.mixedPort ?? DEFAULT_AGGREGATE_OPTIONS.mixedPort);
-  const mixedPort =
-    Number.isInteger(mixedPortRaw) && mixedPortRaw >= 1 && mixedPortRaw <= 65535
-      ? mixedPortRaw
-      : DEFAULT_AGGREGATE_OPTIONS.mixedPort;
-  if (
-    sourceOptions.mixedPort !== undefined &&
-    (!Number.isInteger(mixedPortRaw) || mixedPortRaw < 1 || mixedPortRaw > 65535)
-  ) {
-    warnings.push('混合端口不合法，已使用 7890');
-  }
-  const options = {
-    mixedPort,
-    allowLan:
-      sourceOptions.allowLan === undefined
-        ? DEFAULT_AGGREGATE_OPTIONS.allowLan
-        : Boolean(sourceOptions.allowLan),
-    ipv6:
-      sourceOptions.ipv6 === undefined
-        ? DEFAULT_AGGREGATE_OPTIONS.ipv6
-        : Boolean(sourceOptions.ipv6),
-    dns: sourceOptions.dns === 'system' ? 'system' : 'fake-ip',
-  };
 
   return {
     errors,
@@ -360,7 +564,9 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     value: {
       slug,
       name,
+      kind,
       collection,
+      config,
       ruleIds,
       rulePolicies,
       options,
@@ -411,10 +617,22 @@ function pushGroup(lines, name, type, proxies, extra = []) {
   for (const proxyName of proxies) lines.push(`      - ${quote(proxyName)}`);
 }
 
+async function resolveAggregateCollection(aggregate) {
+  const subscriptions = aggregateSubscriptionNames(aggregate);
+  if (subscriptions.length) {
+    const name = aggregateCollectionName(aggregate.id);
+    await ensureAggregateCollection(name, subscriptions, { displayName: aggregate.name || '' });
+    return name;
+  }
+  if (aggregate.collection) return aggregate.collection;
+  throw new HttpError(400, '请至少选择一个订阅');
+}
+
 export async function generateAggregateConfig(aggregate) {
-  const proxies = await fetchCollectionProxies(aggregate.collection);
+  const collection = await resolveAggregateCollection(aggregate);
+  const proxies = await fetchCollectionProxies(collection);
   if (!proxies.length) {
-    throw new HttpError(502, `组合订阅「${aggregate.collection}」中没有可用节点`);
+    throw new HttpError(502, `订阅聚合「${aggregate.name}」中没有可用节点`);
   }
 
   const usedNames = new Set();
@@ -430,16 +648,20 @@ export async function generateAggregateConfig(aggregate) {
     nodes.push(proxy);
   }
   if (!nodes.length) {
-    throw new HttpError(502, `组合订阅「${aggregate.collection}」中没有可用节点`);
+    throw new HttpError(502, `订阅聚合「${aggregate.name}」中没有可用节点`);
   }
 
   const nodeNames = nodes.map((node) => node.name);
   const options = { ...DEFAULT_AGGREGATE_OPTIONS, ...(aggregate.options || {}) };
   const lines = [];
-  lines.push('# ConfigDeck 聚合配置');
-  lines.push(`# 节点来源：Sub-Store 组合订阅「${comment(aggregate.collection)}」`);
+  lines.push('# Sub-Deck 聚合配置');
+  const subscriptions = aggregateSubscriptionNames(aggregate);
+  const sourceLabel = subscriptions.length
+    ? `订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`
+    : `组合订阅「${comment(aggregate.collection)}」`;
+  lines.push(`# 节点来源：${sourceLabel}`);
   lines.push(`# 节点数量：${nodes.length}`);
-  lines.push('# 由 ConfigDeck 自动生成，请勿手动修改');
+  lines.push('# 由 Sub-Deck 自动生成，请勿手动修改');
   lines.push('');
   lines.push(`mixed-port: ${options.mixedPort}`);
   lines.push(`allow-lan: ${Boolean(options.allowLan)}`);
@@ -565,11 +787,122 @@ export function renderAggregateContent(content, baseUrl) {
   return String(content || '').replaceAll('{{BASE}}', () => base);
 }
 
+/**
+ * 合并多条代理规则资源。
+ *
+ * 聚合配置自身声明 behavior / format；behavior 不一致的资源会被跳过，
+ * 因为 classical、domain、ipcidr 三种规则格式不能混在同一个 rule-provider
+ * 里。已停用的资源即使之前勾选过，也不会参与本次输出。
+ */
+export function buildRulesAggregateContent(aggregate) {
+  const config = aggregate.config || {};
+  const behavior = BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical';
+  const format = FORMATS.includes(config.format) ? config.format : 'text';
+  const lines = [];
+  const seen = new Set();
+  const included = [];
+  const skipped = [];
+  let duplicates = 0;
+  let lastModified = Date.parse(aggregate.updatedAt || '') || 0;
+
+  for (const id of aggregate.ruleIds || []) {
+    const resource = findResourceById(id);
+    if (!resource || resource.kind !== 'mihomo_rules') continue;
+    if (!resource.enabled) {
+      skipped.push({ name: resource.name, reason: '已停用' });
+      continue;
+    }
+    if (resource.behavior !== behavior) {
+      skipped.push({ name: resource.name, reason: `behavior 为 ${resource.behavior}` });
+      continue;
+    }
+    const resourceUpdated = Date.parse(resource.updatedAt || '') || 0;
+    if (resourceUpdated > lastModified) lastModified = resourceUpdated;
+
+    let added = 0;
+    for (const line of splitLines(resource.content)) {
+      if (!isRuleLine(line)) continue;
+      const trimmed = line.trim();
+      if (seen.has(trimmed)) {
+        duplicates += 1;
+        continue;
+      }
+      seen.add(trimmed);
+      lines.push(trimmed);
+      added += 1;
+    }
+    included.push({ name: resource.name, rules: added });
+  }
+
+  if (!lines.length) {
+    const reason = skipped.length
+      ? `没有可用的代理规则：${skipped.map((item) => `${item.name}（${item.reason}）`).join('、')}`
+      : '代理规则聚合中没有启用中的规则';
+    throw new HttpError(502, reason, { skipped });
+  }
+
+  const header = [
+    '# Sub-Deck 代理规则聚合',
+    `# 规则来源：${included.map((item) => comment(item.name)).join('、')}`,
+    `# 规则数量：${lines.length}`,
+  ];
+  const sourceNote = skipped.map(
+    (item) => `# 已跳过「${comment(item.name)}」：${comment(item.reason)}`
+  );
+  const comments = [...header, ...sourceNote, ''].join('\n');
+
+  let body;
+  if (format === 'yaml') {
+    body = `${comments}payload:\n${lines.map((line) => `  - ${JSON.stringify(line)}`).join('\n')}\n`;
+  } else {
+    body = `${comments}${lines.join('\n')}\n`;
+  }
+
+  return {
+    content: body,
+    contentType: format === 'yaml' ? 'text/yaml; charset=utf-8' : 'text/plain; charset=utf-8',
+    lastModified: lastModified ? new Date(lastModified).toISOString() : aggregate.updatedAt,
+    stats: {
+      resources: included.length,
+      rules: lines.length,
+      duplicates,
+      skipped: skipped.length,
+      behavior,
+      format,
+    },
+    skipped,
+    warnings: skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+  };
+}
+
 export async function previewAggregateConfig(input, baseUrl) {
   const { errors, warnings, value } = normalizeAggregateInput(input);
   if (errors.length) throw new HttpError(400, errors[0], { errors });
+
+  if (value.kind === 'rules') {
+    const result = buildRulesAggregateContent({
+      ...value,
+      id: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    return {
+      kind: 'rules',
+      content: result.content,
+      contentType: result.contentType,
+      stats: result.stats,
+      skipped: result.skipped,
+      warnings: [...warnings, ...result.warnings],
+    };
+  }
+
+  if (value.kind === 'tvbox') {
+    const preview = await previewTvboxAggregate(value.config);
+    return { kind: 'tvbox', ...preview, warnings: [...warnings, ...preview.warnings] };
+  }
+
   const generated = await generateAggregateConfig(value);
   return {
+    kind: 'substore',
     content: renderAggregateContent(generated.content, baseUrl),
     stats: generated.stats,
     warnings,
@@ -577,80 +910,8 @@ export async function previewAggregateConfig(input, baseUrl) {
 }
 
 /**
- * 生成对外配置。优先实时向 Sub-Store 取节点，失败时回退到最近一次成功缓存。
- */
-export async function buildAggregateBody(aggregate, baseUrl) {
-  const id = aggregate.id;
-  const now = Date.now();
-  const hit = memory.get(id);
-  if (hit && hit.revision === aggregate.revision && now - hit.at < MEMORY_TTL) {
-    return {
-      content: renderAggregateContent(hit.content, baseUrl),
-      cachedAt: hit.cachedAt,
-      stale: false,
-    };
-  }
-
-  let task = inflight.get(id);
-  if (!task) {
-    task = (async () => {
-      try {
-        const generated = await generateAggregateConfig(aggregate);
-        const cachedAt =
-          generated.content === aggregate.cachedContent && aggregate.cachedAt
-            ? aggregate.cachedAt
-            : new Date().toISOString();
-        if (generated.content !== aggregate.cachedContent) {
-          db.prepare('UPDATE aggregates SET cached_content = ?, cached_at = ? WHERE id = ?').run(
-            generated.content,
-            cachedAt,
-            id
-          );
-        }
-        const entry = {
-          revision: aggregate.revision,
-          at: Date.now(),
-          content: generated.content,
-          cachedAt,
-        };
-        memory.set(id, entry);
-        return entry;
-      } finally {
-        inflight.delete(id);
-      }
-    })();
-    inflight.set(id, task);
-  }
-
-  try {
-    const entry = await task;
-    return {
-      content: renderAggregateContent(entry.content, baseUrl),
-      cachedAt: entry.cachedAt,
-      stale: false,
-    };
-  } catch (err) {
-    if (aggregate.cachedContent) {
-      return {
-        content: renderAggregateContent(aggregate.cachedContent, baseUrl),
-        cachedAt: aggregate.cachedAt || aggregate.updatedAt,
-        stale: true,
-        error: err,
-      };
-    }
-    throw err;
-  }
-}
-
-export function invalidateAggregateCache(id) {
-  const numeric = Number(id);
-  memory.delete(numeric);
-  inflight.delete(numeric);
-}
-
-/**
  * 按订阅格式读取 Sub-Store 的原始输出。
- * ConfigDeck 不注入规则或代理组，所有格式均保持 Sub-Store 原样。
+ * Sub-Deck 不注入规则或代理组，所有格式均保持 Sub-Store 原样。
  */
 export async function fetchAggregateFormat(
   aggregate,
@@ -661,17 +922,24 @@ export async function fetchAggregateFormat(
     noFlow = false,
   } = {}
 ) {
+  if (aggregate.kind !== 'substore') {
+    throw new HttpError(400, '只有订阅聚合支持订阅格式转换');
+  }
   if (!format || typeof format !== 'object') {
     throw new HttpError(400, '订阅格式不正确');
   }
 
-  const content = await fetchCollectionContent(aggregate.collection, format.target, {
-    includeUnsupportedProxy,
-    prettyYaml,
-    noFlow,
-  });
+  const content = await fetchCollectionContent(
+    await resolveAggregateCollection(aggregate),
+    format.target,
+    {
+      includeUnsupportedProxy,
+      prettyYaml,
+      noFlow,
+    }
+  );
   if (!content) {
-    throw new HttpError(502, `Sub-Store 格式「${format.label}」没有返回内容`);
+    throw new HttpError(502, `订阅引擎格式「${format.label}」没有返回内容`);
   }
   return {
     content,
@@ -689,16 +957,19 @@ export function insertAggregate(value) {
   const result = db
     .prepare(
       `INSERT INTO aggregates
-        (slug, name, collection, rule_ids, rule_policies, options, access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        (slug, name, kind, collection, rule_ids, rule_policies, options, config,
+         access_token, enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       value.slug,
       value.name,
+      value.kind || 'substore',
       value.collection,
       JSON.stringify(value.ruleIds),
       JSON.stringify(value.rulePolicies),
       JSON.stringify(value.options),
+      JSON.stringify(value.config || {}),
       value.accessToken || null,
       value.enabled ? 1 : 0,
       now,
@@ -711,40 +982,29 @@ export function updateAggregate(id, value) {
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE aggregates SET
-      slug = ?, name = ?, collection = ?, rule_ids = ?, rule_policies = ?, options = ?,
-      access_token = ?, enabled = ?, revision = revision + 1,
+      slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?,
+      options = ?, config = ?, access_token = ?, enabled = ?, revision = revision + 1,
       cached_content = NULL, cached_at = NULL, updated_at = ?
      WHERE id = ?`
   ).run(
     value.slug,
     value.name,
+    value.kind || 'substore',
     value.collection,
     JSON.stringify(value.ruleIds),
     JSON.stringify(value.rulePolicies),
     JSON.stringify(value.options),
+    JSON.stringify(value.config || {}),
     value.accessToken || null,
     value.enabled ? 1 : 0,
     now,
     Number(id)
   );
-  invalidateAggregateCache(id);
+  clearTvboxCache(id);
   return findAggregateById(id);
 }
 
 export function deleteAggregate(id) {
-  invalidateAggregateCache(id);
+  clearTvboxCache(id);
   return db.prepare('DELETE FROM aggregates WHERE id = ?').run(Number(id)).changes > 0;
-}
-
-export function uniqueAggregateSlug(base) {
-  let slug = String(base || 'sub');
-  if (!isValidSlug(slug)) slug = 'sub';
-  let candidate = slug;
-  let index = 2;
-  while (findAggregateBySlug(candidate)) {
-    candidate = `${slug}-${index}`;
-    index += 1;
-    if (index > 999) return `sub-${Date.now().toString(36)}`;
-  }
-  return candidate;
 }

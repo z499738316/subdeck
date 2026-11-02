@@ -1,0 +1,255 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './paths.js';
+
+/* ------------------------------------------------------------------ */
+/* 内置订阅转换引擎                                                    */
+/*                                                                     */
+/* 把官方 sub-store.bundle.js 作为 Deck 容器的子进程启动，只监听         */
+/* 127.0.0.1，不占用对外端口。Deck 通过内部 API 管理订阅并复用其全部     */
+/* 解析器与客户端输出格式。                                            */
+/* ------------------------------------------------------------------ */
+
+const APP_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const DEFAULT_BUNDLE_PATH = path.join(APP_ROOT, 'substore', 'sub-store.bundle.cjs');
+const READY_TIMEOUT = 30 * 1000;
+const READY_POLL_INTERVAL = 200;
+const LOG_BUFFER_LINES = 60;
+
+let child = null;
+let childUrl = '';
+let stopping = false;
+let restartTimer = null;
+let restartResetTimer = null;
+let restartAttempts = 0;
+let logLines = [];
+let lastExit = null;
+let readyOnce = false;
+
+function enabled() {
+  const flag = String(process.env.SUBSTORE_EMBEDDED ?? '').trim().toLowerCase();
+  return !['false', '0', 'off', 'no'].includes(flag);
+}
+
+function bundlePath() {
+  return path.resolve(process.env.SUBSTORE_BUNDLE_PATH || DEFAULT_BUNDLE_PATH);
+}
+
+function dataPath() {
+  return path.resolve(process.env.SUBSTORE_DATA_DIR || path.join(DATA_DIR, 'substore'));
+}
+
+function embedPort() {
+  const port = Number(process.env.SUBSTORE_EMBED_PORT || 3100);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3100;
+}
+
+function embedHost() {
+  return '127.0.0.1';
+}
+
+function log(message) {
+  console.log(`[substore] ${message}`);
+}
+
+function remember(line) {
+  const text = String(line || '').trimEnd();
+  if (!text) return;
+  logLines.push(text);
+  if (logLines.length > LOG_BUFFER_LINES) logLines.shift();
+  if (process.env.SUBSTORE_EMBEDDED_VERBOSE === '1') {
+    console.log(`[substore] ${text}`);
+  }
+}
+
+function consume(stream) {
+  let pending = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    pending += chunk;
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop() || '';
+    for (const line of lines) remember(line);
+  });
+  stream.on('end', () => {
+    if (pending) remember(pending);
+  });
+}
+
+async function probe(url) {
+  try {
+    const response = await fetch(`${url}/api/subs`, {
+      signal: AbortSignal.timeout(1500),
+      headers: { Accept: 'application/json' },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForReady(url, deadline) {
+  while (Date.now() < deadline) {
+    if (!child) {
+      const tail = logLines.slice(-8).join('\n');
+      throw new Error(`内嵌订阅引擎进程已退出${tail ? `\n${tail}` : ''}`);
+    }
+    if (await probe(url)) return true;
+    await delay(READY_POLL_INTERVAL);
+  }
+  return false;
+}
+
+function spawnEngine(url) {
+  const env = {
+    ...process.env,
+    NODE_ENV: 'production',
+    SUB_STORE_DOCKER: 'true',
+    SUB_STORE_BACKEND_API_HOST: embedHost(),
+    SUB_STORE_BACKEND_API_PORT: String(embedPort()),
+    SUB_STORE_DATA_BASE_PATH: dataPath(),
+  };
+  // 避免把 Deck 自身的连接配置传给引擎。
+  delete env.SUBSTORE_API_URL;
+  delete env.SUBSTORE_EMBEDDED;
+
+  fs.mkdirSync(dataPath(), { recursive: true });
+
+  const proc = spawn(process.execPath, ['--no-warnings', bundlePath()], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  consume(proc.stdout);
+  consume(proc.stderr);
+  proc.on('error', (err) => {
+    remember(`进程启动失败：${err.message}`);
+  });
+  proc.on('exit', (code, signal) => {
+    if (child === proc) child = null;
+    lastExit = { code, signal, at: new Date().toISOString() };
+    if (stopping) return;
+    remember(`进程退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`);
+    if (readyOnce) scheduleRestart();
+    else remember('启动未完成，不再自动重启');
+  });
+  log(`转换核心已启动：${url}（数据目录 ${dataPath()}）`);
+  return proc;
+}
+
+function scheduleRestart() {
+  if (stopping || restartTimer) return;
+  restartAttempts += 1;
+  const delayMs = Math.min(30 * 1000, 1000 * 2 ** Math.min(restartAttempts - 1, 5));
+  log(`转换核心异常退出，${Math.round(delayMs / 1000)} 秒后重启`);
+  restartTimer = setTimeout(async () => {
+    restartTimer = null;
+    if (stopping) return;
+    try {
+      await startEmbeddedSubStore({ quiet: true });
+    } catch (err) {
+      log(`重启失败：${err.message}`);
+      scheduleRestart();
+    }
+  }, delayMs);
+  restartTimer.unref?.();
+}
+
+/**
+ * 启动内置转换核心。成功时返回内部 API 地址；未启用、缺少 bundle 或
+ * 启动失败时返回 null，由调用方决定是否回退到外部 SUBSTORE_API_URL。
+ */
+export async function startEmbeddedSubStore({ quiet = false } = {}) {
+  if (!enabled()) return null;
+  if (child) return childUrl;
+
+  const file = bundlePath();
+  if (!fs.existsSync(file)) {
+    if (!quiet) {
+      log(`未找到转换核心：${file}`);
+      log('可通过 SUBSTORE_BUNDLE_PATH 指定，或使用 SUBSTORE_EMBEDDED=false 连接外部引擎');
+    }
+    return null;
+  }
+
+  stopping = false;
+  const url = `http://${embedHost()}:${embedPort()}`;
+  logLines = [];
+  readyOnce = false;
+  const proc = spawnEngine(url);
+  child = proc;
+  childUrl = url;
+
+  const ready = await waitForReady(url, Date.now() + READY_TIMEOUT);
+  if (!ready) {
+    proc.kill('SIGTERM');
+    if (child === proc) child = null;
+    childUrl = '';
+    const tail = logLines.slice(-8).join('\n');
+    throw new Error(`内嵌订阅引擎启动超时${tail ? `\n${tail}` : ''}`);
+  }
+
+  readyOnce = true;
+  if (restartResetTimer) clearTimeout(restartResetTimer);
+  // 连续崩溃时逐步退避；稳定运行 60 秒后重新计数。
+  restartResetTimer = setTimeout(() => {
+    restartResetTimer = null;
+    if (child && !stopping) restartAttempts = 0;
+  }, 60 * 1000);
+  restartResetTimer.unref?.();
+  if (!quiet) log('内嵌订阅引擎已就绪');
+  return url;
+}
+
+export async function stopEmbeddedSubStore() {
+  stopping = true;
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+  if (restartResetTimer) {
+    clearTimeout(restartResetTimer);
+    restartResetTimer = null;
+  }
+  const proc = child;
+  child = null;
+  childUrl = '';
+  if (!proc || proc.exitCode !== null) return;
+
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+      resolve();
+    }, 4000);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
+
+export function getEmbeddedSubStoreStatus() {
+  return {
+    enabled: enabled(),
+    running: Boolean(child),
+    url: childUrl,
+    bundle: bundlePath(),
+    dataDir: dataPath(),
+    lastExit,
+  };
+}

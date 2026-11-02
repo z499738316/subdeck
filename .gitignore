@@ -6,4 +6,5 @@ data/
 *.log
 .DS_Store
 substore-data/
-substore-frontend/dist/
+substore/sub-store.bundle.cjs
+substore/sub-store.bundle.js

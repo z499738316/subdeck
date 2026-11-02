@@ -45,37 +45,57 @@ import {
   uniqueSlug,
 } from './src/resources.js';
 import {
+  buildTvboxAggregateBody,
+  previewTvboxAggregate,
+} from './src/tvbox-aggregates.js';
+import {
   listAggregates,
   findAggregateById,
   findAggregateBySlug,
+  findAggregateBySlugAndKind,
   insertAggregate,
   updateAggregate,
   deleteAggregate,
   normalizeAggregateInput,
+  aggregateSubscriptionNames,
   serializeAggregate,
   previewAggregateConfig,
+  buildRulesAggregateContent,
   fetchAggregateFormat,
   getAggregateFormats,
   resolveAggregateFormat,
 } from './src/aggregates.js';
 import {
   getSubStoreOverview,
-  getSubStoreFrontendUrl,
   isSubStoreConfigured,
-  setSubStoreFrontendUrl,
+  setSubStoreApiUrl,
+  listSubscriptionSummaries,
+  getSubscription,
+  createSubscription,
+  updateSubscription,
+  deleteSubscription,
+  previewSubscription,
+  listCollectionSummaries,
+  aggregateCollectionName,
+  ensureAggregateCollection,
+  deleteAggregateCollection,
 } from './src/substore.js';
-import { startSubStoreFrontendServer } from './src/frontend-static.js';
-import { isSubStoreApiPath, proxySubStoreRequest } from './src/substore-proxy.js';
+import {
+  startEmbeddedSubStore,
+  stopEmbeddedSubStore,
+  getEmbeddedSubStoreStatus,
+} from './src/substore-embedded.js';
 import { runAiChat, testAiConnection } from './src/ai.js';
+import { importResourceFromUrl } from './src/resource-import.js';
+import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
 import { safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.6.3';
+const VERSION = '1.9.8';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
 const COOKIE_DOMAIN = String(process.env.COOKIE_DOMAIN || '').trim();
-let subStoreFrontendServer = null;
 
 /* ------------------------------------------------------------------ */
 /* 基础工具                                                            */
@@ -100,24 +120,11 @@ const MIME = {
 const CSP_BASE =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'";
 
-// 工作台以同源 iframe 嵌入 Sub-Store；只有带 cd_embed=1 的面板允许被框。
-function isEmbeddedAppRequest(req) {
-  try {
-    const url = new URL(req.url, 'http://localhost');
-    return url.searchParams.get('cd_embed') === '1';
-  } catch {
-    return false;
-  }
-}
-
 function isDeckPath(pathname) {
   return pathname === '/deck' || pathname.startsWith('/deck/');
 }
 
-function cspFor(req) {
-  if (isEmbeddedAppRequest(req)) {
-    return `${CSP_BASE}; frame-src 'self'; frame-ancestors 'self'`;
-  }
+function cspFor() {
   return `${CSP_BASE}; frame-src 'self'; frame-ancestors 'none'`;
 }
 
@@ -245,19 +252,34 @@ function serializeResource(resource, { includeContent = true } = {}) {
   return out;
 }
 
-function getConfigSnippet(resource) {
-  const baseUrl = getSettingsForClient().publicBaseUrl || 'https://你的域名';
-  const pathName = KIND_INFO[resource.kind]?.publicPath(resource) || '';
-  const tokenQuery = resource.accessToken ? `?token=${encodeURIComponent(resource.accessToken)}` : '';
-  return [
-    'rule-providers:',
-    `  ${resource.slug}:`,
-    '    type: http',
-    '    behavior: ' + resource.behavior,
-    '    format: ' + resource.format,
-    `    url: "${baseUrl}${pathName}${tokenQuery}"`,
-    `    interval: ${resource.interval}`,
-  ].join('\n');
+/* 规则 / TVBox 聚合与资源使用同一个公开路径前缀，slug 不能互相遮蔽。 */
+function aggregateConflictsWithResource(aggregateKind, resourceKind) {
+  return (
+    (aggregateKind === 'rules' && resourceKind === 'mihomo_rules') ||
+    (aggregateKind === 'tvbox' && resourceKind === 'tvbox_json')
+  );
+}
+
+function assertAggregateSlugAvailable(slug, kind, aggregateId = null) {
+  const sameAggregate = findAggregateBySlug(slug);
+  if (sameAggregate && sameAggregate.id !== aggregateId) {
+    throw new HttpError(409, '该公开链接已被其他聚合使用', { errors: ['公开链接已被使用'] });
+  }
+  const resource = findResourceBySlug(slug);
+  if (resource && aggregateConflictsWithResource(kind, resource.kind)) {
+    throw new HttpError(409, '该公开链接已被同名资源使用', { errors: ['公开链接已被使用'] });
+  }
+}
+
+function assertResourceSlugAvailable(slug, kind, resourceId = null) {
+  const resource = findResourceBySlug(slug);
+  if (resource && resource.id !== resourceId) {
+    throw new HttpError(409, '该公开链接已被使用', { errors: ['公开链接已被使用'] });
+  }
+  const aggregate = findAggregateBySlug(slug);
+  if (aggregate && aggregateConflictsWithResource(aggregate.kind, kind)) {
+    throw new HttpError(409, '该公开链接已被同名聚合使用', { errors: ['公开链接已被使用'] });
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -342,11 +364,15 @@ async function handleCreateResource(req, res) {
   const body = await readJson(req);
   const { errors, warnings, value } = normalizeResourceInput(body);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
-  if (findResourceBySlug(value.slug)) {
-    throw new HttpError(409, `标识「${value.slug}」已被使用`, { errors: ['标识已被使用'] });
-  }
+  assertResourceSlugAvailable(value.slug, value.kind);
   const created = insertResource(value);
   sendJson(res, 201, { resource: serializeResource(created), warnings });
+}
+
+async function handleImportResource(req, res) {
+  const body = await readJson(req);
+  const result = await importResourceFromUrl({ url: body.url, kind: body.kind });
+  sendJson(res, 200, result);
 }
 
 async function handleUpdateResource(req, res, { params }) {
@@ -364,13 +390,12 @@ async function handleUpdateResource(req, res, { params }) {
   const { errors, warnings, value } = normalizeResourceInput(body, existing);
   value.kind = existing.kind; // 类型创建后不可变更，避免公开路径错乱
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  assertResourceSlugAvailable(value.slug, value.kind, existing.id);
 
-  const clash = findResourceBySlug(value.slug);
-  if (clash && clash.id !== existing.id) {
-    throw new HttpError(409, `标识「${value.slug}」已被使用`, { errors: ['标识已被使用'] });
-  }
-
-  const updated = updateResource(existing.id, value);
+  const updated = updateResource(existing.id, value, {
+    // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
+    resetSourceSync: value.sourceUrl !== existing.sourceUrl,
+  });
   sendJson(res, 200, { resource: serializeResource(updated), warnings });
 }
 
@@ -468,20 +493,54 @@ async function handleAiChat(req, res) {
   sendJson(res, 200, result);
 }
 
-async function handleSnippet(req, res, { params }) {
-  const resource = findResourceById(params[0]);
-  if (!resource) throw new HttpError(404, '资源不存在');
-  if (resource.kind !== 'mihomo_rules') throw new HttpError(400, '只有规则集可以生成 rule-providers 片段');
-  sendJson(res, 200, { snippet: getConfigSnippet(resource) });
+async function handlePreviewTvbox(req, res) {
+  const body = await readJson(req);
+  const preview = await previewTvboxAggregate(body.config ?? body.content ?? {});
+  sendJson(res, 200, { preview });
 }
 
 /* ------------------------------------------------------------------ */
 /* 订阅聚合                                                            */
 /* ------------------------------------------------------------------ */
 
+async function enrichLegacyAggregateSubscriptions(aggregates) {
+  const legacy = aggregates.filter(
+    (item) =>
+      item.kind === 'substore' &&
+      !aggregateSubscriptionNames(item).length &&
+      Boolean(item.collection)
+  );
+  if (!legacy.length || !isSubStoreConfigured()) return aggregates;
+
+  let collections;
+  try {
+    collections = await listCollectionSummaries();
+  } catch {
+    // 引擎暂时不可用时保持旧数据原样，公开链接仍按原组合订阅读取。
+    return aggregates;
+  }
+  const byName = new Map(collections.map((item) => [item.name, item]));
+  return aggregates.map((item) => {
+    if (
+      item.kind !== 'substore' ||
+      aggregateSubscriptionNames(item).length ||
+      !item.collection
+    ) {
+      return item;
+    }
+    const collection = byName.get(item.collection);
+    const members = Array.isArray(collection?.subscriptions)
+      ? collection.subscriptions.map(String).filter(Boolean)
+      : [];
+    if (!members.length) return item;
+    return { ...item, config: { ...item.config, subscriptions: members } };
+  });
+}
+
 async function handleListAggregates(req, res) {
+  const aggregates = await enrichLegacyAggregateSubscriptions(listAggregates());
   sendJson(res, 200, {
-    items: listAggregates().map(serializeAggregate),
+    items: aggregates.map(serializeAggregate),
     formats: getAggregateFormats(),
   });
 }
@@ -489,17 +548,27 @@ async function handleListAggregates(req, res) {
 async function handleGetAggregate(req, res, { params }) {
   const aggregate = findAggregateById(params[0]);
   if (!aggregate) throw new HttpError(404, '聚合配置不存在');
-  sendJson(res, 200, { aggregate: serializeAggregate(aggregate) });
+  const [enriched] = await enrichLegacyAggregateSubscriptions([aggregate]);
+  sendJson(res, 200, { aggregate: serializeAggregate(enriched) });
 }
 
 async function handleCreateAggregate(req, res) {
   const body = await readJson(req);
   const { errors, warnings, value } = normalizeAggregateInput(body);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
-  if (findAggregateBySlug(value.slug)) {
-    throw new HttpError(409, `标识「${value.slug}」已被使用`, { errors: ['标识已被使用'] });
-  }
+  assertAggregateSlugAvailable(value.slug, value.kind);
   const created = insertAggregate(value);
+  const subscriptions = aggregateSubscriptionNames(created);
+  if (subscriptions.length) {
+    try {
+      await ensureAggregateCollection(aggregateCollectionName(created.id), subscriptions, {
+        displayName: created.name,
+      });
+    } catch (err) {
+      deleteAggregate(created.id);
+      throw err;
+    }
+  }
   sendJson(res, 201, { aggregate: serializeAggregate(created), warnings });
 }
 
@@ -518,19 +587,47 @@ async function handleUpdateAggregate(req, res, { params }) {
   const { errors, warnings, value } = normalizeAggregateInput(body, existing);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
 
-  const clash = findAggregateBySlug(value.slug);
-  if (clash && clash.id !== existing.id) {
-    throw new HttpError(409, `标识「${value.slug}」已被使用`, { errors: ['标识已被使用'] });
+  assertAggregateSlugAvailable(value.slug, value.kind, existing.id);
+
+  const subscriptions = aggregateSubscriptionNames(value);
+  if (subscriptions.length) {
+    await ensureAggregateCollection(aggregateCollectionName(existing.id), subscriptions, {
+      displayName: value.name,
+    });
   }
 
   const updated = updateAggregate(existing.id, value);
   sendJson(res, 200, { aggregate: serializeAggregate(updated), warnings });
 }
 
+async function handleSetAggregateEnabled(req, res, { params }) {
+  const existing = findAggregateById(params[0]);
+  if (!existing) throw new HttpError(404, '聚合配置不存在');
+
+  const body = await readJson(req);
+  const force = Boolean(body.force);
+  if (body.revision !== undefined && Number(body.revision) !== existing.revision && !force) {
+    throw new HttpError(409, '该聚合配置已在其他地方被修改', {
+      aggregate: serializeAggregate(existing),
+    });
+  }
+
+  const enabled = body.enabled === undefined ? !existing.enabled : Boolean(body.enabled);
+  const updated = updateAggregate(existing.id, { ...existing, enabled });
+  sendJson(res, 200, { aggregate: serializeAggregate(updated) });
+}
+
 async function handleDeleteAggregate(req, res, { params }) {
   const existing = findAggregateById(params[0]);
   if (!existing) throw new HttpError(404, '聚合配置不存在');
+  const internalCollection =
+    existing.kind === 'substore' && aggregateSubscriptionNames(existing).length
+      ? aggregateCollectionName(existing.id)
+      : '';
   deleteAggregate(existing.id);
+  if (internalCollection) {
+    void deleteAggregateCollection(internalCollection).catch(() => {});
+  }
   sendJson(res, 200, { ok: true });
 }
 
@@ -545,12 +642,42 @@ async function handleSubStoreOverview(req, res) {
   sendJson(res, 200, overview);
 }
 
-async function handleEmbedStatus(req, res) {
-  const configured = isSubStoreConfigured();
+function decodeName(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new HttpError(400, '名称格式不正确');
+  }
+}
+
+async function handleListSubStoreSubscriptions(req, res) {
+  sendJson(res, 200, { items: await listSubscriptionSummaries() });
+}
+
+async function handleGetSubStoreSubscription(req, res, { params }) {
+  sendJson(res, 200, { subscription: await getSubscription(decodeName(params[0])) });
+}
+
+async function handleCreateSubStoreSubscription(req, res) {
+  const body = await readJson(req);
+  sendJson(res, 201, { subscription: await createSubscription(body) });
+}
+
+async function handleUpdateSubStoreSubscription(req, res, { params }) {
+  const body = await readJson(req);
   sendJson(res, 200, {
-    configured,
-    substoreConfigured: configured,
+    subscription: await updateSubscription(decodeName(params[0]), body),
   });
+}
+
+async function handleDeleteSubStoreSubscription(req, res, { params }) {
+  await deleteSubscription(decodeName(params[0]));
+  sendJson(res, 200, { ok: true });
+}
+
+async function handlePreviewSubStoreSubscription(req, res) {
+  const body = await readJson(req);
+  sendJson(res, 200, await previewSubscription(body));
 }
 
 /* ------------------------------------------------------------------ */
@@ -564,19 +691,61 @@ const apiRoutes = [
   { method: 'GET', path: '/api/auth/me', auth: false, handler: handleMe },
   { method: 'GET', path: '/api/resources', auth: true, handler: handleListResources },
   { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
+  { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
   { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleGetResource },
   { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
   { method: 'POST', path: /^\/api\/resources\/(\d+)\/duplicate$/, auth: true, handler: handleDuplicateResource },
-  { method: 'GET', path: /^\/api\/resources\/(\d+)\/snippet$/, auth: true, handler: handleSnippet },
+  { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: handlePreviewTvbox },
   { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
   { method: 'POST', path: '/api/aggregates', auth: true, handler: handleCreateAggregate },
   { method: 'POST', path: '/api/aggregates/preview', auth: true, handler: handlePreviewAggregate },
   { method: 'GET', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleGetAggregate },
   { method: 'PUT', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleUpdateAggregate },
+  {
+    method: 'PATCH',
+    path: /^\/api\/aggregates\/(\d+)\/enabled$/,
+    auth: true,
+    handler: handleSetAggregateEnabled,
+  },
   { method: 'DELETE', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleDeleteAggregate },
   { method: 'GET', path: '/api/substore/overview', auth: true, handler: handleSubStoreOverview },
-  { method: 'GET', path: '/api/embed/status', auth: true, handler: handleEmbedStatus },
+  {
+    method: 'GET',
+    path: '/api/substore/subscriptions',
+    auth: true,
+    handler: handleListSubStoreSubscriptions,
+  },
+  {
+    method: 'POST',
+    path: '/api/substore/subscriptions',
+    auth: true,
+    handler: handleCreateSubStoreSubscription,
+  },
+  {
+    method: 'POST',
+    path: '/api/substore/subscriptions/preview',
+    auth: true,
+    handler: handlePreviewSubStoreSubscription,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/substore\/subscriptions\/(.+)$/,
+    auth: true,
+    handler: handleGetSubStoreSubscription,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/substore\/subscriptions\/(.+)$/,
+    auth: true,
+    handler: handleUpdateSubStoreSubscription,
+  },
+  {
+    method: 'DELETE',
+    path: /^\/api\/substore\/subscriptions\/(.+)$/,
+    auth: true,
+    handler: handleDeleteSubStoreSubscription,
+  },
   { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
   { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
   { method: 'PUT', path: '/api/settings', auth: true, handler: handleUpdateSettings },
@@ -616,8 +785,10 @@ async function handleApi(req, res, pathname) {
 /* 公开订阅端点                                                        */
 /* ------------------------------------------------------------------ */
 
-function getPublicAggregate(req, slug, query) {
-  const aggregate = findAggregateBySlug(slug);
+function getPublicAggregate(req, slug, query, kind = null) {
+  const aggregate = kind
+    ? findAggregateBySlugAndKind(slug, kind)
+    : findAggregateBySlug(slug);
   if (!aggregate || !aggregate.enabled) return null;
   if (aggregate.accessToken) {
     const provided =
@@ -663,8 +834,8 @@ async function sendAggregateContent(req, res, aggregate, format, query) {
       noFlow: queryFlag(query, 'noFlow'),
     });
     const headers = {
-      'X-ConfigDeck-Format': format.id,
-      'X-ConfigDeck-Mode': result.passthrough ? 'passthrough' : 'aggregate',
+      'X-SubDeck-Format': format.id,
+      'X-SubDeck-Mode': result.passthrough ? 'passthrough' : 'aggregate',
     };
     sendPublicContent(req, res, result.content, format.contentType, headers);
   } catch (err) {
@@ -674,7 +845,7 @@ async function sendAggregateContent(req, res, aggregate, format, query) {
 }
 
 async function handlePublicAggregate(req, res, slug, query) {
-  const aggregate = getPublicAggregate(req, slug, query);
+  const aggregate = getPublicAggregate(req, slug, query, 'substore');
   if (!aggregate) {
     sendText(res, 404, 'Not Found');
     return;
@@ -685,7 +856,7 @@ async function handlePublicAggregate(req, res, slug, query) {
 }
 
 async function handlePublicAggregateFormat(req, res, slug, query) {
-  const aggregate = getPublicAggregate(req, slug, query);
+  const aggregate = getPublicAggregate(req, slug, query, 'substore');
   if (!aggregate) {
     sendText(res, 404, 'Not Found');
     return;
@@ -700,9 +871,47 @@ async function handlePublicAggregateFormat(req, res, slug, query) {
   await sendAggregateContent(req, res, aggregate, format, query);
 }
 
+async function sendRulesAggregateContent(req, res, aggregate) {
+  try {
+    const result = buildRulesAggregateContent(aggregate);
+    const headers = {
+      'X-SubDeck-Mode': 'rules-aggregate',
+      'X-SubDeck-Rules': String(result.stats.rules),
+      'X-SubDeck-Skipped': String(result.stats.skipped),
+    };
+    if (result.lastModified) {
+      headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
+    }
+    sendPublicContent(req, res, result.content, result.contentType, headers);
+  } catch (err) {
+    console.error(`[rules-aggregate] 「${aggregate.name}」生成失败:`, err.message);
+    sendText(res, 502, 'Rules Aggregate Unavailable');
+  }
+}
+
+async function sendTvboxAggregateContent(req, res, aggregate) {
+  try {
+    const result = await buildTvboxAggregateBody(aggregate);
+    const headers = {
+      'Last-Modified': new Date(result.cachedAt || aggregate.updatedAt).toUTCString(),
+      'X-SubDeck-Mode': 'tvbox-aggregate',
+      'X-SubDeck-Cache': result.cache || 'fresh',
+    };
+    if (result.stale) headers.Warning = '110 - "Response is Stale"';
+    if (result.sourceErrors && result.sourceErrors.length) {
+      headers['X-SubDeck-Partial'] = '1';
+    }
+    sendPublicContent(req, res, result.body, 'application/json; charset=utf-8', headers);
+  } catch (err) {
+    console.error(`[tvbox-aggregate] 「${aggregate.name}」生成失败:`, err.message);
+    sendText(res, 502, 'TVBox Aggregate Unavailable');
+  }
+}
+
 async function handlePublic(req, res, pathname, query) {
   let match;
   let expectedKind;
+  let tvboxRoute = false;
   if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
     await handlePublicAggregate(req, res, match[1], query);
     return true;
@@ -710,9 +919,29 @@ async function handlePublic(req, res, pathname, query) {
     await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
   } else if ((match = pathname.match(/^\/rules\/([A-Za-z0-9._-]+)\.list$/))) {
+    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
+    if (aggregate) {
+      const allowed = getPublicAggregate(req, match[1], query, 'rules');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      await sendRulesAggregateContent(req, res, allowed);
+      return true;
+    }
     expectedKind = 'mihomo_rules';
   } else if ((match = pathname.match(/^\/tvbox\/([A-Za-z0-9._-]+)\.json$/))) {
-    expectedKind = 'tvbox_json';
+    const aggregate = findAggregateBySlugAndKind(match[1], 'tvbox');
+    if (aggregate) {
+      const allowed = getPublicAggregate(req, match[1], query, 'tvbox');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      await sendTvboxAggregateContent(req, res, allowed);
+      return true;
+    }
+    tvboxRoute = true;
   } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
     expectedKind = 'raw';
   } else {
@@ -724,7 +953,11 @@ async function handlePublic(req, res, pathname, query) {
     sendText(res, 404, 'Not Found');
     return true;
   };
-  if (!resource || !resource.enabled || resource.kind !== expectedKind) return notFound();
+  if (!resource || !resource.enabled) return notFound();
+  const allowedKind = tvboxRoute
+    ? resource.kind === 'tvbox_json'
+    : resource.kind === expectedKind;
+  if (!allowedKind) return notFound();
 
   if (resource.accessToken) {
     const provided =
@@ -787,7 +1020,7 @@ function serveStatic(req, res, pathname) {
     'Content-Length': data.length,
     'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300',
   };
-  if (ext === '.html') headers['Content-Security-Policy'] = cspFor(req);
+  if (ext === '.html') headers['Content-Security-Policy'] = cspFor();
   res.writeHead(200, headers);
   res.end(req.method === 'HEAD' ? undefined : data);
   return true;
@@ -800,7 +1033,7 @@ function serveStatic(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  if (!isEmbeddedAppRequest(req)) res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Frame-Options', 'DENY');
 
   let url;
   try {
@@ -826,45 +1059,22 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 2. 已发布的规则集 / 影视仓源 / 聚合订阅始终公开，带 token 的照常校验。
+    // 2. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (await handlePublic(req, res, pathname, url.searchParams)) return;
     }
 
-    // 3. 未配置 Sub-Store 时保留独立工作台模式。
-    if (!isSubStoreConfigured()) {
-      if (pathname === '/api' || pathname.startsWith('/api/')) {
-        await handleApi(req, res, pathname);
-        return;
-      }
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        if (serveStatic(req, res, pathname)) return;
-      }
-      sendText(res, 404, 'Not Found');
+    // 3. 工作台 API（登录保护）。
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      await handleApi(req, res, pathname);
       return;
     }
 
-    const authenticated = Boolean(getAuth(req).session);
-    const isApi = isSubStoreApiPath(pathname);
-
-    // 4. 未登录时把当前地址直接渲染成登录页，不再跳转到别的端口。
-    if (!authenticated) {
-      if (isApi) {
-        sendJson(res, 401, {
-          status: 'failed',
-          error: { message: '请先登录' },
-        });
-        return;
-      }
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        if (serveStatic(req, res, '/index.html')) return;
-      }
-      sendText(res, 404, 'Not Found');
-      return;
+    // 4. 单入口工作台：登录页与全部管理页面都由同一套静态资源提供。
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      if (serveStatic(req, res, pathname)) return;
     }
-
-    // 5. 登录后当前地址就是改版 Sub-Store，没有重定向，也没有 cd_app 参数。
-    proxySubStoreRequest(req, res, url);
+    sendText(res, 404, 'Not Found');
   } catch (err) {
     if (res.headersSent) {
       try {
@@ -886,26 +1096,26 @@ const server = http.createServer(async (req, res) => {
 async function main() {
   await ensureAdminPassword((line) => console.log(line));
 
-  // 构建了带扩展的 Sub-Store 前端时，由内置静态服务托管；否则沿用 SUBSTORE_FRONTEND_URL。
-  const frontend = await startSubStoreFrontendServer();
-  if (frontend) {
-    subStoreFrontendServer = frontend.server;
-    setSubStoreFrontendUrl(frontend.url);
+  // 启动容器内的订阅转换核心；失败时仍保留工作台的其他功能。
+  try {
+    const embeddedUrl = await startEmbeddedSubStore();
+    if (embeddedUrl) setSubStoreApiUrl(embeddedUrl);
+  } catch (err) {
+    console.error(`[substore] 内嵌订阅引擎启动失败：${err.message}`);
   }
 
   server.listen(PORT, HOST, () => {
     const ai = readAiConfig();
+    startResourceSync();
     console.log('');
-    console.log(`  ConfigDeck v${VERSION} 已启动`);
+    console.log(`  Sub-Deck v${VERSION} 已启动`);
     console.log(`  访问地址: http://localhost:${PORT}`);
     console.log(`  数据目录: ${DATA_DIR}`);
     console.log(`  AI 助手: ${ai.apiKey ? `已配置（${ai.model || '未设置模型'}）` : '未配置'}`);
     if (isSubStoreConfigured()) {
-      console.log(`  Sub-Store: ${process.env.SUBSTORE_API_URL}`);
-      console.log(`  管理前端: ${getSubStoreFrontendUrl()}`);
-      console.log('  登录后直接进入改版 Sub-Store（无跳转、无 cd_app 参数）');
+      console.log(`  订阅引擎: ${getEmbeddedSubStoreStatus().running ? '容器内运行' : '外部连接'}`);
     } else {
-      console.log('  Sub-Store: 未配置（设置 SUBSTORE_API_URL 与 SUBSTORE_FRONTEND_URL 或 SUBSTORE_FRONTEND_DIST 后启用）');
+      console.log('  订阅引擎: 未启动（缺少 sub-store.bundle.cjs，可设置 SUBSTORE_BUNDLE_PATH）');
     }
     console.log('');
   });
@@ -921,25 +1131,31 @@ async function main() {
 
   const shutdown = () => {
     console.log('\n[server] 正在关闭…');
-    let remaining = 1 + (subStoreFrontendServer ? 1 : 0);
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
+    const force = setTimeout(() => {
       try {
         db.close();
       } catch {
         /* ignore */
       }
       process.exit(0);
-    };
-    const done = () => {
-      remaining -= 1;
-      if (remaining <= 0) finish();
-    };
-    server.close(done);
-    if (subStoreFrontendServer) subStoreFrontendServer.close(done);
-    setTimeout(finish, 3000).unref();
+    }, 5000);
+    force.unref();
+    try {
+      server.close();
+    } catch {
+      /* ignore */
+    }
+    stopEmbeddedSubStore()
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(force);
+        try {
+          db.close();
+        } catch {
+          /* ignore */
+        }
+        process.exit(0);
+      });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

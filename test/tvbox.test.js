@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tvbox-test-'));
+process.env.DATA_DIR = dataDir;
+
+const {
+  decodeTvboxPayload,
+  normalizeTvboxSpec,
+  parseTvboxJson,
+  buildTvboxConfig,
+} = await import('../src/tvbox.js');
+const { normalizeResourceInput } = await import('../src/resources.js');
+const { db } = await import('../src/db.js');
+
+const originalFetch = globalThis.fetch;
+test.after(() => {
+  globalThis.fetch = originalFetch;
+  try {
+    db.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+function jsonResponse(value) {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function encrypt2423(plain, key, iv) {
+  const cipher = crypto.createCipheriv(
+    'aes-128-cbc',
+    Buffer.from((key + '0'.repeat(16)).slice(0, 16), 'utf8'),
+    Buffer.from((iv + '0'.repeat(16)).slice(0, 16), 'utf8')
+  );
+  const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return Buffer.concat([
+    Buffer.from(`$#${key}#$`, 'utf8'),
+    ciphertext,
+    Buffer.from(iv, 'utf8'),
+  ]).toString('hex');
+}
+
+test('normalizeTvboxSpec 归一化源、去重并设置默认值', () => {
+  const result = normalizeTvboxSpec({
+    sources: [
+      { name: '主源', url: ' https://example.com/tvbox.json#x ', enabled: true },
+      { name: '重复', url: 'https://example.com/tvbox.json', enabled: true },
+      { name: '停用', url: 'ftp://example.com/a.json', enabled: false },
+    ],
+    customResourceIds: ['3', 3, 0, 'x'],
+    options: { cacheTtl: 99999, dedupe: 'bad' },
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.value.sources.length, 1);
+  assert.equal(result.value.sources[0].url, 'https://example.com/tvbox.json');
+  assert.deepEqual(result.value.customResourceIds, [3]);
+  assert.equal(result.value.options.cacheTtl, 300);
+  assert.equal(result.value.options.dedupe, 'smart');
+  assert.match(result.warnings.join('\n'), /URL 重复/);
+  assert.match(result.warnings.join('\n'), /只支持 http\/https/);
+  assert.match(result.warnings.join('\n'), /cacheTtl/);
+  assert.match(result.warnings.join('\n'), /dedupe/);
+});
+
+test('normalizeTvboxSpec 拒绝没有可用来源的空聚合', () => {
+  const result = normalizeTvboxSpec({ sources: [], customResourceIds: [] });
+  assert.match(result.errors.join('\n'), /至少添加一个/);
+});
+
+test('2423 AES 加密源可以解码并跳过整行注释', () => {
+  const plain = `// generated\n{"sites":[{"key":"k","name":"线路","api":"http://example.com/api"}]}`;
+  const payload = encrypt2423(plain, 'testkey', 'abcdefghijklm');
+  const decoded = decodeTvboxPayload(payload);
+  assert.equal(decoded.kind, '2423');
+  const parsed = parseTvboxJson(decoded.text);
+  assert.equal(parsed.sites[0].key, 'k');
+});
+
+test('远程源的相对 jar 路径会按源 URL 解析为绝对地址', async () => {
+  globalThis.fetch = async () =>
+    jsonResponse({
+      spider: './jar/spider.jar;md5;abc',
+      sites: [
+        { key: 'type3', name: '类型3', type: 3, api: 'csp_demo' },
+        { key: 'relative', name: '相对 jar', type: 0, api: 'http://a.example/api', jar: './site.jar' },
+        { key: 'absolute', name: '绝对 jar', type: 0, api: 'http://b.example/api', jar: 'https://cdn.example/b.jar' },
+      ],
+    });
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: 'rel', url: 'https://1.1.1.1/dir/config.json' }],
+  });
+  const byKey = Object.fromEntries(result.config.sites.map((site) => [site.key, site]));
+
+  assert.equal(result.config.spider, 'https://1.1.1.1/dir/jar/spider.jar;md5;abc');
+  assert.equal(byKey.type3.jar, 'https://1.1.1.1/dir/jar/spider.jar;md5;abc');
+  assert.equal(byKey.relative.jar, 'https://1.1.1.1/dir/site.jar');
+  assert.equal(byKey.absolute.jar, 'https://cdn.example/b.jar');
+});
+
+test('跨源重定向会丢弃自定义请求头', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: { ...(init.headers || {}) } });
+    if (String(url).includes('/start.json')) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://8.8.8.8/final.json' },
+      });
+    }
+    return jsonResponse({
+      sites: [{ key: 'redirected', name: '重定向', type: 0, api: 'http://example.com/api' }],
+    });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [
+      {
+        name: 'redirect',
+        url: 'https://1.1.1.1/start.json',
+        headers: { Authorization: 'Bearer top-secret', 'X-Source': 'demo' },
+      },
+    ],
+  });
+
+  assert.equal(result.stats.sites, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers.Authorization, 'Bearer top-secret');
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.equal(calls[1].headers['X-Source'], undefined);
+  assert.equal(calls[1].headers.accept, 'application/json,text/plain,*/*');
+});
+
+test('相对 jar 路径按重定向后的最终地址解析', async () => {
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/start.json')) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://8.8.8.8/cdn/config.json' },
+      });
+    }
+    return jsonResponse({
+      spider: './jar/spider.jar',
+      sites: [{ key: 'rel', name: '相对 jar', type: 3, api: 'csp_demo' }],
+    });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: 'redirect', url: 'https://1.1.1.1/start.json' }],
+  });
+
+  assert.equal(result.config.spider, 'https://8.8.8.8/cdn/jar/spider.jar');
+  assert.equal(result.config.sites[0].jar, 'https://8.8.8.8/cdn/jar/spider.jar');
+});
+
+test('多线路合并保留不同线路、合并真重复并给冲突 key 改名', async () => {
+  const sourceA = {
+    spider: 'https://example.com/a.jar',
+    sites: [
+      { key: 'common', name: '共同线路', type: 3, api: 'csp_common', ext: 'ext-common' },
+      { key: 'sharedKey', name: 'A 线路', type: 0, api: 'http://a.example/api' },
+      { key: 'onlyA', name: '仅 A', type: 0, api: 'http://a.example/only' },
+    ],
+    lives: [{ name: 'A 直播', url: 'http://a.example/live' }],
+    parses: [{ name: 'A 解析', url: 'http://a.example/parse' }],
+    rules: [{ name: 'rule-a', hosts: ['a.example'] }],
+  };
+  const sourceB = {
+    spider: 'https://example.com/b.jar',
+    sites: [
+      {
+        key: 'common',
+        name: '共同线路',
+        type: 3,
+        api: 'csp_common',
+        ext: 'ext-common',
+        jar: 'https://example.com/b-site.jar',
+      },
+      { key: 'sharedKey', name: 'B 线路', type: 0, api: 'http://b.example/api' },
+      { key: 'onlyB', name: '仅 B', type: 0, api: 'http://b.example/only' },
+    ],
+    lives: [{ name: 'B 直播', url: 'http://b.example/live' }],
+    parses: [{ name: 'B 解析', url: 'http://b.example/parse' }],
+    rules: [{ name: 'rule-b', hosts: ['b.example'] }],
+  };
+
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value.includes('a.json')) return jsonResponse(sourceA);
+    if (value.includes('b.json')) return jsonResponse(sourceB);
+    return new Response('not found', { status: 404 });
+  };
+
+  const spec = {
+    sources: [
+      { name: 'a', url: 'https://1.1.1.1/a.json' },
+      { name: 'b', url: 'https://8.8.8.8/b.json' },
+    ],
+  };
+  const result = await buildTvboxConfig(spec);
+
+  assert.equal(result.stats.sitesInput, 6);
+  assert.equal(result.stats.sites, 5);
+  assert.equal(result.stats.duplicatesMerged, 1);
+  assert.equal(result.stats.keyCollisionsRenamed, 1);
+  assert.equal(result.stats.lives, 2);
+  assert.equal(result.stats.parses, 2);
+  assert.equal(result.stats.rules, 2);
+  assert.equal(result.stats.sitesWithoutJar, 0);
+  assert.equal(result.stats.jarInjected, 1);
+
+  const keys = result.config.sites.map((site) => site.key);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.ok(keys.includes('sharedKey'));
+  assert.ok(keys.includes('sharedKey__b'));
+  const common = result.config.sites.find((site) => site.key === 'common');
+  assert.equal(common.jar, 'https://example.com/b-site.jar');
+  assert.deepEqual(
+    result.stats.renamed,
+    [{ from: 'sharedKey', to: 'sharedKey__b', source: 'b' }]
+  );
+});
+
+test('内联 custom 与远程源一起参与合并', async () => {
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /remote\.json/);
+    return jsonResponse({
+      sites: [{ key: 'remote', name: '远程', type: 0, api: 'http://remote.example/api' }],
+    });
+  };
+
+  const result = await buildTvboxConfig({
+    sources: [{ name: 'remote', url: 'https://1.1.1.1/remote.json' }],
+    custom: {
+      sites: [{ key: 'inline', name: '内联', type: 0, api: 'http://inline.example/api' }],
+    },
+  });
+
+  assert.equal(result.stats.sites, 2);
+  assert.equal(result.stats.inlineCustom, 1);
+  assert.deepEqual(
+    result.config.sites.map((site) => site.key).sort(),
+    ['inline', 'remote']
+  );
+});
+
+test('更新资源时忽略传入的 kind，仍按已有类型校验', () => {
+  const result = normalizeResourceInput(
+    {
+      name: '测试源',
+      slug: 'test-source',
+      kind: 'raw',
+      content: '{"sites":[',
+      enabled: true,
+    },
+    {
+      name: '测试源',
+      slug: 'test-source',
+      kind: 'tvbox_json',
+      content: '{"sites":[]}',
+      behavior: 'classical',
+      format: 'text',
+      interval: 86400,
+      description: '',
+      accessToken: '',
+      enabled: true,
+    }
+  );
+
+  assert.equal(result.value.kind, 'tvbox_json');
+  assert.match(result.errors.join('\n'), /JSON 解析失败/);
+});

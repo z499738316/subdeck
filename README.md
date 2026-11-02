@@ -1,33 +1,30 @@
-# ConfigDeck · 配置工作台
+# Sub-Deck · 配置工作台
 
-自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 规则集、影视仓 / TVBox 源和任意文本配置，保存后立即生成可供客户端读取的订阅链接；内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
+自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、TVBox 源和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-同时集成 **Sub-Store**：登录后直接进入带工作台菜单的 Sub-Store 界面维护机场订阅与组合订阅，再把组合订阅的节点与 ConfigDeck 规则集合并成一份可直接导入 mihomo / Nikki 的完整配置。
+聚合配置分为三种类型：**订阅** 直接选择资源配置里的多条订阅并发布为订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 把本机多个 TVBox 源合并成一份多线路配置。三种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
 
-运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端，无需安装 npm 包。Sub-Store 扩展前端只在构建 Docker 镜像时编译，并打包进 `configdeck` 镜像。
+订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的可执行 bundle，构建镜像时下载并校验 SHA-256。
 
-![资源列表](docs/screenshots/resources.png)
+当前版本：**1.9.8**。
 
 ## 功能
 
-- **多类型资源**：Nikki / mihomo 规则集、影视仓 / TVBox JSON、通用文本，分别发布为 `.list`、`.json`、`.txt`。
-- **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源。
-- **订阅发布**：保存即生效，支持 ETag / 304、Last-Modified、CORS，Nikki 定时拉取更省流量。
-- **访问密钥**：可为单个资源开启 token 保护，通过查询参数或请求头校验。
-- **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；给出完整新内容并展示行级差异，确认后才写入编辑器。
-- **影视仓源**：编辑时校验 JSON 结构，统计站点与直播数量。
-- **Sub-Store 集成**：登录后直接进入 Sub-Store 原生界面，扩展在其侧栏追加「工作台」分组（资源列表、聚合配置、AI 助手、设置、退出登录），选中后 ConfigDeck 在内容区打开，侧栏与移动端 tabbar 保持不动；手机端另有底部「工作台」入口。「AI 助手」会在工作台内容区打开全屏对话界面。由 ConfigDeck 登录保护，Sub-Store 的 3000 / 3001 端口不对外暴露；主题自动跟随 Sub-Store。扩展层不修改上游源码，升级 Sub-Store 不产生合并冲突。
-- **订阅聚合**：把 Sub-Store 组合订阅的节点与所选 Nikki 规则集合并成完整 mihomo 配置，发布为 `/sub/<slug>.yaml`，支持访问密钥、ETag 与缓存回退。
-- **精致界面**：深 / 浅色主题、响应式布局，手机浏览器也能编辑。
-- **Docker 部署**：Compose 双服务运行，数据保存在挂载目录，升级不丢配置；Sub-Store 后端仍使用官方镜像，可独立更新。
-
-| 编辑器 | AI 差异确认 |
-| --- | --- |
-| ![编辑器](docs/screenshots/editor.png) | ![AI 差异](docs/screenshots/ai-diff.png) |
-
-| 设置 | 移动端 |
-| --- | --- |
-| ![设置](docs/screenshots/settings.png) | ![移动端](docs/screenshots/mobile.png) |
+- **多类型资源**：代理规则（Nikki / mihomo rule-provider）、TVBox 源、通用文件，分别发布为 `.list`、`.json`、`.txt`。
+- **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。
+- **第三方链接导入与自动更新**：新建代理规则、TVBox 源或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，规则集支持逐行文本与 YAML `payload:`。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
+- **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
+- **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源。常用操作（资源设置、更新来源、创建副本、删除资源）直接放在编辑器操作区，不需要展开二级菜单。
+- **订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、代理规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
+- **访问密钥**：可为单个资源或聚合开启 token 保护，通过查询参数或请求头校验。
+- **聚合配置（三种类型）**：
+  - **订阅**：直接勾选资源配置里的订阅，发布为固定订阅链接，支持多种客户端格式透传。
+  - **代理规则**：合并本机多个代理规则资源，按 behavior 校验并精确去重，输出一条规则集。
+  - **TVBox**：勾选本机多个 TVBox 源，自动合并多线路、解决 key 冲突并补齐 jar。
+- **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；侧栏进入独立对话页面，给出完整新内容并展示行级差异，确认后才写入编辑器。
+- **订阅**：在「资源配置 → 订阅」中直接管理单条订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。聚合配置可以直接引用这些订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
+- **精致界面**：深 / 浅色主题（可跟随系统）、响应式布局，手机浏览器也能编辑；主题切换、退出登录与订阅引擎状态都收在设置页。
+- **Docker 部署**：单镜像运行，数据保存在挂载目录，升级不丢配置；订阅引擎随主镜像一起发布，不占用额外端口。
 
 ## 快速开始
 
@@ -37,21 +34,20 @@
 
 ```bash
 docker compose up -d --build
-docker compose logs -f configdeck
+docker compose logs -f sub-deck
 ```
 
-Compose 会同时启动两个服务：
+Compose 只启动一个 `sub-deck` 服务：
 
 | 服务 | 作用 | 对外端口 |
 | --- | --- | --- |
-| `configdeck` | 登录保护、工作台、公开订阅、Sub-Store 代理、带扩展的 Sub-Store 前端 | `8787` |
-| `substore` | 官方 `xream/sub-store` 镜像，仅提供后端 API，仅内部网络 | 不暴露 |
+| `sub-deck` | Sub-Deck：登录保护、工作台、订阅、公开资源与聚合 | `8787` |
 
-首次构建会从 GitHub 拉取固定提交的 Sub-Store-Front-End，安装依赖并注入 ConfigDeck 扩展，因此需要能访问 GitHub 与 npm 源。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后直接登录并进入带扩展的 Sub-Store 界面，不再停留在 ConfigDeck 外壳：原有订阅、文件、同步、归档、我的菜单保持不变，侧栏下方新增「工作台」分组，点开资源列表、聚合配置、AI 助手或设置时 ConfigDeck 会在内容区打开，不会离开 Sub-Store。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。手机端使用底部 tabbar 的「工作台」入口。Sub-Store 首次启动需要拉取镜像，若页面提示未连接，稍等片刻刷新即可。
+首次构建会从 GitHub 下载固定版本的 Sub-Store 转换核心并校验 SHA-256，不需要克隆前端仓库或安装 npm 依赖。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后登录进入工作台，侧栏只有「资源配置」「聚合配置」「AI 助手」「设置」四个入口：代理规则、TVBox、通用文件和订阅都在「资源配置」页面的标签中维护，「聚合配置」用于直接勾选这些订阅或资源并发布固定链接。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。转换核心在容器内启动需要几秒钟，可以在「设置 → 订阅引擎」查看当前状态；若显示未就绪，稍等片刻后重新检查即可。
 
 > 初始化页面只在尚未设置管理员时出现。请在第一台设备上完成初始化，不要让未初始化的实例长期暴露在公网。
 
-只有一个入口 `8787`，没有跳转：未登录时在您访问的地址显示登录页，登录成功后原地进入带扩展的 Sub-Store 界面；地址中不会附加 `cd_app` 之类的参数。
+只有一个入口 `8787`，没有跳转：未登录时在您访问的地址显示登录页，登录成功后原地进入工作台。
 
 也可以复制 `.env.example` 为 `.env`，取消注释并设置 `ADMIN_PASSWORD`，直接指定初始密码并跳过初始化页面（此时账号默认为 `admin`）：
 
@@ -67,20 +63,12 @@ docker compose up -d
 
 ```bash
 docker compose down          # 停止并移除容器（数据仍保留在 ./data 与 ./substore-data）
-docker compose up -d --build # 重新构建并启动 ConfigDeck
-
-# 只更新 Sub-Store 后端（不影响 ConfigDeck 数据与配置）
-docker compose pull substore
-docker compose up -d substore
-
-# 更新带扩展的 Sub-Store 前端：修改 .env 中的 SUBSTORE_FRONTEND_REF 后重建 ConfigDeck
-docker compose build configdeck
-docker compose up -d configdeck
+docker compose up -d --build # 重新构建并启动 Sub-Deck
 ```
 
-> `xream/sub-store` 使用 `latest` 标签，方便跟随官方更新。若希望锁定版本，可将 `docker-compose.yml` 中的镜像改为具体标签。
->
-> Sub-Store 前端固定到经过验证的上游提交，避免自动更新后扩展失效。升级前端时在 `.env` 中设置新的 `SUBSTORE_FRONTEND_REF`（提交哈希），再执行 `docker compose build configdeck`。后端升级后如果界面出现兼容问题，也应同步更新前端提交。
+> 从旧版 ConfigDeck 升级时，容器名由 `configdeck` 变为 `sub-deck`。请先执行 `docker rm -f configdeck`（或使用旧版 compose 执行 `docker compose down`）再启动，避免旧容器继续占用 8787 端口。首次启动会自动把 `configdeck.db` 迁移为 `subdeck.db`，订阅数据目录不受影响。
+
+内置转换核心固定在上游发布版本，升级时修改 `Dockerfile` / `docker-compose.yml` 中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，再执行 `docker compose build sub-deck && docker compose up -d sub-deck`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
 ### 方式二：本地运行
 
@@ -90,62 +78,108 @@ docker compose up -d configdeck
 npm start
 ```
 
-访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录。登录后直接进入带扩展的 Sub-Store 界面。
+访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
 
-开发时可使用 `npm run dev`，修改后端代码后自动重启。
-
-本地使用 Sub-Store 与订阅聚合时，需要另外运行 Sub-Store。两种方式：
+开发时可使用 `npm run dev`，修改后端代码后自动重启。运行自动化测试：
 
 ```bash
-# 方式 A：使用构建好的、带 ConfigDeck 扩展的前端（推荐）
-SUBSTORE_API_URL=http://127.0.0.1:3000 \
-SUBSTORE_FRONTEND_DIST=/path/to/Sub-Store-Front-End/dist \
-npm start
+npm test
+```
 
-# 方式 B：直接使用官方前端（只有 Sub-Store 原生功能，没有「工作台」菜单）
-SUBSTORE_API_URL=http://127.0.0.1:3000 \
-SUBSTORE_FRONTEND_URL=http://127.0.0.1:3001 \
+本地运行订阅功能需要一个转换核心 bundle。下载官方发布文件后改名为 `.cjs`（上游 bundle 是 CommonJS，而本项目使用 ESM）：
+
+```bash
+mkdir -p substore
+curl -fL -o substore/sub-store.bundle.cjs \
+  https://github.com/sub-store-org/Sub-Store/releases/download/2.44.2/sub-store.bundle.js
 npm start
 ```
 
-构建带扩展的前端见 [`substore-frontend/README.md`](substore-frontend/README.md)。`SUBSTORE_FRONTEND_DIST` 会让 ConfigDeck 在 `127.0.0.1` 上启动内置静态服务；浏览器始终通过 `8787` 访问，未登录时看到登录页，登录后由服务端代理到 Sub-Store。
+也可以设置 `SUBSTORE_BUNDLE_PATH` 指向任意位置的 bundle。调试时可以设置 `SUBSTORE_EMBEDDED_VERBOSE=1` 查看转换核心日志。
+
+如果已有独立运行的 Sub-Store 后端，可关闭内置引擎并连接它：
+
+```bash
+SUBSTORE_EMBEDDED=false \
+SUBSTORE_API_URL=http://127.0.0.1:3000 \
+npm start
+```
+
+未提供 bundle 且未配置外部引擎时，规则、TVBox、资源导入与 AI 仍可用，但订阅与订阅聚合会提示引擎未启动。
 
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `8787` | 单一入口端口（登录页、工作台与改版 Sub-Store 共用） |
+| `PORT` | `8787` | 单一入口端口（登录页、工作台与订阅管理共用） |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_DIR` | 项目下的 `data/` | 数据目录（Docker 中为 `/data`） |
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
-| `SUBSTORE_API_URL` | 空 | Sub-Store 后端地址，如 `http://substore:3000` |
-| `SUBSTORE_FRONTEND_URL` | 空 | 未设置 `SUBSTORE_FRONTEND_DIST` 时使用的 Sub-Store 前端地址，如 `http://substore:3001` |
-| `SUBSTORE_FRONTEND_DIST` | 空 | 构建后的 Sub-Store 前端目录；设置后由内置静态服务在 `127.0.0.1` 托管，优先于 `SUBSTORE_FRONTEND_URL` |
-| `SUBSTORE_FRONTEND_PROXY_PORT` | `3101` | 内置前端服务的回环端口，仅在 `SUBSTORE_FRONTEND_DIST` 启用时使用 |
+| `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
+| `SUBSTORE_EMBED_PORT` | `3100` | 内置转换核心的回环端口，只监听 `127.0.0.1` |
+| `SUBSTORE_BUNDLE_PATH` | `substore/sub-store.bundle.cjs` | 转换核心文件路径 |
+| `SUBSTORE_DATA_DIR` | `<DATA_DIR>/substore` | 订阅引擎数据目录 |
+| `SUBSTORE_EMBEDDED_VERBOSE` | 空 | 设为 `1` 时把转换核心日志输出到容器日志 |
+| `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
-不配置 Sub-Store（`SUBSTORE_API_URL` 与前端）时，ConfigDeck 的规则集、影视仓与 AI 功能仍然可用，只是 Sub-Store 界面和订阅聚合会提示未接入。
+内置引擎依赖镜像内的 `substore/sub-store.bundle.cjs`。如果该文件缺失或启动失败，订阅与订阅聚合会提示引擎未就绪；代理规则、TVBox、资源导入与 AI 不受影响。
 
 ## 使用指南
 
-### 1. 新建与编辑资源
+### 1. 资源列表与启用 / 停用
+
+资源列表按「全部 / 代理规则 / TVBox / 通用 / 订阅」分标签，「全部」会混合展示所有资源与订阅；右上角可以直接搜索名称、备注或订阅标签。
+
+每张卡片底部的状态按钮可以切换启用状态：
+
+- **已发布**：资源可以公开访问，也会参与已勾选它的聚合。
+- **已停用**：公开链接返回 404；即使之前已在聚合中勾选，聚合也会跳过它。规则聚合会在输出头部注明跳过原因。
+
+停用不会删除内容，重新启用后立即恢复原链接。
+
+卡片底部会标出内容来源：「自定义」表示在本机手写，「第三方链接」表示从外部地址导入。开启自动更新时会显示检查频率，最近一次同步失败则显示「更新失败」及原因。
+
+### 2. 新建资源与第三方链接
 
 在资源列表点击「新建资源」，选择类型：
 
-- **Nikki 规则集**：每行一条规则，`#` 开头为注释。
-- **影视仓源**：完整 JSON 对象，保存时会校验 `sites` / `lives` 结构。
+- **代理规则**：每行一条规则，`#` 开头为注释。
+- **TVBox 源**：完整 JSON 对象，保存时会校验 `sites` / `lives` 结构。
 - **通用文件**：任意文本，例如覆写片段、说明文件。
+- **订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；选择后点击「下一步」进入订阅编辑器，填写地址、UA、标签和缓存选项。
 
-编辑器支持 `Ctrl / Cmd + S` 保存、`Tab` 插入缩进、草稿自动恢复。保存后卡片上的订阅链接立即生效。
+新建时只需要填写名称，公开链接会自动生成：ASCII 名称按名称转写，中文等无法转写的名称使用 `res` / `agg` 前缀加随机串；如果自动生成的链接已被占用，会再追加随机后缀。链接生成后保持固定，界面中不需要填写或管理其中的标识。
 
-资源的名称、标识（slug）、发布开关、访问密钥等，在编辑器右上角「⋯ → 资源设置」中修改。**标识决定公开链接路径**，修改后旧链接立即失效。
+新建弹窗中的「第三方链接」字段适用于前三种本地资源类型：
 
-### 2. 接入 Nikki / mihomo
+- **留空**：创建后进入编辑器手动编写，使用该类型的空白模板。
+- **填写链接**：创建时由服务端拉取链接内容，直接以该内容创建资源（默认已发布），随后进入编辑器。
 
-在规则集编辑器中点击「配置片段」，会生成类似下面的 `rule-providers` 片段：
+导入行为按资源类型区分：
+
+| 资源类型 | 支持的链接内容 |
+| --- | --- |
+| 代理规则 | 逐行规则文本，或 rule-provider 的 YAML `payload:` 列表（会自动转换为逐行内容） |
+| TVBox 源 | 明文 JSON、2423 AES 加密、Base64 JSON；导入后统一保存为标准 JSON |
+| 通用文件 | UTF-8 文本；如果返回的是网页会拒绝导入 |
+
+来源链接会保存在资源设置中。编辑器顶部的「更新来源」可以立即重新拉取：内容只写入编辑器，仍需点击「保存」才会发布；未保存的修改会被替换，操作前会二次确认。
+
+资源默认开启定时更新：后台每 6 小时检查一次来源，内容有变化时直接更新已发布内容；已检查但内容没变不会产生新版本。检查间隔可在「资源设置」中修改（最短 5 分钟，最长 30 天），也可以关闭自动更新。同步失败时保留旧内容，卡片显示「更新失败」及原因；如果同步期间手动保存了资源，以手动内容为准，本轮同步跳过。
+
+安全限制：导入接口需要登录；只允许 http / https；每次重定向都会重新校验目标地址，阻止本机与内网地址；跨源重定向会丢弃自定义请求头；单个链接最大 10 MB，拉取超时 25 秒。
+
+编辑器支持 `Ctrl / Cmd + S` 保存、`Tab` 插入缩进、草稿自动恢复。保存后卡片上的公开链接立即生效。
+
+资源的名称、发布开关、访问密钥、第三方链接与自动更新等，在编辑器头部的「设置」中修改。**公开链接在创建时自动生成，之后保持不变**，避免客户端地址失效。
+
+### 3. 代理规则
+
+在代理规则编辑器中点击「配置片段」，会生成类似下面的 `rule-providers` 片段：
 
 ```yaml
 rule-providers:
@@ -177,8 +211,9 @@ rules:
 - classical 规则示例：`DOMAIN-SUFFIX,google.com,PROXY`、`IP-CIDR,192.168.0.0/16,DIRECT,no-resolve`。
 - 如果选择 `domain` 或 `ipcidr`，内容只写域名 / IP 段即可。
 - 规则末尾的策略名必须与你自己的策略组一致；AI 生成时通常使用 `PROXY` / `DIRECT`，请按需调整。
+- 通过第三方链接导入的 YAML `payload:` 会转换成逐行内容，避免重复嵌套。
 
-**访问密钥**：开启后，订阅链接需要附加 `?token=xxx`：
+**访问密钥**：开启后，公开链接需要附加 `?token=xxx`：
 
 ```yaml
     url: "https://config.example.com/rules/private_proxy_rules.list?token=xxxxxxxx"
@@ -194,76 +229,139 @@ rules:
 
 在「资源设置」中可一键生成随机 token。
 
-### 3. Sub-Store 与订阅聚合
+### 4. 聚合配置
 
-登录后 Sub-Store 就是主界面，不需要再点击额外入口：
+聚合配置与资源是两个独立概念：资源保存具体内容，聚合把多个来源组合成一个固定公开地址。创建聚合时先选择类型，三种类型创建后不可变更，避免公开路径与客户端配置发生意外变化。
 
-- **进入方式**：浏览器访问 `8787`，未登录时原地显示登录页；使用管理员账号 + 密码登录后，同一地址直接显示带扩展的 Sub-Store 界面，没有重定向，也不会附加 `cd_app` 参数。Sub-Store 自带的 `/api` 没有鉴权，因此 3000 / 3001 端口只在 Compose 内部网络开放，由 ConfigDeck 完成登录校验后再代理，不要把这些端口发布到公网。
-- **工作台菜单**：Sub-Store 原有「订阅 / 文件 / 同步 / 归档 / 我的」菜单不变；扩展在侧栏追加「工作台」分组，点击资源列表、聚合配置、AI 助手或设置时，ConfigDeck 以内容模式嵌入同一页面的内容区，Sub-Store 侧栏与移动端 tabbar 始终保留。手机端从底部「工作台」入口打开菜单。
-- **主题与退出**：Sub-Store 切换明暗主题时，面板会同步跟随；退出登录由 ConfigDeck 处理，完成后原地回到登录页。
-- **聚合配置**：创建聚合时选择「Sub-Store 组合订阅」作为节点来源，勾选要合并的 Nikki 规则集，并为每条规则集选择命中策略。
+通用设置：
 
-> 前端基于 [Sub-Store-Front-End](https://github.com/sub-store-org/Sub-Store-Front-End) 构建，通过独立扩展文件注入菜单，没有修改上游源码；后端仍使用官方 `xream/sub-store` 镜像。升级方式见「快速开始 → 停止与升级」，扩展结构与构建方法见 [`substore-frontend/README.md`](substore-frontend/README.md)。
+- **名称**：创建时只需填写名称，公开链接自动生成并保持不变。
+- **访问密钥**：开启后公开链接需要 `?token=` 或 `X-Access-Token`。
+- **发布开关**：关闭后公开链接返回 404。
+- **快捷启停**：聚合列表卡片左下角可以直接切换「已发布 / 已停用」，无需进入编辑弹窗。
+- **公开链接冲突**：代理规则聚合与代理规则资源共用 `/rules/` 前缀，TVBox 聚合与 TVBox 源共用 `/tvbox/` 前缀；同一路径不允许同时存在。
 
-创建的聚合会发布为：
+#### 4.1 订阅聚合
+
+直接勾选资源配置里的订阅，发布为固定订阅链接：
 
 ```
 https://config.example.com/sub/<slug>.yaml
 ```
 
-把这个地址填进 mihomo / Nikki 的订阅即可。生成的配置包含：
+默认输出 mihomo 格式，内容由内置转换核心直接生成并透传，Sub-Deck 不注入代理组或规则。需要其他客户端格式时，在链接后追加 `?target=`：
 
-- `proxies`：组合订阅中的全部节点；自动清理 Sub-Store 内部字段，节点重名时自动改名。
-- `proxy-groups`：`🚀 节点选择`、`♻️ 自动选择`、`🎯 全球直连`、`🐟 漏网之鱼`。
-- `rule-providers` / `rules`：所选规则集，按配置的策略生成 `RULE-SET`，最后以 `MATCH,🐟 漏网之鱼` 兜底。
-- 高级选项可调整混合端口、DNS 模式（fake-ip / system）、IPv6 与局域网连接。
+```
+https://config.example.com/sub/<slug>?target=Stash
+https://config.example.com/sub/<slug>?target=ClashMeta
+https://config.example.com/sub/<slug>?target=Egern
+```
 
-保存后 ConfigDeck 会实时从 Sub-Store 读取节点并生成配置，结果缓存 30 秒；Sub-Store 暂时不可用时回退到最近一次成功的缓存，并通过 `X-ConfigDeck-Cache: stale` 标出。公开端点支持 ETag / 304 与 CORS。
+支持通用订阅、Stash、mihomo、Egern、Surfboard、Surge、Loon、sing-box 等目标格式；未识别的 `target` 返回 400。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
 
 注意：
 
-- Sub-Store 页面里生成的分享 / 订阅链接指向 Sub-Store 自身，没有对外鉴权，不要直接发给客户端；客户端订阅请使用 ConfigDeck 的聚合链接。
-- 聚合配置支持独立的访问密钥（`?token=`），复制链接时会自动带上。
-- 修改组合订阅的节点后，无需重新保存聚合；下一次请求（30 秒缓存过期后）会自动同步。
+- 订阅在 Sub-Deck 的「资源配置 → 订阅」标签中维护，聚合配置直接勾选这些订阅，不需要打开额外的 Sub-Store 界面，也不需要先创建中间层。
+- 订阅聚合只负责发布所选订阅；需要合并本机规则集时，请单独创建「代理规则」聚合，或直接在客户端中分别引用。
+- 修改聚合所选成员并保存后立即生效；客户端继续使用同一个公开链接。
 
-### 4. 接入影视仓 / TVBox
+#### 4.2 代理规则聚合
 
-创建「影视仓源」资源后，复制卡片上的地址：
+把本机多条代理规则资源合并成一条规则集，发布为：
 
 ```
-https://config.example.com/tvbox/tvbox_main.json
+https://config.example.com/rules/<slug>.list
 ```
 
-在影视仓 / TVBox 类客户端的「配置地址 / 订阅」中填入该地址即可。配置为标准 JSON 对象：
+创建时：
+
+- 选择输出 `behavior`（classical / domain / ipcidr）与 `format`（text / yaml）。
+- 勾选要合并的代理规则资源；可以点击「全选已启用」。
+- 已停用的资源会保留勾选状态并标注，但生成时跳过。
+- behavior 与聚合输出不一致的资源也会保留勾选状态，但生成时跳过并给出提示。
+
+生成规则：
+
+- 只包含启用中且 behavior 匹配的资源。
+- 按行精确去重，完全相同的规则只输出一次。
+- 输出头部注明来源、规则数量与被跳过的资源及原因。
+- 至少需要一条可用规则，否则公开链接返回 502。
+- `format: yaml` 输出 `payload:` 列表，`text` 输出逐行规则。
+
+公开响应会带上 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数，支持 ETag / 304、Last-Modified 与访问密钥。
+
+#### 4.3 TVBox 聚合
+
+TVBox 聚合把本机多个 TVBox 源合并为一份多线路配置，发布为：
+
+```
+https://config.example.com/tvbox/<slug>.json
+```
+
+TVBox 源是「资源配置」中的独立资源：可以手写 JSON，也可以在新建时填写第三方链接导入。来源链接会随资源保存，默认每 6 小时自动检查更新；之后也可在编辑器顶部「更新来源」立即拉取。聚合只引用这些本机资源，不在聚合里直接填写第三方 URL。
+
+创建时可以：
+
+- **TVBox 源**：勾选本机已有的 TVBox 源资源；已停用或类型不符的资源不会参与合并，并会提示。
+- **选项**：缓存时间（30–86400 秒，默认 300）、重复线路策略（smart / keep）、是否在线路名称后标注来源。
+- **测试合并**：保存前预览线路、直播、解析、规则、DoH、重复合并、改 key、补 jar、警告和每个来源的统计。
+
+合并逻辑：
+
+- `sites[]` 中每一项都是一条独立线路，不同线路全部保留。
+- 只有 `key + api + type + ext` 完全相同的条目才视为真重复并合并。
+- 相同 `key` 但内容不同的线路会自动改名为 `<key>__<来源标识>` 后保留。
+- 每个来源的 `spider` 会作为该来源需要 jar 的线路的默认 `jar`；通过第三方链接导入时，相对 jar 路径会按来源 JSON 的最终地址（含重定向）解析为绝对地址后保存。
+- 资源支持明文 JSON、2423 AES 加密和 Base64 JSON；导入后统一保存为标准 JSON。
+
+保存后公开地址固定，之后增删或更换源只需重新保存聚合，客户端继续拉同一个 URL。更新保存会清空旧缓存，下一次请求按新的源列表重建。
+
+聚合配置本身是一个 JSON spec，例如：
 
 ```json
 {
-  "sites": [
-    {
-      "key": "example",
-      "name": "示例站点",
-      "type": 3,
-      "api": "https://example.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    }
-  ],
-  "lives": [],
-  "spider": "",
-  "wallpaper": ""
+  "version": 1,
+  "customResourceIds": [1, 2],
+  "options": {
+    "cacheTtl": 300,
+    "dedupe": "smart",
+    "tagNames": false
+  }
 }
 ```
 
-保存时会检查 JSON 语法与 `sites` / `lives` 是否为数组，并对缺少 `key` / `name` / `api` 的站点给出提示。
+| 字段 | 说明 |
+| --- | --- |
+| `customResourceIds[]` | 引用本机 TVBox 源资源的 ID；停用或类型不符的资源会跳过并提示 |
+| `cacheTtl` | 合并结果缓存秒数，30–86400，默认 300 |
+| `dedupe` | `smart` 合并真重复；`keep` 全部保留并给重复 key 改名 |
+| `tagNames` | 为每条线路名称追加来源名称，方便区分同名站点 |
 
-### 5. AI 助手
+单个 TVBox 源导入时最大 10 MB，拉取超时 25 秒。聚合直接读取本机资源，不会在公开请求时访问第三方站点；部分源资源不可用时，首次构建会返回其余可用源并在响应头标记 `X-SubDeck-Partial: 1`，已有同源列表缓存时则回退旧缓存并标记 `X-SubDeck-Cache: stale`；全部源不可用且无可用缓存时返回 502。响应头 `X-SubDeck-Cache` 的取值为 `fresh`（刚构建）、`memory` / `sqlite`（缓存命中）或 `stale`（回退旧缓存）。公开端点同样支持访问密钥、ETag / 304、Last-Modified 与 CORS。
+
+> 从 1.8.0 及更早版本升级时，聚合里直接保存的远程源会在下一次保存该聚合时移除。请先在「资源配置」中把对应地址创建为 TVBox 源，再到聚合中勾选；停用聚合不会删除配置。
+
+> 相对 jar 路径在导入时解析，若来源站后来删除了 jar，客户端仍会加载失败。「测试合并」的统计只能确认路径已处理，不能代替源站可用性检查。
+
+### 5. 订阅（资源配置）
+
+在「资源配置」页面的「订阅」标签管理单条订阅：
+
+- **订阅**：来源可以是远程 URL（支持每行一个地址）、本地节点内容，或两者合并；可设置请求 UA、标签、`noCache`（每次都重新拉取）、`noFlow`（不查询流量）以及 Sub-Store 兼容的处理流程 JSON。
+- **订阅聚合**：在「聚合配置」中新建「订阅」类型，直接勾选资源配置里的订阅，即可得到固定公开链接。之后增删或更换所选订阅并保存，客户端地址保持不变。
+- **编辑器操作**：保存前可以点击「预览节点」确认解析结果；修改订阅名称后，请在聚合编辑器中确认勾选。
+
+内置转换核心是官方 Sub-Store 后端 bundle，随 Sub-Deck 镜像发布并在容器内以 `127.0.0.1` 子进程运行，只接受本机请求。订阅管理页面本身由 Sub-Deck 提供并受登录保护，不需要单独暴露 Sub-Store 的端口。主题切换（跟随系统 / 浅色 / 深色）与退出登录在「设置 → 外观与登录」中。
+
+> 转换核心固定为 Sub-Store 2.44.2（AGPL-3.0），构建时校验 SHA-256。许可证与对应源码地址见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+### 6. AI 助手
 
 先进入「设置 → AI 助手」填写接口信息。配置完成后可以从三处使用：
 
-- Sub-Store 工作台侧栏的「AI 助手」菜单：在工作台内容区打开全屏 AI 界面，不遮挡 Sub-Store 侧栏与移动端 tabbar。
-- 资源列表右上角的「AI 生成」按钮。
-- 资源编辑器工具栏的「AI」按钮：结合当前资源内容对话修改。
+- 侧栏「AI 助手」：进入独立的 AI 对话页面，用描述创建新配置。
+- 资源列表右上角的「AI 生成」按钮：同样进入 AI 对话页面。
+- 资源编辑器工具栏的「AI」按钮：在右侧打开对话抽屉，结合当前资源内容对话修改。
 
 填写：
 
@@ -284,8 +382,8 @@ https://config.example.com/tvbox/tvbox_main.json
 
 保存后可点击「保存并测试」验证连通性。使用方式：
 
-- 在编辑器右上角点击「AI」，会打开全屏对话界面并带上当前编辑内容；AI 返回完整的新内容和行级差异，点击「应用到编辑器」后再手动保存。
-- 在资源列表点击「AI 生成」，可直接描述需求，AI 会给出新资源建议，确认后创建并进入编辑器。
+- 在资源编辑器右上角点击「AI」，会在右侧打开对话抽屉并带上当前编辑内容；AI 返回完整的新内容和行级差异，点击「应用到编辑器」后再手动保存。
+- 在侧栏「AI 助手」或资源列表点击「AI 生成」，会进入独立对话页面，直接描述需求；AI 给出新资源建议，确认后创建并进入编辑器。
 - AI 不会直接保存或发布任何内容，所有改动都需要你确认。
 
 > 建议使用支持稳定 JSON 输出的模型。超长配置会截断后发送给 AI（约 6 万字符），修改大文件时请分段进行。
@@ -318,7 +416,7 @@ server {
 }
 ```
 
-登录页、工作台与 Sub-Store 共用一个域名和一个端口，只需配置上面的 `location /`。同样的站点也可以通过独立子域名访问，此时如需跨子域名共享登录状态，设置：
+登录页、工作台与订阅管理共用一个域名和一个端口，只需配置上面的 `location /`。同样的站点也可以通过独立子域名访问，此时如需跨子域名共享登录状态，设置：
 
 ```bash
 COOKIE_DOMAIN=.example.com
@@ -328,8 +426,8 @@ COOKIE_DOMAIN=.example.com
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
 - 应用信任 `X-Forwarded-For` 用于登录限速，请确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
-- 部署后到「设置 → 公开地址」填写 `https://config.example.com`，生成的订阅片段、聚合配置中的规则集地址和复制链接都会使用该域名。
-- 应用假设部署在域名根路径；暂不支持子路径反向代理。Sub-Store 代理同样按根路径工作。
+- 部署后到「设置 → 公开地址」填写 `https://config.example.com`，生成的配置片段和复制链接都会使用该域名。
+- 应用假设部署在域名根路径；暂不支持子路径反向代理。
 
 ## 数据、备份与恢复
 
@@ -337,17 +435,20 @@ COOKIE_DOMAIN=.example.com
 
 | 文件 | 内容 |
 | --- | --- |
-| `configdeck.db` | 资源、聚合配置、设置、密码哈希、加密后的 AI Key |
+| `subdeck.db` | 资源、三种聚合配置、TVBox 合并缓存、设置、密码哈希、加密后的 AI Key |
 | `secret.key` | 用于解密 AI Key 的密钥 |
 | `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
+| `substore/` | 内置订阅引擎的数据：订阅、聚合使用的内部组合、脚本等（Docker 中映射到 `./substore-data`） |
 
-Sub-Store 的数据（订阅、组合订阅、脚本等）保存在另一个挂载目录 `./substore-data`，与 ConfigDeck 数据库相互独立。
+订阅引擎的数据保存在 `DATA_DIR/substore`，与 Sub-Deck 数据库相互独立；Compose 将其额外映射到 `./substore-data`，沿用旧 Sub-Store 数据目录时原有订阅可以直接读取。订阅聚合会在引擎内自动维护以 `__subdeck_agg_` 开头的隐藏内部组合，仅供 Sub-Deck 生成公开链接使用，不会出现在资源配置页面。
+
+> 从 1.7.x 升级时，旧的「影视仓聚合」资源会在首次启动时自动迁移为 `kind='tvbox'` 的聚合配置，保留名称、访问密钥、发布状态、公开 slug 与合并缓存；旧资源记录随后删除。启动日志会打印迁移数量，迁移前建议备份数据目录。
 
 备份（建议先停止容器，保证 SQLite 文件一致）：
 
 ```bash
 docker compose stop
-cp -a data backups/configdeck-$(date +%F)
+cp -a data backups/subdeck-$(date +%F)
 cp -a substore-data backups/substore-$(date +%F)
 docker compose start
 ```
@@ -368,10 +469,11 @@ docker compose up -d
 
 - 使用 HTTPS，并只通过反向代理访问面板。
 - 首次部署后尽快在初始化页面设置强密码；初始化完成前不要让实例长期暴露在公网。
-- 对包含敏感信息的公开资源开启访问密钥；订阅 token 可能出现在 URL 与日志中，优先使用 `X-Access-Token` 请求头。
-- Sub-Store 的 3000 / 3001 端口没有账号密码鉴权，必须保持只在 Compose 内部网络；对外只暴露经过 ConfigDeck 登录校验的 `8787` 端口。
-- 聚合配置同样可开启访问密钥；公开的 `/sub/<slug>.yaml` 会包含节点信息，未启用 token 时任何知道链接的人都能读取。
-- 登录接口限制了每个 IP 每分钟 6 次失败尝试。
+- 对包含敏感信息的公开资源或聚合开启访问密钥；订阅 token 可能出现在 URL 与日志中，优先使用 `X-Access-Token` 请求头。
+- 内置转换核心只监听 `127.0.0.1`，不发布额外端口；对外只暴露经过 Sub-Deck 登录校验的 `8787` 端口。
+- 订阅聚合的公开链接会包含节点信息，未启用 token 时任何知道链接的人都能读取。
+- 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。
+- 登录接口在连续失败 6 次后锁定该 IP 1 分钟。
 - 备份文件包含密码哈希与加密密钥，请妥善保管。
 - AI Key 使用 AES-256-GCM 加密存储，但拥有数据目录读取权限的人仍可解密，请限制目录权限。
 
@@ -379,27 +481,27 @@ docker compose up -d
 
 ```
 .
-├── server.js              # HTTP 服务、路由、公开订阅端点
+├── server.js              # HTTP 服务、路由、公开资源与聚合端点
 ├── src/
-│   ├── aggregates.js      # 订阅聚合：校验、配置生成、缓存
+│   ├── aggregates.js      # 三种聚合：校验、公开路径、规则生成与格式透传
 │   ├── ai.js              # AI 对话、JSON 协议解析
 │   ├── auth.js            # 会话、登录限速、管理员密码
 │   ├── crypto.js          # scrypt 密码哈希、AES-256-GCM
-│   ├── db.js              # SQLite 数据访问
-│   ├── substore-proxy.js  # Sub-Store 登录保护反向代理与主题注入
-│   ├── frontend-static.js # 托管带扩展的 Sub-Store 前端（仅回环地址）
+│   ├── db.js              # SQLite 数据访问与旧数据迁移
+│   ├── resource-import.js # 第三方链接导入（规则转换、TVBox 解码）
+│   ├── resource-sync.js   # 第三方来源定时更新
 │   ├── paths.js           # 目录路径
 │   ├── resources.js       # 资源校验、统计、公开内容渲染
 │   ├── settings.js        # AI / 公开地址设置
-│   └── substore.js        # Sub-Store API 客户端
+│   ├── substore.js        # 内置订阅引擎 API 客户端
+│   ├── substore-embedded.js # 转换核心子进程启动、健康检查与重启
+│   ├── tvbox.js           # TVBox 源解码、校验、多线路合并与安全拉取
+│   └── tvbox-aggregates.js # TVBox 聚合：拉取编排、缓存与预览
 ├── public/                # 原生前端（HTML / CSS / ES Modules）
-├── substore-frontend/     # Sub-Store 前端扩展与构建脚本
-│   ├── extension/         # 独立扩展 JS / CSS、构建后注入脚本
-│   ├── serve.mjs          # 本地预览服务
-│   └── README.md          # 扩展结构、构建与升级说明
+├── substore/              # 本地运行/构建用的转换核心 bundle（不提交）
+├── test/                  # Node 内置测试（npm test）
 ├── data/                  # 运行时数据（不提交）
-├── substore-data/         # Sub-Store 数据（不提交）
-├── docs/screenshots/      # 文档截图
+├── substore-data/         # 订阅引擎数据（不提交）
 ├── THIRD_PARTY_NOTICES.md # 第三方组件与许可证声明
 ├── Dockerfile
 ├── docker-compose.yml
@@ -410,22 +512,30 @@ docker compose up -d
 
 | 路径 | 内容 |
 | --- | --- |
-| `/rules/<slug>.list` | mihomo 规则集（按 text / yaml 转换） |
-| `/tvbox/<slug>.json` | 影视仓 JSON |
+| `/rules/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换） |
+| `/tvbox/<slug>.json` | TVBox 聚合的实时合并结果，或 TVBox 源资源（同 slug 聚合优先） |
+| `/sub/<slug>.yaml` | 订阅聚合的 mihomo 输出 |
+| `/sub/<slug>?target=<格式>` | 订阅聚合的其他格式透传，如 `Stash`、`ClashMeta`、`Egern` |
 | `/raw/<slug>.txt` | 通用文本 |
-| `/sub/<slug>.yaml` | 订阅聚合生成的完整 mihomo 配置 |
 
-仅当资源 / 聚合开启「发布」时可访问；开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。`/sub` 端点还支持 ETag / 304、`Last-Modified` 与 CORS，并在 Sub-Store 暂时不可用时回退到最近一次缓存。
+仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。
+
+TVBox 聚合在部分来源失败时可能返回 `X-SubDeck-Partial: 1`，或回退旧缓存并返回 `X-SubDeck-Cache: stale`；代理规则聚合会带 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
 
 ## 限制
 
-- 单管理员账号，无多用户与权限体系；Sub-Store 界面共用这一个登录状态。
+- 单管理员账号，无多用户与权限体系。
 - SQLite 单实例，适合个人或家庭使用；不支持多副本同时写入。
 - 不支持子路径部署；公开链接始终位于站点根路径下。
-- 订阅聚合以 Sub-Store 的「组合订阅」为单位读取节点；单个订阅需要先在 Sub-Store 中组合后再聚合。
-- Sub-Store 更新频繁，后端官方镜像使用 `latest` 便于跟进；前端固定到已验证的上游提交，升级后建议打开页面确认扩展菜单与功能正常。
+- 订阅聚合直接引用资源配置里的订阅；保存时自动同步内置转换核心中的隐藏内部组合，无需额外维护中间层。
+- 代理规则聚合要求所选资源的 behavior 与聚合输出一致；不一致的资源会被跳过，不会自动转换。
+- TVBox 聚合引用本机 TVBox 源；单个源导入上限 10 MB，合并缓存时间可设为 30–86400 秒。旧版聚合中直接保存的远程源只保留兼容读取，新编辑器不再提供该入口。
+- TVBox 线路依赖的 jar / spider 由来源配置决定，聚合只负责解析相对路径并补齐地址，不检查 jar 是否仍可访问；来源站失效时对应线路会在客户端加载失败。
+- TVBox 不支持 `urls` 多仓嵌套；导入或聚合多仓来源时会给出错误提示。
+- 第三方来源默认每 6 小时自动检查一次，最短 5 分钟、最长 30 天；后台同步只在实例运行期间执行，容器停止期间不会拉取。来源站长期不可用时保留最后一次成功内容。
+- 内置订阅转换核心固定在 Sub-Store 2.44.2；升级需修改构建参数并重新构建镜像，构建时会校验 bundle 哈希。
 - 登录状态依赖同站 Cookie：单入口下天然一致；通过多个子域名访问时需要设置 `COOKIE_DOMAIN` 且各站点使用同一协议。
 
 ## 第三方组件
 
-Sub-Store 管理前端基于 [Sub-Store-Front-End](https://github.com/sub-store-org/Sub-Store-Front-End)（GPL-3.0）构建，后端使用官方 `xream/sub-store` 镜像（AGPL-3.0）。许可证原文、固定提交与构建方式见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`substore-frontend/`](substore-frontend/)。
+订阅转换核心来自 [Sub-Store](https://github.com/sub-store-org/Sub-Store)（AGPL-3.0），以未修改的官方后端 bundle 形式随镜像分发；本仓库不包含 Sub-Store 前端。固定版本、bundle 哈希、许可证原文与对应源码地址见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

@@ -1,8 +1,23 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR } from './paths.js';
 
-export const DB_PATH = path.join(DATA_DIR, 'configdeck.db');
+export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
+const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');
+
+// 旧版使用 configdeck.db。首次升级时迁移到新文件名；先迁移 WAL / SHM，
+// 最后移动主库，确保主库出现时附属文件已经就位。
+if (!fs.existsSync(DB_PATH) && fs.existsSync(LEGACY_DB_PATH)) {
+  for (const suffix of ['-wal', '-shm']) {
+    const from = `${LEGACY_DB_PATH}${suffix}`;
+    if (fs.existsSync(from) && !fs.existsSync(`${DB_PATH}${suffix}`)) {
+      fs.renameSync(from, `${DB_PATH}${suffix}`);
+    }
+  }
+  fs.renameSync(LEGACY_DB_PATH, DB_PATH);
+  console.log('[db] 已将 configdeck.db 迁移为 subdeck.db');
+}
 
 export const db = new DatabaseSync(DB_PATH);
 
@@ -53,7 +68,114 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_aggregates_updated ON aggregates(updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS tvbox_cache (
+    resource_id INTEGER PRIMARY KEY,
+    content     TEXT NOT NULL,
+    cached_at   TEXT NOT NULL,
+    signature   TEXT NOT NULL DEFAULT '',
+    last_error  TEXT,
+    FOREIGN KEY(resource_id) REFERENCES resources(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS aggregate_tvbox_cache (
+    aggregate_id INTEGER PRIMARY KEY,
+    content      TEXT NOT NULL,
+    cached_at    TEXT NOT NULL,
+    signature    TEXT NOT NULL DEFAULT '',
+    last_error   TEXT,
+    FOREIGN KEY(aggregate_id) REFERENCES aggregates(id) ON DELETE CASCADE
+  );
 `);
+
+/* 聚合配置最初只有 Sub-Store 一种类型；新增 kind/config 时保持旧数据默认值。 */
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((item) => item.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('aggregates', 'kind', "TEXT NOT NULL DEFAULT 'substore'");
+ensureColumn('aggregates', 'config', "TEXT NOT NULL DEFAULT '{}'");
+/* 资源的第三方来源链接；只记录来源，导入内容仍保存在 content 中。 */
+ensureColumn('resources', 'source_url', "TEXT NOT NULL DEFAULT ''");
+/* 第三方来源的自动更新配置与最近同步状态。 */
+ensureColumn('resources', 'source_auto_update', 'INTEGER NOT NULL DEFAULT 1');
+ensureColumn('resources', 'source_interval', 'INTEGER NOT NULL DEFAULT 21600');
+ensureColumn('resources', 'source_synced_at', 'TEXT');
+ensureColumn('resources', 'source_checked_at', 'TEXT');
+ensureColumn('resources', 'source_error', "TEXT NOT NULL DEFAULT ''");
+
+/*
+ * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
+ * 1.8 起统一放进 aggregates（kind='tvbox'）。迁移时保留名称、访问密钥、
+ * 发布状态与公开 slug，并把旧缓存复制到新表后再删除旧资源。
+ */
+function migrateLegacyTvboxAggregates() {
+  const rows = db
+    .prepare("SELECT * FROM resources WHERE kind = 'tvbox_aggregate' ORDER BY id")
+    .all();
+  if (!rows.length) return;
+
+  const slugTaken = db.prepare('SELECT id FROM aggregates WHERE slug = ?');
+  const insert = db.prepare(
+    `INSERT INTO aggregates
+      (slug, name, collection, rule_ids, rule_policies, options, access_token,
+       enabled, revision, created_at, updated_at, kind, config)
+     VALUES (?, ?, '', '[]', '{}', '{}', ?, ?, ?, ?, ?, 'tvbox', ?)`
+  );
+  const readCache = db.prepare('SELECT * FROM tvbox_cache WHERE resource_id = ?');
+  const writeCache = db.prepare(
+    `INSERT INTO aggregate_tvbox_cache
+      (aggregate_id, content, cached_at, signature, last_error)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(aggregate_id) DO UPDATE SET
+       content = excluded.content,
+       cached_at = excluded.cached_at,
+       signature = excluded.signature,
+       last_error = excluded.last_error`
+  );
+  const removeResource = db.prepare('DELETE FROM resources WHERE id = ?');
+
+  let migrated = 0;
+  for (const row of rows) {
+    let slug = String(row.slug || 'tvbox').trim() || 'tvbox';
+    let candidate = slug;
+    let index = 2;
+    while (slugTaken.get(candidate)) {
+      candidate = `${slug}-tvbox${index > 2 ? `-${index}` : ''}`;
+      index += 1;
+    }
+    slug = candidate;
+
+    const result = insert.run(
+      slug,
+      row.name,
+      row.access_token || null,
+      row.enabled ? 1 : 0,
+      Number(row.revision) || 1,
+      row.created_at,
+      row.updated_at,
+      row.content || '{}'
+    );
+    const cache = readCache.get(row.id);
+    if (cache) {
+      writeCache.run(
+        result.lastInsertRowid,
+        cache.content,
+        cache.cached_at,
+        cache.signature,
+        cache.last_error || null
+      );
+    }
+    removeResource.run(row.id);
+    migrated += 1;
+  }
+  console.info(`[db] 已把 ${migrated} 个影视仓聚合资源迁移为聚合配置`);
+}
+
+migrateLegacyTvboxAggregates();
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -65,10 +187,6 @@ export function setSetting(key, value) {
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   ).run(key, String(value));
-}
-
-export function deleteSetting(key) {
-  db.prepare('DELETE FROM settings WHERE key = ?').run(key);
 }
 
 export function rowToResource(row) {
@@ -83,6 +201,12 @@ export function rowToResource(row) {
     interval: Number(row.interval),
     description: row.description,
     content: row.content,
+    sourceUrl: row.source_url || '',
+    sourceAutoUpdate: row.source_auto_update === undefined ? true : Boolean(row.source_auto_update),
+    sourceInterval: Number(row.source_interval) || 21600,
+    sourceSyncedAt: row.source_synced_at || '',
+    sourceCheckedAt: row.source_checked_at || '',
+    sourceError: row.source_error || '',
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
     revision: Number(row.revision),
@@ -94,7 +218,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -108,11 +232,14 @@ export function findResourceBySlug(slug) {
 
 export function insertResource(resource) {
   const now = new Date().toISOString();
+  const sourceUrl = resource.sourceUrl || '';
   const result = db
     .prepare(
       `INSERT INTO resources
-        (slug, name, kind, behavior, format, interval, description, content, access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        (slug, name, kind, behavior, format, interval, description, content, source_url,
+         source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
+         access_token, enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -123,6 +250,11 @@ export function insertResource(resource) {
       resource.interval,
       resource.description,
       resource.content,
+      sourceUrl,
+      resource.sourceAutoUpdate === false ? 0 : 1,
+      Number(resource.sourceInterval) || 21600,
+      sourceUrl ? now : null,
+      sourceUrl ? now : null,
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -131,12 +263,19 @@ export function insertResource(resource) {
   return findResourceById(result.lastInsertRowid);
 }
 
-export function updateResource(id, resource) {
+export function updateResource(id, resource, { resetSourceSync = false } = {}) {
   const now = new Date().toISOString();
+  if (resetSourceSync) {
+    db.prepare(
+      `UPDATE resources SET source_synced_at = NULL, source_checked_at = NULL, source_error = ''
+       WHERE id = ?`
+    ).run(Number(id));
+  }
   db.prepare(
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, behavior = ?, format = ?, interval = ?,
-      description = ?, content = ?, access_token = ?, enabled = ?,
+      description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
+      access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -148,6 +287,9 @@ export function updateResource(id, resource) {
     resource.interval,
     resource.description,
     resource.content,
+    resource.sourceUrl || '',
+    resource.sourceAutoUpdate === false ? 0 : 1,
+    Number(resource.sourceInterval) || 21600,
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,
@@ -160,6 +302,79 @@ export function deleteResource(id) {
   return db.prepare('DELETE FROM resources WHERE id = ?').run(Number(id)).changes > 0;
 }
 
-export function countResources() {
-  return Number(db.prepare('SELECT COUNT(*) AS n FROM resources').get().n);
+/* ------------------------------------------------------------------ */
+/* 第三方来源自动更新                                                  */
+/* ------------------------------------------------------------------ */
+
+/** 列出到期的自动更新资源；只取同步所需的元信息，不加载内容。 */
+export function listResourcesDueForSync({ now = Date.now(), limit = 5 } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT id, source_url, source_interval, source_checked_at, created_at
+         FROM resources
+        WHERE source_url <> '' AND source_auto_update = 1 AND enabled = 1`
+    )
+    .all();
+  const due = [];
+  for (const row of rows) {
+    const interval = Math.max(300, Number(row.source_interval) || 21600);
+    const checked = Date.parse(row.source_checked_at || row.created_at || '') || 0;
+    if (now - checked >= interval * 1000) {
+      due.push({ id: Number(row.id), lastCheckedAt: checked });
+    }
+  }
+  due.sort((a, b) => a.lastCheckedAt - b.lastCheckedAt);
+  return due.slice(0, Math.max(1, limit)).map((item) => item.id);
+}
+
+/**
+ * 应用一次成功的来源同步。内容未变化时只刷新检查时间，不增加 revision，
+ * 避免客户端和编辑器因为每次轮询都产生“已更新”。
+ * 返回 { changed, skipped }；skipped 表示同步期间资源被手动修改或删除。
+ */
+export function applyResourceSync(id, expectedRevision, content) {
+  const current = findResourceById(id);
+  if (!current) return { changed: false, skipped: 'deleted' };
+  if (current.revision !== expectedRevision) {
+    return { changed: false, skipped: 'modified' };
+  }
+
+  const now = new Date().toISOString();
+  if (current.content === content) {
+    db.prepare(
+      `UPDATE resources
+          SET source_checked_at = ?, source_synced_at = ?, source_error = ''
+        WHERE id = ?`
+    ).run(now, now, Number(id));
+    return { changed: false, skipped: '' };
+  }
+
+  const result = db
+    .prepare(
+      `UPDATE resources SET
+        content = ?, source_checked_at = ?, source_synced_at = ?, source_error = '',
+        revision = revision + 1, updated_at = ?
+       WHERE id = ? AND revision = ?`
+    )
+    .run(content, now, now, now, Number(id), expectedRevision);
+  if (!result.changes) return { changed: false, skipped: 'modified' };
+  return { changed: true, skipped: '' };
+}
+
+export function markResourceSyncChecked(id) {
+  const now = new Date().toISOString();
+  db.prepare('UPDATE resources SET source_checked_at = ? WHERE id = ?').run(now, Number(id));
+}
+
+export function recordResourceSyncFailure(id, message, expectedRevision = null) {
+  const now = new Date().toISOString();
+  const sql =
+    expectedRevision === null
+      ? 'UPDATE resources SET source_checked_at = ?, source_error = ? WHERE id = ?'
+      : 'UPDATE resources SET source_checked_at = ?, source_error = ? WHERE id = ? AND revision = ?';
+  const params =
+    expectedRevision === null
+      ? [now, String(message || '同步失败').slice(0, 500), Number(id)]
+      : [now, String(message || '同步失败').slice(0, 500), Number(id), expectedRevision];
+  db.prepare(sql).run(...params);
 }

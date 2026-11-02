@@ -1,7 +1,7 @@
 {
-  "name": "configdeck",
-  "version": "1.6.3",
-  "description": "ConfigDeck — 自托管配置工作台：Nikki/mihomo 规则集、影视仓源、Sub-Store 聚合与 AI 助手",
+  "name": "sub-deck",
+  "version": "1.9.8",
+  "description": "Sub-Deck — 自托管配置工作台：代理规则、TVBox 源、Sub-Store 订阅聚合与 AI 助手",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --no-warnings server.js",
-    "dev": "node --no-warnings --watch server.js"
+    "dev": "node --no-warnings --watch server.js",
+    "test": "node --no-warnings --test"
   }
 }

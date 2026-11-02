@@ -1,52 +1,32 @@
+name: sub-deck
+
 services:
-  configdeck:
+  sub-deck:
     build:
       context: .
       args:
-        # 带 ConfigDeck 扩展的 Sub-Store 前端：固定到已验证的上游提交。
-        # 升级时修改 SUBSTORE_FRONTEND_REF 后重新构建，不需要改动上游源码。
-        SUBSTORE_FRONTEND_REPO: ${SUBSTORE_FRONTEND_REPO:-https://github.com/sub-store-org/Sub-Store-Front-End.git}
-        SUBSTORE_FRONTEND_REF: ${SUBSTORE_FRONTEND_REF:-6d13e7e257b52485d6835d1bbdbd1fc3f8270dd2}
-    image: configdeck:latest
-    container_name: configdeck
+        # 内嵌订阅转换核心：固定上游版本，构建时校验 SHA-256。
+        SUBSTORE_VERSION: ${SUBSTORE_VERSION:-2.44.2}
+        SUBSTORE_BUNDLE_SHA256: ${SUBSTORE_BUNDLE_SHA256:-8edbf4b5b47fc68a711790049625df7beac5bd1c8853f52e4d39d8f42dee494a}
+    image: sub-deck:latest
+    container_name: sub-deck
     restart: unless-stopped
     ports:
-      # 单入口：登录保护、工作台与改版 Sub-Store 都在这个端口
+      # 单入口：登录、工作台与订阅管理都在这个端口
       - "${PORT:-8787}:${PORT:-8787}"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       PORT: ${PORT:-8787}
       # 可选：设置后每次启动都会把管理员密码同步为该值（可用于找回密码）
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # ConfigDeck 在容器网络内访问 Sub-Store 后端，不经过公网
-      SUBSTORE_API_URL: http://substore:3000
-      # 带扩展的前端已打包进 ConfigDeck 镜像，由内置静态服务托管
-      SUBSTORE_FRONTEND_DIST: ${SUBSTORE_FRONTEND_DIST:-/app/substore-frontend}
-      SUBSTORE_FRONTEND_PROXY_PORT: ${SUBSTORE_FRONTEND_PROXY_PORT:-3101}
+      # 转换核心在容器内以 127.0.0.1:3100 运行，不占用或暴露额外端口
+      SUBSTORE_EMBEDDED: "true"
+      SUBSTORE_EMBED_PORT: "3100"
+      SUBSTORE_BUNDLE_PATH: /app/substore/sub-store.bundle.cjs
+      SUBSTORE_DATA_DIR: /data/substore
       # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
     volumes:
       - ./data:/data
-    depends_on:
-      - substore
-
-  substore:
-    # 官方镜像，仅使用其后端；可独立更新：
-    #   docker compose pull substore && docker compose up -d substore
-    image: xream/sub-store:latest
-    container_name: configdeck-substore
-    restart: unless-stopped
-    environment:
-      TZ: ${TZ:-Asia/Shanghai}
-      SUB_STORE_DOCKER: "true"
-      SUB_STORE_FRONTEND_PATH: /opt/app/frontend
-      SUB_STORE_DATA_BASE_PATH: /opt/app/data
-      SUB_STORE_BACKEND_API_HOST: 0.0.0.0
-      SUB_STORE_BACKEND_API_PORT: "3000"
-      SUB_STORE_FRONTEND_HOST: 0.0.0.0
-      SUB_STORE_FRONTEND_PORT: "3001"
-    expose:
-      - "3000"
-      - "3001"
-    volumes:
-      - ./substore-data:/opt/app/data
+      # 沿用现有 Sub-Store 数据目录，升级后订阅无需迁移
+      - ./substore-data:/data/substore

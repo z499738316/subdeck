@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-sync-test-'));
+process.env.DATA_DIR = dataDir;
+
+const { applyResourceSync, db, findResourceById, insertResource } = await import('../src/db.js');
+const { syncDueResources } = await import('../src/resource-sync.js');
+const { normalizeResourceInput } = await import('../src/resources.js');
+
+const originalFetch = globalThis.fetch;
+test.after(() => {
+  globalThis.fetch = originalFetch;
+  try {
+    db.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+function textResponse(value) {
+  return new Response(value, {
+    status: 200,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  });
+}
+
+function makeResource(overrides = {}) {
+  return insertResource({
+    slug: `remote-${Math.random().toString(36).slice(2, 8)}`,
+    name: '远程资源',
+    kind: 'raw',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: 'old content\n',
+    sourceUrl: 'https://1.1.1.1/config.txt',
+    sourceAutoUpdate: true,
+    sourceInterval: 300,
+    accessToken: '',
+    enabled: true,
+    ...overrides,
+  });
+}
+
+function makeDue(resource) {
+  const old = new Date(Date.now() - 3600 * 1000).toISOString();
+  db.prepare('UPDATE resources SET source_checked_at = ? WHERE id = ?').run(old, resource.id);
+}
+
+test('到期后自动拉取来源并更新内容', async () => {
+  const resource = makeResource();
+  makeDue(resource);
+  globalThis.fetch = async () => textResponse('new content\n');
+
+  const stats = await syncDueResources();
+  assert.equal(stats.updated, 1);
+  assert.equal(stats.checked, 1);
+
+  const updated = findResourceById(resource.id);
+  assert.equal(updated.content, 'new content\n');
+  assert.equal(updated.revision, resource.revision + 1);
+  assert.equal(updated.sourceError, '');
+  assert.ok(updated.sourceSyncedAt);
+
+  // 刚检查过，未到间隔不会再次拉取。
+  let fetched = 0;
+  globalThis.fetch = async () => {
+    fetched += 1;
+    return textResponse('ignored');
+  };
+  const again = await syncDueResources();
+  assert.equal(again.checked, 0);
+  assert.equal(fetched, 0);
+});
+
+test('来源内容没有变化时不增加 revision', async () => {
+  const resource = makeResource({ content: 'same\n' });
+  makeDue(resource);
+  globalThis.fetch = async () => textResponse('same\n');
+
+  const stats = await syncDueResources();
+  assert.equal(stats.unchanged, 1);
+
+  const updated = findResourceById(resource.id);
+  assert.equal(updated.content, 'same\n');
+  assert.equal(updated.revision, resource.revision);
+  assert.ok(updated.sourceSyncedAt);
+});
+
+test('拉取失败时保留旧内容并记录错误', async () => {
+  const resource = makeResource();
+  makeDue(resource);
+  globalThis.fetch = async () => new Response('offline', { status: 503 });
+
+  const stats = await syncDueResources();
+  assert.equal(stats.failed, 1);
+
+  const updated = findResourceById(resource.id);
+  assert.equal(updated.content, 'old content\n');
+  assert.equal(updated.revision, resource.revision);
+  assert.match(updated.sourceError, /HTTP 503/);
+  assert.ok(updated.sourceCheckedAt);
+});
+
+test('同步期间资源被手动修改时跳过本次更新', () => {
+  const resource = makeResource();
+  const applied = applyResourceSync(resource.id, resource.revision - 1, 'stale\n');
+  assert.deepEqual(applied, { changed: false, skipped: 'modified' });
+  assert.equal(findResourceById(resource.id).content, 'old content\n');
+});
+
+test('自动更新配置会归一化并保存', () => {
+  const normalized = normalizeResourceInput({
+    name: '来源资源',
+    slug: 'source-settings',
+    kind: 'raw',
+    sourceUrl: 'https://1.1.1.1/a.txt',
+    sourceAutoUpdate: false,
+    sourceInterval: 60,
+    content: 'x',
+  });
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.value.sourceAutoUpdate, false);
+  assert.equal(normalized.value.sourceInterval, 300);
+
+  const created = insertResource(normalized.value);
+  assert.equal(created.sourceAutoUpdate, false);
+  assert.equal(created.sourceInterval, 300);
+});
