@@ -1,6 +1,7 @@
 import {
   db,
   findResourceById,
+  isSubscriptionEnabled,
 } from './db.js';
 import { HttpError } from './errors.js';
 import {
@@ -276,6 +277,7 @@ export function rowToAggregate(row) {
     },
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
+    hidden: Boolean(row.hidden),
     revision: Number(row.revision),
     cachedContent: row.cached_content || '',
     cachedAt: row.cached_at || '',
@@ -354,7 +356,7 @@ export function serializeAggregate(aggregate) {
 
 export function listAggregates() {
   return db
-    .prepare('SELECT * FROM aggregates ORDER BY updated_at DESC, id DESC')
+    .prepare('SELECT * FROM aggregates WHERE hidden = 0 ORDER BY updated_at DESC, id DESC')
     .all()
     .map(rowToAggregate);
 }
@@ -414,6 +416,8 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   const enabled =
     input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
   const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  const hidden =
+    input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden);
   const collectionInput = String(input.collection ?? existing?.collection ?? '').trim();
   const subscriptions = readSubscriptionNames(
     input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
@@ -572,6 +576,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       options,
       accessToken,
       enabled,
+      hidden,
     },
   };
 }
@@ -618,11 +623,15 @@ function pushGroup(lines, name, type, proxies, extra = []) {
 }
 
 async function resolveAggregateCollection(aggregate) {
-  const subscriptions = aggregateSubscriptionNames(aggregate);
+  const all = aggregateSubscriptionNames(aggregate);
+  const subscriptions = all.filter(isSubscriptionEnabled);
   if (subscriptions.length) {
     const name = aggregateCollectionName(aggregate.id);
     await ensureAggregateCollection(name, subscriptions, { displayName: aggregate.name || '' });
     return name;
+  }
+  if (all.length) {
+    throw new HttpError(503, `订阅聚合「${aggregate.name}」中的订阅均已停用`);
   }
   if (aggregate.collection) return aggregate.collection;
   throw new HttpError(400, '请至少选择一个订阅');
@@ -958,8 +967,8 @@ export function insertAggregate(value) {
     .prepare(
       `INSERT INTO aggregates
         (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-         access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+         access_token, enabled, hidden, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       value.slug,
@@ -972,6 +981,7 @@ export function insertAggregate(value) {
       JSON.stringify(value.config || {}),
       value.accessToken || null,
       value.enabled ? 1 : 0,
+      value.hidden ? 1 : 0,
       now,
       now
     );
@@ -983,8 +993,8 @@ export function updateAggregate(id, value) {
   db.prepare(
     `UPDATE aggregates SET
       slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?,
-      options = ?, config = ?, access_token = ?, enabled = ?, revision = revision + 1,
-      cached_content = NULL, cached_at = NULL, updated_at = ?
+      options = ?, config = ?, access_token = ?, enabled = ?, hidden = ?,
+      revision = revision + 1, cached_content = NULL, cached_at = NULL, updated_at = ?
      WHERE id = ?`
   ).run(
     value.slug,
@@ -997,6 +1007,7 @@ export function updateAggregate(id, value) {
     JSON.stringify(value.config || {}),
     value.accessToken || null,
     value.enabled ? 1 : 0,
+    value.hidden ? 1 : 0,
     now,
     Number(id)
   );

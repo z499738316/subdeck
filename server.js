@@ -74,6 +74,7 @@ import {
   createSubscription,
   updateSubscription,
   deleteSubscription,
+  setSubscriptionEnabled,
   previewSubscription,
   listCollectionSummaries,
   aggregateCollectionName,
@@ -91,7 +92,7 @@ import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
 import { safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.9.11';
+const VERSION = '1.9.12';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -675,6 +676,16 @@ async function handleDeleteSubStoreSubscription(req, res, { params }) {
   sendJson(res, 200, { ok: true });
 }
 
+async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
+  const body = await readJson(req);
+  if (typeof body.enabled !== 'boolean') {
+    throw new HttpError(400, '启用状态必须是布尔值');
+  }
+  sendJson(res, 200, {
+    subscription: await setSubscriptionEnabled(decodeName(params[0]), body.enabled),
+  });
+}
+
 async function handlePreviewSubStoreSubscription(req, res) {
   const body = await readJson(req);
   sendJson(res, 200, await previewSubscription(body));
@@ -727,6 +738,12 @@ const apiRoutes = [
     path: '/api/substore/subscriptions/preview',
     auth: true,
     handler: handlePreviewSubStoreSubscription,
+  },
+  {
+    method: 'PATCH',
+    path: /^\/api\/substore\/subscriptions\/(.+)\/enabled$/,
+    auth: true,
+    handler: handleSetSubStoreSubscriptionEnabled,
   },
   {
     method: 'GET',
@@ -840,6 +857,10 @@ async function sendAggregateContent(req, res, aggregate, format, query) {
     sendPublicContent(req, res, result.content, format.contentType, headers);
   } catch (err) {
     console.error(`[aggregate] 「${aggregate.name}」格式 ${format.id} 生成失败:`, err.message);
+    if (err.status === 503) {
+      sendText(res, 503, 'All Subscriptions Disabled');
+      return;
+    }
     sendText(res, 502, 'Format Unavailable');
   }
 }

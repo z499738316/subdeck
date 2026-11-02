@@ -1,4 +1,11 @@
 import { HttpError } from './errors.js';
+import {
+  db,
+  deleteSubscriptionState,
+  listSubscriptionStates,
+  renameSubscriptionState,
+  setSubscriptionEnabled as persistSubscriptionEnabled,
+} from './db.js';
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅引擎连接                                                    */
@@ -232,16 +239,104 @@ function hostOf(url) {
   }
 }
 
+/** 单订阅链接复用隐藏聚合存储，这里按订阅名汇总给列表接口使用。 */
+function hiddenSubscriptionLinks() {
+  const rows = db
+    .prepare(
+      `SELECT id, name, slug, config, access_token, enabled
+         FROM aggregates
+        WHERE kind = 'substore' AND hidden = 1`
+    )
+    .all();
+  const links = new Map();
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const names = Array.isArray(config?.subscriptions)
+      ? config.subscriptions.map(String)
+      : [];
+    if (names.length !== 1) continue;
+    links.set(names[0], {
+      id: Number(row.id),
+      kind: 'substore',
+      name: row.name,
+      slug: row.slug,
+      accessToken: row.access_token || '',
+      enabled: Boolean(row.enabled),
+      hidden: true,
+      publicPath: `/sub/${row.slug}.yaml`,
+    });
+  }
+  return links;
+}
+
+function updateHiddenLinkSubscriptionName(oldName, newName) {
+  const from = String(oldName);
+  const to = String(newName);
+  if (!from || !to || from === to) return;
+  const rows = db
+    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
+    .all();
+  const update = db.prepare('UPDATE aggregates SET config = ? WHERE id = ?');
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+    if (names.length !== 1 || names[0] !== from) continue;
+    update.run(JSON.stringify({ ...config, subscriptions: [to] }), row.id);
+  }
+}
+
+async function deleteHiddenLinkAggregates(name) {
+  const target = String(name);
+  const rows = db
+    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
+    .all();
+  const remove = db.prepare('DELETE FROM aggregates WHERE id = ?');
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+    if (!names.includes(target)) continue;
+    remove.run(row.id);
+    // 集合只是生成链接时的内部缓存；清理失败不影响订阅删除本身。
+    try {
+      await deleteAggregateCollection(aggregateCollectionName(row.id));
+    } catch (err) {
+      console.warn(`[substore] 清理隐藏订阅链接集合失败：${err.message}`);
+    }
+  }
+}
+
 export async function listSubscriptions() {
   const data = parseList(await request('/api/subs'), '订阅');
+  const states = listSubscriptionStates();
+  const links = hiddenSubscriptionLinks();
   return data
-    .map((item) => ({
-      name: String(item?.name || '').trim(),
-      displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
-      remark: String(item?.remark || '').trim(),
-      source: item?.source === 'local' ? 'local' : 'remote',
-      tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
-    }))
+    .map((item) => {
+      const name = String(item?.name || '').trim();
+      return {
+        name,
+        displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+        remark: String(item?.remark || '').trim(),
+        source: item?.source === 'local' ? 'local' : 'remote',
+        tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
+        enabled: states.get(name) !== false,
+        link: links.get(name) || null,
+      };
+    })
     .filter((item) => item.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
@@ -251,11 +346,14 @@ export async function listSubscriptions() {
  */
 export async function listSubscriptionSummaries() {
   const data = parseList(await request('/api/subs'), '订阅');
+  const states = listSubscriptionStates();
+  const links = hiddenSubscriptionLinks();
   return data
     .map((item) => {
       const source = item?.source === 'local' ? 'local' : 'remote';
+      const name = String(item?.name || '').trim();
       return {
-        name: String(item?.name || '').trim(),
+        name,
         displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
         remark: String(item?.remark || '').trim(),
         source,
@@ -267,6 +365,8 @@ export async function listSubscriptionSummaries() {
           ? item.mergeSources
           : '',
         processCount: Array.isArray(item?.process) ? item.process.length : 0,
+        enabled: states.get(name) !== false,
+        link: links.get(name) || null,
       };
     })
     .filter((item) => item.name)
@@ -309,12 +409,29 @@ export async function updateSubscription(name, input) {
     { method: 'PATCH', body },
     '订阅'
   );
+  if (body.name && body.name !== key) {
+    renameSubscriptionState(key, body.name);
+    updateHiddenLinkSubscriptionName(key, body.name);
+  }
   return data && typeof data === 'object' ? data : body;
 }
 
 export async function deleteSubscription(name) {
   const key = readName(name, '订阅名称');
   await requestJson(`/api/sub/${encodeURIComponent(key)}`, { method: 'DELETE' }, '订阅');
+  deleteSubscriptionState(key);
+  await deleteHiddenLinkAggregates(key);
+}
+
+/** 停用/启用订阅；停用后该订阅不参与任何聚合输出。 */
+export async function setSubscriptionEnabled(name, enabled) {
+  const key = readName(name, '订阅名称');
+  if (!(await subscriptionNames()).has(key)) {
+    throw new HttpError(404, `订阅「${key}」不存在`);
+  }
+  const next = Boolean(enabled);
+  persistSubscriptionEnabled(key, next);
+  return { name: key, enabled: next };
 }
 
 export async function previewSubscription(input) {

@@ -4427,21 +4427,6 @@ html.ai-open body {
   box-shadow: none;
 }
 
-.status-btn.readonly {
-  cursor: default;
-}
-
-.status-btn.readonly:hover {
-  border-color: transparent;
-  background: transparent;
-}
-
-.status-btn.readonly.off:hover {
-  border-color: transparent;
-  background: transparent;
-  color: var(--dim);
-}
-
 .kind-option:disabled {
   opacity: 0.48;
   cursor: not-allowed;

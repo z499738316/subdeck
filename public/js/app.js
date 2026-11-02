@@ -151,7 +151,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.9.11';
+let version = '1.9.12';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -302,7 +302,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.9.11' };
+    state.me = { authenticated: false, initialized: true, version: '1.9.12' };
   }
   version = state.me.version || version;
 
@@ -617,8 +617,17 @@ async function loadSubstoreLists(force = false) {
   state.substoreError = '';
   substoreLoadPromise = (async () => {
     try {
-      const subscriptions = await api.subscriptions();
+      const [subscriptions, aggregates] = await Promise.all([
+        api.subscriptions(),
+        api.aggregates().catch(() => null),
+      ]);
       state.subscriptions = Array.isArray(subscriptions.items) ? subscriptions.items : [];
+      if (aggregates) {
+        state.aggregates = aggregates.items || [];
+        state.aggregateFormats = Array.isArray(aggregates.formats)
+          ? aggregates.formats
+          : state.aggregateFormats;
+      }
       state.substoreLoaded = true;
     } catch (err) {
       if (err.status === 401) {
@@ -934,10 +943,8 @@ async function renderList(page) {
     if (isAll()) {
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
-        <button type="button" class="btn ghost" id="list-create-sub">${icon('plus', 16)}<span>新建订阅</span></button>
         <button type="button" class="btn primary" id="create-btn">${icon('plus', 16)}<span>新建资源</span></button>`;
       actionsEl.querySelector('#ai-new-btn').addEventListener('click', openAiCreate);
-      actionsEl.querySelector('#list-create-sub').addEventListener('click', createSubscription);
       actionsEl.querySelector('#create-btn').addEventListener('click', openCreate);
       return;
     }
@@ -1134,6 +1141,15 @@ async function renderList(page) {
       event.stopPropagation();
       const item = state.subscriptions.find((sub) => sub.name === subLinkBtn.dataset.subLink);
       if (item) copySubscriptionLink(item, subLinkBtn);
+      return;
+    }
+    const subToggleBtn = event.target.closest('[data-toggle-subscription]');
+    if (subToggleBtn) {
+      event.stopPropagation();
+      const item = state.subscriptions.find(
+        (sub) => sub.name === subToggleBtn.dataset.toggleSubscription
+      );
+      if (item) toggleSubscriptionEnabled(item, subToggleBtn);
       return;
     }
     if (event.target.closest('[data-sub-empty-create]')) {
@@ -2854,7 +2870,12 @@ function openAggregateModal(existing, overview) {
     const items = subscriptions.map((item) => ({
       name: item.name,
       label: item.displayName || item.name,
-      detail: [item.name, item.host, ...(Array.isArray(item.tag) ? item.tag : [])]
+      detail: [
+        item.enabled === false ? '已停用' : '',
+        item.name,
+        item.host,
+        ...(Array.isArray(item.tag) ? item.tag : []),
+      ]
         .filter(Boolean)
         .join(' · '),
       missing: false,
@@ -3375,26 +3396,34 @@ function subscriptionAggregates(name) {
 }
 
 function subscriptionPublishState(item) {
+  if (item.enabled === false) {
+    return {
+      on: false,
+      label: '已停用',
+      title: '订阅已停用，不参与任何聚合；点击启用',
+    };
+  }
   const linked = subscriptionAggregates(item.name);
-  if (!linked.length) {
+  const link = item.link || null;
+  if (!linked.length && !link) {
     return {
       on: false,
       label: '未发布',
       title: '尚未被任何订阅聚合引用，点击卡片右上角的链接按钮可创建公开链接',
     };
   }
-  const active = linked.filter((aggregate) => aggregate.enabled);
-  if (active.length) {
+  const active = linked.filter((aggregate) => aggregate.enabled).length + (link?.enabled ? 1 : 0);
+  if (active) {
     return {
       on: true,
       label: '已发布',
-      title: `被 ${active.length} 个已启用的订阅聚合引用`,
+      title: `共有 ${active} 个可用的发布链接${link ? '（含该订阅的独立链接）' : ''}；点击停用后不参与任何聚合`,
     };
   }
   return {
     on: false,
-    label: '已停用',
-    title: '引用该订阅的聚合均已停用，公开链接暂时返回 404',
+    label: '未发布',
+    title: '引用该订阅的链接均已停用；点击停用后不参与任何聚合',
   };
 }
 
@@ -3430,9 +3459,9 @@ function subscriptionCardHtml(item) {
         }
       </div>
       <div class="card-foot">
-        <span class="status-btn readonly ${publish.on ? '' : 'off'}" title="${escapeHtml(publish.title)}" aria-label="${escapeHtml(publish.label)}">
+        <button type="button" class="status-btn ${publish.on ? '' : 'off'}" data-toggle-subscription="${escapeHtml(item.name)}" title="${escapeHtml(publish.title)}">
           <i></i>${publish.label}
-        </span>
+        </button>
         <span class="card-badges">
           ${sourceBadge}
           ${item.tag.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`).join('')}
@@ -3442,33 +3471,49 @@ function subscriptionCardHtml(item) {
     </article>`;
 }
 
-function subscriptionLinkAggregate(name) {
-  return (
-    state.aggregates.find((aggregate) => {
-      const members = Array.isArray(aggregate.subscriptions) ? aggregate.subscriptions : [];
-      return (
-        aggregate.kind === 'substore' &&
-        members.length === 1 &&
-        members[0] === name
-      );
-    }) || null
-  );
-}
-
 function subscriptionLinkName(item) {
   const title = String(item.displayName || item.name || '订阅').trim() || '订阅';
   const suffix = ' · 订阅链接';
   return `${title.slice(0, 80 - suffix.length)}${suffix}`;
 }
 
+async function toggleSubscriptionEnabled(item, button) {
+  const current = item.enabled !== false;
+  if (button) button.disabled = true;
+  try {
+    const result = await api.setSubscriptionEnabled(item.name, { enabled: !current });
+    const updated = result?.subscription;
+    if (updated) {
+      const index = state.subscriptions.findIndex((sub) => sub.name === item.name);
+      if (index >= 0) {
+        state.subscriptions[index] = { ...state.subscriptions[index], ...updated };
+      }
+    }
+    const enabled = updated ? updated.enabled !== false : !current;
+    toast(
+      enabled ? '订阅已启用' : '订阅已停用，将不再参与任何聚合',
+      'success'
+    );
+    render();
+  } catch (err) {
+    if (err.status === 401) return handleSessionExpired();
+    toast(err.message || '切换订阅状态失败', 'error');
+  } finally {
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
 /**
- * 订阅卡片上的链接按钮：复用只包含该订阅的聚合；没有时自动创建一个，
- * 然后打开与聚合卡片一致的格式选择面板。
+ * 订阅卡片上的链接按钮：使用该订阅的隐藏独立链接；没有时自动创建一个。
+ * 隐藏链接不出现在聚合配置列表里，但公开地址与原聚合链接完全一致。
  */
 async function copySubscriptionLink(item, button) {
-  const linked = subscriptionLinkAggregate(item.name);
-  if (linked) {
-    openAggregateFormats(linked);
+  if (item.enabled === false) {
+    toast('订阅已停用，请先启用后再创建公开链接', 'warn', 4200);
+    return;
+  }
+  if (item.link) {
+    openAggregateFormats(item.link);
     return;
   }
 
@@ -3486,6 +3531,7 @@ async function copySubscriptionLink(item, button) {
           subscriptions: [item.name],
           accessToken: '',
           enabled: true,
+          hidden: true,
         });
         created = result.aggregate;
         break;
@@ -3499,9 +3545,11 @@ async function copySubscriptionLink(item, button) {
     }
     if (!created) throw new Error('创建订阅链接失败，请重试');
 
-    syncAggregateToState(created);
+    // 隐藏链接只记录在订阅本身上，不加入聚合配置列表。
+    item.link = created;
     toast('已创建该订阅的独立链接', 'success');
-    openAggregateFormats(created);
+    render();
+    openAggregateFormats(item.link);
   } catch (err) {
     if (err.status === 401) return handleSessionExpired();
     toast(err.message || '创建订阅链接失败', 'error', 5200);

@@ -92,6 +92,11 @@ export const api = {
     request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
       method: 'DELETE',
     }),
+  setSubscriptionEnabled: (name, data) =>
+    request(`/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`, {
+      method: 'PATCH',
+      body: data,
+    }),
   previewSubscription: (data) =>
     request('/api/substore/subscriptions/preview', { method: 'POST', body: data }),
 

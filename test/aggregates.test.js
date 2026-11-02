@@ -12,7 +12,9 @@ const {
   aggregateSubscriptionNames,
   buildRulesAggregateContent,
   findAggregateById,
+  findAggregateBySlug,
   insertAggregate,
+  listAggregates,
   normalizeAggregateInput,
   serializeAggregate,
 } = await import('../src/aggregates.js');
@@ -151,6 +153,26 @@ test('normalizeAggregateInput 校验三种聚合类型', () => {
     ruleIds: [],
   });
   assert.match(noRule.errors.join('\n'), /至少选择一个代理规则资源/);
+});
+
+test('隐藏聚合不出现在聚合列表，但公开 slug 仍可解析', () => {
+  const normalized = normalizeAggregateInput({
+    name: '某订阅 · 订阅链接',
+    slug: 'hidden-sub',
+    kind: 'substore',
+    subscriptions: ['某订阅'],
+    hidden: true,
+  });
+  assert.deepEqual(normalized.errors, []);
+  const hidden = insertAggregate(normalized.value);
+  assert.equal(hidden.hidden, true);
+
+  assert.ok(!listAggregates().some((item) => item.id === hidden.id));
+  assert.equal(findAggregateBySlug('hidden-sub')?.id, hidden.id);
+
+  // 编辑已有隐藏聚合时未显式传入 hidden，不会把它变回可见。
+  const updated = normalizeAggregateInput({ name: '改个名字' }, hidden);
+  assert.equal(updated.value.hidden, true);
 });
 
 test('更新聚合时忽略传入的 kind，类型创建后不可变更', () => {

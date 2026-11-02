@@ -86,6 +86,16 @@ db.exec(`
     last_error   TEXT,
     FOREIGN KEY(aggregate_id) REFERENCES aggregates(id) ON DELETE CASCADE
   );
+
+  /*
+   * 订阅本身由 Sub-Store 管理，没有启停字段。这里单独记录 Sub-Deck 侧的
+   * 订阅启停状态：停用后不参与任何订阅聚合，配置成员关系保持不变。
+   */
+  CREATE TABLE IF NOT EXISTS subscription_states (
+    name       TEXT PRIMARY KEY,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 /* 聚合配置最初只有 Sub-Store 一种类型；新增 kind/config 时保持旧数据默认值。 */
@@ -98,6 +108,8 @@ function ensureColumn(table, column, definition) {
 
 ensureColumn('aggregates', 'kind', "TEXT NOT NULL DEFAULT 'substore'");
 ensureColumn('aggregates', 'config', "TEXT NOT NULL DEFAULT '{}'");
+/* 订阅卡片生成的单订阅链接复用聚合存储，但不在聚合配置列表中展示。 */
+ensureColumn('aggregates', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 /* 资源的第三方来源链接；只记录来源，导入内容仍保存在 content 中。 */
 ensureColumn('resources', 'source_url', "TEXT NOT NULL DEFAULT ''");
 /* 第三方来源的自动更新配置与最近同步状态。 */
@@ -177,9 +189,88 @@ function migrateLegacyTvboxAggregates() {
 
 migrateLegacyTvboxAggregates();
 
+/*
+ * 1.9.10/1.9.11 的订阅卡片链接按钮会自动创建「订阅名 · 订阅链接」聚合。
+ * 这些记录现在改为隐藏的单订阅链接，不再出现在聚合配置列表里；保留原
+ * slug 以确保已经分发出去的公开链接继续可用。
+ */
+function migrateAutoSubscriptionLinks() {
+  const rows = db
+    .prepare(
+      `SELECT id, config FROM aggregates
+        WHERE kind = 'substore' AND hidden = 0 AND name LIKE '% · 订阅链接'`
+    )
+    .all();
+  const hide = db.prepare('UPDATE aggregates SET hidden = 1 WHERE id = ?');
+  let migrated = 0;
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const subscriptions = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+    if (subscriptions.length !== 1) continue;
+    hide.run(row.id);
+    migrated += 1;
+  }
+  if (migrated) {
+    console.info(`[db] 已将 ${migrated} 个自动订阅链接标记为隐藏聚合`);
+  }
+}
+
+migrateAutoSubscriptionLinks();
+
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : fallback;
+}
+
+/* ------------------------------------------------------------------ */
+/* 订阅启停状态                                                        */
+/* ------------------------------------------------------------------ */
+
+/** 返回 name -> enabled 映射；没有记录的订阅默认启用。 */
+export function listSubscriptionStates() {
+  const rows = db.prepare('SELECT name, enabled FROM subscription_states').all();
+  return new Map(rows.map((row) => [row.name, Boolean(row.enabled)]));
+}
+
+export function isSubscriptionEnabled(name) {
+  const row = db
+    .prepare('SELECT enabled FROM subscription_states WHERE name = ?')
+    .get(String(name));
+  return row ? Boolean(row.enabled) : true;
+}
+
+export function setSubscriptionEnabled(name, enabled) {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO subscription_states (name, enabled, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET
+       enabled = excluded.enabled,
+       updated_at = excluded.updated_at`
+  ).run(String(name), enabled ? 1 : 0, now);
+}
+
+export function deleteSubscriptionState(name) {
+  db.prepare('DELETE FROM subscription_states WHERE name = ?').run(String(name));
+}
+
+export function renameSubscriptionState(oldName, newName) {
+  const from = String(oldName);
+  const to = String(newName);
+  if (!from || !to || from === to) return;
+  const row = db
+    .prepare('SELECT enabled FROM subscription_states WHERE name = ?')
+    .get(from);
+  if (!row) return;
+  deleteSubscriptionState(to);
+  db.prepare(
+    'UPDATE subscription_states SET name = ?, updated_at = ? WHERE name = ?'
+  ).run(to, new Date().toISOString(), from);
 }
 
 export function setSetting(key, value) {
