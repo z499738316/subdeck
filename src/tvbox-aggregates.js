@@ -2,20 +2,26 @@ import { db, findResourceById } from './db.js';
 import { sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
 import {
-  buildTvboxConfig,
+  isTvboxMultiRepo,
+  normalizeTvboxMultiRepoUrls,
   normalizeTvboxSpec,
+  parseTvboxJson,
   parseTvboxSpecContent,
+  validateTvboxConfig,
 } from './tvbox.js';
 
 /**
  * TVBox 聚合缓存。
  *
- * 公开链接只对应 aggregates 表中的一条 kind='tvbox' 配置；源的增删改都只
- * 改动这条聚合的 config，因此客户端使用的 URL 始终保持不变。
+ * 聚合输出的是多仓索引（urls），不是合并后的线路配置。每个 urls 项都是
+ * 一个可被 TVBox 客户端直接拉取的 TVBox 单资源地址：
+ *  - 多仓型 TVBox 源展开其中的 urls；
+ *  - 单配置 TVBox 源使用 Sub-Deck 自己的公开地址；
+ *  - 旧版聚合里保存的远程地址也会原样输出，保证升级后链接不失效。
  *
  * 缓存分两层：
- *  - 内存：按 spec 签名和 TTL 命中，避免热点请求反复拉取远端；
- *  - SQLite：服务重启后仍可立即返回上一次成功结果，并在上游全部失败时兜底。
+ *  - 内存：按 spec 签名和 TTL 命中；
+ *  - SQLite：服务重启后仍可立即返回上一次成功结果。
  */
 const memory = new Map();
 const inflight = new Map();
@@ -25,8 +31,7 @@ function parseAggregateSpec(aggregate) {
   if (typeof raw === 'string') {
     return parseTvboxSpecContent(raw);
   }
-  const parsed = normalizeTvboxSpec(raw);
-  return parsed;
+  return normalizeTvboxSpec(raw);
 }
 
 /** 只读取 revision，避免这里反向依赖 aggregates.js 形成循环导入。 */
@@ -79,11 +84,12 @@ function customResourceSignature(spec) {
   });
 }
 
-function cacheSignature(spec) {
+function cacheSignature(spec, publicBaseUrl) {
   return sha1(
     JSON.stringify({
       spec: spec.value,
       customResources: customResourceSignature(spec.value),
+      publicBaseUrl: String(publicBaseUrl || '').replace(/\/+$/, ''),
     })
   );
 }
@@ -92,10 +98,6 @@ function cacheIsFresh(row, signature, ttlMs) {
   if (!row || !row.content || row.signature !== signature) return false;
   const at = Date.parse(row.cached_at);
   return Number.isFinite(at) && Date.now() - at < ttlMs;
-}
-
-function errorSummary(sourceErrors) {
-  return sourceErrors.map((error) => `${error.name}: ${error.message}`).join('；').slice(0, 1000);
 }
 
 function staleEntry(row, signature, warnings, sourceErrors) {
@@ -110,11 +112,276 @@ function staleEntry(row, signature, warnings, sourceErrors) {
   };
 }
 
+function publicResourceUrl(resource, publicBaseUrl) {
+  const base = String(publicBaseUrl || '').replace(/\/+$/, '');
+  const path = `/tvbox/${encodeURIComponent(resource.slug)}.json`;
+  const url = base ? `${base}${path}` : path;
+  if (!resource.accessToken) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(resource.accessToken)}`;
+}
+
+function normalizeEntryUrl(rawUrl, name) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new Error(`「${name}」的地址不合法`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`「${name}」只支持 http/https 地址`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`「${name}」的地址不能包含账号密码`);
+  }
+  parsed.hash = '';
+  return parsed.href;
+}
+
 /**
- * 生成公开链接的内容。成功构建会写入缓存；上游部分失败时优先返回同
- * spec 的上一次成功结果，避免客户端突然拿到残缺配置。
+ * 生成 TVBox 多仓索引。只读取本地资源，不访问任何上游地址。
+ *
+ * @returns {{ config: { urls: Array<{ name: string, url: string }> }, entries: Array<object>, stats: object, warnings: string[], sourceErrors: object[], sources: object[] }}
  */
-export async function buildTvboxAggregateBody(aggregate, { force = false } = {}) {
+export function buildTvboxIndex(spec, { resolveResource, publicBaseUrl = '' } = {}) {
+  const normalized = normalizeTvboxSpec(spec);
+  if (normalized.errors.length) {
+    throw new HttpError(400, normalized.errors[0], {
+      errors: normalized.errors,
+      warnings: normalized.warnings,
+    });
+  }
+
+  const value = normalized.value;
+  const warnings = [...normalized.warnings];
+  const sourceErrors = [];
+  const entries = [];
+  const sources = [];
+  const seenUrls = new Set();
+  let selectedResources = 0;
+  let enabledResources = 0;
+  let singleResources = 0;
+  let multiRepoResources = 0;
+  let multiRepoChildren = 0;
+
+  const addEntry = (name, rawUrl, meta = {}) => {
+    const safeName = String(name || '').trim().slice(0, 80) || 'TVBox 源';
+    let url;
+    try {
+      url = normalizeEntryUrl(rawUrl, safeName);
+    } catch (err) {
+      sourceErrors.push({ name: safeName, message: err.message });
+      return false;
+    }
+    if (seenUrls.has(url)) {
+      warnings.push(`「${safeName}」与前面的地址重复，已跳过：${url}`);
+      return false;
+    }
+    seenUrls.add(url);
+    entries.push({ name: safeName, url, ...meta });
+    return true;
+  };
+
+  for (const id of value.customResourceIds) {
+    selectedResources += 1;
+    if (typeof resolveResource !== 'function') {
+      sourceErrors.push({ name: `TVBox 源 #${id}`, message: '当前环境无法读取本地资源' });
+      continue;
+    }
+
+    let resource;
+    try {
+      resource = resolveResource(id);
+    } catch (err) {
+      sourceErrors.push({
+        name: `TVBox 源 #${id}`,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      continue;
+    }
+    if (!resource) {
+      sourceErrors.push({ name: `TVBox 源 #${id}`, message: '资源不存在' });
+      continue;
+    }
+    if (resource.kind !== 'tvbox_json') {
+      sourceErrors.push({ name: resource.name, message: '引用的资源不是 TVBox 源' });
+      continue;
+    }
+    if (!resource.enabled) {
+      warnings.push(`「${resource.name}」已停用，已跳过`);
+      sources.push({
+        name: resource.name,
+        kind: 'resource',
+        enabled: false,
+        multiRepo: false,
+        urls: 0,
+        bytes: Buffer.byteLength(resource.content || '', 'utf8'),
+      });
+      continue;
+    }
+
+    enabledResources += 1;
+    let parsed;
+    try {
+      parsed = parseTvboxJson(resource.content, `TVBox 源「${resource.name}」`);
+    } catch (err) {
+      sourceErrors.push({
+        name: resource.name,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      continue;
+    }
+
+    const bytes = Buffer.byteLength(resource.content || '', 'utf8');
+    if (isTvboxMultiRepo(parsed)) {
+      multiRepoResources += 1;
+      const childWarnings = [];
+      const children = normalizeTvboxMultiRepoUrls(parsed.urls, {
+        baseUrl: resource.sourceUrl || '',
+        label: `TVBox 源「${resource.name}」`,
+        warnings: childWarnings,
+      });
+      warnings.push(...childWarnings);
+
+      let added = 0;
+      for (const child of children) {
+        if (
+          addEntry(child.name, child.url, {
+            kind: 'resource',
+            resourceId: resource.id,
+            resourceName: resource.name,
+            multiRepo: true,
+          })
+        ) {
+          added += 1;
+        }
+      }
+      multiRepoChildren += added;
+      if (!added) {
+        sourceErrors.push({
+          name: resource.name,
+          message: '多仓中没有可用的单资源地址',
+        });
+      }
+      sources.push({
+        name: resource.name,
+        kind: 'resource',
+        enabled: true,
+        multiRepo: true,
+        urls: added,
+        bytes,
+      });
+      continue;
+    }
+
+    try {
+      validateTvboxConfig(parsed, `TVBox 源「${resource.name}」`);
+    } catch (err) {
+      sourceErrors.push({
+        name: resource.name,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      continue;
+    }
+
+    singleResources += 1;
+    const url = publicResourceUrl(resource, publicBaseUrl);
+    if (!/^https?:\/\//i.test(url)) {
+      sourceErrors.push({
+        name: resource.name,
+        message: '无法生成公开地址，请先配置公开访问地址',
+      });
+      continue;
+    }
+    if (addEntry(resource.name, url, {
+      kind: 'resource',
+      resourceId: resource.id,
+      resourceName: resource.name,
+      multiRepo: false,
+    })) {
+      if (resource.accessToken) {
+        warnings.push(`「${resource.name}」启用了访问密钥，多仓地址中会包含该密钥`);
+      }
+    }
+    sources.push({
+      name: resource.name,
+      kind: 'resource',
+      enabled: true,
+      multiRepo: false,
+      urls: 1,
+      bytes,
+    });
+  }
+
+  /*
+   * 旧版聚合允许直接在聚合里填写远程地址。字段已从界面移除，但已有配置
+   * 仍然原样输出，避免升级后公开链接少源。
+   */
+  for (const source of value.sources) {
+    if (!source.enabled) continue;
+    if (
+      addEntry(source.name, source.url, {
+        kind: 'remote',
+        resourceName: '',
+        multiRepo: false,
+      })
+    ) {
+      sources.push({
+        name: source.name,
+        kind: 'remote',
+        enabled: true,
+        multiRepo: false,
+        urls: 1,
+        bytes: 0,
+      });
+    }
+  }
+
+  if (value.custom) {
+    warnings.push('内联自定义配置无法转换为多仓地址，已跳过');
+  }
+
+  for (const error of sourceErrors) {
+    warnings.push(`${error.name}：${error.message}`);
+  }
+
+  if (!entries.length) {
+    const message = sourceErrors.length
+      ? '没有可用的 TVBox 多仓地址'
+      : '没有启用中的 TVBox 源';
+    throw new HttpError(502, message, {
+      errors: [message, ...sourceErrors.map((error) => `${error.name}：${error.message}`)],
+      warnings,
+      sourceErrors,
+    });
+  }
+
+  const config = {
+    urls: entries.map((entry) => ({ name: entry.name, url: entry.url })),
+  };
+  const body = JSON.stringify(config);
+  const stats = {
+    sources: sources.length,
+    resources: selectedResources,
+    enabledResources,
+    singleResources,
+    multiRepoResources,
+    multiRepoChildren,
+    urls: entries.length,
+    bytes: Buffer.byteLength(body, 'utf8'),
+    sourceErrors: sourceErrors.length,
+  };
+
+  return { config, body, entries, stats, warnings, sourceErrors, sources };
+}
+
+/**
+ * 生成公开链接的内容。成功构建会写入缓存；读取本地资源失败时优先返回
+ * 同 spec 的上一次成功结果，避免客户端突然拿到空配置。
+ */
+export async function buildTvboxAggregateBody(
+  aggregate,
+  { force = false, publicBaseUrl = '' } = {}
+) {
   const spec = parseAggregateSpec(aggregate);
   if (spec.errors.length) {
     throw new HttpError(500, `TVBox 聚合配置无效：${spec.errors[0]}`, {
@@ -122,7 +389,7 @@ export async function buildTvboxAggregateBody(aggregate, { force = false } = {})
       warnings: spec.warnings,
     });
   }
-  const signature = cacheSignature(spec);
+  const signature = cacheSignature(spec, publicBaseUrl);
   const ttlMs = spec.value.options.cacheTtl * 1000;
   const now = Date.now();
 
@@ -151,50 +418,40 @@ export async function buildTvboxAggregateBody(aggregate, { force = false } = {})
   let task = inflight.get(inflightKey);
   if (!task) {
     task = (async () => {
-      const result = await buildTvboxConfig(spec.value, { resolveResource: findResourceById });
-
-      if (result.criticalErrors.length && force) {
-        throw new HttpError(502, `部分 TVBox 源加载失败：${errorSummary(result.sourceErrors)}`, {
-          sourceErrors: result.sourceErrors,
-          warnings: result.warnings,
+      try {
+        const result = buildTvboxIndex(spec.value, {
+          resolveResource: findResourceById,
+          publicBaseUrl,
         });
-      }
 
-      const previous = readCache(aggregate.id);
-      const stillCurrent = currentAggregateRevision(aggregate.id) === aggregate.revision;
+        const previous = readCache(aggregate.id);
+        const stillCurrent = currentAggregateRevision(aggregate.id) === aggregate.revision;
+        const cachedAt =
+          previous && previous.content === result.body
+            ? previous.cached_at
+            : new Date().toISOString();
+        if (stillCurrent) writeCache(aggregate.id, result.body, signature, cachedAt);
 
-      if (
-        result.criticalErrors.length &&
-        previous?.content &&
-        previous.signature === signature
-      ) {
-        if (stillCurrent) markCacheError(aggregate.id, errorSummary(result.sourceErrors));
-        const entry = staleEntry(
-          previous,
-          signature,
-          result.warnings,
-          result.sourceErrors
-        );
-        memory.set(aggregate.id, { ...entry, signature, at: Date.now() });
+        const entry = {
+          body: result.body,
+          cachedAt,
+          stale: false,
+          cache: 'fresh',
+          stats: result.stats,
+          warnings: result.warnings,
+          sourceErrors: result.sourceErrors,
+        };
+        if (stillCurrent) memory.set(aggregate.id, { ...entry, signature, at: Date.now() });
         return entry;
+      } catch (err) {
+        if (force) throw err;
+        const row = readCache(aggregate.id);
+        if (row?.content && row.signature === signature) {
+          markCacheError(aggregate.id, err instanceof Error ? err.message : String(err));
+          return staleEntry(row, signature, [err instanceof Error ? err.message : String(err)], []);
+        }
+        throw err;
       }
-
-      const body = JSON.stringify(result.config);
-      const cachedAt =
-        previous && previous.content === body ? previous.cached_at : new Date().toISOString();
-      if (stillCurrent) writeCache(aggregate.id, body, signature, cachedAt);
-
-      const entry = {
-        body,
-        cachedAt,
-        stale: false,
-        cache: 'fresh',
-        stats: result.stats,
-        warnings: result.warnings,
-        sourceErrors: result.sourceErrors,
-      };
-      if (stillCurrent) memory.set(aggregate.id, { ...entry, signature, at: Date.now() });
-      return entry;
     })();
 
     inflight.set(inflightKey, task);
@@ -202,23 +459,13 @@ export async function buildTvboxAggregateBody(aggregate, { force = false } = {})
 
   try {
     return await task;
-  } catch (err) {
-    if (force) throw err;
-    const row = readCache(aggregate.id);
-    if (row?.content && row.signature === signature) {
-      if (!(err instanceof HttpError && err.status === 400)) {
-        markCacheError(aggregate.id, err instanceof Error ? err.message : String(err));
-      }
-      return staleEntry(row, signature, [err instanceof Error ? err.message : String(err)], []);
-    }
-    throw err;
   } finally {
     if (inflight.get(inflightKey) === task) inflight.delete(inflightKey);
   }
 }
 
-/** 后台“测试合并”：只构建，不写缓存，不改公开链接。 */
-export async function previewTvboxAggregate(input) {
+/** “预览多仓”：只构建，不写缓存，不改公开链接。 */
+export function previewTvboxAggregate(input, publicBaseUrl = '') {
   let parsed;
   if (typeof input === 'string') {
     parsed = parseTvboxSpecContent(input);
@@ -232,18 +479,23 @@ export async function previewTvboxAggregate(input) {
     });
   }
 
-  const result = await buildTvboxConfig(parsed.value, { resolveResource: findResourceById });
+  const result = buildTvboxIndex(parsed.value, {
+    resolveResource: findResourceById,
+    publicBaseUrl,
+  });
   return {
+    config: result.config,
+    urls: result.entries.map((entry) => ({
+      name: entry.name,
+      url: entry.url,
+      resourceName: entry.resourceName || '',
+      multiRepo: Boolean(entry.multiRepo),
+    })),
     stats: result.stats,
     warnings: result.warnings,
     sourceErrors: result.sourceErrors,
     sources: result.sources,
-    bytes: Buffer.byteLength(JSON.stringify(result.config), 'utf8'),
-    sampleSites: result.config.sites.slice(0, 8).map((site) => ({
-      key: site.key,
-      name: site.name,
-      jar: Boolean(site.jar),
-    })),
+    bytes: result.stats.bytes,
   };
 }
 

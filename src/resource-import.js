@@ -3,6 +3,8 @@ import { KINDS } from './resources.js';
 import {
   decodeTvboxPayload,
   fetchRemoteText,
+  isTvboxMultiRepo,
+  normalizeTvboxMultiRepoUrls,
   parseTvboxJson,
   resolveRelativeJarUrls,
   validateTvboxConfig,
@@ -108,6 +110,28 @@ export async function importResourceFromUrl({ url, kind } = {}) {
   if (resourceKind === 'tvbox_json') {
     const decoded = decodeTvboxPayload(fetched.text);
     const config = parseTvboxJson(decoded.text, '导入的 TVBox 配置');
+    if (isTvboxMultiRepo(config)) {
+      /*
+       * 多仓索引保存为 TVBox 源，聚合时展开为 urls。导入时就把相对子地址
+       * 按最终响应地址转成绝对地址，避免来源重定向后基准地址不一致。
+       */
+      const warnings = [];
+      const urls = normalizeTvboxMultiRepoUrls(config.urls, {
+        baseUrl: fetched.finalUrl,
+        label: '导入的 TVBox 多仓',
+        warnings,
+      });
+      if (!urls.length) {
+        throw new HttpError(502, '导入的 TVBox 多仓中没有可用的单资源地址');
+      }
+      config.urls = urls;
+      return {
+        ...result,
+        decodedKind: decoded.kind,
+        warnings,
+        content: `${JSON.stringify(config, null, 2)}\n`,
+      };
+    }
     validateTvboxConfig(config, '导入的 TVBox 配置');
     // 资源保存后会脱离来源地址；在导入时把相对 jar 解析为绝对地址。
     resolveRelativeJarUrls(config, fetched.finalUrl);

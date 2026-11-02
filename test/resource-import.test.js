@@ -160,6 +160,28 @@ test('从链接导入 2423 加密的 TVBox 源并输出标准 JSON', async () =>
   assert.equal(result.suggestedName, 'encrypted');
 });
 
+test('从链接导入 TVBox 多仓并解析相对子地址', async () => {
+  globalThis.fetch = async () =>
+    textResponse(
+      JSON.stringify({
+        urls: [
+          { name: '单资源 A', url: './a.json' },
+          { name: '单资源 B', url: 'https://cdn.example.com/b.json' },
+        ],
+      })
+    );
+
+  const result = await importResourceFromUrl({
+    url: 'https://1.1.1.1/tvbox/index.json',
+    kind: 'tvbox_json',
+  });
+
+  assert.deepEqual(JSON.parse(result.content).urls, [
+    { name: '单资源 A', url: 'https://1.1.1.1/tvbox/a.json' },
+    { name: '单资源 B', url: 'https://cdn.example.com/b.json' },
+  ]);
+});
+
 test('导入 TVBox 源时按最终地址解析相对 jar', async () => {
   globalThis.fetch = async () =>
     textResponse(

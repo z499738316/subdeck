@@ -18,7 +18,7 @@ const {
   normalizeAggregateInput,
   serializeAggregate,
 } = await import('../src/aggregates.js');
-const { buildTvboxAggregateBody, getTvboxCacheInfo } = await import(
+const { buildTvboxAggregateBody, getTvboxCacheInfo, previewTvboxAggregate } = await import(
   '../src/tvbox-aggregates.js'
 );
 const { db, insertResource, updateResource } = await import('../src/db.js');
@@ -99,13 +99,6 @@ function addAiResource(overrides = {}) {
       ...aiOverrides,
     },
     ...rest,
-  });
-}
-
-function jsonResponse(value) {
-  return new Response(JSON.stringify(value), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
   });
 }
 
@@ -254,8 +247,8 @@ test('normalizeAggregateInput 处理 TVBox 聚合的本机源与停用资源', (
     disabledLocal.id,
     ruleResource.id,
   ]);
-  assert.match(result.warnings.join('\n'), /自定义资源「本机 B」已停用，暂不参与聚合/);
-  assert.match(result.warnings.join('\n'), /资源「非 TVBox 资源」不是 TVBox 源/);
+  assert.match(result.warnings.join('\n'), /TVBox 源「本机 B」已停用，暂不参与聚合/);
+  assert.match(result.warnings.join('\n'), /「非 TVBox 资源」不是 TVBox 源/);
 
   const empty = normalizeAggregateInput({
     name: '空 TVBox',
@@ -263,7 +256,7 @@ test('normalizeAggregateInput 处理 TVBox 聚合的本机源与停用资源', (
     kind: 'tvbox',
     config: { sources: [], customResourceIds: [] },
   });
-  assert.match(empty.errors.join('\n'), /至少添加一个/);
+  assert.match(empty.errors.join('\n'), /至少勾选一个/);
 });
 
 test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', () => {
@@ -394,120 +387,225 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.equal(serialized.stats.failover, false);
 });
 
-test('TVBox 多仓单资源部分失败时仍会刷新缓存', async () => {
+test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源使用公开链接', async () => {
+  const single = addTvboxResource({ name: '本机单源', slug: 'tvbox-single' });
+  const multi = addTvboxResource({
+    name: '多仓入口',
+    slug: 'tvbox-multi',
+    sourceUrl: 'https://repo.example.com/dir/index.json',
+    content: JSON.stringify({
+      urls: [
+        { name: '子源 A', url: './a.json' },
+        { name: '子源 B', url: 'https://cdn.example.com/b.json' },
+        { name: '重复 B', url: 'https://cdn.example.com/b.json' },
+      ],
+    }),
+  });
+
   const normalized = normalizeAggregateInput({
-    name: 'TVBox 多仓缓存聚合',
-    slug: 'tvbox-multi-cache',
+    name: 'TVBox 多仓索引',
+    slug: 'tvbox-index',
     kind: 'tvbox',
-    config: {
-      sources: [{ name: '多仓入口', url: 'https://1.1.1.1/multi-root.json' }],
-    },
+    config: { customResourceIds: [single.id, multi.id] },
   });
   assert.deepEqual(normalized.errors, []);
   const aggregate = insertAggregate(normalized.value);
 
-  let version = 1;
-  globalThis.fetch = async (url) => {
-    const value = String(url);
-    if (value === 'https://1.1.1.1/multi-root.json') {
-      return jsonResponse({
-        urls: [
-          { name: '可用单资源', url: 'https://1.1.1.1/multi-good.json' },
-          { name: '失效单资源', url: 'https://8.8.8.8/multi-bad.json' },
-        ],
-      });
-    }
-    if (value === 'https://1.1.1.1/multi-good.json') {
-      return jsonResponse({
-        sites: [
-          {
-            key: `good-v${version}`,
-            name: `可用线路 ${version}`,
-            type: 0,
-            api: 'http://good.example/api',
-          },
-        ],
-      });
-    }
-    return new Response('not found', { status: 404 });
+  globalThis.fetch = async () => {
+    throw new Error('TVBox 多仓聚合不应访问上游地址');
   };
 
-  const first = await buildTvboxAggregateBody(aggregate);
+  const first = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example/',
+  });
   assert.equal(first.cache, 'fresh');
-  assert.equal(first.sourceErrors.length, 1);
-  assert.ok(JSON.parse(first.body).sites.some((site) => site.key === 'good-v1'));
+  const config = JSON.parse(first.body);
+  assert.deepEqual(Object.keys(config), ['urls']);
+  assert.deepEqual(config.urls, [
+    { name: '本机单源', url: 'https://deck.example/tvbox/tvbox-single.json' },
+    { name: '子源 A', url: 'https://repo.example.com/dir/a.json' },
+    { name: '子源 B', url: 'https://cdn.example.com/b.json' },
+  ]);
+  assert.equal(first.stats.sources, 2);
+  assert.equal(first.stats.enabledResources, 2);
+  assert.equal(first.stats.singleResources, 1);
+  assert.equal(first.stats.multiRepoResources, 1);
+  assert.equal(first.stats.multiRepoChildren, 2);
+  assert.equal(first.stats.urls, 3);
+  assert.match(first.warnings.join('\n'), /地址重复/);
 
-  version = 2;
-  const refreshed = await buildTvboxAggregateBody(aggregate, { force: true });
-  assert.equal(refreshed.cache, 'fresh');
-  assert.equal(refreshed.stale, false);
-  assert.equal(refreshed.sourceErrors.length, 1);
-  assert.ok(JSON.parse(refreshed.body).sites.some((site) => site.key === 'good-v2'));
+  const second = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
+  assert.equal(second.cache, 'memory');
+  assert.deepEqual(JSON.parse(second.body), config);
+
+  const preview = previewTvboxAggregate(normalized.value.config, 'https://deck.example');
+  assert.deepEqual(preview.config, config);
+  assert.deepEqual(
+    preview.urls.map((item) => Object.keys(item).sort()),
+    [
+      ['multiRepo', 'name', 'resourceName', 'url'],
+      ['multiRepo', 'name', 'resourceName', 'url'],
+      ['multiRepo', 'name', 'resourceName', 'url'],
+    ]
+  );
+
+  const forced = await buildTvboxAggregateBody(aggregate, {
+    force: true,
+    publicBaseUrl: 'https://deck.example',
+  });
+  assert.equal(forced.cache, 'fresh');
+  assert.deepEqual(JSON.parse(forced.body), config);
 });
-
-test('TVBox 聚合缓存签名随本机源 revision 与启停变化失效', async () => {
-  const custom = addTvboxResource({ name: '本机自定义源' });
+test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失效', async () => {
+  const single = addTvboxResource({ name: '本机单源', slug: 'cache-single' });
+  const multi = addTvboxResource({
+    name: '多仓缓存',
+    slug: 'cache-multi',
+    sourceUrl: 'https://repo.example.com/index.json',
+    content: JSON.stringify({
+      urls: [{ name: '版本 A', url: 'https://cdn.example.com/a.json' }],
+    }),
+  });
   const normalized = normalizeAggregateInput({
     name: 'TVBox 缓存聚合',
     slug: 'tvbox-cache',
     kind: 'tvbox',
-    config: {
-      sources: [{ name: '远程源', url: 'https://1.1.1.1/cache.json' }],
-      customResourceIds: [custom.id],
-    },
+    config: { customResourceIds: [single.id, multi.id] },
   });
   assert.deepEqual(normalized.errors, []);
   const aggregate = insertAggregate(normalized.value);
 
-  let fetchCount = 0;
   globalThis.fetch = async () => {
-    fetchCount += 1;
-    return jsonResponse({
-      sites: [
-        { key: 'remote', name: '远程线路', type: 0, api: 'http://remote.example/api' },
-      ],
-    });
+    throw new Error('TVBox 多仓聚合不应访问上游地址');
   };
 
-  const first = await buildTvboxAggregateBody(aggregate);
+  const first = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
   assert.equal(first.cache, 'fresh');
-  assert.equal(fetchCount, 1);
   assert.deepEqual(
-    JSON.parse(first.body).sites.map((site) => site.key).sort(),
-    ['local', 'remote']
+    JSON.parse(first.body).urls.map((item) => item.name),
+    ['本机单源', '版本 A']
   );
 
-  const second = await buildTvboxAggregateBody(aggregate);
+  const second = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
   assert.equal(second.cache, 'memory');
-  assert.equal(fetchCount, 1);
 
-  const updatedResource = updateResource(custom.id, {
-    ...custom,
+  const updatedMulti = updateResource(multi.id, {
+    ...multi,
     content: JSON.stringify({
-      sites: [
-        { key: 'local-v2', name: '本机线路 2', type: 0, api: 'http://custom2.example/api' },
-      ],
+      urls: [{ name: '版本 B', url: 'https://cdn.example.com/b.json' }],
     }),
   });
-  assert.equal(updatedResource.revision, custom.revision + 1);
+  assert.equal(updatedMulti.revision, multi.revision + 1);
 
-  const afterRevision = await buildTvboxAggregateBody(findAggregateById(aggregate.id));
+  const afterRevision = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
   assert.equal(afterRevision.cache, 'fresh');
-  assert.equal(fetchCount, 2);
-  assert.ok(JSON.parse(afterRevision.body).sites.some((site) => site.key === 'local-v2'));
+  assert.deepEqual(
+    JSON.parse(afterRevision.body).urls.map((item) => item.name),
+    ['本机单源', '版本 B']
+  );
 
-  updateResource(custom.id, { ...updatedResource, enabled: false });
-  const afterDisable = await buildTvboxAggregateBody(findAggregateById(aggregate.id));
+  updateResource(single.id, { ...single, enabled: false });
+  const afterDisable = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
   assert.equal(afterDisable.cache, 'fresh');
-  assert.equal(fetchCount, 3);
-  assert.ok(!JSON.parse(afterDisable.body).sites.some((site) => site.key === 'local-v2'));
+  assert.deepEqual(
+    JSON.parse(afterDisable.body).urls.map((item) => item.name),
+    ['版本 B']
+  );
+
+  const afterBaseChange = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://other.example',
+  });
+  assert.equal(afterBaseChange.cache, 'fresh');
+  assert.deepEqual(JSON.parse(afterBaseChange.body).urls, [
+    { name: '版本 B', url: 'https://cdn.example.com/b.json' },
+  ]);
 
   const info = getTvboxCacheInfo(aggregate.id);
   assert.ok(info && info.bytes > 0);
 
   const serialized = serializeAggregate(findAggregateById(aggregate.id));
   assert.equal(serialized.publicPath, '/tvbox/tvbox-cache.json');
-  assert.equal(serialized.stats.customResources, 1);
-  assert.equal(serialized.stats.enabledCustomResources, 0);
+  assert.equal(serialized.stats.customResources, 2);
+  assert.equal(serialized.stats.enabledCustomResources, 1);
   assert.ok(serialized.cache && serialized.cache.bytes > 0);
+});
+
+test('TVBox 聚合跳过停用资源并保留旧版远程地址与访问密钥', async () => {
+  const protectedResource = addTvboxResource({
+    name: '受保护源',
+    slug: 'protected-source',
+    accessToken: 'secret-token-123',
+  });
+  const disabled = addTvboxResource({
+    name: '停用源',
+    slug: 'disabled-source',
+    enabled: false,
+  });
+  const rule = addRuleResource({ name: '非 TVBox 资源' });
+
+  const normalized = normalizeAggregateInput({
+    name: 'TVBox 兼容聚合',
+    slug: 'tvbox-legacy',
+    kind: 'tvbox',
+    config: {
+      sources: [{ name: '旧版远程地址', url: 'https://legacy.example.com/tvbox.json' }],
+      customResourceIds: [protectedResource.id, disabled.id, rule.id],
+    },
+  });
+  assert.deepEqual(normalized.errors, []);
+  const aggregate = insertAggregate(normalized.value);
+
+  globalThis.fetch = async () => {
+    throw new Error('TVBox 多仓聚合不应访问上游地址');
+  };
+
+  const result = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
+  assert.equal(result.cache, 'fresh');
+  assert.deepEqual(JSON.parse(result.body).urls, [
+    {
+      name: '受保护源',
+      url: 'https://deck.example/tvbox/protected-source.json?token=secret-token-123',
+    },
+    { name: '旧版远程地址', url: 'https://legacy.example.com/tvbox.json' },
+  ]);
+  assert.equal(result.stats.sourceErrors, 1);
+  assert.match(result.warnings.join('\n'), /「停用源」已停用/);
+  assert.match(result.warnings.join('\n'), /不是 TVBox 源/);
+  assert.match(result.warnings.join('\n'), /会包含该密钥/);
+});
+
+test('TVBox 聚合没有任何可用条目时返回 502', async () => {
+  const disabled = addTvboxResource({
+    name: '唯一停用源',
+    slug: 'only-disabled',
+    enabled: false,
+  });
+  const normalized = normalizeAggregateInput({
+    name: '空 TVBox 聚合',
+    slug: 'tvbox-none',
+    kind: 'tvbox',
+    config: { customResourceIds: [disabled.id] },
+  });
+  assert.deepEqual(normalized.errors, []);
+  const aggregate = insertAggregate(normalized.value);
+
+  await assert.rejects(
+    () => buildTvboxAggregateBody(aggregate),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 502 &&
+      /没有启用中的 TVBox 源/.test(err.message)
+  );
 });

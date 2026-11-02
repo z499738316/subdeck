@@ -4383,6 +4383,12 @@ html.ai-open body {
   font-size: 10.5px;
 }
 
+.agg-preview-source small.agg-preview-url {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 @media (max-width: 640px) {
   .agg-source-row {
     grid-template-columns: 18px minmax(0, 1fr) auto;

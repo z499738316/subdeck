@@ -579,11 +579,11 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     for (const id of config.customResourceIds || []) {
       const resource = findResourceById(id);
       if (!resource) {
-        warnings.push(`自定义资源 #${id} 不存在`);
+        warnings.push(`TVBox 源 #${id} 不存在`);
       } else if (resource.kind !== 'tvbox_json') {
-        warnings.push(`资源「${resource.name}」不是 TVBox 源`);
+        warnings.push(`「${resource.name}」不是 TVBox 源`);
       } else if (!resource.enabled) {
-        warnings.push(`自定义资源「${resource.name}」已停用，暂不参与聚合`);
+        warnings.push(`TVBox 源「${resource.name}」已停用，暂不参与聚合`);
       }
     }
     ruleIds = [];
@@ -987,7 +987,7 @@ export async function previewAggregateConfig(input, baseUrl) {
   }
 
   if (value.kind === 'tvbox') {
-    const preview = await previewTvboxAggregate(value.config);
+    const preview = previewTvboxAggregate(value.config, baseUrl);
     return { kind: 'tvbox', ...preview, warnings: [...warnings, ...preview.warnings] };
   }
 

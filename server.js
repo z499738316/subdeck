@@ -103,7 +103,7 @@ import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
 import { encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -540,7 +540,10 @@ async function handleAiChat(req, res) {
 
 async function handlePreviewTvbox(req, res) {
   const body = await readJson(req);
-  const preview = await previewTvboxAggregate(body.config ?? body.content ?? {});
+  const preview = previewTvboxAggregate(
+    body.config ?? body.content ?? {},
+    publicBaseFor(req)
+  );
   sendJson(res, 200, { preview });
 }
 
@@ -957,12 +960,25 @@ async function sendRulesAggregateContent(req, res, aggregate) {
 
 async function sendTvboxAggregateContent(req, res, aggregate) {
   try {
-    const result = await buildTvboxAggregateBody(aggregate);
+    const result = await buildTvboxAggregateBody(aggregate, {
+      publicBaseUrl: publicBaseFor(req),
+    });
     const headers = {
       'Last-Modified': new Date(result.cachedAt || aggregate.updatedAt).toUTCString(),
-      'X-SubDeck-Mode': 'tvbox-aggregate',
+      'X-SubDeck-Mode': 'tvbox-multi-repo',
       'X-SubDeck-Cache': result.cache || 'fresh',
     };
+    if (result.stats?.urls !== undefined) {
+      headers['X-SubDeck-Urls'] = String(result.stats.urls);
+    } else {
+      // 命中缓存时没有构建统计，从体积很小的多仓索引里直接取条目数。
+      try {
+        const urls = JSON.parse(result.body)?.urls;
+        if (Array.isArray(urls)) headers['X-SubDeck-Urls'] = String(urls.length);
+      } catch {
+        /* 缓存内容损坏时交给正常响应；下次重建会覆盖 */
+      }
+    }
     if (result.stale) headers.Warning = '110 - "Response is Stale"';
     if (result.sourceErrors && result.sourceErrors.length) {
       headers['X-SubDeck-Partial'] = '1';

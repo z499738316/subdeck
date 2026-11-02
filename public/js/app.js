@@ -77,7 +77,7 @@ const AGGREGATE_KIND_UI = {
   tvbox: {
     label: 'TVBox',
     short: 'TVBox',
-    desc: '引用本机 TVBox 源，合并为固定多线路配置',
+    desc: '勾选 TVBox 源，发布为固定多仓索引',
     icon: 'tv',
     theme: 'tvbox',
     path: (slug) => `/tvbox/${slug}.json`,
@@ -195,7 +195,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.0';
+let version = '1.10.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -351,7 +351,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.10.1' };
   }
   version = state.me.version || version;
 
@@ -835,6 +835,9 @@ function cardStat(resource) {
     return `${stats.entries || 0} 条规则 · ${formatBytes(stats.bytes || 0)}`;
   }
   if (resource.kind === 'tvbox_json') {
+    if (stats.multiRepo) {
+      return `多仓 · ${stats.urls || 0} 个单资源 · ${formatBytes(stats.bytes || 0)}`;
+    }
     return `${stats.sites || 0} 个站点${stats.lives ? ` · ${stats.lives} 个直播` : ''} · ${formatBytes(stats.bytes || 0)}`;
   }
   if (resource.kind === 'ai_model') {
@@ -1780,18 +1783,23 @@ async function renderEditor(page, id) {
       let valid = false;
       let sites = 0;
       let lives = 0;
+      let urls = 0;
       try {
         const parsed = JSON.parse(content || '{}');
         valid = Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
         if (valid) {
+          urls = Array.isArray(parsed.urls) ? parsed.urls.length : 0;
           sites = Array.isArray(parsed.sites) ? parsed.sites.length : 0;
           lives = Array.isArray(parsed.lives) ? parsed.lives.length : 0;
         }
       } catch {
         valid = false;
       }
-      entries = sites + lives;
-      text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${sites} 个站点${lives ? ` · ${lives} 个直播` : ''} · ${formatBytes(bytes)}`;
+      entries = urls || sites + lives;
+      const shape = urls
+        ? `多仓 · ${urls} 个单资源`
+        : `${sites} 个站点${lives ? ` · ${lives} 个直播` : ''}`;
+      text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${shape} · ${formatBytes(bytes)}`;
       toolStat.classList.toggle('invalid', !valid);
     } else {
       entries = content.split('\n').filter((line) => line.trim()).length;
@@ -3148,7 +3156,7 @@ function aggregateMetaHtml(aggregate) {
       `${stats.enabledCustomResources || 0}/${stats.customResources || 0} 个 TVBox 源`,
     ]);
     if (stats.sources) {
-      items.push([icon('globe', 13), `${stats.sources} 个多仓 / 远程地址`]);
+      items.push([icon('globe', 13), `${stats.sources} 个旧版远程地址`]);
     }
     if (aggregate.cache && aggregate.cache.bytes) {
       items.push([icon('save', 13), formatBytes(aggregate.cache.bytes)]);
@@ -3558,78 +3566,9 @@ function openAggregateModal(existing, overview) {
     errorEl.textContent = '';
   };
 
-  const readTvboxOptions = () => {
-    const ttlInput = kindBody.querySelector('#agg-cache-ttl');
-    const dedupeSelect = kindBody.querySelector('#agg-dedupe');
-    const tagInput = kindBody.querySelector('#agg-tag-names');
-    if (ttlInput) {
-      const ttl = Number(ttlInput.value);
-      tvboxSpec.options = {
-        cacheTtl: Number.isFinite(ttl) && ttl > 0 ? Math.round(ttl) : ttl,
-        dedupe: dedupeSelect && dedupeSelect.value === 'keep' ? 'keep' : 'smart',
-        tagNames: Boolean(tagInput && tagInput.checked),
-      };
-    }
-    return tvboxSpec.options;
-  };
-
-  const readTvboxSources = () => {
-    const input = kindBody.querySelector('#agg-tvbox-remote');
-    if (!input) return tvboxSpec.sources;
-    const previous = new Map(tvboxSpec.sources.map((source) => [source.url, source]));
-    const sources = [];
-    const seen = new Set();
-    for (const rawLine of input.value.split(/\r?\n/)) {
-      const rawUrl = rawLine.trim();
-      if (!rawUrl) continue;
-      let normalizedUrl = rawUrl;
-      try {
-        const parsed = new URL(rawUrl);
-        parsed.hash = '';
-        normalizedUrl = parsed.href;
-      } catch {
-        /* 保留原始文本，交给保存前的校验提示 */
-      }
-      if (seen.has(normalizedUrl)) continue;
-      seen.add(normalizedUrl);
-      const existing = previous.get(rawUrl) || previous.get(normalizedUrl);
-      sources.push(
-        existing
-          ? { ...existing, url: normalizedUrl, enabled: true }
-          : { name: '', url: normalizedUrl, enabled: true, headers: {} }
-      );
-    }
-    tvboxSpec.sources = sources;
-    return sources;
-  };
-
-  const readTvboxFormState = () => {
-    readTvboxOptions();
-    return readTvboxSources();
-  };
-
   const validateTvboxInput = () => {
-    const options = readTvboxOptions();
-    const sources = readTvboxSources();
-    if (!Number.isFinite(options.cacheTtl) || options.cacheTtl < 30 || options.cacheTtl > 86400) {
-      return '缓存时间需在 30–86400 秒之间';
-    }
-    if (!sources.length && !tvboxSpec.customResourceIds.length) {
-      return '请填写多仓地址，或至少勾选一个本机 TVBox 源';
-    }
-    for (const [index, source] of sources.entries()) {
-      let parsed;
-      try {
-        parsed = new URL(source.url);
-      } catch {
-        return `第 ${index + 1} 个多仓地址不是合法 URL`;
-      }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return `第 ${index + 1} 个多仓地址只支持 http/https`;
-      }
-      if (parsed.username || parsed.password) {
-        return `第 ${index + 1} 个多仓地址不能包含账号密码`;
-      }
+    if (!tvboxSpec.customResourceIds.length && !tvboxSpec.sources.some((source) => source.enabled)) {
+      return '请至少勾选一个 TVBox 源';
     }
     return '';
   };
@@ -3637,26 +3576,22 @@ function openAggregateModal(existing, overview) {
   const renderTvboxPreview = (container, preview) => {
     const stats = preview.stats || {};
     const statItems = [
-      ['线路', stats.sites || 0],
-      ['直播', stats.lives || 0],
-      ['解析', stats.parses || 0],
-      ['规则', stats.rules || 0],
-      ['DoH', stats.doh || 0],
-      ['源', stats.sources || 0],
-    ];
-    const details = [
-      ['合并重复', `${stats.duplicatesMerged || 0} 条`],
-      ['改 key 保留', `${stats.keyCollisionsRenamed || 0} 条`],
-      ['从重复补 jar', `${stats.jarFilledFromDuplicate || 0} 条`],
-      ['无 jar 线路', `${stats.sitesWithoutJar || 0} 条`],
+      ['urls 条目', stats.urls || 0],
+      ['所选资源', stats.resources || 0],
+      ['多仓资源', stats.multiRepoResources || 0],
+      ['单配置', stats.singleResources || 0],
       ['输出大小', formatBytes(preview.bytes || stats.bytes || 0)],
     ];
+    const details = [];
     if (stats.multiRepoChildren) {
-      details.push(['多仓单资源', `${stats.multiRepoChildren} 个`]);
+      details.push(['多仓展开', `${stats.multiRepoChildren} 个单资源`]);
+    }
+    if (stats.sourceErrors) {
+      details.push(['加载失败', `${stats.sourceErrors} 个源`]);
     }
     const warnings = preview.warnings || [];
     const errors = preview.sourceErrors || [];
-    const sources = preview.sources || [];
+    const urls = preview.urls || [];
     container.innerHTML = `
       <div class="agg-preview-stats">
         ${statItems
@@ -3666,11 +3601,13 @@ function openAggregateModal(existing, overview) {
           )
           .join('')}
       </div>
-      <div class="agg-preview-details">
-        ${details
-          .map(([label, value]) => `<span><em>${label}</em>${escapeHtml(value)}</span>`)
-          .join('')}
-      </div>
+      ${
+        details.length
+          ? `<div class="agg-preview-details">${details
+              .map(([label, value]) => `<span><em>${label}</em>${escapeHtml(value)}</span>`)
+              .join('')}</div>`
+          : ''
+      }
       ${
         errors.length
           ? `<div class="agg-error-box"><strong>源加载失败</strong>${errors
@@ -3680,30 +3617,26 @@ function openAggregateModal(existing, overview) {
       }
       ${
         warnings.length
-          ? `<div class="agg-warning-box"><strong>合并提示</strong>${warnings
+          ? `<div class="agg-warning-box"><strong>生成提示</strong>${warnings
               .slice(0, 12)
               .map((item) => `<span>${escapeHtml(item)}</span>`)
               .join('')}${warnings.length > 12 ? `<span>还有 ${warnings.length - 12} 条提示…</span>` : ''}</div>`
           : ''
       }
       <div class="agg-preview-sources">
-        <strong>参与的源</strong>
-        ${sources
+        <strong>多仓索引 urls</strong>
+        ${urls
           .map(
-            (source) => `
+            (item) => `
           <div class="agg-preview-source">
-            <span>${escapeHtml(source.name)}</span>
-            <em>${source.kind === 'remote' ? (source.multiRepo ? 'TVBox 单资源' : '远程') : source.kind === 'resource' ? '本机资源' : '内联'}${
-              source.parentName ? ` · 来自多仓 ${escapeHtml(source.parentName)}` : ''
-            }${source.decodedKind ? ` · ${escapeHtml(source.decodedKind)}` : ''}</em>
-            <small>${source.sites || 0} 站点 · ${source.lives || 0} 直播 · ${formatBytes(
-              source.bytes || 0
-            )}</small>
+            <span>${escapeHtml(item.name)}</span>
+            <em>${item.multiRepo ? '多仓单资源' : item.resourceName ? 'TVBox 源' : '远程地址'}</em>
+            <small class="agg-preview-url">${escapeHtml(item.url)}</small>
           </div>`
           )
           .join('')}
       </div>
-      <p class="modal-note">测试结果不会写入缓存，也不会影响公开链接。合并会保留不同线路，只合并 key、api、type、ext 完全相同的条目。</p>`;
+      <p class="modal-note">预览结果不会写入缓存，也不会影响公开链接。聚合输出只有 <code>{"urls":[...]}</code>，不合并线路。</p>`;
   };
 
   const renderSubstoreFields = () => {
@@ -4002,74 +3935,52 @@ function openAggregateModal(existing, overview) {
   };
 
   const renderTvboxFields = () => {
-    const remoteValue = tvboxSpec.sources.map((source) => source.url).join('\n');
     kindBody.innerHTML = `
       <div class="agg-editor-head">
-        <strong>多仓 / 远程地址</strong>
-        <span>粘贴 TVBox 多仓接口或单个 TVBox JSON 地址。多仓 URLs 中的 url 必须是 TVBox 单资源地址，name 就是该单资源的名称。</span>
-      </div>
-      <label class="field">
-        <span>多仓地址</span>
-        <textarea id="agg-tvbox-remote" rows="3" spellcheck="false" placeholder="https://example.com/tvbox.json">${escapeHtml(
-          remoteValue
-        )}</textarea>
-        <small>每行一个，由服务端拉取。支持明文、2423 加密和 Base64 JSON；多仓子项会以 name 作为单资源名称，相对地址按多仓 JSON 的最终响应地址解析。</small>
-      </label>
-      <div class="settings-divider"></div>
-      <div class="agg-editor-head">
-        <strong>本机 TVBox 源</strong>
-        <span>可选：勾选「资源配置」中的 TVBox 源，与远程多仓一起合并。</span>
+        <strong>TVBox 源</strong>
+        <span>勾选「资源配置」中的 TVBox 源。聚合只输出 <code>{"urls":[...]}</code> 多仓索引；多仓型资源会展开为其中的单资源地址，普通 TVBox 源使用自身的公开链接。</span>
       </div>
       <div class="agg-custom-list" id="agg-custom-list"></div>
       <div class="agg-inline-actions">
-        <button type="button" class="btn small ghost" id="agg-test-merge">${icon('play', 14)}测试合并</button>
+        <button type="button" class="btn small ghost" id="agg-test-merge">${icon('play', 14)}预览多仓</button>
       </div>
       <div id="agg-tvbox-preview"></div>
-      <div class="settings-divider"></div>
-      <div class="form-grid">
-        <label class="field">
-          <span>缓存时间（秒）</span>
-          <input id="agg-cache-ttl" type="number" min="30" max="86400" value="${escapeHtml(tvboxSpec.options.cacheTtl)}">
-          <small>30–86400 秒。缓存过期后下次请求会重新读取远程多仓与本机源。</small>
-        </label>
-        <label class="field">
-          <span>重复线路</span>
-          <select id="agg-dedupe">
-            <option value="smart" ${tvboxSpec.options.dedupe !== 'keep' ? 'selected' : ''}>智能合并真重复</option>
-            <option value="keep" ${tvboxSpec.options.dedupe === 'keep' ? 'selected' : ''}>全部保留（自动改 key）</option>
-          </select>
-          <small>默认保留不同线路，只合并 key/api/type/ext 完全相同的条目。</small>
-        </label>
-      </div>
-      <label class="switch-row">
-        <input type="checkbox" id="agg-tag-names" ${tvboxSpec.options.tagNames ? 'checked' : ''}>
-        <span>在线路名称后标注来源</span>
-      </label>`;
+      ${
+        tvboxSpec.sources.length
+          ? `<p class="modal-note warn-note">此聚合保留了 ${tvboxSpec.sources.length} 个旧版远程地址，仍会输出到 urls。<button type="button" class="link-btn" id="agg-tvbox-clear-legacy">清除旧版地址</button></p>`
+          : ''
+      }`;
 
     const customListEl = kindBody.querySelector('#agg-custom-list');
     const previewEl = kindBody.querySelector('#agg-tvbox-preview');
     const testBtn = kindBody.querySelector('#agg-test-merge');
+    kindBody.querySelector('#agg-tvbox-clear-legacy')?.addEventListener('click', () => {
+      tvboxSpec.sources = [];
+      renderTvboxFields();
+    });
 
     const paintCustom = () => {
       const candidates = state.resources.filter((item) => item.kind === 'tvbox_json');
       customListEl.innerHTML = candidates.length
         ? candidates
-            .map(
-              (item) => `
+            .map((item) => {
+              const multiRepo = Boolean(item.stats?.multiRepo);
+              const urls = Number(item.stats?.urls) || 0;
+              return `
           <label class="agg-custom-item">
             <input type="checkbox" data-custom-resource="${item.id}" ${
                 tvboxSpec.customResourceIds.includes(item.id) ? 'checked' : ''
               }>
             <span>
               <strong>${escapeHtml(item.name)}</strong>
-              <small>${item.enabled ? '已启用' : '已停用，暂不参与'}${
-                item.sourceUrl ? ' · 有第三方来源' : ''
-              }</small>
+              <small>${item.enabled ? '已启用' : '已停用，暂不参与'} · ${
+                multiRepo ? `多仓 · ${urls} 个单资源` : '单配置'
+              }${item.sourceUrl ? ' · 有第三方来源' : ''}</small>
             </span>
-          </label>`
-            )
+          </label>`;
+            })
             .join('')
-        : '<p class="agg-empty-note">还没有 TVBox 源。请先在「资源配置」中新建 TVBox 源，可直接编写内容，也可以在创建时填写第三方链接导入。</p>';
+        : '<p class="agg-empty-note">还没有 TVBox 源。请先在「资源配置」中新建 TVBox 源，可直接粘贴 TVBox 多仓 JSON，或在创建时填写第三方链接导入。</p>';
     };
 
     const runTest = async () => {
@@ -4081,14 +3992,13 @@ function openAggregateModal(existing, overview) {
       }
       testBtn.disabled = true;
       const originalLabel = testBtn.innerHTML;
-      testBtn.innerHTML = '<span class="agg-spinner"></span>测试中…';
-      previewEl.innerHTML = '<div class="agg-loading"><span class="agg-spinner"></span><span>正在读取多仓与本机 TVBox 源…</span></div>';
+      testBtn.innerHTML = '<span class="agg-spinner"></span>生成中…';
+      previewEl.innerHTML = '<div class="agg-loading"><span class="agg-spinner"></span><span>正在生成多仓索引…</span></div>';
       try {
         const result = await api.previewTvbox({
           config: {
             sources: tvboxSpec.sources,
-            customResourceIds: tvboxSpec.customResourceIds,
-            options: readTvboxOptions(),
+            customResourceIds: [...tvboxSpec.customResourceIds],
           },
         });
         if (!previewEl.isConnected) return;
@@ -4100,7 +4010,7 @@ function openAggregateModal(existing, overview) {
           return;
         }
         if (!previewEl.isConnected) return;
-        previewEl.innerHTML = `<div class="agg-error-box"><strong>测试失败</strong><span>${escapeHtml(
+        previewEl.innerHTML = `<div class="agg-error-box"><strong>预览失败</strong><span>${escapeHtml(
           err.message || '未知错误'
         )}</span></div>`;
       } finally {
@@ -4130,8 +4040,6 @@ function openAggregateModal(existing, overview) {
 
   const renderKindBody = () => {
     updateTokenMode();
-    // 切换类型前先保存当前 TVBox 表单里尚未提交的地址与选项。
-    readTvboxFormState();
     if (kind === 'substore') renderSubstoreFields();
     else if (kind === 'rules') renderRulesFields();
     else if (kind === 'ai') renderAiFields();
@@ -4202,7 +4110,6 @@ function openAggregateModal(existing, overview) {
         failover: aiConfig.failover,
       };
     } else {
-      readTvboxFormState();
       payload.config = {
         sources: tvboxSpec.sources.map((source) => ({
           name: source.name,

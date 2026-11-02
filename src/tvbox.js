@@ -25,8 +25,8 @@ const BLOCKED_HEADERS = new Set([
 ]);
 
 /**
- * 解析并校验影视仓聚合的源列表 spec。
- * spec 只保存“从哪里取源”，不保存合并后的内容，因此公开链接可以保持不变。
+ * 解析并校验 TVBox 多仓聚合的 spec。
+ * spec 只保存所选 TVBox 源与旧版远程地址，不保存生成后的 urls 内容。
  */
 export function normalizeTvboxSpec(input = {}) {
   const errors = [];
@@ -144,7 +144,7 @@ export function normalizeTvboxSpec(input = {}) {
     } else {
       const candidate = structuredClone(raw.custom);
       if (Array.isArray(candidate.urls) && candidate.urls.length) {
-        errors.push('自定义配置不支持 urls 多仓，请把多仓地址填写到远程地址列表');
+        errors.push('自定义配置不支持 urls 多仓，请把多仓索引保存为 TVBox 源');
       }
       for (const field of ['sites', 'lives', 'parses']) {
         if (candidate[field] !== undefined && !Array.isArray(candidate[field])) {
@@ -193,7 +193,7 @@ export function normalizeTvboxSpec(input = {}) {
   const tagNames = Boolean(rawOptions.tagNames);
   const enabledSources = sources.filter((source) => source.enabled);
   if (!enabledSources.length && !customResourceIds.length && !custom) {
-    errors.push('请至少添加一个启用中的 TVBox 源或自定义配置');
+    errors.push('请至少勾选一个启用中的 TVBox 源');
   }
 
   const value = {
@@ -282,7 +282,10 @@ export function validateTvboxConfig(config, label = 'TVBox 配置', { allowMulti
   }
   if (isTvboxMultiRepo(config)) {
     if (!allowMultiRepo) {
-      throw new HttpError(502, `${label}是多仓配置（urls），请使用 TVBox 聚合的多仓地址`);
+      throw new HttpError(
+        502,
+        `${label}是多仓配置（urls），请保存为 TVBox 源，再由 TVBox 聚合展开`
+      );
     }
     return config;
   }
@@ -384,6 +387,19 @@ function normalizeMultiRepoChildren(rawUrls, baseUrl, parentName, parentHeaders,
     });
   }
   return children;
+}
+
+/**
+ * 多仓索引只保留客户端需要的 name / url。用于 TVBox 聚合输出和资源导入，
+ * 不访问子地址，也不要求子资源当前可访问。
+ */
+export function normalizeTvboxMultiRepoUrls(
+  rawUrls,
+  { baseUrl = '', label = 'TVBox 多仓', warnings = [] } = {}
+) {
+  return normalizeMultiRepoChildren(rawUrls, baseUrl, label, {}, warnings).map(
+    ({ name, url }) => ({ name, url })
+  );
 }
 
 async function mapWithConcurrency(items, limit, worker) {

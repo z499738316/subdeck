@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
-import { isBlockedHostname, isPrivateIp } from './tvbox.js';
+import { isBlockedHostname, isPrivateIp, normalizeTvboxMultiRepoUrls } from './tvbox.js';
 
 export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw', 'ai_model'];
 
@@ -290,8 +290,27 @@ export function normalizeResourceInput(input, existing = null) {
       const parsed = JSON.parse(content);
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         errors.push('TVBox 配置必须是一个 JSON 对象');
+      } else if (parsed.urls !== undefined && !Array.isArray(parsed.urls)) {
+        errors.push('urls 字段必须是数组');
       } else if (Array.isArray(parsed.urls) && parsed.urls.length) {
-        errors.push('TVBox 多仓（urls）请使用 TVBox 聚合，不要保存为单个 TVBox 资源');
+        /*
+         * 多仓索引可以直接保存为 TVBox 源；TVBox 聚合勾选该资源后，
+         * 会把 urls 展开成多仓索引输出。相对子地址按来源链接解析。
+         */
+        const childWarnings = [];
+        const urls = normalizeTvboxMultiRepoUrls(parsed.urls, {
+          baseUrl: sourceUrl,
+          label: `TVBox 多仓「${name}」`,
+          warnings: childWarnings,
+        });
+        warnings.push(...childWarnings);
+        if (!urls.length) {
+          errors.push('TVBox 多仓中没有可用的单资源地址');
+        } else {
+          parsed.urls = urls;
+          content = `${JSON.stringify(parsed, null, 2)}\n`;
+          warnings.push(`TVBox 多仓包含 ${urls.length} 个单资源，聚合输出时会展开为 urls`);
+        }
       } else {
         if (parsed.sites !== undefined && !Array.isArray(parsed.sites)) {
           errors.push('sites 字段必须是数组');
@@ -395,9 +414,15 @@ export function computeStats(resource) {
   } else if (resource.kind === 'tvbox_json') {
     try {
       const parsed = JSON.parse(content || '{}');
-      stats.sites = Array.isArray(parsed.sites) ? parsed.sites.length : 0;
-      stats.lives = Array.isArray(parsed.lives) ? parsed.lives.length : 0;
-      stats.entries = stats.sites + stats.lives;
+      if (Array.isArray(parsed.urls) && parsed.urls.length) {
+        stats.multiRepo = true;
+        stats.urls = parsed.urls.length;
+        stats.entries = parsed.urls.length;
+      } else {
+        stats.sites = Array.isArray(parsed.sites) ? parsed.sites.length : 0;
+        stats.lives = Array.isArray(parsed.lives) ? parsed.lives.length : 0;
+        stats.entries = stats.sites + stats.lives;
+      }
     } catch {
       stats.entries = 0;
     }

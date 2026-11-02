@@ -74,7 +74,7 @@ test('normalizeTvboxSpec 归一化源、去重并设置默认值', () => {
 
 test('normalizeTvboxSpec 拒绝没有可用来源的空聚合', () => {
   const result = normalizeTvboxSpec({ sources: [], customResourceIds: [] });
-  assert.match(result.errors.join('\n'), /至少添加一个/);
+  assert.match(result.errors.join('\n'), /至少勾选一个/);
 });
 
 test('远程源未填写名称时使用主机名', () => {
@@ -470,16 +470,39 @@ test('更新资源时忽略传入的 kind，仍按已有类型校验', () => {
   assert.match(result.errors.join('\n'), /JSON 解析失败/);
 });
 
-test('多仓索引不能保存为单个 TVBox 资源', () => {
+test('多仓索引可以保存为 TVBox 源，并按来源地址解析相对子地址', () => {
   const result = normalizeResourceInput({
     name: '多仓索引',
     slug: 'multi-repo-resource',
     kind: 'tvbox_json',
+    sourceUrl: 'https://example.com/dir/index.json',
     content: JSON.stringify({
-      urls: [{ name: '单资源', url: 'https://example.com/tvbox.json' }],
+      urls: [
+        { name: '单资源 A', url: './a.json' },
+        { name: '单资源 B', url: 'https://cdn.example.com/b.json' },
+      ],
     }),
     enabled: true,
   });
 
-  assert.match(result.errors.join('\n'), /TVBox 聚合/);
+  assert.deepEqual(result.errors, []);
+  assert.match(result.warnings.join('\n'), /包含 2 个单资源/);
+  assert.deepEqual(JSON.parse(result.value.content).urls, [
+    { name: '单资源 A', url: 'https://example.com/dir/a.json' },
+    { name: '单资源 B', url: 'https://cdn.example.com/b.json' },
+  ]);
+});
+
+test('TVBox 多仓资源没有可用单资源地址时拒绝保存', () => {
+  const result = normalizeResourceInput({
+    name: '空多仓',
+    slug: 'empty-multi-repo',
+    kind: 'tvbox_json',
+    content: JSON.stringify({
+      urls: [{ name: '失效地址', url: 'ftp://example.com/tvbox.json' }],
+    }),
+    enabled: true,
+  });
+
+  assert.match(result.errors.join('\n'), /没有可用的单资源地址/);
 });
