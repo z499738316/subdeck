@@ -151,7 +151,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.9.10';
+let version = '1.9.11';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -302,7 +302,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.9.10' };
+    state.me = { authenticated: false, initialized: true, version: '1.9.11' };
   }
   version = state.me.version || version;
 
@@ -3366,8 +3366,41 @@ function openAggregateModal(existing, overview) {
 /* 订阅                                                                 */
 /* ------------------------------------------------------------------ */
 
+function subscriptionAggregates(name) {
+  return state.aggregates.filter(
+    (aggregate) =>
+      aggregate.kind === 'substore' &&
+      aggregateSubscriptionSelection(aggregate).includes(name)
+  );
+}
+
+function subscriptionPublishState(item) {
+  const linked = subscriptionAggregates(item.name);
+  if (!linked.length) {
+    return {
+      on: false,
+      label: '未发布',
+      title: '尚未被任何订阅聚合引用，点击卡片右上角的链接按钮可创建公开链接',
+    };
+  }
+  const active = linked.filter((aggregate) => aggregate.enabled);
+  if (active.length) {
+    return {
+      on: true,
+      label: '已发布',
+      title: `被 ${active.length} 个已启用的订阅聚合引用`,
+    };
+  }
+  return {
+    on: false,
+    label: '已停用',
+    title: '引用该订阅的聚合均已停用，公开链接暂时返回 404',
+  };
+}
+
 function subscriptionCardHtml(item) {
   const title = item.displayName || item.name;
+  const publish = subscriptionPublishState(item);
   const details = [];
   if (item.host) details.push(item.host);
   if (item.processCount) details.push(`${item.processCount} 个处理器`);
@@ -3397,6 +3430,9 @@ function subscriptionCardHtml(item) {
         }
       </div>
       <div class="card-foot">
+        <span class="status-btn readonly ${publish.on ? '' : 'off'}" title="${escapeHtml(publish.title)}" aria-label="${escapeHtml(publish.label)}">
+          <i></i>${publish.label}
+        </span>
         <span class="card-badges">
           ${sourceBadge}
           ${item.tag.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`).join('')}
