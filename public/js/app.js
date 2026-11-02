@@ -8,6 +8,7 @@ import {
   confirmDialog,
   copyText,
   formatBytes,
+  formatDateTime,
   timeAgo,
   debounce,
   slugify,
@@ -195,7 +196,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.4';
+let version = '1.10.5';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -351,7 +352,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.4' };
+    state.me = { authenticated: false, initialized: true, version: '1.10.5' };
   }
   version = state.me.version || version;
 
@@ -882,7 +883,7 @@ function cardHtml(resource) {
       <div class="card-meta">
         <span>${cardStat(resource)}</span>
         <span class="meta-dot">·</span>
-        <span>${timeAgo(resource.updatedAt)}</span>
+        <span title="${escapeHtml(timeAgo(resource.updatedAt))}">${formatDateTime(resource.updatedAt)}</span>
         ${
           resource.sourceUrl && resource.sourceError
             ? `<span class="meta-dot">·</span><span class="meta-warn" title="${escapeHtml(resource.sourceError)}">${icon('alert', 12)}更新失败</span>`
@@ -3276,7 +3277,7 @@ function aggregateCardHtml(aggregate) {
         <span class="card-badges">
           ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
           ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
-          <span class="card-meta">${timeAgo(aggregate.updatedAt)}更新</span>
+          <span class="card-meta" title="${escapeHtml(timeAgo(aggregate.updatedAt))}更新">${formatDateTime(aggregate.updatedAt)} 更新</span>
           <span class="card-edit">配置 ${icon('arrowRight', 13)}</span>
         </span>
       </div>

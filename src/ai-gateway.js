@@ -1,5 +1,3 @@
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import {
   estimateAnthropicTokens,
   anthropicToOpenAiRequest,
@@ -7,6 +5,7 @@ import {
   OpenAiToAnthropicStream,
   anthropicMessageToSse,
   readSseEvents,
+  readSseRawBlocks,
   sseEvent,
   buildAiEndpoint,
   defaultAnthropicVersion,
@@ -17,7 +16,9 @@ import { HttpError } from './errors.js';
 import { assertSafeUrl } from './tvbox.js';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
-const TEST_TIMEOUT_MS = 20_000;
+// 与管理端“测试连接”共用同一个上游超时；思考模型冷启动可能超过 20 秒，
+// 过短的超时会把真实可用但较慢的上游误判为失败。
+const TEST_TIMEOUT_MS = 60_000;
 const MAX_UPSTREAM_BYTES = 32 * 1024 * 1024;
 const ERROR_BODY_LIMIT = 64 * 1024;
 const GATEWAY_USER_AGENT = 'Sub-Deck-AI-Gateway';
@@ -186,11 +187,62 @@ async function readResponseText(response, limit = MAX_UPSTREAM_BYTES) {
   return text;
 }
 
-/** 清理上游错误文本：移除已知密钥、常见密钥格式并截断。 */
-export function sanitizeUpstreamError(text, secrets = []) {
+/** 派生需要从客户端可见错误中抹掉的上游地址与主机候选值。 */
+function upstreamRedactValues(ai, endpointUrl = '') {
+  const values = new Set();
+  const add = (value) => {
+    const text = String(value || '').trim();
+    if (text) values.add(text);
+  };
+  add(String(ai?.baseUrl || '').replace(/\/+$/, ''));
+  let parsed = null;
+  try {
+    parsed = new URL(String(endpointUrl || ai?.baseUrl || ''));
+  } catch {
+    parsed = null;
+  }
+  if (parsed) {
+    add(parsed.href);
+    add(parsed.origin);
+    add(parsed.host);
+    add(parsed.hostname);
+    // assertSafeUrl 在提示文本里使用去掉方括号的 IPv6 主机名。
+    add(parsed.hostname.replace(/^\[|\]$/g, ''));
+  }
+  // 先替换长串（完整 URL、host:port），避免短串 host 提前替换后残留端口。
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+/** 转义正则元字符，确保脱敏候选只按字面量匹配。 */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 大小写不敏感地替换单个上游地址候选。
+ * 主机类候选（不含 :// 与 /）按主机名标签边界匹配，避免极短主机名
+ * 误伤 failure、main、chain 等普通单词；完整 URL 候选直接字面量替换。
+ */
+function replaceRedactValue(text, candidate) {
+  const escaped = escapeRegExp(candidate);
+  const pattern = candidate.includes('://') || candidate.includes('/')
+    ? escaped
+    : `(?<![A-Za-z0-9-])${escaped}(?![A-Za-z0-9-])`;
+  return text.replace(new RegExp(pattern, 'gi'), '[redacted-upstream]');
+}
+
+/** 清理上游错误文本：移除已知密钥、常见密钥格式、上游地址并截断。 */
+export function sanitizeUpstreamError(text, secrets = [], redactValues = []) {
   let value = String(text || '');
+  // 密钥替换保持区分大小写，避免改动既有 [redacted] 行为。
   for (const secret of secrets) {
     if (secret) value = value.split(String(secret)).join('[redacted]');
+  }
+  const redactions = [...new Set(
+    redactValues.map((item) => String(item || '')).filter(Boolean)
+  )].sort((a, b) => b.length - a.length);
+  for (const item of redactions) {
+    value = replaceRedactValue(value, item);
   }
   value = value
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
@@ -202,8 +254,8 @@ export function sanitizeUpstreamError(text, secrets = []) {
   return value || '上游请求失败';
 }
 
-function upstreamErrorMessage(status, text, secret) {
-  const detail = sanitizeUpstreamError(text, [secret]);
+function upstreamErrorMessage(status, text, secret, redactValues = []) {
+  const detail = sanitizeUpstreamError(text, [secret], redactValues);
   return `上游返回 ${status}：${detail}`;
 }
 
@@ -222,6 +274,7 @@ export async function fetchAiUpstream({
   endpoint = 'messages',
 }) {
   const url = buildAiEndpoint(ai.baseUrl, ai.protocol, endpoint);
+  const redactValues = upstreamRedactValues(ai, url);
   await assertSafeUrl(url, { allowPrivate: Boolean(ai.allowPrivate) });
 
   const controller = new AbortController();
@@ -274,7 +327,7 @@ export async function fetchAiUpstream({
 
   if (!response.ok) {
     const text = await readLimitedText(response).catch(() => '');
-    throw new AiUpstreamError(upstreamErrorMessage(response.status, text, apiKey), {
+    throw new AiUpstreamError(upstreamErrorMessage(response.status, text, apiKey, redactValues), {
       status: response.status === 429 ? 429 : 502,
       upstreamStatus: response.status,
       retryable: true,
@@ -340,7 +393,11 @@ export async function requestWithFailover(aggregate, {
     } catch (err) {
       if (signal?.aborted) throw err;
       if (err instanceof HttpError) {
-        lastError = new AiUpstreamError(err.message, { status: 502, retryable: true });
+        // SSRF / DNS 阻止消息会带上配置的主机名；先脱敏再回显给网关客户端。
+        lastError = new AiUpstreamError(
+          sanitizeUpstreamError(err.message, [], upstreamRedactValues(ai)),
+          { status: 502, retryable: true }
+        );
       } else {
         const upstreamStatus = err instanceof AiUpstreamError ? err.upstreamStatus : 0;
         markCooldown(resource.id, upstreamStatus);
@@ -383,6 +440,8 @@ export function anthropicErrorType(status) {
       return 'permission_error';
     case 404:
       return 'not_found_error';
+    case 405:
+      return 'invalid_request_error';
     case 413:
       return 'request_too_large';
     case 429:
@@ -407,7 +466,7 @@ export function sendAnthropicError(res, status, message, headers = {}) {
     }
     return;
   }
-  const code = [400, 401, 403, 404, 413, 429, 500, 503, 504, 529].includes(Number(status))
+  const code = [400, 401, 403, 404, 405, 413, 429, 500, 502, 503, 504, 529].includes(Number(status))
     ? Number(status)
     : 500;
   const body = JSON.stringify({
@@ -446,7 +505,50 @@ async function writeWithBackpressure(res, text) {
   });
 }
 
-async function streamAnthropicUpstream(response, res, { signal } = {}) {
+/** 只对 SSE error 事件按块脱敏，其他事件保持原始文本转发。 */
+export function sanitizeSseErrorBlock(block, redactValues = [], secrets = []) {
+  if (!/^event:\s*error\s*$/m.test(block)) return null;
+  const data = block
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).replace(/^ /, ''))
+    .join('\n');
+  if (!data) return null;
+  let payload;
+  try {
+    payload = JSON.parse(data);
+  } catch {
+    // 非 JSON 的 error 事件无法安全脱敏，改为不回显上游细节的通用错误。
+    return sseEvent('error', {
+      type: 'error',
+      error: { type: 'api_error', message: '上游流式响应返回错误' },
+    });
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  if (typeof payload.error === 'string') {
+    payload.error = sanitizeUpstreamError(payload.error, secrets, redactValues);
+  } else if (payload.error && typeof payload.error === 'object') {
+    if (payload.error.message != null) {
+      payload.error.message = sanitizeUpstreamError(String(payload.error.message), secrets, redactValues);
+    }
+  } else if (payload.message != null) {
+    payload.message = sanitizeUpstreamError(String(payload.message), secrets, redactValues);
+  }
+  return sseEvent('error', payload);
+}
+
+/** 清理 OpenAI 兼容上游在 200 SSE 中推送的 error 对象。 */
+export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = []) {
+  if (!chunk?.error) return chunk;
+  const raw = typeof chunk.error === 'string' ? chunk.error : chunk.error?.message;
+  if (raw == null) return chunk;
+  const safe = sanitizeUpstreamError(String(raw), secrets, redactValues);
+  return typeof chunk.error === 'string'
+    ? { ...chunk, error: safe }
+    : { ...chunk, error: { ...chunk.error, message: safe } };
+}
+
+async function streamAnthropicUpstream(response, res, { signal, redactValues = [], secrets = [] } = {}) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     // 上游忽略了 stream=true，返回了普通 JSON：合成 SSE。
@@ -474,7 +576,13 @@ async function streamAnthropicUpstream(response, res, { signal } = {}) {
     return;
   }
   try {
-    await pipeline(Readable.fromWeb(response.body), res);
+    for await (const block of readSseRawBlocks(response.body)) {
+      if (signal?.aborted || res.destroyed) break;
+      const safe = sanitizeSseErrorBlock(block, redactValues, secrets);
+      const out = safe || `${block}\n\n`;
+      if (!(await writeWithBackpressure(res, out))) break;
+    }
+    if (!res.writableEnded && !res.destroyed) res.end();
   } catch (err) {
     if (signal?.aborted || res.destroyed) return;
     if (!res.writableEnded) {
@@ -487,7 +595,7 @@ async function streamAnthropicUpstream(response, res, { signal } = {}) {
   }
 }
 
-async function streamOpenAiUpstream(response, res, { model, requestId, inputTokens, signal } = {}) {
+async function streamOpenAiUpstream(response, res, { model, requestId, inputTokens, signal, redactValues = [], secrets = [] } = {}) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     const text = await readResponseText(response);
@@ -520,6 +628,9 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
         chunk = JSON.parse(data);
       } catch {
         continue;
+      }
+      if (chunk?.error) {
+        chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets);
       }
       const out = converter.pushChunk(chunk);
       if (out && !(await writeWithBackpressure(res, out))) break;
@@ -571,12 +682,17 @@ export async function handleMessagesRequest({
     return;
   }
   const stream = body.stream === true;
-  const { response, resource } = await requestWithFailover(aggregate, {
+  const { response, resource, apiKey } = await requestWithFailover(aggregate, {
     body,
     stream,
     clientHeaders,
     signal,
   });
+  const redactValues = upstreamRedactValues(
+    resource.ai,
+    buildAiEndpoint(resource.ai.baseUrl, resource.ai.protocol, 'messages')
+  );
+  const secrets = apiKey ? [apiKey] : [];
 
   if (stream) {
     if (resource.ai.protocol === 'openai') {
@@ -584,9 +700,11 @@ export async function handleMessagesRequest({
         model: resource.ai.model,
         inputTokens: estimateAnthropicTokens(body),
         signal,
+        redactValues,
+        secrets,
       });
     } else {
-      await streamAnthropicUpstream(response, res, { signal });
+      await streamAnthropicUpstream(response, res, { signal, redactValues, secrets });
     }
     return;
   }

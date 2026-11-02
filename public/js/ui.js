@@ -295,6 +295,13 @@ export function formatBytes(bytes) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+export function formatDateTime(iso) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 export function timeAgo(iso) {
   const time = new Date(iso).getTime();
   if (!Number.isFinite(time)) return '';

@@ -12,7 +12,10 @@ const {
   orderCandidates,
   requestWithFailover,
   resetAiGatewayState,
+  sanitizeOpenAiErrorChunk,
+  sanitizeSseErrorBlock,
   sanitizeUpstreamError,
+  sendAnthropicError,
   testAiUpstream,
 } = await import('../src/ai-gateway.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
@@ -37,7 +40,13 @@ test.beforeEach(() => {
 
 let counter = 0;
 
-function addAiResource({ protocol = 'anthropic', key = 'test-key', enabled = true } = {}) {
+function addAiResource({
+  protocol = 'anthropic',
+  key = 'test-key',
+  enabled = true,
+  baseUrl = 'https://1.1.1.1',
+  allowPrivate = false,
+} = {}) {
   counter += 1;
   return insertResource({
     slug: `ai-${counter}`,
@@ -53,10 +62,10 @@ function addAiResource({ protocol = 'anthropic', key = 'test-key', enabled = tru
     aiKeyCipher: key ? encryptSecret(key) : '',
     ai: {
       protocol,
-      baseUrl: 'https://1.1.1.1',
+      baseUrl,
       model: `model-${counter}`,
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
-      allowPrivate: false,
+      allowPrivate,
     },
   });
 }
@@ -228,4 +237,180 @@ test('sanitizeUpstreamError 移除密钥与 Bearer token', () => {
   assert.doesNotMatch(text, /sk-abcdef123456/);
   assert.doesNotMatch(text, /sk-ant-api03-secret/);
   assert.match(text, /\[redacted\]/);
+});
+
+test('sanitizeUpstreamError 按长度优先移除上游地址、host 与端口', () => {
+  const baseUrl = 'http://127.0.0.1:4567';
+  const text = sanitizeUpstreamError(
+    `failed ${baseUrl}/v1/messages api_key="sk-secret-123456" Authorization: Bearer tok.abc`,
+    ['sk-secret-123456'],
+    [baseUrl, '127.0.0.1:4567', '127.0.0.1']
+  );
+  assert.doesNotMatch(text, /127\.0\.0\.1/);
+  assert.doesNotMatch(text, /4567/);
+  assert.match(text, /\[redacted-upstream\]/);
+  assert.match(text, /\[redacted\]/);
+  assert.match(text, /Bearer \[redacted\]/);
+});
+
+test('sanitizeUpstreamError 大小写不敏感脱敏主机、端口与完整 URL', () => {
+  const candidates = ['https://api.example.com', 'api.example.com', 'api.example.com:443'];
+  const hostPort = sanitizeUpstreamError(
+    'dial tcp API.EXAMPLE.COM:443: connect failed',
+    [],
+    candidates
+  );
+  assert.doesNotMatch(hostPort, /example\.com/i);
+  assert.equal(hostPort, 'dial tcp [redacted-upstream]: connect failed');
+
+  const mixedCase = sanitizeUpstreamError(
+    'Error at Api.Example.Com/v1/messages',
+    [],
+    candidates
+  );
+  assert.doesNotMatch(mixedCase, /example\.com/i);
+  assert.equal(mixedCase, 'Error at [redacted-upstream]/v1/messages');
+
+  const upperUrl = sanitizeUpstreamError(
+    'POST HTTPS://API.EXAMPLE.COM/V1/MESSAGES failed',
+    [],
+    ['https://api.example.com/v1/messages']
+  );
+  assert.doesNotMatch(upperUrl, /example\.com/i);
+  assert.equal(upperUrl, 'POST [redacted-upstream] failed');
+});
+
+test('sanitizeUpstreamError 极短主机名按主机名标签边界匹配', () => {
+  assert.equal(
+    sanitizeUpstreamError('failure in main ai chain', [], ['ai']),
+    'failure in main [redacted-upstream] chain'
+  );
+});
+
+test('sanitizeUpstreamError 保留 IPv6 脱敏与先脱敏后截断的顺序', () => {
+  const ipv6 = sanitizeUpstreamError(
+    '源地址 [::1]:9 指向本地网络，已阻止',
+    [],
+    ['http://[::1]:9', '[::1]:9', '[::1]', '::1']
+  );
+  assert.doesNotMatch(ipv6, /::1/);
+  assert.equal(ipv6, '源地址 [redacted-upstream] 指向本地网络，已阻止');
+
+  const prefix = 'x'.repeat(295);
+  const truncated = sanitizeUpstreamError(`${prefix}127.0.0.1 rest`, [], ['127.0.0.1']);
+  assert.doesNotMatch(truncated, /127\.0\.0/);
+  assert.ok(truncated.endsWith('…'));
+});
+
+test('sanitizeUpstreamError 密钥替换保持区分大小写', () => {
+  const text = sanitizeUpstreamError(
+    'TopSecretValue and TOPSECRETVALUE',
+    ['TopSecretValue']
+  );
+  assert.equal(text, '[redacted] and TOPSECRETVALUE');
+});
+
+test('requestWithFailover 脱敏 SSRF 阻止消息中的上游主机且不发起请求', async () => {
+  const blocked = addAiResource({
+    key: 'key-blocked',
+    baseUrl: 'http://127.0.0.1:9',
+    allowPrivate: false,
+  });
+  const aggregate = addAiAggregate([blocked.id], { failover: false });
+
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    throw new Error('不应该发起请求');
+  };
+
+  await assert.rejects(
+    () => requestWithFailover(aggregate, {
+      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+    }),
+    (err) => {
+      assert.ok(err instanceof AiUpstreamError);
+      assert.equal(err.status, 502);
+      assert.doesNotMatch(err.message, /127\.0\.0\.1/);
+      assert.match(err.message, /已阻止/);
+      return true;
+    }
+  );
+  assert.equal(calls, 0);
+});
+
+function mockResponse() {
+  return {
+    headersSent: false,
+    writableEnded: false,
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status;
+      this.headers = headers || {};
+    },
+    end(body) {
+      this.body = body || '';
+      this.writableEnded = true;
+    },
+  };
+}
+
+test('sendAnthropicError 保留 405 与 502 状态码', () => {
+  for (const status of [405, 502]) {
+    const res = mockResponse();
+    sendAnthropicError(res, status, 'test');
+    assert.equal(res.statusCode, status);
+    assert.equal(JSON.parse(res.body).type, 'error');
+  }
+});
+
+test('sanitizeSseErrorBlock 脱敏流式 error 事件中的密钥与上游地址', () => {
+  const block = 'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"upstream sk-instream-secret-9a7b6c5d and custom-secret-xyz at http://127.0.0.1:4567/v1/messages?token=sk-instream-secret-9a7b6c5d"}}';
+  const out = sanitizeSseErrorBlock(block, [
+    'http://127.0.0.1:4567/v1/messages',
+    '127.0.0.1:4567',
+    '127.0.0.1',
+  ], ['custom-secret-xyz']);
+  assert.ok(out.startsWith('event: error\n'));
+  const payload = JSON.parse(out.split('data: ')[1]);
+  assert.equal(payload.type, 'error');
+  assert.equal(payload.error.type, 'api_error');
+  assert.doesNotMatch(out, /sk-instream/);
+  assert.doesNotMatch(out, /custom-secret-xyz/);
+  assert.doesNotMatch(out, /127\.0\.0\.1/);
+  assert.match(out, /\[redacted/);
+});
+
+test('sanitizeSseErrorBlock 忽略非 error 事件，非法 JSON 回退为通用错误', () => {
+  assert.equal(sanitizeSseErrorBlock('event: message_start\ndata: {"type":"message_start"}'), null);
+  const fallback = sanitizeSseErrorBlock(
+    'event: error\ndata: {not json custom-secret-xyz at 127.0.0.1',
+    ['127.0.0.1'],
+    ['custom-secret-xyz']
+  );
+  const payload = JSON.parse(fallback.split('data: ')[1]);
+  assert.equal(payload.type, 'error');
+  assert.equal(payload.error.message, '上游流式响应返回错误');
+  assert.doesNotMatch(fallback, /custom-secret-xyz|127\.0\.0\.1/);
+});
+
+test('sanitizeOpenAiErrorChunk 脱敏对象与字符串错误', () => {
+  const redactions = ['http://127.0.0.1:4567/v1/chat/completions', '127.0.0.1:4567'];
+  const objectChunk = sanitizeOpenAiErrorChunk({
+    error: { type: 'upstream_error', message: 'key sk-secret-123456 and custom-secret-xyz at http://127.0.0.1:4567/v1/chat/completions' },
+  }, redactions, ['custom-secret-xyz']);
+  assert.equal(objectChunk.error.type, 'upstream_error');
+  assert.doesNotMatch(objectChunk.error.message, /sk-secret|custom-secret-xyz|127\.0\.0\.1/);
+
+  const stringChunk = sanitizeOpenAiErrorChunk(
+    { error: 'Bearer abc.def.ghi at http://127.0.0.1:4567' },
+    redactions
+  );
+  assert.doesNotMatch(stringChunk.error, /abc\.def\.ghi|127\.0\.0\.1/);
+
+  const untouched = { choices: [] };
+  assert.equal(sanitizeOpenAiErrorChunk(untouched), untouched);
 });

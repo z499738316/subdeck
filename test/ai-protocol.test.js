@@ -9,6 +9,7 @@ const {
   openAiResponseToAnthropic,
   OpenAiToAnthropicStream,
   readSseEvents,
+  readSseRawBlocks,
 } = await import('../src/ai-protocol.js');
 
 function parseSse(text) {
@@ -306,6 +307,83 @@ test('anthropicMessageToSse 把非流式响应包装成完整事件序列', () =
   assert.equal(events[events.length - 1].event, 'message_stop');
 });
 
+test('anthropicMessageToSse 在 thinking 块结束前下发 signature_delta', () => {
+  const events = parseSse(
+    anthropicMessageToSse({
+      id: 'msg_sig',
+      type: 'message',
+      role: 'assistant',
+      model: 'm',
+      content: [
+        { type: 'thinking', thinking: 'reason', signature: 'SIGNATURE-ABC' },
+        { type: 'text', text: 'hi' },
+      ],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 10, output_tokens: 5 },
+    })
+  );
+
+  const signatureDeltas = events.filter(
+    (item) => item.data?.delta?.type === 'signature_delta'
+  );
+  assert.equal(signatureDeltas.length, 1);
+  assert.equal(signatureDeltas[0].data.index, 0);
+  assert.equal(signatureDeltas[0].data.delta.signature, 'SIGNATURE-ABC');
+
+  const signatureIndex = events.indexOf(signatureDeltas[0]);
+  const thinkingDeltaIndex = events.findIndex(
+    (item) => item.data?.delta?.type === 'thinking_delta' && item.data.index === 0
+  );
+  const stopIndex = events.findIndex(
+    (item) => item.event === 'content_block_stop' && item.data.index === 0
+  );
+  assert.ok(thinkingDeltaIndex >= 0);
+  assert.ok(thinkingDeltaIndex < signatureIndex);
+  assert.ok(signatureIndex < stopIndex);
+  assert.equal(events[stopIndex - 1], signatureDeltas[0]);
+});
+
+test('anthropicMessageToSse 在 thinking 为空时仍下发 signature_delta', () => {
+  const events = parseSse(
+    anthropicMessageToSse({
+      id: 'msg_sig_empty',
+      type: 'message',
+      role: 'assistant',
+      model: 'm',
+      content: [{ type: 'thinking', thinking: '', signature: 'SIGNATURE-EMPTY' }],
+      stop_reason: 'end_turn',
+    })
+  );
+
+  const signatureDeltas = events.filter(
+    (item) => item.data?.delta?.type === 'signature_delta'
+  );
+  assert.equal(signatureDeltas.length, 1);
+  assert.equal(signatureDeltas[0].data.index, 0);
+  assert.equal(signatureDeltas[0].data.delta.signature, 'SIGNATURE-EMPTY');
+  assert.equal(
+    events.filter((item) => item.data?.delta?.type === 'thinking_delta').length,
+    0
+  );
+});
+
+test('anthropicMessageToSse 在没有签名时不发送空 signature_delta', () => {
+  const events = parseSse(
+    anthropicMessageToSse({
+      id: 'msg_no_sig',
+      type: 'message',
+      role: 'assistant',
+      model: 'm',
+      content: [{ type: 'thinking', thinking: 'reason' }],
+      stop_reason: 'end_turn',
+    })
+  );
+  assert.equal(
+    events.filter((item) => item.data?.delta?.type === 'signature_delta').length,
+    0
+  );
+});
+
 test('readSseEvents 处理跨块边界与 [DONE]', async () => {
   const encoder = new TextEncoder();
   const chunks = [
@@ -336,4 +414,22 @@ test('estimateAnthropicTokens 返回正数并计入工具定义', () => {
   });
   assert.ok(small > 0);
   assert.ok(large > small);
+});
+
+test('readSseRawBlocks 保留事件名并处理跨 chunk 边界', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: message_start\ndata: {"a":1}\n'));
+      controller.enqueue(encoder.encode('\nevent: error\ndata: {"b":2}\n\n'));
+      controller.enqueue(encoder.encode('event: message_stop\ndata: {"c":3}'));
+      controller.close();
+    },
+  });
+  const blocks = [];
+  for await (const block of readSseRawBlocks(stream)) blocks.push(block);
+  assert.equal(blocks.length, 3);
+  assert.match(blocks[0], /^event: message_start/);
+  assert.match(blocks[1], /^event: error/);
+  assert.match(blocks[2], /^event: message_stop/);
 });

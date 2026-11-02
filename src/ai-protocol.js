@@ -455,6 +455,37 @@ export async function* readSseEvents(stream) {
   }
 }
 
+/**
+ * 逐块读取 SSE，返回不包含结尾空行的原始事件块。
+ * 用于 Anthropic 透传路径：需要保持原样转发，只对 error 事件按块脱敏。
+ */
+export async function* readSseRawBlocks(stream) {
+  if (!stream) return;
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      let index = buffer.indexOf('\n\n');
+      while (index >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        if (block.trim()) yield block;
+        index = buffer.indexOf('\n\n');
+      }
+    }
+    buffer += decoder.decode();
+    buffer = buffer.replace(/\r\n/g, '\n');
+    if (buffer.trim()) yield buffer;
+  } finally {
+    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+  }
+}
+
 export function estimateTextTokens(text) {
   const value = String(text || '');
   if (!value) return 0;
@@ -741,6 +772,15 @@ export function anthropicMessageToSse(message) {
           type: 'content_block_delta',
           index,
           delta: { type: 'thinking_delta', thinking: String(block.thinking) },
+        });
+      }
+      // 官方流式规范要求签名在 content_block_stop 之前以 signature_delta 下发；
+      // 缺少签名会让客户端回传被重建的 thinking 块时触发 400。
+      if (typeof block.signature === 'string' && block.signature) {
+        out += sseEvent('content_block_delta', {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'signature_delta', signature: String(block.signature) },
         });
       }
       out += sseEvent('content_block_stop', { type: 'content_block_stop', index });
