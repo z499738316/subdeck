@@ -1,7 +1,13 @@
 import net from 'node:net';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
-import { isBlockedHostname, isPrivateIp, normalizeTvboxMultiRepoUrls, parseTvboxJson } from './tvbox.js';
+import {
+  isBlockedHostname,
+  isPrivateIp,
+  normalizeTvboxMultiRepoUrls,
+  parseTvboxJson,
+  resolveRelativeTvboxUrls,
+} from './tvbox.js';
 
 export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw', 'ai_model'];
 
@@ -341,6 +347,20 @@ export function normalizeResourceInput(input, existing = null) {
             if (!site.key) warnings.push(`sites[${i}] 缺少 key`);
           });
         }
+        if (sourceUrl) {
+          /*
+           * 配置被重新托管后，客户端会以 Sub-Deck 地址解析相对路径，
+           * 原站的 py/js/json/jar/logo 等文件并不在这里。保存时按来源
+           * 地址转成绝对路径，公开链接和 TVBox 聚合才能正常加载。
+           */
+          const resolvedCount = resolveRelativeTvboxUrls(parsed, sourceUrl);
+          if (resolvedCount) {
+            content = `${JSON.stringify(parsed, null, 2)}\n`;
+            warnings.push(
+              `已将 ${resolvedCount} 个相对资源路径按来源地址转换为绝对地址`
+            );
+          }
+        }
       }
     } catch (err) {
       errors.push(`JSON 解析失败：${err.message}`);
@@ -475,8 +495,27 @@ export function renderPublicContent(resource) {
   }
 
   if (resource.kind === 'tvbox_json') {
+    let body = resource.content || '';
+    if (resource.sourceUrl) {
+      try {
+        let strictValid = true;
+        try {
+          JSON.parse(body);
+        } catch {
+          strictValid = false;
+        }
+        const parsed = parseTvboxJson(body, 'TVBox 配置');
+        // 兼容升级前保存、尚未经过规范化处理的旧内容。
+        const resolvedCount = resolveRelativeTvboxUrls(parsed, resource.sourceUrl);
+        if (resolvedCount || !strictValid) {
+          body = `${JSON.stringify(parsed, null, 2)}\n`;
+        }
+      } catch {
+        /* 解析失败时保留原文，由客户端或用户处理 */
+      }
+    }
     return {
-      body: resource.content || '',
+      body,
       contentType: 'application/json; charset=utf-8',
     };
   }

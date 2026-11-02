@@ -48,6 +48,7 @@ import {
 } from './src/resources.js';
 import {
   buildTvboxAggregateBody,
+  buildTvboxMergedBody,
   previewTvboxAggregate,
 } from './src/tvbox-aggregates.js';
 import {
@@ -103,7 +104,7 @@ import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
 import { encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.10.2';
+const VERSION = '1.10.3';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -958,8 +959,30 @@ async function sendRulesAggregateContent(req, res, aggregate) {
   }
 }
 
-async function sendTvboxAggregateContent(req, res, aggregate) {
+async function sendTvboxAggregateContent(req, res, aggregate, query) {
+  const wantSingle = String(query.get('format') || '').toLowerCase() === 'single';
   try {
+    if (wantSingle) {
+      /*
+       * 兼容单仓：部分旧版影视仓 / TVBox 只解析 sites、lives，不认识多仓
+       * urls。主链接保持多仓索引，这里通过 ?format=single 提供合并结果。
+       */
+      const merged = await buildTvboxMergedBody(aggregate);
+      const headers = {
+        'Last-Modified': new Date(merged.cachedAt || aggregate.updatedAt).toUTCString(),
+        'X-SubDeck-Mode': 'tvbox-single',
+        'X-SubDeck-Cache': merged.cache || 'fresh',
+        'X-SubDeck-Sites': String(merged.stats?.sites ?? 0),
+        'X-SubDeck-Lives': String(merged.stats?.lives ?? 0),
+      };
+      if (merged.stale) headers.Warning = '110 - "Response is Stale"';
+      if (merged.sourceErrors && merged.sourceErrors.length) {
+        headers['X-SubDeck-Partial'] = '1';
+      }
+      sendPublicContent(req, res, merged.body, 'application/json; charset=utf-8', headers);
+      return;
+    }
+
     const result = await buildTvboxAggregateBody(aggregate, {
       publicBaseUrl: publicBaseFor(req),
     });
@@ -1163,7 +1186,7 @@ async function handlePublic(req, res, pathname, query) {
         sendText(res, 404, 'Not Found');
         return true;
       }
-      await sendTvboxAggregateContent(req, res, allowed);
+      await sendTvboxAggregateContent(req, res, allowed, query);
       return true;
     }
     tvboxRoute = true;

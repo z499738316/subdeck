@@ -2,6 +2,7 @@ import { db, findResourceById } from './db.js';
 import { sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
 import {
+  buildTvboxConfig,
   isTvboxMultiRepo,
   normalizeTvboxMultiRepoUrls,
   normalizeTvboxSpec,
@@ -25,6 +26,10 @@ import {
  */
 const memory = new Map();
 const inflight = new Map();
+// 兼容单仓输出只在内存缓存：主链接仍以多仓索引为准，单仓结果体积较大，
+// 不占用 aggregate_tvbox_cache，避免两种格式互相覆盖。
+const mergedMemory = new Map();
+const mergedInflight = new Map();
 
 function parseAggregateSpec(aggregate) {
   const raw = aggregate?.config ?? {};
@@ -464,6 +469,75 @@ export async function buildTvboxAggregateBody(
   }
 }
 
+/**
+ * 兼容单仓输出。部分旧版影视仓 / TVBox 只认 sites、lives，不支持 urls
+ * 多仓；主链接保持多仓索引不变，通过 ?format=single 提供合并后的单仓。
+ */
+export async function buildTvboxMergedBody(aggregate, { force = false } = {}) {
+  const spec = parseAggregateSpec(aggregate);
+  if (spec.errors.length) {
+    throw new HttpError(500, `TVBox 聚合配置无效：${spec.errors[0]}`, {
+      errors: spec.errors,
+      warnings: spec.warnings,
+    });
+  }
+  const signature = cacheSignature(spec, 'single');
+  const ttlMs = spec.value.options.cacheTtl * 1000;
+  const now = Date.now();
+
+  if (!force) {
+    const hit = mergedMemory.get(aggregate.id);
+    if (hit && hit.signature === signature && now - hit.at < ttlMs) {
+      return { ...hit, cache: hit.stale ? 'stale' : 'memory' };
+    }
+  }
+
+  let task = mergedInflight.get(signature);
+  if (!task) {
+    task = (async () => {
+      try {
+        const result = await buildTvboxConfig(spec.value, {
+          resolveResource: findResourceById,
+        });
+        const body = `${JSON.stringify(result.config)}\n`;
+        const previous = mergedMemory.get(aggregate.id);
+        const entry = {
+          body,
+          cachedAt:
+            previous?.signature === signature && previous.body === body
+              ? previous.cachedAt
+              : new Date().toISOString(),
+          stale: false,
+          cache: 'fresh',
+          stats: result.stats,
+          warnings: result.warnings,
+          sourceErrors: result.sourceErrors,
+        };
+        mergedMemory.set(aggregate.id, { ...entry, signature, at: Date.now() });
+        return entry;
+      } catch (err) {
+        const hit = mergedMemory.get(aggregate.id);
+        if (hit?.signature === signature && hit.body) {
+          return {
+            ...hit,
+            stale: true,
+            cache: 'stale',
+            sourceErrors: [err instanceof Error ? err.message : String(err)],
+          };
+        }
+        throw err;
+      }
+    })();
+    mergedInflight.set(signature, task);
+  }
+
+  try {
+    return await task;
+  } finally {
+    if (mergedInflight.get(signature) === task) mergedInflight.delete(signature);
+  }
+}
+
 /** “预览多仓”：只构建，不写缓存，不改公开链接。 */
 export function previewTvboxAggregate(input, publicBaseUrl = '') {
   let parsed;
@@ -511,5 +585,6 @@ export function getTvboxCacheInfo(aggregateId) {
 
 export function clearTvboxCache(aggregateId) {
   memory.delete(Number(aggregateId));
+  mergedMemory.delete(Number(aggregateId));
   db.prepare('DELETE FROM aggregate_tvbox_cache WHERE aggregate_id = ?').run(Number(aggregateId));
 }

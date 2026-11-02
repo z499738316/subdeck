@@ -195,7 +195,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.2';
+let version = '1.10.3';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -351,7 +351,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.2' };
+    state.me = { authenticated: false, initialized: true, version: '1.10.3' };
   }
   version = state.me.version || version;
 
@@ -2837,6 +2837,13 @@ function aggregateUrl(aggregate) {
   return `${base}${path}${token}`;
 }
 
+function aggregateUrlWithParams(aggregate, params) {
+  const url = aggregateUrl(aggregate);
+  const query = new URLSearchParams(params).toString();
+  if (!query) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${query}`;
+}
+
 function syncAggregateToState(aggregate) {
   const index = state.aggregates.findIndex((item) => item.id === aggregate.id);
   if (index >= 0) state.aggregates[index] = aggregate;
@@ -2998,6 +3005,10 @@ async function copyAggregateLink(aggregate) {
     openAiGatewayInfo(aggregate);
     return;
   }
+  if (aggregate.kind === 'tvbox') {
+    openTvboxLinks(aggregate);
+    return;
+  }
   const url = aggregateUrl(aggregate);
   const ok = await copyText(url);
   toast(
@@ -3005,6 +3016,67 @@ async function copyAggregateLink(aggregate) {
     ok ? 'success' : 'error',
     ok ? 3200 : 8000
   );
+}
+
+function openTvboxLinks(aggregate) {
+  const indexUrl = aggregateUrl(aggregate);
+  const singleUrl = aggregateUrlWithParams(aggregate, { format: 'single' });
+  const rows = [
+    {
+      id: 'index',
+      title: '多仓索引（默认）',
+      desc: '输出 {"urls":[...]}，适用于支持多仓索引的新版 TVBox / FongMi。',
+      url: indexUrl,
+    },
+    {
+      id: 'single',
+      title: '兼容单仓',
+      desc: '合并所有线路后输出 sites / lives，适用于只认单配置的旧版影视仓；生成较慢。',
+      url: singleUrl,
+    },
+  ];
+
+  const modal = mountModal({
+    title: '复制 TVBox 链接',
+    subtitle: '主链接保持多仓索引；旧版影视仓请使用兼容单仓链接。',
+    width: 720,
+    bodyHtml: `
+      <p class="modal-text">${
+        aggregate.enabled ? '' : '当前聚合已停用，以下链接会返回 404。'
+      }</p>
+      <div class="format-list">
+        ${rows
+          .map(
+            (row) => `
+          <div class="format-row">
+            <div class="format-main">
+              <strong>${escapeHtml(row.title)}</strong>
+              <small>${escapeHtml(row.desc)}</small>
+              <small class="agg-preview-url">${escapeHtml(row.url)}</small>
+            </div>
+            <div class="format-actions">
+              <button type="button" class="icon-btn" data-copy-tvbox="${row.id}" title="复制${escapeHtml(row.title)}链接" aria-label="复制${escapeHtml(row.title)}链接">${icon('copy', 15)}</button>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>
+      <p class="modal-note">兼容单仓会由 Sub-Deck 合并所选 TVBox 源，多仓资源中的子配置会临时拉取；上游不可用时可能生成失败。主链接的输出格式不受影响。</p>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+  });
+
+  modal.bodyEl.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-copy-tvbox]');
+    if (!btn) return;
+    const row = rows.find((item) => item.id === btn.dataset.copyTvbox);
+    if (!row) return;
+    const ok = await copyText(row.url);
+    toast(
+      ok ? `已复制${row.title}链接` : `复制失败，请手动复制：${row.url}`,
+      ok ? 'success' : 'error',
+      ok ? 3200 : 8000
+    );
+  });
 }
 
 function openAiGatewayInfo(aggregate) {
@@ -3184,7 +3256,9 @@ function aggregateCardHtml(aggregate) {
       ? '选择格式并复制订阅链接'
       : aggregate.kind === 'ai'
         ? '查看 AI 网关接入信息'
-        : '复制公开链接';
+        : aggregate.kind === 'tvbox'
+          ? '选择多仓或兼容单仓链接'
+          : '复制公开链接';
   const cacheError = aggregate.kind === 'tvbox' && aggregate.cache?.lastError;
   return `
     <article class="aggregate-card" data-agg-id="${aggregate.id}" tabindex="0" role="link" aria-label="${escapeHtml(aggregate.name)}">
@@ -3938,7 +4012,7 @@ function openAggregateModal(existing, overview) {
     kindBody.innerHTML = `
       <div class="agg-editor-head">
         <strong>TVBox 源</strong>
-        <span>勾选「资源配置」中的 TVBox 源。聚合只输出 <code>{"urls":[...]}</code> 多仓索引；多仓型资源会展开为其中的单资源地址，普通 TVBox 源使用自身的公开链接。</span>
+        <span>勾选「资源配置」中的 TVBox 源。聚合只输出 <code>{"urls":[...]}</code> 多仓索引；多仓型资源会展开为其中的单资源地址，普通 TVBox 源使用自身的公开链接。旧版影视仓不识别 urls，可在卡片链接按钮中复制「兼容单仓」地址。</span>
       </div>
       <div class="agg-custom-list" id="agg-custom-list"></div>
       <div class="agg-inline-actions">

@@ -12,9 +12,10 @@ const {
   decodeTvboxPayload,
   normalizeTvboxSpec,
   parseTvboxJson,
+  resolveRelativeTvboxUrls,
   buildTvboxConfig,
 } = await import('../src/tvbox.js');
-const { normalizeResourceInput } = await import('../src/resources.js');
+const { normalizeResourceInput, renderPublicContent } = await import('../src/resources.js');
 const { db } = await import('../src/db.js');
 
 const originalFetch = globalThis.fetch;
@@ -178,6 +179,60 @@ test('相对 jar 路径按重定向后的最终地址解析', async () => {
 
   assert.equal(result.config.spider, 'https://8.8.8.8/cdn/jar/spider.jar');
   assert.equal(result.config.sites[0].jar, 'https://8.8.8.8/cdn/jar/spider.jar');
+});
+
+test('相对 api、ext、logo 等资源路径会按来源地址解析', () => {
+  const config = {
+    logo: './logo.gif',
+    wallpaper: './wallpaper.jpg',
+    spider: './svip.jar',
+    sites: [
+      {
+        key: 'plugin',
+        name: '插件线路',
+        api: './py/plugin.py',
+        ext: './XBPQ/plugin.json',
+        jar: './jar/plugin.jar',
+      },
+      {
+        key: 'class',
+        name: '内置线路',
+        api: 'csp_Demo',
+        ext: 'ext-common',
+      },
+      {
+        key: 'drpy',
+        name: 'drpy 线路',
+        api: './drpy_libs/drpy2.min.js',
+        ext: { json: './json/drpy.json', regex: ['/tos-cn'] },
+      },
+    ],
+    lives: [{ name: '直播', url: './live/list.txt', logo: './live.png' }],
+    parses: [{ name: '解析', url: './parse' }],
+  };
+
+  const resolvedCount = resolveRelativeTvboxUrls(
+    config,
+    'https://origin.example/dir/config.json'
+  );
+
+  assert.equal(config.logo, 'https://origin.example/dir/logo.gif');
+  assert.equal(config.wallpaper, 'https://origin.example/dir/wallpaper.jpg');
+  assert.equal(config.spider, 'https://origin.example/dir/svip.jar');
+  assert.equal(config.sites[0].api, 'https://origin.example/dir/py/plugin.py');
+  assert.equal(config.sites[0].ext, 'https://origin.example/dir/XBPQ/plugin.json');
+  assert.equal(config.sites[0].jar, 'https://origin.example/dir/jar/plugin.jar');
+  assert.equal(config.sites[1].api, 'csp_Demo');
+  assert.equal(config.sites[1].ext, 'ext-common');
+  assert.equal(
+    config.sites[2].ext.json,
+    'https://origin.example/dir/json/drpy.json'
+  );
+  assert.deepEqual(config.sites[2].ext.regex, ['/tos-cn']);
+  assert.equal(config.lives[0].url, 'https://origin.example/dir/live/list.txt');
+  assert.equal(config.lives[0].logo, 'https://origin.example/dir/live.png');
+  assert.equal(config.parses[0].url, 'https://origin.example/dir/parse');
+  assert.ok(resolvedCount >= 10);
 });
 
 test('多线路合并保留不同线路、合并真重复并给冲突 key 改名', async () => {
@@ -492,6 +547,49 @@ test('保存带原始控制字符的 TVBox 源时输出合法 JSON', () => {
   assert.deepEqual(result.errors, []);
   const parsed = JSON.parse(result.value.content);
   assert.equal(parsed.sites[0].ext['简介'], '第一行\r\n第二行');
+});
+
+test('保存带来源地址的 TVBox 源时把相对资源路径转为绝对地址', () => {
+  const result = normalizeResourceInput({
+    name: '相对路径源',
+    slug: 'relative-path-source',
+    kind: 'tvbox_json',
+    sourceUrl: 'https://origin.example/dir/config.json',
+    content: JSON.stringify({
+      logo: './logo.gif',
+      sites: [
+        {
+          key: 'plugin',
+          name: '插件线路',
+          api: './py/plugin.py',
+          ext: './XBPQ/plugin.json',
+        },
+      ],
+    }),
+    enabled: true,
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.match(result.warnings.join('\n'), /相对资源路径/);
+  const parsed = JSON.parse(result.value.content);
+  assert.equal(parsed.logo, 'https://origin.example/dir/logo.gif');
+  assert.equal(parsed.sites[0].api, 'https://origin.example/dir/py/plugin.py');
+  assert.equal(parsed.sites[0].ext, 'https://origin.example/dir/XBPQ/plugin.json');
+});
+
+test('公开输出会修正旧内容中的相对资源路径', () => {
+  const { body } = renderPublicContent({
+    kind: 'tvbox_json',
+    sourceUrl: 'https://origin.example/dir/config.json',
+    content: JSON.stringify({
+      logo: './logo.gif',
+      sites: [{ key: 'plugin', name: '插件线路', api: './py/plugin.py' }],
+    }),
+  });
+
+  const parsed = JSON.parse(body);
+  assert.equal(parsed.logo, 'https://origin.example/dir/logo.gif');
+  assert.equal(parsed.sites[0].api, 'https://origin.example/dir/py/plugin.py');
 });
 
 test('多仓索引可以保存为 TVBox 源，并按来源地址解析相对子地址', () => {

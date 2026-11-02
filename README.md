@@ -8,7 +8,7 @@ AI 网关可把 Claude Code 或 CC Switch 的 `ANTHROPIC_BASE_URL` 指向 Sub-De
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.10.2**。
+当前版本：**1.10.3**。
 
 ## 界面预览
 
@@ -347,6 +347,12 @@ https://subdeck.example.com/tvbox/<slug>.json
 - 聚合只读取本机资源，构建时不访问任何上游地址，也不会下载或合并线路。
 - 没有任何可用条目时公开链接返回 502；部分资源停用、类型不符或地址无效时跳过并在响应头标记 `X-SubDeck-Partial: 1`。
 
+兼容旧版客户端：
+
+- 部分旧版影视仓 / TVBox 只解析单配置中的 `sites` / `lives`，不认识 `urls` 多仓索引，加载主链接会提示解析失败。
+- 在聚合卡片的链接按钮中选择「兼容单仓」，或在主链接后追加 `?format=single`，即可获得合并后的单配置输出；主链接仍然固定输出 `urls`。
+- 兼容单仓会临时拉取所选多仓资源中的子配置，只使用进程内存缓存，不写入多仓索引的 SQLite 缓存；响应头为 `X-SubDeck-Mode: tvbox-single`。
+
 缓存：
 
 - 输出结果按聚合配置、所选资源的 revision / 启停状态和公开访问地址缓存，默认 300 秒。
@@ -648,6 +654,7 @@ docker compose up -d
 | --- | --- |
 | `/rules/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换） |
 | `/tvbox/<slug>.json` | TVBox 聚合生成的 `{"urls":[...]}` 多仓索引，或 TVBox 源资源（同 slug 聚合优先） |
+| `/tvbox/<slug>.json?format=single` | TVBox 聚合的兼容单仓输出，合并 `sites` / `lives`，供只识别单配置的旧版影视仓使用 |
 | `/sub/<slug>.yaml` | 订阅聚合的 mihomo 输出 |
 | `/sub/<slug>?target=<格式>` | 订阅聚合的其他格式透传，如 `Stash`、`ClashMeta`、`Egern` |
 | `/raw/<slug>.txt` | 通用文本 |
@@ -660,7 +667,7 @@ docker compose up -d
 
 规则、TVBox、订阅与通用文本公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，错误统一为 Anthropic JSON 错误格式。
 
-TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。代理规则聚合会带 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
+TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；`?format=single` 的输出带 `X-SubDeck-Mode: tvbox-single`、`X-SubDeck-Sites` 与 `X-SubDeck-Lives`。有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。代理规则聚合会带 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
 
 ## 限制
 
@@ -669,7 +676,7 @@ TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `
 - 不支持子路径部署；公开链接始终位于站点根路径下。
 - 订阅聚合直接引用资源配置里的订阅；保存时自动同步内置转换核心中的隐藏内部组合，无需额外维护中间层。
 - 代理规则聚合要求所选资源的 behavior 与聚合输出一致；不一致的资源会被跳过，不会自动转换。
-- TVBox 聚合只勾选本机 TVBox 源，输出 `{"urls":[...]}` 多仓索引；多仓型资源会展开为其中的单资源，单配置资源使用自身公开链接。聚合不下载、不合并线路，缓存时间可设为 30–86400 秒。
+- TVBox 聚合只勾选本机 TVBox 源，输出 `{"urls":[...]}` 多仓索引；多仓型资源会展开为其中的单资源，单配置资源使用自身公开链接。聚合不下载、不合并线路，缓存时间可设为 30–86400 秒。旧版客户端可改用 `?format=single` 的兼容单仓输出。
 - TVBox 多仓子资源由客户端拉取；Sub-Deck 只负责生成索引与解析相对地址，不检查子资源或 jar 是否仍可访问，来源站失效时客户端会加载失败。
 - TVBox 源资源可以是单配置或 `{"urls":[...]}` 多仓索引；多仓中的子地址支持相对路径，保存或导入时按来源链接解析为绝对地址。
 - AI 网关入站固定为 Anthropic Messages（`/v1/messages`），不支持 OpenAI Responses API、Codex 或其他入站协议；OpenAI 协议仅作为上游转换使用。

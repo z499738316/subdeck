@@ -18,9 +18,8 @@ const {
   normalizeAggregateInput,
   serializeAggregate,
 } = await import('../src/aggregates.js');
-const { buildTvboxAggregateBody, getTvboxCacheInfo, previewTvboxAggregate } = await import(
-  '../src/tvbox-aggregates.js'
-);
+const { buildTvboxAggregateBody, buildTvboxMergedBody, getTvboxCacheInfo, previewTvboxAggregate } =
+  await import('../src/tvbox-aggregates.js');
 const { db, insertResource, updateResource } = await import('../src/db.js');
 const { HttpError } = await import('../src/errors.js');
 
@@ -458,6 +457,62 @@ test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源�
   assert.equal(forced.cache, 'fresh');
   assert.deepEqual(JSON.parse(forced.body), config);
 });
+test('TVBox 兼容单仓输出只合并本机源，不改变多仓主链接', async () => {
+  const first = addTvboxResource({
+    name: '单仓 A',
+    slug: 'merged-a',
+    content: JSON.stringify({
+      sites: [{ key: 'a', name: 'A 线路', type: 0, api: 'http://a.example/api' }],
+      lives: [{ name: 'A 直播', url: 'http://a.example/live.m3u' }],
+    }),
+  });
+  const second = addTvboxResource({
+    name: '单仓 B',
+    slug: 'merged-b',
+    content: JSON.stringify({
+      sites: [{ key: 'b', name: 'B 线路', type: 3, api: 'http://b.example/api' }],
+    }),
+  });
+  const normalized = normalizeAggregateInput({
+    name: 'TVBox 兼容单仓',
+    slug: 'tvbox-merged',
+    kind: 'tvbox',
+    config: { customResourceIds: [first.id, second.id] },
+  });
+  assert.deepEqual(normalized.errors, []);
+  const aggregate = insertAggregate(normalized.value);
+
+  globalThis.fetch = async () => {
+    throw new Error('TVBox 单仓聚合不应访问上游地址');
+  };
+
+  const merged = await buildTvboxMergedBody(aggregate);
+  assert.equal(merged.cache, 'fresh');
+  const config = JSON.parse(merged.body);
+  assert.equal(config.urls, undefined);
+  assert.deepEqual(config.sites.map((site) => site.key).sort(), ['a', 'b']);
+  assert.deepEqual(config.lives.map((live) => live.name), ['A 直播']);
+  assert.equal(merged.stats.sites, 2);
+  assert.equal(merged.stats.lives, 1);
+  // 兼容单仓不能占用多仓索引的 SQLite 缓存。
+  assert.equal(getTvboxCacheInfo(aggregate.id), null);
+
+  const cached = await buildTvboxMergedBody(aggregate);
+  assert.equal(cached.cache, 'memory');
+  assert.equal(cached.body, merged.body);
+
+  // 主链接仍是 urls 多仓索引，两种格式互不覆盖。
+  const index = await buildTvboxAggregateBody(aggregate, {
+    publicBaseUrl: 'https://deck.example',
+  });
+  assert.deepEqual(Object.keys(JSON.parse(index.body)), ['urls']);
+  assert.deepEqual(
+    JSON.parse(index.body).urls.map((item) => item.name),
+    ['单仓 A', '单仓 B']
+  );
+  assert.ok(getTvboxCacheInfo(aggregate.id)?.bytes > 0);
+});
+
 test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失效', async () => {
   const single = addTvboxResource({ name: '本机单源', slug: 'cache-single' });
   const multi = addTvboxResource({

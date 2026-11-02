@@ -549,7 +549,7 @@ export async function buildTvboxConfig(spec, { resolveResource } = {}) {
     }
 
     validateTvboxConfig(loaded.config, `源「${loaded.name}」`);
-    if (loaded.baseUrl) resolveRelativeJarUrls(loaded.config, loaded.baseUrl);
+    if (loaded.baseUrl) resolveRelativeTvboxUrls(loaded.config, loaded.baseUrl);
     if (loaded.kind === 'remote') {
       if (budget.remaining <= 0) {
         throw new HttpError(502, `多仓展开后的 TVBox 单资源超过 ${TVBOX_MAX_EXPANDED_SOURCES} 个`);
@@ -1164,31 +1164,102 @@ function sourceOrigin(value) {
 /* 远程源加载                                                          */
 /* ------------------------------------------------------------------ */
 
-export function resolveRelativeJarUrls(config, baseUrl) {
+const TVBOX_URL_FIELDS = new Set([
+  'spider',
+  'jar',
+  'logo',
+  'wallpaper',
+  'url',
+  'urls',
+  'playUrl',
+  'detailUrl',
+  'searchUrl',
+  'homeUrl',
+  'categoryUrl',
+  'siteUrl',
+  'liveUrl',
+  'epg',
+  'icon',
+  'img',
+  'image',
+  'pic',
+  'picture',
+  'poster',
+  'background',
+  'bg',
+]);
+const TVBOX_PATH_FIELDS = new Set(['api', 'ext', 'json', 'js', 'py', 'm3u8', 'txt', 'wasm']);
+const TVBOX_RELATIVE_EXTENSION_RE =
+  /\.(?:js|mjs|py|json|jar|txt|m3u8?|wasm|zip|css|html?|xml|png|jpe?g|gif|webp|svg|ico|bmp)(?:[?#].*)?$/i;
+
+function isRelativePathValue(value) {
+  // ext 字段常被用来存 base64/hex 等内联数据，不能因为包含“/”就当成路径。
+  if (value !== value.trim() || value.length > 2048) return false;
+  return (
+    value.startsWith('./') ||
+    value.startsWith('../') ||
+    value.startsWith('/') ||
+    TVBOX_RELATIVE_EXTENSION_RE.test(value)
+  );
+}
+
+/**
+ * TVBox 配置文件被 Sub-Deck 重新托管后，客户端会把相对路径按 Sub-Deck 的地址
+ * 解析；原站的 py/js/json/jar/logo 等文件并不存在。导入时和公开输出时都要把
+ * 这些字段还原为来源站点的绝对地址，否则配置能在客户端加载，但站点解析失败。
+ */
+export function resolveRelativeTvboxUrls(config, baseUrl) {
   let base;
   try {
     base = new URL(baseUrl);
   } catch {
-    return;
+    return 0;
   }
 
-  const resolve = (value) => {
+  let resolved = 0;
+  const resolve = (value, { requirePath = false } = {}) => {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
     if (!trimmed || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed)) return value;
+    if (requirePath && !isRelativePathValue(trimmed)) return value;
     try {
-      return new URL(trimmed, base).href;
+      const absolute = new URL(trimmed, base).href;
+      if (absolute !== value) resolved += 1;
+      return absolute;
     } catch {
       return value;
     }
   };
 
-  config.spider = resolve(config.spider);
-  for (const site of Array.isArray(config.sites) ? config.sites : []) {
-    if (site && typeof site === 'object' && !Array.isArray(site)) {
-      site.jar = resolve(site.jar);
+  const visit = (value) => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
     }
-  }
+    if (!value || typeof value !== 'object') return;
+
+    for (const [key, raw] of Object.entries(value)) {
+      if (typeof raw === 'string') {
+        if (TVBOX_URL_FIELDS.has(key)) {
+          value[key] = resolve(raw);
+        } else if (TVBOX_PATH_FIELDS.has(key)) {
+          value[key] = resolve(raw, { requirePath: true });
+        }
+        continue;
+      }
+      if (Array.isArray(raw) && TVBOX_URL_FIELDS.has(key)) {
+        value[key] = raw.map((item) =>
+          typeof item === 'string' ? resolve(item) : item
+        );
+        for (const item of value[key]) visit(item);
+        continue;
+      }
+      visit(raw);
+    }
+  };
+
+  visit(config);
+  return resolved;
 }
 
 /**

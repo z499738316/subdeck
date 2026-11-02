@@ -6,7 +6,7 @@ import {
   isTvboxMultiRepo,
   normalizeTvboxMultiRepoUrls,
   parseTvboxJson,
-  resolveRelativeJarUrls,
+  resolveRelativeTvboxUrls,
   validateTvboxConfig,
 } from './tvbox.js';
 
@@ -133,8 +133,8 @@ export async function importResourceFromUrl({ url, kind } = {}) {
       };
     }
     validateTvboxConfig(config, '导入的 TVBox 配置');
-    // 资源保存后会脱离来源地址；在导入时把相对 jar 解析为绝对地址。
-    resolveRelativeJarUrls(config, fetched.finalUrl);
+    // 资源保存后会脱离来源地址；导入时把所有相对资源路径解析为绝对地址。
+    resolveRelativeTvboxUrls(config, fetched.finalUrl);
     return {
       ...result,
       decodedKind: decoded.kind,
