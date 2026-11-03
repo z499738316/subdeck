@@ -418,6 +418,146 @@ test('readSseEvents 处理跨块边界与 [DONE]', async () => {
   assert.deepEqual(JSON.parse(events[0]).choices[0].delta.content, 'a');
 });
 
+test('readSseEvents withEvent 返回事件名，便于识别 event: error', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode('event: message\ndata: {"choices":[]}\n\nevent:error\ndata: {"message":"boom"}\n\n')
+      );
+      controller.close();
+    },
+  });
+  const events = [];
+  for await (const frame of readSseEvents(stream, { withEvent: true })) events.push(frame);
+  assert.deepEqual(events, [
+    { event: 'message', data: '{"choices":[]}' },
+    { event: 'error', data: '{"message":"boom"}' },
+  ]);
+});
+
+test('readSseEvents 在 withEvent 模式保留空 data 的 event 帧，默认模式仍跳过', async () => {
+  const encoder = new TextEncoder();
+  const build = () =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: error\n\ndata: {"ok":1}\n\n'));
+        controller.close();
+      },
+    });
+
+  const frames = [];
+  for await (const frame of readSseEvents(build(), { withEvent: true })) frames.push(frame);
+  assert.deepEqual(frames, [
+    { event: 'error', data: '' },
+    { event: '', data: '{"ok":1}' },
+  ]);
+
+  const plains = [];
+  for await (const data of readSseEvents(build())) plains.push(data);
+  assert.deepEqual(plains, ['{"ok":1}']);
+});
+
+test('readSseEvents 在 withEvent 模式不把 event: error + [DONE] 当成正常结束', async () => {
+  const encoder = new TextEncoder();
+  const build = () =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: error\ndata: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+
+  const frames = [];
+  for await (const frame of readSseEvents(build(), { withEvent: true })) frames.push(frame);
+  assert.deepEqual(frames, [{ event: 'error', data: '[DONE]' }]);
+
+  // 默认模式拿不到事件名，仍按 OpenAI 结束标记处理。
+  const plains = [];
+  for await (const data of readSseEvents(build())) plains.push(data);
+  assert.deepEqual(plains, []);
+});
+
+test('readSseEvents 在 EOF 缺少结尾空行时同样把非 error 事件 + [DONE] 当结束标记', async () => {
+  const encoder = new TextEncoder();
+  const build = (body) =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(body));
+        controller.close();
+      },
+    });
+
+  let done = 0;
+  const frames = [];
+  for await (const frame of readSseEvents(build('event: message\ndata: [DONE]'), {
+    withEvent: true,
+    onDone: () => {
+      done += 1;
+    },
+  })) {
+    frames.push(frame);
+  }
+  assert.deepEqual(frames, []);
+  assert.equal(done, 1);
+
+  // CR 行终止符的尾部同样成立。
+  let crDone = 0;
+  const crFrames = [];
+  for await (const frame of readSseEvents(build('event: message\rdata: [DONE]\r'), {
+    withEvent: true,
+    onDone: () => {
+      crDone += 1;
+    },
+  })) {
+    crFrames.push(frame);
+  }
+  assert.deepEqual(crFrames, []);
+  assert.equal(crDone, 1);
+
+  // `event: error` + [DONE] 在 EOF 分支也不能被当成正常结束。
+  let errDone = 0;
+  const errFrames = [];
+  for await (const frame of readSseEvents(build('event: error\ndata: [DONE]'), {
+    withEvent: true,
+    onDone: () => {
+      errDone += 1;
+    },
+  })) {
+    errFrames.push(frame);
+  }
+  assert.deepEqual(errFrames, [{ event: 'error', data: '[DONE]' }]);
+  assert.equal(errDone, 0);
+});
+
+test('readSseEvents 兼容 CR 与 CRLF 行终止符（含跨 chunk 的 CRLF）', async () => {  const encoder = new TextEncoder();
+  // 第一块以单独的 CR 结尾，下一块以 LF 开头，组成跨 chunk 的 CRLF。
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: message\rdata: {"a":1}\r\rdata: {"b":2}\r'));
+      controller.enqueue(encoder.encode('\n\r\n'));
+      controller.close();
+    },
+  });
+  const frames = [];
+  for await (const frame of readSseEvents(stream, { withEvent: true })) frames.push(frame);
+  assert.deepEqual(frames, [
+    { event: 'message', data: '{"a":1}' },
+    { event: '', data: '{"b":2}' },
+  ]);
+
+  // 纯 CR 的 event-only 错误帧也必须保留，不能被当成空流。
+  const crOnly = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: error\r\r'));
+      controller.close();
+    },
+  });
+  const errorFrames = [];
+  for await (const frame of readSseEvents(crOnly, { withEvent: true })) errorFrames.push(frame);
+  assert.deepEqual(errorFrames, [{ event: 'error', data: '' }]);
+});
+
 test('estimateAnthropicTokens 返回正数并计入工具定义', () => {
   const small = estimateAnthropicTokens({
     messages: [{ role: 'user', content: 'hello' }],
@@ -446,6 +586,23 @@ test('readSseRawBlocks 保留事件名并处理跨 chunk 边界', async () => {
   assert.match(blocks[0], /^event: message_start/);
   assert.match(blocks[1], /^event: error/);
   assert.match(blocks[2], /^event: message_stop/);
+});
+
+test('readSseRawBlocks 兼容 CR 与 CRLF 行终止符', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: message_start\rdata: {"a":1}\r\r'));
+      controller.enqueue(encoder.encode('event: error\r'));
+      controller.enqueue(encoder.encode('data: {"b":2}\r\r'));
+      controller.close();
+    },
+  });
+  const blocks = [];
+  for await (const block of readSseRawBlocks(stream)) blocks.push(block);
+  assert.equal(blocks.length, 2);
+  assert.match(blocks[0], /^event: message_start/);
+  assert.match(blocks[1], /^event: error\ndata: \{"b":2\}$/);
 });
 
 test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {

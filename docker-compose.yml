@@ -26,6 +26,10 @@ services:
       SUBSTORE_DATA_DIR: /data/substore
       # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      # 可选：Anthropic 上游 thinking 策略；off（默认）或 passthrough
+      AI_THINKING_MODE: ${AI_THINKING_MODE:-off}
+      # 可选：可信反向代理地址（逗号分隔 IP/CIDR）；默认不信任 X-Forwarded-For
+      TRUST_PROXY: ${TRUST_PROXY:-}
     volumes:
       - ./data:/data
       # 沿用现有 Sub-Store 数据目录，升级后订阅无需迁移

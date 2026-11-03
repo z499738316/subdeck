@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   estimateAnthropicTokens,
   anthropicToOpenAiRequest,
@@ -11,6 +12,7 @@ import {
   readSseEvents,
   readSseRawBlocks,
   sseEvent,
+  hasMeaningfulUpstreamError,
   buildAiEndpoint,
   defaultAnthropicVersion,
 } from './ai-protocol.js';
@@ -25,18 +27,32 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 60_000;
 const MAX_UPSTREAM_BYTES = 32 * 1024 * 1024;
 const ERROR_BODY_LIMIT = 64 * 1024;
+const MAX_ANTHROPIC_TOKENS = 200_000;
+// count_tokens 是辅助接口，超时后回退本地估算，不能拖慢 Claude Code 的主请求。
+const COUNT_TOKENS_TIMEOUT_MS = 10_000;
+const COUNT_TOKENS_NEGATIVE_TTL_MS = 10 * 60_000;
+// 错误响应体只用于脱敏后的管理端排障，读取超时不应拖住故障转移。
+const ERROR_BODY_TIMEOUT_MS = 5_000;
 const GATEWAY_USER_AGENT = 'Sub-Deck-AI-Gateway';
 
 const cooldowns = new Map();
 const roundRobin = new Map();
+const countTokensUnsupportedUntil = new Map();
 
 export class AiUpstreamError extends Error {
-  constructor(message, { status = 502, upstreamStatus = 0, retryable = true } = {}) {
+  constructor(message, {
+    status = 502,
+    upstreamStatus = 0,
+    retryable = true,
+    detail = '',
+  } = {}) {
     super(String(message || 'AI 上游请求失败'));
     this.name = 'AiUpstreamError';
     this.status = status;
     this.upstreamStatus = upstreamStatus;
     this.retryable = retryable;
+    // 脱敏后的上游详情只用于管理端“测试连接”与本地排障，不直接返回给网关客户端。
+    this.detail = String(detail || '');
   }
 }
 
@@ -85,10 +101,11 @@ function isAiResourceReady(resource) {
  * - 停用或未配置 API Key 的模型直接排除；
  * - random：每次随机打乱；
  * - round_robin：按聚合维护游标轮转；
- * - first：只用勾选顺序中的第一个可用模型，不切换、不轮转；
+ * - first：按勾选顺序返回全部可用模型，「首个生效」始终从第 1 个开始；
+ *   是否真的切换下一个由 failover 决定（见 requestWithFailover）；
  * - 冷却中的上游排到最后，只有其余都不可用时才会再尝试（first 除外）。
  */
-export function orderCandidates(aggregate, resources, now = Date.now()) {
+export function orderCandidates(aggregate, resources, now = Date.now(), { advance = true } = {}) {
   const enabled = resources.filter((resource) => resource.enabled);
   if (!enabled.length) {
     throw new HttpError(503, '聚合中没有可用的 AI 模型');
@@ -100,15 +117,17 @@ export function orderCandidates(aggregate, resources, now = Date.now()) {
 
   const strategy = aggregate?.config?.strategy;
   if (strategy === 'first') {
-    // “只用第一个”：严格按勾选顺序取第一个可用模型，冷却期间也不改投其他模型。
-    return [ready[0]];
+    // “首个生效”：按勾选顺序排列，始终从第 1 个可用模型开始；
+    // failover=false 时 requestWithFailover 只取第一个，true 时按顺序尝试下一个。
+    return ready;
   }
   const normalized = strategy === 'round_robin' ? 'round_robin' : 'random';
   let ordered;
   if (normalized === 'round_robin') {
     const cursor = Number(roundRobin.get(aggregate.id) || 0) % ready.length;
     ordered = [...ready.slice(cursor), ...ready.slice(0, cursor)];
-    roundRobin.set(aggregate.id, cursor + 1);
+    // count_tokens 是消息请求的辅助计数，不应消耗消息请求的轮询游标。
+    if (advance) roundRobin.set(aggregate.id, cursor + 1);
   } else {
     ordered = shuffle(ready);
   }
@@ -130,6 +149,135 @@ function clearCooldown(resourceId) {
 export function resetAiGatewayState() {
   cooldowns.clear();
   roundRobin.clear();
+  countTokensUnsupportedUntil.clear();
+}
+
+/**
+ * Anthropic 上游的 thinking 兼容策略：
+ * - 默认 off：客户端没有显式提供 thinking 时补 {type:"disabled"}，避免上游默认开启
+ *   推理、把小 max_tokens 的预算耗光，也避免 tool_choice:any 与 thinking 冲突；
+ * - passthrough：完全不干预，保留上游默认行为（上游不接受 disabled 时的逃生开关）。
+ */
+function thinkingMode() {
+  const mode = String(process.env.AI_THINKING_MODE || '').trim().toLowerCase();
+  return mode === 'passthrough' ? 'passthrough' : 'off';
+}
+
+function withDefaultThinkingDisabled(upstreamBody, ai, inbound, clientBody) {
+  if (ai?.protocol === 'openai') return upstreamBody;
+  if (thinkingMode() === 'passthrough') return upstreamBody;
+  if (
+    inbound === 'anthropic' &&
+    clientBody &&
+    typeof clientBody === 'object' &&
+    clientBody.thinking != null
+  ) {
+    // 客户端显式开启（或关闭）thinking 时保持原样。
+    return upstreamBody;
+  }
+  return { ...upstreamBody, thinking: { type: 'disabled' } };
+}
+
+// Anthropic 当前的 thinking 类型：旧模型的 enabled/disabled、4.6+ 的 adaptive，
+// 以及 Sonnet 5.5 的 between_tools。网关只做结构校验，具体模型支持哪些类型交给上游判断。
+const THINKING_TYPES = new Set(['enabled', 'disabled', 'adaptive', 'between_tools']);
+
+function validateThinking(body, { requireMaxTokens }) {
+  if (body.thinking === undefined || body.thinking === null) return null;
+  const thinking = body.thinking;
+  if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking)) {
+    return 'thinking 必须是对象';
+  }
+  if (typeof thinking.type !== 'string' || !THINKING_TYPES.has(thinking.type)) {
+    return 'thinking.type 只能是 enabled、disabled、adaptive 或 between_tools';
+  }
+  // 只有旧式手工预算需要校验；adaptive / between_tools 的深度由 output_config.effort 控制。
+  if (thinking.type !== 'enabled') return null;
+  if (!Number.isInteger(thinking.budget_tokens) || thinking.budget_tokens < 1) {
+    return 'thinking.budget_tokens 必须是正整数';
+  }
+  if (
+    requireMaxTokens &&
+    Number.isInteger(body.max_tokens) &&
+    thinking.budget_tokens >= body.max_tokens
+  ) {
+    return 'thinking.budget_tokens 必须小于 max_tokens';
+  }
+  const choice = body.tool_choice;
+  if (
+    requireMaxTokens &&
+    choice &&
+    typeof choice === 'object' &&
+    (choice.type === 'any' || choice.type === 'tool')
+  ) {
+    return '开启 thinking 时 tool_choice 不能使用 any 或 tool，请改用 auto 或关闭 thinking';
+  }
+  return null;
+}
+
+/**
+ * Anthropic Messages 入口的最小 schema 校验。
+ * 只拦截会导致上游延迟报错或行为不一致的字段，不深入校验厂商扩展内容块。
+ */
+export function validateAnthropicMessagesBody(body, { requireMaxTokens = true } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return '请求体必须是 JSON 对象';
+  }
+  if (!Array.isArray(body.messages) || body.messages.length === 0) {
+    return '请求体必须包含非空的 messages 数组';
+  }
+  if (typeof body.model !== 'string' || !body.model.trim()) {
+    return 'model 必须是非空字符串';
+  }
+  for (const message of body.messages) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      return 'messages 中的每一项都必须是对象';
+    }
+    if (
+      message.role !== 'user' &&
+      message.role !== 'assistant' &&
+      message.role !== 'system'
+    ) {
+      // Claude Opus 5 / Sonnet 5.5 等模型支持对话中段的 system 消息；
+      // 位置限制交给上游判断，网关只拦完全未知的 role。
+      return 'messages 的 role 只能是 user、assistant 或 system';
+    }
+    if (typeof message.content !== 'string' && !Array.isArray(message.content)) {
+      return '每条消息都必须包含 content 字符串或内容块数组';
+    }
+  }
+  if (requireMaxTokens) {
+    const maxTokens = body.max_tokens;
+    if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MAX_ANTHROPIC_TOKENS) {
+      return `max_tokens 必须是 1 到 ${MAX_ANTHROPIC_TOKENS} 之间的整数`;
+    }
+  }
+  return validateThinking(body, { requireMaxTokens });
+}
+
+/** 收集客户端提供的全部网关凭证；任意一个匹配聚合访问密钥即可通过。 */
+export function collectGatewayTokens(headers = {}, queryToken = '') {
+  const tokens = [];
+  const add = (value) => {
+    const text = String(value || '').trim();
+    if (text && !tokens.includes(text)) tokens.push(text);
+  };
+  add(headers['x-api-key']);
+  const authorization = String(headers.authorization || '');
+  if (/^Bearer\s+/i.test(authorization)) {
+    add(authorization.replace(/^Bearer\s+/i, ''));
+  }
+  add(headers['x-access-token']);
+  add(queryToken);
+  return tokens;
+}
+
+/** 每个网关请求生成 UUID，并写入 request-id / x-request-id 响应头。 */
+export function setGatewayRequestId(res, requestId = randomUUID()) {
+  const id = String(requestId || randomUUID());
+  res.setHeader('request-id', id);
+  res.setHeader('x-request-id', id);
+  return id;
 }
 
 function resourceKey(resource) {
@@ -161,14 +309,37 @@ function requestHeaders(ai, apiKey, { stream, clientHeaders = {} } = {}) {
   return headers;
 }
 
-async function readLimitedText(response, limit = ERROR_BODY_LIMIT) {
+function upstreamBodyTimeoutError() {
+  return new AiUpstreamError('上游响应读取超时', {
+    status: 504,
+    retryable: true,
+  });
+}
+
+async function readLimitedText(response, limit = ERROR_BODY_LIMIT, { timeoutMs = 0 } = {}) {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
+  const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
+  let timer = null;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let result;
+      if (deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw upstreamBodyTimeoutError();
+        result = await new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(upstreamBodyTimeoutError()), remaining);
+          if (typeof timer.unref === 'function') timer.unref();
+          reader.read().then(resolve, reject);
+        });
+        clearTimeout(timer);
+        timer = null;
+      } else {
+        result = await reader.read();
+      }
+      const { done, value } = result;
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.length;
@@ -179,15 +350,19 @@ async function readLimitedText(response, limit = ERROR_BODY_LIMIT) {
       }
       chunks.push(chunk);
     }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
   } finally {
+    if (timer) clearTimeout(timer);
     if (typeof reader.releaseLock === 'function') reader.releaseLock();
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
 /** 读取非流式上游响应，超过 32 MB 时立即中止，避免无上限占用内存。 */
-async function readResponseText(response, limit = MAX_UPSTREAM_BYTES) {
-  const text = await readLimitedText(response, limit + 1);
+export async function readResponseText(response, limit = MAX_UPSTREAM_BYTES, options = {}) {
+  const text = await readLimitedText(response, limit + 1, options);
   if (Buffer.byteLength(text, 'utf8') > limit) {
     throw new AiUpstreamError('上游响应超过 32 MB 限制', {
       status: 502,
@@ -264,9 +439,48 @@ export function sanitizeUpstreamError(text, secrets = [], redactValues = []) {
   return value || '上游请求失败';
 }
 
-function upstreamErrorMessage(status, text, secret, redactValues = []) {
-  const detail = sanitizeUpstreamError(text, [secret], redactValues);
-  return `上游返回 ${status}：${detail}`;
+/**
+ * 上游状态码 → 面向网关客户端的错误。
+ * - 400/422 是客户端可修正的参数错误：保留 400，并停止故障转移；
+ * - 401/403/404 是网关侧的上游配置问题，对客户端统一为 502，仍允许切换模型；
+ * - 429 保留限流，408/504 归为超时，其余 5xx 统一为 502。
+ * 对客户端只返回通用错误，上游详情放在 detail 字段供管理端测试连接排障。
+ */
+function mapUpstreamFailure(status) {
+  const code = Number(status);
+  if (code === 400 || code === 422) {
+    return {
+      status: 400,
+      retryable: false,
+      message: `上游拒绝了请求参数（HTTP ${code}）`,
+    };
+  }
+  if (code === 401 || code === 403 || code === 404) {
+    return {
+      status: 502,
+      retryable: true,
+      message: `AI 上游认证或接口地址配置有误（HTTP ${code}）`,
+    };
+  }
+  if (code === 429) {
+    return {
+      status: 429,
+      retryable: true,
+      message: 'AI 上游请求过于频繁，请稍后重试（HTTP 429）',
+    };
+  }
+  if (code === 408 || code === 504) {
+    return {
+      status: 504,
+      retryable: true,
+      message: `AI 上游请求超时（HTTP ${code}）`,
+    };
+  }
+  return {
+    status: 502,
+    retryable: true,
+    message: `AI 上游暂时不可用（HTTP ${code}）`,
+  };
 }
 
 /**
@@ -327,7 +541,7 @@ export async function fetchAiUpstream({
   }
 
   if (response.status >= 300 && response.status < 400) {
-    await readLimitedText(response, 1024).catch(() => '');
+    await readLimitedText(response, 1024, { timeoutMs: ERROR_BODY_TIMEOUT_MS }).catch(() => '');
     throw new AiUpstreamError('上游返回重定向，请直接填写最终接口地址', {
       status: 502,
       upstreamStatus: response.status,
@@ -336,11 +550,16 @@ export async function fetchAiUpstream({
   }
 
   if (!response.ok) {
-    const text = await readLimitedText(response).catch(() => '');
-    throw new AiUpstreamError(upstreamErrorMessage(response.status, text, apiKey, redactValues), {
-      status: response.status === 429 ? 429 : 502,
+    const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
+      timeoutMs: ERROR_BODY_TIMEOUT_MS,
+    }).catch(() => '');
+    const detail = sanitizeUpstreamError(text, apiKey ? [apiKey] : [], redactValues);
+    const mapped = mapUpstreamFailure(response.status);
+    throw new AiUpstreamError(mapped.message, {
+      status: mapped.status,
       upstreamStatus: response.status,
-      retryable: true,
+      retryable: mapped.retryable,
+      detail,
     });
   }
 
@@ -358,6 +577,19 @@ export async function fetchAiUpstream({
 }
 
 /**
+ * 判断上游 400 是否由网关补的 thinking.disabled 引起。
+ * Claude 5.x（Fable 5.1 / Opus 5.5 / Sonnet 5.5 等）会拒绝 disabled，
+ * 此时去掉网关补的字段重试一次，避免默认兼容策略把正常请求变成 400。
+ */
+function isInjectedThinkingRejection(err) {
+  return (
+    err instanceof AiUpstreamError &&
+    err.upstreamStatus === 400 &&
+    /thinking/i.test(String(err.detail || ''))
+  );
+}
+
+/**
  * 按聚合策略依次尝试上游；成功时返回 { response, resource }。
  * failover=false 时只尝试第一个候选。
  */
@@ -367,11 +599,10 @@ export async function requestWithFailover(aggregate, {
   clientHeaders = {},
   signal,
   inbound = 'anthropic',
+  onUpstream,
 } = {}) {
   const candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
-  const failover = aggregate?.config?.strategy === 'first'
-    ? false
-    : aggregate?.config?.failover !== false;
+  const failover = aggregate?.config?.failover !== false;
   const list = failover ? candidates : candidates.slice(0, 1);
 
   let lastError = null;
@@ -398,17 +629,42 @@ export async function requestWithFailover(aggregate, {
         ? anthropicToOpenAiRequest(body, ai.model)
         : { ...body, model: ai.model };
     }
+    const bodyBeforeThinking = upstreamBody;
+    upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body);
+    const injectedThinking = upstreamBody !== bodyBeforeThinking;
 
-    try {
-      const response = await fetchAiUpstream({
+    const fetchUpstream = (requestBody) =>
+      fetchAiUpstream({
         ai,
         apiKey,
-        body: upstreamBody,
+        body: requestBody,
         stream,
         clientHeaders,
         signal,
       });
+
+    try {
+      let response;
+      try {
+        response = await fetchUpstream(upstreamBody);
+      } catch (err) {
+        if (!injectedThinking || !isInjectedThinkingRejection(err)) throw err;
+        const retryBody = { ...upstreamBody };
+        delete retryBody.thinking;
+        response = await fetchUpstream(retryBody);
+      }
       clearCooldown(resource.id);
+      if (typeof onUpstream === 'function') {
+        try {
+          onUpstream({
+            resource,
+            model: ai.model,
+            protocol: ai.protocol || 'anthropic',
+          });
+        } catch {
+          /* 访问日志失败不能影响网关响应 */
+        }
+      }
       return { response, resource, apiKey };
     } catch (err) {
       if (signal?.aborted) throw err;
@@ -418,22 +674,27 @@ export async function requestWithFailover(aggregate, {
           sanitizeUpstreamError(err.message, [], upstreamRedactValues(ai)),
           { status: 502, retryable: true }
         );
+      } else if (err instanceof AiUpstreamError) {
+        lastError = err;
+        // 400/422 是客户端参数问题，换一个模型也不会成功，立即停止故障转移。
+        if (err.retryable === false) break;
+        markCooldown(resource.id, err.upstreamStatus);
       } else {
-        const upstreamStatus = err instanceof AiUpstreamError ? err.upstreamStatus : 0;
-        markCooldown(resource.id, upstreamStatus);
+        markCooldown(resource.id, 0);
         lastError = err;
       }
     }
   }
 
   if (lastError instanceof AiUpstreamError) {
-    const message = list.length > 1
+    const message = list.length > 1 && lastError.retryable !== false
       ? `所有 AI 模型上游均失败：${lastError.message}`
       : lastError.message;
     throw new AiUpstreamError(message, {
-      status: lastError.status === 429 ? 429 : lastError.status === 504 ? 504 : 502,
+      status: lastError.status,
       upstreamStatus: lastError.upstreamStatus,
       retryable: lastError.retryable,
+      detail: lastError.detail,
     });
   }
   throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
@@ -579,47 +840,316 @@ async function writeWithBackpressure(res, text) {
   });
 }
 
-/** 只对 SSE error 事件按块脱敏，其他事件保持原始文本转发。 */
+const STREAM_ERROR_MESSAGE = '上游流式响应返回错误';
+const SAFE_ERROR_TYPE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function sanitizeErrorText(value, secrets, redactValues) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  return sanitizeUpstreamError(value, secrets, redactValues);
+}
+
+/**
+ * 用允许列表重建上游错误对象。上游错误里的未识别字段（token、upstream、
+ * 任意嵌套对象）不直接转发，避免它们绕过密钥与地址脱敏。
+ */
+function sanitizeErrorObject(error, fallbackMessage, secrets, redactValues) {
+  let type = 'api_error';
+  let code = '';
+  let message = '';
+  if (typeof error === 'string') {
+    message = error;
+  } else if (error && typeof error === 'object' && !Array.isArray(error)) {
+    if (typeof error.type === 'string' && SAFE_ERROR_TYPE.test(error.type)) {
+      const safeType = sanitizeErrorText(error.type, secrets, redactValues);
+      if (SAFE_ERROR_TYPE.test(safeType)) type = safeType;
+    }
+    if (typeof error.code === 'string' && error.code) {
+      code = sanitizeErrorText(error.code, secrets, redactValues).slice(0, 64);
+    } else if (typeof error.code === 'number' && Number.isFinite(error.code)) {
+      code = String(error.code);
+    }
+    if (typeof error.message === 'string') message = error.message;
+  }
+  if (!message && typeof fallbackMessage === 'string') message = fallbackMessage;
+  const safe = {
+    type,
+    message: sanitizeErrorText(message, secrets, redactValues) || STREAM_ERROR_MESSAGE,
+  };
+  if (code) safe.code = code;
+  return safe;
+}
+
+function genericSseErrorBlock() {
+  return sseEvent('error', {
+    type: 'error',
+    error: { type: 'api_error', message: STREAM_ERROR_MESSAGE },
+  });
+}
+
+/**
+ * 对 SSE 错误块按块脱敏，其他事件尽量保持原始文本转发。
+ * 兼容带 `event: error` 的块、缺少 event 行但 data 本身是错误对象的上游，
+ * 以及无 event 行且不是合法 Anthropic 事件（对象且带字符串 type）的 data。
+ * 没有 data 行的未知文本、正常事件中夹带的未知行不会原样转发；注释与
+ * id/retry 行会脱敏后保留。
+ */
 export function sanitizeSseErrorBlock(block, redactValues = [], secrets = []) {
-  if (!/^event:\s*error\s*$/m.test(block)) return null;
-  const data = block
-    .split('\n')
+  // SSE 允许 CR、LF、CRLF 三种行终止符；先归一化再解析，
+  // 避免只带 CR 的错误帧被当成无法识别的块原样透传。
+  const lines = String(block).replace(/\r\n?/g, '\n').split('\n');
+  const isKnownLine = (line) =>
+    line.startsWith(':') || /^(event|data|id|retry):/.test(line);
+  // SSE 的 event 字段只应携带裸事件名；带空格、URL 或其他内容的 event 行
+  // 可能夹带上游密钥/地址，按额外行处理，重写时丢弃。
+  const isSafeEventLine = (line) =>
+    /^event:[ \t]*[A-Za-z0-9_.-]*[ \t]*$/.test(line);
+  // 未知字段/行在规范里会被客户端忽略，但可能被上游塞入密钥或内部地址；
+  // 不能原样转发。注释与 id/retry 行同样可能夹带敏感值，需要脱敏。
+  const hasUnknownLine = lines.some(
+    (line) => line.trim() !== '' && !isKnownLine(line)
+  );
+  const hasUnsafeEventLine = lines.some(
+    (line) =>
+      line.trim() !== '' && line.startsWith('event:') && !isSafeEventLine(line)
+  );
+  // 裸事件名本身也可能被塞入密钥（如 `event: sk-...`）；命中脱敏规则时
+  // 即使形状合法也要重写。
+  const eventLineNeedsRedaction = lines.some(
+    (line) =>
+      line.startsWith('event:') &&
+      sanitizeUpstreamError(line, secrets, redactValues) !== line
+  );
+  const hasExtraLine = lines.some(
+    (line) =>
+      line.trim() !== '' &&
+      !line.startsWith('data:') &&
+      !isSafeEventLine(line)
+  );
+  const hasEventLine = lines.some((line) => line.startsWith('event:'));
+  const errorEvent = lines.some((line) => /^event:\s*error\s*$/i.test(line));
+  const data = lines
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice(5).replace(/^ /, ''))
     .join('\n');
-  if (!data) return null;
+  const rewriteUnknownLines = (source) =>
+    `${source
+      .filter((line) => {
+        if (line.trim() === '') return false;
+        if (line.startsWith('data:')) return true;
+        // 非裸事件名不保留，避免把 event 字段里的任意文本带回去。
+        if (line.startsWith('event:')) return isSafeEventLine(line);
+        return line.startsWith(':') || /^(id|retry):/.test(line);
+      })
+      .map((line) =>
+        line.startsWith('data:')
+          ? line
+          : sanitizeUpstreamError(line, secrets, redactValues)
+      )
+      .join('\n')}\n\n`;
+  if (!data) {
+    // `event: error` 没有 data 也要让客户端看到错误；纯未知文本
+    // （代理错误页、误标 text/event-stream 的 JSON 错误体等）同样不能原样回显。
+    if (errorEvent || hasUnknownLine || hasUnsafeEventLine) {
+      return genericSseErrorBlock();
+    }
+    // 只含合法字段与注释（如 keep-alive）的块：脱敏后转发。
+    return `${lines
+      .filter((line) => line.trim() !== '')
+      .map((line) => sanitizeUpstreamError(line, secrets, redactValues))
+      .join('\n')}\n\n`;
+  }
+  // OpenAI 风格的结束标记不是 Anthropic 事件，但也没有敏感信息，保持透传；
+  // 与其他流式路径一致，任何非 error 事件下的 `[DONE]` 都按结束标记处理
+  // （`event: error` + `[DONE]` 仍是矛盾形状，继续按错误降级）。
+  // 同一块里夹带其他行、或 event 名本身命中脱敏规则时仍要按合法字段重建。
+  if (data.trim() === '[DONE]' && !errorEvent) {
+    return hasExtraLine || eventLineNeedsRedaction
+      ? rewriteUnknownLines(lines)
+      : null;
+  }
+  // 纯文本心跳（`data: ping` 等）与注释行等价，不是错误；不能因为不是 JSON
+  // 就降级并中断正常流。`event: error` 仍按错误处理；event 名命中脱敏规则
+  // 时同样重建，避免把密钥藏在事件名里透传。
+  if (!errorEvent && isKeepAliveData(data)) {
+    return hasExtraLine || eventLineNeedsRedaction
+      ? rewriteUnknownLines(lines)
+      : null;
+  }
   let payload;
   try {
     payload = JSON.parse(data);
   } catch {
-    // 非 JSON 的 error 事件无法安全脱敏，改为不回显上游细节的通用错误。
-    return sseEvent('error', {
-      type: 'error',
-      error: { type: 'api_error', message: '上游流式响应返回错误' },
-    });
+    // Anthropic 的 data 必须是 JSON；带 event 行也不例外。非 JSON 的
+    // 错误页/纯文本无法安全脱敏，一律降级为通用错误，不能原样透传。
+    return genericSseErrorBlock();
   }
-  if (!payload || typeof payload !== 'object') return null;
-  if (typeof payload.error === 'string') {
-    payload.error = sanitizeUpstreamError(payload.error, secrets, redactValues);
-  } else if (payload.error && typeof payload.error === 'object') {
-    if (payload.error.message != null) {
-      payload.error.message = sanitizeUpstreamError(String(payload.error.message), secrets, redactValues);
-    }
-  } else if (payload.message != null) {
-    payload.message = sanitizeUpstreamError(String(payload.message), secrets, redactValues);
+  const plainObject = Boolean(
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+  );
+  // 标量、数组和无法识别的结构都可能夹带上游地址或密钥；即使带 event 行
+  // 也不是合法 Anthropic 事件，统一降级为通用错误。
+  if (!plainObject) {
+    return genericSseErrorBlock();
   }
-  return sseEvent('error', payload);
+  // 与非流式 200 判定共用同一规则：error:null/false/0/"" 是正常占位，不算错误，
+  // 否则正常的 message_delta 帧会被误判并中断整个流；但占位 error 同时带顶层
+  // message、且没有 choices 时，与非流式一样按错误处理，避免带 type 或非 error
+  // 事件名的上游把密钥和地址原样透传。
+  const errorPayload =
+    hasUpstreamErrorPayload(payload) || hasPlaceholderErrorWithMessage(payload);
+  // Anthropic 事件总是带字符串 type；无 event 行又缺少 type 的 data
+  // 无法确认用途，可能夹带上游密钥或地址，统一降级为通用错误。
+  const unknownDataOnly = !hasEventLine && typeof payload.type !== 'string';
+  if (!errorEvent && !errorPayload && !unknownDataOnly) {
+    // 正常事件里夹带注释、id/retry 或未知行时，只保留合法字段并脱敏非 data 行，
+    // data 内容保持原样；event 名命中脱敏规则时同样重写。
+    return hasExtraLine || eventLineNeedsRedaction
+      ? rewriteUnknownLines(lines)
+      : null;
+  }
+  return sseEvent('error', {
+    type: 'error',
+    error: sanitizeErrorObject(payload.error, payload.message, secrets, redactValues),
+  });
 }
 
-/** 清理 OpenAI 兼容上游在 200 SSE 中推送的 error 对象。 */
-export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = []) {
-  if (!chunk?.error) return chunk;
-  const raw = typeof chunk.error === 'string' ? chunk.error : chunk.error?.message;
-  if (raw == null) return chunk;
-  const safe = sanitizeUpstreamError(String(raw), secrets, redactValues);
-  return typeof chunk.error === 'string'
-    ? { ...chunk, error: safe }
-    : { ...chunk, error: { ...chunk.error, message: safe } };
+/**
+ * 清理 OpenAI 兼容上游在 200 SSE 中推送的错误对象。
+ * eventName 来自原始 `event:` 行：部分上游只发 `event: error` + `{message}`，
+ * 数据本身没有 error/type 字段，仅看 chunk 无法识别。
+ */
+export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = [], eventName = '') {
+  const normalizedEvent = String(eventName || '').trim().toLowerCase();
+  const isErrorEvent = normalizedEvent === 'error';
+  const hasNamedEvent = normalizedEvent !== '';
+  if (!chunk || typeof chunk !== 'object' || Array.isArray(chunk)) {
+    // 无 event 行的 data-only 帧按 F-02 保持纯中继；具名事件（包括 event: error）
+    // 下的标量/数组无法确认语义，可能夹带上游密钥或地址，统一降级为通用错误。
+    if (!isErrorEvent && !hasNamedEvent) return chunk;
+    return {
+      error: {
+        type: 'api_error',
+        message:
+          (isErrorEvent && typeof chunk === 'string'
+            ? sanitizeErrorText(chunk, secrets, redactValues)
+            : '') || STREAM_ERROR_MESSAGE,
+      },
+    };
+  }
+  // OpenAI 标准错误块带 error；部分兼容上游只发 { type:"error", message }、
+  // { object:"error", message }，或把字段放在 `event: error` 帧里。
+  // error 为 null/false/"" 常见于正常 chunk 的占位字段，只有同时没有 choices、
+  // 且顶层带 message 时才按错误处理，避免把正常流式数据误判成错误。
+  const errorField = Object.hasOwn(chunk, 'error');
+  const errorChunk =
+    chunk.type === 'error' ||
+    chunk.object === 'error' ||
+    hasMeaningfulUpstreamError(chunk.error) ||
+    (errorField &&
+      !Array.isArray(chunk.choices) &&
+      typeof chunk.message === 'string' &&
+      chunk.message.trim() !== '');
+  if (!isErrorEvent && !errorChunk) return chunk;
+  if (typeof chunk.error === 'string') {
+    return {
+      error:
+        sanitizeErrorText(chunk.error, secrets, redactValues) ||
+        (typeof chunk.message === 'string'
+          ? sanitizeErrorText(chunk.message, secrets, redactValues)
+          : '') ||
+        STREAM_ERROR_MESSAGE,
+    };
+  }
+  if (!chunk.error && chunk.type !== 'error') {
+    // `event: error` + `{message}`，或 `{error:null,message}`：整个 chunk
+    // 都按不透明的错误对象处理，只保留 type/code/message 白名单字段。
+    return {
+      error: sanitizeErrorObject(chunk, chunk.message, secrets, redactValues),
+    };
+  }
+  return {
+    error: sanitizeErrorObject(chunk.error, chunk.message, secrets, redactValues),
+  };
+}
+
+const SSE_KEEP_ALIVE_VALUES = new Set([
+  'ping',
+  'pong',
+  'keep-alive',
+  'keepalive',
+  'heartbeat',
+  'noop',
+]);
+
+function isKeepAliveData(data) {
+  return SSE_KEEP_ALIVE_VALUES.has(String(data ?? '').trim().toLowerCase());
+}
+
+/**
+ * 部分兼容上游用 `data: ping` / `data: heartbeat` 这类纯文本帧做 SSE 心跳，
+ * 而不是规范的注释行（`: ping`）。心跳没有协议语义，也不是错误；如果按
+ * “非 JSON data 无法转换”降级，会把一条正常流截断。`event: error` 除外，
+ * 错误事件里的非 JSON data 仍按错误处理。
+ */
+export function isSseKeepAliveFrame(frame) {
+  if (!frame || typeof frame !== 'object') return false;
+  if (String(frame.event || '').trim().toLowerCase() === 'error') return false;
+  return isKeepAliveData(frame.data);
+}
+
+/**
+ * 上游 HTTP 200 也可能返回错误对象（Anthropic `{type:"error"}` 或
+ * OpenAI `{error:{...}}`）。这类响应不能当成成功结果转发。
+ */
+function hasUpstreamErrorPayload(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (data.type === 'error' || data.object === 'error') return true;
+  // error:null/false/0/""/{} 与 {code:0} 常见于正常响应的占位字段，不能当成错误。
+  return hasMeaningfulUpstreamError(data.error);
+}
+
+/**
+ * 非流式同协议透传前的补充判定：部分兼容上游把真正的错误写成
+ * `error:null` + 顶层 `message`。只有同时没有 `choices` 且顶层 `message`
+ * 非空时才判定为错误，避免误伤正常的成功响应（成功响应总带 choices/type）。
+ */
+function hasPlaceholderErrorWithMessage(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (!Object.hasOwn(data, 'error')) return false;
+  if (hasMeaningfulUpstreamError(data.error)) return false;
+  if (Array.isArray(data.choices)) return false;
+  return typeof data.message === 'string' && data.message.trim() !== '';
+}
+
+/** 非流式成功响应可能附带 error:null 与状态 message，成功 type 优先。 */
+const NON_STREAM_SUCCESS_TYPES = new Set(['message', 'completion', 'chat.completion']);
+
+/** 非流式 JSON 响应是否应按上游错误处理。 */
+function isNonStreamErrorPayload(data) {
+  // 真实错误优先于成功 type：部分上游会返回 `type:"message"` 等成功类型，
+  // 同时附带真实 error 对象；必须先判错，否则同协议透传会回显错误详情，
+  // 跨协议转换还会把失败静默当成成功。
+  if (hasUpstreamErrorPayload(data)) return true;
+  if (
+    data &&
+    typeof data === 'object' &&
+    !Array.isArray(data) &&
+    typeof data.type === 'string' &&
+    NON_STREAM_SUCCESS_TYPES.has(data.type)
+  ) {
+    return false;
+  }
+  return hasPlaceholderErrorWithMessage(data);
+}
+
+/** 客户端只看到通用 502，脱敏后的上游详情留给管理端排障。 */
+function upstreamPayloadError(data, secrets = [], redactValues = []) {
+  const raw = data?.error?.message ?? data?.error ?? data?.message ?? '上游返回错误';
+  return new AiUpstreamError('AI 上游返回错误响应', {
+    status: 502,
+    retryable: false,
+    detail: sanitizeUpstreamError(String(raw), secrets, redactValues),
+  });
 }
 
 async function streamAnthropicUpstream(response, res, { signal, redactValues = [], secrets = [] } = {}) {
@@ -632,6 +1162,9 @@ async function streamAnthropicUpstream(response, res, { signal, redactValues = [
       message = JSON.parse(text);
     } catch {
       throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
+    }
+    if (isNonStreamErrorPayload(message)) {
+      throw upstreamPayloadError(message, secrets, redactValues);
     }
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, anthropicMessageToSse(message));
@@ -679,6 +1212,9 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
     } catch {
       throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
     }
+    if (isNonStreamErrorPayload(data)) {
+      throw upstreamPayloadError(data, secrets, redactValues);
+    }
     const message = openAiResponseToAnthropic(data, { model });
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, anthropicMessageToSse(message));
@@ -695,23 +1231,44 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
   await writeWithBackpressure(res, converter.start());
 
   try {
-    for await (const data of readSseEvents(response.body)) {
+    let sawFrame = false;
+    let sawDone = false;
+    for await (const frame of readSseEvents(response.body, {
+      withEvent: true,
+      onDone: () => {
+        sawDone = true;
+      },
+    })) {
+      sawFrame = true;
       if (signal?.aborted || res.destroyed) break;
       let chunk;
       try {
-        chunk = JSON.parse(data);
+        chunk = JSON.parse(frame.data);
       } catch {
+        // `data: ping` 等纯文本心跳不是错误，跳过即可，不能截断后续正常内容。
+        if (isSseKeepAliveFrame(frame)) continue;
+        // 非 JSON 或空 data 的 `event: error` 不能静默丢弃，否则客户端会把中断当成正常结束。
+        // 非空的非 JSON data（包括具名非 error 事件）同样无法转换，必须降级为通用错误。
+        if (frame.event.toLowerCase() === 'error' || frame.data) {
+          await writeWithBackpressure(res, converter.error('上游流式响应中断'));
+          break;
+        }
         continue;
       }
-      if (chunk?.error) {
-        chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets);
-      }
+      // 不论错误字段是什么形状，都先经过白名单重建；普通 chunk 原样返回。
+      chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets, frame.event);
       const out = converter.pushChunk(chunk);
       if (out && !(await writeWithBackpressure(res, out))) break;
       if (converter.finished) break;
     }
     if (!signal?.aborted && !res.destroyed) {
-      await writeWithBackpressure(res, converter.finish());
+      if (!sawFrame && !sawDone) {
+        // 响应头声明 text/event-stream 但没有任何事件行：典型是代理把 JSON
+        // 错误体误标成 SSE，不能静默结束成空成功。
+        await writeWithBackpressure(res, converter.error('上游流式响应中断'));
+      } else {
+        await writeWithBackpressure(res, converter.finish());
+      }
     }
   } catch {
     if (!signal?.aborted && !res.destroyed) {
@@ -736,13 +1293,8 @@ async function streamOpenAiPassthrough(
     } catch {
       throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
     }
-    if (data?.error) {
-      const message = sanitizeUpstreamError(
-        String(data.error.message || data.error),
-        secrets,
-        redactValues
-      );
-      throw new AiUpstreamError(message, { status: 502, retryable: false });
+    if (isNonStreamErrorPayload(data)) {
+      throw upstreamPayloadError(data, secrets, redactValues);
     }
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, openAiCompletionToSse(data, { includeUsage }));
@@ -757,20 +1309,44 @@ async function streamOpenAiPassthrough(
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
   try {
-    for await (const data of readSseEvents(response.body)) {
+    let sawFrame = false;
+    let sawDone = false;
+    for await (const frame of readSseEvents(response.body, {
+      withEvent: true,
+      onDone: () => {
+        sawDone = true;
+      },
+    })) {
+      sawFrame = true;
       if (signal?.aborted || res.destroyed) break;
       let chunk;
       try {
-        chunk = JSON.parse(data);
+        chunk = JSON.parse(frame.data);
       } catch {
+        // 心跳帧（如 `data: ping`）直接跳过，不当作截断，也不转发给客户端。
+        if (isSseKeepAliveFrame(frame)) continue;
+        // 空 data 的 `event: error` 要转成错误帧；非空非 JSON data 无法安全透传，
+        // 也不能静默丢弃，否则客户端会把截断流当成正常结束。
+        if (frame.event.toLowerCase() === 'error' || frame.data) {
+          await writeWithBackpressure(res, `data: ${JSON.stringify({
+            error: { message: '上游流式响应中断', type: 'api_error' },
+          })}\n\n`);
+          break;
+        }
         continue;
       }
-      if (chunk?.error) {
-        chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets);
-      }
+      // 透传路径也不能信任未识别的错误形状，统一先剥离未知字段。
+      chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets, frame.event);
       if (!(await writeWithBackpressure(res, `data: ${JSON.stringify(chunk)}\n\n`))) break;
     }
     if (!signal?.aborted && !res.destroyed) {
+      if (!sawFrame && !sawDone) {
+        // 响应头声明 text/event-stream 但没有任何事件行：典型是代理把 JSON
+        // 错误体误标成 SSE，不能只回 [DONE] 静默成空成功。
+        await writeWithBackpressure(res, `data: ${JSON.stringify({
+          error: { message: '上游流式响应中断', type: 'api_error' },
+        })}\n\n`);
+      }
       await writeWithBackpressure(res, 'data: [DONE]\n\n');
     }
   } catch {
@@ -805,11 +1381,8 @@ async function streamAnthropicToOpenAi(
     } catch {
       throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
     }
-    if (message?.type === 'error' || message?.error) {
-      const raw =
-        message.error?.message || message.error || message.message || '上游返回错误';
-      const safe = sanitizeUpstreamError(String(raw), secrets, redactValues);
-      throw new AiUpstreamError(safe, { status: 502, retryable: false });
+    if (isNonStreamErrorPayload(message)) {
+      throw upstreamPayloadError(message, secrets, redactValues);
     }
     const data = anthropicResponseToOpenAi(message, { model });
     res.writeHead(200, SSE_HEADERS);
@@ -827,18 +1400,62 @@ async function streamAnthropicToOpenAi(
   await writeWithBackpressure(res, converter.start());
 
   try {
-    for await (const data of readSseEvents(response.body)) {
+    let sawFrame = false;
+    let sawDone = false;
+    for await (const frame of readSseEvents(response.body, {
+      withEvent: true,
+      onDone: () => {
+        sawDone = true;
+      },
+    })) {
+      sawFrame = true;
       if (signal?.aborted || res.destroyed) break;
       let event;
+      let parsed = true;
       try {
-        event = JSON.parse(data);
+        event = JSON.parse(frame.data);
       } catch {
+        parsed = false;
+      }
+      if (!parsed) {
+        // 心跳帧（如 `data: ping`）没有协议语义，跳过即可。
+        if (isSseKeepAliveFrame(frame)) continue;
+        // 空 data 的 `event: error` 不能静默跳过；非空非 JSON data 无法转换，
+        // 同样降级为通用错误，避免客户端把截断流当成空成功。
+        if (frame.event.toLowerCase() === 'error' || frame.data) {
+          await writeWithBackpressure(res, converter.error('上游流式响应中断'));
+          break;
+        }
         continue;
       }
-      if (event?.type === 'error') {
-        const raw =
-          event.error?.message || event.error || event.message || '上游流式响应返回错误';
-        const safe = sanitizeUpstreamError(String(raw), secrets, redactValues);
+      // Anthropic 标准错误帧带 type；个别上游只发 `event: error` + `{message}`，
+      // 还有上游只发 data `{"error":{...}}` 不带 event 行和 type，都要识别。
+      // 与非流式判定保持一致：error:null/false/0/"" + 顶层 message 且无 choices
+      // 也算错误，避免把真实错误当成空响应正常结束。
+      const isErrorFrame =
+        frame.event.toLowerCase() === 'error' ||
+        event?.type === 'error' ||
+        hasUpstreamErrorPayload(event) ||
+        hasPlaceholderErrorWithMessage(event);
+      // 无 event 行且不是合法 Anthropic 事件（对象且带字符串 type）的 data
+      // 无法确认用途，可能夹带上游密钥或地址，统一降级为通用错误。
+      // 具名事件下的数组/标量同样不是合法 Anthropic 事件，一并不能转换。
+      const plainEvent = Boolean(
+        event && typeof event === 'object' && !Array.isArray(event)
+      );
+      const unknownDataOnly =
+        !frame.event && (!plainEvent || typeof event.type !== 'string');
+      if (isErrorFrame || !plainEvent || unknownDataOnly) {
+        const error = event?.error;
+        let raw = '';
+        if (typeof event === 'string') raw = event;
+        else if (typeof error === 'string') raw = error;
+        else if (error && typeof error === 'object' && !Array.isArray(error) && typeof error.message === 'string') {
+          raw = error.message;
+        } else if (typeof event?.message === 'string') {
+          raw = event.message;
+        }
+        const safe = sanitizeErrorText(raw, secrets, redactValues) || STREAM_ERROR_MESSAGE;
         await writeWithBackpressure(res, converter.error(safe));
         break;
       }
@@ -847,7 +1464,13 @@ async function streamAnthropicToOpenAi(
       if (converter.finished) break;
     }
     if (!signal?.aborted && !res.destroyed) {
-      await writeWithBackpressure(res, converter.finish());
+      if (!sawFrame && !sawDone) {
+        // 响应头声明 text/event-stream 但没有任何事件行：典型是代理把 JSON
+        // 错误体误标成 SSE，不能静默结束成空成功。
+        await writeWithBackpressure(res, converter.error('上游流式响应中断'));
+      } else {
+        await writeWithBackpressure(res, converter.finish());
+      }
     }
   } catch {
     if (!signal?.aborted && !res.destroyed) {
@@ -871,17 +1494,11 @@ async function sendOpenAiNonStreaming(
   } catch {
     throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
   }
+  if (isNonStreamErrorPayload(data)) {
+    throw upstreamPayloadError(data, secrets, redactValues);
+  }
   if (resource.ai.protocol === 'anthropic') {
-    if (data?.type === 'error' || data?.error) {
-      const raw = data.error?.message || data.error || data.message || '上游返回错误';
-      throw new AiUpstreamError(sanitizeUpstreamError(String(raw), secrets, redactValues), {
-        status: 502,
-        retryable: false,
-      });
-    }
     data = anthropicResponseToOpenAi(data, { model });
-  } else if (data?.error) {
-    data = sanitizeOpenAiErrorChunk(data, redactValues, secrets);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -890,13 +1507,20 @@ async function sendOpenAiNonStreaming(
   res.end(JSON.stringify(data));
 }
 
-async function sendNonStreaming(response, resource, res, { model } = {}) {
+async function sendNonStreaming(response, resource, res, {
+  model,
+  redactValues = [],
+  secrets = [],
+} = {}) {
   const text = await readResponseText(response);
   let data;
   try {
     data = JSON.parse(text);
   } catch {
     throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
+  }
+  if (isNonStreamErrorPayload(data)) {
+    throw upstreamPayloadError(data, secrets, redactValues);
   }
   if (resource.ai.protocol === 'openai') {
     data = openAiResponseToAnthropic(data, { model });
@@ -918,9 +1542,11 @@ export async function handleMessagesRequest({
   body,
   clientHeaders = {},
   signal,
+  onUpstream,
 }) {
-  if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) {
-    sendAnthropicError(res, 400, '请求体必须包含 messages 数组');
+  const validationError = validateAnthropicMessagesBody(body);
+  if (validationError) {
+    sendAnthropicError(res, 400, validationError);
     return;
   }
   const stream = body.stream === true;
@@ -929,6 +1555,7 @@ export async function handleMessagesRequest({
     stream,
     clientHeaders,
     signal,
+    onUpstream,
   });
   const redactValues = upstreamRedactValues(
     resource.ai,
@@ -951,7 +1578,11 @@ export async function handleMessagesRequest({
     return;
   }
 
-  await sendNonStreaming(response, resource, res, { model: resource.ai.model });
+  await sendNonStreaming(response, resource, res, {
+    model: resource.ai.model,
+    redactValues,
+    secrets,
+  });
 }
 
 /**
@@ -964,6 +1595,7 @@ export async function handleChatCompletionsRequest({
   body,
   clientHeaders = {},
   signal,
+  onUpstream,
 }) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length) {
     sendOpenAiError(res, 400, '请求体必须包含非空的 messages 数组');
@@ -977,6 +1609,7 @@ export async function handleChatCompletionsRequest({
     clientHeaders,
     signal,
     inbound: 'openai',
+    onUpstream,
   });
   const ai = resource.ai;
   const model = ai.model || requestedModel;
@@ -1015,19 +1648,148 @@ export async function handleChatCompletionsRequest({
   });
 }
 
-export function sendCountTokens(res, body) {
-  if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) {
-    sendAnthropicError(res, 400, '请求体必须包含 messages 数组');
-    return;
+function markCountTokensUnsupported(resourceId) {
+  countTokensUnsupportedUntil.set(resourceId, Date.now() + COUNT_TOKENS_NEGATIVE_TTL_MS);
+}
+
+function isCountTokensUnsupported(resourceId, now = Date.now()) {
+  const until = countTokensUnsupportedUntil.get(resourceId) || 0;
+  if (until > now) return true;
+  if (until) countTokensUnsupportedUntil.delete(resourceId);
+  return false;
+}
+
+function buildCountTokensBody(body, ai) {
+  // count_tokens 只统计输入内容；去掉生成参数，避免上游按 Messages 接口校验
+  // （2026-10-21 起 Anthropic 对 temperature/top_p/top_k 返回 400）。
+  const upstreamBody = { ...body, model: ai.model };
+  for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k']) {
+    delete upstreamBody[key];
   }
+  const next = withDefaultThinkingDisabled(upstreamBody, ai, 'anthropic', body);
+  return { body: next, injected: next !== upstreamBody };
+}
+
+function sendCountTokensResult(res, inputTokens) {
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
   });
-  res.end(JSON.stringify({ input_tokens: estimateAnthropicTokens(body) }));
+  res.end(JSON.stringify({ input_tokens: inputTokens }));
 }
 
-export function sendModels(res, aggregate) {
+/**
+ * 处理 POST /cc/<slug>/v1/messages/count_tokens。
+ * Anthropic 上游优先转发官方 count_tokens 接口；不支持或失败时回退本地估算，
+ * 并短暂记住不支持的上游，避免 Claude Code 每次计数都先等一次失败。
+ */
+export async function handleCountTokensRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders = {},
+  signal,
+  onUpstream,
+}) {
+  const validationError = validateAnthropicMessagesBody(body, { requireMaxTokens: false });
+  if (validationError) {
+    sendAnthropicError(res, 400, validationError);
+    return;
+  }
+
+  let candidates = [];
+  try {
+    // count_tokens 是消息请求的辅助计数，不消耗轮询游标，避免后续消息请求被固定到同一上游。
+    candidates = orderCandidates(aggregate, enabledAiResources(aggregate), Date.now(), {
+      advance: false,
+    });
+  } catch {
+    // 聚合暂时没有可用模型时仍返回本地估算；count_tokens 不应阻断客户端。
+    candidates = [];
+  }
+  const failover = aggregate?.config?.failover !== false;
+  const isAnthropic = (resource) =>
+    (resource.ai?.protocol || 'anthropic') === 'anthropic';
+  const list = failover
+    ? candidates.filter(isAnthropic)
+    : (candidates[0] && isAnthropic(candidates[0]) ? [candidates[0]] : []);
+
+  for (const resource of list) {
+    if (signal?.aborted) return;
+    if (isCountTokensUnsupported(resource.id)) continue;
+    let apiKey = '';
+    try {
+      apiKey = resourceKey(resource);
+    } catch {
+      continue;
+    }
+    const ai = resource.ai;
+    const countBody = buildCountTokensBody(body, ai);
+    try {
+      const fetchCount = (requestBody) =>
+        fetchAiUpstream({
+          ai,
+          apiKey,
+          body: requestBody,
+          stream: false,
+          clientHeaders,
+          signal,
+          timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
+          endpoint: 'count_tokens',
+        });
+      let response;
+      try {
+        response = await fetchCount(countBody.body);
+      } catch (err) {
+        if (!countBody.injected || !isInjectedThinkingRejection(err)) throw err;
+        const retryBody = { ...countBody.body };
+        delete retryBody.thinking;
+        response = await fetchCount(retryBody);
+      }
+      const text = await readResponseText(response, undefined, {
+        timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
+      });
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        markCountTokensUnsupported(resource.id);
+        continue;
+      }
+      const inputTokens = data?.input_tokens;
+      if (typeof inputTokens !== 'number' || !Number.isInteger(inputTokens) || inputTokens < 0) {
+        markCountTokensUnsupported(resource.id);
+        continue;
+      }
+      if (typeof onUpstream === 'function') {
+        try {
+          onUpstream({ resource, model: ai.model, protocol: 'anthropic' });
+        } catch {
+          /* 访问日志失败不能影响网关响应 */
+        }
+      }
+      sendCountTokensResult(res, inputTokens);
+      return;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const upstreamStatus = err instanceof AiUpstreamError ? err.upstreamStatus : 0;
+      if (
+        upstreamStatus === 404 ||
+        upstreamStatus === 405 ||
+        upstreamStatus === 501 ||
+        (err instanceof AiUpstreamError && err.status === 504)
+      ) {
+        markCountTokensUnsupported(resource.id);
+      }
+      // 单个上游失败不影响其他候选，全部失败时回退本地估算。
+    }
+  }
+
+  sendCountTokensResult(res, estimateAnthropicTokens(body));
+}
+
+/** 网关模型列表：启用、已配置 Key，按上游模型名去重。 */
+export function gatewayModelList(aggregate) {
   const models = listAiAggregateModels(aggregate).filter(
     (item) => item.enabled && (item.hasKey || item.auth === 'none')
   );
@@ -1046,6 +1808,11 @@ export function sendModels(res, aggregate) {
       owned_by: 'sub-deck',
     });
   }
+  return data;
+}
+
+export function sendModels(res, aggregate) {
+  const data = gatewayModelList(aggregate);
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
@@ -1057,6 +1824,27 @@ export function sendModels(res, aggregate) {
     first_id: data[0]?.id ?? null,
     last_id: data[data.length - 1]?.id ?? null,
   }));
+}
+
+/** 处理 GET /cc/<slug>/v1/models/{id}，与列表共用同一份过滤与字段。 */
+export function sendModel(res, aggregate, rawModelId) {
+  let modelId;
+  try {
+    modelId = decodeURIComponent(String(rawModelId || ''));
+  } catch {
+    sendAnthropicError(res, 400, '模型 ID 不合法');
+    return;
+  }
+  const model = gatewayModelList(aggregate).find((item) => item.id === modelId);
+  if (!model) {
+    sendAnthropicError(res, 404, '模型不存在');
+    return;
+  }
+  res.writeHead(200, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(model));
 }
 
 export function sendGatewayInfo(res, aggregate) {
@@ -1073,8 +1861,7 @@ export function sendGatewayInfo(res, aggregate) {
     slug: aggregate.slug,
     kind: 'ai',
     strategy,
-    // first 在请求路径上强制关闭故障转移，信息接口也返回生效值。
-    failover: strategy === 'first' ? false : aggregate.config?.failover !== false,
+    failover: aggregate.config?.failover !== false,
     enabled: Boolean(aggregate.enabled),
     endpoints: {
       messages: `/cc/${aggregate.slug}/v1/messages`,
@@ -1109,17 +1896,12 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     }
   }
 
-  const body = config.protocol === 'openai'
-    ? {
-        model: config.model,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: 'ping' }],
-      }
-    : {
-        model: config.model,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: 'ping' }],
-      };
+  // 测试连接保持纯中继，不注入 thinking；否则只支持 thinking 的模型会被误判为不可用。
+  const body = {
+    model: config.model,
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'ping' }],
+  };
 
   const started = Date.now();
   try {
@@ -1133,7 +1915,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
       timeoutMs: TEST_TIMEOUT_MS,
     });
     const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-    const text = await readResponseText(response);
+    const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
     if (contentType.includes('text/event-stream') || text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
       return {
         ok: true,
@@ -1175,6 +1957,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
   } catch (err) {
     if (err instanceof HttpError) throw err;
     const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
-    throw new HttpError(status, sanitizeUpstreamError(err.message, [key]));
+    const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
+    throw new HttpError(status, sanitizeUpstreamError(detail, key ? [key] : []));
   }
 }

@@ -378,7 +378,7 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
     name: '只跑第一个',
     slug: 'ai-first',
     kind: 'ai',
-    config: { modelIds: [enabled.id, disabled.id], strategy: 'first', failover: true },
+    config: { modelIds: [enabled.id, disabled.id], strategy: 'first', failover: false },
   });
   assert.deepEqual(firstOnly.errors, []);
   assert.equal(firstOnly.value.config.strategy, 'first');
@@ -387,6 +387,17 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   const firstSerialized = serializeAggregate(insertAggregate(firstOnly.value));
   assert.equal(firstSerialized.stats.strategy, 'first');
   assert.equal(firstSerialized.stats.failover, false);
+
+  const firstFailover = normalizeAggregateInput({
+    name: '首个生效并故障转移',
+    slug: 'ai-first-failover',
+    kind: 'ai',
+    config: { modelIds: [enabled.id], strategy: 'first', failover: true },
+  });
+  assert.deepEqual(firstFailover.errors, []);
+  assert.equal(firstFailover.value.config.strategy, 'first');
+  assert.equal(firstFailover.value.config.failover, true);
+  assert.equal(serializeAggregate(insertAggregate(firstFailover.value)).stats.failover, true);
 
   const invalidStrategy = normalizeAggregateInput({
     name: '非法策略',

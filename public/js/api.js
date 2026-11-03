@@ -9,6 +9,16 @@ export class ApiError extends Error {
 
 const API_BASE = '/deck/api';
 
+function withQuery(path, params = {}) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
 async function request(path, options = {}) {
   // 工作台固定挂载在 /deck 下。
   if (path.startsWith('/api/')) path = `${API_BASE}${path.slice(4)}`;
@@ -109,4 +119,8 @@ export const api = {
   changePassword: (data) => request('/api/settings/password', { method: 'PUT', body: data }),
 
   aiChat: (data, options = {}) => request('/api/ai/chat', { method: 'POST', body: data, ...options }),
+
+  trafficStats: (params) => request(withQuery('/api/stats/traffic', params)),
+  accessLogs: (params) => request(withQuery('/api/logs/access', params)),
+  auditLogs: (params) => request(withQuery('/api/logs/audit', params)),
 };

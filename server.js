@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_DIR, DATA_DIR } from './src/paths.js';
+import { resolveClientIp } from './src/client-ip.js';
 import {
   db,
   findResourceById,
@@ -26,8 +27,9 @@ import {
   isValidAdminUsername,
   setAdminUsername,
   setAdminPassword,
-  checkLoginAllowed,
-  recordLoginFailure,
+  beginLoginAttempt,
+  finishLoginAttempt,
+  abandonLoginAttempt,
   clearLoginFailures,
   SESSION_COOKIE,
   SESSION_MAX_AGE,
@@ -92,21 +94,33 @@ import {
 import { runAiChat, testAiConnection } from './src/ai.js';
 import {
   AiUpstreamError,
+  collectGatewayTokens,
   handleChatCompletionsRequest,
+  handleCountTokensRequest,
   handleMessagesRequest,
   sendAnthropicError,
-  sendCountTokens,
   sendGatewayInfo,
+  sendModel,
   sendModels,
   sendOpenAiError,
+  setGatewayRequestId,
   testAiUpstream,
 } from './src/ai-gateway.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { startResourceSync } from './src/resource-sync.js';
+import {
+  getTrafficStats,
+  listAccessLogs,
+  listAuditLogs,
+  recordAuditLog,
+  setAccessContext,
+  startLogRetention,
+  trackAccess,
+} from './src/logs.js';
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.10.7';
+const VERSION = '1.11.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -231,8 +245,30 @@ function getAuth(req) {
 }
 
 function clientIp(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return forwarded || req.socket.remoteAddress || 'unknown';
+  return resolveClientIp(req);
+}
+
+/**
+ * 记录后台操作审计。detail 只放结构化摘要，不能放密码、API Key、
+ * 订阅地址或其他敏感内容。
+ */
+function audit(req, action, {
+  targetType = '',
+  targetId = null,
+  targetName = '',
+  detail = {},
+  username,
+} = {}) {
+  recordAuditLog({
+    action,
+    targetType,
+    targetId,
+    targetName,
+    detail,
+    username: username === undefined ? getAdminUsername() : username,
+    ip: clientIp(req),
+    userAgent: req.headers['user-agent'] || '',
+  });
 }
 
 function publicBaseFor(req) {
@@ -325,6 +361,11 @@ async function handleSetup(req, res) {
   clearLoginFailures(ip);
   const token = createSession();
   setSessionCookie(req, res, token);
+  audit(req, 'auth.setup', {
+    targetType: 'auth',
+    targetName: username,
+    username,
+  });
   sendJson(res, 201, { ok: true, username });
 }
 
@@ -332,22 +373,34 @@ async function handleLogin(req, res) {
   const body = await readJson(req);
   if (!isInitialized()) throw new HttpError(503, '服务尚未初始化');
   const ip = clientIp(req);
-  if (!checkLoginAllowed(ip)) {
+  if (!beginLoginAttempt(ip)) {
     throw new HttpError(429, '尝试次数过多，请 1 分钟后再试');
   }
-  const ok = await verifyAdminCredentials(body.username, body.password);
+  let ok = false;
+  try {
+    ok = await verifyAdminCredentials(body.username, body.password);
+  } catch (err) {
+    abandonLoginAttempt(ip);
+    throw err;
+  }
+  finishLoginAttempt(ip, ok);
   if (!ok) {
-    recordLoginFailure(ip);
+    audit(req, 'auth.login_failed', {
+      targetType: 'auth',
+      targetName: String(body.username || '').trim().slice(0, 64),
+      username: String(body.username || '').trim().slice(0, 64),
+    });
     throw new HttpError(401, '账号或密码错误');
   }
-  clearLoginFailures(ip);
   const token = createSession();
   setSessionCookie(req, res, token);
+  audit(req, 'auth.login', { targetType: 'auth', targetName: getAdminUsername() });
   sendJson(res, 200, { ok: true });
 }
 
 async function handleLogout(req, res) {
   const { token } = getAuth(req);
+  audit(req, 'auth.logout', { targetType: 'auth', targetName: getAdminUsername() });
   destroySession(token);
   clearSessionCookie(req, res);
   sendJson(res, 200, { ok: true });
@@ -384,12 +437,26 @@ async function handleCreateResource(req, res) {
   if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
   assertResourceSlugAvailable(value.slug, value.kind);
   const created = insertResource(value);
+  audit(req, 'resource.create', {
+    targetType: 'resource',
+    targetId: created.id,
+    targetName: created.name,
+    detail: {
+      kind: created.kind,
+      source: created.sourceUrl ? 'remote' : 'manual',
+    },
+  });
   sendJson(res, 201, { resource: serializeResource(created), warnings });
 }
 
 async function handleImportResource(req, res) {
   const body = await readJson(req);
   const result = await importResourceFromUrl({ url: body.url, kind: body.kind });
+  audit(req, 'resource.import', {
+    targetType: 'resource',
+    targetName: result.suggestedName || '',
+    detail: { kind: body.kind, bytes: result.bytes },
+  });
   sendJson(res, 200, result);
 }
 
@@ -425,6 +492,16 @@ async function handleUpdateResource(req, res, { params }) {
     // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
     resetSourceSync: value.sourceUrl !== existing.sourceUrl,
   });
+  audit(req, 'resource.update', {
+    targetType: 'resource',
+    targetId: updated.id,
+    targetName: updated.name,
+    detail: {
+      kind: updated.kind,
+      sourceChanged: value.sourceUrl !== existing.sourceUrl,
+      aiKeyChanged: Boolean(value.ai?.clearKey || value.ai?.apiKey),
+    },
+  });
   sendJson(res, 200, { resource: serializeResource(updated), warnings });
 }
 
@@ -432,6 +509,12 @@ async function handleDeleteResource(req, res, { params }) {
   const existing = findResourceById(params[0]);
   if (!existing) throw new HttpError(404, '资源不存在');
   deleteResource(existing.id);
+  audit(req, 'resource.delete', {
+    targetType: 'resource',
+    targetId: existing.id,
+    targetName: existing.name,
+    detail: { kind: existing.kind },
+  });
   sendJson(res, 200, { ok: true });
 }
 
@@ -446,6 +529,12 @@ async function handleDuplicateResource(req, res, { params }) {
     aiKeyCipher: existingRow?.ai_key || '',
   };
   const created = insertResource(copy);
+  audit(req, 'resource.duplicate', {
+    targetType: 'resource',
+    targetId: created.id,
+    targetName: created.name,
+    detail: { kind: created.kind, copiedFrom: existing.id },
+  });
   sendJson(res, 201, { resource: serializeResource(created) });
 }
 
@@ -455,6 +544,10 @@ async function handleGetSettings(req, res) {
 
 async function handleRevealAiKey(req, res) {
   const { apiKey } = readAiConfig();
+  audit(req, 'ai.key_reveal', {
+    targetType: 'settings',
+    targetName: 'AI 助手',
+  });
   sendJson(res, 200, { apiKey });
 }
 
@@ -472,6 +565,11 @@ async function handleRevealResourceAiKey(req, res, { params }) {
   if (apiKey == null) {
     throw new HttpError(500, '已保存的 API Key 无法解密，请重新保存');
   }
+  audit(req, 'ai.key_reveal', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+  });
   sendJson(res, 200, { apiKey });
 }
 
@@ -483,6 +581,16 @@ async function handleUpdateSettings(req, res) {
     }
   }
   const settings = updateSettings(body);
+  audit(req, 'settings.update', {
+    targetType: 'settings',
+    targetName: '系统设置',
+    detail: {
+      fields: Object.keys(body).filter((key) =>
+        ['aiBaseUrl', 'aiModel', 'aiApiKey', 'publicBaseUrl'].includes(key)
+      ),
+      aiKeyChanged: typeof body.aiApiKey === 'string',
+    },
+  });
   sendJson(res, 200, { settings });
 }
 
@@ -533,11 +641,21 @@ async function handleChangePassword(req, res) {
 
   if (passwordChanged) {
     await setAdminPassword(next);
+    audit(req, 'auth.credentials_update', {
+      targetType: 'auth',
+      targetName: getAdminUsername(),
+      detail: { usernameChanged, passwordChanged: true },
+    });
     clearSessionCookie(req, res);
     sendJson(res, 200, { ok: true, message: '密码已更新，请重新登录' });
     return;
   }
 
+  audit(req, 'auth.credentials_update', {
+    targetType: 'auth',
+    targetName: getAdminUsername(),
+    detail: { usernameChanged, passwordChanged: false },
+  });
   sendJson(res, 200, { ok: true, message: '管理员账号已更新' });
 }
 
@@ -554,6 +672,12 @@ async function handleAiChat(req, res) {
     resource,
     content: currentContent,
     desiredKind: body.desiredKind,
+  });
+  audit(req, 'ai.chat', {
+    targetType: resource ? 'resource' : 'settings',
+    targetId: resource?.id ?? null,
+    targetName: resource?.name || 'AI 助手',
+    detail: { desiredKind: body.desiredKind || '' },
   });
   sendJson(res, 200, result);
 }
@@ -637,6 +761,12 @@ async function handleCreateAggregate(req, res) {
       throw err;
     }
   }
+  audit(req, 'aggregate.create', {
+    targetType: 'aggregate',
+    targetId: created.id,
+    targetName: created.name,
+    detail: { kind: created.kind, subscriptions: subscriptions.length },
+  });
   sendJson(res, 201, { aggregate: serializeAggregate(created), warnings });
 }
 
@@ -665,6 +795,12 @@ async function handleUpdateAggregate(req, res, { params }) {
   }
 
   const updated = updateAggregate(existing.id, value);
+  audit(req, 'aggregate.update', {
+    targetType: 'aggregate',
+    targetId: updated.id,
+    targetName: updated.name,
+    detail: { kind: updated.kind, enabled: updated.enabled },
+  });
   sendJson(res, 200, { aggregate: serializeAggregate(updated), warnings });
 }
 
@@ -682,6 +818,12 @@ async function handleSetAggregateEnabled(req, res, { params }) {
 
   const enabled = body.enabled === undefined ? !existing.enabled : Boolean(body.enabled);
   const updated = updateAggregate(existing.id, { ...existing, enabled });
+  audit(req, enabled ? 'aggregate.enable' : 'aggregate.disable', {
+    targetType: 'aggregate',
+    targetId: updated.id,
+    targetName: updated.name,
+    detail: { kind: updated.kind },
+  });
   sendJson(res, 200, { aggregate: serializeAggregate(updated) });
 }
 
@@ -696,6 +838,12 @@ async function handleDeleteAggregate(req, res, { params }) {
   if (internalCollection) {
     void deleteAggregateCollection(internalCollection).catch(() => {});
   }
+  audit(req, 'aggregate.delete', {
+    targetType: 'aggregate',
+    targetId: existing.id,
+    targetName: existing.name,
+    detail: { kind: existing.kind },
+  });
   sendJson(res, 200, { ok: true });
 }
 
@@ -728,18 +876,32 @@ async function handleGetSubStoreSubscription(req, res, { params }) {
 
 async function handleCreateSubStoreSubscription(req, res) {
   const body = await readJson(req);
-  sendJson(res, 201, { subscription: await createSubscription(body) });
+  const subscription = await createSubscription(body);
+  audit(req, 'subscription.create', {
+    targetType: 'subscription',
+    targetName: subscription?.name || String(body.name || '').slice(0, 200),
+  });
+  sendJson(res, 201, { subscription });
 }
 
 async function handleUpdateSubStoreSubscription(req, res, { params }) {
   const body = await readJson(req);
-  sendJson(res, 200, {
-    subscription: await updateSubscription(decodeName(params[0]), body),
+  const subscription = await updateSubscription(decodeName(params[0]), body);
+  audit(req, 'subscription.update', {
+    targetType: 'subscription',
+    targetName: subscription?.name || decodeName(params[0]),
+    detail: { renamed: Boolean(subscription?.name && subscription.name !== decodeName(params[0])) },
   });
+  sendJson(res, 200, { subscription });
 }
 
 async function handleDeleteSubStoreSubscription(req, res, { params }) {
-  await deleteSubscription(decodeName(params[0]));
+  const name = decodeName(params[0]);
+  await deleteSubscription(name);
+  audit(req, 'subscription.delete', {
+    targetType: 'subscription',
+    targetName: name,
+  });
   sendJson(res, 200, { ok: true });
 }
 
@@ -748,14 +910,54 @@ async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
   if (typeof body.enabled !== 'boolean') {
     throw new HttpError(400, '启用状态必须是布尔值');
   }
-  sendJson(res, 200, {
-    subscription: await setSubscriptionEnabled(decodeName(params[0]), body.enabled),
+  const name = decodeName(params[0]);
+  const subscription = await setSubscriptionEnabled(name, body.enabled);
+  audit(req, body.enabled ? 'subscription.enable' : 'subscription.disable', {
+    targetType: 'subscription',
+    targetName: name,
   });
+  sendJson(res, 200, { subscription });
 }
 
 async function handlePreviewSubStoreSubscription(req, res) {
   const body = await readJson(req);
   sendJson(res, 200, await previewSubscription(body));
+}
+
+/* ------------------------------------------------------------------ */
+/* 流量统计与日志                                                      */
+/* ------------------------------------------------------------------ */
+
+async function handleTrafficStats(req, res, { query }) {
+  sendJson(res, 200, getTrafficStats({ range: query?.get('range') || '24h' }));
+}
+
+async function handleAccessLogs(req, res, { query }) {
+  sendJson(
+    res,
+    200,
+    listAccessLogs({
+      page: query?.get('page'),
+      pageSize: query?.get('pageSize'),
+      range: query?.get('range') || '7d',
+      kind: query?.get('kind') || '',
+      status: query?.get('status') || 'all',
+      q: query?.get('q') || '',
+    })
+  );
+}
+
+async function handleAuditLogs(req, res, { query }) {
+  sendJson(
+    res,
+    200,
+    listAuditLogs({
+      page: query?.get('page'),
+      pageSize: query?.get('pageSize'),
+      range: query?.get('range') || '30d',
+      q: query?.get('q') || '',
+    })
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -838,9 +1040,12 @@ const apiRoutes = [
   { method: 'POST', path: '/api/settings/ai/test', auth: true, handler: handleTestAi },
   { method: 'PUT', path: '/api/settings/password', auth: true, handler: handleChangePassword },
   { method: 'POST', path: '/api/ai/chat', auth: true, handler: handleAiChat },
+  { method: 'GET', path: '/api/stats/traffic', auth: true, handler: handleTrafficStats },
+  { method: 'GET', path: '/api/logs/access', auth: true, handler: handleAccessLogs },
+  { method: 'GET', path: '/api/logs/audit', auth: true, handler: handleAuditLogs },
 ];
 
-async function handleApi(req, res, pathname) {
+async function handleApi(req, res, pathname, query) {
   for (const route of apiRoutes) {
     if (route.method !== req.method) continue;
     let params;
@@ -861,7 +1066,7 @@ async function handleApi(req, res, pathname) {
       }
     }
 
-    await route.handler(req, res, { params });
+    await route.handler(req, res, { params, query });
     return;
   }
   sendError(res, 404, '接口不存在');
@@ -935,17 +1140,38 @@ async function sendAggregateContent(req, res, aggregate, format, query) {
 }
 
 async function handlePublicAggregate(req, res, slug, query) {
+  trackAccess(req, res);
+  setAccessContext(res, {
+    kind: 'subscription',
+    targetType: 'aggregate',
+    slug,
+    variant: 'mihomo',
+  });
   const aggregate = getPublicAggregate(req, slug, query, 'substore');
   if (!aggregate) {
     sendText(res, 404, 'Not Found');
     return;
   }
+  setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: 'mihomo',
+  });
 
   const format = resolveAggregateFormat('mihomo');
   await sendAggregateContent(req, res, aggregate, format, query);
 }
 
 async function handlePublicAggregateFormat(req, res, slug, query) {
+  trackAccess(req, res);
+  setAccessContext(res, {
+    kind: 'subscription',
+    targetType: 'aggregate',
+    slug,
+    variant: String(query.get('target') || 'mihomo').slice(0, 80),
+  });
   const aggregate = getPublicAggregate(req, slug, query, 'substore');
   if (!aggregate) {
     sendText(res, 404, 'Not Found');
@@ -954,10 +1180,23 @@ async function handlePublicAggregateFormat(req, res, slug, query) {
 
   const format = resolveAggregateFormat(query.get('target'));
   if (!format) {
+    setAccessContext(res, {
+      targetType: 'aggregate',
+      targetId: aggregate.id,
+      targetName: aggregate.name,
+      slug: aggregate.slug,
+    });
     sendText(res, 400, 'Unsupported Format');
     return;
   }
 
+  setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: format.id,
+  });
   await sendAggregateContent(req, res, aggregate, format, query);
 }
 
@@ -1039,6 +1278,14 @@ async function sendTvboxAggregateContent(req, res, aggregate, query) {
 async function serveTvboxAggregate(req, res, slug, query) {
   const aggregate = findAggregateBySlugAndKind(slug, 'tvbox');
   if (!aggregate) return false;
+  const wantSingle = String(query.get('format') || '').toLowerCase() === 'single';
+  setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: wantSingle ? 'tvbox-single' : 'tvbox-multi',
+  });
   const allowed = getPublicAggregate(req, slug, query, 'tvbox');
   if (!allowed) {
     sendText(res, 404, 'Not Found');
@@ -1057,30 +1304,29 @@ const AI_CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers':
     'Content-Type, x-api-key, authorization, anthropic-version, anthropic-beta, x-access-token',
+  'Access-Control-Expose-Headers': 'request-id, x-request-id',
   'Access-Control-Max-Age': '86400',
 };
-
-function aiGatewayToken(req, query) {
-  const xApiKey = req.headers['x-api-key'];
-  if (xApiKey) return String(xApiKey).trim();
-  const authorization = String(req.headers.authorization || '');
-  if (/^Bearer\s+/i.test(authorization)) {
-    return authorization.replace(/^Bearer\s+/i, '').trim();
-  }
-  const xAccessToken = req.headers['x-access-token'];
-  if (xAccessToken) return String(xAccessToken).trim();
-  return String(query.get('token') || '').trim();
-}
 
 async function handleAiGateway(req, res, pathname, query) {
   if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
 
+  // 每个网关请求都带可关联的请求 ID，便于客户端错误上报与服务端排障。
+  setGatewayRequestId(res);
   for (const [key, value] of Object.entries(AI_CORS_HEADERS)) res.setHeader(key, value);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
     return true;
   }
+
+  trackAccess(req, res);
+  setAccessContext(res, {
+    kind: 'ai',
+    targetType: 'aggregate',
+    slug: '',
+    variant: 'unknown',
+  });
 
   const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);
   if (!match) {
@@ -1090,6 +1336,7 @@ async function handleAiGateway(req, res, pathname, query) {
   const slug = match[1];
   let rest = match[2] || '';
   if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
+  setAccessContext(res, { slug, variant: rest || 'info' });
   const openAiInbound = rest === '/v1/chat/completions';
   const sendGatewayError = (status, message, headers = {}) => {
     if (openAiInbound) sendOpenAiError(res, status, message, headers);
@@ -1101,9 +1348,17 @@ async function handleAiGateway(req, res, pathname, query) {
     sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
     return true;
   }
+  setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: rest || 'info',
+  });
 
-  const provided = aiGatewayToken(req, query);
-  if (!provided || !safeEqual(aggregate.accessToken, provided)) {
+  // 多个认证头可以同时存在；任意一个匹配聚合访问密钥即视为通过。
+  const providedTokens = collectGatewayTokens(req.headers, query.get('token') || '');
+  if (!providedTokens.some((token) => safeEqual(aggregate.accessToken, token))) {
     sendGatewayError(401, '无效的网关访问密钥', {
       ...AI_CORS_HEADERS,
       'WWW-Authenticate': 'Bearer',
@@ -1145,6 +1400,18 @@ async function handleAiGateway(req, res, pathname, query) {
     return true;
   }
 
+  if (rest.startsWith('/v1/models/')) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendAnthropicError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'GET, HEAD',
+      });
+      return true;
+    }
+    sendModel(res, aggregate, rest.slice('/v1/models/'.length));
+    return true;
+  }
+
   if (rest === '/v1/chat/completions') {
     if (req.method !== 'POST') {
       sendOpenAiError(res, 405, 'Method Not Allowed', {
@@ -1175,6 +1442,15 @@ async function handleAiGateway(req, res, pathname, query) {
         body,
         clientHeaders: req.headers,
         signal: controller.signal,
+        onUpstream: (upstream) => {
+          setAccessContext(res, {
+            detail: {
+              model: upstream.model,
+              modelName: upstream.resource?.name || '',
+              protocol: upstream.protocol,
+            },
+          });
+        },
       });
     } catch (err) {
       if (controller.signal.aborted) return true;
@@ -1208,21 +1484,37 @@ async function handleAiGateway(req, res, pathname, query) {
       );
       return true;
     }
-    if (rest.endsWith('/count_tokens')) {
-      sendCountTokens(res, body);
-      return true;
-    }
-
     const controller = new AbortController();
     res.on('close', () => controller.abort());
-    try {
-      await handleMessagesRequest({
-        res,
-        aggregate,
-        body,
-        clientHeaders: req.headers,
-        signal: controller.signal,
+    const onUpstream = (upstream) => {
+      setAccessContext(res, {
+        detail: {
+          model: upstream.model,
+          modelName: upstream.resource?.name || '',
+          protocol: upstream.protocol,
+        },
       });
+    };
+    try {
+      if (rest.endsWith('/count_tokens')) {
+        await handleCountTokensRequest({
+          res,
+          aggregate,
+          body,
+          clientHeaders: req.headers,
+          signal: controller.signal,
+          onUpstream,
+        });
+      } else {
+        await handleMessagesRequest({
+          res,
+          aggregate,
+          body,
+          clientHeaders: req.headers,
+          signal: controller.signal,
+          onUpstream,
+        });
+      }
     } catch (err) {
       if (controller.signal.aborted) return true;
       if (err instanceof AiUpstreamError || err instanceof HttpError) {
@@ -1250,8 +1542,21 @@ async function handlePublic(req, res, pathname, query) {
     await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
   } else if ((match = pathname.match(/^\/rules\/([A-Za-z0-9._-]+)\.list$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'rules',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant: 'list',
+    });
     const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
     if (aggregate) {
+      setAccessContext(res, {
+        targetType: 'aggregate',
+        targetId: aggregate.id,
+        targetName: aggregate.name,
+        slug: aggregate.slug,
+      });
       const allowed = getPublicAggregate(req, match[1], query, 'rules');
       if (!allowed) {
         sendText(res, 404, 'Not Found');
@@ -1261,10 +1566,28 @@ async function handlePublic(req, res, pathname, query) {
       return true;
     }
     expectedKind = 'mihomo_rules';
+    setAccessContext(res, { targetType: 'resource' });
   } else if ((match = pathname.match(/^\/tvbox\/([A-Za-z0-9._-]+)\.json$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'tvbox',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant:
+        String(query.get('format') || '').toLowerCase() === 'single'
+          ? 'tvbox-single'
+          : 'tvbox-multi',
+    });
     if (await serveTvboxAggregate(req, res, match[1], query)) return true;
     tvboxRoute = true;
+    setAccessContext(res, { targetType: 'resource', variant: 'source' });
   } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'raw',
+      targetType: 'resource',
+      slug: match[1],
+    });
     expectedKind = 'raw';
   } else {
     return false;
@@ -1275,6 +1598,19 @@ async function handlePublic(req, res, pathname, query) {
     sendText(res, 404, 'Not Found');
     return true;
   };
+  if (resource) {
+    setAccessContext(res, {
+      targetId: resource.id,
+      targetName: resource.name,
+      slug: resource.slug,
+      variant:
+        resource.kind === 'mihomo_rules'
+          ? 'list'
+          : resource.kind === 'tvbox_json'
+            ? 'source'
+            : resource.format || 'text',
+    });
+  }
   if (!resource || !resource.enabled) return notFound();
   const allowedKind = tvboxRoute
     ? resource.kind === 'tvbox_json'
@@ -1371,7 +1707,7 @@ const server = http.createServer(async (req, res) => {
     if (isDeckPath(pathname)) {
       const deckPath = pathname === '/deck' ? '/index.html' : pathname.slice('/deck'.length);
       if (deckPath === '/api' || deckPath.startsWith('/api/')) {
-        await handleApi(req, res, deckPath);
+        await handleApi(req, res, deckPath, url.searchParams);
         return;
       }
       if (req.method === 'GET' || req.method === 'HEAD') {
@@ -1393,7 +1729,7 @@ const server = http.createServer(async (req, res) => {
 
     // 4. 工作台 API（登录保护）。
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      await handleApi(req, res, pathname);
+      await handleApi(req, res, pathname, url.searchParams);
       return;
     }
 
@@ -1434,6 +1770,7 @@ async function main() {
   server.listen(PORT, HOST, () => {
     const ai = readAiConfig();
     startResourceSync();
+    startLogRetention();
     console.log('');
     console.log(`  Sub-Deck v${VERSION} 已启动`);
     console.log(`  访问地址: http://localhost:${PORT}`);

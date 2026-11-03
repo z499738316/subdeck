@@ -96,6 +96,53 @@ db.exec(`
     enabled    INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
   );
+
+  /*
+   * 公开链接访问日志与后台操作日志。
+   * 访问日志只记录公开订阅/规则/TVBox/AI 网关请求，不记录工作台 API；
+   * 查询串不落库，避免 token 等敏感参数进入日志。
+   */
+  CREATE TABLE IF NOT EXISTS access_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id   INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    slug        TEXT NOT NULL DEFAULT '',
+    variant     TEXT NOT NULL DEFAULT '',
+    method      TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL DEFAULT '',
+    status      INTEGER NOT NULL DEFAULT 0,
+    bytes       INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    ip          TEXT NOT NULL DEFAULT '',
+    user_agent  TEXT NOT NULL DEFAULT '',
+    detail      TEXT NOT NULL DEFAULT '{}'
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_access_logs_created ON access_logs(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_access_logs_kind_created
+    ON access_logs(kind, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_access_logs_target_created
+    ON access_logs(target_type, target_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id   INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    detail      TEXT NOT NULL DEFAULT '{}',
+    username    TEXT NOT NULL DEFAULT '',
+    ip          TEXT NOT NULL DEFAULT '',
+    user_agent  TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
+    ON audit_logs(action, created_at DESC);
 `);
 
 /* 聚合配置最初只有 Sub-Store 一种类型；新增 kind/config 时保持旧数据默认值。 */

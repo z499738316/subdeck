@@ -2,13 +2,13 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、TVBox 源和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为四种类型：**订阅** 直接选择资源配置里的多条订阅并发布为公开订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**AI 模型**把多个单模型上游组合成可随机切换、轮询、只用第一个与故障转移的 Anthropic / OpenAI 双协议网关。四种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
+聚合配置分为四种类型：**订阅** 直接选择资源配置里的多条订阅并发布为公开订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**AI 模型**把多个单模型上游组合成可随机切换、轮询、首个生效与故障转移的 Anthropic / OpenAI 双协议网关。四种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
 
 AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages 与 OpenAI Chat Completions，上游也可以是这两种协议之一，服务端自动完成双向协议转换、SSE 流式输出与工具调用映射。
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.10.7**。
+当前版本：**1.11.0**。
 
 ## 界面预览
 
@@ -37,12 +37,13 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
 - **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源。常用操作（资源设置、更新来源、创建副本、删除资源）直接放在编辑器操作区，不需要展开二级菜单。
 - **订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、代理规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
+- **统计与日志**：侧栏新增独立页面，按 24 小时 / 7 天 / 30 天查看公开订阅、代理规则、TVBox、通用文件与 AI 网关的请求量、响应流量、失败数和热门目标；访问日志可按类型、状态、关键词筛选，记录命中的聚合 / 资源、输出格式、来源 IP 与状态码，不记录查询参数和 token。后台操作（登录、资源与聚合的增删改、设置变更、AI 密钥查看与网关调用）写入操作日志。访问日志保留 90 天，操作日志保留 365 天，启动与每 6 小时自动清理。
 - **访问密钥**：可为单个资源或聚合开启 token 保护，通过查询参数或请求头校验。
 - **聚合配置（四种类型）**：
   - **订阅**：直接勾选资源配置里的订阅，发布为固定公开链接，支持多种客户端格式透传。
   - **代理规则**：合并本机多个代理规则资源，按 behavior 校验并精确去重，输出一条规则集。
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
-  - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 AI 网关（Anthropic Messages + OpenAI Chat Completions）；支持随机切换、轮询、只用第一个、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
+  - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 AI 网关（Anthropic Messages + OpenAI Chat Completions）；支持随机切换、轮询、首个生效、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/cc/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；侧栏进入独立对话页面，给出完整新内容并展示行级差异，确认后才写入编辑器。AI 助手使用「设置 → AI 助手」中单独保存的对话接口，与资源配置里的 AI 模型互不影响。
 - **订阅**：在「资源配置 → 订阅」中直接管理单条订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。聚合配置可以直接引用这些订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
@@ -66,7 +67,7 @@ Compose 只启动一个 `sub-deck` 服务：
 | --- | --- | --- |
 | `sub-deck` | Sub-Deck：登录保护、工作台、订阅、公开资源与聚合 | `8787` |
 
-首次构建会从 GitHub 下载固定版本的 Sub-Store 转换核心并校验 SHA-256，不需要克隆前端仓库或安装 npm 依赖。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后登录进入工作台，侧栏只有「资源配置」「聚合配置」「AI 助手」「设置」四个入口：代理规则、TVBox、AI 模型、通用文件和订阅都在「资源配置」页面的标签中维护，「聚合配置」用于直接勾选这些订阅、资源或模型并发布固定链接。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。转换核心在容器内启动需要几秒钟，可以在「设置 → 订阅引擎」查看当前状态；若显示未就绪，稍等片刻后重新检查即可。
+首次构建会从 GitHub 下载固定版本的 Sub-Store 转换核心并校验 SHA-256，不需要克隆前端仓库或安装 npm 依赖。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后登录进入工作台，侧栏只有「资源配置」「聚合配置」「AI 助手」「统计与日志」「设置」五个入口：代理规则、TVBox、AI 模型、通用文件和订阅都在「资源配置」页面的标签中维护，「聚合配置」用于直接勾选这些订阅、资源或模型并发布固定链接。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。转换核心在容器内启动需要几秒钟，可以在「设置 → 订阅引擎」查看当前状态；若显示未就绪，稍等片刻后重新检查即可。
 
 > 初始化页面只在尚未设置管理员时出现。请在第一台设备上完成初始化，不要让未初始化的实例长期暴露在公网。
 
@@ -144,6 +145,8 @@ npm start
 | `SUBSTORE_DATA_DIR` | `<DATA_DIR>/substore` | 订阅引擎数据目录 |
 | `SUBSTORE_EMBEDDED_VERBOSE` | 空 | 设为 `1` 时把转换核心日志输出到容器日志 |
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
+| `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时补 `disabled`；设为 `passthrough` 保留上游默认行为 |
+| `TRUST_PROXY` | 空 | 可信反向代理地址（逗号分隔 IP/CIDR）。默认不信任 `X-Forwarded-For`；同机 nginx 可设为 `127.0.0.1,::1` |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 
@@ -387,7 +390,7 @@ AI 模型聚合把本机多个「AI 模型」资源组合成一个兼容 Anthrop
 https://subdeck.example.com/cc/<slug>
 ```
 
-它适合让 Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端直接连接：客户端可任选 Anthropic Messages 或 OpenAI Chat Completions 接口，具体请求由 Sub-Deck 按随机、轮询或「只用第一个」策略选择上游；某个上游失败且仍有候选时自动切换（「只用第一个」除外）。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
+它适合让 Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端直接连接：客户端可任选 Anthropic Messages 或 OpenAI Chat Completions 接口，具体请求由 Sub-Deck 按随机、轮询或「首个生效」策略选择上游；某个上游失败且仍有候选时自动切换（关闭故障转移时除外）。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
 
 **1. 准备模型资源**
 
@@ -402,28 +405,28 @@ https://subdeck.example.com/cc/<slug>
 | API Key | AES-256-GCM 加密保存；编辑时留空表示保留原密钥 |
 | 允许本机 / 局域网 | 默认关闭；连接 Ollama、LM Studio 等本地模型时才需要显式开启 |
 
-接口地址支持根地址、以 `/v1` 结尾，或已经包含 `/v1/messages`、`/v1/chat/completions` 的完整地址，服务端会自动补齐端点。保存前可以点击「测试连接」，用较短的请求验证地址、密钥和响应格式；思考模型冷启动较慢时最多等待 60 秒。资源停用或未配置 API Key 时不会进入网关候选。
+接口地址支持根地址、以 `/v1` 结尾，或已经包含 `/v1/messages`、`/v1/chat/completions` 的完整地址，服务端会自动补齐端点。保存前可以点击「测试连接」，用较短的请求验证地址、密钥和响应格式；思考模型冷启动较慢时响应头最多等待 60 秒，响应体读取另设 60 秒上限。资源停用或未配置 API Key 时不会进入网关候选。
 
 **2. 创建 AI 聚合**
 
 新建聚合时选择「AI 模型」，然后：
 
 - 勾选聚合中的模型资源，至少选择一个；「已选顺序」决定轮询顺序，也可以用上移 / 下移调整。
-- 选择切换策略：**随机切换**每次请求随机打乱候选；**轮询**按聚合维护游标，在可用上游之间依次分配；**只用第一个**严格使用勾选顺序中的第一个可用模型，不轮询，也不会故障转移到其他模型。
-- 决定是否开启**故障转移**：开启时按顺序尝试下一个上游，关闭时只尝试当前选中的一个，失败直接返回错误；「只用第一个」策略下故障转移固定关闭。
+- 选择切换策略：**随机切换**每次请求随机打乱候选；**轮询**按聚合维护游标，在可用上游之间依次分配；**首个生效**按勾选顺序排列，始终从第 1 个可用模型开始。
+- 决定是否开启**故障转移**：开启时按顺序尝试下一个上游，关闭时只尝试当前选中的一个，失败直接返回错误。三种策略都可以开启故障转移；「首个生效」开启后，正常从第 1 个开始，失败时按勾选顺序切换下一个。
 - 网关同时提供 Anthropic Messages（`/v1/messages`）与 OpenAI Chat Completions（`/v1/chat/completions`）入站，客户端可任选一种。
 - 访问密钥强制启用，创建时自动生成；它只用于客户端连接 Sub-Deck，与各上游的 API Key 相互独立。
 
-请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名。
+请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名，`/v1/models/<id>` 返回单个模型详情。
 
 **3. 切换与故障转移**
 
 - 停用的模型不会进入候选；未配置 API Key 的模型不会被选中。
 - 随机策略在每次请求时重新打乱候选；轮询策略按聚合轮转，重启进程后游标重置。
-- 上游返回错误或网络超时后，该模型会在短时间内冷却（429 为 30 秒，其他错误 10–15 秒），冷却中的模型排到候选末尾；本轮仍有其他可用上游时优先使用其他上游。例外：「只用第一个」始终请求第一个可用模型，即使它正在冷却也不会改投其他模型。
+- 可重试的上游错误或网络超时后，该模型会在短时间内冷却（429 为 30 秒，其他错误 10–15 秒），冷却中的模型排到候选末尾；本轮仍有其他可用上游时优先使用其他上游。例外：「首个生效」始终从第 1 个可用模型开始，冷却时也不会把其他模型提到它前面；上游 400/422 属于请求参数问题，直接返回 400，不冷却也不切换模型。
 - 故障转移发生在收到上游响应头之前。流式响应一旦开始向客户端输出，后续中断只会发送 SSE `error` 事件，无法再切换到其他上游。
-- 所有候选都失败时按入站协议返回错误：Anthropic 客户端收到 Anthropic 错误格式，OpenAI 客户端收到 `{"error":{"message":...}}`；429 保留为限流错误（Anthropic 为 `rate_limit_error`，OpenAI 也为 `rate_limit_error`），超时为 504，其余上游错误统一为 502；没有任何可用模型时返回 503。
-- 上游错误体、流式 `error` 事件中的 API Key、Bearer 凭据与上游地址都会被脱敏后再返回给客户端。
+- 错误映射：上游 400/422 返回 400 `invalid_request_error` 并停止故障转移；上游 401/403/404 属于网关侧配置问题，对客户端返回 502 并继续尝试下一个模型；429 保留为限流错误；408/504 返回 504；其余上游错误与网络错误返回 502；上游 HTTP 200 但响应体是错误对象（`type:"error"`、`object:"error"`、真实的 `error` 字段（包括 `error.message` 为非空对象或数组的兼容形状），或 `error:null` + 顶层 `message` 且没有 `choices` 的兼容形状）同样按 502 处理，真实错误优先于成功 `type` 豁免，但带成功 `type`（`message`/`completion`/`chat.completion`）且没有真实错误的正常响应不会被这个兼容形状误判；没有任何可用模型时返回 503。Anthropic 客户端收到 Anthropic 错误格式，OpenAI 客户端收到 `{"error":{...}}`。
+- 上游错误详情不会原样返回给网关客户端：非流式错误只返回通用文案；流式 SSE `error` 事件（包括只有 `event: error` 行、data 里没有 `error`/`type` 字段的兼容上游，只有 data `{"error":{...}}`、没有 `event` 行和 `type` 字段的上游，以及非 JSON 或空 data 的 `event: error` 帧，或 `event: error` + `data: [DONE]` 的矛盾帧）会先清理 API Key、Bearer token 和上游地址再转发。SSE 行终止符兼容 LF、CRLF 和 CR，CR-only 的错误帧同样会脱敏。没有合法 `data:` 行的块只透传注释与 `event`/`id`/`retry` 字段并脱敏，未知文本（代理错误页、误标 `text/event-stream` 的 JSON 错误体等）降级为通用错误；正常事件里夹带的注释、`id`/`retry` 行也会脱敏，未知行直接丢弃。错误对象按 `type`/`code`/`message` 白名单重建，未知字段（例如 `token`、`upstream`）和数组结构会被丢弃；无 `event` 行且不是合法 Anthropic 事件（对象且带字符串 `type`）的 data 在 Anthropic 透传和 Anthropic→OpenAI 转换两条路径降级为通用错误，但纯文本心跳（`ping`、`pong`、`keep-alive`、`keepalive`、`heartbeat`、`noop`，大小写不敏感）除外：它们与注释心跳等价，不会被当成错误或截断正常流，`event: error` 下的同名 data 仍按错误处理；OpenAI 透传路径对无 `event` 行的 JSON data-only 帧保持纯中继（见已知决策 F-02），但具名事件下的数组、标量或非 JSON data 一律降级为通用错误（同样排除纯文本心跳）。`event:` 行只接受裸事件名；非裸 `event:` 行会被丢弃并按错误文本脱敏，若块内仍有合法 data 行则保留该 data（降级为 data-only），否则整块降级为通用错误。上游把 JSON 错误体误标为 `text/event-stream` 且整条流没有任何事件行时，OpenAI 三条流式路径也会补发通用错误，不会静默成空成功；只有 `[DONE]` 结束标记或纯文本心跳的正常空流仍按正常结束处理。任何非 `error` 事件名下的 `[DONE]`（包括具名事件、尾部事件缺少结尾空行的情况）在 Anthropic 原始透传、Anthropic→OpenAI 转换、OpenAI 上游→Anthropic 客户端转换和 OpenAI 透传四条流式路径都按正常结束处理；只有 `event: error` + `[DONE]` 的矛盾帧按错误处理。正常的 `error:null`/`false`/`0`/`""` 以及 `{}`/`[]`/`{code:0}`/`{code:"0"}` 占位字段（包括未知字段全为 `0`/`false`/`null`/空容器的占位对象）不会被误判为错误，不会中断正常流；但占位 `error` 同时带顶层 `message` 且没有 `choices` 时，与非流式 200 一样按错误脱敏。非标准但含义明确的 `error:true` 会被当作真实错误并脱敏。客户端可能看到经过脱敏的错误文本。管理端「测试连接」会显示脱敏后的详情，便于定位认证、地址或参数问题。
 - 上游的重定向不会被自动跟随，避免 API Key 被带到其他地址。
 
 **4. 客户端接入**
@@ -435,7 +438,7 @@ export ANTHROPIC_BASE_URL="https://subdeck.example.com/cc/<slug>"
 export ANTHROPIC_AUTH_TOKEN="<AI 聚合的访问密钥>"
 ```
 
-也可以使用 `ANTHROPIC_API_KEY`，网关同时接受 `x-api-key`、`Authorization: Bearer` 与 `X-Access-Token` 请求头，以及 `?token=` 查询参数。建议优先使用请求头，避免密钥出现在访问日志中。
+也可以使用 `ANTHROPIC_API_KEY`，网关同时接受 `x-api-key`、`Authorization: Bearer` 与 `X-Access-Token` 请求头，以及 `?token=` 查询参数；多个认证头同时存在时，任意一个匹配即可通过。建议优先使用请求头，避免密钥出现在访问日志中。
 
 CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https://subdeck.example.com/cc/<slug>`，Token 填聚合访问密钥即可。若客户端允许填写模型，填资源中配置的模型名或任意占位名都可以，服务端会覆盖。
 
@@ -447,7 +450,7 @@ export OPENAI_API_KEY="<AI 聚合的访问密钥>"
 export OPENAI_MODEL="<模型名或占位名>"
 ```
 
-OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调用、流式增量转换为所选上游的协议，再把结果转换回 OpenAI 格式。`/v1/models` 返回同时包含 Anthropic 与 OpenAI 字段的混合格式，两种客户端都能识别。
+OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调用、流式增量转换为所选上游的协议，再把结果转换回 OpenAI 格式。`/v1/models` 返回同时包含 Anthropic 与 OpenAI 字段的混合格式，两种客户端都能识别；`/v1/models/<id>` 返回同一个模型对象。
 
 聚合卡片的链接按钮会打开「AI 网关接入信息」，其中包含可直接复制的 Anthropic / OpenAI 环境变量、`export` 命令、`curl` 示例和模型顺序列表。
 
@@ -458,10 +461,11 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 | `/cc/<slug>` | GET | 网关信息：策略、故障转移、模型列表与端点（需要访问密钥） |
 | `/cc/<slug>/v1/messages` | POST | Anthropic Messages，支持流式与非流式、工具调用、图片 |
 | `/cc/<slug>/v1/chat/completions` | POST | OpenAI Chat Completions，支持流式与非流式、工具调用、图片 |
-| `/cc/<slug>/v1/messages/count_tokens` | POST | 本地估算 `input_tokens`，不请求上游 |
+| `/cc/<slug>/v1/messages/count_tokens` | POST | 优先转发 Anthropic 上游的 count_tokens；不支持或失败时回退本地估算 |
 | `/cc/<slug>/v1/models` | GET | 当前启用的模型名列表（Anthropic / OpenAI 混合格式） |
+| `/cc/<slug>/v1/models/<id>` | GET | 单个模型详情，与列表使用同一份过滤与字段 |
 
-所有端点都需要有效的聚合访问密钥；聚合停用或不存在时返回 404。网关支持 CORS 与浏览器预检，请求体上限 32 MB，非流式上游响应限制为 32 MB。
+所有端点都需要有效的聚合访问密钥；聚合停用或不存在时返回 404。网关支持 CORS 与浏览器预检，请求体上限 32 MB，非流式上游响应限制为 32 MB。所有 `/cc/` 响应都带 `request-id` 与 `x-request-id` 请求关联头，并通过 CORS 暴露给浏览器客户端。
 
 **6. 协议转换范围**
 
@@ -469,8 +473,12 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - OpenAI 上游：系统提示、文本、图片、`tool_use` / `tool_result`、工具定义与工具选择会转换为 Chat Completions 格式；响应与流式增量再转换回 Anthropic Messages，包括 `stop_reason` 与 usage。
 - OpenAI 入站 → Anthropic 上游：system / developer、user、assistant、tool 消息，文本与图片、工具定义与工具选择、采样参数会转换为 Messages 格式；响应与 SSE 再转换回 OpenAI 格式。
 - OpenAI 入站 → OpenAI 上游：请求与响应基本透传，流式输出保持 OpenAI SSE；错误块中的密钥与上游地址会被清理。
-- 不支持转换的内容会被忽略，例如 Anthropic 的 `thinking` / `redacted_thinking` 块、没有 `input_schema` 的服务端工具，以及 `document` / `search_result` 内容块。
-- `count_tokens` 是本地字符估算，不是上游的精确 tokenizer；需要精确计费时请以服务商返回的 usage 为准。
+- Anthropic 入站校验：`model` 必须是非空字符串，`messages` 必须是非空数组且 role 只能是 `user` / `assistant` / `system`（支持 Claude Opus 5 / Sonnet 5.5 等模型的对话中段 system 消息），`max_tokens` 必须是 1–200000 的整数；不满足时在网关层返回 400，不会发往上游。顶层 `system` 字段照常使用。
+- `thinking` 校验：显式提供时必须是对象，`type` 支持 `enabled`、`disabled`、`adaptive`、`between_tools`；只有 `type:"enabled"` 需要正整数 `budget_tokens` 且小于 `max_tokens`，并禁止与 `tool_choice` 的 `any` / `tool` 同时使用（网关直接返回 400）。`adaptive` / `between_tools` 原样透传，是否受模型支持由上游判断。
+- Anthropic 上游默认不开启 thinking：客户端未显式提供 `thinking` 时，网关补 `thinking:{type:"disabled"}`；显式提供则保持原样。若上游因该字段返回 400（例如 Claude 5.x 不接受 `disabled`），网关会去掉这个由自己补的字段重试一次；设置 `AI_THINKING_MODE=passthrough` 可完全关闭注入。OpenAI 上游不注入该字段；管理端「测试连接」也保持纯中继，不注入 thinking，避免只支持 thinking 的模型被误判。
+- OpenAI 入站不强制 `max_tokens`；转换为 Anthropic 上游时缺失会补 4096（Anthropic Messages 要求该字段）。
+- 不支持转换的内容会被忽略，例如 Anthropic 的 `thinking` / `redacted_thinking` 内容块、没有 `input_schema` 的服务端工具，以及 `document` / `search_result` 内容块。
+- `count_tokens` 对 Anthropic 上游优先调用官方 `POST /v1/messages/count_tokens`（响应头 10 秒超时，响应体读取另设 10 秒上限），转发前去掉 `max_tokens`、`stream`、`temperature`、`top_p`、`top_k` 等生成参数；若网关补的 `thinking:{type:"disabled"}` 被上游 400 拒绝，会去掉该字段重试一次。并短暂记住返回 404/405/501/超时或响应不可解析的上游；OpenAI 上游或上游失败时回退本地字符估算。count_tokens 是消息请求的辅助计数，不消耗轮询游标；`failover=false` 时只按本次 count_tokens 自己的候选顺序取第一个，不跳到后续 Anthropic 模型；`random` 策略每次独立打乱，不保证与消息请求命中同一上游。本地估算不是精确 tokenizer，需要精确计费时请以服务商返回的 usage 为准。
 
 > 上游 API Key 只用于服务端访问模型，不会返回给客户端；网关访问密钥泄漏时，任何人都能消耗所勾选模型的上游额度，请像对待订阅 token 一样保管，并定期在聚合中更换。
 
@@ -567,7 +575,8 @@ COOKIE_DOMAIN=.example.com
 并为该子域名添加一个指向 `127.0.0.1:8787` 的 TLS server。两个站点必须使用同一协议（都启用 HTTPS），否则会话 Cookie 不会被发送。
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
-- 应用信任 `X-Forwarded-For` 用于登录限速，请确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
+- 默认不信任 `X-Forwarded-For`。使用上面的 nginx 配置时，在 `.env` 中设置 `TRUST_PROXY=127.0.0.1,::1`，登录限速、审计日志和访问日志才会记录真实客户端 IP；应用仍应确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
+- 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关（例如 `172.17.0.1`），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或网段，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
 - 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
 - 应用假设部署在域名根路径；暂不支持子路径反向代理。
 
@@ -621,7 +630,7 @@ docker compose up -d
 - 每次访问 AI 上游都会重新校验地址并阻止本机 / 内网地址；只有显式开启「允许本机 / 局域网」的资源才可访问私网。上游请求不会自动跟随重定向，避免密钥被转发到其他地址。
 - 网关只记录通用错误信息，不会把上游 API Key、请求体、提示词或带鉴权的完整上游 URL 写入日志；反向代理与上游服务商仍可能记录请求，请按其隐私政策使用。
 - 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。
-- 登录接口在连续失败 6 次后锁定该 IP 1 分钟。
+- 登录接口在密码校验前同步占位，同一 IP 最多 6 个进行中的校验；连续失败 6 次后锁定该 IP 1 分钟，并发请求无法在首次失败写入前绕过锁定。
 - 备份文件包含密码哈希与加密密钥，请妥善保管。
 
 ## 项目结构
@@ -631,7 +640,7 @@ docker compose up -d
 ├── server.js              # HTTP 服务、路由、公开资源与聚合端点
 ├── src/
 │   ├── aggregates.js      # 四种聚合：校验、公开路径、规则生成与格式透传
-│   ├── ai-gateway.js      # AI 网关：候选排序、轮询 / 随机 / 只用第一个、冷却、故障转移与端点
+│   ├── ai-gateway.js      # AI 网关：候选排序、轮询 / 随机 / 首个生效、冷却、故障转移与端点
 │   ├── ai-protocol.js     # Anthropic / OpenAI 协议转换、SSE 与 token 估算
 │   ├── ai.js              # AI 助手对话、JSON 协议解析
 │   ├── auth.js            # 会话、登录限速、管理员密码
@@ -675,12 +684,13 @@ docker compose up -d
 | `/cc/<slug>` | AI 网关信息（需聚合访问密钥） |
 | `/cc/<slug>/v1/messages` | AI 网关的 Anthropic Messages 接口，支持 SSE 流式 |
 | `/cc/<slug>/v1/chat/completions` | AI 网关的 OpenAI Chat Completions 接口，支持 SSE 流式 |
-| `/cc/<slug>/v1/messages/count_tokens` | AI 网关的本地 token 估算 |
+| `/cc/<slug>/v1/messages/count_tokens` | AI 网关的 token 计数：Anthropic 上游优先转发，失败时本地估算 |
 | `/cc/<slug>/v1/models` | AI 网关当前启用的模型列表（Anthropic / OpenAI 混合格式） |
+| `/cc/<slug>/v1/models/<id>` | AI 网关单个模型详情 |
 
-仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。AI 网关额外接受 `x-api-key` 与 `Authorization: Bearer`，且所有 `/cc/` 端点都必须提供聚合访问密钥。
+仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。AI 网关额外接受 `x-api-key` 与 `Authorization: Bearer`，且所有 `/cc/` 端点都必须提供聚合访问密钥；多个认证头同时存在时任意一个匹配即可。
 
-规则、TVBox、订阅与通用文本公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，错误格式随入站协议：Anthropic 路径返回 Anthropic JSON 错误，OpenAI 路径返回 `{"error":{...}}`。
+规则、TVBox、订阅与通用文本公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，所有 `/cc/` 响应带 `request-id` 与 `x-request-id`；错误格式随入站协议：Anthropic 路径返回 Anthropic JSON 错误，OpenAI 路径返回 `{"error":{...}}`。
 
 TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；`?format=single` 的输出带 `X-SubDeck-Mode: tvbox-single`、`X-SubDeck-Sites` 与 `X-SubDeck-Lives`。有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。代理规则聚合会带 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
 
@@ -696,8 +706,9 @@ TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `
 - TVBox 源资源可以是单配置或 `{"urls":[...]}` 多仓索引；多仓中的子地址支持相对路径，保存或导入时按来源链接解析为绝对地址。
 - AI 网关入站支持 Anthropic Messages（`/v1/messages`）与 OpenAI Chat Completions（`/v1/chat/completions`），不支持 OpenAI Responses API、Codex 等其他入站协议；OpenAI 协议也可以作为上游使用。
 - 每个 AI 模型资源只对应一个上游模型，网关会用资源中的模型名覆盖客户端请求；暂不支持一个资源内映射多个模型或按客户端模型名路由。
-- AI 网关的故障转移只发生在收到上游响应头之前；流式输出开始后中断不会自动切换。「只用第一个」策略不会故障转移。冷却与轮询游标保存在进程内存中，重启后清空。
-- `count_tokens` 使用本地字符估算，不调用上游 tokenizer，结果可能与服务商计费值不同。
+- AI 网关的故障转移只发生在收到上游响应头之前；流式输出开始后中断不会自动切换。关闭故障转移时只使用当前选中的一个模型，「首个生效」也不会切换。冷却与轮询游标保存在进程内存中，重启后清空。
+- `count_tokens` 对 Anthropic 上游会优先转发官方计数接口，但仍可能因上游不支持、超时或响应异常而回退本地字符估算；本地估算与计费值可能不同。
+- 网关默认关闭 Anthropic 上游的 thinking：未显式提供 `thinking` 的请求会补 `disabled`。需要上游默认推理行为时设置 `AI_THINKING_MODE=passthrough`；不支持 `thinking.disabled` 的上游也必须使用该开关。
 - OpenAI 入站转换同样会忽略无法映射的 Anthropic 专有块；OpenAI 的 `response_format`、`tool_choice`、stop 与并行工具调用设置会尽可能映射，未识别字段会被忽略。
 - OpenAI 上游转换会忽略 Anthropic 的 `thinking`、`redacted_thinking`、缺少 `input_schema` 的服务端工具以及 `document` / `search_result` 内容块；提示缓存等 Anthropic 专有能力不会转换。
 - AI 网关请求体与非流式上游响应各限制为 32 MB；流式响应按上游持续输出，不设总量上限；反向代理的请求体上限需要不小于 32 MB。

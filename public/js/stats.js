@@ -1,0 +1,890 @@
+import { api } from './api.js';
+import {
+  icon,
+  escapeHtml,
+  formatBytes,
+  formatDateTime,
+  timeAgo,
+  debounce,
+} from './ui.js';
+
+const ACCESS_KIND_LABELS = {
+  subscription: '订阅链接',
+  rules: '代理规则',
+  tvbox: 'TVBox',
+  raw: '通用文件',
+  ai: 'AI 网关',
+};
+
+const ACCESS_KIND_OPTIONS = [
+  ['', '全部类型'],
+  ['subscription', '订阅链接'],
+  ['rules', '代理规则'],
+  ['tvbox', 'TVBox'],
+  ['raw', '通用文件'],
+  ['ai', 'AI 网关'],
+];
+
+const KIND_LABELS = {
+  ...ACCESS_KIND_LABELS,
+  mihomo_rules: '代理规则',
+  tvbox_json: 'TVBox 源',
+  ai_model: 'AI 模型',
+  substore: '订阅聚合',
+  settings: '系统设置',
+  auth: '账号安全',
+  resource: '资源',
+  aggregate: '聚合配置',
+  subscription: '订阅',
+};
+
+const PROTOCOL_LABELS = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+};
+
+const ACTION_LABELS = {
+  'auth.setup': '初始化管理员',
+  'auth.login': '登录成功',
+  'auth.login_failed': '登录失败',
+  'auth.logout': '退出登录',
+  'auth.credentials_update': '更新账号凭据',
+  'resource.create': '新建资源',
+  'resource.update': '更新资源',
+  'resource.delete': '删除资源',
+  'resource.duplicate': '复制资源',
+  'resource.import': '导入资源内容',
+  'ai.key_reveal': '查看 AI 密钥',
+  'ai.chat': 'AI 助手对话',
+  'settings.update': '更新系统设置',
+  'aggregate.create': '新建聚合',
+  'aggregate.update': '更新聚合',
+  'aggregate.delete': '删除聚合',
+  'aggregate.enable': '启用聚合',
+  'aggregate.disable': '停用聚合',
+  'subscription.create': '新建订阅',
+  'subscription.update': '更新订阅',
+  'subscription.delete': '删除订阅',
+  'subscription.enable': '启用订阅',
+  'subscription.disable': '停用订阅',
+};
+
+const DETAIL_LABELS = {
+  kind: '类型',
+  source: '来源',
+  bytes: '大小',
+  sourceChanged: '来源已更换',
+  aiKeyChanged: '更新 AI Key',
+  copiedFrom: '复制来源',
+  subscriptions: '订阅成员',
+  fields: '更新字段',
+  usernameChanged: '修改账号',
+  passwordChanged: '修改密码',
+  enabled: '启用状态',
+  renamed: '重命名',
+  desiredKind: '目标类型',
+  model: '模型',
+  modelName: '上游模型',
+  protocol: '协议',
+};
+
+const FIELD_LABELS = {
+  aiBaseUrl: 'AI 接口地址',
+  aiModel: 'AI 模型',
+  aiApiKey: 'AI 密钥',
+  publicBaseUrl: '公开地址',
+};
+
+const RANGE_LABELS = {
+  '24h': '24 小时',
+  '7d': '7 天',
+  '30d': '30 天',
+  '90d': '90 天',
+  all: '全部时间',
+};
+
+const view = {
+  tab: 'traffic',
+  trafficRange: '24h',
+  accessRange: '7d',
+  accessKind: '',
+  accessStatus: 'all',
+  accessQ: '',
+  accessPage: 1,
+  auditRange: '30d',
+  auditQ: '',
+  auditPage: 1,
+  traffic: null,
+  access: null,
+  audit: null,
+  keys: { traffic: '', access: '', audit: '' },
+  loading: false,
+  error: '',
+  seq: 0,
+};
+
+function formatCount(value) {
+  const n = Number(value) || 0;
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString('zh-CN');
+}
+
+function formatDuration(ms) {
+  const n = Number(ms) || 0;
+  if (n < 1000) return `${n} ms`;
+  return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} s`;
+}
+
+function formatPercent(part, total) {
+  if (!total) return '0%';
+  const value = (part / total) * 100;
+  return value < 1 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`;
+}
+
+function rangeButtons(scope, current) {
+  return `
+    <div class="range-switch" role="group" aria-label="时间范围">
+      ${['24h', '7d', '30d']
+        .map(
+          (range) => `
+        <button type="button" class="range-btn ${current === range ? 'active' : ''}"
+          data-range="${range}" data-scope="${scope}"
+          aria-pressed="${current === range}">${RANGE_LABELS[range]}</button>`
+        )
+        .join('')}
+    </div>`;
+}
+
+function loadingHtml() {
+  return `<div class="logs-loading"><span class="agg-spinner"></span>正在读取日志…</div>`;
+}
+
+function errorHtml(message) {
+  return `
+    <div class="logs-empty">
+      <div class="logs-empty-icon">${icon('alert', 24)}</div>
+      <h2>加载失败</h2>
+      <p>${escapeHtml(message || '请稍后重试')}</p>
+      <button type="button" class="btn ghost" data-retry>${icon('refresh', 15)}<span>重试</span></button>
+    </div>`;
+}
+
+function niceMax(value) {
+  const n = Number(value) || 0;
+  if (n <= 4) return 4;
+  const exponent = Math.floor(Math.log10(n));
+  const base = 10 ** exponent;
+  const normalized = n / base;
+  const step =
+    normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 4 ? 4 : normalized <= 6 ? 6 : normalized <= 8 ? 8 : 10;
+  return step * base;
+}
+
+function showAxisLabel(index, total) {
+  if (index === 0 || index === total - 1) return true;
+  return index % Math.ceil(total / 6) === 0;
+}
+
+function chartHtml(series, valueKey, { title, description, format, totalLabel }) {
+  const maxValue = Math.max(0, ...series.map((point) => Number(point[valueKey]) || 0));
+  const scaleMax = niceMax(maxValue);
+  const ticks = [scaleMax, scaleMax / 2, 0];
+
+  const columns = series
+    .map((point) => {
+      const value = Number(point[valueKey]) || 0;
+      const height = value > 0 ? Math.max(1.5, (value / scaleMax) * 100) : 0;
+      const tip = `${point.label} · ${format(value)}`;
+      return `
+        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
+          aria-label="${escapeHtml(`${point.label}，${title} ${format(value)}`)}">
+          <span class="viz-bar" style="height:${height.toFixed(2)}%"></span>
+        </button>`;
+    })
+    .join('');
+
+  const axis = series
+    .map(
+      (point, index) =>
+        `<span>${showAxisLabel(index, series.length) ? escapeHtml(point.label) : ''}</span>`
+    )
+    .join('');
+
+  const rows = series
+    .map(
+      (point) => `
+      <tr>
+        <td>${escapeHtml(point.label)}</td>
+        <td class="num">${formatCount(point.requests)}</td>
+        <td class="num">${formatBytes(point.bytes)}</td>
+        <td class="num">${formatCount(point.errors)}</td>
+      </tr>`
+    )
+    .join('');
+
+  return `
+    <article class="logs-card viz-card">
+      <header class="logs-card-head">
+        <div>
+          <h2>${escapeHtml(title)}</h2>
+          <p>${escapeHtml(description)}</p>
+        </div>
+        <span class="viz-total">${escapeHtml(totalLabel)}</span>
+      </header>
+      <figure class="viz">
+        <div class="viz-frame">
+          <div class="viz-y" aria-hidden="true">
+            ${ticks.map((tick) => `<span>${valueKey === 'bytes' ? formatBytes(Math.round(tick)) : formatCount(tick)}</span>`).join('')}
+          </div>
+          <div class="viz-body">
+            <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="viz-cols">${columns}</div>
+          </div>
+        </div>
+        <div class="viz-x" aria-hidden="true">${axis}</div>
+        <details class="viz-data">
+          <summary>查看数据表</summary>
+          <div class="viz-data-scroll">
+            <table>
+              <thead><tr><th>时间</th><th class="num">请求</th><th class="num">流量</th><th class="num">失败</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </details>
+      </figure>
+    </article>`;
+}
+
+function accessKindTag(kind) {
+  return `<span class="logs-kind" data-kind="${escapeHtml(kind)}">${escapeHtml(ACCESS_KIND_LABELS[kind] || kind || '未知')}</span>`;
+}
+
+function statusTag(status) {
+  const code = Number(status) || 0;
+  const cls = code >= 400 ? 'error' : 'ok';
+  return `<span class="logs-status ${cls}">${code || '—'}</span>`;
+}
+
+function targetCell(row) {
+  const name = row.targetName || '未识别目标';
+  const meta = [];
+  const path = row.path || (row.slug ? `/${row.slug}` : '');
+  if (path) meta.push(path);
+  // AI 网关的 variant 就是路径末尾的接口，避免同一信息显示两次。
+  if (row.variant && !path.endsWith(row.variant)) meta.push(row.variant);
+  if (row.detail?.modelName) meta.push(row.detail.modelName);
+  if (row.detail?.model) meta.push(row.detail.model);
+  const protocol = row.detail?.protocol
+    ? PROTOCOL_LABELS[row.detail.protocol] || row.detail.protocol
+    : '';
+  // 模型名称通常已经写明提供方（例如“备用模型 · OpenAI”），不再重复协议。
+  if (protocol && !meta.some((part) => part.toLowerCase().includes(protocol.toLowerCase()))) {
+    meta.push(protocol);
+  }
+  return `
+    <div class="logs-target">
+      <strong>${escapeHtml(name)}</strong>
+      ${meta.length ? `<small>${meta.map((part) => escapeHtml(part)).join(' · ')}</small>` : ''}
+    </div>`;
+}
+
+function sourceCell(ip, userAgent) {
+  return `
+    <div class="logs-source">
+      <span>${escapeHtml(ip || '—')}</span>
+      ${userAgent ? `<small title="${escapeHtml(userAgent)}">${escapeHtml(userAgent)}</small>` : ''}
+    </div>`;
+}
+
+function trafficPanel(data) {
+  const totals = data.totals;
+  const errorRate = formatPercent(totals.errors, totals.requests);
+  const aiShare = formatPercent(totals.aiRequests, totals.requests);
+
+  const statTiles = `
+    <div class="logs-stats">
+      <div class="logs-stat">
+        <span class="logs-stat-label">请求总数</span>
+        <strong class="logs-stat-value">${formatCount(totals.requests)}</strong>
+        <small>覆盖 ${formatCount(totals.targets)} 个目标</small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">总流量</span>
+        <strong class="logs-stat-value">${formatBytes(totals.bytes)}</strong>
+        <small>按响应内容估算</small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">失败请求</span>
+        <strong class="logs-stat-value ${totals.errors ? 'danger' : ''}">${formatCount(totals.errors)}</strong>
+        <small>${errorRate} 失败率</small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">AI 网关调用</span>
+        <strong class="logs-stat-value">${formatCount(totals.aiRequests)}</strong>
+        <small>占全部请求 ${aiShare}</small>
+      </div>
+    </div>`;
+
+  const charts = `
+    <div class="logs-chart-grid">
+      ${chartHtml(data.series, 'requests', {
+        title: '请求趋势',
+        description: `${RANGE_LABELS[data.range] || data.range}内公开链接被请求的次数`,
+        format: (value) => `${formatCount(value)} 次`,
+        totalLabel: `${formatCount(totals.requests)} 次`,
+      })}
+      ${chartHtml(data.series, 'bytes', {
+        title: '流量趋势',
+        description: `${RANGE_LABELS[data.range] || data.range}内响应内容的总大小`,
+        format: (value) => formatBytes(value),
+        totalLabel: formatBytes(totals.bytes),
+      })}
+    </div>`;
+
+  const kindMax = Math.max(1, ...data.kinds.map((item) => item.requests));
+  const kindRows = data.kinds.length
+    ? data.kinds
+        .map(
+          (item) => `
+      <div class="logs-breakdown-row">
+        ${accessKindTag(item.kind)}
+        <div class="logs-meter" aria-hidden="true"><i style="width:${((item.requests / kindMax) * 100).toFixed(1)}%"></i></div>
+        <span class="logs-breakdown-value">${formatCount(item.requests)}<small>${formatBytes(item.bytes)}</small></span>
+      </div>`
+        )
+        .join('')
+    : '<p class="logs-muted">这个时间范围内还没有访问记录。</p>';
+
+  const variantRows = data.variants.length
+    ? data.variants
+        .map(
+          (item) => `
+      <div class="logs-variant-row">
+        ${accessKindTag(item.kind)}
+        <span class="logs-variant-name">${escapeHtml(item.variant || '默认输出')}</span>
+        <span class="logs-variant-value">${formatCount(item.requests)} 次<small>${formatBytes(item.bytes)}</small></span>
+      </div>`
+        )
+        .join('')
+    : '<p class="logs-muted">还没有格式调用记录。</p>';
+
+  const targetRows = data.targets.length
+    ? data.targets
+        .map(
+          (item) => `
+      <tr>
+        <td>${targetCell(item)}</td>
+        <td class="num">${formatCount(item.requests)}</td>
+        <td class="num">${formatBytes(item.bytes)}</td>
+        <td class="num">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
+        <td class="num logs-nowrap" title="${escapeHtml(formatDateTime(item.lastAt))}">${escapeHtml(timeAgo(item.lastAt))}</td>
+      </tr>`
+        )
+        .join('')
+    : `<tr><td colspan="5" class="logs-table-empty">还没有目标访问记录。</td></tr>`;
+
+  return `
+    <section class="logs-panel">
+      <div class="logs-panel-head">
+        ${rangeButtons('traffic', view.trafficRange)}
+        <span class="logs-hint">统计只包含公开订阅、规则、TVBox 与 AI 网关请求，不含工作台操作。</span>
+      </div>
+      ${statTiles}
+      ${charts}
+      <div class="logs-two-col">
+        <article class="logs-card">
+          <header class="logs-card-head"><div><h2>调用类型</h2><p>按公开入口拆分请求量</p></div></header>
+          <div class="logs-breakdown">${kindRows}</div>
+        </article>
+        <article class="logs-card">
+          <header class="logs-card-head"><div><h2>输出格式</h2><p>订阅格式与 AI 接口端点</p></div></header>
+          <div class="logs-variants">${variantRows}</div>
+        </article>
+      </div>
+      <article class="logs-card">
+        <header class="logs-card-head"><div><h2>热门目标</h2><p>请求量最高的公开链接（最多 12 个）</p></div></header>
+        <div class="logs-table-wrap">
+          <table class="logs-table">
+            <thead><tr><th>目标</th><th class="num">请求</th><th class="num">流量</th><th class="num">失败</th><th class="num">最近</th></tr></thead>
+            <tbody>${targetRows}</tbody>
+          </table>
+        </div>
+      </article>
+    </section>`;
+}
+
+function selectFilter(name, options, value, label) {
+  return `
+    <label class="logs-filter">
+      <span>${label}</span>
+      <select class="logs-select" data-filter="${name}">
+        ${options
+          .map(
+            ([key, text]) =>
+              `<option value="${escapeHtml(key)}" ${String(value) === String(key) ? 'selected' : ''}>${escapeHtml(text)}</option>`
+          )
+          .join('')}
+      </select>
+    </label>`;
+}
+
+function pagerHtml(tab, data) {
+  if (!data.total) return '';
+  const page = Number(data.page) || 1;
+  const pages = Number(data.totalPages) || 1;
+  return `
+    <footer class="logs-pager">
+      <span>共 ${formatCount(data.total)} 条记录</span>
+      <div class="logs-pager-actions">
+        <button type="button" class="btn ghost small" data-page-dir="-1" data-page-tab="${tab}" ${page <= 1 ? 'disabled' : ''}>
+          ${icon('chevronLeft', 14)}<span>上一页</span>
+        </button>
+        <span class="logs-page-info">第 ${page} / ${pages} 页</span>
+        <button type="button" class="btn ghost small" data-page-dir="1" data-page-tab="${tab}" ${page >= pages ? 'disabled' : ''}>
+          <span>下一页</span>${icon('chevronRight', 14)}
+        </button>
+      </div>
+    </footer>`;
+}
+
+function accessPanel(data) {
+  const rows = data.items.length
+    ? data.items
+        .map(
+          (row) => `
+      <tr>
+        <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
+        <td>${accessKindTag(row.kind)}</td>
+        <td>${targetCell(row)}</td>
+        <td>${statusTag(row.status)}</td>
+        <td class="num">${formatBytes(row.bytes)}</td>
+        <td class="num logs-nowrap">${formatDuration(row.durationMs)}</td>
+        <td class="logs-source-cell">${sourceCell(row.ip, row.userAgent)}</td>
+      </tr>`
+        )
+        .join('')
+    : `<tr><td colspan="7" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
+
+  return `
+    <section class="logs-panel">
+      <div class="logs-filters">
+        ${selectFilter(
+          'access-range',
+          ['24h', '7d', '30d', '90d'].map((key) => [key, RANGE_LABELS[key]]),
+          view.accessRange,
+          '范围'
+        )}
+        ${selectFilter('access-kind', ACCESS_KIND_OPTIONS, view.accessKind, '类型')}
+        ${selectFilter(
+          'access-status',
+          [
+            ['all', '全部状态'],
+            ['success', '成功（< 400）'],
+            ['error', '失败（≥ 400）'],
+          ],
+          view.accessStatus,
+          '状态'
+        )}
+        <label class="search logs-search">
+          ${icon('search', 16)}
+          <input data-search="access" type="search" placeholder="搜索名称、路径或格式"
+            value="${escapeHtml(view.accessQ)}" aria-label="搜索访问日志">
+        </label>
+      </div>
+      <article class="logs-card">
+        <div class="logs-table-wrap">
+          <table class="logs-table access-table">
+            <thead>
+              <tr><th>时间</th><th>类型</th><th>目标</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${pagerHtml('access', data)}
+      </article>
+      <p class="logs-footnote">访问日志保留 ${90} 天，查询参数不会记录，公开链接中的 token 不会进入日志。</p>
+    </section>`;
+}
+
+function detailText(detail) {
+  if (!detail || typeof detail !== 'object') return '';
+  const parts = [];
+  for (const [key, raw] of Object.entries(detail)) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (raw === false && key !== 'enabled') continue;
+    if (Array.isArray(raw) && !raw.length) continue;
+    const label = DETAIL_LABELS[key] || key;
+    let value;
+    if (key === 'kind' || key === 'desiredKind') {
+      value = KIND_LABELS[raw] || raw;
+    } else if (key === 'source') {
+      value = raw === 'remote' ? '第三方链接' : '手动填写';
+    } else if (key === 'bytes') {
+      value = formatBytes(raw);
+    } else if (key === 'fields' && Array.isArray(raw)) {
+      value = raw.map((field) => FIELD_LABELS[field] || field).join('、');
+    } else if (key === 'subscriptions') {
+      value = `${Number(raw) || 0} 个`;
+    } else if (key === 'copiedFrom') {
+      value = `#${raw}`;
+    } else if (key === 'protocol') {
+      value = PROTOCOL_LABELS[raw] || raw;
+    } else if (key === 'enabled') {
+      value = raw ? '已启用' : '已停用';
+    } else if (raw === true) {
+      value = '是';
+    } else if (raw === false) {
+      value = '否';
+    } else if (Array.isArray(raw)) {
+      value = raw.join('、');
+    } else {
+      value = String(raw);
+    }
+    parts.push(`${label}：${value}`);
+  }
+  return parts.join(' · ');
+}
+
+function actionClass(action) {
+  if (action.endsWith('_failed')) return 'danger';
+  if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
+  if (action === 'auth.login' || action === 'auth.setup') return 'ok';
+  return '';
+}
+
+function auditPanel(data) {
+  const rows = data.items.length
+    ? data.items
+        .map((row) => {
+          const detail = detailText(row.detail);
+          return `
+      <tr>
+        <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
+        <td><span class="logs-action ${actionClass(row.action)}">${escapeHtml(ACTION_LABELS[row.action] || row.action)}</span></td>
+        <td>
+          <div class="logs-target">
+            <strong>${escapeHtml(row.targetName || '—')}</strong>
+            <small>${escapeHtml(KIND_LABELS[row.targetType] || row.targetType || '')}</small>
+          </div>
+        </td>
+        <td class="logs-detail">${detail ? escapeHtml(detail) : '<span class="logs-muted">—</span>'}</td>
+        <td class="logs-nowrap">${escapeHtml(row.username || '—')}</td>
+        <td class="logs-source-cell">${sourceCell(row.ip, row.userAgent)}</td>
+      </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="6" class="logs-table-empty">当前筛选条件下没有操作记录。</td></tr>`;
+
+  return `
+    <section class="logs-panel">
+      <div class="logs-filters">
+        ${selectFilter(
+          'audit-range',
+          ['7d', '30d', '90d', 'all'].map((key) => [key, RANGE_LABELS[key]]),
+          view.auditRange,
+          '范围'
+        )}
+        <label class="search logs-search">
+          ${icon('search', 16)}
+          <input data-search="audit" type="search" placeholder="搜索操作、对象或账号"
+            value="${escapeHtml(view.auditQ)}" aria-label="搜索操作日志">
+        </label>
+      </div>
+      <article class="logs-card">
+        <div class="logs-table-wrap">
+          <table class="logs-table audit-table">
+            <thead>
+              <tr><th>时间</th><th>操作</th><th>对象</th><th>详情</th><th>账号</th><th>来源</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${pagerHtml('audit', data)}
+      </article>
+      <p class="logs-footnote">操作日志保留 ${365} 天，只记录配置变更、登录和密钥查看等动作，不保存密码、API Key 或订阅内容。</p>
+    </section>`;
+}
+
+export async function renderLogsPage(page, { onSessionExpired } = {}) {
+  document.title = 'Sub-Deck · 统计与日志';
+
+  const tabs = [
+    ['traffic', '流量统计', 'chart'],
+    ['access', '访问日志', 'list'],
+    ['audit', '操作日志', 'scroll'],
+  ];
+
+  page.innerHTML = `
+    <div class="page-inner logs-page">
+      <header class="page-head">
+        <div class="page-title">
+          <h1>统计与日志</h1>
+          <p>查看公开订阅、规则、TVBox 与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn ghost" data-refresh>
+            ${icon('refresh', 16)}<span>刷新</span>
+          </button>
+        </div>
+      </header>
+      <div class="tabs logs-tabs" role="tablist">
+        ${tabs
+          .map(
+            ([key, label, iconName]) => `
+          <button type="button" class="tab ${view.tab === key ? 'active' : ''}"
+            data-logs-tab="${key}" role="tab" aria-selected="${view.tab === key}"
+            aria-controls="logs-panel">
+            ${icon(iconName, 15)}${label}
+          </button>`
+          )
+          .join('')}
+      </div>
+      <div id="logs-panel" role="tabpanel" aria-label="统计与日志内容"></div>
+    </div>`;
+
+  const panel = page.querySelector('#logs-panel');
+  const refreshButton = page.querySelector('[data-refresh]');
+
+  function currentKey() {
+    if (view.tab === 'traffic') return view.trafficRange;
+    if (view.tab === 'access') {
+      return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessPage}`;
+    }
+    return `${view.auditRange}|${view.auditQ}|${view.auditPage}`;
+  }
+
+  function updateTabs() {
+    page.querySelectorAll('[data-logs-tab]').forEach((button) => {
+      const active = button.dataset.logsTab === view.tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  function updateRefreshButton() {
+    if (!refreshButton) return;
+    refreshButton.disabled = view.loading;
+    refreshButton.innerHTML = view.loading
+      ? '<span class="agg-spinner"></span><span>刷新中…</span>'
+      : `${icon('refresh', 16)}<span>刷新</span>`;
+  }
+
+  function updatePanelBusy() {
+    if (panel) panel.setAttribute('aria-busy', view.loading ? 'true' : 'false');
+  }
+
+  function capturePanelFocus() {
+    const active = document.activeElement;
+    if (!active || !panel || !panel.contains(active)) return null;
+    if (active.matches('[data-search]')) {
+      return {
+        type: 'search',
+        name: active.dataset.search,
+        start: active.selectionStart,
+        end: active.selectionEnd,
+      };
+    }
+    if (active.matches('[data-range]')) {
+      return {
+        type: 'range',
+        scope: active.dataset.scope,
+        range: active.dataset.range,
+      };
+    }
+    return null;
+  }
+
+  function restorePanelFocus(focus) {
+    if (!focus || !panel || !panel.isConnected) return;
+    let target = null;
+    if (focus.type === 'search') {
+      target = panel.querySelector(`[data-search="${focus.name}"]`);
+    } else if (focus.type === 'range') {
+      target = panel.querySelector(
+        `[data-range="${focus.range}"][data-scope="${focus.scope}"]`
+      );
+    }
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    if (focus.type === 'search' && typeof target.setSelectionRange === 'function') {
+      const length = target.value.length;
+      const start = Math.min(Number(focus.start) || 0, length);
+      const end = Math.min(Number(focus.end) || 0, length);
+      try {
+        target.setSelectionRange(start, end);
+      } catch {
+        /* 某些输入类型不支持选区 */
+      }
+    }
+  }
+
+  function paintPanel() {
+    if (!panel || !page.isConnected) return;
+    const focus = capturePanelFocus();
+    const data = view[view.tab];
+    if (view.error) {
+      panel.innerHTML = errorHtml(view.error);
+    } else if (!data) {
+      panel.innerHTML = loadingHtml();
+    } else if (view.tab === 'traffic') {
+      panel.innerHTML = trafficPanel(data);
+    } else if (view.tab === 'access') {
+      panel.innerHTML = accessPanel(data);
+    } else {
+      panel.innerHTML = auditPanel(data);
+    }
+    restorePanelFocus(focus);
+    updatePanelBusy();
+  }
+
+  async function load(force = false) {
+    const tab = view.tab;
+    const key = currentKey();
+    if (!force && view.keys[tab] === key && view[tab]) {
+      view.error = '';
+      paintPanel();
+      return;
+    }
+    const seq = ++view.seq;
+    const hasData = Boolean(view[tab]);
+    view.loading = true;
+    view.error = '';
+    // 已有数据时保留当前面板，避免刷新或输入搜索词期间控件被替换、失去焦点。
+    if (!hasData) paintPanel();
+    else updatePanelBusy();
+    updateRefreshButton();
+    try {
+      let data;
+      if (tab === 'traffic') {
+        data = await api.trafficStats({ range: view.trafficRange });
+      } else if (tab === 'access') {
+        data = await api.accessLogs({
+          range: view.accessRange,
+          kind: view.accessKind,
+          status: view.accessStatus,
+          q: view.accessQ,
+          page: view.accessPage,
+        });
+        view.accessPage = Number(data.page) || 1;
+      } else {
+        data = await api.auditLogs({
+          range: view.auditRange,
+          q: view.auditQ,
+          page: view.auditPage,
+        });
+        view.auditPage = Number(data.page) || 1;
+      }
+      if (seq !== view.seq) return;
+      view[tab] = data;
+      view.keys[tab] = currentKey();
+    } catch (err) {
+      if (seq !== view.seq) return;
+      if (err.status === 401) {
+        onSessionExpired?.();
+        return;
+      }
+      view.error = err.message || '日志加载失败';
+    } finally {
+      if (seq === view.seq) {
+        view.loading = false;
+        paintPanel();
+        updateRefreshButton();
+      }
+    }
+  }
+
+  const scheduleSearch = debounce((tab, value) => {
+    if (tab === 'access') {
+      view.accessQ = String(value || '').trim();
+      view.accessPage = 1;
+    } else {
+      view.auditQ = String(value || '').trim();
+      view.auditPage = 1;
+    }
+    if (view.tab === tab) load();
+  }, 320);
+
+  page.addEventListener('click', (event) => {
+    const tabButton = event.target.closest('[data-logs-tab]');
+    if (tabButton) {
+      view.tab = tabButton.dataset.logsTab;
+      view.error = '';
+      updateTabs();
+      paintPanel();
+      load();
+      return;
+    }
+
+    const rangeButton = event.target.closest('[data-range]');
+    if (rangeButton) {
+      const scope = rangeButton.dataset.scope;
+      const range = rangeButton.dataset.range;
+      if (scope !== 'traffic') return;
+      view.trafficRange = range;
+      page.querySelectorAll('[data-scope="traffic"]').forEach((button) => {
+        const active = button.dataset.range === range;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+      load();
+      return;
+    }
+
+    const retry = event.target.closest('[data-retry]');
+    if (retry) {
+      load(true);
+      return;
+    }
+
+    if (event.target.closest('[data-refresh]')) {
+      load(true);
+      return;
+    }
+
+    const pageButton = event.target.closest('[data-page-dir]');
+    if (pageButton) {
+      const tab = pageButton.dataset.pageTab;
+      const direction = Number(pageButton.dataset.pageDir) || 0;
+      const data = view[tab];
+      if (!data || !data.totalPages) return;
+      if (tab === 'access') {
+        view.accessPage = Math.max(1, Math.min(data.totalPages, view.accessPage + direction));
+      } else {
+        view.auditPage = Math.max(1, Math.min(data.totalPages, view.auditPage + direction));
+      }
+      load();
+    }
+  });
+
+  page.addEventListener('change', (event) => {
+    const select = event.target.closest('[data-filter]');
+    if (!select) return;
+    const filter = select.dataset.filter;
+    if (filter === 'access-range') {
+      view.accessRange = select.value;
+      view.accessPage = 1;
+    } else if (filter === 'access-kind') {
+      view.accessKind = select.value;
+      view.accessPage = 1;
+    } else if (filter === 'access-status') {
+      view.accessStatus = select.value;
+      view.accessPage = 1;
+    } else if (filter === 'audit-range') {
+      view.auditRange = select.value;
+      view.auditPage = 1;
+    }
+    load();
+  });
+
+  page.addEventListener('input', (event) => {
+    const input = event.target.closest('[data-search]');
+    if (!input) return;
+    scheduleSearch(input.dataset.search, input.value);
+  });
+
+  updateTabs();
+  updateRefreshButton();
+  await load(true);
+}

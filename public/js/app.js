@@ -18,6 +18,7 @@ import {
   themeModeIcon,
 } from './ui.js';
 import { openAiAssistant, mountAiAssistant } from './ai.js';
+import { renderLogsPage } from './stats.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                 */
@@ -119,7 +120,7 @@ const AI_AUTH_UI = {
 const AI_STRATEGY_UI = {
   random: '随机切换',
   round_robin: '轮询',
-  first: '只用第一个',
+  first: '首个生效',
 };
 
 const PUBLIC_PATH = {
@@ -197,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.7';
+let version = '1.11.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -353,7 +354,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.7' };
+    state.me = { authenticated: false, initialized: true, version: '1.11.0' };
   }
   version = state.me.version || version;
 
@@ -388,6 +389,7 @@ function parseRoute() {
   if (raw === '/settings') return { name: 'settings' };
   if (raw === '/aggregates') return { name: 'aggregates' };
   if (raw === '/ai') return { name: 'ai' };
+  if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
   if (raw === '/subscriptions' || raw === '/substore' || raw === '/collections') {
     return { name: 'list', filter: 'subscriptions' };
   }
@@ -464,6 +466,8 @@ async function render() {
       await renderAggregates(page);
     } else if (route.name === 'ai') {
       await renderAiPage(page);
+    } else if (route.name === 'logs') {
+      await renderLogsPage(page, { onSessionExpired: handleSessionExpired });
     } else {
       await renderList(page);
     }
@@ -716,6 +720,7 @@ function shellHtml(route) {
   const onSettings = route.name === 'settings';
   const onAggregates = route.name === 'aggregates';
   const onAi = route.name === 'ai';
+  const onLogs = route.name === 'logs';
   const resourceCount = countByFilter('all');
 
   return `
@@ -741,6 +746,10 @@ function shellHtml(route) {
           <button type="button" class="nav-item ${onAi ? 'active' : ''}" data-ai-nav>
             <span class="nav-icon">${icon('sparkles', 20)}</span>
             <span class="nav-text"><strong>AI 助手</strong><small>生成与修改配置</small></span>
+          </button>
+          <button type="button" class="nav-item ${onLogs ? 'active' : ''}" data-logs-nav>
+            <span class="nav-icon">${icon('chart', 20)}</span>
+            <span class="nav-text"><strong>统计与日志</strong><small>流量 · 访问 · 操作</small></span>
           </button>
           <button type="button" class="nav-item ${onSettings ? 'active' : ''}" data-settings-nav>
             <span class="nav-icon">${icon('settings', 20)}</span>
@@ -810,6 +819,13 @@ function bindShell(app) {
     button.addEventListener('click', () => {
       closeMenu();
       go('#/ai');
+    });
+  });
+
+  app.querySelectorAll('[data-logs-nav]').forEach((button) => {
+    button.addEventListener('click', () => {
+      closeMenu();
+      go('#/logs');
     });
   });
 }
@@ -3159,12 +3175,22 @@ function openAiGatewayInfo(aggregate) {
   const strategy = ['round_robin', 'first'].includes(aggregate.config?.strategy)
     ? aggregate.config.strategy
     : 'random';
-  const failover = strategy === 'first' ? false : aggregate.config?.failover !== false;
+  const failover = aggregate.config?.failover !== false;
+  const firstMode = failover ? '首个生效 + 故障转移' : '首个生效';
   const subtitle =
     strategy === 'first'
-      ? 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入；当前「只用第一个」，请求只发送给顺序中的第 1 个可用模型。'
+      ? `Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入；当前「${firstMode}」，${
+          failover
+            ? '请求从顺序中的第 1 个可用模型开始，失败时按顺序切换到下一个。'
+            : '请求只发送给顺序中的第 1 个可用模型。'
+        }`
       : 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入，由 Sub-Deck 负责切换上游。';
-  const modelTitle = strategy === 'first' ? '模型顺序（只使用第 1 个）' : '参与切换的模型';
+  const modelTitle =
+    strategy === 'first'
+      ? failover
+        ? '模型顺序（第 1 个优先）'
+        : '模型顺序（只使用第 1 个）'
+      : '参与切换的模型';
   const envJson = JSON.stringify(
     {
       env: {
@@ -3232,11 +3258,7 @@ function openAiGatewayInfo(aggregate) {
         <span class="status-pill ${aggregate.enabled ? 'on' : 'warn'}">${aggregate.enabled ? '网关已发布' : '网关已停用'}</span>
         <span class="mini-badge">${icon('refresh', 12)}${AI_STRATEGY_UI[strategy]}</span>
         <span class="mini-badge">${icon('shield', 12)}${
-          strategy === 'first'
-            ? '不会切换'
-            : failover
-              ? '故障转移已开启'
-              : '故障转移已关闭'
+          failover ? '故障转移已开启' : strategy === 'first' ? '不会切换' : '故障转移已关闭'
         }</span>
         <span class="mini-badge">${models.length} 个模型</span>
       </div>
@@ -3343,10 +3365,10 @@ function aggregateMetaHtml(aggregate) {
   } else if (aggregate.kind === 'ai') {
     items.push([icon('sparkles', 13), `${stats.readyModels || 0}/${stats.models || 0} 个模型可用`]);
     items.push([icon('refresh', 13), AI_STRATEGY_UI[stats.strategy] || '随机切换']);
-    if (stats.strategy === 'first') {
-      items.push([icon('shield', 13), '不会切换']);
-    } else if (stats.failover) {
+    if (stats.failover) {
       items.push([icon('shield', 13), '故障转移']);
+    } else if (stats.strategy === 'first') {
+      items.push([icon('shield', 13), '不会切换']);
     }
   } else if (aggregate.kind === 'tvbox') {
     items.push([
@@ -4101,7 +4123,7 @@ function openAggregateModal(existing, overview) {
           <select id="agg-ai-strategy">
             <option value="random" ${aiConfig.strategy === 'random' ? 'selected' : ''}>随机切换</option>
             <option value="round_robin" ${aiConfig.strategy === 'round_robin' ? 'selected' : ''}>轮询</option>
-            <option value="first" ${aiConfig.strategy === 'first' ? 'selected' : ''}>只用第一个</option>
+            <option value="first" ${aiConfig.strategy === 'first' ? 'selected' : ''}>首个生效</option>
           </select>
           <small id="agg-ai-strategy-hint"></small>
         </label>
@@ -4113,7 +4135,7 @@ function openAggregateModal(existing, overview) {
       </div>
       <div class="agg-rules-box agg-ai-order-box">
         <div class="agg-rules-head">
-          <div><strong>已选顺序</strong><p>轮询会按这里的顺序切换；「只用第一个」只使用第 1 个可用模型。</p></div>
+          <div><strong>已选顺序</strong><p>轮询和故障转移都会按这里的顺序切换；「首个生效」从第 1 个可用模型开始。</p></div>
         </div>
         <div class="agg-ai-order" id="agg-ai-order">${orderHtml()}</div>
       </div>
@@ -4139,11 +4161,10 @@ function openAggregateModal(existing, overview) {
 
     const updateStrategyUi = () => {
       if (aiConfig.strategy === 'first') {
-        // first 在请求路径上固定关闭故障转移，这里同步归一化，避免保存出误导配置。
-        aiConfig.failover = false;
-        failoverInput.checked = false;
-        failoverInput.disabled = true;
-        strategyHint.textContent = '只用已选顺序中的第 1 个可用模型，不会轮询或切换。';
+        failoverInput.disabled = false;
+        strategyHint.textContent = aiConfig.failover
+          ? '按「已选顺序」从第 1 个可用模型开始，失败时依次切换到下一个。'
+          : '只使用已选顺序中的第 1 个可用模型，不会轮询或切换。';
       } else if (aiConfig.strategy === 'round_robin') {
         strategyHint.textContent = '按「已选顺序」依次轮询，到达末尾后回到第一个。';
         failoverInput.disabled = false;
@@ -4153,10 +4174,12 @@ function openAggregateModal(existing, overview) {
       }
       const count = aiConfig.modelIds.size;
       if (aiConfig.strategy === 'first') {
-        noteEl.innerHTML = `已选 <strong>${count}</strong> 个模型。当前「只用第一个」：请求只会发送给顺序中的第 1 个可用模型，失败时也不会切换到其他模型。`;
+        noteEl.innerHTML = aiConfig.failover
+          ? `已选 <strong>${count}</strong> 个模型。当前「首个生效」：请求从第 1 个可用模型开始，遇到可重试的上游错误或网络错误时按顺序尝试下一个。`
+          : `已选 <strong>${count}</strong> 个模型。当前「首个生效」：请求只会发送给顺序中的第 1 个可用模型，失败时也不会切换到其他模型。`;
       } else {
         noteEl.innerHTML = `已选 <strong>${count}</strong> 个模型。请求会按策略选择一个上游；${
-          aiConfig.failover ? '遇到 429、5xx 或网络错误时自动尝试下一个，并短暂冷却失败的上游。' : '故障转移已关闭，失败时直接返回错误。'
+          aiConfig.failover ? '遇到可重试的上游错误或网络错误时自动尝试下一个，并短暂冷却失败的上游。' : '故障转移已关闭，失败时直接返回错误。'
         }`;
       }
     };
@@ -4387,7 +4410,7 @@ function openAggregateModal(existing, overview) {
       payload.config = {
         modelIds: [...aiConfig.modelIds],
         strategy: aiConfig.strategy,
-        failover: aiConfig.strategy === 'first' ? false : aiConfig.failover,
+        failover: aiConfig.failover,
       };
     } else {
       payload.config = {

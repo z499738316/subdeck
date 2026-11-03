@@ -12,11 +12,33 @@ const DEFAULT_USERNAME = 'admin';
 const attempts = new Map();
 const MAX_ATTEMPTS = 6;
 const LOCK_MS = 60 * 1000;
+// 失败记录只需保留到锁定结束后的观察期，避免被大量来源撑大内存。
+const ATTEMPT_TTL_MS = 15 * 60 * 1000;
+const MAX_ATTEMPT_ENTRIES = 10_000;
+
+function pruneAttempts(now = Date.now()) {
+  for (const [ip, record] of attempts) {
+    if (Number(record?.pending) > 0) continue;
+    const until = Number(record?.until) || 0;
+    const lastSeen = Number(record?.lastSeen) || 0;
+    if (until > now) continue;
+    if (!lastSeen || lastSeen < now - ATTEMPT_TTL_MS) attempts.delete(ip);
+  }
+  if (attempts.size <= MAX_ATTEMPT_ENTRIES) return;
+  const excess = attempts.size - MAX_ATTEMPT_ENTRIES;
+  let removed = 0;
+  for (const [ip, record] of attempts) {
+    if (Number(record?.pending) > 0) continue;
+    attempts.delete(ip);
+    removed += 1;
+    if (removed >= excess) break;
+  }
+}
 
 setInterval(() => {
   const now = Date.now();
   for (const [token, s] of sessions) if (s.expires < now) sessions.delete(token);
-  for (const [ip, a] of attempts) if (a.until && a.until < now - 5 * 60 * 1000) attempts.delete(ip);
+  pruneAttempts(now);
 }, 60 * 1000).unref();
 
 export function isInitialized() {
@@ -136,22 +158,63 @@ export async function setAdminPassword(newPassword) {
   }
 }
 
-export function checkLoginAllowed(ip) {
-  const record = attempts.get(ip);
-  return !(record && record.until && record.until > Date.now());
+/**
+ * 在 await 密码校验之前同步占用一次尝试名额。
+ * 这样同一 IP 的并发请求无法在首次失败写入之前一起通过检查，
+ * 也就不能把 6 次/分钟的锁定窗口放大成任意并发。
+ */
+export function beginLoginAttempt(ip) {
+  const now = Date.now();
+  const record = attempts.get(ip) || { count: 0, until: 0, lastSeen: now, pending: 0 };
+  if (record.until > now) return false;
+  if (record.count + record.pending >= MAX_ATTEMPTS) return false;
+  record.pending += 1;
+  record.lastSeen = now;
+  attempts.set(ip, record);
+  return true;
 }
 
-export function recordLoginFailure(ip) {
-  const record = attempts.get(ip) || { count: 0, until: 0 };
-  record.count += 1;
-  if (record.count >= MAX_ATTEMPTS) {
-    record.until = Date.now() + LOCK_MS;
+/** 校验结束后释放占位；失败时累加计数，达到上限后锁定。 */
+export function finishLoginAttempt(ip, success) {
+  const now = Date.now();
+  const record = attempts.get(ip);
+  if (!record) return;
+  record.pending = Math.max(0, Number(record.pending) - 1);
+  if (success) {
     record.count = 0;
+    record.until = 0;
+  } else {
+    record.count += 1;
+    record.lastSeen = now;
+    if (record.count >= MAX_ATTEMPTS) {
+      record.until = now + LOCK_MS;
+      record.count = 0;
+    }
   }
-  attempts.set(ip, record);
+  if (record.pending === 0 && record.until <= now && record.count === 0) {
+    attempts.delete(ip);
+  }
+  if (attempts.size > MAX_ATTEMPT_ENTRIES) pruneAttempts(now);
+}
+
+/** 校验过程自身异常时只释放占位，不把基础设施错误算成密码错误。 */
+export function abandonLoginAttempt(ip) {
+  const record = attempts.get(ip);
+  if (!record) return;
+  record.pending = Math.max(0, Number(record.pending) - 1);
+  if (record.pending === 0 && record.until <= Date.now() && record.count === 0) {
+    attempts.delete(ip);
+  }
 }
 
 export function clearLoginFailures(ip) {
+  const record = attempts.get(ip);
+  if (!record) return;
+  if (Number(record.pending) > 0) {
+    record.count = 0;
+    record.until = 0;
+    return;
+  }
   attempts.delete(ip);
 }
 

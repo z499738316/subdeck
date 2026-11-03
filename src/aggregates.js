@@ -383,7 +383,7 @@ function aggregateStats(aggregate) {
       enabledModels,
       readyModels,
       strategy,
-      failover: strategy === 'first' ? false : aggregate.config?.failover !== false,
+      failover: aggregate.config?.failover !== false,
     };
   }
   return {
@@ -652,13 +652,9 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       if (sourceConfig.strategy !== undefined) warnings.push('切换策略不合法，已使用随机切换');
       strategy = 'random';
     }
-    // 「只用第一个」在请求路径上固定关闭故障转移，保存时也归一化，避免配置与行为不一致。
+    // 「首个生效」也可以开启故障转移：正常从第 1 个开始，失败后按顺序尝试下一个。
     const failover =
-      strategy === 'first'
-        ? false
-        : sourceConfig.failover === undefined
-          ? true
-          : Boolean(sourceConfig.failover);
+      sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
 
     collection = '';
     ruleIds = [];

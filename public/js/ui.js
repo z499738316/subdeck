@@ -73,6 +73,11 @@ const ICONS = {
     '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   play: '<path d="m7 4 13 8-13 8V4Z"/>',
   stop2: '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>',
+  chart:
+    '<path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6" rx="1"/><rect x="12" y="7" width="3" height="10" rx="1"/><rect x="17" y="4" width="3" height="13" rx="1"/>',
+  list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+  scroll:
+    '<path d="M8 2h9a2 2 0 0 1 2 2v16a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"/><path d="M8 2a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2"/><path d="M11 8h5"/><path d="M11 12h5"/><path d="M11 16h5"/>',
 };
 
 export function icon(name, size = 18, className = '') {
@@ -294,7 +299,11 @@ export function formatBytes(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024 * 1024) {
+    return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  }
+  return `${(n / 1024 / 1024 / 1024 / 1024).toFixed(2)} TB`;
 }
 
 export function formatDateTime(iso) {
