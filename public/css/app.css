@@ -980,10 +980,13 @@ select:focus-visible {
 
 .modal-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
   padding: 4px 22px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-foot {
@@ -3756,6 +3759,7 @@ html.ai-open body {
 
 .format-list {
   display: flex;
+  flex: none;
   flex-direction: column;
   overflow: hidden;
   border-radius: 12px;
