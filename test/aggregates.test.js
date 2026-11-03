@@ -8,14 +8,17 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-aggregates-test-'
 process.env.DATA_DIR = dataDir;
 
 const {
+  AGGREGATE_FORMATS,
   aggregatePublicPath,
   aggregateSubscriptionNames,
   buildRulesAggregateContent,
   findAggregateById,
   findAggregateBySlug,
+  getAggregateFormats,
   insertAggregate,
   listAggregates,
   normalizeAggregateInput,
+  resolveAggregateFormat,
   serializeAggregate,
 } = await import('../src/aggregates.js');
 const { buildTvboxAggregateBody, buildTvboxMergedBody, getTvboxCacheInfo, previewTvboxAggregate } =
@@ -371,6 +374,29 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   });
   assert.match(empty.errors.join('\n'), /请至少选择一个 AI 模型/);
 
+  const firstOnly = normalizeAggregateInput({
+    name: '只跑第一个',
+    slug: 'ai-first',
+    kind: 'ai',
+    config: { modelIds: [enabled.id, disabled.id], strategy: 'first', failover: true },
+  });
+  assert.deepEqual(firstOnly.errors, []);
+  assert.equal(firstOnly.value.config.strategy, 'first');
+  assert.equal(firstOnly.value.config.failover, false);
+  assert.deepEqual(firstOnly.value.config.modelIds, [enabled.id, disabled.id]);
+  const firstSerialized = serializeAggregate(insertAggregate(firstOnly.value));
+  assert.equal(firstSerialized.stats.strategy, 'first');
+  assert.equal(firstSerialized.stats.failover, false);
+
+  const invalidStrategy = normalizeAggregateInput({
+    name: '非法策略',
+    slug: 'ai-invalid',
+    kind: 'ai',
+    config: { modelIds: [enabled.id], strategy: 'sequential' },
+  });
+  assert.equal(invalidStrategy.value.config.strategy, 'random');
+  assert.match(invalidStrategy.warnings.join('\n'), /切换策略不合法/);
+
   const saved = insertAggregate(result.value);
   const renamed = normalizeAggregateInput({ name: 'AI 网关改名' }, saved);
   assert.deepEqual(renamed.value.config, result.value.config);
@@ -663,4 +689,91 @@ test('TVBox 聚合没有任何可用条目时返回 502', async () => {
       err.status === 502 &&
       /没有启用中的 TVBox 源/.test(err.message)
   );
+});
+
+test('订阅格式覆盖 Sub-Store 全部目标客户端', () => {
+  const formats = getAggregateFormats();
+  assert.deepEqual(
+    formats.map((format) => format.label),
+    [
+      'Plain JSON',
+      'Stash',
+      'Clash.Meta (mihomo)',
+      'Surfboard',
+      'Surge',
+      'SurgeMac',
+      'Loon',
+      'Egern',
+      'Shadowrocket',
+      'QX (Quantumult X)',
+      'sing-box',
+      'V2Ray',
+      'V2Ray URI',
+      '通用订阅',
+    ]
+  );
+  const targets = Object.fromEntries(AGGREGATE_FORMATS.map((format) => [format.id, format.target]));
+  assert.deepEqual(targets, {
+    json: 'JSON',
+    stash: 'Stash',
+    mihomo: 'ClashMeta',
+    surfboard: 'Surfboard',
+    surge: 'Surge',
+    surgemac: 'SurgeMac',
+    loon: 'Loon',
+    egern: 'Egern',
+    shadowrocket: 'Shadowrocket',
+    quantumultx: 'QuantumultX',
+    singbox: 'singbox',
+    v2ray: 'V2Ray',
+    uri: 'URI',
+    default: '',
+  });
+  for (const format of formats) {
+    assert.match(format.ext, /^[a-z]+$/);
+    assert.ok(format.contentType);
+  }
+});
+
+test('resolveAggregateFormat 接受 Sub-Store 的目标别名', () => {
+  const cases = {
+    json: 'json',
+    JSON: 'json',
+    stash: 'stash',
+    Stash: 'stash',
+    meta: 'mihomo',
+    mihomo: 'mihomo',
+    Mihomo: 'mihomo',
+    clash: 'mihomo',
+    clashmeta: 'mihomo',
+    'clash.meta': 'mihomo',
+    'Clash.Meta': 'mihomo',
+    ClashMeta: 'mihomo',
+    surfboard: 'surfboard',
+    surge: 'surge',
+    SurgeMac: 'surgemac',
+    loon: 'loon',
+    egern: 'egern',
+    shadowrocket: 'shadowrocket',
+    ShadowRocket: 'shadowrocket',
+    qx: 'quantumultx',
+    QX: 'quantumultx',
+    quantumultx: 'quantumultx',
+    QuantumultX: 'quantumultx',
+    singbox: 'singbox',
+    'sing-box': 'singbox',
+    v2: 'v2ray',
+    v2ray: 'v2ray',
+    V2Ray: 'v2ray',
+    uri: 'uri',
+    URI: 'uri',
+    default: 'default',
+    base64: 'default',
+    通用: 'default',
+    '通用订阅': 'default',
+  };
+  for (const [input, expected] of Object.entries(cases)) {
+    assert.equal(resolveAggregateFormat(input)?.id, expected, `别名 ${input}`);
+  }
+  assert.equal(resolveAggregateFormat('不存在的格式'), null);
 });

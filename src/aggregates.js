@@ -33,6 +33,12 @@ import {
 
 export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai'];
 
+const AI_STRATEGIES = new Set(['random', 'round_robin', 'first']);
+
+function normalizeAiStrategy(value, fallback = 'random') {
+  return AI_STRATEGIES.has(value) ? value : fallback;
+}
+
 export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'rules') return `/rules/${aggregate.slug}.list`;
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
@@ -74,12 +80,12 @@ export const DEFAULT_AGGREGATE_OPTIONS = {
  */
 export const AGGREGATE_FORMATS = [
   {
-    id: 'default',
-    label: '通用订阅',
-    target: '',
-    ext: 'txt',
-    contentType: 'text/plain; charset=utf-8',
-    description: 'Base64 节点列表，兼容大多数客户端',
+    id: 'json',
+    label: 'Plain JSON',
+    target: 'JSON',
+    ext: 'json',
+    contentType: 'application/json; charset=utf-8',
+    description: '节点对象数组，便于自行处理',
   },
   {
     id: 'stash',
@@ -87,21 +93,15 @@ export const AGGREGATE_FORMATS = [
     target: 'Stash',
     ext: 'yaml',
     contentType: 'text/yaml; charset=utf-8',
+    description: 'Stash 配置',
   },
   {
     id: 'mihomo',
-    label: 'mihomo',
+    label: 'Clash.Meta (mihomo)',
     target: 'ClashMeta',
     ext: 'yaml',
     contentType: 'text/yaml; charset=utf-8',
-    description: '订阅引擎原样输出',
-  },
-  {
-    id: 'egern',
-    label: 'Egern',
-    target: 'Egern',
-    ext: 'yaml',
-    contentType: 'text/yaml; charset=utf-8',
+    description: 'Clash.Meta / mihomo 配置',
   },
   {
     id: 'surfboard',
@@ -109,6 +109,7 @@ export const AGGREGATE_FORMATS = [
     target: 'Surfboard',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
+    description: 'Surfboard 配置',
   },
   {
     id: 'surge',
@@ -116,13 +117,15 @@ export const AGGREGATE_FORMATS = [
     target: 'Surge',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
+    description: 'Surge 配置',
   },
   {
     id: 'surgemac',
-    label: 'Surge Mac',
+    label: 'SurgeMac',
     target: 'SurgeMac',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
+    description: 'SurgeMac 配置，必要时由 mihomo 接管不支持的协议',
   },
   {
     id: 'loon',
@@ -130,6 +133,15 @@ export const AGGREGATE_FORMATS = [
     target: 'Loon',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
+    description: 'Loon 配置',
+  },
+  {
+    id: 'egern',
+    label: 'Egern',
+    target: 'Egern',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+    description: 'Egern 配置',
   },
   {
     id: 'shadowrocket',
@@ -137,13 +149,15 @@ export const AGGREGATE_FORMATS = [
     target: 'Shadowrocket',
     ext: 'yaml',
     contentType: 'text/yaml; charset=utf-8',
+    description: 'Shadowrocket 配置',
   },
   {
     id: 'quantumultx',
-    label: 'Quantumult X',
+    label: 'QX (Quantumult X)',
     target: 'QuantumultX',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
+    description: 'Quantumult X 配置',
   },
   {
     id: 'singbox',
@@ -151,6 +165,7 @@ export const AGGREGATE_FORMATS = [
     target: 'singbox',
     ext: 'json',
     contentType: 'application/json; charset=utf-8',
+    description: 'sing-box 配置',
   },
   {
     id: 'v2ray',
@@ -158,20 +173,23 @@ export const AGGREGATE_FORMATS = [
     target: 'V2Ray',
     ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
+    description: 'Base64 编码的节点 URI 列表',
   },
   {
     id: 'uri',
-    label: 'URI',
+    label: 'V2Ray URI',
     target: 'URI',
     ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
+    description: '逐行节点 URI',
   },
   {
-    id: 'json',
-    label: 'JSON',
-    target: 'JSON',
-    ext: 'json',
-    contentType: 'application/json; charset=utf-8',
+    id: 'default',
+    label: '通用订阅',
+    target: '',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    description: 'Sub-Store 默认输出，通常为 Base64 节点列表',
   },
 ];
 
@@ -185,6 +203,7 @@ const AGGREGATE_FORMAT_ALIASES = new Map([
   ['通用', 'default'],
   ['通用订阅', 'default'],
   ['mihomo', 'mihomo'],
+  ['meta', 'mihomo'],
   ['clash', 'mihomo'],
   ['clashmeta', 'mihomo'],
   ['stash', 'stash'],
@@ -195,7 +214,9 @@ const AGGREGATE_FORMAT_ALIASES = new Map([
   ['loon', 'loon'],
   ['shadowrocket', 'shadowrocket'],
   ['quantumultx', 'quantumultx'],
+  ['qx', 'quantumultx'],
   ['singbox', 'singbox'],
+  ['v2', 'v2ray'],
   ['v2ray', 'v2ray'],
   ['uri', 'uri'],
   ['json', 'json'],
@@ -265,7 +286,7 @@ export function rowToAggregate(row) {
       modelIds: Array.isArray(config.modelIds)
         ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
         : [],
-      strategy: config.strategy === 'round_robin' ? 'round_robin' : 'random',
+      strategy: normalizeAiStrategy(config.strategy),
       failover: config.failover !== false,
     };
   }
@@ -356,12 +377,13 @@ function aggregateStats(aggregate) {
         if (resource.ai?.auth === 'none' || resource.ai?.hasKey) readyModels += 1;
       }
     }
+    const strategy = normalizeAiStrategy(aggregate.config?.strategy);
     return {
       models: modelIds.length,
       enabledModels,
       readyModels,
-      strategy: aggregate.config?.strategy === 'round_robin' ? 'round_robin' : 'random',
-      failover: aggregate.config?.failover !== false,
+      strategy,
+      failover: strategy === 'first' ? false : aggregate.config?.failover !== false,
     };
   }
   return {
@@ -626,11 +648,17 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
 
     let strategy = String(sourceConfig.strategy ?? 'random');
-    if (strategy !== 'random' && strategy !== 'round_robin') {
+    if (!AI_STRATEGIES.has(strategy)) {
       if (sourceConfig.strategy !== undefined) warnings.push('切换策略不合法，已使用随机切换');
       strategy = 'random';
     }
-    const failover = sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
+    // 「只用第一个」在请求路径上固定关闭故障转移，保存时也归一化，避免配置与行为不一致。
+    const failover =
+      strategy === 'first'
+        ? false
+        : sourceConfig.failover === undefined
+          ? true
+          : Boolean(sourceConfig.failover);
 
     collection = '';
     ruleIds = [];

@@ -16,6 +16,7 @@ const {
   sanitizeSseErrorBlock,
   sanitizeUpstreamError,
   sendAnthropicError,
+  sendGatewayInfo,
   testAiUpstream,
 } = await import('../src/ai-gateway.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
@@ -124,6 +125,103 @@ test('orderCandidates 过滤停用与未配置密钥的资源，并支持轮询�
     () => orderCandidates({ id: 1002, config: {} }, [noKey]),
     (err) => err instanceof HttpError && err.status === 503 && /API Key/.test(err.message)
   );
+});
+
+test('orderCandidates 的 first 策略只用勾选顺序中的第一个可用模型', () => {
+  const first = addAiResource();
+  const second = addAiResource();
+  const disabled = addAiResource({ enabled: false });
+  const noKey = addAiResource({ key: '' });
+  const aggregate = { id: 1500, config: { strategy: 'first' } };
+  const resources = [disabled, noKey, second, first];
+
+  assert.deepEqual(
+    orderCandidates(aggregate, resources).map((item) => item.id),
+    [second.id]
+  );
+  assert.deepEqual(
+    orderCandidates(aggregate, resources).map((item) => item.id),
+    [second.id]
+  );
+});
+
+test('first 策略不会故障转移到其他模型', async () => {
+  const first = addAiResource({ key: 'key-first' });
+  const second = addAiResource({ key: 'key-second' });
+  const aggregate = addAiAggregate([first.id, second.id], {
+    strategy: 'first',
+    failover: true,
+  });
+
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return jsonResponse({ error: { message: 'boom' } }, 500);
+  };
+
+  await assert.rejects(
+    () => requestWithFailover(aggregate, {
+      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+    }),
+    (err) => err instanceof AiUpstreamError && /上游返回 500/.test(err.message)
+  );
+  assert.equal(calls, 1);
+});
+
+test('requestWithFailover 将 OpenAI 入站请求转换为上游协议', async () => {
+  const anthropic = addAiResource();
+  const anthropicAggregate = addAiAggregate([anthropic.id], {
+    strategy: 'first',
+    failover: false,
+  });
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), body: JSON.parse(init.body) };
+    return jsonResponse({ type: 'message', content: [] });
+  };
+
+  await requestWithFailover(anthropicAggregate, {
+    inbound: 'openai',
+    stream: false,
+    body: {
+      model: 'client-model',
+      max_tokens: 32,
+      messages: [
+        { role: 'system', content: '你是助手' },
+        { role: 'user', content: '你好' },
+      ],
+    },
+  });
+  assert.match(captured.url, /\/v1\/messages$/);
+  assert.equal(captured.body.model, anthropic.ai.model);
+  assert.equal(captured.body.system, '你是助手');
+  assert.equal(captured.body.max_tokens, 32);
+  assert.deepEqual(captured.body.messages, [
+    { role: 'user', content: [{ type: 'text', text: '你好' }] },
+  ]);
+
+  const openai = addAiResource({ protocol: 'openai' });
+  const openaiAggregate = addAiAggregate([openai.id], {
+    strategy: 'first',
+    failover: false,
+  });
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), body: JSON.parse(init.body) };
+    return jsonResponse({ choices: [] });
+  };
+  await requestWithFailover(openaiAggregate, {
+    inbound: 'openai',
+    stream: false,
+    body: {
+      model: 'client-model',
+      max_tokens: 32,
+      messages: [{ role: 'user', content: '你好' }],
+    },
+  });
+  assert.match(captured.url, /\/v1\/chat\/completions$/);
+  assert.equal(captured.body.model, openai.ai.model);
+  assert.deepEqual(captured.body.messages, [{ role: 'user', content: '你好' }]);
 });
 
 test('requestWithFailover 在上游失败时切换到下一个模型', async () => {
@@ -365,6 +463,23 @@ test('sendAnthropicError 保留 405 与 502 状态码', () => {
     assert.equal(res.statusCode, status);
     assert.equal(JSON.parse(res.body).type, 'error');
   }
+});
+
+test('sendGatewayInfo 在 first 策略下返回生效的 failover=false', () => {
+  const res = mockResponse();
+  sendGatewayInfo(res, {
+    id: 1,
+    name: '只跑第一个',
+    slug: 'first-only',
+    kind: 'ai',
+    enabled: true,
+    config: { modelIds: [], strategy: 'first', failover: true },
+  });
+  const info = JSON.parse(res.body);
+  assert.equal(info.strategy, 'first');
+  assert.equal(info.failover, false);
+  assert.deepEqual(info.inbound_protocols, ['anthropic', 'openai']);
+  assert.equal(info.endpoints.chat_completions, '/cc/first-only/v1/chat/completions');
 });
 
 test('sanitizeSseErrorBlock 脱敏流式 error 事件中的密钥与上游地址', () => {

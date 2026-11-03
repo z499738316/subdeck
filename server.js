@@ -92,19 +92,21 @@ import {
 import { runAiChat, testAiConnection } from './src/ai.js';
 import {
   AiUpstreamError,
+  handleChatCompletionsRequest,
   handleMessagesRequest,
   sendAnthropicError,
   sendCountTokens,
   sendGatewayInfo,
   sendModels,
+  sendOpenAiError,
   testAiUpstream,
 } from './src/ai-gateway.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { startResourceSync } from './src/resource-sync.js';
 import { HttpError } from './src/errors.js';
-import { encryptSecret, safeEqual, sha1 } from './src/crypto.js';
+import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.10.5';
+const VERSION = '1.10.6';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -456,6 +458,23 @@ async function handleRevealAiKey(req, res) {
   sendJson(res, 200, { apiKey });
 }
 
+async function handleRevealResourceAiKey(req, res, { params }) {
+  const resource = findResourceById(params[0]);
+  if (!resource) throw new HttpError(404, 'AI 模型不存在');
+  if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
+  const row = findResourceRowById(resource.id);
+  if (!row?.ai_key) {
+    sendJson(res, 200, { apiKey: '' });
+    return;
+  }
+  // decryptSecret 在密钥损坏或 secret.key 不匹配时返回 null，而不是抛异常。
+  const apiKey = decryptSecret(row.ai_key);
+  if (apiKey == null) {
+    throw new HttpError(500, '已保存的 API Key 无法解密，请重新保存');
+  }
+  sendJson(res, 200, { apiKey });
+}
+
 async function handleUpdateSettings(req, res) {
   const body = await readJson(req);
   if (typeof body.publicBaseUrl === 'string' && body.publicBaseUrl.trim()) {
@@ -751,6 +770,7 @@ const apiRoutes = [
   { method: 'GET', path: '/api/resources', auth: true, handler: handleListResources },
   { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
   { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
+  { method: 'GET', path: /^\/api\/resources\/(\d+)\/ai-key$/, auth: true, handler: handleRevealResourceAiKey },
   { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleGetResource },
   { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
@@ -1070,16 +1090,21 @@ async function handleAiGateway(req, res, pathname, query) {
   const slug = match[1];
   let rest = match[2] || '';
   if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
+  const openAiInbound = rest === '/v1/chat/completions';
+  const sendGatewayError = (status, message, headers = {}) => {
+    if (openAiInbound) sendOpenAiError(res, status, message, headers);
+    else sendAnthropicError(res, status, message, headers);
+  };
 
   const aggregate = findAggregateBySlugAndKind(slug, 'ai');
   if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
-    sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+    sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
     return true;
   }
 
   const provided = aiGatewayToken(req, query);
   if (!provided || !safeEqual(aggregate.accessToken, provided)) {
-    sendAnthropicError(res, 401, '无效的网关访问密钥', {
+    sendGatewayError(401, '无效的网关访问密钥', {
       ...AI_CORS_HEADERS,
       'WWW-Authenticate': 'Bearer',
     });
@@ -1117,6 +1142,49 @@ async function handleAiGateway(req, res, pathname, query) {
       return true;
     }
     sendModels(res, aggregate);
+    return true;
+  }
+
+  if (rest === '/v1/chat/completions') {
+    if (req.method !== 'POST') {
+      sendOpenAiError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'POST, OPTIONS',
+      });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJson(req, AI_BODY_LIMIT);
+    } catch (err) {
+      sendOpenAiError(
+        res,
+        err instanceof HttpError ? err.status : 400,
+        err.message || '请求体不合法',
+        AI_CORS_HEADERS
+      );
+      return true;
+    }
+
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    try {
+      await handleChatCompletionsRequest({
+        res,
+        aggregate,
+        body,
+        clientHeaders: req.headers,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return true;
+      if (err instanceof AiUpstreamError || err instanceof HttpError) {
+        sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
+      } else {
+        console.error('[ai-gateway] OpenAI 入站请求失败:', err.message);
+        sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
+      }
+    }
     return true;
   }
 

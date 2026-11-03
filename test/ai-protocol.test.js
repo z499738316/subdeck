@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const {
+  anthropicResponseToOpenAi,
   anthropicToOpenAiRequest,
   anthropicMessageToSse,
+  AnthropicToOpenAiStream,
   buildAiEndpoint,
   estimateAnthropicTokens,
+  mapAnthropicStopReasonToOpenAi,
+  openAiCompletionToSse,
   openAiResponseToAnthropic,
+  openAiToAnthropicRequest,
   OpenAiToAnthropicStream,
   readSseEvents,
   readSseRawBlocks,
@@ -25,6 +30,15 @@ function parseSse(text) {
         .join('\n');
       return { event, data: JSON.parse(data) };
     });
+}
+
+function parseOpenAiSse(text) {
+  return text
+    .split('\n\n')
+    .map((block) => block.trim())
+    .filter((block) => block.startsWith('data:'))
+    .map((block) => block.slice(5).trim())
+    .map((data) => (data === '[DONE]' ? data : JSON.parse(data)));
 }
 
 test('buildAiEndpoint 兼容 base URL 的多种写法', () => {
@@ -432,4 +446,393 @@ test('readSseRawBlocks 保留事件名并处理跨 chunk 边界', async () => {
   assert.match(blocks[0], /^event: message_start/);
   assert.match(blocks[1], /^event: error/);
   assert.match(blocks[2], /^event: message_stop/);
+});
+
+test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {
+  const request = openAiToAnthropicRequest({
+    model: 'client-model',
+    max_completion_tokens: 128,
+    temperature: 0.2,
+    top_p: 0.9,
+    stop: ['END'],
+    user: 'user-1',
+    stream: true,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: '系统提示' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '查天气' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: '好的',
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'weather', arguments: '{"city":"上海"}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: '晴' },
+      { role: 'user', content: '谢谢' },
+    ],
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: 'weather',
+          description: '查询天气',
+          parameters: { type: 'object', properties: { city: { type: 'string' } } },
+        },
+      },
+    ],
+    tool_choice: { type: 'function', function: { name: 'weather' } },
+    parallel_tool_calls: false,
+  }, 'upstream-model');
+
+  assert.equal(request.model, 'upstream-model');
+  assert.equal(request.max_tokens, 128);
+  assert.equal(request.temperature, 0.2);
+  assert.equal(request.top_p, 0.9);
+  assert.deepEqual(request.stop_sequences, ['END']);
+  assert.deepEqual(request.metadata, { user_id: 'user-1' });
+  assert.equal(request.stream, true);
+  assert.match(request.system, /系统提示/);
+  assert.match(request.system, /valid JSON object/);
+  assert.deepEqual(request.messages[0], {
+    role: 'user',
+    content: [
+      { type: 'text', text: '查天气' },
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+      },
+    ],
+  });
+  assert.equal(request.messages[1].role, 'assistant');
+  assert.deepEqual(request.messages[1].content[0], { type: 'text', text: '好的' });
+  assert.deepEqual(request.messages[1].content[1], {
+    type: 'tool_use',
+    id: 'call_1',
+    name: 'weather',
+    input: { city: '上海' },
+  });
+  assert.deepEqual(request.messages[2], {
+    role: 'user',
+    content: [{ type: 'tool_result', tool_use_id: 'call_1', content: '晴' }],
+  });
+  assert.deepEqual(request.messages[3], {
+    role: 'user',
+    content: [{ type: 'text', text: '谢谢' }],
+  });
+  assert.deepEqual(request.tools, [
+    {
+      name: 'weather',
+      description: '查询天气',
+      input_schema: { type: 'object', properties: { city: { type: 'string' } } },
+    },
+  ]);
+  assert.deepEqual(request.tool_choice, {
+    type: 'tool',
+    name: 'weather',
+    disable_parallel_tool_use: true,
+  });
+});
+
+test('openAiToAnthropicRequest 默认 max_tokens 并支持 tool_choice=none', () => {
+  const request = openAiToAnthropicRequest({
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'tool' } }],
+    tool_choice: 'none',
+  });
+  assert.equal(request.max_tokens, 4096);
+  assert.equal(request.tools, undefined);
+  assert.equal(request.system, undefined);
+});
+
+test('openAiToAnthropicRequest 在省略 tool_choice 时保留禁止并行工具调用', () => {
+  const request = openAiToAnthropicRequest({
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'tool' } }],
+    parallel_tool_calls: false,
+  });
+  assert.deepEqual(request.tool_choice, {
+    type: 'auto',
+    disable_parallel_tool_use: true,
+  });
+});
+
+test('openAiToAnthropicRequest 兼容旧版 function_call 的 tool_use_id', () => {
+  const request = openAiToAnthropicRequest({
+    messages: [
+      { role: 'user', content: '查天气' },
+      {
+        role: 'assistant',
+        content: null,
+        function_call: { name: 'weather', arguments: '{"city":"上海"}' },
+      },
+      { role: 'function', name: 'weather', content: '晴' },
+    ],
+  });
+  const toolUse = request.messages[1].content.find((block) => block.type === 'tool_use');
+  const toolResult = request.messages[2].content[0];
+  assert.match(toolUse.id, /^toolu_legacy_/);
+  assert.equal(toolUse.name, 'weather');
+  assert.deepEqual(toolUse.input, { city: '上海' });
+  assert.equal(toolResult.type, 'tool_result');
+  assert.equal(toolResult.tool_use_id, toolUse.id);
+});
+
+test('openAiToAnthropicRequest 把只有 system 的请求转换为 user 消息', () => {
+  const request = openAiToAnthropicRequest({
+    messages: [{ role: 'system', content: '只回答暗号' }],
+  });
+  assert.equal(request.system, undefined);
+  assert.deepEqual(request.messages, [
+    { role: 'user', content: [{ type: 'text', text: '只回答暗号' }] },
+  ]);
+});
+
+test('openAiToAnthropicRequest 将 temperature 限制在 Anthropic 范围', () => {
+  const high = openAiToAnthropicRequest({
+    messages: [{ role: 'user', content: 'hi' }],
+    temperature: 1.5,
+  });
+  const low = openAiToAnthropicRequest({
+    messages: [{ role: 'user', content: 'hi' }],
+    temperature: -0.2,
+  });
+  assert.equal(high.temperature, 1);
+  assert.equal(low.temperature, 0);
+});
+
+test('anthropicResponseToOpenAi 映射文本、思考、工具调用与用量', () => {
+  const response = anthropicResponseToOpenAi({
+    id: 'msg_1',
+    model: 'claude-upstream',
+    content: [
+      { type: 'text', text: '你好' },
+      { type: 'thinking', thinking: '先思考' },
+      {
+        type: 'tool_use',
+        id: 'toolu_1',
+        name: 'weather',
+        input: { city: '上海' },
+      },
+    ],
+    stop_reason: 'tool_use',
+    usage: {
+      input_tokens: 10,
+      cache_read_input_tokens: 2,
+      cache_creation_input_tokens: 3,
+      output_tokens: 5,
+    },
+  }, { created: 123 });
+
+  assert.equal(response.object, 'chat.completion');
+  assert.equal(response.created, 123);
+  assert.equal(response.model, 'claude-upstream');
+  assert.equal(response.choices[0].message.content, '你好');
+  assert.equal(response.choices[0].message.reasoning_content, '先思考');
+  assert.deepEqual(response.choices[0].message.tool_calls, [
+    {
+      id: 'toolu_1',
+      type: 'function',
+      function: { name: 'weather', arguments: '{"city":"上海"}' },
+    },
+  ]);
+  assert.equal(response.choices[0].finish_reason, 'tool_calls');
+  assert.deepEqual(response.usage, {
+    prompt_tokens: 15,
+    completion_tokens: 5,
+    total_tokens: 20,
+    prompt_tokens_details: { cached_tokens: 2 },
+  });
+});
+
+test('mapAnthropicStopReasonToOpenAi 覆盖常见结束原因', () => {
+  assert.equal(mapAnthropicStopReasonToOpenAi('end_turn'), 'stop');
+  assert.equal(mapAnthropicStopReasonToOpenAi('max_tokens'), 'length');
+  assert.equal(mapAnthropicStopReasonToOpenAi('tool_use'), 'tool_calls');
+  assert.equal(mapAnthropicStopReasonToOpenAi('refusal'), 'content_filter');
+  assert.equal(mapAnthropicStopReasonToOpenAi(null, true), 'tool_calls');
+  assert.equal(mapAnthropicStopReasonToOpenAi(null, false), 'stop');
+});
+
+test('AnthropicToOpenAiStream 转换文本、思考与工具调用流', () => {
+  const stream = new AnthropicToOpenAiStream({
+    model: 'claude-upstream',
+    created: 123,
+    includeUsage: true,
+  });
+  let out = stream.start();
+  out += stream.pushEvent({
+    type: 'message_start',
+    message: {
+      usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 1 },
+    },
+  });
+  out += stream.pushEvent({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: 'Hello' },
+  });
+  out += stream.pushEvent({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'thinking_delta', thinking: '想一想' },
+  });
+  out += stream.pushEvent({
+    type: 'content_block_start',
+    index: 1,
+    content_block: { type: 'tool_use', id: 'toolu_1', name: 'weather' },
+  });
+  out += stream.pushEvent({
+    type: 'content_block_delta',
+    index: 1,
+    delta: { type: 'input_json_delta', partial_json: '{"city":' },
+  });
+  out += stream.pushEvent({
+    type: 'message_delta',
+    delta: { stop_reason: 'tool_use' },
+    usage: { output_tokens: 5 },
+  });
+  out += stream.finish();
+
+  const events = parseOpenAiSse(out);
+  assert.equal(events.at(-1), '[DONE]');
+  const chunks = events.slice(0, -1);
+  assert.equal(chunks[0].object, 'chat.completion.chunk');
+  assert.deepEqual(chunks[0].choices[0].delta, { role: 'assistant', content: '' });
+  assert.equal(
+    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'Hello').choices[0]
+      .delta.content,
+    'Hello'
+  );
+  assert.equal(
+    chunks.find((chunk) => chunk.choices[0]?.delta?.reasoning_content === '想一想')
+      .choices[0].delta.reasoning_content,
+    '想一想'
+  );
+  const toolStart = chunks.find(
+    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.id === 'toolu_1'
+  );
+  assert.equal(toolStart.choices[0].delta.tool_calls[0].function.name, 'weather');
+  const toolArgs = chunks.find(
+    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments
+  );
+  assert.equal(
+    toolArgs.choices[0].delta.tool_calls[0].function.arguments,
+    '{"city":'
+  );
+  const finalChunk = chunks.find((chunk) => chunk.choices[0]?.finish_reason);
+  assert.equal(finalChunk.choices[0].finish_reason, 'tool_calls');
+  const usageChunk = chunks.find((chunk) => chunk.usage);
+  assert.deepEqual(usageChunk.usage, {
+    prompt_tokens: 12,
+    completion_tokens: 5,
+    total_tokens: 17,
+    prompt_tokens_details: { cached_tokens: 2 },
+  });
+  assert.equal(stream.finish(), '');
+});
+
+test('AnthropicToOpenAiStream 使用调用方 inputTokens 兜底并优先上游实际值', () => {
+  const fallback = new AnthropicToOpenAiStream({
+    model: 'm',
+    created: 1,
+    includeUsage: true,
+    inputTokens: 1234,
+  });
+  fallback.start();
+  fallback.pushEvent({ type: 'message_start', message: { usage: { output_tokens: 1 } } });
+  fallback.pushEvent({
+    type: 'message_delta',
+    delta: { stop_reason: 'end_turn' },
+    usage: { output_tokens: 2 },
+  });
+  const fallbackUsage = parseOpenAiSse(fallback.finish()).find((event) => event.usage)?.usage;
+  assert.equal(fallbackUsage.prompt_tokens, 1234);
+
+  const actual = new AnthropicToOpenAiStream({
+    model: 'm',
+    created: 1,
+    includeUsage: true,
+    inputTokens: 1234,
+  });
+  actual.start();
+  actual.pushEvent({
+    type: 'message_start',
+    message: { usage: { input_tokens: 10, output_tokens: 1 } },
+  });
+  actual.pushEvent({
+    type: 'message_delta',
+    delta: { stop_reason: 'end_turn' },
+    usage: { output_tokens: 2 },
+  });
+  const actualUsage = parseOpenAiSse(actual.finish()).find((event) => event.usage)?.usage;
+  assert.equal(actualUsage.prompt_tokens, 10);
+  assert.equal(actualUsage.completion_tokens, 2);
+});
+
+test('AnthropicToOpenAiStream 的 error 事件输出 OpenAI 错误块并结束', () => {
+  const stream = new AnthropicToOpenAiStream({ model: 'm', created: 1 });
+  stream.start();
+  const out = stream.pushEvent({
+    type: 'error',
+    error: { type: 'api_error', message: '上游中断' },
+  });
+  assert.match(out, /"error":\{"message":"上游中断","type":"api_error"\}/);
+  assert.match(out, /data: \[DONE\]/);
+});
+
+test('openAiCompletionToSse 把非流式响应合成为标准 SSE', () => {
+  const out = openAiCompletionToSse({
+    id: 'chatcmpl-1',
+    created: 9,
+    model: 'm',
+    choices: [
+      {
+        message: {
+          role: 'assistant',
+          content: 'hi',
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'f', arguments: '{}' },
+            },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+  }, { includeUsage: true });
+
+  const events = parseOpenAiSse(out);
+  assert.equal(events.at(-1), '[DONE]');
+  const chunks = events.slice(0, -1);
+  assert.equal(chunks[0].choices[0].delta.role, 'assistant');
+  assert.equal(
+    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'hi')
+      .choices[0].delta.content,
+    'hi'
+  );
+  assert.equal(
+    chunks.find((chunk) => chunk.choices[0]?.delta?.tool_calls)
+      .choices[0].delta.tool_calls[0].function.name,
+    'f'
+  );
+  assert.equal(chunks.at(-2).choices[0].finish_reason, 'tool_calls');
+  assert.deepEqual(chunks.at(-1).usage, {
+    prompt_tokens: 2,
+    completion_tokens: 1,
+    total_tokens: 3,
+  });
 });

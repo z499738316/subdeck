@@ -2,13 +2,13 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、TVBox 源和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为四种类型：**订阅** 直接选择资源配置里的多条订阅并发布为公开订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**AI 模型**把多个单模型上游组合成可随机切换、轮询与故障转移的 Anthropic 网关。四种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
+聚合配置分为四种类型：**订阅** 直接选择资源配置里的多条订阅并发布为公开订阅链接，**代理规则**把本机多条规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**AI 模型**把多个单模型上游组合成可随机切换、轮询、只用第一个与故障转移的 Anthropic / OpenAI 双协议网关。四种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
 
-AI 网关可把 Claude Code 或 CC Switch 的 `ANTHROPIC_BASE_URL` 指向 Sub-Deck：入站固定使用 Anthropic Messages，上游可以是 Anthropic Messages 或 OpenAI Chat Completions，服务端自动完成协议转换、SSE 流式输出与工具调用映射。
+AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages 与 OpenAI Chat Completions，上游也可以是这两种协议之一，服务端自动完成双向协议转换、SSE 流式输出与工具调用映射。
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.10.5**。
+当前版本：**1.10.6**。
 
 ## 界面预览
 
@@ -31,7 +31,7 @@ AI 网关可把 Claude Code 或 CC Switch 的 `ANTHROPIC_BASE_URL` 指向 Sub-De
 ## 功能
 
 - **多类型资源**：代理规则（Nikki / mihomo rule-provider）、TVBox 源、AI 模型、通用文件，分别发布为 `.list`、`.json`、`.txt`；AI 模型只作为网关上游，不单独发布。
-- **AI 模型资源**：每个资源保存一个上游模型的协议、接口地址、模型名、鉴权方式与加密后的 API Key；支持 Anthropic Messages 与 OpenAI Chat Completions。编辑时可测试连接，API Key 只显示是否已配置。
+- **AI 模型资源**：每个资源保存一个上游模型的协议、接口地址、模型名、鉴权方式与加密后的 API Key；支持 Anthropic Messages 与 OpenAI Chat Completions。编辑时可测试连接，API Key 默认隐藏，点击眼睛图标可读取已保存的值。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。订阅卡片可以单独停用，停用后不参与任何订阅聚合。
 - **第三方链接导入与自动更新**：新建代理规则、TVBox 源或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，规则集支持逐行文本与 YAML `payload:`。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
@@ -42,7 +42,7 @@ AI 网关可把 Claude Code 或 CC Switch 的 `ANTHROPIC_BASE_URL` 指向 Sub-De
   - **订阅**：直接勾选资源配置里的订阅，发布为固定公开链接，支持多种客户端格式透传。
   - **代理规则**：合并本机多个代理规则资源，按 behavior 校验并精确去重，输出一条规则集。
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
-  - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 Anthropic 网关；支持随机切换、轮询、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
+  - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 AI 网关（Anthropic Messages + OpenAI Chat Completions）；支持随机切换、轮询、只用第一个、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/cc/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；侧栏进入独立对话页面，给出完整新内容并展示行级差异，确认后才写入编辑器。AI 助手使用「设置 → AI 助手」中单独保存的对话接口，与资源配置里的 AI 模型互不影响。
 - **订阅**：在「资源配置 → 订阅」中直接管理单条订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。聚合配置可以直接引用这些订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
@@ -281,7 +281,7 @@ https://subdeck.example.com/sub/<slug>?target=ClashMeta
 https://subdeck.example.com/sub/<slug>?target=Egern
 ```
 
-支持通用订阅、Stash、mihomo、Egern、Surfboard、Surge、Loon、sing-box 等目标格式；未识别的 `target` 返回 400。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
+支持 Sub-Store 当前全部 13 种目标格式：Plain JSON（`JSON`）、Stash、Clash.Meta / mihomo（`ClashMeta`）、Surfboard、Surge、SurgeMac、Loon、Egern、Shadowrocket、QX（`QuantumultX`）、sing-box、V2Ray、V2Ray URI（`URI`）；另外提供「通用订阅」使用 Sub-Store 默认输出。所有格式都会出现在「预览/复制订阅」面板中，并可勾选 `includeUnsupportedProxy`、`prettyYaml`、`noFlow` 参数。未识别的 `target` 返回 400。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
 
 注意：
 
@@ -381,13 +381,13 @@ https://subdeck.example.com/tvbox/<slug>.json
 
 #### 4.4 AI 模型聚合（AI 网关）
 
-AI 模型聚合把本机多个「AI 模型」资源组合成一个固定的 Anthropic Messages 网关，发布为：
+AI 模型聚合把本机多个「AI 模型」资源组合成一个兼容 Anthropic Messages 与 OpenAI Chat Completions 的网关，发布为：
 
 ```
 https://subdeck.example.com/cc/<slug>
 ```
 
-它适合让 Claude Code、CC Switch 或其他 Anthropic 客户端直接连接：客户端始终看到 Anthropic Messages 接口，具体请求由 Sub-Deck 随机或轮询选择上游；某个上游失败且仍有候选时自动切换。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
+它适合让 Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端直接连接：客户端可任选 Anthropic Messages 或 OpenAI Chat Completions 接口，具体请求由 Sub-Deck 按随机、轮询或「只用第一个」策略选择上游；某个上游失败且仍有候选时自动切换（「只用第一个」除外）。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
 
 **1. 准备模型资源**
 
@@ -408,10 +408,10 @@ https://subdeck.example.com/cc/<slug>
 
 新建聚合时选择「AI 模型」，然后：
 
-- 勾选参与切换的模型资源，至少选择一个。
-- 选择切换策略：**随机切换**每次请求随机打乱候选；**轮询**按聚合维护游标，在可用上游之间依次分配。
-- 决定是否开启**故障转移**：开启时按顺序尝试下一个上游，关闭时只尝试当前选中的一个，失败直接返回错误。
-- 网关协议固定为 Anthropic Messages（`/v1/messages`），不支持改成 OpenAI 入站。
+- 勾选聚合中的模型资源，至少选择一个；「已选顺序」决定轮询顺序，也可以用上移 / 下移调整。
+- 选择切换策略：**随机切换**每次请求随机打乱候选；**轮询**按聚合维护游标，在可用上游之间依次分配；**只用第一个**严格使用勾选顺序中的第一个可用模型，不轮询，也不会故障转移到其他模型。
+- 决定是否开启**故障转移**：开启时按顺序尝试下一个上游，关闭时只尝试当前选中的一个，失败直接返回错误；「只用第一个」策略下故障转移固定关闭。
+- 网关同时提供 Anthropic Messages（`/v1/messages`）与 OpenAI Chat Completions（`/v1/chat/completions`）入站，客户端可任选一种。
 - 访问密钥强制启用，创建时自动生成；它只用于客户端连接 Sub-Deck，与各上游的 API Key 相互独立。
 
 请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名。
@@ -420,9 +420,9 @@ https://subdeck.example.com/cc/<slug>
 
 - 停用的模型不会进入候选；未配置 API Key 的模型不会被选中。
 - 随机策略在每次请求时重新打乱候选；轮询策略按聚合轮转，重启进程后游标重置。
-- 上游返回错误或网络超时后，该模型会在短时间内冷却（429 为 30 秒，其他错误 10–15 秒），冷却中的模型排到候选末尾；本轮仍有其他可用上游时优先使用其他上游。
+- 上游返回错误或网络超时后，该模型会在短时间内冷却（429 为 30 秒，其他错误 10–15 秒），冷却中的模型排到候选末尾；本轮仍有其他可用上游时优先使用其他上游。例外：「只用第一个」始终请求第一个可用模型，即使它正在冷却也不会改投其他模型。
 - 故障转移发生在收到上游响应头之前。流式响应一旦开始向客户端输出，后续中断只会发送 SSE `error` 事件，无法再切换到其他上游。
-- 所有候选都失败时返回 Anthropic 错误格式：429 保留为 `rate_limit_error`，超时为 504，其余上游错误统一为 502；没有任何可用模型时返回 503。
+- 所有候选都失败时按入站协议返回错误：Anthropic 客户端收到 Anthropic 错误格式，OpenAI 客户端收到 `{"error":{"message":...}}`；429 保留为限流错误（Anthropic 为 `rate_limit_error`，OpenAI 也为 `rate_limit_error`），超时为 504，其余上游错误统一为 502；没有任何可用模型时返回 503。
 - 上游错误体、流式 `error` 事件中的 API Key、Bearer 凭据与上游地址都会被脱敏后再返回给客户端。
 - 上游的重定向不会被自动跟随，避免 API Key 被带到其他地址。
 
@@ -439,7 +439,17 @@ export ANTHROPIC_AUTH_TOKEN="<AI 聚合的访问密钥>"
 
 CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https://subdeck.example.com/cc/<slug>`，Token 填聚合访问密钥即可。若客户端允许填写模型，填资源中配置的模型名或任意占位名都可以，服务端会覆盖。
 
-聚合卡片的链接按钮会打开「AI 网关接入信息」，其中包含可直接复制的环境变量、`export` 命令、`curl` 示例和参与切换的模型列表。
+OpenAI 兼容客户端把 Base URL 填为 `https://subdeck.example.com/cc/<slug>/v1`，API Key 填聚合访问密钥：
+
+```bash
+export OPENAI_BASE_URL="https://subdeck.example.com/cc/<slug>/v1"
+export OPENAI_API_KEY="<AI 聚合的访问密钥>"
+export OPENAI_MODEL="<模型名或占位名>"
+```
+
+OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调用、流式增量转换为所选上游的协议，再把结果转换回 OpenAI 格式。`/v1/models` 返回同时包含 Anthropic 与 OpenAI 字段的混合格式，两种客户端都能识别。
+
+聚合卡片的链接按钮会打开「AI 网关接入信息」，其中包含可直接复制的 Anthropic / OpenAI 环境变量、`export` 命令、`curl` 示例和模型顺序列表。
 
 **5. 网关端点**
 
@@ -447,8 +457,9 @@ CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https:/
 | --- | --- | --- |
 | `/cc/<slug>` | GET | 网关信息：策略、故障转移、模型列表与端点（需要访问密钥） |
 | `/cc/<slug>/v1/messages` | POST | Anthropic Messages，支持流式与非流式、工具调用、图片 |
+| `/cc/<slug>/v1/chat/completions` | POST | OpenAI Chat Completions，支持流式与非流式、工具调用、图片 |
 | `/cc/<slug>/v1/messages/count_tokens` | POST | 本地估算 `input_tokens`，不请求上游 |
-| `/cc/<slug>/v1/models` | GET | 当前启用的模型名列表 |
+| `/cc/<slug>/v1/models` | GET | 当前启用的模型名列表（Anthropic / OpenAI 混合格式） |
 
 所有端点都需要有效的聚合访问密钥；聚合停用或不存在时返回 404。网关支持 CORS 与浏览器预检，请求体上限 32 MB，非流式上游响应限制为 32 MB。
 
@@ -456,6 +467,8 @@ CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https:/
 
 - Anthropic 上游：除模型名外，请求基本原样转发，并透传有效的 `anthropic-version` 与 `anthropic-beta` 请求头；SSE 直接透传。
 - OpenAI 上游：系统提示、文本、图片、`tool_use` / `tool_result`、工具定义与工具选择会转换为 Chat Completions 格式；响应与流式增量再转换回 Anthropic Messages，包括 `stop_reason` 与 usage。
+- OpenAI 入站 → Anthropic 上游：system / developer、user、assistant、tool 消息，文本与图片、工具定义与工具选择、采样参数会转换为 Messages 格式；响应与 SSE 再转换回 OpenAI 格式。
+- OpenAI 入站 → OpenAI 上游：请求与响应基本透传，流式输出保持 OpenAI SSE；错误块中的密钥与上游地址会被清理。
 - 不支持转换的内容会被忽略，例如 Anthropic 的 `thinking` / `redacted_thinking` 块、没有 `input_schema` 的服务端工具，以及 `document` / `search_result` 内容块。
 - `count_tokens` 是本地字符估算，不是上游的精确 tokenizer；需要精确计费时请以服务商返回的 usage 为准。
 
@@ -604,7 +617,7 @@ docker compose up -d
 - 内置转换核心只监听 `127.0.0.1`，不发布额外端口；对外只暴露经过 Sub-Deck 登录校验的 `8787` 端口。
 - 订阅聚合的公开链接会包含节点信息，未启用 token 时任何知道链接的人都能读取。
 - AI 网关地址必须同时提供聚合访问密钥；密钥泄漏意味着他人可以消耗所勾选模型的上游额度。当前没有按调用方限速或额度控制，请妥善保管并定期更换。
-- AI 模型的上游 API Key 使用 AES-256-GCM 加密保存，管理接口只返回是否已配置，不会返回明文或掩码；拥有数据目录读取权限的人仍可解密，请限制目录权限。
+- AI 模型的上游 API Key 使用 AES-256-GCM 加密保存；资源列表和常规详情只返回是否已配置。编辑页点击眼睛时，会通过需要管理员登录的 `/api/resources/<id>/ai-key` 接口读取明文，响应使用 `Cache-Control: no-store`；公开链接与网关不会返回密钥。拥有数据目录读取权限的人仍可解密，请限制目录权限。
 - 每次访问 AI 上游都会重新校验地址并阻止本机 / 内网地址；只有显式开启「允许本机 / 局域网」的资源才可访问私网。上游请求不会自动跟随重定向，避免密钥被转发到其他地址。
 - 网关只记录通用错误信息，不会把上游 API Key、请求体、提示词或带鉴权的完整上游 URL 写入日志；反向代理与上游服务商仍可能记录请求，请按其隐私政策使用。
 - 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。
@@ -618,7 +631,7 @@ docker compose up -d
 ├── server.js              # HTTP 服务、路由、公开资源与聚合端点
 ├── src/
 │   ├── aggregates.js      # 四种聚合：校验、公开路径、规则生成与格式透传
-│   ├── ai-gateway.js      # AI 网关：候选排序、轮询 / 随机、冷却、故障转移与端点
+│   ├── ai-gateway.js      # AI 网关：候选排序、轮询 / 随机 / 只用第一个、冷却、故障转移与端点
 │   ├── ai-protocol.js     # Anthropic / OpenAI 协议转换、SSE 与 token 估算
 │   ├── ai.js              # AI 助手对话、JSON 协议解析
 │   ├── auth.js            # 会话、登录限速、管理员密码
@@ -661,12 +674,13 @@ docker compose up -d
 | `/raw/<slug>.txt` | 通用文本 |
 | `/cc/<slug>` | AI 网关信息（需聚合访问密钥） |
 | `/cc/<slug>/v1/messages` | AI 网关的 Anthropic Messages 接口，支持 SSE 流式 |
+| `/cc/<slug>/v1/chat/completions` | AI 网关的 OpenAI Chat Completions 接口，支持 SSE 流式 |
 | `/cc/<slug>/v1/messages/count_tokens` | AI 网关的本地 token 估算 |
-| `/cc/<slug>/v1/models` | AI 网关当前启用的模型列表 |
+| `/cc/<slug>/v1/models` | AI 网关当前启用的模型列表（Anthropic / OpenAI 混合格式） |
 
 仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。AI 网关额外接受 `x-api-key` 与 `Authorization: Bearer`，且所有 `/cc/` 端点都必须提供聚合访问密钥。
 
-规则、TVBox、订阅与通用文本公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，错误统一为 Anthropic JSON 错误格式。
+规则、TVBox、订阅与通用文本公开端点支持 ETag / 304 与 CORS；代理规则聚合和 TVBox 聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，错误格式随入站协议：Anthropic 路径返回 Anthropic JSON 错误，OpenAI 路径返回 `{"error":{...}}`。
 
 TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；`?format=single` 的输出带 `X-SubDeck-Mode: tvbox-single`、`X-SubDeck-Sites` 与 `X-SubDeck-Lives`。有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。代理规则聚合会带 `X-SubDeck-Mode: rules-aggregate`、规则数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
 
@@ -680,10 +694,11 @@ TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `
 - TVBox 聚合只勾选本机 TVBox 源，输出 `{"urls":[...]}` 多仓索引；多仓型资源会展开为其中的单资源，单配置资源使用自身公开链接。聚合不下载、不合并线路，缓存时间可设为 30–86400 秒。影视仓直接使用 `.json` 多仓地址；只认单配置的旧客户端可改用 `?format=single` 的兼容单仓输出。
 - TVBox 多仓子资源由客户端拉取；Sub-Deck 只负责生成索引与解析相对地址，不检查子资源或 jar 是否仍可访问，来源站失效时客户端会加载失败。
 - TVBox 源资源可以是单配置或 `{"urls":[...]}` 多仓索引；多仓中的子地址支持相对路径，保存或导入时按来源链接解析为绝对地址。
-- AI 网关入站固定为 Anthropic Messages（`/v1/messages`），不支持 OpenAI Responses API、Codex 或其他入站协议；OpenAI 协议仅作为上游转换使用。
+- AI 网关入站支持 Anthropic Messages（`/v1/messages`）与 OpenAI Chat Completions（`/v1/chat/completions`），不支持 OpenAI Responses API、Codex 等其他入站协议；OpenAI 协议也可以作为上游使用。
 - 每个 AI 模型资源只对应一个上游模型，网关会用资源中的模型名覆盖客户端请求；暂不支持一个资源内映射多个模型或按客户端模型名路由。
-- AI 网关的故障转移只发生在收到上游响应头之前；流式输出开始后中断不会自动切换。冷却与轮询游标保存在进程内存中，重启后清空。
+- AI 网关的故障转移只发生在收到上游响应头之前；流式输出开始后中断不会自动切换。「只用第一个」策略不会故障转移。冷却与轮询游标保存在进程内存中，重启后清空。
 - `count_tokens` 使用本地字符估算，不调用上游 tokenizer，结果可能与服务商计费值不同。
+- OpenAI 入站转换同样会忽略无法映射的 Anthropic 专有块；OpenAI 的 `response_format`、`tool_choice`、stop 与并行工具调用设置会尽可能映射，未识别字段会被忽略。
 - OpenAI 上游转换会忽略 Anthropic 的 `thinking`、`redacted_thinking`、缺少 `input_schema` 的服务端工具以及 `document` / `search_result` 内容块；提示缓存等 Anthropic 专有能力不会转换。
 - AI 网关请求体与非流式上游响应各限制为 32 MB；流式响应按上游持续输出，不设总量上限；反向代理的请求体上限需要不小于 32 MB。
 - 第三方来源默认每 6 小时自动检查一次，最短 5 分钟、最长 30 天；后台同步只在实例运行期间执行，容器停止期间不会拉取。来源站长期不可用时保留最后一次成功内容。

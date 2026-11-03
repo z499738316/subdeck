@@ -119,6 +119,7 @@ const AI_AUTH_UI = {
 const AI_STRATEGY_UI = {
   random: '随机切换',
   round_robin: '轮询',
+  first: '只用第一个',
 };
 
 const PUBLIC_PATH = {
@@ -196,7 +197,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.10.5';
+let version = '1.10.6';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -352,7 +353,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.10.5' };
+    state.me = { authenticated: false, initialized: true, version: '1.10.6' };
   }
   version = state.me.version || version;
 
@@ -2422,7 +2423,7 @@ async function renderAiModelEditor(page, initialResource) {
                     )
                     .join('')}
                 </select>
-                <small>入站固定为 Anthropic Messages，这里选择上游实际协议。</small>
+                <small>客户端可使用 Anthropic Messages 或 OpenAI Chat Completions；这里选择上游实际协议。</small>
               </label>
               <label class="field">
                 <span>模型名称</span>
@@ -2489,7 +2490,7 @@ async function renderAiModelEditor(page, initialResource) {
               <span>启用并允许 AI 聚合使用</span>
             </label>
             <div class="ai-editor-notes">
-              <span>${icon('key', 13)}API Key 只保存在服务端，前端仅能看到是否已配置。</span>
+              <span>${icon('key', 13)}API Key 默认只显示是否已配置；点击眼睛图标可读取已保存的密钥。</span>
               <span>${icon('globe', 13)}默认阻止本机、局域网和解析到私网的地址，避免 SSRF。</span>
               <span>${icon('refresh', 13)}同一聚合内的故障转移会根据 429 / 5xx / 网络错误自动冷却上游。</span>
             </div>
@@ -2522,6 +2523,17 @@ async function renderAiModelEditor(page, initialResource) {
   const testResult = page.querySelector('#ai-test-result');
   const testBtn = page.querySelector('#ai-test');
 
+  // 小眼睛读取的是已保存的密钥；把它和用户新输入的密钥区分开，
+  // 避免“查看”本身把表单标记为已修改或把旧密钥重新提交。
+  let revealedSavedKey = '';
+  // 保存成功会改变服务端密钥；之前发出的“查看密钥”响应回来时必须丢弃。
+  let keyRevealVersion = 0;
+  const resetKeyVisibility = () => {
+    revealedSavedKey = '';
+    keyInput.type = 'password';
+    keyToggle.innerHTML = icon('eye', 15);
+  };
+
   const collectAi = () => {
     const auth = authSelect.value;
     const keyValue = auth === 'none' ? '' : keyInput.value.trim();
@@ -2530,7 +2542,7 @@ async function renderAiModelEditor(page, initialResource) {
       baseUrl: baseUrlInput.value.trim(),
       model: modelInput.value.trim(),
       auth,
-      apiKey: keyValue || undefined,
+      apiKey: keyValue && keyValue !== revealedSavedKey ? keyValue : undefined,
       allowPrivate: allowPrivateInput.checked,
       clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && auth === 'none'),
     };
@@ -2548,7 +2560,8 @@ async function renderAiModelEditor(page, initialResource) {
   let savedSnapshot = JSON.stringify(collect());
   const isDirty = () => {
     if (saving) return false;
-    if (keyInput.value.trim()) return true;
+    const keyValue = keyInput.value.trim();
+    if (keyValue && keyValue !== revealedSavedKey) return true;
     return JSON.stringify(collect()) !== savedSnapshot;
   };
 
@@ -2562,12 +2575,16 @@ async function renderAiModelEditor(page, initialResource) {
     clearKeyInput.disabled = !isNone;
     if (!isNone) clearKeyInput.checked = false;
     keyInput.disabled = isNone;
-    if (isNone) keyInput.value = '';
+    keyToggle.disabled = isNone;
+    if (isNone) {
+      keyInput.value = '';
+      resetKeyVisibility();
+    }
     clearRow.hidden = !resource.ai?.hasKey;
     keyHint.textContent = isNone
       ? '当前选择「不鉴权」，不会向上游发送密钥。'
       : resource.ai?.hasKey
-        ? '密钥已加密保存；留空保存不会覆盖现有密钥。'
+        ? '密钥已加密保存；点击眼睛可查看；留空保存不会覆盖现有密钥。'
         : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。';
   };
 
@@ -2587,10 +2604,54 @@ async function renderAiModelEditor(page, initialResource) {
     syncAuthUi();
     updateSaveUi();
   });
-  keyToggle.addEventListener('click', () => {
-    const show = keyInput.type === 'password';
-    keyInput.type = show ? 'text' : 'password';
-    keyToggle.innerHTML = icon(show ? 'eyeOff' : 'eye', 15);
+  keyToggle.addEventListener('click', async () => {
+    if (keyInput.type === 'text') {
+      keyInput.type = 'password';
+      if (revealedSavedKey && keyInput.value === revealedSavedKey) {
+        keyInput.value = '';
+        revealedSavedKey = '';
+      }
+      keyToggle.innerHTML = icon('eye', 15);
+      updateSaveUi();
+      return;
+    }
+
+    // 输入框为空但已保存密钥时，小眼睛直接读取并显示已保存的密钥。
+    if (!keyInput.value.trim() && authSelect.value !== 'none' && resource.ai?.hasKey) {
+      keyToggle.disabled = true;
+      const authAtClick = authSelect.value;
+      const clearAtClick = clearKeyInput.checked;
+      const versionAtClick = keyRevealVersion;
+      const stateChanged = () =>
+        !keyInput.isConnected ||
+        keyRevealVersion !== versionAtClick ||
+        authSelect.value !== authAtClick ||
+        authSelect.value === 'none' ||
+        Boolean(keyInput.value.trim()) ||
+        clearKeyInput.checked !== clearAtClick;
+      try {
+        const { apiKey } = await api.resourceAiKey(resource.id);
+        // 请求返回前用户可能切换鉴权、输入新密钥或关闭弹窗；状态变了就丢弃这次结果。
+        if (stateChanged()) return;
+        if (!apiKey) {
+          toast('尚未配置 API Key', 'warn');
+          return;
+        }
+        revealedSavedKey = apiKey;
+        keyInput.value = apiKey;
+      } catch (err) {
+        if (err.status === 401) return handleSessionExpired();
+        if (stateChanged()) return;
+        toast(err.message || '无法读取密钥', 'error');
+        return;
+      } finally {
+        keyToggle.disabled = authSelect.value === 'none';
+      }
+    }
+
+    keyInput.type = 'text';
+    keyToggle.innerHTML = icon('eyeOff', 15);
+    updateSaveUi();
   });
   [nameInput, modelInput, baseUrlInput, keyInput, descriptionInput, enabledInput, allowPrivateInput, clearKeyInput].forEach(
     (input) => {
@@ -2651,8 +2712,10 @@ async function renderAiModelEditor(page, initialResource) {
           resource = result.resource;
           revision = resource.revision;
           ai = resource.ai || {};
+          keyRevealVersion += 1;
           keyInput.value = '';
           clearKeyInput.checked = false;
+          resetKeyVisibility();
           syncAuthUi();
           savedSnapshot = JSON.stringify(collect());
           page.querySelector('#ai-title').textContent = resource.name;
@@ -2948,7 +3011,7 @@ function openAggregateFormats(aggregate) {
 
   const modal = mountModal({
     title: '预览/复制订阅',
-    subtitle: '选择客户端格式并复制对应链接。',
+    subtitle: `Sub-Store 全部 ${formats.length} 种输出格式，选择客户端后复制对应链接。`,
     width: 620,
     bodyHtml: `
       <p class="modal-text">所有格式均由订阅引擎原样输出，Sub-Deck 不额外添加规则或代理组。${
@@ -3093,8 +3156,15 @@ function openAiGatewayInfo(aggregate) {
     .filter((item) => item && item.kind === 'ai_model');
   const firstEnabled = models.find((item) => item.enabled);
   const defaultModel = firstEnabled?.ai?.model || models[0]?.ai?.model || 'claude-sonnet-5';
-  const strategy = aggregate.config?.strategy === 'round_robin' ? 'round_robin' : 'random';
-  const failover = aggregate.config?.failover !== false;
+  const strategy = ['round_robin', 'first'].includes(aggregate.config?.strategy)
+    ? aggregate.config.strategy
+    : 'random';
+  const failover = strategy === 'first' ? false : aggregate.config?.failover !== false;
+  const subtitle =
+    strategy === 'first'
+      ? 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入；当前「只用第一个」，请求只发送给顺序中的第 1 个可用模型。'
+      : 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入，由 Sub-Deck 负责切换上游。';
+  const modelTitle = strategy === 'first' ? '模型顺序（只使用第 1 个）' : '参与切换的模型';
   const envJson = JSON.stringify(
     {
       env: {
@@ -3118,6 +3188,24 @@ function openAiGatewayInfo(aggregate) {
     '  -H "anthropic-version: 2023-06-01" \\',
     `  -d '{"model":"${defaultModel}","max_tokens":64,"messages":[{"role":"user","content":"ping"}]}'`,
   ].join('\n');
+  const openaiBase = `${gatewayUrl}/v1`;
+  const openaiEnvJson = JSON.stringify(
+    {
+      env: {
+        OPENAI_BASE_URL: openaiBase,
+        OPENAI_API_KEY: token,
+        OPENAI_MODEL: defaultModel,
+      },
+    },
+    null,
+    2
+  );
+  const openaiCurl = [
+    `curl ${openaiBase}/chat/completions \\`,
+    '  -H "content-type: application/json" \\',
+    `  -H "authorization: Bearer ${token}" \\`,
+    `  -d '{"model":"${defaultModel}","max_tokens":64,"messages":[{"role":"user","content":"ping"}]}'`,
+  ].join('\n');
   const modelRows = models.length
     ? models
         .map(
@@ -3137,13 +3225,19 @@ function openAiGatewayInfo(aggregate) {
 
   const modal = mountModal({
     title: 'AI 网关接入信息',
-    subtitle: '把 Claude Code 或 CC Switch 的 Base URL 指向这里，由 Sub-Deck 负责切换上游。',
+    subtitle,
     width: 820,
     bodyHtml: `
       <div class="ai-gateway-state">
         <span class="status-pill ${aggregate.enabled ? 'on' : 'warn'}">${aggregate.enabled ? '网关已发布' : '网关已停用'}</span>
         <span class="mini-badge">${icon('refresh', 12)}${AI_STRATEGY_UI[strategy]}</span>
-        <span class="mini-badge">${icon('shield', 12)}${failover ? '故障转移已开启' : '故障转移已关闭'}</span>
+        <span class="mini-badge">${icon('shield', 12)}${
+          strategy === 'first'
+            ? '不会切换'
+            : failover
+              ? '故障转移已开启'
+              : '故障转移已关闭'
+        }</span>
         <span class="mini-badge">${models.length} 个模型</span>
       </div>
       ${
@@ -3151,6 +3245,7 @@ function openAiGatewayInfo(aggregate) {
           ? ''
           : '<p class="modal-note warn-note">聚合当前已停用，网关地址会返回 404。启用后才能接入。</p>'
       }
+      <p class="modal-note">网关同时兼容两种入站协议：Anthropic Messages（<code>/v1/messages</code>）与 OpenAI Chat Completions（<code>/v1/chat/completions</code>）。上游是另一种协议时由服务端自动转换。</p>
       <div class="ai-gateway-config">
         <div class="ai-gateway-config-head">
           <strong>Claude Code 环境变量</strong>
@@ -3167,22 +3262,37 @@ function openAiGatewayInfo(aggregate) {
       </div>
       <div class="ai-gateway-config">
         <div class="ai-gateway-config-head">
-          <strong>curl 测试</strong>
+          <strong>Anthropic curl 测试</strong>
           <button type="button" class="btn small ghost" data-copy-curl>${icon('copy', 14)}复制命令</button>
         </div>
         <pre class="code-block">${escapeHtml(curlExample)}</pre>
       </div>
+      <div class="ai-gateway-config">
+        <div class="ai-gateway-config-head">
+          <strong>OpenAI 兼容客户端环境变量</strong>
+          <button type="button" class="btn small ghost" data-copy-openai-env>${icon('copy', 14)}复制 JSON</button>
+        </div>
+        <pre class="code-block">${escapeHtml(openaiEnvJson)}</pre>
+      </div>
+      <div class="ai-gateway-config">
+        <div class="ai-gateway-config-head">
+          <strong>OpenAI curl 测试</strong>
+          <button type="button" class="btn small ghost" data-copy-openai-curl>${icon('copy', 14)}复制命令</button>
+        </div>
+        <pre class="code-block">${escapeHtml(openaiCurl)}</pre>
+      </div>
       <div class="ai-gateway-models">
-        <div class="ai-gateway-config-head"><strong>参与切换的模型</strong></div>
+        <div class="ai-gateway-config-head"><strong>${modelTitle}</strong></div>
         ${modelRows}
       </div>
-      <p class="modal-note">CC Switch 中新增 Claude 供应商时，Base URL 填 <code>${escapeHtml(
+      <p class="modal-note">Anthropic 客户端（Claude Code / CC Switch）：Base URL 填 <code>${escapeHtml(
         gatewayUrl
-      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(
-        defaultModel
-      )}</code>。网关入站固定为 Anthropic Messages，OpenAI 上游会自动转换。</p>
+      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>
+      <p class="modal-note">OpenAI 客户端（OpenAI SDK、Cherry Studio、LobeChat 等）：Base URL 填 <code>${escapeHtml(
+        openaiBase
+      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>
       <p class="modal-note">访问密钥等同于调用额度，请当作密码保管。公开链接不要带 <code>?token=</code> 直接分享。</p>`,
-    footerHtml: `<button type="button" class="btn ghost" data-copy-url>${icon('copy', 15)}复制 Base URL</button><span class="foot-spacer"></span><button type="button" class="btn primary" data-close>关闭</button>`,
+    footerHtml: `<span class="modal-foot-actions"><button type="button" class="btn ghost" data-copy-anthropic-url>${icon('copy', 15)}复制 Anthropic 地址</button><button type="button" class="btn ghost" data-copy-openai-url>${icon('copy', 15)}复制 OpenAI 地址</button></span><span class="foot-spacer"></span><button type="button" class="btn primary" data-close>关闭</button>`,
   });
 
   const copy = async (text, label) => {
@@ -3192,7 +3302,18 @@ function openAiGatewayInfo(aggregate) {
   modal.bodyEl.querySelector('[data-copy-env]').addEventListener('click', () => copy(envJson, '环境变量'));
   modal.bodyEl.querySelector('[data-copy-shell]').addEventListener('click', () => copy(envShell, 'Shell 命令'));
   modal.bodyEl.querySelector('[data-copy-curl]').addEventListener('click', () => copy(curlExample, 'curl 命令'));
-  modal.footerEl.querySelector('[data-copy-url]').addEventListener('click', () => copy(gatewayUrl, 'Base URL'));
+  modal.bodyEl
+    .querySelector('[data-copy-openai-env]')
+    .addEventListener('click', () => copy(openaiEnvJson, 'OpenAI 环境变量'));
+  modal.bodyEl
+    .querySelector('[data-copy-openai-curl]')
+    .addEventListener('click', () => copy(openaiCurl, 'OpenAI curl 命令'));
+  modal.footerEl
+    .querySelector('[data-copy-anthropic-url]')
+    .addEventListener('click', () => copy(gatewayUrl, 'Anthropic Base URL'));
+  modal.footerEl
+    .querySelector('[data-copy-openai-url]')
+    .addEventListener('click', () => copy(openaiBase, 'OpenAI Base URL'));
   modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
   registerCleanup(() => modal.close());
 }
@@ -3222,7 +3343,11 @@ function aggregateMetaHtml(aggregate) {
   } else if (aggregate.kind === 'ai') {
     items.push([icon('sparkles', 13), `${stats.readyModels || 0}/${stats.models || 0} 个模型可用`]);
     items.push([icon('refresh', 13), AI_STRATEGY_UI[stats.strategy] || '随机切换']);
-    if (stats.failover) items.push([icon('shield', 13), '故障转移']);
+    if (stats.strategy === 'first') {
+      items.push([icon('shield', 13), '不会切换']);
+    } else if (stats.failover) {
+      items.push([icon('shield', 13), '故障转移']);
+    }
   } else if (aggregate.kind === 'tvbox') {
     items.push([
       icon('database', 13),
@@ -3271,15 +3396,17 @@ function aggregateCardHtml(aggregate) {
       <div class="card-path">${escapeHtml(aggregatePath(aggregate))}</div>
       <div class="agg-card-meta">${aggregateMetaHtml(aggregate)}</div>
       <div class="card-foot">
-        <button type="button" class="status-btn ${aggregate.enabled ? '' : 'off'}" data-toggle-aggregate="${aggregate.id}" title="${aggregate.enabled ? '点击停用，停用后公开链接返回 404' : '点击启用'}">
-          <i></i>${aggregate.enabled ? '已发布' : '已停用'}
-        </button>
-        <span class="card-badges">
-          ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
-          ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
-          <span class="card-meta" title="${escapeHtml(timeAgo(aggregate.updatedAt))}更新">${formatDateTime(aggregate.updatedAt)} 更新</span>
+        <div class="card-foot-row">
+          <button type="button" class="status-btn ${aggregate.enabled ? '' : 'off'}" data-toggle-aggregate="${aggregate.id}" title="${aggregate.enabled ? '点击停用，停用后公开链接返回 404' : '点击启用'}">
+            <i></i>${aggregate.enabled ? '已发布' : '已停用'}
+          </button>
+          <span class="card-badges">
+            ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
+            ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
+          </span>
           <span class="card-edit">配置 ${icon('arrowRight', 13)}</span>
-        </span>
+        </div>
+        <span class="card-meta" title="${escapeHtml(timeAgo(aggregate.updatedAt))}更新">${formatDateTime(aggregate.updatedAt)} 更新</span>
       </div>
     </article>`;
 }
@@ -3544,8 +3671,8 @@ function openAggregateModal(existing, overview) {
         ? existing.config.modelIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
         : []
     ),
-    strategy: existing?.kind === 'ai' && existing.config?.strategy === 'round_robin'
-      ? 'round_robin'
+    strategy: ['round_robin', 'first'].includes(existing?.kind === 'ai' ? existing.config?.strategy : '')
+      ? existing.config.strategy
       : 'random',
     failover: existing?.kind === 'ai' ? existing.config?.failover !== false : true,
   };
@@ -3913,9 +4040,9 @@ function openAggregateModal(existing, overview) {
 
   const renderAiFields = () => {
     const resources = state.resources.filter((item) => item.kind === 'ai_model');
-    const validIds = new Set(resources.map((item) => item.id));
+    const resourceById = new Map(resources.map((item) => [item.id, item]));
     for (const id of [...aiConfig.modelIds]) {
-      if (!validIds.has(id)) aiConfig.modelIds.delete(id);
+      if (!resourceById.has(id)) aiConfig.modelIds.delete(id);
     }
     const rows = resources.length
       ? resources
@@ -3939,6 +4066,34 @@ function openAggregateModal(existing, overview) {
           .join('')
       : '<p class="agg-empty-note">还没有 AI 模型资源。请先在「资源配置 → AI 模型」中添加上游模型。</p>';
 
+    const orderHtml = () => {
+      const ids = [...aiConfig.modelIds].filter((id) => resourceById.has(id));
+      if (!ids.length) {
+        return '<p class="agg-empty-note">还没有选择模型。在下方勾选后，这里会显示可调整的切换顺序。</p>';
+      }
+      return ids
+        .map((id, index) => {
+          const item = resourceById.get(id);
+          const protocol = AI_PROTOCOL_UI[item.ai?.protocol]?.short || 'Anthropic';
+          const ready = item.ai?.hasKey || item.ai?.auth === 'none';
+          const warn = !item.enabled ? '已停用' : ready ? '' : '缺少密钥';
+          return `<div class="agg-ai-order-row ${item.enabled ? '' : 'is-off'} ${warn && item.enabled ? 'is-warn' : ''}" data-ai-order-row="${id}">
+            <span class="agg-ai-order-index">${index + 1}</span>
+            <span class="agg-ai-order-main">
+              <span class="agg-ai-order-name">${escapeHtml(item.name)}</span>
+              <span class="agg-ai-order-meta">${escapeHtml(protocol)} · ${escapeHtml(item.ai?.model || '未填写模型')}${
+                warn ? ` · ${warn}` : ''
+              }</span>
+            </span>
+            <span class="agg-ai-order-actions">
+              <button type="button" class="icon-btn agg-ai-order-btn" data-ai-move="up" data-ai-order-id="${id}" title="上移" aria-label="上移 ${escapeHtml(item.name)}" ${index === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
+              <button type="button" class="icon-btn agg-ai-order-btn" data-ai-move="down" data-ai-order-id="${id}" title="下移" aria-label="下移 ${escapeHtml(item.name)}" ${index === ids.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
+            </span>
+          </div>`;
+        })
+        .join('');
+    };
+
     kindBody.innerHTML = `
       <div class="form-grid">
         <label class="field">
@@ -3946,46 +4101,84 @@ function openAggregateModal(existing, overview) {
           <select id="agg-ai-strategy">
             <option value="random" ${aiConfig.strategy === 'random' ? 'selected' : ''}>随机切换</option>
             <option value="round_robin" ${aiConfig.strategy === 'round_robin' ? 'selected' : ''}>轮询</option>
+            <option value="first" ${aiConfig.strategy === 'first' ? 'selected' : ''}>只用第一个</option>
           </select>
-          <small>随机切换适合分散额度；轮询按固定顺序依次使用。</small>
+          <small id="agg-ai-strategy-hint"></small>
         </label>
         <label class="field">
           <span>网关协议</span>
-          <input value="Anthropic Messages（固定）" disabled>
-          <small>客户端统一使用 /v1/messages，OpenAI 上游由服务端转换。</small>
+          <input value="Anthropic Messages + OpenAI Chat Completions" disabled>
+          <small>Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions。</small>
         </label>
+      </div>
+      <div class="agg-rules-box agg-ai-order-box">
+        <div class="agg-rules-head">
+          <div><strong>已选顺序</strong><p>轮询会按这里的顺序切换；「只用第一个」只使用第 1 个可用模型。</p></div>
+        </div>
+        <div class="agg-ai-order" id="agg-ai-order">${orderHtml()}</div>
       </div>
       <div class="agg-rules-box">
         <div class="agg-rules-head">
-          <div><strong>AI 模型</strong><p>勾选要参与切换的上游；停用的资源会保留勾选，但不会参与请求。</p></div>
+          <div><strong>AI 模型</strong><p>勾选聚合中的上游模型；「已选顺序」决定请求顺序；停用的资源会保留勾选，但不会参与请求。</p></div>
           <button type="button" class="btn small ghost" id="agg-ai-select-enabled">全选已启用</button>
         </div>
         <div class="agg-rules-list" id="agg-ai-list">${rows}</div>
       </div>
-      <label class="switch-row">
+      <label class="switch-row" id="agg-ai-failover-row">
         <input type="checkbox" id="agg-ai-failover" ${aiConfig.failover ? 'checked' : ''}>
         <span>上游失败时自动切换下一个模型（故障转移）</span>
       </label>
-      <p class="modal-note">已选 <strong id="agg-ai-count">${aiConfig.modelIds.size}</strong> 个模型。请求会按策略选择一个上游；遇到 429、5xx 或网络错误时自动尝试下一个，并短暂冷却失败的上游。</p>`;
+      <p class="modal-note" id="agg-ai-note"></p>`;
 
     const listEl = kindBody.querySelector('#agg-ai-list');
-    const countEl = kindBody.querySelector('#agg-ai-count');
+    const orderEl = kindBody.querySelector('#agg-ai-order');
     const strategySelect = kindBody.querySelector('#agg-ai-strategy');
+    const strategyHint = kindBody.querySelector('#agg-ai-strategy-hint');
     const failoverInput = kindBody.querySelector('#agg-ai-failover');
+    const noteEl = kindBody.querySelector('#agg-ai-note');
 
-    const refreshCount = () => {
-      countEl.textContent = String(aiConfig.modelIds.size);
+    const updateStrategyUi = () => {
+      if (aiConfig.strategy === 'first') {
+        // first 在请求路径上固定关闭故障转移，这里同步归一化，避免保存出误导配置。
+        aiConfig.failover = false;
+        failoverInput.checked = false;
+        failoverInput.disabled = true;
+        strategyHint.textContent = '只用已选顺序中的第 1 个可用模型，不会轮询或切换。';
+      } else if (aiConfig.strategy === 'round_robin') {
+        strategyHint.textContent = '按「已选顺序」依次轮询，到达末尾后回到第一个。';
+        failoverInput.disabled = false;
+      } else {
+        strategyHint.textContent = '每次请求随机选择一个模型，适合分散额度。';
+        failoverInput.disabled = false;
+      }
+      const count = aiConfig.modelIds.size;
+      if (aiConfig.strategy === 'first') {
+        noteEl.innerHTML = `已选 <strong>${count}</strong> 个模型。当前「只用第一个」：请求只会发送给顺序中的第 1 个可用模型，失败时也不会切换到其他模型。`;
+      } else {
+        noteEl.innerHTML = `已选 <strong>${count}</strong> 个模型。请求会按策略选择一个上游；${
+          aiConfig.failover ? '遇到 429、5xx 或网络错误时自动尝试下一个，并短暂冷却失败的上游。' : '故障转移已关闭，失败时直接返回错误。'
+        }`;
+      }
+    };
+
+    const refreshUi = () => {
       kindBody.querySelectorAll('[data-ai-row]').forEach((row) => {
         const checked = Boolean(row.querySelector('input')?.checked);
         row.classList.toggle('selected', checked);
       });
+      orderEl.innerHTML = orderHtml();
+      updateStrategyUi();
     };
 
     strategySelect.addEventListener('change', () => {
-      aiConfig.strategy = strategySelect.value === 'round_robin' ? 'round_robin' : 'random';
+      aiConfig.strategy = ['round_robin', 'first'].includes(strategySelect.value)
+        ? strategySelect.value
+        : 'random';
+      updateStrategyUi();
     });
     failoverInput.addEventListener('change', () => {
       aiConfig.failover = failoverInput.checked;
+      updateStrategyUi();
     });
     listEl.addEventListener('change', (event) => {
       const checkbox = event.target.closest('[data-ai-id]');
@@ -3993,7 +4186,19 @@ function openAggregateModal(existing, overview) {
       const id = Number(checkbox.dataset.aiId);
       if (checkbox.checked) aiConfig.modelIds.add(id);
       else aiConfig.modelIds.delete(id);
-      refreshCount();
+      refreshUi();
+    });
+    orderEl.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-ai-move]');
+      if (!button || button.disabled) return;
+      const ids = [...aiConfig.modelIds];
+      const id = Number(button.dataset.aiOrderId);
+      const index = ids.indexOf(id);
+      const target = button.dataset.aiMove === 'up' ? index - 1 : index + 1;
+      if (index < 0 || target < 0 || target >= ids.length) return;
+      [ids[index], ids[target]] = [ids[target], ids[index]];
+      aiConfig.modelIds = new Set(ids);
+      refreshUi();
     });
     kindBody.querySelector('#agg-ai-select-enabled')?.addEventListener('click', () => {
       kindBody.querySelectorAll('[data-ai-row]').forEach((row) => {
@@ -4003,10 +4208,10 @@ function openAggregateModal(existing, overview) {
         checkbox.checked = true;
         aiConfig.modelIds.add(Number(row.dataset.aiRow));
       });
-      refreshCount();
+      refreshUi();
     });
 
-    refreshCount();
+    refreshUi();
   };
 
   const renderTvboxFields = () => {
@@ -4182,7 +4387,7 @@ function openAggregateModal(existing, overview) {
       payload.config = {
         modelIds: [...aiConfig.modelIds],
         strategy: aiConfig.strategy,
-        failover: aiConfig.failover,
+        failover: aiConfig.strategy === 'first' ? false : aiConfig.failover,
       };
     } else {
       payload.config = {
@@ -5080,9 +5285,14 @@ async function renderSettings(page) {
   const keyToggle = page.querySelector('#toggle-key');
   const viewKeyBtn = page.querySelector('#view-key');
   const clearKeyBtn = page.querySelector('#clear-key');
+  const saveAiBtn = aiForm.querySelector('button[type="submit"]');
+  const testAiBtn = page.querySelector('#test-ai');
   const enginePill = page.querySelector('#engine-pill');
   const engineBody = page.querySelector('#engine-body');
   let revealedSavedKey = '';
+  // 保存/清除成功后递增，用来丢弃之前发出的“查看密钥”迟到响应。
+  let keyRevealVersion = 0;
+  let savingAiSettings = false;
 
   const paintEngineStatus = (overview, error, loading) => {
     const view = engineStatusView(overview, error, loading);
@@ -5127,37 +5337,57 @@ async function renderSettings(page) {
   };
 
   async function persistAiSettings(test = false) {
+    if (savingAiSettings) return;
+    savingAiSettings = true;
+    saveAiBtn.disabled = true;
+    testAiBtn.disabled = true;
+    const submittedKey = keyInput.value;
     const baseUrl = page.querySelector('#ai-base').value.trim();
     const model = page.querySelector('#ai-model').value.trim();
-    const key = keyInput.value.trim();
+    const key = submittedKey.trim();
     const payload = { aiBaseUrl: baseUrl, aiModel: model };
     if (key && key !== revealedSavedKey) payload.aiApiKey = key;
     aiNote.className = 'form-note';
     aiNote.textContent = test ? '正在保存并测试连接…' : '正在保存…';
+    let keyNotice = '';
     try {
       const saved = await api.saveSettings(payload);
       state.settings = saved.settings;
-      keyInput.value = '';
-      keyInput.type = 'password';
-      keyToggle.innerHTML = icon('eye', 16);
-      revealedSavedKey = '';
+      keyRevealVersion += 1;
+      // 保存期间用户可能又输入了新密钥，或刚点过眼睛查看旧密钥。
+      const currentKey = keyInput.value;
+      const revealedOnly = Boolean(revealedSavedKey) && currentKey === revealedSavedKey;
+      const keyChangedDuringSave = currentKey !== submittedKey && !revealedOnly;
+      if (keyChangedDuringSave) {
+        // 不能把用户新输入清掉，也不能把它误标成已保存。
+        revealedSavedKey = '';
+        keyNotice = '；密钥有新的输入，请再次保存';
+        aiNote.className = 'form-note';
+        aiNote.textContent = `设置已保存${keyNotice}`;
+        toast('设置已保存，密钥有新的输入，请再次保存', 'warn');
+      } else {
+        keyInput.value = '';
+        keyInput.type = 'password';
+        keyToggle.innerHTML = icon('eye', 16);
+        revealedSavedKey = '';
+        aiNote.className = 'form-note success-text';
+        aiNote.textContent = '设置已保存';
+        toast('设置已保存', 'success');
+      }
       if (state.settings.aiApiKeySet) {
         keyInput.placeholder = `已保存 ${state.settings.aiApiKeyMask}，留空保持不变`;
       }
       updateAiPill();
-      aiNote.className = 'form-note success-text';
-      aiNote.textContent = '设置已保存';
-      toast('设置已保存', 'success');
       if (test) {
         aiNote.textContent = '正在测试 AI 接口连接…';
         try {
           const result = await api.testAi();
           aiNote.className = 'form-note success-text';
-          aiNote.textContent = `连接成功 · ${result.model} · ${result.latencyMs} ms`;
+          aiNote.textContent = `连接成功 · ${result.model} · ${result.latencyMs} ms${keyNotice}`;
           toast('AI 接口连接正常', 'success');
         } catch (err) {
           aiNote.className = 'form-note error-text';
-          aiNote.textContent = `连接失败：${err.message}`;
+          aiNote.textContent = `连接失败：${err.message}${keyNotice}`;
           toast('AI 接口连接失败', 'error');
         }
       }
@@ -5165,6 +5395,10 @@ async function renderSettings(page) {
       if (err.status === 401) return handleSessionExpired();
       aiNote.className = 'form-note error-text';
       aiNote.textContent = err.message;
+    } finally {
+      savingAiSettings = false;
+      if (saveAiBtn.isConnected) saveAiBtn.disabled = false;
+      if (testAiBtn.isConnected) testAiBtn.disabled = false;
     }
   }
 
@@ -5172,7 +5406,7 @@ async function renderSettings(page) {
     event.preventDefault();
     persistAiSettings(false);
   });
-  page.querySelector('#test-ai').addEventListener('click', () => persistAiSettings(true));
+  testAiBtn.addEventListener('click', () => persistAiSettings(true));
 
   keyToggle.addEventListener('click', async () => {
     if (keyInput.type === 'text') {
@@ -5188,8 +5422,20 @@ async function renderSettings(page) {
     // 输入框为空但已保存密钥时，小眼睛直接读取并显示已保存的密钥。
     if (!keyInput.value.trim() && state.settings && state.settings.aiApiKeySet) {
       keyToggle.disabled = true;
+      const typeAtClick = keyInput.type;
+      const versionAtClick = keyRevealVersion;
+      const stateChanged = () =>
+        !page.isConnected ||
+        !keyInput.isConnected ||
+        !keyToggle.isConnected ||
+        keyRevealVersion !== versionAtClick ||
+        keyInput.type !== typeAtClick ||
+        Boolean(keyInput.value.trim()) ||
+        !(state.settings && state.settings.aiApiKeySet);
       try {
         const { apiKey } = await api.revealAiKey();
+        // 请求返回前用户可能输入新密钥、清除密钥或离开页面；状态变了就丢弃这次结果。
+        if (stateChanged()) return;
         if (!apiKey) {
           toast('尚未配置 API Key', 'warn');
           return;
@@ -5198,10 +5444,11 @@ async function renderSettings(page) {
         keyInput.value = apiKey;
       } catch (err) {
         if (err.status === 401) return handleSessionExpired();
+        if (stateChanged()) return;
         toast(err.message || '无法读取密钥', 'error');
         return;
       } finally {
-        keyToggle.disabled = false;
+        if (keyToggle.isConnected) keyToggle.disabled = false;
       }
     }
 
@@ -5211,8 +5458,12 @@ async function renderSettings(page) {
 
   viewKeyBtn?.addEventListener('click', async () => {
     viewKeyBtn.disabled = true;
+    const versionAtClick = keyRevealVersion;
     try {
       const { apiKey } = await api.revealAiKey();
+      // 请求返回前用户可能保存了新密钥、清除了密钥或离开设置页。
+      if (keyRevealVersion !== versionAtClick) return;
+      if (!viewKeyBtn.isConnected || !page.isConnected) return;
       if (!apiKey) {
         toast('尚未配置 API Key', 'warn');
         return;
@@ -5232,9 +5483,11 @@ async function renderSettings(page) {
       registerCleanup(() => modal.close());
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
+      if (keyRevealVersion !== versionAtClick) return;
+      if (!viewKeyBtn.isConnected || !page.isConnected) return;
       toast(err.message || '无法读取密钥', 'error');
     } finally {
-      viewKeyBtn.disabled = false;
+      if (viewKeyBtn.isConnected) viewKeyBtn.disabled = false;
     }
   });
 
@@ -5249,12 +5502,14 @@ async function renderSettings(page) {
     try {
       const saved = await api.saveSettings({ aiApiKey: '' });
       state.settings = saved.settings;
+      keyRevealVersion += 1;
       keyInput.value = '';
       keyInput.type = 'password';
       keyToggle.innerHTML = icon('eye', 16);
       revealedSavedKey = '';
       keyInput.placeholder = 'sk-...';
       clearKeyBtn.remove();
+      viewKeyBtn?.remove();
       updateAiPill();
       aiNote.className = 'form-note success-text';
       aiNote.textContent = '密钥已清除';
