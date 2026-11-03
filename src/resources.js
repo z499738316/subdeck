@@ -46,6 +46,13 @@ export const KIND_INFO = {
 export const AI_PROTOCOLS = ['anthropic', 'openai'];
 export const AI_AUTH_MODES = ['x-api-key', 'bearer', 'none'];
 export const AI_MAX_KEY_LENGTH = 4096;
+/*
+ * 每个 AI 模型资源的 thinking 注入策略：
+ * - auto（默认）：跟随全局阈值（env AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）；
+ * - always：总是给未显式提供 thinking 的请求注入 {type:"disabled"}（把思考关掉）；
+ * - never：从不注入（上游拒绝 thinking.disabled、或依赖思考流的模型）。
+ */
+export const AI_THINKING_POLICIES = ['auto', 'always', 'never'];
 
 export const AI_PROTOCOL_INFO = {
   anthropic: {
@@ -148,6 +155,12 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
     auth = AI_PROTOCOL_INFO[protocol]?.defaultAuth || 'x-api-key';
   }
 
+  let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
+  if (!AI_THINKING_POLICIES.includes(thinkingPolicy)) {
+    errors.push('未知的 thinking 策略');
+    thinkingPolicy = 'auto';
+  }
+
   const allowPrivate = raw.allowPrivate === undefined
     ? Boolean(existingAi?.allowPrivate)
     : Boolean(raw.allowPrivate);
@@ -197,6 +210,7 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
       baseUrl: baseResult.value || '',
       model,
       auth,
+      thinkingPolicy,
       allowPrivate,
       apiKey,
       clearKey,

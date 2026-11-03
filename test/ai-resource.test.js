@@ -132,3 +132,39 @@ test('normalizeAiModelConfig 校验协议、模型名与 URL', () => {
   assert.ok(invalid.errors.some((message) => message.includes('模型名称')));
   assert.ok(invalid.errors.some((message) => message.includes('接口地址')));
 });
+
+test('thinkingPolicy 白名单校验，非法值回落 auto 并报错，未提供时保留原值', () => {
+  // 默认值 auto。
+  const fallback = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
+  assert.deepEqual(fallback.errors, []);
+  assert.equal(fallback.value.thinkingPolicy, 'auto');
+
+  // 三个合法值原样通过。
+  for (const thinkingPolicy of ['auto', 'always', 'never']) {
+    const valid = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test', thinkingPolicy });
+    assert.deepEqual(valid.errors, []);
+    assert.equal(valid.value.thinkingPolicy, thinkingPolicy);
+  }
+
+  // 非法值报中文错误并回落 auto。
+  const invalid = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test', thinkingPolicy: 'sometimes' });
+  assert.ok(invalid.errors.some((message) => message.includes('thinking 策略')));
+  assert.equal(invalid.value.thinkingPolicy, 'auto');
+
+  // 编辑时未提供则保留已保存的值；显式提供则覆盖。
+  const existing = { ...baseAi, hasKey: true, thinkingPolicy: 'never' };
+  const kept = normalizeAiModelConfig({ ...baseAi }, existing);
+  assert.deepEqual(kept.errors, []);
+  assert.equal(kept.value.thinkingPolicy, 'never');
+  const overridden = normalizeAiModelConfig({ ...baseAi, thinkingPolicy: 'always' }, existing);
+  assert.deepEqual(overridden.errors, []);
+  assert.equal(overridden.value.thinkingPolicy, 'always');
+
+  // 归一化后经过 normalizeResourceInput 也要保留在 value.ai 上。
+  const resource = normalizeResourceInput({
+    ...baseResource,
+    ai: { ...baseAi, apiKey: 'sk-test', thinkingPolicy: 'never' },
+  });
+  assert.deepEqual(resource.errors, []);
+  assert.equal(resource.value.ai.thinkingPolicy, 'never');
+});

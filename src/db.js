@@ -172,6 +172,8 @@ ensureColumn('resources', 'ai_model', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_auth', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_key', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_allow_private', 'INTEGER NOT NULL DEFAULT 0');
+/* 每个 AI 模型资源的 thinking 注入策略：auto / always / never（1.12.0）。 */
+ensureColumn('resources', 'ai_thinking_policy', "TEXT NOT NULL DEFAULT 'auto'");
 
 /*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
@@ -343,6 +345,7 @@ export function rowToResource(row) {
         model: row.ai_model || '',
         auth: row.ai_auth || 'x-api-key',
         allowPrivate: Boolean(row.ai_allow_private),
+        thinkingPolicy: row.ai_thinking_policy || 'auto',
         hasKey: Boolean(row.ai_key),
       }
     : null;
@@ -374,7 +377,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -399,9 +402,9 @@ export function insertResource(resource) {
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
-         ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
+         ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy,
          access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -423,6 +426,7 @@ export function insertResource(resource) {
       ai.auth || '',
       resource.aiKeyCipher || '',
       ai.allowPrivate ? 1 : 0,
+      ai.thinkingPolicy || 'auto',
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -453,6 +457,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       slug = ?, name = ?, kind = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
       ai_protocol = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?, ai_allow_private = ?,
+      ai_thinking_policy = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -474,6 +479,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     ai.auth || '',
     aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,
+    ai.thinkingPolicy || 'auto',
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,

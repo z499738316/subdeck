@@ -19,6 +19,7 @@ import {
 import { decryptSecret } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
 import { HttpError } from './errors.js';
+import { readAiThinkingOverride } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
@@ -153,26 +154,91 @@ export function resetAiGatewayState() {
 }
 
 /**
- * Anthropic 上游的 thinking 兼容策略：
- * - 默认 off：客户端没有显式提供 thinking 时补 {type:"disabled"}，避免上游默认开启
- *   推理、把小 max_tokens 的预算耗光，也避免 tool_choice:any 与 thinking 冲突；
- * - passthrough：完全不干预，保留上游默认行为（上游不接受 disabled 时的逃生开关）。
+ * Anthropic 上游的 thinking 兼容策略，按优先级从高到低解析：
+ *
+ * 1. 全局紧急覆盖（settings 表 ai_thinking_override，运行时可翻、立即生效）：
+ *    always 一律注入 {type:"disabled"}，never 一律不注入，none 不覆盖；
+ * 2. 每个模型资源的 ai.thinkingPolicy：always / never / auto（默认，跟随 env）；
+ * 3. env：AI_THINKING_MODE=passthrough 或 AI_THINKING_MIN_MAX_TOKENS=0 从不注入；
+ * 4. 代码默认阈值 1024。
+ *
+ * 任何一级都不覆盖客户端的显式 thinking；OpenAI 上游永不注入。
+ *
+ * auto（阈值）语义：客户端没有显式提供 thinking 时，只在「思考可能有害」的情况下补
+ * {type:"disabled"}——预算过小（思考会把 max_tokens 耗光，只剩一个被截断的
+ * thinking 块、没有正文和 tool_use）或强制工具选择（部分思考模型不接受
+ * tool_choice:any/tool 与 thinking 并存）。预算足够大且是 auto/未指定工具选择时
+ * 不注入，保留上游默认行为，客户端才能看到思考流。
+ * 阈值由 AI_THINKING_MIN_MAX_TOKENS 控制（默认 1024）；设为 0 是显式的「从不注入」
+ * 开关，消息与 count_tokens 两条路径都遵守，等价于 passthrough 的效果；
+ * passthrough：完全不干预（上游不接受 disabled 时的逃生开关）。
  */
+const THINKING_MIN_MAX_TOKENS_DEFAULT = 1024;
+
 function thinkingMode() {
   const mode = String(process.env.AI_THINKING_MODE || '').trim().toLowerCase();
   return mode === 'passthrough' ? 'passthrough' : 'off';
 }
 
+/** 低于这个 max_tokens 就补 thinking.disabled，避免思考耗光预算后返回空内容。 */
+function thinkingMinMaxTokens() {
+  const raw = String(process.env.AI_THINKING_MIN_MAX_TOKENS ?? '').trim();
+  // 只接受非负整数字面量（允许首尾空白）；空值、小数、负数、超出安全整数范围的值
+  // 一律回落默认阈值，保证解析失败时倒向「更保守地注入」而不是意外关闭注入。
+  if (!/^\d+$/.test(raw)) return THINKING_MIN_MAX_TOKENS_DEFAULT;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) ? parsed : THINKING_MIN_MAX_TOKENS_DEFAULT;
+}
+
+function hasForcedToolChoice(body) {
+  const choice = body?.tool_choice;
+  return !!choice && typeof choice === 'object' && (choice.type === 'any' || choice.type === 'tool');
+}
+
 function withDefaultThinkingDisabled(upstreamBody, ai, inbound, clientBody) {
   if (ai?.protocol === 'openai') return upstreamBody;
-  if (thinkingMode() === 'passthrough') return upstreamBody;
+  // 客户端显式开启（或关闭）thinking 时保持原样；任何策略都不覆盖客户端的显式意图。
   if (
     inbound === 'anthropic' &&
     clientBody &&
     typeof clientBody === 'object' &&
     clientBody.thinking != null
   ) {
-    // 客户端显式开启（或关闭）thinking 时保持原样。
+    return upstreamBody;
+  }
+  /*
+   * 优先级从高到低：全局 DB 紧急覆盖 > 每个资源的策略 > env（passthrough / 阈值）>
+   * 代码默认阈值 1024。紧急覆盖存 settings 表、运行时可翻、立即生效，是生产环境
+   * 够不到 env 逃生开关时的保底机制。注入时返回新对象、不注入时返回原对象，
+   * 调用点用引用相等判定是否触发「去字段重试」，这里不能多做一次浅拷贝。
+   */
+  const override = readAiThinkingOverride();
+  if (override === 'always') {
+    return { ...upstreamBody, thinking: { type: 'disabled' } };
+  }
+  if (override === 'never') return upstreamBody;
+
+  const policy = ai?.thinkingPolicy || 'auto';
+  if (policy === 'never') return upstreamBody;
+  if (policy === 'always') {
+    return { ...upstreamBody, thinking: { type: 'disabled' } };
+  }
+
+  // auto：跟随 env（passthrough / 阈值），与既有行为一致。
+  if (thinkingMode() === 'passthrough') return upstreamBody;
+  const minMaxTokens = thinkingMinMaxTokens();
+  // 阈值 0 是「从不注入」：count_tokens 也必须遵守。否则对拒绝 thinking.disabled 的
+  // 上游（Claude 5.x 等），每次 count_tokens 都要白付一次 400 + 静默重试往返；而
+  // count_tokens 的 400 不进负缓存（只认 404/405/501/超时），Claude Code 又高频调用，
+  // 延迟会翻倍。若上游 400 文案不含 "thinking"，重试还不触发，会永远静默回退本地估算。
+  if (minMaxTokens === 0) return upstreamBody;
+  // count_tokens 会在转发前删掉 max_tokens，这里拿不到整数预算，保持原有注入行为。
+  const maxTokens = upstreamBody?.max_tokens;
+  if (
+    Number.isInteger(maxTokens) &&
+    maxTokens >= minMaxTokens &&
+    !hasForcedToolChoice(upstreamBody)
+  ) {
     return upstreamBody;
   }
   return { ...upstreamBody, thinking: { type: 'disabled' } };

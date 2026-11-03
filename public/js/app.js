@@ -198,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.11.0';
+let version = '1.12.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -354,7 +354,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.11.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.12.0' };
   }
   version = state.me.version || version;
 
@@ -1383,6 +1383,15 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           <input id="new-ai-key" type="password" maxlength="4096" placeholder="选择「不鉴权」时可留空" autocomplete="new-password" spellcheck="false">
         </label>
       </div>
+      <label class="field">
+        <span>thinking 策略</span>
+        <select id="new-ai-thinking-policy">
+          <option value="auto">跟随全局阈值</option>
+          <option value="always">总是注入 disabled</option>
+          <option value="never">从不注入</option>
+        </select>
+        <small>Anthropic 上游专用。默认「跟随全局阈值」：只在预算过小或强制工具选择时补 thinking disabled。「从不注入」适合拒绝 disabled 的上游，「总是注入」适合开思考后过慢的模型。</small>
+      </label>
       <label class="switch-row">
         <input type="checkbox" id="new-ai-private">
         <span>允许访问本机与局域网地址（Ollama / LM Studio 等）</span>
@@ -1519,6 +1528,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const auth = modal.bodyEl.querySelector('#new-ai-auth').value;
       const apiKey = modal.bodyEl.querySelector('#new-ai-key').value.trim();
       const allowPrivate = modal.bodyEl.querySelector('#new-ai-private').checked;
+      const thinkingPolicy = modal.bodyEl.querySelector('#new-ai-thinking-policy').value;
       if (!model) {
         errorEl.hidden = false;
         errorEl.textContent = '请填写模型名称';
@@ -1553,7 +1563,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               kind: 'ai_model',
               description: '',
               enabled: true,
-              ai: { protocol, baseUrl, model, auth, apiKey, allowPrivate, clearKey: false },
+              ai: { protocol, baseUrl, model, auth, apiKey, allowPrivate, thinkingPolicy, clearKey: false },
             });
             break;
           } catch (err) {
@@ -2473,6 +2483,18 @@ async function renderAiModelEditor(page, initialResource) {
                 <small id="ai-key-hint">${ai.hasKey ? '密钥已加密保存；留空保存不会覆盖现有密钥。' : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。'}</small>
               </label>
             </div>
+            <label class="field">
+              <span>thinking 策略</span>
+              <select id="ai-thinking-policy">
+                ${[['auto', '跟随全局阈值'], ['always', '总是注入 disabled'], ['never', '从不注入']]
+                  .map(
+                    ([value, label]) =>
+                      `<option value="${value}" ${(ai.thinkingPolicy || 'auto') === value ? 'selected' : ''}>${label}</option>`
+                  )
+                  .join('')}
+              </select>
+              <small>Anthropic 上游专用。默认「跟随全局阈值」：只在预算过小或强制工具选择时补 thinking disabled。「从不注入」适合拒绝 disabled 的上游，「总是注入」适合开思考后过慢的模型；设置页的紧急覆盖优先级更高。</small>
+            </label>
             <label class="switch-row" id="ai-clear-row" ${ai.hasKey ? '' : 'hidden'}>
               <input type="checkbox" id="ai-clear-key">
               <span>清除已保存的 API Key（仅在「不鉴权」时可用）</span>
@@ -2528,6 +2550,7 @@ async function renderAiModelEditor(page, initialResource) {
   const keyInput = page.querySelector('#ai-key');
   const keyHint = page.querySelector('#ai-key-hint');
   const keyToggle = page.querySelector('#ai-key-toggle');
+  const thinkingPolicySelect = page.querySelector('#ai-thinking-policy');
   const clearRow = page.querySelector('#ai-clear-row');
   const clearKeyInput = page.querySelector('#ai-clear-key');
   const allowPrivateInput = page.querySelector('#ai-allow-private');
@@ -2560,6 +2583,7 @@ async function renderAiModelEditor(page, initialResource) {
       auth,
       apiKey: keyValue && keyValue !== revealedSavedKey ? keyValue : undefined,
       allowPrivate: allowPrivateInput.checked,
+      thinkingPolicy: thinkingPolicySelect.value,
       clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && auth === 'none'),
     };
   };
@@ -2669,7 +2693,7 @@ async function renderAiModelEditor(page, initialResource) {
     keyToggle.innerHTML = icon('eyeOff', 15);
     updateSaveUi();
   });
-  [nameInput, modelInput, baseUrlInput, keyInput, descriptionInput, enabledInput, allowPrivateInput, clearKeyInput].forEach(
+  [nameInput, modelInput, baseUrlInput, keyInput, descriptionInput, enabledInput, allowPrivateInput, clearKeyInput, thinkingPolicySelect].forEach(
     (input) => {
       input.addEventListener('input', updateSaveUi);
       input.addEventListener('change', updateSaveUi);
@@ -5107,6 +5131,7 @@ async function renderSettings(page) {
     aiModel: '',
     aiApiKeySet: false,
     aiApiKeyMask: '',
+    aiThinkingOverride: 'none',
     publicBaseUrl: '',
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
@@ -5162,6 +5187,18 @@ async function renderSettings(page) {
                 密钥使用 AES-256-GCM 加密保存在数据目录。
                 ${settings.aiApiKeySet ? '<button type="button" class="link-btn" id="view-key">查看已保存密钥</button> · <button type="button" class="link-btn danger-text" id="clear-key">清除密钥</button>' : ''}
               </small>
+            </label>
+            <label class="field">
+              <span>AI 网关 thinking 紧急覆盖</span>
+              <select id="ai-thinking-override">
+                ${[['none', '不覆盖（按各模型策略）'], ['always', '总是注入 disabled'], ['never', '从不注入']]
+                  .map(
+                    ([value, label]) =>
+                      `<option value="${value}" ${(settings.aiThinkingOverride || 'none') === value ? 'selected' : ''}>${label}</option>`
+                  )
+                  .join('')}
+              </select>
+              <small>保底开关：优先级高于单个模型的 thinking 策略与环境变量，保存在数据库中，保存后立即生效，无需重启容器。</small>
             </label>
             <div class="panel-actions">
               <button type="button" class="btn ghost" id="test-ai">保存并测试</button>
@@ -5367,8 +5404,9 @@ async function renderSettings(page) {
     const submittedKey = keyInput.value;
     const baseUrl = page.querySelector('#ai-base').value.trim();
     const model = page.querySelector('#ai-model').value.trim();
+    const thinkingOverride = page.querySelector('#ai-thinking-override')?.value || 'none';
     const key = submittedKey.trim();
-    const payload = { aiBaseUrl: baseUrl, aiModel: model };
+    const payload = { aiBaseUrl: baseUrl, aiModel: model, aiThinkingOverride: thinkingOverride };
     if (key && key !== revealedSavedKey) payload.aiApiKey = key;
     aiNote.className = 'form-note';
     aiNote.textContent = test ? '正在保存并测试连接…' : '正在保存…';

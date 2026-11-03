@@ -120,7 +120,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -586,7 +586,7 @@ async function handleUpdateSettings(req, res) {
     targetName: '系统设置',
     detail: {
       fields: Object.keys(body).filter((key) =>
-        ['aiBaseUrl', 'aiModel', 'aiApiKey', 'publicBaseUrl'].includes(key)
+        ['aiBaseUrl', 'aiModel', 'aiApiKey', 'publicBaseUrl', 'aiThinkingOverride'].includes(key)
       ),
       aiKeyChanged: typeof body.aiApiKey === 'string',
     },

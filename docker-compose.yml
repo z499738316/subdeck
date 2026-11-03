@@ -28,6 +28,10 @@ services:
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # 可选：Anthropic 上游 thinking 策略；off（默认）或 passthrough
       AI_THINKING_MODE: ${AI_THINKING_MODE:-off}
+      # 可选：max_tokens 低于该阈值时给未显式提供 thinking 的 Anthropic 请求补 disabled；
+      # 设为 0 表示消息与 count_tokens 两条路径都从不注入。
+      # 留空则由代码取默认值 1024（单一事实来源，改默认值时不必同步这里）
+      AI_THINKING_MIN_MAX_TOKENS: ${AI_THINKING_MIN_MAX_TOKENS:-}
       # 可选：可信反向代理地址（逗号分隔 IP/CIDR）；默认不信任 X-Forwarded-For
       TRUST_PROXY: ${TRUST_PROXY:-}
     volumes:

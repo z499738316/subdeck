@@ -33,7 +33,7 @@ const {
 } = await import('../src/ai-gateway.js');
 const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/ai-protocol.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
-const { db, findResourceById, insertResource } = await import('../src/db.js');
+const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 
@@ -64,6 +64,7 @@ function addAiResource({
   enabled = true,
   baseUrl = 'https://1.1.1.1',
   allowPrivate = false,
+  thinkingPolicy = 'auto',
 } = {}) {
   counter += 1;
   return insertResource({
@@ -84,6 +85,7 @@ function addAiResource({
       model: `model-${counter}`,
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
       allowPrivate,
+      thinkingPolicy,
     },
   });
 }
@@ -600,7 +602,7 @@ test('handleMessagesRequest 在入口拦截无效参数与 thinking/tool_choice 
   assert.equal(calls, 0);
 });
 
-test('Anthropic 上游默认补 thinking.disabled，显式设置保持原样', async () => {
+test('Anthropic 上游在预算过小时补 thinking.disabled，显式设置保持原样', async () => {
   const resource = addAiResource();
   const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
   const captured = [];
@@ -653,6 +655,406 @@ test('Anthropic 上游默认补 thinking.disabled，显式设置保持原样', a
   assert.equal(captured[4].thinking, undefined);
 });
 
+test('thinking 注入只在预算过小或强制工具选择时发生，阈值可配置', async () => {
+  const resource = addAiResource();
+  const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push({ url: String(url), body: JSON.parse(init.body) });
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const send = (extra) =>
+    requestWithFailover(aggregate, {
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
+      stream: false,
+    });
+  const lastThinking = () => captured.at(-1).body.thinking;
+
+  // 默认阈值 1024：低于阈值补 disabled，达到阈值保留上游默认（不注入），
+  // 这样大预算的正常对话轮能看到思考流，而小预算的后台调用不会被思考耗光。
+  await send({ max_tokens: 1023 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send({ max_tokens: 1024 });
+  assert.equal(lastThinking(), undefined);
+  await send({ max_tokens: 32000 });
+  assert.equal(lastThinking(), undefined);
+
+  // 预算够大但强制工具选择时仍然注入：部分思考模型不接受 thinking 与 any/tool 并存。
+  await send({ max_tokens: 4096, tool_choice: { type: 'any' } });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send({ max_tokens: 4096, tool_choice: { type: 'tool', name: 'lookup' } });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send({ max_tokens: 4096, tool_choice: { type: 'auto' } });
+  assert.equal(lastThinking(), undefined);
+
+  // 客户端显式提供 thinking 时不受阈值影响，小预算也原样透传。
+  await send({ max_tokens: 64, thinking: { type: 'adaptive' } });
+  assert.deepEqual(lastThinking(), { type: 'adaptive' });
+
+  // OpenAI 入站转换后补 max_tokens 4096，达到阈值不再注入。
+  await requestWithFailover(aggregate, {
+    inbound: 'openai',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(lastThinking(), undefined);
+  assert.equal(captured.at(-1).body.max_tokens, 4096);
+
+  // OpenAI 入站的 tool_choice:"required" 会被映射成 Anthropic 的 {type:"any"}，
+  // 于是即使补出来的 4096 达到阈值，仍然按「强制工具选择」注入 disabled。
+  await requestWithFailover(aggregate, {
+    inbound: 'openai',
+    body: {
+      model: 'client-model',
+      messages: [{ role: 'user', content: 'hi' }],
+      tool_choice: 'required',
+      tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }],
+    },
+    stream: false,
+  });
+  assert.deepEqual(captured.at(-1).body.tool_choice, { type: 'any' });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+
+  // 多轮 tool_use 循环：历史里带上一轮的 thinking 块（含空 signature，中转类上游的真实形状）
+  // 且本轮不传顶层 thinking 时，大预算请求既不注入、也不能把回放的 thinking 块丢掉，
+  // 否则 Claude Code 的 agentic loop 会被打断。
+  const replayedThinking = { type: 'thinking', thinking: '先查一下天气', signature: '' };
+  await send({
+    max_tokens: 32000,
+    tools: [{ name: 'get_weather', description: '查询天气', input_schema: { type: 'object', properties: {} } }],
+    messages: [
+      { role: 'user', content: '北京天气怎么样？' },
+      { role: 'assistant', content: [replayedThinking, { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: '北京' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '晴，12℃' }] },
+    ],
+  });
+  assert.equal(lastThinking(), undefined);
+  assert.deepEqual(captured.at(-1).body.messages[1].content[0], replayedThinking);
+
+  // count_tokens 转发前会删掉 max_tokens，拿不到预算，仍然注入。
+  const countRes = mockResponse();
+  const messageFetch = async (url, init) => {
+    captured.push({ url: String(url), body: JSON.parse(init.body) });
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  globalThis.fetch = async (url, init) => {
+    captured.push({ url: String(url), body: JSON.parse(init.body) });
+    return jsonResponse({ input_tokens: 7 });
+  };
+  const sendCountTokens = async () => {
+    const res = mockResponse();
+    await handleCountTokensRequest({
+      res,
+      aggregate,
+      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+      clientHeaders: {},
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(captured.at(-1).body.max_tokens, undefined);
+  };
+  await sendCountTokens();
+  assert.deepEqual(captured.at(-1).body.thinking, { type: 'disabled' });
+
+  globalThis.fetch = messageFetch;
+
+  // 阈值可配置：调高后原本放行的预算重新注入；0 表示从不注入；非法值回落默认。
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '4096';
+  try {
+    await send({ max_tokens: 2048 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    await send({ max_tokens: 4096 });
+    assert.equal(lastThinking(), undefined);
+  } finally {
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+  // 阈值 0 = 从不注入，消息与 count_tokens 两条路径都必须遵守。
+  // count_tokens 若仍注入，对拒绝 thinking.disabled 的上游每次都要白付一次 400 +
+  // 重试往返，而 count_tokens 的 400 不进负缓存，Claude Code 又高频调用它。
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '0';
+  try {
+    await send({ max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+    globalThis.fetch = async (url, init) => {
+      captured.push({ url: String(url), body: JSON.parse(init.body) });
+      return jsonResponse({ input_tokens: 7 });
+    };
+    await sendCountTokens();
+    assert.equal(captured.at(-1).body.thinking, undefined);
+  } finally {
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+    globalThis.fetch = messageFetch;
+  }
+  // 首尾空白按 trim 后接受；超出安全整数范围的值回落默认（parseInt 会得到 1e20，
+  // 只有 Number.isSafeInteger 这道校验能拦住它）。
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '  2048  ';
+  try {
+    await send({ max_tokens: 1500 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' }, '带空白的合法阈值应生效');
+    await send({ max_tokens: 2048 });
+    assert.equal(lastThinking(), undefined, '带空白的合法阈值应生效');
+  } finally {
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+  // parseInt('99999999999999999999') 得到 1e20，若没被 Number.isSafeInteger 拦住，
+  // 1e6 会小于阈值而被注入；回落到默认 1024 时 1e6 应当放行。
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '99999999999999999999';
+  try {
+    await send({ max_tokens: 512 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' }, '溢出阈值应回落默认 1024');
+    await send({ max_tokens: 1_000_000 });
+    assert.equal(lastThinking(), undefined, '溢出阈值应回落默认 1024，不能按 1e20 生效');
+  } finally {
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+  for (const invalid of ['abc', '-1', '12.9']) {
+    process.env.AI_THINKING_MIN_MAX_TOKENS = invalid;
+    try {
+      await send({ max_tokens: 512 });
+      assert.deepEqual(lastThinking(), { type: 'disabled' }, `非法阈值 ${invalid} 应回落默认`);
+      await send({ max_tokens: 1024 });
+      assert.equal(lastThinking(), undefined, `非法阈值 ${invalid} 应回落默认`);
+    } finally {
+      delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+    }
+  }
+
+  // OpenAI 上游无论预算大小都不注入。
+  const openai = addAiResource({ protocol: 'openai' });
+  const openaiAggregate = addAiAggregate([openai.id], { strategy: 'first', failover: false });
+  await requestWithFailover(openaiAggregate, {
+    body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(lastThinking(), undefined);
+});
+
+test('per-resource thinkingPolicy：always 总是注入，never 从不注入，auto 跟随全局阈值', async () => {
+  const always = addAiResource({ thinkingPolicy: 'always' });
+  const alwaysAgg = addAiAggregate([always.id], { strategy: 'first', failover: false });
+  const never = addAiResource({ thinkingPolicy: 'never' });
+  const neverAgg = addAiAggregate([never.id], { strategy: 'first', failover: false });
+  const auto = addAiResource();
+  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
+  // 写读路径都不能丢掉 thinkingPolicy：insertResource 落库后 findResourceById 原样取回。
+  assert.equal(findResourceById(always.id).ai.thinkingPolicy, 'always');
+  assert.equal(findResourceById(never.id).ai.thinkingPolicy, 'never');
+  assert.equal(findResourceById(auto.id).ai.thinkingPolicy, 'auto');
+
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push(JSON.parse(init.body));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const send = (aggregate, extra) =>
+    requestWithFailover(aggregate, {
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
+      stream: false,
+    });
+  const lastThinking = () => captured.at(-1).thinking;
+
+  // always：大预算、非强制工具选择也注入（开思考后单次响应过慢的模型用它关掉思考）。
+  await send(alwaysAgg, { max_tokens: 32000 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  // 策略 > env：passthrough 只对 auto 生效，压不过 per-resource always。
+  process.env.AI_THINKING_MODE = 'passthrough';
+  try {
+    await send(alwaysAgg, { max_tokens: 32000 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+  } finally {
+    delete process.env.AI_THINKING_MODE;
+  }
+  // never：小预算也不注入（拒绝 thinking.disabled 的上游用它免掉白付的 400 + 重试）。
+  await send(neverAgg, { max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+  // never 在 env 会触发注入的条件下同样不注入。
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '999999';
+  try {
+    await send(neverAgg, { max_tokens: 32000, tool_choice: { type: 'any' } });
+    assert.equal(lastThinking(), undefined);
+  } finally {
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+  // auto：与既有阈值行为完全一致。
+  await send(autoAgg, { max_tokens: 512 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send(autoAgg, { max_tokens: 4096 });
+  assert.equal(lastThinking(), undefined);
+  // 任何策略都不覆盖客户端的显式 thinking。
+  await send(alwaysAgg, { max_tokens: 32000, thinking: { type: 'adaptive' } });
+  assert.deepEqual(lastThinking(), { type: 'adaptive' });
+  await send(neverAgg, { max_tokens: 32, thinking: { type: 'enabled', budget_tokens: 16 } });
+  assert.deepEqual(lastThinking(), { type: 'enabled', budget_tokens: 16 });
+  // OpenAI 上游即使资源配了 always 也不注入（thinking 是 Anthropic 专有字段）。
+  const openaiAlways = addAiResource({ protocol: 'openai', thinkingPolicy: 'always' });
+  const openaiAgg = addAiAggregate([openaiAlways.id], { strategy: 'first', failover: false });
+  await send(openaiAgg, { max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+});
+
+test('全局 ai_thinking_override 压过 per-resource 策略与 env，运行时翻动立即生效', async () => {
+  const never = addAiResource({ thinkingPolicy: 'never' });
+  const neverAgg = addAiAggregate([never.id], { strategy: 'first', failover: false });
+  const always = addAiResource({ thinkingPolicy: 'always' });
+  const alwaysAgg = addAiAggregate([always.id], { strategy: 'first', failover: false });
+  const auto = addAiResource();
+  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push(JSON.parse(init.body));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const send = (aggregate, extra) =>
+    requestWithFailover(aggregate, {
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
+      stream: false,
+    });
+  const lastThinking = () => captured.at(-1).thinking;
+
+  try {
+    // override=always 压过 per-resource never。
+    setSetting('ai_thinking_override', 'always');
+    await send(neverAgg, { max_tokens: 32000 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    // override=always 也压过 env passthrough 与阈值 0（保底开关是最高优先级）。
+    process.env.AI_THINKING_MODE = 'passthrough';
+    await send(neverAgg, { max_tokens: 32000 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    delete process.env.AI_THINKING_MODE;
+    process.env.AI_THINKING_MIN_MAX_TOKENS = '0';
+    await send(neverAgg, { max_tokens: 32 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+    // 但不覆盖客户端的显式 thinking。
+    await send(neverAgg, { max_tokens: 32000, thinking: { type: 'adaptive' } });
+    assert.deepEqual(lastThinking(), { type: 'adaptive' });
+
+    // 直接改写 settings 表后下一个请求立即生效（没有缓存），压过 per-resource always。
+    setSetting('ai_thinking_override', 'never');
+    await send(alwaysAgg, { max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+
+    // 翻回 none 恢复 per-resource 策略。
+    setSetting('ai_thinking_override', 'none');
+    await send(alwaysAgg, { max_tokens: 32000 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    await send(neverAgg, { max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+
+    // 库里的非法值回落 none（不覆盖），auto 资源继续按阈值判定。
+    setSetting('ai_thinking_override', 'sometimes');
+    await send(autoAgg, { max_tokens: 32 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    await send(autoAgg, { max_tokens: 4096 });
+    assert.equal(lastThinking(), undefined);
+  } finally {
+    setSetting('ai_thinking_override', 'none');
+    delete process.env.AI_THINKING_MODE;
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+});
+
+test('count_tokens 路径同样遵守全局 override 与 per-resource never', async () => {
+  const never = addAiResource({ thinkingPolicy: 'never' });
+  const neverAgg = addAiAggregate([never.id], { strategy: 'first', failover: false });
+  const always = addAiResource({ thinkingPolicy: 'always' });
+  const alwaysAgg = addAiAggregate([always.id], { strategy: 'first', failover: false });
+  const auto = addAiResource();
+  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push({ url: String(url), body: JSON.parse(init.body) });
+    return jsonResponse({ input_tokens: 7 });
+  };
+  const sendCountTokens = async (aggregate) => {
+    const res = mockResponse();
+    await handleCountTokensRequest({
+      res,
+      aggregate,
+      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+      clientHeaders: {},
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(captured.at(-1).body.max_tokens, undefined);
+  };
+
+  try {
+    // per-resource never：count_tokens 也不注入，对拒绝 disabled 的上游不再白付 400 + 重试。
+    await sendCountTokens(neverAgg);
+    assert.equal(captured.at(-1).body.thinking, undefined);
+    // auto 资源维持既有行为：count_tokens 拿不到预算，仍注入。
+    await sendCountTokens(autoAgg);
+    assert.deepEqual(captured.at(-1).body.thinking, { type: 'disabled' });
+    // override=never 压过 per-resource always。
+    setSetting('ai_thinking_override', 'never');
+    await sendCountTokens(alwaysAgg);
+    assert.equal(captured.at(-1).body.thinking, undefined);
+    // override=always 对 count_tokens 同样生效，压过 per-resource never。
+    setSetting('ai_thinking_override', 'always');
+    await sendCountTokens(neverAgg);
+    assert.deepEqual(captured.at(-1).body.thinking, { type: 'disabled' });
+  } finally {
+    setSetting('ai_thinking_override', 'none');
+  }
+});
+
+test('anthropic-beta / anthropic-version 客户端头转发给 Anthropic 上游，且不改变 thinking 注入判定', async () => {
+  const resource = addAiResource();
+  const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const last = () => captured.at(-1);
+  const send = (body, clientHeaders) =>
+    requestWithFailover(aggregate, { body, stream: false, clientHeaders });
+  const messages = [{ role: 'user', content: 'hi' }];
+  const interleaved = 'interleaved-thinking-2025-05-14';
+
+  // Claude Code 主循环真实发送 interleaved-thinking beta 头。转发一旦回归会静默
+  // 破坏交错思考（上游不报错、只是不再交错），所以这里把头的透传锁住。
+  await send({ model: 'client-model', max_tokens: 32000, messages }, {
+    'anthropic-beta': interleaved,
+    'anthropic-version': '2023-06-01',
+  });
+  assert.equal(last().headers['anthropic-beta'], interleaved);
+  assert.equal(last().headers['anthropic-version'], '2023-06-01');
+  // 带 beta 头不影响注入判定：预算足够大仍不注入，客户端才能看到（交错）思考流。
+  assert.equal(last().body.thinking, undefined);
+
+  // 显式 thinking + beta 头：两者都原样透传，网关不改写。
+  await send(
+    { model: 'client-model', max_tokens: 2048, thinking: { type: 'enabled', budget_tokens: 1024 }, messages },
+    { 'anthropic-beta': interleaved },
+  );
+  assert.deepEqual(last().body.thinking, { type: 'enabled', budget_tokens: 1024 });
+  assert.equal(last().headers['anthropic-beta'], interleaved);
+
+  // 小预算 + beta 头：仍然注入 disabled（beta 头不是「客户端想要思考」的表达）。
+  await send({ model: 'client-model', max_tokens: 32, messages }, { 'anthropic-beta': interleaved });
+  assert.deepEqual(last().body.thinking, { type: 'disabled' });
+  assert.equal(last().headers['anthropic-beta'], interleaved);
+
+  // 客户端没给 anthropic-version 时由网关补默认值；超长 beta 头按 2048 字符截断，
+  // 避免把任意长度的客户端输入原样拼进上游请求头。
+  await send({ model: 'client-model', max_tokens: 32000, messages }, {
+    'anthropic-beta': 'a'.repeat(3000),
+  });
+  assert.equal(last().headers['anthropic-beta'].length, 2048);
+  assert.ok(last().headers['anthropic-version'], '缺省时应补 anthropic-version');
+
+  // OpenAI 上游不发 Anthropic 专有头。
+  const openai = addAiResource({ protocol: 'openai' });
+  const openaiAggregate = addAiAggregate([openai.id], { strategy: 'first', failover: false });
+  await requestWithFailover(openaiAggregate, {
+    body: { model: 'client-model', max_tokens: 32000, messages },
+    stream: false,
+    clientHeaders: { 'anthropic-beta': interleaved },
+  });
+  assert.equal(last().headers['anthropic-beta'], undefined);
+  assert.equal(last().headers['anthropic-version'], undefined);
+});
+
 test('网关补的 thinking.disabled 被上游 400 拒绝时去掉字段重试一次', async () => {
   const resource = addAiResource();
   const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
@@ -681,6 +1083,42 @@ test('网关补的 thinking.disabled 被上游 400 拒绝时去掉字段重试�
   assert.equal(bodies.length, 2);
   assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
   assert.equal(bodies[1].thinking, undefined);
+});
+
+test('强制工具选择触发的注入被上游 400 拒绝时同样去掉字段重试，并保留 tool_choice', async () => {
+  const resource = addAiResource();
+  const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
+  const bodies = [];
+  globalThis.fetch = async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) {
+      return jsonResponse(
+        { error: { message: 'thinking.type.disabled is not supported for this model' } },
+        400
+      );
+    }
+    return jsonResponse({ type: 'message', content: [] });
+  };
+
+  // 预算 4096 达到阈值，但 tool_choice:any 属于强制工具选择，所以仍然注入；
+  // 上游拒绝后重试体必须去掉网关补的 thinking，同时不能顺手改掉客户端自己的 tool_choice。
+  const { response } = await requestWithFailover(aggregate, {
+    body: {
+      model: 'client-model',
+      max_tokens: 4096,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ name: 'lookup', description: '查询', input_schema: { type: 'object', properties: {} } }],
+      tool_choice: { type: 'any' },
+    },
+    stream: false,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
+  assert.deepEqual(bodies[0].tool_choice, { type: 'any' });
+  assert.equal(bodies[1].thinking, undefined);
+  assert.deepEqual(bodies[1].tool_choice, { type: 'any' });
+  assert.equal(bodies[1].max_tokens, 4096);
 });
 
 test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重试', async () => {
@@ -727,6 +1165,26 @@ test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重�
   );
   assert.equal(bodies.length, 1);
   assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
+
+  // 第三种：预算足够大 → 网关根本没注入 thinking，此时即使上游 400 的文案里含
+  // "thinking"（例如抱怨客户端 messages 里回传的 thinking 块签名无效），也不该重试。
+  // 这条锁住「是否注入靠引用相等判定」的契约：如果 withDefaultThinkingDisabled 在
+  // 不注入的分支上多做一次浅拷贝，injectedThinking 会被误判为 true，白付一次
+  // 去字段重试往返（删不掉任何东西，上游照样 400）。
+  bodies.length = 0;
+  await assert.rejects(
+    () => requestWithFailover(aggregate, {
+      body: {
+        model: 'client-model',
+        max_tokens: 32000,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      stream: false,
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 400
+  );
+  assert.equal(bodies.length, 1, '未注入时不应触发去字段重试');
+  assert.equal(bodies[0].thinking, undefined, '大预算且未显式提供时上游体不该有 thinking');
 });
 
 test('count_tokens 优先转发 Anthropic 上游并校验返回值', async () => {

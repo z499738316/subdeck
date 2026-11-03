@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.11.0**。
+当前版本：**1.12.0**。
 
 ## 界面预览
 
@@ -145,7 +145,8 @@ npm start
 | `SUBSTORE_DATA_DIR` | `<DATA_DIR>/substore` | 订阅引擎数据目录 |
 | `SUBSTORE_EMBEDDED_VERBOSE` | 空 | 设为 `1` 时把转换核心日志输出到容器日志 |
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
-| `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时补 `disabled`；设为 `passthrough` 保留上游默认行为 |
+| `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时按 `max_tokens` 阈值补 `disabled`；设为 `passthrough` 完全不注入，保留上游默认行为。只对 thinking 策略为「跟随全局阈值」（`auto`，默认）的模型资源生效；设置页的「紧急覆盖」与单个资源的策略优先级更高 |
+| `AI_THINKING_MIN_MAX_TOKENS` | `1024` | `max_tokens` 达到该值且不是强制工具选择时不注入 `thinking`；设为 `0` 表示两条路径都从不注入（等价于 `passthrough` 的效果），非法值回落默认。同样只作用于 `auto` 策略的资源 |
 | `TRUST_PROXY` | 空 | 可信反向代理地址（逗号分隔 IP/CIDR）。默认不信任 `X-Forwarded-For`；同机 nginx 可设为 `127.0.0.1,::1` |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
@@ -475,7 +476,11 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - OpenAI 入站 → OpenAI 上游：请求与响应基本透传，流式输出保持 OpenAI SSE；错误块中的密钥与上游地址会被清理。
 - Anthropic 入站校验：`model` 必须是非空字符串，`messages` 必须是非空数组且 role 只能是 `user` / `assistant` / `system`（支持 Claude Opus 5 / Sonnet 5.5 等模型的对话中段 system 消息），`max_tokens` 必须是 1–200000 的整数；不满足时在网关层返回 400，不会发往上游。顶层 `system` 字段照常使用。
 - `thinking` 校验：显式提供时必须是对象，`type` 支持 `enabled`、`disabled`、`adaptive`、`between_tools`；只有 `type:"enabled"` 需要正整数 `budget_tokens` 且小于 `max_tokens`，并禁止与 `tool_choice` 的 `any` / `tool` 同时使用（网关直接返回 400）。`adaptive` / `between_tools` 原样透传，是否受模型支持由上游判断。
-- Anthropic 上游默认不开启 thinking：客户端未显式提供 `thinking` 时，网关补 `thinking:{type:"disabled"}`；显式提供则保持原样。若上游因该字段返回 400（例如 Claude 5.x 不接受 `disabled`），网关会去掉这个由自己补的字段重试一次；设置 `AI_THINKING_MODE=passthrough` 可完全关闭注入。OpenAI 上游不注入该字段；管理端「测试连接」也保持纯中继，不注入 thinking，避免只支持 thinking 的模型被误判。
+- Anthropic 上游 thinking 按三级优先级注入：**全局紧急覆盖 > 每个模型资源的 thinking 策略 > 环境变量（`AI_THINKING_MODE` / `AI_THINKING_MIN_MAX_TOKENS`）> 代码默认阈值 1024**。客户端显式提供 `thinking` 时一律保持原样，任何一级都不覆盖客户端的显式意图；OpenAI 上游永不注入。
+  - 全局紧急覆盖保存在设置页（数据库 `ai_thinking_override`）：`总是注入 disabled` / `从不注入` / `不覆盖（按各模型策略，默认）`。它是生产环境的保底开关——不需要改 compose 环境变量、不需要重建容器，保存后对下一个请求立即生效，消息与 `count_tokens` 两条路径都遵守。
+  - 每个 AI 模型资源可单独设置 thinking 策略：`跟随全局阈值`（默认，即下述阈值行为）/ `总是注入 disabled`（适合开思考后单次响应过慢的模型）/ `从不注入`（适合以 400 拒绝 `thinking:{type:"disabled"}` 的上游，省掉每次「注入被拒 → 去字段重试」的白付往返）。
+  - `跟随全局阈值`（auto）的语义：网关只在「思考可能有害」的两种情况下补 `thinking:{type:"disabled"}`——`max_tokens` 低于 `AI_THINKING_MIN_MAX_TOKENS`（默认 1024，思考会把预算耗光，只剩一个被截断的 thinking 块、没有正文和 tool_use），或 `tool_choice` 是 `any` / `tool`（目的是在默认开思考的中转类上游上于强制工具调用前抑制思考、省预算与时延；对真 Anthropic 上游结果中性——官方对强制工具选择的语义本就是「响应以工具调用开始、不返回思考块」，手动 `enabled` + 强制工具选择的组合网关已在入站校验直接 400、到不了上游，而 Opus 5.5 / Sonnet 5.5 / Fable 5.1 / Mythos 5.1 对强制工具选择本身无条件 400、注入与否都一样）。预算足够大且是 `auto` / 未指定工具选择时不注入，保留上游默认行为，客户端才能看到思考流；把阈值设为 `0` 或 `AI_THINKING_MODE=passthrough` 表示从不注入（消息与 `count_tokens` 两条路径都遵守）。`count_tokens` 转发前会删掉 `max_tokens`，拿不到预算，因此除阈值为 `0`（或覆盖/策略为 `从不注入`）外仍按原行为注入。
+  - 若上游因网关补的该字段返回 400（例如 Claude 5.x 不接受 `disabled`），网关会去掉这个由自己补的字段重试一次。管理端「测试连接」保持纯中继，不注入 thinking，避免只支持 thinking 的模型被误判。
 - OpenAI 入站不强制 `max_tokens`；转换为 Anthropic 上游时缺失会补 4096（Anthropic Messages 要求该字段）。
 - 不支持转换的内容会被忽略，例如 Anthropic 的 `thinking` / `redacted_thinking` 内容块、没有 `input_schema` 的服务端工具，以及 `document` / `search_result` 内容块。
 - `count_tokens` 对 Anthropic 上游优先调用官方 `POST /v1/messages/count_tokens`（响应头 10 秒超时，响应体读取另设 10 秒上限），转发前去掉 `max_tokens`、`stream`、`temperature`、`top_p`、`top_k` 等生成参数；若网关补的 `thinking:{type:"disabled"}` 被上游 400 拒绝，会去掉该字段重试一次。并短暂记住返回 404/405/501/超时或响应不可解析的上游；OpenAI 上游或上游失败时回退本地字符估算。count_tokens 是消息请求的辅助计数，不消耗轮询游标；`failover=false` 时只按本次 count_tokens 自己的候选顺序取第一个，不跳到后续 Anthropic 模型；`random` 策略每次独立打乱，不保证与消息请求命中同一上游。本地估算不是精确 tokenizer，需要精确计费时请以服务商返回的 usage 为准。
@@ -708,7 +713,8 @@ TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `
 - 每个 AI 模型资源只对应一个上游模型，网关会用资源中的模型名覆盖客户端请求；暂不支持一个资源内映射多个模型或按客户端模型名路由。
 - AI 网关的故障转移只发生在收到上游响应头之前；流式输出开始后中断不会自动切换。关闭故障转移时只使用当前选中的一个模型，「首个生效」也不会切换。冷却与轮询游标保存在进程内存中，重启后清空。
 - `count_tokens` 对 Anthropic 上游会优先转发官方计数接口，但仍可能因上游不支持、超时或响应异常而回退本地字符估算；本地估算与计费值可能不同。
-- 网关默认关闭 Anthropic 上游的 thinking：未显式提供 `thinking` 的请求会补 `disabled`。需要上游默认推理行为时设置 `AI_THINKING_MODE=passthrough`；不支持 `thinking.disabled` 的上游也必须使用该开关。
+- thinking 注入按「全局紧急覆盖 > 每个模型资源的 thinking 策略 > env（`AI_THINKING_MODE` / `AI_THINKING_MIN_MAX_TOKENS`）> 代码默认阈值 1024」解析，任何一级都不覆盖客户端显式提供的 `thinking`。默认（覆盖为「不覆盖」、资源为「跟随全局阈值」）时，网关只在 `max_tokens` 低于阈值（`AI_THINKING_MIN_MAX_TOKENS`，默认 1024）或强制工具选择（`tool_choice` 为 `any` / `tool`）时，给未显式提供 `thinking` 的 Anthropic 请求补 `disabled`；预算足够大时不注入，客户端能看到思考流。需要完全保留上游默认推理行为时，把紧急覆盖设为「从不注入」、把对应资源策略设为「从不注入」、或设置 `AI_THINKING_MODE=passthrough` / `AI_THINKING_MIN_MAX_TOKENS=0`（后两者只作用于「跟随全局阈值」的资源）；不支持 `thinking.disabled` 的上游也必须使用这些开关之一。紧急覆盖保存在数据库、运行时可翻、保存后立即生效，不需要改 compose 或重建容器，是生产环境够不到 env 时的保底手段。
+- 不注入 `thinking` 后，上游返回的思考块会被透传给客户端，客户端在后续轮次里回传这些块。**跨上游回放有风险**：Anthropic 要求 preserved thinking 块携带有效 `signature`，而中转类上游（如 new-api）返回的思考块 `signature` 为空（流式侧会发出一个签名为空的 `signature_delta` 事件），网关不校验也不补签名。单一上游场景下没有问题（这类上游本身不校验签名）；但如果聚合里同时包含会校验签名的真 Anthropic 上游，故障转移或冷却导致会话中途换上游时，回传的思考块会被该上游以 400 拒绝（`Invalid signature in thinking block`，官方明确空签名属于此列），而网关对 400 既不切换到下一个候选、也不把它计入冷却；唯一的例外是网关会为**自己注入的** `thinking` 字段做一次去字段重试，而签名问题出在 `messages` 里、删顶层字段无效，这次重试注定再次 400。客户端重发同样的请求体也无法自愈。**首选做法是不要把中转类上游与真 Anthropic 上游放进同一个聚合**；如果必须混布，只能让网关对未显式提供 `thinking` 的请求始终注入 `disabled`，从源头尽可能抑制思考块的产生（代价是失去思考流）：最直接的是把全局紧急覆盖（或该中转类资源的 thinking 策略）设为「总是注入 disabled」，它保存在数据库、运行时可翻、立即生效且不需要重建容器；等价的 env 做法是把 `AI_THINKING_MIN_MAX_TOKENS` 设成大于客户端所有请求 `max_tokens` 的值（只对「跟随全局阈值」的资源生效）。这个抑制不是绝对的：客户端显式提供 `thinking` 时网关一律原样透传，任何阈值都不会注入；而 always-on 的 Claude 5.x（Fable 5 / 5.1、Opus 5.5、Sonnet 5.5 等）会以 400 拒绝 `disabled`，网关去字段重试后它照常思考并返回**带有效签名**的思考块——那类块回放给同一个上游是安全的；按官方的 preserved thinking 绑定检查，带有效签名的块跨模型或跨组织回放**不会被拒，而是被官方静默丢弃**（请求照常成功、被丢的块不计费，但该轮推理上下文丢失、模型质量可能下降，且没有任何报错、难排查；目标模型能读取该块时则照常保留并计费）；会话前缀（system / tools / 更早的 messages）被改动时是否 400 取决于官方的前缀绑定设置与账号新旧，签名无效或为空则无条件 400。注意 `AI_THINKING_MODE=passthrough` **不能**缓解这个问题——它保证不注入，思考块照样透传和回放，反而使该路径必然可达。
 - OpenAI 入站转换同样会忽略无法映射的 Anthropic 专有块；OpenAI 的 `response_format`、`tool_choice`、stop 与并行工具调用设置会尽可能映射，未识别字段会被忽略。
 - OpenAI 上游转换会忽略 Anthropic 的 `thinking`、`redacted_thinking`、缺少 `input_schema` 的服务端工具以及 `document` / `search_result` 内容块；提示缓存等 Anthropic 专有能力不会转换。
 - AI 网关请求体与非流式上游响应各限制为 32 MB；流式响应按上游持续输出，不设总量上限；反向代理的请求体上限需要不小于 32 MB。

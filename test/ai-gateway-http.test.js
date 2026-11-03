@@ -792,6 +792,8 @@ test.before(async () => {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
+  // 管理端 API 返回的 ai 必须带上 thinkingPolicy（未提供时归一化为 auto），否则 UI 无法回显。
+  assert.equal(resource.json.resource.ai.thinkingPolicy, 'auto');
 
   const aggregate = await api('/api/aggregates', {
     method: 'POST',
@@ -967,7 +969,7 @@ test('HTTP 网关：入口校验失败时不请求上游', async () => {
   assert.equal(requests.length, 0);
 });
 
-test('HTTP 网关：thinking 默认补 disabled，显式设置保持原样', async () => {
+test('HTTP 网关：预算过小时补 disabled，显式设置保持原样', async () => {
   const baseMessage = {
     model: 'client-model',
     max_tokens: 100,
@@ -991,6 +993,33 @@ test('HTTP 网关：thinking 默认补 disabled，显式设置保持原样', asy
   });
   assert.equal(thinking.response.status, 200, thinking.text);
   assert.deepEqual(requests.at(-1).body.thinking, explicit);
+});
+
+test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍注入', async () => {
+  const post = (body) =>
+    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body });
+
+  // max_tokens 100 < 默认阈值 1024 → 补 disabled（上一条测试已覆盖，这里作为对照）。
+  const small = await post({ model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] });
+  assert.equal(small.response.status, 200, small.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+  // max_tokens 达到阈值 → 不注入，保留上游默认（客户端才能看到思考流）。
+  const large = await post({ model: 'client-model', max_tokens: 1024, messages: [{ role: 'user', content: 'hello' }] });
+  assert.equal(large.response.status, 200, large.text);
+  assert.equal(requests.at(-1).body.thinking, undefined);
+
+  // 预算够大但强制工具选择 → 仍然注入：在默认开思考的中转类上游上于强制工具调用前
+  // 抑制思考、省预算与时延。对真 Anthropic 上游结果中性（官方语义：强制工具选择下
+  // 响应以工具调用开始、本就不返回思考块）。
+  const forced = await post({
+    model: 'client-model',
+    max_tokens: 4096,
+    messages: [{ role: 'user', content: 'hello' }],
+    tool_choice: { type: 'any' },
+  });
+  assert.equal(forced.response.status, 200, forced.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
 });
 
 test('HTTP 网关：上游拒绝 thinking.disabled 时去掉字段重试，system role 正常透传', async () => {
@@ -2098,4 +2127,82 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
   assert.ok(item, '访问日志应记录网关请求');
   assert.equal(item.ip, '10.0.0.1');
   assert.ok(!JSON.stringify(item).includes(TOKEN));
+});
+
+/*
+ * 保底开关的端到端证明。单元层测试都是直接 setSetting() 写库，绕过了生产上真正
+ * 会走的那条路：设置页下拉框 → PUT /api/settings → updateSettings → 网关下一个请求。
+ * 这条链路没被覆盖时，「改完之后 AI 调用不了了」的逃生开关本身可能是坏的，而没人会发现。
+ * 放在文件末尾，因为它会改全局 DB 状态；结束时恢复 none 并验证默认行为回来了。
+ */
+test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效且无需重启', async () => {
+  upstreamMode = 'ok';
+  const post = (body) =>
+    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body });
+  const putOverride = async (value) => {
+    // 只带 aiThinkingOverride，不带 aiBaseUrl / aiModel / aiApiKey：紧急情况下要能
+    // 只翻这一个字段，不该被同一 payload 里其他设置的校验或半编辑状态拖累。
+    const saved = await api('/api/settings', {
+      method: 'PUT',
+      body: { aiThinkingOverride: value },
+    });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+
+  const initial = await api('/api/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
+
+  const largeBody = {
+    model: 'client-model',
+    max_tokens: 4096,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  const smallBody = {
+    model: 'client-model',
+    max_tokens: 100,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+
+  // 基线：不覆盖 → 预算足够大时不注入，保留上游默认推理。
+  const before = await post(largeBody);
+  assert.equal(before.response.status, 200, before.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, '默认下大预算不该注入');
+
+  // always：大预算、客户端未显式提供 thinking 也注入 disabled。子进程是
+  // AI_THINKING_MODE=off + 默认阈值 1024 起来的，4096 远高于阈值，所以这一步
+  // 只可能来自 DB 覆盖生效——即翻动后不需要重启容器。
+  assert.equal((await putOverride('always')).aiThinkingOverride, 'always');
+  const forced = await post(largeBody);
+  assert.equal(forced.response.status, 200, forced.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+  // never：小预算（100 < 1024）也不注入，覆盖优先级高于阈值。
+  assert.equal((await putOverride('never')).aiThinkingOverride, 'never');
+  const small = await post(smallBody);
+  assert.equal(small.response.status, 200, small.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, 'never 时小预算也不该注入');
+
+  // 白名单外的值被忽略，并且不能把已有设置写坏（仍是 never）。
+  assert.equal((await putOverride('sometimes')).aiThinkingOverride, 'never');
+  const afterBogus = await post(smallBody);
+  assert.equal(afterBogus.response.status, 200, afterBogus.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, '非法值不该改变生效中的策略');
+
+  // 客户端显式意图优先于紧急覆盖：always 也不能覆盖 adaptive。
+  assert.equal((await putOverride('always')).aiThinkingOverride, 'always');
+  const explicit = { type: 'adaptive' };
+  const passthrough = await post({ ...largeBody, thinking: explicit });
+  assert.equal(passthrough.response.status, 200, passthrough.text);
+  assert.deepEqual(requests.at(-1).body.thinking, explicit, '客户端显式 thinking 不该被覆盖');
+
+  // 恢复现场：回到 none 后，默认阈值行为完全回来（小预算注入、大预算不注入）。
+  assert.equal((await putOverride('none')).aiThinkingOverride, 'none');
+  const restoredSmall = await post(smallBody);
+  assert.equal(restoredSmall.response.status, 200, restoredSmall.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  const restoredLarge = await post(largeBody);
+  assert.equal(restoredLarge.response.status, 200, restoredLarge.text);
+  assert.equal(requests.at(-1).body.thinking, undefined);
 });
