@@ -6080,6 +6080,14 @@ html.ai-open body {
   white-space: nowrap;
 }
 
+.logs-table .logs-id {
+  width: 1%;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .logs-nowrap {
   white-space: nowrap;
 }

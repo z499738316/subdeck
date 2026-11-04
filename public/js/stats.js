@@ -689,6 +689,7 @@ function accessPanel(data) {
         .map(
           (row) => `
       <tr data-log-id="${Number(row.id) || 0}" title="点击查看完整详情">
+        <td class="logs-id" title="日志 ID">#${Number(row.id) || 0}</td>
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
         <td>${accessKindTag(row.kind)}</td>
         <td>${targetCell(row)}</td>
@@ -700,7 +701,7 @@ function accessPanel(data) {
       </tr>`
         )
         .join('')
-    : `<tr><td colspan="8" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
+    : `<tr><td colspan="9" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
 
   // 模型下拉与「只看流式」只在类型 = AI 网关时出现，其余类型筛选不受影响。
   // 选项来自当前窗口流量统计的 models 列表；已选中的模型即使不在
@@ -754,7 +755,7 @@ function accessPanel(data) {
         <div class="logs-table-wrap">
           <table class="logs-table access-table">
             <thead>
-              <tr><th>时间</th><th>类型</th><th>目标</th><th>摘要</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
+              <tr><th class="logs-id">ID</th><th>时间</th><th>类型</th><th>目标</th><th>摘要</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
@@ -933,6 +934,7 @@ function auditPanel(data) {
           const detail = detailText(row.detail);
           return `
       <tr>
+        <td class="logs-id" title="日志 ID">#${Number(row.id) || 0}</td>
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
         <td><span class="logs-action ${actionClass(row.action)}">${escapeHtml(ACTION_LABELS[row.action] || row.action)}</span></td>
         <td>
@@ -947,7 +949,7 @@ function auditPanel(data) {
       </tr>`;
         })
         .join('')
-    : `<tr><td colspan="6" class="logs-table-empty">当前筛选条件下没有操作记录。</td></tr>`;
+    : `<tr><td colspan="7" class="logs-table-empty">当前筛选条件下没有操作记录。</td></tr>`;
 
   return `
     <section class="logs-panel">
@@ -968,7 +970,7 @@ function auditPanel(data) {
         <div class="logs-table-wrap">
           <table class="logs-table audit-table">
             <thead>
-              <tr><th>时间</th><th>操作</th><th>对象</th><th>详情</th><th>账号</th><th>来源</th></tr>
+              <tr><th class="logs-id">ID</th><th>时间</th><th>操作</th><th>对象</th><th>详情</th><th>账号</th><th>来源</th></tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
