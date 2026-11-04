@@ -722,7 +722,7 @@ export function getResourceAvailability({
     db.prepare(totalsSql).get(currentSince, ...params)
   );
 
-  // 逐桶可用率与延迟。attempted=0 的桶 availability 为 null，前端显示空柱。
+  // 逐桶可用率与延迟。attempted=0 的桶 availability 为 null，前端折线在此处断开。
   const bucketExpr = bucketExpression(range, tz);
   const rows = db
     .prepare(

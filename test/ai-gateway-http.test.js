@@ -133,6 +133,58 @@ test.before(async () => {
         return;
       }
 
+      if (req.url === '/v1/responses' || req.url === '/v1/responses/compact') {
+        const origin = `http://127.0.0.1:${mockPort}`;
+        if (upstreamMode === 'responses-sse') {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(
+            [
+              'event: response.created',
+              'data: {"type":"response.created","response":{"id":"resp_sse","status":"in_progress","model":"resp-upstream-model"}}',
+              '',
+              'event: response.completed',
+              'data: {"type":"response.completed","response":{"id":"resp_sse","status":"completed","model":"resp-upstream-model","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15},"output":[]}}',
+              '',
+            ].join('\n')
+          );
+          return;
+        }
+        if (upstreamMode === 'responses-error') {
+          sendJson(res, 400, {
+            error: {
+              message: `responses rejected sk-should-not-leak at ${origin}`,
+              type: 'invalid_request_error',
+            },
+          });
+          return;
+        }
+        if (req.url === '/v1/responses/compact') {
+          sendJson(res, 200, {
+            id: 'resp_compact_mock',
+            object: 'response.compaction',
+            status: 'completed',
+            model: 'resp-upstream-model',
+            output: [],
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          id: 'resp_mock',
+          object: 'response',
+          status: 'completed',
+          model: 'resp-upstream-model',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'pong' }],
+            },
+          ],
+          usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
+        });
+        return;
+      }
+
       if (req.url === '/v1/messages') {
         if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
           sendJson(res, 400, {
@@ -916,6 +968,49 @@ test.before(async () => {
     },
   });
   assert.equal(openaiAggregate.response.status, 201, openaiAggregate.text);
+
+  const responsesResource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock Responses',
+      slug: 'http-mock-responses',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'resp-model',
+        auth: 'bearer',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+        endpoints: [
+          { type: 'openai-response', path: '/v1/responses', method: 'POST' },
+          { type: 'openai-response-compact', path: '/v1/responses/compact', method: 'POST' },
+        ],
+      },
+    },
+  });
+  assert.equal(responsesResource.response.status, 201, responsesResource.text);
+  assert.deepEqual(
+    responsesResource.json.resource.ai.endpoints.map((item) => item.type),
+    ['openai-response', 'openai-response-compact']
+  );
+
+  const responsesAggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Responses',
+      slug: 'http-ai-responses',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: {
+        modelIds: [responsesResource.json.resource.id],
+        strategy: 'first',
+        failover: false,
+      },
+    },
+  });
+  assert.equal(responsesAggregate.response.status, 201, responsesAggregate.text);
 });
 
 test.after(async () => {
@@ -3246,4 +3341,105 @@ test('HTTP 管理端：备案信息可设置、归一化、公开回显与清空
   } finally {
     await put({ icpNumber: '', policeNumber: '' });
   }
+});
+
+test('HTTP 网关：/v1/responses 非流式直通并改写上游模型', async () => {
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hello', stream: false },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.id, 'resp_mock');
+  assert.equal(result.json.model, 'resp-upstream-model');
+  const upstream = requests.at(-1);
+  assert.equal(upstream.url, '/v1/responses');
+  assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
+  assert.equal(upstream.body.model, 'resp-model');
+  assert.equal(upstream.body.input, 'hello');
+});
+
+test('HTTP 网关：/v1/responses 流式原样转发 SSE', async () => {
+  upstreamMode = 'responses-sse';
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { input: 'hi', stream: true },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.match(result.response.headers.get('content-type') || '', /text\/event-stream/);
+  assert.match(result.text, /event: response\.created/);
+  assert.match(result.text, /event: response\.completed/);
+  assert.match(result.text, /"input_tokens":12/);
+});
+
+test('HTTP 网关：/v1/responses/compact 只在配置该端点时可用', async () => {
+  const compact = await gateway('/v1/responses/compact', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { input: 'compact please' },
+  });
+  assert.equal(compact.response.status, 200, compact.text);
+  assert.equal(compact.json.id, 'resp_compact_mock');
+  assert.equal(requests.at(-1).url, '/v1/responses/compact');
+
+  const missing = await gateway('/v1/responses/compact', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { input: 'compact please' },
+  });
+  assert.equal(missing.response.status, 400, missing.text);
+  assert.match(missing.json.error.message, /Responses Compact/);
+});
+
+test('HTTP 网关：模型没有对应 Responses 端点时返回明确 400', async () => {
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { input: 'hello' },
+  });
+  assert.equal(result.response.status, 400, result.text);
+  assert.match(result.json.error.message, /未配置 OpenAI Responses 端点/);
+  assert.equal(requests.length, 0);
+});
+
+test('HTTP 网关：/v1/responses 校验请求体并脱敏上游错误', async () => {
+  const missingInput = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'x' },
+  });
+  assert.equal(missingInput.response.status, 400, missingInput.text);
+  assert.match(missingInput.json.error.message, /input/);
+
+  upstreamMode = 'responses-error';
+  const failed = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { input: 'hello' },
+  });
+  assert.equal(failed.response.status, 400, failed.text);
+  // 上游 400 的原始文案不回显给网关客户端，只保留脱敏后的通用提示。
+  assert.match(failed.json.error.message, /上游拒绝/);
+  assert.doesNotMatch(failed.text, /sk-should-not-leak/);
+  assert.doesNotMatch(failed.text, /127\.0\.0\.1/);
+});
+
+test('HTTP 网关：/v1/models 返回 supported_endpoint_types', async () => {
+  const models = await gateway('/v1/models', {
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-responses',
+  });
+  assert.equal(models.response.status, 200, models.text);
+  assert.deepEqual(models.json.data[0].supported_endpoint_types, [
+    'openai-response',
+    'openai-response-compact',
+  ]);
 });

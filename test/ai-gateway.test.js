@@ -12,6 +12,7 @@ delete process.env.AI_THINKING_MODE;
 const {
   AiUpstreamError,
   collectGatewayTokens,
+  gatewayModelList,
   handleCountTokensRequest,
   handleChatCompletionsRequest,
   handleMessagesRequest,
@@ -23,6 +24,7 @@ const {
   sanitizeOpenAiErrorChunk,
   sanitizeSseErrorBlock,
   sanitizeUpstreamError,
+  selectUpstreamEndpoint,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -74,6 +76,8 @@ function addAiResource({
   baseUrl = 'https://1.1.1.1',
   allowPrivate = false,
   thinkingPolicy = 'auto',
+  endpoints,
+  model,
 } = {}) {
   counter += 1;
   return insertResource({
@@ -90,8 +94,9 @@ function addAiResource({
     aiKeyCipher: key ? encryptSecret(key) : '',
     ai: {
       protocol,
+      ...(endpoints ? { endpoints } : {}),
       baseUrl,
-      model: `model-${counter}`,
+      model: model || `model-${counter}`,
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
       allowPrivate,
       thinkingPolicy,
@@ -1893,8 +1898,10 @@ test('sendGatewayInfo 返回配置中的 failover 值', () => {
   const info = JSON.parse(res.body);
   assert.equal(info.strategy, 'first');
   assert.equal(info.failover, true);
-  assert.deepEqual(info.inbound_protocols, ['anthropic', 'openai']);
+  assert.deepEqual(info.inbound_protocols, ['anthropic', 'openai', 'openai-responses']);
   assert.equal(info.endpoints.chat_completions, '/cc/first-only/v1/chat/completions');
+  assert.equal(info.endpoints.responses, '/cc/first-only/v1/responses');
+  assert.equal(info.endpoints.responses_compact, '/cc/first-only/v1/responses/compact');
 });
 
 test('sanitizeSseErrorBlock 脱敏流式 error 事件中的密钥与上游地址', () => {

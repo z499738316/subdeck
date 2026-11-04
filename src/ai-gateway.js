@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AI_ENDPOINT_INFO,
   estimateAnthropicTokens,
   anthropicToOpenAiRequest,
   openAiToAnthropicRequest,
@@ -14,7 +15,11 @@ import {
   sseEvent,
   hasMeaningfulUpstreamError,
   buildAiEndpoint,
+  buildAiEndpointUrl,
+  buildCountTokensEndpointPath,
+  defaultAiEndpoints,
   defaultAnthropicVersion,
+  findAiEndpoint,
 } from './ai-protocol.js';
 import { decryptSecret } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
@@ -57,6 +62,62 @@ export class AiUpstreamError extends Error {
   }
 }
 
+/** 端点类型对应的上游协议：只有 anthropic 端点使用 Anthropic Messages。 */
+function endpointWire(type) {
+  return type === 'anthropic' ? 'anthropic' : 'openai';
+}
+
+/**
+ * 根据客户端入站接口选择上游端点。
+ * - /v1/messages：优先 Anthropic 端点直通，其次用 OpenAI Chat 端点转换；
+ * - /v1/chat/completions：优先 OpenAI Chat 端点直通，其次用 Anthropic 端点转换；
+ * - /v1/responses 与 /v1/responses/compact：只直通对应端点，不做协议转换。
+ * 返回 null 表示该资源没有可服务这个入站接口的端点。
+ */
+export function selectUpstreamEndpoint(ai, inbound) {
+  if (inbound === 'responses') {
+    const endpoint = findAiEndpoint(ai, 'openai-response');
+    return endpoint ? { endpoint, wire: 'openai' } : null;
+  }
+  if (inbound === 'responses-compact') {
+    const endpoint = findAiEndpoint(ai, 'openai-response-compact');
+    return endpoint ? { endpoint, wire: 'openai' } : null;
+  }
+  if (inbound === 'openai') {
+    const direct = findAiEndpoint(ai, 'openai');
+    if (direct) return { endpoint: direct, wire: 'openai' };
+    const converted = findAiEndpoint(ai, 'anthropic');
+    return converted ? { endpoint: converted, wire: 'anthropic' } : null;
+  }
+  const direct = findAiEndpoint(ai, 'anthropic');
+  if (direct) return { endpoint: direct, wire: 'anthropic' };
+  const converted = findAiEndpoint(ai, 'openai');
+  return converted ? { endpoint: converted, wire: 'openai' } : null;
+}
+
+function missingEndpointMessage(inbound) {
+  switch (inbound) {
+    case 'openai':
+      return '所选 AI 模型未配置 OpenAI Chat Completions 端点，请先在模型设置中添加';
+    case 'responses':
+      return '所选 AI 模型未配置 OpenAI Responses 端点（/v1/responses），请先在模型设置中添加';
+    case 'responses-compact':
+      return '所选 AI 模型未配置 OpenAI Responses Compact 端点（/v1/responses/compact），请先在模型设置中添加';
+    default:
+      return '所选 AI 模型未配置 Anthropic Messages 端点，请先在模型设置中添加';
+  }
+}
+
+/** 资源的端点类型列表，供 /v1/models 的 supported_endpoint_types 使用。 */
+function resourceEndpointTypes(ai) {
+  return [...new Set(
+    (Array.isArray(ai?.endpoints) && ai.endpoints.length
+      ? ai.endpoints
+      : defaultAiEndpoints(ai?.protocol)
+    ).map((item) => item.type)
+  )];
+}
+
 function enabledAiResources(aggregate) {
   const ids = Array.isArray(aggregate?.config?.modelIds) ? aggregate.config.modelIds : [];
   const resources = [];
@@ -78,6 +139,7 @@ export function listAiAggregateModels(aggregate) {
     name: resource.name,
     model: resource.ai?.model || '',
     protocol: resource.ai?.protocol || 'anthropic',
+    endpointTypes: resourceEndpointTypes(resource.ai),
     enabled: Boolean(resource.enabled),
     hasKey: Boolean(resource.ai?.hasKey),
     auth: resource.ai?.auth || 'x-api-key',
@@ -217,6 +279,18 @@ function createUsageMetrics({ isStream = false, requestType = 'messages' } = {})
       const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens;
       if (cached != null) this.cacheReadTokens = Math.max(0, Number(cached) || 0);
     },
+    /** OpenAI Responses usage：input_tokens / output_tokens，last-wins。 */
+    captureResponsesUsage(usage) {
+      if (!usage || typeof usage !== 'object') return;
+      if (usage.input_tokens != null) {
+        this.inputTokens = Math.max(0, Number(usage.input_tokens) || 0);
+      }
+      if (usage.output_tokens != null) {
+        this.outputTokens = Math.max(0, Number(usage.output_tokens) || 0);
+      }
+      const cached = usage.input_tokens_details?.cached_tokens ?? usage.cached_tokens;
+      if (cached != null) this.cacheReadTokens = Math.max(0, Number(cached) || 0);
+    },
     captureUpstreamModel(value) {
       if (typeof value === 'string' && value.trim()) this.upstreamModel = value.trim().slice(0, 120);
     },
@@ -332,8 +406,14 @@ function hasForcedToolChoice(body) {
   return !!choice && typeof choice === 'object' && (choice.type === 'any' || choice.type === 'tool');
 }
 
-function withDefaultThinkingDisabled(upstreamBody, ai, inbound, clientBody) {
-  if (ai?.protocol === 'openai') return upstreamBody;
+function withDefaultThinkingDisabled(
+  upstreamBody,
+  ai,
+  inbound,
+  clientBody,
+  upstreamWire = ai?.protocol
+) {
+  if (upstreamWire !== 'anthropic') return upstreamBody;
   // 客户端显式开启（或关闭）thinking 时保持原样；任何策略都不覆盖客户端的显式意图。
   if (
     inbound === 'anthropic' &&
@@ -516,15 +596,14 @@ function resourceKey(resource) {
   }
 }
 
-function requestHeaders(ai, apiKey, { stream, clientHeaders = {} } = {}) {
+function requestHeaders(ai, apiKey, { stream, clientHeaders = {}, wire = ai?.protocol } = {}) {
   const headers = {
-    'content-type': 'application/json',
     accept: stream ? 'text/event-stream' : 'application/json',
     'user-agent': GATEWAY_USER_AGENT,
   };
   if (apiKey && ai.auth === 'x-api-key') headers['x-api-key'] = apiKey;
   if (apiKey && ai.auth === 'bearer') headers.authorization = `Bearer ${apiKey}`;
-  if (ai.protocol === 'anthropic') {
+  if (wire === 'anthropic') {
     headers['anthropic-version'] = defaultAnthropicVersion(clientHeaders['anthropic-version']);
     const beta = clientHeaders['anthropic-beta'];
     if (beta) headers['anthropic-beta'] = String(beta).slice(0, 2048);
@@ -719,8 +798,13 @@ export async function fetchAiUpstream({
   signal,
   timeoutMs = UPSTREAM_TIMEOUT_MS,
   endpoint = 'messages',
+  endpointPath = '',
+  method = 'POST',
+  wire = ai?.protocol,
 }) {
-  const url = buildAiEndpoint(ai.baseUrl, ai.protocol, endpoint);
+  const url = endpointPath
+    ? buildAiEndpointUrl(ai.baseUrl, endpointPath)
+    : buildAiEndpoint(ai.baseUrl, ai.protocol, endpoint);
   const redactValues = upstreamRedactValues(ai, url);
   await assertSafeUrl(url, { allowPrivate: Boolean(ai.allowPrivate) });
 
@@ -738,12 +822,17 @@ export async function fetchAiUpstream({
     ? AbortSignal.any(signals)
     : controller.signal;
 
+  const httpMethod = String(method || 'POST').toUpperCase();
+  const hasBody = httpMethod !== 'GET' && httpMethod !== 'HEAD';
+  const headers = requestHeaders(ai, apiKey, { stream, clientHeaders, wire });
+  if (hasBody) headers['content-type'] = 'application/json';
+
   let response;
   try {
     response = await fetch(url, {
-      method: 'POST',
-      headers: requestHeaders(ai, apiKey, { stream, clientHeaders }),
-      body: JSON.stringify(body),
+      method: httpMethod,
+      headers,
+      body: hasBody ? JSON.stringify(body) : undefined,
       redirect: 'manual',
       signal: combined,
     });
@@ -829,8 +918,15 @@ export async function requestWithFailover(aggregate, {
   const list = failover ? candidates : candidates.slice(0, 1);
 
   let lastError = null;
+  let sawSupported = false;
   for (const resource of list) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+    const ai = resource.ai;
+    const selection = selectUpstreamEndpoint(ai, inbound);
+    if (!selection) continue;
+    sawSupported = true;
+    const { endpoint, wire } = selection;
+
     let apiKey = '';
     try {
       apiKey = resourceKey(resource);
@@ -841,21 +937,22 @@ export async function requestWithFailover(aggregate, {
       continue;
     }
 
-    const ai = resource.ai;
     let upstreamBody;
     if (inbound === 'openai') {
-      upstreamBody = ai.protocol === 'openai'
+      upstreamBody = wire === 'openai'
         ? { ...body, model: ai.model }
         : openAiToAnthropicRequest(body, ai.model);
+    } else if (inbound === 'responses' || inbound === 'responses-compact') {
+      upstreamBody = { ...body, model: ai.model };
     } else {
-      upstreamBody = ai.protocol === 'openai'
+      upstreamBody = wire === 'openai'
         ? anthropicToOpenAiRequest(body, ai.model)
         : { ...body, model: ai.model };
       // Anthropic 入站 → OpenAI 上游的流式转换路径主动补 include_usage（1.13.0
       // 协议审查 minor-1）：Anthropic 客户端协议要求 message_delta 带 usage，
       // 而 OpenAI 上游默认流式不回 usage 帧，不请求就永远采不到 token 指标。
       // OpenAI→OpenAI 透传路径不注入：纯中继，include_usage 只由客户端驱动。
-      if (stream && ai.protocol === 'openai') {
+      if (stream && wire === 'openai') {
         upstreamBody.stream_options = {
           ...(upstreamBody.stream_options || {}),
           include_usage: true,
@@ -863,7 +960,7 @@ export async function requestWithFailover(aggregate, {
       }
     }
     const bodyBeforeThinking = upstreamBody;
-    upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body);
+    upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body, wire);
     const injectedThinking = upstreamBody !== bodyBeforeThinking;
 
     const fetchUpstream = (requestBody) =>
@@ -874,6 +971,9 @@ export async function requestWithFailover(aggregate, {
         stream,
         clientHeaders,
         signal,
+        endpointPath: endpoint.path,
+        method: endpoint.method,
+        wire,
       });
 
     try {
@@ -892,13 +992,14 @@ export async function requestWithFailover(aggregate, {
           onUpstream({
             resource,
             model: ai.model,
-            protocol: ai.protocol || 'anthropic',
+            protocol: wire,
+            endpointType: endpoint.type,
           });
         } catch {
           /* 访问日志失败不能影响网关响应 */
         }
       }
-      return { response, resource, apiKey };
+      return { response, resource, apiKey, endpoint, wire };
     } catch (err) {
       if (signal?.aborted) throw err;
       if (err instanceof HttpError) {
@@ -919,6 +1020,9 @@ export async function requestWithFailover(aggregate, {
     }
   }
 
+  if (!sawSupported && list.length) {
+    throw new HttpError(400, missingEndpointMessage(inbound));
+  }
   if (lastError instanceof AiUpstreamError) {
     const message = list.length > 1 && lastError.retryable !== false
       ? `所有 AI 模型上游均失败：${lastError.message}`
@@ -1784,7 +1888,7 @@ async function sendOpenAiNonStreaming(
   response,
   resource,
   res,
-  { model, redactValues = [], secrets = [], metrics = null } = {}
+  { model, redactValues = [], secrets = [], metrics = null, upstreamWire = resource?.ai?.protocol } = {}
 ) {
   const text = await readResponseText(response);
   // 非流式的「首字时间」= 收到完整响应体的时点（见 db.js first_byte_ms 注释）。
@@ -1798,7 +1902,7 @@ async function sendOpenAiNonStreaming(
   if (isNonStreamErrorPayload(data)) {
     throw upstreamPayloadError(data, secrets, redactValues);
   }
-  if (resource.ai.protocol === 'anthropic') {
+  if (upstreamWire === 'anthropic') {
     // 转换会覆写 model 字段，实际模型名必须在转换前采集。
     metrics?.captureAnthropicUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
@@ -1819,6 +1923,7 @@ async function sendNonStreaming(response, resource, res, {
   redactValues = [],
   secrets = [],
   metrics = null,
+  upstreamWire = resource?.ai?.protocol,
 } = {}) {
   const text = await readResponseText(response);
   // 非流式的「首字时间」= 收到完整响应体的时点（见 db.js first_byte_ms 注释）。
@@ -1832,7 +1937,7 @@ async function sendNonStreaming(response, resource, res, {
   if (isNonStreamErrorPayload(data)) {
     throw upstreamPayloadError(data, secrets, redactValues);
   }
-  if (resource.ai.protocol === 'openai') {
+  if (upstreamWire === 'openai') {
     // 转换会覆写 model 字段，实际模型名必须在转换前采集。
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
@@ -1868,7 +1973,7 @@ export async function handleMessagesRequest({
   }
   const stream = body.stream === true;
   const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
-  const { response, resource, apiKey } = await requestWithFailover(aggregate, {
+  const { response, resource, apiKey, endpoint, wire } = await requestWithFailover(aggregate, {
     body,
     stream,
     clientHeaders,
@@ -1878,12 +1983,12 @@ export async function handleMessagesRequest({
   captureUpstreamRequestId(response, metrics);
   const redactValues = upstreamRedactValues(
     resource.ai,
-    buildAiEndpoint(resource.ai.baseUrl, resource.ai.protocol, 'messages')
+    buildAiEndpointUrl(resource.ai.baseUrl, endpoint.path)
   );
   const secrets = apiKey ? [apiKey] : [];
 
   if (stream) {
-    if (resource.ai.protocol === 'openai') {
+    if (wire === 'openai') {
       await streamOpenAiUpstream(response, res, {
         model: resource.ai.model,
         inputTokens: estimateAnthropicTokens(body),
@@ -1904,6 +2009,7 @@ export async function handleMessagesRequest({
     redactValues,
     secrets,
     metrics,
+    upstreamWire: wire,
   });
   reportUsage(onUsage, metrics, { model: resource.ai.model });
 }
@@ -1929,7 +2035,7 @@ export async function handleChatCompletionsRequest({
   const requestedModel = typeof body.model === 'string' ? body.model : '';
   // request_type 用 'chat_completions' 标识 OpenAI 入站（路径尾段 completions 单独看有歧义）。
   const metrics = createUsageMetrics({ isStream: stream, requestType: 'chat_completions' });
-  const { response, resource, apiKey } = await requestWithFailover(aggregate, {
+  const { response, resource, apiKey, endpoint, wire } = await requestWithFailover(aggregate, {
     body,
     stream,
     clientHeaders,
@@ -1942,13 +2048,13 @@ export async function handleChatCompletionsRequest({
   const model = ai.model || requestedModel;
   const redactValues = upstreamRedactValues(
     ai,
-    buildAiEndpoint(ai.baseUrl, ai.protocol, 'messages')
+    buildAiEndpointUrl(ai.baseUrl, endpoint.path)
   );
   const secrets = apiKey ? [apiKey] : [];
   const includeUsage = body.stream_options?.include_usage === true;
 
   if (stream) {
-    if (ai.protocol === 'openai') {
+    if (wire === 'openai') {
       await streamOpenAiPassthrough(response, res, {
         signal,
         redactValues,
@@ -1976,8 +2082,178 @@ export async function handleChatCompletionsRequest({
     redactValues,
     secrets,
     metrics,
+    upstreamWire: wire,
   });
   reportUsage(onUsage, metrics, { model });
+}
+
+/** 从 Responses SSE 的 response.completed 帧采集 usage。 */
+function captureResponsesSseBlock(block, metrics) {
+  if (!metrics) return;
+  metrics.markFirstByte();
+  if (!block.includes('"usage"') && !block.includes('response.completed')) return;
+  const dataLine = block
+    .split('\n')
+    .find((line) => line.startsWith('data:'));
+  if (!dataLine) return;
+  try {
+    const event = JSON.parse(dataLine.slice(5).trim());
+    const response = event?.response && typeof event.response === 'object'
+      ? event.response
+      : event;
+    metrics.captureResponsesUsage(response?.usage);
+    metrics.captureUpstreamModel(response?.model);
+  } catch {
+    /* 指标采集失败不影响流转发 */
+  }
+}
+
+/**
+ * Responses 直通：非流式原样返回 JSON；流式原样转发 SSE，只做错误帧脱敏。
+ * 上游忽略 stream=true 直接返回 JSON 时，合成一个 response.completed 帧。
+ */
+async function streamResponsesPassthrough(
+  response,
+  res,
+  { signal, redactValues = [], secrets = [], metrics = null } = {}
+) {
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('text/event-stream')) {
+    const text = await readResponseText(response);
+    metrics?.markFirstByte();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
+    }
+    if (isNonStreamErrorPayload(data)) {
+      throw upstreamPayloadError(data, secrets, redactValues);
+    }
+    metrics?.captureResponsesUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
+    res.writeHead(200, SSE_HEADERS);
+    await writeWithBackpressure(
+      res,
+      `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: data })}\n\n`
+    );
+    res.end();
+    return;
+  }
+
+  if (!response.body) {
+    throw new AiUpstreamError('上游没有返回响应内容', { status: 502, retryable: false });
+  }
+  res.writeHead(200, SSE_HEADERS);
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  try {
+    let sawFrame = false;
+    for await (const block of readSseRawBlocks(response.body)) {
+      sawFrame = true;
+      captureResponsesSseBlock(block, metrics);
+      if (signal?.aborted || res.destroyed) break;
+      const safe = sanitizeSseErrorBlock(block, redactValues, secrets);
+      if (!(await writeWithBackpressure(res, safe || `${block}\n\n`))) break;
+    }
+    if (!sawFrame && !res.destroyed) {
+      await writeWithBackpressure(res, `event: error\ndata: ${JSON.stringify({
+        type: 'error',
+        error: { type: 'api_error', message: '上游流式响应中断' },
+      })}\n\n`);
+    }
+    if (!res.writableEnded && !res.destroyed) res.end();
+  } catch {
+    if (!signal?.aborted && !res.destroyed) {
+      await writeWithBackpressure(res, `event: error\ndata: ${JSON.stringify({
+        type: 'error',
+        error: { type: 'api_error', message: '上游流式响应中断' },
+      })}\n\n`);
+      res.end();
+    }
+  }
+}
+
+async function sendResponsesNonStreaming(
+  response,
+  res,
+  { redactValues = [], secrets = [], metrics = null } = {}
+) {
+  const text = await readResponseText(response);
+  metrics?.markFirstByte();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new AiUpstreamError('上游返回了无法解析的响应', { status: 502, retryable: false });
+  }
+  if (isNonStreamErrorPayload(data)) {
+    throw upstreamPayloadError(data, secrets, redactValues);
+  }
+  metrics?.captureResponsesUsage(data?.usage);
+  metrics?.captureUpstreamModel(data?.model);
+  res.writeHead(200, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  // 直通原样返回，保留 Responses 的全部字段，避免网关改写带来兼容风险。
+  res.end(text);
+}
+
+/**
+ * 处理 POST /cc/<slug>/v1/responses 与 /v1/responses/compact。
+ * 只做同端点直通：没有配置对应端点的模型不会参与本次请求。
+ */
+export async function handleResponsesRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders = {},
+  signal,
+  onUpstream,
+  onUsage,
+  compact = false,
+}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendOpenAiError(res, 400, '请求体必须是 JSON 对象');
+    return;
+  }
+  if (body.input == null) {
+    sendOpenAiError(res, 400, '请求体必须包含 input 字段');
+    return;
+  }
+  const inbound = compact ? 'responses-compact' : 'responses';
+  const stream = body.stream === true;
+  const metrics = createUsageMetrics({
+    isStream: stream,
+    requestType: compact ? 'responses_compact' : 'responses',
+  });
+  const { response, resource, apiKey, endpoint } = await requestWithFailover(aggregate, {
+    body,
+    stream,
+    clientHeaders,
+    signal,
+    inbound,
+    onUpstream,
+  });
+  captureUpstreamRequestId(response, metrics);
+  const redactValues = upstreamRedactValues(
+    resource.ai,
+    buildAiEndpointUrl(resource.ai.baseUrl, endpoint.path)
+  );
+  const secrets = apiKey ? [apiKey] : [];
+
+  if (stream) {
+    await streamResponsesPassthrough(response, res, {
+      signal,
+      redactValues,
+      secrets,
+      metrics,
+    });
+  } else {
+    await sendResponsesNonStreaming(response, res, { redactValues, secrets, metrics });
+  }
+  reportUsage(onUsage, metrics, { model: resource.ai.model });
 }
 
 function markCountTokensUnsupported(resourceId) {
@@ -1998,7 +2274,7 @@ function buildCountTokensBody(body, ai) {
   for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k']) {
     delete upstreamBody[key];
   }
-  const next = withDefaultThinkingDisabled(upstreamBody, ai, 'anthropic', body);
+  const next = withDefaultThinkingDisabled(upstreamBody, ai, 'anthropic', body, 'anthropic');
   return { body: next, injected: next !== upstreamBody };
 }
 
@@ -2042,11 +2318,11 @@ export async function handleCountTokensRequest({
     candidates = [];
   }
   const failover = aggregate?.config?.failover !== false;
-  const isAnthropic = (resource) =>
-    (resource.ai?.protocol || 'anthropic') === 'anthropic';
+  const anthropicEndpointOf = (resource) =>
+    findAiEndpoint(resource.ai, 'anthropic');
   const list = failover
-    ? candidates.filter(isAnthropic)
-    : (candidates[0] && isAnthropic(candidates[0]) ? [candidates[0]] : []);
+    ? candidates.filter((resource) => anthropicEndpointOf(resource))
+    : (candidates[0] && anthropicEndpointOf(candidates[0]) ? [candidates[0]] : []);
 
   for (const resource of list) {
     if (signal?.aborted) return;
@@ -2058,6 +2334,7 @@ export async function handleCountTokensRequest({
       continue;
     }
     const ai = resource.ai;
+    const anthropicEndpoint = anthropicEndpointOf(resource);
     const countBody = buildCountTokensBody(body, ai);
     try {
       const fetchCount = (requestBody) =>
@@ -2069,7 +2346,10 @@ export async function handleCountTokensRequest({
           clientHeaders,
           signal,
           timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
-          endpoint: 'count_tokens',
+          endpointPath: buildCountTokensEndpointPath(anthropicEndpoint),
+          // count_tokens 始终携带请求体，方法固定 POST，不跟随端点配置的 GET。
+          method: 'POST',
+          wire: 'anthropic',
         });
       let response;
       try {
@@ -2130,27 +2410,42 @@ export async function handleCountTokensRequest({
   sendCountTokensResult(res, estimateAnthropicTokens(body));
 }
 
-/** 网关模型列表：启用、已配置 Key，按上游模型名去重。 */
+/**
+ * 网关模型列表：启用、已配置 Key，按上游模型名去重。
+ * 同名模型的不同资源会合并 supported_endpoint_types，与 new-api 的模型
+ * 列表语义一致：客户端据它判断该模型支持哪些入站端点。
+ */
 export function gatewayModelList(aggregate) {
   const models = listAiAggregateModels(aggregate).filter(
     (item) => item.enabled && (item.hasKey || item.auth === 'none')
   );
-  const seen = new Set();
-  const data = [];
+  const grouped = new Map();
   for (const item of models) {
-    if (!item.model || seen.has(item.model)) continue;
-    seen.add(item.model);
-    data.push({
-      type: 'model',
-      object: 'model',
+    if (!item.model) continue;
+    const types = item.endpointTypes?.length ? item.endpointTypes : [item.protocol];
+    const existing = grouped.get(item.model);
+    if (existing) {
+      for (const type of types) {
+        if (!existing.endpointTypes.includes(type)) existing.endpointTypes.push(type);
+      }
+      continue;
+    }
+    grouped.set(item.model, {
       id: item.model,
-      display_name: item.name,
-      created_at: '1970-01-01T00:00:00Z',
-      created: 0,
-      owned_by: 'sub-deck',
+      displayName: item.name,
+      endpointTypes: [...new Set(types)],
     });
   }
-  return data;
+  return [...grouped.values()].map((item) => ({
+    type: 'model',
+    object: 'model',
+    id: item.id,
+    display_name: item.displayName,
+    created_at: '1970-01-01T00:00:00Z',
+    created: 0,
+    owned_by: 'sub-deck',
+    supported_endpoint_types: item.endpointTypes,
+  }));
 }
 
 export function sendModels(res, aggregate) {
@@ -2208,10 +2503,12 @@ export function sendGatewayInfo(res, aggregate) {
     endpoints: {
       messages: `/cc/${aggregate.slug}/v1/messages`,
       chat_completions: `/cc/${aggregate.slug}/v1/chat/completions`,
+      responses: `/cc/${aggregate.slug}/v1/responses`,
+      responses_compact: `/cc/${aggregate.slug}/v1/responses/compact`,
       count_tokens: `/cc/${aggregate.slug}/v1/messages/count_tokens`,
       models: `/cc/${aggregate.slug}/v1/models`,
     },
-    inbound_protocols: ['anthropic', 'openai'],
+    inbound_protocols: ['anthropic', 'openai', 'openai-responses'],
     models,
     auth: '在请求头中提供 x-api-key、Authorization: Bearer <token> 或 X-Access-Token',
   }, null, 2));
@@ -2220,6 +2517,76 @@ export function sendGatewayInfo(res, aggregate) {
 /* ------------------------------------------------------------------ */
 /* 测试连接                                                            */
 /* ------------------------------------------------------------------ */
+
+/** 测试连接的最小请求体：不同端点类型使用各自的协议形状。 */
+function testEndpointBody(type, model) {
+  if (type === 'openai-response-compact') return { model, input: 'ping' };
+  if (type === 'openai-response') {
+    return { model, input: 'ping', max_output_tokens: 16 };
+  }
+  return {
+    model,
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'ping' }],
+  };
+}
+
+/** 按端点类型校验测试响应，确认地址与协议类型匹配。 */
+function validateTestResponse(type, contentType, text) {
+  if (
+    contentType.includes('text/event-stream') ||
+    text.trimStart().startsWith('event:') ||
+    text.trimStart().startsWith('data:')
+  ) {
+    return;
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new AiUpstreamError('上游返回了无法解析的响应', {
+      status: 502,
+      retryable: false,
+    });
+  }
+  if (isNonStreamErrorPayload(data)) {
+    throw new AiUpstreamError('AI 上游返回错误响应', {
+      status: 502,
+      retryable: false,
+    });
+  }
+  if (type === 'anthropic') {
+    if (data.type !== 'message' && !Array.isArray(data.content)) {
+      throw new AiUpstreamError('上游响应不是 Anthropic Messages 格式', {
+        status: 502,
+        retryable: false,
+      });
+    }
+    return;
+  }
+  if (type === 'openai') {
+    if (!Array.isArray(data.choices)) {
+      throw new AiUpstreamError('上游响应缺少 choices，可能不是 OpenAI Chat Completions 接口', {
+        status: 502,
+        retryable: false,
+      });
+    }
+    return;
+  }
+  if (type === 'openai-response') {
+    if (
+      data.object !== 'response' &&
+      !Array.isArray(data.output) &&
+      data.type !== 'response.completed'
+    ) {
+      throw new AiUpstreamError('上游响应不是 OpenAI Responses 格式', {
+        status: 502,
+        retryable: false,
+      });
+    }
+  }
+  // compact 端点没有稳定的公开响应形状：HTTP 200 且不是错误体即视为通过。
+}
 
 export async function testAiUpstream({ resource, ai, apiKey, signal }) {
   const config = ai || resource?.ai;
@@ -2238,68 +2605,54 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     }
   }
 
-  // 测试连接保持纯中继，不注入 thinking；否则只支持 thinking 的模型会被误判为不可用。
-  const body = {
-    model: config.model,
-    max_tokens: 16,
-    messages: [{ role: 'user', content: 'ping' }],
-  };
-
-  const started = Date.now();
-  try {
-    const response = await fetchAiUpstream({
-      ai: config,
-      apiKey: key,
-      body,
-      stream: false,
-      clientHeaders: {},
-      signal,
-      timeoutMs: TEST_TIMEOUT_MS,
-    });
-    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-    const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
-    if (contentType.includes('text/event-stream') || text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
-      return {
+  const endpoints = Array.isArray(config.endpoints) && config.endpoints.length
+    ? config.endpoints
+    : defaultAiEndpoints(config.protocol);
+  const results = [];
+  for (const endpoint of endpoints) {
+    const label = AI_ENDPOINT_INFO[endpoint.type]?.label || endpoint.type;
+    const started = Date.now();
+    try {
+      const response = await fetchAiUpstream({
+        ai: config,
+        apiKey: key,
+        // 测试连接保持纯中继，不注入 thinking；否则只支持 thinking 的模型会被误判为不可用。
+        body: testEndpointBody(endpoint.type, config.model),
+        stream: false,
+        clientHeaders: {},
+        signal,
+        timeoutMs: TEST_TIMEOUT_MS,
+        endpointPath: endpoint.path,
+        method: endpoint.method,
+        wire: endpointWire(endpoint.type),
+      });
+      const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+      const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
+      validateTestResponse(endpoint.type, contentType, text);
+      results.push({
+        type: endpoint.type,
         ok: true,
-        protocol: config.protocol,
-        model: config.model,
         latencyMs: Date.now() - started,
         status: response.status,
-      };
-    }
-    let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new AiUpstreamError('上游返回了无法解析的响应', {
-        status: 502,
-        retryable: false,
       });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
+      const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
+      throw new HttpError(
+        status,
+        `端点「${label}」测试失败：${sanitizeUpstreamError(detail, key ? [key] : [])}`
+      );
     }
-    if (config.protocol === 'openai') {
-      if (!Array.isArray(data.choices)) {
-        throw new AiUpstreamError('上游响应缺少 choices，可能不是 OpenAI Chat Completions 接口', {
-          status: 502,
-          retryable: false,
-        });
-      }
-    } else if (data.type !== 'message' && !Array.isArray(data.content)) {
-      throw new AiUpstreamError('上游响应不是 Anthropic Messages 格式', {
-        status: 502,
-        retryable: false,
-      });
-    }
-    return {
-      ok: true,
-      protocol: config.protocol,
-      model: config.model,
-      latencyMs: Date.now() - started,
-      status: response.status,
-    };
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
-    const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
-    const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
-    throw new HttpError(status, sanitizeUpstreamError(detail, key ? [key] : []));
   }
+
+  const first = results[0] || { type: config.protocol, status: 0, latencyMs: 0 };
+  return {
+    ok: true,
+    protocol: first.type,
+    model: config.model,
+    latencyMs: results.reduce((sum, item) => sum + item.latencyMs, 0),
+    status: first.status,
+    results,
+  };
 }

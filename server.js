@@ -100,6 +100,7 @@ import {
   handleChatCompletionsRequest,
   handleCountTokensRequest,
   handleMessagesRequest,
+  handleResponsesRequest,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -125,7 +126,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.13.4';
+const VERSION = '1.14.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -1437,7 +1438,10 @@ async function handleAiGateway(req, res, pathname, query) {
   let rest = match[2] || '';
   if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
   setAccessContext(res, { slug, variant: rest || 'info' });
-  const openAiInbound = rest === '/v1/chat/completions';
+  const openAiInbound =
+    rest === '/v1/chat/completions' ||
+    rest === '/v1/responses' ||
+    rest === '/v1/responses/compact';
   const sendGatewayError = (status, message, headers = {}) => {
     if (openAiInbound) sendOpenAiError(res, status, message, headers);
     else sendAnthropicError(res, status, message, headers);
@@ -1554,6 +1558,7 @@ async function handleAiGateway(req, res, pathname, query) {
               resource_id: upstream.resource?.id || null,
               resource_slug: upstream.resource?.slug || '',
               protocol: upstream.protocol,
+              endpoint_type: upstream.endpointType || '',
             },
           });
         },
@@ -1566,6 +1571,65 @@ async function handleAiGateway(req, res, pathname, query) {
         sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
       } else {
         console.error('[ai-gateway] OpenAI 入站请求失败:', err.message);
+        sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
+      }
+    }
+    return true;
+  }
+
+  if (rest === '/v1/responses' || rest === '/v1/responses/compact') {
+    if (req.method !== 'POST') {
+      sendOpenAiError(res, 405, 'Method Not Allowed', {
+        ...AI_CORS_HEADERS,
+        Allow: 'POST, OPTIONS',
+      });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJson(req, AI_BODY_LIMIT);
+    } catch (err) {
+      sendOpenAiError(
+        res,
+        err instanceof HttpError ? err.status : 400,
+        err.message || '请求体不合法',
+        AI_CORS_HEADERS
+      );
+      return true;
+    }
+    recordGatewayRequestBody(res, body);
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    try {
+      await handleResponsesRequest({
+        res,
+        aggregate,
+        body,
+        clientHeaders: req.headers,
+        signal: controller.signal,
+        compact: rest === '/v1/responses/compact',
+        onUpstream: (upstream) => {
+          setAccessContext(res, {
+            detail: {
+              model: upstream.model,
+              modelName: upstream.resource?.name || '',
+              upstream_resource: upstream.resource?.name || '',
+              resource_id: upstream.resource?.id || null,
+              resource_slug: upstream.resource?.slug || '',
+              protocol: upstream.protocol,
+              endpoint_type: upstream.endpointType || '',
+            },
+          });
+        },
+        onUsage: (usage) => applyAiUsage(res, usage),
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return true;
+      recordGatewayError(res, err);
+      if (err instanceof AiUpstreamError || err instanceof HttpError) {
+        sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
+      } else {
+        console.error('[ai-gateway] Responses 入站请求失败:', err.message);
         sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
       }
     }

@@ -1,4 +1,11 @@
 import net from 'node:net';
+import {
+  AI_ENDPOINT_INFO,
+  AI_ENDPOINT_METHODS,
+  AI_ENDPOINT_TYPES,
+  aiEndpointProtocol,
+  defaultAiEndpoints,
+} from './ai-protocol.js';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
 import {
@@ -123,6 +130,92 @@ export function normalizeAiBaseUrl(value) {
   return { value: normalized, parsed };
 }
 
+/** 校验单条端点路径：只允许站内绝对路径，不接受完整 URL、查询串或 .. 段。 */
+function normalizeAiEndpointPath(value) {
+  const path = String(value ?? '').trim();
+  if (!path) return { error: '端点路径不能为空' };
+  if (path.length > 512) return { error: '端点路径不能超过 512 个字符' };
+  if (!path.startsWith('/')) return { error: '端点路径必须以 / 开头' };
+  if (/[\u0000- \u007f]/.test(path)) {
+    return { error: '端点路径不能包含空白或控制字符' };
+  }
+  if (path.includes('?') || path.includes('#')) {
+    return { error: '端点路径不能包含查询串或锚点' };
+  }
+  if (path.includes('\\')) return { error: '端点路径不能包含反斜杠' };
+  if (path.split('/').some((segment) => segment === '..')) {
+    return { error: '端点路径不能包含 ..' };
+  }
+  return { value: path };
+}
+
+/**
+ * 归一化端点列表。未提供 endpoints 时兼容旧客户端的 protocol 字段，
+ * 按协议生成一条默认端点；显式提供空数组则报错，避免模型没有可用入口。
+ */
+function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
+  const errors = [];
+  let list;
+  if (rawEndpoints === undefined) {
+    list = Array.isArray(existingAi?.endpoints) && existingAi.endpoints.length
+      ? existingAi.endpoints
+      : null;
+  } else if (Array.isArray(rawEndpoints)) {
+    list = rawEndpoints;
+  } else {
+    errors.push('端点配置必须是数组');
+    list = [];
+  }
+
+  if (list === null) {
+    const protocol = String(legacyProtocol ?? existingAi?.protocol ?? 'anthropic').trim();
+    if (!AI_PROTOCOLS.includes(protocol)) {
+      errors.push('未知的上游协议');
+      list = defaultAiEndpoints('anthropic');
+    } else {
+      list = defaultAiEndpoints(protocol);
+    }
+  } else if (!list.length) {
+    errors.push('请至少添加一个端点');
+  } else if (list.length > AI_ENDPOINT_TYPES.length) {
+    errors.push(`最多只能配置 ${AI_ENDPOINT_TYPES.length} 个端点`);
+  }
+
+  const endpoints = [];
+  const seen = new Set();
+  for (const item of list.slice(0, AI_ENDPOINT_TYPES.length)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push('端点配置格式不正确');
+      continue;
+    }
+    const type = String(item.type ?? '').trim();
+    const info = AI_ENDPOINT_INFO[type];
+    if (!info) {
+      errors.push('未知的端点类型');
+      continue;
+    }
+    if (seen.has(type)) {
+      errors.push(`端点类型「${info.label}」重复`);
+      continue;
+    }
+    seen.add(type);
+
+    const pathResult = normalizeAiEndpointPath(item.path ?? info.defaultPath);
+    if (pathResult.error) errors.push(`${info.short}：${pathResult.error}`);
+    const method = String(item.method ?? info.defaultMethod).trim().toUpperCase();
+    if (!AI_ENDPOINT_METHODS.includes(method)) {
+      errors.push(`${info.short}：只支持 ${AI_ENDPOINT_METHODS.join(' / ')} 方法`);
+    }
+    endpoints.push({
+      type,
+      path: pathResult.value || info.defaultPath,
+      method: AI_ENDPOINT_METHODS.includes(method) ? method : info.defaultMethod,
+    });
+  }
+
+  return { errors, endpoints };
+}
+
 /**
  * 校验单个 AI 模型上游的配置。
  * apiKey 为 undefined 表示“保留已保存的密钥”；clearKey 为 true 表示显式清除。
@@ -132,8 +225,16 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
   const warnings = [];
   const raw = input && typeof input === 'object' ? input : {};
 
-  const protocol = String(raw.protocol ?? existingAi?.protocol ?? 'anthropic').trim();
-  if (!AI_PROTOCOLS.includes(protocol)) errors.push('未知的上游协议');
+  const endpointResult = normalizeAiEndpoints(
+    raw.endpoints,
+    existingAi,
+    raw.protocol ?? existingAi?.protocol
+  );
+  errors.push(...endpointResult.errors);
+  const endpoints = endpointResult.endpoints.length
+    ? endpointResult.endpoints
+    : defaultAiEndpoints('anthropic');
+  const protocol = aiEndpointProtocol(endpoints, existingAi?.protocol);
 
   const baseResult = normalizeAiBaseUrl(raw.baseUrl ?? existingAi?.baseUrl ?? '');
   if (baseResult.error) {
@@ -149,10 +250,11 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
     errors.push('模型名称不能包含换行或控制字符');
   }
 
-  let auth = String(raw.auth ?? existingAi?.auth ?? AI_PROTOCOL_INFO[protocol]?.defaultAuth ?? 'x-api-key').trim();
+  const defaultAuth = protocol === 'openai' ? 'bearer' : 'x-api-key';
+  let auth = String(raw.auth ?? existingAi?.auth ?? defaultAuth).trim();
   if (!AI_AUTH_MODES.includes(auth)) {
     errors.push('未知的鉴权方式');
-    auth = AI_PROTOCOL_INFO[protocol]?.defaultAuth || 'x-api-key';
+    auth = defaultAuth;
   }
 
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
@@ -207,6 +309,7 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
     warnings,
     value: {
       protocol,
+      endpoints,
       baseUrl: baseResult.value || '',
       model,
       auth,
@@ -453,10 +556,14 @@ export function computeStats(resource) {
 
   if (resource.kind === 'ai_model') {
     const ai = resource.ai || {};
+    const endpointTypes = Array.isArray(ai.endpoints) && ai.endpoints.length
+      ? ai.endpoints.map((item) => item.type)
+      : defaultAiEndpoints(ai.protocol).map((item) => item.type);
     return {
       ...stats,
       entries: 1,
       protocol: ai.protocol || 'anthropic',
+      endpointTypes,
       model: ai.model || '',
       hasKey: Boolean(ai.hasKey),
     };
@@ -564,8 +671,13 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
     meta.push(`behavior：${resource.behavior}`, `输出格式：${resource.format}`);
   }
   if (resource.kind === 'ai_model' && resource.ai) {
+    const endpoints = Array.isArray(resource.ai.endpoints) && resource.ai.endpoints.length
+      ? resource.ai.endpoints
+      : defaultAiEndpoints(resource.ai.protocol);
     meta.push(
-      `上游协议：${AI_PROTOCOL_INFO[resource.ai.protocol]?.label || resource.ai.protocol}`,
+      `端点类型：${endpoints
+        .map((item) => `${AI_ENDPOINT_INFO[item.type]?.label || item.type}（${item.method} ${item.path}）`)
+        .join('、')}`,
       `模型：${resource.ai.model || '未填写'}`,
       `接口地址：${resource.ai.baseUrl || '未填写'}`
     );

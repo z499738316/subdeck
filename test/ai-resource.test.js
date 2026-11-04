@@ -133,8 +133,7 @@ test('normalizeAiModelConfig 校验协议、模型名与 URL', () => {
   assert.ok(invalid.errors.some((message) => message.includes('接口地址')));
 });
 
-test('thinkingPolicy 白名单校验，非法值回落 auto 并报错，未提供时保留原值', () => {
-  // 默认值 auto。
+test('thinkingPolicy 白名单校验，非法值回落 auto 并报错，未提供时保留原值', () => {  // 默认值 auto。
   const fallback = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
   assert.deepEqual(fallback.errors, []);
   assert.equal(fallback.value.thinkingPolicy, 'auto');
@@ -167,4 +166,135 @@ test('thinkingPolicy 白名单校验，非法值回落 auto 并报错，未提�
   });
   assert.deepEqual(resource.errors, []);
   assert.equal(resource.value.ai.thinkingPolicy, 'never');
+});
+
+test('端点配置自动填默认路径与方法，并按端点推导协议', () => {
+  const result = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic' }, { type: 'openai', method: 'get' }],
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.value.endpoints, [
+    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { type: 'openai', path: '/v1/chat/completions', method: 'GET' },
+  ]);
+  assert.equal(result.value.protocol, 'anthropic');
+
+  const openaiOnly = normalizeAiModelConfig({
+    ...baseAi,
+    protocol: undefined,
+    auth: 'bearer',
+    endpoints: [{ type: 'openai-response', path: '/v1/responses' }],
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(openaiOnly.errors, []);
+  assert.equal(openaiOnly.value.protocol, 'openai');
+  assert.equal(openaiOnly.value.auth, 'bearer');
+});
+
+test('未提供端点时按旧 protocol 派生默认端点', () => {
+  const anthropic = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
+  assert.deepEqual(anthropic.value.endpoints, [
+    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
+
+  const openai = normalizeAiModelConfig({
+    ...baseAi,
+    protocol: 'openai',
+    auth: 'bearer',
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(openai.value.endpoints, [
+    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+  ]);
+  assert.equal(openai.value.protocol, 'openai');
+});
+
+test('更新时未提供 endpoints 保留已保存的端点配置', () => {
+  const existing = {
+    ...baseAi,
+    hasKey: true,
+    endpoints: [
+      { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  };
+  const kept = normalizeAiModelConfig({ ...baseAi }, existing);
+  assert.deepEqual(kept.errors, []);
+  assert.deepEqual(kept.value.endpoints, existing.endpoints);
+});
+
+test('端点配置拒绝空数组、重复类型、非法路径与未知类型', () => {
+  const empty = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [],
+    apiKey: 'sk-test',
+  });
+  assert.ok(empty.errors.some((message) => message.includes('至少添加一个端点')));
+
+  const duplicated = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic' }, { type: 'anthropic', path: '/v1/other' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(duplicated.errors.some((message) => message.includes('重复')));
+  assert.equal(duplicated.value.endpoints.length, 1);
+
+  const badPath = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', path: 'v1/messages' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(badPath.errors.some((message) => message.includes('必须以 / 开头')));
+
+  const traversal = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', path: '/v1/../admin' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(traversal.errors.some((message) => message.includes('..')));
+
+  const query = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', path: '/v1/messages?x=1' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(query.errors.some((message) => message.includes('查询串')));
+
+  const unknown = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'gemini', path: '/v1/chat' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(unknown.errors.some((message) => message.includes('未知的端点类型')));
+});
+
+test('端点请求方法只接受 POST / GET，非法值回落默认值', () => {
+  const result = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', method: 'delete' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(result.errors.some((message) => message.includes('POST / GET')));
+  assert.equal(result.value.endpoints[0].method, 'POST');
+});
+
+test('归一化后的端点会随资源一起写入 value.ai', () => {
+  const resource = normalizeResourceInput({
+    ...baseResource,
+    ai: {
+      ...baseAi,
+      endpoints: [
+        { type: 'anthropic', path: '/anthropic/v1/messages' },
+        { type: 'openai', path: '/v1/chat/completions' },
+      ],
+      apiKey: 'sk-test',
+    },
+  });
+  assert.deepEqual(resource.errors, []);
+  assert.deepEqual(resource.value.ai.endpoints, [
+    { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+  ]);
 });

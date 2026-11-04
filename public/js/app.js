@@ -52,7 +52,7 @@ const KIND_UI = {
   ai_model: {
     label: 'AI 模型',
     short: 'AI 模型',
-    desc: '单模型上游，支持 Anthropic / OpenAI 兼容协议',
+    desc: '单模型上游，可配置多种兼容端点',
     icon: 'sparkles',
     theme: 'ai',
     ext: 'json',
@@ -94,22 +94,61 @@ const AGGREGATE_KIND_UI = {
   },
 };
 
-const AI_PROTOCOL_UI = {
+/*
+ * 端点类型与 new-api 的 Endpoint Type 对齐。添加时先选类型，路径与方法
+ * 自动填默认值，仍可按上游实际地址修改。
+ */
+const AI_ENDPOINT_UI = {
+  openai: {
+    label: 'OpenAI Chat Completions',
+    short: 'Chat',
+    defaultPath: '/v1/chat/completions',
+    defaultMethod: 'POST',
+    defaultAuth: 'bearer',
+    basePlaceholder: 'https://api.openai.com/v1',
+    baseHint: '接口地址填服务根地址即可，也可填 /v1 或完整端点地址；实际路径以下面的端点配置为准。',
+  },
+  'openai-response': {
+    label: 'OpenAI Responses',
+    short: 'Responses',
+    defaultPath: '/v1/responses',
+    defaultMethod: 'POST',
+    defaultAuth: 'bearer',
+    basePlaceholder: 'https://api.openai.com/v1',
+    baseHint: '使用 OpenAI Responses 协议；网关只直通，不做 Chat Completions 转换。',
+  },
+  'openai-response-compact': {
+    label: 'OpenAI Responses Compact',
+    short: 'Responses Compact',
+    defaultPath: '/v1/responses/compact',
+    defaultMethod: 'POST',
+    defaultAuth: 'bearer',
+    basePlaceholder: 'https://api.openai.com/v1',
+    baseHint: '使用 OpenAI Responses Compact 协议；只有配置了该端点的模型才接受 /v1/responses/compact。',
+  },
   anthropic: {
     label: 'Anthropic Messages',
     short: 'Anthropic',
+    defaultPath: '/v1/messages',
+    defaultMethod: 'POST',
     defaultAuth: 'x-api-key',
     basePlaceholder: 'https://api.anthropic.com',
-    baseHint: '支持官方 API 或任何兼容 Anthropic Messages 的代理地址。',
-  },
-  openai: {
-    label: 'OpenAI Chat Completions',
-    short: 'OpenAI',
-    defaultAuth: 'bearer',
-    basePlaceholder: 'https://api.openai.com/v1',
-    baseHint: '可填写 /v1 根地址，也可直接填写 /v1/chat/completions 完整地址。',
+    baseHint: '支持官方 API 或兼容 Anthropic Messages 的代理。DeepSeek 请把端点路径改成 /anthropic/v1/messages。',
   },
 };
+
+function aiEndpointTypesOf(ai) {
+  if (Array.isArray(ai?.endpoints) && ai.endpoints.length) {
+    return ai.endpoints.map((item) => item.type);
+  }
+  return [ai?.protocol === 'openai' ? 'openai' : 'anthropic'];
+}
+
+function aiEndpointShortList(ai) {
+  return aiEndpointTypesOf(ai)
+    .map((type) => AI_ENDPOINT_UI[type]?.short || type)
+    .join(' / ');
+}
 
 const AI_AUTH_UI = {
   'x-api-key': 'x-api-key 请求头',
@@ -198,7 +237,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.13.4';
+let version = '1.14.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -357,7 +396,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.13.4' };
+    state.me = { authenticated: false, initialized: true, version: '1.14.0' };
   }
   version = state.me.version || version;
 
@@ -926,8 +965,10 @@ function cardStat(resource) {
     return `${stats.sites || 0} 个站点${stats.lives ? ` · ${stats.lives} 个直播` : ''} · ${formatBytes(stats.bytes || 0)}`;
   }
   if (resource.kind === 'ai_model') {
-    const protocol = AI_PROTOCOL_UI[stats.protocol]?.short || 'Anthropic';
-    return `${protocol} · ${stats.model || '未填写模型'} · ${stats.hasKey ? '已配置密钥' : '未配置密钥'}`;
+    const protocols = (stats.endpointTypes || [stats.protocol])
+      .map((type) => AI_ENDPOINT_UI[type]?.short || type)
+      .join(' / ');
+    return `${protocols} · ${stats.model || '未填写模型'} · ${stats.hasKey ? '已配置密钥' : '未配置密钥'}`;
   }
   return `${stats.entries || 0} 行 · ${formatBytes(stats.bytes || 0)}`;
 }
@@ -944,7 +985,7 @@ function cardHtml(resource) {
   const isAi = resource.kind === 'ai_model';
   const ai = resource.ai || {};
   const pathText = isAi
-    ? `${AI_PROTOCOL_UI[ai.protocol]?.short || 'Anthropic'} · ${ai.baseUrl || '未填写接口地址'}`
+    ? `${aiEndpointShortList(ai)} · ${ai.baseUrl || '未填写接口地址'}`
     : resource.publicPath;
   const sourceBadge = isAi
     ? `<span class="mini-badge">${icon('key', 11)}${resource.stats?.hasKey ? '密钥已配置' : '未配置密钥'}</span>`
@@ -957,7 +998,7 @@ function cardHtml(resource) {
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
         ${
           isAi
-            ? `<span class="mini-badge ai-protocol-badge">${escapeHtml(AI_PROTOCOL_UI[ai.protocol]?.short || 'Anthropic')}</span>`
+            ? `<span class="mini-badge ai-protocol-badge">${escapeHtml(aiEndpointShortList(ai))}</span>`
             : `<button type="button" class="icon-btn card-copy" data-copy-link="${resource.id}" title="复制公开链接" aria-label="复制公开链接">${icon('link', 15)}</button>`
         }
       </div>
@@ -1049,22 +1090,81 @@ function chartAxisHtml(series) {
     .join('');
 }
 
-function availabilityChartHtml(series) {
+function chartRatio(value) {
+  return Math.min(1, Math.max(0, Number(value) || 0));
+}
+
+/** 折线：跳过无数据的桶，缺口处断开，不用 0 值或直线填补。 */
+function chartLineSvg(series, ratioOf) {
+  const total = Math.max(1, series.length);
+  const runs = [];
+  let run = [];
+  series.forEach((point, index) => {
+    const ratio = ratioOf(point);
+    if (ratio == null || !Number.isFinite(ratio)) {
+      if (run.length > 1) runs.push(run);
+      run = [];
+      return;
+    }
+    const x = ((index + 0.5) / total) * 1000;
+    const y = (1 - chartRatio(ratio)) * 100;
+    run.push(`${x.toFixed(2)},${y.toFixed(2)}`);
+  });
+  if (run.length > 1) runs.push(run);
+  return runs.map((points) => `<path d="M${points.join(' L')}"></path>`).join('');
+}
+
+function trendChartHtml({
+  series,
+  ratioOf,
+  stateOf,
+  yLabels,
+  tipOf,
+  ariaOf,
+  tableHead,
+  tableBody,
+  className = '',
+}) {
   const columns = series
     .map((point) => {
-      const rate = point.availability;
-      const height = rate == null ? 0 : Math.max(1.5, rate * 100);
-      const state = rate == null ? '' : rate >= 0.99 ? 'ok' : rate >= 0.95 ? 'warn' : 'bad';
-      const tip = point.attempted
-        ? `${point.label} · 可用率 ${formatAvailability(rate)}（成功 ${formatCount(point.ok)} / 失败 ${formatCount(point.fail)}）`
-        : `${point.label} · 无有效请求`;
+      const ratio = ratioOf(point);
+      const hasValue = ratio != null && Number.isFinite(ratio);
+      const dot = hasValue
+        ? `<span class="viz-point ${stateOf ? stateOf(point) : ''}" style="bottom:${(chartRatio(ratio) * 100).toFixed(2)}%"></span>`
+        : '';
       return `
-        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
-          aria-label="${escapeHtml(`${point.label}，可用率 ${formatAvailability(rate)}`)}">
-          <span class="viz-bar avail-bar ${state}" style="height:${height.toFixed(2)}%"></span>
+        <button type="button" class="viz-col viz-line-col" data-tip="${escapeHtml(tipOf(point))}"
+          aria-label="${escapeHtml(ariaOf(point))}">
+          ${dot}
         </button>`;
     })
     .join('');
+  return `
+    <figure class="viz avail-viz ${className}">
+      <div class="viz-frame">
+        <div class="viz-y" aria-hidden="true">${yLabels.map((label) => `<span>${escapeHtml(label)}</span>`).join('')}</div>
+        <div class="viz-body">
+          <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+          <svg class="viz-line" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+            ${chartLineSvg(series, ratioOf)}
+          </svg>
+          <div class="viz-cols viz-line-cols">${columns}</div>
+        </div>
+      </div>
+      <div class="viz-x" aria-hidden="true">${chartAxisHtml(series)}</div>
+      <details class="viz-data">
+        <summary>查看数据表</summary>
+        <div class="viz-data-scroll">
+          <table>
+            <thead><tr>${tableHead}</tr></thead>
+            <tbody>${tableBody}</tbody>
+          </table>
+        </div>
+      </details>
+    </figure>`;
+}
+
+function availabilityChartHtml(series) {
   const rows = series
     .filter((point) => point.requests > 0)
     .map(
@@ -1078,44 +1178,24 @@ function availabilityChartHtml(series) {
       </tr>`
     )
     .join('');
-  return `
-    <figure class="viz avail-viz">
-      <div class="viz-frame">
-        <div class="viz-y" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-        <div class="viz-body">
-          <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="viz-cols">${columns}</div>
-        </div>
-      </div>
-      <div class="viz-x" aria-hidden="true">${chartAxisHtml(series)}</div>
-      <details class="viz-data">
-        <summary>查看数据表</summary>
-        <div class="viz-data-scroll">
-          <table>
-            <thead><tr><th>时间</th><th class="num">可用率</th><th class="num">成功</th><th class="num">失败</th><th class="num">请求</th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="5" class="viz-data-empty">无请求</td></tr>'}</tbody>
-          </table>
-        </div>
-      </details>
-    </figure>`;
+  return trendChartHtml({
+    series,
+    ratioOf: (point) => (point.attempted ? point.availability : null),
+    stateOf: (point) => (point.availability >= 0.99 ? 'ok' : point.availability >= 0.95 ? 'warn' : 'bad'),
+    yLabels: ['100%', '50%', '0%'],
+    tipOf: (point) =>
+      point.attempted
+        ? `${point.label} · 可用率 ${formatAvailability(point.availability)}（成功 ${formatCount(point.ok)} / 失败 ${formatCount(point.fail)}）`
+        : `${point.label} · 无有效请求`,
+    ariaOf: (point) => `${point.label}，可用率 ${formatAvailability(point.availability)}`,
+    tableHead:
+      '<th>时间</th><th class="num">可用率</th><th class="num">成功</th><th class="num">失败</th><th class="num">请求</th>',
+    tableBody: rows || '<tr><td colspan="5" class="viz-data-empty">无请求</td></tr>',
+  });
 }
 
 function latencyChartHtml(series) {
   const scaleMax = niceChartMax(Math.max(0, ...series.map((point) => point.avgFirstByteMs)));
-  const columns = series
-    .map((point) => {
-      const value = Number(point.avgFirstByteMs) || 0;
-      const height = value > 0 ? Math.max(1.5, (value / scaleMax) * 100) : 0;
-      const tip = point.latencySamples
-        ? `${point.label} · 平均首字 ${formatLatency(value)}（${formatCount(point.latencySamples)} 次采样）`
-        : `${point.label} · 无首字采样`;
-      return `
-        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
-          aria-label="${escapeHtml(`${point.label}，平均首字 ${formatLatency(value)}`)}">
-          <span class="viz-bar latency-bar" style="height:${height.toFixed(2)}%"></span>
-        </button>`;
-    })
-    .join('');
   const rows = series
     .filter((point) => point.latencySamples > 0)
     .map(
@@ -1127,30 +1207,19 @@ function latencyChartHtml(series) {
       </tr>`
     )
     .join('');
-  return `
-    <figure class="viz avail-viz">
-      <div class="viz-frame">
-        <div class="viz-y" aria-hidden="true">
-          <span>${formatLatencyAxis(scaleMax)}</span>
-          <span>${formatLatencyAxis(scaleMax / 2)}</span>
-          <span>0 ms</span>
-        </div>
-        <div class="viz-body">
-          <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="viz-cols">${columns}</div>
-        </div>
-      </div>
-      <div class="viz-x" aria-hidden="true">${chartAxisHtml(series)}</div>
-      <details class="viz-data">
-        <summary>查看数据表</summary>
-        <div class="viz-data-scroll">
-          <table>
-            <thead><tr><th>时间</th><th class="num">平均首字</th><th class="num">采样</th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="3" class="viz-data-empty">无首字采样</td></tr>'}</tbody>
-          </table>
-        </div>
-      </details>
-    </figure>`;
+  return trendChartHtml({
+    series,
+    ratioOf: (point) =>
+      point.latencySamples ? (Number(point.avgFirstByteMs) || 0) / scaleMax : null,
+    yLabels: [formatLatencyAxis(scaleMax), formatLatencyAxis(scaleMax / 2), '0 ms'],
+    tipOf: (point) =>
+      point.latencySamples
+        ? `${point.label} · 平均首字 ${formatLatency(point.avgFirstByteMs)}（${formatCount(point.latencySamples)} 次采样）`
+        : `${point.label} · 无首字采样`,
+    ariaOf: (point) => `${point.label}，平均首字 ${formatLatency(point.avgFirstByteMs)}`,
+    tableHead: '<th>时间</th><th class="num">平均首字</th><th class="num">采样</th>',
+    tableBody: rows || '<tr><td colspan="3" class="viz-data-empty">无首字采样</td></tr>',
+  });
 }
 
 function availabilityPanelHtml(data) {
@@ -1725,12 +1794,16 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     <div class="new-ai-fields" id="new-ai-fields" hidden>
       <div class="form-grid">
         <label class="field">
-          <span>上游协议</span>
-          <select id="new-ai-protocol">
-            <option value="anthropic">Anthropic Messages</option>
-            <option value="openai">OpenAI Chat Completions</option>
+          <span>端点类型</span>
+          <select id="new-ai-endpoint-type">
+            ${Object.entries(AI_ENDPOINT_UI)
+              .map(
+                ([value, info]) =>
+                  `<option value="${value}" ${value === 'anthropic' ? 'selected' : ''}>${info.label}</option>`
+              )
+              .join('')}
           </select>
-          <small>入站固定为 Anthropic Messages，这里选择上游实际协议。</small>
+          <small>添加时可先选一个类型；创建后还能在模型编辑器里添加多条端点并修改路径。</small>
         </label>
         <label class="field">
           <span>模型名称</span>
@@ -1788,7 +1861,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const sourceField = m.bodyEl.querySelector('#new-source-field');
       const subNote = m.bodyEl.querySelector('#new-sub-note');
       const aiFields = m.bodyEl.querySelector('#new-ai-fields');
-      const aiProtocol = m.bodyEl.querySelector('#new-ai-protocol');
+      const aiEndpointType = m.bodyEl.querySelector('#new-ai-endpoint-type');
       const aiBaseUrl = m.bodyEl.querySelector('#new-ai-base-url');
       const aiBaseHint = m.bodyEl.querySelector('#new-ai-base-hint');
       const aiAuth = m.bodyEl.querySelector('#new-ai-auth');
@@ -1813,15 +1886,14 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
             : '公开链接会根据名称自动生成并保持固定。';
       };
 
-      const syncAiProtocol = () => {
-        const info = AI_PROTOCOL_UI[aiProtocol.value] || AI_PROTOCOL_UI.anthropic;
+      const syncAiEndpointType = () => {
+        const info = AI_ENDPOINT_UI[aiEndpointType.value] || AI_ENDPOINT_UI.anthropic;
         aiBaseUrl.placeholder = info.basePlaceholder;
         aiBaseHint.textContent = info.baseHint;
         aiAuth.value = info.defaultAuth;
-        if (!aiBaseUrl.value.trim()) aiBaseUrl.placeholder = info.basePlaceholder;
       };
-      aiProtocol.addEventListener('change', syncAiProtocol);
-      syncAiProtocol();
+      aiEndpointType.addEventListener('change', syncAiEndpointType);
+      syncAiEndpointType();
 
       m.bodyEl.querySelectorAll('[data-kind]').forEach((option) => {
         option.addEventListener('click', () => {
@@ -1896,7 +1968,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     }
 
     if (selectedKind === 'ai_model') {
-      const protocol = modal.bodyEl.querySelector('#new-ai-protocol').value;
+      const endpointType = modal.bodyEl.querySelector('#new-ai-endpoint-type').value;
+      const endpointInfo = AI_ENDPOINT_UI[endpointType] || AI_ENDPOINT_UI.anthropic;
       const model = modal.bodyEl.querySelector('#new-ai-model').value.trim();
       const baseUrl = modal.bodyEl.querySelector('#new-ai-base-url').value.trim();
       const auth = modal.bodyEl.querySelector('#new-ai-auth').value;
@@ -1937,7 +2010,20 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               kind: 'ai_model',
               description: '',
               enabled: true,
-              ai: { protocol, baseUrl, model, auth, apiKey, allowPrivate, thinkingPolicy, clearKey: false },
+              ai: {
+                endpoints: [{
+                  type: endpointType,
+                  path: endpointInfo.defaultPath,
+                  method: endpointInfo.defaultMethod,
+                }],
+                baseUrl,
+                model,
+                auth,
+                apiKey,
+                allowPrivate,
+                thinkingPolicy,
+                clearKey: false,
+              },
             });
             break;
           } catch (err) {
@@ -2808,33 +2894,25 @@ async function renderAiModelEditor(page, initialResource) {
             <span class="panel-icon">${icon('sparkles', 18)}</span>
             <div class="panel-heading">
               <h2>上游连接</h2>
-              <p>Sub-Deck 把 Anthropic Messages 请求转发到这个模型，并自动做协议转换与故障转移。</p>
+              <p>Sub-Deck 按客户端调用的入站接口选择对应上游端点，并在 Chat Completions 与 Anthropic Messages 之间自动转换。</p>
             </div>
           </div>
           <div class="panel-body">
-            <div class="form-grid">
-              <label class="field">
-                <span>上游协议</span>
-                <select id="ai-protocol">
-                  ${Object.entries(AI_PROTOCOL_UI)
-                    .map(
-                      ([value, info]) =>
-                        `<option value="${value}" ${(ai.protocol || 'anthropic') === value ? 'selected' : ''}>${info.label}</option>`
-                    )
-                    .join('')}
-                </select>
-                <small>客户端可使用 Anthropic Messages 或 OpenAI Chat Completions；这里选择上游实际协议。</small>
-              </label>
-              <label class="field">
-                <span>模型名称</span>
-                <input id="ai-model" maxlength="200" value="${escapeHtml(ai.model || '')}" placeholder="例如：claude-sonnet-5" autocomplete="off" spellcheck="false">
-                <small>转发给上游时使用的模型 ID。</small>
-              </label>
+            <label class="field">
+              <span>模型名称</span>
+              <input id="ai-model" maxlength="200" value="${escapeHtml(ai.model || '')}" placeholder="例如：claude-sonnet-5" autocomplete="off" spellcheck="false">
+              <small>转发给上游时使用的模型 ID。</small>
+            </label>
+            <div class="field ai-endpoints-field">
+              <span>端点类型</span>
+              <div class="ai-endpoint-list" id="ai-endpoint-list"></div>
+              <button type="button" class="btn ghost ai-endpoint-add" id="ai-endpoint-add">${icon('plus', 14)}添加端点</button>
+              <small>每个模型可同时提供多种端点，客户端调用哪个接口就按对应端点直通。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。路径可以修改，例如 DeepSeek 的 Anthropic 端点填 /anthropic/v1/messages。</small>
             </div>
             <label class="field">
               <span>接口地址</span>
-              <input id="ai-base-url" value="${escapeHtml(ai.baseUrl || '')}" placeholder="${escapeHtml(AI_PROTOCOL_UI[ai.protocol || 'anthropic']?.basePlaceholder || '')}" autocomplete="off" spellcheck="false">
-              <small id="ai-base-hint">${escapeHtml(AI_PROTOCOL_UI[ai.protocol || 'anthropic']?.baseHint || '')}</small>
+              <input id="ai-base-url" value="${escapeHtml(ai.baseUrl || '')}" placeholder="https://api.anthropic.com" autocomplete="off" spellcheck="false">
+              <small id="ai-base-hint">接口地址填服务根地址即可，端点路径在端点配置中；也可直接填 /v1 或完整端点地址。</small>
             </label>
             <div class="form-grid">
               <label class="field">
@@ -2916,8 +2994,9 @@ async function renderAiModelEditor(page, initialResource) {
     </div>`;
 
   const nameInput = page.querySelector('#ai-name');
-  const protocolSelect = page.querySelector('#ai-protocol');
   const modelInput = page.querySelector('#ai-model');
+  const endpointListEl = page.querySelector('#ai-endpoint-list');
+  const endpointAddBtn = page.querySelector('#ai-endpoint-add');
   const baseUrlInput = page.querySelector('#ai-base-url');
   const baseHint = page.querySelector('#ai-base-hint');
   const authSelect = page.querySelector('#ai-auth');
@@ -2947,11 +3026,72 @@ async function renderAiModelEditor(page, initialResource) {
     keyToggle.innerHTML = icon('eye', 15);
   };
 
+  const endpointStateOf = (sourceAi) => {
+    if (Array.isArray(sourceAi?.endpoints) && sourceAi.endpoints.length) {
+      return sourceAi.endpoints.map((item) => ({
+        type: item.type,
+        path: item.path || AI_ENDPOINT_UI[item.type]?.defaultPath || '',
+        method: item.method || AI_ENDPOINT_UI[item.type]?.defaultMethod || 'POST',
+      }));
+    }
+    const type = sourceAi?.protocol === 'openai' ? 'openai' : 'anthropic';
+    const info = AI_ENDPOINT_UI[type];
+    return [{ type, path: info.defaultPath, method: info.defaultMethod }];
+  };
+  let endpoints = endpointStateOf(ai);
+
+  const endpointTypeOptions = (selected) =>
+    Object.entries(AI_ENDPOINT_UI)
+      .map(([value, info]) => {
+        const used = endpoints.some((item) => item.type === value);
+        return `<option value="${value}" ${value === selected ? 'selected' : ''} ${
+          used && value !== selected ? 'disabled' : ''
+        }>${info.label}</option>`;
+      })
+      .join('');
+
+  const syncBaseHint = () => {
+    const info = AI_ENDPOINT_UI[endpoints[0]?.type] || AI_ENDPOINT_UI.anthropic;
+    baseUrlInput.placeholder = info.basePlaceholder || 'https://api.example.com';
+    baseHint.textContent = endpoints.length > 1
+      ? '多条端点共用这个接口地址与鉴权方式；网关会按端点类型选择对应路径。'
+      : info.baseHint;
+  };
+
+  const renderEndpoints = () => {
+    endpointListEl.innerHTML = endpoints
+      .map(
+        (endpoint, index) => `
+        <div class="ai-endpoint-row" data-endpoint-index="${index}">
+          <select data-endpoint-type aria-label="端点类型">${endpointTypeOptions(endpoint.type)}</select>
+          <input data-endpoint-path value="${escapeHtml(endpoint.path || '')}" placeholder="/v1/..." autocomplete="off" spellcheck="false" aria-label="端点路径">
+          <select data-endpoint-method aria-label="请求方法">
+            ${['POST', 'GET']
+              .map(
+                (method) =>
+                  `<option value="${method}" ${(endpoint.method || 'POST') === method ? 'selected' : ''}>${method}</option>`
+              )
+              .join('')}
+          </select>
+          <button type="button" class="icon-btn ai-endpoint-remove" data-endpoint-remove title="删除端点" aria-label="删除端点" ${
+            endpoints.length <= 1 ? 'disabled' : ''
+          }>${icon('trash', 14)}</button>
+        </div>`
+      )
+      .join('');
+    endpointAddBtn.disabled = endpoints.length >= Object.keys(AI_ENDPOINT_UI).length;
+    syncBaseHint();
+  };
+
   const collectAi = () => {
     const auth = authSelect.value;
     const keyValue = auth === 'none' ? '' : keyInput.value.trim();
     return {
-      protocol: protocolSelect.value,
+      endpoints: endpoints.map((endpoint) => ({
+        type: endpoint.type,
+        path: String(endpoint.path || '').trim(),
+        method: endpoint.method || 'POST',
+      })),
       baseUrl: baseUrlInput.value.trim(),
       model: modelInput.value.trim(),
       auth,
@@ -3002,18 +3142,70 @@ async function renderAiModelEditor(page, initialResource) {
         : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。';
   };
 
-  const syncProtocolUi = () => {
-    const info = AI_PROTOCOL_UI[protocolSelect.value] || AI_PROTOCOL_UI.anthropic;
-    baseUrlInput.placeholder = info.basePlaceholder;
-    baseHint.textContent = info.baseHint;
+  const endpointDefaults = (type) => {
+    const info = AI_ENDPOINT_UI[type] || AI_ENDPOINT_UI.anthropic;
+    return { type, path: info.defaultPath, method: info.defaultMethod };
   };
 
-  protocolSelect.addEventListener('change', () => {
-    authSelect.value = AI_PROTOCOL_UI[protocolSelect.value]?.defaultAuth || 'x-api-key';
-    syncProtocolUi();
-    syncAuthUi();
+  endpointListEl.addEventListener('change', (event) => {
+    const row = event.target.closest('[data-endpoint-index]');
+    const index = Number(row?.dataset.endpointIndex);
+    const endpoint = Number.isInteger(index) ? endpoints[index] : null;
+    if (!endpoint) return;
+    if (event.target.matches('[data-endpoint-type]')) {
+      const nextType = event.target.value;
+      if (!AI_ENDPOINT_UI[nextType]) return;
+      if (endpoints.some((item, i) => i !== index && item.type === nextType)) {
+        toast('该端点类型已存在', 'warn');
+        renderEndpoints();
+        return;
+      }
+      const previous = AI_ENDPOINT_UI[endpoint.type];
+      const next = AI_ENDPOINT_UI[nextType];
+      // 路径与方法仍是旧类型的默认值时跟随新类型，用户自定义过的内容保留。
+      if (!endpoint.path || endpoint.path === previous?.defaultPath) endpoint.path = next.defaultPath;
+      if (!endpoint.method || endpoint.method === previous?.defaultMethod) endpoint.method = next.defaultMethod;
+      endpoint.type = nextType;
+      if (previous?.defaultAuth && next.defaultAuth && authSelect.value === previous.defaultAuth) {
+        authSelect.value = next.defaultAuth;
+      }
+      syncAuthUi();
+      renderEndpoints();
+      updateSaveUi();
+      return;
+    }
+    if (event.target.matches('[data-endpoint-method]')) {
+      endpoint.method = event.target.value === 'GET' ? 'GET' : 'POST';
+      updateSaveUi();
+    }
+  });
+  endpointListEl.addEventListener('input', (event) => {
+    if (!event.target.matches('[data-endpoint-path]')) return;
+    const row = event.target.closest('[data-endpoint-index]');
+    const index = Number(row?.dataset.endpointIndex);
+    if (Number.isInteger(index) && endpoints[index]) endpoints[index].path = event.target.value;
     updateSaveUi();
   });
+  endpointListEl.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-endpoint-remove]');
+    if (!button) return;
+    const row = button.closest('[data-endpoint-index]');
+    const index = Number(row?.dataset.endpointIndex);
+    if (!Number.isInteger(index) || endpoints.length <= 1) return;
+    endpoints.splice(index, 1);
+    renderEndpoints();
+    updateSaveUi();
+  });
+  endpointAddBtn.addEventListener('click', () => {
+    const nextType = Object.keys(AI_ENDPOINT_UI).find(
+      (type) => !endpoints.some((item) => item.type === type)
+    );
+    if (!nextType) return;
+    endpoints.push(endpointDefaults(nextType));
+    renderEndpoints();
+    updateSaveUi();
+  });
+
   authSelect.addEventListener('change', () => {
     syncAuthUi();
     updateSaveUi();
@@ -3094,6 +3286,12 @@ async function renderAiModelEditor(page, initialResource) {
   const validate = () => {
     if (!nameInput.value.trim()) return '名称不能为空';
     if (!modelInput.value.trim()) return '模型名称不能为空';
+    if (!endpoints.length) return '请至少添加一个端点';
+    for (const endpoint of endpoints) {
+      const path = String(endpoint.path || '').trim();
+      if (!path) return '端点路径不能为空';
+      if (!path.startsWith('/')) return `端点路径必须以 / 开头：${path}`;
+    }
     if (!baseUrlInput.value.trim()) return '接口地址不能为空';
     const auth = authSelect.value;
     if (auth !== 'none' && !keyInput.value.trim() && !resource.ai?.hasKey) {
@@ -3126,6 +3324,8 @@ async function renderAiModelEditor(page, initialResource) {
           resource = result.resource;
           revision = resource.revision;
           ai = resource.ai || {};
+          endpoints = endpointStateOf(ai);
+          renderEndpoints();
           keyRevealVersion += 1;
           keyInput.value = '';
           clearKeyInput.checked = false;
@@ -3183,11 +3383,21 @@ async function renderAiModelEditor(page, initialResource) {
       const data = await api.testAiModel({ resourceId: resource.id, ai: collectAi() });
       if (!testResult.isConnected) return;
       const result = data.result || {};
+      const detail = (Array.isArray(result.results) ? result.results : [])
+        .map(
+          (item) =>
+            `${AI_ENDPOINT_UI[item.type]?.short || item.type} ${item.status || 200} · ${
+              Number(item.latencyMs) || 0
+            } ms`
+        )
+        .join(' · ');
       testResult.className = 'ai-test-result ok';
       testResult.hidden = false;
       testResult.innerHTML = `${icon('check', 15)}<span>连接成功 · ${escapeHtml(
-        AI_PROTOCOL_UI[result.protocol]?.short || result.protocol || ''
-      )} · ${escapeHtml(result.model || '')} · ${Number(result.latencyMs) || 0} ms · HTTP ${result.status || 200}</span>`;
+        result.model || ''
+      )} · ${Number(result.latencyMs) || 0} ms · HTTP ${result.status || 200}</span>${
+        detail ? `<small>${escapeHtml(detail)}</small>` : ''
+      }`;
       if (data.warnings && data.warnings.length) {
         testResult.innerHTML += `<small>${escapeHtml(data.warnings.join(' · '))}</small>`;
       }
@@ -3270,7 +3480,7 @@ async function renderAiModelEditor(page, initialResource) {
     state.leaveGuard = null;
   });
 
-  syncProtocolUi();
+  renderEndpoints();
   syncAuthUi();
   updateSaveUi();
 }
@@ -3636,7 +3846,7 @@ function openAiGatewayInfo(aggregate) {
           (item) => `
         <div class="ai-gateway-model">
           <span class="ai-gateway-model-main"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(
-            AI_PROTOCOL_UI[item.ai?.protocol]?.short || 'Anthropic'
+            aiEndpointShortList(item.ai)
           )} · ${escapeHtml(item.ai?.model || '')}</small></span>
           <span class="mini-badge ${item.enabled ? '' : 'warn-badge'}">${item.enabled ? '已启用' : '已停用'}</span>
           <span class="mini-badge ${item.ai?.hasKey || item.ai?.auth === 'none' ? '' : 'warn-badge'}">${
@@ -3665,7 +3875,7 @@ function openAiGatewayInfo(aggregate) {
           ? ''
           : '<p class="modal-note warn-note">聚合当前已停用，网关地址会返回 404。启用后才能接入。</p>'
       }
-      <p class="modal-note">网关同时兼容两种入站协议：Anthropic Messages（<code>/v1/messages</code>）与 OpenAI Chat Completions（<code>/v1/chat/completions</code>）。上游是另一种协议时由服务端自动转换。</p>
+      <p class="modal-note">网关同时兼容多种入站协议：Anthropic Messages（<code>/v1/messages</code>）、OpenAI Chat Completions（<code>/v1/chat/completions</code>）、OpenAI Responses（<code>/v1/responses</code>）与 Responses Compact（<code>/v1/responses/compact</code>）。Chat Completions 与 Anthropic Messages 互为上游时由服务端自动转换；Responses 只直通同类型端点。</p>
       <div class="ai-gateway-config">
         <div class="ai-gateway-config-head">
           <strong>Claude Code 环境变量</strong>
@@ -4468,7 +4678,7 @@ function openAggregateModal(existing, overview) {
       ? resources
           .map((item) => {
             const checked = aiConfig.modelIds.has(item.id);
-            const protocol = AI_PROTOCOL_UI[item.ai?.protocol]?.short || 'Anthropic';
+            const protocol = aiEndpointShortList(item.ai);
             const ready = item.ai?.hasKey || item.ai?.auth === 'none';
             return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-ai-row="${item.id}">
               <input type="checkbox" data-ai-id="${item.id}" ${checked ? 'checked' : ''}>
@@ -4494,7 +4704,7 @@ function openAggregateModal(existing, overview) {
       return ids
         .map((id, index) => {
           const item = resourceById.get(id);
-          const protocol = AI_PROTOCOL_UI[item.ai?.protocol]?.short || 'Anthropic';
+          const protocol = aiEndpointShortList(item.ai);
           const ready = item.ai?.hasKey || item.ai?.auth === 'none';
           const warn = !item.enabled ? '已停用' : ready ? '' : '缺少密钥';
           return `<div class="agg-ai-order-row ${item.enabled ? '' : 'is-off'} ${warn && item.enabled ? 'is-warn' : ''}" data-ai-order-row="${id}">
@@ -4527,8 +4737,8 @@ function openAggregateModal(existing, overview) {
         </label>
         <label class="field">
           <span>网关协议</span>
-          <input value="Anthropic Messages + OpenAI Chat Completions" disabled>
-          <small>Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions。</small>
+          <input value="Anthropic Messages + OpenAI Chat Completions + OpenAI Responses" disabled>
+          <small>Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions 或 /v1/responses；Responses 只直通配置了对应端点的模型。</small>
         </label>
       </div>
       <div class="agg-rules-box agg-ai-order-box">

@@ -1025,6 +1025,7 @@ export async function previewAggregateConfig(input, baseUrl) {
         name: resource.name,
         model: resource.ai?.model || '',
         protocol: resource.ai?.protocol || 'anthropic',
+        endpointTypes: (resource.ai?.endpoints || []).map((item) => item.type),
         enabled: Boolean(resource.enabled),
         hasKey: Boolean(resource.ai?.hasKey),
         auth: resource.ai?.auth || 'x-api-key',

@@ -100,6 +100,8 @@ const DETAIL_LABELS = {
 const REQUEST_TYPE_LABELS = {
   messages: '消息请求',
   chat_completions: 'Chat Completions',
+  responses: 'Responses',
+  responses_compact: 'Responses Compact',
   count_tokens: 'Token 计数',
 };
 
@@ -107,6 +109,13 @@ const ERROR_TYPE_LABELS = {
   upstream_error: '上游错误',
   http_error: '请求错误',
   internal_error: '网关内部错误',
+};
+
+const ENDPOINT_TYPE_LABELS = {
+  openai: 'Chat Completions',
+  'openai-response': 'Responses',
+  'openai-response-compact': 'Responses Compact',
+  anthropic: 'Anthropic Messages',
 };
 
 const FIELD_LABELS = {
@@ -824,6 +833,7 @@ const DETAIL_HANDLED_KEYS = new Set([
   'modelName',
   'protocol',
   'request_type',
+  'endpoint_type',
   'cache',
   'upstream_request_id',
   'upstream_resource',
@@ -870,6 +880,10 @@ function logDetailRows(row) {
     push('请求类型', REQUEST_TYPE_LABELS[requestType] || requestType || '');
     push('上游资源', row.detail?.upstream_resource || row.detail?.modelName || '');
     push('协议', PROTOCOL_LABELS[row.detail?.protocol] || row.detail?.protocol || '');
+    push(
+      '端点类型',
+      ENDPOINT_TYPE_LABELS[row.detail?.endpoint_type] || row.detail?.endpoint_type || ''
+    );
     push('上游请求 ID', row.detail?.upstream_request_id || '');
     if (row.detail?.no_usage_from_upstream) push('用量来源', '上游未报告，本地估算');
     const error = row.detail?.error;

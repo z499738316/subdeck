@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { defaultAiEndpoints } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
@@ -174,6 +175,8 @@ ensureColumn('resources', 'ai_key', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_allow_private', 'INTEGER NOT NULL DEFAULT 0');
 /* 每个 AI 模型资源的 thinking 注入策略：auto / always / never（1.12.0）。 */
 ensureColumn('resources', 'ai_thinking_policy', "TEXT NOT NULL DEFAULT 'auto'");
+/* 多端点配置（1.14.0）：JSON 数组 [{type,path,method}]；空数组按 ai_protocol 派生。 */
+ensureColumn('resources', 'ai_endpoints', "TEXT NOT NULL DEFAULT '[]'");
 
 /*
  * 访问日志的 AI 消耗指标列（1.13.0，参考 new-api 消费日志设计）。
@@ -356,11 +359,45 @@ export function setSetting(key, value) {
   ).run(key, String(value));
 }
 
+/**
+ * 解析 ai_endpoints 列。老数据或损坏的 JSON 都按旧 protocol 派生默认端点，
+ * 保证升级后现有模型继续可用；写回时由 normalizeAiModelConfig 重新校验。
+ */
+function parseAiEndpoints(value, protocol) {
+  if (value) {
+    try {
+      const list = JSON.parse(value);
+      if (Array.isArray(list) && list.length) {
+        const endpoints = list
+          .filter(
+            (item) =>
+              item &&
+              typeof item === 'object' &&
+              typeof item.type === 'string' &&
+              typeof item.path === 'string' &&
+              item.path.startsWith('/')
+          )
+          .map((item) => ({
+            type: item.type,
+            path: item.path,
+            method: String(item.method || 'POST').toUpperCase(),
+          }));
+        if (endpoints.length) return endpoints;
+      }
+    } catch {
+      /* 损坏的端点配置回落到 protocol 派生 */
+    }
+  }
+  return defaultAiEndpoints(protocol);
+}
+
 export function rowToResource(row) {
   if (!row) return null;
+  const aiProtocol = row.ai_protocol || 'anthropic';
   const ai = row.kind === 'ai_model'
     ? {
-        protocol: row.ai_protocol || 'anthropic',
+        protocol: aiProtocol,
+        endpoints: parseAiEndpoints(row.ai_endpoints, aiProtocol),
         baseUrl: row.ai_base_url || '',
         model: row.ai_model || '',
         auth: row.ai_auth || 'x-api-key',
@@ -397,7 +434,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -422,9 +459,9 @@ export function insertResource(resource) {
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
-         ai_protocol, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy,
-         access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+         ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
+         ai_thinking_policy, access_token, enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -441,6 +478,7 @@ export function insertResource(resource) {
       sourceUrl ? now : null,
       sourceUrl ? now : null,
       ai.protocol || '',
+      JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
       ai.baseUrl || '',
       ai.model || '',
       ai.auth || '',
@@ -476,8 +514,8 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
-      ai_protocol = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?, ai_allow_private = ?,
-      ai_thinking_policy = ?,
+      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?,
+      ai_allow_private = ?, ai_thinking_policy = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -494,6 +532,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     resource.sourceAutoUpdate === false ? 0 : 1,
     Number(resource.sourceInterval) || 21600,
     ai.protocol || '',
+    JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
     ai.model || '',
     ai.auth || '',

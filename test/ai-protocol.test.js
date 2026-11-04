@@ -6,8 +6,13 @@ const {
   anthropicToOpenAiRequest,
   anthropicMessageToSse,
   AnthropicToOpenAiStream,
+  aiEndpointProtocol,
   buildAiEndpoint,
+  buildAiEndpointUrl,
+  buildCountTokensEndpointPath,
+  defaultAiEndpoints,
   estimateAnthropicTokens,
+  findAiEndpoint,
   mapAnthropicStopReasonToOpenAi,
   openAiCompletionToSse,
   openAiResponseToAnthropic,
@@ -992,4 +997,80 @@ test('openAiCompletionToSse 把非流式响应合成为标准 SSE', () => {
     completion_tokens: 1,
     total_tokens: 3,
   });
+});
+
+test('buildAiEndpointUrl 支持根地址、/v1 去重与完整端点地址', () => {
+  assert.equal(
+    buildAiEndpointUrl('https://api.deepseek.com', '/v1/chat/completions'),
+    'https://api.deepseek.com/v1/chat/completions'
+  );
+  assert.equal(
+    buildAiEndpointUrl('https://api.openai.com/v1/', '/v1/responses'),
+    'https://api.openai.com/v1/responses'
+  );
+  assert.equal(
+    buildAiEndpointUrl('https://api.deepseek.com/anthropic', '/v1/messages'),
+    'https://api.deepseek.com/anthropic/v1/messages'
+  );
+  assert.equal(
+    buildAiEndpointUrl('https://api.anthropic.com/v1/messages', '/v1/messages'),
+    'https://api.anthropic.com/v1/messages'
+  );
+  assert.equal(
+    buildAiEndpointUrl('https://upstream.example/proxy', '/v1/responses/compact'),
+    'https://upstream.example/proxy/v1/responses/compact'
+  );
+});
+
+test('buildAiEndpointUrl 保留 base 的查询参数并丢弃锚点', () => {
+  const url = buildAiEndpointUrl('https://upstream.example/v1?region=hk#frag', '/v1/chat/completions');
+  const parsed = new URL(url);
+  assert.equal(parsed.pathname, '/v1/chat/completions');
+  assert.equal(parsed.search, '?region=hk');
+  assert.equal(parsed.hash, '');
+});
+
+test('buildCountTokensEndpointPath 从 Anthropic Messages 路径派生', () => {
+  assert.equal(buildCountTokensEndpointPath(null), '/v1/messages/count_tokens');
+  assert.equal(
+    buildCountTokensEndpointPath({ path: '/v1/messages' }),
+    '/v1/messages/count_tokens'
+  );
+  assert.equal(
+    buildCountTokensEndpointPath({ path: '/anthropic/v1/messages/' }),
+    '/anthropic/v1/messages/count_tokens'
+  );
+  assert.equal(
+    buildCountTokensEndpointPath({ path: '/v1/messages/count_tokens' }),
+    '/v1/messages/count_tokens'
+  );
+});
+
+test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议字段', () => {
+  assert.deepEqual(defaultAiEndpoints('anthropic'), [
+    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
+  assert.deepEqual(defaultAiEndpoints('openai'), [
+    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+  ]);
+
+  const mixed = [
+    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ];
+  assert.equal(aiEndpointProtocol(mixed), 'anthropic');
+  assert.equal(aiEndpointProtocol([{ type: 'openai-response' }]), 'openai');
+  assert.equal(aiEndpointProtocol([], 'openai'), 'openai');
+
+  const ai = { protocol: 'openai' };
+  assert.deepEqual(findAiEndpoint(ai, 'openai'), {
+    type: 'openai',
+    path: '/v1/chat/completions',
+    method: 'POST',
+  });
+  assert.equal(findAiEndpoint(ai, 'anthropic'), null);
+  assert.equal(
+    findAiEndpoint({ endpoints: mixed }, 'anthropic')?.path,
+    '/v1/messages'
+  );
 });

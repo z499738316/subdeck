@@ -14,6 +14,130 @@ function trimTrailingSlash(value) {
   return String(value || '').replace(/\/+$/, '');
 }
 
+/*
+ * 端点类型与 new-api 的 Endpoint Type 对齐：
+ * - openai：OpenAI Chat Completions；
+ * - openai-response：OpenAI Responses；
+ * - openai-response-compact：OpenAI Responses Compact；
+ * - anthropic：Anthropic Messages。
+ * 一个模型资源可以同时配置多条端点，客户端调用哪种入站接口，就按对应
+ * 端点直通；网关只在 Chat Completions <-> Anthropic Messages 之间转换。
+ */
+export const AI_ENDPOINT_TYPES = [
+  'openai',
+  'openai-response',
+  'openai-response-compact',
+  'anthropic',
+];
+
+export const AI_ENDPOINT_METHODS = ['POST', 'GET'];
+
+export const AI_ENDPOINT_INFO = {
+  openai: {
+    label: 'OpenAI Chat Completions',
+    short: 'Chat',
+    protocol: 'openai',
+    defaultPath: '/v1/chat/completions',
+    defaultMethod: 'POST',
+  },
+  'openai-response': {
+    label: 'OpenAI Responses',
+    short: 'Responses',
+    protocol: 'openai',
+    defaultPath: '/v1/responses',
+    defaultMethod: 'POST',
+  },
+  'openai-response-compact': {
+    label: 'OpenAI Responses Compact',
+    short: 'Responses Compact',
+    protocol: 'openai',
+    defaultPath: '/v1/responses/compact',
+    defaultMethod: 'POST',
+  },
+  anthropic: {
+    label: 'Anthropic Messages',
+    short: 'Anthropic',
+    protocol: 'anthropic',
+    defaultPath: '/v1/messages',
+    defaultMethod: 'POST',
+  },
+};
+
+/** 老资源只有 protocol 时，按协议派生一条默认端点。 */
+export function defaultAiEndpoints(protocol = 'anthropic') {
+  const type = protocol === 'openai' ? 'openai' : 'anthropic';
+  const info = AI_ENDPOINT_INFO[type];
+  return [{ type, path: info.defaultPath, method: info.defaultMethod }];
+}
+
+/** 从端点集合推导兼容旧逻辑的单协议字段（有 Anthropic 端点即视为 anthropic）。 */
+export function aiEndpointProtocol(endpoints, fallback = 'anthropic') {
+  const types = new Set(
+    (Array.isArray(endpoints) ? endpoints : []).map((item) => item?.type)
+  );
+  if (types.has('anthropic')) return 'anthropic';
+  if (
+    types.has('openai') ||
+    types.has('openai-response') ||
+    types.has('openai-response-compact')
+  ) {
+    return 'openai';
+  }
+  return fallback === 'openai' ? 'openai' : 'anthropic';
+}
+
+/** 取资源的端点列表；老数据按 ai.protocol 派生。 */
+export function aiEndpointsOf(ai) {
+  return Array.isArray(ai?.endpoints) && ai.endpoints.length
+    ? ai.endpoints
+    : defaultAiEndpoints(ai?.protocol);
+}
+
+/** 按端点类型取配置，未配置时返回 null。 */
+export function findAiEndpoint(ai, type) {
+  return aiEndpointsOf(ai).find((item) => item?.type === type) || null;
+}
+
+/**
+ * 把端点路径拼到 base URL 后面。base 可以填服务根地址、/v1 根地址，
+ * 也可以直接填完整端点地址：
+ * - https://api.deepseek.com + /v1/chat/completions
+ * - https://api.openai.com/v1 + /v1/chat/completions（不重复 /v1）
+ * - https://api.deepseek.com/anthropic + /v1/messages
+ * - https://api.anthropic.com/v1/messages（base 已是完整端点）
+ */
+export function buildAiEndpointUrl(baseUrl, endpointPath) {
+  const url = new URL(String(baseUrl));
+  const base = trimTrailingSlash(url.pathname || '');
+  const ep = `/${String(endpointPath || '').replace(/^\/+/, '')}`;
+  const baseLower = base.toLowerCase();
+  const epLower = ep.toLowerCase();
+
+  let pathname;
+  if (!base) {
+    pathname = ep;
+  } else if (baseLower.endsWith(epLower)) {
+    pathname = base;
+  } else if (epLower.startsWith('/v1/') && baseLower.endsWith('/v1')) {
+    pathname = `${base}${ep.slice('/v1'.length)}`;
+  } else {
+    pathname = `${base}${ep}`;
+  }
+  url.pathname = pathname;
+  url.hash = '';
+  return url.toString();
+}
+
+/** count_tokens 路径从 Anthropic Messages 端点路径派生。 */
+export function buildCountTokensEndpointPath(anthropicEndpoint) {
+  const raw = String(
+    anthropicEndpoint?.path || AI_ENDPOINT_INFO.anthropic.defaultPath
+  ).replace(/\/+$/, '');
+  if (/\/count_tokens$/i.test(raw)) return raw;
+  if (/\/messages$/i.test(raw)) return `${raw}/count_tokens`;
+  return `${raw}/count_tokens`;
+}
+
 /**
  * 根据用户填写的 base URL 生成真实上游地址。
  * 支持 base 已包含 /v1、/messages 或 /chat/completions 的情况。
