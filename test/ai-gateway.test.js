@@ -37,6 +37,8 @@ const { db, findResourceById, insertResource, setSetting } = await import('../sr
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 const {
+  getIcpNumber,
+  getPoliceNumber,
   readAiThinkingMode,
   readAiThinkingMinMaxTokens,
   readStoredAiThinkingMode,
@@ -1137,6 +1139,34 @@ test('updateSettings 白名单：模式/阈值非法值静默忽略，空串清�
     setSetting('ai_thinking_min_max_tokens', '');
     delete process.env.AI_THINKING_MODE;
     delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  }
+});
+
+test('updateSettings 备案信息：去空白、折叠换行、长度截断与清空', () => {
+  try {
+    const saved = updateSettings({
+      icpNumber: '  京ICP备12345678号-1  ',
+      policeNumber: '京公网安备\n11010502030123号',
+    });
+    assert.equal(saved.icpNumber, '京ICP备12345678号-1');
+    assert.equal(saved.policeNumber, '京公网安备 11010502030123号');
+    assert.equal(getIcpNumber(), '京ICP备12345678号-1');
+    assert.equal(getPoliceNumber(), '京公网安备 11010502030123号');
+
+    // 超长内容截断到 64 个字符，避免页脚撑破布局。
+    const long = `京ICP备${'9'.repeat(80)}号`;
+    assert.equal(updateSettings({ icpNumber: long }).icpNumber.length, 64);
+    assert.equal(getIcpNumber().length, 64);
+
+    // 空串清除，页脚只保留固定占位高度。
+    const cleared = updateSettings({ icpNumber: '', policeNumber: '' });
+    assert.equal(cleared.icpNumber, '');
+    assert.equal(cleared.policeNumber, '');
+    assert.equal(getIcpNumber(), '');
+    assert.equal(getPoliceNumber(), '');
+  } finally {
+    setSetting('icp_number', '');
+    setSetting('police_number', '');
   }
 });
 

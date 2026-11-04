@@ -198,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.13.1';
+let version = '1.13.2';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -354,7 +354,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.13.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.13.2' };
   }
   version = state.me.version || version;
 
@@ -524,6 +524,7 @@ function renderSetup(app) {
         </div>
       </div>
       <div class="login-foot">Sub-Deck · 安全登录</div>
+      <div class="login-filing" aria-label="备案信息">${filingLinksHtml(state.me || {})}</div>
     </div>`;
 
   const form = app.querySelector('#setup-form');
@@ -614,6 +615,7 @@ function renderLogin(app) {
         </div>
       </div>
       <div class="login-foot">Sub-Deck · 安全登录</div>
+      <div class="login-filing" aria-label="备案信息">${filingLinksHtml(state.me || {})}</div>
     </div>`;
 
   const form = app.querySelector('#login-form');
@@ -715,6 +717,44 @@ function filteredSubscriptions() {
   });
 }
 
+/* 页面底部备案信息：ICP 链接工信部系统，公安备案号提取编号后链接查询页。 */
+function policeFilingUrl(number) {
+  const code = String(number || '').replace(/[^0-9a-z]/gi, '');
+  return code
+    ? `https://beian.mps.gov.cn/#/query/webSearch?code=${encodeURIComponent(code)}`
+    : 'https://beian.mps.gov.cn/';
+}
+
+function filingLinksHtml({ icpNumber = '', policeNumber = '' } = {}) {
+  const icp = String(icpNumber || '').trim();
+  const police = String(policeNumber || '').trim();
+  const parts = [];
+  if (icp) {
+    parts.push(
+      `<a class="filing-link" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" title="${escapeHtml(icp)}"><span>${escapeHtml(icp)}</span></a>`
+    );
+  }
+  if (police) {
+    parts.push(
+      `<a class="filing-link" href="${escapeHtml(policeFilingUrl(police))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(police)}">${icon('shield', 12)}<span>${escapeHtml(police)}</span></a>`
+    );
+  }
+  return parts.join('<span class="filing-sep" aria-hidden="true">·</span>');
+}
+
+function appFooterHtml(values = state.settings) {
+  const links = filingLinksHtml(values || {});
+  return `<footer class="app-footer${links ? '' : ' is-empty'}" id="app-footer" aria-label="备案信息">${links}</footer>`;
+}
+
+function paintAppFooter(values = state.settings) {
+  const footer = document.querySelector('#app-footer');
+  if (!footer) return;
+  const links = filingLinksHtml(values || {});
+  footer.innerHTML = links;
+  footer.classList.toggle('is-empty', !links);
+}
+
 function shellHtml(route) {
   const onResources = route.name === 'list' || route.name === 'editor';
   const onSettings = route.name === 'settings';
@@ -730,6 +770,7 @@ function shellHtml(route) {
           <button type="button" class="brand-btn" data-home aria-label="回到资源配置">
             ${logoMark(42)}
             <span class="brand-text"><strong>Sub-Deck</strong><span>配置工作台</span></span>
+            <span class="version-tag brand-version" title="当前版本">v${escapeHtml(version)}</span>
           </button>
         </div>
         <nav class="nav" aria-label="主导航">
@@ -761,10 +802,11 @@ function shellHtml(route) {
       <main class="main">
         <div class="mobile-bar">
           <button type="button" class="icon-btn" id="mobile-menu" aria-label="打开菜单">${icon('menu', 19)}</button>
-          <button type="button" class="mobile-brand" data-home>${logoMark(26)}<span>Sub-Deck</span></button>
+          <button type="button" class="mobile-brand" data-home>${logoMark(26)}<span>Sub-Deck</span><span class="mobile-version">v${escapeHtml(version)}</span></button>
           <button type="button" class="icon-btn" id="mobile-settings" aria-label="设置">${icon('settings', 18)}</button>
         </div>
         <div id="page" class="page"></div>
+        ${appFooterHtml()}
       </main>
     </div>`;
 }
@@ -910,9 +952,16 @@ function cardHtml(resource) {
         }
       </div>
       <div class="card-foot">
-        <button type="button" class="status-btn ${resource.enabled ? '' : 'off'}" data-toggle-resource="${resource.id}" title="${isAi ? (resource.enabled ? '点击停用，停用后不参与 AI 聚合' : '点击启用，供 AI 聚合使用') : resource.enabled ? '点击停用，停用后不参与任何聚合' : '点击启用'}">
-          <i></i>${isAi ? (resource.enabled ? '已启用' : '已停用') : resource.enabled ? '已发布' : '已停用'}
-        </button>
+        <span class="card-foot-left">
+          <button type="button" class="status-btn ${resource.enabled ? '' : 'off'}" data-toggle-resource="${resource.id}" title="${isAi ? (resource.enabled ? '点击停用，停用后不参与 AI 聚合' : '点击启用，供 AI 聚合使用') : resource.enabled ? '点击停用，停用后不参与任何聚合' : '点击启用'}">
+            <i></i>${isAi ? (resource.enabled ? '已启用' : '已停用') : resource.enabled ? '已发布' : '已停用'}
+          </button>
+          ${
+            isAi
+              ? `<button type="button" class="avail-open-btn" data-availability="${resource.id}" title="查看当前可用率、延迟与历史趋势">${icon('chart', 13)}可用性</button>`
+              : ''
+          }
+        </span>
         <span class="card-badges">
           ${sourceBadge}
           ${!isAi && resource.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
@@ -920,6 +969,293 @@ function cardHtml(resource) {
         </span>
       </div>
     </article>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* AI 模型可用性                                                        */
+/* ------------------------------------------------------------------ */
+
+const AVAILABILITY_RANGE_LABELS = { '24h': '24 小时', '7d': '7 天', '30d': '30 天' };
+
+function formatCount(value) {
+  return (Number(value) || 0).toLocaleString('zh-CN');
+}
+
+function formatLatency(ms) {
+  const n = Math.max(0, Math.round(Number(ms) || 0));
+  if (!n) return '—';
+  if (n < 1000) return `${n} ms`;
+  return `${(n / 1000).toFixed(n < 10_000 ? 2 : 1)} s`;
+}
+
+function formatLatencyAxis(ms) {
+  const n = Math.max(0, Math.round(Number(ms) || 0));
+  if (n < 1000) return `${n} ms`;
+  return `${(n / 1000).toFixed(1)} s`;
+}
+
+function formatAvailability(rate) {
+  return rate == null ? '—' : `${(rate * 100).toFixed(1)}%`;
+}
+
+function availabilityRateClass(rate) {
+  if (rate == null) return '';
+  return rate >= 0.99 ? 'good' : rate >= 0.95 ? 'warn' : 'bad';
+}
+
+function niceChartMax(value) {
+  const n = Number(value) || 0;
+  if (n <= 4) return 4;
+  const exponent = Math.floor(Math.log10(n));
+  const base = 10 ** exponent;
+  const normalized = n / base;
+  const step =
+    normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 4 ? 4 : normalized <= 6 ? 6 : normalized <= 8 ? 8 : 10;
+  return step * base;
+}
+
+function chartAxisHtml(series) {
+  const total = series.length;
+  return series
+    .map((point, index) => {
+      const show = index === 0 || index === total - 1 || index % Math.ceil(total / 6) === 0;
+      return `<span>${show ? escapeHtml(point.label) : ''}</span>`;
+    })
+    .join('');
+}
+
+function availabilityChartHtml(series) {
+  const columns = series
+    .map((point) => {
+      const rate = point.availability;
+      const height = rate == null ? 0 : Math.max(1.5, rate * 100);
+      const state = rate == null ? '' : rate >= 0.99 ? 'ok' : rate >= 0.95 ? 'warn' : 'bad';
+      const tip = point.attempted
+        ? `${point.label} · 可用率 ${formatAvailability(rate)}（成功 ${formatCount(point.ok)} / 失败 ${formatCount(point.fail)}）`
+        : `${point.label} · 无有效请求`;
+      return `
+        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
+          aria-label="${escapeHtml(`${point.label}，可用率 ${formatAvailability(rate)}`)}">
+          <span class="viz-bar avail-bar ${state}" style="height:${height.toFixed(2)}%"></span>
+        </button>`;
+    })
+    .join('');
+  const rows = series
+    .filter((point) => point.requests > 0)
+    .map(
+      (point) => `
+      <tr>
+        <td>${escapeHtml(point.label)}</td>
+        <td class="num">${formatAvailability(point.availability)}</td>
+        <td class="num">${formatCount(point.ok)}</td>
+        <td class="num">${formatCount(point.fail)}</td>
+        <td class="num">${formatCount(point.requests)}</td>
+      </tr>`
+    )
+    .join('');
+  return `
+    <figure class="viz avail-viz">
+      <div class="viz-frame">
+        <div class="viz-y" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+        <div class="viz-body">
+          <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="viz-cols">${columns}</div>
+        </div>
+      </div>
+      <div class="viz-x" aria-hidden="true">${chartAxisHtml(series)}</div>
+      <details class="viz-data">
+        <summary>查看数据表</summary>
+        <div class="viz-data-scroll">
+          <table>
+            <thead><tr><th>时间</th><th class="num">可用率</th><th class="num">成功</th><th class="num">失败</th><th class="num">请求</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="5" class="viz-data-empty">无请求</td></tr>'}</tbody>
+          </table>
+        </div>
+      </details>
+    </figure>`;
+}
+
+function latencyChartHtml(series) {
+  const scaleMax = niceChartMax(Math.max(0, ...series.map((point) => point.avgFirstByteMs)));
+  const columns = series
+    .map((point) => {
+      const value = Number(point.avgFirstByteMs) || 0;
+      const height = value > 0 ? Math.max(1.5, (value / scaleMax) * 100) : 0;
+      const tip = point.latencySamples
+        ? `${point.label} · 平均首字 ${formatLatency(value)}（${formatCount(point.latencySamples)} 次采样）`
+        : `${point.label} · 无首字采样`;
+      return `
+        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
+          aria-label="${escapeHtml(`${point.label}，平均首字 ${formatLatency(value)}`)}">
+          <span class="viz-bar latency-bar" style="height:${height.toFixed(2)}%"></span>
+        </button>`;
+    })
+    .join('');
+  const rows = series
+    .filter((point) => point.latencySamples > 0)
+    .map(
+      (point) => `
+      <tr>
+        <td>${escapeHtml(point.label)}</td>
+        <td class="num">${formatLatency(point.avgFirstByteMs)}</td>
+        <td class="num">${formatCount(point.latencySamples)}</td>
+      </tr>`
+    )
+    .join('');
+  return `
+    <figure class="viz avail-viz">
+      <div class="viz-frame">
+        <div class="viz-y" aria-hidden="true">
+          <span>${formatLatencyAxis(scaleMax)}</span>
+          <span>${formatLatencyAxis(scaleMax / 2)}</span>
+          <span>0 ms</span>
+        </div>
+        <div class="viz-body">
+          <div class="viz-grid" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="viz-cols">${columns}</div>
+        </div>
+      </div>
+      <div class="viz-x" aria-hidden="true">${chartAxisHtml(series)}</div>
+      <details class="viz-data">
+        <summary>查看数据表</summary>
+        <div class="viz-data-scroll">
+          <table>
+            <thead><tr><th>时间</th><th class="num">平均首字</th><th class="num">采样</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="3" class="viz-data-empty">无首字采样</td></tr>'}</tbody>
+          </table>
+        </div>
+      </details>
+    </figure>`;
+}
+
+function availabilityPanelHtml(data) {
+  const current = data.current || {};
+  const totals = data.totals || {};
+  if (!totals.requests) {
+    return `
+      <div class="avail-empty">
+        <div class="avail-empty-icon">${icon('chart', 24)}</div>
+        <h3>所选窗口内没有调用记录</h3>
+        <p>可用性按资源归属统计，只有经过 AI 聚合网关、且能识别到该模型的请求才会计入。升级后新产生的请求会优先按资源 ID 与 slug 归属。</p>
+      </div>`;
+  }
+  const currentLatency = current.avgFirstByteMs || current.avgDurationMs;
+  return `
+    <div class="avail-summary">
+      <div class="avail-summary-item">
+        <span class="avail-summary-label">当前可用性</span>
+        <strong class="avail-summary-value ${availabilityRateClass(current.availability)}">${formatAvailability(current.availability)}</strong>
+        <small>${current.attempted ? `最近 1 小时 · 成功 ${formatCount(current.ok)} / 失败 ${formatCount(current.fail)}` : '最近 1 小时无有效请求'}</small>
+      </div>
+      <div class="avail-summary-item">
+        <span class="avail-summary-label">当前延迟</span>
+        <strong class="avail-summary-value">${formatLatency(currentLatency)}</strong>
+        <small>${current.attempted ? (current.avgFirstByteMs ? `首字延迟 · ${formatCount(current.latencySamples)} 次采样` : '最近 1 小时平均响应耗时') : '最近 1 小时无调用'}</small>
+      </div>
+      <div class="avail-summary-item">
+        <span class="avail-summary-label">窗口可用性</span>
+        <strong class="avail-summary-value ${availabilityRateClass(totals.availability)}">${formatAvailability(totals.availability)}</strong>
+        <small>${escapeHtml(AVAILABILITY_RANGE_LABELS[data.range] || data.range)} · 成功 ${formatCount(totals.ok)} / 失败 ${formatCount(totals.fail)}</small>
+      </div>
+      <div class="avail-summary-item">
+        <span class="avail-summary-label">最近调用</span>
+        <strong class="avail-summary-value avail-last-seen">${totals.lastSeenAt ? escapeHtml(timeAgo(totals.lastSeenAt)) : '—'}</strong>
+        <small>${totals.lastSeenAt ? escapeHtml(formatDateTime(totals.lastSeenAt)) : '窗口内无调用'}</small>
+      </div>
+    </div>
+    <section class="avail-chart-block">
+      <header>
+        <div><h3>可用性趋势</h3><p>5xx、429、上游拒绝与流式中途错误计为失败；本地校验错误和客户端断开不计入分母</p></div>
+        <span class="avail-chart-total">${formatCount(totals.attempted)} 次有效请求</span>
+      </header>
+      ${availabilityChartHtml(data.buckets || [])}
+    </section>
+    <section class="avail-chart-block">
+      <header>
+        <div><h3>首字延迟趋势</h3><p>只统计采集到首字时间的请求（非流式为完整响应时间）；上游无响应或旧数据不参与平均</p></div>
+        <span class="avail-chart-total">${formatCount(totals.latencySamples)} 次采样</span>
+      </header>
+      ${latencyChartHtml(data.buckets || [])}
+    </section>`;
+}
+
+function availabilityRangeToolbar(range) {
+  return `
+    <div class="range-switch" role="group" aria-label="可用性时间范围">
+      ${Object.entries(AVAILABILITY_RANGE_LABELS)
+        .map(
+          ([key, label]) => `
+        <button type="button" class="range-btn ${range === key ? 'active' : ''}"
+          data-avail-range="${key}" aria-pressed="${range === key}">${label}</button>`
+        )
+        .join('')}
+    </div>`;
+}
+
+function openAvailabilityModal(resource) {
+  const modal = mountModal({
+    title: '模型可用性',
+    subtitle: `${resource.name} · ${resource.ai?.model || '未填写模型'}`,
+    width: 720,
+    bodyHtml: `
+      <div class="avail-modal">
+        <div class="avail-toolbar" data-avail-toolbar>${availabilityRangeToolbar('24h')}</div>
+        <div data-avail-content>
+          <div class="logs-loading"><span class="agg-spinner"></span>正在读取可用性…</div>
+        </div>
+      </div>`,
+    footerHtml: `<button type="button" class="btn ghost" data-avail-close>关闭</button>`,
+  });
+  modal.footerEl.querySelector('[data-avail-close]').addEventListener('click', () => modal.close());
+
+  const toolbar = modal.bodyEl.querySelector('[data-avail-toolbar]');
+  const content = modal.bodyEl.querySelector('[data-avail-content]');
+  let range = '24h';
+  let requestSeq = 0;
+
+  const bindToolbar = () => {
+    toolbar.querySelectorAll('[data-avail-range]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const next = button.dataset.availRange;
+        if (!next || next === range) return;
+        toolbar.innerHTML = availabilityRangeToolbar(next);
+        bindToolbar();
+        void load(next);
+      });
+    });
+  };
+
+  const load = async (nextRange) => {
+    range = nextRange;
+    const seq = ++requestSeq;
+    content.innerHTML = `<div class="logs-loading"><span class="agg-spinner"></span>正在读取可用性…</div>`;
+    try {
+      const data = await api.resourceAvailability(resource.id, {
+        range,
+        tz: -new Date().getTimezoneOffset(),
+      });
+      if (seq !== requestSeq || !content.isConnected) return;
+      content.innerHTML = availabilityPanelHtml(data);
+    } catch (err) {
+      if (seq !== requestSeq || !content.isConnected) return;
+      if (err.status === 401) {
+        modal.close();
+        handleSessionExpired();
+        return;
+      }
+      content.innerHTML = `
+        <div class="avail-empty">
+          <div class="avail-empty-icon">${icon('alert', 24)}</div>
+          <h3>可用性读取失败</h3>
+          <p>${escapeHtml(err.message || '请稍后重试')}</p>
+          <button type="button" class="btn ghost" data-avail-retry>${icon('refresh', 15)}<span>重试</span></button>
+        </div>`;
+      content.querySelector('[data-avail-retry]')?.addEventListener('click', () => void load(range));
+    }
+  };
+
+  bindToolbar();
+  void load('24h');
 }
 
 async function renderList(page) {
@@ -1278,6 +1614,15 @@ async function renderList(page) {
       event.stopPropagation();
       const resource = state.resources.find((r) => r.id === Number(copyBtn.dataset.copyLink));
       if (resource) copyResourceLink(resource);
+      return;
+    }
+    const availabilityBtn = event.target.closest('[data-availability]');
+    if (availabilityBtn) {
+      event.stopPropagation();
+      const resource = state.resources.find(
+        (r) => r.id === Number(availabilityBtn.dataset.availability)
+      );
+      if (resource) openAvailabilityModal(resource);
       return;
     }
     const card = event.target.closest('[data-resource-id]');
@@ -5140,6 +5485,8 @@ async function renderSettings(page) {
     aiThinkingMinMaxTokens: '',
     logRetentionDays: '',
     publicBaseUrl: '',
+    icpNumber: '',
+    policeNumber: '',
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
 
@@ -5257,6 +5604,32 @@ async function renderSettings(page) {
               <button type="submit" class="btn primary">保存</button>
             </div>
             <p class="form-note" id="public-note"></p>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('shield', 18)}</div>
+            <div class="panel-heading">
+              <h2>备案信息</h2>
+              <p>展示在页面底部，两者都留空时只保留占位高度。</p>
+            </div>
+          </div>
+          <form class="panel-body" id="filing-form">
+            <label class="field">
+              <span>ICP 备案号</span>
+              <input id="icp-number" value="${escapeHtml(settings.icpNumber || '')}" placeholder="京ICP备12345678号-1" maxlength="64" autocomplete="off" spellcheck="false">
+              <small>请填写完整备案号，页面底部会自动链接到工信部备案系统。</small>
+            </label>
+            <label class="field">
+              <span>公安备案号</span>
+              <input id="police-number" value="${escapeHtml(settings.policeNumber || '')}" placeholder="京公网安备11010502030123号" maxlength="64" autocomplete="off" spellcheck="false">
+              <small>展示时会带盾牌图标，并自动提取其中的编号链接到全国互联网安全管理服务平台。</small>
+            </label>
+            <div class="panel-actions">
+              <button type="submit" class="btn primary">保存</button>
+            </div>
+            <p class="form-note" id="filing-note"></p>
           </form>
         </section>
 
@@ -5675,6 +6048,32 @@ async function renderSettings(page) {
       if (err.status === 401) return handleSessionExpired();
       publicNote.className = 'form-note error-text';
       publicNote.textContent = err.message;
+    }
+  });
+
+  const filingForm = page.querySelector('#filing-form');
+  const filingNote = page.querySelector('#filing-note');
+  filingForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const icpNumber = page.querySelector('#icp-number').value.trim();
+    const policeNumber = page.querySelector('#police-number').value.trim();
+    filingNote.className = 'form-note';
+    filingNote.textContent = '正在保存…';
+    try {
+      const saved = await api.saveSettings({ icpNumber, policeNumber });
+      state.settings = saved.settings;
+      // 页脚常驻在 shell 上，保存后原地更新，不重渲染整个页面。
+      paintAppFooter(saved.settings);
+      filingNote.className = 'form-note success-text';
+      filingNote.textContent =
+        saved.settings.icpNumber || saved.settings.policeNumber
+          ? '备案信息已保存，页面底部已更新'
+          : '备案信息已清空，页面底部不再显示';
+      toast('备案信息已保存', 'success');
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      filingNote.className = 'form-note error-text';
+      filingNote.textContent = err.message;
     }
   });
 

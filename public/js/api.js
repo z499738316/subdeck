@@ -73,6 +73,8 @@ export const api = {
   resources: () => request('/api/resources'),
   resource: (id) => request(`/api/resources/${id}`),
   resourceAiKey: (id) => request(`/api/resources/${id}/ai-key`),
+  resourceAvailability: (id, params) =>
+    request(withQuery(`/api/resources/${id}/availability`, params)),
   createResource: (data) => request('/api/resources', { method: 'POST', body: data }),
   importResource: (data) => request('/api/resources/import', { method: 'POST', body: data }),
   updateResource: (id, data) => request(`/api/resources/${id}`, { method: 'PUT', body: data }),

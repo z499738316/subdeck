@@ -65,6 +65,28 @@ export function getPublicBaseUrl() {
   return getSetting('public_base_url', '');
 }
 
+/*
+ * 页面底部备案信息（settings 表 icp_number / police_number，1.13.2）。
+ * 两个字段都是纯展示文本：去首尾空白、折叠换行，并限制长度避免写入超长内容。
+ * 空串 = 不展示；保存后无需重启，下一次页面渲染即生效。
+ */
+export const FILING_NUMBER_MAX_LENGTH = 64;
+
+function normalizeFilingNumber(raw) {
+  return String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, FILING_NUMBER_MAX_LENGTH);
+}
+
+export function getIcpNumber() {
+  return normalizeFilingNumber(getSetting('icp_number', ''));
+}
+
+export function getPoliceNumber() {
+  return normalizeFilingNumber(getSetting('police_number', ''));
+}
+
 /** 读取全局 thinking 紧急覆盖；非法或缺失的值一律回落 none（不覆盖）。 */
 export function readAiThinkingOverride() {
   const value = String(getSetting('ai_thinking_override', 'none') || '').trim();
@@ -120,6 +142,8 @@ export function getSettingsForClient() {
     aiThinkingMinMaxTokens: readStoredAiThinkingMinMaxTokens(),
     logRetentionDays: readStoredLogRetentionDays(),
     publicBaseUrl: getPublicBaseUrl(),
+    icpNumber: getIcpNumber(),
+    policeNumber: getPoliceNumber(),
   };
 }
 
@@ -140,6 +164,12 @@ export function updateSettings(input = {}) {
   if (typeof input.publicBaseUrl === 'string') {
     const value = input.publicBaseUrl.trim().replace(/\/+$/, '');
     setSetting('public_base_url', value);
+  }
+  if (typeof input.icpNumber === 'string') {
+    setSetting('icp_number', normalizeFilingNumber(input.icpNumber));
+  }
+  if (typeof input.policeNumber === 'string') {
+    setSetting('police_number', normalizeFilingNumber(input.policeNumber));
   }
   if (typeof input.aiThinkingOverride === 'string') {
     const value = input.aiThinkingOverride.trim();

@@ -2588,6 +2588,9 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   assert.equal(plainRow.status, 200);
   assert.equal(plainRow.detail.request_type, 'messages');
   assert.equal(plainRow.detail.upstream_resource, 'HTTP Mock Usage');
+  // 1.13.2 起 detail 记录稳定归属键，供资源卡片按 ID/slug 统计可用性。
+  assert.equal(plainRow.detail.resource_id, resource.json.resource.id);
+  assert.equal(plainRow.detail.resource_slug, 'http-mock-usage');
   assertNoSecrets(plainRow);
 
   // ② 流式成功：message_delta 两帧累计值，最后一帧生效（last-wins）；cache 进 detail。
@@ -2694,6 +2697,104 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   assert.equal(failRow.detail.error.type, 'upstream_error');
   assert.equal(failRow.detail.error.status_code, failed.response.status);
   assertNoSecrets(failRow);
+});
+
+test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返回当前/历史数据', async () => {
+  // 未带会话：401，且不返回任何统计内容。
+  const anonymous = await fetch(`${base}/api/resources/1/availability`);
+  assert.equal(anonymous.status, 401);
+
+  const raw = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Raw Availability',
+      slug: 'http-raw-availability',
+      kind: 'raw',
+      enabled: true,
+      content: 'payload',
+    },
+  });
+  assert.equal(raw.response.status, 201, raw.text);
+  const nonAi = await api(`/api/resources/${raw.json.resource.id}/availability`);
+  assert.equal(nonAi.response.status, 404, nonAi.text);
+
+  const missing = await api('/api/resources/999999/availability');
+  assert.equal(missing.response.status, 404, missing.text);
+
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock Availability',
+      slug: 'http-mock-availability',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'x-api-key',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const resourceId = resource.json.resource.id;
+
+  // 新资源尚无调用：24 个桶、可用率为 null。
+  const empty = await api(`/api/resources/${resourceId}/availability?range=24h&tz=480`);
+  assert.equal(empty.response.status, 200, empty.text);
+  assert.equal(empty.json.resourceId, resourceId);
+  assert.equal(empty.json.resourceName, 'HTTP Mock Availability');
+  assert.equal(empty.json.model, 'mock-model');
+  assert.equal(empty.json.range, '24h');
+  assert.equal(empty.json.buckets.length, 24);
+  assert.equal(empty.json.totals.requests, 0);
+  assert.equal(empty.json.totals.availability, null);
+
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Availability',
+      slug: 'http-ai-availability',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const messagesPath = '/cc/http-ai-availability/v1/messages';
+  const called = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-availability',
+    body: {
+      model: 'client-model',
+      max_tokens: 50,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(called.response.status, 200, called.text);
+
+  const row = await findAccessRow(messagesPath);
+  assert.ok(row, '成功请求应写入访问日志');
+  assert.equal(row.detail.resource_id, resourceId);
+  assert.equal(row.detail.resource_slug, 'http-mock-availability');
+
+  // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
+  const result = await api(`/api/resources/${resourceId}/availability?range=7d&tz=480`);
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.range, '7d');
+  assert.equal(result.json.buckets.length, 7);
+  assert.equal(result.json.totals.requests, 1);
+  assert.equal(result.json.totals.ok, 1);
+  assert.equal(result.json.totals.fail, 0);
+  assert.equal(result.json.totals.availability, 1);
+  assert.equal(result.json.current.availability, 1, '刚发生的调用应计入最近一小时');
+  assert.ok(result.json.totals.avgFirstByteMs >= 0);
+  assert.equal(typeof result.json.buckets[0].label, 'string');
 });
 
 test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型', async () => {
@@ -3094,5 +3195,55 @@ test('HTTP 管理端：访问日志保留天数可设置（7-365），非法值�
     assert.equal(listed.json.retentionDays, 90, '清除后应回落默认 90 天');
   } finally {
     await put('');
+  }
+});
+
+/*
+ * 备案信息的端到端证明：设置页保存 → settings 表 → /api/settings 回显，
+ * 以及未登录的 /api/auth/me 也要能拿到（备案号是公开信息，登录页页脚要展示）。
+ * 会改全局 DB 状态，放最后并在 finally 里清空恢复默认。
+ */
+test('HTTP 管理端：备案信息可设置、归一化、公开回显与清空', async () => {
+  const put = async (body) => {
+    const saved = await api('/api/settings', { method: 'PUT', body });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+  const publicMe = async () => {
+    // 不带 cookie，模拟登录页访客。
+    const response = await fetch(`${base}/api/auth/me`);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    const saved = await put({
+      icpNumber: '  京ICP备12345678号-1  ',
+      policeNumber: '京公网安备\n11010502030123号',
+    });
+    assert.equal(saved.icpNumber, '京ICP备12345678号-1', '首尾空白应去掉');
+    assert.equal(saved.policeNumber, '京公网安备 11010502030123号', '换行应折叠为空格');
+
+    const listed = await api('/api/settings');
+    assert.equal(listed.response.status, 200, listed.text);
+    assert.equal(listed.json.settings.icpNumber, '京ICP备12345678号-1');
+
+    const anonymous = await publicMe();
+    assert.equal(anonymous.authenticated, false);
+    assert.equal(anonymous.icpNumber, '京ICP备12345678号-1');
+    assert.equal(anonymous.policeNumber, '京公网安备 11010502030123号');
+
+    // 超长内容截断到 64 字符，与单元层一致。
+    const truncated = await put({ icpNumber: `京ICP备${'9'.repeat(80)}号` });
+    assert.equal(truncated.icpNumber.length, 64);
+
+    // 空串清除，登录页页脚随之不再展示。
+    const cleared = await put({ icpNumber: '', policeNumber: '' });
+    assert.equal(cleared.icpNumber, '');
+    assert.equal(cleared.policeNumber, '');
+    const afterClear = await publicMe();
+    assert.equal(afterClear.icpNumber, '');
+    assert.equal(afterClear.policeNumber, '');
+  } finally {
+    await put({ icpNumber: '', policeNumber: '' });
   }
 });

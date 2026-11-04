@@ -392,6 +392,21 @@ function bucketExpression(range, tzMinutes = 0) {
     : `strftime('%Y-%m-%d', created_at, '${modifier}')`;
 }
 
+/*
+ * AI 模型可用性口径（资源卡片的「可用性」面板）：
+ * - 成功：2xx 且无流式中途 error 帧；
+ * - 失败（计入分母）：>=500 / 429 / 上游 400·422（detail.error 存在；
+ *   本地校验 400 不带该键）/ 流式中途 error 帧（detail.stream_error=true，
+ *   与状态码无关——流式响应头 200 之后再出错同样计失败）；
+ * - 其余（本地 4xx、401/403/404、499 断开、status=0）反映客户端行为，
+ *   不计入分母。
+ * detail 为 TEXT NOT NULL DEFAULT '{}'，json_valid 守卫历史脏值。
+ */
+const AI_OK_EXPR = `(status >= 200 AND status < 300 AND COALESCE(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.stream_error') END, 0) = 0)`;
+const AI_FAIL_EXPR = `(status >= 500 OR status = 429
+      OR (status IN (400, 422) AND json_valid(detail) AND json_extract(detail, '$.error') IS NOT NULL)
+      OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
+
 export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzMinutes = 0 } = {}) {
   // 查询前先落库，保证刚完成的请求在统计里立即可见。
   flushAccessLogs();
@@ -578,74 +593,6 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       total: input + output,
     };
   });
-  /*
-   * AI 模型可用性（1.13.1）：对标 new-api 的渠道可用率，窗口与图表一致
-   * （默认 24h）。口径：
-   * - 成功：2xx 且无流式中途 error 帧；
-   * - 失败（计入分母）：>=500 / 429 / 上游 400·422（detail.error 存在；
-   *   本地校验 400 不带该键）/ 流式中途 error 帧（detail.stream_error=true，
-   *   与状态码无关——流式响应头 200 之后再出错同样计失败）；
-   * - 其余（本地 4xx、401/403/404、499 断开、status=0）反映客户端行为，
-   *   不计入分母。
-   * detail 为 TEXT NOT NULL DEFAULT '{}'，json_valid 守卫历史脏值。
-   */
-  const okExpr = `(status >= 200 AND status < 300 AND COALESCE(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.stream_error') END, 0) = 0)`;
-  const failExpr = `(status >= 500 OR status = 429
-      OR (status IN (400, 422) AND json_valid(detail) AND json_extract(detail, '$.error') IS NOT NULL)
-      OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
-  const availabilityRows = db
-    .prepare(
-      `SELECT model,
-              COUNT(*) AS requests,
-              COALESCE(SUM(CASE WHEN ${okExpr} THEN 1 ELSE 0 END), 0) AS ok,
-              COALESCE(SUM(CASE WHEN ${failExpr} THEN 1 ELSE 0 END), 0) AS fail
-         FROM access_logs
-        WHERE created_at >= ? AND kind = 'ai'
-        GROUP BY model
-        ORDER BY requests DESC, model
-        LIMIT 12`
-    )
-    .all(since);
-  const availabilityBucketRows = db
-    .prepare(
-      `SELECT model, ${bucketExpr} AS bucket,
-              COALESCE(SUM(CASE WHEN ${okExpr} THEN 1 ELSE 0 END), 0) AS ok,
-              COALESCE(SUM(CASE WHEN ${failExpr} THEN 1 ELSE 0 END), 0) AS fail
-         FROM access_logs
-        WHERE created_at >= ? AND kind = 'ai'
-        GROUP BY model, bucket`
-    )
-    .all(since);
-  const availabilityByModel = new Map();
-  for (const row of availabilityBucketRows) {
-    if (!availabilityByModel.has(row.model)) availabilityByModel.set(row.model, new Map());
-    availabilityByModel.get(row.model).set(row.bucket, {
-      ok: Number(row.ok) || 0,
-      fail: Number(row.fail) || 0,
-    });
-  }
-  const availability = {
-    buckets: buckets.map((bucket) => bucket.key),
-    labels: buckets.map((bucket) => bucket.label),
-    models: availabilityRows.map((row) => {
-      const ok = Number(row.ok) || 0;
-      const fail = Number(row.fail) || 0;
-      const attempted = ok + fail;
-      const byBucket = availabilityByModel.get(row.model) || new Map();
-      return {
-        model: row.model || '',
-        requests: Number(row.requests) || 0,
-        ok,
-        fail,
-        attempted,
-        availability: attempted ? ok / attempted : null,
-        buckets: buckets.map((bucket) => {
-          const cell = byBucket.get(bucket.key);
-          return { ok: cell?.ok || 0, fail: cell?.fail || 0 };
-        }),
-      };
-    }),
-  };
   const aiRequests = Number(aiTotals?.requests) || 0;
   const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
   const ai = {
@@ -661,7 +608,6 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     avgFirstByteMs: Math.round(Number(aiTotals?.avg_first_byte_ms) || 0),
     models: aiModels,
     series: aiSeries,
-    availability,
   };
 
   return {
@@ -679,6 +625,143 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     targets,
     variants,
     ai,
+  };
+}
+
+function availabilityOf(ok, fail) {
+  const attempted = ok + fail;
+  return {
+    ok,
+    fail,
+    attempted,
+    availability: attempted ? ok / attempted : null,
+  };
+}
+
+function availabilityTotalsRow(row) {
+  const ok = Number(row?.ok) || 0;
+  const fail = Number(row?.fail) || 0;
+  return {
+    requests: Number(row?.requests) || 0,
+    ...availabilityOf(ok, fail),
+    avgFirstByteMs: Math.round(Number(row?.avg_first_byte_ms) || 0),
+    avgDurationMs: Math.round(Number(row?.avg_duration_ms) || 0),
+    latencySamples: Number(row?.latency_samples) || 0,
+    lastSeenAt: row?.last_seen_at || null,
+  };
+}
+
+/**
+ * 单个 AI 模型资源的可用性（1.13.2）：资源卡片「可用性」按钮使用。
+ *
+ * 归属规则（按优先级）：
+ * 1. detail.resource_id —— 1.13.2 起新写入的稳定资源 ID；
+ * 2. detail.resource_slug —— 同版本的稳定 slug；
+ * 3. detail.upstream_resource + model —— 1.13.0/1.13.1 的历史行（当时只记了
+ *    资源名称和映射后模型名）。名称可能被改过，因此只作为兼容回退，并且要求
+ *    模型名同时匹配，避免不同资源使用同名模型时把数据混在一起。
+ *
+ * current 固定取最近 1 小时（与所选历史窗口无关），用于卡片上的「当前可用性
+ * 和延迟」；buckets/totals 跟随 range（24h/7d/30d），供历史趋势图使用。
+ */
+export function getResourceAvailability({
+  resource,
+  range: rawRange = '24h',
+  now = Date.now(),
+  tzMinutes = 0,
+} = {}) {
+  flushAccessLogs();
+  const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
+  const tz = normalizeTzMinutes(tzMinutes);
+  const buckets = buildBuckets(range, now, tz);
+  const since = windowStart(range, now, tz).toISOString();
+  const currentSince = new Date(now - 60 * 60 * 1000).toISOString();
+
+  const clauses = [];
+  const params = [];
+  const id = Number(resource?.id);
+  if (Number.isInteger(id) && id > 0) {
+    clauses.push(`(json_valid(detail) AND json_extract(detail, '$.resource_id') = ?)`);
+    params.push(id);
+  }
+  const slug = String(resource?.slug || '').trim();
+  if (slug) {
+    // slug 只兜底没有 resource_id 的行：同一条日志一旦带 ID，就以 ID 为准，
+    // 避免资源改名/改 slug 或旧数据复用 slug 时串到另一个资源。
+    clauses.push(
+      `(json_valid(detail) AND json_extract(detail, '$.resource_id') IS NULL AND json_extract(detail, '$.resource_slug') = ?)`
+    );
+    params.push(slug);
+  }
+  const name = String(resource?.name || '').trim();
+  const model = String(resource?.ai?.model || '').trim();
+  if (name && model) {
+    clauses.push(
+      `(json_valid(detail) AND json_extract(detail, '$.resource_id') IS NULL
+        AND COALESCE(json_extract(detail, '$.resource_slug'), '') = ''
+        AND json_extract(detail, '$.upstream_resource') = ? AND model = ?)`
+    );
+    params.push(name, model);
+  }
+  const attribution = clauses.length ? `(${clauses.join(' OR ')})` : '0';
+
+  const totalsSql = `
+      SELECT COUNT(*) AS requests,
+             COALESCE(SUM(CASE WHEN ${AI_OK_EXPR} THEN 1 ELSE 0 END), 0) AS ok,
+             COALESCE(SUM(CASE WHEN ${AI_FAIL_EXPR} THEN 1 ELSE 0 END), 0) AS fail,
+             COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
+             COALESCE(AVG(CASE WHEN duration_ms > 0 THEN duration_ms END), 0) AS avg_duration_ms,
+             COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
+             MAX(created_at) AS last_seen_at
+        FROM access_logs
+       WHERE kind = 'ai' AND created_at >= ? AND ${attribution}`;
+  const totals = availabilityTotalsRow(
+    db.prepare(totalsSql).get(since, ...params)
+  );
+  const current = availabilityTotalsRow(
+    db.prepare(totalsSql).get(currentSince, ...params)
+  );
+
+  // 逐桶可用率与延迟。attempted=0 的桶 availability 为 null，前端显示空柱。
+  const bucketExpr = bucketExpression(range, tz);
+  const rows = db
+    .prepare(
+      `SELECT ${bucketExpr} AS bucket,
+              COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN ${AI_OK_EXPR} THEN 1 ELSE 0 END), 0) AS ok,
+              COALESCE(SUM(CASE WHEN ${AI_FAIL_EXPR} THEN 1 ELSE 0 END), 0) AS fail,
+              COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
+              COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples
+         FROM access_logs
+        WHERE kind = 'ai' AND created_at >= ? AND ${attribution}
+        GROUP BY bucket`
+    )
+    .all(since, ...params);
+  const byBucket = new Map(rows.map((row) => [row.bucket, row]));
+  const series = buckets.map((bucket) => {
+    const row = byBucket.get(bucket.key);
+    const ok = Number(row?.ok) || 0;
+    const fail = Number(row?.fail) || 0;
+    return {
+      bucket: bucket.key,
+      label: bucket.label,
+      requests: Number(row?.requests) || 0,
+      ...availabilityOf(ok, fail),
+      avgFirstByteMs: Math.round(Number(row?.avg_first_byte_ms) || 0),
+      latencySamples: Number(row?.latency_samples) || 0,
+    };
+  });
+
+  return {
+    resourceId: Number.isInteger(id) && id > 0 ? id : null,
+    resourceName: name,
+    model,
+    range,
+    since,
+    labels: buckets.map((bucket) => bucket.label),
+    buckets: series,
+    current,
+    totals,
   };
 }
 

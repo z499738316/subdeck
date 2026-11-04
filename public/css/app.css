@@ -1245,6 +1245,15 @@ body.modal-open {
   letter-spacing: 0.04em;
 }
 
+/* 左上角当前版本号：复用关于页的版本胶囊样式，靠右显示。 */
+.brand-version {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
 .nav {
   display: flex;
   flex-direction: column;
@@ -1379,6 +1388,14 @@ body.modal-open {
   font-weight: 650;
 }
 
+.mobile-version {
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
 .page {
   flex: 1;
   padding: 34px 38px 56px;
@@ -1390,6 +1407,88 @@ body.modal-open {
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+/* 页面底部备案栏：无论是否配置都保留固定高度，避免切换页面时内容跳动。 */
+.app-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: 44px;
+  padding: 0 18px;
+  border-top: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.app-footer.is-empty {
+  border-top-color: transparent;
+  background: transparent;
+}
+
+.filing-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+
+.filing-link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filing-link > svg {
+  flex: none;
+}
+
+.filing-link:hover {
+  color: var(--accent);
+}
+
+.filing-sep {
+  color: var(--dim);
+}
+
+.login-filing {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  min-height: 18px;
+  margin-top: 8px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.login-filing .filing-link {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.login-filing .filing-link:hover {
+  color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .app-footer {
+    height: 40px;
+    gap: 12px;
+    padding: 0 12px;
+    font-size: 10.5px;
+  }
 }
 
 .page-inner {
@@ -1718,6 +1817,7 @@ body.modal-open {
 
 .card-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -5981,22 +6081,202 @@ html.ai-open body {
   font-size: 11.5px;
 }
 
-/* 模型可用性（1.13.1）：可用率着色与时间线格子。 */
-.avail-rate {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+/* AI 模型可用性（1.13.2）：卡片入口 + 可用性面板。 */
+.card-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-.avail-rate.good {
+.avail-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.avail-open-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.avail-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.avail-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.avail-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.avail-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+
+.avail-summary-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.avail-summary-value {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avail-summary-value.good {
   color: var(--success);
 }
 
-.avail-rate.warn {
+.avail-summary-value.warn {
   color: var(--warn);
 }
 
-.avail-rate.bad {
+.avail-summary-value.bad {
   color: var(--danger);
+}
+
+.avail-summary-item small {
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.avail-chart-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.avail-chart-block > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.avail-chart-block h3 {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.avail-chart-block p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.avail-chart-total {
+  flex: none;
+  padding-top: 1px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.avail-viz .viz-body,
+.avail-viz .viz-y {
+  height: 132px;
+}
+
+.avail-bar.ok {
+  background: var(--success);
+}
+
+.avail-bar.warn {
+  background: var(--warn);
+}
+
+.avail-bar.bad {
+  background: var(--danger);
+}
+
+.latency-bar {
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+.viz-data-empty {
+  padding: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.avail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 44px 20px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  text-align: center;
+}
+
+.avail-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.avail-empty h3 {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.avail-empty p {
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.avail-empty .btn {
+  margin-top: 4px;
 }
 
 .avail-count-ok {
@@ -6007,36 +6287,19 @@ html.ai-open body {
   color: var(--danger);
 }
 
-.avail-strip {
-  display: flex;
-  gap: 2px;
-  align-items: stretch;
-  height: 20px;
-  min-width: 180px;
-}
+@media (max-width: 640px) {
+  .avail-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 
-.avail-cell {
-  flex: 1 1 0;
-  min-width: 3px;
-  border-radius: 3px;
-}
+  .avail-chart-block > header {
+    flex-direction: column;
+    gap: 4px;
+  }
 
-.avail-cell.ok {
-  background: var(--success);
-  opacity: 0.85;
-}
-
-.avail-cell.warn {
-  background: var(--warn);
-}
-
-.avail-cell.bad {
-  background: var(--danger);
-}
-
-.avail-cell.empty {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  .avail-viz .viz-y {
+    width: 44px;
+  }
 }
 
 /* 「只看流式」开关，与筛选下拉同行。 */

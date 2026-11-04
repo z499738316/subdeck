@@ -39,6 +39,8 @@ import {
   updateSettings,
   readAiConfig,
   getPublicBaseUrl,
+  getIcpNumber,
+  getPoliceNumber,
 } from './src/settings.js';
 import {
   KIND_INFO,
@@ -111,6 +113,7 @@ import { importResourceFromUrl } from './src/resource-import.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
   flushAccessLogs,
+  getResourceAvailability,
   getTrafficStats,
   listAccessLogs,
   listAuditLogs,
@@ -122,7 +125,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.13.1';
+const VERSION = '1.13.2';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -414,6 +417,9 @@ async function handleMe(req, res) {
     authenticated: Boolean(session),
     initialized: isInitialized(),
     version: VERSION,
+    // 备案信息是公开信息，登录页无需认证也能展示在页脚。
+    icpNumber: getIcpNumber(),
+    policeNumber: getPoliceNumber(),
     username: session ? getAdminUsername() : '',
   });
 }
@@ -952,6 +958,23 @@ async function handleTrafficStats(req, res, { query }) {
   );
 }
 
+async function handleResourceAvailability(req, res, { params, query }) {
+  const resource = findResourceById(params[0]);
+  if (!resource || resource.kind !== 'ai_model') {
+    sendError(res, 404, 'AI 模型不存在');
+    return;
+  }
+  sendJson(
+    res,
+    200,
+    getResourceAvailability({
+      resource,
+      range: query?.get('range') || '24h',
+      tzMinutes: query?.get('tz'),
+    })
+  );
+}
+
 async function handleAccessLogs(req, res, { query }) {
   sendJson(
     res,
@@ -1001,6 +1024,7 @@ const apiRoutes = [
   { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
   { method: 'POST', path: /^\/api\/resources\/(\d+)\/duplicate$/, auth: true, handler: handleDuplicateResource },
+  { method: 'GET', path: /^\/api\/resources\/(\d+)\/availability$/, auth: true, handler: handleResourceAvailability },
   { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: handlePreviewTvbox },
   { method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel },
   { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
@@ -1526,6 +1550,9 @@ async function handleAiGateway(req, res, pathname, query) {
               modelName: upstream.resource?.name || '',
               // 聚合网关的 target_name 是聚合名，上游资源名另存 detail（1.13.0）。
               upstream_resource: upstream.resource?.name || '',
+              // 稳定归属键（1.13.2）：资源名称可改，可用性面板优先按 ID/slug 归属。
+              resource_id: upstream.resource?.id || null,
+              resource_slug: upstream.resource?.slug || '',
               protocol: upstream.protocol,
             },
           });
@@ -1580,6 +1607,9 @@ async function handleAiGateway(req, res, pathname, query) {
           modelName: upstream.resource?.name || '',
           // 聚合网关的 target_name 是聚合名，上游资源名另存 detail（1.13.0）。
           upstream_resource: upstream.resource?.name || '',
+          // 稳定归属键（1.13.2）：资源名称可改，可用性面板优先按 ID/slug 归属。
+          resource_id: upstream.resource?.id || null,
+          resource_slug: upstream.resource?.slug || '',
           protocol: upstream.protocol,
         },
       });

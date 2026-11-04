@@ -516,55 +516,10 @@ function aiSectionHtml(ai) {
 }
 
 /**
- * 模型可用性（1.13.1）：对标 new-api 的渠道可用率。窗口跟随上方时间范围
- * （默认 24 小时）。成功/失败口径由服务端 logs.js 计算：5xx、429、上游
- * 400/422（detail.error）与流式中途 error 帧计失败；本地校验 4xx、认证
- * 错误与客户端断开不计入分母。每行右侧时间线一格一个桶（24h=每小时，
- * 7d/30d=每天），悬停显示该桶成功/失败数。
+ * 统计页 AI 区块的组装：总量卡片、Token 趋势与按模型明细。
+ * 模型可用性已移到「资源配置 → AI 模型」卡片的「可用性」按钮，
+ * 按单个资源归属统计，不再放在这里做全局聚合。
  */
-function availabilityHtml(ai) {
-  const list = ai?.availability?.models;
-  if (!list || !list.length) return '';
-  const labels = ai.availability.labels || [];
-  const rateClass = (value) => (value >= 0.99 ? 'good' : value >= 0.95 ? 'warn' : 'bad');
-  const rows = list
-    .map((item) => {
-      const attempted = item.attempted;
-      const rateText = attempted ? `${(item.availability * 100).toFixed(1)}%` : '—';
-      const cells = item.buckets
-        .map((cell, index) => {
-          const label = labels[index] || '';
-          if (!cell.ok && !cell.fail) {
-            return `<span class="avail-cell empty" title="${escapeHtml(label)} 无请求"></span>`;
-          }
-          const state = cell.fail === 0 ? 'ok' : cell.ok === 0 ? 'bad' : 'warn';
-          const rate = Math.round((cell.ok / (cell.ok + cell.fail)) * 100);
-          return `<span class="avail-cell ${state}" title="${escapeHtml(label)} 成功 ${cell.ok} / 失败 ${cell.fail}（${rate}%）"></span>`;
-        })
-        .join('');
-      return `
-      <tr>
-        <td><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
-        <td class="num"><span class="avail-rate ${attempted ? rateClass(item.availability) : ''}">${rateText}</span></td>
-        <td class="num logs-nowrap"><span class="avail-count-ok">${formatCount(item.ok)}</span> / <span class="avail-count-fail">${formatCount(item.fail)}</span></td>
-        <td><div class="avail-strip" role="img" aria-label="可用性时间线">${cells}</div></td>
-      </tr>`;
-    })
-    .join('');
-
-  return `
-    <article class="logs-card">
-      <header class="logs-card-head">
-        <div><h2>模型可用性</h2><p>上游可用率，窗口随上方时间范围联动（默认 24 小时）；5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入</p></div>
-      </header>
-      <div class="logs-table-wrap">
-        <table class="logs-table">
-          <thead><tr><th>模型</th><th class="num">可用率</th><th class="num">成功 / 失败</th><th>时间线</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-    </article>`;
-}
 
 function trafficPanel(data) {
   const totals = data.totals;
@@ -662,7 +617,6 @@ function trafficPanel(data) {
       ${statTiles}
       ${charts}
       ${aiSectionHtml(data.ai)}
-      ${availabilityHtml(data.ai)}
       <div class="logs-two-col">
         <article class="logs-card">
           <header class="logs-card-head"><div><h2>调用类型</h2><p>按公开入口拆分请求量</p></div></header>

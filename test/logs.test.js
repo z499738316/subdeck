@@ -13,6 +13,7 @@ const {
   AUDIT_RETENTION_DAYS,
   buildBuckets,
   flushAccessLogs,
+  getResourceAvailability,
   getTrafficStats,
   listAccessLogs,
   listAuditLogs,
@@ -734,66 +735,137 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   assert.equal(seriesTotals, 1800, '趋势图合计与 ai.tokens 总量一致');
 });
 
-test('getTrafficStats.ai.availability 计算上游可用率并按窗口分桶', () => {
+test('getResourceAvailability 按资源归属计算可用率、当前一小时与窗口合计', () => {
   resetLogs();
   const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 11-05 04:00
+  const resource = {
+    id: 9,
+    slug: 'ai-avail',
+    name: 'AI 可用性',
+    ai: { model: 'model-a' },
+  };
   const base = {
     kind: 'ai',
     targetType: 'aggregate',
-    targetId: 9,
-    targetName: 'AI 可用性',
-    slug: 'ai-avail',
+    targetId: 1,
+    targetName: 'AI 聚合',
+    slug: 'ai-avail-agg',
     variant: '/v1/messages',
-    path: '/cc/ai-avail/v1/messages',
+    path: '/cc/ai-avail-agg/v1/messages',
   };
-  // model-a：成功 2、500 失败 1、429 失败 1、上游 400（detail.error）失败 1、
-  // 流式中途 error 帧（status 200 + stream_error）失败 1 → 2/6。
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:10:00.000Z', model: 'model-a', status: 200 }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:20:00.000Z', model: 'model-a', status: 200, isStream: true }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:30:00.000Z', model: 'model-a', status: 500, detail: { error: { type: 'upstream_error', code: 500, status_code: 502 } } }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:40:00.000Z', model: 'model-a', status: 429 }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:50:00.000Z', model: 'model-a', status: 400, detail: { error: { type: 'upstream_error', code: 400, status_code: 400 } } }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:05:00.000Z', model: 'model-a', status: 200, isStream: true, detail: { stream_error: true } }));
-  // 本地校验 400（无 detail.error）与客户端断开 499：不计入分母。
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:10:00.000Z', model: 'model-a', status: 400, detail: { client_model: 'm' } }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:15:00.000Z', model: 'model-a', status: 499 }));
-  // model-b：成功 1、502 失败 1 → 1/2。
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:20:00.000Z', model: 'model-b', status: 200 }));
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:30:00.000Z', model: 'model-b', status: 502, detail: { error: { type: 'upstream_error', code: 502, status_code: 502 } } }));
+  // 新行用 resource_id / resource_slug 归属：成功 2、500 失败 1、429 失败 1、
+  // 上游 400（detail.error）失败 1、流式中途 error 帧（status 200）失败 1。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:10:00.000Z', model: 'model-a', status: 200, firstByteMs: 100, detail: { resource_id: 9 } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:20:00.000Z', model: 'model-a', status: 200, firstByteMs: 300, isStream: true, detail: { resource_slug: 'ai-avail' } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:30:00.000Z', model: 'model-a', status: 500, detail: { resource_id: 9, error: { type: 'upstream_error', code: 500, status_code: 502 } } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:40:00.000Z', model: 'model-a', status: 429, detail: { resource_id: 9 } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:50:00.000Z', model: 'model-a', status: 400, detail: { resource_id: 9, error: { type: 'upstream_error', code: 400, status_code: 400 } } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:05:00.000Z', model: 'model-a', status: 200, isStream: true, detail: { resource_id: 9, stream_error: true } }));
+  // 本地校验 400（无 detail.error）与客户端断开 499：不计入分母，但仍计入请求数。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:10:00.000Z', model: 'model-a', status: 400, detail: { resource_id: 9, client_model: 'm' } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:15:00.000Z', model: 'model-a', status: 499, detail: { resource_id: 9 } }));
+  // 1.13.0/1.13.1 的历史行只记了资源名称：名称+模型同时匹配才归属。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:20:00.000Z', model: 'model-a', status: 200, detail: { upstream_resource: 'AI 可用性' } }));
+  // 同名资源的另一个模型、以及别的资源 ID：都不能混进来。
+  // 最后一行连 slug/名称都撞上，但只要带了其他 resource_id，就以 ID 为准。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:30:00.000Z', model: 'model-b', status: 200, detail: { upstream_resource: 'AI 可用性' } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:40:00.000Z', model: 'model-a', status: 200, detail: { resource_id: 99, resource_slug: 'ai-avail', upstream_resource: 'AI 可用性' } }));
 
-  const stats = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
-  const availability = stats.ai.availability;
-  assert.equal(availability.buckets.length, 24, '24h 有 24 个时间桶');
-  assert.equal(availability.models.length, 2);
+  const result = getResourceAvailability({ resource, range: '24h', now, tzMinutes: 480 });
+  assert.equal(result.resourceId, 9);
+  assert.equal(result.resourceName, 'AI 可用性');
+  assert.equal(result.model, 'model-a');
+  assert.equal(result.range, '24h');
+  assert.equal(result.buckets.length, 24, '24h 有 24 个时间桶');
+  assert.equal(result.labels.length, 24);
 
-  const [a, b] = availability.models;
-  assert.equal(a.model, 'model-a', '按请求数降序');
-  assert.equal(a.requests, 8, 'requests 含全部行（含不计入分母的客户端错误）');
-  assert.equal(a.ok, 2);
-  assert.equal(a.fail, 4);
-  assert.equal(a.attempted, 6);
-  assert.ok(Math.abs(a.availability - 2 / 6) < 1e-9);
-  assert.equal(a.buckets.length, 24, '时间线与窗口桶对齐');
-  assert.equal(b.model, 'model-b');
-  assert.equal(b.attempted, 2);
-  assert.ok(Math.abs(b.availability - 0.5) < 1e-9);
+  // totals：3 成功 / 4 失败（另 2 行不计入分母），requests 含全部归属行。
+  assert.equal(result.totals.requests, 9);
+  assert.equal(result.totals.ok, 3);
+  assert.equal(result.totals.fail, 4);
+  assert.equal(result.totals.attempted, 7);
+  assert.ok(Math.abs(result.totals.availability - 3 / 7) < 1e-9);
+  assert.equal(result.totals.avgFirstByteMs, 200, '只平均 first_byte_ms > 0 的样本');
+  assert.equal(result.totals.latencySamples, 2);
+  assert.equal(result.totals.lastSeenAt, '2026-11-04T19:20:00.000Z');
+
+  // current 固定最近 1 小时（19:00Z 起）：19:05 失败、19:20 历史成功，其余不计数。
+  assert.equal(result.current.requests, 4);
+  assert.equal(result.current.ok, 1);
+  assert.equal(result.current.fail, 1);
+  assert.equal(result.current.attempted, 2);
+  assert.equal(result.current.availability, 0.5);
+  assert.equal(result.current.latencySamples, 0);
 
   // 桶对齐：18:10–18:50Z 在 tz=480 下都落 11-05 02 桶 → 成功 2 / 失败 3。
-  const index = availability.buckets.indexOf('2026-11-05T02');
+  const index = result.buckets.findIndex((point) => point.bucket === '2026-11-05T02');
   assert.notEqual(index, -1);
-  assert.deepEqual(a.buckets[index], { ok: 2, fail: 3 });
-  // 19:05Z → 03 桶：流式中途 error 帧计失败；本地 400 与 499 不计数。
-  const next = availability.buckets.indexOf('2026-11-05T03');
+  assert.deepEqual(
+    {
+      requests: result.buckets[index].requests,
+      ok: result.buckets[index].ok,
+      fail: result.buckets[index].fail,
+      attempted: result.buckets[index].attempted,
+      avgFirstByteMs: result.buckets[index].avgFirstByteMs,
+      latencySamples: result.buckets[index].latencySamples,
+    },
+    { requests: 5, ok: 2, fail: 3, attempted: 5, avgFirstByteMs: 200, latencySamples: 2 }
+  );
+  // 19:05–19:20Z → 03 桶：流式中途 error 帧计失败、历史行计成功；
+  // 本地 400 与 499 只计请求数。
+  const next = result.buckets.findIndex((point) => point.bucket === '2026-11-05T03');
   assert.notEqual(next, -1);
-  assert.deepEqual(a.buckets[next], { ok: 0, fail: 1 });
-
-  // 历史 detail（'{}'）不触发 JSON 解析错误，成功行正常进入分母。
-  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:40:00.000Z', model: 'model-c', status: 200, detail: {} }));
-  const again = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
-  const c = again.ai.availability.models.find((item) => item.model === 'model-c');
-  assert.equal(c.attempted, 1);
-  assert.equal(c.availability, 1);
+  assert.deepEqual(
+    {
+      requests: result.buckets[next].requests,
+      ok: result.buckets[next].ok,
+      fail: result.buckets[next].fail,
+      attempted: result.buckets[next].attempted,
+    },
+    { requests: 4, ok: 1, fail: 1, attempted: 2 }
+  );
+  // 无调用的桶 availability 为 null，前端显示空柱。
+  assert.equal(result.buckets[0].availability, null);
 });
+
+test('getResourceAvailability 跟随 7d 窗口并兼容空资源', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T20:00:00.000Z');
+  const resource = { id: 21, slug: 'empty-model', name: '空模型', ai: { model: 'model-x' } };
+
+  const empty = getResourceAvailability({ resource, range: '7d', now, tzMinutes: 480 });
+  assert.equal(empty.range, '7d');
+  assert.equal(empty.buckets.length, 7, '7d 有 7 个时间桶');
+  assert.equal(empty.totals.requests, 0);
+  assert.equal(empty.totals.attempted, 0);
+  assert.equal(empty.totals.availability, null);
+  assert.equal(empty.current.availability, null);
+  assert.equal(empty.current.lastSeenAt, null);
+
+  recordAccessLog(
+    accessRow({
+      kind: 'ai',
+      targetType: 'aggregate',
+      targetId: 1,
+      createdAt: '2026-10-30T02:05:00.000Z',
+      model: 'model-x',
+      status: 200,
+      detail: { resource_id: 21 },
+    })
+  );
+  const week = getResourceAvailability({ resource, range: '7d', now, tzMinutes: 480 });
+  assert.equal(week.totals.requests, 1);
+  assert.equal(week.totals.availability, 1);
+  const bucket = week.buckets.find((point) => point.requests > 0);
+  assert.equal(bucket.bucket, '2026-10-30', '7d 按天分桶，10-30 02:05Z 在 tz=480 下仍属 10-30');
+  assert.equal(bucket.availability, 1);
+
+  // 非法 range 回退 24h，与统计接口的归一化规则一致。
+  const fallback = getResourceAvailability({ resource, range: 'bogus', now, tzMinutes: 480 });
+  assert.equal(fallback.range, '24h');
+  assert.equal(fallback.buckets.length, 24);
+});
+
 
 test('访问日志保留期跟随设置：默认 90、合法值生效、非法值静默忽略', () => {
   resetLogs();
