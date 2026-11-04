@@ -138,7 +138,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.18.1';
+const VERSION = '1.20.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -324,7 +324,7 @@ function serializeResource(resource, { includeContent = true } = {}) {
   return out;
 }
 
-/* 规则 / TVBox / 书源聚合与资源使用同一个公开路径前缀，slug 不能互相遮蔽。 */
+/* 规则 / TVBox / 书源订阅与书源合集使用同一个公开路径前缀，slug 不能互相遮蔽。 */
 function aggregateConflictsWithResource(
   aggregateKind,
   resourceKind,
@@ -1782,7 +1782,7 @@ async function handlePublic(req, res, pathname, query) {
     await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
   } else if (
-    (match = pathname.match(/^\/rules\/(?:proxy\/)?([A-Za-z0-9._-]+)\.list$/))
+    (match = pathname.match(/^\/rules\/proxy\/([A-Za-z0-9._-]+)\.list$/))
   ) {
     trackAccess(req, res);
     setAccessContext(res, {
@@ -1792,7 +1792,7 @@ async function handlePublic(req, res, pathname, query) {
       variant: 'list',
     });
     const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    // 代理规则聚合使用 /rules/proxy/<slug>.list；/rules/<slug>.list 是 1.19 之前的兼容别名。
+    // 代理规则聚合与资源统一使用 /rules/proxy/<slug>.list。
     if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY) {
       setAccessContext(res, {
         targetType: 'aggregate',

@@ -42,9 +42,9 @@ const KIND_UI = {
     ext: 'json',
   },
   legado_book_source: {
-    label: '书源订阅',
+    label: '书源合集',
     short: '书源',
-    desc: 'Legado / 阅读书源 JSON，按 bookSourceUrl 去重',
+    desc: '单个或合集书源 JSON，按 bookSourceUrl 去重',
     icon: 'book',
     theme: 'book',
     ext: 'json',
@@ -144,9 +144,9 @@ const AGGREGATE_KIND_UI = {
     path: (slug) => `/tvbox/${slug}.json`,
   },
   book_source: {
-    label: '书源聚合',
-    short: '书源',
-    desc: '勾选书源资源，发布可导入 Legado 的订阅',
+    label: '书源订阅',
+    short: '书源订阅',
+    desc: '自动合并全部启用中的书源合集，发布可导入 Legado 的订阅',
     icon: 'book',
     theme: 'book',
     path: (slug) => `/booksource/${slug}.json`,
@@ -484,7 +484,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.19.1';
+let version = '1.20.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -594,7 +594,7 @@ function openBookSourceLinks(name, url) {
   const rows = [
     {
       id: 'json',
-      title: '书源订阅地址',
+      title: '书源 JSON 地址',
       desc: '返回书源 JSON 数组，可在 Legado 的「书源管理 → 网络导入」中使用。',
       value: url,
     },
@@ -614,7 +614,7 @@ function openBookSourceLinks(name, url) {
 
   const modal = mountModal({
     title: '复制书源链接',
-    subtitle: name ? `「${name}」的书源订阅与客户端导入链接。` : '选择要复制的书源链接。',
+    subtitle: name ? `「${name}」的书源合集 / 订阅与客户端导入链接。` : '选择要复制的书源链接。',
     width: 720,
     bodyHtml: `
       <div class="format-list">
@@ -816,7 +816,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.19.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.20.0' };
   }
   version = state.me.version || version;
 
@@ -1826,7 +1826,7 @@ async function renderList(page) {
       <header class="page-head">
         <div class="page-title">
           <h1>资源配置</h1>
-          <p>集中管理规则、TVBox 源、书源订阅、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
+          <p>集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -2031,7 +2031,7 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的内容' : '还没有任何内容'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '规则、TVBox 源、书源订阅、AI 模型、通用文件和代理订阅都会显示在这里。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '规则、TVBox 源、书源合集、AI 模型、通用文件和代理订阅都会显示在这里。'}</p>
           ${
             hasAny
               ? ''
@@ -2088,7 +2088,7 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的资源' : '还没有任何资源'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份规则、TVBox 源、书源订阅、AI 模型或通用文件，保存后即可使用。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份规则、TVBox 源、书源合集、AI 模型或通用文件，保存后即可使用。'}</p>
           ${
             hasAny
               ? ''
@@ -4903,7 +4903,9 @@ function aggregateMetaHtml(aggregate) {
   } else if (aggregate.kind === 'book_source') {
     items.push([
       icon('book', 13),
-      `${stats.enabledResources || 0}/${stats.resources || 0} 个书源资源`,
+      aggregate.config?.mode === 'all'
+        ? `${stats.enabledResources || 0} 个启用合集 · 自动合并`
+        : `${stats.enabledResources || 0}/${stats.resources || 0} 个书源合集`,
     ]);
     items.push([icon('code', 13), '按 bookSourceUrl 去重']);
   } else {
@@ -5228,6 +5230,12 @@ function openAggregateModal(existing, overview) {
       ? existing.config.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
       : []
   );
+  let bookSourceMode =
+    existing?.kind === 'book_source'
+      ? existing.config?.mode === 'all'
+        ? 'all'
+        : 'selected'
+      : 'all';
   let tvboxSpec = readTvboxSpecConfig(existing);
   let aiConfig = {
     modelIds: new Set(
@@ -5661,6 +5669,7 @@ function openAggregateModal(existing, overview) {
     for (const id of [...bookSourceIds]) {
       if (!validIds.has(id)) bookSourceIds.delete(id);
     }
+    const enabledCount = resources.filter((item) => item.enabled).length;
     const rows = resources.length
       ? resources
           .map((item) => {
@@ -5672,6 +5681,15 @@ function openAggregateModal(existing, overview) {
               stats.missingName ? `${stats.missingName} 个缺名称` : '',
               item.sourceUrl ? '有第三方来源' : '',
             ].filter(Boolean);
+            if (bookSourceMode === 'all') {
+              return `<div class="agg-rule ${item.enabled ? 'selected' : 'is-off'}" data-book-row="${item.id}">
+                <span class="agg-rule-main">
+                  <span class="agg-rule-name">${escapeHtml(item.name)}</span>
+                  <span class="agg-rule-meta">${escapeHtml(details.join(' · '))}</span>
+                </span>
+                <span class="agg-rule-state ${item.enabled ? 'ok' : 'off'}">${item.enabled ? '自动参与' : '已停用，不参与'}</span>
+              </div>`;
+            }
             return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-book-row="${item.id}" data-book-enabled="${item.enabled ? '1' : '0'}">
               <input type="checkbox" data-book-id="${item.id}" ${checked ? 'checked' : ''}>
               <span class="agg-rule-main">
@@ -5682,17 +5700,55 @@ function openAggregateModal(existing, overview) {
             </label>`;
           })
           .join('')
-      : '<p class="agg-empty-note">还没有书源订阅资源。请先在「资源配置 → 书源订阅」中新建，创建时可直接填写第三方链接导入。</p>';
+      : '<p class="agg-empty-note">还没有书源合集。请先在「资源配置 → 书源合集」中新建，创建时可直接填写第三方链接导入。</p>';
+
+    const modePicker = `<div class="kind-picker rule-type-kinds agg-rule-type-picker" id="agg-book-mode-picker" role="radiogroup" aria-label="书源订阅成员模式">
+      <button type="button" class="kind-option ${bookSourceMode === 'all' ? 'active' : ''}" data-agg-book-mode="all" role="radio" aria-checked="${bookSourceMode === 'all'}">
+        <span class="kind-option-icon kind-book">${icon('layers', 19)}</span>
+        <span class="kind-option-text"><strong>自动包含全部合集</strong><small>所有启用中的书源合集自动合并；新增合集无需修改订阅。</small></span>
+        <span class="kind-check">${icon('check', 15)}</span>
+      </button>
+      <button type="button" class="kind-option ${bookSourceMode === 'selected' ? 'active' : ''}" data-agg-book-mode="selected" role="radio" aria-checked="${bookSourceMode === 'selected'}">
+        <span class="kind-option-icon kind-book">${icon('list', 19)}</span>
+        <span class="kind-option-text"><strong>手动选择合集</strong><small>只合并勾选的书源合集，适合拆分多个订阅。</small></span>
+        <span class="kind-check">${icon('check', 15)}</span>
+      </button>
+    </div>`;
 
     kindBody.innerHTML = `
+      ${modePicker}
       <div class="agg-rules-box">
         <div class="agg-rules-head">
-          <div><strong>书源资源</strong><p>勾选要合并的书源资源；停用的资源会保留勾选，但暂时不参与输出。</p></div>
-          <button type="button" class="btn small ghost" id="agg-book-select-enabled" ${resources.length ? '' : 'disabled'}>全选已启用</button>
+          <div><strong>书源合集</strong><p>${
+            bookSourceMode === 'all'
+              ? '按创建顺序自动合并全部启用中的合集，停用的合集不参与。'
+              : '勾选要合并的书源合集；停用的资源会保留勾选，但暂时不参与输出。'
+          }</p></div>
+          ${
+            bookSourceMode === 'selected'
+              ? `<button type="button" class="btn small ghost" id="agg-book-select-enabled" ${resources.length ? '' : 'disabled'}>全选已启用</button>`
+              : ''
+          }
         </div>
         <div class="agg-rules-list" id="agg-book-list">${rows}</div>
       </div>
-      <p class="modal-note">已选 <strong id="agg-book-count">${bookSourceIds.size}</strong> 个书源资源。生成时会按 <code>bookSourceUrl</code> 去重，保留最先出现的书源；输出为 Legado 可直接导入的 JSON 数组。</p>`;
+      <p class="modal-note">${
+        bookSourceMode === 'all'
+          ? `当前 <strong>${enabledCount}</strong> 个启用中的书源合集会自动加入，新增合集立即生效。生成时按 <code>bookSourceUrl</code> 去重，先创建的合集优先。`
+          : `已选 <strong id="agg-book-count">${bookSourceIds.size}</strong> 个书源合集。生成时按 <code>bookSourceUrl</code> 去重，保留最先出现的书源。`
+      } 输出为 Legado 可直接导入的 JSON 数组。</p>`;
+
+    kindBody.querySelectorAll('[data-agg-book-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const next = button.dataset.aggBookMode;
+        if (next === bookSourceMode) return;
+        bookSourceMode = next;
+        clearError();
+        renderBookSourceFields();
+      });
+    });
+
+    if (bookSourceMode !== 'selected') return;
 
     const listEl = kindBody.querySelector('#agg-book-list');
     const countEl = kindBody.querySelector('#agg-book-count');
@@ -6087,7 +6143,10 @@ function openAggregateModal(existing, overview) {
         failover: aiConfig.failover,
       };
     } else if (kind === 'book_source') {
-      payload.config = { resourceIds: [...bookSourceIds] };
+      payload.config =
+        bookSourceMode === 'all'
+          ? { mode: 'all' }
+          : { mode: 'selected', resourceIds: [...bookSourceIds] };
     } else {
       payload.config = {
         sources: tvboxSpec.sources.map((source) => ({
@@ -6124,8 +6183,12 @@ function openAggregateModal(existing, overview) {
       if (!payload.config.modelIds.length) return '请至少选择一个 AI 模型';
       return '';
     }
-    if (payload.kind === 'book_source' && !payload.config.resourceIds.length) {
-      return '请至少勾选一个书源资源';
+    if (
+      payload.kind === 'book_source' &&
+      payload.config.mode !== 'all' &&
+      !payload.config.resourceIds.length
+    ) {
+      return '请至少勾选一个书源合集';
     }
     if (payload.kind === 'tvbox') return validateTvboxInput();
     return '';

@@ -262,7 +262,7 @@ test('导入书源支持包装对象并拒绝网页与缺失地址', async () =>
   );
 });
 
-test('书源聚合校验成员类型与启停状态', () => {
+test('书源订阅校验成员类型与启停状态', () => {
   const first = addBookResource({ name: '书源 A' });
   const disabled = addBookResource({ name: '停用书源', enabled: false });
   const raw = insertResource({
@@ -286,7 +286,7 @@ test('书源聚合校验成员类型与启停状态', () => {
   });
   assert.deepEqual(normalized.errors, []);
   assert.deepEqual(normalized.value.config.resourceIds, [first.id, disabled.id]);
-  assert.match(normalized.warnings.join('\n'), /不是书源订阅资源/);
+  assert.match(normalized.warnings.join('\n'), /不是书源合集/);
   assert.match(normalized.warnings.join('\n'), /已停用/);
 
   const empty = normalizeAggregateInput({
@@ -298,7 +298,7 @@ test('书源聚合校验成员类型与启停状态', () => {
   assert.match(empty.errors.join('\n'), /至少选择一个书源/);
 });
 
-test('书源聚合输出纯 JSON 数组并跳过停用资源', async () => {
+test('书源订阅输出纯 JSON 数组并跳过停用资源', async () => {
   const first = addBookResource({
     name: '合集一',
     content: stringifyBookSources([
@@ -342,4 +342,67 @@ test('书源聚合输出纯 JSON 数组并跳过停用资源', async () => {
   assert.equal(preview.kind, 'book_source');
   assert.deepEqual(JSON.parse(preview.content), JSON.parse(built.content));
   assert.ok(Array.isArray(preview.warnings));
+});
+
+test('书源订阅自动包含全部启用中的书源合集', () => {
+  // 自动模式读取全库书源合集，先清掉前面用例留下的数据，保证断言稳定。
+  db.prepare('DELETE FROM resources WHERE kind = ?').run(LEGADO_BOOK_SOURCE_KIND);
+  const first = addBookResource({
+    name: '自动合集一',
+    content: stringifyBookSources([
+      bookSource({ bookSourceUrl: 'https://auto-a.example', bookSourceName: '自动 A' }),
+      bookSource({ bookSourceUrl: 'https://auto-b.example', bookSourceName: '自动 B' }),
+    ]),
+  });
+  const second = addBookResource({
+    name: '自动合集二',
+    content: stringifyBookSources([
+      bookSource({ bookSourceUrl: 'https://auto-b.example', bookSourceName: '重复 B' }),
+      bookSource({ bookSourceUrl: 'https://auto-c.example', bookSourceName: '自动 C' }),
+    ]),
+  });
+  addBookResource({
+    name: '自动停用合集',
+    enabled: false,
+    content: stringifyBookSources([
+      bookSource({ bookSourceUrl: 'https://auto-disabled.example', bookSourceName: '停用' }),
+    ]),
+  });
+
+  const normalized = normalizeAggregateInput({
+    name: '自动书源订阅',
+    slug: 'book-auto',
+    kind: 'book_source',
+    config: { mode: 'all' },
+  });
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.value.config.mode, 'all');
+  assert.deepEqual(normalized.value.config.resourceIds, []);
+
+  const build = () =>
+    buildBookSourceAggregateContent({
+      ...normalized.value,
+      id: 0,
+      updatedAt: new Date().toISOString(),
+    });
+
+  const built = build();
+  const urls = JSON.parse(built.content).map((item) => item.bookSourceUrl);
+  assert.ok(urls.includes('https://auto-a.example'));
+  assert.ok(urls.includes('https://auto-b.example'));
+  assert.ok(urls.includes('https://auto-c.example'));
+  assert.ok(!urls.includes('https://auto-disabled.example'));
+  assert.equal(built.stats.duplicates, 1);
+  assert.equal(built.stats.skipped, 1);
+
+  // 新增合集后无需修改订阅，下一次生成自动包含。
+  addBookResource({
+    name: '自动合集三',
+    content: stringifyBookSources([
+      bookSource({ bookSourceUrl: 'https://auto-d.example', bookSourceName: '自动 D' }),
+    ]),
+  });
+  const rebuilt = build();
+  const rebuiltUrls = JSON.parse(rebuilt.content).map((item) => item.bookSourceUrl);
+  assert.ok(rebuiltUrls.includes('https://auto-d.example'));
 });

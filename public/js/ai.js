@@ -6,14 +6,14 @@ const KIND_OPTIONS = [
   { value: '', label: '自动判断类型' },
   { value: 'rules', label: '规则（代理 / 净化 / 目录）' },
   { value: 'tvbox_json', label: 'TVBox 源' },
-  { value: 'legado_book_source', label: '书源订阅' },
+  { value: 'legado_book_source', label: '书源合集' },
   { value: 'raw', label: '通用文件' },
 ];
 
 const KIND_LABELS = {
   rules: '规则',
   tvbox_json: 'TVBox 源',
-  legado_book_source: '书源订阅',
+  legado_book_source: '书源合集',
   raw: '通用文件',
 };
 

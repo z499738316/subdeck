@@ -30,6 +30,24 @@ import {
  * 始终由本机数据库提供，不会因为第三方源临时故障而不可用。
  */
 
+/**
+ * GitHub 的 blob / raw 页面地址返回 HTML，直接导入会失败。
+ * 导入前统一转换为 raw.githubusercontent.com 地址；其他链接原样返回。
+ */
+export function normalizeImportUrl(value) {
+  const sourceUrl = String(value ?? '').trim();
+  let parsed;
+  try {
+    parsed = new URL(sourceUrl);
+  } catch {
+    return sourceUrl;
+  }
+  if (!/^(?:www\.)?github\.com$/i.test(parsed.hostname)) return sourceUrl;
+  const match = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+  if (!match || !match[3]) return sourceUrl;
+  return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}`;
+}
+
 function suggestedNameFromUrl(finalUrl) {
   try {
     const url = new URL(finalUrl);
@@ -104,7 +122,7 @@ export function convertRuleImportContent(text) {
 }
 
 export async function importResourceFromUrl({ url, kind, ruleType } = {}) {
-  const sourceUrl = String(url || '').trim();
+  const sourceUrl = normalizeImportUrl(url);
   if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
   // 兼容 1.19 之前的前端：mihomo_rules 等价于 rules + proxy。
   const resourceKind = kind === 'mihomo_rules' ? 'rules' : String(kind || '');

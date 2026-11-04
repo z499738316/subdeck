@@ -1,14 +1,14 @@
 # Sub-Deck · 配置工作台
 
-自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、Legado / 阅读的书源净化规则与目录规则、TVBox 源、书源订阅和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
+自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、Legado / 阅读的书源净化规则与目录规则、TVBox 源、书源合集和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为五种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源** 把多个书源订阅合并为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可随机切换、轮询、首个生效与故障转移的 Anthropic / OpenAI 多协议网关。五种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源与书源本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
+聚合配置分为五种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源订阅** 自动合并全部启用中的书源合集（也可改为手动选择），发布为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可随机切换、轮询、首个生效与故障转移的 Anthropic / OpenAI 多协议网关。五种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变。TVBox 源与书源合集本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。
 
 AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages、OpenAI Chat Completions 与 OpenAI Responses（含 Responses Compact），上游按模型配置的端点列表直通；Anthropic Messages 与 OpenAI Chat Completions 之间会自动双向转换、SSE 流式输出与工具调用映射，Responses 只做同端点直通。
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.19.1**。
+当前版本：**1.20.0**。
 
 ## 界面预览
 
@@ -30,10 +30,10 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 ## 功能
 
-- **多类型资源**：规则（代理规则、书源净化规则、书源目录规则）、TVBox 源、书源订阅（Legado / 阅读）、AI 模型、通用文件，分别发布为 `.list` / `.json` / `.txt`；AI 模型只作为网关上游，不单独发布。规则资源在列表里统一归入「规则」，再按三个子类型筛选。
+- **多类型资源**：规则（代理规则、书源净化规则、书源目录规则）、TVBox 源、书源合集（Legado / 阅读，单条书源或书源数组）、AI 模型、通用文件，分别发布为 `.list` / `.json` / `.txt`；AI 模型只作为网关上游，不单独发布。规则资源在列表里统一归入「规则」，再按三个子类型筛选。
 - **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种内置端点（类型名与 new-api 一致），也可以填写自定义端点类型，最多 16 条。每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致；自定义类型的协议优先按端点路径判断（`/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`），路径无法判断时再按类型名关键词兜底。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。代理订阅卡片可以单独停用，停用后不参与任何订阅聚合。
-- **第三方链接导入与自动更新**：新建规则、TVBox 源、书源订阅或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，代理规则支持逐行文本与 YAML `payload:`，书源净化 / 目录规则支持 Legado 规则数组、单条规则对象或常见包装字段，书源支持 Legado 书源数组、单条书源对象或常见包装字段。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
+- **第三方链接导入与自动更新**：新建规则、TVBox 源、书源合集或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，代理规则支持逐行文本与 YAML `payload:`，书源净化 / 目录规则支持 Legado 规则数组、单条规则对象或常见包装字段，书源合集支持 Legado 书源数组、单条书源对象或常见包装字段。GitHub 的 `blob` / `raw` 页面链接会自动转换为 `raw.githubusercontent.com` 地址后再导入。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
 - **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源。常用操作（资源设置、更新来源、创建副本、删除资源）直接放在编辑器操作区，不需要展开二级菜单。
 - **代理订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
@@ -43,7 +43,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
   - **订阅**：直接勾选资源配置里的代理订阅，发布为固定公开链接，支持多种客户端格式透传。
   - **规则**：合并本机同子类型的规则资源。代理规则按 behavior 校验并精确去重，输出一条规则集；书源净化规则与书源目录规则按规则内容去重、重新分配唯一 ID，输出 Legado 可直接导入的 JSON 数组。
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
-  - **书源**：勾选本机多个书源订阅资源，按 `bookSourceUrl` 去重后合并为纯 JSON 数组，发布为 Legado / 阅读可直接导入的书源订阅。
+  - **书源订阅**：默认自动合并本机全部启用中的书源合集，也可以改为手动勾选指定合集；按 `bookSourceUrl` 去重后合并为纯 JSON 数组，发布为 Legado / 阅读可直接导入的书源订阅。新增合集后自动模式立即生效，无需再编辑订阅。
   - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 AI 网关（Anthropic Messages + OpenAI Chat Completions + OpenAI Responses 直通）；支持随机切换、轮询、首个生效、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/cc/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；可通过工具抓取网页、探测采集接口、读取和校验已有配置，并诊断资源、聚合、TVBox 站点、规则、AI 端点和访问日志；写入操作先生成提案，确认后才保存。AI 助手使用「设置 → AI 助手」中单独保存的对话接口，与资源配置里的 AI 模型互不影响。
@@ -167,7 +167,7 @@ npm start
 每张卡片底部的状态按钮可以切换启用状态：
 
 - **已发布**：资源可以公开访问，也会参与已勾选它的聚合。
-- **已停用**：公开链接返回 404；即使之前已在聚合中勾选，聚合也会跳过它。代理规则聚合会在输出头部注明跳过原因，书源聚合与 Legado 规则聚合会在响应头或预览中提示。
+- **已停用**：公开链接返回 404；即使之前已在聚合中勾选，聚合也会跳过它。代理规则聚合会在输出头部注明跳过原因，书源订阅与 Legado 规则聚合会在响应头或预览中提示。
 
 停用不会删除内容，重新启用后立即恢复原链接。
 
@@ -182,14 +182,14 @@ npm start
   - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。公开地址为 `/rules/replacerule/<slug>.json`。
   - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`。公开地址为 `/rules/tocrule/<slug>.json`。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
-- **书源订阅**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。公开地址为 `/booksource/<slug>.json`，复制按钮会同时给出订阅地址、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
+- **书源合集**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；单条书源就是只有 1 条的书源合集，多个书源就是书源合集。每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。公开地址为 `/booksource/<slug>.json`，复制按钮会同时给出书源地址、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
 - **AI 模型**：单模型上游，选择或填写端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加更多端点（四个内置类型可同时存在，也可追加自定义类型）、测试连接并修改。鉴权头由端点协议自动决定，本地模型可勾选「上游不需要鉴权」。
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **代理订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；选择后点击「下一步」进入代理订阅编辑器，填写地址、UA、标签和缓存选项。
 
 新建时只需要填写名称，公开链接会自动生成：ASCII 名称按名称转写，中文等无法转写的名称使用 `res` / `agg` 前缀加随机串；如果自动生成的路径已被占用，会再追加随机后缀。链接生成后保持固定，界面无需填写或维护链接路径。
 
-新建弹窗中的「第三方链接」字段适用于规则、TVBox 源、书源订阅和通用文件：
+新建弹窗中的「第三方链接」字段适用于规则、TVBox 源、书源合集和通用文件：
 
 - **留空**：创建后进入编辑器手动编写，使用该子类型的空白模板。
 - **填写链接**：创建时由服务端拉取链接内容，直接以该内容创建资源（默认已发布），随后进入编辑器。
@@ -202,7 +202,7 @@ npm start
 | 书源净化规则 | Legado `ReplaceRule` JSON 数组、单条规则对象，或 `replaceRules` / `replaceRule` / `rules` / `data` / `items` 包装的数组；按规则内容去重并补齐唯一 ID |
 | 书源目录规则 | Legado `TxtTocRule` JSON 数组、单条规则对象，或 `txtTocRules` / `txtTocRule` / `tocRules` / `rules` / `data` / `items` 包装的数组；按规则内容去重并补齐唯一 ID |
 | TVBox 源 | 单仓明文 JSON、2423 AES 加密、Base64 JSON，或 `{"urls":[...]}` 多仓索引；导入后统一保存为标准 JSON，字符串内未转义的换行、制表符等控制字符会自动转义，多仓中的相对子地址按最终响应地址解析 |
-| 书源订阅 | Legado 书源 JSON 数组、单条书源对象，或 `bookSources` / `sources` / `data` / `items` 包装的数组；导入时校验 `bookSourceUrl` 并按首次出现去重，返回网页而不是 JSON 时拒绝导入 |
+| 书源合集 | Legado 书源 JSON 数组、单条书源对象，或 `bookSources` / `sources` / `data` / `items` 包装的数组；导入时校验 `bookSourceUrl` 并按首次出现去重；GitHub `blob` / `raw` 页面链接会自动转换为 raw 地址，返回网页而不是 JSON 时拒绝导入 |
 | 通用文件 | UTF-8 文本；如果返回的是网页会拒绝导入 |
 
 来源链接会保存在资源设置中。编辑器顶部的「更新来源」可以立即重新拉取：内容只写入编辑器，仍需点击「保存」才会发布；未保存的修改会被替换，操作前会二次确认。
@@ -327,7 +327,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 - **访问密钥**：开启后公开链接需要 `?token=` 或 `X-Access-Token`。AI 聚合强制启用访问密钥，创建时会自动生成。
 - **发布开关**：关闭后公开链接返回 404。
 - **快捷启停**：聚合列表卡片左下角可以直接切换「已发布 / 已停用」，无需进入编辑弹窗。
-- **公开链接冲突**：规则聚合与规则资源共用 `/rules/` 前缀，并按子类型分开——代理规则使用 `/rules/proxy/`，书源净化规则使用 `/rules/replacerule/`，书源目录规则使用 `/rules/tocrule/`；TVBox 聚合与 TVBox 源共用 `/tvbox/` 前缀，书源聚合与书源订阅共用 `/booksource/` 前缀；同一路径不允许同时存在。
+- **公开链接冲突**：规则聚合与规则资源共用 `/rules/` 前缀，并按子类型分开——代理规则使用 `/rules/proxy/`，书源净化规则使用 `/rules/replacerule/`，书源目录规则使用 `/rules/tocrule/`；TVBox 聚合与 TVBox 源共用 `/tvbox/` 前缀，书源订阅与书源合集共用 `/booksource/` 前缀；同一路径不允许同时存在。
 
 #### 4.1 订阅聚合
 
@@ -471,13 +471,18 @@ https://subdeck.example.com/tvbox/<slug>.json
 
 > TVBox 多仓子地址由客户端自行拉取。Sub-Deck 只负责生成索引和解析相对地址，不会代替客户端检查子资源是否可访问；子资源站失效时，TVBox 客户端会加载失败。
 
-#### 4.4 书源聚合
+#### 4.4 书源订阅
 
-书源聚合勾选「资源配置 → 书源订阅」中的多个资源，发布为 Legado / 阅读可直接导入的书源订阅：
+书源订阅把「资源配置 → 书源合集」中的多个合集合并为一条 Legado / 阅读可直接导入的订阅：
 
 ```
 https://subdeck.example.com/booksource/<slug>.json
 ```
+
+成员来源有两种模式：
+
+- **自动包含全部合集**（新建时的默认模式）：公开链接生成时动态读取全部已启用的书源合集，按资源创建顺序合并。新增书源合集后自动进入订阅，无需再编辑聚合。
+- **手动选择合集**：只合并勾选的合集，停用的合集不参与输出。旧版本创建的聚合适配为手动模式，行为保持不变。
 
 输出固定为纯 JSON 数组（不带注释、不带包装字段），每个元素是一条完整的书源对象。客户端通过「网络导入」填写该地址，或使用：
 
@@ -485,13 +490,13 @@ https://subdeck.example.com/booksource/<slug>.json
 legado://import/bookSource?src=<URL 编码后的订阅地址>
 ```
 
-旧版「阅读」可使用 `yuedu://booksource/importonline?src=<URL 编码后的订阅地址>`。资源卡片与聚合卡片的复制按钮会同时生成订阅地址和两种导入链接。
+旧版「阅读」可使用 `yuedu://booksource/importonline?src=<URL 编码后的订阅地址>`。书源合集卡片与书源订阅卡片的复制按钮会同时生成地址和两种导入链接。
 
 合并规则：
 
-- 按勾选顺序读取书源资源；已停用的资源跳过。
-- 多个资源之间按 `bookSourceUrl` 去重，保留最先出现的书源。
-- 单个资源内容损坏、缺少 `bookSourceUrl` 或解析失败时，整个资源跳过并在预览 / 日志中提示；公开响应头 `X-SubDeck-Skipped` 记录跳过数。
+- 自动模式按资源创建顺序读取；手动模式按勾选顺序读取。已停用的合集跳过。
+- 多个合集之间按 `bookSourceUrl` 去重，保留最先出现（自动模式下即最早创建的合集）的书源。
+- 单个合集内容损坏、缺少 `bookSourceUrl` 或解析失败时，整个合集跳过并在预览 / 日志中提示；公开响应头 `X-SubDeck-Skipped` 记录跳过数。
 - 没有任何可用书源时公开链接返回 502。
 - 公开端点支持访问密钥、ETag / 304、Last-Modified 与 CORS，响应头带 `X-SubDeck-Mode: book-source-aggregate` 与 `X-SubDeck-Book-Sources`。
 
@@ -836,7 +841,7 @@ location / {
 
 > 从 1.7.x 升级时，旧的「影视仓聚合」资源会在首次启动时自动迁移为 `kind='tvbox'` 的聚合配置，保留名称、访问密钥、发布状态、公开 slug 与 TVBox 聚合缓存；旧资源记录随后删除。启动日志会打印迁移数量，迁移前建议备份数据目录。
 
-> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；新复制的代理规则链接使用 `/rules/proxy/<slug>.list`，旧的 `/rules/<slug>.list` 仍作为兼容别名可用，现有客户端链接无需修改。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
+> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；代理规则链接使用 `/rules/proxy/<slug>.list`，旧的 `/rules/<slug>.list` 不再提供，已有客户端需改用新地址。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
 
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
@@ -923,12 +928,12 @@ docker compose up -d
 
 | 路径 | 内容 |
 | --- | --- |
-| `/rules/proxy/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换）；`/rules/<slug>.list` 作为 1.19 之前的兼容别名继续可用 |
+| `/rules/proxy/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换） |
 | `/rules/replacerule/<slug>.json` | 书源净化规则聚合，或书源净化规则资源（同 slug 聚合优先） |
 | `/rules/tocrule/<slug>.json` | 书源目录规则聚合，或书源目录规则资源（同 slug 聚合优先） |
 | `/tvbox/<slug>.json` | TVBox 聚合生成的 `{"urls":[...]}` 多仓索引，或 TVBox 源资源（同 slug 聚合优先） |
 | `/tvbox/<slug>.json?format=single` | TVBox 聚合的兼容单仓输出，合并 `sites` / `lives`，供只识别单配置的旧客户端使用 |
-| `/booksource/<slug>.json` | 书源聚合生成的书源 JSON 数组，或书源订阅资源（同 slug 聚合优先）；可直接被 Legado / 阅读导入 |
+| `/booksource/<slug>.json` | 书源订阅生成的书源 JSON 数组，或书源合集资源（同 slug 聚合优先）；可直接被 Legado / 阅读导入 |
 | `/sub/<slug>.yaml` | 订阅聚合的 mihomo 输出 |
 | `/sub/<slug>?target=<格式>` | 订阅聚合的其他格式透传，如 `Stash`、`ClashMeta`、`Egern` |
 | `/raw/<slug>.txt` | 通用文本 |
@@ -943,9 +948,9 @@ docker compose up -d
 
 仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。AI 网关额外接受 `x-api-key` 与 `Authorization: Bearer`，且所有 `/cc/` 端点都必须提供聚合访问密钥；多个认证头同时存在时任意一个匹配即可。
 
-规则、TVBox、书源、代理订阅与通用文本公开端点支持 ETag / 304 与 CORS；规则聚合、TVBox 聚合和书源聚合还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，所有 `/cc/` 响应带 `request-id` 与 `x-request-id`；错误格式随入站协议：Anthropic 路径返回 Anthropic JSON 错误，OpenAI 路径返回 `{"error":{...}}`。
+规则、TVBox、书源、代理订阅与通用文本公开端点支持 ETag / 304 与 CORS；规则聚合、TVBox 聚合和书源订阅还会返回 `Last-Modified`，订阅聚合实时读取内置转换核心。AI 网关不缓存响应，支持 CORS 与 `OPTIONS` 预检，所有 `/cc/` 响应带 `request-id` 与 `x-request-id`；错误格式随入站协议：Anthropic 路径返回 Anthropic JSON 错误，OpenAI 路径返回 `{"error":{...}}`。
 
-TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；`?format=single` 的输出带 `X-SubDeck-Mode: tvbox-single`、`X-SubDeck-Sites` 与 `X-SubDeck-Lives`。有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。规则聚合会带 `X-SubDeck-Mode`（代理为 `rules-aggregate`，Legado 规则为 `replace-rules-aggregate` / `toc-rules-aggregate`）、`X-SubDeck-Rule-Type`、规则数与跳过数；书源聚合会带 `X-SubDeck-Mode: book-source-aggregate`、书源数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
+TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `X-SubDeck-Urls`；`?format=single` 的输出带 `X-SubDeck-Mode: tvbox-single`、`X-SubDeck-Sites` 与 `X-SubDeck-Lives`。有资源被跳过时返回 `X-SubDeck-Partial: 1`，资源读取失败时可能回退旧缓存并返回 `X-SubDeck-Cache: stale`。规则聚合会带 `X-SubDeck-Mode`（代理为 `rules-aggregate`，Legado 规则为 `replace-rules-aggregate` / `toc-rules-aggregate`）、`X-SubDeck-Rule-Type`、规则数与跳过数；书源订阅会带 `X-SubDeck-Mode: book-source-aggregate`、书源数与跳过数；订阅聚合实时读取内置转换核心，引擎暂时不可用时返回 502。
 
 ## 限制
 
@@ -957,7 +962,7 @@ TVBox 聚合输出多仓索引时会带 `X-SubDeck-Mode: tvbox-multi-repo` 与 `
 - TVBox 聚合只勾选本机 TVBox 源，输出 `{"urls":[...]}` 多仓索引；多仓型资源会展开为其中的单资源，单配置资源使用自身公开链接。聚合不下载、不合并线路，缓存时间可设为 30–86400 秒。影视仓直接使用 `.json` 多仓地址；只认单配置的旧客户端可改用 `?format=single` 的兼容单仓输出。
 - TVBox 多仓子资源由客户端拉取；Sub-Deck 只负责生成索引与解析相对地址，不检查子资源或 jar 是否仍可访问，来源站失效时客户端会加载失败。
 - TVBox 源资源可以是单配置或 `{"urls":[...]}` 多仓索引；多仓中的子地址支持相对路径，保存或导入时按来源链接解析为绝对地址。
-- 书源订阅只做 JSON 校验、按 `bookSourceUrl` 去重和合并，不执行书源内的 JS，也不检查书源指向的网站是否可用；书源规则的正确性由客户端验证。
+- 书源合集与书源订阅只做 JSON 校验、按 `bookSourceUrl` 去重和合并，不执行书源内的 JS，也不检查书源指向的网站是否可用；书源规则的正确性由客户端验证。
 - 书源净化规则与书源目录规则只做 JSON 结构校验、内容去重与 ID 唯一化，不执行规则本身；规则是否被 Legado / 阅读正确应用由客户端验证。
 - AI 网关入站支持 Anthropic Messages（`/v1/messages`）、OpenAI Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）与 Responses Compact（`/v1/responses/compact`）；Anthropic Messages 与 Chat Completions 之间自动转换，Responses 与 Responses Compact 只做同端点直通，不实现 Responses ↔ Chat 转换。Codex 等其他入站协议仍不支持。
 - 每个 AI 模型资源只对应一个上游模型，网关会用资源中的模型名覆盖客户端请求；暂不支持一个资源内映射多个模型或按客户端模型名路由。

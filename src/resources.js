@@ -109,7 +109,7 @@ export const KIND_INFO = {
     publicPath: (r) => `/tvbox/${r.slug}.json`,
   },
   [LEGADO_BOOK_SOURCE_KIND]: {
-    label: '书源订阅',
+    label: '书源合集',
     short: '书源',
     theme: 'book',
     ext: 'json',

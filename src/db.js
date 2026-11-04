@@ -539,6 +539,13 @@ export function listResourceRows({ withContent = true } = {}) {
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
+export function listResourcesByKind(kind) {
+  return db
+    .prepare('SELECT * FROM resources WHERE kind = ? ORDER BY id ASC')
+    .all(String(kind))
+    .map(rowToResource);
+}
+
 export function findResourceById(id) {
   return rowToResource(db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id)));
 }

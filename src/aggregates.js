@@ -2,6 +2,7 @@ import {
   db,
   findResourceById,
   isSubscriptionEnabled,
+  listResourcesByKind,
 } from './db.js';
 import { randomToken } from './crypto.js';
 import { HttpError } from './errors.js';
@@ -314,6 +315,7 @@ export function rowToAggregate(row) {
     };
   } else if (kind === 'book_source') {
     config = {
+      mode: config.mode === 'all' ? 'all' : 'selected',
       resourceIds: Array.isArray(config.resourceIds)
         ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
         : [],
@@ -408,19 +410,11 @@ function aggregateStats(aggregate) {
     };
   }
   if (aggregate.kind === 'book_source') {
-    const resourceIds = Array.isArray(aggregate.config?.resourceIds)
-      ? aggregate.config.resourceIds
-      : [];
-    let enabledResources = 0;
-    for (const id of resourceIds) {
-      const resource = findResourceById(id);
-      if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND && resource.enabled) {
-        enabledResources += 1;
-      }
-    }
+    const resources = listBookSourceAggregateResources(aggregate);
     return {
-      resources: resourceIds.length,
-      enabledResources,
+      mode: aggregate.config?.mode === 'all' ? 'all' : 'selected',
+      resources: resources.length,
+      enabledResources: resources.filter((resource) => resource.enabled).length,
     };
   }
   if (aggregate.kind === 'ai') {
@@ -749,42 +743,57 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   } else if (kind === 'book_source') {
     const rawConfig = input.config ?? {};
     if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('书源聚合配置格式不正确');
+      errors.push('书源订阅配置格式不正确');
     }
     const sourceConfig =
       rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
-    const rawIds =
-      input.resourceIds
-      ?? sourceConfig.resourceIds
-      ?? (existing?.kind === 'book_source' ? existing.config?.resourceIds : []);
-    if (!Array.isArray(rawIds)) errors.push('书源资源列表格式不正确');
-    const seenSources = new Set();
-    const resourceIds = [];
-    for (const raw of Array.isArray(rawIds) ? rawIds : []) {
-      const id = Number(raw);
-      if (!Number.isInteger(id) || id <= 0 || seenSources.has(id)) continue;
-      seenSources.add(id);
-      const resource = findResourceById(id);
-      if (!resource) {
-        warnings.push(`书源资源 #${id} 不存在，已忽略`);
-        continue;
-      }
-      if (resource.kind !== LEGADO_BOOK_SOURCE_KIND) {
-        warnings.push(`「${resource.name}」不是书源订阅资源，已忽略`);
-        continue;
-      }
-      if (!resource.enabled) {
-        warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
-      }
-      resourceIds.push(id);
+    const rawMode =
+      input.mode
+      ?? sourceConfig.mode
+      ?? (existing?.kind === 'book_source' ? existing.config?.mode : undefined);
+    const mode = rawMode === 'all' ? 'all' : 'selected';
+    if (rawMode !== undefined && rawMode !== 'all' && rawMode !== 'selected') {
+      warnings.push('书源订阅成员模式不合法，已使用手动选择');
     }
-    if (!resourceIds.length) errors.push('请至少选择一个书源资源');
+    const resourceIds = [];
+    if (mode === 'all') {
+      // 自动模式不需要预先勾选：公开链接生成时动态读取全部书源合集。
+      if (!listResourcesByKind(LEGADO_BOOK_SOURCE_KIND).length) {
+        warnings.push('当前还没有书源合集，添加后会自动加入订阅');
+      }
+    } else {
+      const rawIds =
+        input.resourceIds
+        ?? sourceConfig.resourceIds
+        ?? (existing?.kind === 'book_source' ? existing.config?.resourceIds : []);
+      if (!Array.isArray(rawIds)) errors.push('书源合集列表格式不正确');
+      const seenSources = new Set();
+      for (const raw of Array.isArray(rawIds) ? rawIds : []) {
+        const id = Number(raw);
+        if (!Number.isInteger(id) || id <= 0 || seenSources.has(id)) continue;
+        seenSources.add(id);
+        const resource = findResourceById(id);
+        if (!resource) {
+          warnings.push(`书源合集 #${id} 不存在，已忽略`);
+          continue;
+        }
+        if (resource.kind !== LEGADO_BOOK_SOURCE_KIND) {
+          warnings.push(`「${resource.name}」不是书源合集，已忽略`);
+          continue;
+        }
+        if (!resource.enabled) {
+          warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+        }
+        resourceIds.push(id);
+      }
+      if (!resourceIds.length) errors.push('请至少选择一个书源合集');
+    }
 
     collection = '';
     ruleIds = [];
     rulePolicies = {};
     options = {};
-    config = { resourceIds };
+    config = { mode, resourceIds };
   }
 
   return {
@@ -1152,17 +1161,26 @@ export function buildRulesAggregateContent(aggregate) {
  * 输出必须是纯 JSON 数组，不能带注释；按资源顺序收集书源，重复
  * bookSourceUrl 保留最先出现的书源。停用的资源不参与输出。
  */
-export function buildBookSourceAggregateContent(aggregate) {
-  const config = aggregate.config || {};
+function listBookSourceAggregateResources(aggregate) {
+  const config = aggregate?.config || {};
+  if (config.mode === 'all') {
+    // 自动模式按创建顺序读取全部书源合集，保证重复书源始终保留最早创建的那一份。
+    return listResourcesByKind(LEGADO_BOOK_SOURCE_KIND);
+  }
   const ids = Array.isArray(config.resourceIds) ? config.resourceIds : [];
   const resources = [];
   for (const id of ids) {
     const resource = findResourceById(id);
     if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND) resources.push(resource);
   }
+  return resources;
+}
+
+export function buildBookSourceAggregateContent(aggregate) {
+  const resources = listBookSourceAggregateResources(aggregate);
 
   const result = mergeBookSources(resources, {
-    label: `书源聚合「${aggregate.name || '未命名'}」`,
+    label: `书源订阅「${aggregate.name || '未命名'}」`,
   });
   const skipped = result.skipped || [];
   return {

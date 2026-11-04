@@ -140,7 +140,7 @@ export function stringifyBookSources(items) {
 }
 
 /** 合并多个书源资源：按资源顺序收集，重复 bookSourceUrl 保留最先出现的书源。 */
-export function mergeBookSources(resources, { label = '书源聚合' } = {}) {
+export function mergeBookSources(resources, { label = '书源订阅' } = {}) {
   const merged = [];
   const seen = new Set();
   const included = [];

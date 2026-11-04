@@ -11,6 +11,7 @@ process.env.DATA_DIR = dataDir;
 const {
   convertRuleImportContent,
   importResourceFromUrl,
+  normalizeImportUrl,
 } = await import('../src/resource-import.js');
 const { normalizeResourceInput } = await import('../src/resources.js');
 const { db, findResourceById, insertResource } = await import('../src/db.js');
@@ -47,6 +48,25 @@ function textResponse(value) {
     headers: { 'content-type': 'text/plain; charset=utf-8' },
   });
 }
+
+test('GitHub blob / raw 页面地址自动转换为 raw.githubusercontent.com', () => {
+  assert.equal(
+    normalizeImportUrl('https://github.com/kooofu/yueduyuan/blob/main/%E5%B0%8F%E8%AF%B4.json'),
+    'https://raw.githubusercontent.com/kooofu/yueduyuan/main/%E5%B0%8F%E8%AF%B4.json'
+  );
+  assert.equal(
+    normalizeImportUrl('https://www.github.com/owner/repo/raw/main/source.json'),
+    'https://raw.githubusercontent.com/owner/repo/main/source.json'
+  );
+  assert.equal(
+    normalizeImportUrl('https://raw.githubusercontent.com/owner/repo/main/source.json'),
+    'https://raw.githubusercontent.com/owner/repo/main/source.json'
+  );
+  assert.equal(
+    normalizeImportUrl('https://example.com/owner/repo/blob/main/source.json'),
+    'https://example.com/owner/repo/blob/main/source.json'
+  );
+});
 
 test('YAML payload 规则会转换为逐行内容', () => {
   const content = convertRuleImportContent(
