@@ -32,9 +32,15 @@ services:
       # 设为 0 表示消息与 count_tokens 两条路径都从不注入。
       # 留空则由代码取默认值 1024（单一事实来源，改默认值时不必同步这里）
       AI_THINKING_MIN_MAX_TOKENS: ${AI_THINKING_MIN_MAX_TOKENS:-}
-      # 可选：可信反向代理地址（逗号分隔 IP/CIDR）；默认不信任 X-Forwarded-For
+      # 可选：可信反向代理（逗号分隔 IP、CIDR 或主机名）；默认不信任 X-Forwarded-For。
+      # 主机名（如 iStoreOS.lan）会定期解析，容器重建换 IP 后无需改配置。
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # 可选：反向代理专用 Unix socket。只有该 socket 上的连接才解析
+      # X-Forwarded-For；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。
+      PROXY_SOCKET: ${PROXY_SOCKET:-}
     volumes:
       - ./data:/data
       # 沿用现有 Sub-Store 数据目录，升级后订阅无需迁移
       - ./substore-data:/data/substore
+      # 与 nginx 容器共享的 socket 目录；未使用 PROXY_SOCKET 时可删除
+      - ./proxy:/run/subdeck-proxy

@@ -16,13 +16,33 @@ const KIND_LABELS = {
 };
 
 const SUGGESTIONS = {
-  edit_mihomo_rules: ['检查规则是否有语法问题', '整理规则并加上分组注释', '补充常见流媒体代理规则'],
-  edit_tvbox_json: ['检查 JSON 结构是否完整', '把站点按名称排序', '补全站点缺失的字段'],
+  edit_mihomo_rules: [
+    '审计重复行和策略冲突，先不要修改',
+    '检查规则是否有语法问题',
+    '整理规则并加上分组注释',
+  ],
+  edit_tvbox_json: [
+    '体检这个源，找出失效站点',
+    '把新的采集接口合并进这个源，自动去重',
+    '体检后清理失效站点',
+    '整理站点名称并补全缺失字段',
+  ],
   edit_raw: ['检查并优化这份内容', '按两空格缩进整理'],
   create_mihomo_rules: ['生成一份常用代理规则集', '生成一份局域网直连规则集', '生成流媒体分流规则'],
-  create_tvbox_json: ['生成 TVBox 基础配置', '生成一份直播源配置结构'],
+  create_tvbox_json: [
+    '我有一个视频网站，帮我分析并做成 TVBox 源',
+    '探测这个采集接口是否可用，再生成 TVBox 源',
+    '把采集接口添加到我已有的 TVBox 源',
+  ],
   create_raw: ['生成一份通用配置文件'],
-  create_default: ['生成一份常用代理规则集', '生成 TVBox 基础配置', '生成一份直播源配置'],
+  create_default: [
+    '我有一个视频网站，帮我做成 TVBox 源',
+    '把采集接口添加到我已有的 TVBox 源',
+    '看看我有哪些资源和聚合',
+    '最近 24 小时有哪些报错',
+    '检查我的 AI 模型端点是否可用',
+    'Sub-Deck 有哪些功能？',
+  ],
 };
 
 let activeAssistant = null;
@@ -76,9 +96,21 @@ function toApiMessages(history) {
             content: String(m.newResource.content || '').slice(0, 12000),
           }
         : null;
+      const actions = Array.isArray(m.actions)
+        ? m.actions.map((action) => ({
+            type: action.type,
+            summary: action.summary,
+            resource: action.name,
+            resourceId: action.resourceId,
+            stats: action.stats || null,
+            addedSites: action.merge?.addedSites?.map((site) => site.name) || undefined,
+            skippedSites: action.merge?.skippedSites?.length || undefined,
+          }))
+        : [];
+      // 只回传提案摘要，不回传整份内容，避免历史消息把上下文撑爆。
       return {
         role: 'assistant',
-        content: JSON.stringify({ reply: m.reply || '', proposal, new_resource: newResource }),
+        content: JSON.stringify({ reply: m.reply || '', actions, proposal, new_resource: newResource }),
       };
     });
 }
@@ -147,13 +179,17 @@ export function openAiAssistant(options = {}) {
         <div class="ai-suggestions" data-ai-suggestions></div>
         <div class="ai-input-wrap">
           <textarea data-ai-input rows="1" placeholder="${
-            mode === 'edit' ? '描述要修改的内容，例如：增加 Netflix 走代理的规则…' : '描述你需要的配置，例如：生成一份常见流媒体规则集…'
+            mode === 'edit'
+              ? resource?.kind === 'tvbox_json'
+                ? '粘贴视频网站或采集接口，或让我体检、清理这个源…'
+                : '描述要修改的内容，或让我检查规则、诊断问题…'
+              : '粘贴视频网站、采集接口，或询问资源、聚合、日志情况…'
           }" ${aiConfigured ? '' : 'disabled'}></textarea>
           <button type="button" class="btn primary" data-ai-send title="发送" ${aiConfigured ? '' : 'disabled'}>
             ${icon('send', 16)}
           </button>
         </div>
-        <div class="ai-hint">Enter 发送 · Shift + Enter 换行 · AI 建议确认后才会写入</div>
+        <div class="ai-hint">Enter 发送 · Shift + Enter 换行 · AI 会抓取网页并探测接口，提案确认后才会写入</div>
       </div>
     </div>`;
 
@@ -258,16 +294,172 @@ export function openAiAssistant(options = {}) {
       </div>`;
   }
 
+  function stepsHtml(message) {
+    const steps = Array.isArray(message.steps) ? message.steps : [];
+    if (!steps.length) return '';
+    const failed = steps.filter((step) => step && step.ok === false).length;
+    const rows = steps
+      .map((step) => {
+        if (!step || !step.name) return '';
+        return `<div class="ai-step ${step.ok === false ? 'failed' : ''}">
+          <span class="ai-step-dot" aria-hidden="true"></span>
+          <span class="ai-step-label">${escapeHtml(step.label || step.name)}</span>
+          <span class="ai-step-detail">${escapeHtml(String(step.detail || ''))}</span>
+          <span class="ai-step-summary">${escapeHtml(String(step.summary || ''))}</span>
+          <span class="ai-step-time">${Math.max(0, Number(step.durationMs) || 0)}ms</span>
+        </div>`;
+      })
+      .join('');
+    return `<details class="ai-steps">
+      <summary>${icon('globe', 13)}<span>执行了 ${steps.length} 步${failed ? ` · ${failed} 步失败` : ''}</span></summary>
+      <div class="ai-steps-body">${rows}</div>
+    </details>`;
+  }
+
+  function actionLabel(action) {
+    return action.type === 'create' ? '新配置提案' : '修改提案';
+  }
+
+  function actionStats(action) {
+    const stats = action.stats || {};
+    const parts = [];
+    if (Number.isFinite(stats.sites)) parts.push(`${stats.sites} 个站点`);
+    if (Number.isFinite(stats.lives) && stats.lives > 0) parts.push(`${stats.lives} 个直播`);
+    if (Number.isFinite(stats.urls) && stats.urls > 0) parts.push(`${stats.urls} 个子源`);
+    if (action.merge) {
+      parts.push(`新增 ${action.merge.addedSites?.length || 0} 站点`);
+      if (action.merge.addedLives?.length) parts.push(`新增 ${action.merge.addedLives.length} 直播`);
+      const skipped =
+        (action.merge.skippedSites?.length || 0) + (action.merge.skippedLives?.length || 0);
+      if (skipped) parts.push(`跳过 ${skipped} 个重复`);
+    }
+    return parts;
+  }
+
+  function mergeDetailHtml(action) {
+    const merge = action.merge;
+    if (!merge) return '';
+    const added = [
+      ...(merge.addedSites || []).map((site) => site.name),
+      ...(merge.addedLives || []).map((live) => live.name),
+    ].filter(Boolean);
+    const skipped = [
+      ...(merge.skippedSites || []).map((site) => site.name),
+      ...(merge.skippedLives || []).map((live) => live.name),
+    ].filter(Boolean);
+    if (!added.length && !skipped.length) return '';
+    const renderLine = (label, className, names) =>
+      names.length
+        ? `<div><span class="ai-merge-tag ${className}">${label}</span>${escapeHtml(
+            names.slice(0, 8).join('、')
+          )}${names.length > 8 ? '…' : ''}</div>`
+        : '';
+    return `<div class="ai-merge-list">
+      ${renderLine('新增', 'add', added)}
+      ${renderLine('跳过', 'skip', skipped)}
+    </div>`;
+  }
+
+  function actionWarningsHtml(action) {
+    const warnings = Array.isArray(action.warnings) ? action.warnings : [];
+    if (!warnings.length) return '';
+    return `<div class="ai-action-warnings">
+      <strong>提醒</strong>
+      <ul>${warnings.slice(0, 5).map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul>
+      ${warnings.length > 5 ? `<span>还有 ${warnings.length - 5} 条提醒…</span>` : ''}
+    </div>`;
+  }
+
+  function actionCard(message, action, index) {
+    const isCurrent = mode === 'edit' && resource && action.resourceId === resource.id;
+    const canApply = isCurrent && typeof options.onApply === 'function';
+    const created = (message.createdActionIds || []).includes(action.id);
+    const applied = (message.appliedActionIds || []).includes(action.id);
+    const saved = (message.savedActionIds || []).includes(action.id);
+    const size = new Blob([action.content || '']).size;
+    const stats = actionStats(action);
+    let buttonAttr = 'data-action-save';
+    let buttonText = saved ? '已保存' : '保存修改';
+    let buttonDisabled = saved;
+    if (action.type === 'create') {
+      buttonAttr = 'data-action-create';
+      buttonText = created ? '已创建' : '创建资源';
+      buttonDisabled = created;
+    } else if (canApply) {
+      buttonAttr = 'data-action-apply';
+      buttonText = applied ? '已应用到编辑器' : '应用到编辑器';
+      buttonDisabled = applied;
+    }
+
+    return `<div class="ai-proposal ai-action" data-msg-index="${index}" data-action-id="${escapeHtml(
+      action.id
+    )}">
+      <div class="ai-proposal-head">
+        ${icon(action.type === 'create' ? 'file' : 'sparkles', 14)}
+        <span>${actionLabel(action)}</span>
+        <span class="proposal-stats">${stats
+          .map((part) => `<span>${escapeHtml(part)}</span>`)
+          .join('')}</span>
+      </div>
+      <div class="ai-proposal-body">
+        <div class="ai-resource-name">${escapeHtml(action.name || '')}</div>
+        <div class="ai-resource-meta">
+          <span class="kind-chip small kind-${action.kind === 'mihomo_rules' ? 'mihomo' : action.kind === 'tvbox_json' ? 'tvbox' : 'raw'}">${
+            KIND_LABELS[action.kind] || action.kind
+          }</span>
+          ${action.type === 'update' && !canApply ? `<span>#${action.resourceId} · rev ${action.revision}</span>` : ''}
+          <span>${formatBytes(size)}</span>
+        </div>
+        ${action.summary ? `<div class="ai-action-summary">${escapeHtml(action.summary)}</div>` : ''}
+        ${mergeDetailHtml(action)}
+        ${actionWarningsHtml(action)}
+      </div>
+      <div class="ai-proposal-actions">
+        <button type="button" class="btn small ghost" data-action-preview>预览内容</button>
+        ${
+          action.type === 'update'
+            ? '<button type="button" class="btn small ghost" data-action-diff>查看差异</button>'
+            : ''
+        }
+        <button type="button" class="btn small primary" ${buttonAttr} ${
+          buttonDisabled ? 'disabled' : ''
+        }>${buttonText}</button>
+      </div>
+      <pre class="ai-preview" hidden>${escapeHtml(truncatePreview(action.content))}</pre>
+      <div class="proposal-diff" hidden></div>
+      <p class="proposal-error" hidden></p>
+    </div>`;
+  }
+
   function messageHtml(message, index) {
     if (message.role === 'user') {
       return `<div class="ai-msg user"><div class="ai-bubble">${escapeHtml(message.content)}</div></div>`;
     }
+    const actions = Array.isArray(message.actions) ? message.actions : [];
     const parts = [
       `<div class="ai-msg assistant"><div class="ai-avatar">${icon('sparkles', 14)}</div><div class="ai-msg-col">`,
-      `<div class="ai-bubble">${escapeHtml(message.reply || '')}</div>`,
     ];
-    if (message.proposal) parts.push(proposalCard(message, index));
-    if (message.newResource) parts.push(newResourceCard(message, index));
+    if (message.steps?.length) parts.push(stepsHtml(message));
+    parts.push(`<div class="ai-bubble">${escapeHtml(message.reply || '')}</div>`);
+    if (actions.length) {
+      for (const action of actions) parts.push(actionCard(message, action, index));
+      // 兼容旧协议：只渲染没有对应 action 的 proposal/newResource，避免重复卡片。
+      if (
+        message.proposal &&
+        !actions.some((action) => action.type === 'update' && action.content === message.proposal.content)
+      ) {
+        parts.push(proposalCard(message, index));
+      }
+      if (
+        message.newResource &&
+        !actions.some((action) => action.type === 'create' && action.content === message.newResource.content)
+      ) {
+        parts.push(newResourceCard(message, index));
+      }
+    } else {
+      if (message.proposal) parts.push(proposalCard(message, index));
+      if (message.newResource) parts.push(newResourceCard(message, index));
+    }
     parts.push('</div></div>');
     return parts.join('');
   }
@@ -280,7 +472,13 @@ export function openAiAssistant(options = {}) {
     const empty = `<div class="ai-empty">
       <div class="ai-empty-icon">${icon('sparkles', 22)}</div>
       <h3>${mode === 'edit' ? '一起打磨这份配置' : '描述你需要的配置'}</h3>
-      <p>${mode === 'edit' ? 'AI 会读取当前内容，给出完整修改建议，由你确认后写入编辑器。' : 'AI 将生成名称与完整内容，确认后创建资源。'}</p>
+      <p>${
+        mode === 'edit'
+          ? resource?.kind === 'tvbox_json'
+            ? '粘贴视频网站或采集接口，AI 会先探测可用性，再生成合并提案，由你确认后写入。'
+            : 'AI 会读取当前内容，给出完整修改建议，由你确认后写入编辑器。'
+          : '粘贴视频网站或采集接口，AI 会抓取分析、生成 TVBox 源；也可以直接描述需要的配置。'
+      }</p>
     </div>`;
 
     messagesEl.innerHTML =
@@ -347,6 +545,8 @@ export function openAiAssistant(options = {}) {
         reply: result.reply,
         proposal: result.proposal || null,
         newResource: result.newResource || null,
+        actions: Array.isArray(result.actions) ? result.actions : [],
+        steps: Array.isArray(result.steps) ? result.steps : [],
         model: result.model || '',
         createdAt: Date.now(),
       });
@@ -381,6 +581,149 @@ export function openAiAssistant(options = {}) {
       }
     }
     return resource?.content || '';
+  }
+
+  function actionFromCard(card) {
+    const index = Number(card.dataset.msgIndex);
+    const message = history[index];
+    const actionId = card.dataset.actionId;
+    const action = (message?.actions || []).find((item) => item.id === actionId);
+    return { message, action, index };
+  }
+
+  function markAction(message, field, actionId) {
+    const list = Array.isArray(message[field]) ? message[field] : [];
+    if (!list.includes(actionId)) list.push(actionId);
+    message[field] = list;
+    saveHistory(storageKey, history);
+  }
+
+  async function handleActionApply(card) {
+    const { message, action } = actionFromCard(card);
+    if (!message || !action || action.type !== 'update') return;
+    if ((message.appliedActionIds || []).includes(action.id)) return;
+    if (typeof options.onApply !== 'function') return;
+    options.onApply(action.content, { summary: action.summary, content: action.content });
+    markAction(message, 'appliedActionIds', action.id);
+    const button = card.querySelector('[data-action-apply]');
+    if (button) {
+      button.disabled = true;
+      button.textContent = '已应用到编辑器';
+    }
+    toast('已应用到编辑器，确认内容后保存', 'success');
+  }
+
+  async function handleActionSave(card) {
+    const { message, action } = actionFromCard(card);
+    if (!message || !action || action.type !== 'update') return;
+    if ((message.savedActionIds || []).includes(action.id)) return;
+    const button = card.querySelector('[data-action-save]');
+    const errorEl = card.querySelector('.proposal-error');
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+    }
+    if (button) {
+      button.disabled = true;
+      button.textContent = '保存中…';
+    }
+    try {
+      const result = await api.updateResource(action.resourceId, {
+        content: action.content,
+        revision: action.revision,
+      });
+      markAction(message, 'savedActionIds', action.id);
+      if (button) button.textContent = '已保存';
+      toast('修改已保存', 'success');
+      if (result?.resource && typeof options.onUpdated === 'function') {
+        options.onUpdated(result.resource);
+      }
+    } catch (err) {
+      if (button) {
+        button.disabled = false;
+        button.textContent = '保存修改';
+      }
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent =
+          err?.status === 409
+            ? '该资源已在其他地方被修改，请刷新后重新生成提案'
+            : err?.message || '保存失败';
+      }
+    }
+  }
+
+  async function handleActionCreate(card) {
+    const { message, action } = actionFromCard(card);
+    if (!message || !action || action.type !== 'create') return;
+    if ((message.createdActionIds || []).includes(action.id)) return;
+    const button = card.querySelector('[data-action-create]');
+    const errorEl = card.querySelector('.proposal-error');
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+    }
+    if (button) {
+      button.disabled = true;
+      button.textContent = '创建中…';
+    }
+    try {
+      const result = await api.createResource({
+        name: action.name,
+        slug: action.slug,
+        kind: action.kind,
+        behavior: action.behavior,
+        format: action.format,
+        interval: action.interval || 86400,
+        description: action.description || '由 AI 生成',
+        content: action.content,
+        accessToken: '',
+        enabled: true,
+      });
+      markAction(message, 'createdActionIds', action.id);
+      toast('资源已创建', 'success');
+      close();
+      if (typeof options.onCreated === 'function') options.onCreated(result.resource);
+    } catch (err) {
+      if (button) {
+        button.disabled = false;
+        button.textContent = '创建资源';
+      }
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = err?.message || '创建失败';
+      }
+    }
+  }
+
+  async function handleActionDiff(card, button) {
+    const { action } = actionFromCard(card);
+    if (!action) return;
+    const box = card.querySelector('.proposal-diff');
+    if (!box.hidden) {
+      box.hidden = true;
+      button.textContent = '查看差异';
+      return;
+    }
+    let previous = '';
+    if (mode === 'edit' && resource && action.resourceId === resource.id) {
+      previous = currentContent();
+    } else {
+      try {
+        const data = await api.resource(action.resourceId);
+        previous = data?.resource?.content || '';
+      } catch (err) {
+        box.innerHTML = '';
+        box.hidden = false;
+        box.textContent = err?.message || '无法读取原内容';
+        button.textContent = '收起差异';
+        return;
+      }
+    }
+    const diff = renderDiff(previous, action.content);
+    box.innerHTML = diff.html;
+    box.hidden = false;
+    button.textContent = '收起差异';
   }
 
   async function handleApply(card, index) {
@@ -526,6 +869,36 @@ export function openAiAssistant(options = {}) {
     if (diffBtn) {
       const card = diffBtn.closest('[data-msg-index]');
       await handleDiffToggle(card, diffBtn);
+      return;
+    }
+    const actionDiffBtn = event.target.closest('[data-action-diff]');
+    if (actionDiffBtn) {
+      await handleActionDiff(actionDiffBtn.closest('[data-msg-index]'), actionDiffBtn);
+      return;
+    }
+    const actionApplyBtn = event.target.closest('[data-action-apply]');
+    if (actionApplyBtn) {
+      await handleActionApply(actionApplyBtn.closest('[data-msg-index]'));
+      return;
+    }
+    const actionSaveBtn = event.target.closest('[data-action-save]');
+    if (actionSaveBtn) {
+      await handleActionSave(actionSaveBtn.closest('[data-msg-index]'));
+      return;
+    }
+    const actionCreateBtn = event.target.closest('[data-action-create]');
+    if (actionCreateBtn) {
+      await handleActionCreate(actionCreateBtn.closest('[data-msg-index]'));
+      return;
+    }
+    const actionPreviewBtn = event.target.closest('[data-action-preview]');
+    if (actionPreviewBtn) {
+      const card = actionPreviewBtn.closest('[data-msg-index]');
+      const pre = card.querySelector('.ai-preview');
+      if (pre) {
+        pre.hidden = !pre.hidden;
+        actionPreviewBtn.textContent = pre.hidden ? '预览内容' : '收起预览';
+      }
       return;
     }
     const applyBtn = event.target.closest('[data-apply]');

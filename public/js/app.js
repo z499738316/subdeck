@@ -353,7 +353,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.16.2';
+let version = '1.17.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -456,8 +456,21 @@ async function copyResourceLink(resource) {
 }
 
 /* 资源列表里的启停快捷操作：停用后公开链接仍保留，但不再参与任何聚合。 */
-async function toggleResourceEnabled(resource) {
+async function toggleResourceEnabled(resource, button) {
+  if (button) button.disabled = true;
   try {
+    if (resource.enabled) {
+      const ok = await confirmDialog({
+        title: '停用资源',
+        message:
+          resource.kind === 'ai_model'
+            ? `「${resource.name}」停用后将不再参与任何 AI 聚合。确定停用吗？`
+            : `「${resource.name}」停用后将不再参与任何聚合，公开链接仍然保留。确定停用吗？`,
+        confirmText: '停用',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const result = await api.updateResource(resource.id, {
       enabled: !resource.enabled,
       revision: resource.revision,
@@ -475,6 +488,8 @@ async function toggleResourceEnabled(resource) {
       return;
     }
     toast(err.message || '切换状态失败', 'error');
+  } finally {
+    if (button?.isConnected) button.disabled = false;
   }
 }
 
@@ -482,6 +497,15 @@ async function toggleResourceEnabled(resource) {
 async function toggleAggregateEnabled(aggregate, button) {
   if (button) button.disabled = true;
   try {
+    if (aggregate.enabled) {
+      const ok = await confirmDialog({
+        title: '停用聚合',
+        message: `「${aggregate.name}」停用后公开链接会返回 404，配置本身保留。确定停用吗？`,
+        confirmText: '停用',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const result = await api.setAggregateEnabled(aggregate.id, {
       enabled: !aggregate.enabled,
       revision: aggregate.revision,
@@ -512,7 +536,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.16.2' };
+    state.me = { authenticated: false, initialized: true, version: '1.17.0' };
   }
   version = state.me.version || version;
 
@@ -1816,7 +1840,7 @@ async function renderList(page) {
       const resource = state.resources.find(
         (r) => r.id === Number(toggleBtn.dataset.toggleResource)
       );
-      if (resource) toggleResourceEnabled(resource);
+      if (resource) toggleResourceEnabled(resource, toggleBtn);
       return;
     }
     const copyBtn = event.target.closest('[data-copy-link]');
@@ -2578,6 +2602,10 @@ async function renderEditor(page, id) {
       onApply: (newContent) => {
         setContent(newContent);
         textarea.focus();
+      },
+      onUpdated: (updated) => {
+        syncResourceToState(updated);
+        toast(`资源「${updated.name}」已更新`, 'success');
       },
     });
   });
@@ -4388,6 +4416,10 @@ async function renderAiPage(page) {
       syncResourceToState(resource);
       go(`#/r/${resource.id}`);
     },
+    onUpdated: (updated) => {
+      syncResourceToState(updated);
+      toast(`资源「${updated.name}」已更新`, 'success');
+    },
   });
 
   registerCleanup(() => controller.close());
@@ -5591,6 +5623,16 @@ async function toggleSubscriptionEnabled(item, button) {
   const current = item.enabled !== false;
   if (button) button.disabled = true;
   try {
+    if (current) {
+      const displayName = String(item.displayName || item.name || '代理订阅');
+      const ok = await confirmDialog({
+        title: '停用代理订阅',
+        message: `「${displayName}」停用后将不再参与任何聚合。确定停用吗？`,
+        confirmText: '停用',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const result = await api.setSubscriptionEnabled(item.name, { enabled: !current });
     const updated = result?.subscription;
     if (updated) {

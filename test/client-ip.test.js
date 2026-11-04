@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { resolveClientIp } from '../src/client-ip.js';
+import {
+  refreshTrustProxyHosts,
+  resolveClientIp,
+  TRUSTED_PROXY_SOCKET,
+} from '../src/client-ip.js';
 
-function request({ socket = '127.0.0.1', xff, realIp } = {}) {
+function request({ socket = '127.0.0.1', xff, realIp, trustedSocket = false } = {}) {
   const headers = {};
   if (xff !== undefined) headers['x-forwarded-for'] = xff;
   if (realIp !== undefined) headers['x-real-ip'] = realIp;
-  return { socket: { remoteAddress: socket }, headers };
+  const socketObject = socket === null ? {} : { remoteAddress: socket };
+  if (trustedSocket) socketObject[TRUSTED_PROXY_SOCKET] = true;
+  return { socket: socketObject, headers };
 }
 
 test('默认不信任 X-Forwarded-For', () => {
@@ -72,6 +78,35 @@ test('支持 XFF 中的 ip:port，无法解析的条目失败关闭', () => {
   );
 });
 
+test('多级反代：信任 nginx 与上层代理时取真实客户端', () => {
+  // 生产链路：ESA/CDN → iStoreOS → nginx(172.16.201.3) → Sub-Deck。
+  // nginx 用 $proxy_add_x_forwarded_for 把 iStoreOS 地址追加在 XFF 末尾。
+  const xff = '101.64.138.97, 172.16.200.1';
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.3', xff }), {
+      trustProxy: '172.16.201.3,172.16.200.1',
+    }),
+    '101.64.138.97'
+  );
+  // 只信任 nginx 时，上层代理地址会被当成客户端。
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.3', xff }), {
+      trustProxy: '172.16.201.3',
+    }),
+    '172.16.200.1'
+  );
+});
+
+test('多级反代：LAN 直连客户端仍记录其真实地址', () => {
+  // nginx 对无 XFF 的请求会生成 "客户端地址"，此时不能把该地址当成代理跳过。
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.3', xff: '172.16.200.36' }), {
+      trustProxy: '172.16.201.3,172.16.200.1',
+    }),
+    '172.16.200.36'
+  );
+});
+
 test('受信任代理没有 XFF 时回退到 X-Real-IP，否则使用 socket 地址', () => {
   assert.equal(
     resolveClientIp(request({ realIp: '198.51.100.9' }), { trustProxy: '127.0.0.1' }),
@@ -84,4 +119,129 @@ test('受信任代理没有 XFF 时回退到 X-Real-IP，否则使用 socket 地
     '203.0.113.50'
   );
   assert.equal(resolveClientIp({ socket: {}, headers: {} }, { trustProxy: '' }), 'unknown');
+});
+
+test('TRUST_PROXY 支持主机名解析，解析结果参与信任判断', async () => {
+  const { unresolved } = await refreshTrustProxyHosts('router.test', {
+    lookup: async () => [
+      { address: '172.16.200.1', family: 4 },
+      { address: 'fd96:45cc:5650::1', family: 6 },
+    ],
+  });
+  assert.deepEqual(unresolved, []);
+
+  const options = { trustProxy: 'router.test' };
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.200.1', xff: '101.64.138.97' }), options),
+    '101.64.138.97'
+  );
+  assert.equal(
+    resolveClientIp(request({ socket: 'fd96:45cc:5650::1', xff: '101.64.138.97' }), options),
+    '101.64.138.97'
+  );
+  // 不在解析结果里的地址不被信任。
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.200.2', xff: '101.64.138.97' }), options),
+    '172.16.200.2'
+  );
+});
+
+test('主机名解析失败时移除旧地址，避免继续信任过期 IP', async () => {
+  await refreshTrustProxyHosts('stale.test', {
+    lookup: async () => [{ address: '10.9.9.9', family: 4 }],
+  });
+  const options = { trustProxy: 'stale.test' };
+  assert.equal(
+    resolveClientIp(request({ socket: '10.9.9.9', xff: '198.51.100.1' }), options),
+    '198.51.100.1'
+  );
+
+  const { unresolved } = await refreshTrustProxyHosts('stale.test', {
+    lookup: async () => {
+      throw new Error('ENOTFOUND');
+    },
+  });
+  assert.deepEqual(unresolved, ['stale.test']);
+  assert.equal(
+    resolveClientIp(request({ socket: '10.9.9.9', xff: '198.51.100.1' }), options),
+    '10.9.9.9'
+  );
+});
+
+test('主机名从 TRUST_PROXY 移除后不再被信任', async () => {
+  await refreshTrustProxyHosts('removed.test', {
+    lookup: async () => [{ address: '10.7.7.7', family: 4 }],
+  });
+  assert.equal(
+    resolveClientIp(request({ socket: '10.7.7.7', xff: '198.51.100.2' }), {
+      trustProxy: 'removed.test',
+    }),
+    '198.51.100.2'
+  );
+  await refreshTrustProxyHosts('other.test', { lookup: async () => [] });
+  assert.equal(
+    resolveClientIp(request({ socket: '10.7.7.7', xff: '198.51.100.2' }), {
+      trustProxy: 'removed.test',
+    }),
+    '10.7.7.7'
+  );
+});
+
+test('Unix socket 代理连接结构性地信任 XFF 链', async () => {
+  // nginx 通过 PROXY_SOCKET 转发时，连接本身已证明请求走了反向代理通道，
+  // 不需要把 nginx 的地址写进 TRUST_PROXY。
+  await refreshTrustProxyHosts('router.test', {
+    lookup: async () => [{ address: '172.16.200.1', family: 4 }],
+  });
+  const options = { trustProxy: 'router.test' };
+
+  // 外网链路：ESA → iStoreOS(172.16.200.1) → nginx → Unix socket。
+  assert.equal(
+    resolveClientIp(
+      request({ socket: null, trustedSocket: true, xff: '101.64.138.97, 172.16.200.1' }),
+      options
+    ),
+    '101.64.138.97'
+  );
+  // 家里经 nginx 直连：XFF 只有客户端地址，应原样记录。
+  assert.equal(
+    resolveClientIp(request({ socket: null, trustedSocket: true, xff: '172.16.200.36' }), options),
+    '172.16.200.36'
+  );
+  // 没有 XFF 时回退到 X-Real-IP；都没有则记录 unknown。
+  assert.equal(
+    resolveClientIp(
+      request({ socket: null, trustedSocket: true, realIp: '198.51.100.9' }),
+      options
+    ),
+    '198.51.100.9'
+  );
+  assert.equal(
+    resolveClientIp(request({ socket: null, trustedSocket: true }), options),
+    'unknown'
+  );
+});
+
+test('TCP 直连即使来自 nginx 或其他容器也不采信 XFF', () => {
+  // 其他 172.16.201.x 容器、以及 nginx 自己直接调用 TCP 端口时，
+  // 都没有 Unix socket 的结构性标记，XFF 一律不可信。
+  const options = { trustProxy: '172.16.200.1' };
+  assert.equal(
+    resolveClientIp(
+      request({ socket: '172.16.201.3', xff: '203.0.113.9, 172.16.200.1' }),
+      options
+    ),
+    '172.16.201.3'
+  );
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.5', xff: '203.0.113.9' }), options),
+    '172.16.201.5'
+  );
+  // 未解析的主机名同样不会让 TCP 直连被信任。
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.3', xff: '203.0.113.9' }), {
+      trustProxy: 'nginx.test',
+    }),
+    '172.16.201.3'
+  );
 });

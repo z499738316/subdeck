@@ -6,6 +6,15 @@ set -e
 if [ "$(id -u)" = "0" ]; then
   mkdir -p "${DATA_DIR:-/data}"
   chown -R node:node "${DATA_DIR:-/data}" 2>/dev/null || true
+  # 反向代理专用 Unix socket：目录归 node 所有（应用要在这里创建 socket），
+  # socket 文件本身由应用设为 0666，让 nginx worker（可能是其他用户）也能连接。
+  if [ -n "${PROXY_SOCKET:-}" ]; then
+    socket_dir=$(dirname "${PROXY_SOCKET}")
+    mkdir -p "${socket_dir}"
+    chown node:node "${socket_dir}" 2>/dev/null || true
+    chmod 0755 "${socket_dir}" 2>/dev/null || true
+    rm -f "${PROXY_SOCKET}"
+  fi
   export HOME=/home/node
   exec su-exec node "$@"
 fi

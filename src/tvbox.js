@@ -1268,9 +1268,16 @@ export function resolveRelativeTvboxUrls(config, baseUrl) {
  */
 export async function fetchRemoteText(
   url,
-  { headers = {}, userAgent = 'Sub-Deck TVBoxAggregate' } = {}
+  {
+    headers = {},
+    userAgent = 'Sub-Deck TVBoxAggregate',
+    maxBytes = TVBOX_MAX_BYTES,
+    timeoutMs = TVBOX_FETCH_TIMEOUT_MS,
+  } = {}
 ) {
-  const deadline = Date.now() + TVBOX_FETCH_TIMEOUT_MS;
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.round(maxBytes) : TVBOX_MAX_BYTES;
+  const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : TVBOX_FETCH_TIMEOUT_MS;
+  const deadline = Date.now() + timeout;
   let current = await assertSafeUrl(url);
   let requestHeaders = { ...headers };
 
@@ -1315,22 +1322,36 @@ export async function fetchRemoteText(
       throw new HttpError(502, `源返回 HTTP ${response.status}`);
     }
 
-    const buffer = await readResponseLimited(response);
-    return { text: buffer.toString('utf8'), bytes: buffer.length, finalUrl: current.href };
+    const buffer = await readResponseLimited(response, limit);
+    return {
+      text: buffer.toString('utf8'),
+      bytes: buffer.length,
+      finalUrl: current.href,
+      contentType: response.headers.get('content-type') || '',
+    };
   }
 
   throw new HttpError(502, '源重定向次数过多');
 }
 
-async function readResponseLimited(response) {
+function formatByteLimit(limit) {
+  if (limit >= 1024 * 1024) {
+    const mb = limit / 1024 / 1024;
+    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(limit / 1024))} KB`;
+}
+
+async function readResponseLimited(response, limit = TVBOX_MAX_BYTES) {
+  const maxBytes = Number.isFinite(limit) && limit > 0 ? limit : TVBOX_MAX_BYTES;
   const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > TVBOX_MAX_BYTES) {
-    throw new HttpError(502, `源内容超过 ${Math.round(TVBOX_MAX_BYTES / 1024 / 1024)} MB`);
+  if (declared > maxBytes) {
+    throw new HttpError(502, `源内容超过 ${formatByteLimit(maxBytes)}`);
   }
   if (!response.body) {
     const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > TVBOX_MAX_BYTES) {
-      throw new HttpError(502, `源内容超过 ${Math.round(TVBOX_MAX_BYTES / 1024 / 1024)} MB`);
+    if (buffer.length > maxBytes) {
+      throw new HttpError(502, `源内容超过 ${formatByteLimit(maxBytes)}`);
     }
     return buffer;
   }
@@ -1344,9 +1365,9 @@ async function readResponseLimited(response) {
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.length;
-      if (total > TVBOX_MAX_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new HttpError(502, `源内容超过 ${Math.round(TVBOX_MAX_BYTES / 1024 / 1024)} MB`);
+        throw new HttpError(502, `源内容超过 ${formatByteLimit(maxBytes)}`);
       }
       chunks.push(chunk);
     }

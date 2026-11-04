@@ -2,7 +2,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_DIR, DATA_DIR } from './src/paths.js';
-import { resolveClientIp } from './src/client-ip.js';
+import {
+  resolveClientIp,
+  refreshTrustProxyHosts,
+  TRUST_PROXY_HOST_REFRESH_MS,
+  TRUSTED_PROXY_SOCKET,
+} from './src/client-ip.js';
 import {
   db,
   findResourceById,
@@ -126,12 +131,14 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.16.2';
+const VERSION = '1.17.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
 const AI_BODY_LIMIT = 32 * 1024 * 1024;
 const COOKIE_DOMAIN = String(process.env.COOKIE_DOMAIN || '').trim();
+// 可选的 Unix socket：仅用于反向代理。TCP 端口仍用于直连和健康检查。
+const PROXY_SOCKET = String(process.env.PROXY_SOCKET || '').trim();
 
 /* ------------------------------------------------------------------ */
 /* 基础工具                                                            */
@@ -1875,7 +1882,7 @@ function serveStatic(req, res, pathname) {
 /* HTTP 入口                                                           */
 /* ------------------------------------------------------------------ */
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -1963,10 +1970,32 @@ const server = http.createServer(async (req, res) => {
     console.error('[server] 未处理的错误:', err);
     sendError(res, 500, '服务器内部错误');
   }
-});
+}
+
+const server = http.createServer(handleRequest);
 
 async function main() {
   await ensureAdminPassword((line) => console.log(line));
+
+  // 解析 TRUST_PROXY 中的主机名（如 iStoreOS.lan），并定期刷新以跟随地址变化。
+  // 解析失败不会中断启动，只是暂不信任该主机名指向的地址。
+  let lastUnresolved = null;
+  const reportTrustHosts = ({ hosts, unresolved }) => {
+    const key = unresolved.join(',');
+    if (key === lastUnresolved) return;
+    lastUnresolved = key;
+    if (unresolved.length) {
+      console.warn(`[server] TRUST_PROXY 主机名解析失败，暂不信任其地址：${unresolved.join(', ')}`);
+    } else if (hosts.length) {
+      console.log(`[server] TRUST_PROXY 主机名已解析：${hosts.join(', ')}`);
+    }
+  };
+  const refreshTrustHosts = () =>
+    refreshTrustProxyHosts()
+      .then(reportTrustHosts)
+      .catch((err) => console.error('[server] 刷新 TRUST_PROXY 主机名失败:', err.message));
+  await refreshTrustHosts();
+  setInterval(refreshTrustHosts, TRUST_PROXY_HOST_REFRESH_MS).unref();
 
   // 启动容器内的订阅转换核心；失败时仍保留工作台的其他功能。
   try {
@@ -1974,6 +2003,48 @@ async function main() {
     if (embeddedUrl) setSubStoreApiUrl(embeddedUrl);
   } catch (err) {
     console.error(`[substore] 内嵌订阅引擎启动失败：${err.message}`);
+  }
+
+  // 独立的 Unix socket 入口，只给反向代理使用。连接上带可信标记后，
+  // resolveClientIp() 才会解析 X-Forwarded-For；TCP 端口上的请求（包括
+  // nginx 自己发起的直连）一律记录 socket 对端地址。
+  let proxySocketServer = null;
+  if (PROXY_SOCKET) {
+    // Windows 上的本地域套接字是命名管道（\\.\pipe\...），没有文件系统路径。
+    const socketIsPipe = process.platform === 'win32';
+    try {
+      if (!socketIsPipe) {
+        fs.mkdirSync(path.dirname(PROXY_SOCKET), { recursive: true });
+        // 异常退出可能留下 socket 文件，listen 前先清掉，避免 EADDRINUSE。
+        try {
+          fs.unlinkSync(PROXY_SOCKET);
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+        }
+      }
+      proxySocketServer = http.createServer(handleRequest);
+      proxySocketServer.on('connection', (socket) => {
+        socket[TRUSTED_PROXY_SOCKET] = true;
+      });
+      proxySocketServer.on('error', (err) => {
+        console.error(`[server] 代理 socket ${PROXY_SOCKET} 监听失败:`, err.message);
+        process.exit(1);
+      });
+      proxySocketServer.listen(PROXY_SOCKET, () => {
+        if (!socketIsPipe) {
+          try {
+            // nginx worker 与 Sub-Deck 可能不是同一用户，用 0666 让双方都能连接。
+            fs.chmodSync(PROXY_SOCKET, 0o666);
+          } catch (err) {
+            console.warn(`[server] 无法设置代理 socket 权限：${err.message}`);
+          }
+        }
+        console.log(`  代理 socket: ${PROXY_SOCKET}`);
+      });
+    } catch (err) {
+      console.error('[server] 代理 socket 初始化失败:', err);
+      process.exit(1);
+    }
   }
 
   server.listen(PORT, HOST, () => {
@@ -2026,6 +2097,18 @@ async function main() {
       server.close();
     } catch {
       /* ignore */
+    }
+    try {
+      proxySocketServer?.close();
+    } catch {
+      /* ignore */
+    }
+    if (PROXY_SOCKET && process.platform !== 'win32') {
+      try {
+        fs.unlinkSync(PROXY_SOCKET);
+      } catch {
+        /* ignore */
+      }
     }
     stopEmbeddedSubStore()
       .catch(() => {})

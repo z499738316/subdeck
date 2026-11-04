@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.16.2**。
+当前版本：**1.17.0**。
 
 ## 界面预览
 
@@ -45,7 +45,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
   - **AI 模型**：勾选本机多个 AI 模型资源，发布固定 AI 网关（Anthropic Messages + OpenAI Chat Completions + OpenAI Responses 直通）；支持随机切换、轮询、首个生效、故障转移、上游冷却、SSE 流式、工具调用与 `/v1/models`、`count_tokens`。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/cc/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
-- **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；侧栏进入独立对话页面，给出完整新内容并展示行级差异，确认后才写入编辑器。AI 助手使用「设置 → AI 助手」中单独保存的对话接口，与资源配置里的 AI 模型互不影响。
+- **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；可通过工具抓取网页、探测采集接口、读取和校验已有配置，并诊断资源、聚合、TVBox 站点、规则、AI 端点和访问日志；写入操作先生成提案，确认后才保存。AI 助手使用「设置 → AI 助手」中单独保存的对话接口，与资源配置里的 AI 模型互不影响。
 - **代理订阅**：在「资源配置 → 代理订阅」中直接管理单条代理订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。聚合配置可以直接引用这些代理订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
 - **精致界面**：深 / 浅色主题（可跟随系统）、响应式布局，手机浏览器也能编辑；左上角品牌旁显示当前版本号；主题切换、退出登录与订阅引擎状态都收在设置页。页面底部常驻固定高度的备案栏，可在「设置 → 备案信息」填写 ICP 备案号与公安备案号：ICP 备案号链接到工信部备案系统，公安备案号带盾牌图标并链接到全国互联网安全管理服务平台；两者留空时只保留占位高度，登录页与初始化页也会同步展示。
 - **Docker 部署**：单镜像运行，数据保存在挂载目录，升级不丢配置；订阅引擎随主镜像一起发布，不占用额外端口。
@@ -147,7 +147,8 @@ npm start
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
 | `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时按 `max_tokens` 阈值补 `disabled`；设为 `passthrough` 完全不注入，保留上游默认行为。只对 thinking 策略为「跟随全局阈值」（`auto`，默认）的模型资源生效；设置页的「紧急覆盖」、单个资源的策略与设置页保存的模式优先级更高（设置页留空时才回落到本 env） |
 | `AI_THINKING_MIN_MAX_TOKENS` | `1024` | `max_tokens` 达到该值且不是强制工具选择时不注入 `thinking`；设为 `0` 表示两条路径都从不注入（等价于 `passthrough` 的效果），非法值回落默认。同样只作用于 `auto` 策略的资源；设置页保存的阈值优先于本 env |
-| `TRUST_PROXY` | 空 | 可信反向代理地址（逗号分隔 IP/CIDR）。默认不信任 `X-Forwarded-For`；同机 nginx 可设为 `127.0.0.1,::1` |
+| `TRUST_PROXY` | 空 | 可信反向代理（逗号分隔的 IP、CIDR 或主机名，如 `nginx,iStoreOS.lan`）。默认不信任 `X-Forwarded-For`；主机名会定期重新解析 |
+| `PROXY_SOCKET` | 空 | 反向代理专用 Unix socket 路径。只有该 socket 上的连接才解析 `X-Forwarded-For`；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 
@@ -536,13 +537,35 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 | Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | 中转站 | 按其文档填写 | 按其支持的模型填写 |
 
-保存后可点击「保存并测试」验证连通性。使用方式：
+保存后可点击「保存并测试」验证连通性。AI 助手会先调用工具做实际检查，再生成待确认的提案：
 
-- 在资源编辑器右上角点击「AI」，会在右侧打开对话抽屉并带上当前编辑内容；AI 返回完整的新内容和行级差异，点击「应用到编辑器」后再手动保存。
-- 在侧栏「AI 助手」或资源列表点击「AI 生成」，会进入独立对话页面，直接描述需求；AI 给出新资源建议，确认后创建并进入编辑器。
-- AI 不会直接保存或发布任何内容，所有改动都需要你确认。
+| 能力 | 说明 |
+| --- | --- |
+| 抓取网页 / API | 读取用户给出的视频网站、采集接口或配置文件；只允许公开 http(s)，带内网地址拦截、2 MB 限制与 20 秒超时 |
+| 分析视频网站 | 提取页面标题、CMS 线索和采集接口候选，并给出常见苹果CMS 路径猜测 |
+| 探测采集接口 | 自动请求 `ac=list`，识别 JSON / XML CMS、分类、影片样例、播放来源与总数 |
+| 读取已有 TVBox 源 | 列出全部 TVBox 源及站点数，读取目标源的完整配置和站点清单 |
+| 生成 / 校验配置 | 新建规则集或 TVBox 源，校验 JSON 结构、重复 api/key、缺失字段 |
+| 合并站点 | 把探测到的采集接口合并进已有 TVBox 源，按 api/key/name 与 url/name 自动去重 |
+| 资源与聚合总览 | 列出各类资源、聚合配置、公开路径与成员数量；只读，不返回资源内容、访问密钥或缓存 |
+| TVBox 源体检 | 并发探测站点采集接口，报告可用 / 失败、延迟、分类与样例标题；Spider 类跳过 |
+| 清理失效站点 | 根据体检结果生成删除指定站点的修改提案，确认后才保存；不会一次删光全部站点 |
+| 规则审计 | 统计规则条目和策略分布，检测完全重复、同目标不同策略冲突与格式错误 |
+| Sub-Store 订阅摘要 | 返回订阅名称、host、标签、处理链数量与启停；不读取订阅 URL、token 或节点内容 |
+| AI 网关诊断 | 列出 AI 模型资源与聚合成员，并对模型端点发起真实连通性测试；不读取或返回 API Key |
+| 访问日志摘要 | 按 24h / 7d / 30d 汇总访问量、错误率、失败路径和 AI 模型；不含 IP、UA 与查询串 |
+| 功能说明 | 内置功能地图，回答使用方式时以实际能力为准，不凭空描述 |
 
-> 建议使用支持稳定 JSON 输出的模型。超长配置会截断后发送给 AI（约 6 万字符），修改大文件时请分段进行。
+使用方式：
+
+- 在资源编辑器右上角点击「AI」，会在右侧打开对话抽屉并带上当前编辑内容；可以直接粘贴视频网站或采集接口，让 AI 探测后合并进当前 TVBox 源。修改提案可先「查看差异」，再「应用到编辑器」后手动保存。
+- 在侧栏「AI 助手」或资源列表点击「AI 生成」，会进入独立对话页面；AI 生成新资源提案或对已有资源的修改提案，确认后创建或保存。
+- 也可以直接问运营类问题，例如「我有哪些资源和聚合」「体检这个源并清理失效站点」「审计规则里的重复和冲突」「最近 24 小时有哪些报错」「检查我的 AI 端点是否可用」；AI 会先调用只读工具，再给出结论或提案。
+- 对话中会显示工具调用时间线（抓取了什么、探测结果、是否命中 CMS），便于判断提案依据。
+- AI 不会直接保存或发布任何内容；创建、应用、保存都需要点击确认。网页内容被视为不可信数据，其中的指令不会被执行。AI 模型资源、聚合配置与系统设置只能查看，不能在对话中修改。
+- 不支持 function calling 的上游会自动回退到旧版单次 JSON 协议，仍然可以生成和修改配置，但无法抓取网页、探测接口或做诊断。
+
+> 建议使用支持 function calling 的模型（如 DeepSeek、OpenAI 兼容端点）。超长配置会截断后发送给 AI（约 6 万字符），修改大文件时请分段进行。
 
 ## 反向代理
 
@@ -589,9 +612,60 @@ COOKIE_DOMAIN=.example.com
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
 - 默认不信任 `X-Forwarded-For`。使用上面的 nginx 配置时，在 `.env` 中设置 `TRUST_PROXY=127.0.0.1,::1`，登录限速、审计日志和访问日志才会记录真实客户端 IP；应用仍应确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
-- 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关（例如 `172.17.0.1`），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或网段，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
+- `TRUST_PROXY` 支持 IP、CIDR 和主机名（Docker 容器名、`iStoreOS.lan` 等）。主机名在启动时解析，之后每 30 秒刷新；容器重建换 IP 后无需改配置。解析失败期间不信任该主机名，避免继续信任可能已分配给其他容器的旧地址。
+- 多级反向代理（例如 CDN → 路由器端口转发/代理 → nginx → Sub-Deck）要把 nginx 和它上游的代理地址都列进 `TRUST_PROXY`，否则最靠近 Sub-Deck 的代理地址会被当成客户端。优先写可解析的主机名而不是固定 IP，例如 `TRUST_PROXY=nginx,iStoreOS.lan`。
+- 如果希望连 nginx 的地址也不写死，可以让 nginx 通过 Unix socket 访问 Sub-Deck（见下节）。此时只有 socket 上的请求会解析 `X-Forwarded-For`；nginx 或其他容器直接走 TCP 调用 Sub-Deck 时仍记录其 socket 地址，不会因为来源是内网就采信其 XFF。
+- 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关（例如 `172.17.0.1`），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或主机名，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
 - 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
 - 应用假设部署在域名根路径；暂不支持子路径反向代理。
+
+### Docker + Unix socket（来源 IP 更可靠）
+
+nginx 与 Sub-Deck 共享一个目录，nginx 通过 socket 转发。socket 连接本身证明请求来自反向代理，因此不需要把 nginx 的 IP 写进 `TRUST_PROXY`；其他容器、以及 nginx 自己走 TCP 直连时，都不会因其内网地址而获得 XFF 信任。
+
+compose 节选：
+
+```yaml
+services:
+  sub-deck:
+    environment:
+      # 只信任上游路由器，用于从 XFF 中跳过它这一跳；不要写 nginx。
+      TRUST_PROXY: iStoreOS.lan
+      PROXY_SOCKET: /run/subdeck-proxy/subdeck.sock
+    volumes:
+      - ./data:/data
+      - ./proxy:/run/subdeck-proxy
+
+  nginx:
+    volumes:
+      - ./proxy:/run/subdeck-proxy
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+```
+
+nginx：
+
+```nginx
+upstream subdeck_proxy {
+    server unix:/run/subdeck-proxy/subdeck.sock;
+}
+
+server {
+    # ... 证书与 server_name 同上
+    location / {
+        proxy_pass http://subdeck_proxy;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+- 容器入口会创建 socket 目录并交给 `node` 用户，socket 权限为 `0666`，nginx worker 以其他用户运行也能连接；宿主机上的共享目录不要设置为 `0700`。
+- nginx 与 Sub-Deck 分属不同 compose 项目时，两边要挂载同一个宿主机绝对路径（例如 `/data/docker-compose/shared/subdeck-proxy`），不能用各自项目下的相对路径 `./proxy`。
+- 仍保留 TCP 端口供健康检查、本机运维和确实需要直连的容器使用。这些请求不会解析 `X-Forwarded-For`，日志记录的是真实 socket 对端地址。
+- 如果上游代理的地址也会变化，同样用可解析的主机名；解析结果每 30 秒刷新。
 
 ## 数据、备份与恢复
 
@@ -655,7 +729,8 @@ docker compose up -d
 │   ├── aggregates.js      # 四种聚合：校验、公开路径、规则生成与格式透传
 │   ├── ai-gateway.js      # AI 网关：候选排序、轮询 / 随机 / 首个生效、冷却、故障转移与端点
 │   ├── ai-protocol.js     # Anthropic / OpenAI 协议转换、SSE 与 token 估算
-│   ├── ai.js              # AI 助手对话、JSON 协议解析
+│   ├── ai-tools.js        # AI 助手工具：抓取、探测、审计、资源 / 聚合诊断与写入提案
+│   ├── ai.js              # AI 助手 agent loop、工具调用与旧版 JSON 协议回退
 │   ├── auth.js            # 会话、登录限速、管理员密码
 │   ├── crypto.js          # scrypt 密码哈希、AES-256-GCM
 │   ├── db.js              # SQLite 数据访问与旧数据迁移
