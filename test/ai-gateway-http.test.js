@@ -1042,6 +1042,56 @@ test('HTTP 网关：入口校验失败时不请求上游', async () => {
   assert.equal(requests.length, 0);
 });
 
+test('探活：GET /health 无需登录返回版本，非 GET/HEAD 返回 405', async () => {
+  const response = await fetch(`${base}/health`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /application\/json/);
+  const json = await response.json();
+  assert.equal(json.status, 'ok');
+  assert.ok(json.version);
+
+  const head = await fetch(`${base}/health`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+
+  const post = await fetch(`${base}/health`, { method: 'POST' });
+  assert.equal(post.status, 405);
+});
+
+test('HTTP 网关：非法 anthropic-version 在入口返回 400，不请求上游', async () => {
+  const body = {
+    model: 'client-model',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  for (const version of ['1999-01-01', 'not-a-date']) {
+    const result = await gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN, 'anthropic-version': version },
+      body,
+    });
+    assert.equal(result.response.status, 400, `${version}: ${result.text}`);
+    assert.equal(result.json.error.type, 'invalid_request_error');
+  }
+  assert.equal(requests.length, 0);
+
+  const valid = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN, 'anthropic-version': '2023-06-01' },
+    body,
+  });
+  assert.equal(valid.response.status, 200, valid.text);
+});
+
+test('HTTP 网关：count_tokens 同样校验 anthropic-version', async () => {
+  const result = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN, 'anthropic-version': '1999-01-01' },
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(result.response.status, 400, result.text);
+  assert.equal(requests.length, 0);
+});
+
 test('HTTP 网关：预算过小时补 disabled，显式设置保持原样', async () => {
   const baseMessage = {
     model: 'client-model',

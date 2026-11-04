@@ -213,7 +213,11 @@ function showAxisLabel(index, total) {
   return index % Math.ceil(total / 6) === 0;
 }
 
-function chartHtml(series, valueKey, { title, description, format, totalLabel }) {
+/**
+ * 通用柱状图（1.13.1 抽成可复用片段）：柱高取 valueKey，悬停文案可由 tip
+ * 自定义，数据表由调用方传入。表头/总计留给外层卡片。
+ */
+function chartFigureHtml(series, valueKey, { title, format, tip, tableHtml }) {
   const maxValue = Math.max(0, ...series.map((point) => Number(point[valueKey]) || 0));
   const scaleMax = niceMax(maxValue);
   const ticks = [scaleMax, scaleMax / 2, 0];
@@ -222,9 +226,9 @@ function chartHtml(series, valueKey, { title, description, format, totalLabel })
     .map((point) => {
       const value = Number(point[valueKey]) || 0;
       const height = value > 0 ? Math.max(1.5, (value / scaleMax) * 100) : 0;
-      const tip = `${point.label} · ${format(value)}`;
+      const tipText = tip ? tip(point, value) : `${point.label} · ${format(value)}`;
       return `
-        <button type="button" class="viz-col" data-tip="${escapeHtml(tip)}"
+        <button type="button" class="viz-col" data-tip="${escapeHtml(tipText)}"
           aria-label="${escapeHtml(`${point.label}，${title} ${format(value)}`)}">
           <span class="viz-bar" style="height:${height.toFixed(2)}%"></span>
         </button>`;
@@ -238,27 +242,7 @@ function chartHtml(series, valueKey, { title, description, format, totalLabel })
     )
     .join('');
 
-  const rows = series
-    .map(
-      (point) => `
-      <tr>
-        <td>${escapeHtml(point.label)}</td>
-        <td class="num">${formatCount(point.requests)}</td>
-        <td class="num">${formatBytes(point.bytes)}</td>
-        <td class="num">${formatCount(point.errors)}</td>
-      </tr>`
-    )
-    .join('');
-
   return `
-    <article class="logs-card viz-card">
-      <header class="logs-card-head">
-        <div>
-          <h2>${escapeHtml(title)}</h2>
-          <p>${escapeHtml(description)}</p>
-        </div>
-        <span class="viz-total">${escapeHtml(totalLabel)}</span>
-      </header>
       <figure class="viz">
         <div class="viz-frame">
           <div class="viz-y" aria-hidden="true">
@@ -273,13 +257,40 @@ function chartHtml(series, valueKey, { title, description, format, totalLabel })
         <details class="viz-data">
           <summary>查看数据表</summary>
           <div class="viz-data-scroll">
+            ${tableHtml}
+          </div>
+        </details>
+      </figure>`;
+}
+
+function chartHtml(series, valueKey, { title, description, format, totalLabel }) {
+  const rows = series
+    .map(
+      (point) => `
+      <tr>
+        <td>${escapeHtml(point.label)}</td>
+        <td class="num">${formatCount(point.requests)}</td>
+        <td class="num">${formatBytes(point.bytes)}</td>
+        <td class="num">${formatCount(point.errors)}</td>
+      </tr>`
+    )
+    .join('');
+  const tableHtml = `
             <table>
               <thead><tr><th>时间</th><th class="num">请求</th><th class="num">流量</th><th class="num">失败</th></tr></thead>
               <tbody>${rows}</tbody>
-            </table>
-          </div>
-        </details>
-      </figure>
+            </table>`;
+
+  return `
+    <article class="logs-card viz-card">
+      <header class="logs-card-head">
+        <div>
+          <h2>${escapeHtml(title)}</h2>
+          <p>${escapeHtml(description)}</p>
+        </div>
+        <span class="viz-total">${escapeHtml(totalLabel)}</span>
+      </header>
+      ${chartFigureHtml(series, valueKey, { title, format, tableHtml })}
     </article>`;
 }
 
@@ -391,13 +402,50 @@ function summaryCell(row) {
 }
 
 /**
+ * AI Token 消耗趋势（1.13.1）：柱高是每个时间桶的输入 + 输出合计，悬停与
+ * 数据表再拆分输入/输出。口径由服务端 logs.js 计算，与「Token 总量」一致：
+ * 不含 count_tokens 请求。窗口内没有 token 消耗时返回空串，不占版面。
+ */
+function tokenChartHtml(ai) {
+  const series = ai?.series;
+  if (!Array.isArray(series) || !series.length) return '';
+  const total = series.reduce((sum, point) => sum + (Number(point.total) || 0), 0);
+  if (!total) return '';
+  const rows = series
+    .map(
+      (point) => `
+      <tr>
+        <td>${escapeHtml(point.label)}</td>
+        <td class="num">${formatCount(point.input)}</td>
+        <td class="num">${formatCount(point.output)}</td>
+        <td class="num">${formatCount(point.total)}</td>
+      </tr>`
+    )
+    .join('');
+  const tableHtml = `
+            <table>
+              <thead><tr><th>时间</th><th class="num">输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>`;
+  return chartFigureHtml(series, 'total', {
+    title: 'Token 消耗',
+    format: (value) => `${formatCount(value)} tokens`,
+    tip: (point) =>
+      `${point.label} · 合计 ${formatCount(point.total)}（↓${formatCount(point.input)} ↑${formatCount(point.output)}）`,
+    tableHtml,
+  });
+}
+
+/**
  * 统计页 AI 消耗区块（1.13.0）：调用数 / token 总量（↓输入 ↑输出分列）/
- * 平均首字时间 / 流式占比 + 按模型明细表。窗口内没有 AI 请求时整块隐藏。
+ * 平均首字时间 / 流式占比 + token 消耗趋势图（1.13.1）+ 按模型明细表。
+ * 窗口内没有 AI 请求时整块隐藏。
  * avgFirstByteMs=0 表示没有采集到首字时间（老数据），渲染 '—'。
  */
 function aiSectionHtml(ai) {
   if (!ai || !ai.requests) return '';
   const streamPercent = `${Math.round((Number(ai.streamRatio) || 0) * 100)}%`;
+  const tokenChart = tokenChartHtml(ai);
   const tiles = `
     <div class="logs-stats">
       <div class="logs-stat">
@@ -444,9 +492,74 @@ function aiSectionHtml(ai) {
         <div><h2>AI 消耗</h2><p>同一时间窗口内 AI 网关的调用量、token 与响应速度</p></div>
       </header>
       ${tiles}
+      ${
+        tokenChart
+          ? `<div class="logs-subchart">
+              <header class="logs-subchart-head">
+                <div>
+                  <h3>Token 消耗趋势</h3>
+                  <p>每个时间桶的输入与输出 token 合计，不含 Token 计数请求</p>
+                </div>
+                <span class="viz-total">合计 ↓${formatCount(ai.tokens?.input)} ↑${formatCount(ai.tokens?.output)}</span>
+              </header>
+              ${tokenChart}
+            </div>`
+          : ''
+      }
       <div class="logs-table-wrap">
         <table class="logs-table">
           <thead><tr><th>模型</th><th class="num">请求</th><th class="num">Tokens ↓输入 ↑输出</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+/**
+ * 模型可用性（1.13.1）：对标 new-api 的渠道可用率。窗口跟随上方时间范围
+ * （默认 24 小时）。成功/失败口径由服务端 logs.js 计算：5xx、429、上游
+ * 400/422（detail.error）与流式中途 error 帧计失败；本地校验 4xx、认证
+ * 错误与客户端断开不计入分母。每行右侧时间线一格一个桶（24h=每小时，
+ * 7d/30d=每天），悬停显示该桶成功/失败数。
+ */
+function availabilityHtml(ai) {
+  const list = ai?.availability?.models;
+  if (!list || !list.length) return '';
+  const labels = ai.availability.labels || [];
+  const rateClass = (value) => (value >= 0.99 ? 'good' : value >= 0.95 ? 'warn' : 'bad');
+  const rows = list
+    .map((item) => {
+      const attempted = item.attempted;
+      const rateText = attempted ? `${(item.availability * 100).toFixed(1)}%` : '—';
+      const cells = item.buckets
+        .map((cell, index) => {
+          const label = labels[index] || '';
+          if (!cell.ok && !cell.fail) {
+            return `<span class="avail-cell empty" title="${escapeHtml(label)} 无请求"></span>`;
+          }
+          const state = cell.fail === 0 ? 'ok' : cell.ok === 0 ? 'bad' : 'warn';
+          const rate = Math.round((cell.ok / (cell.ok + cell.fail)) * 100);
+          return `<span class="avail-cell ${state}" title="${escapeHtml(label)} 成功 ${cell.ok} / 失败 ${cell.fail}（${rate}%）"></span>`;
+        })
+        .join('');
+      return `
+      <tr>
+        <td><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
+        <td class="num"><span class="avail-rate ${attempted ? rateClass(item.availability) : ''}">${rateText}</span></td>
+        <td class="num logs-nowrap"><span class="avail-count-ok">${formatCount(item.ok)}</span> / <span class="avail-count-fail">${formatCount(item.fail)}</span></td>
+        <td><div class="avail-strip" role="img" aria-label="可用性时间线">${cells}</div></td>
+      </tr>`;
+    })
+    .join('');
+
+  return `
+    <article class="logs-card">
+      <header class="logs-card-head">
+        <div><h2>模型可用性</h2><p>上游可用率，窗口随上方时间范围联动（默认 24 小时）；5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入</p></div>
+      </header>
+      <div class="logs-table-wrap">
+        <table class="logs-table">
+          <thead><tr><th>模型</th><th class="num">可用率</th><th class="num">成功 / 失败</th><th>时间线</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -549,6 +662,7 @@ function trafficPanel(data) {
       ${statTiles}
       ${charts}
       ${aiSectionHtml(data.ai)}
+      ${availabilityHtml(data.ai)}
       <div class="logs-two-col">
         <article class="logs-card">
           <header class="logs-card-head"><div><h2>调用类型</h2><p>按公开入口拆分请求量</p></div></header>

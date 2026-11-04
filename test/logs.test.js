@@ -12,6 +12,7 @@ const {
   ACCESS_RETENTION_DAYS,
   AUDIT_RETENTION_DAYS,
   buildBuckets,
+  flushAccessLogs,
   getTrafficStats,
   listAccessLogs,
   listAuditLogs,
@@ -43,6 +44,8 @@ test.after(() => {
 });
 
 function resetLogs() {
+  // 访问日志是异步批量落库的：先强制写掉队列，清表后状态才确定。
+  flushAccessLogs();
   db.exec('DELETE FROM access_logs; DELETE FROM audit_logs;');
 }
 
@@ -430,6 +433,23 @@ test('缺少 kind 或 action 时不写入日志', () => {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n, 0);
 });
 
+test('recordAccessLog 异步落库：入队不写库，flush 或读接口时才提交', () => {
+  resetLogs();
+  recordAccessLog(accessRow({ targetName: '异步一' }));
+  recordAccessLog(accessRow({ targetName: '异步二' }));
+  // 同一轮事件循环内 setImmediate 还没执行，磁盘上应为空。
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 0);
+  assert.equal(flushAccessLogs(), 2, 'flush 返回实际写入条数');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 2);
+
+  // 队列里还有记录时，读接口查询前会自动 flush，保证写完立即可读。
+  recordAccessLog(accessRow({ targetName: '异步三' }));
+  assert.equal(listAccessLogs({ now: Date.now() }).total, 3);
+  assert.equal(getTrafficStats({ range: '24h', now: Date.now() }).totals.requests, 3);
+  // 空队列再 flush 不报错、返回 0。
+  assert.equal(flushAccessLogs(), 0);
+});
+
 test('操作日志支持时间范围、搜索与分页', () => {
   resetLogs();
   const now = Date.now();
@@ -695,6 +715,84 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   assert.equal(firstBucket.bucket, '2026-11-05T02');
   // 非 AI 请求不进 ai 聚合，但进总量。
   assert.equal(stats.totals.requests, 4);
+
+  // 1.13.1 Token 消耗趋势：与 ai.tokens 同口径（排除 count_tokens），
+  // 桶列表与上方图表完全对齐，桶内拆分输入/输出。
+  assert.equal(ai.series.length, 24, '趋势图与 24h 图表桶数一致');
+  const bucket02 = ai.series.find((point) => point.bucket === '2026-11-05T02');
+  assert.deepEqual(
+    { input: bucket02.input, output: bucket02.output, total: bucket02.total },
+    { input: 1000, output: 200, total: 1200 }
+  );
+  const bucket03 = ai.series.find((point) => point.bucket === '2026-11-05T03');
+  assert.deepEqual(
+    { input: bucket03.input, output: bucket03.output, total: bucket03.total },
+    { input: 500, output: 100, total: 600 },
+    '同一桶里的 count_tokens 行（input 300）不计入消耗'
+  );
+  const seriesTotals = ai.series.reduce((sum, point) => sum + point.total, 0);
+  assert.equal(seriesTotals, 1800, '趋势图合计与 ai.tokens 总量一致');
+});
+
+test('getTrafficStats.ai.availability 计算上游可用率并按窗口分桶', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 11-05 04:00
+  const base = {
+    kind: 'ai',
+    targetType: 'aggregate',
+    targetId: 9,
+    targetName: 'AI 可用性',
+    slug: 'ai-avail',
+    variant: '/v1/messages',
+    path: '/cc/ai-avail/v1/messages',
+  };
+  // model-a：成功 2、500 失败 1、429 失败 1、上游 400（detail.error）失败 1、
+  // 流式中途 error 帧（status 200 + stream_error）失败 1 → 2/6。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:10:00.000Z', model: 'model-a', status: 200 }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:20:00.000Z', model: 'model-a', status: 200, isStream: true }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:30:00.000Z', model: 'model-a', status: 500, detail: { error: { type: 'upstream_error', code: 500, status_code: 502 } } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:40:00.000Z', model: 'model-a', status: 429 }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T18:50:00.000Z', model: 'model-a', status: 400, detail: { error: { type: 'upstream_error', code: 400, status_code: 400 } } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:05:00.000Z', model: 'model-a', status: 200, isStream: true, detail: { stream_error: true } }));
+  // 本地校验 400（无 detail.error）与客户端断开 499：不计入分母。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:10:00.000Z', model: 'model-a', status: 400, detail: { client_model: 'm' } }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:15:00.000Z', model: 'model-a', status: 499 }));
+  // model-b：成功 1、502 失败 1 → 1/2。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:20:00.000Z', model: 'model-b', status: 200 }));
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:30:00.000Z', model: 'model-b', status: 502, detail: { error: { type: 'upstream_error', code: 502, status_code: 502 } } }));
+
+  const stats = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
+  const availability = stats.ai.availability;
+  assert.equal(availability.buckets.length, 24, '24h 有 24 个时间桶');
+  assert.equal(availability.models.length, 2);
+
+  const [a, b] = availability.models;
+  assert.equal(a.model, 'model-a', '按请求数降序');
+  assert.equal(a.requests, 8, 'requests 含全部行（含不计入分母的客户端错误）');
+  assert.equal(a.ok, 2);
+  assert.equal(a.fail, 4);
+  assert.equal(a.attempted, 6);
+  assert.ok(Math.abs(a.availability - 2 / 6) < 1e-9);
+  assert.equal(a.buckets.length, 24, '时间线与窗口桶对齐');
+  assert.equal(b.model, 'model-b');
+  assert.equal(b.attempted, 2);
+  assert.ok(Math.abs(b.availability - 0.5) < 1e-9);
+
+  // 桶对齐：18:10–18:50Z 在 tz=480 下都落 11-05 02 桶 → 成功 2 / 失败 3。
+  const index = availability.buckets.indexOf('2026-11-05T02');
+  assert.notEqual(index, -1);
+  assert.deepEqual(a.buckets[index], { ok: 2, fail: 3 });
+  // 19:05Z → 03 桶：流式中途 error 帧计失败；本地 400 与 499 不计数。
+  const next = availability.buckets.indexOf('2026-11-05T03');
+  assert.notEqual(next, -1);
+  assert.deepEqual(a.buckets[next], { ok: 0, fail: 1 });
+
+  // 历史 detail（'{}'）不触发 JSON 解析错误，成功行正常进入分母。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:40:00.000Z', model: 'model-c', status: 200, detail: {} }));
+  const again = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
+  const c = again.ai.availability.models.find((item) => item.model === 'model-c');
+  assert.equal(c.attempted, 1);
+  assert.equal(c.availability, 1);
 });
 
 test('访问日志保留期跟随设置：默认 90、合法值生效、非法值静默忽略', () => {

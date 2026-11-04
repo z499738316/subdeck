@@ -476,6 +476,25 @@ export function collectGatewayTokens(headers = {}, queryToken = '') {
   return tokens;
 }
 
+// Anthropic Messages 从 2023-06-01 起稳定提供；更早的版本值没有对应协议。
+const ANTHROPIC_MIN_SUPPORTED_VERSION = '2023-06-01';
+
+/**
+ * 校验入站 anthropic-version。缺省放行（转发时按默认版本补全）；
+ * 提供了但不是合法日期或早于首个稳定版本时返回错误文案。
+ */
+export function validateAnthropicVersionHeader(value) {
+  const version = String(value ?? '').trim();
+  if (!version) return '';
+  if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(version)) {
+    return 'anthropic-version 请求头必须是 YYYY-MM-DD 格式';
+  }
+  if (version < ANTHROPIC_MIN_SUPPORTED_VERSION) {
+    return `不受支持的 anthropic-version：${version}`;
+  }
+  return '';
+}
+
 /** 每个网关请求生成 UUID，并写入 request-id / x-request-id 响应头。 */
 export function setGatewayRequestId(res, requestId = randomUUID()) {
   const id = String(requestId || randomUUID());

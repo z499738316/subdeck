@@ -8,6 +8,18 @@ import { readLogRetentionDays } from './settings.js';
  * 访问日志只由公开内容路由写入：订阅、代理规则、TVBox、AI 网关。
  * 工作台 API、静态资源与登录后的管理请求不进入访问日志，避免把管理员操作
  * 混进公开流量。查询串不落库，因此公开链接的 token 不会出现在日志里。
+ *
+ * 访问日志采用异步批量落库（1.13.1）：recordAccessLog 只做字段归一化并入队，
+ * SQLite 写入由 setImmediate 在下一轮事件循环里按批（最多 200 条 / 一个事务）
+ * 提交，响应的 finish/close 回调不再直接做磁盘 I/O，公开请求（尤其是 AI 网关
+ * 高频流式请求）的主流程不被日志拖慢。队列有上限，溢出时丢弃并计数——日志是
+ * 尽力而为的数据，宁可丢日志也不能拖垮请求。读接口（统计、列表、清理）在查询
+ * 前会先 flush，保证写入后立即可读；进程退出时由 server.js 调 flushAccessLogs()
+ * 兜底。node:sqlite 仍是同步 API，这里的目标是把写入移出请求生命周期并合并
+ * 提交，而不是多线程写库。
+ *
+ * 操作日志（audit）保持同步写入：频率低，且登录、改配置等安全事件更看重立即
+ * 持久化，不占用公开请求的热路径。
  */
 
 /*
@@ -62,6 +74,72 @@ function nonNegInt(value) {
   return Math.max(0, Math.round(Number(value) || 0));
 }
 
+/* -------------------------- 访问日志异步写入队列 -------------------------- */
+
+const ACCESS_QUEUE_LIMIT = 10000;
+const ACCESS_FLUSH_BATCH = 200;
+
+const accessQueue = [];
+let accessFlushScheduled = false;
+let accessInsertStmt = null;
+let accessDropped = 0;
+
+function accessInsertStatement() {
+  if (!accessInsertStmt) {
+    accessInsertStmt = db.prepare(
+      `INSERT INTO access_logs
+        (created_at, kind, target_type, target_id, target_name, slug, variant,
+         method, path, status, bytes, duration_ms, ip, user_agent,
+         model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
+         detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+  }
+  return accessInsertStmt;
+}
+
+function scheduleAccessFlush() {
+  if (accessFlushScheduled) return;
+  accessFlushScheduled = true;
+  // setImmediate：本轮 I/O 处理完之后再写库，不占用当前请求的回调栈。
+  setImmediate(() => {
+    accessFlushScheduled = false;
+    flushAccessLogs({ limit: ACCESS_FLUSH_BATCH });
+  });
+}
+
+/**
+ * 立即把队列里的访问日志写入数据库，返回实际写入条数。
+ * - 默认（limit=Infinity）清空队列，供读接口与进程退出前使用；
+ * - 异步 flush 传 limit，避免一次在事件循环里停留过久，剩余的下一次继续。
+ * 整批放在一个事务里提交；写失败时回滚并丢弃该批（不重排队，避免坏数据
+ * 造成无限重试），只打印错误——日志失败不能影响业务。
+ */
+export function flushAccessLogs({ limit = Infinity } = {}) {
+  if (!accessQueue.length) return 0;
+  const count = Math.max(1, Math.min(accessQueue.length, limit));
+  const batch = accessQueue.splice(0, count);
+  let written = 0;
+  try {
+    db.exec('BEGIN');
+    for (const row of batch) {
+      accessInsertStatement().run(...row);
+      written += 1;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务可能已被 SQLite 自动回滚 */
+    }
+    console.error(`[logs] 写入访问日志失败，已丢弃 ${batch.length} 条:`, err.message);
+    written = 0;
+  }
+  if (accessQueue.length) scheduleAccessFlush();
+  return written;
+}
+
 export function recordAccessLog({
   createdAt = new Date().toISOString(),
   kind,
@@ -86,40 +164,41 @@ export function recordAccessLog({
   detail = {},
 } = {}) {
   if (!kind || !targetType) return;
-  try {
-    db.prepare(
-      `INSERT INTO access_logs
-        (created_at, kind, target_type, target_id, target_name, slug, variant,
-         method, path, status, bytes, duration_ms, ip, user_agent,
-         model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
-         detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      createdAt,
-      truncate(kind, 24),
-      truncate(targetType, 24),
-      targetId(id),
-      truncate(targetName, 200),
-      truncate(slug, 120),
-      truncate(variant, 80),
-      truncate(method, 12),
-      truncate(path, 500),
-      nonNegInt(status),
-      nonNegInt(bytes),
-      nonNegInt(durationMs),
-      truncate(ip, 80),
-      truncate(userAgent, 300),
-      truncate(model, 120),
-      truncate(upstreamModel, 120),
-      nonNegInt(inputTokens),
-      nonNegInt(outputTokens),
-      isStream ? 1 : 0,
-      nonNegInt(firstByteMs),
-      safeDetail(detail)
-    );
-  } catch (err) {
-    console.error('[logs] 写入访问日志失败:', err.message);
+  if (accessQueue.length >= ACCESS_QUEUE_LIMIT) {
+    accessDropped += 1;
+    // 只在第一次和每 1000 条时提示，避免刷屏。
+    if (accessDropped === 1 || accessDropped % 1000 === 0) {
+      console.error(
+        `[logs] 访问日志队列已满（上限 ${ACCESS_QUEUE_LIMIT}），累计丢弃 ${accessDropped} 条`
+      );
+    }
+    return;
   }
+  // 入队前完成归一化与截断，队列里只留最终要写库的原始值。
+  accessQueue.push([
+    createdAt,
+    truncate(kind, 24),
+    truncate(targetType, 24),
+    targetId(id),
+    truncate(targetName, 200),
+    truncate(slug, 120),
+    truncate(variant, 80),
+    truncate(method, 12),
+    truncate(path, 500),
+    nonNegInt(status),
+    nonNegInt(bytes),
+    nonNegInt(durationMs),
+    truncate(ip, 80),
+    truncate(userAgent, 300),
+    truncate(model, 120),
+    truncate(upstreamModel, 120),
+    nonNegInt(inputTokens),
+    nonNegInt(outputTokens),
+    isStream ? 1 : 0,
+    nonNegInt(firstByteMs),
+    safeDetail(detail),
+  ]);
+  scheduleAccessFlush();
 }
 
 export function recordAuditLog({
@@ -314,6 +393,8 @@ function bucketExpression(range, tzMinutes = 0) {
 }
 
 export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzMinutes = 0 } = {}) {
+  // 查询前先落库，保证刚完成的请求在统计里立即可见。
+  flushAccessLogs();
   const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
   const tz = normalizeTzMinutes(tzMinutes);
   const buckets = buildBuckets(range, now, tz);
@@ -469,6 +550,102 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       avgFirstByteMs: Math.round(Number(row.avg_first_byte_ms) || 0),
       streamRequests: Number(row.stream_requests) || 0,
     }));
+  const aiSeriesRows = db
+    .prepare(
+      `SELECT ${bucketExpr} AS bucket,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens
+         FROM access_logs
+        WHERE created_at >= ? AND kind = 'ai'
+        GROUP BY bucket`
+    )
+    .all(since);
+  const aiByBucket = new Map(aiSeriesRows.map((row) => [row.bucket, row]));
+  /*
+   * AI Token 消耗趋势（1.13.1）：与上方图表同一窗口、同一时区分桶，口径与
+   * aiTotals 一致——排除 count_tokens 行，只统计上游实际消耗的输入/输出 token。
+   * total 是输入 + 输出合计，前端据此画柱高，明细表再拆分输入/输出。
+   */
+  const aiSeries = buckets.map((bucket) => {
+    const row = aiByBucket.get(bucket.key);
+    const input = Number(row?.input_tokens) || 0;
+    const output = Number(row?.output_tokens) || 0;
+    return {
+      bucket: bucket.key,
+      label: bucket.label,
+      input,
+      output,
+      total: input + output,
+    };
+  });
+  /*
+   * AI 模型可用性（1.13.1）：对标 new-api 的渠道可用率，窗口与图表一致
+   * （默认 24h）。口径：
+   * - 成功：2xx 且无流式中途 error 帧；
+   * - 失败（计入分母）：>=500 / 429 / 上游 400·422（detail.error 存在；
+   *   本地校验 400 不带该键）/ 流式中途 error 帧（detail.stream_error=true，
+   *   与状态码无关——流式响应头 200 之后再出错同样计失败）；
+   * - 其余（本地 4xx、401/403/404、499 断开、status=0）反映客户端行为，
+   *   不计入分母。
+   * detail 为 TEXT NOT NULL DEFAULT '{}'，json_valid 守卫历史脏值。
+   */
+  const okExpr = `(status >= 200 AND status < 300 AND COALESCE(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.stream_error') END, 0) = 0)`;
+  const failExpr = `(status >= 500 OR status = 429
+      OR (status IN (400, 422) AND json_valid(detail) AND json_extract(detail, '$.error') IS NOT NULL)
+      OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
+  const availabilityRows = db
+    .prepare(
+      `SELECT model,
+              COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN ${okExpr} THEN 1 ELSE 0 END), 0) AS ok,
+              COALESCE(SUM(CASE WHEN ${failExpr} THEN 1 ELSE 0 END), 0) AS fail
+         FROM access_logs
+        WHERE created_at >= ? AND kind = 'ai'
+        GROUP BY model
+        ORDER BY requests DESC, model
+        LIMIT 12`
+    )
+    .all(since);
+  const availabilityBucketRows = db
+    .prepare(
+      `SELECT model, ${bucketExpr} AS bucket,
+              COALESCE(SUM(CASE WHEN ${okExpr} THEN 1 ELSE 0 END), 0) AS ok,
+              COALESCE(SUM(CASE WHEN ${failExpr} THEN 1 ELSE 0 END), 0) AS fail
+         FROM access_logs
+        WHERE created_at >= ? AND kind = 'ai'
+        GROUP BY model, bucket`
+    )
+    .all(since);
+  const availabilityByModel = new Map();
+  for (const row of availabilityBucketRows) {
+    if (!availabilityByModel.has(row.model)) availabilityByModel.set(row.model, new Map());
+    availabilityByModel.get(row.model).set(row.bucket, {
+      ok: Number(row.ok) || 0,
+      fail: Number(row.fail) || 0,
+    });
+  }
+  const availability = {
+    buckets: buckets.map((bucket) => bucket.key),
+    labels: buckets.map((bucket) => bucket.label),
+    models: availabilityRows.map((row) => {
+      const ok = Number(row.ok) || 0;
+      const fail = Number(row.fail) || 0;
+      const attempted = ok + fail;
+      const byBucket = availabilityByModel.get(row.model) || new Map();
+      return {
+        model: row.model || '',
+        requests: Number(row.requests) || 0,
+        ok,
+        fail,
+        attempted,
+        availability: attempted ? ok / attempted : null,
+        buckets: buckets.map((bucket) => {
+          const cell = byBucket.get(bucket.key);
+          return { ok: cell?.ok || 0, fail: cell?.fail || 0 };
+        }),
+      };
+    }),
+  };
   const aiRequests = Number(aiTotals?.requests) || 0;
   const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
   const ai = {
@@ -483,6 +660,8 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
     avgFirstByteMs: Math.round(Number(aiTotals?.avg_first_byte_ms) || 0),
     models: aiModels,
+    series: aiSeries,
+    availability,
   };
 
   return {
@@ -560,6 +739,8 @@ export function listAccessLogs({
   stream = '',
   now = Date.now(),
 } = {}) {
+  // 分页查询前先落库：刚结束的请求要能出现在第一页。
+  flushAccessLogs();
   const filters = accessFilters({ range, kind, status, q, model, stream, now });
   const size = Math.min(100, Math.max(10, Number(pageSize) || 50));
   const total = Number(
@@ -690,6 +871,8 @@ export function listAuditLogs({
 }
 
 export function pruneLogs(now = Date.now()) {
+  // 先写掉队列里的记录再按保留期清理，避免旧时间戳的记录在清理后才落库。
+  flushAccessLogs();
   // 访问日志保留期可在设置页调整（7-365 天，默认 90）；操作日志固定 365 天。
   const accessDays = readLogRetentionDays();
   const accessCutoff = new Date(now - accessDays * 24 * 60 * 60 * 1000).toISOString();

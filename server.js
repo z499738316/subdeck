@@ -105,10 +105,12 @@ import {
   sendOpenAiError,
   setGatewayRequestId,
   testAiUpstream,
+  validateAnthropicVersionHeader,
 } from './src/ai-gateway.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
+  flushAccessLogs,
   getTrafficStats,
   listAccessLogs,
   listAuditLogs,
@@ -120,7 +122,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.13.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -1551,6 +1553,11 @@ async function handleAiGateway(req, res, pathname, query) {
       });
       return true;
     }
+    const versionError = validateAnthropicVersionHeader(req.headers['anthropic-version']);
+    if (versionError) {
+      sendAnthropicError(res, 400, versionError, AI_CORS_HEADERS);
+      return true;
+    }
     let body;
     try {
       body = await readJson(req, AI_BODY_LIMIT);
@@ -1789,6 +1796,28 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
+    // 0. 探活：无需鉴权，供容器编排与反向代理区分「进程存活」和「鉴权失败」。
+    if (pathname === '/health') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, {
+          allow: 'GET, HEAD',
+          'content-type': 'text/plain; charset=utf-8',
+        });
+        res.end('Method Not Allowed');
+        return;
+      }
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      res.end(
+        req.method === 'HEAD'
+          ? undefined
+          : JSON.stringify({ status: 'ok', version: VERSION })
+      );
+      return;
+    }
+
     // 1. 工作台固定在同源 /deck 下：登录页、面板静态文件与 API。
     if (isDeckPath(pathname)) {
       const deckPath = pathname === '/deck' ? '/index.html' : pathname.slice('/deck'.length);
@@ -1881,12 +1910,21 @@ async function main() {
 
   const shutdown = () => {
     console.log('\n[server] 正在关闭…');
-    const force = setTimeout(() => {
+    // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
+    const closeDb = () => {
+      try {
+        flushAccessLogs();
+      } catch (err) {
+        console.error('[server] 关闭前写入访问日志失败:', err.message);
+      }
       try {
         db.close();
       } catch {
         /* ignore */
       }
+    };
+    const force = setTimeout(() => {
+      closeDb();
       process.exit(0);
     }, 5000);
     force.unref();
@@ -1899,11 +1937,7 @@ async function main() {
       .catch(() => {})
       .finally(() => {
         clearTimeout(force);
-        try {
-          db.close();
-        } catch {
-          /* ignore */
-        }
+        closeDb();
         process.exit(0);
       });
   };

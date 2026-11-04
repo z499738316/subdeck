@@ -5273,6 +5273,40 @@ html.ai-open body {
   text-align: right;
 }
 
+/* ------------------------ AI 消耗卡片内的 Token 趋势（1.13.1） ------------------------ */
+
+.logs-subchart {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.logs-subchart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.logs-subchart-head h3 {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.logs-subchart-head p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.logs-subchart + .logs-table-wrap {
+  margin-top: 16px;
+}
+
 /* ---------------------------------- 拆分卡片 ------------------------------ */
 
 .logs-two-col {
@@ -5806,6 +5840,11 @@ html.ai-open body {
     gap: 6px;
   }
 
+  .logs-subchart-head {
+    flex-direction: column;
+    gap: 6px;
+  }
+
   .viz-total {
     padding-top: 0;
   }
@@ -5940,6 +5979,64 @@ html.ai-open body {
 .ai-tokens-split .out {
   color: var(--muted);
   font-size: 11.5px;
+}
+
+/* 模型可用性（1.13.1）：可用率着色与时间线格子。 */
+.avail-rate {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.avail-rate.good {
+  color: var(--success);
+}
+
+.avail-rate.warn {
+  color: var(--warn);
+}
+
+.avail-rate.bad {
+  color: var(--danger);
+}
+
+.avail-count-ok {
+  color: var(--success);
+}
+
+.avail-count-fail {
+  color: var(--danger);
+}
+
+.avail-strip {
+  display: flex;
+  gap: 2px;
+  align-items: stretch;
+  height: 20px;
+  min-width: 180px;
+}
+
+.avail-cell {
+  flex: 1 1 0;
+  min-width: 3px;
+  border-radius: 3px;
+}
+
+.avail-cell.ok {
+  background: var(--success);
+  opacity: 0.85;
+}
+
+.avail-cell.warn {
+  background: var(--warn);
+}
+
+.avail-cell.bad {
+  background: var(--danger);
+}
+
+.avail-cell.empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 /* 「只看流式」开关，与筛选下拉同行。 */
