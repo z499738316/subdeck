@@ -519,7 +519,7 @@ export function validateAnthropicMessagesBody(body, { requireMaxTokens = true } 
   if (typeof body.model !== 'string' || !body.model.trim()) {
     return 'model 必须是非空字符串';
   }
-  for (const message of body.messages) {
+  for (const [index, message] of body.messages.entries()) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
       return 'messages 中的每一项都必须是对象';
     }
@@ -528,9 +528,12 @@ export function validateAnthropicMessagesBody(body, { requireMaxTokens = true } 
       message.role !== 'assistant' &&
       message.role !== 'system'
     ) {
-      // Claude Opus 5 / Sonnet 5.5 等模型支持对话中段的 system 消息；
-      // 位置限制交给上游判断，网关只拦完全未知的 role。
       return 'messages 的 role 只能是 user、assistant 或 system';
+    }
+    // 官方协议只允许 system 出现在顶层参数或对话中段；首条 system 没有对应的
+    // 上游语义，部分中转会把它当普通消息甚至渲染出模板残片，必须在入站拦下。
+    if (index === 0 && message.role === 'system') {
+      return 'messages 的首条消息不能是 system，请改用顶层 system 字段';
     }
     if (typeof message.content !== 'string' && !Array.isArray(message.content)) {
       return '每条消息都必须包含 content 字符串或内容块数组';
@@ -2296,11 +2299,14 @@ function buildCountTokensBody(body, ai) {
   return { body: next, injected: next !== upstreamBody };
 }
 
-function sendCountTokensResult(res, inputTokens) {
-  res.writeHead(200, {
+function sendCountTokensResult(res, inputTokens, { estimated = false } = {}) {
+  const headers = {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
-  });
+  };
+  // 回退到本地字符估算时显式标记，便于客户端和日志区分精确计数与估算值。
+  if (estimated) headers['x-subdeck-token-estimate'] = '1';
+  res.writeHead(200, headers);
   res.end(JSON.stringify({ input_tokens: inputTokens }));
 }
 
@@ -2425,7 +2431,7 @@ export async function handleCountTokensRequest({
   // （避免虚增 token 总量），只标 no_usage_from_upstream=true。
   metrics.noUsageFromUpstream = true;
   reportUsage(onUsage, metrics, { model: '' });
-  sendCountTokensResult(res, estimateAnthropicTokens(body));
+  sendCountTokensResult(res, estimateAnthropicTokens(body), { estimated: true });
 }
 
 /**

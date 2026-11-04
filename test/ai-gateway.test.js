@@ -471,6 +471,14 @@ test('validateAnthropicMessagesBody 校验最小 Anthropic 请求结构', () => 
     }),
     /role/
   );
+  // system 只能在顶层或对话中段，作为首条消息必须拒绝，避免上游错误渲染。
+  assert.match(
+    validateAnthropicMessagesBody({
+      ...base,
+      messages: [{ role: 'system', content: '系统提示' }],
+    }),
+    /首条消息不能是 system/
+  );
   assert.match(
     validateAnthropicMessagesBody({ ...base, messages: [{ role: 'user' }] }),
     /content/
@@ -1391,6 +1399,7 @@ test('count_tokens 优先转发 Anthropic 上游并校验返回值', async () =>
   });
   assert.equal(res.statusCode, 200);
   assert.equal(JSON.parse(res.body).input_tokens, 231);
+  assert.equal(res.headers['x-subdeck-token-estimate'], undefined);
   assert.match(captured.url, /\/v1\/messages\/count_tokens$/);
   assert.equal(captured.body.model, resource.ai.model);
   assert.equal(captured.body.max_tokens, undefined);
@@ -1452,6 +1461,7 @@ test('count_tokens 跳过 OpenAI 上游，并记住不支持的上游', async ()
   });
   assert.equal(openaiRes.statusCode, 200);
   assert.equal(JSON.parse(openaiRes.body).input_tokens, estimateAnthropicTokens(body));
+  assert.equal(openaiRes.headers['x-subdeck-token-estimate'], '1');
   assert.equal(calls, 0);
 
   const anthropic = addAiResource();
@@ -1464,6 +1474,7 @@ test('count_tokens 跳过 OpenAI 上游，并记住不支持的上游', async ()
   await handleCountTokensRequest({ res: first, aggregate, body, clientHeaders: {} });
   assert.equal(first.statusCode, 200);
   assert.equal(JSON.parse(first.body).input_tokens, estimateAnthropicTokens(body));
+  assert.equal(first.headers['x-subdeck-token-estimate'], '1');
   assert.equal(calls, 1);
 
   const second = mockResponse();
