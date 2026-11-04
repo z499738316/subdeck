@@ -263,6 +263,15 @@ function aiEndpointShortList(ai) {
     .join(' / ');
 }
 
+/** 卡片右上角徽标只展示前两个类型，其余折叠成 +N，避免撑出卡片。 */
+function aiEndpointBadgeText(ai, max = 2) {
+  const types = aiEndpointTypesOf(ai).map(
+    (type) => aiEndpointUiInfo(type)?.short || type
+  );
+  if (types.length <= max) return types.join(' / ');
+  return `${types.slice(0, max).join(' / ')} +${types.length - max}`;
+}
+
 const AI_STRATEGY_UI = {
   random: '随机切换',
   round_robin: '轮询',
@@ -344,7 +353,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.16.0';
+let version = '1.16.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -503,7 +512,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.16.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.16.1' };
   }
   version = state.me.version || version;
 
@@ -1105,7 +1114,7 @@ function cardHtml(resource) {
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
         ${
           isAi
-            ? `<span class="mini-badge ai-protocol-badge">${escapeHtml(aiEndpointShortList(ai))}</span>`
+            ? `<span class="mini-badge ai-protocol-badge" title="${escapeHtml(aiEndpointShortList(ai))}"><span class="ai-protocol-badge-text">${escapeHtml(aiEndpointBadgeText(ai))}</span></span>`
             : `<button type="button" class="icon-btn card-copy" data-copy-link="${resource.id}" title="复制公开链接" aria-label="复制公开链接">${icon('link', 15)}</button>`
         }
       </div>
@@ -3062,8 +3071,11 @@ async function renderAiModelEditor(page, initialResource) {
               <span>端点类型与配置</span>
               <div class="ai-endpoint-list" id="ai-endpoint-list"></div>
               <datalist id="ai-endpoint-type-list">${aiEndpointTypeListHtml()}</datalist>
-              <button type="button" class="btn ghost ai-endpoint-add" id="ai-endpoint-add">${icon('plus', 14)}添加端点</button>
-              <small>类型名与 new-api 一致：openai / openai-response / openai-response-compact / anthropic，也可填写自定义类型；自定义类型的协议由 path 判断。每个端点用 JSON 配置 path 与 method，path 可带或不带开头的 /。DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}，接口地址填 https://api.deepseek.com。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。</small>
+              <details class="ai-endpoint-add" id="ai-endpoint-add">
+                <summary class="btn ghost" id="ai-endpoint-add-summary">${icon('plus', 14)}添加端点</summary>
+                <div class="ai-endpoint-add-menu" id="ai-endpoint-add-menu" role="menu"></div>
+              </details>
+              <small>添加时可选择四个内置类型，也可随时选择「自定义类型」输入任意名称；自定义类型的协议由 path 判断。每个端点用 JSON 配置 path 与 method，path 可带或不带开头的 /。DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}，接口地址填 https://api.deepseek.com。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。</small>
             </div>
             <label class="field">
               <span>接口地址</span>
@@ -3145,6 +3157,8 @@ async function renderAiModelEditor(page, initialResource) {
   const modelInput = page.querySelector('#ai-model');
   const endpointListEl = page.querySelector('#ai-endpoint-list');
   const endpointAddBtn = page.querySelector('#ai-endpoint-add');
+  const endpointAddSummary = page.querySelector('#ai-endpoint-add-summary');
+  const endpointAddMenuEl = page.querySelector('#ai-endpoint-add-menu');
   const baseUrlInput = page.querySelector('#ai-base-url');
   const baseHint = page.querySelector('#ai-base-hint');
   const noAuthInput = page.querySelector('#ai-no-auth');
@@ -3264,11 +3278,34 @@ async function renderAiModelEditor(page, initialResource) {
     syncEndpointRowError(row);
   };
 
+  // 内置类型可直接点选，自定义类型始终可选，不必先补齐四个内置类型。
+  const renderAddMenu = () => {
+    const used = new Set(
+      endpoints.map((item) => canonicalAiEndpointType(item.type).toLowerCase())
+    );
+    endpointAddMenuEl.innerHTML =
+      AI_ENDPOINT_TYPE_NAMES.map((type) => {
+        const info = AI_ENDPOINT_UI[type];
+        const taken = used.has(type);
+        return `<button type="button" class="ai-endpoint-add-option" role="menuitem" data-add-endpoint-type="${type}" ${
+          taken ? 'disabled' : ''
+        }>
+          <span>${escapeHtml(info.label)}</span>
+          <small>${taken ? '已添加' : escapeHtml(type)}</small>
+        </button>`;
+      }).join('') +
+      `<button type="button" class="ai-endpoint-add-option ai-endpoint-add-custom" role="menuitem" data-add-endpoint-custom>
+        <span>自定义类型…</span>
+        <small>手动输入类型名称</small>
+      </button>`;
+  };
+
   // 重复类型是行与行之间的关系，修改任意一行的类型后要刷新全部行。
   const refreshAllEndpointErrors = () => {
     endpointListEl.querySelectorAll('[data-endpoint-index]').forEach((row) => {
       refreshEndpointErrors(row, Number(row.dataset.endpointIndex));
     });
+    renderAddMenu();
   };
 
   const renderEndpoints = () => {
@@ -3292,7 +3329,9 @@ async function renderAiModelEditor(page, initialResource) {
         </div>`
       )
       .join('');
-    endpointAddBtn.disabled = endpoints.length >= AI_ENDPOINT_MAX;
+    const full = endpoints.length >= AI_ENDPOINT_MAX;
+    endpointAddSummary.setAttribute('aria-disabled', full ? 'true' : 'false');
+    endpointAddBtn.classList.toggle('is-full', full);
     syncBaseHint();
     refreshAllEndpointErrors();
   };
@@ -3437,22 +3476,33 @@ async function renderAiModelEditor(page, initialResource) {
     renderEndpoints();
     updateSaveUi();
   });
-  endpointAddBtn.addEventListener('click', () => {
+  const appendEndpoint = (type) => {
     if (endpoints.length >= AI_ENDPOINT_MAX) return;
-    const used = new Set(
-      endpoints.map((item) => canonicalAiEndpointType(item.type).toLowerCase())
+    endpoints.push(
+      type
+        ? endpointDefaults(type)
+        : { type: '', path: '', method: 'POST', configText: '', lastAppliedType: null }
     );
-    let nextType = AI_ENDPOINT_TYPE_NAMES.find((type) => !used.has(type));
-    if (!nextType) {
-      let n = 1;
-      while (used.has(`custom-${n}`)) n += 1;
-      nextType = `custom-${n}`;
-    }
-    endpoints.push(endpointDefaults(nextType));
+    endpointAddBtn.open = false;
     renderEndpoints();
     updateSaveUi();
     const rows = endpointListEl.querySelectorAll('[data-endpoint-index]');
-    rows[rows.length - 1]?.querySelector('[data-endpoint-type]')?.focus();
+    const typeInput = rows[rows.length - 1]?.querySelector('[data-endpoint-type]');
+    typeInput?.focus();
+    if (!type) typeInput?.select();
+  };
+
+  endpointAddBtn.addEventListener('toggle', () => {
+    if (endpointAddBtn.open && endpoints.length >= AI_ENDPOINT_MAX) {
+      endpointAddBtn.open = false;
+    }
+  });
+  endpointAddMenuEl.addEventListener('click', (event) => {
+    const option = event.target.closest(
+      '[data-add-endpoint-type], [data-add-endpoint-custom]'
+    );
+    if (!option || option.disabled) return;
+    appendEndpoint(option.dataset.addEndpointType || '');
   });
 
   noAuthInput.addEventListener('change', () => {
