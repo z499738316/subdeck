@@ -29,7 +29,9 @@ import {
   parseLegadoRuleDocument,
   stringifyLegadoRules,
 } from './legado-rules.js';
+import { analyzeProxyRules, normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
+  collectTvboxWarnings,
   isBlockedHostname,
   isPrivateIp,
   normalizeTvboxMultiRepoUrls,
@@ -466,10 +468,22 @@ export function normalizeResourceInput(input, existing = null) {
 
   if (!KINDS.includes(kind)) errors.push('未知的资源类型');
 
-  let behavior = String(input.behavior ?? existing?.behavior ?? 'classical');
+  const rawBehavior = String(input.behavior ?? existing?.behavior ?? 'classical');
+  let behavior = rawBehavior;
   if (!BEHAVIORS.includes(behavior)) behavior = 'classical';
-  let format = String(input.format ?? existing?.format ?? 'text');
+  const rawFormat = String(input.format ?? existing?.format ?? 'text');
+  let format = rawFormat;
   if (!FORMATS.includes(format)) format = 'text';
+  // 规则行为/输出格式是枚举值；以前静默回退会让客户端拿到与预期不同的格式。
+  // 只对代理规则提示（Legado 规则固定为 classical / text，属有意归一化）。
+  if (kind === 'rules' && ruleType === RULE_TYPE_PROXY) {
+    if (!BEHAVIORS.includes(rawBehavior)) {
+      warnings.push(`未知的规则 behavior「${rawBehavior}」，已使用 classical`);
+    }
+    if (!FORMATS.includes(rawFormat)) {
+      warnings.push(`未知的规则输出格式「${rawFormat}」，已使用 text`);
+    }
+  }
 
   let interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
   const description = String(input.description ?? existing?.description ?? '').slice(0, 500);
@@ -529,10 +543,6 @@ export function normalizeResourceInput(input, existing = null) {
       }
     }
   }
-  if (kind !== 'ai_model' && content.length > 4 * 1024 * 1024) {
-    errors.push('内容不能超过 4 MB');
-  }
-
   if (kind === 'tvbox_json' && content.trim()) {
     let parsed = null;
     let needsNormalize = false;
@@ -578,17 +588,7 @@ export function normalizeResourceInput(input, existing = null) {
         if (!parsed.sites && !parsed.lives) {
           warnings.push('配置中既没有 sites 也没有 lives，TVBox 客户端可能无法加载任何内容');
         }
-        if (Array.isArray(parsed.sites)) {
-          parsed.sites.forEach((site, i) => {
-            if (!site || typeof site !== 'object') {
-              warnings.push(`sites[${i}] 不是对象`);
-              return;
-            }
-            if (!site.name) warnings.push(`sites[${i}] 缺少 name`);
-            if (!site.api) warnings.push(`sites[${i}] 缺少 api`);
-            if (!site.key) warnings.push(`sites[${i}] 缺少 key`);
-          });
-        }
+        collectTvboxWarnings(parsed, `TVBox 配置「${name || '未命名'}」`, warnings);
         if (sourceUrl) {
           /*
            * 配置被重新托管后，客户端会以 Sub-Deck 地址解析相对路径，
@@ -657,20 +657,24 @@ export function normalizeResourceInput(input, existing = null) {
   }
 
   if (kind === 'rules' && ruleType === RULE_TYPE_PROXY) {
-    const lines = splitLines(content);
-    const ruleLines = lines.filter((line) => {
-      const t = line.trim();
-      return t && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith(';');
-    });
-    if (behavior === 'classical') {
-      const suspicious = ruleLines.filter((line) => !line.includes(','));
-      if (suspicious.length > 0) {
-        warnings.push(`有 ${suspicious.length} 行不是完整的 classical 规则（缺少英文逗号）`);
-      }
+    // 第三方 rule-provider 常直接给 YAML payload。编辑器统一保存逐行内容，
+    // 输出时再按 format 生成 text / YAML，避免公开内容被二次包裹成非法 YAML。
+    const yamlResult = normalizeRuleProviderYaml(content);
+    if (yamlResult.converted) {
+      content = yamlResult.content;
+      warnings.push(`已将 YAML 规则集转换为逐行格式（${yamlResult.rules} 条规则）`);
+    } else if (yamlResult.detected) {
+      warnings.push('检测到 YAML 规则集，但没有解析出规则，请检查 payload / rules 列表');
     }
-    if (format === 'yaml' && content.trimStart().startsWith('payload:')) {
-      warnings.push('内容看起来已是 YAML payload；规则集内容应逐行填写，由系统转换输出');
-    }
+    const analysis = analyzeProxyRules(content, { behavior, format });
+    errors.push(...analysis.errors);
+    warnings.push(...analysis.warnings);
+  }
+
+  // 限制的是最终保存 / 发布的内容：YAML 规则集在归一化后可能明显变小，
+  // 因此不能按原始输入长度提前拒绝。
+  if (kind !== 'ai_model' && Buffer.byteLength(content, 'utf8') > 4 * 1024 * 1024) {
+    errors.push('内容不能超过 4 MB');
   }
 
   return {
@@ -803,8 +807,12 @@ export function renderPublicContent(resource) {
   }
 
   if (resource.kind === 'rules') {
+    // 兼容升级前保存的 YAML rule-provider：发布时也做一次转换，
+    // 避免旧资源在 format=yaml 时被二次包裹成非法内容。
+    const yaml = normalizeRuleProviderYaml(resource.content);
+    const source = yaml.converted ? yaml.content : resource.content;
     if (resource.format === 'yaml') {
-      const rules = splitLines(resource.content)
+      const rules = splitLines(source)
         .filter(isRuleLine)
         .map((line) => line.trim());
       const body = rules.map((line) => `  - ${JSON.stringify(line)}`).join('\n');
@@ -813,7 +821,7 @@ export function renderPublicContent(resource) {
         contentType: 'text/yaml; charset=utf-8',
       };
     }
-    let text = String(resource.content).replace(/\r\n?/g, '\n');
+    let text = String(source).replace(/\r\n?/g, '\n');
     if (text && !text.endsWith('\n')) text += '\n';
     return { body: text, contentType: 'text/plain; charset=utf-8' };
   }

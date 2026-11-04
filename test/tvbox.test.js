@@ -9,6 +9,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tvbox-test-'));
 process.env.DATA_DIR = dataDir;
 
 const {
+  collectTvboxWarnings,
   decodeTvboxPayload,
   normalizeTvboxSpec,
   parseTvboxJson,
@@ -627,4 +628,49 @@ test('TVBox 多仓资源没有可用单资源地址时拒绝保存', () => {
   });
 
   assert.match(result.errors.join('\n'), /没有可用的单资源地址/);
+});
+
+test('TVBox 单仓会汇总站点、直播源和解析器的字段问题', () => {
+  const warnings = collectTvboxWarnings(
+    {
+      sites: [
+        { key: 'a', name: 'A', api: 'https://a.example/api' },
+        { key: 'a', name: '', api: '' },
+        { key: 'b', name: 'B', api: 'https://b.example/api', type: '3', ext: [] },
+        { name: '无 key', api: 'https://c.example/api' },
+        'not-an-object',
+      ],
+      lives: [
+        { name: '', urls: [{ url: 123 }, 5] },
+      ],
+      parses: [{ name: '', type: {}, url: '' }],
+    },
+    '测试配置'
+  );
+  const text = warnings.join('\n');
+  assert.match(text, /有 1 个站点不是对象/);
+  assert.match(text, /缺少 key/);
+  assert.match(text, /站点 key 重复/);
+  assert.match(text, /缺少 name/);
+  assert.match(text, /缺少 api/);
+  assert.match(text, /站点字段类型不符合预期/);
+  assert.match(text, /直播源字段类型不符合预期/);
+  assert.match(text, /解析器缺少 name \/ url/);
+  assert.match(text, /解析器字段类型不符合预期/);
+});
+
+test('TVBox 单仓保存时复用同一套结构警告', () => {
+  const result = normalizeResourceInput({
+    name: '警告源',
+    slug: 'warning-source',
+    kind: 'tvbox_json',
+    content: JSON.stringify({
+      sites: [{ key: 'same', name: 'A', api: 'https://a.example/api' }],
+      lives: [{ name: '直播', url: 'https://live.example/list.txt' }],
+      duplicate: true,
+    }),
+    enabled: true,
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, []);
 });

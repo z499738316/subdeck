@@ -44,6 +44,9 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
         const result = await importResourceFromUrl({
           url: resource.sourceUrl,
           kind: resource.kind,
+          // Legado 规则必须按资源的真实子类型解析，否则会被当成代理规则
+          // 原样写入，导致 ID 重复、旧字段名等问题重新进入资源库。
+          ruleType: resource.ruleType,
         });
         if (Buffer.byteLength(result.content, 'utf8') > CONTENT_LIMIT) {
           throw new Error('同步内容超过 4 MB，已保留旧版本');

@@ -123,6 +123,7 @@ import {
   validateAnthropicVersionHeader,
 } from './src/ai-gateway.js';
 import { importResourceFromUrl } from './src/resource-import.js';
+import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
   flushAccessLogs,
@@ -138,7 +139,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.20.0';
+const VERSION = '1.20.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -452,6 +453,11 @@ async function handleListResources(req, res) {
     return serializeResource(resource, { includeContent: false });
   });
   sendJson(res, 200, { items });
+}
+
+async function handleValidateResources(req, res) {
+  const resources = listResourceRows().map((row) => rowToResource(row));
+  sendJson(res, 200, auditResources(resources));
 }
 
 async function handleGetResource(req, res, { params }) {
@@ -1047,6 +1053,7 @@ const apiRoutes = [
   { method: 'POST', path: '/api/auth/logout', auth: false, handler: handleLogout },
   { method: 'GET', path: '/api/auth/me', auth: false, handler: handleMe },
   { method: 'GET', path: '/api/resources', auth: true, handler: handleListResources },
+  { method: 'GET', path: '/api/resources/validation', auth: true, handler: handleValidateResources },
   { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
   { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
   { method: 'GET', path: /^\/api\/resources\/(\d+)\/ai-key$/, auth: true, handler: handleRevealResourceAiKey },

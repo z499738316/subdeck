@@ -484,7 +484,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.20.0';
+let version = '1.20.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -816,7 +816,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.20.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.20.1' };
   }
   version = state.me.version || version;
 
@@ -2860,6 +2860,7 @@ async function renderEditor(page, id) {
       let missingName = 0;
       let invalidItems = 0;
       const requiredField = ruleType === 'replace' ? 'pattern' : 'rule';
+      const requiredLabel = ruleType === 'replace' ? 'pattern' : 'rule / chapterRule';
       try {
         const parsed = JSON.parse(content || '[]');
         let list = null;
@@ -2874,7 +2875,9 @@ async function renderEditor(page, id) {
           if (wrapper) list = parsed[wrapper];
           else if (
             typeof parsed[requiredField] === 'string' ||
-            (ruleType === 'replace' && typeof parsed.regex === 'string')
+            (ruleType === 'replace' && typeof parsed.regex === 'string') ||
+            (ruleType === 'toc' && typeof parsed.chapterRule === 'string') ||
+            (ruleType === 'toc' && typeof parsed.volumeRule === 'string')
           ) {
             list = [parsed];
           }
@@ -2888,15 +2891,21 @@ async function renderEditor(page, id) {
               continue;
             }
             // 与后端保持一致：replace 兼容旧字段 regex，scope / isRegex 等使用默认值。
+            const volumeRule = String(item.volumeRule || '').trim();
             const required =
               ruleType === 'replace'
-                ? String(item.pattern ?? item.regex ?? '').trim()
-                : typeof item.rule === 'string'
-                  ? item.rule.trim()
-                  : '';
+                ? String(item.pattern || item.regex || '').trim()
+                : String(item.chapterRule || item.rule || '').trim();
             if (!required) {
-              invalidItems += 1;
-              continue;
+              // 与后端一致：目录规则允许只有 volumeRule；两者都为空的停用条目跳过。
+              if (ruleType === 'toc' && volumeRule) {
+                // 保留卷规则。
+              } else if (ruleType === 'toc' && item.enable === false) {
+                continue;
+              } else {
+                invalidItems += 1;
+                continue;
+              }
             }
             if (typeof item.name !== 'string' || !item.name.trim()) missingName += 1;
             const key =
@@ -2912,9 +2921,9 @@ async function renderEditor(page, id) {
                       ? item.isRegex
                       : typeof item.isregex === 'boolean'
                         ? item.isregex
-                        : true,
+                        : Boolean(String(item.pattern || '').trim()),
                   ])
-                : required;
+                : JSON.stringify([required, volumeRule]);
             if (seen.has(key)) {
               duplicates += 1;
               continue;
@@ -2929,7 +2938,7 @@ async function renderEditor(page, id) {
       entries = count;
       const extras = [
         duplicates ? `${duplicates} 个重复` : '',
-        invalidItems ? `${invalidItems} 条缺 ${requiredField}` : '',
+        invalidItems ? `${invalidItems} 条缺 ${requiredLabel}` : '',
         missingName ? `${missingName} 个缺名称` : '',
       ].filter(Boolean);
       text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${count} 条${RULE_TYPE_UI[ruleType].short}${
@@ -6875,7 +6884,7 @@ async function renderSettings(page) {
       <header class="page-head settings-head">
         <div class="page-title">
           <h1>设置</h1>
-          <p>管理 AI 助手、公开地址、订阅引擎与账号安全。</p>
+          <p>管理 AI 助手、公开地址、订阅引擎、资源校验与账号安全。</p>
         </div>
         <span class="settings-head-badge">${icon('lock', 13)}本地部署</span>
       </header>
@@ -7024,6 +7033,24 @@ async function renderSettings(page) {
           </div>
           <div class="panel-body engine-body" id="engine-body" aria-live="polite">
             ${engineStatusView(null, '', true).body}
+          </div>
+        </section>
+
+        <section class="panel wide">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('check', 18)}</div>
+            <div class="panel-heading">
+              <h2>资源格式校验</h2>
+              <p>按当前保存规则重新扫描全部资源；只读，不修改任何内容。</p>
+            </div>
+            <span class="status-pill pending" id="validation-pill">未检查</span>
+          </div>
+          <div class="panel-body">
+            <p class="field-hint">检查旧版本保存的资源是否仍符合当前规则。结果只显示资源名称与问题，不包含内容、来源链接或密钥。</p>
+            <div class="panel-actions">
+              <button type="button" class="btn ghost" id="run-validation">${icon('check', 15)}校验全部资源</button>
+            </div>
+            <div id="validation-result" class="validation-result" aria-live="polite"></div>
           </div>
         </section>
 
@@ -7190,6 +7217,100 @@ async function renderSettings(page) {
   });
 
   loadEngineStatus();
+
+  const validationBtn = page.querySelector('#run-validation');
+  const validationPill = page.querySelector('#validation-pill');
+  const validationResult = page.querySelector('#validation-result');
+  const validationKindLabel = (item) => {
+    if (item.kind === 'rules' && item.ruleType) {
+      return (RULE_TYPE_UI[item.ruleType] && RULE_TYPE_UI[item.ruleType].label) || '规则';
+    }
+    return (KIND_UI[item.kind] && KIND_UI[item.kind].label) || item.kind || '未知类型';
+  };
+
+  const renderValidationReport = (data) => {
+    const summary = data.summary || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const errors = Number(summary.errors || 0);
+    const warnings = Number(summary.warnings || 0);
+    if (!summary.resources) {
+      validationPill.textContent = '无资源';
+      validationPill.className = 'status-pill pending';
+      validationResult.innerHTML = '<p class="field-hint">还没有可校验的资源。</p>';
+      return;
+    }
+
+    const hasErrors = errors > 0;
+    validationPill.textContent = hasErrors ? '需修复' : warnings > 0 ? '有警告' : '全部通过';
+    validationPill.className = `status-pill ${hasErrors || warnings ? 'warn' : 'on'}`;
+
+    const stats = `
+      <div class="validation-summary">
+        <span><strong>${summary.resources}</strong> 个资源</span>
+        <span class="ok"><strong>${summary.clean}</strong> 个通过</span>
+        <span class="has-issues"><strong>${summary.withIssues}</strong> 个有问题</span>
+        <span class="${hasErrors ? 'error' : ''}"><strong>${errors}</strong> 个错误</span>
+        <span class="${warnings ? 'warning' : ''}"><strong>${warnings}</strong> 个警告</span>
+      </div>`;
+
+    if (!items.length) {
+      validationResult.innerHTML = `${stats}<p class="validation-empty success-text">${icon('check', 16)}所有资源均通过当前格式校验。</p>`;
+      return;
+    }
+
+    const shown = items.slice(0, 30);
+    const list = shown
+      .map((item) => {
+        const issues = (item.issues || [])
+          .map(
+            (issue) =>
+              `<li class="${issue.level === 'error' ? 'error' : 'warning'}"><b>${issue.level === 'error' ? '错误' : '警告'}</b><span>${escapeHtml(issue.message)}</span></li>`
+          )
+          .join('');
+        return `
+          <details class="validation-item">
+            <summary>
+              <strong>${escapeHtml(item.name || item.slug || `资源 ${item.id}`)}</strong>
+              <span class="validation-kind">${escapeHtml(validationKindLabel(item))}</span>
+              ${item.enabled === false ? '<span class="validation-kind">已停用</span>' : ''}
+              <span class="validation-counts">
+                ${item.errors ? `<em class="error">${item.errors} 错误</em>` : ''}
+                ${item.warnings ? `<em class="warning">${item.warnings} 警告</em>` : ''}
+              </span>
+            </summary>
+            <ul class="validation-issues">${issues}</ul>
+          </details>`;
+      })
+      .join('');
+    const truncated =
+      items.length > shown.length
+        ? `<p class="field-hint">仅显示前 ${shown.length} 项，共 ${items.length} 项有问题；完整结果请调用 GET /api/resources/validation。</p>`
+        : '';
+    validationResult.innerHTML = `${stats}<div class="validation-list">${list}</div>${truncated}`;
+  };
+
+  const runResourceValidation = async () => {
+    if (!validationBtn || validationBtn.disabled) return;
+    validationBtn.disabled = true;
+    validationPill.textContent = '检查中';
+    validationPill.className = 'status-pill pending';
+    validationResult.innerHTML = '<p class="field-hint">正在按当前规则扫描全部资源…</p>';
+    try {
+      const data = await api.validateResources();
+      if (!page.isConnected) return;
+      renderValidationReport(data);
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      if (!page.isConnected) return;
+      validationPill.textContent = '检查失败';
+      validationPill.className = 'status-pill warn';
+      validationResult.innerHTML = `<p class="form-note error-text">${escapeHtml(err.message || '校验失败')}</p>`;
+    } finally {
+      if (validationBtn.isConnected) validationBtn.disabled = false;
+    }
+  };
+
+  validationBtn?.addEventListener('click', runResourceValidation);
 
   const updateAiPill = () => {
     const pill = page.querySelector('#ai-pill');

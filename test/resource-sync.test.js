@@ -133,3 +133,30 @@ test('自动更新配置会归一化并保存', () => {
   assert.equal(created.sourceAutoUpdate, false);
   assert.equal(created.sourceInterval, 300);
 });
+
+test('自动更新 Legado 规则时按真实子类型解析并补齐 ID', async () => {
+  const resource = makeResource({
+    kind: 'rules',
+    ruleType: 'replace',
+    behavior: 'classical',
+    format: 'text',
+    content: '[]\n',
+    sourceUrl: 'https://1.1.1.1/replace.json',
+  });
+  makeDue(resource);
+  globalThis.fetch = async () =>
+    textResponse(
+      JSON.stringify([{ pattern: '广告', replacement: '', name: '净化' }])
+    );
+
+  const stats = await syncDueResources();
+  assert.equal(stats.updated, 1);
+  assert.equal(stats.failed, 0);
+
+  const updated = findResourceById(resource.id);
+  const parsed = JSON.parse(updated.content);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].pattern, '广告');
+  assert.equal(parsed[0].isRegex, true);
+  assert.ok(parsed[0].id >= 9000000000000);
+});

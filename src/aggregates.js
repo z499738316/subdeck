@@ -15,6 +15,7 @@ import {
   normalizeInterval,
   splitLines,
 } from './resources.js';
+import { normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
   aggregateCollectionName,
   ensureAggregateCollection,
@@ -1099,8 +1100,11 @@ export function buildRulesAggregateContent(aggregate) {
     const resourceUpdated = Date.parse(resource.updatedAt || '') || 0;
     if (resourceUpdated > lastModified) lastModified = resourceUpdated;
 
+    // 升级前保存的 YAML rule-provider 可能仍是整段 payload；聚合时先
+    // 转成逐行规则，避免把 payload: 和 "- ..." 当成有效规则行。
+    const yaml = normalizeRuleProviderYaml(resource.content);
     let added = 0;
-    for (const line of splitLines(resource.content)) {
+    for (const line of splitLines(yaml.converted ? yaml.content : resource.content)) {
       if (!isRuleLine(line)) continue;
       const trimmed = line.trim();
       if (seen.has(trimmed)) {

@@ -15,6 +15,29 @@ export const LEGADO_BOOK_SOURCE_CONTENT_TYPE = 'application/json; charset=utf-8'
 
 const WRAPPER_KEYS = ['bookSources', 'sources', 'data', 'items'];
 const BOOK_SOURCE_TYPES = new Set([0, 1, 2, 3]);
+const BOOK_SOURCE_RULE_FIELDS = [
+  'ruleSearch',
+  'ruleExplore',
+  'ruleBookInfo',
+  'ruleToc',
+  'ruleContent',
+];
+const BOOK_SOURCE_CORE_RULE_FIELDS = ['ruleSearch', 'ruleToc', 'ruleContent'];
+const BOOK_SOURCE_STRING_FIELDS = [
+  'bookSourceName',
+  'bookSourceGroup',
+  'bookSourceComment',
+  'exploreUrl',
+  'searchUrl',
+  'loginUrl',
+  'header',
+];
+const BOOK_SOURCE_NUMBER_FIELDS = [
+  'weight',
+  'customOrder',
+  'lastUpdateTime',
+  'respondTime',
+];
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -22,6 +45,32 @@ function isPlainObject(value) {
 
 function sourceKey(item) {
   return typeof item?.bookSourceUrl === 'string' ? item.bookSourceUrl.trim() : '';
+}
+
+function addExample(list, value) {
+  if (list.length < 5 && !list.includes(value)) list.push(value);
+}
+
+function exampleText(list) {
+  return list.length ? `（例如第 ${list.join('、')} 个）` : '';
+}
+
+function isHttpUrl(value) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    Boolean(parsed.hostname)
+  );
+}
+
+/** Legado 的 header 既可以是 JSON 字符串，也可以是 @js: / <js> 脚本。 */
+function isLegadoHeaderExpression(value) {
+  return /^\s*(?:@js\b|<js>)/i.test(value);
 }
 
 /** 从订阅 JSON 中取出书源数组；兼容数组、单个书源和常见包装字段。 */
@@ -68,6 +117,16 @@ export function parseBookSourceDocument(text, label = '书源配置') {
   let duplicates = 0;
   let missingName = 0;
   let invalidTypes = 0;
+  let invalidUrls = 0;
+  let invalidFields = 0;
+  let invalidHeaders = 0;
+  let missingRules = 0;
+  let missingSearch = 0;
+  const invalidUrlExamples = [];
+  const invalidFieldExamples = [];
+  const invalidHeaderExamples = [];
+  const missingRuleExamples = [];
+  const missingSearchExamples = [];
 
   for (const [index, raw] of rawList.slice(0, LEGADO_BOOK_SOURCE_MAX).entries()) {
     if (!isPlainObject(raw)) {
@@ -94,9 +153,37 @@ export function parseBookSourceDocument(text, label = '书源配置') {
     seen.add(url);
 
     const item = url === raw.bookSourceUrl ? raw : { ...raw, bookSourceUrl: url };
+    if (!isHttpUrl(url)) {
+      invalidUrls += 1;
+      addExample(invalidUrlExamples, index + 1);
+    }
+
     const name =
       typeof item.bookSourceName === 'string' ? item.bookSourceName.trim() : '';
     if (!name) missingName += 1;
+
+    for (const field of BOOK_SOURCE_STRING_FIELDS) {
+      const value = item[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        invalidFields += 1;
+        addExample(invalidFieldExamples, index + 1);
+      }
+    }
+    for (const field of BOOK_SOURCE_NUMBER_FIELDS) {
+      const value = item[field];
+      if (value !== undefined && value !== null && typeof value !== 'number') {
+        invalidFields += 1;
+        addExample(invalidFieldExamples, index + 1);
+      }
+    }
+    if (
+      item.enabled !== undefined &&
+      item.enabled !== null &&
+      typeof item.enabled !== 'boolean'
+    ) {
+      invalidFields += 1;
+      addExample(invalidFieldExamples, index + 1);
+    }
 
     if (item.bookSourceType !== undefined && item.bookSourceType !== null) {
       const type = Number(item.bookSourceType);
@@ -104,6 +191,50 @@ export function parseBookSourceDocument(text, label = '书源配置') {
         invalidTypes += 1;
       }
     }
+
+    let hasMissingCoreRule = false;
+    let missingSearchUrl = false;
+    const searchUrl =
+      typeof item.searchUrl === 'string' ? item.searchUrl.trim() : '';
+    for (const field of BOOK_SOURCE_RULE_FIELDS) {
+      const value = item[field];
+      if (value !== undefined && value !== null && !isPlainObject(value)) {
+        invalidFields += 1;
+        addExample(invalidFieldExamples, index + 1);
+        if (BOOK_SOURCE_CORE_RULE_FIELDS.includes(field)) hasMissingCoreRule = true;
+        continue;
+      }
+      if (
+        BOOK_SOURCE_CORE_RULE_FIELDS.includes(field) &&
+        (!isPlainObject(value) || Object.keys(value).length === 0)
+      ) {
+        hasMissingCoreRule = true;
+      }
+    }
+    if (hasMissingCoreRule && item.enabled !== false) {
+      missingRules += 1;
+      addExample(missingRuleExamples, index + 1);
+    }
+    if (!searchUrl || !isPlainObject(item.ruleSearch) || Object.keys(item.ruleSearch).length === 0) {
+      missingSearchUrl = true;
+    }
+    if (missingSearchUrl && item.enabled !== false) {
+      missingSearch += 1;
+      addExample(missingSearchExamples, index + 1);
+    }
+
+    if (typeof item.header === 'string' && item.header.trim()) {
+      const header = item.header.trim();
+      if (!isLegadoHeaderExpression(header)) {
+        try {
+          JSON.parse(header);
+        } catch {
+          invalidHeaders += 1;
+          addExample(invalidHeaderExamples, index + 1);
+        }
+      }
+    }
+
     items.push(item);
   }
 
@@ -120,6 +251,41 @@ export function parseBookSourceDocument(text, label = '书源配置') {
       `有 ${invalidTypes} 个书源的 bookSourceType 不是 0-3（0 文本、1 音频、2 图片、3 网络文件）`
     );
   }
+  if (invalidUrls) {
+    warnings.push(
+      `有 ${invalidUrls} 个书源的 bookSourceUrl 不是合法的 http/https 地址${exampleText(
+        invalidUrlExamples
+      )}`
+    );
+  }
+  if (invalidFields) {
+    warnings.push(
+      `有 ${invalidFields} 处书源字段类型不符合预期（如 enabled 应为布尔、规则字段应为对象）${exampleText(
+        invalidFieldExamples
+      )}`
+    );
+  }
+  if (invalidHeaders) {
+    warnings.push(
+      `有 ${invalidHeaders} 个书源的 header 不是标准 JSON，也不是 Legado 的 @js / <js> 表达式（Legado 可能仍能按宽松模式解析）${exampleText(
+        invalidHeaderExamples
+      )}`
+    );
+  }
+  if (missingRules) {
+    warnings.push(
+      `有 ${missingRules} 个启用中的书源缺少 ruleSearch / ruleToc / ruleContent 对象${exampleText(
+        missingRuleExamples
+      )}`
+    );
+  }
+  if (missingSearch) {
+    warnings.push(
+      `有 ${missingSearch} 个启用中的书源缺少完整搜索配置（searchUrl 与 ruleSearch），只能使用发现页${exampleText(
+        missingSearchExamples
+      )}`
+    );
+  }
 
   return {
     items,
@@ -130,6 +296,11 @@ export function parseBookSourceDocument(text, label = '书源配置') {
       duplicates,
       missingName,
       invalidTypes,
+      invalidUrls,
+      invalidFields,
+      invalidHeaders,
+      missingRules,
+      missingSearch,
     },
   };
 }

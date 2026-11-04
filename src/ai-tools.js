@@ -25,6 +25,7 @@ import {
   uniqueSlug,
 } from './resources.js';
 import { isLegadoRuleType, normalizeRuleType } from './legado-rules.js';
+import { normalizeRuleProviderYaml, splitRuleFields } from './proxy-rules.js';
 import { isSubStoreConfigured, listSubscriptionSummaries } from './substore.js';
 import {
   fetchRemoteText,
@@ -169,7 +170,7 @@ export const AI_TOOL_SPECS = [
     function: {
       name: 'propose_create_resource',
       description:
-        '生成“新建资源”提案，但不会写库。用户要求新建 TVBox 源、规则、书源合集或通用文件时使用。rules 通过 rule_type 区分子类型：proxy 是 Mihomo/clash 逐行规则，replace 是 Legado 替换净化规则（每条必须有 pattern），toc 是 Legado TXT 目录规则（每条必须有 rule）。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl；书源内容必须是 Legado 书源 JSON（对象或数组），每条书源必须有 bookSourceUrl。',
+        '生成“新建资源”提案，但不会写库。用户要求新建 TVBox 源、规则、书源合集或通用文件时使用。rules 通过 rule_type 区分子类型：proxy 是 Mihomo/clash 逐行规则，replace 是 Legado 替换净化规则（每条必须有 pattern），toc 是 Legado TXT 目录规则（每条必须有 rule 或新版字段 chapterRule）。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl；书源内容必须是 Legado 书源 JSON（对象或数组），每条书源必须有 bookSourceUrl。',
       parameters: {
         type: 'object',
         properties: {
@@ -917,7 +918,11 @@ const COMPLEX_RULE_TYPES = new Set(['AND', 'OR', 'NOT', 'SUB-RULE']);
 
 /** 审计规则文本，返回重复、冲突和格式问题的位置信息。 */
 function analyzeRuleText(content) {
-  const lines = String(content ?? '').replace(/\r\n?/g, '\n').split('\n');
+  // 与资源保存共用同一套 YAML 转换和顶层逗号拆分，避免 AND/OR 的嵌套
+  // 逗号被误判、YAML payload 被当成分隔符混乱的规则行。
+  const yaml = normalizeRuleProviderYaml(content);
+  const source = yaml.converted ? yaml.content : String(content ?? '');
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const typeCounts = new Map();
   const policyCounts = new Map();
   const exact = new Map();
@@ -963,7 +968,7 @@ function analyzeRuleText(content) {
       }
     }
 
-    const parts = line.split(',').map((part) => part.trim());
+    const parts = splitRuleFields(line);
     const type = String(parts[0] || '').toUpperCase();
     let payload = '';
     let policy = '';

@@ -158,6 +158,38 @@ function readProcess(value) {
   return value;
 }
 
+/**
+ * 订阅地址可以是单行 URL，也可以是 Sub-Store 支持的多行 URL。
+ * 这里只做语法与协议校验，不阻止局域网地址（自建订阅常见）。
+ */
+export function assertSubscriptionUrls(value) {
+  const lines = String(value ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const [index, line] of lines.entries()) {
+    if (line.length > 2048) {
+      throw new HttpError(400, `订阅地址第 ${index + 1} 行不能超过 2048 个字符`);
+    }
+    let parsed;
+    try {
+      parsed = new URL(line);
+    } catch {
+      throw new HttpError(400, `订阅地址第 ${index + 1} 行不是合法的 URL`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new HttpError(400, `订阅地址第 ${index + 1} 行只支持 http/https`);
+    }
+    if (parsed.username || parsed.password) {
+      throw new HttpError(400, `订阅地址第 ${index + 1} 行不能包含账号密码`);
+    }
+    if (!parsed.hostname) {
+      throw new HttpError(400, `订阅地址第 ${index + 1} 行缺少域名`);
+    }
+  }
+  return lines;
+}
+
 function normalizeSubscriptionInput(input, { create = false } = {}) {
   const source = input.source === 'local' ? 'local' : 'remote';
   const data = {};
@@ -169,9 +201,16 @@ function normalizeSubscriptionInput(input, { create = false } = {}) {
   if (create || input.remark !== undefined) {
     data.remark = readText(input.remark, 2000)?.trim() || '';
   }
-  if (create || input.source !== undefined) data.source = source;
+  if (create || input.source !== undefined) {
+    const rawSource = String(input.source ?? '').trim();
+    if (rawSource && rawSource !== 'local' && rawSource !== 'remote') {
+      throw new HttpError(400, '未知的订阅来源类型');
+    }
+    data.source = source;
+  }
   if (create || input.url !== undefined) {
     data.url = readText(input.url, 64 * 1024)?.trim() || '';
+    if (data.url) assertSubscriptionUrls(data.url);
   }
   if (create || input.content !== undefined) {
     data.content = readText(input.content, 4 * 1024 * 1024) ?? '';
@@ -183,8 +222,11 @@ function normalizeSubscriptionInput(input, { create = false } = {}) {
   if (create || input.noCache !== undefined) data.noCache = Boolean(input.noCache);
   if (create || input.noFlow !== undefined) data.noFlow = Boolean(input.noFlow);
   if (create || input.mergeSources !== undefined) {
-    const merge = String(input.mergeSources || '');
-    data.mergeSources = ['localFirst', 'remoteFirst'].includes(merge) ? merge : '';
+    const merge = String(input.mergeSources || '').trim();
+    if (merge && !['localFirst', 'remoteFirst'].includes(merge)) {
+      throw new HttpError(400, '未知的合并来源方式');
+    }
+    data.mergeSources = merge;
   }
   if (create || input.tag !== undefined) data.tag = readStringArray(input.tag) || [];
   if (create || input.process !== undefined) data.process = readProcess(input.process) || [];

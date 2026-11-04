@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.20.0**。
+当前版本：**1.20.1**。
 
 ## 界面预览
 
@@ -180,7 +180,7 @@ npm start
 - **规则**：先选择子类型，创建后不可变更。
   - **代理规则**：Nikki / mihomo rule-provider，每行一条规则，`#` 开头为注释。公开地址为 `/rules/proxy/<slug>.list`。
   - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。公开地址为 `/rules/replacerule/<slug>.json`。
-  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`。公开地址为 `/rules/tocrule/<slug>.json`。
+  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`（新版 Legado 使用 `chapterRule`，导入时两者都接受）；`volumeRule` 会原样保留。公开地址为 `/rules/tocrule/<slug>.json`。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
 - **书源合集**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；单条书源就是只有 1 条的书源合集，多个书源就是书源合集。每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。公开地址为 `/booksource/<slug>.json`，复制按钮会同时给出书源地址、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
 - **AI 模型**：单模型上游，选择或填写端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加更多端点（四个内置类型可同时存在，也可追加自定义类型）、测试连接并修改。鉴权头由端点协议自动决定，本地模型可勾选「上游不需要鉴权」。
@@ -198,9 +198,9 @@ npm start
 
 | 资源类型 | 支持的链接内容 |
 | --- | --- |
-| 代理规则 | 逐行规则文本，或 rule-provider 的 YAML `payload:` 列表（会自动转换为逐行内容） |
+| 代理规则 | 逐行规则文本，或 rule-provider 的 YAML `payload:` / `rules:` 列表、纯 `- value` 列表（导入与保存时都会自动转换为逐行内容） |
 | 书源净化规则 | Legado `ReplaceRule` JSON 数组、单条规则对象，或 `replaceRules` / `replaceRule` / `rules` / `data` / `items` 包装的数组；按规则内容去重并补齐唯一 ID |
-| 书源目录规则 | Legado `TxtTocRule` JSON 数组、单条规则对象，或 `txtTocRules` / `txtTocRule` / `tocRules` / `rules` / `data` / `items` 包装的数组；按规则内容去重并补齐唯一 ID |
+| 书源目录规则 | Legado `TxtTocRule` JSON 数组、单条规则对象，或 `txtTocRules` / `txtTocRule` / `tocRules` / `rules` / `data` / `items` 包装的数组；章节表达式兼容旧版 `rule` 与新版 `chapterRule`，`volumeRule` 原样保留；按章节表达式去重并补齐唯一 ID |
 | TVBox 源 | 单仓明文 JSON、2423 AES 加密、Base64 JSON，或 `{"urls":[...]}` 多仓索引；导入后统一保存为标准 JSON，字符串内未转义的换行、制表符等控制字符会自动转义，多仓中的相对子地址按最终响应地址解析 |
 | 书源合集 | Legado 书源 JSON 数组、单条书源对象，或 `bookSources` / `sources` / `data` / `items` 包装的数组；导入时校验 `bookSourceUrl` 并按首次出现去重；GitHub `blob` / `raw` 页面链接会自动转换为 raw 地址，返回网页而不是 JSON 时拒绝导入 |
 | 通用文件 | UTF-8 文本；如果返回的是网页会拒绝导入 |
@@ -210,6 +210,8 @@ npm start
 资源默认开启定时更新：后台每 6 小时检查一次来源，内容有变化时直接更新已发布内容；已检查但内容没变不会产生新版本。检查间隔可在「资源设置」中修改（最短 5 分钟，最长 30 天），也可以关闭自动更新。同步失败时保留旧内容，卡片显示「更新失败」及原因；如果同步期间手动保存了资源，以手动内容为准，本轮同步跳过。
 
 安全限制：导入接口需要登录；只允许 http / https；每次重定向都会重新校验目标地址，阻止本机与内网地址；跨源重定向会丢弃自定义请求头；单个链接最大 10 MB，拉取超时 25 秒。
+
+保存、导入和自动同步都会按资源类型重新归一化并校验内容。会破坏公开文件或导入的结构问题会拒绝保存；内容语义、兼容性或质量问题会以警告提示，不影响保存。各类型的完整校验项见[资源格式校验](#7-资源格式校验)。
 
 编辑器支持 `Ctrl / Cmd + S` 保存、`Tab` 插入缩进、草稿自动恢复。保存后卡片上的公开链接立即生效。
 
@@ -253,7 +255,8 @@ rules:
 - classical 规则示例：`DOMAIN-SUFFIX,google.com,PROXY`、`IP-CIDR,192.168.0.0/16,DIRECT,no-resolve`。
 - 如果选择 `domain` 或 `ipcidr`，内容只写域名 / IP 段即可。
 - 规则末尾的策略名必须与你自己的策略组一致；AI 生成时通常使用 `PROXY` / `DIRECT`，请按需调整。
-- 通过第三方链接导入的 YAML `payload:` 会转换成逐行内容，避免重复嵌套。
+- 通过第三方链接导入或直接粘贴的 YAML `payload:` / `rules:` 会转换成逐行内容，避免公开输出时重复嵌套；`format` 只控制对外发布的格式。
+- 保存时会检查规则结构、规则类型、payload、策略与重复行，但只做静态校验，不会执行规则或访问网络。
 
 #### 3.2 书源净化规则
 
@@ -285,7 +288,8 @@ legado://import/replaceRule?src=<URL 编码后的订阅地址>
 
 | 字段 | 说明 |
 | --- | --- |
-| `rule` | 必填，章节匹配表达式 |
+| `rule` | 必填，章节匹配表达式；新版 Legado 的 `chapterRule` 等价，导入时两者都接受，输出统一写为 `rule` |
+| `volumeRule` | 卷匹配表达式，新版 Legado 使用；可留空，旧版 Legado 会忽略该字段 |
 | `name` | 规则名称 |
 | `example` | 示例章节名 |
 | `serialNumber` | 排序值，默认 `-1` |
@@ -297,7 +301,7 @@ legado://import/replaceRule?src=<URL 编码后的订阅地址>
 legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 ```
 
-保存和导入时按 `rule` 去重；ID 处理方式与书源净化规则相同。
+保存和导入时按 `rule` + `volumeRule` 去重；ID 处理方式与书源净化规则相同。新版 Legado 的纯卷规则（`chapterRule` 为空、`volumeRule` 非空）会保留；两者都为空的停用占位符会在导入时跳过并给出提示。
 
 #### 3.4 访问密钥
 
@@ -684,6 +688,44 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - 不支持 function calling 的上游会自动回退到旧版单次 JSON 协议，仍然可以生成和修改配置，但无法抓取网页、探测接口或做诊断。
 
 > 建议使用支持 function calling 的模型（如 DeepSeek、OpenAI 兼容端点）。超长配置会截断后发送给 AI（约 6 万字符），修改大文件时请分段进行。
+
+### 7. 资源格式校验
+
+保存、第三方链接导入和自动同步走同一套归一化与校验。校验结果分两级：
+
+- **错误**：会破坏公开文件或导致客户端无法导入的结构问题，拒绝保存，例如 JSON 解析失败、顶层类型不是对象 / 数组、缺少必填字段。
+- **警告**：内容语义、兼容性或质量问题，允许保存，但会在编辑器保存结果中列出，例如未知规则类型、重复规则、非标准 header、停用的书源缺少规则。
+- **归一化**：保存前统一处理，不视为问题，例如去除首尾空白、CRLF 转 LF、单条书源包装成数组、Legado 规则补齐唯一 ID、TVBox 相对路径转绝对地址、YAML 规则集转逐行内容。
+
+各类型的校验重点：
+
+| 类型 | 会拒绝保存 | 会给出警告 |
+| --- | --- | --- |
+| 代理规则 | 内容超过 4 MB | YAML 结构无法解析；未识别的规则类型、小写类型、缺少英文逗号、缺少策略名、空附加参数、payload 格式错误、`MATCH` 多余字段、完全重复行；`//` / `;` 注释；domain / ipcidr 规则中混入英文逗号；未知 `behavior` / `format`（会回退为 `classical` / `text`） |
+| 代理订阅 | 订阅地址不是 http / https、包含账号密码、单行超过 2048 字符；未知 `source` 或合并方式 | 本层不做内容语义检查，解析与节点错误由 Sub-Store 预览返回 |
+| 书源净化规则 / 目录规则 | JSON 解析失败、顶层不是对象 / 数组、缺少必填表达式、正则尾部有未转义的 `|`（净化规则） | 缺少名称、内容重复、停用的空规则被跳过 |
+| 书源合集 | JSON 解析失败、缺少 `bookSourceUrl`、内容超过 4 MB | 非 http / https 的 `bookSourceUrl`、字段类型不符、`bookSourceType` 超出 0–3、header 既不是 JSON 也不是 `@js` / `<js>` 表达式、启用中的书源缺少 `ruleSearch` / `ruleToc` / `ruleContent`、缺少完整搜索配置（`searchUrl` + `ruleSearch`）、地址重复（按首次出现去重） |
+| TVBox 源 | JSON 解析失败、顶层不是对象、`sites` / `lives` 不是数组、多仓 `urls` 为空或没有可用地址 | 站点缺 `key` / `name` / `api`、重复 `key`（后者会覆盖前者）、字段类型不符；直播源缺 `name` 或 `url` / `urls`；解析器缺 `name` / `url`；既没有 `sites` 也没有 `lives`；相对路径已自动转换 |
+| AI 模型 | 端点配置不是数组、没有端点或超过上限、端点类型未知或重复、接口地址非法、模型名称为空 / 含控制字符、鉴权方式或 thinking 策略未知、必填 API Key 缺失、Key 含空白或超过长度限制 | 接口指向本机或局域网但未开启「允许访问本机与局域网」；选择「上游不需要鉴权」但仍填写了 Key |
+| 通用文件 | 内容超过 4 MB | 无格式校验，按原样发布 |
+
+所有非 AI 模型资源的内容按 UTF-8 字节数限制为 4 MB；该限制在归一化之后检查。
+
+代理规则的具体检查：
+
+- 支持 `classical`、`domain`、`ipcidr` 三种 behavior。`domain` 允许 `example.com`、`+.example.com`、`*.example.com`；`ipcidr` 接受 IPv4 / IPv6 与 CIDR。
+- `classical` 会按顶层英文逗号拆分，`AND,((DOMAIN,a.example),(NETWORK,UDP)),PROXY` 这类嵌套规律不会被拆坏。
+- 已知规则类型覆盖 mihomo / Nikki 常用类型（DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、DOMAIN-REGEX、IP-CIDR、IP-CIDR6、IP-SUFFIX、IP-ASN、GEOIP、GEOSITE、DST-PORT、PROCESS-NAME、RULE-SET、AND、OR、NOT、SUB-RULE、MATCH 等 38 种）。
+- 只做静态检查：不会验证策略组是否真实存在，不会访问规则集 URL，也不会执行任何规则。
+- YAML 规则集会转换为逐行内容；支持 `payload:`、完整配置中的 `rules:`、纯 `- value` 列表，以及单引号 / 双引号标量与行尾注释。
+
+需要批量检查升级前保存的旧资源时，登录后请求：
+
+```
+GET /api/resources/validation
+```
+
+返回全库资源的错误数、警告数和问题明细，按错误 / 警告数量排序；只包含资源 ID、名称、slug、类型、启停状态与问题文本，不返回资源内容、来源链接、访问密钥或 AI Key。该接口是只读的，不会修改任何资源。
 
 ## 反向代理
 

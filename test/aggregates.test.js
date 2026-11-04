@@ -280,6 +280,23 @@ test('normalizeAggregateInput 处理 TVBox 聚合的本机源与停用资源', (
   assert.match(empty.errors.join('\n'), /至少勾选一个/);
 });
 
+test('规则聚合兼容旧版 YAML payload 资源', () => {
+  const legacy = addRuleResource({
+    name: '旧 YAML 规则',
+    content: "payload:\n  - 'DOMAIN-SUFFIX,yaml.example,PROXY'\n  - DOMAIN,plain.example,DIRECT\n",
+  });
+  const result = buildRulesAggregateContent({
+    kind: 'rules',
+    config: { behavior: 'classical', format: 'text' },
+    ruleIds: [legacy.id],
+    updatedAt: new Date().toISOString(),
+  });
+  assert.equal(result.stats.rules, 2);
+  assert.match(result.content, /DOMAIN-SUFFIX,yaml\.example,PROXY/);
+  assert.match(result.content, /DOMAIN,plain\.example,DIRECT/);
+  assert.doesNotMatch(result.content, /payload:/);
+});
+
 test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', () => {
   const first = addRuleResource({
     name: '规则 A',

@@ -42,10 +42,10 @@ const REQUIRED_FIELD = {
   [LEGADO_RULE_TYPE_TOC]: 'rule',
 };
 
-/* 单条规则对象也接受旧字段名（Legado 早期版本的 regex）。 */
+/* 兼容旧版字段名：替换规则早期用 regex，目录规则新版用 chapterRule。 */
 const REQUIRED_FIELD_ALIASES = {
   [LEGADO_RULE_TYPE_REPLACE]: ['pattern', 'regex'],
-  [LEGADO_RULE_TYPE_TOC]: ['rule'],
+  [LEGADO_RULE_TYPE_TOC]: ['chapterRule', 'volumeRule', 'rule'],
 };
 
 export function isLegadoRuleType(ruleType) {
@@ -102,8 +102,10 @@ function extractRuleList(parsed, ruleType, label) {
 }
 
 function normalizeReplaceRule(raw) {
-  const pattern = asString(raw.pattern ?? raw.regex).trim();
-  const isRegex = asBoolean(raw.isRegex ?? raw.isregex, true);
+  const modernPattern = asString(raw.pattern).trim();
+  const pattern = modernPattern || asString(raw.regex).trim();
+  // 旧版 regex 字段未声明 isRegex 时，Legado 按字面量处理；新版 pattern 默认按正则处理。
+  const isRegex = asBoolean(raw.isRegex ?? raw.isregex, Boolean(modernPattern));
   return {
     id: asInteger(raw.id, 0),
     name: asString(raw.name ?? raw.replaceSummary).trim(),
@@ -128,7 +130,9 @@ function normalizeTocRule(raw) {
   return {
     id: asInteger(raw.id, 0),
     name: asString(raw.name).trim(),
-    rule: asString(raw.rule).trim(),
+    // 新版 Legado 使用 chapterRule，旧版使用 rule；输出统一为旧版也能识别的 rule。
+    rule: asString(raw.chapterRule).trim() || asString(raw.rule).trim(),
+    volumeRule: asString(raw.volumeRule).trim(),
     example: asString(raw.example),
     serialNumber: asInteger(raw.serialNumber ?? raw.order, -1),
     enable: asBoolean(raw.enable ?? raw.isEnabled, true),
@@ -148,7 +152,7 @@ export function legadoRuleKey(item, ruleType) {
       item.isRegex,
     ]);
   }
-  return JSON.stringify([item.rule]);
+  return JSON.stringify([item.rule, item.volumeRule || '']);
 }
 
 /**
@@ -210,6 +214,7 @@ export function parseLegadoRuleDocument(text, ruleType) {
   const seen = new Set();
   let duplicates = 0;
   let missingName = 0;
+  let skippedDisabled = 0;
 
   for (const [index, raw] of rawList.slice(0, LEGADO_RULE_MAX).entries()) {
     if (!isPlainObject(raw)) {
@@ -221,8 +226,20 @@ export function parseLegadoRuleDocument(text, ruleType) {
         ? normalizeReplaceRule(raw)
         : normalizeTocRule(raw);
     if (!item[REQUIRED_FIELD[ruleType]]) {
-      errors.push(`第 ${index + 1} 条规则缺少 ${REQUIRED_FIELD[ruleType]}`);
-      continue;
+      // 新版 Legado 允许只有 volumeRule 的卷规则；两者都为空的停用条目通常是导出工具留下的占位符。
+      if (ruleType === LEGADO_RULE_TYPE_TOC && item.volumeRule) {
+        // 保留卷规则。
+      } else if (ruleType === LEGADO_RULE_TYPE_TOC && item.enable === false) {
+        skippedDisabled += 1;
+        continue;
+      } else {
+        errors.push(
+          `第 ${index + 1} 条规则缺少 ${
+            ruleType === LEGADO_RULE_TYPE_TOC ? 'rule / chapterRule' : REQUIRED_FIELD[ruleType]
+          }`
+        );
+        continue;
+      }
     }
     if (ruleType === LEGADO_RULE_TYPE_REPLACE) {
       if (item.isRegex && /(^|[^\\])\|$/.test(item.pattern)) {
@@ -248,6 +265,9 @@ export function parseLegadoRuleDocument(text, ruleType) {
   }
   if (missingName) {
     warnings.push(`有 ${missingName} 条规则缺少名称，客户端会显示为空白名称`);
+  }
+  if (skippedDisabled) {
+    warnings.push(`有 ${skippedDisabled} 条停用的空规则已跳过`);
   }
 
   return {

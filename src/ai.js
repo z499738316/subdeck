@@ -68,8 +68,9 @@ JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 
 - isRegex=true 时 pattern 是 Java 正则；不要让正则以未转义的 | 结尾。
 
 #### rules + toc（Legado 书源目录规则）
-- 必须是合法 JSON 规则数组；每条至少要有非空 rule。
-- 常用字段：name、rule、example、serialNumber、enable。
+- 必须是合法 JSON 规则数组；每条至少要有非空 rule（新版 Legado 字段名为 chapterRule，两者都接受）；纯卷规则可以只填 volumeRule。
+- 常用字段：name、rule、volumeRule、example、serialNumber、enable。
+- volumeRule 用于卷标题匹配，属于新版 Legado 字段；旧版客户端会忽略。
 
 ### tvbox_json（TVBox 源）
 - 必须是合法 JSON 对象，典型结构：
@@ -119,7 +120,7 @@ const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助�
 - 修改规则：在原文基础上改，用 propose_update_resource；不确定策略组时保留原策略并提醒用户按自己的策略组调整。
 - 新建代理规则：propose_create_resource，kind=rules，rule_type=proxy。
 - 新建书源净化规则：kind=rules，rule_type=replace，内容为 Legado ReplaceRule JSON 数组，每条必须有 pattern。
-- 新建书源目录规则：kind=rules，rule_type=toc，内容为 Legado TxtTocRule JSON 数组，每条必须有 rule。
+- 新建书源目录规则：kind=rules，rule_type=toc，内容为 Legado TxtTocRule JSON 数组，每条必须有 rule（或新版字段 chapterRule）。
 - 书源净化/目录规则只做 JSON 结构校验，不执行正则或抓取网页；不确定字段时先向用户确认。
 
 ## 书源工作流

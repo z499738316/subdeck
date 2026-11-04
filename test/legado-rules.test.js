@@ -181,6 +181,7 @@ test('目录规则支持单条对象、包装字段和默认值', () => {
     id: 11,
     name: '第 N 章',
     rule: '第\\S+章.*',
+    volumeRule: '',
     example: '第一章 起点',
     serialNumber: -1,
     enable: true,
@@ -191,6 +192,76 @@ test('目录规则支持单条对象、包装字段和默认值', () => {
   const single = parseLegadoRuleDocument(JSON.stringify(tocRule({ id: 13 })), 'toc');
   assert.equal(single.items.length, 1);
   assert.equal(single.items[0].rule, '第\\S+章.*');
+});
+
+test('目录规则兼容新版 chapterRule / volumeRule 字段', () => {
+  const parsed = parseLegadoRuleDocument(
+    JSON.stringify([
+      {
+        id: -1,
+        name: '新版目录',
+        chapterRule: '^第\\S+章.*',
+        volumeRule: '^第\\S+卷.*',
+        example: '第一章 开始',
+        serialNumber: 0,
+        enable: true,
+      },
+      { id: -2, name: '旧版目录', rule: '^第\\S+节.*', example: '第一节' },
+      { id: -3, name: '同章不同卷', chapterRule: '^第\\S+章.*', volumeRule: '^卷\\S+.*' },
+      { id: -4, name: '只有卷规则', volumeRule: '^第\\S+部.*', enable: true },
+      { id: -5, name: '停用占位符', chapterRule: '', volumeRule: '', enable: false },
+    ]),
+    'toc'
+  );
+
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.items.length, 4);
+  assert.deepEqual(
+    parsed.items.map((item) => item.rule),
+    ['^第\\S+章.*', '^第\\S+节.*', '^第\\S+章.*', '']
+  );
+  assert.deepEqual(
+    parsed.items.map((item) => item.volumeRule),
+    ['^第\\S+卷.*', '', '^卷\\S+.*', '^第\\S+部.*']
+  );
+  assert.equal(new Set(parsed.items.map((item) => item.id)).size, 4);
+  assert.match(parsed.warnings.join('\n'), /1 条停用的空规则已跳过/);
+
+  const single = parseLegadoRuleDocument(JSON.stringify({ chapterRule: '^第\\S+章' }), 'toc');
+  assert.equal(single.items.length, 1);
+  assert.equal(single.items[0].rule, '^第\\S+章');
+
+  // 单条纯卷规则也应被识别为规则对象，而不是当成包装字段。
+  const singleVolume = parseLegadoRuleDocument(
+    JSON.stringify({ name: '单卷规则', volumeRule: '^第\\S+卷' }),
+    'toc'
+  );
+  assert.equal(singleVolume.items.length, 1);
+  assert.equal(singleVolume.items[0].volumeRule, '^第\\S+卷');
+
+  // 输出统一改写为旧版也能识别的 rule；volumeRule 原样保留给新版 Legado。
+  const output = JSON.parse(stringifyLegadoRules(parsed.items));
+  assert.equal(output[0].rule, '^第\\S+章.*');
+  assert.equal(output[0].chapterRule, undefined);
+  assert.equal(output[0].volumeRule, '^第\\S+卷.*');
+});
+
+test('旧版替换规则未声明 isRegex 时按字面量处理', () => {
+  const legacy = parseLegadoRuleDocument(
+    JSON.stringify([{ regex: '广告', replaceSummary: '旧规则' }]),
+    'replace'
+  );
+  assert.deepEqual(legacy.errors, []);
+  assert.equal(legacy.items[0].isRegex, false);
+
+  const modern = parseLegadoRuleDocument(JSON.stringify([{ pattern: '广告' }]), 'replace');
+  assert.equal(modern.items[0].isRegex, true);
+
+  const explicit = parseLegadoRuleDocument(
+    JSON.stringify([{ regex: '广告', isRegex: true }]),
+    'replace'
+  );
+  assert.equal(explicit.items[0].isRegex, true);
 });
 
 test('规则解析拒绝空内容、非法 JSON 和未知子类型', () => {

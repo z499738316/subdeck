@@ -71,6 +71,7 @@ export const api = {
   logout: () => request('/api/auth/logout', { method: 'POST' }),
 
   resources: () => request('/api/resources'),
+  validateResources: () => request('/api/resources/validation'),
   resource: (id) => request(`/api/resources/${id}`),
   resourceAiKey: (id) => request(`/api/resources/${id}/ai-key`),
   resourceAvailability: (id, params) =>

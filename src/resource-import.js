@@ -11,8 +11,10 @@ import {
   parseLegadoRuleDocument,
   stringifyLegadoRules,
 } from './legado-rules.js';
+import { normalizeRuleProviderYaml } from './proxy-rules.js';
 import { KINDS } from './resources.js';
 import {
+  collectTvboxWarnings,
   decodeTvboxPayload,
   fetchRemoteText,
   isTvboxMultiRepo,
@@ -80,32 +82,10 @@ export function convertRuleImportContent(text) {
     throw new HttpError(502, '链接返回的是网页，不是规则内容');
   }
 
-  const payloadMatch = source.match(/^\s*payload\s*:\s*$/m);
-  if (payloadMatch) {
-    const rules = [];
-    let inPayload = false;
-    for (const line of source.split('\n')) {
-      if (!inPayload) {
-        if (/^\s*payload\s*:/.test(line)) inPayload = true;
-        continue;
-      }
-      const match = line.match(/^\s*-\s*(.+?)\s*$/);
-      if (!match) continue;
-      let value = match[1];
-      if (value.startsWith('"') && value.endsWith('"')) {
-        try {
-          value = JSON.parse(value);
-        } catch {
-          /* 保留原始文本 */
-        }
-      } else if (value.startsWith("'") && value.endsWith("'")) {
-        value = value.slice(1, -1).replace(/''/g, "'");
-      }
-      const trimmed = value.trim();
-      if (trimmed) rules.push(trimmed);
-    }
-    if (!rules.length) throw new HttpError(502, 'YAML 中没有可识别的 payload 规则');
-    return `${rules.join('\n')}\n`;
+  const yaml = normalizeRuleProviderYaml(source);
+  if (yaml.detected) {
+    if (!yaml.converted) throw new HttpError(502, 'YAML 中没有可识别的 payload 规则');
+    return yaml.content;
   }
 
   const hasRule = source.split('\n').some((line) => {
@@ -169,9 +149,12 @@ export async function importResourceFromUrl({ url, kind, ruleType } = {}) {
     validateTvboxConfig(config, '导入的 TVBox 配置');
     // 资源保存后会脱离来源地址；导入时把所有相对资源路径解析为绝对地址。
     resolveRelativeTvboxUrls(config, fetched.finalUrl);
+    const warnings = [];
+    collectTvboxWarnings(config, '导入的 TVBox 配置', warnings);
     return {
       ...result,
       decodedKind: decoded.kind,
+      warnings,
       content: `${JSON.stringify(config, null, 2)}\n`,
     };
   }

@@ -43,6 +43,10 @@ function bookSource(overrides = {}) {
     bookSourceName: '示例书源',
     bookSourceType: 0,
     enabled: true,
+    searchUrl: 'https://www.example.com/search?q={key}',
+    ruleSearch: { bookList: 'class.list@tag.a', name: 'tag.a@text' },
+    ruleToc: { chapterList: 'class.chapter@tag.a', chapterName: 'tag.a@text' },
+    ruleContent: { content: 'class.content@html' },
     ...overrides,
   };
 }
@@ -83,6 +87,11 @@ test('单条书源对象自动包装成数组', () => {
     duplicates: 0,
     missingName: 0,
     invalidTypes: 0,
+    invalidUrls: 0,
+    invalidFields: 0,
+    invalidHeaders: 0,
+    missingRules: 0,
+    missingSearch: 0,
   });
 });
 
@@ -405,4 +414,34 @@ test('书源订阅自动包含全部启用中的书源合集', () => {
   const rebuilt = build();
   const rebuiltUrls = JSON.parse(rebuilt.content).map((item) => item.bookSourceUrl);
   assert.ok(rebuiltUrls.includes('https://auto-d.example'));
+});
+
+test('书源合集保存时检查 URL、header、核心规则与搜索配置', () => {
+  const parsed = parseBookSourceDocument(
+    JSON.stringify([
+      bookSource({
+        bookSourceUrl: 'not-a-url',
+        header: "{'User-Agent': 'x'}",
+        searchUrl: '',
+        ruleSearch: {},
+      }),
+      bookSource({
+        bookSourceUrl: 'https://disabled.example',
+        enabled: false,
+        ruleSearch: {},
+        ruleToc: {},
+        ruleContent: {},
+      }),
+    ])
+  );
+  const warnings = parsed.warnings.join('\n');
+  assert.match(warnings, /bookSourceUrl 不是合法的 http\/https 地址/);
+  assert.match(warnings, /header 不是标准 JSON/);
+  assert.match(warnings, /缺少 ruleSearch \/ ruleToc \/ ruleContent/);
+  assert.match(warnings, /缺少完整搜索配置/);
+  assert.equal(parsed.stats.invalidUrls, 1);
+  assert.equal(parsed.stats.invalidHeaders, 1);
+  // 停用书源不参与核心规则/搜索配置的缺失计数。
+  assert.equal(parsed.stats.missingRules, 1);
+  assert.equal(parsed.stats.missingSearch, 1);
 });
