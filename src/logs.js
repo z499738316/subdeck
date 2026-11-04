@@ -5,7 +5,7 @@ import { readLogRetentionDays } from './settings.js';
 /*
  * 访问日志 / 操作日志 / 流量统计。
  *
- * 访问日志只由公开内容路由写入：订阅、代理规则、TVBox、AI 网关。
+ * 访问日志只由公开内容路由写入：订阅、规则、TVBox、书源、AI 网关。
  * 工作台 API、静态资源与登录后的管理请求不进入访问日志，避免把管理员操作
  * 混进公开流量。查询串不落库，因此公开链接的 token 不会出现在日志里。
  *
@@ -32,7 +32,16 @@ export const AUDIT_RETENTION_DAYS = 365;
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'];
 export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
 export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'];
-export const ACCESS_KINDS = ['subscription', 'rules', 'tvbox', 'raw', 'ai'];
+export const ACCESS_KINDS = [
+  'subscription',
+  'rules',
+  'replacerule',
+  'tocrule',
+  'tvbox',
+  'booksource',
+  'raw',
+  'ai',
+];
 
 const RANGE_MS = {
   '24h': 24 * 60 * 60 * 1000,

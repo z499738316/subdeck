@@ -289,7 +289,8 @@ function repairJsonStringControls(source) {
 }
 
 /** 解析影视仓 JSON；允许 2423 解密结果中常见的整行 // 或 # 注释。 */
-export function parseTvboxJson(text, label = 'TVBox 配置') {
+/** 通用宽松 JSON 解析：允许 BOM、整行注释和字符串内未转义的控制字符。 */
+export function parseJsonDocument(text, label = 'JSON') {
   const source = String(text ?? '').replace(/^﻿/, '');
   const candidates = [];
   const addCandidate = (value) => {
@@ -324,6 +325,10 @@ export function parseTvboxJson(text, label = 'TVBox 配置') {
     502,
     `${label}不是合法 JSON：${firstError ? firstError.message : '无法解析'}`
   );
+}
+
+export function parseTvboxJson(text, label = 'TVBox 配置') {
+  return parseJsonDocument(text, label);
 }
 
 export function isTvboxMultiRepo(config) {

@@ -171,6 +171,10 @@ ensureColumn('resources', 'source_interval', 'INTEGER NOT NULL DEFAULT 21600');
 ensureColumn('resources', 'source_synced_at', 'TEXT');
 ensureColumn('resources', 'source_checked_at', 'TEXT');
 ensureColumn('resources', 'source_error', "TEXT NOT NULL DEFAULT ''");
+/* 规则子类型（1.19.0）：proxy 代理规则 / replace 书源净化 / toc 书源目录。 */
+ensureColumn('resources', 'rule_type', "TEXT NOT NULL DEFAULT 'proxy'");
+/* 旧版单独的「代理规则」资源统一并入「规则」+ proxy。 */
+db.exec("UPDATE resources SET kind = 'rules', rule_type = 'proxy' WHERE kind = 'mihomo_rules'");
 /* AI 模型资源：单模型上游配置，密钥单独使用 AES-256-GCM 加密存储。 */
 ensureColumn('resources', 'ai_protocol', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_base_url', "TEXT NOT NULL DEFAULT ''");
@@ -487,6 +491,8 @@ function parseAiEndpoints(value, protocol) {
 
 export function rowToResource(row) {
   if (!row) return null;
+  // 未执行迁移的旧测试库/旧行也按新类型读取。
+  const kind = row.kind === 'mihomo_rules' ? 'rules' : row.kind;
   const aiProtocol = row.ai_protocol || 'anthropic';
   const ai = row.kind === 'ai_model'
     ? {
@@ -504,7 +510,8 @@ export function rowToResource(row) {
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
-    kind: row.kind,
+    kind,
+    ruleType: kind === 'rules' ? row.rule_type || 'proxy' : '',
     behavior: row.behavior,
     format: row.format,
     interval: Number(row.interval),
@@ -528,7 +535,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -551,16 +558,17 @@ export function insertResource(resource) {
   const result = db
     .prepare(
       `INSERT INTO resources
-        (slug, name, kind, behavior, format, interval, description, content, source_url,
+        (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
          ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
       resource.name,
       resource.kind,
+      resource.ruleType || '',
       resource.behavior,
       resource.format,
       resource.interval,
@@ -606,7 +614,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
   }
   db.prepare(
     `UPDATE resources SET
-      slug = ?, name = ?, kind = ?, behavior = ?, format = ?, interval = ?,
+      slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
       ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
@@ -617,6 +625,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     resource.slug,
     resource.name,
     resource.kind,
+    resource.ruleType || '',
     resource.behavior,
     resource.format,
     resource.interval,

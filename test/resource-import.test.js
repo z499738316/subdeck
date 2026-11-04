@@ -109,7 +109,8 @@ test('sourceUrl 会随资源保存并在更新时保留', () => {
   const resource = insertResource({
     slug: 'imported-source',
     name: '导入来源',
-    kind: 'mihomo_rules',
+    kind: 'rules',
+    ruleType: 'proxy',
     behavior: 'classical',
     format: 'text',
     interval: 86400,
@@ -132,10 +133,12 @@ test('从链接导入纯文本规则', async () => {
 
   const result = await importResourceFromUrl({
     url: 'https://1.1.1.1/lists/rules.list',
-    kind: 'mihomo_rules',
+    kind: 'rules',
+    ruleType: 'proxy',
   });
 
-  assert.equal(result.kind, 'mihomo_rules');
+  assert.equal(result.kind, 'rules');
+  assert.equal(result.ruleType, 'proxy');
   assert.equal(result.format, 'text');
   assert.equal(result.content, 'DOMAIN-SUFFIX,example.com,PROXY\n');
   assert.equal(result.suggestedName, 'rules');

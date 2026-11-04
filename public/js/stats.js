@@ -12,7 +12,10 @@ import {
 const ACCESS_KIND_LABELS = {
   subscription: '订阅链接',
   rules: '代理规则',
+  replacerule: '书源净化规则',
+  tocrule: '书源目录规则',
   tvbox: 'TVBox',
+  booksource: '书源订阅',
   raw: '通用文件',
   ai: 'AI 网关',
 };
@@ -21,7 +24,10 @@ const ACCESS_KIND_OPTIONS = [
   ['', '全部类型'],
   ['subscription', '订阅链接'],
   ['rules', '代理规则'],
+  ['replacerule', '书源净化规则'],
+  ['tocrule', '书源目录规则'],
   ['tvbox', 'TVBox'],
+  ['booksource', '书源订阅'],
   ['ai', 'AI 网关'],
   // 「通用文件」永远排最后（与资源配置页任务 D 的用户意图一致）。
   ['raw', '通用文件'],
@@ -29,10 +35,13 @@ const ACCESS_KIND_OPTIONS = [
 
 const KIND_LABELS = {
   ...ACCESS_KIND_LABELS,
+  rules: '规则',
   mihomo_rules: '代理规则',
   tvbox_json: 'TVBox 源',
+  legado_book_source: '书源订阅',
   ai_model: 'AI 模型',
   substore: '订阅聚合',
+  book_source: '书源聚合',
   settings: '系统设置',
   auth: '账号安全',
   resource: '资源',
@@ -622,7 +631,7 @@ function trafficPanel(data) {
     <section class="logs-panel">
       <div class="logs-panel-head">
         ${rangeButtons('traffic', view.trafficRange)}
-        <span class="logs-hint">统计只包含公开代理订阅、规则、TVBox 与 AI 网关请求，不含工作台操作。</span>
+        <span class="logs-hint">统计只包含公开代理订阅、规则、TVBox、书源与 AI 网关请求，不含工作台操作。</span>
       </div>
       ${statTiles}
       ${charts}
@@ -995,7 +1004,7 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
       <header class="page-head">
         <div class="page-title">
           <h1>统计与日志</h1>
-          <p>查看公开代理订阅、规则、TVBox 与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
+          <p>查看公开代理订阅、规则、TVBox、书源与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" data-refresh>

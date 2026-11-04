@@ -48,13 +48,19 @@ import {
   getPoliceNumber,
 } from './src/settings.js';
 import {
-  KIND_INFO,
   normalizeAiModelConfig,
   normalizeResourceInput,
   computeStats,
   renderPublicContent,
+  resourcePublicPath,
   uniqueSlug,
 } from './src/resources.js';
+import {
+  LEGADO_RULE_TYPE_REPLACE,
+  LEGADO_RULE_TYPE_TOC,
+  RULE_TYPE_PROXY,
+  normalizeRuleType,
+} from './src/legado-rules.js';
 import {
   buildTvboxAggregateBody,
   buildTvboxMergedBody,
@@ -73,6 +79,7 @@ import {
   serializeAggregate,
   previewAggregateConfig,
   buildRulesAggregateContent,
+  buildBookSourceAggregateContent,
   fetchAggregateFormat,
   getAggregateFormats,
   resolveAggregateFormat,
@@ -308,42 +315,49 @@ async function readJson(req, limit = BODY_LIMIT) {
 
 function serializeResource(resource, { includeContent = true } = {}) {
   const { content, ...rest } = resource;
-  const kindInfo = KIND_INFO[resource.kind];
   const out = {
     ...rest,
-    publicPath: kindInfo ? kindInfo.publicPath(resource) : `/raw/${resource.slug}.txt`,
+    publicPath: resourcePublicPath(resource),
     stats: computeStats(resource),
   };
   if (includeContent) out.content = content;
   return out;
 }
 
-/* 规则 / TVBox 聚合与资源使用同一个公开路径前缀，slug 不能互相遮蔽。 */
-function aggregateConflictsWithResource(aggregateKind, resourceKind) {
+/* 规则 / TVBox / 书源聚合与资源使用同一个公开路径前缀，slug 不能互相遮蔽。 */
+function aggregateConflictsWithResource(
+  aggregateKind,
+  resourceKind,
+  aggregateRuleType = RULE_TYPE_PROXY,
+  resourceRuleType = RULE_TYPE_PROXY
+) {
   return (
-    (aggregateKind === 'rules' && resourceKind === 'mihomo_rules') ||
-    (aggregateKind === 'tvbox' && resourceKind === 'tvbox_json')
+    (aggregateKind === 'rules' &&
+      resourceKind === 'rules' &&
+      normalizeRuleType(aggregateRuleType) === normalizeRuleType(resourceRuleType)) ||
+    (aggregateKind === 'tvbox' && resourceKind === 'tvbox_json') ||
+    (aggregateKind === 'book_source' && resourceKind === 'legado_book_source')
   );
 }
 
-function assertAggregateSlugAvailable(slug, kind, aggregateId = null) {
+function assertAggregateSlugAvailable(slug, kind, ruleType = '', aggregateId = null) {
   const sameAggregate = findAggregateBySlug(slug);
   if (sameAggregate && sameAggregate.id !== aggregateId) {
     throw new HttpError(409, '该公开链接已被其他聚合使用', { errors: ['公开链接已被使用'] });
   }
   const resource = findResourceBySlug(slug);
-  if (resource && aggregateConflictsWithResource(kind, resource.kind)) {
+  if (resource && aggregateConflictsWithResource(kind, resource.kind, ruleType, resource.ruleType)) {
     throw new HttpError(409, '该公开链接已被同名资源使用', { errors: ['公开链接已被使用'] });
   }
 }
 
-function assertResourceSlugAvailable(slug, kind, resourceId = null) {
+function assertResourceSlugAvailable(slug, kind, ruleType = '', resourceId = null) {
   const resource = findResourceBySlug(slug);
   if (resource && resource.id !== resourceId) {
     throw new HttpError(409, '该公开链接已被使用', { errors: ['公开链接已被使用'] });
   }
   const aggregate = findAggregateBySlug(slug);
-  if (aggregate && aggregateConflictsWithResource(aggregate.kind, kind)) {
+  if (aggregate && aggregateConflictsWithResource(aggregate.kind, kind, aggregate.config?.ruleType, ruleType)) {
     throw new HttpError(409, '该公开链接已被同名聚合使用', { errors: ['公开链接已被使用'] });
   }
 }
@@ -451,7 +465,7 @@ async function handleCreateResource(req, res) {
   const { errors, warnings, value } = normalizeResourceInput(body);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
   if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
-  assertResourceSlugAvailable(value.slug, value.kind);
+  assertResourceSlugAvailable(value.slug, value.kind, value.ruleType);
   const created = insertResource(value);
   audit(req, 'resource.create', {
     targetType: 'resource',
@@ -467,11 +481,19 @@ async function handleCreateResource(req, res) {
 
 async function handleImportResource(req, res) {
   const body = await readJson(req);
-  const result = await importResourceFromUrl({ url: body.url, kind: body.kind });
+  const result = await importResourceFromUrl({
+    url: body.url,
+    kind: body.kind,
+    ruleType: body.ruleType,
+  });
   audit(req, 'resource.import', {
     targetType: 'resource',
     targetName: result.suggestedName || '',
-    detail: { kind: body.kind, bytes: result.bytes },
+    detail: {
+      kind: result.kind,
+      ...(result.ruleType ? { rule_type: result.ruleType } : {}),
+      bytes: result.bytes,
+    },
   });
   sendJson(res, 200, result);
 }
@@ -491,7 +513,7 @@ async function handleUpdateResource(req, res, { params }) {
   const { errors, warnings, value } = normalizeResourceInput(body, existing);
   value.kind = existing.kind; // 类型创建后不可变更，避免公开路径错乱
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
-  assertResourceSlugAvailable(value.slug, value.kind, existing.id);
+  assertResourceSlugAvailable(value.slug, value.kind, value.ruleType, existing.id);
 
   if (value.ai) {
     const existingRow = findResourceRowById(existing.id);
@@ -773,7 +795,7 @@ async function handleCreateAggregate(req, res) {
   const body = await readJson(req);
   const { errors, warnings, value } = normalizeAggregateInput(body);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
-  assertAggregateSlugAvailable(value.slug, value.kind);
+  assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType);
   const created = insertAggregate(value);
   const subscriptions = aggregateSubscriptionNames(created);
   if (subscriptions.length) {
@@ -810,7 +832,7 @@ async function handleUpdateAggregate(req, res, { params }) {
   const { errors, warnings, value } = normalizeAggregateInput(body, existing);
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
 
-  assertAggregateSlugAvailable(value.slug, value.kind, existing.id);
+  assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType, existing.id);
 
   const subscriptions = aggregateSubscriptionNames(value);
   if (subscriptions.length) {
@@ -1257,10 +1279,12 @@ async function handlePublicAggregateFormat(req, res, slug, query) {
 }
 
 async function sendRulesAggregateContent(req, res, aggregate) {
+  const ruleType = normalizeRuleType(aggregate.config?.ruleType);
   try {
     const result = buildRulesAggregateContent(aggregate);
     const headers = {
-      'X-SubDeck-Mode': 'rules-aggregate',
+      'X-SubDeck-Mode': ruleType === RULE_TYPE_PROXY ? 'rules-aggregate' : `${ruleType}-rules-aggregate`,
+      'X-SubDeck-Rule-Type': ruleType,
       'X-SubDeck-Rules': String(result.stats.rules),
       'X-SubDeck-Skipped': String(result.stats.skipped),
     };
@@ -1269,8 +1293,26 @@ async function sendRulesAggregateContent(req, res, aggregate) {
     }
     sendPublicContent(req, res, result.content, result.contentType, headers);
   } catch (err) {
-    console.error(`[rules-aggregate] 「${aggregate.name}」生成失败:`, err.message);
+    console.error(`[${ruleType}-rules-aggregate] 「${aggregate.name}」生成失败:`, err.message);
     sendText(res, 502, 'Rules Aggregate Unavailable');
+  }
+}
+
+async function sendBookSourceAggregateContent(req, res, aggregate) {
+  try {
+    const result = buildBookSourceAggregateContent(aggregate);
+    const headers = {
+      'X-SubDeck-Mode': 'book-source-aggregate',
+      'X-SubDeck-Book-Sources': String(result.stats.bookSources),
+      'X-SubDeck-Skipped': String(result.stats.skipped),
+    };
+    if (result.lastModified) {
+      headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
+    }
+    sendPublicContent(req, res, result.content, result.contentType, headers);
+  } catch (err) {
+    console.error(`[book-source-aggregate] 「${aggregate.name}」生成失败:`, err.message);
+    sendText(res, 502, 'Book Source Aggregate Unavailable');
   }
 }
 
@@ -1731,6 +1773,7 @@ async function handleAiGateway(req, res, pathname, query) {
 async function handlePublic(req, res, pathname, query) {
   let match;
   let expectedKind;
+  let expectedRuleType = '';
   let tvboxRoute = false;
   if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
     await handlePublicAggregate(req, res, match[1], query);
@@ -1747,7 +1790,8 @@ async function handlePublic(req, res, pathname, query) {
       variant: 'list',
     });
     const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    if (aggregate) {
+    // 只有代理规则聚合占用 /rules/ 前缀；其余子类型的聚合各有自己的路径。
+    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY) {
       setAccessContext(res, {
         targetType: 'aggregate',
         targetId: aggregate.id,
@@ -1762,8 +1806,63 @@ async function handlePublic(req, res, pathname, query) {
       await sendRulesAggregateContent(req, res, allowed);
       return true;
     }
-    expectedKind = 'mihomo_rules';
+    expectedKind = 'rules';
+    expectedRuleType = RULE_TYPE_PROXY;
     setAccessContext(res, { targetType: 'resource' });
+  } else if ((match = pathname.match(/^\/replacerule\/([A-Za-z0-9._-]+)\.json$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'replacerule',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant: 'json',
+    });
+    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
+    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === LEGADO_RULE_TYPE_REPLACE) {
+      setAccessContext(res, {
+        targetType: 'aggregate',
+        targetId: aggregate.id,
+        targetName: aggregate.name,
+        slug: aggregate.slug,
+      });
+      const allowed = getPublicAggregate(req, match[1], query, 'rules');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      await sendRulesAggregateContent(req, res, allowed);
+      return true;
+    }
+    expectedKind = 'rules';
+    expectedRuleType = LEGADO_RULE_TYPE_REPLACE;
+    setAccessContext(res, { targetType: 'resource', variant: 'json' });
+  } else if ((match = pathname.match(/^\/tocrule\/([A-Za-z0-9._-]+)\.json$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'tocrule',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant: 'json',
+    });
+    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
+    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === LEGADO_RULE_TYPE_TOC) {
+      setAccessContext(res, {
+        targetType: 'aggregate',
+        targetId: aggregate.id,
+        targetName: aggregate.name,
+        slug: aggregate.slug,
+      });
+      const allowed = getPublicAggregate(req, match[1], query, 'rules');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      await sendRulesAggregateContent(req, res, allowed);
+      return true;
+    }
+    expectedKind = 'rules';
+    expectedRuleType = LEGADO_RULE_TYPE_TOC;
+    setAccessContext(res, { targetType: 'resource', variant: 'json' });
   } else if ((match = pathname.match(/^\/tvbox\/([A-Za-z0-9._-]+)\.json$/))) {
     trackAccess(req, res);
     setAccessContext(res, {
@@ -1777,6 +1876,32 @@ async function handlePublic(req, res, pathname, query) {
     });
     if (await serveTvboxAggregate(req, res, match[1], query)) return true;
     tvboxRoute = true;
+    setAccessContext(res, { targetType: 'resource', variant: 'source' });
+  } else if ((match = pathname.match(/^\/booksource\/([A-Za-z0-9._-]+)\.json$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'booksource',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant: 'json',
+    });
+    const aggregate = findAggregateBySlugAndKind(match[1], 'book_source');
+    if (aggregate) {
+      setAccessContext(res, {
+        targetType: 'aggregate',
+        targetId: aggregate.id,
+        targetName: aggregate.name,
+        slug: aggregate.slug,
+      });
+      const allowed = getPublicAggregate(req, match[1], query, 'book_source');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      await sendBookSourceAggregateContent(req, res, allowed);
+      return true;
+    }
+    expectedKind = 'legado_book_source';
     setAccessContext(res, { targetType: 'resource', variant: 'source' });
   } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
     trackAccess(req, res);
@@ -1801,9 +1926,11 @@ async function handlePublic(req, res, pathname, query) {
       targetName: resource.name,
       slug: resource.slug,
       variant:
-        resource.kind === 'mihomo_rules'
-          ? 'list'
-          : resource.kind === 'tvbox_json'
+        resource.kind === 'rules'
+          ? normalizeRuleType(resource.ruleType) === RULE_TYPE_PROXY
+            ? 'list'
+            : 'json'
+          : resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source'
             ? 'source'
             : resource.format || 'text',
     });
@@ -1811,7 +1938,10 @@ async function handlePublic(req, res, pathname, query) {
   if (!resource || !resource.enabled) return notFound();
   const allowedKind = tvboxRoute
     ? resource.kind === 'tvbox_json'
-    : resource.kind === expectedKind;
+    : resource.kind === expectedKind &&
+      (!expectedRuleType ||
+        (resource.kind === 'rules' &&
+          normalizeRuleType(resource.ruleType) === expectedRuleType));
   if (!allowedKind) return notFound();
 
   if (resource.accessToken) {

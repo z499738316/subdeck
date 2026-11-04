@@ -247,12 +247,12 @@ test('创建提案自动生成唯一 slug，并拒绝 AI 模型类型', async ()
   const ctx = createAiToolContext();
   const first = await executeAiTool(
     'propose_create_resource',
-    { name: '演示规则', slug: 'demo-rules', kind: 'mihomo_rules', content: 'DOMAIN,a.com,PROXY' },
+    { name: '演示规则', slug: 'demo-rules', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,a.com,PROXY' },
     ctx
   );
   const second = await executeAiTool(
     'propose_create_resource',
-    { name: '演示规则 2', slug: 'demo-rules', kind: 'mihomo_rules', content: 'DOMAIN,b.com,PROXY' },
+    { name: '演示规则 2', slug: 'demo-rules', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,b.com,PROXY' },
     ctx
   );
   const rejected = await executeAiTool(
@@ -359,7 +359,8 @@ test('资源总览只返回摘要并按类型过滤', async () => {
   const input = normalizeResourceInput({
     name: '秘密规则',
     slug: uniqueSlug('secret-rules'),
-    kind: 'mihomo_rules',
+    kind: 'rules',
+    ruleType: 'proxy',
     behavior: 'classical',
     format: 'text',
     interval: 86400,
@@ -378,9 +379,9 @@ test('资源总览只返回摘要并按类型过滤', async () => {
   assert.ok(!serialized.includes('secret-access-token'));
   assert.ok(!serialized.includes('DOMAIN,secret.example'));
 
-  const filtered = await executeAiTool('list_resources', { kind: 'mihomo_rules' }, ctx);
+  const filtered = await executeAiTool('list_resources', { kind: 'rules' }, ctx);
   assert.equal(filtered.ok, true);
-  assert.ok(filtered.resources.every((item) => item.kind === 'mihomo_rules'));
+  assert.ok(filtered.resources.every((item) => item.kind === 'rules'));
   assert.ok(filtered.resources.some((item) => item.id === resource.id));
 });
 
@@ -389,7 +390,8 @@ test('聚合总览与详情不泄露访问密钥', async () => {
     normalizeResourceInput({
       name: '聚合规则源',
       slug: uniqueSlug('agg-rules'),
-      kind: 'mihomo_rules',
+      kind: 'rules',
+      ruleType: 'proxy',
       behavior: 'classical',
       format: 'text',
       interval: 86400,
@@ -712,7 +714,8 @@ test('agent loop 会执行工具、回填结果并返回创建提案', async () 
                     arguments: JSON.stringify({
                       name: '测试规则',
                       slug: 'agent-rules',
-                      kind: 'mihomo_rules',
+                      kind: 'rules',
+                      rule_type: 'proxy',
                       content: 'DOMAIN,example.com,PROXY',
                     }),
                   },
@@ -735,7 +738,7 @@ test('agent loop 会执行工具、回填结果并返回创建提案', async () 
     const result = await runAiChat({
       messages: [{ role: 'user', content: '生成一份规则' }],
       resource: null,
-      desiredKind: 'mihomo_rules',
+      desiredKind: 'rules',
     });
     assert.equal(calls, 2);
     assert.equal(result.reply, '已生成规则提案，请确认。');
@@ -774,7 +777,8 @@ test('上游不支持 tools 时回退旧版 JSON 协议', async () => {
               proposal: null,
               new_resource: {
                 name: '旧规则',
-                kind: 'mihomo_rules',
+                kind: 'rules',
+                ruleType: 'proxy',
                 behavior: 'classical',
                 format: 'text',
                 content: 'DOMAIN,legacy.example,PROXY',

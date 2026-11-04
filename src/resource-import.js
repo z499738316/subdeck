@@ -1,4 +1,16 @@
 import { HttpError } from './errors.js';
+import {
+  LEGADO_BOOK_SOURCE_KIND,
+  parseBookSourceDocument,
+  stringifyBookSources,
+} from './legado.js';
+import {
+  RULE_TYPE_PROXY,
+  isLegadoRuleType,
+  normalizeRuleType,
+  parseLegadoRuleDocument,
+  stringifyLegadoRules,
+} from './legado-rules.js';
 import { KINDS } from './resources.js';
 import {
   decodeTvboxPayload,
@@ -91,17 +103,21 @@ export function convertRuleImportContent(text) {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
-export async function importResourceFromUrl({ url, kind } = {}) {
+export async function importResourceFromUrl({ url, kind, ruleType } = {}) {
   const sourceUrl = String(url || '').trim();
   if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
-  const resourceKind = String(kind || '');
+  // 兼容 1.19 之前的前端：mihomo_rules 等价于 rules + proxy。
+  const resourceKind = kind === 'mihomo_rules' ? 'rules' : String(kind || '');
   if (!KINDS.includes(resourceKind)) throw new HttpError(400, '未知的资源类型');
+  const resourceRuleType =
+    resourceKind === 'rules' ? normalizeRuleType(String(ruleType || RULE_TYPE_PROXY)) : '';
 
   const fetched = await fetchRemoteText(sourceUrl, {
     userAgent: 'Sub-Deck ResourceImport',
   });
   const result = {
     kind: resourceKind,
+    ...(resourceKind === 'rules' ? { ruleType: resourceRuleType } : {}),
     bytes: fetched.bytes,
     finalUrl: fetched.finalUrl,
     suggestedName: suggestedNameFromUrl(fetched.finalUrl),
@@ -142,11 +158,58 @@ export async function importResourceFromUrl({ url, kind } = {}) {
     };
   }
 
-  if (resourceKind === 'mihomo_rules') {
+  if (resourceKind === 'rules') {
+    if (!isLegadoRuleType(resourceRuleType)) {
+      return {
+        ...result,
+        format: 'text',
+        content: convertRuleImportContent(fetched.text),
+      };
+    }
+    if (looksLikeHtml(fetched.text)) {
+      throw new HttpError(502, '链接返回的是网页，不是规则 JSON');
+    }
+    let parsed;
+    try {
+      parsed = parseLegadoRuleDocument(fetched.text, resourceRuleType);
+    } catch (err) {
+      throw new HttpError(502, err.message || '规则 JSON 解析失败');
+    }
+    if (parsed.errors.length) {
+      throw new HttpError(502, parsed.errors[0]);
+    }
+    if (!parsed.items.length) {
+      throw new HttpError(502, '链接中没有可用的规则');
+    }
     return {
       ...result,
-      format: 'text',
-      content: convertRuleImportContent(fetched.text),
+      warnings: parsed.warnings,
+      content: stringifyLegadoRules(parsed.items),
+      stats: parsed.stats,
+    };
+  }
+
+  if (resourceKind === LEGADO_BOOK_SOURCE_KIND) {
+    if (looksLikeHtml(fetched.text)) {
+      throw new HttpError(502, '链接返回的是网页，不是书源 JSON');
+    }
+    let parsed;
+    try {
+      parsed = parseBookSourceDocument(fetched.text, '导入的书源');
+    } catch (err) {
+      throw new HttpError(502, err.message || '书源 JSON 解析失败');
+    }
+    if (parsed.errors.length) {
+      throw new HttpError(502, parsed.errors[0]);
+    }
+    if (!parsed.items.length) {
+      throw new HttpError(502, '链接中没有可用的书源');
+    }
+    return {
+      ...result,
+      warnings: parsed.warnings,
+      content: stringifyBookSources(parsed.items),
+      stats: parsed.stats,
     };
   }
 

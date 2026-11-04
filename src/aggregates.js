@@ -9,7 +9,7 @@ import {
   BEHAVIORS,
   FORMATS,
   isValidSlug,
-  KIND_INFO,
+  resourcePublicPath,
   isRuleLine,
   normalizeInterval,
   splitLines,
@@ -20,6 +20,18 @@ import {
   fetchCollectionContent,
   fetchCollectionProxies,
 } from './substore.js';
+import {
+  LEGADO_BOOK_SOURCE_KIND,
+  mergeBookSources,
+} from './legado.js';
+import {
+  RULE_TYPES,
+  RULE_TYPE_PROXY,
+  isLegadoRuleType,
+  legadoRuleLabel,
+  mergeLegadoRules,
+  normalizeRuleType,
+} from './legado-rules.js';
 import { normalizeTvboxSpec } from './tvbox.js';
 import {
   clearTvboxCache,
@@ -31,7 +43,7 @@ import {
 /* 常量                                                                */
 /* ------------------------------------------------------------------ */
 
-export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai'];
+export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source'];
 
 const AI_STRATEGIES = new Set(['random', 'round_robin', 'first']);
 
@@ -40,13 +52,20 @@ function normalizeAiStrategy(value, fallback = 'random') {
 }
 
 export function aggregatePublicPath(aggregate) {
-  if (aggregate?.kind === 'rules') return `/rules/${aggregate.slug}.list`;
+  if (aggregate?.kind === 'rules') {
+    const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
+    if (ruleType === 'replace') return `/replacerule/${aggregate.slug}.json`;
+    if (ruleType === 'toc') return `/tocrule/${aggregate.slug}.json`;
+    return `/rules/${aggregate.slug}.list`;
+  }
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
+  if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
   if (aggregate?.kind === 'ai') return `/cc/${aggregate.slug}`;
   return `/sub/${aggregate?.slug || ''}.yaml`;
 }
 
 export const DEFAULT_RULES_AGGREGATE_CONFIG = {
+  ruleType: RULE_TYPE_PROXY,
   behavior: 'classical',
   format: 'text',
 };
@@ -277,10 +296,14 @@ export function rowToAggregate(row) {
   let config =
     configRaw && typeof configRaw === 'object' && !Array.isArray(configRaw) ? configRaw : {};
   if (kind === 'rules') {
-    config = {
-      behavior: BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical',
-      format: FORMATS.includes(config.format) ? config.format : 'text',
-    };
+    const ruleType = normalizeRuleType(config.ruleType);
+    config = isLegadoRuleType(ruleType)
+      ? { ruleType }
+      : {
+          ruleType,
+          behavior: BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical',
+          format: FORMATS.includes(config.format) ? config.format : 'text',
+        };
   } else if (kind === 'ai') {
     config = {
       modelIds: Array.isArray(config.modelIds)
@@ -288,6 +311,12 @@ export function rowToAggregate(row) {
         : [],
       strategy: normalizeAiStrategy(config.strategy),
       failover: config.failover !== false,
+    };
+  } else if (kind === 'book_source') {
+    config = {
+      resourceIds: Array.isArray(config.resourceIds)
+        ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        : [],
     };
   }
   return {
@@ -334,17 +363,30 @@ export function aggregateSubscriptionNames(aggregate) {
 
 function aggregateStats(aggregate) {
   if (aggregate.kind === 'rules') {
+    const ruleType = normalizeRuleType(aggregate.config?.ruleType);
     let enabledRules = 0;
     for (const id of aggregate.ruleIds) {
       const resource = findResourceById(id);
-      if (resource && resource.kind === 'mihomo_rules' && resource.enabled) enabledRules += 1;
+      if (
+        resource &&
+        resource.kind === 'rules' &&
+        resource.ruleType === ruleType &&
+        resource.enabled
+      ) {
+        enabledRules += 1;
+      }
     }
-    return {
+    const stats = {
+      ruleType,
+      ruleTypeLabel: legadoRuleLabel(ruleType),
       rules: aggregate.ruleIds.length,
       enabledRules,
-      behavior: aggregate.config?.behavior || 'classical',
-      format: aggregate.config?.format || 'text',
     };
+    if (ruleType === RULE_TYPE_PROXY) {
+      stats.behavior = aggregate.config?.behavior || 'classical';
+      stats.format = aggregate.config?.format || 'text';
+    }
+    return stats;
   }
   if (aggregate.kind === 'tvbox') {
     const sources = Array.isArray(aggregate.config?.sources) ? aggregate.config.sources : [];
@@ -363,6 +405,22 @@ function aggregateStats(aggregate) {
       enabledSources: sources.filter((source) => source && source.enabled !== false).length,
       customResources: customResourceIds.length,
       enabledCustomResources,
+    };
+  }
+  if (aggregate.kind === 'book_source') {
+    const resourceIds = Array.isArray(aggregate.config?.resourceIds)
+      ? aggregate.config.resourceIds
+      : [];
+    let enabledResources = 0;
+    for (const id of resourceIds) {
+      const resource = findResourceById(id);
+      if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND && resource.enabled) {
+        enabledResources += 1;
+      }
+    }
+    return {
+      resources: resourceIds.length,
+      enabledResources,
     };
   }
   if (aggregate.kind === 'ai') {
@@ -534,20 +592,35 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   } else if (kind === 'rules') {
     const rawConfig = input.config ?? {};
     if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('代理规则聚合配置格式不正确');
+      errors.push('规则聚合配置格式不正确');
     }
     const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
-    const behavior = BEHAVIORS.includes(String(sourceConfig.behavior))
-      ? String(sourceConfig.behavior)
-      : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
-    const format = FORMATS.includes(String(sourceConfig.format))
-      ? String(sourceConfig.format)
-      : DEFAULT_RULES_AGGREGATE_CONFIG.format;
-    if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
-      warnings.push('规则 behavior 不合法，已使用 classical');
+    // 规则子类型创建后不可变更；旧聚合没有 ruleType，按代理规则处理。
+    const ruleType = normalizeRuleType(existing ? existing.config?.ruleType : sourceConfig.ruleType);
+    if (
+      !existing &&
+      sourceConfig.ruleType !== undefined &&
+      sourceConfig.ruleType !== null &&
+      !RULE_TYPES.includes(String(sourceConfig.ruleType))
+    ) {
+      warnings.push('未知的规则子类型，已使用代理规则');
     }
-    if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
-      warnings.push('规则输出格式不合法，已使用 text');
+    const typeLabel = legadoRuleLabel(ruleType);
+    let behavior = DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
+    let format = DEFAULT_RULES_AGGREGATE_CONFIG.format;
+    if (ruleType === RULE_TYPE_PROXY) {
+      behavior = BEHAVIORS.includes(String(sourceConfig.behavior))
+        ? String(sourceConfig.behavior)
+        : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
+      format = FORMATS.includes(String(sourceConfig.format))
+        ? String(sourceConfig.format)
+        : DEFAULT_RULES_AGGREGATE_CONFIG.format;
+      if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
+        warnings.push('规则 behavior 不合法，已使用 classical');
+      }
+      if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
+        warnings.push('规则输出格式不合法，已使用 text');
+      }
     }
 
     const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
@@ -563,23 +636,30 @@ export function normalizeAggregateInput(input = {}, existing = null) {
         warnings.push(`规则资源 #${id} 不存在，已忽略`);
         continue;
       }
-      if (resource.kind !== 'mihomo_rules') {
-        warnings.push(`「${resource.name}」不是代理规则资源，已忽略`);
+      if (resource.kind !== 'rules') {
+        warnings.push(`「${resource.name}」不是规则资源，已忽略`);
+        continue;
+      }
+      if (resource.ruleType !== ruleType) {
+        warnings.push(`「${resource.name}」不是${typeLabel}资源，已忽略`);
         continue;
       }
       if (!resource.enabled) {
         warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
-      } else if (resource.behavior !== behavior) {
+      } else if (ruleType === RULE_TYPE_PROXY && resource.behavior !== behavior) {
         warnings.push(
           `「${resource.name}」的 behavior 为 ${resource.behavior}，与聚合输出 ${behavior} 不一致，生成时会跳过`
         );
       }
       ruleIds.push(id);
     }
-    if (!ruleIds.length) errors.push('请至少选择一个代理规则资源');
+    if (!ruleIds.length) errors.push(`请至少选择一个${typeLabel}资源`);
     rulePolicies = {};
     options = {};
-    config = { behavior, format };
+    config =
+      ruleType === RULE_TYPE_PROXY
+        ? { ruleType, behavior, format }
+        : { ruleType };
   } else if (kind === 'tvbox') {
     let rawConfig = input.config ?? input.content ?? existing?.config ?? {};
     if (typeof rawConfig === 'string') {
@@ -666,6 +746,45 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       accessToken = randomToken(24);
       warnings.push('AI 网关必须启用访问密钥，已自动生成');
     }
+  } else if (kind === 'book_source') {
+    const rawConfig = input.config ?? {};
+    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+      errors.push('书源聚合配置格式不正确');
+    }
+    const sourceConfig =
+      rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+    const rawIds =
+      input.resourceIds
+      ?? sourceConfig.resourceIds
+      ?? (existing?.kind === 'book_source' ? existing.config?.resourceIds : []);
+    if (!Array.isArray(rawIds)) errors.push('书源资源列表格式不正确');
+    const seenSources = new Set();
+    const resourceIds = [];
+    for (const raw of Array.isArray(rawIds) ? rawIds : []) {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0 || seenSources.has(id)) continue;
+      seenSources.add(id);
+      const resource = findResourceById(id);
+      if (!resource) {
+        warnings.push(`书源资源 #${id} 不存在，已忽略`);
+        continue;
+      }
+      if (resource.kind !== LEGADO_BOOK_SOURCE_KIND) {
+        warnings.push(`「${resource.name}」不是书源订阅资源，已忽略`);
+        continue;
+      }
+      if (!resource.enabled) {
+        warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+      }
+      resourceIds.push(id);
+    }
+    if (!resourceIds.length) errors.push('请至少选择一个书源资源');
+
+    collection = '';
+    ruleIds = [];
+    rulePolicies = {};
+    options = {};
+    config = { resourceIds };
   }
 
   return {
@@ -828,7 +947,13 @@ export async function generateAggregateConfig(aggregate) {
 
   for (const id of aggregate.ruleIds || []) {
     const resource = findResourceById(id);
-    if (!resource || resource.kind !== 'mihomo_rules') continue;
+    if (
+      !resource ||
+      resource.kind !== 'rules' ||
+      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY
+    ) {
+      continue;
+    }
     if (!resource.enabled) {
       skipped.push(resource.name);
       continue;
@@ -845,8 +970,7 @@ export async function generateAggregateConfig(aggregate) {
     const tokenQuery = resource.accessToken
       ? `?token=${encodeURIComponent(resource.accessToken)}`
       : '';
-    const publicPath =
-      KIND_INFO.mihomo_rules?.publicPath(resource) || `/rules/${resource.slug}.list`;
+    const publicPath = resourcePublicPath(resource) || `/rules/${resource.slug}.list`;
     const url = `{{BASE}}${publicPath}${tokenQuery}`;
     const behavior = ['classical', 'domain', 'ipcidr'].includes(resource.behavior)
       ? resource.behavior
@@ -911,6 +1035,32 @@ export function renderAggregateContent(content, baseUrl) {
  */
 export function buildRulesAggregateContent(aggregate) {
   const config = aggregate.config || {};
+  const ruleType = normalizeRuleType(config.ruleType);
+  if (isLegadoRuleType(ruleType)) {
+    const typeLabel = legadoRuleLabel(ruleType);
+    const resources = [];
+    for (const id of aggregate.ruleIds || []) {
+      const resource = findResourceById(id);
+      if (resource && resource.kind === 'rules' && resource.ruleType === ruleType) {
+        resources.push(resource);
+      }
+    }
+    const result = mergeLegadoRules(resources, ruleType, {
+      label: `${typeLabel}聚合「${aggregate.name || '未命名'}」`,
+    });
+    const skipped = result.skipped || [];
+    return {
+      content: result.content,
+      contentType: result.contentType,
+      lastModified: result.lastModified
+        ? new Date(result.lastModified).toISOString()
+        : aggregate.updatedAt,
+      stats: result.stats,
+      skipped,
+      warnings: skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+    };
+  }
+
   const behavior = BEHAVIORS.includes(config.behavior) ? config.behavior : 'classical';
   const format = FORMATS.includes(config.format) ? config.format : 'text';
   const lines = [];
@@ -922,7 +1072,13 @@ export function buildRulesAggregateContent(aggregate) {
 
   for (const id of aggregate.ruleIds || []) {
     const resource = findResourceById(id);
-    if (!resource || resource.kind !== 'mihomo_rules') continue;
+    if (
+      !resource ||
+      resource.kind !== 'rules' ||
+      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY
+    ) {
+      continue;
+    }
     if (!resource.enabled) {
       skipped.push({ name: resource.name, reason: '已停用' });
       continue;
@@ -990,6 +1146,37 @@ export function buildRulesAggregateContent(aggregate) {
   };
 }
 
+/**
+ * 合并勾选的书源资源。
+ *
+ * 输出必须是纯 JSON 数组，不能带注释；按资源顺序收集书源，重复
+ * bookSourceUrl 保留最先出现的书源。停用的资源不参与输出。
+ */
+export function buildBookSourceAggregateContent(aggregate) {
+  const config = aggregate.config || {};
+  const ids = Array.isArray(config.resourceIds) ? config.resourceIds : [];
+  const resources = [];
+  for (const id of ids) {
+    const resource = findResourceById(id);
+    if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND) resources.push(resource);
+  }
+
+  const result = mergeBookSources(resources, {
+    label: `书源聚合「${aggregate.name || '未命名'}」`,
+  });
+  const skipped = result.skipped || [];
+  return {
+    content: result.content,
+    contentType: result.contentType,
+    lastModified: result.lastModified
+      ? new Date(result.lastModified).toISOString()
+      : aggregate.updatedAt,
+    stats: result.stats,
+    skipped,
+    warnings: skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+  };
+}
+
 export async function previewAggregateConfig(input, baseUrl) {
   const { errors, warnings, value } = normalizeAggregateInput(input);
   if (errors.length) throw new HttpError(400, errors[0], { errors });
@@ -1002,6 +1189,23 @@ export async function previewAggregateConfig(input, baseUrl) {
     });
     return {
       kind: 'rules',
+      ruleType: value.config.ruleType,
+      content: result.content,
+      contentType: result.contentType,
+      stats: result.stats,
+      skipped: result.skipped,
+      warnings: [...warnings, ...result.warnings],
+    };
+  }
+
+  if (value.kind === 'book_source') {
+    const result = buildBookSourceAggregateContent({
+      ...value,
+      id: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    return {
+      kind: 'book_source',
       content: result.content,
       contentType: result.contentType,
       stats: result.stats,

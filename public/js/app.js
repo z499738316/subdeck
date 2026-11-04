@@ -25,10 +25,10 @@ import { renderLogsPage } from './stats.js';
 /* ------------------------------------------------------------------ */
 
 const KIND_UI = {
-  mihomo_rules: {
-    label: '代理规则',
-    short: '代理规则',
-    desc: 'mihomo / Clash rule-provider 规则列表',
+  rules: {
+    label: '规则',
+    short: '规则',
+    desc: '代理规则、书源净化规则或书源目录规则',
     icon: 'shield',
     theme: 'mihomo',
     ext: 'list',
@@ -39,6 +39,14 @@ const KIND_UI = {
     desc: 'TVBox JSON 订阅配置（sites / lives）',
     icon: 'tv',
     theme: 'tvbox',
+    ext: 'json',
+  },
+  legado_book_source: {
+    label: '书源订阅',
+    short: '书源',
+    desc: 'Legado / 阅读书源 JSON，按 bookSourceUrl 去重',
+    icon: 'book',
+    theme: 'book',
     ext: 'json',
   },
   raw: {
@@ -59,6 +67,56 @@ const KIND_UI = {
   },
 };
 
+/*
+ * 「规则」资源的子类型。子类型创建后不可变更，公开路径也不同：
+ * proxy → /rules/<slug>.list，replace / toc → /replacerule|/tocrule/<slug>.json。
+ */
+const RULE_TYPE_UI = {
+  proxy: {
+    label: '代理规则',
+    short: '代理规则',
+    desc: 'mihomo / Clash rule-provider 逐行规则',
+    icon: 'shield',
+    theme: 'mihomo',
+    ext: 'list',
+    importPrefix: '',
+    publicPath: (slug) => `/rules/${slug}.list`,
+  },
+  replace: {
+    label: '书源净化规则',
+    short: '净化规则',
+    desc: 'Legado 替换净化规则 JSON',
+    icon: 'book',
+    theme: 'book',
+    ext: 'json',
+    importPrefix: 'replaceRule',
+    publicPath: (slug) => `/replacerule/${slug}.json`,
+  },
+  toc: {
+    label: '书源目录规则',
+    short: '目录规则',
+    desc: 'Legado TXT 目录规则 JSON',
+    icon: 'list',
+    theme: 'book',
+    ext: 'json',
+    importPrefix: 'txtTocRule',
+    publicPath: (slug) => `/tocrule/${slug}.json`,
+  },
+};
+
+const RULE_TYPE_ORDER = ['proxy', 'replace', 'toc'];
+
+function resourceRuleType(resource) {
+  return resource?.kind === 'rules' ? resource.ruleType || 'proxy' : '';
+}
+
+function resourceUiInfo(resource) {
+  if (resource?.kind === 'rules') {
+    return RULE_TYPE_UI[resource.ruleType] || RULE_TYPE_UI.proxy;
+  }
+  return KIND_UI[resource?.kind] || KIND_UI.raw;
+}
+
 const AGGREGATE_KIND_UI = {
   substore: {
     label: '订阅聚合',
@@ -69,12 +127,13 @@ const AGGREGATE_KIND_UI = {
     path: (slug) => `/sub/${slug}.yaml`,
   },
   rules: {
-    label: '代理规则',
-    short: '代理规则',
-    desc: '合并本机多个代理规则资源，发布为一条规则集',
+    label: '规则聚合',
+    short: '规则',
+    desc: '合并同子类型的规则资源，发布为一条固定规则链接',
     icon: 'shield',
     theme: 'mihomo',
-    path: (slug) => `/rules/${slug}.list`,
+    path: (slug, ruleType = 'proxy') =>
+      (RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy).publicPath(slug),
   },
   tvbox: {
     label: 'TVBox',
@@ -83,6 +142,14 @@ const AGGREGATE_KIND_UI = {
     icon: 'tv',
     theme: 'tvbox',
     path: (slug) => `/tvbox/${slug}.json`,
+  },
+  book_source: {
+    label: '书源聚合',
+    short: '书源',
+    desc: '勾选书源资源，发布可导入 Legado 的订阅',
+    icon: 'book',
+    theme: 'book',
+    path: (slug) => `/booksource/${slug}.json`,
   },
   ai: {
     label: 'AI 模型',
@@ -279,8 +346,9 @@ const AI_STRATEGY_UI = {
 };
 
 const PUBLIC_PATH = {
-  mihomo_rules: (slug) => `/rules/${slug}.list`,
+  rules: (slug, ruleType) => (RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy).publicPath(slug),
   tvbox_json: (slug) => `/tvbox/${slug}.json`,
+  legado_book_source: (slug) => `/booksource/${slug}.json`,
   raw: (slug) => `/raw/${slug}.txt`,
 };
 
@@ -306,12 +374,38 @@ function withRandomSlugSuffix(slug) {
 }
 
 const TEMPLATES = {
-  mihomo_rules: `# mihomo / Clash 代理规则
+  rules_proxy: `# mihomo / Clash 代理规则
 # 每行一条规则，以 # 开头的是注释
 # 示例：
 # DOMAIN-SUFFIX,google.com,PROXY
 # DOMAIN-KEYWORD,netflix,PROXY
 # IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+`,
+  rules_replace: `[
+  {
+    "id": 1,
+    "name": "示例：去除本章完",
+    "group": "示例",
+    "pattern": "（本章完）",
+    "replacement": "",
+    "scope": "",
+    "isEnabled": true,
+    "isRegex": false,
+    "timeoutMillisecond": 3000,
+    "order": 0
+  }
+]
+`,
+  rules_toc: `[
+  {
+    "id": 1,
+    "name": "示例：匹配章节标题",
+    "rule": "第\\\\S+章.*",
+    "example": "第一章 开始",
+    "serialNumber": 0,
+    "enable": true
+  }
+]
 `,
   tvbox_json: `{
   "sites": [
@@ -330,8 +424,45 @@ const TEMPLATES = {
   "wallpaper": ""
 }
 `,
+  legado_book_source: `[
+  {
+    "bookSourceName": "示例书源（请替换）",
+    "bookSourceUrl": "https://www.example.com",
+    "bookSourceType": 0,
+    "bookSourceGroup": "示例",
+    "bookSourceComment": "在编辑器中填写真实书源规则后再保存",
+    "enabled": true,
+    "enabledExplore": false,
+    "searchUrl": "/search?q={{key}}",
+    "ruleSearch": {
+      "bookList": "",
+      "name": "",
+      "author": "",
+      "bookUrl": ""
+    },
+    "ruleBookInfo": {
+      "name": ""
+    },
+    "ruleToc": {
+      "chapterList": "",
+      "chapterName": "",
+      "chapterUrl": ""
+    },
+    "ruleContent": {
+      "content": ""
+    }
+  }
+]
+`,
   raw: '',
 };
+
+function templateFor(kind, ruleType = 'proxy') {
+  if (kind === 'rules') {
+    return TEMPLATES[`rules_${RULE_TYPE_UI[ruleType] ? ruleType : 'proxy'}`] || TEMPLATES.rules_proxy;
+  }
+  return TEMPLATES[kind] || '';
+}
 
 /* ------------------------------------------------------------------ */
 /* 全局状态                                                             */
@@ -353,7 +484,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.18.1';
+let version = '1.19.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -420,7 +551,10 @@ function aiIsConfigured() {
 function publicPathFor(resource) {
   if (resource.kind === 'ai_model') return '';
   const builder = PUBLIC_PATH[resource.kind];
-  return builder ? builder(resource.slug) : `/raw/${resource.slug}.txt`;
+  if (!builder) return `/raw/${resource.slug}.txt`;
+  return resource.kind === 'rules'
+    ? builder(resource.slug, resourceRuleType(resource))
+    : builder(resource.slug);
 }
 
 function resourceUrl(resource) {
@@ -445,9 +579,155 @@ function openGlobalAiCreate() {
   go('#/ai');
 }
 
+function legadoImportUrl(url) {
+  return `legado://import/bookSource?src=${encodeURIComponent(url)}`;
+}
+
+function legadoRuleImportUrl(url, ruleType) {
+  const prefix = (RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy).importPrefix;
+  if (!prefix) return url;
+  return `legado://import/${prefix}?src=${encodeURIComponent(url)}`;
+}
+
+/* 书源既可以复制订阅地址，也可以直接生成 Legado 的一键导入链接。 */
+function openBookSourceLinks(name, url) {
+  const rows = [
+    {
+      id: 'json',
+      title: '书源订阅地址',
+      desc: '返回书源 JSON 数组，可在 Legado 的「书源管理 → 网络导入」中使用。',
+      value: url,
+    },
+    {
+      id: 'legado',
+      title: 'Legado 一键导入',
+      desc: '在已安装 Legado / 阅读 3.x 的设备上打开此链接。',
+      value: legadoImportUrl(url),
+    },
+    {
+      id: 'yuedu',
+      title: '阅读旧版导入',
+      desc: '旧版「阅读」使用 yuedu:// 协议；新版 Legado 请使用上面的链接。',
+      value: `yuedu://booksource/importonline?src=${encodeURIComponent(url)}`,
+    },
+  ];
+
+  const modal = mountModal({
+    title: '复制书源链接',
+    subtitle: name ? `「${name}」的书源订阅与客户端导入链接。` : '选择要复制的书源链接。',
+    width: 720,
+    bodyHtml: `
+      <div class="format-list">
+        ${rows
+          .map(
+            (row) => `
+          <div class="format-row">
+            <div class="format-main">
+              <strong>${escapeHtml(row.title)}</strong>
+              <small>${escapeHtml(row.desc)}</small>
+              <code class="agg-preview-url">${escapeHtml(row.value)}</code>
+            </div>
+            <div class="format-actions">
+              <button type="button" class="icon-btn" data-copy-book-link="${row.id}" title="复制 ${escapeHtml(row.title)}" aria-label="复制 ${escapeHtml(row.title)}">${icon('copy', 15)}</button>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>
+      <p class="modal-note">Legado 会在导入时按 <code>bookSourceUrl</code> 识别和更新书源；重复导入不会产生多份相同书源。</p>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+  });
+
+  modal.bodyEl.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-copy-book-link]');
+    if (!button) return;
+    const row = rows.find((item) => item.id === button.dataset.copyBookLink);
+    if (!row) return;
+    const ok = await copyText(row.value);
+    toast(
+      ok ? `已复制${row.title}` : `复制失败，请手动复制：${row.value}`,
+      ok ? 'success' : 'error',
+      ok ? 3200 : 8000
+    );
+  });
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  registerCleanup(() => modal.close());
+}
+
+/*
+ * Legado 替换净化规则和 TXT 目录规则除了订阅地址，也提供一键导入链接。
+ * 与书源链接弹窗保持同一套交互。
+ */
+function openLegadoRuleLinks(name, url, ruleType) {
+  const info = RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.replace;
+  const rows = [
+    {
+      id: 'json',
+      title: `${info.label}地址`,
+      desc: '返回带唯一 ID 的 JSON 数组，可在 Legado 的规则管理中通过网络导入。',
+      value: url,
+    },
+    {
+      id: 'legado',
+      title: 'Legado 一键导入',
+      desc: '在已安装 Legado / 阅读 3.x 的设备上打开此链接。',
+      value: legadoRuleImportUrl(url, ruleType),
+    },
+  ];
+
+  const modal = mountModal({
+    title: `复制${info.label}链接`,
+    subtitle: name ? `「${name}」的规则地址与客户端导入链接。` : `选择要复制的${info.label}链接。`,
+    width: 720,
+    bodyHtml: `
+      <div class="format-list">
+        ${rows
+          .map(
+            (row) => `
+          <div class="format-row">
+            <div class="format-main">
+              <strong>${escapeHtml(row.title)}</strong>
+              <small>${escapeHtml(row.desc)}</small>
+              <code class="agg-preview-url">${escapeHtml(row.value)}</code>
+            </div>
+            <div class="format-actions">
+              <button type="button" class="icon-btn" data-copy-rule-link="${row.id}" title="复制 ${escapeHtml(row.title)}" aria-label="复制 ${escapeHtml(row.title)}">${icon('copy', 15)}</button>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>
+      <p class="modal-note">输出会为每条规则补齐唯一正整数 ID，重复导入不会互相覆盖；聚合还会按规则内容去重。</p>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+  });
+
+  modal.bodyEl.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-copy-rule-link]');
+    if (!button) return;
+    const row = rows.find((item) => item.id === button.dataset.copyRuleLink);
+    if (!row) return;
+    const ok = await copyText(row.value);
+    toast(
+      ok ? `已复制${row.title}` : `复制失败，请手动复制：${row.value}`,
+      ok ? 'success' : 'error',
+      ok ? 3200 : 8000
+    );
+  });
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  registerCleanup(() => modal.close());
+}
+
 async function copyResourceLink(resource) {
   if (resource.kind === 'ai_model') {
     toast('AI 模型不生成公开文件，请到聚合配置中发布网关', 'info', 4200);
+    return;
+  }
+  if (resource.kind === 'legado_book_source') {
+    openBookSourceLinks(resource.name, resourceUrl(resource));
+    return;
+  }
+  if (resource.kind === 'rules' && resourceRuleType(resource) !== 'proxy') {
+    openLegadoRuleLinks(resource.name, resourceUrl(resource), resourceRuleType(resource));
     return;
   }
   const ok = await copyText(resourceUrl(resource));
@@ -536,7 +816,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.18.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.19.0' };
   }
   version = state.me.version || version;
 
@@ -856,10 +1136,22 @@ function renderLogin(app) {
 /* 应用外壳                                                             */
 /* ------------------------------------------------------------------ */
 
+function matchesResourceFilter(resource, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'rules') return resource.kind === 'rules';
+  if (filter.startsWith('rules:')) {
+    return (
+      resource.kind === 'rules' &&
+      resourceRuleType(resource) === filter.slice('rules:'.length)
+    );
+  }
+  return resource.kind === filter;
+}
+
 function countByFilter(key) {
   if (key === 'all') return state.resources.length + state.subscriptions.length;
   if (key === 'subscriptions') return state.subscriptions.length;
-  return state.resources.filter((r) => r.kind === key).length;
+  return state.resources.filter((r) => matchesResourceFilter(r, key)).length;
 }
 
 /* 代理订阅和资源配置共用页面，进入页面时按需从订阅引擎加载一次。 */
@@ -980,7 +1272,7 @@ function shellHtml(route) {
         <nav class="nav" aria-label="主导航">
           <button type="button" class="nav-item ${onResources ? 'active' : ''}" data-resources-nav>
             <span class="nav-icon">${icon('layers', 20)}</span>
-            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 代理订阅</small></span>
+            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 书源 · 订阅</small></span>
             <em id="nav-resource-count">${resourceCount}</em>
           </button>
           <button type="button" class="nav-item ${onAggregates ? 'active' : ''}" data-aggregates-nav>
@@ -1083,7 +1375,7 @@ function bindShell(app) {
 function filteredResources() {
   const keyword = state.search.trim().toLowerCase();
   return state.resources.filter((resource) => {
-    if (state.filter !== 'all' && resource.kind !== state.filter) return false;
+    if (state.filter !== 'all' && !matchesResourceFilter(resource, state.filter)) return false;
     if (!keyword) return true;
     return (
       resource.name.toLowerCase().includes(keyword) ||
@@ -1095,7 +1387,16 @@ function filteredResources() {
 
 function cardStat(resource) {
   const stats = resource.stats || {};
-  if (resource.kind === 'mihomo_rules') {
+  if (resource.kind === 'rules') {
+    const ruleType = resourceRuleType(resource);
+    if (ruleType !== 'proxy') {
+      const info = RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.replace;
+      const extras = [
+        stats.duplicates ? `${stats.duplicates} 个重复` : '',
+        stats.missingName ? `${stats.missingName} 个缺名称` : '',
+      ].filter(Boolean);
+      return `${stats.rules || 0} 条${info.short}${extras.length ? ` · ${extras.join(' · ')}` : ''} · ${formatBytes(stats.bytes || 0)}`;
+    }
     return `${stats.entries || 0} 条规则 · ${formatBytes(stats.bytes || 0)}`;
   }
   if (resource.kind === 'tvbox_json') {
@@ -1103,6 +1404,13 @@ function cardStat(resource) {
       return `多仓 · ${stats.urls || 0} 个单资源 · ${formatBytes(stats.bytes || 0)}`;
     }
     return `${stats.sites || 0} 个站点${stats.lives ? ` · ${stats.lives} 个直播` : ''} · ${formatBytes(stats.bytes || 0)}`;
+  }
+  if (resource.kind === 'legado_book_source') {
+    const extras = [
+      stats.duplicates ? `${stats.duplicates} 个重复` : '',
+      stats.missingName ? `${stats.missingName} 个缺名称` : '',
+    ].filter(Boolean);
+    return `${stats.bookSources || 0} 个书源${extras.length ? ` · ${extras.join(' · ')}` : ''} · ${formatBytes(stats.bytes || 0)}`;
   }
   if (resource.kind === 'ai_model') {
     const protocols = (stats.endpointTypes || [stats.protocol])
@@ -1121,7 +1429,7 @@ function formatSourceInterval(seconds) {
 }
 
 function cardHtml(resource) {
-  const info = KIND_UI[resource.kind] || KIND_UI.raw;
+  const info = resourceUiInfo(resource);
   const isAi = resource.kind === 'ai_model';
   const ai = resource.ai || {};
   const pathText = isAi
@@ -1496,20 +1804,29 @@ async function renderList(page) {
   document.title = 'Sub-Deck · 配置工作台';
   const tabs = [
     ['all', '全部'],
-    ['mihomo_rules', '代理规则'],
+    ['rules', '规则'],
     ['tvbox_json', 'TVBox'],
+    ['legado_book_source', '书源'],
     ['ai_model', 'AI 模型'],
     ['subscriptions', '代理订阅'],
     ['raw', '通用'],
   ];
-  if (!tabs.some(([key]) => key === state.filter)) state.filter = 'all';
+  const activeTab = state.filter.startsWith('rules:') ? 'rules' : state.filter;
+  if (!tabs.some(([key]) => key === activeTab)) state.filter = 'all';
+  const ruleSubFilters = [
+    ['rules', '全部规则'],
+    ['rules:proxy', '代理规则'],
+    ['rules:replace', '书源净化规则'],
+    ['rules:toc', '书源目录规则'],
+  ];
+  const ruleFilterActive = state.filter === 'rules' || state.filter.startsWith('rules:');
 
   page.innerHTML = `
     <div class="page-inner">
       <header class="page-head">
         <div class="page-title">
           <h1>资源配置</h1>
-          <p>集中管理代理规则、TVBox 源、AI 模型、通用配置和代理订阅。AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
+          <p>集中管理规则、TVBox 源、书源订阅、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -1519,7 +1836,7 @@ async function renderList(page) {
           ${tabs
             .map(
               ([key, label]) => `
-            <button type="button" class="tab ${state.filter === key ? 'active' : ''}" data-tab="${key}" role="tab">
+            <button type="button" class="tab ${activeTab === key ? 'active' : ''}" data-tab="${key}" role="tab">
               ${label}<span class="tab-count">${countByFilter(key)}</span>
             </button>`
             )
@@ -1529,6 +1846,17 @@ async function renderList(page) {
           ${icon('search', 16)}
           <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
+        <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
+          <span class="rule-subfilter-label">规则子类型</span>
+          ${ruleSubFilters
+            .map(
+              ([key, label]) => `
+            <button type="button" class="rule-subfilter-btn ${state.filter === key ? 'active' : ''}" data-rule-filter="${key}" aria-pressed="${state.filter === key}">
+              ${label}<span>${countByFilter(key)}</span>
+            </button>`
+            )
+            .join('')}
+        </div>
       </div>
 
       <div class="grid" id="resource-grid"></div>
@@ -1537,6 +1865,7 @@ async function renderList(page) {
   const grid = page.querySelector('#resource-grid');
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
+  const ruleSubfilterEl = page.querySelector('#rule-subfilter');
   const actionsEl = page.querySelector('#list-actions');
 
   const isSubscriptions = () => state.filter === 'subscriptions';
@@ -1613,11 +1942,23 @@ async function renderList(page) {
   };
 
   const paintTabs = () => {
+    const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
     tabsEl.querySelectorAll('[data-tab]').forEach((el) => {
-      el.classList.toggle('active', el.dataset.tab === state.filter);
+      el.classList.toggle('active', el.dataset.tab === active);
       const count = el.querySelector('.tab-count');
       if (count) count.textContent = String(countByFilter(el.dataset.tab));
     });
+    const ruleActive = state.filter === 'rules' || state.filter.startsWith('rules:');
+    if (ruleSubfilterEl) {
+      ruleSubfilterEl.hidden = !ruleActive;
+      ruleSubfilterEl.querySelectorAll('[data-rule-filter]').forEach((el) => {
+        const selected = el.dataset.ruleFilter === state.filter;
+        el.classList.toggle('active', selected);
+        el.setAttribute('aria-pressed', String(selected));
+        const count = el.querySelector('span');
+        if (count) count.textContent = String(countByFilter(el.dataset.ruleFilter));
+      });
+    }
   };
 
   const paintSearch = () => {
@@ -1627,6 +1968,9 @@ async function renderList(page) {
     } else if (isAll()) {
       searchInput.placeholder = '搜索名称、备注或标签';
       searchInput.setAttribute('aria-label', '搜索全部内容');
+    } else if (state.filter === 'rules' || state.filter.startsWith('rules:')) {
+      searchInput.placeholder = '搜索规则名称';
+      searchInput.setAttribute('aria-label', '搜索规则');
     } else {
       searchInput.placeholder = '搜索名称';
       searchInput.setAttribute('aria-label', '搜索资源');
@@ -1687,7 +2031,7 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的内容' : '还没有任何内容'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '代理规则、TVBox 源、AI 模型、通用文件和代理订阅都会显示在这里。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '规则、TVBox 源、书源订阅、AI 模型、通用文件和代理订阅都会显示在这里。'}</p>
           ${
             hasAny
               ? ''
@@ -1744,7 +2088,7 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的资源' : '还没有任何资源'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份代理规则、TVBox 源、AI 模型或通用文件，保存后即可使用。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '创建第一份规则、TVBox 源、书源订阅、AI 模型或通用文件，保存后即可使用。'}</p>
           ${
             hasAny
               ? ''
@@ -1772,12 +2116,23 @@ async function renderList(page) {
 
   tabsEl.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-tab]');
-    if (!tab || tab.dataset.tab === state.filter) return;
+    const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
+    if (!tab || tab.dataset.tab === active) return;
     state.filter = tab.dataset.tab;
     state.search = '';
     searchInput.value = '';
     page.scrollTop = 0;
     syncHash();
+    paintAll();
+  });
+
+  ruleSubfilterEl?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-rule-filter]');
+    if (!button || button.dataset.ruleFilter === state.filter) return;
+    state.filter = button.dataset.ruleFilter;
+    state.search = '';
+    searchInput.value = '';
+    page.scrollTop = 0;
     paintAll();
   });
 
@@ -1905,7 +2260,9 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     },
     raw: rawKind,
   };
-  let selectedKind = preset.kind || 'mihomo_rules';
+  const presetKind = preset.kind === 'mihomo_rules' ? 'rules' : preset.kind;
+  let selectedKind = presetKind || 'rules';
+  let selectedRuleType = RULE_TYPE_UI[preset.ruleType] ? preset.ruleType : 'proxy';
   const bodyHtml = `
     <div class="kind-picker resource-kinds" role="radiogroup" aria-label="资源类型">
       ${Object.entries(createKinds)
@@ -1918,6 +2275,19 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         </button>`
         )
         .join('')}
+    </div>
+    <div class="kind-picker rule-type-kinds" id="new-rule-type-field" role="radiogroup" aria-label="规则子类型" ${selectedKind === 'rules' ? '' : 'hidden'}>
+      ${RULE_TYPE_ORDER.map(
+        (key) => {
+          const info = RULE_TYPE_UI[key];
+          return `
+        <button type="button" class="kind-option ${key === selectedRuleType ? 'active' : ''}" data-rule-type="${key}" role="radio" aria-checked="${key === selectedRuleType}">
+          <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 19)}</span>
+          <span class="kind-option-text"><strong>${info.label}</strong><small>${info.desc}</small></span>
+          <span class="kind-check">${icon('check', 15)}</span>
+        </button>`;
+        }
+      ).join('')}
     </div>
     <div class="form-grid">
       <label class="field full">
@@ -1993,6 +2363,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const nameInput = m.bodyEl.querySelector('#new-name');
       const nameHint = m.bodyEl.querySelector('#new-name-hint');
       const sourceField = m.bodyEl.querySelector('#new-source-field');
+      const ruleTypeField = m.bodyEl.querySelector('#new-rule-type-field');
       const subNote = m.bodyEl.querySelector('#new-sub-note');
       const aiFields = m.bodyEl.querySelector('#new-ai-fields');
       const aiEndpointType = m.bodyEl.querySelector('#new-ai-endpoint-type');
@@ -2006,20 +2377,26 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const syncKind = () => {
         const isSubscription = selectedKind === 'subscription';
         const isAi = selectedKind === 'ai_model';
+        const isRules = selectedKind === 'rules';
         sourceField.hidden = isSubscription || isAi;
         aiFields.hidden = !isAi;
+        ruleTypeField.hidden = !isRules;
         subNote.hidden = !isSubscription;
         createBtn.textContent = isSubscription ? '下一步：填写代理订阅' : '创建并编辑';
         nameInput.placeholder = isSubscription
           ? '例如：main'
           : isAi
             ? '例如：Claude 官方'
-            : '例如：私人代理规则';
+            : isRules
+              ? `例如：${RULE_TYPE_UI[selectedRuleType].label}`
+              : '例如：私人配置';
         nameHint.textContent = isSubscription
           ? '代理订阅名称由内置订阅引擎管理，创建后可在编辑代理订阅时修改。'
           : isAi
             ? 'AI 模型不会生成公开文件；创建后可测试连接，并在聚合配置中引用。'
-            : '公开链接会根据名称自动生成并保持固定。';
+            : isRules
+              ? `规则子类型创建后不可变更；${RULE_TYPE_UI[selectedRuleType].label}的公开链接会按名称自动生成并保持固定。`
+              : '公开链接会根据名称自动生成并保持固定。';
       };
 
       const syncAiEndpointType = ({ resetConfig = true } = {}) => {
@@ -2065,6 +2442,17 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           syncKind();
         });
       });
+      m.bodyEl.querySelectorAll('[data-rule-type]').forEach((option) => {
+        option.addEventListener('click', () => {
+          selectedRuleType = option.dataset.ruleType;
+          m.bodyEl.querySelectorAll('[data-rule-type]').forEach((el) => {
+            const active = el === option;
+            el.classList.toggle('active', active);
+            el.setAttribute('aria-checked', String(active));
+          });
+          syncKind();
+        });
+      });
       syncKind();
     },
   });
@@ -2097,7 +2485,11 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       importNote.hidden = false;
       importNote.textContent = `正在从 ${sourceUrl} 拉取内容…`;
       try {
-        imported = await api.importResource({ url: sourceUrl, kind: selectedKind });
+        imported = await api.importResource({
+          url: sourceUrl,
+          kind: selectedKind,
+          ruleType: selectedKind === 'rules' ? selectedRuleType : '',
+        });
       } catch (err) {
         if (err.status === 401) {
           modal.close();
@@ -2252,11 +2644,12 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
             name,
             slug,
             kind: selectedKind,
+            ruleType: selectedKind === 'rules' ? selectedRuleType : '',
             behavior: 'classical',
             format: 'text',
             interval: 86400,
             description: '',
-            content: imported ? imported.content : TEMPLATES[selectedKind] || '',
+            content: imported ? imported.content : templateFor(selectedKind, selectedRuleType),
             sourceUrl,
             accessToken: '',
             enabled: true,
@@ -2329,9 +2722,14 @@ async function renderEditor(page, id) {
     return;
   }
 
-  const info = KIND_UI[resource.kind] || KIND_UI.raw;
-  const isMihomo = resource.kind === 'mihomo_rules';
+  const info = resourceUiInfo(resource);
+  const ruleType = resourceRuleType(resource);
+  const isRules = resource.kind === 'rules';
+  const isMihomo = isRules && ruleType === 'proxy';
+  const isLegadoRule = isRules && ruleType !== 'proxy';
   const isTvbox = resource.kind === 'tvbox_json';
+  const isBookSource = resource.kind === 'legado_book_source';
+  const isJsonContent = isTvbox || isBookSource || isLegadoRule;
   const draftKey = `subdeck:draft:${resource.id}`;
   let content = resource.content;
   let savedContent = resource.content;
@@ -2388,7 +2786,7 @@ async function renderEditor(page, id) {
           <button type="button" class="tool" id="import-btn">${icon('upload', 15)}导入</button>
           <button type="button" class="tool" id="download-btn">${icon('download', 15)}下载</button>
           <button type="button" class="tool" id="copy-content-btn">${icon('copy', 15)}复制</button>
-          ${isTvbox ? `<button type="button" class="tool" id="format-btn">${icon('code', 15)}格式化 JSON</button>` : ''}
+          ${isJsonContent ? `<button type="button" class="tool" id="format-btn">${icon('code', 15)}格式化 JSON</button>` : ''}
           ${isMihomo ? `<button type="button" class="tool" id="snippet-btn">${icon('code', 15)}配置片段</button>` : ''}
         </div>
         <div class="tool-right" id="tool-stat"></div>
@@ -2455,6 +2853,89 @@ async function renderEditor(page, id) {
       entries = ruleLines.length;
       text = `${lines} 行 · ${entries} 条规则 · ${formatBytes(bytes)}`;
       toolStat.classList.remove('invalid');
+    } else if (isLegadoRule) {
+      let valid = false;
+      let count = 0;
+      let duplicates = 0;
+      let missingName = 0;
+      let invalidItems = 0;
+      const requiredField = ruleType === 'replace' ? 'pattern' : 'rule';
+      try {
+        const parsed = JSON.parse(content || '[]');
+        let list = null;
+        if (Array.isArray(parsed)) {
+          list = parsed;
+        } else if (parsed && typeof parsed === 'object') {
+          const wrappers =
+            ruleType === 'replace'
+              ? ['replaceRules', 'replaceRule', 'rules', 'data', 'items']
+              : ['txtTocRules', 'txtTocRule', 'tocRules', 'rules', 'data', 'items'];
+          const wrapper = wrappers.find((key) => Array.isArray(parsed[key]));
+          if (wrapper) list = parsed[wrapper];
+          else if (
+            typeof parsed[requiredField] === 'string' ||
+            (ruleType === 'replace' && typeof parsed.regex === 'string')
+          ) {
+            list = [parsed];
+          }
+        }
+        valid = Boolean(list);
+        if (list) {
+          const seen = new Set();
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              invalidItems += 1;
+              continue;
+            }
+            // 与后端保持一致：replace 兼容旧字段 regex，scope / isRegex 等使用默认值。
+            const required =
+              ruleType === 'replace'
+                ? String(item.pattern ?? item.regex ?? '').trim()
+                : typeof item.rule === 'string'
+                  ? item.rule.trim()
+                  : '';
+            if (!required) {
+              invalidItems += 1;
+              continue;
+            }
+            if (typeof item.name !== 'string' || !item.name.trim()) missingName += 1;
+            const key =
+              ruleType === 'replace'
+                ? JSON.stringify([
+                    required,
+                    String(item.replacement ?? ''),
+                    String(item.scope ?? item.useTo ?? '').trim(),
+                    Boolean(item.scopeTitle),
+                    typeof item.scopeContent === 'boolean' ? item.scopeContent : true,
+                    String(item.excludeScope ?? '').trim(),
+                    typeof item.isRegex === 'boolean'
+                      ? item.isRegex
+                      : typeof item.isregex === 'boolean'
+                        ? item.isregex
+                        : true,
+                  ])
+                : required;
+            if (seen.has(key)) {
+              duplicates += 1;
+              continue;
+            }
+            seen.add(key);
+            count += 1;
+          }
+        }
+      } catch {
+        valid = false;
+      }
+      entries = count;
+      const extras = [
+        duplicates ? `${duplicates} 个重复` : '',
+        invalidItems ? `${invalidItems} 条缺 ${requiredField}` : '',
+        missingName ? `${missingName} 个缺名称` : '',
+      ].filter(Boolean);
+      text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${count} 条${RULE_TYPE_UI[ruleType].short}${
+        extras.length ? ` · ${extras.join(' · ')}` : ''
+      } · ${formatBytes(bytes)}`;
+      toolStat.classList.toggle('invalid', !valid || invalidItems > 0);
     } else if (isTvbox) {
       let valid = false;
       let sites = 0;
@@ -2477,6 +2958,61 @@ async function renderEditor(page, id) {
         : `${sites} 个站点${lives ? ` · ${lives} 个直播` : ''}`;
       text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${shape} · ${formatBytes(bytes)}`;
       toolStat.classList.toggle('invalid', !valid);
+    } else if (isBookSource) {
+      let valid = false;
+      let count = 0;
+      let duplicates = 0;
+      let missingUrl = 0;
+      let missingName = 0;
+      try {
+        const parsed = JSON.parse(content || '[]');
+        let list = null;
+        if (Array.isArray(parsed)) {
+          list = parsed;
+        } else if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.bookSourceUrl === 'string' && parsed.bookSourceUrl.trim()) {
+            list = [parsed];
+          } else {
+            const wrapper = ['bookSources', 'sources', 'data', 'items'].find((key) =>
+              Array.isArray(parsed[key])
+            );
+            if (wrapper) list = parsed[wrapper];
+          }
+        }
+        valid = Boolean(list);
+        if (list) {
+          const seen = new Set();
+          for (const item of list) {
+            const url =
+              item && typeof item.bookSourceUrl === 'string' ? item.bookSourceUrl.trim() : '';
+            if (!url) {
+              missingUrl += 1;
+              continue;
+            }
+            if (seen.has(url)) {
+              duplicates += 1;
+              continue;
+            }
+            seen.add(url);
+            count += 1;
+            if (typeof item.bookSourceName !== 'string' || !item.bookSourceName.trim()) {
+              missingName += 1;
+            }
+          }
+        }
+      } catch {
+        valid = false;
+      }
+      entries = count;
+      const extras = [
+        duplicates ? `${duplicates} 个重复` : '',
+        missingUrl ? `${missingUrl} 个缺 bookSourceUrl` : '',
+        missingName ? `${missingName} 个缺名称` : '',
+      ].filter(Boolean);
+      text = `${valid ? 'JSON 有效' : 'JSON 无效'} · ${count} 个书源${
+        extras.length ? ` · ${extras.join(' · ')}` : ''
+      } · ${formatBytes(bytes)}`;
+      toolStat.classList.toggle('invalid', !valid || missingUrl > 0);
     } else {
       entries = content.split('\n').filter((line) => line.trim()).length;
       text = `${lines} 行 · ${formatBytes(bytes)}`;
@@ -2977,6 +3513,7 @@ async function renderEditor(page, id) {
       const result = await api.importResource({
         url: resource.sourceUrl,
         kind: resource.kind,
+        ruleType: resource.kind === 'rules' ? resourceRuleType(resource) : '',
       });
       if (isMihomo && result.format && result.format !== resource.format) {
         resource.format = result.format;
@@ -3844,11 +4381,25 @@ function generateToken() {
 function aggregatePath(aggregate) {
   if (aggregate && aggregate.publicPath) return aggregate.publicPath;
   const ui = AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
-  return ui.path(aggregate?.slug || '');
+  return ui.path(aggregate?.slug || '', aggregate?.config?.ruleType || 'proxy');
 }
 
 function aggregateKindUi(aggregate) {
-  return AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
+  const base = AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
+  if (aggregate?.kind === 'rules') {
+    const ruleType = aggregate.config?.ruleType || 'proxy';
+    if (ruleType !== 'proxy') {
+      const info = RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy;
+      return {
+        ...base,
+        label: `${info.short}聚合`,
+        short: info.short,
+        theme: info.theme,
+        icon: info.icon,
+      };
+    }
+  }
+  return base;
 }
 
 function aggregateUrl(aggregate) {
@@ -4034,6 +4585,18 @@ async function copyAggregateLink(aggregate) {
   }
   if (aggregate.kind === 'tvbox') {
     openTvboxLinks(aggregate);
+    return;
+  }
+  if (aggregate.kind === 'book_source') {
+    openBookSourceLinks(aggregate.name, aggregateUrl(aggregate));
+    return;
+  }
+  if (aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') !== 'proxy') {
+    openLegadoRuleLinks(
+      aggregate.name,
+      aggregateUrl(aggregate),
+      aggregate.config?.ruleType
+    );
     return;
   }
   const url = aggregateUrl(aggregate);
@@ -4307,8 +4870,17 @@ function aggregateMetaHtml(aggregate) {
   const stats = aggregate.stats || {};
   const items = [];
   if (aggregate.kind === 'rules') {
-    items.push([icon('shield', 13), `${stats.enabledRules || 0}/${stats.rules || 0} 个规则资源`]);
-    items.push([icon('code', 13), `${stats.behavior || 'classical'} · ${stats.format || 'text'}`]);
+    const ruleType = stats.ruleType || aggregate.config?.ruleType || 'proxy';
+    const info = RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy;
+    items.push([
+      icon(info.icon, 13),
+      `${stats.enabledRules || 0}/${stats.rules || 0} 个${info.short}资源`,
+    ]);
+    if (ruleType === 'proxy') {
+      items.push([icon('code', 13), `${stats.behavior || 'classical'} · ${stats.format || 'text'}`]);
+    } else {
+      items.push([icon('code', 13), '按规则内容去重']);
+    }
   } else if (aggregate.kind === 'ai') {
     items.push([icon('sparkles', 13), `${stats.readyModels || 0}/${stats.models || 0} 个模型可用`]);
     items.push([icon('refresh', 13), AI_STRATEGY_UI[stats.strategy] || '随机切换']);
@@ -4328,6 +4900,12 @@ function aggregateMetaHtml(aggregate) {
     if (aggregate.cache && aggregate.cache.bytes) {
       items.push([icon('save', 13), formatBytes(aggregate.cache.bytes)]);
     }
+  } else if (aggregate.kind === 'book_source') {
+    items.push([
+      icon('book', 13),
+      `${stats.enabledResources || 0}/${stats.resources || 0} 个书源资源`,
+    ]);
+    items.push([icon('code', 13), '按 bookSourceUrl 去重']);
   } else {
     const subscriptions = Array.isArray(aggregate.subscriptions)
       ? aggregate.subscriptions
@@ -4353,7 +4931,11 @@ function aggregateCardHtml(aggregate) {
         ? '查看 AI 网关接入信息'
         : aggregate.kind === 'tvbox'
           ? '选择多仓或兼容单仓链接'
-          : '复制公开链接';
+          : aggregate.kind === 'book_source'
+            ? '复制书源订阅与 Legado 导入链接'
+            : aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') !== 'proxy'
+              ? '复制规则地址与 Legado 导入链接'
+              : '复制公开链接';
   const cacheError = aggregate.kind === 'tvbox' && aggregate.cache?.lastError;
   return `
     <article class="aggregate-card" data-agg-id="${aggregate.id}" tabindex="0" role="link" aria-label="${escapeHtml(aggregate.name)}">
@@ -4436,7 +5018,7 @@ async function renderAggregates(page) {
       <header class="page-head">
         <div class="page-title">
           <h1>聚合配置</h1>
-          <p>用固定链接发布订阅聚合、代理规则、TVBox 配置或 AI 网关。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
+          <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源或 AI 网关。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新</span></button>
@@ -4456,7 +5038,7 @@ async function renderAggregates(page) {
         <div class="empty">
           <div class="empty-icon">${icon('layers', 26)}</div>
           <h2>还没有聚合配置</h2>
-          <p>聚合配置有四种类型：订阅聚合、代理规则、TVBox 和 AI 模型。保存后获得固定公开链接，之后可以随时更换代理订阅、源或模型列表。</p>
+          <p>聚合配置有五种类型：订阅聚合、规则、TVBox、书源和 AI 模型，其中规则聚合按代理规则、书源净化规则、书源目录规则分别合并。保存后获得固定公开链接，之后可以随时更换来源。</p>
           <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
         </div>`;
       return;
@@ -4631,11 +5213,20 @@ function openAggregateModal(existing, overview) {
     aggregateSubscriptionSelection(existing)
   );
   let rulesConfig = {
+    ruleType:
+      existing?.kind === 'rules' && RULE_TYPE_UI[existing.config?.ruleType]
+        ? existing.config.ruleType
+        : 'proxy',
     behavior: existing?.kind === 'rules' ? existing.config?.behavior || 'classical' : 'classical',
     format: existing?.kind === 'rules' ? existing.config?.format || 'text' : 'text',
   };
   let selectedRuleIds = new Set(
     existing?.kind === 'rules' && Array.isArray(existing.ruleIds) ? existing.ruleIds : []
+  );
+  let bookSourceIds = new Set(
+    existing?.kind === 'book_source' && Array.isArray(existing.config?.resourceIds)
+      ? existing.config.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : []
   );
   let tvboxSpec = readTvboxSpecConfig(existing);
   let aiConfig = {
@@ -4898,7 +5489,13 @@ function openAggregateModal(existing, overview) {
   };
 
   const renderRulesFields = () => {
-    const resources = state.resources.filter((item) => item.kind === 'mihomo_rules');
+    const ruleType = RULE_TYPE_UI[rulesConfig.ruleType] ? rulesConfig.ruleType : 'proxy';
+    rulesConfig.ruleType = ruleType;
+    const info = RULE_TYPE_UI[ruleType];
+    const isProxy = ruleType === 'proxy';
+    const resources = state.resources.filter(
+      (item) => item.kind === 'rules' && resourceRuleType(item) === ruleType
+    );
     const validIds = new Set(resources.map((item) => item.id));
     for (const id of [...selectedRuleIds]) {
       if (!validIds.has(id)) selectedRuleIds.delete(id);
@@ -4907,50 +5504,85 @@ function openAggregateModal(existing, overview) {
       ? resources
           .map((item) => {
             const checked = selectedRuleIds.has(item.id);
-            const entryCount = item.stats?.entries || 0;
+            const stats = item.stats || {};
+            const meta = isProxy
+              ? `${item.behavior} · ${stats.entries || 0} 条规则`
+              : [
+                  `${stats.rules || 0} 条${info.short}`,
+                  stats.duplicates ? `${stats.duplicates} 个重复` : '',
+                  stats.missingName ? `${stats.missingName} 个缺名称` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
             return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-rule-row="${item.id}" data-rule-enabled="${item.enabled ? '1' : '0'}" data-rule-behavior="${escapeHtml(item.behavior)}">
               <input type="checkbox" data-rule-id="${item.id}" ${checked ? 'checked' : ''}>
               <span class="agg-rule-main">
                 <span class="agg-rule-name">${escapeHtml(item.name)}</span>
-                <span class="agg-rule-meta">${escapeHtml(item.behavior)} · ${entryCount} 条规则</span>
+                <span class="agg-rule-meta">${escapeHtml(meta)}</span>
               </span>
               <span class="agg-rule-state" data-rule-state></span>
             </label>`;
           })
           .join('')
-      : '<p class="agg-empty-note">还没有代理规则资源。请先在「资源配置」中新建代理规则。</p>';
+      : `<p class="agg-empty-note">还没有${info.label}资源。请先在「资源配置」中新建${info.label}。</p>`;
+
+    const typePicker = isEdit
+      ? `<div class="agg-kind-fixed">
+          <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
+          <span>规则子类型创建后不可变更，保证公开链接始终输出同一类规则。</span>
+        </div>`
+      : `<div class="kind-picker rule-type-kinds agg-rule-type-picker" role="radiogroup" aria-label="规则子类型">
+          ${RULE_TYPE_ORDER.map((key) => {
+            const option = RULE_TYPE_UI[key];
+            const active = key === ruleType;
+            return `<button type="button" class="kind-option ${active ? 'active' : ''}" data-agg-rule-type="${key}" role="radio" aria-checked="${active}">
+              <span class="kind-option-icon kind-${option.theme}">${icon(option.icon, 19)}</span>
+              <span class="kind-option-text"><strong>${option.label}</strong><small>${option.desc}</small></span>
+              <span class="kind-check">${icon('check', 15)}</span>
+            </button>`;
+          }).join('')}
+        </div>`;
 
     kindBody.innerHTML = `
-      <div class="form-grid">
-        <label class="field">
-          <span>规则 behavior</span>
-          <select id="agg-rules-behavior">
-            ${['classical', 'domain', 'ipcidr']
-              .map(
-                (value) =>
-                  `<option value="${value}" ${rulesConfig.behavior === value ? 'selected' : ''}>${value}</option>`
-              )
-              .join('')}
-          </select>
-          <small>只会合并 behavior 一致的资源，其余资源生成时跳过。</small>
-        </label>
-        <label class="field">
-          <span>输出格式</span>
-          <select id="agg-rules-format">
-            <option value="text" ${rulesConfig.format === 'text' ? 'selected' : ''}>text（逐行规则）</option>
-            <option value="yaml" ${rulesConfig.format === 'yaml' ? 'selected' : ''}>yaml（payload）</option>
-          </select>
-          <small>mihomo / Nikki rule-provider 均可直接使用。</small>
-        </label>
-      </div>
+      ${typePicker}
+      ${
+        isProxy
+          ? `<div class="form-grid">
+              <label class="field">
+                <span>规则 behavior</span>
+                <select id="agg-rules-behavior">
+                  ${['classical', 'domain', 'ipcidr']
+                    .map(
+                      (value) =>
+                        `<option value="${value}" ${rulesConfig.behavior === value ? 'selected' : ''}>${value}</option>`
+                    )
+                    .join('')}
+                </select>
+                <small>只会合并 behavior 一致的资源，其余资源生成时跳过。</small>
+              </label>
+              <label class="field">
+                <span>输出格式</span>
+                <select id="agg-rules-format">
+                  <option value="text" ${rulesConfig.format === 'text' ? 'selected' : ''}>text（逐行规则）</option>
+                  <option value="yaml" ${rulesConfig.format === 'yaml' ? 'selected' : ''}>yaml（payload）</option>
+                </select>
+                <small>mihomo / Nikki rule-provider 均可直接使用。</small>
+              </label>
+            </div>`
+          : `<p class="modal-note">${info.label}输出为带唯一 ID 的 JSON 数组，可直接通过 Legado 的网络导入或一键链接导入。</p>`
+      }
       <div class="agg-rules-box">
         <div class="agg-rules-head">
-          <div><strong>代理规则资源</strong><p>勾选要合并的资源；资源列表里停用的资源会保留勾选，但暂时不参与输出。</p></div>
+          <div><strong>${info.label}资源</strong><p>勾选要合并的资源；资源列表里停用的资源会保留勾选，但暂时不参与输出。</p></div>
           <button type="button" class="btn small ghost" id="agg-rules-select-enabled">全选已启用</button>
         </div>
         <div class="agg-rules-list" id="agg-rules-list">${rows}</div>
       </div>
-      <p class="modal-note">已选 <strong id="agg-rules-count">${selectedRuleIds.size}</strong> 个资源。生成时会精确去重规则行，并跳过停用或 behavior 不一致的资源。</p>`;
+      <p class="modal-note">已选 <strong id="agg-rules-count">${selectedRuleIds.size}</strong> 个资源。${
+        isProxy
+          ? '生成时会精确去重规则行，并跳过停用或 behavior 不一致的资源。'
+          : '生成时会按规则内容去重并重新分配唯一 ID，停用的资源会跳过。'
+      }</p>`;
 
     const behaviorSelect = kindBody.querySelector('#agg-rules-behavior');
     const formatSelect = kindBody.querySelector('#agg-rules-format');
@@ -4958,7 +5590,7 @@ function openAggregateModal(existing, overview) {
     const countEl = kindBody.querySelector('#agg-rules-count');
 
     const refreshRuleStates = () => {
-      const behavior = behaviorSelect.value;
+      const behavior = behaviorSelect?.value || '';
       kindBody.querySelectorAll('[data-rule-row]').forEach((row) => {
         const enabled = row.dataset.ruleEnabled === '1';
         const rowBehavior = row.dataset.ruleBehavior;
@@ -4969,7 +5601,7 @@ function openAggregateModal(existing, overview) {
         if (!enabled) {
           text = '已停用';
           stateClass = 'off';
-        } else if (rowBehavior !== behavior) {
+        } else if (isProxy && rowBehavior !== behavior) {
           text = 'behavior 不一致';
           stateClass = 'warn';
         }
@@ -4982,11 +5614,11 @@ function openAggregateModal(existing, overview) {
       countEl.textContent = String(selectedRuleIds.size);
     };
 
-    behaviorSelect.addEventListener('change', () => {
+    behaviorSelect?.addEventListener('change', () => {
       rulesConfig.behavior = behaviorSelect.value;
       refreshRuleStates();
     });
-    formatSelect.addEventListener('change', () => {
+    formatSelect?.addEventListener('change', () => {
       rulesConfig.format = formatSelect.value;
     });
     listEl.addEventListener('change', (event) => {
@@ -5008,7 +5640,90 @@ function openAggregateModal(existing, overview) {
       refreshRuleStates();
     });
 
+    kindBody.querySelectorAll('[data-agg-rule-type]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const nextType = button.dataset.aggRuleType;
+        if (!RULE_TYPE_UI[nextType] || nextType === rulesConfig.ruleType) return;
+        rulesConfig.ruleType = nextType;
+        // 不同子类型的资源不能混用，切换后清空已选成员。
+        selectedRuleIds.clear();
+        clearError();
+        renderRulesFields();
+      });
+    });
+
     refreshRuleStates();
+  };
+
+  const renderBookSourceFields = () => {
+    const resources = state.resources.filter((item) => item.kind === 'legado_book_source');
+    const validIds = new Set(resources.map((item) => item.id));
+    for (const id of [...bookSourceIds]) {
+      if (!validIds.has(id)) bookSourceIds.delete(id);
+    }
+    const rows = resources.length
+      ? resources
+          .map((item) => {
+            const checked = bookSourceIds.has(item.id);
+            const stats = item.stats || {};
+            const details = [
+              `${stats.bookSources || 0} 个书源`,
+              stats.duplicates ? `${stats.duplicates} 个重复` : '',
+              stats.missingName ? `${stats.missingName} 个缺名称` : '',
+              item.sourceUrl ? '有第三方来源' : '',
+            ].filter(Boolean);
+            return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-book-row="${item.id}" data-book-enabled="${item.enabled ? '1' : '0'}">
+              <input type="checkbox" data-book-id="${item.id}" ${checked ? 'checked' : ''}>
+              <span class="agg-rule-main">
+                <span class="agg-rule-name">${escapeHtml(item.name)}</span>
+                <span class="agg-rule-meta">${escapeHtml(details.join(' · '))}</span>
+              </span>
+              <span class="agg-rule-state ${item.enabled ? 'ok' : 'off'}">${item.enabled ? '参与合并' : '已停用'}</span>
+            </label>`;
+          })
+          .join('')
+      : '<p class="agg-empty-note">还没有书源订阅资源。请先在「资源配置 → 书源订阅」中新建，创建时可直接填写第三方链接导入。</p>';
+
+    kindBody.innerHTML = `
+      <div class="agg-rules-box">
+        <div class="agg-rules-head">
+          <div><strong>书源资源</strong><p>勾选要合并的书源资源；停用的资源会保留勾选，但暂时不参与输出。</p></div>
+          <button type="button" class="btn small ghost" id="agg-book-select-enabled" ${resources.length ? '' : 'disabled'}>全选已启用</button>
+        </div>
+        <div class="agg-rules-list" id="agg-book-list">${rows}</div>
+      </div>
+      <p class="modal-note">已选 <strong id="agg-book-count">${bookSourceIds.size}</strong> 个书源资源。生成时会按 <code>bookSourceUrl</code> 去重，保留最先出现的书源；输出为 Legado 可直接导入的 JSON 数组。</p>`;
+
+    const listEl = kindBody.querySelector('#agg-book-list');
+    const countEl = kindBody.querySelector('#agg-book-count');
+    const refreshState = () => {
+      kindBody.querySelectorAll('[data-book-row]').forEach((row) => {
+        const checked = Boolean(row.querySelector('input')?.checked);
+        row.classList.toggle('selected', checked);
+      });
+      countEl.textContent = String(bookSourceIds.size);
+    };
+
+    listEl.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('[data-book-id]');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.bookId);
+      if (checkbox.checked) bookSourceIds.add(id);
+      else bookSourceIds.delete(id);
+      refreshState();
+    });
+    kindBody.querySelector('#agg-book-select-enabled')?.addEventListener('click', () => {
+      kindBody.querySelectorAll('[data-book-row]').forEach((row) => {
+        if (row.dataset.bookEnabled !== '1') return;
+        const checkbox = row.querySelector('input');
+        if (!checkbox) return;
+        checkbox.checked = true;
+        bookSourceIds.add(Number(row.dataset.bookRow));
+      });
+      refreshState();
+    });
+
+    refreshState();
   };
 
   const renderAiFields = () => {
@@ -5297,6 +6012,7 @@ function openAggregateModal(existing, overview) {
     if (kind === 'substore') renderSubstoreFields();
     else if (kind === 'rules') renderRulesFields();
     else if (kind === 'ai') renderAiFields();
+    else if (kind === 'book_source') renderBookSourceFields();
     else renderTvboxFields();
   };
 
@@ -5355,7 +6071,14 @@ function openAggregateModal(existing, overview) {
     if (kind === 'substore') {
       payload.subscriptions = [...selectedSubscriptionNames];
     } else if (kind === 'rules') {
-      payload.config = { ...rulesConfig };
+      payload.config =
+        rulesConfig.ruleType === 'proxy'
+          ? {
+              ruleType: 'proxy',
+              behavior: rulesConfig.behavior,
+              format: rulesConfig.format,
+            }
+          : { ruleType: rulesConfig.ruleType };
       payload.ruleIds = [...selectedRuleIds];
     } else if (kind === 'ai') {
       payload.config = {
@@ -5363,6 +6086,8 @@ function openAggregateModal(existing, overview) {
         strategy: aiConfig.strategy,
         failover: aiConfig.failover,
       };
+    } else if (kind === 'book_source') {
+      payload.config = { resourceIds: [...bookSourceIds] };
     } else {
       payload.config = {
         sources: tvboxSpec.sources.map((source) => ({
@@ -5391,12 +6116,16 @@ function openAggregateModal(existing, overview) {
       return '请至少选择一个代理订阅';
     }
     if (payload.kind === 'rules' && !payload.ruleIds.length) {
-      return '请至少勾选一个代理规则资源';
+      const info = RULE_TYPE_UI[payload.config?.ruleType] || RULE_TYPE_UI.proxy;
+      return `请至少勾选一个${info.label}资源`;
     }
     if (payload.kind === 'ai') {
       if (!payload.accessToken) return 'AI 网关必须启用访问密钥';
       if (!payload.config.modelIds.length) return '请至少选择一个 AI 模型';
       return '';
+    }
+    if (payload.kind === 'book_source' && !payload.config.resourceIds.length) {
+      return '请至少勾选一个书源资源';
     }
     if (payload.kind === 'tvbox') return validateTvboxInput();
     return '';
@@ -5999,7 +6728,7 @@ function engineStatusView(overview, error, loading) {
         <span class="engine-state-icon">${icon('alert', 17)}</span>
         <div class="engine-state-copy">
           <strong>订阅引擎尚未就绪</strong>
-          <p>内置转换核心未启动，订阅聚合暂不可用；代理规则与 TVBox 聚合不受影响。</p>
+          <p>内置转换核心未启动，订阅聚合暂不可用；规则与 TVBox 聚合不受影响。</p>
         </div>
       </div>
       <div class="panel-actions engine-actions">

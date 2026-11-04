@@ -12,6 +12,24 @@ import {
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
 import {
+  LEGADO_BOOK_SOURCE_CONTENT_TYPE,
+  LEGADO_BOOK_SOURCE_KIND,
+  parseBookSourceDocument,
+  stringifyBookSources,
+} from './legado.js';
+import {
+  LEGADO_RULE_CONTENT_TYPE,
+  LEGADO_RULE_TYPE_REPLACE,
+  LEGADO_RULE_TYPE_TOC,
+  RULE_TYPE_PROXY,
+  RULE_TYPES,
+  isLegadoRuleType,
+  legadoRuleLabel,
+  normalizeRuleType,
+  parseLegadoRuleDocument,
+  stringifyLegadoRules,
+} from './legado-rules.js';
+import {
   isBlockedHostname,
   isPrivateIp,
   normalizeTvboxMultiRepoUrls,
@@ -19,15 +37,69 @@ import {
   resolveRelativeTvboxUrls,
 } from './tvbox.js';
 
-export const KINDS = ['mihomo_rules', 'tvbox_json', 'raw', 'ai_model'];
+export const KINDS = [
+  'rules',
+  'tvbox_json',
+  LEGADO_BOOK_SOURCE_KIND,
+  'raw',
+  'ai_model',
+];
 
-export const KIND_INFO = {
-  mihomo_rules: {
+export {
+  RULE_TYPES,
+  RULE_TYPE_PROXY,
+  LEGADO_RULE_TYPE_REPLACE,
+  LEGADO_RULE_TYPE_TOC,
+  normalizeRuleType,
+};
+
+/**
+ * 「规则」资源下的子类型。子类型同样创建后不可变更，因为公开路径不同。
+ * importPrefix 对应 Legado 的导入协议（legado://import/<prefix>?src=...）。
+ */
+export const RULE_TYPE_INFO = {
+  [RULE_TYPE_PROXY]: {
     label: '代理规则',
     short: '代理规则',
     theme: 'mihomo',
     ext: 'list',
+    importPrefix: '',
     publicPath: (r) => `/rules/${r.slug}.list`,
+  },
+  [LEGADO_RULE_TYPE_REPLACE]: {
+    label: '书源净化规则',
+    short: '净化规则',
+    theme: 'legado',
+    ext: 'json',
+    importPrefix: 'replaceRule',
+    publicPath: (r) => `/replacerule/${r.slug}.json`,
+  },
+  [LEGADO_RULE_TYPE_TOC]: {
+    label: '书源目录规则',
+    short: '目录规则',
+    theme: 'legado',
+    ext: 'json',
+    importPrefix: 'txtTocRule',
+    publicPath: (r) => `/tocrule/${r.slug}.json`,
+  },
+};
+
+export function resourcePublicPath(resource) {
+  if (resource?.kind === 'rules') {
+    const info = RULE_TYPE_INFO[normalizeRuleType(resource.ruleType)] || RULE_TYPE_INFO[RULE_TYPE_PROXY];
+    return info.publicPath(resource);
+  }
+  const info = KIND_INFO[resource?.kind];
+  return info ? info.publicPath(resource) : `/raw/${resource?.slug || ''}.txt`;
+}
+
+export const KIND_INFO = {
+  rules: {
+    label: '规则',
+    short: '规则',
+    theme: 'mihomo',
+    ext: 'list',
+    publicPath: resourcePublicPath,
   },
   tvbox_json: {
     label: 'TVBox 源',
@@ -35,6 +107,13 @@ export const KIND_INFO = {
     theme: 'tvbox',
     ext: 'json',
     publicPath: (r) => `/tvbox/${r.slug}.json`,
+  },
+  [LEGADO_BOOK_SOURCE_KIND]: {
+    label: '书源订阅',
+    short: '书源',
+    theme: 'book',
+    ext: 'json',
+    publicPath: (r) => `/booksource/${r.slug}.json`,
   },
   raw: {
     label: '通用文件',
@@ -363,7 +442,20 @@ export function normalizeResourceInput(input, existing = null) {
   let slug = String(input.slug ?? existing?.slug ?? '').trim();
   // 资源类型创建后不可变更；更新时忽略客户端传来的 kind，避免用另一种
   // 类型的校验规则绕过当前类型的校验（例如把聚合内容按 tvbox_json 校验）。
-  const kind = String(existing ? existing.kind : (input.kind ?? 'raw'));
+  // mihomo_rules 是 1.19 之前的旧类型名，读入时统一迁移为 rules + proxy。
+  const rawKind = String(existing ? existing.kind : (input.kind ?? 'raw'));
+  const kind = rawKind === 'mihomo_rules' ? 'rules' : rawKind;
+  let ruleType = '';
+  if (kind === 'rules') {
+    // 规则子类型创建后同样不可变更，否则公开链接会随子类型改变。
+    const rawRuleType = existing
+      ? existing.ruleType
+      : (input.ruleType ?? input.rule_type ?? RULE_TYPE_PROXY);
+    ruleType = normalizeRuleType(String(rawRuleType ?? ''));
+    if (!existing && rawRuleType !== undefined && rawRuleType !== null && !RULE_TYPES.includes(String(rawRuleType))) {
+      warnings.push('未知的规则子类型，已使用代理规则');
+    }
+  }
 
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
@@ -527,7 +619,44 @@ export function normalizeResourceInput(input, existing = null) {
     }
   }
 
-  if (kind === 'mihomo_rules') {
+  if (kind === LEGADO_BOOK_SOURCE_KIND) {
+    behavior = 'classical';
+    format = 'text';
+    interval = 86400;
+    if (content.trim()) {
+      try {
+        const parsed = parseBookSourceDocument(
+          content,
+          `书源「${name || '未命名'}」`
+        );
+        errors.push(...parsed.errors);
+        warnings.push(...parsed.warnings);
+        // 统一保存为 JSON 数组，公开订阅和聚合输出可直接被 Legado 导入。
+        content = stringifyBookSources(parsed.items);
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+  }
+
+  if (kind === 'rules' && isLegadoRuleType(ruleType)) {
+    behavior = 'classical';
+    format = 'text';
+    interval = 86400;
+    if (content.trim()) {
+      try {
+        const parsed = parseLegadoRuleDocument(content, ruleType);
+        errors.push(...parsed.errors);
+        warnings.push(...parsed.warnings);
+        // 统一保存为带唯一 ID 的 JSON 数组，公开订阅和聚合输出可直接导入。
+        content = stringifyLegadoRules(parsed.items);
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+  }
+
+  if (kind === 'rules' && ruleType === RULE_TYPE_PROXY) {
     const lines = splitLines(content);
     const ruleLines = lines.filter((line) => {
       const t = line.trim();
@@ -551,6 +680,7 @@ export function normalizeResourceInput(input, existing = null) {
       slug,
       name,
       kind,
+      ruleType,
       behavior,
       format,
       interval,
@@ -602,8 +732,22 @@ export function computeStats(resource) {
     };
   }
 
-  if (resource.kind === 'mihomo_rules') {
-    stats.entries = lines.filter(isRuleLine).length;
+  if (resource.kind === 'rules') {
+    stats.ruleType = normalizeRuleType(resource.ruleType);
+    if (isLegadoRuleType(stats.ruleType)) {
+      try {
+        const parsed = parseLegadoRuleDocument(content, stats.ruleType);
+        stats.rules = parsed.stats.rules;
+        stats.duplicates = parsed.stats.duplicates;
+        stats.missingName = parsed.stats.missingName;
+        stats.entries = parsed.stats.rules;
+      } catch {
+        stats.rules = 0;
+        stats.entries = 0;
+      }
+    } else {
+      stats.entries = lines.filter(isRuleLine).length;
+    }
   } else if (resource.kind === 'tvbox_json') {
     try {
       const parsed = JSON.parse(content || '{}');
@@ -619,6 +763,17 @@ export function computeStats(resource) {
     } catch {
       stats.entries = 0;
     }
+  } else if (resource.kind === LEGADO_BOOK_SOURCE_KIND) {
+    try {
+      const parsed = parseBookSourceDocument(content, '书源配置');
+      stats.bookSources = parsed.stats.bookSources;
+      stats.duplicates = parsed.stats.duplicates;
+      stats.missingName = parsed.stats.missingName;
+      stats.entries = parsed.stats.bookSources;
+    } catch {
+      stats.bookSources = 0;
+      stats.entries = 0;
+    }
   } else {
     stats.entries = lines.filter((line) => line.trim()).length;
   }
@@ -632,7 +787,22 @@ export function renderPublicContent(resource) {
     throw new HttpError(404, 'AI 模型资源不提供公开内容');
   }
 
-  if (resource.kind === 'mihomo_rules') {
+  if (resource.kind === 'rules' && isLegadoRuleType(normalizeRuleType(resource.ruleType))) {
+    let body = resource.content || '';
+    try {
+      // 兼容升级前保存、没有唯一 ID 的规则：公开地址始终输出可导入数组。
+      const parsed = parseLegadoRuleDocument(
+        body,
+        normalizeRuleType(resource.ruleType)
+      );
+      if (!parsed.errors.length) body = stringifyLegadoRules(parsed.items);
+    } catch {
+      /* 内容损坏时保留原文，避免公开链接直接返回 500 */
+    }
+    return { body, contentType: LEGADO_RULE_CONTENT_TYPE };
+  }
+
+  if (resource.kind === 'rules') {
     if (resource.format === 'yaml') {
       const rules = splitLines(resource.content)
         .filter(isRuleLine)
@@ -674,6 +844,18 @@ export function renderPublicContent(resource) {
     };
   }
 
+  if (resource.kind === LEGADO_BOOK_SOURCE_KIND) {
+    let body = resource.content || '';
+    try {
+      // 兼容升级前保存的单个书源或包装对象，公开地址始终输出书源数组。
+      const parsed = parseBookSourceDocument(body, '书源配置');
+      body = stringifyBookSources(parsed.items);
+    } catch {
+      /* 内容损坏时保留原文，避免公开链接直接返回 500 */
+    }
+    return { body, contentType: LEGADO_BOOK_SOURCE_CONTENT_TYPE };
+  }
+
   return { body: resource.content || '', contentType: 'text/plain; charset=utf-8' };
 }
 
@@ -700,8 +882,12 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
     `名称：${resource.name}`,
     `类型：${resource.kind}（${info.label}）`,
   ];
-  if (resource.kind === 'mihomo_rules') {
-    meta.push(`behavior：${resource.behavior}`, `输出格式：${resource.format}`);
+  if (resource.kind === 'rules') {
+    const ruleType = normalizeRuleType(resource.ruleType);
+    meta.push(`规则子类型：${legadoRuleLabel(ruleType)}（${ruleType}）`);
+    if (ruleType === RULE_TYPE_PROXY) {
+      meta.push(`behavior：${resource.behavior}`, `输出格式：${resource.format}`);
+    }
   }
   if (resource.kind === 'ai_model' && resource.ai) {
     const endpoints = Array.isArray(resource.ai.endpoints) && resource.ai.endpoints.length

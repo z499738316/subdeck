@@ -4,22 +4,54 @@ import { renderDiff } from './diff.js';
 
 const KIND_OPTIONS = [
   { value: '', label: '自动判断类型' },
-  { value: 'mihomo_rules', label: 'Nikki 规则集' },
+  { value: 'rules', label: '规则（代理 / 净化 / 目录）' },
   { value: 'tvbox_json', label: 'TVBox 源' },
+  { value: 'legado_book_source', label: '书源订阅' },
   { value: 'raw', label: '通用文件' },
 ];
 
 const KIND_LABELS = {
-  mihomo_rules: 'Nikki 规则集',
+  rules: '规则',
   tvbox_json: 'TVBox 源',
+  legado_book_source: '书源订阅',
   raw: '通用文件',
 };
 
+const RULE_TYPE_LABELS = {
+  proxy: '代理规则',
+  replace: '书源净化规则',
+  toc: '书源目录规则',
+};
+
+function kindLabel(kind, ruleType) {
+  if (kind === 'rules') {
+    return RULE_TYPE_LABELS[ruleType] || RULE_TYPE_LABELS.proxy;
+  }
+  return KIND_LABELS[kind] || kind;
+}
+
+function kindClass(kind, ruleType) {
+  if (kind === 'rules') return ruleType && ruleType !== 'proxy' ? 'book' : 'mihomo';
+  if (kind === 'tvbox_json') return 'tvbox';
+  if (kind === 'legado_book_source') return 'book';
+  return 'raw';
+}
+
 const SUGGESTIONS = {
-  edit_mihomo_rules: [
+  edit_rules: [
     '审计重复行和策略冲突，先不要修改',
     '检查规则是否有语法问题',
     '整理规则并加上分组注释',
+  ],
+  edit_rules_replace: [
+    '检查替换规则格式并指出缺少 pattern 的条目',
+    '整理净化规则名称和分组，按内容去重',
+    '找出会误伤正文的正则',
+  ],
+  edit_rules_toc: [
+    '检查目录规则格式并指出缺少 rule 的条目',
+    '整理目录规则名称，按内容去重',
+    '优化章节标题匹配规则',
   ],
   edit_tvbox_json: [
     '体检这个源，找出失效站点',
@@ -27,12 +59,28 @@ const SUGGESTIONS = {
     '体检后清理失效站点',
     '整理站点名称并补全缺失字段',
   ],
+  edit_legado_book_source: [
+    '检查书源格式并按 bookSourceUrl 去重',
+    '整理书源名称和分组',
+    '找出缺少必填字段的书源',
+  ],
   edit_raw: ['检查并优化这份内容', '按两空格缩进整理'],
-  create_mihomo_rules: ['生成一份常用代理规则集', '生成一份局域网直连规则集', '生成流媒体分流规则'],
+  create_rules: [
+    '生成一份常用代理规则集',
+    '生成一份局域网直连规则集',
+    '生成流媒体分流规则',
+    '生成一份 Legado 书源净化规则',
+    '生成一份 Legado TXT 目录规则',
+  ],
   create_tvbox_json: [
     '我有一个视频网站，帮我分析并做成 TVBox 源',
     '探测这个采集接口是否可用，再生成 TVBox 源',
     '把采集接口添加到我已有的 TVBox 源',
+  ],
+  create_legado_book_source: [
+    '把这份书源 JSON 整理成标准书源数组',
+    '合并这几条书源并按地址去重',
+    '检查书源是否满足 Legado 导入格式',
   ],
   create_raw: ['生成一份通用配置文件'],
   create_default: [
@@ -91,6 +139,7 @@ function toApiMessages(history) {
         ? {
             name: m.newResource.name,
             kind: m.newResource.kind,
+            ruleType: m.newResource.ruleType,
             behavior: m.newResource.behavior,
             format: m.newResource.format,
             content: String(m.newResource.content || '').slice(0, 12000),
@@ -230,7 +279,12 @@ export function openAiAssistant(options = {}) {
   const kindSelect = screen.querySelector('[data-ai-kind]');
 
   function suggestionKey() {
-    if (mode === 'edit' && resource) return `edit_${resource.kind}`;
+    if (mode === 'edit' && resource) {
+      if (resource.kind === 'rules' && resource.ruleType && resource.ruleType !== 'proxy') {
+        return `edit_rules_${resource.ruleType}`;
+      }
+      return `edit_${resource.kind}`;
+    }
     if (desiredKind) return `create_${desiredKind}`;
     return 'create_default';
   }
@@ -279,7 +333,7 @@ export function openAiAssistant(options = {}) {
         <div class="ai-proposal-body">
           <div class="ai-resource-name">${escapeHtml(nr.name)}</div>
           <div class="ai-resource-meta">
-            <span class="kind-chip small kind-${nr.kind === 'mihomo_rules' ? 'mihomo' : nr.kind === 'tvbox_json' ? 'tvbox' : 'raw'}">${KIND_LABELS[nr.kind] || nr.kind}</span>
+            <span class="kind-chip small kind-${kindClass(nr.kind, nr.ruleType)}">${kindLabel(nr.kind, nr.ruleType)}</span>
             <span>${formatBytes(new Blob([nr.content || '']).size)}</span>
           </div>
         </div>
@@ -404,8 +458,8 @@ export function openAiAssistant(options = {}) {
       <div class="ai-proposal-body">
         <div class="ai-resource-name">${escapeHtml(action.name || '')}</div>
         <div class="ai-resource-meta">
-          <span class="kind-chip small kind-${action.kind === 'mihomo_rules' ? 'mihomo' : action.kind === 'tvbox_json' ? 'tvbox' : 'raw'}">${
-            KIND_LABELS[action.kind] || action.kind
+          <span class="kind-chip small kind-${kindClass(action.kind, action.ruleType)}">${
+            kindLabel(action.kind, action.ruleType)
           }</span>
           ${action.type === 'update' && !canApply ? `<span>#${action.resourceId} · rev ${action.revision}</span>` : ''}
           <span>${formatBytes(size)}</span>
@@ -672,6 +726,7 @@ export function openAiAssistant(options = {}) {
         name: action.name,
         slug: action.slug,
         kind: action.kind,
+        ruleType: action.ruleType,
         behavior: action.behavior,
         format: action.format,
         interval: action.interval || 86400,
@@ -763,6 +818,7 @@ export function openAiAssistant(options = {}) {
         name: message.newResource.name,
         slug: message.newResource.slug,
         kind: message.newResource.kind,
+        ruleType: message.newResource.ruleType,
         behavior: message.newResource.behavior,
         format: message.newResource.format,
         interval: 86400,

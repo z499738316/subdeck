@@ -15,11 +15,16 @@ import {
   FORMATS,
   KINDS,
   KIND_INFO,
+  RULE_TYPES,
+  RULE_TYPE_INFO,
+  RULE_TYPE_PROXY,
   computeStats,
   isValidSlug,
   normalizeResourceInput,
+  resourcePublicPath,
   uniqueSlug,
 } from './resources.js';
+import { isLegadoRuleType, normalizeRuleType } from './legado-rules.js';
 import { isSubStoreConfigured, listSubscriptionSummaries } from './substore.js';
 import {
   fetchRemoteText,
@@ -164,7 +169,7 @@ export const AI_TOOL_SPECS = [
     function: {
       name: 'propose_create_resource',
       description:
-        '生成“新建资源”提案，但不会写库。用户要求新建 TVBox 源或规则集时使用。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl。',
+        '生成“新建资源”提案，但不会写库。用户要求新建 TVBox 源、规则、书源订阅或通用文件时使用。rules 通过 rule_type 区分子类型：proxy 是 Mihomo/clash 逐行规则，replace 是 Legado 替换净化规则（每条必须有 pattern），toc 是 Legado TXT 目录规则（每条必须有 rule）。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl；书源内容必须是 Legado 书源 JSON（对象或数组），每条书源必须有 bookSourceUrl。',
       parameters: {
         type: 'object',
         properties: {
@@ -172,18 +177,24 @@ export const AI_TOOL_SPECS = [
           slug: { type: 'string', description: '公开链接标识；省略时自动生成' },
           kind: {
             type: 'string',
-            enum: ['mihomo_rules', 'tvbox_json', 'raw'],
-            description: '资源类型',
+            enum: ['rules', 'tvbox_json', 'legado_book_source', 'raw'],
+            description: '资源类型；rules 表示规则',
+          },
+          rule_type: {
+            type: 'string',
+            enum: RULE_TYPES,
+            description:
+              '仅 rules 使用：proxy 代理规则（Mihomo/clash rule-provider）、replace 书源净化规则、toc 书源目录规则（Legado）',
           },
           behavior: {
             type: 'string',
             enum: BEHAVIORS,
-            description: '仅 mihomo_rules 使用，默认 classical',
+            description: '仅 rules + proxy 使用，默认 classical',
           },
           format: {
             type: 'string',
             enum: FORMATS,
-            description: '仅 mihomo_rules 使用，默认 text',
+            description: '仅 rules + proxy 使用，默认 text',
           },
           description: { type: 'string', description: '资源说明' },
           content: { type: 'string', description: '完整内容' },
@@ -268,7 +279,7 @@ export const AI_TOOL_SPECS = [
     function: {
       name: 'list_aggregates',
       description:
-        '列出全部聚合配置（substore、rules、tvbox、ai）的名称、类型、启停、公开路径和引用数量。用于回答“我有哪些聚合”或在诊断 TVBox 多仓、规则聚合、AI 网关前定位目标。不会返回访问密钥或缓存内容。',
+        '列出全部聚合配置（substore、rules、tvbox、book_source、ai）的名称、类型、启停、公开路径和引用数量。用于回答“我有哪些聚合”或在诊断 TVBox 多仓、规则聚合、书源聚合、AI 网关前定位目标。不会返回访问密钥或缓存内容。',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -1080,7 +1091,7 @@ function analyzeRuleText(content) {
 const APP_HELP_SECTIONS = [
   {
     topic: '资源',
-    body: '资源分为 Nikki/mihomo 规则集、TVBox 源、通用文件和 AI 模型。前三种会生成公开链接：规则 /rules/<slug>.list、TVBox /tvbox/<slug>.json、通用文件 /raw/<slug>.txt；AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前三种资源，不能修改 AI 模型资源。',
+    body: '资源分为 Nikki/mihomo 规则集、TVBox 源、书源订阅、通用文件和 AI 模型。前四种会生成公开链接：规则 /rules/<slug>.list、TVBox /tvbox/<slug>.json、书源 /booksource/<slug>.json、通用文件 /raw/<slug>.txt；AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前四种资源，不能修改 AI 模型资源。',
   },
   {
     topic: 'TVBox',
@@ -1092,7 +1103,7 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: '聚合',
-    body: '聚合有四类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>.yaml）、rules（规则聚合）、tvbox（TVBox 多仓）、ai（AI 模型网关，/cc/<slug>）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
+    body: '聚合有五类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>.yaml）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源聚合，/booksource/<slug>.json）、ai（AI 模型网关，/cc/<slug>）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
   },
   {
     topic: 'AI 网关',
@@ -1397,14 +1408,34 @@ function toolValidateTvboxConfig(args) {
   };
 }
 
+function resourceTypeLabel(kind, ruleType) {
+  if (kind === 'rules') {
+    return RULE_TYPE_INFO[normalizeRuleType(ruleType)]?.label || '规则';
+  }
+  return KIND_INFO[kind]?.label || '配置';
+}
+
 function toolProposeCreateResource(args, ctx) {
   const kind = KINDS.includes(args.kind) ? args.kind : '';
-  if (!kind) return { ok: false, error: 'kind 必须是 mihomo_rules、tvbox_json 或 raw' };
+  if (!kind) {
+    return { ok: false, error: 'kind 必须是 rules、tvbox_json、legado_book_source 或 raw' };
+  }
   if (kind === 'ai_model') return { ok: false, error: 'AI 助手不能创建 AI 模型资源' };
+  const rawRuleType = args.rule_type ?? args.ruleType;
+  if (
+    kind === 'rules' &&
+    rawRuleType !== undefined &&
+    rawRuleType !== null &&
+    !RULE_TYPES.includes(String(rawRuleType))
+  ) {
+    return { ok: false, error: `rule_type 必须是 ${RULE_TYPES.join('、')}` };
+  }
+  const ruleType = kind === 'rules' ? normalizeRuleType(String(rawRuleType ?? '')) : '';
   const content = typeof args.content === 'string' ? args.content : '';
   if (!content.trim()) return { ok: false, error: 'content 不能为空' };
 
-  const name = yamlSafeName(args.name) || `AI 生成的${KIND_INFO[kind]?.label || '配置'}`;
+  const typeLabel = resourceTypeLabel(kind, ruleType);
+  const name = yamlSafeName(args.name) || `AI 生成的${typeLabel}`;
   let slug = String(args.slug ?? '').trim();
   if (!isValidSlug(slug)) slug = `ai-${Date.now().toString(36)}`;
   slug = uniqueSlug(slug);
@@ -1424,6 +1455,7 @@ function toolProposeCreateResource(args, ctx) {
     name,
     slug,
     kind,
+    ruleType,
     behavior: args.behavior,
     format: args.format,
     description: String(args.description ?? '由 AI 助手生成').slice(0, 500),
@@ -1441,19 +1473,22 @@ function toolProposeCreateResource(args, ctx) {
   const action = {
     id: `action-${ctx.actions.length + 1}`,
     type: 'create',
-    summary: String(args.summary ?? `创建${KIND_INFO[kind]?.label || '配置'}「${value.name}」`).slice(
-      0,
-      300
-    ),
+    summary: String(args.summary ?? `创建${typeLabel}「${value.name}」`).slice(0, 300),
     name: value.name,
     slug: value.slug,
     kind: value.kind,
+    ruleType: value.ruleType,
     behavior: value.behavior,
     format: value.format,
     interval: value.interval,
     description: value.description,
     content: value.content,
-    stats: kind === 'tvbox_json' ? tvboxStats(value.content) : null,
+    stats:
+      kind === 'tvbox_json'
+        ? tvboxStats(value.content)
+        : kind === 'legado_book_source' || (kind === 'rules' && isLegadoRuleType(ruleType))
+          ? computeStats(value)
+          : null,
     warnings: warnings.slice(0, 30),
   };
   ctx.actions.push(action);
@@ -1465,6 +1500,7 @@ function toolProposeCreateResource(args, ctx) {
       name: value.name,
       slug: value.slug,
       kind: value.kind,
+      ruleType: value.ruleType,
       behavior: value.behavior,
       format: value.format,
       bytes: Buffer.byteLength(value.content, 'utf8'),
@@ -1497,9 +1533,16 @@ function toolProposeUpdateResource(args, ctx) {
     name: value.name,
     slug: value.slug,
     kind: target.kind,
+    ruleType: target.ruleType,
     revision: target.revision,
     content: value.content,
-    stats: target.kind === 'tvbox_json' ? tvboxStats(value.content) : null,
+    stats:
+      target.kind === 'tvbox_json'
+        ? tvboxStats(value.content)
+        : target.kind === 'legado_book_source' ||
+            (target.kind === 'rules' && isLegadoRuleType(target.ruleType))
+          ? computeStats({ ...target, content: value.content })
+          : null,
     warnings: warnings.slice(0, 30),
   };
   ctx.actions.push(action);
@@ -1689,18 +1732,12 @@ function toolListResources(args, ctx) {
       name: resource.name,
       slug: resource.slug,
       kind: resource.kind,
+      ruleType: resource.ruleType || undefined,
       enabled: resource.enabled,
       revision: resource.revision,
       description: clipText(resource.description, 120),
       bytes: stats.bytes,
-      publicPath:
-        resource.kind === 'ai_model'
-          ? ''
-          : resource.kind === 'mihomo_rules'
-            ? `/rules/${resource.slug}.list`
-            : resource.kind === 'tvbox_json'
-              ? `/tvbox/${resource.slug}.json`
-              : `/raw/${resource.slug}.txt`,
+      publicPath: resource.kind === 'ai_model' ? '' : resourcePublicPath(resource),
       stats: {},
     };
     if (resource.kind === 'tvbox_json') {
@@ -1710,8 +1747,21 @@ function toolListResources(args, ctx) {
         multiRepo: Boolean(stats.multiRepo),
         urls: stats.urls || 0,
       };
-    } else if (resource.kind === 'mihomo_rules') {
-      item.stats = { entries: stats.entries };
+    } else if (resource.kind === 'rules') {
+      item.stats = isLegadoRuleType(resource.ruleType)
+        ? {
+            ruleType: resource.ruleType,
+            rules: stats.rules || 0,
+            duplicates: stats.duplicates || 0,
+            missingName: stats.missingName || 0,
+          }
+        : { ruleType: RULE_TYPE_PROXY, entries: stats.entries };
+    } else if (resource.kind === 'legado_book_source') {
+      item.stats = {
+        bookSources: stats.bookSources || 0,
+        duplicates: stats.duplicates || 0,
+        missingName: stats.missingName || 0,
+      };
     } else if (resource.kind === 'ai_model') {
       item.stats = {
         protocol: stats.protocol,
@@ -1763,9 +1813,14 @@ function aggregateSummary(aggregate) {
     item.subscriptions = aggregateSubscriptionNames(aggregate);
     item.subscriptionCount = item.subscriptions.length;
   } else if (aggregate.kind === 'rules') {
+    const ruleType = normalizeRuleType(config.ruleType);
+    item.ruleType = ruleType;
+    item.ruleTypeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
     item.ruleCount = aggregate.ruleIds.length;
-    item.behavior = config.behavior || 'classical';
-    item.format = config.format || 'text';
+    if (ruleType === RULE_TYPE_PROXY) {
+      item.behavior = config.behavior || 'classical';
+      item.format = config.format || 'text';
+    }
   } else if (aggregate.kind === 'tvbox') {
     item.sourceCount = Array.isArray(config.sources) ? config.sources.length : 0;
     item.enabledSourceCount = Array.isArray(config.sources)
@@ -1774,6 +1829,8 @@ function aggregateSummary(aggregate) {
     item.customResourceCount = Array.isArray(config.customResourceIds)
       ? config.customResourceIds.length
       : 0;
+  } else if (aggregate.kind === 'book_source') {
+    item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
   } else if (aggregate.kind === 'ai') {
     item.modelCount = Array.isArray(config.modelIds) ? config.modelIds.length : 0;
     item.strategy = config.strategy || 'random';
@@ -1848,23 +1905,31 @@ function toolGetAggregate(args) {
       dns: aggregate.options?.dns || 'fake-ip',
     };
   } else if (aggregate.kind === 'rules') {
+    const ruleType = normalizeRuleType(config.ruleType);
+    const typeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
     const behavior = config.behavior || 'classical';
     const ruleIds = Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [];
-    result.config = { behavior, format: config.format || 'text' };
+    result.config =
+      ruleType === RULE_TYPE_PROXY
+        ? { ruleType, behavior, format: config.format || 'text' }
+        : { ruleType };
     result.rulesTruncated = ruleIds.length > MAX_RESOURCE_REFS;
     if (result.rulesTruncated) {
       warnings.push(`规则成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
     }
-    result.rules = resolvedResourceRefs(ruleIds, 'mihomo_rules').map((ref) => {
+    result.rules = resolvedResourceRefs(ruleIds, 'rules').map((ref) => {
       if (ref.missing) {
         warnings.push(`规则资源 #${ref.id} 不存在`);
         return ref;
       }
+      const resource = findResourceById(ref.id);
       if (ref.wrongKind) {
         warnings.push(`「${ref.name}」不是规则资源`);
+      } else if (resource && resource.ruleType !== ruleType) {
+        warnings.push(`「${ref.name}」不是${typeLabel}资源`);
       } else if (!ref.enabled) {
         warnings.push(`「${ref.name}」已停用，不参与聚合`);
-      } else if (findResourceById(ref.id)?.behavior !== behavior) {
+      } else if (ruleType === RULE_TYPE_PROXY && resource?.behavior !== behavior) {
         warnings.push(`「${ref.name}」的 behavior 与聚合 ${behavior} 不一致，生成时会跳过`);
       }
       return ref;
@@ -1920,6 +1985,23 @@ function toolGetAggregate(args) {
         : 0,
     };
     warnings.push('第三方来源 URL 已脱敏，仅保留 host；不要在回答中猜测完整地址。');
+  } else if (aggregate.kind === 'book_source') {
+    const resourceIds = Array.isArray(config.resourceIds) ? config.resourceIds : [];
+    result.resourcesTruncated = resourceIds.length > MAX_RESOURCE_REFS;
+    if (result.resourcesTruncated) {
+      warnings.push(`书源资源成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+    }
+    result.resources = resolvedResourceRefs(resourceIds, 'legado_book_source').map((ref) => {
+      if (ref.missing) {
+        warnings.push(`书源资源 #${ref.id} 不存在`);
+      } else if (ref.wrongKind) {
+        warnings.push(`「${ref.name}」不是书源订阅资源`);
+      } else if (!ref.enabled) {
+        warnings.push(`书源资源「${ref.name}」已停用，不参与聚合`);
+      }
+      return ref;
+    });
+    warnings.push('生成时会按 bookSourceUrl 去重，先出现的书源优先。');
   } else if (aggregate.kind === 'ai') {
     const modelIds = Array.isArray(config.modelIds) ? config.modelIds : [];
     result.modelsTruncated = modelIds.length > MAX_RESOURCE_REFS;
@@ -2036,8 +2118,11 @@ function toolAnalyzeMihomoRules(args, ctx) {
     if (!target) {
       return { ok: false, error: '找不到规则资源，请提供 content 或资源 id' };
     }
-    if (target.kind !== 'mihomo_rules') {
-      return { ok: false, error: `资源「${target.name}」不是规则资源（${target.kind}）` };
+    if (
+      target.kind !== 'rules' ||
+      normalizeRuleType(target.ruleType) !== RULE_TYPE_PROXY
+    ) {
+      return { ok: false, error: `资源「${target.name}」不是代理规则资源（${target.kind}）` };
     }
     const fromEditor =
       ctx?.currentResource?.id === target.id && typeof ctx.currentContent === 'string';

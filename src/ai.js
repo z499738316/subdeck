@@ -6,6 +6,7 @@ import {
   FORMATS,
   KIND_INFO,
   isValidSlug,
+  normalizeRuleType,
   uniqueSlug,
   buildResourceContext,
 } from './resources.js';
@@ -27,7 +28,7 @@ const AGENT_REQUEST_TIMEOUT_MS = 120_000;
 const TOOL_RESULT_MAX_CHARS = 12000;
 
 /* 旧版单次 JSON 协议，保留给不支持 tools 的上游模型。 */
-const LEGACY_SYSTEM_PROMPT = `你是 Sub-Deck 的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置以及通用配置文件。
+const LEGACY_SYSTEM_PROMPT = `你是 Sub-Deck 的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置、Legado 书源以及通用配置文件。
 
 ## 输出协议（必须严格遵守）
 你的每次回复必须是一个 JSON 对象，不要包含 markdown 代码块或 JSON 以外的任何文字。结构如下：
@@ -38,13 +39,20 @@ const LEGACY_SYSTEM_PROMPT = `你是 Sub-Deck 的内置配置助手，用中文�
 {"reply":"说明","proposal":{"summary":"一句话说明改动","content":"修改后的完整配置内容"},"new_resource":null}
 
 当用户要求新建配置时：
-{"reply":"说明","proposal":null,"new_resource":{"name":"名称","kind":"mihomo_rules","behavior":"classical","format":"text","content":"完整内容"}}
+{"reply":"说明","proposal":null,"new_resource":{"name":"名称","kind":"rules","ruleType":"proxy","behavior":"classical","format":"text","content":"完整内容"}}
 
 JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 JSON。
 
 ## 配置类型规范
 
-### mihomo_rules（Nikki / mihomo 规则集）
+### rules（规则）
+规则资源通过 ruleType 区分子类型：
+- proxy：代理规则，Mihomo / Nikki 的 rule-provider 规则集；
+- replace：书源净化规则，Legado 替换净化规则（ReplaceRule）；
+- toc：书源目录规则，Legado TXT 目录规则（TxtTocRule）。
+子类型创建后不可变更。
+
+#### rules + proxy（Nikki / mihomo 规则集）
 - 内容每行一条规则或注释，例如：
   DOMAIN-SUFFIX,google.com,PROXY
   DOMAIN-KEYWORD,netflix,PROXY
@@ -54,10 +62,25 @@ JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 
 - 规则末尾的策略名应与用户的策略组一致。不确定时使用 PROXY 或 DIRECT，并在 reply 中提醒用户按自己的策略组调整。
 - behavior 为 classical 时每行是完整规则；为 domain 时每行只有域名；为 ipcidr 时每行只有 IP 段。
 
+#### rules + replace（Legado 书源净化规则）
+- 必须是合法 JSON，推荐输出规则对象数组；每条至少要有非空 pattern。
+- 常用字段：name、group、pattern、replacement、scope、scopeTitle、scopeContent、excludeScope、isEnabled、isRegex、timeoutMillisecond、order。
+- isRegex=true 时 pattern 是 Java 正则；不要让正则以未转义的 | 结尾。
+
+#### rules + toc（Legado 书源目录规则）
+- 必须是合法 JSON 规则数组；每条至少要有非空 rule。
+- 常用字段：name、rule、example、serialNumber、enable。
+
 ### tvbox_json（TVBox 源）
 - 必须是合法 JSON 对象，典型结构：
   {"sites":[{"key":"标识","name":"名称","type":3,"api":"接口地址","searchable":1,"quickSearch":1,"filterable":1}],"lives":[{"name":"频道","url":"地址"}],"spider":"","wallpaper":""}
 - 不要编造视频源接口地址；用户没有提供真实地址时，使用示例占位并在 reply 中说明需要自行替换。
+
+### legado_book_source（Legado / 阅读书源）
+- 必须是合法 JSON，推荐输出书源对象数组，也可以输出单条书源对象（系统会包成数组）。
+- 每条书源必须有非空 bookSourceUrl（同时作为唯一标识）；建议同时提供 bookSourceName、bookSourceType（0 文本、1 音频、2 图片、3 网络文件）以及 ruleSearch / ruleBookInfo / ruleToc / ruleContent。
+- 不要编造网站接口或选择器；用户没有提供真实规则时，输出结构示例并说明需要自行补全。
+- 系统只做 JSON 校验和按 bookSourceUrl 去重，不会执行书源里的 JS。
 
 ### raw（通用文件）
 - 按用户要求输出任意文本或 JSON。
@@ -69,7 +92,7 @@ JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 
 - 信息不足时在 reply 中说明并询问，不要盲目生成。
 - reply 保持简洁、专业、中文。`;
 
-const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助用户维护代理规则、TVBox 源和通用资源，并诊断资源、聚合、订阅、AI 网关与访问日志。你可以调用工具真实抓取网页、探测采集接口、读取已有配置、校验内容并生成写入提案。
+const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助用户维护代理规则、TVBox 源、Legado 书源和通用资源，并诊断资源、聚合、订阅、AI 网关与访问日志。你可以调用工具真实抓取网页、探测采集接口、读取已有配置、校验内容并生成写入提案。
 
 ## 工作方式
 - 先判断用户意图，再选择工具；不要凭空编造接口地址、站点、资源 id 或统计数字。
@@ -91,9 +114,19 @@ const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助�
 8. 站点名称不确定时使用域名或页面标题，并在回复中说明可改名。
 
 ## 规则工作流
-- 检查、审计规则：调用 analyze_mihomo_rules，可读取当前资源、指定资源或用户粘贴的内容，报告重复行、同一规则不同策略的冲突和格式问题。
+- 「规则」资源有三种子类型：proxy 代理规则、replace 书源净化规则、toc 书源目录规则；创建时用 rule_type 指定，创建后不可变更。
+- 检查、审计代理规则：调用 analyze_mihomo_rules，可读取当前资源、指定资源或用户粘贴的内容，报告重复行、同一规则不同策略的冲突和格式问题。
 - 修改规则：在原文基础上改，用 propose_update_resource；不确定策略组时保留原策略并提醒用户按自己的策略组调整。
-- 新建规则集：propose_create_resource，kind=mihomo_rules。
+- 新建代理规则：propose_create_resource，kind=rules，rule_type=proxy。
+- 新建书源净化规则：kind=rules，rule_type=replace，内容为 Legado ReplaceRule JSON 数组，每条必须有 pattern。
+- 新建书源目录规则：kind=rules，rule_type=toc，内容为 Legado TxtTocRule JSON 数组，每条必须有 rule。
+- 书源净化/目录规则只做 JSON 结构校验，不执行正则或抓取网页；不确定字段时先向用户确认。
+
+## 书源工作流
+- 书源是 Legado / 阅读 3.x 的 JSON 配置，每条必须有 bookSourceUrl；订阅地址通常返回书源数组。
+- 检查、整理书源：先读取当前资源，指出缺少 bookSourceUrl、缺少名称、bookSourceType 非法或 bookSourceUrl 重复的条目。
+- 新建或修改书源：用 propose_create_resource / propose_update_resource，kind=legado_book_source；内容必须是合法 JSON，系统会统一保存为数组。
+- 只做 JSON 校验、字段检查和去重，不要执行书源里的 JS，也不要声称测试过书源指向的网站。
 
 ## 资源、聚合与订阅
 - 用户问“我有哪些资源/找某个源”：list_resources，可按 kind 过滤。
@@ -173,10 +206,12 @@ function normalizeNewResource(raw) {
     slug = `ai-${Date.now().toString(36)}`;
   }
   slug = uniqueSlug(slug);
+  const ruleType =
+    kind === 'rules' ? normalizeRuleType(String(raw.ruleType ?? raw.rule_type ?? '')) : '';
   const behavior = BEHAVIORS.includes(raw.behavior) ? raw.behavior : 'classical';
   const format = FORMATS.includes(raw.format) ? raw.format : 'text';
   const content = typeof raw.content === 'string' ? raw.content : '';
-  return { name, slug, kind, behavior, format, content };
+  return { name, slug, kind, ruleType, behavior, format, content };
 }
 
 function normalizeProposal(raw) {
@@ -257,7 +292,7 @@ export function buildSystemPrompt({ resource, content, desiredKind, agent = true
   if (!resource) {
     const kindHint = KINDS.includes(desiredKind)
       ? `用户希望新建的资源类型是 ${desiredKind}（${KIND_INFO[desiredKind].label}）。`
-      : '用户尚未指定资源类型；请根据需求选择合适的 kind（mihomo_rules / tvbox_json / raw）。';
+      : '用户尚未指定资源类型；请根据需求选择合适的 kind（rules / tvbox_json / legado_book_source / raw），选择 rules 时还要用 ruleType 指定 proxy / replace / toc。';
     parts.push(
       `## 本次对话模式\n新建配置。${kindHint}\n当用户明确要求生成或合并配置时，使用提案工具；如果只是咨询，正常回答即可。`
     );
@@ -432,6 +467,7 @@ function finalizeAgentResult({ finalText, ctx, resource, usage, model, steps }) 
       name: createAction.name,
       slug: createAction.slug,
       kind: createAction.kind,
+      ruleType: createAction.ruleType,
       behavior: createAction.behavior,
       format: createAction.format,
       content: createAction.content,
