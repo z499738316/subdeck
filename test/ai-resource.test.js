@@ -8,7 +8,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-resource-test-
 process.env.DATA_DIR = dataDir;
 
 const { normalizeAiModelConfig, normalizeResourceInput } = await import('../src/resources.js');
-const { db } = await import('../src/db.js');
+const { db, insertResource, migrateAiEndpoints } = await import('../src/db.js');
 
 test.after(() => {
   try {
@@ -56,7 +56,23 @@ test('创建 AI 模型必须提供 API Key，或显式选择不鉴权', () => {
   assert.equal(noAuth.value.ai.apiKey, undefined);
 });
 
-test('更新 AI 模型时留空保留密钥，清除密钥必须先切换到不鉴权', () => {
+test('未提供鉴权方式时默认 auto，由端点协议自动选择鉴权头', () => {
+  const result = normalizeAiModelConfig({
+    protocol: 'anthropic',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.value.auth, 'auto');
+
+  // 旧资源显式保存的 x-api-key / bearer 仍保留，作为覆盖值。
+  const legacy = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
+  assert.deepEqual(legacy.errors, []);
+  assert.equal(legacy.value.auth, 'x-api-key');
+});
+
+test('更新 AI 模型时留空保留密钥，清除密钥必须先选择不需要鉴权', () => {
   const existing = {
     ...baseResource,
     ai: {
@@ -77,7 +93,7 @@ test('更新 AI 模型时留空保留密钥，清除密钥必须先切换到不�
     { ...baseResource, ai: { ...baseAi, clearKey: true } },
     existing
   );
-  assert.ok(clearWithAuth.errors.some((message) => message.includes('不鉴权')));
+  assert.ok(clearWithAuth.errors.some((message) => message.includes('上游不需要鉴权')));
 
   const clearWithoutAuth = normalizeResourceInput(
     { ...baseResource, ai: { ...baseAi, auth: 'none', clearKey: true } },
@@ -225,7 +241,7 @@ test('更新时未提供 endpoints 保留已保存的端点配置', () => {
   assert.deepEqual(kept.value.endpoints, existing.endpoints);
 });
 
-test('端点配置拒绝空数组、重复类型、非法路径与未知类型', () => {
+test('端点配置接受相对路径，拒绝空数组、重复类型、非法路径与未知类型', () => {
   const empty = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [],
@@ -241,12 +257,28 @@ test('端点配置拒绝空数组、重复类型、非法路径与未知类型',
   assert.ok(duplicated.errors.some((message) => message.includes('重复')));
   assert.equal(duplicated.value.endpoints.length, 1);
 
-  const badPath = normalizeAiModelConfig({
+  // 与 new-api 一致：path 可以写成 anthropic/v1/messages 这样的相对路径。
+  const relative = normalizeAiModelConfig({
     ...baseAi,
-    endpoints: [{ type: 'anthropic', path: 'v1/messages' }],
+    endpoints: [{ type: 'anthropic', path: 'anthropic/v1/messages' }],
     apiKey: 'sk-test',
   });
-  assert.ok(badPath.errors.some((message) => message.includes('必须以 / 开头')));
+  assert.deepEqual(relative.errors, []);
+  assert.equal(relative.value.endpoints[0].path, 'anthropic/v1/messages');
+
+  const absolute = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', path: 'https://api.deepseek.com/anthropic/v1/messages' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(absolute.errors.some((message) => message.includes('协议')));
+
+  const protocolRelative = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'anthropic', path: '//api.deepseek.com/v1/messages' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(protocolRelative.errors.some((message) => message.includes('// 开头')));
 
   const traversal = normalizeAiModelConfig({
     ...baseAi,
@@ -278,6 +310,72 @@ test('端点请求方法只接受 POST / GET，非法值回落默认值', () => 
   });
   assert.ok(result.errors.some((message) => message.includes('POST / GET')));
   assert.equal(result.value.endpoints[0].method, 'POST');
+});
+
+test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () => {
+  const legacy = insertResource({
+    name: '旧 DeepSeek 上游',
+    slug: 'legacy-deepseek-upstream',
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    sourceInterval: 21600,
+    enabled: true,
+    ai: {
+      protocol: 'anthropic',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      model: 'deepseek-chat',
+      auth: 'x-api-key',
+      endpoints: [],
+    },
+  });
+
+  // 已经显式保存的新格式端点（含相对路径）不应被迁移改写。
+  const explicit = insertResource({
+    name: '新格式上游',
+    slug: 'explicit-relative-upstream',
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    sourceInterval: 21600,
+    enabled: true,
+    ai: {
+      protocol: 'anthropic',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      auth: 'auto',
+      endpoints: [{ type: 'anthropic', path: 'anthropic/v1/messages', method: 'POST' }],
+    },
+  });
+  const explicitBefore = db
+    .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
+    .get(explicit.id);
+
+  migrateAiEndpoints();
+  const row = db
+    .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
+    .get(legacy.id);
+  assert.equal(row.ai_base_url, 'https://api.deepseek.com');
+  assert.deepEqual(JSON.parse(row.ai_endpoints), [
+    { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+  ]);
+  assert.deepEqual(
+    db.prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?').get(explicit.id),
+    explicitBefore
+  );
+
+  // 幂等：路径已完整时再次执行不改变结果。
+  migrateAiEndpoints();
+  const again = db
+    .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
+    .get(legacy.id);
+  assert.deepEqual(again, row);
 });
 
 test('归一化后的端点会随资源一起写入 value.ai', () => {

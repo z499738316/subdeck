@@ -999,10 +999,14 @@ test('openAiCompletionToSse 把非流式响应合成为标准 SSE', () => {
   });
 });
 
-test('buildAiEndpointUrl 支持根地址、/v1 去重与完整端点地址', () => {
+test('buildAiEndpointUrl 支持根地址、相对路径、/v1 去重与完整端点地址', () => {
   assert.equal(
     buildAiEndpointUrl('https://api.deepseek.com', '/v1/chat/completions'),
     'https://api.deepseek.com/v1/chat/completions'
+  );
+  assert.equal(
+    buildAiEndpointUrl('https://api.deepseek.com', 'anthropic/v1/messages'),
+    'https://api.deepseek.com/anthropic/v1/messages'
   );
   assert.equal(
     buildAiEndpointUrl('https://api.openai.com/v1/', '/v1/responses'),

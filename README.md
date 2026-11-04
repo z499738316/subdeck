@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.14.0**。
+当前版本：**1.15.0**。
 
 ## 界面预览
 
@@ -31,7 +31,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 ## 功能
 
 - **多类型资源**：代理规则（Nikki / mihomo rule-provider）、TVBox 源、AI 模型、通用文件，分别发布为 `.list`、`.json`、`.txt`；AI 模型只作为网关上游，不单独发布。
-- **AI 模型资源**：每个资源保存一个上游模型的端点类型、接口地址、模型名、鉴权方式与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种端点，路径与方法带默认值、可按上游实际地址修改。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
+- **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种端点，每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。代理订阅卡片可以单独停用，停用后不参与任何订阅聚合。
 - **第三方链接导入与自动更新**：新建代理规则、TVBox 源或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，规则集支持逐行文本与 YAML `payload:`。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
@@ -176,7 +176,7 @@ npm start
 
 - **代理规则**：每行一条规则，`#` 开头为注释。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
-- **AI 模型**：单模型上游，选择端点类型并填写模型名、接口地址、鉴权方式与 API Key；创建后可进入专用编辑器添加多条端点、测试连接并修改。
+- **AI 模型**：单模型上游，选择端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加多条端点、测试连接并修改。鉴权头由端点类型自动决定，本地模型可勾选「上游不需要鉴权」。
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **代理订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；选择后点击「下一步」进入代理订阅编辑器，填写地址、UA、标签和缓存选项。
 
@@ -399,16 +399,15 @@ https://subdeck.example.com/cc/<slug>
 
 | 字段 | 说明 |
 | --- | --- |
-| 端点类型 | 可添加多条，类型与 new-api 对齐：`OpenAI Chat Completions`、`OpenAI Responses`、`OpenAI Responses Compact`、`Anthropic Messages`；每条自动填默认路径与方法，也可按上游实际地址修改 |
-| 端点路径 | 默认值分别为 `/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/messages`；DeepSeek 的 Anthropic 端点应填 `/anthropic/v1/messages` |
-| 请求方法 | 默认 `POST`，可按端点改为 `GET`；`count_tokens` 始终使用 `POST` |
+| 端点类型 | 可添加多条，类型与 new-api 对齐：`OpenAI Chat Completions`、`OpenAI Responses`、`OpenAI Responses Compact`、`Anthropic Messages` |
+| 端点配置 | 每条端点直接编辑 JSON，例如 `{"path":"/v1/messages","method":"POST"}`；`path` 可带或不带开头的 `/`，`method` 支持 `POST` / `GET`。默认值分别为 `/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/messages` |
 | 模型名称 | 上游实际模型名，例如 `claude-sonnet-5-5`、`gpt-4.1`、`deepseek-chat` |
-| 接口地址 | 填服务根地址即可，例如 `https://api.deepseek.com`；也可填 `/v1` 或完整端点地址，网关会按端点路径拼接并自动去重 `/v1` |
-| 鉴权方式 | `x-api-key` 请求头、`Authorization: Bearer` 或不鉴权；同一资源的所有端点共用一种鉴权 |
+| 接口地址 | 填服务根地址即可，例如 `https://api.deepseek.com`；完整路径写在端点配置里。网关会按端点路径拼接并自动去重 `/v1` |
+| 鉴权 | 默认按端点类型自动选择：Anthropic 端点发送 `x-api-key`，OpenAI 系端点发送 `Authorization: Bearer`；勾选「上游不需要鉴权」则不发送鉴权头 |
 | API Key | AES-256-GCM 加密保存；编辑时留空表示保留原密钥 |
 | 允许本机 / 局域网 | 默认关闭；连接 Ollama、LM Studio 等本地模型时才需要显式开启 |
 
-接口地址与端点路径的组合规则：根地址直接拼端点路径（`https://api.deepseek.com` + `/v1/chat/completions`）；base 以 `/v1` 结尾且端点以 `/v1/` 开头时只保留一个 `/v1`（`https://api.openai.com/v1` + `/v1/responses`）；base 已包含完整端点路径时原样使用；base 是 `/anthropic` 且端点路径是 `/v1/messages` 时得到 `/anthropic/v1/messages`。因此 DeepSeek 可以只填 `https://api.deepseek.com`，再添加一条路径为 `/anthropic/v1/messages` 的 Anthropic 端点，不必再把 base 写成 `/anthropic`。
+接口地址与端点路径的组合规则：根地址直接拼端点路径（`https://api.deepseek.com` + `/v1/chat/completions`）；base 以 `/v1` 结尾且端点以 `/v1/` 开头时只保留一个 `/v1`（`https://api.openai.com/v1` + `/v1/responses`）；base 已包含完整端点路径时原样使用；base 是 `/anthropic` 且端点路径是 `/v1/messages` 时得到 `/anthropic/v1/messages`。因此 DeepSeek 可以只填 `https://api.deepseek.com`，Anthropic 端点配置填 `{"path":"anthropic/v1/messages","method":"POST"}`，不必再把 base 写成 `/anthropic`。旧数据会在启动时自动迁移：base 中原有的路径前缀折进端点 `path`，base 收敛为 origin，重复执行不会再次改变。
 
 保存前可以点击「测试连接」，网关会按端点顺序逐个发送最小请求并校验响应形状；思考模型冷启动较慢时每个端点响应头最多等待 60 秒，响应体读取另设 60 秒上限。资源停用或未配置 API Key 时不会进入网关候选。
 

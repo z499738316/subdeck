@@ -142,7 +142,7 @@ export function listAiAggregateModels(aggregate) {
     endpointTypes: resourceEndpointTypes(resource.ai),
     enabled: Boolean(resource.enabled),
     hasKey: Boolean(resource.ai?.hasKey),
-    auth: resource.ai?.auth || 'x-api-key',
+    auth: resource.ai?.auth || 'auto',
   }));
 }
 
@@ -601,8 +601,20 @@ function requestHeaders(ai, apiKey, { stream, clientHeaders = {}, wire = ai?.pro
     accept: stream ? 'text/event-stream' : 'application/json',
     'user-agent': GATEWAY_USER_AGENT,
   };
-  if (apiKey && ai.auth === 'x-api-key') headers['x-api-key'] = apiKey;
-  if (apiKey && ai.auth === 'bearer') headers.authorization = `Bearer ${apiKey}`;
+  /*
+   * 新资源默认 auth='auto'：按端点协议选择鉴权头，和 new-api 一致。
+   * x-api-key / bearer 是旧资源或特殊上游的显式覆盖；none 不发送。
+   */
+  if (apiKey && ai.auth !== 'none') {
+    const authMode =
+      ai.auth === 'x-api-key' || ai.auth === 'bearer'
+        ? ai.auth
+        : wire === 'anthropic'
+          ? 'x-api-key'
+          : 'bearer';
+    if (authMode === 'x-api-key') headers['x-api-key'] = apiKey;
+    else headers.authorization = `Bearer ${apiKey}`;
+  }
   if (wire === 'anthropic') {
     headers['anthropic-version'] = defaultAnthropicVersion(clientHeaders['anthropic-version']);
     const beta = clientHeaders['anthropic-beta'];

@@ -4900,7 +4900,7 @@ html.ai-open body {
 
 .ai-endpoint-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 82px 34px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr) 34px;
   gap: 8px;
   align-items: center;
 }
@@ -4909,6 +4909,21 @@ html.ai-open body {
 .ai-endpoint-row input {
   min-width: 0;
   width: 100%;
+}
+
+.code-input {
+  font-family: var(--mono);
+}
+
+.ai-endpoint-error {
+  grid-column: 1 / -1;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-endpoint-row.invalid [data-endpoint-config] {
+  border-color: var(--danger);
 }
 
 .ai-endpoint-remove {
@@ -5075,12 +5090,16 @@ html.ai-open body {
 
 @media (max-width: 620px) {
   .ai-endpoint-row {
-    grid-template-columns: minmax(0, 1fr) 82px 34px;
+    grid-template-columns: minmax(0, 1fr) 34px;
   }
 
-  .ai-endpoint-row [data-endpoint-path] {
+  .ai-endpoint-row [data-endpoint-config] {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+
+  .ai-endpoint-error {
+    grid-row: 3;
   }
 }
 

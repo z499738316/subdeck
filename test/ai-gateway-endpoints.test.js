@@ -42,6 +42,7 @@ function addAiResource({
   baseUrl = 'https://1.1.1.1',
   endpoints,
   model,
+  auth,
 } = {}) {
   counter += 1;
   return insertResource({
@@ -61,7 +62,7 @@ function addAiResource({
       ...(endpoints ? { endpoints } : {}),
       baseUrl,
       model: model || `model-${counter}`,
-      auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
+      auth: auth || (protocol === 'openai' ? 'bearer' : 'x-api-key'),
       allowPrivate: false,
       thinkingPolicy: 'auto',
     },
@@ -239,6 +240,68 @@ test('gatewayModelList 合并同名模型的 supported_endpoint_types', () => {
     'openai',
     'openai-response',
   ]);
+});
+
+test('auth=auto 按端点协议自动选择鉴权头', async () => {
+  const resource = addAiResource({
+    baseUrl: 'https://1.1.1.1',
+    auth: 'auto',
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  });
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: init.headers });
+    if (String(url).endsWith('/v1/messages')) {
+      return jsonResponse({
+        id: 'msg_auto',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'pong' }],
+      });
+    }
+    return jsonResponse({
+      id: 'chatcmpl-auto',
+      object: 'chat.completion',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'pong' } }],
+    });
+  };
+
+  const result = await testAiUpstream({ resource, ai: resource.ai });
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 2);
+
+  // Anthropic 端点用 x-api-key，OpenAI 端点用 Authorization: Bearer。
+  assert.equal(calls[0].headers['x-api-key'], 'test-key');
+  assert.equal(calls[0].headers.authorization, undefined);
+  assert.equal(calls[1].headers.authorization, 'Bearer test-key');
+  assert.equal(calls[1].headers['x-api-key'], undefined);
+});
+
+test('auth=none 不向上游发送鉴权头', async () => {
+  const resource = addAiResource({
+    key: '',
+    baseUrl: 'https://1.1.1.1',
+    auth: 'none',
+    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+  });
+  let headers = null;
+  globalThis.fetch = async (url, init) => {
+    headers = init.headers;
+    return jsonResponse({
+      id: 'msg_no_auth',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'pong' }],
+    });
+  };
+
+  const result = await testAiUpstream({ resource, ai: resource.ai });
+  assert.equal(result.ok, true);
+  assert.equal(headers['x-api-key'], undefined);
+  assert.equal(headers.authorization, undefined);
 });
 
 test('testAiUpstream 逐个测试全部端点并返回每项结果', async () => {

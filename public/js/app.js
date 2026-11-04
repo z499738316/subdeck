@@ -95,8 +95,8 @@ const AGGREGATE_KIND_UI = {
 };
 
 /*
- * 端点类型与 new-api 的 Endpoint Type 对齐。添加时先选类型，路径与方法
- * 自动填默认值，仍可按上游实际地址修改。
+ * 端点类型与 new-api 的 Endpoint Type 对齐。类型决定协议，路径与方法放在
+ * 可手填的 Configuration JSON 里；添加时自动填默认值，仍可按上游实际地址修改。
  */
 const AI_ENDPOINT_UI = {
   openai: {
@@ -104,26 +104,23 @@ const AI_ENDPOINT_UI = {
     short: 'Chat',
     defaultPath: '/v1/chat/completions',
     defaultMethod: 'POST',
-    defaultAuth: 'bearer',
-    basePlaceholder: 'https://api.openai.com/v1',
-    baseHint: '接口地址填服务根地址即可，也可填 /v1 或完整端点地址；实际路径以下面的端点配置为准。',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '接口地址填服务根地址；端点配置可手填 JSON，默认 {"path":"/v1/chat/completions","method":"POST"}。',
   },
   'openai-response': {
     label: 'OpenAI Responses',
     short: 'Responses',
     defaultPath: '/v1/responses',
     defaultMethod: 'POST',
-    defaultAuth: 'bearer',
-    basePlaceholder: 'https://api.openai.com/v1',
-    baseHint: '使用 OpenAI Responses 协议；网关只直通，不做 Chat Completions 转换。',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '使用 OpenAI Responses 协议；端点配置可手填 JSON，网关只直通，不做 Chat Completions 转换。',
   },
   'openai-response-compact': {
     label: 'OpenAI Responses Compact',
     short: 'Responses Compact',
     defaultPath: '/v1/responses/compact',
     defaultMethod: 'POST',
-    defaultAuth: 'bearer',
-    basePlaceholder: 'https://api.openai.com/v1',
+    basePlaceholder: 'https://api.openai.com',
     baseHint: '使用 OpenAI Responses Compact 协议；只有配置了该端点的模型才接受 /v1/responses/compact。',
   },
   anthropic: {
@@ -131,11 +128,53 @@ const AI_ENDPOINT_UI = {
     short: 'Anthropic',
     defaultPath: '/v1/messages',
     defaultMethod: 'POST',
-    defaultAuth: 'x-api-key',
     basePlaceholder: 'https://api.anthropic.com',
-    baseHint: '支持官方 API 或兼容 Anthropic Messages 的代理。DeepSeek 请把端点路径改成 /anthropic/v1/messages。',
+    baseHint: '接口地址填服务根地址；DeepSeek 用 https://api.deepseek.com + {"path":"anthropic/v1/messages","method":"POST"}，也可填 https://api.deepseek.com/anthropic + {"path":"/v1/messages","method":"POST"}。',
   },
 };
+
+/** 端点配置 JSON 文本；path 可带或不带开头的 /，与 new-api 一致。 */
+function aiEndpointConfigText(endpoint) {
+  return JSON.stringify({
+    path: endpoint?.path || '',
+    method: endpoint?.method || 'POST',
+  });
+}
+
+/** 解析端点配置 JSON；校验规则与后端 normalizeAiEndpointPath 保持一致。 */
+function parseAiEndpointConfig(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return { error: '端点配置不能为空' };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { error: '端点配置必须是合法 JSON' };
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { error: '端点配置必须是 JSON 对象' };
+  }
+  const path = String(data.path ?? '').trim();
+  if (!path) return { error: '端点配置缺少 path' };
+  if (path.length > 512) return { error: '端点路径不能超过 512 个字符' };
+  if (path.startsWith('//')) return { error: '端点路径不能以 // 开头' };
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path)) return { error: '端点路径不能包含协议' };
+  if (/[\u0000- \u007f]/.test(path)) {
+    return { error: '端点路径不能包含空白或控制字符' };
+  }
+  if (path.includes('?') || path.includes('#')) {
+    return { error: '端点路径不能包含查询串或锚点' };
+  }
+  if (path.includes('\\')) return { error: '端点路径不能包含反斜杠' };
+  if (path.split('/').some((segment) => segment === '..')) {
+    return { error: '端点路径不能包含 ..' };
+  }
+  const method = String(data.method ?? 'POST').trim().toUpperCase();
+  if (method !== 'POST' && method !== 'GET') {
+    return { error: 'method 只支持 POST / GET' };
+  }
+  return { value: { path, method } };
+}
 
 function aiEndpointTypesOf(ai) {
   if (Array.isArray(ai?.endpoints) && ai.endpoints.length) {
@@ -149,12 +188,6 @@ function aiEndpointShortList(ai) {
     .map((type) => AI_ENDPOINT_UI[type]?.short || type)
     .join(' / ');
 }
-
-const AI_AUTH_UI = {
-  'x-api-key': 'x-api-key 请求头',
-  bearer: 'Authorization: Bearer',
-  none: '不鉴权',
-};
 
 const AI_STRATEGY_UI = {
   random: '随机切换',
@@ -237,7 +270,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.14.0';
+let version = '1.15.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -396,7 +429,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.14.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.15.0' };
   }
   version = state.me.version || version;
 
@@ -1803,7 +1836,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               )
               .join('')}
           </select>
-          <small>添加时可先选一个类型；创建后还能在模型编辑器里添加多条端点并修改路径。</small>
+          <small>类型决定协议；创建后还能在模型编辑器里添加多条端点。</small>
         </label>
         <label class="field">
           <span>模型名称</span>
@@ -1812,24 +1845,24 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         </label>
       </div>
       <label class="field">
+        <span>端点配置</span>
+        <input id="new-ai-endpoint-config" class="code-input" autocomplete="off" spellcheck="false" placeholder='{"path":"/v1/messages","method":"POST"}'>
+        <small>直接填 JSON，path 与方法都可以改；DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}。</small>
+      </label>
+      <label class="field">
         <span>接口地址</span>
         <input id="new-ai-base-url" placeholder="https://api.anthropic.com" autocomplete="off" spellcheck="false">
-        <small id="new-ai-base-hint">支持官方 API 或任何兼容 Anthropic Messages 的代理地址。</small>
+        <small id="new-ai-base-hint">接口地址填服务根地址即可。</small>
       </label>
-      <div class="form-grid">
-        <label class="field">
-          <span>鉴权方式</span>
-          <select id="new-ai-auth">
-            <option value="x-api-key">x-api-key 请求头</option>
-            <option value="bearer">Authorization: Bearer</option>
-            <option value="none">不鉴权</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>API Key</span>
-          <input id="new-ai-key" type="password" maxlength="4096" placeholder="选择「不鉴权」时可留空" autocomplete="new-password" spellcheck="false">
-        </label>
-      </div>
+      <label class="field">
+        <span>API Key</span>
+        <input id="new-ai-key" type="password" maxlength="4096" placeholder="粘贴 API Key" autocomplete="new-password" spellcheck="false">
+        <small>鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。</small>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="new-ai-no-auth">
+        <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
+      </label>
       <label class="field">
         <span>thinking 策略</span>
         <select id="new-ai-thinking-policy">
@@ -1862,9 +1895,11 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const subNote = m.bodyEl.querySelector('#new-sub-note');
       const aiFields = m.bodyEl.querySelector('#new-ai-fields');
       const aiEndpointType = m.bodyEl.querySelector('#new-ai-endpoint-type');
+      const aiEndpointConfig = m.bodyEl.querySelector('#new-ai-endpoint-config');
       const aiBaseUrl = m.bodyEl.querySelector('#new-ai-base-url');
       const aiBaseHint = m.bodyEl.querySelector('#new-ai-base-hint');
-      const aiAuth = m.bodyEl.querySelector('#new-ai-auth');
+      const aiKey = m.bodyEl.querySelector('#new-ai-key');
+      const aiNoAuth = m.bodyEl.querySelector('#new-ai-no-auth');
       const createBtn = m.footerEl.querySelector('[data-create]');
 
       const syncKind = () => {
@@ -1890,10 +1925,19 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         const info = AI_ENDPOINT_UI[aiEndpointType.value] || AI_ENDPOINT_UI.anthropic;
         aiBaseUrl.placeholder = info.basePlaceholder;
         aiBaseHint.textContent = info.baseHint;
-        aiAuth.value = info.defaultAuth;
+        aiEndpointConfig.value = aiEndpointConfigText({
+          path: info.defaultPath,
+          method: info.defaultMethod,
+        });
+      };
+      const syncAiNoAuth = () => {
+        aiKey.disabled = aiNoAuth.checked;
+        if (aiNoAuth.checked) aiKey.value = '';
       };
       aiEndpointType.addEventListener('change', syncAiEndpointType);
+      aiNoAuth.addEventListener('change', syncAiNoAuth);
       syncAiEndpointType();
+      syncAiNoAuth();
 
       m.bodyEl.querySelectorAll('[data-kind]').forEach((option) => {
         option.addEventListener('click', () => {
@@ -1969,13 +2013,21 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
 
     if (selectedKind === 'ai_model') {
       const endpointType = modal.bodyEl.querySelector('#new-ai-endpoint-type').value;
-      const endpointInfo = AI_ENDPOINT_UI[endpointType] || AI_ENDPOINT_UI.anthropic;
+      const endpointConfigText = modal.bodyEl.querySelector('#new-ai-endpoint-config').value;
+      const endpointConfig = parseAiEndpointConfig(endpointConfigText);
       const model = modal.bodyEl.querySelector('#new-ai-model').value.trim();
       const baseUrl = modal.bodyEl.querySelector('#new-ai-base-url').value.trim();
-      const auth = modal.bodyEl.querySelector('#new-ai-auth').value;
+      const noAuth = modal.bodyEl.querySelector('#new-ai-no-auth').checked;
       const apiKey = modal.bodyEl.querySelector('#new-ai-key').value.trim();
       const allowPrivate = modal.bodyEl.querySelector('#new-ai-private').checked;
       const thinkingPolicy = modal.bodyEl.querySelector('#new-ai-thinking-policy').value;
+      if (!endpointConfig.value) {
+        errorEl.hidden = false;
+        errorEl.textContent = `端点配置：${endpointConfig.error}`;
+        createBtn.disabled = false;
+        createBtn.textContent = '创建并编辑';
+        return;
+      }
       if (!model) {
         errorEl.hidden = false;
         errorEl.textContent = '请填写模型名称';
@@ -1990,9 +2042,9 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         createBtn.textContent = '创建并编辑';
         return;
       }
-      if (auth !== 'none' && !apiKey) {
+      if (!noAuth && !apiKey) {
         errorEl.hidden = false;
-        errorEl.textContent = '请填写 API Key，或把鉴权方式改为「不鉴权」';
+        errorEl.textContent = '请填写 API Key，或勾选「上游不需要鉴权」';
         createBtn.disabled = false;
         createBtn.textContent = '创建并编辑';
         return;
@@ -2013,12 +2065,12 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               ai: {
                 endpoints: [{
                   type: endpointType,
-                  path: endpointInfo.defaultPath,
-                  method: endpointInfo.defaultMethod,
+                  path: endpointConfig.value.path,
+                  method: endpointConfig.value.method,
                 }],
                 baseUrl,
                 model,
-                auth,
+                auth: noAuth ? 'none' : 'auto',
                 apiKey,
                 allowPrivate,
                 thinkingPolicy,
@@ -2904,37 +2956,29 @@ async function renderAiModelEditor(page, initialResource) {
               <small>转发给上游时使用的模型 ID。</small>
             </label>
             <div class="field ai-endpoints-field">
-              <span>端点类型</span>
+              <span>端点类型与配置</span>
               <div class="ai-endpoint-list" id="ai-endpoint-list"></div>
               <button type="button" class="btn ghost ai-endpoint-add" id="ai-endpoint-add">${icon('plus', 14)}添加端点</button>
-              <small>每个模型可同时提供多种端点，客户端调用哪个接口就按对应端点直通。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。路径可以修改，例如 DeepSeek 的 Anthropic 端点填 /anthropic/v1/messages。</small>
+              <small>每个端点用 JSON 配置 path 与 method，类型决定协议；path 可带或不带开头的 /。DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}，接口地址填 https://api.deepseek.com。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。</small>
             </div>
             <label class="field">
               <span>接口地址</span>
               <input id="ai-base-url" value="${escapeHtml(ai.baseUrl || '')}" placeholder="https://api.anthropic.com" autocomplete="off" spellcheck="false">
-              <small id="ai-base-hint">接口地址填服务根地址即可，端点路径在端点配置中；也可直接填 /v1 或完整端点地址。</small>
+              <small id="ai-base-hint">接口地址填服务根地址即可；完整路径写在端点配置里。</small>
             </label>
-            <div class="form-grid">
-              <label class="field">
-                <span>鉴权方式</span>
-                <select id="ai-auth">
-                  ${Object.entries(AI_AUTH_UI)
-                    .map(
-                      ([value, label]) =>
-                        `<option value="${value}" ${(ai.auth || 'x-api-key') === value ? 'selected' : ''}>${label}</option>`
-                    )
-                    .join('')}
-                </select>
-              </label>
-              <label class="field">
-                <span>API Key</span>
-                <div class="token-row ai-key-row">
-                  <input id="ai-key" type="password" maxlength="4096" value="" placeholder="${ai.hasKey ? '已保存，留空保持不变' : '粘贴 API Key'}" autocomplete="new-password" spellcheck="false">
-                  <button type="button" class="icon-btn ai-key-toggle" id="ai-key-toggle" title="显示或隐藏密钥" aria-label="显示或隐藏密钥">${icon('eye', 15)}</button>
-                </div>
-                <small id="ai-key-hint">${ai.hasKey ? '密钥已加密保存；留空保存不会覆盖现有密钥。' : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。'}</small>
-              </label>
-            </div>
+            <label class="field">
+              <span>API Key</span>
+              <div class="token-row ai-key-row">
+                <input id="ai-key" type="password" maxlength="4096" value="" placeholder="${ai.hasKey ? '已保存，留空保持不变' : '粘贴 API Key'}" autocomplete="new-password" spellcheck="false">
+                <button type="button" class="icon-btn ai-key-toggle" id="ai-key-toggle" title="显示或隐藏密钥" aria-label="显示或隐藏密钥">${icon('eye', 15)}</button>
+              </div>
+              <small id="ai-key-hint">${ai.hasKey ? '密钥已加密保存；留空保存不会覆盖现有密钥。' : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。'}</small>
+              <small>鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。</small>
+            </label>
+            <label class="switch-row">
+              <input type="checkbox" id="ai-no-auth" ${ai.auth === 'none' ? 'checked' : ''}>
+              <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
+            </label>
             <label class="field">
               <span>thinking 策略</span>
               <select id="ai-thinking-policy">
@@ -2949,7 +2993,7 @@ async function renderAiModelEditor(page, initialResource) {
             </label>
             <label class="switch-row" id="ai-clear-row" ${ai.hasKey ? '' : 'hidden'}>
               <input type="checkbox" id="ai-clear-key">
-              <span>清除已保存的 API Key（仅在「不鉴权」时可用）</span>
+              <span>清除已保存的 API Key（仅在勾选「上游不需要鉴权」时可用）</span>
             </label>
             <label class="switch-row">
               <input type="checkbox" id="ai-allow-private" ${ai.allowPrivate ? 'checked' : ''}>
@@ -2999,7 +3043,7 @@ async function renderAiModelEditor(page, initialResource) {
   const endpointAddBtn = page.querySelector('#ai-endpoint-add');
   const baseUrlInput = page.querySelector('#ai-base-url');
   const baseHint = page.querySelector('#ai-base-hint');
-  const authSelect = page.querySelector('#ai-auth');
+  const noAuthInput = page.querySelector('#ai-no-auth');
   const keyInput = page.querySelector('#ai-key');
   const keyHint = page.querySelector('#ai-key-hint');
   const keyToggle = page.querySelector('#ai-key-toggle');
@@ -3027,16 +3071,20 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const endpointStateOf = (sourceAi) => {
-    if (Array.isArray(sourceAi?.endpoints) && sourceAi.endpoints.length) {
-      return sourceAi.endpoints.map((item) => ({
+    const withConfig = (item) => {
+      const endpoint = {
         type: item.type,
         path: item.path || AI_ENDPOINT_UI[item.type]?.defaultPath || '',
         method: item.method || AI_ENDPOINT_UI[item.type]?.defaultMethod || 'POST',
-      }));
+      };
+      return { ...endpoint, configText: aiEndpointConfigText(endpoint) };
+    };
+    if (Array.isArray(sourceAi?.endpoints) && sourceAi.endpoints.length) {
+      return sourceAi.endpoints.map(withConfig);
     }
     const type = sourceAi?.protocol === 'openai' ? 'openai' : 'anthropic';
     const info = AI_ENDPOINT_UI[type];
-    return [{ type, path: info.defaultPath, method: info.defaultMethod }];
+    return [withConfig({ type, path: info.defaultPath, method: info.defaultMethod })];
   };
   let endpoints = endpointStateOf(ai);
 
@@ -3054,8 +3102,18 @@ async function renderAiModelEditor(page, initialResource) {
     const info = AI_ENDPOINT_UI[endpoints[0]?.type] || AI_ENDPOINT_UI.anthropic;
     baseUrlInput.placeholder = info.basePlaceholder || 'https://api.example.com';
     baseHint.textContent = endpoints.length > 1
-      ? '多条端点共用这个接口地址与鉴权方式；网关会按端点类型选择对应路径。'
+      ? '多条端点共用这个接口地址；完整路径分别写在各自的端点配置里。'
       : info.baseHint;
+  };
+
+  const setEndpointError = (row, message) => {
+    const errorEl = row?.querySelector('[data-endpoint-error]');
+    const configEl = row?.querySelector('[data-endpoint-config]');
+    if (!errorEl || !configEl) return;
+    errorEl.hidden = !message;
+    errorEl.textContent = message || '';
+    configEl.setAttribute('aria-invalid', message ? 'true' : 'false');
+    row.classList.toggle('invalid', Boolean(message));
   };
 
   const renderEndpoints = () => {
@@ -3064,18 +3122,13 @@ async function renderAiModelEditor(page, initialResource) {
         (endpoint, index) => `
         <div class="ai-endpoint-row" data-endpoint-index="${index}">
           <select data-endpoint-type aria-label="端点类型">${endpointTypeOptions(endpoint.type)}</select>
-          <input data-endpoint-path value="${escapeHtml(endpoint.path || '')}" placeholder="/v1/..." autocomplete="off" spellcheck="false" aria-label="端点路径">
-          <select data-endpoint-method aria-label="请求方法">
-            ${['POST', 'GET']
-              .map(
-                (method) =>
-                  `<option value="${method}" ${(endpoint.method || 'POST') === method ? 'selected' : ''}>${method}</option>`
-              )
-              .join('')}
-          </select>
+          <input class="code-input" data-endpoint-config value="${escapeHtml(
+            endpoint.configText || aiEndpointConfigText(endpoint)
+          )}" placeholder='{"path":"/v1/messages","method":"POST"}' autocomplete="off" spellcheck="false" aria-label="端点配置 JSON">
           <button type="button" class="icon-btn ai-endpoint-remove" data-endpoint-remove title="删除端点" aria-label="删除端点" ${
             endpoints.length <= 1 ? 'disabled' : ''
           }>${icon('trash', 14)}</button>
+          <small class="ai-endpoint-error" data-endpoint-error hidden></small>
         </div>`
       )
       .join('');
@@ -3084,21 +3137,26 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const collectAi = () => {
-    const auth = authSelect.value;
-    const keyValue = auth === 'none' ? '' : keyInput.value.trim();
+    const noAuth = noAuthInput.checked;
+    const keyValue = noAuth ? '' : keyInput.value.trim();
     return {
-      endpoints: endpoints.map((endpoint) => ({
-        type: endpoint.type,
-        path: String(endpoint.path || '').trim(),
-        method: endpoint.method || 'POST',
-      })),
+      endpoints: endpoints.map((endpoint) => {
+        const parsed = parseAiEndpointConfig(endpoint.configText);
+        return parsed.value
+          ? { type: endpoint.type, path: parsed.value.path, method: parsed.value.method }
+          : {
+              type: endpoint.type,
+              path: String(endpoint.path || '').trim(),
+              method: endpoint.method || 'POST',
+            };
+      }),
       baseUrl: baseUrlInput.value.trim(),
       model: modelInput.value.trim(),
-      auth,
+      auth: noAuth ? 'none' : 'auto',
       apiKey: keyValue && keyValue !== revealedSavedKey ? keyValue : undefined,
       allowPrivate: allowPrivateInput.checked,
       thinkingPolicy: thinkingPolicySelect.value,
-      clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && auth === 'none'),
+      clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && noAuth),
     };
   };
 
@@ -3124,8 +3182,8 @@ async function renderAiModelEditor(page, initialResource) {
     saveState.classList.toggle('dirty', isDirty());
   };
 
-  const syncAuthUi = () => {
-    const isNone = authSelect.value === 'none';
+  const syncNoAuthUi = () => {
+    const isNone = noAuthInput.checked;
     clearKeyInput.disabled = !isNone;
     if (!isNone) clearKeyInput.checked = false;
     keyInput.disabled = isNone;
@@ -3136,7 +3194,7 @@ async function renderAiModelEditor(page, initialResource) {
     }
     clearRow.hidden = !resource.ai?.hasKey;
     keyHint.textContent = isNone
-      ? '当前选择「不鉴权」，不会向上游发送密钥。'
+      ? '当前选择「不需要鉴权」，不会向上游发送密钥。'
       : resource.ai?.hasKey
         ? '密钥已加密保存；点击眼睛可查看；留空保存不会覆盖现有密钥。'
         : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。';
@@ -3144,7 +3202,8 @@ async function renderAiModelEditor(page, initialResource) {
 
   const endpointDefaults = (type) => {
     const info = AI_ENDPOINT_UI[type] || AI_ENDPOINT_UI.anthropic;
-    return { type, path: info.defaultPath, method: info.defaultMethod };
+    const endpoint = { type, path: info.defaultPath, method: info.defaultMethod };
+    return { ...endpoint, configText: aiEndpointConfigText(endpoint) };
   };
 
   endpointListEl.addEventListener('change', (event) => {
@@ -3160,30 +3219,30 @@ async function renderAiModelEditor(page, initialResource) {
         renderEndpoints();
         return;
       }
-      const previous = AI_ENDPOINT_UI[endpoint.type];
+      // 类型决定协议，切换后回到新类型的默认配置；用户随后仍可手填修改。
       const next = AI_ENDPOINT_UI[nextType];
-      // 路径与方法仍是旧类型的默认值时跟随新类型，用户自定义过的内容保留。
-      if (!endpoint.path || endpoint.path === previous?.defaultPath) endpoint.path = next.defaultPath;
-      if (!endpoint.method || endpoint.method === previous?.defaultMethod) endpoint.method = next.defaultMethod;
       endpoint.type = nextType;
-      if (previous?.defaultAuth && next.defaultAuth && authSelect.value === previous.defaultAuth) {
-        authSelect.value = next.defaultAuth;
-      }
-      syncAuthUi();
+      endpoint.path = next.defaultPath;
+      endpoint.method = next.defaultMethod;
+      endpoint.configText = aiEndpointConfigText(endpoint);
       renderEndpoints();
       updateSaveUi();
       return;
     }
-    if (event.target.matches('[data-endpoint-method]')) {
-      endpoint.method = event.target.value === 'GET' ? 'GET' : 'POST';
-      updateSaveUi();
-    }
   });
   endpointListEl.addEventListener('input', (event) => {
-    if (!event.target.matches('[data-endpoint-path]')) return;
+    if (!event.target.matches('[data-endpoint-config]')) return;
     const row = event.target.closest('[data-endpoint-index]');
     const index = Number(row?.dataset.endpointIndex);
-    if (Number.isInteger(index) && endpoints[index]) endpoints[index].path = event.target.value;
+    const endpoint = Number.isInteger(index) ? endpoints[index] : null;
+    if (!endpoint) return;
+    endpoint.configText = event.target.value;
+    const parsed = parseAiEndpointConfig(event.target.value);
+    if (parsed.value) {
+      endpoint.path = parsed.value.path;
+      endpoint.method = parsed.value.method;
+    }
+    setEndpointError(row, parsed.value ? '' : parsed.error);
     updateSaveUi();
   });
   endpointListEl.addEventListener('click', (event) => {
@@ -3206,8 +3265,8 @@ async function renderAiModelEditor(page, initialResource) {
     updateSaveUi();
   });
 
-  authSelect.addEventListener('change', () => {
-    syncAuthUi();
+  noAuthInput.addEventListener('change', () => {
+    syncNoAuthUi();
     updateSaveUi();
   });
   keyToggle.addEventListener('click', async () => {
@@ -3223,16 +3282,16 @@ async function renderAiModelEditor(page, initialResource) {
     }
 
     // 输入框为空但已保存密钥时，小眼睛直接读取并显示已保存的密钥。
-    if (!keyInput.value.trim() && authSelect.value !== 'none' && resource.ai?.hasKey) {
+    if (!keyInput.value.trim() && !noAuthInput.checked && resource.ai?.hasKey) {
       keyToggle.disabled = true;
-      const authAtClick = authSelect.value;
+      const noAuthAtClick = noAuthInput.checked;
       const clearAtClick = clearKeyInput.checked;
       const versionAtClick = keyRevealVersion;
       const stateChanged = () =>
         !keyInput.isConnected ||
         keyRevealVersion !== versionAtClick ||
-        authSelect.value !== authAtClick ||
-        authSelect.value === 'none' ||
+        noAuthInput.checked !== noAuthAtClick ||
+        noAuthInput.checked ||
         Boolean(keyInput.value.trim()) ||
         clearKeyInput.checked !== clearAtClick;
       try {
@@ -3251,7 +3310,7 @@ async function renderAiModelEditor(page, initialResource) {
         toast(err.message || '无法读取密钥', 'error');
         return;
       } finally {
-        keyToggle.disabled = authSelect.value === 'none';
+        keyToggle.disabled = noAuthInput.checked;
       }
     }
 
@@ -3288,17 +3347,18 @@ async function renderAiModelEditor(page, initialResource) {
     if (!modelInput.value.trim()) return '模型名称不能为空';
     if (!endpoints.length) return '请至少添加一个端点';
     for (const endpoint of endpoints) {
-      const path = String(endpoint.path || '').trim();
-      if (!path) return '端点路径不能为空';
-      if (!path.startsWith('/')) return `端点路径必须以 / 开头：${path}`;
+      const parsed = parseAiEndpointConfig(endpoint.configText);
+      if (!parsed.value) {
+        return `端点配置（${AI_ENDPOINT_UI[endpoint.type]?.short || endpoint.type}）：${parsed.error}`;
+      }
     }
     if (!baseUrlInput.value.trim()) return '接口地址不能为空';
-    const auth = authSelect.value;
-    if (auth !== 'none' && !keyInput.value.trim() && !resource.ai?.hasKey) {
-      return '请填写 API Key，或把鉴权方式改为「不鉴权」';
+    const noAuth = noAuthInput.checked;
+    if (!noAuth && !keyInput.value.trim() && !resource.ai?.hasKey) {
+      return '请填写 API Key，或勾选「上游不需要鉴权」';
     }
-    if (clearKeyInput.checked && auth !== 'none') {
-      return '清除 API Key 前请先把鉴权方式改为「不鉴权」';
+    if (clearKeyInput.checked && !noAuth) {
+      return '清除 API Key 前请先勾选「上游不需要鉴权」';
     }
     return '';
   };
@@ -3325,12 +3385,13 @@ async function renderAiModelEditor(page, initialResource) {
           revision = resource.revision;
           ai = resource.ai || {};
           endpoints = endpointStateOf(ai);
+          noAuthInput.checked = ai.auth === 'none';
           renderEndpoints();
           keyRevealVersion += 1;
           keyInput.value = '';
           clearKeyInput.checked = false;
           resetKeyVisibility();
-          syncAuthUi();
+          syncNoAuthUi();
           savedSnapshot = JSON.stringify(collect());
           page.querySelector('#ai-title').textContent = resource.name;
           page.querySelector('#ai-status-pill').textContent = resource.enabled ? '已启用' : '已停用';
@@ -3481,7 +3542,7 @@ async function renderAiModelEditor(page, initialResource) {
   });
 
   renderEndpoints();
-  syncAuthUi();
+  syncNoAuthUi();
   updateSaveUi();
 }
 

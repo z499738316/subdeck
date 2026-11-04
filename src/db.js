@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { defaultAiEndpoints } from './ai-protocol.js';
+import {
+  AI_ENDPOINT_INFO,
+  buildAiEndpointUrl,
+  defaultAiEndpoints,
+} from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
@@ -199,6 +203,92 @@ db.exec(
 );
 
 /*
+ * 1.14 之前的 AI 资源用 ai_protocol + 带路径的 base URL 表示上游，
+ * ai_endpoints 为空数组。新的 new-api 风格把接口地址收敛为 origin，
+ * 完整路径放进每条端点（例如 https://api.deepseek.com +
+ * anthropic/v1/messages）。迁移只处理端点为空或损坏的旧资源，已经显式
+ * 保存的端点保持原样；对旧数据是幂等的，重复执行不会再次变化。
+ */
+export function migrateAiEndpoints() {
+  const rows = db
+    .prepare(
+      `SELECT id, ai_protocol, ai_endpoints, ai_base_url
+         FROM resources WHERE kind = 'ai_model'`
+    )
+    .all();
+  const update = db.prepare(
+    'UPDATE resources SET ai_endpoints = ?, ai_base_url = ? WHERE id = ?'
+  );
+  let migrated = 0;
+
+  for (const row of rows) {
+    let endpoints = [];
+    let derived = false;
+    if (row.ai_endpoints) {
+      try {
+        const list = JSON.parse(row.ai_endpoints);
+        if (Array.isArray(list)) {
+          endpoints = list
+            .filter(
+              (item) =>
+                item &&
+                typeof item === 'object' &&
+                AI_ENDPOINT_INFO[item.type]
+            )
+            .map((item) => {
+              const info = AI_ENDPOINT_INFO[item.type];
+              const method = String(item.method || info.defaultMethod).toUpperCase();
+              return {
+                type: item.type,
+                path: String(item.path || info.defaultPath).trim() || info.defaultPath,
+                method: method === 'GET' ? 'GET' : 'POST',
+              };
+            });
+        }
+      } catch {
+        /* 损坏的端点配置按 protocol 重新派生 */
+      }
+    }
+    if (!endpoints.length) {
+      endpoints = defaultAiEndpoints(row.ai_protocol || 'anthropic');
+      derived = true;
+    }
+
+    const baseUrl = String(row.ai_base_url || '').trim();
+    let nextBaseUrl = baseUrl;
+    // 只迁移旧资源（端点为空、按 protocol 派生）。已经显式保存的端点保持原样，
+    // 这样新格式里手填的相对路径不会在每次重启时被改写。
+    if (derived && baseUrl) {
+      try {
+        const parsed = new URL(baseUrl);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          endpoints = endpoints.map((endpoint) => ({
+            ...endpoint,
+            path:
+              new URL(buildAiEndpointUrl(baseUrl, endpoint.path)).pathname || '/',
+          }));
+          nextBaseUrl = `${parsed.origin}${parsed.search || ''}`;
+        }
+      } catch {
+        /* 地址无效时保留原值，保存时由接口校验提示 */
+      }
+    }
+
+    const serialized = JSON.stringify(endpoints);
+    if (serialized !== row.ai_endpoints || nextBaseUrl !== baseUrl) {
+      update.run(serialized, nextBaseUrl, row.id);
+      migrated += 1;
+    }
+  }
+
+  if (migrated) {
+    console.info(`[db] 已把 ${migrated} 个 AI 模型的端点配置迁移为显式路径`);
+  }
+}
+
+migrateAiEndpoints();
+
+/*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
  * 1.8 起统一放进 aggregates（kind='tvbox'）。迁移时保留名称、访问密钥、
  * 发布状态与公开 slug，并把旧缓存复制到新表后再删除旧资源。
@@ -375,7 +465,7 @@ function parseAiEndpoints(value, protocol) {
               typeof item === 'object' &&
               typeof item.type === 'string' &&
               typeof item.path === 'string' &&
-              item.path.startsWith('/')
+              item.path.trim()
           )
           .map((item) => ({
             type: item.type,

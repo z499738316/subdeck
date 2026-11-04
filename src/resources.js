@@ -51,7 +51,11 @@ export const KIND_INFO = {
 };
 
 export const AI_PROTOCOLS = ['anthropic', 'openai'];
-export const AI_AUTH_MODES = ['x-api-key', 'bearer', 'none'];
+/*
+ * auto：按端点协议自动选择鉴权头（Anthropic → x-api-key，OpenAI → Bearer），
+ * 与新前端一致；x-api-key / bearer 保留给旧资源或特殊上游做显式覆盖。
+ */
+export const AI_AUTH_MODES = ['auto', 'x-api-key', 'bearer', 'none'];
 export const AI_MAX_KEY_LENGTH = 4096;
 /*
  * 每个 AI 模型资源的 thinking 注入策略：
@@ -65,13 +69,11 @@ export const AI_PROTOCOL_INFO = {
   anthropic: {
     label: 'Anthropic Messages',
     short: 'Anthropic',
-    defaultAuth: 'x-api-key',
     baseHint: 'https://api.anthropic.com',
   },
   openai: {
     label: 'OpenAI Chat Completions',
     short: 'OpenAI',
-    defaultAuth: 'bearer',
     baseHint: 'https://api.openai.com/v1',
   },
 };
@@ -130,12 +132,19 @@ export function normalizeAiBaseUrl(value) {
   return { value: normalized, parsed };
 }
 
-/** 校验单条端点路径：只允许站内绝对路径，不接受完整 URL、查询串或 .. 段。 */
+/**
+ * 校验单条端点路径。对齐 new-api 的 Configuration：path 可以带开头的 /，
+ * 也可以写成 anthropic/v1/messages 这样的相对路径；拼接时统一补 /。
+ * 不接受完整 URL、协议相对地址、查询串或 .. 段。
+ */
 function normalizeAiEndpointPath(value) {
   const path = String(value ?? '').trim();
   if (!path) return { error: '端点路径不能为空' };
   if (path.length > 512) return { error: '端点路径不能超过 512 个字符' };
-  if (!path.startsWith('/')) return { error: '端点路径必须以 / 开头' };
+  if (path.startsWith('//')) return { error: '端点路径不能以 // 开头' };
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path)) {
+    return { error: '端点路径不能包含协议' };
+  }
   if (/[\u0000- \u007f]/.test(path)) {
     return { error: '端点路径不能包含空白或控制字符' };
   }
@@ -250,7 +259,9 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
     errors.push('模型名称不能包含换行或控制字符');
   }
 
-  const defaultAuth = protocol === 'openai' ? 'bearer' : 'x-api-key';
+  // 新资源默认按端点类型自动选择鉴权头；旧资源保存的 x-api-key / bearer
+  // 仍视为显式覆盖，避免升级时改变既有上游的行为。
+  const defaultAuth = 'auto';
   let auth = String(raw.auth ?? existingAi?.auth ?? defaultAuth).trim();
   if (!AI_AUTH_MODES.includes(auth)) {
     errors.push('未知的鉴权方式');
@@ -282,14 +293,14 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
   let apiKey;
   if (auth === 'none') {
     if (submittedKey && !clearKey) {
-      warnings.push('鉴权方式为「不鉴权」，填写的 API Key 不会被使用');
+      warnings.push('当前选择「上游不需要鉴权」，填写的 API Key 不会被使用');
     }
   } else if (clearKey) {
-    errors.push('清除 API Key 前请先把鉴权方式改为「不鉴权」');
+    errors.push('清除 API Key 前请先勾选「上游不需要鉴权」');
   } else if (submittedKey) {
     apiKey = submittedKey;
   } else if (!existingHasKey && requireKey) {
-    errors.push('请填写 API Key，或把鉴权方式改为「不鉴权」');
+    errors.push('请填写 API Key，或勾选「上游不需要鉴权」');
   }
 
   if (baseResult.parsed && !allowPrivate) {
