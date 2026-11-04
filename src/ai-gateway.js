@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  AI_ENDPOINT_INFO,
+  aiEndpointInfo,
+  aiEndpointSemantic,
   estimateAnthropicTokens,
   anthropicToOpenAiRequest,
   openAiToAnthropicRequest,
@@ -62,9 +63,9 @@ export class AiUpstreamError extends Error {
   }
 }
 
-/** 端点类型对应的上游协议：只有 anthropic 端点使用 Anthropic Messages。 */
-function endpointWire(type) {
-  return type === 'anthropic' ? 'anthropic' : 'openai';
+/** 端点对应的上游协议：语义为 Anthropic Messages 的端点才走 Anthropic。 */
+function endpointWire(endpoint) {
+  return aiEndpointSemantic(endpoint) === 'anthropic' ? 'anthropic' : 'openai';
 }
 
 /**
@@ -72,27 +73,32 @@ function endpointWire(type) {
  * - /v1/messages：优先 Anthropic 端点直通，其次用 OpenAI Chat 端点转换；
  * - /v1/chat/completions：优先 OpenAI Chat 端点直通，其次用 Anthropic 端点转换；
  * - /v1/responses 与 /v1/responses/compact：只直通对应端点，不做协议转换。
+ * 自定义类型会按端点语义参与匹配（例如 deepseek + anthropic/v1/messages）。
  * 返回 null 表示该资源没有可服务这个入站接口的端点。
  */
 export function selectUpstreamEndpoint(ai, inbound) {
   if (inbound === 'responses') {
     const endpoint = findAiEndpoint(ai, 'openai-response');
-    return endpoint ? { endpoint, wire: 'openai' } : null;
+    return endpoint ? { endpoint, wire: endpointWire(endpoint) } : null;
   }
   if (inbound === 'responses-compact') {
     const endpoint = findAiEndpoint(ai, 'openai-response-compact');
-    return endpoint ? { endpoint, wire: 'openai' } : null;
+    return endpoint ? { endpoint, wire: endpointWire(endpoint) } : null;
   }
   if (inbound === 'openai') {
     const direct = findAiEndpoint(ai, 'openai');
-    if (direct) return { endpoint: direct, wire: 'openai' };
+    if (direct) return { endpoint: direct, wire: endpointWire(direct) };
     const converted = findAiEndpoint(ai, 'anthropic');
-    return converted ? { endpoint: converted, wire: 'anthropic' } : null;
+    return converted
+      ? { endpoint: converted, wire: endpointWire(converted) }
+      : null;
   }
   const direct = findAiEndpoint(ai, 'anthropic');
-  if (direct) return { endpoint: direct, wire: 'anthropic' };
+  if (direct) return { endpoint: direct, wire: endpointWire(direct) };
   const converted = findAiEndpoint(ai, 'openai');
-  return converted ? { endpoint: converted, wire: 'openai' } : null;
+  return converted
+    ? { endpoint: converted, wire: endpointWire(converted) }
+    : null;
 }
 
 function missingEndpointMessage(inbound) {
@@ -2530,10 +2536,10 @@ export function sendGatewayInfo(res, aggregate) {
 /* 测试连接                                                            */
 /* ------------------------------------------------------------------ */
 
-/** 测试连接的最小请求体：不同端点类型使用各自的协议形状。 */
-function testEndpointBody(type, model) {
-  if (type === 'openai-response-compact') return { model, input: 'ping' };
-  if (type === 'openai-response') {
+/** 测试连接的最小请求体：不同端点语义使用各自的协议形状。 */
+function testEndpointBody(semantic, model) {
+  if (semantic === 'openai-response-compact') return { model, input: 'ping' };
+  if (semantic === 'openai-response') {
     return { model, input: 'ping', max_output_tokens: 16 };
   }
   return {
@@ -2543,8 +2549,8 @@ function testEndpointBody(type, model) {
   };
 }
 
-/** 按端点类型校验测试响应，确认地址与协议类型匹配。 */
-function validateTestResponse(type, contentType, text) {
+/** 按端点语义校验测试响应，确认地址与协议类型匹配。 */
+function validateTestResponse(semantic, contentType, text) {
   if (
     contentType.includes('text/event-stream') ||
     text.trimStart().startsWith('event:') ||
@@ -2567,7 +2573,7 @@ function validateTestResponse(type, contentType, text) {
       retryable: false,
     });
   }
-  if (type === 'anthropic') {
+  if (semantic === 'anthropic') {
     if (data.type !== 'message' && !Array.isArray(data.content)) {
       throw new AiUpstreamError('上游响应不是 Anthropic Messages 格式', {
         status: 502,
@@ -2576,7 +2582,7 @@ function validateTestResponse(type, contentType, text) {
     }
     return;
   }
-  if (type === 'openai') {
+  if (semantic === 'openai') {
     if (!Array.isArray(data.choices)) {
       throw new AiUpstreamError('上游响应缺少 choices，可能不是 OpenAI Chat Completions 接口', {
         status: 502,
@@ -2585,7 +2591,7 @@ function validateTestResponse(type, contentType, text) {
     }
     return;
   }
-  if (type === 'openai-response') {
+  if (semantic === 'openai-response') {
     if (
       data.object !== 'response' &&
       !Array.isArray(data.output) &&
@@ -2622,25 +2628,32 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     : defaultAiEndpoints(config.protocol);
   const results = [];
   for (const endpoint of endpoints) {
-    const label = AI_ENDPOINT_INFO[endpoint.type]?.label || endpoint.type;
+    const semantic = aiEndpointSemantic(endpoint);
+    const label = aiEndpointInfo(endpoint.type)?.label || endpoint.type;
     const started = Date.now();
     try {
+      if (!semantic) {
+        throw new HttpError(
+          400,
+          `端点「${label}」无法判断协议，请检查端点类型或路径`
+        );
+      }
       const response = await fetchAiUpstream({
         ai: config,
         apiKey: key,
         // 测试连接保持纯中继，不注入 thinking；否则只支持 thinking 的模型会被误判为不可用。
-        body: testEndpointBody(endpoint.type, config.model),
+        body: testEndpointBody(semantic, config.model),
         stream: false,
         clientHeaders: {},
         signal,
         timeoutMs: TEST_TIMEOUT_MS,
         endpointPath: endpoint.path,
         method: endpoint.method,
-        wire: endpointWire(endpoint.type),
+        wire: endpointWire(endpoint),
       });
       const contentType = String(response.headers.get('content-type') || '').toLowerCase();
       const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
-      validateTestResponse(endpoint.type, contentType, text);
+      validateTestResponse(semantic, contentType, text);
       results.push({
         type: endpoint.type,
         ok: true,

@@ -7,6 +7,8 @@ const {
   anthropicMessageToSse,
   AnthropicToOpenAiStream,
   aiEndpointProtocol,
+  aiEndpointSemantic,
+  aiEndpointInfo,
   buildAiEndpoint,
   buildAiEndpointUrl,
   buildCountTokensEndpointPath,
@@ -14,6 +16,7 @@ const {
   estimateAnthropicTokens,
   findAiEndpoint,
   mapAnthropicStopReasonToOpenAi,
+  normalizeAiEndpointType,
   openAiCompletionToSse,
   openAiResponseToAnthropic,
   openAiToAnthropicRequest,
@@ -1077,4 +1080,72 @@ test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议
     findAiEndpoint({ endpoints: mixed }, 'anthropic')?.path,
     '/v1/messages'
   );
+});
+
+test('自定义端点类型按路径优先、类型名兜底推导协议', () => {
+  // 四个内置名称大小写不敏感，统一为 new-api 的小写键名。
+  for (const type of ['openai', 'openai-response', 'openai-response-compact', 'anthropic']) {
+    assert.equal(normalizeAiEndpointType(type).value, type);
+    assert.equal(normalizeAiEndpointType(type.toUpperCase()).value, type);
+  }
+  assert.equal(normalizeAiEndpointType(' DeepSeek ').value, 'DeepSeek');
+  assert.ok(normalizeAiEndpointType('').error);
+  assert.ok(normalizeAiEndpointType('bad type').error);
+  assert.ok(normalizeAiEndpointType('a'.repeat(65)).error);
+
+  // 路径后缀优先于类型名。
+  assert.equal(
+    aiEndpointSemantic({ type: 'deepseek', path: 'anthropic/v1/messages' }),
+    'anthropic'
+  );
+  assert.equal(
+    aiEndpointSemantic({ type: 'anthropic-proxy', path: '/v1/chat/completions' }),
+    'openai'
+  );
+  assert.equal(aiEndpointSemantic({ type: 'router', path: '/v1/responses' }), 'openai-response');
+  assert.equal(
+    aiEndpointSemantic({ type: 'router', path: '/v1/responses/compact' }),
+    'openai-response-compact'
+  );
+  assert.equal(
+    aiEndpointSemantic({ type: 'router', path: '/v1/messages/count_tokens' }),
+    'anthropic'
+  );
+
+  // 路径无法判断时按类型名关键词兜底。
+  assert.equal(aiEndpointSemantic({ type: 'my-claude', path: '/proxy' }), 'anthropic');
+  assert.equal(aiEndpointSemantic({ type: 'openai-router', path: '/proxy' }), 'openai');
+  assert.equal(aiEndpointSemantic({ type: 'router-compact', path: '/proxy' }), 'openai-response-compact');
+  assert.equal(aiEndpointSemantic({ type: 'gemini', path: '/v1beta/generateContent' }), null);
+
+  // 自定义类型名恰好是原型属性时不能被误判为内置类型。
+  assert.equal(aiEndpointInfo('constructor'), null);
+  assert.equal(aiEndpointInfo('__proto__'), null);
+  assert.equal(aiEndpointInfo('anthropic').label, 'Anthropic Messages');
+  assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/messages' }), 'anthropic');
+  assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/unknown' }), null);
+
+  const custom = {
+    endpoints: [
+      { type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
+      { type: 'router', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  };
+  assert.equal(aiEndpointProtocol(custom.endpoints), 'anthropic');
+  assert.equal(findAiEndpoint(custom, 'anthropic').type, 'deepseek');
+  assert.equal(findAiEndpoint(custom, 'openai').type, 'router');
+  assert.equal(findAiEndpoint(custom, 'openai-response'), null);
+  assert.equal(
+    aiEndpointProtocol([{ type: 'router', path: '/v1/responses' }]),
+    'openai'
+  );
+
+  // 精确类型优先于语义匹配：同时存在原生与自定义 Anthropic 端点时选原生。
+  const both = {
+    endpoints: [
+      { type: 'deepseek', path: '/v1/messages', method: 'POST' },
+      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    ],
+  };
+  assert.equal(findAiEndpoint(both, 'anthropic').type, 'anthropic');
 });

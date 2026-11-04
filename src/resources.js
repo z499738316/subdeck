@@ -1,10 +1,13 @@
 import net from 'node:net';
 import {
-  AI_ENDPOINT_INFO,
+  AI_ENDPOINT_MAX,
   AI_ENDPOINT_METHODS,
   AI_ENDPOINT_TYPES,
+  aiEndpointInfo,
   aiEndpointProtocol,
+  aiEndpointSemantic,
   defaultAiEndpoints,
+  normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
@@ -161,6 +164,8 @@ function normalizeAiEndpointPath(value) {
 /**
  * 归一化端点列表。未提供 endpoints 时兼容旧客户端的 protocol 字段，
  * 按协议生成一条默认端点；显式提供空数组则报错，避免模型没有可用入口。
+ * 类型名支持 new-api 的四个内置类型，也允许自定义类型；自定义类型的
+ * 协议由端点路径（或类型名关键词）推导，无法推导时拒绝保存。
  */
 function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
   const errors = [];
@@ -186,40 +191,57 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
     }
   } else if (!list.length) {
     errors.push('请至少添加一个端点');
-  } else if (list.length > AI_ENDPOINT_TYPES.length) {
-    errors.push(`最多只能配置 ${AI_ENDPOINT_TYPES.length} 个端点`);
+  } else if (list.length > AI_ENDPOINT_MAX) {
+    errors.push(`最多只能配置 ${AI_ENDPOINT_MAX} 个端点`);
   }
 
   const endpoints = [];
   const seen = new Set();
-  for (const item of list.slice(0, AI_ENDPOINT_TYPES.length)) {
+  for (const item of list.slice(0, AI_ENDPOINT_MAX)) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       errors.push('端点配置格式不正确');
       continue;
     }
-    const type = String(item.type ?? '').trim();
-    const info = AI_ENDPOINT_INFO[type];
-    if (!info) {
-      errors.push('未知的端点类型');
+    const typeResult = normalizeAiEndpointType(item.type);
+    if (typeResult.error) {
+      errors.push(typeResult.error);
       continue;
     }
-    if (seen.has(type)) {
-      errors.push(`端点类型「${info.label}」重复`);
+    const type = typeResult.value;
+    const info = aiEndpointInfo(type);
+    const label = info?.label || type;
+    const seenKey = type.toLowerCase();
+    if (seen.has(seenKey)) {
+      errors.push(`端点类型「${label}」重复`);
       continue;
     }
-    seen.add(type);
+    seen.add(seenKey);
 
-    const pathResult = normalizeAiEndpointPath(item.path ?? info.defaultPath);
-    if (pathResult.error) errors.push(`${info.short}：${pathResult.error}`);
-    const method = String(item.method ?? info.defaultMethod).trim().toUpperCase();
+    const pathResult = normalizeAiEndpointPath(
+      item.path ?? info?.defaultPath ?? ''
+    );
+    if (pathResult.error) errors.push(`${label}：${pathResult.error}`);
+    const method = String(item.method ?? info?.defaultMethod ?? 'POST')
+      .trim()
+      .toUpperCase();
     if (!AI_ENDPOINT_METHODS.includes(method)) {
-      errors.push(`${info.short}：只支持 ${AI_ENDPOINT_METHODS.join(' / ')} 方法`);
+      errors.push(`${label}：只支持 ${AI_ENDPOINT_METHODS.join(' / ')} 方法`);
     }
-    endpoints.push({
+    const path = pathResult.value || info?.defaultPath || '';
+    if (!path) continue;
+    const endpoint = {
       type,
-      path: pathResult.value || info.defaultPath,
-      method: AI_ENDPOINT_METHODS.includes(method) ? method : info.defaultMethod,
-    });
+      path,
+      method: AI_ENDPOINT_METHODS.includes(method)
+        ? method
+        : info?.defaultMethod || 'POST',
+    };
+    if (!aiEndpointSemantic(endpoint)) {
+      errors.push(
+        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/responses/compact 结尾`
+      );
+    }
+    endpoints.push(endpoint);
   }
 
   return { errors, endpoints };
@@ -687,7 +709,7 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
       : defaultAiEndpoints(resource.ai.protocol);
     meta.push(
       `端点类型：${endpoints
-        .map((item) => `${AI_ENDPOINT_INFO[item.type]?.label || item.type}（${item.method} ${item.path}）`)
+        .map((item) => `${aiEndpointInfo(item.type)?.label || item.type}（${item.method} ${item.path}）`)
         .join('、')}`,
       `模型：${resource.ai.model || '未填写'}`,
       `接口地址：${resource.ai.baseUrl || '未填写'}`

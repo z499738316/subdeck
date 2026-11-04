@@ -95,8 +95,9 @@ const AGGREGATE_KIND_UI = {
 };
 
 /*
- * 端点类型与 new-api 的 Endpoint Type 对齐。类型决定协议，路径与方法放在
- * 可手填的 Configuration JSON 里；添加时自动填默认值，仍可按上游实际地址修改。
+ * 端点类型与 new-api 的 Endpoint Type 对齐。四个内置类型的名称就是
+ * new-api 的原始键名；类型也可以自定义，自定义类型的协议由端点路径
+ * （或类型名关键词）决定。
  */
 const AI_ENDPOINT_UI = {
   openai: {
@@ -132,6 +133,79 @@ const AI_ENDPOINT_UI = {
     baseHint: '接口地址填服务根地址；DeepSeek 用 https://api.deepseek.com + {"path":"anthropic/v1/messages","method":"POST"}，也可填 https://api.deepseek.com/anthropic + {"path":"/v1/messages","method":"POST"}。',
   },
 };
+
+const AI_ENDPOINT_TYPE_NAMES = Object.keys(AI_ENDPOINT_UI);
+const AI_ENDPOINT_MAX = 16;
+const AI_ENDPOINT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+/** 只认四个内置类型自身的属性，避免 constructor / __proto__ 等原型键。 */
+function aiEndpointUiInfo(type) {
+  return Object.hasOwn(AI_ENDPOINT_UI, type) ? AI_ENDPOINT_UI[type] : null;
+}
+
+/** 端点类型输入框共用的 new-api 候选名称。 */
+function aiEndpointTypeListHtml() {
+  return AI_ENDPOINT_TYPE_NAMES.map(
+    (type) => `<option value="${type}">${AI_ENDPOINT_UI[type].label}</option>`
+  ).join('');
+}
+
+/** 内置类型名统一成 new-api 的小写形式；自定义类型保留用户输入。 */
+function canonicalAiEndpointType(value) {
+  const type = String(value ?? '').trim();
+  const lower = type.toLowerCase();
+  return aiEndpointUiInfo(lower) ? lower : type;
+}
+
+function aiEndpointTypeError(value) {
+  const type = String(value ?? '').trim();
+  if (!type) return '端点类型不能为空';
+  if (type.length > 64) return '端点类型不能超过 64 个字符';
+  if (!AI_ENDPOINT_TYPE_RE.test(type)) {
+    return '端点类型只能包含字母、数字、点、下划线、冒号与连字符';
+  }
+  return '';
+}
+
+/** 与后端 aiEndpointSemantic 保持一致：类型 → 入站协议语义。 */
+function aiEndpointSemantic(type, path) {
+  const value = String(type ?? '').trim();
+  if (aiEndpointUiInfo(value)) return value;
+
+  const rawPath = String(path ?? '').trim();
+  const normalized = rawPath
+    ? `/${rawPath.replace(/^\/+/, '').replace(/\/+$/, '')}`.toLowerCase()
+    : '';
+  if (normalized.endsWith('/responses/compact')) return 'openai-response-compact';
+  if (normalized.endsWith('/responses')) return 'openai-response';
+  if (normalized.endsWith('/chat/completions')) return 'openai';
+  if (normalized.endsWith('/messages/count_tokens')) return 'anthropic';
+  if (normalized.endsWith('/messages')) return 'anthropic';
+
+  const name = value.toLowerCase();
+  if (name.includes('compact')) return 'openai-response-compact';
+  if (name.includes('response')) return 'openai-response';
+  if (
+    name.includes('anthropic') ||
+    name.includes('claude') ||
+    name.includes('messages')
+  ) {
+    return 'anthropic';
+  }
+  if (
+    name.includes('openai') ||
+    name.includes('chat') ||
+    name.includes('completion')
+  ) {
+    return 'openai';
+  }
+  return null;
+}
+
+function aiEndpointSemanticError(type, path) {
+  if (aiEndpointSemantic(type, path)) return '';
+  return `端点类型「${type}」无法判断协议；请把 path 设为 /v1/messages、/v1/chat/completions、/v1/responses 或 /v1/responses/compact 等标准端点`;
+}
 
 /** 端点配置 JSON 文本；path 可带或不带开头的 /，与 new-api 一致。 */
 function aiEndpointConfigText(endpoint) {
@@ -185,7 +259,7 @@ function aiEndpointTypesOf(ai) {
 
 function aiEndpointShortList(ai) {
   return aiEndpointTypesOf(ai)
-    .map((type) => AI_ENDPOINT_UI[type]?.short || type)
+    .map((type) => aiEndpointUiInfo(type)?.short || type)
     .join(' / ');
 }
 
@@ -270,7 +344,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.15.0';
+let version = '1.16.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -429,7 +503,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.15.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.16.0' };
   }
   version = state.me.version || version;
 
@@ -999,7 +1073,7 @@ function cardStat(resource) {
   }
   if (resource.kind === 'ai_model') {
     const protocols = (stats.endpointTypes || [stats.protocol])
-      .map((type) => AI_ENDPOINT_UI[type]?.short || type)
+      .map((type) => aiEndpointUiInfo(type)?.short || type)
       .join(' / ');
     return `${protocols} · ${stats.model || '未填写模型'} · ${stats.hasKey ? '已配置密钥' : '未配置密钥'}`;
   }
@@ -1828,15 +1902,9 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       <div class="form-grid">
         <label class="field">
           <span>端点类型</span>
-          <select id="new-ai-endpoint-type">
-            ${Object.entries(AI_ENDPOINT_UI)
-              .map(
-                ([value, info]) =>
-                  `<option value="${value}" ${value === 'anthropic' ? 'selected' : ''}>${info.label}</option>`
-              )
-              .join('')}
-          </select>
-          <small>类型决定协议；创建后还能在模型编辑器里添加多条端点。</small>
+          <input id="new-ai-endpoint-type" list="new-ai-endpoint-type-list" value="anthropic" maxlength="64" autocomplete="off" spellcheck="false" placeholder="anthropic">
+          <datalist id="new-ai-endpoint-type-list">${aiEndpointTypeListHtml()}</datalist>
+          <small>名称与 new-api 一致：openai / openai-response / openai-response-compact / anthropic，也可填写自定义类型。创建后还能在模型编辑器里添加更多端点。</small>
         </label>
         <label class="field">
           <span>模型名称</span>
@@ -1921,20 +1989,34 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
             : '公开链接会根据名称自动生成并保持固定。';
       };
 
-      const syncAiEndpointType = () => {
-        const info = AI_ENDPOINT_UI[aiEndpointType.value] || AI_ENDPOINT_UI.anthropic;
-        aiBaseUrl.placeholder = info.basePlaceholder;
-        aiBaseHint.textContent = info.baseHint;
-        aiEndpointConfig.value = aiEndpointConfigText({
-          path: info.defaultPath,
-          method: info.defaultMethod,
-        });
+      const syncAiEndpointType = ({ resetConfig = true } = {}) => {
+        const type = canonicalAiEndpointType(aiEndpointType.value);
+        if (aiEndpointType.value !== type) aiEndpointType.value = type;
+        const info = aiEndpointUiInfo(type);
+        if (info) {
+          aiBaseUrl.placeholder = info.basePlaceholder;
+          aiBaseHint.textContent = info.baseHint;
+          if (resetConfig) {
+            aiEndpointConfig.value = aiEndpointConfigText({
+              path: info.defaultPath,
+              method: info.defaultMethod,
+            });
+          }
+          return;
+        }
+        // 自定义类型不清空用户已经填好的 Configuration，只更新地址提示。
+        aiBaseUrl.placeholder = 'https://api.example.com';
+        aiBaseHint.textContent =
+          '接口地址填服务根地址；自定义类型的协议由端点路径判断，例如 /v1/messages 或 /v1/chat/completions。';
       };
       const syncAiNoAuth = () => {
         aiKey.disabled = aiNoAuth.checked;
         if (aiNoAuth.checked) aiKey.value = '';
       };
-      aiEndpointType.addEventListener('change', syncAiEndpointType);
+      aiEndpointType.addEventListener('input', () =>
+        syncAiEndpointType({ resetConfig: false })
+      );
+      aiEndpointType.addEventListener('change', () => syncAiEndpointType());
       aiNoAuth.addEventListener('change', syncAiNoAuth);
       syncAiEndpointType();
       syncAiNoAuth();
@@ -2012,7 +2094,9 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     }
 
     if (selectedKind === 'ai_model') {
-      const endpointType = modal.bodyEl.querySelector('#new-ai-endpoint-type').value;
+      const endpointType = canonicalAiEndpointType(
+        modal.bodyEl.querySelector('#new-ai-endpoint-type').value
+      );
       const endpointConfigText = modal.bodyEl.querySelector('#new-ai-endpoint-config').value;
       const endpointConfig = parseAiEndpointConfig(endpointConfigText);
       const model = modal.bodyEl.querySelector('#new-ai-model').value.trim();
@@ -2021,9 +2105,28 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const apiKey = modal.bodyEl.querySelector('#new-ai-key').value.trim();
       const allowPrivate = modal.bodyEl.querySelector('#new-ai-private').checked;
       const thinkingPolicy = modal.bodyEl.querySelector('#new-ai-thinking-policy').value;
+      const typeError = aiEndpointTypeError(endpointType);
+      if (typeError) {
+        errorEl.hidden = false;
+        errorEl.textContent = `端点类型：${typeError}`;
+        createBtn.disabled = false;
+        createBtn.textContent = '创建并编辑';
+        return;
+      }
       if (!endpointConfig.value) {
         errorEl.hidden = false;
         errorEl.textContent = `端点配置：${endpointConfig.error}`;
+        createBtn.disabled = false;
+        createBtn.textContent = '创建并编辑';
+        return;
+      }
+      const semanticError = aiEndpointSemanticError(
+        endpointType,
+        endpointConfig.value.path
+      );
+      if (semanticError) {
+        errorEl.hidden = false;
+        errorEl.textContent = semanticError;
         createBtn.disabled = false;
         createBtn.textContent = '创建并编辑';
         return;
@@ -2958,8 +3061,9 @@ async function renderAiModelEditor(page, initialResource) {
             <div class="field ai-endpoints-field">
               <span>端点类型与配置</span>
               <div class="ai-endpoint-list" id="ai-endpoint-list"></div>
+              <datalist id="ai-endpoint-type-list">${aiEndpointTypeListHtml()}</datalist>
               <button type="button" class="btn ghost ai-endpoint-add" id="ai-endpoint-add">${icon('plus', 14)}添加端点</button>
-              <small>每个端点用 JSON 配置 path 与 method，类型决定协议；path 可带或不带开头的 /。DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}，接口地址填 https://api.deepseek.com。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。</small>
+              <small>类型名与 new-api 一致：openai / openai-response / openai-response-compact / anthropic，也可填写自定义类型；自定义类型的协议由 path 判断。每个端点用 JSON 配置 path 与 method，path 可带或不带开头的 /。DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}，接口地址填 https://api.deepseek.com。Chat Completions 与 Anthropic Messages 之间会自动转换；Responses 与 Responses Compact 只直通。</small>
             </div>
             <label class="field">
               <span>接口地址</span>
@@ -3072,48 +3176,99 @@ async function renderAiModelEditor(page, initialResource) {
 
   const endpointStateOf = (sourceAi) => {
     const withConfig = (item) => {
+      const type = canonicalAiEndpointType(item.type);
+      const info = aiEndpointUiInfo(type);
       const endpoint = {
-        type: item.type,
-        path: item.path || AI_ENDPOINT_UI[item.type]?.defaultPath || '',
-        method: item.method || AI_ENDPOINT_UI[item.type]?.defaultMethod || 'POST',
+        type,
+        path: item.path || info?.defaultPath || '',
+        method: item.method || info?.defaultMethod || 'POST',
       };
-      return { ...endpoint, configText: aiEndpointConfigText(endpoint) };
+      return {
+        ...endpoint,
+        configText: aiEndpointConfigText(endpoint),
+        lastAppliedType: info ? type : null,
+      };
     };
     if (Array.isArray(sourceAi?.endpoints) && sourceAi.endpoints.length) {
       return sourceAi.endpoints.map(withConfig);
     }
     const type = sourceAi?.protocol === 'openai' ? 'openai' : 'anthropic';
-    const info = AI_ENDPOINT_UI[type];
+    const info = aiEndpointUiInfo(type);
     return [withConfig({ type, path: info.defaultPath, method: info.defaultMethod })];
   };
   let endpoints = endpointStateOf(ai);
 
-  const endpointTypeOptions = (selected) =>
-    Object.entries(AI_ENDPOINT_UI)
-      .map(([value, info]) => {
-        const used = endpoints.some((item) => item.type === value);
-        return `<option value="${value}" ${value === selected ? 'selected' : ''} ${
-          used && value !== selected ? 'disabled' : ''
-        }>${info.label}</option>`;
-      })
-      .join('');
-
   const syncBaseHint = () => {
-    const info = AI_ENDPOINT_UI[endpoints[0]?.type] || AI_ENDPOINT_UI.anthropic;
-    baseUrlInput.placeholder = info.basePlaceholder || 'https://api.example.com';
+    const type = canonicalAiEndpointType(endpoints[0]?.type || '');
+    const info = aiEndpointUiInfo(type);
+    baseUrlInput.placeholder = info?.basePlaceholder || 'https://api.example.com';
     baseHint.textContent = endpoints.length > 1
       ? '多条端点共用这个接口地址；完整路径分别写在各自的端点配置里。'
-      : info.baseHint;
+      : info?.baseHint ||
+        '自定义端点类型的协议由 path 判断，例如 /v1/messages 或 /v1/chat/completions。';
   };
 
-  const setEndpointError = (row, message) => {
-    const errorEl = row?.querySelector('[data-endpoint-error]');
-    const configEl = row?.querySelector('[data-endpoint-config]');
-    if (!errorEl || !configEl) return;
+  const setEndpointTypeError = (row, message) => {
+    const errorEl = row?.querySelector('[data-endpoint-type-error]');
+    const typeEl = row?.querySelector('[data-endpoint-type]');
+    if (!errorEl) return;
     errorEl.hidden = !message;
     errorEl.textContent = message || '';
-    configEl.setAttribute('aria-invalid', message ? 'true' : 'false');
-    row.classList.toggle('invalid', Boolean(message));
+    typeEl?.setAttribute('aria-invalid', message ? 'true' : 'false');
+  };
+
+  const setEndpointConfigError = (row, message) => {
+    const errorEl = row?.querySelector('[data-endpoint-config-error]');
+    const configEl = row?.querySelector('[data-endpoint-config]');
+    if (!errorEl) return;
+    errorEl.hidden = !message;
+    errorEl.textContent = message || '';
+    configEl?.setAttribute('aria-invalid', message ? 'true' : 'false');
+  };
+
+  const syncEndpointRowError = (row) => {
+    if (!row) return;
+    const wrapper = row.querySelector('[data-endpoint-errors]');
+    const hasError = Boolean(
+      row.querySelector('[data-endpoint-type-error]')?.textContent ||
+        row.querySelector('[data-endpoint-config-error]')?.textContent
+    );
+    if (wrapper) wrapper.hidden = !hasError;
+    row.classList.toggle('invalid', hasError);
+  };
+
+  const duplicateEndpointType = (index, type) => {
+    const key = canonicalAiEndpointType(type).toLowerCase();
+    return endpoints.some(
+      (item, i) =>
+        i !== index &&
+        canonicalAiEndpointType(item.type).toLowerCase() === key
+    );
+  };
+
+  const refreshEndpointErrors = (row, index) => {
+    const endpoint = endpoints[index];
+    if (!endpoint || !row) return;
+    const type = canonicalAiEndpointType(endpoint.type);
+    let typeError = aiEndpointTypeError(type);
+    if (!typeError && duplicateEndpointType(index, type)) {
+      typeError = '该端点类型已存在';
+    }
+    setEndpointTypeError(row, typeError);
+
+    const parsed = parseAiEndpointConfig(endpoint.configText);
+    let configError = '';
+    if (!parsed.value) configError = parsed.error;
+    else if (!typeError) configError = aiEndpointSemanticError(type, parsed.value.path);
+    setEndpointConfigError(row, configError);
+    syncEndpointRowError(row);
+  };
+
+  // 重复类型是行与行之间的关系，修改任意一行的类型后要刷新全部行。
+  const refreshAllEndpointErrors = () => {
+    endpointListEl.querySelectorAll('[data-endpoint-index]').forEach((row) => {
+      refreshEndpointErrors(row, Number(row.dataset.endpointIndex));
+    });
   };
 
   const renderEndpoints = () => {
@@ -3121,19 +3276,25 @@ async function renderAiModelEditor(page, initialResource) {
       .map(
         (endpoint, index) => `
         <div class="ai-endpoint-row" data-endpoint-index="${index}">
-          <select data-endpoint-type aria-label="端点类型">${endpointTypeOptions(endpoint.type)}</select>
+          <input class="code-input" data-endpoint-type list="ai-endpoint-type-list" value="${escapeHtml(
+            endpoint.type || ''
+          )}" maxlength="64" placeholder="anthropic" autocomplete="off" spellcheck="false" aria-label="端点类型">
           <input class="code-input" data-endpoint-config value="${escapeHtml(
             endpoint.configText || aiEndpointConfigText(endpoint)
           )}" placeholder='{"path":"/v1/messages","method":"POST"}' autocomplete="off" spellcheck="false" aria-label="端点配置 JSON">
           <button type="button" class="icon-btn ai-endpoint-remove" data-endpoint-remove title="删除端点" aria-label="删除端点" ${
             endpoints.length <= 1 ? 'disabled' : ''
           }>${icon('trash', 14)}</button>
-          <small class="ai-endpoint-error" data-endpoint-error hidden></small>
+          <div class="ai-endpoint-errors" data-endpoint-errors hidden>
+            <small data-endpoint-type-error hidden></small>
+            <small data-endpoint-config-error hidden></small>
+          </div>
         </div>`
       )
       .join('');
-    endpointAddBtn.disabled = endpoints.length >= Object.keys(AI_ENDPOINT_UI).length;
+    endpointAddBtn.disabled = endpoints.length >= AI_ENDPOINT_MAX;
     syncBaseHint();
+    refreshAllEndpointErrors();
   };
 
   const collectAi = () => {
@@ -3141,11 +3302,12 @@ async function renderAiModelEditor(page, initialResource) {
     const keyValue = noAuth ? '' : keyInput.value.trim();
     return {
       endpoints: endpoints.map((endpoint) => {
+        const type = canonicalAiEndpointType(endpoint.type);
         const parsed = parseAiEndpointConfig(endpoint.configText);
         return parsed.value
-          ? { type: endpoint.type, path: parsed.value.path, method: parsed.value.method }
+          ? { type, path: parsed.value.path, method: parsed.value.method }
           : {
-              type: endpoint.type,
+              type,
               path: String(endpoint.path || '').trim(),
               method: endpoint.method || 'POST',
             };
@@ -3201,49 +3363,69 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const endpointDefaults = (type) => {
-    const info = AI_ENDPOINT_UI[type] || AI_ENDPOINT_UI.anthropic;
-    const endpoint = { type, path: info.defaultPath, method: info.defaultMethod };
-    return { ...endpoint, configText: aiEndpointConfigText(endpoint) };
+    const info = aiEndpointUiInfo(type);
+    const endpoint = {
+      type,
+      path: info?.defaultPath || '',
+      method: info?.defaultMethod || 'POST',
+    };
+    return {
+      ...endpoint,
+      configText: aiEndpointConfigText(endpoint),
+      lastAppliedType: info ? type : null,
+    };
   };
 
   endpointListEl.addEventListener('change', (event) => {
+    if (!event.target.matches('[data-endpoint-type]')) return;
     const row = event.target.closest('[data-endpoint-index]');
     const index = Number(row?.dataset.endpointIndex);
     const endpoint = Number.isInteger(index) ? endpoints[index] : null;
     if (!endpoint) return;
-    if (event.target.matches('[data-endpoint-type]')) {
-      const nextType = event.target.value;
-      if (!AI_ENDPOINT_UI[nextType]) return;
-      if (endpoints.some((item, i) => i !== index && item.type === nextType)) {
-        toast('该端点类型已存在', 'warn');
-        renderEndpoints();
-        return;
+    const canonical = canonicalAiEndpointType(event.target.value);
+    endpoint.type = canonical;
+    if (event.target.value !== canonical) event.target.value = canonical;
+    const info = aiEndpointUiInfo(canonical);
+    if (info) {
+      // 内置类型切换后回到该类型的默认配置；用户随后仍可手填修改。
+      if (endpoint.lastAppliedType !== canonical) {
+        endpoint.path = info.defaultPath;
+        endpoint.method = info.defaultMethod;
+        endpoint.configText = aiEndpointConfigText(endpoint);
+        const configEl = row.querySelector('[data-endpoint-config]');
+        if (configEl) configEl.value = endpoint.configText;
       }
-      // 类型决定协议，切换后回到新类型的默认配置；用户随后仍可手填修改。
-      const next = AI_ENDPOINT_UI[nextType];
-      endpoint.type = nextType;
-      endpoint.path = next.defaultPath;
-      endpoint.method = next.defaultMethod;
-      endpoint.configText = aiEndpointConfigText(endpoint);
-      renderEndpoints();
+      endpoint.lastAppliedType = canonical;
+    } else {
+      // 自定义类型保留用户已经填好的 Configuration，便于直接粘贴上游路径。
+      endpoint.lastAppliedType = null;
+    }
+    refreshAllEndpointErrors();
+    syncBaseHint();
+    updateSaveUi();
+  });
+  endpointListEl.addEventListener('input', (event) => {
+    const row = event.target.closest('[data-endpoint-index]');
+    const index = Number(row?.dataset.endpointIndex);
+    const endpoint = Number.isInteger(index) ? endpoints[index] : null;
+    if (!endpoint) return;
+    if (event.target.matches('[data-endpoint-config]')) {
+      endpoint.configText = event.target.value;
+      const parsed = parseAiEndpointConfig(event.target.value);
+      if (parsed.value) {
+        endpoint.path = parsed.value.path;
+        endpoint.method = parsed.value.method;
+      }
+      refreshEndpointErrors(row, index);
       updateSaveUi();
       return;
     }
-  });
-  endpointListEl.addEventListener('input', (event) => {
-    if (!event.target.matches('[data-endpoint-config]')) return;
-    const row = event.target.closest('[data-endpoint-index]');
-    const index = Number(row?.dataset.endpointIndex);
-    const endpoint = Number.isInteger(index) ? endpoints[index] : null;
-    if (!endpoint) return;
-    endpoint.configText = event.target.value;
-    const parsed = parseAiEndpointConfig(event.target.value);
-    if (parsed.value) {
-      endpoint.path = parsed.value.path;
-      endpoint.method = parsed.value.method;
+    if (event.target.matches('[data-endpoint-type]')) {
+      endpoint.type = event.target.value;
+      refreshAllEndpointErrors();
+      syncBaseHint();
+      updateSaveUi();
     }
-    setEndpointError(row, parsed.value ? '' : parsed.error);
-    updateSaveUi();
   });
   endpointListEl.addEventListener('click', (event) => {
     const button = event.target.closest('[data-endpoint-remove]');
@@ -3256,13 +3438,21 @@ async function renderAiModelEditor(page, initialResource) {
     updateSaveUi();
   });
   endpointAddBtn.addEventListener('click', () => {
-    const nextType = Object.keys(AI_ENDPOINT_UI).find(
-      (type) => !endpoints.some((item) => item.type === type)
+    if (endpoints.length >= AI_ENDPOINT_MAX) return;
+    const used = new Set(
+      endpoints.map((item) => canonicalAiEndpointType(item.type).toLowerCase())
     );
-    if (!nextType) return;
+    let nextType = AI_ENDPOINT_TYPE_NAMES.find((type) => !used.has(type));
+    if (!nextType) {
+      let n = 1;
+      while (used.has(`custom-${n}`)) n += 1;
+      nextType = `custom-${n}`;
+    }
     endpoints.push(endpointDefaults(nextType));
     renderEndpoints();
     updateSaveUi();
+    const rows = endpointListEl.querySelectorAll('[data-endpoint-index]');
+    rows[rows.length - 1]?.querySelector('[data-endpoint-type]')?.focus();
   });
 
   noAuthInput.addEventListener('change', () => {
@@ -3346,11 +3536,21 @@ async function renderAiModelEditor(page, initialResource) {
     if (!nameInput.value.trim()) return '名称不能为空';
     if (!modelInput.value.trim()) return '模型名称不能为空';
     if (!endpoints.length) return '请至少添加一个端点';
-    for (const endpoint of endpoints) {
+    if (endpoints.length > AI_ENDPOINT_MAX) {
+      return `最多只能配置 ${AI_ENDPOINT_MAX} 个端点`;
+    }
+    const seenTypes = new Set();
+    for (const [index, endpoint] of endpoints.entries()) {
+      const type = canonicalAiEndpointType(endpoint.type);
+      const typeError = aiEndpointTypeError(type);
+      if (typeError) return `端点 ${index + 1}：${typeError}`;
+      const key = type.toLowerCase();
+      if (seenTypes.has(key)) return `端点类型「${type}」重复`;
+      seenTypes.add(key);
       const parsed = parseAiEndpointConfig(endpoint.configText);
-      if (!parsed.value) {
-        return `端点配置（${AI_ENDPOINT_UI[endpoint.type]?.short || endpoint.type}）：${parsed.error}`;
-      }
+      if (!parsed.value) return `端点配置（${type}）：${parsed.error}`;
+      const semanticError = aiEndpointSemanticError(type, parsed.value.path);
+      if (semanticError) return `端点 ${index + 1}：${semanticError}`;
     }
     if (!baseUrlInput.value.trim()) return '接口地址不能为空';
     const noAuth = noAuthInput.checked;
@@ -3447,7 +3647,7 @@ async function renderAiModelEditor(page, initialResource) {
       const detail = (Array.isArray(result.results) ? result.results : [])
         .map(
           (item) =>
-            `${AI_ENDPOINT_UI[item.type]?.short || item.type} ${item.status || 200} · ${
+            `${aiEndpointUiInfo(item.type)?.short || item.type} ${item.status || 200} · ${
               Number(item.latencyMs) || 0
             } ms`
         )

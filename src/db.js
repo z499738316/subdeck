@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  AI_ENDPOINT_INFO,
+  aiEndpointInfo,
   buildAiEndpointUrl,
   defaultAiEndpoints,
+  normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 
@@ -229,21 +230,24 @@ export function migrateAiEndpoints() {
         const list = JSON.parse(row.ai_endpoints);
         if (Array.isArray(list)) {
           endpoints = list
-            .filter(
-              (item) =>
-                item &&
-                typeof item === 'object' &&
-                AI_ENDPOINT_INFO[item.type]
-            )
             .map((item) => {
-              const info = AI_ENDPOINT_INFO[item.type];
-              const method = String(item.method || info.defaultMethod).toUpperCase();
+              if (!item || typeof item !== 'object') return null;
+              const typeResult = normalizeAiEndpointType(item.type);
+              if (typeResult.error) return null;
+              const type = typeResult.value;
+              const info = aiEndpointInfo(type);
+              const path = String(item.path || info?.defaultPath || '').trim();
+              if (!path) return null;
+              const method = String(
+                item.method || info?.defaultMethod || 'POST'
+              ).toUpperCase();
               return {
-                type: item.type,
-                path: String(item.path || info.defaultPath).trim() || info.defaultPath,
+                type,
+                path,
                 method: method === 'GET' ? 'GET' : 'POST',
               };
-            });
+            })
+            .filter(Boolean);
         }
       } catch {
         /* 损坏的端点配置按 protocol 重新派生 */
@@ -459,19 +463,19 @@ function parseAiEndpoints(value, protocol) {
       const list = JSON.parse(value);
       if (Array.isArray(list) && list.length) {
         const endpoints = list
-          .filter(
-            (item) =>
-              item &&
-              typeof item === 'object' &&
-              typeof item.type === 'string' &&
-              typeof item.path === 'string' &&
-              item.path.trim()
-          )
-          .map((item) => ({
-            type: item.type,
-            path: item.path,
-            method: String(item.method || 'POST').toUpperCase(),
-          }));
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const typeResult = normalizeAiEndpointType(item.type);
+            if (typeResult.error) return null;
+            const path = String(item.path ?? '').trim();
+            if (!path) return null;
+            return {
+              type: typeResult.value,
+              path,
+              method: String(item.method || 'POST').toUpperCase(),
+            };
+          })
+          .filter(Boolean);
         if (endpoints.length) return endpoints;
       }
     } catch {

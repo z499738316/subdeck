@@ -4915,13 +4915,27 @@ html.ai-open body {
   font-family: var(--mono);
 }
 
-.ai-endpoint-error {
+.ai-endpoint-errors {
   grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   color: var(--danger);
   font-size: 12px;
   line-height: 1.45;
 }
 
+.ai-endpoint-errors[hidden] {
+  display: none;
+}
+
+.ai-endpoint-errors small {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.ai-endpoint-row.invalid [data-endpoint-type],
 .ai-endpoint-row.invalid [data-endpoint-config] {
   border-color: var(--danger);
 }
@@ -5098,7 +5112,7 @@ html.ai-open body {
     grid-row: 2;
   }
 
-  .ai-endpoint-error {
+  .ai-endpoint-errors {
     grid-row: 3;
   }
 }

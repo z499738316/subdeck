@@ -32,6 +32,14 @@ export const AI_ENDPOINT_TYPES = [
 
 export const AI_ENDPOINT_METHODS = ['POST', 'GET'];
 
+// 端点数量上限：四个内置类型之外仍可追加自定义类型，避免无上限配置拖慢
+// 测试连接与故障转移。
+export const AI_ENDPOINT_MAX = 16;
+
+// 自定义类型名会出现在 /v1/models 的 supported_endpoint_types 中，只允许
+// 便于在 JSON、URL 和界面里安全展示的字符。
+export const AI_ENDPOINT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
 export const AI_ENDPOINT_INFO = {
   openai: {
     label: 'OpenAI Chat Completions',
@@ -63,26 +71,86 @@ export const AI_ENDPOINT_INFO = {
   },
 };
 
+/**
+ * 取内置端点信息。只认对象自身的四个键，避免自定义类型名恰好是
+ * constructor / __proto__ 时命中原型属性。
+ */
+export function aiEndpointInfo(type) {
+  return Object.hasOwn(AI_ENDPOINT_INFO, type) ? AI_ENDPOINT_INFO[type] : null;
+}
+
 /** 老资源只有 protocol 时，按协议派生一条默认端点。 */
 export function defaultAiEndpoints(protocol = 'anthropic') {
   const type = protocol === 'openai' ? 'openai' : 'anthropic';
-  const info = AI_ENDPOINT_INFO[type];
+  const info = aiEndpointInfo(type);
   return [{ type, path: info.defaultPath, method: info.defaultMethod }];
 }
 
-/** 从端点集合推导兼容旧逻辑的单协议字段（有 Anthropic 端点即视为 anthropic）。 */
-export function aiEndpointProtocol(endpoints, fallback = 'anthropic') {
-  const types = new Set(
-    (Array.isArray(endpoints) ? endpoints : []).map((item) => item?.type)
-  );
-  if (types.has('anthropic')) return 'anthropic';
+/**
+ * 归一化端点类型名。内置的四个 new-api 类型名固定为小写；自定义类型保留
+ * 用户输入，只校验字符与长度。返回 { value } 或 { error }。
+ */
+export function normalizeAiEndpointType(value) {
+  const type = String(value ?? '').trim();
+  if (!type) return { error: '端点类型不能为空' };
+  if (type.length > 64) return { error: '端点类型不能超过 64 个字符' };
+  if (!AI_ENDPOINT_TYPE_RE.test(type)) {
+    return { error: '端点类型只能包含字母、数字、点、下划线、冒号与连字符' };
+  }
+  const lower = type.toLowerCase();
+  return { value: AI_ENDPOINT_TYPES.includes(lower) ? lower : type };
+}
+
+/**
+ * 端点对应的标准入站语义。与 new-api 的 Endpoint Type 对齐：
+ * - 内置类型直接返回自身；
+ * - 自定义类型先看路径后缀（例如 deepseek + anthropic/v1/messages）；
+ * - 路径无法判断时，再按类型名关键词兜底（例如 my-claude-gateway）。
+ * 返回 null 表示无法判断协议，保存时会被拒绝。
+ */
+export function aiEndpointSemantic(endpoint) {
+  const type = String(endpoint?.type ?? '').trim();
+  if (AI_ENDPOINT_TYPES.includes(type)) return type;
+
+  const rawPath = String(endpoint?.path ?? '').trim();
+  const path = rawPath
+    ? `/${rawPath.replace(/^\/+/, '').replace(/\/+$/, '')}`.toLowerCase()
+    : '';
+  if (path.endsWith('/responses/compact')) return 'openai-response-compact';
+  if (path.endsWith('/responses')) return 'openai-response';
+  if (path.endsWith('/chat/completions')) return 'openai';
+  if (path.endsWith('/messages/count_tokens')) return 'anthropic';
+  if (path.endsWith('/messages')) return 'anthropic';
+
+  const name = type.toLowerCase();
+  if (name.includes('compact')) return 'openai-response-compact';
+  if (name.includes('response')) return 'openai-response';
   if (
-    types.has('openai') ||
-    types.has('openai-response') ||
-    types.has('openai-response-compact')
+    name.includes('anthropic') ||
+    name.includes('claude') ||
+    name.includes('messages')
+  ) {
+    return 'anthropic';
+  }
+  if (
+    name.includes('openai') ||
+    name.includes('chat') ||
+    name.includes('completion')
   ) {
     return 'openai';
   }
+  return null;
+}
+
+/** 从端点集合推导兼容旧逻辑的单协议字段（有 Anthropic 语义端点即为 anthropic）。 */
+export function aiEndpointProtocol(endpoints, fallback = 'anthropic') {
+  const semantics = new Set(
+    (Array.isArray(endpoints) ? endpoints : [])
+      .map((item) => aiEndpointSemantic(item))
+      .filter(Boolean)
+  );
+  if (semantics.has('anthropic')) return 'anthropic';
+  if (semantics.size) return 'openai';
   return fallback === 'openai' ? 'openai' : 'anthropic';
 }
 
@@ -93,9 +161,16 @@ export function aiEndpointsOf(ai) {
     : defaultAiEndpoints(ai?.protocol);
 }
 
-/** 按端点类型取配置，未配置时返回 null。 */
+/**
+ * 按端点类型取配置，未配置时返回 null。
+ * 先精确匹配类型名；没有时按端点语义匹配，让自定义类型（如 deepseek +
+ * anthropic/v1/messages）也能服务对应的入站接口。
+ */
 export function findAiEndpoint(ai, type) {
-  return aiEndpointsOf(ai).find((item) => item?.type === type) || null;
+  const endpoints = aiEndpointsOf(ai);
+  const exact = endpoints.find((item) => item?.type === type);
+  if (exact) return exact;
+  return endpoints.find((item) => aiEndpointSemantic(item) === type) || null;
 }
 
 /**

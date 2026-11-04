@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.15.0**。
+当前版本：**1.16.0**。
 
 ## 界面预览
 
@@ -31,7 +31,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 ## 功能
 
 - **多类型资源**：代理规则（Nikki / mihomo rule-provider）、TVBox 源、AI 模型、通用文件，分别发布为 `.list`、`.json`、`.txt`；AI 模型只作为网关上游，不单独发布。
-- **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种端点，每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
+- **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种内置端点（类型名与 new-api 一致），也可以填写自定义端点类型，最多 16 条。每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致；自定义类型的协议优先按端点路径判断（`/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`），路径无法判断时再按类型名关键词兜底。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。代理订阅卡片可以单独停用，停用后不参与任何订阅聚合。
 - **第三方链接导入与自动更新**：新建代理规则、TVBox 源或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，规则集支持逐行文本与 YAML `payload:`。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
@@ -176,7 +176,7 @@ npm start
 
 - **代理规则**：每行一条规则，`#` 开头为注释。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
-- **AI 模型**：单模型上游，选择端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加多条端点、测试连接并修改。鉴权头由端点类型自动决定，本地模型可勾选「上游不需要鉴权」。
+- **AI 模型**：单模型上游，选择或填写端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加更多端点（四个内置类型可同时存在，也可追加自定义类型）、测试连接并修改。鉴权头由端点协议自动决定，本地模型可勾选「上游不需要鉴权」。
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **代理订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；选择后点击「下一步」进入代理订阅编辑器，填写地址、UA、标签和缓存选项。
 
@@ -399,11 +399,11 @@ https://subdeck.example.com/cc/<slug>
 
 | 字段 | 说明 |
 | --- | --- |
-| 端点类型 | 可添加多条，类型与 new-api 对齐：`OpenAI Chat Completions`、`OpenAI Responses`、`OpenAI Responses Compact`、`Anthropic Messages` |
-| 端点配置 | 每条端点直接编辑 JSON，例如 `{"path":"/v1/messages","method":"POST"}`；`path` 可带或不带开头的 `/`，`method` 支持 `POST` / `GET`。默认值分别为 `/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/messages` |
+| 端点类型 | 可添加多条，最多 16 条。内置类型与 new-api 对齐：`openai`、`openai-response`、`openai-response-compact`、`anthropic`（界面显示为 Chat Completions / Responses / Responses Compact / Anthropic Messages）；也可以直接输入自定义类型名，例如 `deepseek`、`openrouter`，协议按端点路径判断，路径无法判断时再按类型名关键词兜底 |
+| 端点配置 | 每条端点直接编辑 JSON，例如 `{"path":"/v1/messages","method":"POST"}`；`path` 可带或不带开头的 `/`，`method` 支持 `POST` / `GET`。四个内置类型的默认值分别为 `/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/messages` |
 | 模型名称 | 上游实际模型名，例如 `claude-sonnet-5-5`、`gpt-4.1`、`deepseek-chat` |
 | 接口地址 | 填服务根地址即可，例如 `https://api.deepseek.com`；完整路径写在端点配置里。网关会按端点路径拼接并自动去重 `/v1` |
-| 鉴权 | 默认按端点类型自动选择：Anthropic 端点发送 `x-api-key`，OpenAI 系端点发送 `Authorization: Bearer`；勾选「上游不需要鉴权」则不发送鉴权头 |
+| 鉴权 | 默认按端点协议自动选择：Anthropic 协议端点发送 `x-api-key`，OpenAI 系协议端点发送 `Authorization: Bearer`；勾选「上游不需要鉴权」则不发送鉴权头 |
 | API Key | AES-256-GCM 加密保存；编辑时留空表示保留原密钥 |
 | 允许本机 / 局域网 | 默认关闭；连接 Ollama、LM Studio 等本地模型时才需要显式开启 |
 
@@ -419,10 +419,10 @@ https://subdeck.example.com/cc/<slug>
 - 选择切换策略：**随机切换**每次请求随机打乱候选；**轮询**按聚合维护游标，在可用上游之间依次分配；**首个生效**按勾选顺序排列，始终从第 1 个可用模型开始。
 - 决定是否开启**故障转移**：开启时按顺序尝试下一个上游，关闭时只尝试当前选中的一个，失败直接返回错误。三种策略都可以开启故障转移；「首个生效」开启后，正常从第 1 个开始，失败时按勾选顺序切换下一个。
 - 网关同时提供 Anthropic Messages（`/v1/messages`）、OpenAI Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）与 Responses Compact（`/v1/responses/compact`）入站；模型没有配置对应端点时，该请求会跳过这个模型，全部模型都不支持时返回 400 并说明缺少哪种端点。
-- 端点选择规则：`/v1/messages` 优先直通 Anthropic 端点，没有时用 OpenAI Chat 端点转换；`/v1/chat/completions` 优先直通 OpenAI Chat 端点，没有时用 Anthropic 端点转换；`/v1/responses` 与 `/v1/responses/compact` 只直通同类型端点，不做 Responses ↔ Chat 转换。
+- 端点选择规则：`/v1/messages` 优先直通 Anthropic 协议端点，没有时用 OpenAI Chat 端点转换；`/v1/chat/completions` 优先直通 OpenAI Chat 端点，没有时用 Anthropic 协议端点转换；`/v1/responses` 与 `/v1/responses/compact` 只直通同协议端点，不做 Responses ↔ Chat 转换。自定义类型按上述语义（路径优先、类型名兜底）参与匹配，例如 `deepseek` + `anthropic/v1/messages` 可服务 `/v1/messages`。
 - 访问密钥强制启用，创建时自动生成；它只用于客户端连接 Sub-Deck，与各上游的 API Key 相互独立。
 
-请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名，同名模型的端点类型会合并；每个模型带 `supported_endpoint_types`（`openai`、`openai-response`、`openai-response-compact`、`anthropic`），客户端可据此判断该模型支持哪些入站接口。`/v1/models/<id>` 返回单个模型详情。
+请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名，同名模型的端点类型会合并；每个模型带 `supported_endpoint_types`，内容为该资源配置的端点类型（包括四个内置类型 `openai`、`openai-response`、`openai-response-compact`、`anthropic` 与自定义类型），客户端可据此判断该模型支持哪些入站接口。`/v1/models/<id>` 返回单个模型详情。
 
 **3. 切换与故障转移**
 

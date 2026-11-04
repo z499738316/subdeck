@@ -241,7 +241,7 @@ test('更新时未提供 endpoints 保留已保存的端点配置', () => {
   assert.deepEqual(kept.value.endpoints, existing.endpoints);
 });
 
-test('端点配置接受相对路径，拒绝空数组、重复类型、非法路径与未知类型', () => {
+test('端点配置接受相对路径与自定义类型，拒绝空数组、重复类型与非法路径', () => {
   const empty = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [],
@@ -265,6 +265,54 @@ test('端点配置接受相对路径，拒绝空数组、重复类型、非法�
   });
   assert.deepEqual(relative.errors, []);
   assert.equal(relative.value.endpoints[0].path, 'anthropic/v1/messages');
+
+  // 自定义类型按路径推导协议：deepseek + anthropic/v1/messages 走 Anthropic。
+  const custom = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'deepseek', path: 'anthropic/v1/messages' }],
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(custom.errors, []);
+  assert.deepEqual(custom.value.endpoints[0], {
+    type: 'deepseek',
+    path: 'anthropic/v1/messages',
+    method: 'POST',
+  });
+  assert.equal(custom.value.protocol, 'anthropic');
+
+  // 内置类型名大小写不敏感，统一保存为 new-api 的小写名称。
+  const canonical = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'OpenAI', path: '/v1/chat/completions' }],
+    apiKey: 'sk-test',
+  });
+  assert.deepEqual(canonical.errors, []);
+  assert.equal(canonical.value.endpoints[0].type, 'openai');
+
+  const duplicateCustom = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [
+      { type: 'deepseek', path: '/v1/messages' },
+      { type: 'DeepSeek', path: '/v1/chat/completions' },
+    ],
+    apiKey: 'sk-test',
+  });
+  assert.ok(duplicateCustom.errors.some((message) => message.includes('重复')));
+
+  const invalidType = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'my endpoint', path: '/v1/messages' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(invalidType.errors.some((message) => message.includes('端点类型只能包含')));
+
+  // 无法从类型名或路径判断协议的自定义端点不能保存。
+  const unknown = normalizeAiModelConfig({
+    ...baseAi,
+    endpoints: [{ type: 'gemini', path: '/v1beta/models/gemini:generateContent' }],
+    apiKey: 'sk-test',
+  });
+  assert.ok(unknown.errors.some((message) => message.includes('无法判断协议')));
 
   const absolute = normalizeAiModelConfig({
     ...baseAi,
@@ -293,13 +341,6 @@ test('端点配置接受相对路径，拒绝空数组、重复类型、非法�
     apiKey: 'sk-test',
   });
   assert.ok(query.errors.some((message) => message.includes('查询串')));
-
-  const unknown = normalizeAiModelConfig({
-    ...baseAi,
-    endpoints: [{ type: 'gemini', path: '/v1/chat' }],
-    apiKey: 'sk-test',
-  });
-  assert.ok(unknown.errors.some((message) => message.includes('未知的端点类型')));
 });
 
 test('端点请求方法只接受 POST / GET，非法值回落默认值', () => {
@@ -376,6 +417,42 @@ test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () =>
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
     .get(legacy.id);
   assert.deepEqual(again, row);
+});
+
+test('启动迁移保留自定义端点类型', () => {
+  const endpoints = [
+    { type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
+    { type: 'openrouter', path: '/v1/chat/completions', method: 'POST' },
+  ];
+  const custom = insertResource({
+    name: '自定义端点上游',
+    slug: 'custom-endpoint-upstream',
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    sourceInterval: 21600,
+    enabled: true,
+    ai: {
+      protocol: 'anthropic',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      auth: 'auto',
+      endpoints,
+    },
+  });
+
+  // parseAiEndpoints 读取时不能把自定义类型当成非法值丢掉。
+  assert.deepEqual(custom.ai.endpoints, endpoints);
+
+  migrateAiEndpoints();
+  const row = db
+    .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
+    .get(custom.id);
+  assert.equal(row.ai_base_url, 'https://api.deepseek.com');
+  assert.deepEqual(JSON.parse(row.ai_endpoints), endpoints);
 });
 
 test('归一化后的端点会随资源一起写入 value.ai', () => {

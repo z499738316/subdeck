@@ -143,6 +143,99 @@ test('selectUpstreamEndpoint 对老资源按 protocol 派生默认端点', () =>
   assert.equal(selectUpstreamEndpoint({ protocol: 'openai' }, 'responses'), null);
 });
 
+test('selectUpstreamEndpoint 支持自定义端点类型', () => {
+  const customAnthropic = {
+    endpoints: [{ type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' }],
+  };
+  assert.deepEqual(selectUpstreamEndpoint(customAnthropic, 'anthropic'), {
+    endpoint: customAnthropic.endpoints[0],
+    wire: 'anthropic',
+  });
+  // 没有原生 OpenAI 端点时，自定义 Anthropic 端点可做协议转换。
+  assert.equal(selectUpstreamEndpoint(customAnthropic, 'openai').wire, 'anthropic');
+  assert.equal(selectUpstreamEndpoint(customAnthropic, 'responses'), null);
+
+  const customOpenAi = {
+    endpoints: [{ type: 'openrouter', path: '/v1/chat/completions', method: 'POST' }],
+  };
+  assert.deepEqual(selectUpstreamEndpoint(customOpenAi, 'openai'), {
+    endpoint: customOpenAi.endpoints[0],
+    wire: 'openai',
+  });
+  assert.equal(selectUpstreamEndpoint(customOpenAi, 'anthropic').wire, 'openai');
+  assert.equal(selectUpstreamEndpoint(customOpenAi, 'responses'), null);
+
+  const customResponses = {
+    endpoints: [{ type: 'router-responses', path: '/v1/responses', method: 'POST' }],
+  };
+  assert.equal(
+    selectUpstreamEndpoint(customResponses, 'responses').endpoint.type,
+    'router-responses'
+  );
+  assert.equal(selectUpstreamEndpoint(customResponses, 'openai'), null);
+});
+
+test('requestWithFailover 使用自定义 Anthropic 端点并自动选择鉴权头', async () => {
+  const resource = addAiResource({
+    auth: 'auto',
+    endpoints: [{ type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' }],
+  });
+  const aggregate = addAiAggregate([resource.id]);
+  let requestedUrl = '';
+  let headers = null;
+  globalThis.fetch = async (url, init) => {
+    requestedUrl = String(url);
+    headers = init.headers;
+    return jsonResponse({
+      id: 'msg_custom',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'pong' }],
+    });
+  };
+
+  const result = await requestWithFailover(aggregate, {
+    body: { max_tokens: 16, messages: [{ role: 'user', content: 'ping' }] },
+    stream: false,
+    inbound: 'anthropic',
+  });
+  assert.equal(requestedUrl, 'https://1.1.1.1/anthropic/v1/messages');
+  assert.equal(headers['x-api-key'], 'test-key');
+  assert.equal(headers.authorization, undefined);
+  assert.equal(result.endpoint.type, 'deepseek');
+  assert.equal(result.wire, 'anthropic');
+});
+
+test('requestWithFailover 使用自定义 OpenAI 端点走 Chat Completions 直通', async () => {
+  const resource = addAiResource({
+    auth: 'auto',
+    endpoints: [{ type: 'openrouter', path: '/v1/chat/completions', method: 'POST' }],
+  });
+  const aggregate = addAiAggregate([resource.id]);
+  let requestedUrl = '';
+  let headers = null;
+  globalThis.fetch = async (url, init) => {
+    requestedUrl = String(url);
+    headers = init.headers;
+    return jsonResponse({
+      id: 'chatcmpl-custom',
+      object: 'chat.completion',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'pong' } }],
+    });
+  };
+
+  const result = await requestWithFailover(aggregate, {
+    body: { messages: [{ role: 'user', content: 'ping' }] },
+    stream: false,
+    inbound: 'openai',
+  });
+  assert.equal(requestedUrl, 'https://1.1.1.1/v1/chat/completions');
+  assert.equal(headers.authorization, 'Bearer test-key');
+  assert.equal(headers['x-api-key'], undefined);
+  assert.equal(result.endpoint.type, 'openrouter');
+  assert.equal(result.wire, 'openai');
+});
+
 test('requestWithFailover 按端点路径直通 Responses 请求并透传端点类型', async () => {
   const resource = addAiResource({
     protocol: 'openai',
@@ -240,6 +333,19 @@ test('gatewayModelList 合并同名模型的 supported_endpoint_types', () => {
     'openai',
     'openai-response',
   ]);
+});
+
+test('gatewayModelList 暴露自定义端点类型', () => {
+  const custom = addAiResource({
+    model: 'custom-model',
+    endpoints: [
+      { type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
+      { type: 'openrouter', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  });
+  const aggregate = addAiAggregate([custom.id]);
+  const list = gatewayModelList(aggregate);
+  assert.deepEqual(list[0].supported_endpoint_types, ['deepseek', 'openrouter']);
 });
 
 test('auth=auto 按端点协议自动选择鉴权头', async () => {
@@ -381,4 +487,50 @@ test('testAiUpstream 某个端点失败时指出端点并保持错误脱敏', as
       return true;
     }
   );
+});
+
+test('testAiUpstream 按自定义端点语义测试连接', async () => {
+  const resource = addAiResource({
+    auth: 'auto',
+    endpoints: [{ type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' }],
+  });
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return jsonResponse({
+      id: 'msg_custom_test',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'pong' }],
+    });
+  };
+
+  const result = await testAiUpstream({ resource, ai: resource.ai });
+  assert.equal(result.ok, true);
+  assert.equal(result.results[0].type, 'deepseek');
+  assert.equal(result.results[0].status, 200);
+  assert.equal(calls[0].url, 'https://1.1.1.1/anthropic/v1/messages');
+  assert.equal(calls[0].headers['x-api-key'], 'test-key');
+  assert.equal(calls[0].body.messages[0].content, 'ping');
+});
+
+test('testAiUpstream 对无法判断协议的自定义端点给出明确错误', async () => {
+  const resource = addAiResource({
+    endpoints: [{ type: 'gemini', path: '/v1beta/models/gemini:generateContent', method: 'POST' }],
+  });
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    throw new Error('不应发起请求');
+  };
+
+  await assert.rejects(
+    () => testAiUpstream({ resource, ai: resource.ai }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 400 &&
+      /无法判断协议/.test(err.message) &&
+      /gemini/.test(err.message)
+  );
+  assert.equal(calls, 0);
 });
