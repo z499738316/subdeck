@@ -198,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.13.2';
+let version = '1.13.3';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -248,7 +248,10 @@ async function performLogout() {
   } catch {
     /* 忽略网络错误，本地仍然退出 */
   }
-  state.me = { ...(state.me || {}), authenticated: false };
+  // 退出后重新读取公开的 /api/auth/me：备案信息可能刚在设置页改过，
+  // 不能沿用登录期间缓存的 state.me，否则登录页页脚会显示旧值。
+  state.me = await api.me().catch(() => ({ ...(state.me || {}), authenticated: false }));
+  state.me.authenticated = false;
   resetWorkspaceState();
   history.replaceState(null, '', '#/login');
   render();
@@ -354,7 +357,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.13.2' };
+    state.me = { authenticated: false, initialized: true, version: '1.13.3' };
   }
   version = state.me.version || version;
 
@@ -6062,6 +6065,12 @@ async function renderSettings(page) {
     try {
       const saved = await api.saveSettings({ icpNumber, policeNumber });
       state.settings = saved.settings;
+      // 登录页的页脚来自 state.me，保存后同步更新，退出登录时立刻可见。
+      state.me = {
+        ...(state.me || {}),
+        icpNumber: saved.settings.icpNumber,
+        policeNumber: saved.settings.policeNumber,
+      };
       // 页脚常驻在 shell 上，保存后原地更新，不重渲染整个页面。
       paintAppFooter(saved.settings);
       filingNote.className = 'form-note success-text';
@@ -6145,7 +6154,8 @@ async function renderSettings(page) {
       await api.changePassword({ username, currentPassword, newPassword });
       if (newPassword) {
         toast('密码已更新，请重新登录', 'success');
-        state.me = { ...(state.me || {}), authenticated: false };
+        state.me = await api.me().catch(() => ({ ...(state.me || {}), authenticated: false }));
+        state.me.authenticated = false;
         resetWorkspaceState();
         history.replaceState(null, '', '#/login');
         render();
