@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中转网关测试报告复核说明</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f0f2f5;
+    --ink: #17202b;
+    --ink-soft: #3d4a5c;
+    --muted: #6b7787;
+    --line: #dfe3e8;
+    --line-strong: #c6ccd4;
+    --blue: #2563eb;
+    --blue-soft: #eaf0fe;
+    --red: #c2412d;
+    --red-soft: #fdeeea;
+    --amber: #a16207;
+    --amber-soft: #fdf3dc;
+    --green: #15803d;
+    --green-soft: #e9f6ee;
+    --code-bg: #f2f4f7;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1319;
+      --surface: #161c24;
+      --surface-2: #1d242e;
+      --ink: #e7edf5;
+      --ink-soft: #c2ccd9;
+      --muted: #8d9aab;
+      --line: #29313d;
+      --line-strong: #3a4553;
+      --blue: #7aa7ff;
+      --blue-soft: #1a2638;
+      --red: #ff9b86;
+      --red-soft: #2e1d1a;
+      --amber: #e8b45c;
+      --amber-soft: #2b2417;
+      --green: #74d39b;
+      --green-soft: #17271d;
+      --code-bg: #11161d;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 15px;
+    line-height: 1.72;
+  }
+  main {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 48px 24px 80px;
+  }
+  header.doc-head {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 28px;
+    margin-bottom: 32px;
+  }
+  .eyebrow {
+    color: var(--muted);
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+    margin: 0 0 10px;
+  }
+  h1 {
+    margin: 0 0 12px;
+    font-size: 28px;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+  .lede {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--ink-soft);
+    font-size: 15px;
+  }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    margin-top: 16px;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .meta-row span::before {
+    content: "";
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-right: 7px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    vertical-align: 2px;
+  }
+  h2 {
+    font-size: 20px;
+    letter-spacing: -0.01em;
+    margin: 40px 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  h3 {
+    font-size: 16.5px;
+    margin: 0 0 4px;
+    letter-spacing: -0.01em;
+  }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 14px; padding-left: 1.4em; }
+  li { margin: 4px 0; }
+  li::marker { color: var(--muted); }
+  code {
+    font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 0.88em;
+    padding: 0.12em 0.38em;
+    border-radius: 4px;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  pre {
+    margin: 10px 0 16px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font-size: 13px;
+    line-height: 1.62;
+  }
+  pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+    white-space: pre;
+    font-size: inherit;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 8px;
+  }
+  .summary-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .summary-card .num {
+    display: block;
+    font-size: 25px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .summary-card .label {
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .summary-card.reject .num { color: var(--red); }
+  .summary-card.clarify .num { color: var(--amber); }
+  .summary-card.improve .num { color: var(--green); }
+
+  .finding {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin: 18px 0;
+    overflow: hidden;
+  }
+  .finding-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px 18px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .fid {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .finding-head .titles { min-width: 0; }
+  .finding-head .titles p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .badge {
+    flex: none;
+    margin-left: auto;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.reject { color: var(--red); background: var(--red-soft); }
+  .badge.clarify { color: var(--amber); background: var(--amber-soft); }
+  .badge.improve { color: var(--green); background: var(--green-soft); }
+  .badge.neutral { color: var(--blue); background: var(--blue-soft); }
+  .finding-body { padding: 16px 18px 18px; }
+  .finding-body > :last-child { margin-bottom: 0; }
+  .claim {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-left: 3px solid var(--line-strong);
+    background: var(--surface-2);
+    border-radius: 0 6px 6px 0;
+    color: var(--ink-soft);
+    font-size: 14px;
+  }
+  .claim strong { color: var(--ink); }
+  .judgement {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 6px 14px;
+    margin: 0 0 12px;
+    font-size: 14px;
+  }
+  .judgement dt { color: var(--muted); }
+  .judgement dd { margin: 0; }
+  .evidence {
+    margin: 12px 0 0;
+    padding: 12px 14px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 8px;
+    background: transparent;
+    font-size: 13.5px;
+  }
+  .evidence .label {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .evidence ul { margin: 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0 18px;
+    font-size: 13.5px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: 0; }
+  .status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    vertical-align: 2px;
+  }
+  .status-dot.red { background: var(--red); }
+  .status-dot.amber { background: var(--amber); }
+  .status-dot.green { background: var(--green); }
+  .status-dot.blue { background: var(--blue); }
+  .summary-table td:last-child { white-space: nowrap; }
+  .callout {
+    margin: 16px 0;
+    padding: 14px 16px;
+    border-radius: 8px;
+    background: var(--blue-soft);
+    border: 1px solid var(--line);
+    font-size: 14px;
+  }
+  .callout strong { color: var(--blue); }
+  footer.doc-foot {
+    margin-top: 44px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  @media (max-width: 640px) {
+    main { padding: 28px 16px 56px; }
+    h1 { font-size: 23px; }
+    .summary-grid { grid-template-columns: 1fr; }
+    .finding-head { flex-wrap: wrap; }
+    .badge { margin-left: 56px; }
+    .judgement { grid-template-columns: 1fr; gap: 2px; }
+    .judgement dt { margin-top: 8px; font-weight: 600; }
+  }
+  @media print {
+    :root { --bg: #fff; --surface: #fff; --surface-2: #f5f6f8; }
+    body { font-size: 12pt; }
+    main { max-width: none; padding: 0; }
+    .finding, table, pre { break-inside: avoid; }
+    .finding { box-shadow: none; }
+    a { color: inherit; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header class="doc-head">
+  <p class="eyebrow">Sub-Deck · 中转网关测试复核 · 2026-11-04</p>
+  <h1>测试报告复核说明</h1>
+  <p class="lede">
+    针对《中转网关测试报告》2026-11-04 第 2 轮复测，我们逐项核对了报告结论与当前代码、README 及生产实测。
+    下面列出<strong>不认可或需要修正口径</strong>的项，并说明依据与建议；报告已确认修复的项不在此重复。
+    这份说明的目的不是否定测试过程，而是把「产品设计」「上游行为」「测试口径」三者分开，便于测试方复核。
+  </p>
+  <div class="meta-row">
+    <span>对照版本：Sub-Deck 1.13.3</span>
+    <span>生产实测：2026-11-04</span>
+    <span>报告原文：tmp/relay-test-report.html（1441 行）</span>
+  </div>
+</header>
+
+<section>
+  <h2>结论摘要</h2>
+  <div class="summary-grid">
+    <div class="summary-card reject">
+      <span class="num">5</span>
+      <span class="label">项结论不成立或归因有误</span>
+    </div>
+    <div class="summary-card clarify">
+      <span class="num">2</span>
+      <span class="label">项需要补充测试上下文</span>
+    </div>
+    <div class="summary-card improve">
+      <span class="num">3</span>
+      <span class="label">项可作为产品改进</span>
+    </div>
+  </div>
+
+  <table class="summary-table">
+    <thead>
+      <tr><th scope="col">项</th><th scope="col">报告结论</th><th scope="col">复核意见</th><th scope="col">性质</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>F05</code></td>
+        <td><code>role:"system"</code> 应返回 400</td>
+        <td>不成立：产品有意支持对话中段 system 消息</td>
+        <td><span class="status-dot red"></span>不认可</td>
+      </tr>
+      <tr>
+        <td><code>F07</code> / <code>N05</code></td>
+        <td>网关回退到「signature = message id」，响应 id 失去 <code>msg_</code></td>
+        <td>归因错误：Anthropic 上游路径是纯透传，网关不生成签名与响应 id</td>
+        <td><span class="status-dot red"></span>归因有误</td>
+      </tr>
+      <tr>
+        <td><code>F08</code></td>
+        <td>count_tokens 偏差 37% / 49% / 54%，属系统性偏差</td>
+        <td>偏差存在，但测试口径与统计方式需要修正；本地估算契约已在 README 写明</td>
+        <td><span class="status-dot amber"></span>部分成立</td>
+      </tr>
+      <tr>
+        <td><code>F09</code> / <code>N04</code></td>
+        <td>任意模型名被接受、空 model 返回 200，网关忽略 model</td>
+        <td>「忽略 model」是公开设计；「空 model 200」只适用于 OpenAI 入站，报告未标路径</td>
+        <td><span class="status-dot amber"></span>需补口径</td>
+      </tr>
+      <tr>
+        <td><code>F14</code></td>
+        <td>根路径 401、<code>/health</code> 404，探活无法区分故障与鉴权失败</td>
+        <td>测错路径：公开探活在站点根 <code>/health</code>，实测 200；<code>/cc/</code> 下 401 是防泄露设计</td>
+        <td><span class="status-dot red"></span>不认可</td>
+      </tr>
+      <tr>
+        <td>内部一致性</td>
+        <td>已修复 9 项 / 卡片写 7 项；F08 三个百分比；F05 与 F09 对空 model 结论相反</td>
+        <td>报告自身数字与结论冲突，建议统一后再作为回归基线</td>
+        <td><span class="status-dot amber"></span>需修正</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>逐项说明</h2>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">F05</span>
+      <div class="titles">
+        <h3><code>role:"system"</code> 不是非法输入</h3>
+        <p>报告：应仅允许 user / assistant，system 应返回 400</p>
+      </div>
+      <span class="badge reject">结论不成立</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong>messages 内的 <code>role:"system"</code> 返回 200 属于「入参校验缺失」，期望网关返回 400。</p>
+      <dl class="judgement">
+        <dt>复核判断</dt>
+        <dd>这是新模型能力，不是漏校验。Claude Opus 5 / Sonnet 5.5 等模型支持对话中段的 system 消息，网关有意放行；真正应拒绝的是 <code>tool</code>、<code>developer</code> 等 Anthropic Messages 不认识的 role。</dd>
+        <dt>产品依据</dt>
+        <dd>README「Anthropic 入站校验」明确写明 role 可以是 <code>user</code> / <code>assistant</code> / <code>system</code>，并注明这是为支持 Opus 5 / Sonnet 5.5 的对话中段 system 消息；代码注释同样说明了这一点。</dd>
+        <dt>建议测试方</dt>
+        <dd>把 F05 用例改成「未知 role（如 <code>tool</code>、<code>developer</code>）必须 400」；<code>role:"system"</code> 应作为合法用例保留，并验证上游能正常处理。若测试目标客户端只支持旧规范，应作为客户端兼容性说明，而不是网关缺陷。</dd>
+      </dl>
+      <div class="evidence">
+        <span class="label">依据</span>
+        <ul>
+          <li><code>README.md:478</code>：role 只能是 <code>user</code> / <code>assistant</code> / <code>system</code>（支持 Opus 5 / Sonnet 5.5 对话中段 system 消息）。</li>
+          <li><code>src/ai-gateway.js:441-447</code>：校验只拒绝三种之外的 role，注释说明位置限制交给上游判断。</li>
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">F07</span>
+      <div class="titles">
+        <h3>签名与响应 id 不是网关生成的</h3>
+        <p>报告：signature 等于 message id，响应 id 从 <code>msg_…</code> 变回裸 UUID，属于网关回退</p>
+      </div>
+      <span class="badge reject">归因有误</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong>第 1 轮网关曾把 signature 改为空串，第 2 轮又变回 <code>signature == message id</code>；响应 id 失去 <code>msg_</code> 前缀。报告把它记为网关「回归」。</p>
+      <dl class="judgement">
+        <dt>复核判断</dt>
+        <dd>当前聚合走的是 Anthropic 协议上游时，网关对非流式响应只做 <code>JSON.parse</code> → <code>JSON.stringify</code>，对 SSE 直接透传，不写 <code>id</code>、<code>model</code>、<code>signature</code> 中的任何一个字段。因此这两项只能来自上游响应或本轮聚合所选资源的变化，不是网关回退。</dd>
+        <dt>关键事实</dt>
+        <dd><code>msg_</code> 前缀只由网关在「OpenAI 上游 → Anthropic 客户端」转换时生成；Anthropic 上游透传时，响应 id 原样来自上游。签名同理，中转网关无法伪造服务商私钥生成的签名。</dd>
+        <dt>建议测试方</dt>
+        <dd>请补充每轮请求的聚合配置与上游协议，并保留上游响应头 <code>request-id</code> 与原始响应体（脱敏后）。如果上游是 new-api 一类的中转，应把「signature = id」反馈给上游；网关侧能做的是在上游返回空/无效签名时选择丢弃 thinking 块，而不是生成假签名。</dd>
+      </dl>
+      <div class="evidence">
+        <span class="label">依据</span>
+        <ul>
+          <li><code>src/ai-gateway.js:1835-1848</code>：Anthropic 上游只统计 usage 后原样重新序列化；只有 OpenAI 上游才调用 <code>openAiResponseToAnthropic</code> 覆写 id/model。</li>
+          <li><code>src/ai-protocol.js:570</code>：<code>newMessageId()</code> 仅在 OpenAI → Anthropic 转换路径使用。</li>
+          <li><code>src/ai-protocol.js:1436-1451</code>：转换路径只透传上游 thinking 块的 signature，不合成新值。</li>
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">F08</span>
+      <div class="titles">
+        <h3>count_tokens 偏差真实存在，但统计口径需要修正</h3>
+        <p>报告：偏差 37% → 49% → 54%，10 次样本 46 vs 25（+84%）</p>
+      </div>
+      <span class="badge clarify">部分成立</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong>同一内容 <code>count_tokens</code> 与 <code>usage.input_tokens</code> 不一致，偏差随复测扩大，判定为「分词器系统性偏差」。</p>
+      <dl class="judgement">
+        <dt>成立的部分</dt>
+        <dd>上游 new-api 不实现 <code>POST /v1/messages/count_tokens</code>（404），网关按设计回退到本地字符估算。估算公式是「ASCII 字符数 ÷ 4 + 非 ASCII 字符数 + 16」，对重复英文和短文本确实会偏高，偏差方向与报告一致。</dd>
+        <dt>需要修正的部分</dt>
+        <dd>报告用单样本百分比表达偏差，且三个数字（37% / 49% / 54%）来自不同轮次或不同样本，无法构成趋势；46 vs 25 这类小数值上，固定 <code>+16</code> 与消息包装开销会放大百分比，不能直接推出「分词器系统性偏差」。</dd>
+        <dt>另一个口径问题</dt>
+        <dd>Anthropic 的 <code>usage.input_tokens</code> 不包含缓存读写；缓存命中时 <code>cache_read_input_tokens</code> / <code>cache_creation_input_tokens</code> 单独列出。若只拿 <code>input_tokens</code> 与本地估算比较，缓存命中会进一步放大差异。报告第 2 轮 usage 从 231 变为 205，正说明上游统计口径或缓存状态发生了变化。</dd>
+        <dt>建议测试方</dt>
+        <dd>用中英混合、不同长度、多次重复的样本，报告平均绝对误差与误差分布，而不是单样本百分比；同时记录 <code>usage</code> 全字段（含缓存明细）与是否命中缓存。比较时使用「<code>input_tokens + cache_read_input_tokens + cache_creation_input_tokens</code>」，或明确声明只比较非缓存输入。</dd>
+      </dl>
+      <div class="evidence">
+        <span class="label">依据</span>
+        <ul>
+          <li><code>README.md:487</code>：count_tokens 优先转发上游，404/失败时回退本地估算；「本地估算不是精确 tokenizer，需要精确计费时请以服务商返回的 usage 为准」。</li>
+          <li><code>src/ai-protocol.js:907-947</code>：估算公式与固定 <code>+16</code> 开销。</li>
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">F09</span>
+      <div class="titles">
+        <h3>「忽略 model」是设计行为，但报告没有标注请求路径</h3>
+        <p>报告：任意模型名、空 model 都返回 200，响应 model 固定</p>
+      </div>
+      <span class="badge clarify">需补口径</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong>五种模型名全部 200，响应 <code>model</code> 一律回显 <code>deepseek-flash</code>；<code>gpt-4o</code> 不被拒绝；<code>model=""</code> 或缺失也返回 200。报告认为网关「完全忽略请求里的 model」。</p>
+      <dl class="judgement">
+        <dt>设计事实</dt>
+        <dd>聚合网关的契约是：请求里的 <code>model</code> 只影响展示，实际调用哪个模型由所选资源决定。README 已明确写出这一点；响应回显真实后端模型名，是为了让客户端知道实际用了谁。因此「任意模型名 200、响应 model 固定」是配置与设计的结果，不是路由缺陷。</dd>
+        <dt>为什么会出现「固定」</dt>
+        <dd>当聚合策略是「首个生效」且关闭故障转移时，请求始终命中第一个可用资源；<code>/v1/models</code> 列出的是所有已配置模型名，不是「本次请求必然轮到的模型」。报告没有记录策略、故障转移开关与资源顺序，无法区分「配置导致」与「缺陷」。</dd>
+        <dt>空 model 的矛盾</dt>
+        <dd>Anthropic 入站（<code>/v1/messages</code>）会校验 <code>model</code> 非空并返回 400；OpenAI 入站（<code>/v1/chat/completions</code>）只校验 messages，<code>model</code> 可以为空，随后被资源模型覆盖。报告 F05 说空 model 已 400，F09 说空 model 200，两项其实测的是不同端点，但报告没有标注路径，读者会以为结论冲突。</dd>
+        <dt>建议测试方</dt>
+        <dd>在报告里为每个用例标注：完整路径、聚合策略、<code>failover</code> 开关、所选资源顺序、上游协议。若要验证轮询，切到 round_robin 并连续请求多次；若要验证「未知模型应拒绝」，这属于产品策略讨论（可增加可选严格模式），不是当前默认契约。</dd>
+      </dl>
+      <div class="evidence">
+        <span class="label">依据</span>
+        <ul>
+          <li><code>README.md:421</code>：请求中的 <code>model</code> 会被所选资源的模型名称覆盖；<code>/v1/models</code> 列出所有启用资源的模型名。</li>
+          <li><code>src/ai-gateway.js:426-434</code>：Anthropic 入站校验 <code>model</code> 必须是非空字符串。</li>
+          <li><code>src/ai-gateway.js:1924-1929</code>：OpenAI 入站只要求非空 messages；<code>model</code> 缺失时取空串，随后由资源模型覆盖。</li>
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">F14</span>
+      <div class="titles">
+        <h3>公开探活在站点根路径，不在 <code>/cc/</code> 下</h3>
+        <p>报告：根路径 401、<code>/health</code> 404，探活无法区分服务不可用与鉴权失败</p>
+      </div>
+      <span class="badge reject">测错路径</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong><code>GET /</code> 返回 401 且带「无效的网关访问密钥」，<code>/health</code> 为 404，因此探活无法区分服务不可用与鉴权失败。</p>
+      <dl class="judgement">
+        <dt>实测结果</dt>
+        <dd>站点根 <code>https://subdeck.gow.cc/health</code> 返回 <code>200</code> 与 <code>{"status":"ok","version":"1.13.2"}</code>；<code>https://subdeck.gow.cc/cc/agg-fbnbf7/</code> 返回 401；<code>/cc/agg-fbnbf7/health</code> 返回 401（不是 404）。公开探活一直存在，只是不在 <code>/cc/</code> 前缀下。</dd>
+        <dt>为什么 <code>/cc/</code> 下 401</dt>
+        <dd><code>/cc/&lt;slug&gt;</code> 是受访问密钥保护的聚合信息端点。未鉴权时统一返回 401，避免向未授权方泄露 slug 是否存在、有哪些模型。这是安全设计，不是探活缺陷。</dd>
+        <dt>建议测试方</dt>
+        <dd>探活用站点根 <code>/health</code>；鉴权失败与网关故障应通过不同端点区分。若确实需要网关专属健康端点（例如多聚合部署时逐个探活），可以提功能需求；默认公开 <code>/cc/&lt;slug&gt;/health</code> 会泄露 slug 存在性，需要单独权衡，不作为当前缺陷。</dd>
+      </dl>
+      <div class="evidence">
+        <span class="label">依据与实测</span>
+        <ul>
+          <li><code>README.md:462</code>：<code>/health</code> 是无需鉴权的探活接口，返回 <code>{"status":"ok","version":"..."}</code>。</li>
+          <li><code>README.md:470</code>：所有 <code>/cc/</code> 端点都需要有效的聚合访问密钥。</li>
+          <li>2026-11-04 生产实测：<code>GET /health</code> → 200；<code>GET /cc/agg-fbnbf7/</code> → 401；<code>GET /cc/agg-fbnbf7/health</code> → 401。</li>
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">N05</span>
+      <div class="titles">
+        <h3>响应 id 的「回退」同样需要上游对照</h3>
+        <p>报告：第 1 轮是 <code>msg_…</code>，第 2 轮变回裸 UUID</p>
+      </div>
+      <span class="badge reject">归因有误</span>
+    </div>
+    <div class="finding-body">
+      <p class="claim"><strong>报告结论：</strong>Anthropic 官方响应 id 是 <code>msg_…</code> 前缀，第 2 轮变回裸 UUID，属于网关回归。</p>
+      <dl class="judgement">
+        <dt>复核判断</dt>
+        <dd>同 F07：<code>msg_</code> 前缀只在 OpenAI 上游转换为 Anthropic 响应时生成；Anthropic 上游透传时，id 原样来自上游。两轮结果不同，最可能是聚合所选资源或上游行为变化，而不是网关代码回退。</dd>
+        <dt>建议测试方</dt>
+        <dd>记录每轮请求实际命中的资源与上游协议；若两轮都是 Anthropic 上游而 id 格式变化，请把上游原始响应一并发来，便于向上游反馈。</dd>
+      </dl>
+    </div>
+  </article>
+</section>
+
+<section>
+  <h2>报告内部需要修正的地方</h2>
+  <table>
+    <thead>
+      <tr><th scope="col">位置</th><th scope="col">问题</th><th scope="col">建议</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>摘要 / 已修复卡片</td>
+        <td>摘要写「9 项已修复」，卡片标题写「已修复 7 项」，但卡片正文实际列了 9 项（F01–F04、F06、F10–F12、F15）。</td>
+        <td>统一为 9，或按「高危 / 其他」分组统计。</td>
+      </tr>
+      <tr>
+        <td>F08 标题与正文</td>
+        <td>标题写「37%」，复测说明写「扩大到 49%」，正文又写「偏高 54%」。316 vs 231 是 +36.8%，316 vs 205 是 +54.1%，49% 没有对应数据。</td>
+        <td>固定一组样本与口径，给出分子分母和计算公式；趋势用同一组样本跨轮对比。</td>
+      </tr>
+      <tr>
+        <td>F05 与 F09</td>
+        <td>F05 说空 model 已返回 400，F09 表格说空 model / 缺失返回 200。两项测的是不同端点，但报告没有标注路径。</td>
+        <td>每个用例标注完整路径；把「Anthropic 入站」与「OpenAI 入站」分开列表。</td>
+      </tr>
+      <tr>
+        <td>F07 / N05</td>
+        <td>把上游返回的 signature 与 id 变化写成网关「回归」，但网关在 Anthropic 上游路径上不生成这两个字段。</td>
+        <td>记录上游协议与 <code>request-id</code>，把「网关行为」与「上游行为」分列。</td>
+      </tr>
+      <tr>
+        <td>测试环境</td>
+        <td>报告 Endpoint 只写了 <code>/cc/agg-fbnbf7</code>，没有记录聚合策略、failover、资源顺序、上游协议；这些直接决定 F09 / N04 的结果。</td>
+        <td>在报告头部固定一段「环境快照」，每轮复测更新。</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>我们认可、并愿意改进的部分</h2>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">改进 1</span>
+      <div class="titles">
+        <h3>让 count_tokens 的「估算」身份更显眼</h3>
+        <p>F08 的方向成立：本地估算确实不是精确 tokenizer</p>
+      </div>
+      <span class="badge improve">可改进</span>
+    </div>
+    <div class="finding-body">
+      <p>目前 README 已写明「本地估算不是精确 tokenizer」，但客户端从响应体里看不出来。可以考虑在回退本地估算时增加响应头（例如 <code>x-subdeck-token-estimate: 1</code>），或在聚合信息端点标注「当前上游不支持 count_tokens」。这不改变 Anthropic 响应体结构，也不影响严格客户端。</p>
+      <p>同时可以校准估算公式：对长段重复 ASCII 使用更接近 4.5–5 字符/token 的系数，或按词边界估算；但任何本地估算都不可能和官方 tokenizer 完全一致，README 的免责声明仍然必要。</p>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">改进 2</span>
+      <div class="titles">
+        <h3>把「模型清单不是路由承诺」写得更清楚</h3>
+        <p>F09 / N04 的困惑来自 <code>/v1/models</code> 的语义</p>
+      </div>
+      <span class="badge improve">可改进</span>
+    </div>
+    <div class="finding-body">
+      <p><code>/v1/models</code> 列出的是聚合中所有启用资源的模型名，但实际命中的是策略选中的资源。可以在 README 与聚合信息端点补充「当前策略 / 首选资源 / 最近一次实际后端」，减少「列了四个却只用一个」的误解。是否增加「严格模型名白名单」是产品策略问题，可以作为可选开关讨论，但不改变默认契约。</p>
+    </div>
+  </article>
+
+  <article class="finding">
+    <div class="finding-head">
+      <span class="fid">改进 3</span>
+      <div class="titles">
+        <h3>网关专属探活可以作为可选能力</h3>
+        <p>F14 的真实需求是「区分网关故障与鉴权失败」</p>
+      </div>
+      <span class="badge improve">可改进</span>
+    </div>
+    <div class="finding-body">
+      <p>站点根 <code>/health</code> 已经能区分「服务是否存活」。如果测试或多聚合部署需要逐个聚合探活，可以设计一个默认关闭、或需要访问密钥的网关健康端点；不建议默认公开 <code>/cc/&lt;slug&gt;/health</code>，因为会泄露 slug 存在性。这属于新增功能，不是当前缺陷。</p>
+    </div>
+  </article>
+</section>
+
+<section>
+  <h2>请测试方补充的上下文</h2>
+  <p>以下信息缺失时，F07 / F08 / F09 / N04 / N05 无法可靠归因。建议在下一轮报告的「环境快照」中固定记录：</p>
+  <ol>
+    <li><strong>请求路径</strong>：<code>/v1/messages</code> 还是 <code>/v1/chat/completions</code>，或 <code>count_tokens</code>。</li>
+    <li><strong>聚合配置</strong>：策略（random / round_robin / first）、<code>failover</code> 开关、资源勾选顺序、每轮是否有资源被停用或冷却。</li>
+    <li><strong>上游协议</strong>：每个被选中资源是 Anthropic 还是 OpenAI 协议；上游类型（官方 / new-api / 其他中转）。</li>
+    <li><strong>上游对照</strong>：响应头 <code>request-id</code>、上游原始响应体（脱敏）、上游是否支持 <code>count_tokens</code>。</li>
+    <li><strong>usage 全字段</strong>：<code>input_tokens</code>、<code>output_tokens</code>、<code>cache_read_input_tokens</code>、<code>cache_creation_input_tokens</code>，以及是否命中缓存。</li>
+    <li><strong>请求体</strong>：脱敏后的完整 JSON（至少包含 model、messages 数量、max_tokens、thinking、tools）。</li>
+  </ol>
+
+  <div class="callout">
+    <strong>一句话总结：</strong>F05 与 F14 是测试口径问题；F07 / N05 是上游行为被误记为网关回退；F08 的偏差真实存在，但需要统一样本与缓存口径；F09 / N04 是公开设计，需要补充策略与路径。其余已确认修复的项，我们不再重复说明。
+  </div>
+</section>
+
+<section>
+  <h2>附：最小复现命令</h2>
+  <p>以下命令只读，不包含任何密钥；<code>/cc/</code> 请求需要自行带上聚合访问密钥。</p>
+  <pre><code># 公开探活（站点根，不需要密钥）
+curl -i https://subdeck.gow.cc/health
+
+# 聚合信息端点未鉴权：预期 401，用于验证不会泄露 slug / 模型
+curl -i https://subdeck.gow.cc/cc/agg-fbnbf7/
+
+# Anthropic 入站：空 model 预期 400（需要有效访问密钥）
+curl -i https://subdeck.gow.cc/cc/agg-fbnbf7/v1/messages \
+  -H "x-api-key: $SUB_DECK_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "content-type: application/json" \
+  -d '{"model":"","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}'
+
+# OpenAI 入站：model 可为空，实际由资源决定（需要有效访问密钥）
+curl -i https://subdeck.gow.cc/cc/agg-fbnbf7/v1/chat/completions \
+  -H "authorization: Bearer $SUB_DECK_KEY" \
+  -H "content-type: application/json" \
+  -d '{"model":"","messages":[{"role":"user","content":"hi"}]}'</code></pre>
+</section>
+
+<footer class="doc-foot">
+  <p>Sub-Deck 1.13.3 · 复核说明生成于 2026-11-04 · 对照报告：tmp/relay-test-report.html（2026-11-04 15:04）</p>
+  <p>本说明只用于测试结果复核，不构成发布说明；生产版本与实测状态以部署记录为准。</p>
+</footer>
+
+</main>
+</body>
+</html>

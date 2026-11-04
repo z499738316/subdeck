@@ -198,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.13.3';
+let version = '1.13.4';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -357,7 +357,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.13.3' };
+    state.me = { authenticated: false, initialized: true, version: '1.13.4' };
   }
   version = state.me.version || version;
 
@@ -370,6 +370,20 @@ async function boot() {
   }
 
   window.addEventListener('hashchange', onRouteChange);
+
+  // 卡片聚光灯：跟随指针的柔光只写入 CSS 变量，动画全部交给合成层。
+  document.addEventListener(
+    'pointermove',
+    (event) => {
+      const card = event.target?.closest?.('.resource-card, .aggregate-card');
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--spot-x', `${event.clientX - rect.left}px`);
+      card.style.setProperty('--spot-y', `${event.clientY - rect.top}px`);
+    },
+    { passive: true }
+  );
+
   render();
 }
 
@@ -527,7 +541,7 @@ function renderSetup(app) {
         </div>
       </div>
       <div class="login-foot">Sub-Deck · 安全登录</div>
-      <div class="login-filing" aria-label="备案信息">${filingLinksHtml(state.me || {})}</div>
+      <div class="login-filing" aria-label="版权与备案信息">${footerContentHtml(state.me || {})}</div>
     </div>`;
 
   const form = app.querySelector('#setup-form');
@@ -618,7 +632,7 @@ function renderLogin(app) {
         </div>
       </div>
       <div class="login-foot">Sub-Deck · 安全登录</div>
-      <div class="login-filing" aria-label="备案信息">${filingLinksHtml(state.me || {})}</div>
+      <div class="login-filing" aria-label="版权与备案信息">${footerContentHtml(state.me || {})}</div>
     </div>`;
 
   const form = app.querySelector('#login-form');
@@ -728,34 +742,42 @@ function policeFilingUrl(number) {
     : 'https://beian.mps.gov.cn/';
 }
 
+const COPYRIGHT_TEXT = 'Copyright © 2026 Sub-Deck';
+
 function filingLinksHtml({ icpNumber = '', policeNumber = '' } = {}) {
   const icp = String(icpNumber || '').trim();
   const police = String(policeNumber || '').trim();
   const parts = [];
   if (icp) {
     parts.push(
-      `<a class="filing-link" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" title="${escapeHtml(icp)}"><span>${escapeHtml(icp)}</span></a>`
+      `<a class="filing-link filing-icp" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" title="${escapeHtml(icp)}">${icon('filing', 14)}<span>${escapeHtml(icp)}</span></a>`
     );
   }
   if (police) {
     parts.push(
-      `<a class="filing-link" href="${escapeHtml(policeFilingUrl(police))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(police)}">${icon('shield', 12)}<span>${escapeHtml(police)}</span></a>`
+      `<a class="filing-link filing-police" href="${escapeHtml(policeFilingUrl(police))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(police)}">${icon('police', 14)}<span>${escapeHtml(police)}</span></a>`
     );
   }
   return parts.join('<span class="filing-sep" aria-hidden="true">·</span>');
 }
 
+/* 版权始终显示；有备案号时用分隔点接在后面，登录页与页脚共用。 */
+function footerContentHtml(values = {}) {
+  const filings = filingLinksHtml(values || {});
+  const copyright = `<span class="filing-copy">${escapeHtml(COPYRIGHT_TEXT)}</span>`;
+  if (!filings) return copyright;
+  return `${copyright}<span class="filing-sep" aria-hidden="true">·</span><span class="filing-links">${filings}</span>`;
+}
+
 function appFooterHtml(values = state.settings) {
-  const links = filingLinksHtml(values || {});
-  return `<footer class="app-footer${links ? '' : ' is-empty'}" id="app-footer" aria-label="备案信息">${links}</footer>`;
+  return `<footer class="app-footer" id="app-footer" aria-label="版权与备案信息">${footerContentHtml(values || {})}</footer>`;
 }
 
 function paintAppFooter(values = state.settings) {
   const footer = document.querySelector('#app-footer');
   if (!footer) return;
-  const links = filingLinksHtml(values || {});
-  footer.innerHTML = links;
-  footer.classList.toggle('is-empty', !links);
+  footer.innerHTML = footerContentHtml(values || {});
+  footer.classList.remove('is-empty');
 }
 
 function shellHtml(route) {

@@ -1460,6 +1460,20 @@ body.modal-open {
   color: var(--dim);
 }
 
+.filing-copy {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.filing-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
 .login-filing {
   position: relative;
   display: flex;
@@ -1473,6 +1487,14 @@ body.modal-open {
   font-size: 11px;
 }
 
+.login-filing .filing-copy {
+  color: var(--dim);
+}
+
+.login-filing .filing-links {
+  gap: 8px 14px;
+}
+
 .login-filing .filing-link {
   color: var(--dim);
   font-size: 11px;
@@ -1484,10 +1506,30 @@ body.modal-open {
 
 @media (max-width: 640px) {
   .app-footer {
-    height: 40px;
-    gap: 12px;
-    padding: 0 12px;
+    height: 56px;
+    flex-direction: column;
+    gap: 0;
+    padding: 4px 12px;
     font-size: 10.5px;
+  }
+
+  .app-footer > .filing-sep {
+    display: none;
+  }
+
+  .app-footer .filing-links {
+    gap: 4px 12px;
+  }
+}
+
+@media (max-width: 360px) {
+  .app-footer {
+    height: 72px;
+    font-size: 10px;
+  }
+
+  .app-footer .filing-links {
+    gap: 2px 10px;
   }
 }
 
@@ -6315,4 +6357,497 @@ html.ai-open body {
 
 .logs-filter-check input {
   accent-color: var(--accent, #4f8cff);
+}
+
+/* ============================================================
+   视觉特效（1.13.4）
+   Aurora / Glass：底层极光缓慢流动，交互处只做短促的辉光反馈。
+   所有动效都在 prefers-reduced-motion 下自动停用。
+   ============================================================ */
+
+:root {
+  --glow-accent: rgba(91, 157, 255, 0.42);
+  --aurora-blue: rgba(91, 157, 255, 0.15);
+  --aurora-violet: rgba(139, 92, 246, 0.11);
+  --aurora-mint: rgba(61, 220, 151, 0.06);
+  --card-shine: rgba(255, 255, 255, 0.09);
+  --filing-icp: #82bbff;
+  --filing-police: #f6c36d;
+  --filing-icp-glow: rgba(91, 157, 255, 0.5);
+  --filing-police-glow: rgba(246, 195, 109, 0.45);
+  --login-fill: rgba(17, 23, 33, 0.74);
+  --login-ring-1: rgba(122, 178, 255, 0.72);
+  --login-ring-2: rgba(167, 139, 250, 0.58);
+  --login-ring-3: rgba(61, 220, 151, 0.36);
+}
+
+:root[data-theme="light"] {
+  --glow-accent: rgba(47, 111, 237, 0.3);
+  --aurora-blue: rgba(47, 111, 237, 0.09);
+  --aurora-violet: rgba(124, 88, 237, 0.065);
+  --aurora-mint: rgba(15, 157, 99, 0.045);
+  --card-shine: rgba(47, 111, 237, 0.08);
+  --filing-icp: #2f6fed;
+  --filing-police: #b47811;
+  --filing-icp-glow: rgba(47, 111, 237, 0.32);
+  --filing-police-glow: rgba(180, 120, 17, 0.3);
+  --login-fill: rgba(255, 255, 255, 0.9);
+  --login-ring-1: rgba(47, 111, 237, 0.55);
+  --login-ring-2: rgba(124, 88, 237, 0.42);
+  --login-ring-3: rgba(15, 157, 99, 0.3);
+}
+
+/* 极光背景：第二层缓慢漂移，只改变合成层变换，不触发页面重排。 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: -18%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(560px 520px at 24% 22%, var(--aurora-blue), transparent 64%),
+    radial-gradient(640px 560px at 78% 70%, var(--aurora-violet), transparent 66%),
+    radial-gradient(480px 460px at 58% 16%, var(--aurora-mint), transparent 68%);
+  animation: aurora-drift-b 38s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+body::before {
+  animation: aurora-drift-a 26s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes aurora-drift-a {
+  0% {
+    transform: translate3d(-1.2%, -0.8%, 0) scale(1.03);
+  }
+  100% {
+    transform: translate3d(1.2%, 1%, 0) scale(1.07);
+  }
+}
+
+@keyframes aurora-drift-b {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0.01deg) scale(1);
+  }
+  100% {
+    transform: translate3d(-3%, 2.4%, 0) rotate(4deg) scale(1.08);
+  }
+}
+
+/* 页面切换：整页只做一次短暂的淡入上浮。 */
+.page-inner {
+  animation: page-enter 0.34s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 侧栏右缘的冷色光带。 */
+.sidebar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent 2%,
+    var(--accent-border) 24%,
+    rgba(139, 92, 246, 0.28) 62%,
+    transparent 98%
+  );
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* 导航激活态：左侧发光竖条 + 图标内发光。 */
+.nav-item {
+  position: relative;
+}
+
+.nav-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 17px;
+  bottom: 17px;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #d6ebff, var(--accent));
+  box-shadow: 0 0 12px var(--glow-accent), 0 0 3px rgba(255, 255, 255, 0.55);
+  opacity: 0;
+  transform: scaleY(0.3);
+  transform-origin: center;
+  transition: opacity 0.2s ease, transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
+  pointer-events: none;
+}
+
+.nav-item.active::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.nav-item.active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 30px -24px var(--glow-accent);
+}
+
+.nav-icon {
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.2s;
+}
+
+.nav-item:hover .nav-icon {
+  transform: translateY(-1px);
+}
+
+.nav-item.active .nav-icon {
+  box-shadow:
+    0 0 20px -6px var(--glow-accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* 主按钮：悬停时一道高光扫过。 */
+.btn.primary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.btn.primary::after {
+  content: "";
+  position: absolute;
+  top: -60%;
+  bottom: -60%;
+  left: -45%;
+  width: 38%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  transform: translateX(-140%) skewX(-18deg);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.btn.primary:hover:not(:disabled)::after {
+  animation: btn-sheen 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.btn.primary:hover:not(:disabled) {
+  box-shadow:
+    0 6px 22px rgba(59, 130, 246, 0.36),
+    0 0 26px -2px var(--glow-accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+@keyframes btn-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(460%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+/* 卡片：指针聚光灯 + 悬停高光扫过。 */
+.resource-card::before,
+.aggregate-card::before {
+  background:
+    radial-gradient(
+      300px 220px at var(--spot-x, 100%) var(--spot-y, 0%),
+      rgba(91, 157, 255, 0.17),
+      transparent 70%
+    ),
+    radial-gradient(420px 200px at 100% 0%, rgba(91, 157, 255, 0.08), transparent 66%);
+}
+
+:root[data-theme="light"] .resource-card::before,
+:root[data-theme="light"] .aggregate-card::before {
+  background:
+    radial-gradient(
+      300px 220px at var(--spot-x, 100%) var(--spot-y, 0%),
+      rgba(47, 111, 237, 0.14),
+      transparent 70%
+    ),
+    radial-gradient(420px 200px at 100% 0%, rgba(47, 111, 237, 0.06), transparent 66%);
+}
+
+.resource-card::after,
+.aggregate-card::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  bottom: -40%;
+  left: -60%;
+  width: 45%;
+  background: linear-gradient(100deg, transparent, var(--card-shine), transparent);
+  transform: translateX(-130%) rotate(8deg);
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+.resource-card:hover::after,
+.aggregate-card:hover::after {
+  transform: translateX(430%) rotate(8deg);
+  opacity: 1;
+  transition: transform 0.8s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.18s;
+}
+
+.resource-card:hover,
+.aggregate-card:hover {
+  border-color: var(--accent-border);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.3),
+    0 0 34px -12px var(--glow-accent);
+}
+
+:root[data-theme="light"] .resource-card:hover,
+:root[data-theme="light"] .aggregate-card:hover {
+  box-shadow:
+    0 16px 38px rgba(20, 40, 80, 0.12),
+    0 0 30px -14px var(--glow-accent);
+}
+
+/* 登录卡：缓慢旋转的渐变描边、呼吸光晕与轻微浮动的标志。 */
+@property --login-ring-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.login-card {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(180deg, var(--login-fill), var(--login-fill)) padding-box,
+    conic-gradient(
+      from var(--login-ring-angle),
+      var(--login-ring-1),
+      var(--login-ring-2) 32%,
+      var(--login-ring-3) 58%,
+      var(--login-ring-1) 78%,
+      var(--login-ring-1)
+    ) border-box;
+  animation:
+    login-ring-spin 14s linear infinite,
+    login-card-enter 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes login-ring-spin {
+  to {
+    --login-ring-angle: 360deg;
+  }
+}
+
+@keyframes login-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.login-halo {
+  animation: halo-breathe 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes halo-breathe {
+  0%,
+  100% {
+    transform: translateX(-50%) scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateX(-50%) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.login-brand .logo-mark {
+  animation: logo-float 7s ease-in-out infinite;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.32),
+    0 0 34px -10px var(--glow-accent);
+}
+
+:root[data-theme="light"] .login-brand .logo-mark {
+  box-shadow:
+    0 10px 30px rgba(20, 40, 80, 0.16),
+    0 0 30px -10px var(--glow-accent);
+}
+
+@keyframes logo-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(-1.5deg);
+  }
+}
+
+/* 备案图标：ICP 用蓝色文件，公安用金色盾牌，悬停时一起提亮。 */
+.filing-link {
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: color 0.16s, background 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.filing-link:hover {
+  background: rgba(148, 163, 184, 0.08);
+  border-color: var(--border);
+  box-shadow: 0 0 18px -8px var(--glow-accent);
+}
+
+.filing-icp > svg {
+  color: var(--filing-icp);
+  filter: drop-shadow(0 0 4px var(--filing-icp-glow));
+}
+
+.filing-police > svg {
+  color: var(--filing-police);
+  filter: drop-shadow(0 0 4px var(--filing-police-glow));
+}
+
+.filing-link:hover > svg {
+  filter: drop-shadow(0 0 6px currentColor);
+}
+
+/* 页脚顶部渐变光线。 */
+.app-footer {
+  position: relative;
+  border-top-color: transparent;
+}
+
+.app-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent-border-strong),
+    rgba(139, 92, 246, 0.3),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.app-footer.is-empty::before {
+  opacity: 0;
+}
+
+/* 版本胶囊：低频的高光扫过。 */
+.version-tag {
+  position: relative;
+  overflow: hidden;
+  background-color: transparent;
+  background-image: linear-gradient(
+    110deg,
+    var(--accent-soft) 0%,
+    var(--accent-soft) 38%,
+    rgba(91, 157, 255, 0.3) 50%,
+    var(--accent-soft) 62%,
+    var(--accent-soft) 100%
+  );
+  background-size: 240% 100%;
+  box-shadow: 0 0 14px -8px var(--glow-accent);
+  animation: version-sheen 7.5s ease-in-out infinite;
+}
+
+@keyframes version-sheen {
+  0%,
+  55% {
+    background-position: 100% 0;
+  }
+  85%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+/* Toast 左侧状态光条。 */
+.toast {
+  position: relative;
+  overflow: hidden;
+}
+
+.toast::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--glow-accent);
+}
+
+.toast.success::before {
+  background: var(--success);
+  box-shadow: 0 0 10px rgba(61, 220, 151, 0.55);
+}
+
+.toast.error::before {
+  background: var(--danger);
+  box-shadow: 0 0 10px rgba(255, 107, 129, 0.55);
+}
+
+.toast.warn::before {
+  background: var(--warn);
+  box-shadow: 0 0 10px rgba(243, 185, 95, 0.5);
+}
+
+/* 模态框顶部细光。 */
+.modal {
+  position: relative;
+}
+
+.modal::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-border-strong), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 设置面板图标与输入框焦点的小幅辉光。 */
+.panel-icon {
+  box-shadow:
+    0 0 22px -10px var(--glow-accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus,
+.token-row input:focus {
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 0 20px -8px var(--glow-accent);
 }
