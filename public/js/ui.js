@@ -238,12 +238,20 @@ export function mountModal({
   const controller = { overlay, el, bodyEl, footerEl, close };
   if (typeof onMount === 'function') onMount(controller);
 
-  const focusTarget =
-    overlay.querySelector('[data-autofocus]') ||
-    overlay.querySelector('[autofocus]') ||
-    overlay.querySelector('input, textarea, select') ||
-    overlay.querySelector('.modal-foot .btn');
-  if (focusTarget) setTimeout(() => focusTarget.focus(), 50);
+  // 移动端不自动聚焦文本输入框：否则弹窗会滚到输入位置并弹出软键盘，
+  // 顶部的类型选择等内容会被挤出可视区。此时把焦点移到弹窗容器本身，
+  // 保留键盘/读屏器的焦点上下文；确认类弹窗的按钮仍按 data-autofocus 聚焦。
+  const explicitFocus = overlay.querySelector('[data-autofocus]') || overlay.querySelector('[autofocus]');
+  const mobile = window.matchMedia('(max-width: 900px)').matches;
+  const explicitIsText = explicitFocus && explicitFocus.matches('input, textarea, select');
+  let focusTarget;
+  if (mobile && (!explicitFocus || explicitIsText)) {
+    el.setAttribute('tabindex', '-1');
+    focusTarget = el;
+  } else {
+    focusTarget = explicitFocus || overlay.querySelector('input, textarea, select') || overlay.querySelector('.modal-foot .btn');
+  }
+  if (focusTarget) setTimeout(() => focusTarget.focus({ preventScroll: true }), 50);
 
   return controller;
 }

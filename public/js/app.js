@@ -484,7 +484,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.20.1';
+let version = '1.21.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -816,7 +816,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.20.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.21.0' };
   }
   version = state.me.version || version;
 
@@ -1297,7 +1297,7 @@ function shellHtml(route) {
       <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
       <main class="main">
         <div class="mobile-bar">
-          <button type="button" class="icon-btn" id="mobile-menu" aria-label="打开菜单">${icon('menu', 19)}</button>
+          <button type="button" class="icon-btn" id="mobile-menu" aria-label="打开菜单" aria-controls="sidebar" aria-expanded="false">${icon('menu', 19)}</button>
           <button type="button" class="mobile-brand" data-home>${logoMark(26)}<span>Sub-Deck</span><span class="mobile-version">v${escapeHtml(version)}</span></button>
           <button type="button" class="icon-btn" id="mobile-settings" aria-label="设置">${icon('settings', 18)}</button>
         </div>
@@ -1310,16 +1310,23 @@ function shellHtml(route) {
 function bindShell(app) {
   const sidebar = app.querySelector('#sidebar');
   const backdrop = app.querySelector('#sidebar-backdrop');
-  const closeMenu = () => {
-    sidebar.classList.remove('open');
-    backdrop.classList.remove('show');
+  const menuButton = app.querySelector('#mobile-menu');
+  const setMenu = (open) => {
+    sidebar.classList.toggle('open', open);
+    backdrop.classList.toggle('show', open);
+    menuButton?.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
-  const openMenu = () => {
-    sidebar.classList.add('open');
-    backdrop.classList.add('show');
-  };
+  const closeMenu = () => setMenu(false);
+  const openMenu = () => setMenu(true);
 
-  app.querySelector('#mobile-menu')?.addEventListener('click', openMenu);
+  menuButton?.addEventListener('click', openMenu);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && sidebar.classList.contains('open')) closeMenu();
+  });
+  // 旋转屏幕或拉宽窗口后恢复桌面布局时，清掉抽屉状态，避免遮罩残留。
+  window.matchMedia('(min-width: 901px)').addEventListener('change', (event) => {
+    if (event.matches) closeMenu();
+  });
   app.querySelector('#mobile-settings')?.addEventListener('click', () => go('#/settings'));
   backdrop?.addEventListener('click', closeMenu);
 
@@ -2261,33 +2268,41 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     raw: rawKind,
   };
   const presetKind = preset.kind === 'mihomo_rules' ? 'rules' : preset.kind;
-  let selectedKind = presetKind || 'rules';
+  let selectedKind = createKinds[presetKind] ? presetKind : 'rules';
   let selectedRuleType = RULE_TYPE_UI[preset.ruleType] ? preset.ruleType : 'proxy';
   const bodyHtml = `
-    <div class="kind-picker resource-kinds" role="radiogroup" aria-label="资源类型">
-      ${Object.entries(createKinds)
-        .map(
-          ([key, info]) => `
-        <button type="button" class="kind-option ${key === selectedKind ? 'active' : ''}" data-kind="${key}" role="radio" aria-checked="${key === selectedKind}">
-          <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 19)}</span>
-          <span class="kind-option-text"><strong>${info.label}</strong><small>${info.desc}</small></span>
-          <span class="kind-check">${icon('check', 15)}</span>
-        </button>`
-        )
-        .join('')}
+    <div class="kind-picker-wrap">
+      <div class="kind-picker resource-kinds" role="radiogroup" aria-label="资源类型" aria-describedby="kind-selected-desc">
+        ${Object.entries(createKinds)
+          .map(
+            ([key, info]) => `
+          <button type="button" class="kind-option ${key === selectedKind ? 'active' : ''}" data-kind="${key}" role="radio" aria-checked="${key === selectedKind}">
+            <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 17)}</span>
+            <span class="kind-option-text"><strong>${info.label}</strong></span>
+          </button>`
+          )
+          .join('')}
+      </div>
+      <p class="kind-selected-desc" id="kind-selected-desc">${createKinds[selectedKind].desc}</p>
     </div>
-    <div class="kind-picker rule-type-kinds" id="new-rule-type-field" role="radiogroup" aria-label="规则子类型" ${selectedKind === 'rules' ? '' : 'hidden'}>
-      ${RULE_TYPE_ORDER.map(
-        (key) => {
-          const info = RULE_TYPE_UI[key];
-          return `
-        <button type="button" class="kind-option ${key === selectedRuleType ? 'active' : ''}" data-rule-type="${key}" role="radio" aria-checked="${key === selectedRuleType}">
-          <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 19)}</span>
-          <span class="kind-option-text"><strong>${info.label}</strong><small>${info.desc}</small></span>
-          <span class="kind-check">${icon('check', 15)}</span>
-        </button>`;
-        }
-      ).join('')}
+    <div class="rule-subpanel" id="new-rule-type-field" role="radiogroup" aria-label="规则子类型" ${selectedKind === 'rules' ? '' : 'hidden'}>
+      <div class="rule-subpanel-head">
+        <span class="rule-subpanel-title">规则子类型</span>
+        <span class="rule-subpanel-badge">属于「规则」</span>
+      </div>
+      <div class="rule-subpanel-options">
+        ${RULE_TYPE_ORDER.map(
+          (key) => {
+            const info = RULE_TYPE_UI[key];
+            return `
+          <button type="button" class="rule-suboption ${key === selectedRuleType ? 'active' : ''}" data-rule-type="${key}" role="radio" aria-checked="${key === selectedRuleType}" aria-label="${info.label}" title="${info.label}">
+            <span class="rule-suboption-radio" aria-hidden="true"></span>
+            <span class="rule-suboption-text"><strong>${info.short}</strong></span>
+          </button>`;
+          }
+        ).join('')}
+      </div>
+      <p class="rule-subpanel-desc" id="new-rule-type-hint">${RULE_TYPE_UI[selectedRuleType].label} · ${RULE_TYPE_UI[selectedRuleType].desc}</p>
     </div>
     <div class="form-grid">
       <label class="field full">
@@ -2365,6 +2380,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const sourceField = m.bodyEl.querySelector('#new-source-field');
       const ruleTypeField = m.bodyEl.querySelector('#new-rule-type-field');
       const subNote = m.bodyEl.querySelector('#new-sub-note');
+      const kindDesc = m.bodyEl.querySelector('#kind-selected-desc');
+      const ruleTypeHint = m.bodyEl.querySelector('#new-rule-type-hint');
       const aiFields = m.bodyEl.querySelector('#new-ai-fields');
       const aiEndpointType = m.bodyEl.querySelector('#new-ai-endpoint-type');
       const aiEndpointConfig = m.bodyEl.querySelector('#new-ai-endpoint-config');
@@ -2382,6 +2399,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         aiFields.hidden = !isAi;
         ruleTypeField.hidden = !isRules;
         subNote.hidden = !isSubscription;
+        kindDesc.textContent = createKinds[selectedKind].desc;
+        ruleTypeHint.textContent = `${RULE_TYPE_UI[selectedRuleType].label} · ${RULE_TYPE_UI[selectedRuleType].desc}`;
         createBtn.textContent = isSubscription ? '下一步：填写代理订阅' : '创建并编辑';
         nameInput.placeholder = isSubscription
           ? '例如：main'

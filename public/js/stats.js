@@ -494,12 +494,12 @@ function aiSectionHtml(ai) {
         .map(
           (item) => `
       <tr>
-        <td><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
-        <td class="num">${formatCount(item.requests)}</td>
-        <td class="num"><span class="ai-tokens-split"><span class="in">↓${formatCount(item.inputTokens)}</span><span class="out">↑${formatCount(item.outputTokens)}</span></span></td>
-        <td class="num">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
-        <td class="num logs-nowrap">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
-        <td class="num">${formatPercent(item.streamRequests, item.requests)}</td>
+        <td data-label="模型"><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
+        <td class="num" data-label="请求">${formatCount(item.requests)}</td>
+        <td class="num" data-label="Tokens"><span class="ai-tokens-split"><span class="in">↓${formatCount(item.inputTokens)}</span><span class="out">↑${formatCount(item.outputTokens)}</span></span></td>
+        <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
+        <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
+        <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
       </tr>`
         )
         .join('')
@@ -526,7 +526,7 @@ function aiSectionHtml(ai) {
           : ''
       }
       <div class="logs-table-wrap">
-        <table class="logs-table">
+        <table class="logs-table mobile-cards">
           <thead><tr><th>模型</th><th class="num">请求</th><th class="num">Tokens ↓输入 ↑输出</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -617,11 +617,11 @@ function trafficPanel(data) {
         .map(
           (item) => `
       <tr>
-        <td>${targetCell(item)}</td>
-        <td class="num">${formatCount(item.requests)}</td>
-        <td class="num">${formatBytes(item.bytes)}</td>
-        <td class="num">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
-        <td class="num logs-nowrap" title="${escapeHtml(formatDateTime(item.lastAt))}">${escapeHtml(timeAgo(item.lastAt))}</td>
+        <td data-label="目标">${targetCell(item)}</td>
+        <td class="num" data-label="请求">${formatCount(item.requests)}</td>
+        <td class="num" data-label="流量">${formatBytes(item.bytes)}</td>
+        <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
+        <td class="num logs-nowrap" data-label="最近" title="${escapeHtml(formatDateTime(item.lastAt))}">${escapeHtml(timeAgo(item.lastAt))}</td>
       </tr>`
         )
         .join('')
@@ -649,7 +649,7 @@ function trafficPanel(data) {
       <article class="logs-card">
         <header class="logs-card-head"><div><h2>热门目标</h2><p>请求量最高的公开链接（最多 12 个）</p></div></header>
         <div class="logs-table-wrap">
-          <table class="logs-table">
+          <table class="logs-table mobile-cards">
             <thead><tr><th>目标</th><th class="num">请求</th><th class="num">流量</th><th class="num">失败</th><th class="num">最近</th></tr></thead>
             <tbody>${targetRows}</tbody>
           </table>
@@ -700,13 +700,13 @@ function accessPanel(data) {
       <tr data-log-id="${Number(row.id) || 0}" title="点击查看完整详情">
         <td class="logs-id" title="日志 ID">#${Number(row.id) || 0}</td>
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
-        <td>${accessKindTag(row.kind)}</td>
-        <td>${targetCell(row)}</td>
-        <td>${summaryCell(row)}</td>
-        <td>${statusTag(row.status)}</td>
-        <td class="num">${formatBytes(row.bytes)}</td>
-        <td class="num logs-nowrap">${formatDuration(row.durationMs)}</td>
-        <td class="logs-source-cell">${sourceCell(row.ip, row.userAgent)}</td>
+        <td data-label="类型">${accessKindTag(row.kind)}</td>
+        <td data-label="目标">${targetCell(row)}</td>
+        <td data-label="摘要">${summaryCell(row)}</td>
+        <td data-label="状态">${statusTag(row.status)}</td>
+        <td class="num" data-label="流量">${formatBytes(row.bytes)}</td>
+        <td class="num logs-nowrap" data-label="耗时">${formatDuration(row.durationMs)}</td>
+        <td class="logs-source-cell" data-label="来源">${sourceCell(row.ip, row.userAgent)}</td>
       </tr>`
         )
         .join('')
@@ -762,7 +762,7 @@ function accessPanel(data) {
       </div>
       <article class="logs-card">
         <div class="logs-table-wrap">
-          <table class="logs-table access-table">
+          <table class="logs-table access-table mobile-cards">
             <thead>
               <tr><th class="logs-id">ID</th><th>时间</th><th>类型</th><th>目标</th><th>摘要</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
             </thead>
@@ -945,16 +945,16 @@ function auditPanel(data) {
       <tr>
         <td class="logs-id" title="日志 ID">#${Number(row.id) || 0}</td>
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
-        <td><span class="logs-action ${actionClass(row.action)}">${escapeHtml(ACTION_LABELS[row.action] || row.action)}</span></td>
-        <td>
+        <td data-label="操作"><span class="logs-action ${actionClass(row.action)}">${escapeHtml(ACTION_LABELS[row.action] || row.action)}</span></td>
+        <td data-label="对象">
           <div class="logs-target">
             <strong>${escapeHtml(row.targetName || '—')}</strong>
             <small>${escapeHtml(KIND_LABELS[row.targetType] || row.targetType || '')}</small>
           </div>
         </td>
-        <td class="logs-detail">${detail ? escapeHtml(detail) : '<span class="logs-muted">—</span>'}</td>
-        <td class="logs-nowrap">${escapeHtml(row.username || '—')}</td>
-        <td class="logs-source-cell">${sourceCell(row.ip, row.userAgent)}</td>
+        <td class="logs-detail" data-label="详情">${detail ? escapeHtml(detail) : '<span class="logs-muted">—</span>'}</td>
+        <td class="logs-nowrap" data-label="账号">${escapeHtml(row.username || '—')}</td>
+        <td class="logs-source-cell" data-label="来源">${sourceCell(row.ip, row.userAgent)}</td>
       </tr>`;
         })
         .join('')
@@ -977,7 +977,7 @@ function auditPanel(data) {
       </div>
       <article class="logs-card">
         <div class="logs-table-wrap">
-          <table class="logs-table audit-table">
+          <table class="logs-table audit-table mobile-cards">
             <thead>
               <tr><th class="logs-id">ID</th><th>时间</th><th>操作</th><th>对象</th><th>详情</th><th>账号</th><th>来源</th></tr>
             </thead>
