@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  PROXY_SECRET_HEADER,
   refreshTrustProxyHosts,
   resolveClientIp,
   TRUSTED_PROXY_SOCKET,
 } from '../src/client-ip.js';
 
-function request({ socket = '127.0.0.1', xff, realIp, trustedSocket = false } = {}) {
+function request({ socket = '127.0.0.1', xff, realIp, trustedSocket = false, proxyToken } = {}) {
   const headers = {};
   if (xff !== undefined) headers['x-forwarded-for'] = xff;
   if (realIp !== undefined) headers['x-real-ip'] = realIp;
+  if (proxyToken !== undefined) headers[PROXY_SECRET_HEADER] = proxyToken;
   const socketObject = socket === null ? {} : { remoteAddress: socket };
   if (trustedSocket) socketObject[TRUSTED_PROXY_SOCKET] = true;
   return { socket: socketObject, headers };
@@ -219,6 +221,80 @@ test('Unix socket 代理连接结构性地信任 XFF 链', async () => {
   assert.equal(
     resolveClientIp(request({ socket: null, trustedSocket: true }), options),
     'unknown'
+  );
+});
+
+test('共享密钥请求头标识代理通道，密钥正确时才解析 XFF', () => {
+  const secret = 'test-proxy-secret-0123456789abcdef';
+  const options = { trustProxy: '172.16.200.1', proxySecret: secret };
+
+  // 外网链路：ESA → iStoreOS(172.16.200.1) → nginx → TCP。
+  assert.equal(
+    resolveClientIp(
+      request({
+        socket: '172.16.201.3',
+        proxyToken: secret,
+        xff: '101.64.138.97, 172.16.200.1',
+      }),
+      options
+    ),
+    '101.64.138.97'
+  );
+  // 家里经 nginx 直连：XFF 只有客户端地址，应原样记录。
+  assert.equal(
+    resolveClientIp(
+      request({ socket: '172.16.201.3', proxyToken: secret, xff: '172.16.200.36' }),
+      options
+    ),
+    '172.16.200.36'
+  );
+  // 密钥错误或缺失时，即使来自 nginx 也不采信 XFF。
+  assert.equal(
+    resolveClientIp(
+      request({ socket: '172.16.201.3', proxyToken: 'wrong', xff: '203.0.113.9' }),
+      options
+    ),
+    '172.16.201.3'
+  );
+  assert.equal(
+    resolveClientIp(request({ socket: '172.16.201.3', xff: '203.0.113.9' }), options),
+    '172.16.201.3'
+  );
+  // 未配置 PROXY_SECRET 时，请求头被忽略。
+  assert.equal(
+    resolveClientIp(
+      request({ socket: '172.16.201.3', proxyToken: secret, xff: '203.0.113.9' }),
+      { trustProxy: '172.16.200.1', proxySecret: '' }
+    ),
+    '172.16.201.3'
+  );
+});
+
+test('共享密钥只证明代理通道，上层代理仍需写进 TRUST_PROXY', () => {
+  const secret = 'another-proxy-secret';
+  // 没有 TRUST_PROXY 时，最右侧的 iStoreOS 地址会被当成客户端。
+  assert.equal(
+    resolveClientIp(
+      request({
+        socket: '172.16.201.3',
+        proxyToken: secret,
+        xff: '101.64.138.97, 172.16.200.1',
+      }),
+      { trustProxy: '', proxySecret: secret }
+    ),
+    '172.16.200.1'
+  );
+  // 正确配置上层代理后取真实客户端。
+  assert.equal(
+    resolveClientIp(
+      request({
+        socket: '172.16.201.3',
+        proxyToken: secret,
+        xff: '101.64.138.97, 172.16.200.1',
+      }),
+      { trustProxy: '172.16.200.1', proxySecret: secret }
+    ),
+    '101.64.138.97'
   );
 });
 

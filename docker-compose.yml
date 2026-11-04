@@ -38,6 +38,9 @@ services:
       # 可选：反向代理专用 Unix socket。只有该 socket 上的连接才解析
       # X-Forwarded-For；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。
       PROXY_SOCKET: ${PROXY_SOCKET:-}
+      # 可选：反向代理共享密钥（与 PROXY_SOCKET 二选一）。nginx 需在请求头
+      # X-Subdeck-Proxy-Token 中携带同一密钥，匹配时才解析 X-Forwarded-For。
+      PROXY_SECRET: ${PROXY_SECRET:-}
     volumes:
       - ./data:/data
       # 沿用现有 Sub-Store 数据目录，升级后订阅无需迁移

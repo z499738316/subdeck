@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.17.1**。
+当前版本：**1.18.0**。
 
 ## 界面预览
 
@@ -149,6 +149,7 @@ npm start
 | `AI_THINKING_MIN_MAX_TOKENS` | `1024` | `max_tokens` 达到该值且不是强制工具选择时不注入 `thinking`；设为 `0` 表示两条路径都从不注入（等价于 `passthrough` 的效果），非法值回落默认。同样只作用于 `auto` 策略的资源；设置页保存的阈值优先于本 env |
 | `TRUST_PROXY` | 空 | 可信反向代理（逗号分隔的 IP、CIDR 或主机名，如 `nginx,iStoreOS.lan`）。默认不信任 `X-Forwarded-For`；主机名会定期重新解析 |
 | `PROXY_SOCKET` | 空 | 反向代理专用 Unix socket 路径。只有该 socket 上的连接才解析 `X-Forwarded-For`；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址 |
+| `PROXY_SECRET` | 空 | 反向代理共享密钥。请求头 `X-Subdeck-Proxy-Token` 与之匹配时才解析 `X-Forwarded-For`；适合 nginx 与 Sub-Deck 不共享目录的部署。密钥不会写入日志，也不会转发给 AI 上游 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 
@@ -666,6 +667,47 @@ server {
 - nginx 与 Sub-Deck 分属不同 compose 项目时，两边要挂载同一个宿主机绝对路径（例如 `/data/docker-compose/shared/subdeck-proxy`），不能用各自项目下的相对路径 `./proxy`。
 - 仍保留 TCP 端口供健康检查、本机运维和确实需要直连的容器使用。这些请求不会解析 `X-Forwarded-For`，日志记录的是真实 socket 对端地址。
 - 如果上游代理的地址也会变化，同样用可解析的主机名；解析结果每 30 秒刷新。
+
+### Docker + 共享密钥请求头（不共享目录）
+
+如果 nginx 与 Sub-Deck 分属不同主机、不同 compose 项目，或不希望共享宿主机目录，可以用共享密钥标识“请求确实经过 nginx”。nginx 在每个代理请求上写入 `X-Subdeck-Proxy-Token`，Sub-Deck 校验通过后才解析 `X-Forwarded-For`；密钥错误或缺失时按 TCP 直连处理，仍记录 socket 对端地址。这与 Unix socket 的安全性大致相当，但不需要挂载共享目录。
+
+compose 节选：
+
+```yaml
+services:
+  sub-deck:
+    environment:
+      # 只信任上游路由器，用于从 XFF 中跳过它这一跳；不要写 nginx。
+      TRUST_PROXY: iStoreOS.lan
+      # 与 nginx 中的值保持一致；示例写法，请通过 .env 或密钥管理工具注入。
+      PROXY_SECRET: ${PROXY_SECRET}
+```
+
+nginx：
+
+```nginx
+location / {
+    proxy_pass http://172.16.201.10:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # 覆盖客户端自带的同名头；值必须与 PROXY_SECRET 完全一致。
+    proxy_set_header X-Subdeck-Proxy-Token "请替换为同一个随机密钥";
+    proxy_set_header Connection "";
+
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+}
+```
+
+- 用 `openssl rand -hex 32` 生成密钥，不要使用示例值或短密码。
+- 每个需要解析来源 IP 的 `location` 都要加 `proxy_set_header`；例如 `/cc/` 与 `/` 分开配置时两处都要加。
+- 该请求头只用于来源 IP 解析，不会写入访问日志，也不会转发给 AI 上游。
+- `8787` 仍应只对 nginx 所在网络开放，不要直接暴露到公网。密钥经内网 TCP 传输；网络本身不可信时，优先使用 Unix socket 或让 nginx 与 Sub-Deck 走 TLS。
+- 轮换密钥时同时修改 nginx 与 Sub-Deck，再重载/重建两边；只改一边会导致来源 IP 回退为 nginx 地址。
 
 ## 数据、备份与恢复
 

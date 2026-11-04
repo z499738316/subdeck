@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns';
 import net from 'node:net';
 
@@ -27,6 +28,27 @@ export const TRUST_PROXY_HOST_REFRESH_MS = 30_000;
  * 调用）不会仅因为来源地址是 nginx 就信任其 X-Forwarded-For。
  */
 export const TRUSTED_PROXY_SOCKET = Symbol('subdeck.trustedProxySocket');
+
+/**
+ * 反向代理通道的共享密钥请求头。
+ *
+ * 设置 `PROXY_SECRET` 后，携带正确密钥的请求被视为来自反向代理通道，
+ * 允许解析 `X-Forwarded-For`。密钥由 nginx 用 `proxy_set_header` 覆盖写入，
+ * 客户端自带的同名头会被替换；不配置 `PROXY_SECRET` 时该头完全被忽略。
+ */
+export const PROXY_SECRET_HEADER = 'x-subdeck-proxy-token';
+
+/** 常量时间比较请求头与配置的共享密钥，避免按字节泄露密钥。 */
+function matchesProxySecret(req, secret) {
+  const expected = String(secret || '');
+  if (!expected) return false;
+  const raw = req?.headers?.[PROXY_SECRET_HEADER];
+  const supplied = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof supplied !== 'string' || !supplied) return false;
+  const actual = Buffer.from(supplied, 'utf8');
+  const wanted = Buffer.from(expected, 'utf8');
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+}
 
 /**
  * TRUST_PROXY 中主机名的解析结果：hostname -> 地址列表。
@@ -164,14 +186,22 @@ function isTrusted(list, address) {
  * 通过 `PROXY_SOCKET` 接入的请求由 server.js 在连接上标记
  * `TRUSTED_PROXY_SOCKET`，不需要把 nginx 写进 `TRUST_PROXY`；这样 nginx
  * 或其他容器直接走 TCP 调用 Sub-Deck 时，其 X-Forwarded-For 不会被采信。
+ *
+ * 不使用 Unix socket 时，可配置 `PROXY_SECRET` 并让 nginx 通过
+ * `X-Subdeck-Proxy-Token` 携带同一密钥；密钥匹配的请求同样被视为代理通道。
+ * 密钥只是“请求确实经过反向代理”的凭据，不会写入日志，也不会转发给上游。
  */
-export function resolveClientIp(req, { trustProxy = process.env.TRUST_PROXY } = {}) {
+export function resolveClientIp(
+  req,
+  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {}
+) {
   const socketIp = normalizeIp(
     req?.socket?.remoteAddress || req?.connection?.remoteAddress || ''
   );
   const trustedSocket = Boolean(req?.socket?.[TRUSTED_PROXY_SOCKET]);
+  const trustedSecret = matchesProxySecret(req, proxySecret);
   const list = buildTrustList(trustProxy);
-  if (!trustedSocket && (!list || !socketIp || !isTrusted(list, socketIp))) {
+  if (!trustedSocket && !trustedSecret && (!list || !socketIp || !isTrusted(list, socketIp))) {
     return socketIp || 'unknown';
   }
 

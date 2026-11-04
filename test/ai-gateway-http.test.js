@@ -878,6 +878,7 @@ test.before(async () => {
       ADMIN_PASSWORD: '',
       AI_THINKING_MODE: 'off',
       TRUST_PROXY: '127.0.0.1',
+      PROXY_SECRET: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -3456,4 +3457,28 @@ test('HTTP 网关：/v1/models 返回 supported_endpoint_types', async () => {
     'openai-response',
     'openai-response-compact',
   ]);
+});
+
+test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', async () => {
+  const before = requests.length;
+  const result = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': TOKEN,
+      'x-subdeck-proxy-token': 'client-supplied-proxy-secret',
+      'x-forwarded-for': '203.0.113.9, 10.0.0.1',
+    },
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(requests.length, before + 1);
+  const headers = requests.at(-1).headers;
+  // 上游请求头按白名单构造，代理密钥和客户端 XFF 都不应透传。
+  assert.equal(headers['x-subdeck-proxy-token'], undefined);
+  assert.equal(headers['x-forwarded-for'], undefined);
+  assert.equal(headers['x-api-key'], UPSTREAM_KEY);
 });
