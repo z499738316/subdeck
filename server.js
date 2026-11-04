@@ -1781,7 +1781,9 @@ async function handlePublic(req, res, pathname, query) {
   } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)$/))) {
     await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
-  } else if ((match = pathname.match(/^\/rules\/([A-Za-z0-9._-]+)\.list$/))) {
+  } else if (
+    (match = pathname.match(/^\/rules\/(?:proxy\/)?([A-Za-z0-9._-]+)\.list$/))
+  ) {
     trackAccess(req, res);
     setAccessContext(res, {
       kind: 'rules',
@@ -1790,7 +1792,7 @@ async function handlePublic(req, res, pathname, query) {
       variant: 'list',
     });
     const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    // 只有代理规则聚合占用 /rules/ 前缀；其余子类型的聚合各有自己的路径。
+    // 代理规则聚合使用 /rules/proxy/<slug>.list；/rules/<slug>.list 是 1.19 之前的兼容别名。
     if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY) {
       setAccessContext(res, {
         targetType: 'aggregate',
@@ -1809,7 +1811,7 @@ async function handlePublic(req, res, pathname, query) {
     expectedKind = 'rules';
     expectedRuleType = RULE_TYPE_PROXY;
     setAccessContext(res, { targetType: 'resource' });
-  } else if ((match = pathname.match(/^\/replacerule\/([A-Za-z0-9._-]+)\.json$/))) {
+  } else if ((match = pathname.match(/^\/rules\/replacerule\/([A-Za-z0-9._-]+)\.json$/))) {
     trackAccess(req, res);
     setAccessContext(res, {
       kind: 'replacerule',
@@ -1836,7 +1838,7 @@ async function handlePublic(req, res, pathname, query) {
     expectedKind = 'rules';
     expectedRuleType = LEGADO_RULE_TYPE_REPLACE;
     setAccessContext(res, { targetType: 'resource', variant: 'json' });
-  } else if ((match = pathname.match(/^\/tocrule\/([A-Za-z0-9._-]+)\.json$/))) {
+  } else if ((match = pathname.match(/^\/rules\/tocrule\/([A-Za-z0-9._-]+)\.json$/))) {
     trackAccess(req, res);
     setAccessContext(res, {
       kind: 'tocrule',

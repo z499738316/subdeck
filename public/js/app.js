@@ -69,7 +69,7 @@ const KIND_UI = {
 
 /*
  * 「规则」资源的子类型。子类型创建后不可变更，公开路径也不同：
- * proxy → /rules/<slug>.list，replace / toc → /replacerule|/tocrule/<slug>.json。
+ * proxy → /rules/proxy/<slug>.list，replace / toc → /rules/replacerule|/rules/tocrule/<slug>.json。
  */
 const RULE_TYPE_UI = {
   proxy: {
@@ -80,7 +80,7 @@ const RULE_TYPE_UI = {
     theme: 'mihomo',
     ext: 'list',
     importPrefix: '',
-    publicPath: (slug) => `/rules/${slug}.list`,
+    publicPath: (slug) => `/rules/proxy/${slug}.list`,
   },
   replace: {
     label: '书源净化规则',
@@ -90,7 +90,7 @@ const RULE_TYPE_UI = {
     theme: 'book',
     ext: 'json',
     importPrefix: 'replaceRule',
-    publicPath: (slug) => `/replacerule/${slug}.json`,
+    publicPath: (slug) => `/rules/replacerule/${slug}.json`,
   },
   toc: {
     label: '书源目录规则',
@@ -100,7 +100,7 @@ const RULE_TYPE_UI = {
     theme: 'book',
     ext: 'json',
     importPrefix: 'txtTocRule',
-    publicPath: (slug) => `/tocrule/${slug}.json`,
+    publicPath: (slug) => `/rules/tocrule/${slug}.json`,
   },
 };
 
@@ -484,7 +484,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.19.0';
+let version = '1.19.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -816,7 +816,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.19.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.19.1' };
   }
   version = state.me.version || version;
 

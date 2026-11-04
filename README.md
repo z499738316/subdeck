@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.19.0**。
+当前版本：**1.19.1**。
 
 ## 界面预览
 
@@ -178,9 +178,9 @@ npm start
 在资源列表点击「新建资源」，选择类型：
 
 - **规则**：先选择子类型，创建后不可变更。
-  - **代理规则**：Nikki / mihomo rule-provider，每行一条规则，`#` 开头为注释。公开地址为 `/rules/<slug>.list`。
-  - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。公开地址为 `/replacerule/<slug>.json`。
-  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`。公开地址为 `/tocrule/<slug>.json`。
+  - **代理规则**：Nikki / mihomo rule-provider，每行一条规则，`#` 开头为注释。公开地址为 `/rules/proxy/<slug>.list`。
+  - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。公开地址为 `/rules/replacerule/<slug>.json`。
+  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`。公开地址为 `/rules/tocrule/<slug>.json`。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
 - **书源订阅**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。公开地址为 `/booksource/<slug>.json`，复制按钮会同时给出订阅地址、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
 - **AI 模型**：单模型上游，选择或填写端点类型、填写 JSON 端点配置、模型名、接口地址与 API Key；创建后可进入专用编辑器添加更多端点（四个内置类型可同时存在，也可追加自定义类型）、测试连接并修改。鉴权头由端点协议自动决定，本地模型可勾选「上游不需要鉴权」。
@@ -229,7 +229,7 @@ rule-providers:
     type: http
     behavior: classical
     format: text
-    url: "https://subdeck.example.com/rules/private_proxy_rules.list"
+    url: "https://subdeck.example.com/rules/proxy/private_proxy_rules.list"
     interval: 86400
 ```
 
@@ -271,7 +271,7 @@ rules:
 | `timeoutMillisecond` | 单条规则超时，限制在 0–60000 毫秒 |
 | `order` | 排序值，兼容旧字段 `sortOrder` / `serialNumber` |
 
-公开地址为 `/replacerule/<slug>.json`，返回纯 JSON 数组。复制按钮会同时给出订阅地址和 Legado 一键导入链接：
+公开地址为 `/rules/replacerule/<slug>.json`，返回纯 JSON 数组。复制按钮会同时给出订阅地址和 Legado 一键导入链接：
 
 ```
 legado://import/replaceRule?src=<URL 编码后的订阅地址>
@@ -291,7 +291,7 @@ legado://import/replaceRule?src=<URL 编码后的订阅地址>
 | `serialNumber` | 排序值，默认 `-1` |
 | `enable` | 是否启用，默认 `true`，兼容 `isEnabled` |
 
-公开地址为 `/tocrule/<slug>.json`，返回纯 JSON 数组。复制按钮会同时给出订阅地址和 Legado 一键导入链接：
+公开地址为 `/rules/tocrule/<slug>.json`，返回纯 JSON 数组。复制按钮会同时给出订阅地址和 Legado 一键导入链接：
 
 ```
 legado://import/txtTocRule?src=<URL 编码后的订阅地址>
@@ -304,13 +304,13 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 **访问密钥**：开启后，公开链接需要附加 `?token=xxx`：
 
 ```yaml
-    url: "https://subdeck.example.com/rules/private_proxy_rules.list?token=xxxxxxxx"
+    url: "https://subdeck.example.com/rules/proxy/private_proxy_rules.list?token=xxxxxxxx"
 ```
 
 也可以使用请求头，避免 token 出现在访问日志中：
 
 ```yaml
-    url: "https://subdeck.example.com/rules/private_proxy_rules.list"
+    url: "https://subdeck.example.com/rules/proxy/private_proxy_rules.list"
     header:
       X-Access-Token: "xxxxxxxx"
 ```
@@ -327,7 +327,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 - **访问密钥**：开启后公开链接需要 `?token=` 或 `X-Access-Token`。AI 聚合强制启用访问密钥，创建时会自动生成。
 - **发布开关**：关闭后公开链接返回 404。
 - **快捷启停**：聚合列表卡片左下角可以直接切换「已发布 / 已停用」，无需进入编辑弹窗。
-- **公开链接冲突**：规则聚合与规则资源共用同一组前缀——代理规则使用 `/rules/`，书源净化规则使用 `/replacerule/`，书源目录规则使用 `/tocrule/`；TVBox 聚合与 TVBox 源共用 `/tvbox/` 前缀，书源聚合与书源订阅共用 `/booksource/` 前缀；同一路径不允许同时存在。
+- **公开链接冲突**：规则聚合与规则资源共用 `/rules/` 前缀，并按子类型分开——代理规则使用 `/rules/proxy/`，书源净化规则使用 `/rules/replacerule/`，书源目录规则使用 `/rules/tocrule/`；TVBox 聚合与 TVBox 源共用 `/tvbox/` 前缀，书源聚合与书源订阅共用 `/booksource/` 前缀；同一路径不允许同时存在。
 
 #### 4.1 订阅聚合
 
@@ -362,7 +362,7 @@ https://subdeck.example.com/sub/<slug>?target=Egern
 把本机多条代理规则资源合并成一条规则集，发布为：
 
 ```
-https://subdeck.example.com/rules/<slug>.list
+https://subdeck.example.com/rules/proxy/<slug>.list
 ```
 
 创建时：
@@ -387,7 +387,7 @@ https://subdeck.example.com/rules/<slug>.list
 把本机多条书源净化规则合并为 Legado 可直接导入的 JSON 数组，发布为：
 
 ```
-https://subdeck.example.com/replacerule/<slug>.json
+https://subdeck.example.com/rules/replacerule/<slug>.json
 ```
 
 **书源目录规则聚合**
@@ -395,7 +395,7 @@ https://subdeck.example.com/replacerule/<slug>.json
 把本机多条书源目录规则合并为 Legado 可直接导入的 JSON 数组，发布为：
 
 ```
-https://subdeck.example.com/tocrule/<slug>.json
+https://subdeck.example.com/rules/tocrule/<slug>.json
 ```
 
 两种 Legado 规则聚合的生成规则相同：
@@ -836,7 +836,7 @@ location / {
 
 > 从 1.7.x 升级时，旧的「影视仓聚合」资源会在首次启动时自动迁移为 `kind='tvbox'` 的聚合配置，保留名称、访问密钥、发布状态、公开 slug 与 TVBox 聚合缓存；旧资源记录随后删除。启动日志会打印迁移数量，迁移前建议备份数据目录。
 
-> 从 1.18.x 升级到 1.19.0 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型，公开地址仍为 `/rules/<slug>.list`；旧的规则聚合按代理规则处理，现有客户端链接无需修改。书源净化规则与书源目录规则是新增子类型，分别发布在 `/replacerule/<slug>.json` 与 `/tocrule/<slug>.json`。
+> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；新复制的代理规则链接使用 `/rules/proxy/<slug>.list`，旧的 `/rules/<slug>.list` 仍作为兼容别名可用，现有客户端链接无需修改。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
 
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
@@ -923,9 +923,9 @@ docker compose up -d
 
 | 路径 | 内容 |
 | --- | --- |
-| `/rules/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换） |
-| `/replacerule/<slug>.json` | 书源净化规则聚合，或书源净化规则资源（同 slug 聚合优先） |
-| `/tocrule/<slug>.json` | 书源目录规则聚合，或书源目录规则资源（同 slug 聚合优先） |
+| `/rules/proxy/<slug>.list` | 代理规则聚合，或代理规则资源（同 slug 聚合优先，按资源的 text / yaml 转换）；`/rules/<slug>.list` 作为 1.19 之前的兼容别名继续可用 |
+| `/rules/replacerule/<slug>.json` | 书源净化规则聚合，或书源净化规则资源（同 slug 聚合优先） |
+| `/rules/tocrule/<slug>.json` | 书源目录规则聚合，或书源目录规则资源（同 slug 聚合优先） |
 | `/tvbox/<slug>.json` | TVBox 聚合生成的 `{"urls":[...]}` 多仓索引，或 TVBox 源资源（同 slug 聚合优先） |
 | `/tvbox/<slug>.json?format=single` | TVBox 聚合的兼容单仓输出，合并 `sites` / `lives`，供只识别单配置的旧客户端使用 |
 | `/booksource/<slug>.json` | 书源聚合生成的书源 JSON 数组，或书源订阅资源（同 slug 聚合优先）；可直接被 Legado / 阅读导入 |

@@ -21,6 +21,7 @@ const {
   computeStats,
   normalizeResourceInput,
   renderPublicContent,
+  resourcePublicPath,
 } = await import('../src/resources.js');
 const { importResourceFromUrl } = await import('../src/resource-import.js');
 const {
@@ -542,18 +543,30 @@ test('规则聚合按子类型输出公开内容', () => {
   assert.doesNotMatch(proxyAggregate.content, /规则 A/);
 });
 
-test('规则聚合公开路径按子类型区分', () => {
+test('规则聚合与资源的公开路径按子类型区分', () => {
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'demo', config: { ruleType: 'proxy' } }),
-    '/rules/demo.list'
+    '/rules/proxy/demo.list'
   );
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'demo', config: { ruleType: 'replace' } }),
-    '/replacerule/demo.json'
+    '/rules/replacerule/demo.json'
   );
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'demo', config: { ruleType: 'toc' } }),
-    '/tocrule/demo.json'
+    '/rules/tocrule/demo.json'
+  );
+  assert.equal(
+    resourcePublicPath({ kind: 'rules', slug: 'demo', ruleType: 'proxy' }),
+    '/rules/proxy/demo.list'
+  );
+  assert.equal(
+    resourcePublicPath({ kind: 'rules', slug: 'demo', ruleType: 'replace' }),
+    '/rules/replacerule/demo.json'
+  );
+  assert.equal(
+    resourcePublicPath({ kind: 'rules', slug: 'demo', ruleType: 'toc' }),
+    '/rules/tocrule/demo.json'
   );
 });
 

@@ -1091,7 +1091,7 @@ function analyzeRuleText(content) {
 const APP_HELP_SECTIONS = [
   {
     topic: '资源',
-    body: '资源分为 Nikki/mihomo 规则集、TVBox 源、书源订阅、通用文件和 AI 模型。前四种会生成公开链接：规则 /rules/<slug>.list、TVBox /tvbox/<slug>.json、书源 /booksource/<slug>.json、通用文件 /raw/<slug>.txt；AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前四种资源，不能修改 AI 模型资源。',
+    body: '资源分为规则、TVBox 源、书源订阅、通用文件和 AI 模型。规则按子类型发布：代理规则 /rules/proxy/<slug>.list、书源净化规则 /rules/replacerule/<slug>.json、书源目录规则 /rules/tocrule/<slug>.json；此外 TVBox /tvbox/<slug>.json、书源 /booksource/<slug>.json、通用文件 /raw/<slug>.txt。AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前四种资源，不能修改 AI 模型资源。',
   },
   {
     topic: 'TVBox',
@@ -1099,7 +1099,7 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: '规则',
-    body: '规则资源是 mihomo/Nikki 规则行。规则聚合把多个规则资源按 behavior 合成一个规则集，公开路径 /rules/<slug>.list。AI 助手可以审计重复、冲突和格式问题，但不能直接修改聚合，只能生成规则资源的修改提案。',
+    body: '规则资源有三种子类型：代理规则（mihomo/Nikki 规则行）、书源净化规则（Legado ReplaceRule JSON）、书源目录规则（Legado TxtTocRule JSON）。规则聚合只合并同子类型；代理规则按 behavior 合成规则集，发布在 /rules/proxy/<slug>.list，Legado 规则去重后分别发布在 /rules/replacerule/<slug>.json 与 /rules/tocrule/<slug>.json。AI 助手可以审计代理规则的重复、冲突和格式问题，但不能直接修改聚合，只能生成规则资源的修改提案。',
   },
   {
     topic: '聚合',

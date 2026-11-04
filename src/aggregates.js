@@ -54,9 +54,9 @@ function normalizeAiStrategy(value, fallback = 'random') {
 export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
-    if (ruleType === 'replace') return `/replacerule/${aggregate.slug}.json`;
-    if (ruleType === 'toc') return `/tocrule/${aggregate.slug}.json`;
-    return `/rules/${aggregate.slug}.list`;
+    if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}.json`;
+    if (ruleType === 'toc') return `/rules/tocrule/${aggregate.slug}.json`;
+    return `/rules/proxy/${aggregate.slug}.list`;
   }
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
   if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
@@ -970,7 +970,7 @@ export async function generateAggregateConfig(aggregate) {
     const tokenQuery = resource.accessToken
       ? `?token=${encodeURIComponent(resource.accessToken)}`
       : '';
-    const publicPath = resourcePublicPath(resource) || `/rules/${resource.slug}.list`;
+    const publicPath = resourcePublicPath(resource) || `/rules/proxy/${resource.slug}.list`;
     const url = `{{BASE}}${publicPath}${tokenQuery}`;
     const behavior = ['classical', 'domain', 'ipcidr'].includes(resource.behavior)
       ? resource.behavior

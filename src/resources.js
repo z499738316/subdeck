@@ -64,7 +64,7 @@ export const RULE_TYPE_INFO = {
     theme: 'mihomo',
     ext: 'list',
     importPrefix: '',
-    publicPath: (r) => `/rules/${r.slug}.list`,
+    publicPath: (r) => `/rules/proxy/${r.slug}.list`,
   },
   [LEGADO_RULE_TYPE_REPLACE]: {
     label: '书源净化规则',
@@ -72,7 +72,7 @@ export const RULE_TYPE_INFO = {
     theme: 'legado',
     ext: 'json',
     importPrefix: 'replaceRule',
-    publicPath: (r) => `/replacerule/${r.slug}.json`,
+    publicPath: (r) => `/rules/replacerule/${r.slug}.json`,
   },
   [LEGADO_RULE_TYPE_TOC]: {
     label: '书源目录规则',
@@ -80,7 +80,7 @@ export const RULE_TYPE_INFO = {
     theme: 'legado',
     ext: 'json',
     importPrefix: 'txtTocRule',
-    publicPath: (r) => `/tocrule/${r.slug}.json`,
+    publicPath: (r) => `/rules/tocrule/${r.slug}.json`,
   },
 };
 

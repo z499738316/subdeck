@@ -109,14 +109,17 @@ function addAiResource(overrides = {}) {
 test('五种聚合类型使用各自的公开路径', () => {
   assert.deepEqual(AGGREGATE_KINDS, ['substore', 'rules', 'tvbox', 'ai', 'book_source']);
   assert.equal(aggregatePublicPath({ kind: 'substore', slug: 'sub-a' }), '/sub/sub-a.yaml');
-  assert.equal(aggregatePublicPath({ kind: 'rules', slug: 'rules-a' }), '/rules/rules-a.list');
+  assert.equal(
+    aggregatePublicPath({ kind: 'rules', slug: 'rules-a' }),
+    '/rules/proxy/rules-a.list'
+  );
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'replace-a', config: { ruleType: 'replace' } }),
-    '/replacerule/replace-a.json'
+    '/rules/replacerule/replace-a.json'
   );
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'toc-a', config: { ruleType: 'toc' } }),
-    '/tocrule/toc-a.json'
+    '/rules/tocrule/toc-a.json'
   );
   assert.equal(aggregatePublicPath({ kind: 'tvbox', slug: 'tvbox-a' }), '/tvbox/tvbox-a.json');
   assert.equal(aggregatePublicPath({ kind: 'book_source', slug: 'book-a' }), '/booksource/book-a.json');
