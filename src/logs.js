@@ -797,12 +797,15 @@ function accessFilters({ range, kind, status, q, model, stream, now }) {
   else if (status === 'success') clauses.push('status < 400');
   const keyword = String(q || '').trim().slice(0, 100);
   if (keyword) {
+    // detail 也参与搜索：AI 网关的请求 ID / 上游请求 ID 只存在 detail JSON 里，
+    // 客户端报错后可以直接把 request-id 粘进搜索框反查对应日志行。
     clauses.push(
       `(target_name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\'
-        OR path LIKE ? ESCAPE '\\' OR variant LIKE ? ESCAPE '\\')`
+        OR path LIKE ? ESCAPE '\\' OR variant LIKE ? ESCAPE '\\'
+        OR detail LIKE ? ESCAPE '\\')`
     );
     const pattern = likePattern(keyword);
-    params.push(pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern);
   }
   return {
     where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',

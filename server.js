@@ -131,7 +131,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.17.0';
+const VERSION = '1.17.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -1420,7 +1420,9 @@ async function handleAiGateway(req, res, pathname, query) {
   if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
 
   // 每个网关请求都带可关联的请求 ID，便于客户端错误上报与服务端排障。
-  setGatewayRequestId(res);
+  // 同一个 ID 会写进访问日志 detail.request_id，客户端报错时可直接反查日志行；
+  // 它与上游返回的 request-id（detail.upstream_request_id）是不同链路的两层 ID。
+  const requestId = setGatewayRequestId(res);
   for (const [key, value] of Object.entries(AI_CORS_HEADERS)) res.setHeader(key, value);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -1434,6 +1436,7 @@ async function handleAiGateway(req, res, pathname, query) {
     targetType: 'aggregate',
     slug: '',
     variant: 'unknown',
+    detail: { request_id: requestId },
   });
 
   const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);

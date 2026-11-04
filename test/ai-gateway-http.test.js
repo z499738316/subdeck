@@ -2682,6 +2682,20 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   );
   assert.equal(plainRow.status, 200);
   assert.equal(plainRow.detail.request_type, 'messages');
+  // 网关生成的请求 ID 必须同时出现在响应头和访问日志里，客户端报错才能反查。
+  assert.equal(
+    plainRow.detail.request_id,
+    plain.response.headers.get('request-id'),
+    '访问日志 detail.request_id 应与响应 request-id 头一致'
+  );
+  const byRequestId = await api(
+    `/api/logs/access?kind=ai&range=24h&pageSize=50&q=${encodeURIComponent(plainRow.detail.request_id)}`
+  );
+  assert.equal(byRequestId.response.status, 200, byRequestId.text);
+  assert.ok(
+    (byRequestId.json?.items || []).some((entry) => entry.id === plainRow.id),
+    '访问日志应支持按请求 ID 搜索'
+  );
   assert.equal(plainRow.detail.upstream_resource, 'HTTP Mock Usage');
   // 1.13.2 起 detail 记录稳定归属键，供资源卡片按 ID/slug 统计可用性。
   assert.equal(plainRow.detail.resource_id, resource.json.resource.id);

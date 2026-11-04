@@ -91,6 +91,7 @@ const DETAIL_LABELS = {
   // 1.13.0 AI 日志改造新增的 detail 键。
   request_type: '请求类型',
   cache: '缓存 tokens',
+  request_id: '请求 ID',
   upstream_request_id: '上游请求 ID',
   upstream_resource: '上游资源',
   error: '错误',
@@ -745,7 +746,7 @@ function accessPanel(data) {
         )}${aiFilters}
         <label class="search logs-search">
           ${icon('search', 16)}
-          <input data-search="access" type="search" placeholder="搜索名称、路径或格式"
+          <input data-search="access" type="search" placeholder="搜索名称、路径或请求 ID"
             value="${escapeHtml(view.accessQ)}" aria-label="搜索访问日志">
         </label>
       </div>
@@ -835,6 +836,7 @@ const DETAIL_HANDLED_KEYS = new Set([
   'request_type',
   'endpoint_type',
   'cache',
+  'request_id',
   'upstream_request_id',
   'upstream_resource',
   'error',
@@ -847,6 +849,7 @@ function logDetailRows(row) {
     if (value !== '' && value != null) rows.push([label, String(value)]);
   };
   push('时间', formatDateTime(row.createdAt));
+  push('日志 ID', row.id);
   push('类型', ACCESS_KIND_LABELS[row.kind] || row.kind || '未知');
   push('目标', [row.targetName, row.slug].filter(Boolean).join(' · '));
   push('请求', [row.method, row.path].filter(Boolean).join(' '));
@@ -884,6 +887,9 @@ function logDetailRows(row) {
       '端点类型',
       ENDPOINT_TYPE_LABELS[row.detail?.endpoint_type] || row.detail?.endpoint_type || ''
     );
+    // 网关自己生成的请求 ID，与响应的 request-id / x-request-id 头一致；
+    // 只有 1.17 起写入的新日志有，老数据为空。
+    push('请求 ID', row.detail?.request_id || '');
     push('上游请求 ID', row.detail?.upstream_request_id || '');
     if (row.detail?.no_usage_from_upstream) push('用量来源', '上游未报告，本地估算');
     const error = row.detail?.error;
