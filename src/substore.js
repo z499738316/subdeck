@@ -543,11 +543,11 @@ export async function ensureAggregateCollection(
   for (const item of Array.isArray(subscriptions) ? subscriptions : []) {
     const value = String(item ?? '').trim();
     if (!value) continue;
-    if (value.includes('/')) throw new HttpError(400, '订阅名称不能包含 /');
-    if (value.length > 128) throw new HttpError(400, '订阅名称不能超过 128 个字符');
+    if (value.includes('/')) throw new HttpError(400, '代理订阅名称不能包含 /');
+    if (value.length > 128) throw new HttpError(400, '代理订阅名称不能超过 128 个字符');
     if (!names.includes(value)) names.push(value);
   }
-  if (!names.length) throw new HttpError(400, '请至少选择一个订阅');
+  if (!names.length) throw new HttpError(400, '请至少选择一个代理订阅');
 
   const signature = JSON.stringify(names);
   if (!force && aggregateCollectionSync.get(key) === signature) return key;

@@ -426,6 +426,36 @@ test.before(async () => {
           );
           return;
         }
+        if (upstreamMode === 'sse-usage-last-wins') {
+          // AI 日志 e2e 专用：两帧 message_delta 携带递增的累计 output_tokens，
+          // 验证采集器按最后一帧为准（last-wins）；message_start 带 cache 用量。
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(
+            [
+              'event: message_start',
+              'data: {"type":"message_start","message":{"id":"msg_usage","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":11,"output_tokens":0,"cache_read_input_tokens":7,"cache_creation_input_tokens":2}}}',
+              '',
+              'event: content_block_delta',
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}',
+              '',
+              'event: message_delta',
+              'data: {"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":3}}',
+              '',
+              'event: message_delta',
+              'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}',
+              '',
+              'event: message_stop',
+              'data: {"type":"message_stop"}',
+              '',
+            ].join('\n')
+          );
+          return;
+        }
+        if (upstreamMode === 'upstream-500') {
+          // AI 日志 e2e 专用：上游 5xx，验证 detail.error 三件套里的上游原始状态码。
+          sendJson(res, 500, { error: { message: 'mock upstream failure' } });
+          return;
+        }
         if (upstreamMode === 'sse-ok-cr') {
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           res.end(
@@ -703,6 +733,49 @@ test.before(async () => {
               object: 'chat.completion.chunk',
               choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }],
             })}\n\n` + 'event: message\ndata: [DONE]'
+          );
+          return;
+        }
+        if (upstreamMode === 'chat-usage-ok') {
+          // AI 日志 e2e 专用：非流式 OpenAI 成功响应带 usage。model 故意与资源
+          // 配置的 mock-model 不同，验证 upstream_model 在协议转换前采集。
+          sendJson(res, 200, {
+            id: 'chatcmpl-usage',
+            object: 'chat.completion',
+            model: 'gpt-mock-real',
+            choices: [
+              { index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' },
+            ],
+            usage: {
+              prompt_tokens: 42,
+              completion_tokens: 8,
+              prompt_tokens_details: { cached_tokens: 4 },
+            },
+          });
+          return;
+        }
+        if (upstreamMode === 'chat-sse-usage-penultimate') {
+          // AI 日志 e2e 专用：usage 出现在倒数第二帧（部分上游的行为），
+          // 验证逐帧 last-wins 采集不依赖 usage 一定在最后一帧。
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(
+            `data: ${JSON.stringify({
+              id: 'chatcmpl-usage',
+              object: 'chat.completion.chunk',
+              choices: [{ index: 0, delta: { content: 'po' }, finish_reason: null }],
+            })}\n\n` +
+              `data: ${JSON.stringify({
+                id: 'chatcmpl-usage',
+                object: 'chat.completion.chunk',
+                choices: [],
+                usage: { prompt_tokens: 10, completion_tokens: 5 },
+              })}\n\n` +
+              `data: ${JSON.stringify({
+                id: 'chatcmpl-usage',
+                object: 'chat.completion.chunk',
+                choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              })}\n\n` +
+              'data: [DONE]\n\n'
           );
           return;
         }
@@ -2205,4 +2278,771 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
   const restoredLarge = await post(largeBody);
   assert.equal(restoredLarge.response.status, 200, restoredLarge.text);
   assert.equal(requests.at(-1).body.thinking, undefined);
+});
+
+/*
+ * 设置页「模式 / 阈值」两个新字段的端到端证明，与紧急覆盖同一套路：单元层直接
+ * setSetting 写库，这里走设置页真正的路径——单字段 PUT /api/settings → updateSettings
+ * → 网关下一个请求。子进程是 AI_THINKING_MODE=off + 无阈值 env（默认 1024）起来的，
+ * 所以任何「DB 让行为偏离 off/1024」的现象都只能来自设置页保存的值，证明 DB 压过 env、
+ * 且翻动后立即生效无需重启。放在文件末尾，因为它会改全局 DB 状态；结束时清空三个键并
+ * 验证基线（小预算注入、大预算不注入）回来。
+ */
+test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，紧急覆盖与每资源策略仍压过它', async () => {
+  upstreamMode = 'ok';
+  const post = (body, slug = 'http-ai') =>
+    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body, slug });
+  const putSettings = async (patch) => {
+    // 只带要翻动的字段，不带 aiBaseUrl / aiModel / aiApiKey：设置页每个控件都应能
+    // 单独保存生效，不被同一 payload 里其他字段的校验或半编辑状态拖累。
+    const saved = await api('/api/settings', { method: 'PUT', body: patch });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+
+  const largeBody = { model: 'client-model', max_tokens: 4096, messages: [{ role: 'user', content: 'hello' }] };
+  const smallBody = { model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] };
+
+  // 起点：DB 三个键都未设置（回显空串），基线跟随 env=off + 默认阈值 1024。
+  const initial = await api('/api/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
+  assert.equal(initial.json.settings.aiThinkingMode, '');
+  assert.equal(initial.json.settings.aiThinkingMinMaxTokens, '');
+  let r = await post(largeBody);
+  assert.equal(r.response.status, 200, r.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
+  r = await post(smallBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '基线小预算应注入');
+
+  // 每资源策略资源：never / always，用来验证策略仍压过设置页的模式/阈值。
+  const mkResource = async (slug, thinkingPolicy) => {
+    const created = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: `HTTP Mock ${slug}`,
+        slug,
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}`,
+          model: 'mock-model',
+          auth: 'x-api-key',
+          allowPrivate: true,
+          apiKey: UPSTREAM_KEY,
+          thinkingPolicy,
+        },
+      },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    assert.equal(created.json.resource.ai.thinkingPolicy, thinkingPolicy);
+    const agg = await api('/api/aggregates', {
+      method: 'POST',
+      body: {
+        name: `HTTP AI ${slug}`,
+        slug: `agg-${slug}`,
+        kind: 'ai',
+        enabled: true,
+        accessToken: TOKEN,
+        config: { modelIds: [created.json.resource.id], strategy: 'first', failover: false },
+      },
+    });
+    assert.equal(agg.response.status, 201, agg.text);
+    return `agg-${slug}`;
+  };
+  const neverSlug = await mkResource('http-mock-never', 'never');
+  const alwaysSlug = await mkResource('http-mock-always', 'always');
+
+  try {
+    // 模式 passthrough：小预算也不注入（DB 压过 env=off）。
+    assert.equal((await putSettings({ aiThinkingMode: 'passthrough' })).aiThinkingMode, 'passthrough');
+    r = await post(smallBody);
+    assert.equal(r.response.status, 200, r.text);
+    assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
+
+    // 模式翻回 off：小预算重新注入（证明可来回翻、立即生效、无需重启）。
+    assert.equal((await putSettings({ aiThinkingMode: 'off' })).aiThinkingMode, 'off');
+    r = await post(smallBody);
+    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+    // 白名单外的模式被忽略，且不写坏现有设置（仍是 off，小预算仍注入）。
+    assert.equal((await putSettings({ aiThinkingMode: 'turbo' })).aiThinkingMode, 'off');
+    r = await post(smallBody);
+    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+    // 清空模式（回落 env=off），改测阈值。
+    assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
+
+    // 阈值 999999：大预算（4096 < 999999）也注入（DB 压过默认 1024）。
+    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens, '999999');
+    r = await post(largeBody);
+    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
+
+    // 非法阈值被忽略，不写坏现有设置（仍是 999999）。
+    assert.equal((await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens, '999999');
+    // 溢出安全整数的数字串同样被忽略（仍是 999999）。
+    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens, '999999');
+
+    // 阈值 0：小预算也从不注入。
+    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
+    r = await post(smallBody);
+    assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下小预算不该注入');
+    // 阈值 0 对 count_tokens 路径同样生效。
+    const ct = await gateway('/v1/messages/count_tokens', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      body: largeBody,
+    });
+    assert.equal(ct.response.status, 200, ct.text);
+    assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
+
+    // 清空阈值，改测优先级链。
+    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
+
+    // 紧急覆盖压过设置页阈值：阈值 999999 下 override=never → 大预算也不注入。
+    await putSettings({ aiThinkingMinMaxTokens: '999999' });
+    await putSettings({ aiThinkingOverride: 'never' });
+    r = await post(largeBody);
+    assert.equal(requests.at(-1).body.thinking, undefined, 'override=never 应压过 DB 阈值');
+    await putSettings({ aiThinkingOverride: 'none' });
+
+    // 每资源策略压过设置页阈值：阈值 999999（会令 auto 大预算注入）下 never 资源不注入。
+    r = await post(largeBody, neverSlug);
+    assert.equal(r.response.status, 200, r.text);
+    assert.equal(requests.at(-1).body.thinking, undefined, 'per-resource never 应压过 DB 阈值');
+    // auto 资源在同样阈值下应注入，佐证上一步的差异来自 per-resource 策略。
+    r = await post(largeBody);
+    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+    await putSettings({ aiThinkingMinMaxTokens: '' });
+
+    // 每资源策略压过设置页模式：模式 passthrough（会令 auto 不注入）下 always 资源仍注入。
+    await putSettings({ aiThinkingMode: 'passthrough' });
+    r = await post(largeBody, alwaysSlug);
+    assert.equal(r.response.status, 200, r.text);
+    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, 'per-resource always 应压过 DB passthrough');
+    // auto 资源在 passthrough 下不注入，佐证差异来自 per-resource 策略。
+    r = await post(smallBody);
+    assert.equal(requests.at(-1).body.thinking, undefined);
+  } finally {
+    await putSettings({ aiThinkingOverride: 'none', aiThinkingMode: '', aiThinkingMinMaxTokens: '' });
+  }
+
+  // 恢复现场：清空三个键后，基线阈值行为完全回来（小预算注入、大预算不注入）。
+  r = await post(smallBody);
+  assert.equal(r.response.status, 200, r.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  r = await post(largeBody);
+  assert.equal(r.response.status, 200, r.text);
+  assert.equal(requests.at(-1).body.thinking, undefined);
+});
+
+/*
+ * 1.13.0 AI 日志改造的端到端证明：网关成功/失败请求都把消耗指标写进
+ * access_logs 的新列（model/upstream_model/input_tokens/output_tokens/
+ * is_stream/first_byte_ms）与 detail JSON（request_type/cache/error 三件套），
+ * 管理端 /api/logs/access 可读取、可按模型与流式过滤，且日志任何字段都不含
+ * 上游 API Key、访问令牌或上游错误体原文（安全红线）。
+ * 放在文件末尾：会创建专用资源与聚合（路径前缀 /cc/http-ai-usage 全文件唯一），
+ * 以便在共享的 access_logs 里精确定位本测试写入的行。
+ */
+
+/** 轮询管理端访问日志，直到出现符合路径与条件的行（落库在响应 finish 后，有异步延迟）。 */
+async function findAccessRow(pathname, predicate = () => true, attempts = 20) {
+  for (let i = 0; i < attempts; i += 1) {
+    const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
+    assert.equal(listed.response.status, 200, listed.text);
+    const row = (listed.json?.items || []).find(
+      (entry) => entry.path === pathname && predicate(entry)
+    );
+    if (row) return row;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return null;
+}
+
+/** 断言日志行（含 detail 序列化后）不含任何密钥、上游地址或上游错误体原文。 */
+function assertNoSecrets(row) {
+  const dump = JSON.stringify(row);
+  assert.ok(!dump.includes(UPSTREAM_KEY), '访问日志不得含上游 API Key');
+  assert.ok(!dump.includes(TOKEN), '访问日志不得含访问令牌');
+  assert.ok(!dump.includes('sk-should-not-leak'), '访问日志不得含上游错误体原文');
+  // 上游地址（带端口的完整 baseUrl）也不得出现；只查完整串，避免误伤
+  // ip 字段里合法的客户端地址 127.0.0.1。
+  assert.ok(!dump.includes(`http://127.0.0.1:${mockPort}`), '访问日志不得含上游地址');
+}
+
+test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏密钥', async () => {
+  // 专用资源 + 聚合：路径 /cc/http-ai-usage/... 唯一，行匹配不受既有测试影响。
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock Usage',
+      slug: 'http-mock-usage',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'x-api-key',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Usage',
+      slug: 'http-ai-usage',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const messagesPath = '/cc/http-ai-usage/v1/messages';
+  const countPath = '/cc/http-ai-usage/v1/messages/count_tokens';
+  const postMessages = (extra = {}) =>
+    gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      slug: 'http-ai-usage',
+      body: {
+        model: 'client-model',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hello' }],
+        ...extra,
+      },
+    });
+
+  // ① 非流式成功：body.usage / body.model 直接落列。
+  upstreamMode = 'ok';
+  const plain = await postMessages();
+  assert.equal(plain.response.status, 200, plain.text);
+  const plainRow = await findAccessRow(messagesPath, (entry) => !entry.isStream);
+  assert.ok(plainRow, '非流式成功请求应写入带指标的访问日志');
+  assert.equal(plainRow.model, 'mock-model');
+  assert.equal(plainRow.upstreamModel, 'mock-model');
+  assert.equal(plainRow.inputTokens, 5);
+  assert.equal(plainRow.outputTokens, 1);
+  assert.equal(plainRow.isStream, false);
+  assert.ok(
+    Number.isInteger(plainRow.firstByteMs) && plainRow.firstByteMs >= 0,
+    `firstByteMs 应是非负整数，实际 ${plainRow.firstByteMs}`
+  );
+  assert.equal(plainRow.status, 200);
+  assert.equal(plainRow.detail.request_type, 'messages');
+  assert.equal(plainRow.detail.upstream_resource, 'HTTP Mock Usage');
+  assertNoSecrets(plainRow);
+
+  // ② 流式成功：message_delta 两帧累计值，最后一帧生效（last-wins）；cache 进 detail。
+  upstreamMode = 'sse-usage-last-wins';
+  const streamed = await postMessages({ stream: true });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const streamRow = await findAccessRow(messagesPath, (entry) => entry.isStream);
+  assert.ok(streamRow, '流式成功请求应写入带指标的访问日志');
+  assert.equal(streamRow.model, 'mock-model');
+  assert.equal(streamRow.upstreamModel, 'mock-model');
+  assert.equal(streamRow.inputTokens, 11);
+  assert.equal(streamRow.outputTokens, 7, 'output_tokens 应取 message_delta 最后一帧');
+  assert.equal(streamRow.isStream, true);
+  assert.ok(streamRow.firstByteMs >= 0);
+  assert.deepEqual(streamRow.detail.cache, { read_tokens: 7, creation_tokens: 2 });
+  assert.equal(streamRow.detail.request_type, 'messages');
+  assertNoSecrets(streamRow);
+
+  // ③ 查询过滤：model 精确匹配 + 只看流式。
+  const filtered = await api('/api/logs/access?kind=ai&range=24h&pageSize=50&model=mock-model&stream=1');
+  assert.equal(filtered.response.status, 200, filtered.text);
+  const streamKeys = new Set(
+    (filtered.json?.items || []).map((entry) => `${entry.path}|${entry.isStream}`)
+  );
+  assert.ok(streamKeys.has(`${messagesPath}|true`), 'stream=1 应命中流式行');
+  assert.ok(!streamKeys.has(`${messagesPath}|false`), 'stream=1 不应命中非流式行');
+  const noModel = await api('/api/logs/access?kind=ai&range=24h&pageSize=50&model=no-such-model');
+  assert.equal(noModel.response.status, 200, noModel.text);
+  assert.equal(noModel.json.items.length, 0, '不存在的模型过滤应为空');
+
+  // ④ count_tokens 成功转发：上游计数落 input_tokens 列，request_type 进 detail。
+  upstreamMode = 'ok';
+  const counted = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-usage',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(counted.response.status, 200, counted.text);
+  const countRow = await findAccessRow(countPath, (entry) => entry.inputTokens === 231);
+  assert.ok(countRow, 'count_tokens 应写入访问日志');
+  assert.equal(countRow.detail.request_type, 'count_tokens');
+  assert.equal(countRow.outputTokens, 0);
+  assert.equal(countRow.isStream, false);
+  assert.equal(countRow.model, 'mock-model');
+  assertNoSecrets(countRow);
+
+  // ⑤ count_tokens 本地估算回退：估算值不写 input_tokens 列（避免虚增总量），
+  //    只标 no_usage_from_upstream。
+  upstreamMode = 'count-invalid';
+  const fallback = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-usage',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(fallback.response.status, 200, fallback.text);
+  const fallbackRow = await findAccessRow(
+    countPath,
+    (entry) => entry.detail?.no_usage_from_upstream === true
+  );
+  assert.ok(fallbackRow, '本地估算回退也应写入访问日志');
+  assert.equal(fallbackRow.inputTokens, 0, '本地估算值不应写进 token 列');
+  assert.equal(fallbackRow.model, '');
+  assertNoSecrets(fallbackRow);
+
+  // ⑥ 上游 200 错误体 → 502：error 三件套 code=0（拿不到上游状态码）。
+  //    先测这个，后面的 500 会让资源进冷却，避免影响本请求真正打到上游。
+  upstreamMode = 'ok-error';
+  const bodyError = await postMessages();
+  assert.equal(bodyError.response.status, 502, bodyError.text);
+  const bodyRow = await findAccessRow(messagesPath, (entry) => entry.status === 502);
+  assert.ok(bodyRow, '失败请求也应写入访问日志');
+  assert.deepEqual(bodyRow.detail.error, {
+    type: 'upstream_error',
+    code: 0,
+    status_code: 502,
+  });
+  assert.equal(bodyRow.inputTokens, 0);
+  assertNoSecrets(bodyRow);
+
+  // ⑦ 上游 400：客户端参数错误原样映射 400，code 记上游原始状态码。
+  upstreamMode = 'bad-request';
+  const rejected = await postMessages();
+  assert.equal(rejected.response.status, 400, rejected.text);
+  const badRow = await findAccessRow(messagesPath, (entry) => entry.status === 400);
+  assert.ok(badRow, '上游 400 应写入访问日志');
+  assert.deepEqual(badRow.detail.error, {
+    type: 'upstream_error',
+    code: 400,
+    status_code: 400,
+  });
+  assertNoSecrets(badRow);
+
+  // ⑧ 上游 500：网关映射 502，但 code 保留上游原始 500（排障时区分错误来源）。
+  upstreamMode = 'upstream-500';
+  const failed = await postMessages();
+  assert.ok(failed.response.status >= 500, failed.text);
+  const failRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.error?.code === 500
+  );
+  assert.ok(failRow, '上游 500 应写入访问日志');
+  assert.equal(failRow.detail.error.type, 'upstream_error');
+  assert.equal(failRow.detail.error.status_code, failed.response.status);
+  assertNoSecrets(failRow);
+});
+
+test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型', async () => {
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock OpenAI Usage',
+      slug: 'http-mock-openai-usage',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'openai',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'bearer',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI OpenAI Usage',
+      slug: 'http-ai-openai-usage',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const chatPath = '/cc/http-ai-openai-usage/v1/chat/completions';
+  const postChat = (extra = {}) =>
+    gateway('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}` },
+      slug: 'http-ai-openai-usage',
+      body: {
+        model: 'client-model',
+        messages: [{ role: 'user', content: 'hello' }],
+        ...extra,
+      },
+    });
+
+  // ① 非流式：prompt/completion_tokens 映射 input/output，prompt_tokens_details
+  //    的 cached_tokens 进 detail.cache；upstream_model 取上游返回的实际模型名。
+  upstreamMode = 'chat-usage-ok';
+  const plain = await postChat();
+  assert.equal(plain.response.status, 200, plain.text);
+  const plainRow = await findAccessRow(chatPath, (entry) => !entry.isStream);
+  assert.ok(plainRow, 'OpenAI 非流式请求应写入访问日志');
+  assert.equal(plainRow.model, 'mock-model');
+  assert.equal(plainRow.upstreamModel, 'gpt-mock-real', 'upstream_model 应在协议转换前采集');
+  assert.equal(plainRow.inputTokens, 42);
+  assert.equal(plainRow.outputTokens, 8);
+  assert.equal(plainRow.detail.request_type, 'chat_completions');
+  assert.deepEqual(plainRow.detail.cache, { read_tokens: 4, creation_tokens: 0 });
+  assertNoSecrets(plainRow);
+
+  // ② 流式：usage 在倒数第二帧也能采到（逐帧 last-wins）。
+  upstreamMode = 'chat-sse-usage-penultimate';
+  const streamed = await postChat({ stream: true });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const streamRow = await findAccessRow(chatPath, (entry) => entry.isStream);
+  assert.ok(streamRow, 'OpenAI 流式请求应写入访问日志');
+  assert.equal(streamRow.inputTokens, 10);
+  assert.equal(streamRow.outputTokens, 5);
+  assert.equal(streamRow.isStream, true);
+  assert.ok(streamRow.firstByteMs >= 0);
+  assert.equal(streamRow.detail.request_type, 'chat_completions');
+  assertNoSecrets(streamRow);
+});
+
+test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传路径不注入', async () => {
+  // 专用资源 + 聚合（OpenAI 上游协议 + Anthropic 入站），路径唯一便于定位行。
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock XUsage',
+      slug: 'http-mock-xusage',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'openai',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'bearer',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI XUsage',
+      slug: 'http-ai-xusage',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const messagesPath = '/cc/http-ai-xusage/v1/messages';
+
+  // ① Anthropic 入站 → OpenAI 上游流式：主动注入 stream_options.include_usage，
+  //    否则 OpenAI 上游默认不回 usage 帧，Anthropic 客户端要求的 message_delta
+  //    usage 与日志 token 指标都采不到（1.13.0 协议审查 minor-1）。
+  upstreamMode = 'chat-sse-usage-penultimate';
+  const streamed = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-xusage',
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    },
+  });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  assert.equal(requests.at(-1).body.stream, true);
+  assert.deepEqual(
+    requests.at(-1).body.stream_options,
+    { include_usage: true },
+    '转换路径流式应注入 include_usage'
+  );
+  // usage 帧（choices:[]）被转换器内部消化：不泄漏 OpenAI 形状给 Anthropic 客户端。
+  assert.ok(!streamed.text.includes('prompt_tokens'), 'OpenAI usage 帧不得透传给客户端');
+  assert.ok(!streamed.text.includes('chat.completion.chunk'), 'OpenAI chunk 形状不得透传给客户端');
+  // 注入后 usage 真能采到：倒数第二帧的 10/5 落列。
+  const row = await findAccessRow(messagesPath, (entry) => entry.isStream);
+  assert.ok(row, '转换路径流式请求应写入访问日志');
+  assert.equal(row.inputTokens, 10, 'include_usage 注入后应采到 usage 帧');
+  assert.equal(row.outputTokens, 5);
+  assertNoSecrets(row);
+
+  // ② 非流式转换路径不注入（非流式上游本来就回 usage，不动语义）。
+  upstreamMode = 'chat-usage-ok';
+  const plain = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-xusage',
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(plain.response.status, 200, plain.text);
+  assert.equal(requests.at(-1).body.stream_options, undefined, '非流式不该注入 stream_options');
+
+  // ③ 对照组：OpenAI→OpenAI 透传是纯中继，客户端没要 include_usage 就不注入。
+  upstreamMode = 'chat-sse-usage-penultimate';
+  const passthrough = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${TOKEN}` },
+    slug: 'http-ai-openai-usage',
+    body: {
+      model: 'client-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    },
+  });
+  assert.equal(passthrough.response.status, 200, passthrough.text);
+  assert.equal(requests.at(-1).body.stream_options, undefined, '透传路径不该注入 include_usage');
+});
+
+test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误帧打标', async () => {
+  // 专用资源 + 聚合（Anthropic 透传），路径唯一便于定位行。
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock Obs',
+      slug: 'http-mock-obs',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'x-api-key',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Obs',
+      slug: 'http-ai-obs',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const messagesPath = '/cc/http-ai-obs/v1/messages';
+  const countPath = '/cc/http-ai-obs/v1/messages/count_tokens';
+  const postMessages = (extra = {}) =>
+    gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      slug: 'http-ai-obs',
+      body: {
+        model: 'client-model',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hello' }],
+        ...extra,
+      },
+    });
+
+  // ① messages 路径：client_model 记客户端原文（列 model 是映射后的
+  //    mock-model，1.13.0 协议审查 minor-3 修订）；没带 safeguards → 不写键。
+  upstreamMode = 'ok';
+  const plain = await postMessages();
+  assert.equal(plain.response.status, 200, plain.text);
+  const plainRow = await findAccessRow(
+    messagesPath,
+    (entry) => !entry.isStream && entry.status === 200 && entry.detail?.client_model === 'client-model'
+  );
+  assert.ok(plainRow, 'messages 请求应写入带 client_model 的访问日志');
+  assert.equal(plainRow.model, 'mock-model', '列 model 是映射后模型');
+  assert.equal(plainRow.detail.client_model, 'client-model');
+  assert.ok(!('has_safeguards' in plainRow.detail), '无 safeguards 时不写键（缺键即无）');
+  assertNoSecrets(plainRow);
+
+  // ② 带 safeguards 字段：只写 has_safeguards=true，内容任何字段不落库
+  //    （载荷可能含工具描述/计划摘要，属敏感正文，修订测试 c）。
+  const guarded = await postMessages({
+    safeguards: { mode: 'strict-marker', plan_summary: 'secret-plan-marker' },
+  });
+  assert.equal(guarded.response.status, 200, guarded.text);
+  const guardRow = await findAccessRow(messagesPath, (entry) => entry.detail?.has_safeguards === true);
+  assert.ok(guardRow, '带 safeguards 的请求应标记 has_safeguards=true');
+  const guardDump = JSON.stringify(guardRow);
+  assert.ok(!guardDump.includes('strict-marker'), 'safeguards 内容不得落库');
+  assert.ok(!guardDump.includes('secret-plan-marker'), 'safeguards 嵌套字段也不得落库');
+  assert.ok(!guardDump.includes('plan_summary'), 'safeguards 键名不得落库');
+  assertNoSecrets(guardRow);
+
+  // ③ 超长 model 截断到 120（修订测试 d）。
+  const longModel = 'x'.repeat(121);
+  const truncated = await postMessages({ model: longModel });
+  assert.equal(truncated.response.status, 200, truncated.text);
+  const truncRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.client_model?.length === 120
+  );
+  assert.ok(truncRow, '121 字符 model 应写入访问日志');
+  assert.equal(truncRow.detail.client_model, 'x'.repeat(120), 'client_model 应截断到 120');
+  assertNoSecrets(truncRow);
+
+  // ④ count_tokens 路径同样写 client_model。
+  const counted = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-obs',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(counted.response.status, 200, counted.text);
+  const countRow = await findAccessRow(
+    countPath,
+    (entry) => entry.detail?.client_model === 'client-model'
+  );
+  assert.ok(countRow, 'count_tokens 请求应写入带 client_model 的访问日志');
+  assert.equal(countRow.detail.request_type, 'count_tokens');
+  assert.ok(!('has_safeguards' in countRow.detail));
+  assertNoSecrets(countRow);
+
+  // ⑤ chat_completions 路径也写 client_model（复用 OpenAI 日志测试的聚合；
+  //    旧行没有该字段，predicate 不会误配）。
+  upstreamMode = 'chat-usage-ok';
+  const chat = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${TOKEN}` },
+    slug: 'http-ai-openai-usage',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(chat.response.status, 200, chat.text);
+  const chatRow = await findAccessRow(
+    '/cc/http-ai-openai-usage/v1/chat/completions',
+    (entry) => !entry.isStream && entry.detail?.client_model === 'client-model'
+  );
+  assert.ok(chatRow, 'chat_completions 请求应写入带 client_model 的访问日志');
+  assert.equal(chatRow.detail.request_type, 'chat_completions');
+  assertNoSecrets(chatRow);
+
+  // ⑥ handler 校验 400（缺 max_tokens，不 throw 也不触发 reportUsage）：
+  //    入站挂载保证失败路径也有 client_model（修订测试 a）。
+  const invalid = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-obs',
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(invalid.response.status, 400, invalid.text);
+  const invalidRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.status === 400 && entry.detail?.client_model === 'client-model'
+  );
+  assert.ok(invalidRow, 'handler 内 400 直接返回也应留下 client_model');
+  assert.equal(invalidRow.detail.error, undefined, '校验 400 不走 recordGatewayError');
+
+  // ⑦ Anthropic 透传路径中途错误帧：流正常结束不 throw，recordGatewayError 不
+  //    触发，只能靠 detail.stream_error 布尔标记（错误报文原文不落库）。
+  upstreamMode = 'sse-error-data-only-error-field';
+  const errored = await postMessages({ stream: true });
+  assert.equal(errored.response.status, 200, errored.text);
+  const errRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.isStream && entry.detail?.stream_error === true
+  );
+  assert.ok(errRow, '透传路径中途错误帧应打 detail.stream_error 标记');
+  assert.equal(errRow.detail.error, undefined, '未 throw 的中途错误不该记 error 三件套');
+  assert.equal(errRow.detail.client_model, 'client-model', '流式错误帧路径也保留入站字段');
+  assertNoSecrets(errRow);
+
+  // ⑧ 上游全候选失败（500 → throw 路径，修订测试 b）：recordGatewayError 与
+  //    入站 context 浅合并，client_model + has_safeguards 不丢。放 obs 聚合的
+  //    最后一步：500 retryable 会让资源进冷却。
+  upstreamMode = 'upstream-500';
+  const failed = await postMessages({ safeguards: { mode: 'strict-marker' } });
+  assert.ok(failed.response.status >= 500, failed.text);
+  const failRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.error?.code === 500 && entry.detail?.client_model === 'client-model'
+  );
+  assert.ok(failRow, '上游 500 throw 路径应保留 client_model');
+  assert.equal(failRow.detail.has_safeguards, true, 'throw 路径也应保留 has_safeguards');
+  assert.equal(failRow.detail.error.type, 'upstream_error');
+  assertNoSecrets(failRow);
+
+  // ⑨ OpenAI 透传路径同样打 stream_error（具名 event: error 帧）。
+  upstreamMode = 'chat-sse-error-event-only';
+  const chatErr = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${TOKEN}` },
+    slug: 'http-ai-openai-usage',
+    body: {
+      model: 'client-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    },
+  });
+  assert.equal(chatErr.response.status, 200, chatErr.text);
+  const chatErrRow = await findAccessRow(
+    '/cc/http-ai-openai-usage/v1/chat/completions',
+    (entry) => entry.isStream && entry.detail?.stream_error === true
+  );
+  assert.ok(chatErrRow, 'OpenAI 透传路径中途错误帧也应打标');
+  assertNoSecrets(chatErrRow);
+});
+
+/*
+ * 日志保留期设置的端到端证明：单元层直接 setSetting 写库，这里走设置页真正的
+ * 路径——PUT /api/settings → updateSettings → listAccessLogs/pruneLogs 读取。
+ * 会改全局 DB 状态，放最后并在 finally 里清空恢复默认。
+ */
+test('HTTP 管理端：访问日志保留天数可设置（7-365），非法值静默忽略', async () => {
+  const put = async (value) => {
+    const saved = await api('/api/settings', {
+      method: 'PUT',
+      body: { logRetentionDays: value },
+    });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+  try {
+    assert.equal((await put('30')).logRetentionDays, '30');
+    let listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=10');
+    assert.equal(listed.response.status, 200, listed.text);
+    assert.equal(listed.json.retentionDays, 30, '日志接口应回显生效保留期');
+
+    // 白名单外静默忽略，且不写坏已有设置。
+    assert.equal((await put('3')).logRetentionDays, '30', '低于下限 7 应被忽略');
+    assert.equal((await put('400')).logRetentionDays, '30', '高于上限 365 应被忽略');
+    assert.equal((await put('abc')).logRetentionDays, '30', '非数字应被忽略');
+    assert.equal((await put('30.5')).logRetentionDays, '30', '小数应被忽略');
+
+    // 边界值合法。
+    assert.equal((await put('7')).logRetentionDays, '7');
+    assert.equal((await put('365')).logRetentionDays, '365');
+
+    // 空串清除设置，回落默认 90 天。
+    assert.equal((await put('')).logRetentionDays, '');
+    listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=10');
+    assert.equal(listed.json.retentionDays, 90, '清除后应回落默认 90 天');
+  } finally {
+    await put('');
+  }
 });

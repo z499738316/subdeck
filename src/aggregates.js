@@ -436,7 +436,7 @@ export function findAggregateBySlugAndKind(slug, kind) {
 function readSubscriptionNames(value, errors) {
   if (value === undefined || value === null) return null;
   if (!Array.isArray(value)) {
-    errors.push('订阅列表格式不正确');
+    errors.push('代理订阅列表格式不正确');
     return null;
   }
   const names = [];
@@ -444,16 +444,16 @@ function readSubscriptionNames(value, errors) {
     const name = String(raw ?? '').trim();
     if (!name) continue;
     if (name.includes('/')) {
-      errors.push('订阅名称不能包含 /');
+      errors.push('代理订阅名称不能包含 /');
       continue;
     }
     if (name.length > 128) {
-      errors.push('订阅名称不能超过 128 个字符');
+      errors.push('代理订阅名称不能超过 128 个字符');
       continue;
     }
     if (!names.includes(name)) names.push(name);
   }
-  if (names.length > 100) errors.push('订阅聚合最多选择 100 条订阅');
+  if (names.length > 100) errors.push('订阅聚合最多选择 100 条代理订阅');
   return names;
 }
 
@@ -492,7 +492,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
 
   if (kind === 'substore') {
     if (subscriptions !== null) {
-      if (!subscriptions.length) errors.push('请至少选择一个订阅');
+      if (!subscriptions.length) errors.push('请至少选择一个代理订阅');
       // 新流程把订阅列表直接保存在聚合配置中，不再依赖用户维护的组合订阅。
       collection = '';
       config = { subscriptions };
@@ -502,7 +502,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       if (collection.length > 200) errors.push('组合订阅名称过长');
       config = {};
     } else {
-      errors.push('请至少选择一个订阅');
+      errors.push('请至少选择一个代理订阅');
     }
 
     const rawOptions = input.options ?? existing?.options ?? {};
@@ -737,10 +737,10 @@ async function resolveAggregateCollection(aggregate) {
     return name;
   }
   if (all.length) {
-    throw new HttpError(503, `订阅聚合「${aggregate.name}」中的订阅均已停用`);
+    throw new HttpError(503, `订阅聚合「${aggregate.name}」中的代理订阅均已停用`);
   }
   if (aggregate.collection) return aggregate.collection;
-  throw new HttpError(400, '请至少选择一个订阅');
+  throw new HttpError(400, '请至少选择一个代理订阅');
 }
 
 export async function generateAggregateConfig(aggregate) {
@@ -772,7 +772,7 @@ export async function generateAggregateConfig(aggregate) {
   lines.push('# Sub-Deck 聚合配置');
   const subscriptions = aggregateSubscriptionNames(aggregate);
   const sourceLabel = subscriptions.length
-    ? `订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`
+    ? `代理订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`
     : `组合订阅「${comment(aggregate.collection)}」`;
   lines.push(`# 节点来源：${sourceLabel}`);
   lines.push(`# 节点数量：${nodes.length}`);

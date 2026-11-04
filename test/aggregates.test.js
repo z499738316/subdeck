@@ -121,7 +121,7 @@ test('normalizeAggregateInput 校验四种聚合类型', () => {
     slug: 'sub-a',
     kind: 'substore',
   });
-  assert.match(missingSubscriptions.errors.join('\n'), /请至少选择一个订阅/);
+  assert.match(missingSubscriptions.errors.join('\n'), /请至少选择一个代理订阅/);
 
   const sub = normalizeAggregateInput({
     name: '订阅',

@@ -176,6 +176,26 @@ ensureColumn('resources', 'ai_allow_private', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_thinking_policy', "TEXT NOT NULL DEFAULT 'auto'");
 
 /*
+ * 访问日志的 AI 消耗指标列（1.13.0，参考 new-api 消费日志设计）。
+ * 全部带默认值，老数据不动：历史行 model=''、tokens=0，展示层按空值渲染。
+ * - model：映射后的生效模型（聚合下资源配置的 ai.model）；客户端原始请求的
+ *   模型名不落列，见 detail.client_model（1.13.0 协议审查更正）；
+ * - upstream_model：上游响应体里实际返回的模型名（与 model 不同时展示层追加显示）；
+ * - input_tokens / output_tokens：上游 usage 报告的 token 数（流式 message_delta last-wins）；
+ * - is_stream：本次请求是否流式（0/1）；
+ * - first_byte_ms：首个上游数据帧到请求开始的毫秒数；非流式 = 收到完整响应体的时点。
+ */
+ensureColumn('access_logs', 'model', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('access_logs', 'upstream_model', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('access_logs', 'input_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('access_logs', 'output_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('access_logs', 'is_stream', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('access_logs', 'first_byte_ms', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(
+  'CREATE INDEX IF NOT EXISTS idx_access_logs_kind_model ON access_logs(kind, model);'
+);
+
+/*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
  * 1.8 起统一放进 aggregates（kind='tvbox'）。迁移时保留名称、访问密钥、
  * 发布状态与公开 slug，并把旧缓存复制到新表后再删除旧资源。

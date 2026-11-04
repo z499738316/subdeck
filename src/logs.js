@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { resolveClientIp } from './client-ip.js';
+import { readLogRetentionDays } from './settings.js';
 
 /*
  * 访问日志 / 操作日志 / 流量统计。
@@ -9,6 +10,11 @@ import { resolveClientIp } from './client-ip.js';
  * 混进公开流量。查询串不落库，因此公开链接的 token 不会出现在日志里。
  */
 
+/*
+ * ACCESS_RETENTION_DAYS 现在是「默认」保留天数：实际清理由设置页
+ * log_retention_days（7-365，settings.js readLogRetentionDays）驱动，
+ * 未设置/非法回落 90。操作日志固定 365 天不可调。
+ */
 export const ACCESS_RETENTION_DAYS = 90;
 export const AUDIT_RETENTION_DAYS = 365;
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'];
@@ -52,6 +58,10 @@ function targetId(value) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+function nonNegInt(value) {
+  return Math.max(0, Math.round(Number(value) || 0));
+}
+
 export function recordAccessLog({
   createdAt = new Date().toISOString(),
   kind,
@@ -67,6 +77,12 @@ export function recordAccessLog({
   durationMs = 0,
   ip = '',
   userAgent = '',
+  model = '',
+  upstreamModel = '',
+  inputTokens = 0,
+  outputTokens = 0,
+  isStream = false,
+  firstByteMs = 0,
   detail = {},
 } = {}) {
   if (!kind || !targetType) return;
@@ -74,8 +90,10 @@ export function recordAccessLog({
     db.prepare(
       `INSERT INTO access_logs
         (created_at, kind, target_type, target_id, target_name, slug, variant,
-         method, path, status, bytes, duration_ms, ip, user_agent, detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         method, path, status, bytes, duration_ms, ip, user_agent,
+         model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
+         detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       createdAt,
       truncate(kind, 24),
@@ -86,11 +104,17 @@ export function recordAccessLog({
       truncate(variant, 80),
       truncate(method, 12),
       truncate(path, 500),
-      Math.max(0, Number(status) || 0),
-      Math.max(0, Math.round(Number(bytes) || 0)),
-      Math.max(0, Math.round(Number(durationMs) || 0)),
+      nonNegInt(status),
+      nonNegInt(bytes),
+      nonNegInt(durationMs),
       truncate(ip, 80),
       truncate(userAgent, 300),
+      truncate(model, 120),
+      truncate(upstreamModel, 120),
+      nonNegInt(inputTokens),
+      nonNegInt(outputTokens),
+      isStream ? 1 : 0,
+      nonNegInt(firstByteMs),
       safeDetail(detail)
     );
   } catch (err) {
@@ -201,38 +225,63 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-function localDateKey(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+/*
+ * 图表分桶使用客户端上报的时区偏移（分钟，东八区 = 480），不再依赖容器
+ * TZ / Node 进程本地时间：生产容器 TZ=UTC 时，旧实现按 UTC 分桶，而日志
+ * 列表由前端按浏览器本地时间显示，两者相差 8 小时；7d/30d 的「天」边界
+ * 也会把北京时间 0-8 点的请求归进前一天。
+ * 校验：只接受 [-1439, 1439] 的整数；缺省、'abc'、越界等一律回落 0（UTC，
+ * 向后兼容不带 tz 参数的老客户端）。
+ */
+function normalizeTzMinutes(value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < -1439 || n > 1439) return 0;
+  return n;
 }
 
-function localHourKey(date) {
-  return `${localDateKey(date)}T${pad2(date.getHours())}`;
+/** 把真实时间点平移 tz 分钟后用 UTC getter 读出的「UTC+tz 墙钟」日期键。 */
+function tzDateKey(wall) {
+  return `${wall.getUTCFullYear()}-${pad2(wall.getUTCMonth() + 1)}-${pad2(wall.getUTCDate())}`;
 }
 
-/** 统计窗口起点，与图表分桶保持同一边界。 */
-function windowStart(range, now) {
-  const start = new Date(now);
+function tzHourKey(wall) {
+  return `${tzDateKey(wall)}T${pad2(wall.getUTCHours())}`;
+}
+
+/**
+ * 统计窗口起点（返回真实 UTC 时刻）。先把 now 平移进「UTC+tz」墙钟空间做
+ * 小时/天截断，再平移回来，保证窗口边界对齐用户本地的整点/午夜。
+ */
+function windowStart(range, now, tzMinutes = 0) {
+  const tz = normalizeTzMinutes(tzMinutes);
+  const wall = new Date(now + tz * 60000);
   if (range === '24h') {
-    start.setMinutes(0, 0, 0);
-    start.setHours(start.getHours() - 23);
-    return start;
+    wall.setUTCHours(wall.getUTCHours() - 23, 0, 0, 0);
+  } else {
+    wall.setUTCHours(0, 0, 0, 0);
+    wall.setUTCDate(wall.getUTCDate() - ((range === '7d' ? 7 : 30) - 1));
   }
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - ((range === '7d' ? 7 : 30) - 1));
-  return start;
+  return new Date(wall.getTime() - tz * 60000);
 }
 
-/** 生成完整的桶列表，保证图表在无请求的时间段也有基线。 */
-export function buildBuckets(range, now = Date.now()) {
-  const start = windowStart(range, now);
+/**
+ * 生成完整的桶列表，保证图表在无请求的时间段也有基线。
+ * key/label 都是「UTC+tz」墙钟时间，与 bucketExpression 的显式偏移修饰符
+ * 必须在同一偏移下对齐——这是引用桶 Map 匹配的键，错位一格图表就全空。
+ * 偏移是客户端上报的当前固定值，对实行夏令时的时区，历史日期的墙钟可能
+ * 偏差 1 小时（中国不实行夏令时，主用户群不受影响）。
+ */
+export function buildBuckets(range, now = Date.now(), tzMinutes = 0) {
+  const tz = normalizeTzMinutes(tzMinutes);
+  const start = windowStart(range, now, tz);
+  const wallStart = start.getTime() + tz * 60000;
   const buckets = [];
   if (range === '24h') {
     for (let i = 0; i < 24; i += 1) {
-      const d = new Date(start);
-      d.setHours(start.getHours() + i);
+      const d = new Date(wallStart + i * 60 * 60 * 1000);
       buckets.push({
-        key: localHourKey(d),
-        label: `${pad2(d.getHours())}:00`,
+        key: tzHourKey(d),
+        label: `${pad2(d.getUTCHours())}:00`,
       });
     }
     return buckets;
@@ -240,27 +289,36 @@ export function buildBuckets(range, now = Date.now()) {
 
   const days = range === '7d' ? 7 : 30;
   for (let i = 0; i < days; i += 1) {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
+    const d = new Date(wallStart + i * 24 * 60 * 60 * 1000);
     buckets.push({
-      key: localDateKey(d),
-      label: `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+      key: tzDateKey(d),
+      label: `${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`,
     });
   }
   return buckets;
 }
 
-function bucketExpression(range) {
+/**
+ * SQLite 分桶表达式：用显式 '±HH:MM' 偏移修饰符替换 'localtime'，
+ * 与容器 TZ / tzdata 彻底解耦。修饰符只由 clamp 过的整数拼出（数字、
+ * 符号、冒号），不存在注入面。
+ */
+function bucketExpression(range, tzMinutes = 0) {
+  const tz = normalizeTzMinutes(tzMinutes);
+  const sign = tz < 0 ? '-' : '+';
+  const abs = Math.abs(tz);
+  const modifier = `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
   return range === '24h'
-    ? "strftime('%Y-%m-%dT%H', created_at, 'localtime')"
-    : "strftime('%Y-%m-%d', created_at, 'localtime')";
+    ? `strftime('%Y-%m-%dT%H', created_at, '${modifier}')`
+    : `strftime('%Y-%m-%d', created_at, '${modifier}')`;
 }
 
-export function getTrafficStats({ range: rawRange = '24h', now = Date.now() } = {}) {
+export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzMinutes = 0 } = {}) {
   const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
-  const buckets = buildBuckets(range, now);
+  const tz = normalizeTzMinutes(tzMinutes);
+  const buckets = buildBuckets(range, now, tz);
   // 总量与图表使用同一个窗口，避免边界上的请求只计入总量却不显示在图表里。
-  const since = windowStart(range, now).toISOString();
+  const since = windowStart(range, now, tz).toISOString();
 
   const totals = db
     .prepare(
@@ -275,7 +333,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now() } = 
     )
     .get(since);
 
-  const bucketExpr = bucketExpression(range);
+  const bucketExpr = bucketExpression(range, tz);
   const seriesRows = db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,
@@ -364,6 +422,69 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now() } = 
       bytes: Number(row.bytes) || 0,
     }));
 
+  /*
+   * AI 消耗聚合（1.13.0）：与图表同一时间窗口、同一时区口径（since 已由
+   * windowStart(range, now, tz) 算出）。count_tokens 计入 requests，并单独
+   * 给 countRequests 计数（用 path 尾段识别，detail JSON 不参与 SQL）。
+   * token SUM 排除 count_tokens 行：它是免费计数接口且被 Claude Code 高频
+   * 调用，其 input_tokens 是"被计数的输入"而非实际消耗，并入会虚增总量。
+   * first_byte_ms=0 表示未采集到（老数据或上游无响应），不计入平均值。
+   */
+  const aiTotals = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS requests,
+         COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+         COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+         COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests,
+         COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
+         COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
+         COALESCE(SUM(CASE WHEN path LIKE '%/count\\_tokens' ESCAPE '\\' THEN 1 ELSE 0 END), 0) AS count_requests
+       FROM access_logs
+       WHERE created_at >= ? AND kind = 'ai'`
+    )
+    .get(since);
+  const aiModels = db
+    .prepare(
+      `SELECT model,
+              COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+              COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
+              COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
+              COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests
+         FROM access_logs
+        WHERE created_at >= ? AND kind = 'ai'
+        GROUP BY model
+        ORDER BY requests DESC, model
+        LIMIT 12`
+    )
+    .all(since)
+    .map((row) => ({
+      model: row.model || '',
+      requests: Number(row.requests) || 0,
+      inputTokens: Number(row.input_tokens) || 0,
+      outputTokens: Number(row.output_tokens) || 0,
+      errors: Number(row.errors) || 0,
+      avgFirstByteMs: Math.round(Number(row.avg_first_byte_ms) || 0),
+      streamRequests: Number(row.stream_requests) || 0,
+    }));
+  const aiRequests = Number(aiTotals?.requests) || 0;
+  const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
+  const ai = {
+    requests: aiRequests,
+    countRequests: Number(aiTotals?.count_requests) || 0,
+    errors: Number(aiTotals?.errors) || 0,
+    tokens: {
+      input: Number(aiTotals?.input_tokens) || 0,
+      output: Number(aiTotals?.output_tokens) || 0,
+    },
+    streamRequests: aiStreamRequests,
+    streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
+    avgFirstByteMs: Math.round(Number(aiTotals?.avg_first_byte_ms) || 0),
+    models: aiModels,
+  };
+
   return {
     range,
     since,
@@ -378,6 +499,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now() } = 
     kinds,
     targets,
     variants,
+    ai,
   };
 }
 
@@ -385,7 +507,7 @@ function likePattern(q) {
   return `%${String(q).replace(/[\\%_]/g, '\\$&')}%`;
 }
 
-function accessFilters({ range, kind, status, q, now }) {
+function accessFilters({ range, kind, status, q, model, stream, now }) {
   const clauses = [];
   const params = [];
   const normalizedRange = normalizeRange(range, ACCESS_LOG_RANGES, '7d');
@@ -398,6 +520,16 @@ function accessFilters({ range, kind, status, q, now }) {
   if (normalizedKind) {
     clauses.push('kind = ?');
     params.push(normalizedKind);
+  }
+  // 模型过滤：精确匹配，只对 kind=ai 的日志有实际意义（其余类型 model=''）。
+  const normalizedModel = String(model || '').trim().slice(0, 120);
+  if (normalizedModel) {
+    clauses.push('model = ?');
+    params.push(normalizedModel);
+  }
+  // 「只看流式」开关：仅接受真值形态，其余（''、'0'、非法值）不加条件。
+  if (stream === true || stream === 1 || stream === '1') {
+    clauses.push('is_stream = 1');
   }
   if (status === 'error') clauses.push('status >= 400');
   else if (status === 'success') clauses.push('status < 400');
@@ -424,9 +556,11 @@ export function listAccessLogs({
   kind = '',
   status = 'all',
   q = '',
+  model = '',
+  stream = '',
   now = Date.now(),
 } = {}) {
-  const filters = accessFilters({ range, kind, status, q, now });
+  const filters = accessFilters({ range, kind, status, q, model, stream, now });
   const size = Math.min(100, Math.max(10, Number(pageSize) || 50));
   const total = Number(
     db.prepare(`SELECT COUNT(*) AS n FROM access_logs ${filters.where}`).get(...filters.params).n
@@ -437,7 +571,9 @@ export function listAccessLogs({
   const items = db
     .prepare(
       `SELECT id, created_at, kind, target_type, target_id, target_name, slug,
-              variant, method, path, status, bytes, duration_ms, ip, user_agent, detail
+              variant, method, path, status, bytes, duration_ms, ip, user_agent,
+              model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
+              detail
          FROM access_logs ${filters.where}
         ORDER BY created_at DESC, id DESC
         LIMIT ? OFFSET ?`
@@ -459,6 +595,13 @@ export function listAccessLogs({
       durationMs: Number(row.duration_ms) || 0,
       ip: row.ip,
       userAgent: row.user_agent,
+      // 1.13.0 AI 消耗指标列；历史行是默认值（model=''、tokens=0）。
+      model: row.model || '',
+      upstreamModel: row.upstream_model || '',
+      inputTokens: Number(row.input_tokens) || 0,
+      outputTokens: Number(row.output_tokens) || 0,
+      isStream: Number(row.is_stream) === 1,
+      firstByteMs: Number(row.first_byte_ms) || 0,
       detail: parseDetail(row.detail),
     }));
 
@@ -469,6 +612,8 @@ export function listAccessLogs({
     pageSize: size,
     totalPages,
     range: filters.range,
+    // 生效的访问日志保留天数（设置页可调 7-365），前端脚注文案用。
+    retentionDays: readLogRetentionDays(),
   };
 }
 
@@ -545,7 +690,9 @@ export function listAuditLogs({
 }
 
 export function pruneLogs(now = Date.now()) {
-  const accessCutoff = new Date(now - ACCESS_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  // 访问日志保留期可在设置页调整（7-365 天，默认 90）；操作日志固定 365 天。
+  const accessDays = readLogRetentionDays();
+  const accessCutoff = new Date(now - accessDays * 24 * 60 * 60 * 1000).toISOString();
   const auditCutoff = new Date(now - AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const access = db.prepare('DELETE FROM access_logs WHERE created_at < ?').run(accessCutoff).changes;
   const audit = db.prepare('DELETE FROM audit_logs WHERE created_at < ?').run(auditCutoff).changes;

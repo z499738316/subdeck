@@ -13,6 +13,54 @@ export const DEFAULT_AI_BASE_URL = 'https://api.openai.com/v1';
  */
 export const AI_THINKING_OVERRIDES = ['none', 'always', 'never'];
 
+/*
+ * AI 网关 thinking 的模式与预算阈值同样可以在设置页保存（settings 表
+ * ai_thinking_mode / ai_thinking_min_max_tokens），优先级：
+ * DB 设置 > 容器 env（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）> 代码默认（off / 1024）。
+ * 空串表示「未设置，跟随 env」；直读 DB、无缓存，保存后对下一个请求立即生效。
+ */
+export const AI_THINKING_MODES = ['off', 'passthrough'];
+const AI_THINKING_MIN_MAX_TOKENS_DEFAULT = 1024;
+
+/*
+ * 访问日志保留天数（settings 表 log_retention_days，1.13.0）。
+ * '' / 缺失 / 非法 = 默认 90 天；合法范围 7-365 的整数，越界静默忽略。
+ * 只影响访问日志；操作日志固定 365 天（AUDIT_RETENTION_DAYS）。
+ */
+export const LOG_RETENTION_DAYS_DEFAULT = 90;
+const LOG_RETENTION_DAYS_MIN = 7;
+const LOG_RETENTION_DAYS_MAX = 365;
+
+/** 解析保留天数：只接受 7-365 的整数字面量（允许首尾空白），其余返回 null。 */
+function parseLogRetentionDays(raw) {
+  const value = String(raw ?? '').trim();
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed)) return null;
+  if (parsed < LOG_RETENTION_DAYS_MIN || parsed > LOG_RETENTION_DAYS_MAX) return null;
+  return parsed;
+}
+
+/** DB 中保留天数的原始值；'' = 未设置（用默认 90），非法值按未设置处理。供设置页回显。 */
+export function readStoredLogRetentionDays() {
+  const value = String(getSetting('log_retention_days', '') || '').trim();
+  return parseLogRetentionDays(value) === null ? '' : value;
+}
+
+/** 生效的访问日志保留天数：DB 设置 > 默认 90。 */
+export function readLogRetentionDays() {
+  const stored = parseLogRetentionDays(getSetting('log_retention_days', ''));
+  return stored === null ? LOG_RETENTION_DAYS_DEFAULT : stored;
+}
+
+/** 解析非负整数字面量（允许首尾空白）；空值、小数、负数、超出安全整数范围返回 null。 */
+function parseThinkingThreshold(raw) {
+  const value = String(raw ?? '').trim();
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 export function getPublicBaseUrl() {
   return getSetting('public_base_url', '');
 }
@@ -21,6 +69,34 @@ export function getPublicBaseUrl() {
 export function readAiThinkingOverride() {
   const value = String(getSetting('ai_thinking_override', 'none') || '').trim();
   return AI_THINKING_OVERRIDES.includes(value) ? value : 'none';
+}
+
+/** DB 中 thinking 模式的原始值；'' = 未设置（跟随 env），非法值按未设置处理。供设置页回显。 */
+export function readStoredAiThinkingMode() {
+  const value = String(getSetting('ai_thinking_mode', '') || '').trim();
+  return AI_THINKING_MODES.includes(value) ? value : '';
+}
+
+/** DB 中 thinking 预算阈值的原始值；'' = 未设置（跟随 env），非法值按未设置处理。供设置页回显。 */
+export function readStoredAiThinkingMinMaxTokens() {
+  const value = String(getSetting('ai_thinking_min_max_tokens', '') || '').trim();
+  return parseThinkingThreshold(value) === null ? '' : value;
+}
+
+/** 生效的 thinking 模式：DB 设置 > env AI_THINKING_MODE > 'off'。 */
+export function readAiThinkingMode() {
+  const stored = readStoredAiThinkingMode();
+  if (stored) return stored;
+  const mode = String(process.env.AI_THINKING_MODE || '').trim().toLowerCase();
+  return mode === 'passthrough' ? 'passthrough' : 'off';
+}
+
+/** 生效的预算阈值：DB 设置 > env AI_THINKING_MIN_MAX_TOKENS > 默认 1024；非法值逐级回落。 */
+export function readAiThinkingMinMaxTokens() {
+  const stored = parseThinkingThreshold(getSetting('ai_thinking_min_max_tokens', ''));
+  if (stored !== null) return stored;
+  const fromEnv = parseThinkingThreshold(process.env.AI_THINKING_MIN_MAX_TOKENS);
+  return fromEnv === null ? AI_THINKING_MIN_MAX_TOKENS_DEFAULT : fromEnv;
 }
 
 export function readAiConfig() {
@@ -40,6 +116,9 @@ export function getSettingsForClient() {
     aiApiKeySet: Boolean(ai.apiKey),
     aiApiKeyMask: maskSecret(ai.apiKey),
     aiThinkingOverride: readAiThinkingOverride(),
+    aiThinkingMode: readStoredAiThinkingMode(),
+    aiThinkingMinMaxTokens: readStoredAiThinkingMinMaxTokens(),
+    logRetentionDays: readStoredLogRetentionDays(),
     publicBaseUrl: getPublicBaseUrl(),
   };
 }
@@ -67,6 +146,29 @@ export function updateSettings(input = {}) {
     // 白名单外的值直接忽略，保持现有设置不变（与其他字段的宽松风格一致）。
     if (AI_THINKING_OVERRIDES.includes(value)) {
       setSetting('ai_thinking_override', value);
+    }
+  }
+  if (typeof input.aiThinkingMode === 'string') {
+    const value = input.aiThinkingMode.trim();
+    // 空串 = 清除 DB 设置（回落 env）；白名单外的值直接忽略。
+    if (value === '' || AI_THINKING_MODES.includes(value)) {
+      setSetting('ai_thinking_mode', value);
+    }
+  }
+  if (typeof input.aiThinkingMinMaxTokens === 'string') {
+    const value = input.aiThinkingMinMaxTokens.trim();
+    // 空串 = 清除 DB 设置（回落 env/默认）；只接受非负整数字符串（'0' 合法，
+    // 语义 = 从不注入），其余（含超出安全整数范围的数字串）直接忽略。
+    if (value === '' || parseThinkingThreshold(value) !== null) {
+      setSetting('ai_thinking_min_max_tokens', value);
+    }
+  }
+  if (typeof input.logRetentionDays === 'string') {
+    const value = input.logRetentionDays.trim();
+    // 空串 = 清除 DB 设置（回落默认 90 天）；只接受 7-365 的整数字符串，
+    // 越界或非法值直接忽略，保持现有设置不变（与其他白名单字段风格一致）。
+    if (value === '' || parseLogRetentionDays(value) !== null) {
+      setSetting('log_retention_days', value);
     }
   }
   if (typeof input.aiApiKey === 'string') {

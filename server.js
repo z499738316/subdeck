@@ -120,7 +120,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -586,7 +586,16 @@ async function handleUpdateSettings(req, res) {
     targetName: '系统设置',
     detail: {
       fields: Object.keys(body).filter((key) =>
-        ['aiBaseUrl', 'aiModel', 'aiApiKey', 'publicBaseUrl', 'aiThinkingOverride'].includes(key)
+        [
+          'aiBaseUrl',
+          'aiModel',
+          'aiApiKey',
+          'publicBaseUrl',
+          'aiThinkingOverride',
+          'aiThinkingMode',
+          'aiThinkingMinMaxTokens',
+          'logRetentionDays',
+        ].includes(key)
       ),
       aiKeyChanged: typeof body.aiApiKey === 'string',
     },
@@ -929,7 +938,16 @@ async function handlePreviewSubStoreSubscription(req, res) {
 /* ------------------------------------------------------------------ */
 
 async function handleTrafficStats(req, res, { query }) {
-  sendJson(res, 200, getTrafficStats({ range: query?.get('range') || '24h' }));
+  // tz：客户端上报的时区偏移（分钟，东八区 = 480），图表按它分桶；
+  // 缺省/非法回落 0（UTC），老客户端不受影响。校验在 logs.js 内统一做。
+  sendJson(
+    res,
+    200,
+    getTrafficStats({
+      range: query?.get('range') || '24h',
+      tzMinutes: query?.get('tz'),
+    })
+  );
 }
 
 async function handleAccessLogs(req, res, { query }) {
@@ -943,6 +961,10 @@ async function handleAccessLogs(req, res, { query }) {
       kind: query?.get('kind') || '',
       status: query?.get('status') || 'all',
       q: query?.get('q') || '',
+      // 模型精确过滤（只对 kind=ai 有意义，其余类型 model='' 天然不命中）。
+      model: query?.get('model') || '',
+      // 「只看流式」开关（'1' 生效）。
+      stream: query?.get('stream') || '',
     })
   );
 }
@@ -1308,6 +1330,58 @@ const AI_CORS_HEADERS = {
   'Access-Control-Max-Age': '86400',
 };
 
+/**
+ * 网关失败请求的日志标注：detail.error 三件套（1.13.0）。
+ * type 区分错误来源；code 是上游原始状态码（拿不到为 0）；status_code 是网关
+ * 回给客户端的状态码。只记状态与分类，不记上游响应体或地址。
+ */
+function recordGatewayError(res, err) {
+  const isUpstream = err instanceof AiUpstreamError;
+  setAccessContext(res, {
+    detail: {
+      error: {
+        type: isUpstream
+          ? 'upstream_error'
+          : err instanceof HttpError
+            ? 'http_error'
+            : 'internal_error',
+        code: isUpstream ? Number(err.upstreamStatus) || 0 : 0,
+        status_code: Number(err.status) || 0,
+      },
+    },
+  });
+}
+
+/** onUsage 回调：把 ai-gateway 采集的消耗指标写进访问日志上下文。 */
+function applyAiUsage(res, usage) {
+  setAccessContext(res, {
+    model: usage.model || '',
+    upstreamModel: usage.upstreamModel || '',
+    inputTokens: usage.inputTokens || 0,
+    outputTokens: usage.outputTokens || 0,
+    isStream: Boolean(usage.isStream),
+    firstByteMs: usage.firstByteMs || 0,
+    detail: usage.detail || {},
+  });
+}
+
+/**
+ * 观测字段：客户端原始请求模型与是否携带 safeguards（1.13.0 协议审查 minor-3，
+ * 修订版）。挂在入站 body 解析成功后、调 handler 前——reportUsage 只在成功终点
+ * 触发，失败路径（throw / 中断 / handler 内 400 直接返回）会丢字段，而分类器
+ * 观测恰恰需要失败路径覆盖；入站 context 随响应生命周期落库，三条路径全覆盖。
+ * 都只进 detail 不落列：access_logs.model 存的是映射后模型，靠 client_model
+ * 才能定位分类器回退流量。消毒：截断 120，空则不写键；safeguards 只记布尔、
+ * 仅 true 时写键，内容（可能含工具描述/计划摘要）绝不落库。
+ */
+function recordGatewayRequestBody(res, body) {
+  const clientModel = typeof body?.model === 'string' ? body.model.trim().slice(0, 120) : '';
+  const detail = {};
+  if (clientModel) detail.client_model = clientModel;
+  if (body && typeof body === 'object' && body.safeguards != null) detail.has_safeguards = true;
+  setAccessContext(res, { detail });
+}
+
 async function handleAiGateway(req, res, pathname, query) {
   if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
 
@@ -1432,6 +1506,7 @@ async function handleAiGateway(req, res, pathname, query) {
       );
       return true;
     }
+    recordGatewayRequestBody(res, body);
 
     const controller = new AbortController();
     res.on('close', () => controller.abort());
@@ -1447,13 +1522,17 @@ async function handleAiGateway(req, res, pathname, query) {
             detail: {
               model: upstream.model,
               modelName: upstream.resource?.name || '',
+              // 聚合网关的 target_name 是聚合名，上游资源名另存 detail（1.13.0）。
+              upstream_resource: upstream.resource?.name || '',
               protocol: upstream.protocol,
             },
           });
         },
+        onUsage: (usage) => applyAiUsage(res, usage),
       });
     } catch (err) {
       if (controller.signal.aborted) return true;
+      recordGatewayError(res, err);
       if (err instanceof AiUpstreamError || err instanceof HttpError) {
         sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
       } else {
@@ -1484,6 +1563,7 @@ async function handleAiGateway(req, res, pathname, query) {
       );
       return true;
     }
+    recordGatewayRequestBody(res, body);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const onUpstream = (upstream) => {
@@ -1491,10 +1571,13 @@ async function handleAiGateway(req, res, pathname, query) {
         detail: {
           model: upstream.model,
           modelName: upstream.resource?.name || '',
+          // 聚合网关的 target_name 是聚合名，上游资源名另存 detail（1.13.0）。
+          upstream_resource: upstream.resource?.name || '',
           protocol: upstream.protocol,
         },
       });
     };
+    const onUsage = (usage) => applyAiUsage(res, usage);
     try {
       if (rest.endsWith('/count_tokens')) {
         await handleCountTokensRequest({
@@ -1504,6 +1587,7 @@ async function handleAiGateway(req, res, pathname, query) {
           clientHeaders: req.headers,
           signal: controller.signal,
           onUpstream,
+          onUsage,
         });
       } else {
         await handleMessagesRequest({
@@ -1513,10 +1597,12 @@ async function handleAiGateway(req, res, pathname, query) {
           clientHeaders: req.headers,
           signal: controller.signal,
           onUpstream,
+          onUsage,
         });
       }
     } catch (err) {
       if (controller.signal.aborted) return true;
+      recordGatewayError(res, err);
       if (err instanceof AiUpstreamError || err instanceof HttpError) {
         sendAnthropicError(res, err.status, err.message, AI_CORS_HEADERS);
       } else {

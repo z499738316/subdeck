@@ -6,6 +6,7 @@ import {
   formatDateTime,
   timeAgo,
   debounce,
+  mountModal,
 } from './ui.js';
 
 const ACCESS_KIND_LABELS = {
@@ -21,8 +22,9 @@ const ACCESS_KIND_OPTIONS = [
   ['subscription', '订阅链接'],
   ['rules', '代理规则'],
   ['tvbox', 'TVBox'],
-  ['raw', '通用文件'],
   ['ai', 'AI 网关'],
+  // 「通用文件」永远排最后（与资源配置页任务 D 的用户意图一致）。
+  ['raw', '通用文件'],
 ];
 
 const KIND_LABELS = {
@@ -35,7 +37,7 @@ const KIND_LABELS = {
   auth: '账号安全',
   resource: '资源',
   aggregate: '聚合配置',
-  subscription: '订阅',
+  subscription: '代理订阅',
 };
 
 const PROTOCOL_LABELS = {
@@ -62,11 +64,11 @@ const ACTION_LABELS = {
   'aggregate.delete': '删除聚合',
   'aggregate.enable': '启用聚合',
   'aggregate.disable': '停用聚合',
-  'subscription.create': '新建订阅',
-  'subscription.update': '更新订阅',
-  'subscription.delete': '删除订阅',
-  'subscription.enable': '启用订阅',
-  'subscription.disable': '停用订阅',
+  'subscription.create': '新建代理订阅',
+  'subscription.update': '更新代理订阅',
+  'subscription.delete': '删除代理订阅',
+  'subscription.enable': '启用代理订阅',
+  'subscription.disable': '停用代理订阅',
 };
 
 const DETAIL_LABELS = {
@@ -76,7 +78,7 @@ const DETAIL_LABELS = {
   sourceChanged: '来源已更换',
   aiKeyChanged: '更新 AI Key',
   copiedFrom: '复制来源',
-  subscriptions: '订阅成员',
+  subscriptions: '代理订阅成员',
   fields: '更新字段',
   usernameChanged: '修改账号',
   passwordChanged: '修改密码',
@@ -86,6 +88,25 @@ const DETAIL_LABELS = {
   model: '模型',
   modelName: '上游模型',
   protocol: '协议',
+  // 1.13.0 AI 日志改造新增的 detail 键。
+  request_type: '请求类型',
+  cache: '缓存 tokens',
+  upstream_request_id: '上游请求 ID',
+  upstream_resource: '上游资源',
+  error: '错误',
+  no_usage_from_upstream: '上游未报告用量',
+};
+
+const REQUEST_TYPE_LABELS = {
+  messages: '消息请求',
+  chat_completions: 'Chat Completions',
+  count_tokens: 'Token 计数',
+};
+
+const ERROR_TYPE_LABELS = {
+  upstream_error: '上游错误',
+  http_error: '请求错误',
+  internal_error: '网关内部错误',
 };
 
 const FIELD_LABELS = {
@@ -110,6 +131,8 @@ const view = {
   accessKind: '',
   accessStatus: 'all',
   accessQ: '',
+  accessModel: '',
+  accessStream: false,
   accessPage: 1,
   auditRange: '30d',
   auditQ: '',
@@ -118,6 +141,9 @@ const view = {
   access: null,
   audit: null,
   keys: { traffic: '', access: '', audit: '' },
+  // 模型下拉选项：来自当前窗口的流量统计（stats.ai.models），不新增 API。
+  modelOptions: [],
+  modelOptionsKey: '',
   loading: false,
   error: '',
   seq: 0,
@@ -298,6 +324,135 @@ function sourceCell(ip, userAgent) {
     </div>`;
 }
 
+function formatTokens(value) {
+  return (Number(value) || 0).toLocaleString('zh-CN');
+}
+
+/**
+ * 访问日志「摘要」列（1.13.0）：
+ * - ai 行：模型名（上游实际模型不同时追加 → 实际模型）· ↓input ↑output tokens ·
+ *   流式/非流式 · 首字耗时；失败行加错误类型徽标，count_tokens / 本地估算加标注；
+ * - subscription / rules / tvbox 行：slug + variant；
+ * - raw 行：detail 来源（有则显示）。
+ * 老数据（model=''、tokens=0、无 detail 指标）渲染 '—'，不得报错。
+ */
+function summaryCell(row) {
+  if (row.kind === 'ai') {
+    const model = row.model || row.detail?.model || '';
+    const upstream = row.upstreamModel || '';
+    const hasMetrics = Boolean(
+      model || row.inputTokens || row.outputTokens || row.firstByteMs || row.detail?.request_type
+    );
+    if (!hasMetrics) return '<span class="logs-muted">—</span>';
+    const badges = [];
+    const requestType = row.detail?.request_type;
+    if (requestType && requestType !== 'messages') {
+      badges.push(
+        `<span class="summary-badge">${escapeHtml(REQUEST_TYPE_LABELS[requestType] || requestType)}</span>`
+      );
+    }
+    badges.push(
+      `<span class="summary-badge">${row.isStream ? '流式' : '非流式'}</span>`
+    );
+    const error = row.detail?.error;
+    if (error && error.type) {
+      const code = error.status_code ? ` ${escapeHtml(String(error.status_code))}` : '';
+      badges.push(
+        `<span class="summary-badge error">${escapeHtml(ERROR_TYPE_LABELS[error.type] || error.type)}${code}</span>`
+      );
+    }
+    if (row.detail?.no_usage_from_upstream) {
+      badges.push('<span class="summary-badge">本地估算</span>');
+    }
+    const meta = [];
+    if (row.inputTokens || row.outputTokens) {
+      meta.push(`↓${formatTokens(row.inputTokens)} ↑${formatTokens(row.outputTokens)} tokens`);
+    }
+    if (row.firstByteMs > 0) meta.push(`首字 ${formatDuration(row.firstByteMs)}`);
+    const label = upstream && upstream !== model ? `${model} → ${upstream}` : model;
+    return `
+      <div class="logs-summary">
+        ${model ? `<strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong>` : ''}
+        ${meta.length ? `<small>${escapeHtml(meta.join(' · '))}</small>` : ''}
+        <span class="summary-badges">${badges.join('')}</span>
+      </div>`;
+  }
+  if (row.kind === 'raw') {
+    const source = row.detail?.source;
+    if (!source) return '<span class="logs-muted">—</span>';
+    return `<span class="logs-muted">${escapeHtml(source === 'remote' ? '第三方链接' : '手动填写')}</span>`;
+  }
+  const parts = [];
+  if (row.slug) parts.push(row.slug);
+  if (row.variant) parts.push(row.variant);
+  return parts.length
+    ? `<span class="logs-muted">${escapeHtml(parts.join(' · '))}</span>`
+    : '<span class="logs-muted">—</span>';
+}
+
+/**
+ * 统计页 AI 消耗区块（1.13.0）：调用数 / token 总量（↓输入 ↑输出分列）/
+ * 平均首字时间 / 流式占比 + 按模型明细表。窗口内没有 AI 请求时整块隐藏。
+ * avgFirstByteMs=0 表示没有采集到首字时间（老数据），渲染 '—'。
+ */
+function aiSectionHtml(ai) {
+  if (!ai || !ai.requests) return '';
+  const streamPercent = `${Math.round((Number(ai.streamRatio) || 0) * 100)}%`;
+  const tiles = `
+    <div class="logs-stats">
+      <div class="logs-stat">
+        <span class="logs-stat-label">AI 调用数</span>
+        <strong class="logs-stat-value">${formatCount(ai.requests)}</strong>
+        <small>${ai.countRequests ? `含 Token 计数 ${formatCount(ai.countRequests)} 次` : '失败 ' + formatCount(ai.errors) + ' 次'}</small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">Token 总量</span>
+        <strong class="logs-stat-value">${formatCount((ai.tokens?.input || 0) + (ai.tokens?.output || 0))}</strong>
+        <small class="ai-tokens-split"><span class="in">↓${formatCount(ai.tokens?.input)}</span><span class="out">↑${formatCount(ai.tokens?.output)}</span></small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">平均首字时间</span>
+        <strong class="logs-stat-value">${ai.avgFirstByteMs ? formatDuration(ai.avgFirstByteMs) : '—'}</strong>
+        <small>上游首个数据帧</small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">流式占比</span>
+        <strong class="logs-stat-value">${streamPercent}</strong>
+        <small>流式 ${formatCount(ai.streamRequests)} 次</small>
+      </div>
+    </div>`;
+
+  const rows = ai.models?.length
+    ? ai.models
+        .map(
+          (item) => `
+      <tr>
+        <td><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
+        <td class="num">${formatCount(item.requests)}</td>
+        <td class="num"><span class="ai-tokens-split"><span class="in">↓${formatCount(item.inputTokens)}</span><span class="out">↑${formatCount(item.outputTokens)}</span></span></td>
+        <td class="num">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
+        <td class="num logs-nowrap">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
+        <td class="num">${formatPercent(item.streamRequests, item.requests)}</td>
+      </tr>`
+        )
+        .join('')
+    : '<tr><td colspan="6" class="logs-table-empty">没有按模型的明细。</td></tr>';
+
+  return `
+    <article class="logs-card">
+      <header class="logs-card-head">
+        <div><h2>AI 消耗</h2><p>同一时间窗口内 AI 网关的调用量、token 与响应速度</p></div>
+      </header>
+      ${tiles}
+      <div class="logs-table-wrap">
+        <table class="logs-table">
+          <thead><tr><th>模型</th><th class="num">请求</th><th class="num">Tokens ↓输入 ↑输出</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
 function trafficPanel(data) {
   const totals = data.totals;
   const errorRate = formatPercent(totals.errors, totals.requests);
@@ -389,10 +544,11 @@ function trafficPanel(data) {
     <section class="logs-panel">
       <div class="logs-panel-head">
         ${rangeButtons('traffic', view.trafficRange)}
-        <span class="logs-hint">统计只包含公开订阅、规则、TVBox 与 AI 网关请求，不含工作台操作。</span>
+        <span class="logs-hint">统计只包含公开代理订阅、规则、TVBox 与 AI 网关请求，不含工作台操作。</span>
       </div>
       ${statTiles}
       ${charts}
+      ${aiSectionHtml(data.ai)}
       <div class="logs-two-col">
         <article class="logs-card">
           <header class="logs-card-head"><div><h2>调用类型</h2><p>按公开入口拆分请求量</p></div></header>
@@ -454,10 +610,11 @@ function accessPanel(data) {
     ? data.items
         .map(
           (row) => `
-      <tr>
+      <tr data-log-id="${Number(row.id) || 0}" title="点击查看完整详情">
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
         <td>${accessKindTag(row.kind)}</td>
         <td>${targetCell(row)}</td>
+        <td>${summaryCell(row)}</td>
         <td>${statusTag(row.status)}</td>
         <td class="num">${formatBytes(row.bytes)}</td>
         <td class="num logs-nowrap">${formatDuration(row.durationMs)}</td>
@@ -465,7 +622,29 @@ function accessPanel(data) {
       </tr>`
         )
         .join('')
-    : `<tr><td colspan="7" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
+    : `<tr><td colspan="8" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
+
+  // 模型下拉与「只看流式」只在类型 = AI 网关时出现，其余类型筛选不受影响。
+  // 选项来自当前窗口流量统计的 models 列表；已选中的模型即使不在
+  // 统计前 12 名也保留为选项，避免下拉回显丢失。
+  const modelChoices = [...view.modelOptions];
+  if (view.accessModel && !modelChoices.includes(view.accessModel)) {
+    modelChoices.push(view.accessModel);
+  }
+  const aiFilters =
+    view.accessKind === 'ai'
+      ? `
+        ${selectFilter(
+          'access-model',
+          [['', '全部模型'], ...modelChoices.map((model) => [model, model])],
+          view.accessModel,
+          '模型'
+        )}
+        <label class="logs-filter-check">
+          <input type="checkbox" data-filter="access-stream" ${view.accessStream ? 'checked' : ''}>
+          <span>只看流式</span>
+        </label>`
+      : '';
 
   return `
     <section class="logs-panel">
@@ -486,7 +665,7 @@ function accessPanel(data) {
           ],
           view.accessStatus,
           '状态'
-        )}
+        )}${aiFilters}
         <label class="search logs-search">
           ${icon('search', 16)}
           <input data-search="access" type="search" placeholder="搜索名称、路径或格式"
@@ -497,14 +676,14 @@ function accessPanel(data) {
         <div class="logs-table-wrap">
           <table class="logs-table access-table">
             <thead>
-              <tr><th>时间</th><th>类型</th><th>目标</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
+              <tr><th>时间</th><th>类型</th><th>目标</th><th>摘要</th><th>状态</th><th class="num">流量</th><th class="num">耗时</th><th>来源</th></tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
         </div>
         ${pagerHtml('access', data)}
       </article>
-      <p class="logs-footnote">访问日志保留 ${90} 天，查询参数不会记录，公开链接中的 token 不会进入日志。</p>
+      <p class="logs-footnote">访问日志保留 ${Number(data.retentionDays) || 90} 天（可在系统设置调整），查询参数不会记录，公开链接中的 token 不会进入日志。点击行可查看完整详情。</p>
     </section>`;
 }
 
@@ -531,6 +710,14 @@ function detailText(detail) {
       value = `#${raw}`;
     } else if (key === 'protocol') {
       value = PROTOCOL_LABELS[raw] || raw;
+    } else if (key === 'request_type') {
+      value = REQUEST_TYPE_LABELS[raw] || String(raw);
+    } else if (key === 'cache' && typeof raw === 'object') {
+      value = `读 ${formatTokens(raw.read_tokens)} · 写 ${formatTokens(raw.creation_tokens)}`;
+    } else if (key === 'error' && typeof raw === 'object') {
+      const type = ERROR_TYPE_LABELS[raw.type] || raw.type || '未知错误';
+      const upstream = raw.code ? `，上游状态 ${raw.code}` : '';
+      value = `${type}${upstream}，返回状态 ${raw.status_code || 0}`;
     } else if (key === 'enabled') {
       value = raw ? '已启用' : '已停用';
     } else if (raw === true) {
@@ -539,6 +726,13 @@ function detailText(detail) {
       value = '否';
     } else if (Array.isArray(raw)) {
       value = raw.join('、');
+    } else if (typeof raw === 'object') {
+      // 未识别的嵌套对象兜底序列化，避免渲染成 [object Object]。
+      try {
+        value = JSON.stringify(raw);
+      } catch {
+        value = String(raw);
+      }
     } else {
       value = String(raw);
     }
@@ -552,6 +746,96 @@ function actionClass(action) {
   if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
   if (action === 'auth.login' || action === 'auth.setup') return 'ok';
   return '';
+}
+
+/* ------------------------- 访问日志详情抽屉（1.13.0） ------------------------- */
+
+// 抽屉里已单列展示的 detail 键；其余键走 detailText 中文映射兜底展示。
+const DETAIL_HANDLED_KEYS = new Set([
+  'model',
+  'modelName',
+  'protocol',
+  'request_type',
+  'cache',
+  'upstream_request_id',
+  'upstream_resource',
+  'error',
+  'no_usage_from_upstream',
+]);
+
+function logDetailRows(row) {
+  const rows = [];
+  const push = (label, value) => {
+    if (value !== '' && value != null) rows.push([label, String(value)]);
+  };
+  push('时间', formatDateTime(row.createdAt));
+  push('类型', ACCESS_KIND_LABELS[row.kind] || row.kind || '未知');
+  push('目标', [row.targetName, row.slug].filter(Boolean).join(' · '));
+  push('请求', [row.method, row.path].filter(Boolean).join(' '));
+  if (row.status) push('状态', `${row.status}${row.status >= 400 ? '（失败）' : ''}`);
+  push('流量', formatBytes(row.bytes));
+  push('总耗时', formatDuration(row.durationMs));
+  if (row.kind === 'ai') {
+    // 老数据没有 AI 指标列：空值一律渲染 '—'，不报错。
+    push('首字时间', row.firstByteMs ? formatDuration(row.firstByteMs) : '—');
+    const model = row.model || row.detail?.model || '';
+    push(
+      '模型',
+      model
+        ? row.upstreamModel && row.upstreamModel !== model
+          ? `${model} → ${row.upstreamModel}`
+          : model
+        : '—'
+    );
+    push(
+      'Tokens',
+      row.inputTokens || row.outputTokens
+        ? `↓${formatTokens(row.inputTokens)} 输入 · ↑${formatTokens(row.outputTokens)} 输出`
+        : '—'
+    );
+    const cache = row.detail?.cache;
+    if (cache && (cache.read_tokens || cache.creation_tokens)) {
+      push('缓存 Tokens', `读 ${formatTokens(cache.read_tokens)} · 写 ${formatTokens(cache.creation_tokens)}`);
+    }
+    push('传输方式', row.isStream ? '流式' : '非流式');
+    const requestType = row.detail?.request_type;
+    push('请求类型', REQUEST_TYPE_LABELS[requestType] || requestType || '');
+    push('上游资源', row.detail?.upstream_resource || row.detail?.modelName || '');
+    push('协议', PROTOCOL_LABELS[row.detail?.protocol] || row.detail?.protocol || '');
+    push('上游请求 ID', row.detail?.upstream_request_id || '');
+    if (row.detail?.no_usage_from_upstream) push('用量来源', '上游未报告，本地估算');
+    const error = row.detail?.error;
+    if (error) {
+      const type = ERROR_TYPE_LABELS[error.type] || error.type || '未知错误';
+      const upstreamCode = error.code ? `，上游 ${error.code}` : '';
+      push('错误', `${type}（返回 ${error.status_code || 0}${upstreamCode}）`);
+    }
+  }
+  push('来源 IP', row.ip || '');
+  push('User-Agent', row.userAgent || '');
+  const rest = Object.fromEntries(
+    Object.entries(row.detail || {}).filter(([key]) => !DETAIL_HANDLED_KEYS.has(key))
+  );
+  push('详情', detailText(rest));
+  return rows;
+}
+
+function openLogDetail(row) {
+  mountModal({
+    title: '访问日志详情',
+    subtitle: `${ACCESS_KIND_LABELS[row.kind] || row.kind} · ${formatDateTime(row.createdAt)}`,
+    bodyHtml: `
+      <dl class="log-detail-list">
+        ${logDetailRows(row)
+          .map(
+            ([label, value]) =>
+              `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`
+          )
+          .join('')}
+      </dl>`,
+    drawer: true,
+    width: 560,
+  });
 }
 
 function auditPanel(data) {
@@ -621,7 +905,7 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
       <header class="page-head">
         <div class="page-title">
           <h1>统计与日志</h1>
-          <p>查看公开订阅、规则、TVBox 与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
+          <p>查看公开代理订阅、规则、TVBox 与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" data-refresh>
@@ -650,7 +934,7 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
   function currentKey() {
     if (view.tab === 'traffic') return view.trafficRange;
     if (view.tab === 'access') {
-      return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessPage}`;
+      return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessModel}|${view.accessStream ? 1 : 0}|${view.accessPage}`;
     }
     return `${view.auditRange}|${view.auditQ}|${view.auditPage}`;
   }
@@ -758,15 +1042,42 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
     try {
       let data;
       if (tab === 'traffic') {
-        data = await api.trafficStats({ range: view.trafficRange });
-      } else if (tab === 'access') {
-        data = await api.accessLogs({
-          range: view.accessRange,
-          kind: view.accessKind,
-          status: view.accessStatus,
-          q: view.accessQ,
-          page: view.accessPage,
+        // tz：浏览器时区偏移（分钟，东八区 = 480），服务端按它分桶，
+        // 保证图表桶标签与日志列表的本地时间列一致，不依赖容器 TZ。
+        data = await api.trafficStats({
+          range: view.trafficRange,
+          tz: -new Date().getTimezoneOffset(),
         });
+      } else if (tab === 'access') {
+        // kind=ai 时模型下拉选项取自同窗口的流量统计（stats.ai.models，
+        // 不新增 API）；统计请求失败不影响日志列表本身。90d 超出统计
+        // 范围上限，用 30d 窗口的模型列表近似。
+        const wantModels = view.accessKind === 'ai';
+        const statsRange = view.accessRange === '90d' ? '30d' : view.accessRange;
+        const modelKey = `${view.accessKind}|${statsRange}`;
+        const [logsData, statsData] = await Promise.all([
+          api.accessLogs({
+            range: view.accessRange,
+            kind: view.accessKind,
+            status: view.accessStatus,
+            q: view.accessQ,
+            model: wantModels ? view.accessModel : '',
+            stream: wantModels && view.accessStream ? '1' : '',
+            page: view.accessPage,
+          }),
+          wantModels && view.modelOptionsKey !== modelKey
+            ? api
+                .trafficStats({ range: statsRange, tz: -new Date().getTimezoneOffset() })
+                .catch(() => null)
+            : Promise.resolve(undefined),
+        ]);
+        data = logsData;
+        if (statsData?.ai?.models) {
+          view.modelOptions = statsData.ai.models.map((item) => item.model).filter(Boolean);
+          view.modelOptionsKey = modelKey;
+        } else if (!wantModels) {
+          view.modelOptionsKey = '';
+        }
         view.accessPage = Number(data.page) || 1;
       } else {
         data = await api.auditLogs({
@@ -807,6 +1118,15 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
   }, 320);
 
   page.addEventListener('click', (event) => {
+    // 点击访问日志行 → 右侧详情抽屉（1.13.0）。
+    const logRow = event.target.closest('[data-log-id]');
+    if (logRow && view.access?.items) {
+      const id = Number(logRow.dataset.logId) || 0;
+      const row = view.access.items.find((item) => Number(item.id) === id);
+      if (row) openLogDetail(row);
+      return;
+    }
+
     const tabButton = event.target.closest('[data-logs-tab]');
     if (tabButton) {
       view.tab = tabButton.dataset.logsTab;
@@ -867,6 +1187,17 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
       view.accessPage = 1;
     } else if (filter === 'access-kind') {
       view.accessKind = select.value;
+      // 模型/流式筛选只对 AI 网关有意义，切走时重置，避免隐形过滤。
+      if (select.value !== 'ai') {
+        view.accessModel = '';
+        view.accessStream = false;
+      }
+      view.accessPage = 1;
+    } else if (filter === 'access-model') {
+      view.accessModel = select.value;
+      view.accessPage = 1;
+    } else if (filter === 'access-stream') {
+      view.accessStream = Boolean(select.checked);
       view.accessPage = 1;
     } else if (filter === 'access-status') {
       view.accessStatus = select.value;

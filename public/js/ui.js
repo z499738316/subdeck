@@ -173,12 +173,14 @@ export function mountModal({
   bodyHtml = '',
   footerHtml = '',
   width = 540,
+  drawer = false,
   onMount,
   onClose,
   closeOnBackdrop = true,
 }) {
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
+  // drawer 变体：同一套 ESC / 遮罩关闭逻辑，样式改为从右侧滑出（日志详情用）。
+  overlay.className = drawer ? 'modal-overlay drawer' : 'modal-overlay';
   overlay.innerHTML = `
     <div class="modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}" style="max-width:${Number(width) || 540}px">
       <div class="modal-head">

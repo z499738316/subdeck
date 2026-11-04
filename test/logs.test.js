@@ -21,7 +21,12 @@ const {
   setAccessContext,
   trackAccess,
 } = await import('../src/logs.js');
-const { db } = await import('../src/db.js');
+const { db, setSetting } = await import('../src/db.js');
+const {
+  readLogRetentionDays,
+  readStoredLogRetentionDays,
+  updateSettings,
+} = await import('../src/settings.js');
 
 test.after(() => {
   delete process.env.TRUST_PROXY;
@@ -59,18 +64,21 @@ function accessRow(overrides = {}) {
 
 test('buildBuckets 生成完整且对齐的时间桶', () => {
   const now = new Date(2026, 2, 10, 15, 30, 0).getTime();
+  // 桶边界现在由客户端上报的 tz 决定（不再隐式依赖进程本地时区）；
+  // 显式传入本机偏移后，墙钟期望值与旧的本地时间行为完全一致。
+  const tz = -new Date(now).getTimezoneOffset();
 
-  const hours = buildBuckets('24h', now);
+  const hours = buildBuckets('24h', now, tz);
   assert.equal(hours.length, 24);
   assert.equal(hours[0].label, '16:00');
   assert.equal(hours[23].label, '15:00');
 
-  const week = buildBuckets('7d', now);
+  const week = buildBuckets('7d', now, tz);
   assert.equal(week.length, 7);
   assert.equal(week[0].label, '03-04');
   assert.equal(week[6].label, '03-10');
 
-  const month = buildBuckets('30d', now);
+  const month = buildBuckets('30d', now, tz);
   assert.equal(month.length, 30);
   assert.equal(month[29].label, '03-10');
 });
@@ -127,7 +135,7 @@ test('24 小时统计的总量与图表窗口一致', () => {
     })
   );
 
-  const stats = getTrafficStats({ range: '24h', now });
+  const stats = getTrafficStats({ range: '24h', now, tzMinutes: -new Date(now).getTimezoneOffset() });
   assert.equal(stats.range, '24h');
   assert.equal(new Date(stats.since).getTime(), first.getTime());
   assert.equal(stats.totals.requests, 4);
@@ -160,16 +168,100 @@ test('7 天与 30 天统计按本地日窗口筛选', () => {
     accessRow({ createdAt: new Date(2026, 2, 2, 12, 0, 0).toISOString(), bytes: 20 })
   );
 
-  const week = getTrafficStats({ range: '7d', now });
+  const tz = -new Date(now).getTimezoneOffset();
+  const week = getTrafficStats({ range: '7d', now, tzMinutes: tz });
   assert.equal(week.totals.requests, 1);
   assert.equal(week.totals.bytes, 10);
   assert.equal(new Date(week.since).getTime(), new Date(2026, 2, 4, 0, 0, 0).getTime());
   assert.equal(week.series.length, 7);
 
-  const month = getTrafficStats({ range: '30d', now });
+  const month = getTrafficStats({ range: '30d', now, tzMinutes: tz });
   assert.equal(month.totals.requests, 2);
   assert.equal(month.totals.bytes, 30);
   assert.equal(month.series.length, 30);
+});
+
+test('24h 分桶按客户端时区偏移：同一条数据在 tz=480 / tz=0 / tz=-330 落不同小时桶', () => {
+  resetLogs();
+  // 生产容器 TZ=UTC 时旧实现按 UTC 分桶、前端按浏览器本地时间显示，相差 8 小时。
+  const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 2026-11-05 04:00
+  recordAccessLog(accessRow({ createdAt: '2026-11-04T18:30:00.000Z', bytes: 10 }));
+
+  // tz=480（东八区）：18:30Z = 北京时间次日 02:30 → 落 02:00 桶。
+  const beijing = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
+  assert.equal(beijing.totals.requests, 1);
+  const bjBucket = beijing.series.find((point) => point.requests > 0);
+  assert.equal(bjBucket.label, '02:00');
+  assert.equal(bjBucket.bucket, '2026-11-05T02');
+
+  // tz=0（默认，向后兼容不带 tz 的老客户端）：落 18:00 桶。
+  const utc = getTrafficStats({ range: '24h', now, tzMinutes: 0 });
+  assert.equal(utc.totals.requests, 1);
+  const utcBucket = utc.series.find((point) => point.requests > 0);
+  assert.equal(utcBucket.label, '18:00');
+  assert.equal(utcBucket.bucket, '2026-11-04T18');
+
+  // 负偏移同样对齐（UTC-05:30 → 13:00 桶），验证 '±HH:MM' 修饰符两个方向都工作。
+  const minus = getTrafficStats({ range: '24h', now, tzMinutes: -330 });
+  const minusBucket = minus.series.find((point) => point.requests > 0);
+  assert.equal(minusBucket.label, '13:00');
+  assert.equal(minusBucket.bucket, '2026-11-04T13');
+
+  // 每个偏移下 SQL 分桶都必须命中 JS 生成的桶键（错位一格图表就全空）。
+  for (const stats of [beijing, utc, minus]) {
+    assert.equal(stats.series.reduce((sum, point) => sum + point.requests, 0), 1);
+  }
+});
+
+test('7d 按天分桶以客户端时区归属：北京时间 0-8 点的请求 tz=480 归今天、tz=0 归昨天', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T10:00:00.000Z'); // 北京时间 2026-11-04 18:00
+  // 北京时间 2026-11-04 04:00（凌晨 0-8 点档）= UTC 2026-11-03 20:00。
+  recordAccessLog(accessRow({ createdAt: '2026-11-03T20:00:00.000Z', bytes: 10 }));
+
+  const beijing = getTrafficStats({ range: '7d', now, tzMinutes: 480 });
+  assert.equal(beijing.totals.requests, 1);
+  const bjBucket = beijing.series.find((point) => point.requests > 0);
+  assert.equal(bjBucket.bucket, '2026-11-04', 'tz=480 下应归属北京时间当天');
+  assert.equal(bjBucket.label, '11-04');
+
+  const utc = getTrafficStats({ range: '7d', now, tzMinutes: 0 });
+  assert.equal(utc.totals.requests, 1);
+  const utcBucket = utc.series.find((point) => point.requests > 0);
+  assert.equal(utcBucket.bucket, '2026-11-03', 'tz=0 下同一请求归属 UTC 前一天');
+  assert.equal(utcBucket.label, '11-03');
+});
+
+test('非法 tz 回落 0（UTC）且不抛错', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T20:00:00.000Z');
+  recordAccessLog(accessRow({ createdAt: '2026-11-04T18:30:00.000Z', bytes: 10 }));
+  const baseline = getTrafficStats({ range: '24h', now, tzMinutes: 0 });
+  const shape = (stats) => stats.series.map((point) => [point.bucket, point.requests, point.bytes]);
+
+  for (const invalid of ['abc', 100000, -2000, null, undefined, '480.5', NaN, {}]) {
+    const stats = getTrafficStats({ range: '24h', now, tzMinutes: invalid });
+    assert.deepEqual(shape(stats), shape(baseline), `tz=${String(invalid)} 应回落 UTC`);
+  }
+  // 合法边界值不回落：±1439 分钟是有效时区偏移。
+  const edge = getTrafficStats({ range: '24h', now, tzMinutes: 1439 });
+  const edgeBucket = edge.series.find((point) => point.requests > 0);
+  assert.equal(edgeBucket.bucket, '2026-11-05T18'); // 18:30Z + 23:59 = 次日 18:29
+});
+
+test('字符串形式的合法 tz（查询参数原样透传）按整数解析', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T20:00:00.000Z');
+  recordAccessLog(accessRow({ createdAt: '2026-11-04T18:30:00.000Z', bytes: 10 }));
+  // server.js 把 query.get('tz') 的字符串原样传进来，'480' 与 ' 480 ' 都应生效。
+  const stats = getTrafficStats({ range: '24h', now, tzMinutes: '480' });
+  const bucket = stats.series.find((point) => point.requests > 0);
+  assert.equal(bucket.bucket, '2026-11-05T02');
+  const padded = getTrafficStats({ range: '24h', now, tzMinutes: ' 480 ' });
+  assert.equal(
+    padded.series.find((point) => point.requests > 0).bucket,
+    '2026-11-05T02'
+  );
 });
 
 test('访问日志筛选、搜索转义与分页', () => {
@@ -422,4 +514,241 @@ test('pruneLogs 按保留期清理访问日志与操作日志', () => {
     '保留访问'
   );
   assert.equal(db.prepare('SELECT target_name FROM audit_logs').get().target_name, '保留操作');
+});
+
+/* ------------------------- 1.13.0 AI 日志改造 ------------------------- */
+
+test('recordAccessLog 落库 AI 消耗指标列，越界值收敛、超长截断', () => {
+  resetLogs();
+  recordAccessLog(
+    accessRow({
+      kind: 'ai',
+      targetName: 'AI 聚合',
+      slug: 'ai',
+      path: '/cc/ai/v1/messages',
+      variant: '/v1/messages',
+      model: 'claude-sonnet-4-5',
+      upstreamModel: 'claude-sonnet-4-5-20260929',
+      inputTokens: 1234,
+      outputTokens: 567,
+      isStream: true,
+      firstByteMs: 890,
+      detail: { request_type: 'messages', cache: { read_tokens: 10, creation_tokens: 5 } },
+    })
+  );
+  recordAccessLog(
+    accessRow({
+      kind: 'ai',
+      targetName: 'AI 聚合',
+      slug: 'ai',
+      model: 'x'.repeat(200),
+      inputTokens: -5,
+      outputTokens: 1.6,
+      firstByteMs: -100,
+    })
+  );
+
+  const { items } = listAccessLogs({ now: Date.now() });
+  const full = items.find((item) => item.model === 'claude-sonnet-4-5');
+  assert.equal(full.upstreamModel, 'claude-sonnet-4-5-20260929');
+  assert.equal(full.inputTokens, 1234);
+  assert.equal(full.outputTokens, 567);
+  assert.equal(full.isStream, true);
+  assert.equal(full.firstByteMs, 890);
+  assert.deepEqual(full.detail.cache, { read_tokens: 10, creation_tokens: 5 });
+
+  const clamped = items.find((item) => item.model.startsWith('xxx'));
+  assert.equal(clamped.model.length, 120, 'model 超长截断到 120');
+  assert.equal(clamped.inputTokens, 0, '负数归零');
+  assert.equal(clamped.outputTokens, 2, '小数四舍五入');
+  assert.equal(clamped.firstByteMs, 0);
+  assert.equal(clamped.isStream, false);
+});
+
+test('历史行（无 AI 指标）返回默认值，列表与统计不报错', () => {
+  resetLogs();
+  const now = Date.now();
+  // 模拟 1.12.x 老数据：INSERT 不带新列，全靠列默认值。
+  db.prepare(
+    "INSERT INTO access_logs (created_at, kind, target_type, target_name, slug, path, status, bytes) VALUES (?, 'ai', 'aggregate', '旧网关', 'legacy', '/cc/legacy/v1/messages', 200, 10)"
+  ).run(new Date(now - 1000).toISOString());
+
+  const { items } = listAccessLogs({ now });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].model, '');
+  assert.equal(items[0].upstreamModel, '');
+  assert.equal(items[0].inputTokens, 0);
+  assert.equal(items[0].outputTokens, 0);
+  assert.equal(items[0].isStream, false);
+  assert.equal(items[0].firstByteMs, 0);
+
+  const stats = getTrafficStats({ range: '24h', now });
+  assert.equal(stats.ai.requests, 1);
+  assert.deepEqual(stats.ai.tokens, { input: 0, output: 0 });
+  assert.equal(stats.ai.avgFirstByteMs, 0);
+});
+
+test('listAccessLogs 支持模型精确过滤与只看流式', () => {
+  resetLogs();
+  const now = Date.now();
+  recordAccessLog(accessRow({ kind: 'ai', model: 'model-a', isStream: true, targetName: 'A1' }));
+  recordAccessLog(accessRow({ kind: 'ai', model: 'model-a', isStream: false, targetName: 'A2' }));
+  recordAccessLog(accessRow({ kind: 'ai', model: 'model-b', isStream: true, targetName: 'B1' }));
+  recordAccessLog(accessRow({ kind: 'subscription', targetName: 'S1' }));
+
+  assert.equal(listAccessLogs({ model: 'model-a', now }).total, 2);
+  assert.equal(listAccessLogs({ kind: 'ai', model: 'model-b', now }).total, 1);
+  assert.equal(listAccessLogs({ model: 'model-b', now }).items[0].targetName, 'B1');
+  // 只看流式
+  assert.equal(listAccessLogs({ kind: 'ai', stream: '1', now }).total, 2);
+  assert.equal(listAccessLogs({ model: 'model-a', stream: '1', now }).total, 1);
+  // 非法 stream 值不加过滤条件
+  assert.equal(listAccessLogs({ stream: 'yes', now }).total, 4);
+  assert.equal(listAccessLogs({ stream: '', now }).total, 4);
+  // 非 AI 类型 model='' 不会被模型过滤命中
+  assert.equal(listAccessLogs({ kind: 'subscription', model: 'model-a', now }).total, 0);
+  // 响应带生效的保留天数（脚注文案用）
+  assert.equal(listAccessLogs({ now }).retentionDays, 90);
+});
+
+test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
+  resetLogs();
+  const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 11-05 04:00
+  const base = {
+    kind: 'ai',
+    targetType: 'aggregate',
+    targetId: 7,
+    targetName: 'AI 聚合',
+    slug: 'ai',
+    variant: '/v1/messages',
+    path: '/cc/ai/v1/messages',
+  };
+  recordAccessLog(
+    accessRow({
+      ...base,
+      createdAt: '2026-11-04T18:30:00.000Z',
+      model: 'model-a',
+      upstreamModel: 'model-a-real',
+      inputTokens: 1000,
+      outputTokens: 200,
+      isStream: true,
+      firstByteMs: 500,
+      status: 200,
+    })
+  );
+  recordAccessLog(
+    accessRow({
+      ...base,
+      createdAt: '2026-11-04T19:00:00.000Z',
+      model: 'model-a',
+      inputTokens: 500,
+      outputTokens: 100,
+      isStream: false,
+      firstByteMs: 700,
+      status: 500,
+      detail: { error: { type: 'upstream_error', code: 500, status_code: 502 } },
+    })
+  );
+  recordAccessLog(
+    accessRow({
+      ...base,
+      createdAt: '2026-11-04T19:10:00.000Z',
+      model: 'model-b',
+      inputTokens: 300,
+      outputTokens: 0,
+      path: '/cc/ai/v1/messages/count_tokens',
+      detail: { request_type: 'count_tokens' },
+    })
+  );
+  recordAccessLog(
+    accessRow({ createdAt: '2026-11-04T19:20:00.000Z', kind: 'subscription', bytes: 10 })
+  );
+
+  const stats = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
+  const ai = stats.ai;
+  assert.equal(ai.requests, 3);
+  assert.equal(ai.countRequests, 1, 'count_tokens 计入 requests 并单独计数');
+  assert.equal(ai.errors, 1);
+  // count_tokens 行（input 300/output 0）不计入 tokens 口径：免费高频请求并入
+  // 会虚增总量（1.13.0 协议审查 minor-2）；requests/countRequests 照常计数。
+  assert.deepEqual(ai.tokens, { input: 1500, output: 300 });
+  assert.equal(ai.streamRequests, 1);
+  assert.ok(Math.abs(ai.streamRatio - 1 / 3) < 1e-9);
+  // first_byte_ms=0（未采集）不进平均值：(500+700)/2=600。
+  assert.equal(ai.avgFirstByteMs, 600);
+
+  assert.equal(ai.models.length, 2);
+  assert.equal(ai.models[0].model, 'model-a', '按请求数降序');
+  assert.equal(ai.models[0].requests, 2);
+  assert.equal(ai.models[0].inputTokens, 1500);
+  assert.equal(ai.models[0].outputTokens, 300);
+  assert.equal(ai.models[0].errors, 1);
+  assert.equal(ai.models[0].avgFirstByteMs, 600);
+  assert.equal(ai.models[0].streamRequests, 1);
+  assert.equal(ai.models[1].model, 'model-b');
+  assert.equal(ai.models[1].requests, 1);
+  assert.equal(ai.models[1].inputTokens, 0, 'count_tokens 行不计入模型 tokens 口径');
+  assert.equal(ai.models[1].avgFirstByteMs, 0);
+
+  // tz 分桶与 ai 聚合同窗口共存：18:30Z 在 tz=480 下落次日 02:00 桶。
+  const firstBucket = stats.series.find((point) => point.requests > 0);
+  assert.equal(firstBucket.bucket, '2026-11-05T02');
+  // 非 AI 请求不进 ai 聚合，但进总量。
+  assert.equal(stats.totals.requests, 4);
+});
+
+test('访问日志保留期跟随设置：默认 90、合法值生效、非法值静默忽略', () => {
+  resetLogs();
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  try {
+    // 默认 90 天
+    assert.equal(readLogRetentionDays(), 90);
+    assert.equal(readStoredLogRetentionDays(), '');
+
+    updateSettings({ logRetentionDays: '30' });
+    assert.equal(readLogRetentionDays(), 30);
+    assert.equal(readStoredLogRetentionDays(), '30');
+
+    // 越界 / 非法：静默忽略，保持现值
+    updateSettings({ logRetentionDays: '3' });
+    assert.equal(readStoredLogRetentionDays(), '30');
+    updateSettings({ logRetentionDays: '400' });
+    assert.equal(readStoredLogRetentionDays(), '30');
+    updateSettings({ logRetentionDays: 'abc' });
+    assert.equal(readStoredLogRetentionDays(), '30');
+    updateSettings({ logRetentionDays: '30.5' });
+    assert.equal(readStoredLogRetentionDays(), '30');
+
+    // pruneLogs 按设置保留期清理：30 天外的删、内的留
+    recordAccessLog(
+      accessRow({ createdAt: new Date(now - 31 * day).toISOString(), targetName: '过期' })
+    );
+    recordAccessLog(
+      accessRow({ createdAt: new Date(now - 29 * day).toISOString(), targetName: '保留' })
+    );
+    assert.deepEqual(pruneLogs(now), { access: 1, audit: 0 });
+    assert.equal(
+      db.prepare('SELECT target_name FROM access_logs').get().target_name,
+      '保留'
+    );
+
+    // 边界值 7 / 365 合法
+    updateSettings({ logRetentionDays: '7' });
+    assert.equal(readLogRetentionDays(), 7);
+    updateSettings({ logRetentionDays: '365' });
+    assert.equal(readLogRetentionDays(), 365);
+
+    // 空串 = 清除，回落默认 90
+    updateSettings({ logRetentionDays: '' });
+    assert.equal(readLogRetentionDays(), 90);
+    assert.equal(readStoredLogRetentionDays(), '');
+
+    // DB 里的历史脏数据：读取回落默认、回显空，不抛错
+    setSetting('log_retention_days', 'garbage');
+    assert.equal(readLogRetentionDays(), 90);
+    assert.equal(readStoredLogRetentionDays(), '');
+  } finally {
+    setSetting('log_retention_days', '');
+  }
 });

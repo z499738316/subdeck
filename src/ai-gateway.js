@@ -19,7 +19,7 @@ import {
 import { decryptSecret } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
 import { HttpError } from './errors.js';
-import { readAiThinkingOverride } from './settings.js';
+import { readAiThinkingMode, readAiThinkingMinMaxTokens, readAiThinkingOverride } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
@@ -153,15 +153,157 @@ export function resetAiGatewayState() {
   countTokensUnsupportedUntil.clear();
 }
 
+/*
+ * ------------------------------------------------------------------
+ * AI 请求指标采集（1.13.0，参考 new-api 消费日志）。
+ *
+ * 采集器随请求生命周期传递：handler 创建，流式/非流式发送函数在收到上游
+ * 数据时更新，响应写完后经 onUsage 回调写进访问日志（server.js
+ * setAccessContext）。
+ * 安全红线（测试有对应断言）：只记录模型名、token 数、耗时、流式标记等
+ * 非敏感指标；API Key、请求体、提示词/系统提示、带鉴权参数的上游 URL
+ * 一律不得进入采集器，更不能进入日志。
+ * ------------------------------------------------------------------
+ */
+function createUsageMetrics({ isStream = false, requestType = 'messages' } = {}) {
+  return {
+    startedAt: Date.now(),
+    firstByteAt: 0,
+    isStream,
+    requestType,
+    upstreamModel: '',
+    upstreamRequestId: '',
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    noUsageFromUpstream: false,
+    // 流式中途出现 error 帧（含降级输出）时置 true；只记布尔标记，
+    // 错误报文原文不落库（维持安全取舍），detail.stream_error 供日志筛查。
+    streamError: false,
+    /** 首个上游数据帧（流式）或完整响应体（非流式）到达时调用，只记第一次。 */
+    markFirstByte() {
+      if (!this.firstByteAt) this.firstByteAt = Date.now();
+    },
+    firstByteMs() {
+      return this.firstByteAt ? Math.max(0, this.firstByteAt - this.startedAt) : 0;
+    },
+    /** Anthropic usage（message_start / message_delta / 非流式 body.usage），last-wins。 */
+    captureAnthropicUsage(usage) {
+      if (!usage || typeof usage !== 'object') return;
+      if (usage.input_tokens != null) {
+        this.inputTokens = Math.max(0, Number(usage.input_tokens) || 0);
+      }
+      // message_delta 的 output_tokens 是累计值，最后一帧为准（last-wins）。
+      if (usage.output_tokens != null) {
+        this.outputTokens = Math.max(0, Number(usage.output_tokens) || 0);
+      }
+      if (usage.cache_read_input_tokens != null) {
+        this.cacheReadTokens = Math.max(0, Number(usage.cache_read_input_tokens) || 0);
+      }
+      if (usage.cache_creation_input_tokens != null) {
+        this.cacheCreationTokens = Math.max(0, Number(usage.cache_creation_input_tokens) || 0);
+      }
+    },
+    /** OpenAI usage（body.usage / 流式末帧），last-wins。 */
+    captureOpenAiUsage(usage) {
+      if (!usage || typeof usage !== 'object') return;
+      if (usage.prompt_tokens != null) {
+        this.inputTokens = Math.max(0, Number(usage.prompt_tokens) || 0);
+      }
+      if (usage.completion_tokens != null) {
+        this.outputTokens = Math.max(0, Number(usage.completion_tokens) || 0);
+      }
+      const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens;
+      if (cached != null) this.cacheReadTokens = Math.max(0, Number(cached) || 0);
+    },
+    captureUpstreamModel(value) {
+      if (typeof value === 'string' && value.trim()) this.upstreamModel = value.trim().slice(0, 120);
+    },
+  };
+}
+
+/**
+ * 从 Anthropic 原始 SSE 块里嗅探 message_start / message_delta 帧采集 usage。
+ * 透传路径不做完整解析：只对含关键字的块尝试一次 JSON.parse，失败静默跳过，
+ * 绝不因为指标采集影响转发。
+ */
+function captureAnthropicSseBlock(block, metrics) {
+  if (!metrics) return;
+  metrics.markFirstByte();
+  if (!block.includes('message_start') && !block.includes('message_delta')) return;
+  const dataLine = block
+    .split('\n')
+    .find((line) => line.startsWith('data:'));
+  if (!dataLine) return;
+  try {
+    const event = JSON.parse(dataLine.slice(5).trim());
+    if (event?.type === 'message_start') {
+      metrics.captureAnthropicUsage(event.message?.usage);
+      metrics.captureUpstreamModel(event.message?.model);
+    } else if (event?.type === 'message_delta') {
+      metrics.captureAnthropicUsage(event.usage);
+    }
+  } catch {
+    /* 指标采集失败不影响流转发 */
+  }
+}
+
+/** 从上游响应头提取请求 ID（只取头值本身，不含地址或鉴权信息）。 */
+function captureUpstreamRequestId(response, metrics) {
+  if (!metrics || typeof response?.headers?.get !== 'function') return;
+  const id =
+    response.headers.get('request-id') ||
+    response.headers.get('x-request-id') ||
+    response.headers.get('anthropic-request-id') ||
+    '';
+  if (id) metrics.upstreamRequestId = String(id).slice(0, 120);
+}
+
+/**
+ * 响应写完后把指标经 onUsage 回调上报给 server.js（setAccessContext）。
+ * detail 只放非敏感的补充字段；cache 仅在非零时写入，避免每条日志都带两个 0 键。
+ * 上报失败静默吞掉，绝不影响网关响应。
+ */
+function reportUsage(onUsage, metrics, { model = '' } = {}) {
+  if (typeof onUsage !== 'function' || !metrics) return;
+  try {
+    const detail = { request_type: metrics.requestType };
+    if (metrics.cacheReadTokens > 0 || metrics.cacheCreationTokens > 0) {
+      detail.cache = {
+        read_tokens: metrics.cacheReadTokens,
+        creation_tokens: metrics.cacheCreationTokens,
+      };
+    }
+    if (metrics.upstreamRequestId) detail.upstream_request_id = metrics.upstreamRequestId;
+    if (metrics.noUsageFromUpstream) detail.no_usage_from_upstream = true;
+    if (metrics.streamError) detail.stream_error = true;
+    onUsage({
+      model,
+      upstreamModel: metrics.upstreamModel,
+      inputTokens: metrics.inputTokens,
+      outputTokens: metrics.outputTokens,
+      isStream: metrics.isStream,
+      firstByteMs: metrics.firstByteMs(),
+      detail,
+    });
+  } catch {
+    /* 访问日志上报失败不能影响网关响应 */
+  }
+}
+
 /**
  * Anthropic 上游的 thinking 兼容策略，按优先级从高到低解析：
  *
  * 1. 全局紧急覆盖（settings 表 ai_thinking_override，运行时可翻、立即生效）：
  *    always 一律注入 {type:"disabled"}，never 一律不注入，none 不覆盖；
- * 2. 每个模型资源的 ai.thinkingPolicy：always / never / auto（默认，跟随 env）；
- * 3. env：AI_THINKING_MODE=passthrough 或 AI_THINKING_MIN_MAX_TOKENS=0 从不注入；
- * 4. 代码默认阈值 1024。
+ * 2. 每个模型资源的 ai.thinkingPolicy：always / never / auto（默认，跟随下层设置）；
+ * 3. 设置页的模式与预算阈值（settings 表 ai_thinking_mode / ai_thinking_min_max_tokens）；
+ * 4. 容器 env：AI_THINKING_MODE=passthrough 或 AI_THINKING_MIN_MAX_TOKENS=0 从不注入；
+ * 5. 代码默认（off / 阈值 1024）。
  *
+ * 3-5 层由 settings.js 的 readAiThinkingMode() / readAiThinkingMinMaxTokens() 逐级回落，
+ * 都是直读 DB / env、无缓存，保存后对下一个请求立即生效。
  * 任何一级都不覆盖客户端的显式 thinking；OpenAI 上游永不注入。
  *
  * auto（阈值）语义：客户端没有显式提供 thinking 时，只在「思考可能有害」的情况下补
@@ -169,25 +311,20 @@ export function resetAiGatewayState() {
  * thinking 块、没有正文和 tool_use）或强制工具选择（部分思考模型不接受
  * tool_choice:any/tool 与 thinking 并存）。预算足够大且是 auto/未指定工具选择时
  * 不注入，保留上游默认行为，客户端才能看到思考流。
- * 阈值由 AI_THINKING_MIN_MAX_TOKENS 控制（默认 1024）；设为 0 是显式的「从不注入」
- * 开关，消息与 count_tokens 两条路径都遵守，等价于 passthrough 的效果；
- * passthrough：完全不干预（上游不接受 disabled 时的逃生开关）。
+ * 阈值设为 0 是显式的「从不注入」开关，消息与 count_tokens 两条路径都遵守，
+ * 等价于 passthrough 的效果；passthrough：完全不干预（上游不接受 disabled 时的逃生开关）。
  */
-const THINKING_MIN_MAX_TOKENS_DEFAULT = 1024;
-
 function thinkingMode() {
-  const mode = String(process.env.AI_THINKING_MODE || '').trim().toLowerCase();
-  return mode === 'passthrough' ? 'passthrough' : 'off';
+  // DB 设置 > env AI_THINKING_MODE > 'off'；非法值在 settings.js 里逐级回落。
+  return readAiThinkingMode() === 'passthrough' ? 'passthrough' : 'off';
 }
 
 /** 低于这个 max_tokens 就补 thinking.disabled，避免思考耗光预算后返回空内容。 */
 function thinkingMinMaxTokens() {
-  const raw = String(process.env.AI_THINKING_MIN_MAX_TOKENS ?? '').trim();
-  // 只接受非负整数字面量（允许首尾空白）；空值、小数、负数、超出安全整数范围的值
-  // 一律回落默认阈值，保证解析失败时倒向「更保守地注入」而不是意外关闭注入。
-  if (!/^\d+$/.test(raw)) return THINKING_MIN_MAX_TOKENS_DEFAULT;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isSafeInteger(parsed) ? parsed : THINKING_MIN_MAX_TOKENS_DEFAULT;
+  // DB 设置 > env AI_THINKING_MIN_MAX_TOKENS > 默认 1024。只接受非负整数字面量
+  // （允许首尾空白）；空值、小数、负数、超出安全整数范围的值一律回落下一层，
+  // 保证解析失败时倒向「更保守地注入」而不是意外关闭注入。
+  return readAiThinkingMinMaxTokens();
 }
 
 function hasForcedToolChoice(body) {
@@ -207,10 +344,11 @@ function withDefaultThinkingDisabled(upstreamBody, ai, inbound, clientBody) {
     return upstreamBody;
   }
   /*
-   * 优先级从高到低：全局 DB 紧急覆盖 > 每个资源的策略 > env（passthrough / 阈值）>
-   * 代码默认阈值 1024。紧急覆盖存 settings 表、运行时可翻、立即生效，是生产环境
-   * 够不到 env 逃生开关时的保底机制。注入时返回新对象、不注入时返回原对象，
-   * 调用点用引用相等判定是否触发「去字段重试」，这里不能多做一次浅拷贝。
+   * 优先级从高到低：全局 DB 紧急覆盖 > 每个资源的策略 > 设置页的模式/阈值（DB）>
+   * env（passthrough / 阈值）> 代码默认（off / 1024）。DB 各层都存 settings 表、
+   * 运行时可翻、立即生效，是生产环境够不到 env 逃生开关时的保底机制。注入时返回
+   * 新对象、不注入时返回原对象，调用点用引用相等判定是否触发「去字段重试」，
+   * 这里不能多做一次浅拷贝。
    */
   const override = readAiThinkingOverride();
   if (override === 'always') {
@@ -224,7 +362,7 @@ function withDefaultThinkingDisabled(upstreamBody, ai, inbound, clientBody) {
     return { ...upstreamBody, thinking: { type: 'disabled' } };
   }
 
-  // auto：跟随 env（passthrough / 阈值），与既有行为一致。
+  // auto：跟随设置页/env 的模式与阈值（DB > env > 默认），与既有行为一致。
   if (thinkingMode() === 'passthrough') return upstreamBody;
   const minMaxTokens = thinkingMinMaxTokens();
   // 阈值 0 是「从不注入」：count_tokens 也必须遵守。否则对拒绝 thinking.disabled 的
@@ -694,6 +832,16 @@ export async function requestWithFailover(aggregate, {
       upstreamBody = ai.protocol === 'openai'
         ? anthropicToOpenAiRequest(body, ai.model)
         : { ...body, model: ai.model };
+      // Anthropic 入站 → OpenAI 上游的流式转换路径主动补 include_usage（1.13.0
+      // 协议审查 minor-1）：Anthropic 客户端协议要求 message_delta 带 usage，
+      // 而 OpenAI 上游默认流式不回 usage 帧，不请求就永远采不到 token 指标。
+      // OpenAI→OpenAI 透传路径不注入：纯中继，include_usage 只由客户端驱动。
+      if (stream && ai.protocol === 'openai') {
+        upstreamBody.stream_options = {
+          ...(upstreamBody.stream_options || {}),
+          include_usage: true,
+        };
+      }
     }
     const bodyBeforeThinking = upstreamBody;
     upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body);
@@ -1218,11 +1366,12 @@ function upstreamPayloadError(data, secrets = [], redactValues = []) {
   });
 }
 
-async function streamAnthropicUpstream(response, res, { signal, redactValues = [], secrets = [] } = {}) {
+async function streamAnthropicUpstream(response, res, { signal, redactValues = [], secrets = [], metrics = null } = {}) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     // 上游忽略了 stream=true，返回了普通 JSON：合成 SSE。
     const text = await readResponseText(response);
+    metrics?.markFirstByte();
     let message;
     try {
       message = JSON.parse(text);
@@ -1232,6 +1381,8 @@ async function streamAnthropicUpstream(response, res, { signal, redactValues = [
     if (isNonStreamErrorPayload(message)) {
       throw upstreamPayloadError(message, secrets, redactValues);
     }
+    metrics?.captureAnthropicUsage(message?.usage);
+    metrics?.captureUpstreamModel(message?.model);
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, anthropicMessageToSse(message));
     res.end();
@@ -1250,8 +1401,15 @@ async function streamAnthropicUpstream(response, res, { signal, redactValues = [
   }
   try {
     for await (const block of readSseRawBlocks(response.body)) {
+      captureAnthropicSseBlock(block, metrics);
       if (signal?.aborted || res.destroyed) break;
       const safe = sanitizeSseErrorBlock(block, redactValues, secrets);
+      // 中途错误帧打标（detail.stream_error，只记布尔不记报文）：sanitize 降级
+      // 错误的输出必带 `event: error` 行；正常块的未知行剔除/注释脱敏改写不带，
+      // 不会误标。
+      if (safe && metrics && /^event:[ \t]*error[ \t]*$/im.test(safe)) {
+        metrics.streamError = true;
+      }
       const out = safe || `${block}\n\n`;
       if (!(await writeWithBackpressure(res, out))) break;
     }
@@ -1268,10 +1426,11 @@ async function streamAnthropicUpstream(response, res, { signal, redactValues = [
   }
 }
 
-async function streamOpenAiUpstream(response, res, { model, requestId, inputTokens, signal, redactValues = [], secrets = [] } = {}) {
+async function streamOpenAiUpstream(response, res, { model, requestId, inputTokens, signal, redactValues = [], secrets = [], metrics = null } = {}) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     const text = await readResponseText(response);
+    metrics?.markFirstByte();
     let data;
     try {
       data = JSON.parse(text);
@@ -1281,6 +1440,8 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
     if (isNonStreamErrorPayload(data)) {
       throw upstreamPayloadError(data, secrets, redactValues);
     }
+    metrics?.captureOpenAiUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
     const message = openAiResponseToAnthropic(data, { model });
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, anthropicMessageToSse(message));
@@ -1306,6 +1467,7 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
       },
     })) {
       sawFrame = true;
+      metrics?.markFirstByte();
       if (signal?.aborted || res.destroyed) break;
       let chunk;
       try {
@@ -1316,6 +1478,7 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
         // 非 JSON 或空 data 的 `event: error` 不能静默丢弃，否则客户端会把中断当成正常结束。
         // 非空的非 JSON data（包括具名非 error 事件）同样无法转换，必须降级为通用错误。
         if (frame.event.toLowerCase() === 'error' || frame.data) {
+          if (metrics) metrics.streamError = true;
           await writeWithBackpressure(res, converter.error('上游流式响应中断'));
           break;
         }
@@ -1323,6 +1486,21 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
       }
       // 不论错误字段是什么形状，都先经过白名单重建；普通 chunk 原样返回。
       chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets, frame.event);
+      if (metrics) {
+        // 中途错误帧打标：sanitize 后错误统一为有意义的 error 字段形状；
+        // 具名 error 事件帧即使 error 被重建成空对象也按错误计。占位
+        // error:null/{code:0} 的正常 chunk 不会被 hasMeaningfulUpstreamError 命中。
+        if (
+          frame.event.toLowerCase() === 'error' ||
+          hasMeaningfulUpstreamError(chunk?.error) ||
+          (typeof chunk?.error === 'string' && chunk.error.trim() !== '')
+        ) {
+          metrics.streamError = true;
+        }
+        // usage 通常在末帧，部分上游放倒数第二帧：逐帧 last-wins 采集天然覆盖两种。
+        metrics.captureOpenAiUsage(chunk?.usage);
+        metrics.captureUpstreamModel(chunk?.model);
+      }
       const out = converter.pushChunk(chunk);
       if (out && !(await writeWithBackpressure(res, out))) break;
       if (converter.finished) break;
@@ -1348,11 +1526,12 @@ async function streamOpenAiUpstream(response, res, { model, requestId, inputToke
 async function streamOpenAiPassthrough(
   response,
   res,
-  { signal, redactValues = [], secrets = [], includeUsage = false } = {}
+  { signal, redactValues = [], secrets = [], includeUsage = false, metrics = null } = {}
 ) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     const text = await readResponseText(response);
+    metrics?.markFirstByte();
     let data;
     try {
       data = JSON.parse(text);
@@ -1362,6 +1541,8 @@ async function streamOpenAiPassthrough(
     if (isNonStreamErrorPayload(data)) {
       throw upstreamPayloadError(data, secrets, redactValues);
     }
+    metrics?.captureOpenAiUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, openAiCompletionToSse(data, { includeUsage }));
     res.end();
@@ -1384,6 +1565,7 @@ async function streamOpenAiPassthrough(
       },
     })) {
       sawFrame = true;
+      metrics?.markFirstByte();
       if (signal?.aborted || res.destroyed) break;
       let chunk;
       try {
@@ -1394,6 +1576,7 @@ async function streamOpenAiPassthrough(
         // 空 data 的 `event: error` 要转成错误帧；非空非 JSON data 无法安全透传，
         // 也不能静默丢弃，否则客户端会把截断流当成正常结束。
         if (frame.event.toLowerCase() === 'error' || frame.data) {
+          if (metrics) metrics.streamError = true;
           await writeWithBackpressure(res, `data: ${JSON.stringify({
             error: { message: '上游流式响应中断', type: 'api_error' },
           })}\n\n`);
@@ -1403,6 +1586,19 @@ async function streamOpenAiPassthrough(
       }
       // 透传路径也不能信任未识别的错误形状，统一先剥离未知字段。
       chunk = sanitizeOpenAiErrorChunk(chunk, redactValues, secrets, frame.event);
+      if (metrics) {
+        // 中途错误帧打标（判定与转换路径一致）；正常 chunk 的占位 error 不命中。
+        if (
+          frame.event.toLowerCase() === 'error' ||
+          hasMeaningfulUpstreamError(chunk?.error) ||
+          (typeof chunk?.error === 'string' && chunk.error.trim() !== '')
+        ) {
+          metrics.streamError = true;
+        }
+        // include_usage 时 usage 在末帧（部分上游在倒数第二帧），逐帧 last-wins。
+        metrics.captureOpenAiUsage(chunk?.usage);
+        metrics.captureUpstreamModel(chunk?.model);
+      }
       if (!(await writeWithBackpressure(res, `data: ${JSON.stringify(chunk)}\n\n`))) break;
     }
     if (!signal?.aborted && !res.destroyed) {
@@ -1436,11 +1632,13 @@ async function streamAnthropicToOpenAi(
     signal,
     redactValues = [],
     secrets = [],
+    metrics = null,
   } = {}
 ) {
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('text/event-stream')) {
     const text = await readResponseText(response);
+    metrics?.markFirstByte();
     let message;
     try {
       message = JSON.parse(text);
@@ -1450,6 +1648,8 @@ async function streamAnthropicToOpenAi(
     if (isNonStreamErrorPayload(message)) {
       throw upstreamPayloadError(message, secrets, redactValues);
     }
+    metrics?.captureAnthropicUsage(message?.usage);
+    metrics?.captureUpstreamModel(message?.model);
     const data = anthropicResponseToOpenAi(message, { model });
     res.writeHead(200, SSE_HEADERS);
     await writeWithBackpressure(res, openAiCompletionToSse(data, { includeUsage }));
@@ -1475,6 +1675,7 @@ async function streamAnthropicToOpenAi(
       },
     })) {
       sawFrame = true;
+      metrics?.markFirstByte();
       if (signal?.aborted || res.destroyed) break;
       let event;
       let parsed = true;
@@ -1489,6 +1690,7 @@ async function streamAnthropicToOpenAi(
         // 空 data 的 `event: error` 不能静默跳过；非空非 JSON data 无法转换，
         // 同样降级为通用错误，避免客户端把截断流当成空成功。
         if (frame.event.toLowerCase() === 'error' || frame.data) {
+          if (metrics) metrics.streamError = true;
           await writeWithBackpressure(res, converter.error('上游流式响应中断'));
           break;
         }
@@ -1512,6 +1714,8 @@ async function streamAnthropicToOpenAi(
       const unknownDataOnly =
         !frame.event && (!plainEvent || typeof event.type !== 'string');
       if (isErrorFrame || !plainEvent || unknownDataOnly) {
+        // 中途错误帧/无法转换帧的降级输出，打标进日志 detail（只记布尔）。
+        if (metrics) metrics.streamError = true;
         const error = event?.error;
         let raw = '';
         if (typeof event === 'string') raw = event;
@@ -1524,6 +1728,16 @@ async function streamAnthropicToOpenAi(
         const safe = sanitizeErrorText(raw, secrets, redactValues) || STREAM_ERROR_MESSAGE;
         await writeWithBackpressure(res, converter.error(safe));
         break;
+      }
+      if (metrics) {
+        // message_start 带 input/cache tokens 与实际模型名；message_delta 的
+        // output_tokens 是累计值，last-wins。
+        if (event?.type === 'message_start') {
+          metrics.captureAnthropicUsage(event.message?.usage);
+          metrics.captureUpstreamModel(event.message?.model);
+        } else if (event?.type === 'message_delta') {
+          metrics.captureAnthropicUsage(event.usage);
+        }
       }
       const out = converter.pushEvent(event);
       if (out && !(await writeWithBackpressure(res, out))) break;
@@ -1551,9 +1765,11 @@ async function sendOpenAiNonStreaming(
   response,
   resource,
   res,
-  { model, redactValues = [], secrets = [] } = {}
+  { model, redactValues = [], secrets = [], metrics = null } = {}
 ) {
   const text = await readResponseText(response);
+  // 非流式的「首字时间」= 收到完整响应体的时点（见 db.js first_byte_ms 注释）。
+  metrics?.markFirstByte();
   let data;
   try {
     data = JSON.parse(text);
@@ -1564,7 +1780,13 @@ async function sendOpenAiNonStreaming(
     throw upstreamPayloadError(data, secrets, redactValues);
   }
   if (resource.ai.protocol === 'anthropic') {
+    // 转换会覆写 model 字段，实际模型名必须在转换前采集。
+    metrics?.captureAnthropicUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
     data = anthropicResponseToOpenAi(data, { model });
+  } else {
+    metrics?.captureOpenAiUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -1577,8 +1799,11 @@ async function sendNonStreaming(response, resource, res, {
   model,
   redactValues = [],
   secrets = [],
+  metrics = null,
 } = {}) {
   const text = await readResponseText(response);
+  // 非流式的「首字时间」= 收到完整响应体的时点（见 db.js first_byte_ms 注释）。
+  metrics?.markFirstByte();
   let data;
   try {
     data = JSON.parse(text);
@@ -1589,7 +1814,13 @@ async function sendNonStreaming(response, resource, res, {
     throw upstreamPayloadError(data, secrets, redactValues);
   }
   if (resource.ai.protocol === 'openai') {
+    // 转换会覆写 model 字段，实际模型名必须在转换前采集。
+    metrics?.captureOpenAiUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
     data = openAiResponseToAnthropic(data, { model });
+  } else {
+    metrics?.captureAnthropicUsage(data?.usage);
+    metrics?.captureUpstreamModel(data?.model);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -1609,6 +1840,7 @@ export async function handleMessagesRequest({
   clientHeaders = {},
   signal,
   onUpstream,
+  onUsage,
 }) {
   const validationError = validateAnthropicMessagesBody(body);
   if (validationError) {
@@ -1616,6 +1848,7 @@ export async function handleMessagesRequest({
     return;
   }
   const stream = body.stream === true;
+  const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
   const { response, resource, apiKey } = await requestWithFailover(aggregate, {
     body,
     stream,
@@ -1623,6 +1856,7 @@ export async function handleMessagesRequest({
     signal,
     onUpstream,
   });
+  captureUpstreamRequestId(response, metrics);
   const redactValues = upstreamRedactValues(
     resource.ai,
     buildAiEndpoint(resource.ai.baseUrl, resource.ai.protocol, 'messages')
@@ -1637,10 +1871,12 @@ export async function handleMessagesRequest({
         signal,
         redactValues,
         secrets,
+        metrics,
       });
     } else {
-      await streamAnthropicUpstream(response, res, { signal, redactValues, secrets });
+      await streamAnthropicUpstream(response, res, { signal, redactValues, secrets, metrics });
     }
+    reportUsage(onUsage, metrics, { model: resource.ai.model });
     return;
   }
 
@@ -1648,7 +1884,9 @@ export async function handleMessagesRequest({
     model: resource.ai.model,
     redactValues,
     secrets,
+    metrics,
   });
+  reportUsage(onUsage, metrics, { model: resource.ai.model });
 }
 
 /**
@@ -1662,6 +1900,7 @@ export async function handleChatCompletionsRequest({
   clientHeaders = {},
   signal,
   onUpstream,
+  onUsage,
 }) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length) {
     sendOpenAiError(res, 400, '请求体必须包含非空的 messages 数组');
@@ -1669,6 +1908,8 @@ export async function handleChatCompletionsRequest({
   }
   const stream = body.stream === true;
   const requestedModel = typeof body.model === 'string' ? body.model : '';
+  // request_type 用 'chat_completions' 标识 OpenAI 入站（路径尾段 completions 单独看有歧义）。
+  const metrics = createUsageMetrics({ isStream: stream, requestType: 'chat_completions' });
   const { response, resource, apiKey } = await requestWithFailover(aggregate, {
     body,
     stream,
@@ -1677,6 +1918,7 @@ export async function handleChatCompletionsRequest({
     inbound: 'openai',
     onUpstream,
   });
+  captureUpstreamRequestId(response, metrics);
   const ai = resource.ai;
   const model = ai.model || requestedModel;
   const redactValues = upstreamRedactValues(
@@ -1693,6 +1935,7 @@ export async function handleChatCompletionsRequest({
         redactValues,
         secrets,
         includeUsage,
+        metrics,
       });
     } else {
       await streamAnthropicToOpenAi(response, res, {
@@ -1702,8 +1945,10 @@ export async function handleChatCompletionsRequest({
         signal,
         redactValues,
         secrets,
+        metrics,
       });
     }
+    reportUsage(onUsage, metrics, { model });
     return;
   }
 
@@ -1711,7 +1956,9 @@ export async function handleChatCompletionsRequest({
     model,
     redactValues,
     secrets,
+    metrics,
   });
+  reportUsage(onUsage, metrics, { model });
 }
 
 function markCountTokensUnsupported(resourceId) {
@@ -1756,12 +2003,14 @@ export async function handleCountTokensRequest({
   clientHeaders = {},
   signal,
   onUpstream,
+  onUsage,
 }) {
   const validationError = validateAnthropicMessagesBody(body, { requireMaxTokens: false });
   if (validationError) {
     sendAnthropicError(res, 400, validationError);
     return;
   }
+  const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
 
   let candidates = [];
   try {
@@ -1815,6 +2064,8 @@ export async function handleCountTokensRequest({
       const text = await readResponseText(response, undefined, {
         timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
       });
+      metrics.markFirstByte();
+      captureUpstreamRequestId(response, metrics);
       let data;
       try {
         data = JSON.parse(text);
@@ -1834,6 +2085,8 @@ export async function handleCountTokensRequest({
           /* 访问日志失败不能影响网关响应 */
         }
       }
+      metrics.inputTokens = inputTokens;
+      reportUsage(onUsage, metrics, { model: ai.model });
       sendCountTokensResult(res, inputTokens);
       return;
     } catch (err) {
@@ -1851,6 +2104,10 @@ export async function handleCountTokensRequest({
     }
   }
 
+  // 无可用上游或全部失败：回退本地估算。估算值不写 input_tokens 列
+  // （避免虚增 token 总量），只标 no_usage_from_upstream=true。
+  metrics.noUsageFromUpstream = true;
+  reportUsage(onUsage, metrics, { model: '' });
   sendCountTokensResult(res, estimateAnthropicTokens(body));
 }
 

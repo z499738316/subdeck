@@ -198,7 +198,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.12.0';
+let version = '1.13.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -354,7 +354,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.12.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.13.0' };
   }
   version = state.me.version || version;
 
@@ -664,7 +664,7 @@ function countByFilter(key) {
   return state.resources.filter((r) => r.kind === key).length;
 }
 
-/* 订阅和资源配置共用页面，进入页面时按需从订阅引擎加载一次。 */
+/* 代理订阅和资源配置共用页面，进入页面时按需从订阅引擎加载一次。 */
 async function loadSubstoreLists(force = false) {
   if (state.substoreLoaded && !force) return;
   if (substoreLoadPromise) return substoreLoadPromise;
@@ -735,7 +735,7 @@ function shellHtml(route) {
         <nav class="nav" aria-label="主导航">
           <button type="button" class="nav-item ${onResources ? 'active' : ''}" data-resources-nav>
             <span class="nav-icon">${icon('layers', 20)}</span>
-            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 订阅</small></span>
+            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 代理订阅</small></span>
             <em id="nav-resource-count">${resourceCount}</em>
           </button>
           <button type="button" class="nav-item ${onAggregates ? 'active' : ''}" data-aggregates-nav>
@@ -928,9 +928,9 @@ async function renderList(page) {
     ['all', '全部'],
     ['mihomo_rules', '代理规则'],
     ['tvbox_json', 'TVBox'],
-    ['raw', '通用'],
     ['ai_model', 'AI 模型'],
-    ['subscriptions', '订阅'],
+    ['subscriptions', '代理订阅'],
+    ['raw', '通用'],
   ];
   if (!tabs.some(([key]) => key === state.filter)) state.filter = 'all';
 
@@ -939,7 +939,7 @@ async function renderList(page) {
       <header class="page-head">
         <div class="page-title">
           <h1>资源配置</h1>
-          <p>集中管理代理规则、TVBox 源、AI 模型、通用配置和订阅。AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
+          <p>集中管理代理规则、TVBox 源、AI 模型、通用配置和代理订阅。AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -994,7 +994,7 @@ async function renderList(page) {
   const removeSubscription = async (name) => {
     const item = state.subscriptions.find((entry) => entry.name === name);
     const ok = await confirmDialog({
-      title: '删除订阅',
+      title: '删除代理订阅',
       message: `确定删除「${item?.displayName || name}」吗？引用它的聚合链接会暂时没有内容。`,
       confirmText: '删除',
       danger: true,
@@ -1002,7 +1002,7 @@ async function renderList(page) {
     if (!ok) return;
     try {
       await api.deleteSubscription(name);
-      toast('订阅已删除', 'success');
+      toast('代理订阅已删除', 'success');
       await afterSubstoreChange();
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
@@ -1015,14 +1015,14 @@ async function renderList(page) {
     if (!page.isConnected) return;
     paintAll();
     if (state.substoreError) toast(state.substoreError, 'error', 5200);
-    else toast('订阅列表已刷新', 'success');
+    else toast('代理订阅列表已刷新', 'success');
   };
 
   const paintActions = () => {
     if (isSubscriptions()) {
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="list-refresh" ${state.substoreLoading ? 'disabled' : ''}>${icon('refresh', 16)}<span>${state.substoreLoading ? '刷新中…' : '刷新'}</span></button>
-        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建订阅</span></button>`;
+        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`;
       actionsEl.querySelector('#list-refresh').addEventListener('click', refreshSubstore);
       actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
       return;
@@ -1052,8 +1052,8 @@ async function renderList(page) {
 
   const paintSearch = () => {
     if (isSubscriptions()) {
-      searchInput.placeholder = '搜索订阅名称、备注或标签';
-      searchInput.setAttribute('aria-label', '搜索订阅');
+      searchInput.placeholder = '搜索代理订阅名称、备注或标签';
+      searchInput.setAttribute('aria-label', '搜索代理订阅');
     } else if (isAll()) {
       searchInput.placeholder = '搜索名称、备注或标签';
       searchInput.setAttribute('aria-label', '搜索全部内容');
@@ -1084,14 +1084,14 @@ async function renderList(page) {
       return `
         <div class="grid-note error" role="status">
           <span class="grid-note-icon">${icon('alert', 17)}</span>
-          <span class="grid-note-text"><strong>订阅暂时无法读取</strong><small>${escapeHtml(state.substoreError)}</small></span>
+          <span class="grid-note-text"><strong>代理订阅暂时无法读取</strong><small>${escapeHtml(state.substoreError)}</small></span>
           <button type="button" class="btn small ghost" data-sub-retry>重试</button>
         </div>`;
     }
     return `
       <div class="grid-note" role="status">
         <span class="grid-note-icon spin">${icon('refresh', 17)}</span>
-        <span class="grid-note-text"><strong>正在读取订阅…</strong><small>转换核心启动后会自动显示。</small></span>
+        <span class="grid-note-text"><strong>正在读取代理订阅…</strong><small>转换核心启动后会自动显示。</small></span>
       </div>`;
   };
 
@@ -1117,13 +1117,13 @@ async function renderList(page) {
         <div class="empty">
           <div class="empty-icon">${icon(hasAny ? 'search' : 'layers', 26)}</div>
           <h2>${hasAny ? '没有匹配的内容' : '还没有任何内容'}</h2>
-          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '代理规则、TVBox 源、AI 模型、通用文件和订阅都会显示在这里。'}</p>
+          <p>${hasAny ? '换个关键词或切换类型筛选试试。' : '代理规则、TVBox 源、AI 模型、通用文件和代理订阅都会显示在这里。'}</p>
           ${
             hasAny
               ? ''
               : `<div class="empty-actions">
                   <button type="button" class="btn ghost" data-empty-ai>${icon('sparkles', 16)}AI 生成</button>
-                  <button type="button" class="btn ghost" data-sub-empty-create>${icon('plus', 16)}新建订阅</button>
+                  <button type="button" class="btn ghost" data-sub-empty-create>${icon('plus', 16)}新建代理订阅</button>
                   <button type="button" class="btn primary" data-empty-create>${icon('plus', 16)}新建资源</button>
                 </div>`
           }
@@ -1138,8 +1138,8 @@ async function renderList(page) {
     if (isSubscriptions()) {
       if (!state.substoreLoaded) {
         grid.innerHTML = state.substoreError
-          ? errorHtml('订阅', state.substoreError, 'data-sub-retry')
-          : loadingHtml('订阅');
+          ? errorHtml('代理订阅', state.substoreError, 'data-sub-retry')
+          : loadingHtml('代理订阅');
         return;
       }
       const items = filteredSubscriptions();
@@ -1148,12 +1148,12 @@ async function renderList(page) {
         grid.innerHTML = `
           <div class="empty">
             <div class="empty-icon">${icon(hasAny ? 'search' : 'globe', 26)}</div>
-            <h2>${hasAny ? '没有匹配的订阅' : '还没有订阅'}</h2>
-            <p>${hasAny ? '换个关键词试试。' : '添加第一个远程订阅，或直接粘贴本地节点内容。订阅可以直接被聚合配置引用并发布。'}</p>
+            <h2>${hasAny ? '没有匹配的代理订阅' : '还没有代理订阅'}</h2>
+            <p>${hasAny ? '换个关键词试试。' : '添加第一个远程订阅，或直接粘贴本地节点内容。代理订阅可以直接被聚合配置引用并发布。'}</p>
             ${
               hasAny
                 ? ''
-                : `<div class="empty-actions"><button type="button" class="btn primary" data-sub-empty-create>${icon('plus', 16)}新建订阅</button></div>`
+                : `<div class="empty-actions"><button type="button" class="btn primary" data-sub-empty-create>${icon('plus', 16)}新建代理订阅</button></div>`
             }
           </div>`;
         return;
@@ -1313,14 +1313,18 @@ async function renderList(page) {
 /* ------------------------------------------------------------------ */
 
 function openCreateModal(preset = {}, onSubscriptionSaved = null) {
+  // 渲染顺序即对象键顺序：「通用」永远排最后。KIND_UI 原定义不动
+  // （其余消费点都是按键查找、与顺序无关），在这里显式重排。
+  const { raw: rawKind, ...restKinds } = KIND_UI;
   const createKinds = {
-    ...KIND_UI,
+    ...restKinds,
     subscription: {
-      label: '订阅',
+      label: '代理订阅',
       desc: '远程订阅或本地节点内容，由内置订阅引擎管理',
       icon: 'globe',
       theme: 'mihomo',
     },
+    raw: rawKind,
   };
   let selectedKind = preset.kind || 'mihomo_rules';
   const bodyHtml = `
@@ -1398,7 +1402,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       </label>
       <p class="form-note">API Key 会加密保存。AI 模型不生成公开文件，创建后请在「聚合配置 → AI 模型」中发布网关地址。</p>
     </div>
-    <p class="form-note" id="new-sub-note" hidden>订阅由内置订阅引擎管理。点击「下一步」后填写订阅地址或本地内容，并可设置 UA、标签和缓存选项。</p>
+    <p class="form-note" id="new-sub-note" hidden>代理订阅由内置订阅引擎管理。点击「下一步」后填写订阅地址或本地内容，并可设置 UA、标签和缓存选项。</p>
     <p class="form-note" id="new-import-note" hidden></p>
     <p class="form-error" id="new-error" hidden></p>`;
 
@@ -1426,14 +1430,14 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         sourceField.hidden = isSubscription || isAi;
         aiFields.hidden = !isAi;
         subNote.hidden = !isSubscription;
-        createBtn.textContent = isSubscription ? '下一步：填写订阅' : '创建并编辑';
+        createBtn.textContent = isSubscription ? '下一步：填写代理订阅' : '创建并编辑';
         nameInput.placeholder = isSubscription
           ? '例如：main'
           : isAi
             ? '例如：Claude 官方'
             : '例如：私人代理规则';
         nameHint.textContent = isSubscription
-          ? '订阅名称由内置订阅引擎管理，创建后可在编辑订阅时修改。'
+          ? '代理订阅名称由内置订阅引擎管理，创建后可在编辑代理订阅时修改。'
           : isAi
             ? 'AI 模型不会生成公开文件；创建后可测试连接，并在聚合配置中引用。'
             : '公开链接会根据名称自动生成并保持固定。';
@@ -3366,7 +3370,7 @@ function openAiGatewayInfo(aggregate) {
 
 function getSubstoreAvailability(overview) {
   if (!overview) {
-    return { ready: false, reason: '暂时无法读取订阅列表，请稍后重试' };
+    return { ready: false, reason: '暂时无法读取代理订阅列表，请稍后重试' };
   }
   if (!overview.configured) {
     return { ready: false, reason: '订阅引擎未配置，请先在设置中检查' };
@@ -3375,7 +3379,7 @@ function getSubstoreAvailability(overview) {
     return { ready: false, reason: '订阅引擎暂时不可用，请稍后重试' };
   }
   if (!Array.isArray(overview.subscriptions) || !overview.subscriptions.length) {
-    return { ready: false, reason: '还没有订阅，请先在资源配置 → 订阅中创建' };
+    return { ready: false, reason: '还没有代理订阅，请先在资源配置 → 代理订阅中创建' };
   }
   return { ready: true, reason: '' };
 }
@@ -3411,7 +3415,7 @@ function aggregateMetaHtml(aggregate) {
       : Array.isArray(aggregate.config?.subscriptions)
         ? aggregate.config.subscriptions
         : [];
-    items.push([icon('globe', 13), `${subscriptions.length} 个订阅`]);
+    items.push([icon('globe', 13), `${subscriptions.length} 个代理订阅`]);
     items.push([icon('code', 13), `${aggregateFormats().length} 种格式`]);
   }
   return items
@@ -3529,7 +3533,7 @@ async function renderAggregates(page) {
         <div class="empty">
           <div class="empty-icon">${icon('layers', 26)}</div>
           <h2>还没有聚合配置</h2>
-          <p>聚合配置有四种类型：订阅聚合、代理规则、TVBox 和 AI 模型。保存后获得固定公开链接，之后可以随时更换订阅、源或模型列表。</p>
+          <p>聚合配置有四种类型：订阅聚合、代理规则、TVBox 和 AI 模型。保存后获得固定公开链接，之后可以随时更换代理订阅、源或模型列表。</p>
           <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
         </div>`;
       return;
@@ -3926,14 +3930,14 @@ function openAggregateModal(existing, overview) {
           </label>`
           )
           .join('')
-      : '<p class="pick-empty">还没有订阅，请先在「资源配置 → 订阅」中创建。</p>';
+      : '<p class="pick-empty">还没有代理订阅，请先在「资源配置 → 代理订阅」中创建。</p>';
 
     kindBody.innerHTML = `
       <div class="agg-rules-box">
         <div class="agg-rules-head">
           <div>
-            <strong>订阅来源</strong>
-            <p>直接勾选资源配置里的订阅；保存后更换成员，公开链接保持不变。</p>
+            <strong>代理订阅来源</strong>
+            <p>直接勾选资源配置里的代理订阅；保存后更换成员，公开链接保持不变。</p>
           </div>
           <button type="button" class="btn small ghost" id="agg-subscriptions-all" ${
             items.length ? '' : 'disabled'
@@ -3941,7 +3945,7 @@ function openAggregateModal(existing, overview) {
         </div>
         <div class="pick-list" id="agg-subscriptions">${rows}</div>
       </div>
-      <p class="modal-note">已选 <strong id="agg-subscriptions-count">${selectedSubscriptionNames.size}</strong> 个订阅。节点内容由内置转换核心原样输出。</p>
+      <p class="modal-note">已选 <strong id="agg-subscriptions-count">${selectedSubscriptionNames.size}</strong> 个代理订阅。节点内容由内置转换核心原样输出。</p>
       ${
         availability.ready
           ? ''
@@ -4461,7 +4465,7 @@ function openAggregateModal(existing, overview) {
       return '访问密钥至少需要 6 个字符';
     }
     if (payload.kind === 'substore' && !payload.subscriptions.length) {
-      return '请至少选择一个订阅';
+      return '请至少选择一个代理订阅';
     }
     if (payload.kind === 'rules' && !payload.ruleIds.length) {
       return '请至少勾选一个代理规则资源';
@@ -4599,7 +4603,7 @@ function openAggregateModal(existing, overview) {
 
 
 /* ------------------------------------------------------------------ */
-/* 订阅                                                                 */
+/* 代理订阅                                                               */
 /* ------------------------------------------------------------------ */
 
 function subscriptionAggregates(name) {
@@ -4615,7 +4619,7 @@ function subscriptionPublishState(item) {
     return {
       on: false,
       label: '已停用',
-      title: '订阅已停用，不参与任何聚合；点击启用',
+      title: '代理订阅已停用，不参与任何聚合；点击启用',
     };
   }
   const linked = subscriptionAggregates(item.name);
@@ -4632,13 +4636,13 @@ function subscriptionPublishState(item) {
     return {
       on: true,
       label: '已发布',
-      title: `共有 ${active} 个可用的发布链接${link ? '（含该订阅的独立链接）' : ''}；点击停用后不参与任何聚合`,
+      title: `共有 ${active} 个可用的发布链接${link ? '（含该代理订阅的独立链接）' : ''}；点击停用后不参与任何聚合`,
     };
   }
   return {
     on: false,
     label: '未发布',
-    title: '引用该订阅的链接均已停用；点击停用后不参与任何聚合',
+    title: '引用该代理订阅的链接均已停用；点击停用后不参与任何聚合',
   };
 }
 
@@ -4657,10 +4661,10 @@ function subscriptionCardHtml(item) {
   return `
     <article class="resource-card subscription-card" data-subscription-name="${escapeHtml(item.name)}" tabindex="0" role="link" aria-label="${escapeHtml(title)}">
       <div class="card-top">
-        <span class="kind-chip kind-mihomo">${icon('globe', 14)}订阅</span>
+        <span class="kind-chip kind-mihomo">${icon('globe', 14)}代理订阅</span>
         <div class="card-actions">
           <button type="button" class="icon-btn card-copy" data-sub-link="${escapeHtml(item.name)}" title="复制订阅链接" aria-label="复制订阅链接">${icon('link', 15)}</button>
-          <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除订阅" aria-label="删除订阅">${icon('trash', 15)}</button>
+          <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除代理订阅" aria-label="删除代理订阅">${icon('trash', 15)}</button>
         </div>
       </div>
       <h3 class="card-title">${escapeHtml(title)}</h3>
@@ -4687,7 +4691,7 @@ function subscriptionCardHtml(item) {
 }
 
 function subscriptionLinkName(item) {
-  const title = String(item.displayName || item.name || '订阅').trim() || '订阅';
+  const title = String(item.displayName || item.name || '代理订阅').trim() || '代理订阅';
   const suffix = ' · 订阅链接';
   return `${title.slice(0, 80 - suffix.length)}${suffix}`;
 }
@@ -4706,25 +4710,25 @@ async function toggleSubscriptionEnabled(item, button) {
     }
     const enabled = updated ? updated.enabled !== false : !current;
     toast(
-      enabled ? '订阅已启用' : '订阅已停用，将不再参与任何聚合',
+      enabled ? '代理订阅已启用' : '代理订阅已停用，将不再参与任何聚合',
       'success'
     );
     render();
   } catch (err) {
     if (err.status === 401) return handleSessionExpired();
-    toast(err.message || '切换订阅状态失败', 'error');
+    toast(err.message || '切换代理订阅状态失败', 'error');
   } finally {
     if (button?.isConnected) button.disabled = false;
   }
 }
 
 /**
- * 订阅卡片上的链接按钮：使用该订阅的隐藏独立链接；没有时自动创建一个。
+ * 代理订阅卡片上的链接按钮：使用该代理订阅的隐藏独立链接；没有时自动创建一个。
  * 隐藏链接不出现在聚合配置列表里，但公开地址与原聚合链接完全一致。
  */
 async function copySubscriptionLink(item, button) {
   if (item.enabled === false) {
-    toast('订阅已停用，请先启用后再创建公开链接', 'warn', 4200);
+    toast('代理订阅已停用，请先启用后再创建公开链接', 'warn', 4200);
     return;
   }
   if (item.link) {
@@ -4760,9 +4764,9 @@ async function copySubscriptionLink(item, button) {
     }
     if (!created) throw new Error('创建订阅链接失败，请重试');
 
-    // 隐藏链接只记录在订阅本身上，不加入聚合配置列表。
+    // 隐藏链接只记录在代理订阅本身上，不加入聚合配置列表。
     item.link = created;
-    toast('已创建该订阅的独立链接', 'success');
+    toast('已创建该代理订阅的独立链接', 'success');
     render();
     openAggregateFormats(item.link);
   } catch (err) {
@@ -4794,7 +4798,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
       existing = data.subscription || null;
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
-      toast(err.message || '无法读取订阅', 'error');
+      toast(err.message || '无法读取代理订阅', 'error');
       return;
     }
   }
@@ -4808,7 +4812,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
   const initialHost = existing?.url ? String(existing.url).split(/[\r\n]+/)[0].trim() : '';
 
   const modal = mountModal({
-    title: isEdit ? '编辑订阅' : '新建订阅',
+    title: isEdit ? '编辑代理订阅' : '新建代理订阅',
     subtitle: isEdit ? existing.name : '名称保存后仍可修改，引用它的聚合会自动使用最新节点。',
     width: 720,
     bodyHtml: `
@@ -4873,7 +4877,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
         <label class="field">
           <span>处理流程（JSON 数组）</span>
           <textarea id="sub-process" class="mono-input" rows="8" spellcheck="false" placeholder='例如 [{"type":"rename","args":{"pattern":"old","replacement":"new"}}]'>${escapeHtml(initialProcess)}</textarea>
-          <small>原样传给内置转换核心，留空表示不处理。编辑已有订阅时会保留原有配置。</small>
+          <small>原样传给内置转换核心，留空表示不处理。编辑已有代理订阅时会保留原有配置。</small>
         </label>
       </details>
       <p class="form-error" id="sub-form-error" hidden></p>
@@ -4929,8 +4933,8 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     const source = sourceSelect.value;
     const url = urlInput.value.trim();
     const content = contentInput.value;
-    if (!nameValue) throw new Error('请填写订阅名称');
-    if (nameValue.includes('/')) throw new Error('订阅名称不能包含 /');
+    if (!nameValue) throw new Error('请填写代理订阅名称');
+    if (nameValue.includes('/')) throw new Error('代理订阅名称不能包含 /');
     if (source === 'remote' && !url && !mergeSelect.value) {
       throw new Error('请填写远程订阅地址');
     }
@@ -5003,7 +5007,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     try {
       if (isEdit) await api.updateSubscription(existing.name, payload);
       else await api.createSubscription(payload);
-      toast(isEdit ? '订阅已保存' : '订阅已创建', 'success');
+      toast(isEdit ? '代理订阅已保存' : '代理订阅已创建', 'success');
       modal.close();
       if (typeof onSaved === 'function') await onSaved();
     } catch (err) {
@@ -5031,7 +5035,7 @@ function engineStatusView(overview, error, loading) {
         <span class="engine-state-icon"><span class="agg-spinner"></span></span>
         <div class="engine-state-copy">
           <strong>正在检查订阅引擎…</strong>
-          <p>正在读取内置转换核心与订阅列表。</p>
+          <p>正在读取内置转换核心与代理订阅列表。</p>
         </div>
       </div>`,
     };
@@ -5103,13 +5107,13 @@ function engineStatusView(overview, error, loading) {
       </div>
     </div>
     <div class="engine-facts">
-      <div class="engine-fact"><span>订阅</span><strong>${subscriptions.length}</strong></div>
+      <div class="engine-fact"><span>代理订阅</span><strong>${subscriptions.length}</strong></div>
       <div class="engine-fact"><span>组合订阅</span><strong>${collections.length}</strong></div>
       <div class="engine-fact"><span>连接方式</span><strong>内置</strong></div>
     </div>
     <div class="panel-actions engine-actions">
       <button type="button" class="btn small ghost" data-engine-recheck>${icon('refresh', 14)}重新检查</button>
-      <button type="button" class="btn small" data-manage-subscriptions>${icon('arrowRight', 14)}管理订阅</button>
+      <button type="button" class="btn small" data-manage-subscriptions>${icon('arrowRight', 14)}管理代理订阅</button>
     </div>`,
   };
 }
@@ -5132,6 +5136,9 @@ async function renderSettings(page) {
     aiApiKeySet: false,
     aiApiKeyMask: '',
     aiThinkingOverride: 'none',
+    aiThinkingMode: '',
+    aiThinkingMinMaxTokens: '',
+    logRetentionDays: '',
     publicBaseUrl: '',
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
@@ -5198,8 +5205,28 @@ async function renderSettings(page) {
                   )
                   .join('')}
               </select>
-              <small>保底开关：优先级高于单个模型的 thinking 策略与环境变量，保存在数据库中，保存后立即生效，无需重启容器。</small>
+              <small>保底开关：优先级高于单个模型的 thinking 策略与下面的模式/阈值，保存在数据库中，保存后立即生效，无需重启容器。</small>
             </label>
+            <div class="form-grid">
+              <label class="field">
+                <span>AI 网关 thinking 模式</span>
+                <select id="ai-thinking-mode">
+                  ${[['', '默认（跟随容器 env）'], ['off', '按阈值自动禁用'], ['passthrough', '永不注入（原样透传）']]
+                    .map(
+                      ([value, label]) =>
+                        `<option value="${value}" ${(settings.aiThinkingMode || '') === value ? 'selected' : ''}>${label}</option>`
+                    )
+                    .join('')}
+                </select>
+                <small>「按阈值自动禁用」在预算过小或强制工具选择时补 thinking disabled；「永不注入」完全保留上游默认行为。</small>
+              </label>
+              <label class="field">
+                <span>AI 网关 thinking 预算阈值</span>
+                <input id="ai-thinking-threshold" type="number" min="0" step="1" value="${escapeHtml(settings.aiThinkingMinMaxTokens || '')}" placeholder="留空=跟随 env（默认 1024）；0=从不注入" autocomplete="off" spellcheck="false">
+                <small>max_tokens 低于该值时补 thinking disabled；0 表示消息与 count_tokens 都从不注入。</small>
+              </label>
+            </div>
+            <small class="field-hint">优先级：紧急覆盖 &gt; 每个模型的 thinking 策略 &gt; 此处的模式/阈值 &gt; 容器 env（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）&gt; 代码默认（off / 1024）。保存后立即生效，无需重启容器。</small>
             <div class="panel-actions">
               <button type="button" class="btn ghost" id="test-ai">保存并测试</button>
               <button type="submit" class="btn primary">${icon('save', 15)}保存设置</button>
@@ -5245,6 +5272,29 @@ async function renderSettings(page) {
           <div class="panel-body engine-body" id="engine-body" aria-live="polite">
             ${engineStatusView(null, '', true).body}
           </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('list', 18)}</div>
+            <div class="panel-heading">
+              <h2>日志与数据</h2>
+              <p>访问日志的保留期；操作日志固定保留 365 天。</p>
+            </div>
+          </div>
+          <form class="panel-body" id="log-form">
+            <label class="field">
+              <span>访问日志保留天数</span>
+              <input id="log-retention" type="number" min="7" max="365" step="1"
+                value="${escapeHtml(settings.logRetentionDays || '')}"
+                placeholder="留空 = 默认 90 天" autocomplete="off" spellcheck="false">
+              <small>合法范围 7-365 天；留空回落默认 90 天。过期日志每 6 小时自动清理，保存后立即按新保留期执行。</small>
+            </label>
+            <div class="panel-actions">
+              <button type="submit" class="btn primary">保存</button>
+            </div>
+            <p class="form-note" id="log-note"></p>
+          </form>
         </section>
         </div>
       </section>
@@ -5405,8 +5455,26 @@ async function renderSettings(page) {
     const baseUrl = page.querySelector('#ai-base').value.trim();
     const model = page.querySelector('#ai-model').value.trim();
     const thinkingOverride = page.querySelector('#ai-thinking-override')?.value || 'none';
+    const thinkingMode = page.querySelector('#ai-thinking-mode')?.value || '';
+    const thresholdRaw = (page.querySelector('#ai-thinking-threshold')?.value || '').trim();
+    // 阈值上送前本地校验：服务端对非法值静默忽略，不拦截会让用户误以为已保存
+    //（与「日志与数据」保留期表单同一做法）。空串合法 = 清除、跟随 env。
+    if (thresholdRaw !== '' && (!/^\d+$/.test(thresholdRaw) || Number(thresholdRaw) > Number.MAX_SAFE_INTEGER)) {
+      aiNote.className = 'form-note error-text';
+      aiNote.textContent = '思考阈值必须是非负整数，或留空跟随 env';
+      savingAiSettings = false;
+      saveAiBtn.disabled = false;
+      testAiBtn.disabled = false;
+      return;
+    }
     const key = submittedKey.trim();
-    const payload = { aiBaseUrl: baseUrl, aiModel: model, aiThinkingOverride: thinkingOverride };
+    const payload = {
+      aiBaseUrl: baseUrl,
+      aiModel: model,
+      aiThinkingOverride: thinkingOverride,
+      aiThinkingMode: thinkingMode,
+      aiThinkingMinMaxTokens: thresholdRaw,
+    };
     if (key && key !== revealedSavedKey) payload.aiApiKey = key;
     aiNote.className = 'form-note';
     aiNote.textContent = test ? '正在保存并测试连接…' : '正在保存…';
@@ -5414,6 +5482,9 @@ async function renderSettings(page) {
     try {
       const saved = await api.saveSettings(payload);
       state.settings = saved.settings;
+      // 从响应回显阈值（服务端把非法值按未设置处理，回显生效值避免输入框与库不一致）。
+      const thresholdInput = page.querySelector('#ai-thinking-threshold');
+      if (thresholdInput) thresholdInput.value = saved.settings.aiThinkingMinMaxTokens || '';
       keyRevealVersion += 1;
       // 保存期间用户可能又输入了新密钥，或刚点过眼睛查看旧密钥。
       const currentKey = keyInput.value;
@@ -5604,6 +5675,34 @@ async function renderSettings(page) {
       if (err.status === 401) return handleSessionExpired();
       publicNote.className = 'form-note error-text';
       publicNote.textContent = err.message;
+    }
+  });
+
+  const logForm = page.querySelector('#log-form');
+  const logNote = page.querySelector('#log-note');
+  logForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = page.querySelector('#log-retention');
+    const value = String(input.value || '').trim();
+    logNote.className = 'form-note';
+    // 前端先校验：服务端对非法值静默忽略，不拦截会让用户误以为已保存。
+    if (value !== '' && (!/^\d+$/.test(value) || Number(value) < 7 || Number(value) > 365)) {
+      logNote.className = 'form-note error-text';
+      logNote.textContent = '保留天数必须是 7-365 的整数，或留空使用默认 90 天';
+      return;
+    }
+    logNote.textContent = '正在保存…';
+    try {
+      const saved = await api.saveSettings({ logRetentionDays: value });
+      state.settings = saved.settings;
+      input.value = saved.settings.logRetentionDays || '';
+      logNote.className = 'form-note success-text';
+      logNote.textContent = value === '' ? '已恢复默认保留期（90 天）' : '日志保留期已保存';
+      toast('日志保留期已保存', 'success');
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      logNote.className = 'form-note error-text';
+      logNote.textContent = err.message;
     }
   });
 

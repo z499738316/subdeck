@@ -36,6 +36,13 @@ const { normalizeAggregateInput, insertAggregate } = await import('../src/aggreg
 const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');
+const {
+  readAiThinkingMode,
+  readAiThinkingMinMaxTokens,
+  readStoredAiThinkingMode,
+  readStoredAiThinkingMinMaxTokens,
+  updateSettings,
+} = await import('../src/settings.js');
 
 const originalFetch = globalThis.fetch;
 test.after(() => {
@@ -994,6 +1001,142 @@ test('count_tokens 路径同样遵守全局 override 与 per-resource never', as
     assert.deepEqual(captured.at(-1).body.thinking, { type: 'disabled' });
   } finally {
     setSetting('ai_thinking_override', 'none');
+  }
+});
+
+test('设置页 thinking 模式/阈值（DB）压过 env，未设置回落 env/默认', async () => {
+  const auto = addAiResource();
+  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
+  const captured = [];
+  const messageFetch = async (url, init) => {
+    captured.push(JSON.parse(init.body));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  globalThis.fetch = messageFetch;
+  const send = (extra) =>
+    requestWithFailover(autoAgg, {
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
+      stream: false,
+    });
+  const lastThinking = () => captured.at(-1).thinking;
+
+  try {
+    // DB passthrough 压过默认 off：小预算也不注入（生产够不着 env 时的设置页开关）。
+    setSetting('ai_thinking_mode', 'passthrough');
+    await send({ max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+    // DB off 压过 env passthrough：小预算注入。
+    setSetting('ai_thinking_mode', 'off');
+    process.env.AI_THINKING_MODE = 'passthrough';
+    await send({ max_tokens: 32 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    // DB 清空后回落 env passthrough：小预算不注入。
+    setSetting('ai_thinking_mode', '');
+    await send({ max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+    // DB 非法模式按未设置处理：仍回落 env passthrough。
+    setSetting('ai_thinking_mode', 'turbo');
+    await send({ max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+    // env 也没有 → 默认 off：小预算注入。
+    delete process.env.AI_THINKING_MODE;
+    await send({ max_tokens: 32 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    setSetting('ai_thinking_mode', '');
+
+    // DB 阈值 999999 压过默认 1024：大预算也注入。
+    setSetting('ai_thinking_min_max_tokens', '999999');
+    await send({ max_tokens: 32000 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    // DB 阈值压过 env 阈值：DB 1024 + env 999999 → 预算 2048 不注入。
+    setSetting('ai_thinking_min_max_tokens', '1024');
+    process.env.AI_THINKING_MIN_MAX_TOKENS = '999999';
+    await send({ max_tokens: 2048 });
+    assert.equal(lastThinking(), undefined);
+    // DB 清空后回落 env 999999：预算 2048 注入。
+    setSetting('ai_thinking_min_max_tokens', '');
+    await send({ max_tokens: 2048 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+
+    // DB 阈值 0 = 从不注入，消息与 count_tokens 两条路径都遵守。
+    setSetting('ai_thinking_min_max_tokens', '0');
+    await send({ max_tokens: 32 });
+    assert.equal(lastThinking(), undefined);
+    globalThis.fetch = async (url, init) => {
+      captured.push(JSON.parse(init.body));
+      return jsonResponse({ input_tokens: 7 });
+    };
+    const res = mockResponse();
+    await handleCountTokensRequest({
+      res,
+      aggregate: autoAgg,
+      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+      clientHeaders: {},
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(captured.at(-1).thinking, undefined);
+    setSetting('ai_thinking_min_max_tokens', '');
+    globalThis.fetch = messageFetch;
+
+    // DB 非法阈值按未设置处理：回落默认 1024（512 注入、1024 放行）。
+    setSetting('ai_thinking_min_max_tokens', 'abc');
+    await send({ max_tokens: 512 });
+    assert.deepEqual(lastThinking(), { type: 'disabled' });
+    await send({ max_tokens: 1024 });
+    assert.equal(lastThinking(), undefined);
+  } finally {
+    setSetting('ai_thinking_mode', '');
+    setSetting('ai_thinking_min_max_tokens', '');
+    delete process.env.AI_THINKING_MODE;
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+    globalThis.fetch = messageFetch;
+  }
+});
+
+test('updateSettings 白名单：模式/阈值非法值静默忽略，空串清除，溢出安全整数不写入', () => {
+  try {
+    // 合法模式写入并回显，生效值立即跟随（直读 DB 无缓存）。
+    assert.equal(updateSettings({ aiThinkingMode: 'passthrough' }).aiThinkingMode, 'passthrough');
+    assert.equal(readStoredAiThinkingMode(), 'passthrough');
+    assert.equal(readAiThinkingMode(), 'passthrough');
+    // 白名单外的值静默忽略：现有设置保持不变、不写坏 DB。
+    assert.equal(updateSettings({ aiThinkingMode: 'turbo' }).aiThinkingMode, 'passthrough');
+    assert.equal(readStoredAiThinkingMode(), 'passthrough');
+    // 空串清除 DB 设置，生效值回落 env/默认。
+    assert.equal(updateSettings({ aiThinkingMode: '' }).aiThinkingMode, '');
+    assert.equal(readAiThinkingMode(), 'off');
+
+    // 阈值：非负整数字符串写入，'0' 合法（语义 = 从不注入）。
+    assert.equal(updateSettings({ aiThinkingMinMaxTokens: '4096' }).aiThinkingMinMaxTokens, '4096');
+    assert.equal(readAiThinkingMinMaxTokens(), 4096);
+    assert.equal(updateSettings({ aiThinkingMinMaxTokens: '0' }).aiThinkingMinMaxTokens, '0');
+    assert.equal(readAiThinkingMinMaxTokens(), 0);
+    // 非法值与溢出安全整数的数字串静默忽略，不写坏 DB。
+    for (const invalid of ['abc', '-1', '12.9', '99999999999999999999']) {
+      assert.equal(
+        updateSettings({ aiThinkingMinMaxTokens: invalid }).aiThinkingMinMaxTokens,
+        '0',
+        `非法阈值 ${invalid} 应被忽略、保持现有设置`,
+      );
+      assert.equal(readStoredAiThinkingMinMaxTokens(), '0');
+    }
+    // 空串清除，回落 env/默认。
+    assert.equal(updateSettings({ aiThinkingMinMaxTokens: '' }).aiThinkingMinMaxTokens, '');
+    assert.equal(readAiThinkingMinMaxTokens(), 1024);
+    // env 解析顺序：DB 清空后 env 生效（含 set-but-empty 的非法 env 回落默认）。
+    process.env.AI_THINKING_MIN_MAX_TOKENS = '2048';
+    assert.equal(readAiThinkingMinMaxTokens(), 2048);
+    process.env.AI_THINKING_MIN_MAX_TOKENS = '';
+    assert.equal(readAiThinkingMinMaxTokens(), 1024);
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+    process.env.AI_THINKING_MODE = 'passthrough';
+    assert.equal(readAiThinkingMode(), 'passthrough');
+  } finally {
+    setSetting('ai_thinking_mode', '');
+    setSetting('ai_thinking_min_max_tokens', '');
+    delete process.env.AI_THINKING_MODE;
+    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
   }
 });
 
