@@ -25,6 +25,7 @@ const TYPE_LABELS = Object.fromEntries(TYPES.map((item) => [item.key, item.label
 const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
+  book_source_check_failed: '书源大面积失效',
   test: '测试',
 };
 const FEISHU_URL_RE = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[^\s/]+$/;
@@ -66,7 +67,7 @@ function createController(root, context) {
     <section class="settings-section notify-section" id="settings-notify">
       <div class="settings-section-head">
         <h2>通知与体检</h2>
-        <p>订阅体检频率与阈值、通知渠道。发送记录已移至『统计与日志 → 通知记录』。</p>
+        <p>订阅体检频率与阈值、书源体检、通知渠道。发送记录已移至『统计与日志 → 通知记录』。</p>
       </div>
       <div class="settings-grid">
         <section class="panel">
@@ -139,6 +140,48 @@ function createController(root, context) {
           </form>
         </section>
 
+        <section class="panel wide" id="settings-book-checks">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('shield', 18)}</div>
+            <div class="panel-heading">
+              <h2>书源体检</h2>
+              <p>只对启用中的书源合集做网络可达性探测，不执行书源 JS，不修改任何书源。</p>
+            </div>
+          </div>
+          <div class="panel-body check-settings-body">
+            <form id="book-check-settings-form" class="check-settings-form">
+              <label class="switch-row">
+                <input type="checkbox" id="book-check-auto" ${settings.bookSourceCheckAutoEnabled === true ? 'checked' : ''}>
+                <span>自动体检</span>
+              </label>
+              <label class="field">
+                <span>体检间隔</span>
+                <select id="book-check-interval" ${settings.bookSourceCheckAutoEnabled === true ? '' : 'disabled'}>
+                  ${[24, 72, 168]
+                    .map(
+                      (hours) =>
+                        `<option value="${hours}" ${Number(settings.bookSourceCheckIntervalHours || 24) === hours ? 'selected' : ''}>每 ${hours} 小时</option>`
+                    )
+                    .join('')}
+                </select>
+                <small>开启后服务启动至少 60 秒后开始；每轮最多 200 条，最久未检查优先；有批次运行则跳过本轮；不占用手动限频。</small>
+              </label>
+              <p class="form-note" id="book-check-settings-note"></p>
+              <div class="panel-actions">
+                <button type="submit" class="btn primary">${icon('save', 15)}保存书源体检设置</button>
+                <button type="button" class="btn ghost" data-open-book-checks>${icon('book', 15)}打开书源体检看板</button>
+              </div>
+              <p class="check-muted">通知：一个批次正常完成且有明确结论 ≥5 条、疑似失效 ≥30% 时派发「书源大面积失效」；同一事件 24 小时最多一次，每渠道再按去重窗口限制。已有渠道不会自动订阅。</p>
+            </form>
+            <div class="advanced-box check-settings-fixed">
+              <p><strong>固定限制</strong></p>
+              <p>单次 200 条 / 800 请求；并发 4；同域 1 次/秒；单请求 10 秒；单书源 30 秒；批次 5 分钟。</p>
+              <p>手动批次 5 分钟一次；单条复检 5 分钟一次；页面可随时取消。</p>
+              <p>大面积失效：有明确结论 ≥5 且疑似 ≥30%。</p>
+            </div>
+          </div>
+        </section>
+
         <section class="panel wide">
           <div class="panel-head">
             <div class="panel-icon">${icon('send', 18)}</div>
@@ -192,7 +235,7 @@ function createController(root, context) {
       box.innerHTML = `<div class="empty check-empty-inline">
         <div class="empty-icon">${icon('send', 24)}</div>
         <h2>还没有通知渠道</h2>
-        <p>添加渠道后，来源同步失败和订阅阈值可以推送到手机。</p>
+        <p>添加渠道后，来源同步失败、订阅阈值和书源大面积失效可以推送到手机。</p>
         <div class="empty-actions"><button type="button" class="btn primary" data-channel-add>${icon('plus', 15)}添加渠道</button></div>
       </div>`;
       return;
@@ -332,6 +375,35 @@ function createController(root, context) {
       note.className = 'form-note success-text';
       note.textContent = '通知设置已保存';
       toast('通知设置已保存', 'success');
+    } catch (err) {
+      if (onSessionExpired(err)) return;
+      note.className = 'form-note error-text';
+      note.textContent = err.message || '保存失败';
+    }
+  };
+
+  const saveBookCheckSettings = async () => {
+    const note = root.querySelector('#book-check-settings-note');
+    const auto = root.querySelector('#book-check-auto').checked;
+    const interval = Number(root.querySelector('#book-check-interval').value);
+    note.className = 'form-note';
+    if (![24, 72, 168].includes(interval)) {
+      note.className = 'form-note error-text';
+      note.textContent = '体检间隔只能是 24、72 或 168 小时';
+      return;
+    }
+    note.textContent = '正在保存…';
+    try {
+      const saved = await api.saveSettings({
+        bookSourceCheckAutoEnabled: auto,
+        bookSourceCheckIntervalHours: interval,
+      });
+      if (destroyed) return;
+      settings = { ...settings, ...saved.settings };
+      context.onSettingsSaved?.(saved.settings);
+      note.className = 'form-note success-text';
+      note.textContent = '书源体检设置已保存';
+      toast('书源体检设置已保存', 'success');
     } catch (err) {
       if (onSessionExpired(err)) return;
       note.className = 'form-note error-text';
@@ -484,6 +556,11 @@ function createController(root, context) {
             <input type="checkbox" data-channel-event="subscription_threshold" ${!channel || channel.events.includes('subscription_threshold') ? 'checked' : ''}>
             <span>订阅流量/到期</span>
           </label>
+          <label class="switch-row compact">
+            <input type="checkbox" data-channel-event="book_source_check_failed" ${!channel || channel.events.includes('book_source_check_failed') ? 'checked' : ''}>
+            <span>书源大面积失效</span>
+          </label>
+          <small>新建渠道默认订阅全部事件；已有渠道需手动勾选新事件。</small>
         </div>
         <div class="check-test-box">
           <button type="button" class="btn ghost" data-channel-draft-test>${icon('send', 15)}发送测试</button>
@@ -913,6 +990,10 @@ function createController(root, context) {
       context.onOpenDeliveries?.();
       return;
     }
+    if (event.target.closest('[data-open-book-checks]')) {
+      context.onOpenBookChecks?.();
+      return;
+    }
     const test = event.target.closest('[data-channel-test]');
     if (test) {
       const channel = channels.find((item) => item.id === Number(test.dataset.channelTest));
@@ -948,12 +1029,21 @@ function createController(root, context) {
     if (event.target.closest('#notify-policy-form')) {
       event.preventDefault();
       savePolicySettings();
+      return;
+    }
+    if (event.target.closest('#book-check-settings-form')) {
+      event.preventDefault();
+      saveBookCheckSettings();
     }
   };
 
   const onAutoChange = (event) => {
     if (event.target.closest('#check-auto')) {
       const interval = root.querySelector('#check-interval');
+      if (interval) interval.disabled = !event.target.checked;
+    }
+    if (event.target.closest('#book-check-auto')) {
+      const interval = root.querySelector('#book-check-interval');
       if (interval) interval.disabled = !event.target.checked;
     }
   };

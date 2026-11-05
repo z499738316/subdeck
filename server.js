@@ -147,6 +147,18 @@ import {
   updateChannel,
 } from './src/notifications.js';
 import {
+  cancelBookSourceCheckRun,
+  estimateBookSourceCheckScope,
+  getBookSourceCheckDetail,
+  getBookSourceCheckOverview,
+  getBookSourceCheckRun,
+  listBookSourceCheckRuns,
+  previewBookSourceHealthAggregate,
+  runSingleBookSourceCheck,
+  startBookSourceCheckRun,
+  startBookSourceChecks,
+} from './src/book-source-checks.js';
+import {
   flushAccessLogs,
   getResourceAvailability,
   getTrafficStats,
@@ -160,7 +172,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.23.0';
+const VERSION = '1.24.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -840,6 +852,10 @@ async function handleCreateAggregate(req, res) {
       throw err;
     }
   }
+  if (created.kind === 'book_source' && created.config?.healthFilter === 'reachable') {
+    const preview = previewBookSourceHealthAggregate(created.config);
+    warnings.push(...preview.warnings);
+  }
   audit(req, 'aggregate.create', {
     targetType: 'aggregate',
     targetId: created.id,
@@ -874,6 +890,10 @@ async function handleUpdateAggregate(req, res, { params }) {
   }
 
   const updated = updateAggregate(existing.id, value);
+  if (updated.kind === 'book_source' && updated.config?.healthFilter === 'reachable') {
+    const preview = previewBookSourceHealthAggregate(updated.config);
+    warnings.push(...preview.warnings);
+  }
   audit(req, 'aggregate.update', {
     targetType: 'aggregate',
     targetId: updated.id,
@@ -1048,6 +1068,103 @@ async function handleRunAllSubscriptionChecks(req, res) {
 
 async function handleGetSubscriptionCheckRun(req, res, { params }) {
   sendJson(res, 200, { run: getRun(decodeName(params[0])) });
+}
+
+/* ------------------------------------------------------------------ */
+/* D3 书源可达性体检                                                   */
+/* ------------------------------------------------------------------ */
+
+function parseIdList(value) {
+  if (Array.isArray(value)) return value.flatMap((item) => parseIdList(item));
+  return String(value || '')
+    .split(',')
+    .map((item) => Number(item.trim()))
+    .filter((item) => Number.isInteger(item) && item > 0);
+}
+
+function readBookSourceScope(query) {
+  const mode = String(query.get('mode') || 'all') === 'selected' ? 'selected' : 'all';
+  return { mode, resourceIds: parseIdList(query.get('resourceIds')) };
+}
+
+async function handleBookSourceCheckOverview(req, res, { query }) {
+  const collectionId = Number(query.get('collectionId') || 0) || 0;
+  sendJson(
+    res,
+    200,
+    getBookSourceCheckOverview({
+      status: query.get('status') || 'all',
+      collectionId,
+      q: query.get('q') || '',
+      page: Number(query.get('page') || 1) || 1,
+      pageSize: Number(query.get('pageSize') || 50) || 50,
+    })
+  );
+}
+
+async function handleEstimateBookSourceCheck(req, res, { query }) {
+  sendJson(res, 200, estimateBookSourceCheckScope(readBookSourceScope(query)));
+}
+
+async function handlePreviewBookSourceHealthAggregate(req, res, { query }) {
+  const scope = readBookSourceScope(query);
+  sendJson(
+    res,
+    200,
+    previewBookSourceHealthAggregate({
+      mode: scope.mode,
+      resourceIds: scope.resourceIds,
+      healthFilter: String(query.get('healthFilter') || 'all'),
+    })
+  );
+}
+
+async function handleListBookSourceCheckRuns(req, res, { query }) {
+  sendJson(res, 200, {
+    items: listBookSourceCheckRuns(Number(query.get('limit') || 10) || 10),
+  });
+}
+
+async function handleStartBookSourceCheckRun(req, res) {
+  const body = await readJson(req);
+  const run = await startBookSourceCheckRun({
+    scope: body.scope || body,
+    trigger: 'manual',
+  });
+  audit(req, 'book_source.check_run', {
+    targetType: 'book_source',
+    targetName: '书源体检',
+    detail: { runId: run.runId, total: run.total, remaining: run.remaining },
+  });
+  sendJson(res, 202, { run });
+}
+
+async function handleGetBookSourceCheckRun(req, res, { params }) {
+  sendJson(res, 200, { run: getBookSourceCheckRun(params[0]) });
+}
+
+async function handleCancelBookSourceCheckRun(req, res, { params }) {
+  const result = cancelBookSourceCheckRun(params[0]);
+  audit(req, 'book_source.check_cancel', {
+    targetType: 'book_source',
+    targetName: '书源体检',
+    detail: { runId: result.runId },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleRecheckBookSource(req, res, { params }) {
+  const result = await runSingleBookSourceCheck(params[0]);
+  audit(req, 'book_source.check_single', {
+    targetType: 'book_source',
+    targetName: result.check?.name || '书源',
+    detail: { status: result.check?.status || 'unknown' },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleBookSourceCheckDetail(req, res, { params }) {
+  sendJson(res, 200, getBookSourceCheckDetail(params[0]));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1323,6 +1440,60 @@ const apiRoutes = [
     path: /^\/api\/subscription-checks\/([^/]+)$/,
     auth: true,
     handler: handleSubscriptionCheckDetail,
+  },
+  {
+    method: 'GET',
+    path: '/api/book-source-checks',
+    auth: true,
+    handler: handleBookSourceCheckOverview,
+  },
+  {
+    method: 'GET',
+    path: '/api/book-source-checks/estimate',
+    auth: true,
+    handler: handleEstimateBookSourceCheck,
+  },
+  {
+    method: 'GET',
+    path: '/api/book-source-checks/aggregate-preview',
+    auth: true,
+    handler: handlePreviewBookSourceHealthAggregate,
+  },
+  {
+    method: 'GET',
+    path: '/api/book-source-checks/runs',
+    auth: true,
+    handler: handleListBookSourceCheckRuns,
+  },
+  {
+    method: 'POST',
+    path: '/api/book-source-checks/runs',
+    auth: true,
+    handler: handleStartBookSourceCheckRun,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/book-source-checks\/runs\/([^/]+)$/,
+    auth: true,
+    handler: handleGetBookSourceCheckRun,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/book-source-checks\/runs\/([^/]+)\/cancel$/,
+    auth: true,
+    handler: handleCancelBookSourceCheckRun,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/book-source-checks\/([^/]+)\/check$/,
+    auth: true,
+    handler: handleRecheckBookSource,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/book-source-checks\/([^/]+)$/,
+    auth: true,
+    handler: handleBookSourceCheckDetail,
   },
   {
     method: 'GET',
@@ -2446,6 +2617,7 @@ async function main() {
     const ai = readAiConfig();
     startResourceSync();
     startSubscriptionChecks();
+    startBookSourceChecks();
     startLogRetention();
     console.log('');
     console.log(`  Sub-Deck v${VERSION} 已启动`);

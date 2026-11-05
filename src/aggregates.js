@@ -4,7 +4,7 @@ import {
   isSubscriptionEnabled,
   listResourcesByKind,
 } from './db.js';
-import { randomToken } from './crypto.js';
+import { randomToken, sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
 import {
   BEHAVIORS,
@@ -25,7 +25,12 @@ import {
 import {
   LEGADO_BOOK_SOURCE_KIND,
   mergeBookSources,
+  stringifyBookSources,
 } from './legado.js';
+import {
+  getActiveSuspectHashes,
+  previewBookSourceHealthAggregate,
+} from './book-source-checks.js';
 import {
   RULE_TYPES,
   RULE_TYPE_PROXY,
@@ -320,6 +325,7 @@ export function rowToAggregate(row) {
       resourceIds: Array.isArray(config.resourceIds)
         ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
         : [],
+      healthFilter: config.healthFilter === 'reachable' ? 'reachable' : 'all',
     };
   }
   return {
@@ -414,6 +420,7 @@ function aggregateStats(aggregate) {
     const resources = listBookSourceAggregateResources(aggregate);
     return {
       mode: aggregate.config?.mode === 'all' ? 'all' : 'selected',
+      healthFilter: aggregate.config?.healthFilter === 'reachable' ? 'reachable' : 'all',
       resources: resources.length,
       enabledResources: resources.filter((resource) => resource.enabled).length,
     };
@@ -790,11 +797,20 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       if (!resourceIds.length) errors.push('请至少选择一个书源合集');
     }
 
+    const rawHealthFilter =
+      input.healthFilter
+      ?? sourceConfig.healthFilter
+      ?? (existing?.kind === 'book_source' ? existing.config?.healthFilter : undefined);
+    const healthFilter = rawHealthFilter === 'reachable' ? 'reachable' : 'all';
+    if (rawHealthFilter !== undefined && rawHealthFilter !== 'all' && rawHealthFilter !== 'reachable') {
+      warnings.push('健康过滤参数不合法，已使用「全部书源」');
+    }
+
     collection = '';
     ruleIds = [];
     rulePolicies = {};
     options = {};
-    config = { mode, resourceIds };
+    config = { mode, resourceIds, healthFilter };
   }
 
   return {
@@ -1187,15 +1203,53 @@ export function buildBookSourceAggregateContent(aggregate) {
     label: `书源订阅「${aggregate.name || '未命名'}」`,
   });
   const skipped = result.skipped || [];
+  const healthFilter = aggregate?.config?.healthFilter === 'reachable' ? 'reachable' : 'all';
+  if (healthFilter !== 'reachable') {
+    return {
+      content: result.content,
+      contentType: result.contentType,
+      lastModified: result.lastModified
+        ? new Date(result.lastModified).toISOString()
+        : aggregate.updatedAt,
+      stats: result.stats,
+      skipped,
+      warnings: skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+    };
+  }
+
+  // reachable：在现有合并/去重之后，仅排除 30 天内明确疑似失效的书源。
+  // 未知、未体检、结果过期、已停用条目全部保留；公开请求只读数据库。
+  let mergedItems;
+  try {
+    mergedItems = JSON.parse(result.content);
+  } catch {
+    throw new HttpError(502, '书源订阅内容生成失败');
+  }
+  const suspect = getActiveSuspectHashes();
+  const kept = mergedItems.filter(
+    (item) => !suspect.has(sha1(String(item?.bookSourceUrl ?? '').trim()))
+  );
+  if (!kept.length) {
+    throw new HttpError(502, '书源订阅中没有网络可达书源', { excluded: mergedItems.length });
+  }
+  const excluded = mergedItems.length - kept.length;
   return {
-    content: result.content,
+    content: stringifyBookSources(kept),
     contentType: result.contentType,
     lastModified: result.lastModified
       ? new Date(result.lastModified).toISOString()
       : aggregate.updatedAt,
-    stats: result.stats,
+    stats: {
+      ...result.stats,
+      bookSources: kept.length,
+      excluded,
+      healthFilter,
+    },
     skipped,
-    warnings: skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+    warnings: [
+      ...skipped.map((item) => `「${item.name}」${item.reason}，已跳过`),
+      ...(excluded ? [`已排除 ${excluded} 条 30 天内疑似失效的书源`] : []),
+    ],
   };
 }
 
@@ -1221,18 +1275,34 @@ export async function previewAggregateConfig(input, baseUrl) {
   }
 
   if (value.kind === 'book_source') {
-    const result = buildBookSourceAggregateContent({
-      ...value,
-      id: 0,
-      updatedAt: new Date().toISOString(),
+    let result;
+    try {
+      result = buildBookSourceAggregateContent({
+        ...value,
+        id: 0,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      result = {
+        content: '[]\n',
+        contentType: 'application/json; charset=utf-8',
+        stats: { resources: 0, bookSources: 0, duplicates: 0, skipped: 0 },
+        skipped: [],
+        warnings: [err.message || '当前范围没有可用书源'],
+      };
+    }
+    const health = previewBookSourceHealthAggregate({
+      mode: value.config.mode,
+      resourceIds: value.config.resourceIds,
+      healthFilter: value.config.healthFilter,
     });
     return {
       kind: 'book_source',
       content: result.content,
       contentType: result.contentType,
-      stats: result.stats,
+      stats: { ...result.stats, health },
       skipped: result.skipped,
-      warnings: [...warnings, ...result.warnings],
+      warnings: [...warnings, ...result.warnings, ...health.warnings],
     };
   }
 

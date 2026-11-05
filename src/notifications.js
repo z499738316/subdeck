@@ -17,7 +17,11 @@ import { assertSafeUrl } from './tvbox.js';
  */
 
 export const NOTIFICATION_TYPES = ['feishu', 'pushplus', 'webhook'];
-export const NOTIFICATION_EVENTS = ['source_sync_failed', 'subscription_threshold'];
+export const NOTIFICATION_EVENTS = [
+  'source_sync_failed',
+  'subscription_threshold',
+  'book_source_check_failed',
+];
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
 export const FEISHU_WEBHOOK_PREFIX = 'https://open.feishu.cn/open-apis/bot/v2/hook/';
@@ -34,6 +38,7 @@ const DELIVERY_RETENTION_DAYS = 30;
 const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
+  book_source_check_failed: '书源大面积失效',
   test: '测试',
 };
 

@@ -101,6 +101,27 @@ export function readCheckSettings() {
   };
 }
 
+/*
+ * D3 书源体检设置（1.24.0）。只增不改：缺省自动体检关闭、间隔 24 小时。
+ * 新键 book_source_check_auto / book_source_check_interval_hours。
+ */
+export const BOOK_SOURCE_CHECK_INTERVAL_HOURS = [24, 72, 168];
+const BOOK_SOURCE_CHECK_INTERVAL_DEFAULT = 24;
+
+export function readBookSourceCheckSettings() {
+  const rawInterval = parseBoundedInt(
+    getSetting('book_source_check_interval_hours', ''),
+    1,
+    168
+  );
+  return {
+    bookSourceCheckAutoEnabled: readBooleanSetting('book_source_check_auto', false),
+    bookSourceCheckIntervalHours: BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(rawInterval)
+      ? rawInterval
+      : BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
+  };
+}
+
 export function readNotificationDedupeMinutes() {
   return (
     parseBoundedInt(getSetting('notification_dedupe_minutes', ''), 1, 60) ??
@@ -192,6 +213,7 @@ export function getSettingsForClient() {
     icpNumber: getIcpNumber(),
     policeNumber: getPoliceNumber(),
     ...readCheckSettings(),
+    ...readBookSourceCheckSettings(),
     notificationDedupeMinutes: readNotificationDedupeMinutes(),
   };
 }
@@ -271,6 +293,16 @@ export function updateSettings(input = {}) {
   if (input.notificationDedupeMinutes !== undefined) {
     const value = parseBoundedInt(input.notificationDedupeMinutes, 1, 60);
     if (value !== null) setSetting('notification_dedupe_minutes', String(value));
+  }
+  if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
+    setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
+  }
+  if (input.bookSourceCheckIntervalHours !== undefined) {
+    // 只接受 24/72/168，非法值直接忽略，保持现有设置不变。
+    const value = Number(String(input.bookSourceCheckIntervalHours).trim());
+    if (BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(value)) {
+      setSetting('book_source_check_interval_hours', String(value));
+    }
   }
   if (typeof input.aiApiKey === 'string') {
     const key = input.aiApiKey.trim();

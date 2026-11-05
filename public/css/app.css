@@ -9344,3 +9344,705 @@ small.form-error {
     padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
   }
 }
+
+/* ---------------------------------- 1.24.0 书源可达性体检 ---------------------------------- */
+
+.bs-board {
+  min-width: 0;
+}
+
+/* 批次进度：轮询时只替换这一块，列表保持不动。 */
+.bs-run-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 20px 4px;
+  padding: 13px 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.bs-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bs-run-head strong {
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-run-spacer {
+  flex: 1 1 auto;
+}
+
+.bs-run-meter {
+  height: 6px;
+  margin: 0;
+}
+
+.bs-run-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-run-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.bs-run-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.bs-run-status:empty {
+  display: none;
+}
+
+.bs-meta-dot {
+  color: var(--dim);
+}
+
+/* 列表筛选 */
+.bs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bs-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bs-collection-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bs-collection-filter select {
+  min-width: 140px;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  outline: none;
+  background-color: var(--input-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2378899b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  color: var(--text-soft);
+  font-size: 12px;
+  cursor: pointer;
+  appearance: none;
+}
+
+.bs-collection-filter select:focus {
+  border-color: var(--accent-border-strong);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.bs-filter-summary {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-list-body {
+  gap: 12px;
+}
+
+.bs-list-busy {
+  margin: 0;
+}
+
+/* 表格（≥1200） */
+.bs-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.bs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.bs-table th {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.045);
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.bs-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-soft);
+  vertical-align: middle;
+}
+
+.bs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.bs-table tbody tr:hover {
+  background: rgba(148, 163, 184, 0.035);
+}
+
+.bs-row.is-disabled {
+  opacity: 0.66;
+}
+
+.bs-name {
+  display: block;
+  overflow: hidden;
+  max-width: 260px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bs-name:hover {
+  color: var(--accent);
+}
+
+.bs-host {
+  display: block;
+  overflow: hidden;
+  max-width: 190px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bs-collections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bs-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.bs-reason-stage {
+  display: block;
+  margin-top: 2px;
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.bs-recheck {
+  white-space: nowrap;
+}
+
+/* 范围弹窗、历史与设置的基础布局（先于响应式覆盖声明） */
+.kind-picker.bs-scope-modes,
+.kind-picker.bs-health-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.bs-scope-list {
+  max-height: 240px;
+}
+
+.bs-history-scope {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.check-settings-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 14px 18px;
+  align-items: start;
+}
+
+.check-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 1024 两列卡片：表格行转为卡片，表头隐藏。 */
+@media (max-width: 1199px) {
+  .bs-table-wrap {
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+  }
+
+  .bs-table,
+  .bs-table tbody {
+    display: block;
+  }
+
+  .bs-table thead {
+    display: none;
+  }
+
+  .bs-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .bs-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name status"
+      "host host"
+      "collections collections"
+      "reason reason"
+      "time action";
+    gap: 5px 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgba(148, 163, 184, 0.025);
+  }
+
+  .bs-table tbody tr:hover {
+    background: rgba(148, 163, 184, 0.025);
+  }
+
+  .bs-row td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .bs-row td[data-label="书源"] {
+    grid-area: name;
+  }
+
+  .bs-row td[data-label="Host"] {
+    grid-area: host;
+  }
+
+  .bs-row td[data-label="合集"] {
+    grid-area: collections;
+  }
+
+  .bs-row td[data-label="状态"] {
+    grid-area: status;
+    justify-self: end;
+    align-self: start;
+  }
+
+  .bs-row td[data-label="原因"] {
+    grid-area: reason;
+    color: var(--text-soft);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .bs-row td[data-label="原因"]::before {
+    content: "原因：";
+    color: var(--dim);
+  }
+
+  .bs-row td[data-label="最近体检"] {
+    grid-area: time;
+    align-self: center;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .bs-row td[data-label="最近体检"]::before {
+    content: "最近：";
+    color: var(--dim);
+  }
+
+  .bs-row td[data-label="操作"] {
+    grid-area: action;
+    justify-self: end;
+    align-self: center;
+  }
+
+  .bs-name,
+  .bs-host {
+    max-width: 100%;
+  }
+
+  .bs-status-cell {
+    align-items: flex-end;
+  }
+
+  .bs-overview .check-overview-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .bs-overview .check-overview-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .check-settings-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 390 单列：筛选横向滚动，操作按钮整行。 */
+@media (max-width: 720px) {
+  .bs-filters {
+    align-items: stretch;
+  }
+
+  .bs-status-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .bs-status-filter::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bs-status-filter .rule-subfilter-btn {
+    flex: none;
+  }
+
+  .bs-collection-filter {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .bs-collection-filter select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .bs-filter-summary {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .bs-table tbody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bs-row {
+    grid-template-areas:
+      "name status"
+      "host host"
+      "collections collections"
+      "reason reason"
+      "time time"
+      "action action";
+  }
+
+  .bs-row td[data-label="操作"] {
+    justify-self: stretch;
+  }
+
+  .bs-recheck {
+    width: 100%;
+    height: 36px;
+    justify-content: center;
+  }
+
+  .bs-overview .check-overview-actions {
+    flex-direction: column;
+  }
+
+  .bs-overview .check-overview-actions .btn {
+    width: 100%;
+    flex: none;
+  }
+
+  .bs-run-progress {
+    margin-right: 14px;
+    margin-left: 14px;
+    padding: 11px 12px;
+  }
+
+  .bs-run-head .btn {
+    margin-left: auto;
+  }
+
+  .bs-pager {
+    align-items: stretch;
+  }
+
+  .modal-overlay.drawer .modal {
+    width: 100vw;
+    max-width: 100vw !important;
+  }
+
+  .kind-picker.bs-scope-modes,
+  .kind-picker.bs-health-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bs-scope-list {
+    max-height: 210px;
+  }
+
+  .bs-history-scope {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .bs-health-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .check-settings-body,
+  .check-settings-form {
+    gap: 10px;
+  }
+
+  .check-settings-fixed {
+    margin-top: 2px;
+  }
+}
+
+/* 范围弹窗与历史 */
+.bs-scope-collections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bs-scope-collections[hidden] {
+  display: none;
+}
+
+.bs-scope-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bs-scope-list-head strong {
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.bs-scope-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bs-scope-main strong {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bs-scope-main small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.bs-scope-estimate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: rgba(148, 163, 184, 0.03);
+}
+
+.bs-estimate-main {
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.bs-estimate-main strong {
+  color: var(--text);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-scope-limits {
+  margin: 0;
+}
+
+.bs-scope-limits p {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.bs-scope-limits p + p {
+  margin-top: 6px;
+}
+
+.bs-scope-limits strong {
+  color: var(--text-soft);
+}
+
+.bs-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bs-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: rgba(148, 163, 184, 0.03);
+}
+
+.bs-history-row.is-abnormal {
+  border-color: rgba(243, 185, 95, 0.26);
+}
+
+.bs-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.bs-history-head strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.bs-history-counts {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.bs-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+/* 网络可达聚合配置 */
+.agg-health-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.03);
+}
+
+.agg-health-box .agg-rules-head {
+  padding: 0;
+  border-bottom: none;
+}
+
+.agg-health-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bs-health-stats {
+  margin-bottom: 0;
+}
+
+.bs-health-stats .agg-preview-stat {
+  padding: 8px 10px;
+}
+
+.bs-health-stats .agg-preview-stat strong {
+  font-size: 16px;
+}
+
+.bs-link-health-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+/* 设置 → 书源体检 */
+.check-settings-form .form-note {
+  margin: 0;
+}
+
+.check-settings-fixed p {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.check-settings-fixed p + p {
+  margin-top: 6px;
+}
+
+.check-settings-fixed strong {
+  color: var(--text-soft);
+}
+
+#settings-book-checks {
+  scroll-margin-top: 70px;
+}
+
+@media (max-width: 900px) {
+  .check-settings-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

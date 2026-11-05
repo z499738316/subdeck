@@ -139,6 +139,73 @@ db.exec(`
     ON subscription_checks(checked_at);
 
   /*
+   * D3 书源可达性体检（1.24.0）。只保存 source_hash、host、名称、状态与
+   * 网络指标，不保存完整 bookSourceUrl/searchUrl/header/响应正文。
+   * 每个 source_hash 的最新一条（id 最大）即当前结论。
+   */
+  CREATE TABLE IF NOT EXISTS book_source_checks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id         TEXT NOT NULL DEFAULT '',
+    source_hash    TEXT NOT NULL,
+    source_name    TEXT NOT NULL DEFAULT '',
+    source_group   TEXT NOT NULL DEFAULT '',
+    host           TEXT NOT NULL DEFAULT '',
+    l2_host        TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL,
+    reason_code    TEXT NOT NULL DEFAULT '',
+    stage          TEXT NOT NULL DEFAULT '',
+    probe_level    TEXT NOT NULL DEFAULT 'site',
+    http_status_l1 INTEGER NOT NULL DEFAULT 0,
+    http_status_l2 INTEGER NOT NULL DEFAULT 0,
+    attempts_l1    INTEGER NOT NULL DEFAULT 1,
+    attempts_l2    INTEGER NOT NULL DEFAULT 0,
+    redirects      INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms     INTEGER NOT NULL DEFAULT 0,
+    body_bytes     INTEGER NOT NULL DEFAULT 0,
+    truncated      INTEGER NOT NULL DEFAULT 0,
+    trigger        TEXT NOT NULL DEFAULT 'manual',
+    checked_at     TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_book_source_checks_hash
+    ON book_source_checks(source_hash, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_book_source_checks_checked
+    ON book_source_checks(checked_at);
+  CREATE INDEX IF NOT EXISTS idx_book_source_checks_run
+    ON book_source_checks(run_id);
+
+  /*
+   * D3 批次表（1.24.0）。scope_names / skipped_resources 只保存合集名称，
+   * 不保存 URL。finished_at 为空表示进程中断或仍在运行。
+   */
+  CREATE TABLE IF NOT EXISTS book_source_check_runs (
+    run_id             TEXT PRIMARY KEY,
+    trigger            TEXT NOT NULL DEFAULT 'manual',
+    scope_mode         TEXT NOT NULL DEFAULT 'all',
+    scope_resource_ids TEXT NOT NULL DEFAULT '[]',
+    scope_names        TEXT NOT NULL DEFAULT '[]',
+    started_at         TEXT NOT NULL,
+    finished_at        TEXT,
+    total              INTEGER NOT NULL DEFAULT 0,
+    checked            INTEGER NOT NULL DEFAULT 0,
+    passed             INTEGER NOT NULL DEFAULT 0,
+    suspect            INTEGER NOT NULL DEFAULT 0,
+    unknown            INTEGER NOT NULL DEFAULT 0,
+    not_started        INTEGER NOT NULL DEFAULT 0,
+    cancelled          INTEGER NOT NULL DEFAULT 0,
+    timed_out          INTEGER NOT NULL DEFAULT 0,
+    interrupted        INTEGER NOT NULL DEFAULT 0,
+    request_count      INTEGER NOT NULL DEFAULT 0,
+    duration_ms        INTEGER NOT NULL DEFAULT 0,
+    skipped_resources  TEXT NOT NULL DEFAULT '[]',
+    created_at         TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_book_source_check_runs_started
+    ON book_source_check_runs(started_at DESC);
+
+  /*
    * D5 通知渠道（1.22.0）。配置 JSON（URL、token、设备 key、鉴权头值）
    * 整体使用 AES-256-GCM 加密，接口与页面只返回掩码。
    */

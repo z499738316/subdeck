@@ -943,6 +943,7 @@ function openLogDetail(row) {
 const NOTIFY_EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
+  book_source_check_failed: '书源大面积失效',
   test: '测试',
 };
 

@@ -25,6 +25,11 @@ import {
   unmountChecksBoard,
 } from './health.js';
 import {
+  applyBookSourceChecksSearch,
+  mountBookSourceChecks,
+  unmountBookSourceChecks,
+} from './book-source-checks.js';
+import {
   mountNotificationSettings,
   unmountNotificationSettings,
 } from './notifications.js';
@@ -167,6 +172,15 @@ const AGGREGATE_KIND_UI = {
     icon: 'sparkles',
     theme: 'ai',
     path: (slug) => `/cc/${slug}`,
+  },
+  // 仅 UI 选项：底层仍保存为 book_source + config.healthFilter=reachable。
+  book_source_reachable: {
+    label: '网络可达书源',
+    short: '网络可达书源',
+    desc: '排除疑似失效，保留未知/未体检',
+    icon: 'shield',
+    theme: 'book',
+    path: (slug) => `/booksource/${slug}.json`,
   },
 };
 
@@ -489,6 +503,7 @@ const state = {
   substoreError: '',
   filter: 'all',
   subscriptionView: 'list',
+  bookSourceView: 'list',
   settingsFocus: '',
   logsFocus: '',
   search: '',
@@ -496,7 +511,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.23.0';
+let version = '1.24.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -529,6 +544,7 @@ function resetWorkspaceState() {
   state.substoreError = '';
   state.filter = 'all';
   state.subscriptionView = 'list';
+  state.bookSourceView = 'list';
   state.settingsFocus = '';
   state.logsFocus = '';
   state.search = '';
@@ -605,7 +621,8 @@ function legadoRuleImportUrl(url, ruleType) {
 }
 
 /* 书源既可以复制订阅地址，也可以直接生成 Legado 的一键导入链接。 */
-function openBookSourceLinks(name, url) {
+function openBookSourceLinks(name, url, options = {}) {
+  const reachable = options.healthFilter === 'reachable';
   const rows = [
     {
       id: 'json',
@@ -649,6 +666,7 @@ function openBookSourceLinks(name, url) {
           )
           .join('')}
       </div>
+      ${reachable ? '<p class="modal-note bs-link-health-note">该链接只排除最近 30 天内明确疑似失效的书源；未知、未体检、结果过期仍会保留。过滤后 0 条时公开链接返回 502，不会返回空数组。</p>' : ''}
       <p class="modal-note">Legado 会在导入时按 <code>bookSourceUrl</code> 识别和更新书源；重复导入不会产生多份相同书源。</p>`,
     footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
   });
@@ -887,6 +905,12 @@ function parseRoute() {
   if (raw === '/subscriptions' || raw === '/substore' || raw === '/collections') {
     return { name: 'list', filter: 'subscriptions' };
   }
+  if (raw === '/booksources/checks') {
+    return { name: 'list', filter: 'legado_book_source', view: 'checks' };
+  }
+  if (raw === '/booksources') {
+    return { name: 'list', filter: 'legado_book_source' };
+  }
   const editor = raw.match(/^\/r\/(\d+)$/);
   if (editor) return { name: 'editor', id: Number(editor[1]) };
   return { name: 'list', filter: 'all' };
@@ -946,6 +970,10 @@ async function render() {
   if (route.name === 'list' && route.filter === 'subscriptions') {
     if (route.view === 'checks') state.subscriptionView = 'checks';
     else if (hashChanged) state.subscriptionView = 'list';
+  }
+  if (route.name === 'list' && route.filter === 'legado_book_source') {
+    if (route.view === 'checks') state.bookSourceView = 'checks';
+    else if (hashChanged) state.bookSourceView = 'list';
   }
   state.route = route;
   lastHash = location.hash;
@@ -1887,6 +1915,10 @@ async function renderList(page) {
           <button type="button" class="subscription-view-btn" data-sub-view="list" role="tab">${icon('list', 15)}<span>订阅列表</span></button>
           <button type="button" class="subscription-view-btn" data-sub-view="checks" role="tab">${icon('shield', 15)}<span>体检看板</span></button>
         </div>
+        <div class="subscription-view-switch" id="book-source-view-switch" role="tablist" aria-label="书源视图" hidden>
+          <button type="button" class="subscription-view-btn" data-book-view="list" role="tab">${icon('book', 15)}<span>书源合集</span></button>
+          <button type="button" class="subscription-view-btn" data-book-view="checks" role="tab">${icon('shield', 15)}<span>书源体检</span></button>
+        </div>
         <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
           <span class="rule-subfilter-label">规则子类型</span>
           ${ruleSubFilters
@@ -1908,21 +1940,27 @@ async function renderList(page) {
   const tabsEl = page.querySelector('#filter-tabs');
   const ruleSubfilterEl = page.querySelector('#rule-subfilter');
   const viewSwitchEl = page.querySelector('#subscription-view-switch');
+  const bookViewSwitchEl = page.querySelector('#book-source-view-switch');
   const actionsEl = page.querySelector('#list-actions');
   let checksMounted = false;
+  let bookChecksMounted = false;
 
   registerCleanup(() => unmountChecksBoard());
+  registerCleanup(() => unmountBookSourceChecks());
 
   const isSubscriptions = () => state.filter === 'subscriptions';
   const isChecks = () => isSubscriptions() && state.subscriptionView === 'checks';
+  const isBookSources = () => state.filter === 'legado_book_source';
+  const isBookChecks = () => isBookSources() && state.bookSourceView === 'checks';
   const isAll = () => state.filter === 'all';
 
   const syncHash = () => {
-    const hash = isSubscriptions()
-      ? isChecks()
-        ? '#/subscriptions/checks'
-        : '#/subscriptions'
-      : '#/';
+    let hash = '#/';
+    if (isSubscriptions()) {
+      hash = isChecks() ? '#/subscriptions/checks' : '#/subscriptions';
+    } else if (isBookSources()) {
+      hash = isBookChecks() ? '#/booksources/checks' : '#/booksources';
+    }
     if (location.hash !== hash) {
       history.replaceState(null, '', hash);
       lastHash = hash;
@@ -1939,6 +1977,29 @@ async function renderList(page) {
     page.scrollTop = 0;
     syncHash();
     paintAll();
+  };
+
+  const setBookSourceView = (view) => {
+    state.bookSourceView = view === 'checks' ? 'checks' : 'list';
+    state.search = '';
+    searchInput.value = '';
+    bookChecksMounted = false;
+    unmountBookSourceChecks();
+    grid.className = 'grid';
+    page.scrollTop = 0;
+    syncHash();
+    paintAll();
+  };
+
+  const openReachableAggregate = async (preset) => {
+    try {
+      const overview = await api.substoreOverview();
+      if (!page.isConnected) return;
+      openAggregateModal(null, overview, preset);
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast(err.message || '无法读取聚合来源', 'error');
+    }
   };
 
   const openCreate = () => openCreateModal({}, afterSubstoreChange);
@@ -1984,6 +2045,14 @@ async function renderList(page) {
       actionsEl.innerHTML = `
         <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`;
       actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
+      return;
+    }
+    if (isBookChecks()) {
+      actionsEl.innerHTML = `
+        <button type="button" class="btn ghost" id="list-create-book">${icon('book', 16)}<span>新建书源合集</span></button>`;
+      actionsEl.querySelector('#list-create-book').addEventListener('click', () =>
+        openCreateModal({ kind: 'legado_book_source' })
+      );
       return;
     }
     if (isSubscriptions()) {
@@ -2035,12 +2104,26 @@ async function renderList(page) {
         el.setAttribute('aria-selected', String(selected));
       });
     }
+    if (bookViewSwitchEl) {
+      bookViewSwitchEl.hidden = !isBookSources();
+      bookViewSwitchEl.querySelectorAll('[data-book-view]').forEach((el) => {
+        const selected = el.dataset.bookView === state.bookSourceView;
+        el.classList.toggle('active', selected);
+        el.setAttribute('aria-selected', String(selected));
+      });
+    }
   };
 
   const paintSearch = () => {
-    if (isChecks()) {
+    if (isBookChecks()) {
+      searchInput.placeholder = '搜索书源名或 host';
+      searchInput.setAttribute('aria-label', '搜索体检书源');
+    } else if (isChecks()) {
       searchInput.placeholder = '搜索订阅名称或备注';
       searchInput.setAttribute('aria-label', '搜索体检订阅');
+    } else if (isBookSources()) {
+      searchInput.placeholder = '搜索书源合集名称';
+      searchInput.setAttribute('aria-label', '搜索书源合集');
     } else if (isSubscriptions()) {
       searchInput.placeholder = '搜索代理订阅名称、备注或标签';
       searchInput.setAttribute('aria-label', '搜索代理订阅');
@@ -2160,6 +2243,44 @@ async function renderList(page) {
       unmountChecksBoard();
       grid.className = 'grid';
     }
+    if (isBookChecks()) {
+      if (bookChecksMounted) return;
+      bookChecksMounted = true;
+      grid.className = 'grid checks-grid';
+      grid.innerHTML = '';
+      void mountBookSourceChecks(grid, {
+        search: state.search,
+        onSessionExpired: handleSessionExpired,
+        onSettings: () => {
+          state.settingsFocus = 'bookChecks';
+          go('#/settings');
+        },
+        onOpenBookSourceList: () => setBookSourceView('list'),
+        onOpenAggregates: () => go('#/aggregates'),
+        onEditCollection: (id) => go(`#/r/${id}`),
+        onCreateBookSource: () => openCreateModal({ kind: 'legado_book_source' }),
+        onCreateAggregate: (preset) => {
+          void openReachableAggregate(preset);
+        },
+        onClearSearch: () => {
+          state.search = '';
+          searchInput.value = '';
+        },
+      })
+        .then(() => {
+          if (page.isConnected && isBookChecks()) applyBookSourceChecksSearch(state.search);
+        })
+        .catch((err) => {
+          if (err?.status === 401) handleSessionExpired();
+          else if (page.isConnected) toast(err.message || '书源体检看板加载失败', 'error');
+        });
+      return;
+    }
+    if (bookChecksMounted) {
+      bookChecksMounted = false;
+      unmountBookSourceChecks();
+      grid.className = 'grid';
+    }
     if (isSubscriptions()) {
       if (!state.substoreLoaded) {
         grid.innerHTML = state.substoreError
@@ -2231,6 +2352,7 @@ async function renderList(page) {
     if (!tab || tab.dataset.tab === active) return;
     state.filter = tab.dataset.tab;
     state.subscriptionView = 'list';
+    state.bookSourceView = 'list';
     state.search = '';
     searchInput.value = '';
     page.scrollTop = 0;
@@ -2251,6 +2373,7 @@ async function renderList(page) {
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
     if (isChecks()) applyChecksSearch(state.search);
+    else if (isBookChecks()) applyBookSourceChecksSearch(state.search);
     else renderGrid();
   });
 
@@ -2258,6 +2381,12 @@ async function renderList(page) {
     const button = event.target.closest('[data-sub-view]');
     if (!button || button.dataset.subView === state.subscriptionView) return;
     setSubscriptionView(button.dataset.subView);
+  });
+
+  bookViewSwitchEl?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-book-view]');
+    if (!button || button.dataset.bookView === state.bookSourceView) return;
+    setBookSourceView(button.dataset.bookView);
   });
 
   grid.addEventListener('click', (event) => {
@@ -4525,6 +4654,9 @@ function aggregatePath(aggregate) {
 }
 
 function aggregateKindUi(aggregate) {
+  if (aggregate?.kind === 'book_source' && aggregate?.config?.healthFilter === 'reachable') {
+    return AGGREGATE_KIND_UI.book_source_reachable;
+  }
   const base = AGGREGATE_KIND_UI[aggregate?.kind] || AGGREGATE_KIND_UI.substore;
   if (aggregate?.kind === 'rules') {
     const ruleType = aggregate.config?.ruleType || 'proxy';
@@ -4728,7 +4860,9 @@ async function copyAggregateLink(aggregate) {
     return;
   }
   if (aggregate.kind === 'book_source') {
-    openBookSourceLinks(aggregate.name, aggregateUrl(aggregate));
+    openBookSourceLinks(aggregate.name, aggregateUrl(aggregate), {
+      healthFilter: aggregate.config?.healthFilter,
+    });
     return;
   }
   if (aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') !== 'proxy') {
@@ -5048,6 +5182,9 @@ function aggregateMetaHtml(aggregate) {
         : `${stats.enabledResources || 0}/${stats.resources || 0} 个书源合集`,
     ]);
     items.push([icon('code', 13), '按 bookSourceUrl 去重']);
+    if (aggregate.config?.healthFilter === 'reachable') {
+      items.push([icon('shield', 13), '排除疑似失效']);
+    }
   } else {
     const subscriptions = Array.isArray(aggregate.subscriptions)
       ? aggregate.subscriptions
@@ -5095,6 +5232,7 @@ function aggregateCardHtml(aggregate) {
           </button>
           <span class="card-badges">
             ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
+            ${aggregate.kind === 'book_source' && aggregate.config?.healthFilter === 'reachable' ? `<span class="mini-badge">${icon('shield', 11)}排除疑似失效</span>` : ''}
             ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
           </span>
           <span class="card-edit">配置 ${icon('arrowRight', 13)}</span>
@@ -5345,10 +5483,12 @@ function aggregateSubscriptionSelection(aggregate) {
     : [];
 }
 
-function openAggregateModal(existing, overview) {
+function openAggregateModal(existing, overview, options = {}) {
   const isEdit = Boolean(existing);
+  const preset = options.preset || options || {};
   const substoreAvailability = getSubstoreAvailability(overview);
-  const initialKind = existing?.kind || (substoreAvailability.ready ? 'substore' : 'rules');
+  const initialKind =
+    existing?.kind || preset.kind || (substoreAvailability.ready ? 'substore' : 'rules');
   let kind = initialKind;
 
   const selectedSubscriptionNames = new Set(
@@ -5368,14 +5508,26 @@ function openAggregateModal(existing, overview) {
   let bookSourceIds = new Set(
     existing?.kind === 'book_source' && Array.isArray(existing.config?.resourceIds)
       ? existing.config.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-      : []
+      : Array.isArray(preset.resourceIds)
+        ? preset.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+        : []
   );
   let bookSourceMode =
     existing?.kind === 'book_source'
       ? existing.config?.mode === 'all'
         ? 'all'
         : 'selected'
-      : 'all';
+      : preset.mode === 'selected'
+        ? 'selected'
+        : 'all';
+  let bookSourceHealthFilter =
+    existing?.kind === 'book_source'
+      ? existing.config?.healthFilter === 'reachable'
+        ? 'reachable'
+        : 'all'
+      : preset.healthFilter === 'reachable'
+        ? 'reachable'
+        : 'all';
   let tvboxSpec = readTvboxSpecConfig(existing);
   let aiConfig = {
     modelIds: new Set(
@@ -5390,23 +5542,35 @@ function openAggregateModal(existing, overview) {
   };
 
   const tokenEnabled = Boolean(existing?.accessToken);
-  const initialName = existing?.name || '';
+  const initialName = existing?.name || preset.name || '';
+
+  const reachableKindActive = () =>
+    kind === 'book_source' && bookSourceHealthFilter === 'reachable';
+
+  const pickerActive = (key) => {
+    if (key === 'book_source_reachable') return reachableKindActive();
+    if (key === 'book_source') return kind === 'book_source' && !reachableKindActive();
+    return key === kind;
+  };
 
   const kindPickerHtml = () =>
     Object.entries(AGGREGATE_KIND_UI)
       .map(([key, info]) => {
-        const active = key === kind;
+        const active = pickerActive(key);
         const ready = key !== 'substore' || substoreAvailability.ready;
-        return `<button type="button" class="kind-option ${active ? 'active' : ''}" data-agg-kind="${key}" role="radio" aria-checked="${active}" ${ready ? '' : 'disabled'}>
+        const optionKind = key === 'book_source_reachable' ? 'book_source' : key;
+        const health = key === 'book_source_reachable' ? 'reachable' : key === 'book_source' ? 'all' : '';
+        const label = key === 'book_source_reachable' ? '书源订阅（网络可达）' : info.label;
+        return `<button type="button" class="kind-option ${active ? 'active' : ''}" data-agg-kind="${optionKind}" data-agg-health="${health}" role="radio" aria-checked="${active}" ${ready ? '' : 'disabled'}>
           <span class="kind-option-icon kind-${info.theme}">${icon(info.icon, 19)}</span>
-          <span class="kind-option-text"><strong>${info.label}</strong><small>${ready ? info.desc : substoreAvailability.reason}</small></span>
+          <span class="kind-option-text"><strong>${label}</strong><small>${ready ? info.desc : substoreAvailability.reason}</small></span>
           <span class="kind-check">${icon('check', 15)}</span>
         </button>`;
       })
       .join('');
 
   const fixedKindHtml = () => {
-    const info = AGGREGATE_KIND_UI[kind];
+    const info = reachableKindActive() ? AGGREGATE_KIND_UI.book_source_reachable : AGGREGATE_KIND_UI[kind];
     return `<div class="agg-kind-fixed">
       <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
       <span>聚合类型创建后不可变更，保证公开链接始终指向同一类内容。</span>
@@ -5803,6 +5967,55 @@ function openAggregateModal(existing, overview) {
     refreshRuleStates();
   };
 
+  let healthPreviewTimer = null;
+  let healthPreviewSeq = 0;
+
+  const healthPreviewHtml = (preview) => {
+    const stats = preview.stats || {};
+    const stat = (label, value) =>
+      `<div class="agg-preview-stat"><strong>${Number(value) || 0}</strong><span>${label}</span></div>`;
+    return `
+      <div class="agg-preview-stats bs-health-stats">
+        ${stat('合并', stats.merged)}
+        ${stat('排除', stats.excluded)}
+        ${stat('保留', stats.retained)}
+        ${stat('未知', stats.unknown)}
+        ${stat('未体检', stats.unchecked)}
+        ${stat('过期', stats.expired)}
+      </div>
+      <p class="modal-note">其中：未知/未体检/过期保留；过期按未知处理，不会排除。</p>
+      ${(preview.warnings || [])
+        .map((warning) => `<div class="agg-warning-box">${icon('info', 14)}<span>${escapeHtml(warning)}</span></div>`)
+        .join('')}`;
+  };
+
+  const requestHealthPreview = async () => {
+    clearTimeout(healthPreviewTimer);
+    if (kind !== 'book_source') return;
+    const box = kindBody.querySelector('#agg-book-health-preview');
+    if (!box) return;
+    const seq = ++healthPreviewSeq;
+    box.innerHTML = '<span class="check-muted">正在统计…</span>';
+    try {
+      const preview = await api.previewBookSourceHealthAggregate({
+        mode: bookSourceMode,
+        resourceIds: bookSourceMode === 'selected' ? [...bookSourceIds].join(',') : '',
+        healthFilter: bookSourceHealthFilter,
+      });
+      if (seq !== healthPreviewSeq || !box.isConnected || kind !== 'book_source') return;
+      box.innerHTML = healthPreviewHtml(preview);
+    } catch (err) {
+      if (seq !== healthPreviewSeq || !box.isConnected) return;
+      box.innerHTML = `<div class="agg-error-box">${icon('alert', 14)}<span>${escapeHtml(err.message || '无法预估书源健康状态')}</span><button type="button" class="link-btn" data-agg-health-retry>重试</button></div>`;
+      box.querySelector('[data-agg-health-retry]')?.addEventListener('click', requestHealthPreview);
+    }
+  };
+
+  const scheduleHealthPreview = () => {
+    clearTimeout(healthPreviewTimer);
+    healthPreviewTimer = setTimeout(requestHealthPreview, 300);
+  };
+
   const renderBookSourceFields = () => {
     const resources = state.resources.filter((item) => item.kind === 'legado_book_source');
     const validIds = new Set(resources.map((item) => item.id));
@@ -5872,6 +6085,24 @@ function openAggregateModal(existing, overview) {
         </div>
         <div class="agg-rules-list" id="agg-book-list">${rows}</div>
       </div>
+      <div class="agg-health-box" id="agg-book-health">
+        <div class="agg-rules-head">
+          <div><strong>网络可达过滤</strong><p>可选。只排除最近 30 天内明确疑似失效的书源，不改动书源内容。</p></div>
+        </div>
+        <div class="kind-picker rule-type-kinds bs-health-modes" role="radiogroup" aria-label="书源健康过滤">
+          <button type="button" class="kind-option ${bookSourceHealthFilter === 'all' ? 'active' : ''}" data-agg-health-filter="all" role="radio" aria-checked="${bookSourceHealthFilter === 'all'}">
+            <span class="kind-option-icon kind-book">${icon('book', 19)}</span>
+            <span class="kind-option-text"><strong>全部书源</strong><small>不过滤（默认）</small></span>
+            <span class="kind-check">${icon('check', 15)}</span>
+          </button>
+          <button type="button" class="kind-option ${bookSourceHealthFilter === 'reachable' ? 'active' : ''}" data-agg-health-filter="reachable" role="radio" aria-checked="${bookSourceHealthFilter === 'reachable'}">
+            <span class="kind-option-icon kind-book">${icon('shield', 19)}</span>
+            <span class="kind-option-text"><strong>排除疑似失效</strong><small>仅排除 30 天内明确疑似失效</small></span>
+            <span class="kind-check">${icon('check', 15)}</span>
+          </button>
+        </div>
+        <div id="agg-book-health-preview" class="agg-health-preview"><span class="check-muted">正在统计…</span></div>
+      </div>
       <p class="modal-note">${
         bookSourceMode === 'all'
           ? `当前 <strong>${enabledCount}</strong> 个启用中的书源合集会自动加入，新增合集立即生效。生成时按 <code>bookSourceUrl</code> 去重，先创建的合集优先。`
@@ -5888,7 +6119,38 @@ function openAggregateModal(existing, overview) {
       });
     });
 
-    if (bookSourceMode !== 'selected') return;
+    kindBody.querySelectorAll('[data-agg-health-filter]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const next = button.dataset.aggHealthFilter;
+        if (next === bookSourceHealthFilter) return;
+        if (
+          isEdit &&
+          existing?.kind === 'book_source' &&
+          (existing.config?.healthFilter === 'reachable' ? 'reachable' : 'all') !== next
+        ) {
+          const ok = await confirmDialog({
+            title: '切换健康过滤？',
+            message: `保存后公开链接 ${aggregatePath(existing)} 的内容会变化；已连接的客户端下次刷新时生效。书源本身不会被修改。`,
+            confirmText: '切换并保存',
+          });
+          if (!ok) return;
+        }
+        bookSourceHealthFilter = next;
+        clearError();
+        paintKindPicker();
+        const fixedChip = modal.bodyEl.querySelector('.agg-kind-fixed .kind-chip');
+        if (fixedChip) {
+          const info = next === 'reachable' ? AGGREGATE_KIND_UI.book_source_reachable : AGGREGATE_KIND_UI.book_source;
+          fixedChip.innerHTML = `${icon(info.icon, 14)}${info.label}`;
+        }
+        renderBookSourceFields();
+      });
+    });
+
+    if (bookSourceMode !== 'selected') {
+      scheduleHealthPreview();
+      return;
+    }
 
     const listEl = kindBody.querySelector('#agg-book-list');
     const countEl = kindBody.querySelector('#agg-book-count');
@@ -5907,6 +6169,7 @@ function openAggregateModal(existing, overview) {
       if (checkbox.checked) bookSourceIds.add(id);
       else bookSourceIds.delete(id);
       refreshState();
+      scheduleHealthPreview();
     });
     kindBody.querySelector('#agg-book-select-enabled')?.addEventListener('click', () => {
       kindBody.querySelectorAll('[data-book-row]').forEach((row) => {
@@ -5917,9 +6180,11 @@ function openAggregateModal(existing, overview) {
         bookSourceIds.add(Number(row.dataset.bookRow));
       });
       refreshState();
+      scheduleHealthPreview();
     });
 
     refreshState();
+    scheduleHealthPreview();
   };
 
   const renderAiFields = () => {
@@ -6212,16 +6477,26 @@ function openAggregateModal(existing, overview) {
     else renderTvboxFields();
   };
 
+  const paintKindPicker = () => {
+    modal.bodyEl.querySelectorAll('[data-agg-kind]').forEach((el) => {
+      const active = pickerActive(
+        el.dataset.aggKind === 'book_source' && el.dataset.aggHealth === 'reachable'
+          ? 'book_source_reachable'
+          : el.dataset.aggKind
+      );
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-checked', String(active));
+    });
+  };
+
   modal.bodyEl.querySelector('#agg-kind-picker')?.addEventListener('click', (event) => {
     const option = event.target.closest('[data-agg-kind]');
     if (!option || option.disabled) return;
     kind = option.dataset.aggKind;
-    modal.bodyEl.querySelectorAll('[data-agg-kind]').forEach((el) => {
-      const active = el === option;
-      el.classList.toggle('active', active);
-      el.setAttribute('aria-checked', String(active));
-    });
+    if (option.dataset.aggHealth === 'reachable') bookSourceHealthFilter = 'reachable';
+    else if (option.dataset.aggHealth === 'all') bookSourceHealthFilter = 'all';
     clearError();
+    paintKindPicker();
     renderKindBody();
   });
 
@@ -6285,8 +6560,12 @@ function openAggregateModal(existing, overview) {
     } else if (kind === 'book_source') {
       payload.config =
         bookSourceMode === 'all'
-          ? { mode: 'all' }
-          : { mode: 'selected', resourceIds: [...bookSourceIds] };
+          ? { mode: 'all', healthFilter: bookSourceHealthFilter }
+          : {
+              mode: 'selected',
+              resourceIds: [...bookSourceIds],
+              healthFilter: bookSourceHealthFilter,
+            };
     } else {
       payload.config = {
         sources: tvboxSpec.sources.map((source) => ({
@@ -6346,6 +6625,11 @@ function openAggregateModal(existing, overview) {
     toast(isEdit ? '聚合配置已更新' : '聚合配置已创建', 'success');
     if (Array.isArray(result.warnings) && result.warnings.length) {
       toast(result.warnings[0], 'warn', 5200);
+    }
+    if (options.openLinksOnSuccess && result.aggregate.kind === 'book_source') {
+      openBookSourceLinks(result.aggregate.name, aggregateUrl(result.aggregate), {
+        healthFilter: result.aggregate.config?.healthFilter,
+      });
     }
     render();
   };
@@ -7011,6 +7295,8 @@ async function renderSettings(page) {
     checkIntervalHours: 6,
     checkFlowThreshold: 80,
     checkExpireDays: 7,
+    bookSourceCheckAutoEnabled: false,
+    bookSourceCheckIntervalHours: 24,
     notificationDedupeMinutes: 10,
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
@@ -7834,11 +8120,20 @@ async function renderSettings(page) {
           state.logsFocus = 'notify';
           go('#/logs');
         },
+        onOpenBookChecks: () => go('#/booksources/checks'),
       });
       if (state.settingsFocus === 'notify' && notifyRoot.isConnected) {
         state.settingsFocus = '';
         requestAnimationFrame(() => {
           notifyRoot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      if (state.settingsFocus === 'bookChecks' && notifyRoot.isConnected) {
+        state.settingsFocus = '';
+        requestAnimationFrame(() => {
+          notifyRoot
+            .querySelector('#settings-book-checks')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
       }
     } catch (err) {

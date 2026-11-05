@@ -125,6 +125,26 @@ export const api = {
   subscriptionCheckRun: (runId) =>
     request(`/api/subscription-checks/run/${encodeURIComponent(runId)}`),
 
+  bookSourceChecks: (params) => request(withQuery('/api/book-source-checks', params)),
+  bookSourceCheck: (hash) =>
+    request(`/api/book-source-checks/${encodeURIComponent(hash)}`),
+  bookSourceCheckRuns: (limit = 10) =>
+    request(withQuery('/api/book-source-checks/runs', { limit })),
+  bookSourceCheckRun: (runId) =>
+    request(`/api/book-source-checks/runs/${encodeURIComponent(runId)}`),
+  startBookSourceCheckRun: (scope) =>
+    request('/api/book-source-checks/runs', { method: 'POST', body: { scope } }),
+  cancelBookSourceCheckRun: (runId) =>
+    request(`/api/book-source-checks/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+    }),
+  recheckBookSource: (hash) =>
+    request(`/api/book-source-checks/${encodeURIComponent(hash)}/check`, { method: 'POST' }),
+  estimateBookSourceCheck: (params) =>
+    request(withQuery('/api/book-source-checks/estimate', params)),
+  previewBookSourceHealthAggregate: (params) =>
+    request(withQuery('/api/book-source-checks/aggregate-preview', params)),
+
   notificationChannels: () => request('/api/notification-channels'),
   createNotificationChannel: (data) =>
     request('/api/notification-channels', { method: 'POST', body: data }),
