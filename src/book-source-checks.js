@@ -1,9 +1,12 @@
-import { db } from './db.js';
+import { db, findResourceById, listResourcesByKind } from './db.js';
 import { HttpError } from './errors.js';
 import { sha1, randomToken } from './crypto.js';
 import { assertSafeUrl } from './tvbox.js';
-import { LEGADO_BOOK_SOURCE_KIND, parseBookSourceDocument } from './legado.js';
-import { listResourcesByKind } from './db.js';
+import {
+  LEGADO_BOOK_SOURCE_KIND,
+  mergeBookSources,
+  parseBookSourceDocument,
+} from './legado.js';
 import { readBookSourceCheckSettings } from './settings.js';
 import { dispatchEvent } from './notifications.js';
 
@@ -623,9 +626,12 @@ async function fetchWithRedirects(url, options) {
         };
       }
       if (status >= 300 && status < 400) {
+        // 不可跟随的 3xx（300/304/305/306 等）按 §4.3.2“其他 3xx”归 http_3xx；
+        // 301/302/303/307/308 缺 Location 或 Location 无效已在上面归 redirect_error。
+        const judged = httpReason(status);
         return {
-          kind: 'unknown',
-          reasonCode: 'redirect_error',
+          kind: judged.status,
+          reasonCode: judged.reasonCode,
           httpStatus: status,
           redirects,
           host: finalHost,
@@ -1051,16 +1057,22 @@ export function getBookSourceHealthMap(now = Date.now()) {
   return map;
 }
 
-/** 聚合预览：按当前书源地址列表统计健康过滤结果。 */
-export function summarizeBookSourceHealthForUrls(urls, now = Date.now()) {
+/**
+ * 聚合预览：按当前合并后的书源条目统计健康过滤结果。
+ * 入参可以是 URL 字符串，也可以是解析后的书源条目；停用条目与公开正文一致，永不排除。
+ */
+export function summarizeBookSourceHealthForUrls(entries, now = Date.now()) {
   const map = getBookSourceHealthMap(now);
   let excluded = 0;
   let unknown = 0;
   let unchecked = 0;
   let expired = 0;
   const seen = new Set();
-  for (const value of Array.isArray(urls) ? urls : []) {
-    const hash = hashOf(value);
+  for (const value of Array.isArray(entries) ? entries : []) {
+    const isItem = value !== null && typeof value === 'object';
+    const url = isItem ? value.bookSourceUrl ?? value.url : value;
+    const disabled = isItem && value.enabled === false;
+    const hash = hashOf(url);
     if (seen.has(hash)) continue;
     seen.add(hash);
     const health = map.get(hash);
@@ -1069,10 +1081,36 @@ export function summarizeBookSourceHealthForUrls(urls, now = Date.now()) {
       continue;
     }
     if (health.expired) expired += 1;
-    if (health.status === 'suspect' && !health.expired) excluded += 1;
+    if (!disabled && health.status === 'suspect' && !health.expired) excluded += 1;
     if (health.status === 'unknown' || health.expired) unknown += 1;
   }
   return { merged: seen.size, excluded, retained: seen.size - excluded, unknown, unchecked, expired };
+}
+
+/**
+ * 按聚合配置还原公开链接使用的合并后书源条目（与 buildBookSourceAggregateContent 同序同去重）。
+ * 只用于预览统计；解析失败时返回空数组。
+ */
+function mergedBookSourceItems(mode, resourceIds) {
+  let resources;
+  if (mode === 'selected') {
+    resources = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(resourceIds) ? resourceIds : []) {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+      seen.add(id);
+      const resource = findResourceById(id);
+      if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND) resources.push(resource);
+    }
+  } else {
+    resources = listResourcesByKind(LEGADO_BOOK_SOURCE_KIND);
+  }
+  try {
+    return JSON.parse(mergeBookSources(resources, { label: '书源订阅' }).content);
+  } catch {
+    return [];
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1626,7 +1664,19 @@ function normalizeScopeInput(scope = {}) {
 
 function universeForScope(scope) {
   if (scope.mode === 'selected') {
-    if (!scope.resourceIds.length) return { universe: buildBookSourceUniverse({ resourceIds: [] }), resources: [] };
+    // 显式空选择不能回退成“全部启用合集”，否则会绕过前端空范围禁用并误建批次。
+    if (!scope.resourceIds.length) {
+      return {
+        universe: {
+          sources: [],
+          resources: [],
+          collections: [],
+          parseErrorCount: 0,
+          disabledResourceCount: 0,
+        },
+        resources: [],
+      };
+    }
     return { universe: buildBookSourceUniverse({ resourceIds: scope.resourceIds }), resources: null };
   }
   return { universe: buildBookSourceUniverse({ resourceIds: null }), resources: null };
@@ -1678,6 +1728,15 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
   if (active && !active.finished) {
     throw new HttpError(409, '已有体检批次在运行，请稍后再试');
   }
+
+  // 先校验范围是否为空：0 条可体检书源必须返回 400，且不创建批次、不消耗手动限频。
+  const normalized = normalizeScopeInput(scope);
+  const { universe } = universeForScope(normalized);
+  const entries = checkableEntries(universe);
+  if (!entries.length) {
+    throw new HttpError(400, '所选合集没有可体检的书源');
+  }
+
   if (trigger !== 'auto') {
     const limit = runLimitState(now, 'manual');
     if (limit.limited) {
@@ -1686,13 +1745,6 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
         nextAllowedAt: limit.nextAllowedAt,
       });
     }
-  }
-
-  const normalized = normalizeScopeInput(scope);
-  const { universe } = universeForScope(normalized);
-  const entries = checkableEntries(universe);
-  if (!entries.length) {
-    throw new HttpError(400, '所选合集没有可体检的书源');
   }
 
   const latest = latestMap();
@@ -2166,13 +2218,13 @@ export function previewBookSourceHealthAggregate({ mode = 'all', resourceIds = [
       resourceIds: mode === 'selected' ? resourceIds : null,
       includeDisabledResources: false,
     });
-    const urls = [];
-    for (const entry of universe.sources) urls.push(entry.url);
-    const result = summarizeBookSourceHealthForUrls(urls);
+    // 与公开正文使用同一份合并结果，保证 excluded/retained 统计一致。
+    const items = mergedBookSourceItems(mode, resourceIds);
+    const result = summarizeBookSourceHealthForUrls(items);
     const warnings = [];
-    const checked = urls.length - result.unchecked;
+    const checked = items.length - result.unchecked;
     if (!checked) warnings.push('尚无体检结果，链接会包含全部书源；建议先体检。');
-    if (normalizedFilter === 'reachable' && result.retained === 0 && urls.length > 0) {
+    if (normalizedFilter === 'reachable' && result.retained === 0 && items.length > 0) {
       warnings.push('过滤后 0 条；保存后公开链接返回 502（不会返回空数组）。');
     }
     if (universe.parseErrorCount) {

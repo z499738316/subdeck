@@ -1226,8 +1226,11 @@ export function buildBookSourceAggregateContent(aggregate) {
     throw new HttpError(502, '书源订阅内容生成失败');
   }
   const suspect = getActiveSuspectHashes();
+  // 已停用书源条目不参与体检，也没有可信的最新结论，必须原样保留。
   const kept = mergedItems.filter(
-    (item) => !suspect.has(sha1(String(item?.bookSourceUrl ?? '').trim()))
+    (item) =>
+      item?.enabled === false ||
+      !suspect.has(sha1(String(item?.bookSourceUrl ?? '').trim()))
   );
   if (!kept.length) {
     throw new HttpError(502, '书源订阅中没有网络可达书源', { excluded: mergedItems.length });

@@ -960,6 +960,28 @@ test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
   );
 });
 
+test('3xx 原因码：不可跟随的 3xx 归 http_3xx，可跟随的 3xx 缺 Location 归 redirect_error', async () => {
+  probeHandler = async () =>
+    new Response('', { status: 300, headers: { location: 'https://11.11.11.14/next' } });
+  let result = await probeBookSourceUrl('https://11.11.11.14/300');
+  assert.equal(result.kind, 'unknown');
+  assert.equal(result.reasonCode, 'http_3xx');
+  assert.equal(result.httpStatus, 300);
+  assert.equal(fetchLog.length, 1);
+
+  probeHandler = async () => new Response(null, { status: 304 });
+  result = await probeBookSourceUrl('https://11.11.11.14/304');
+  assert.equal(result.kind, 'unknown');
+  assert.equal(result.reasonCode, 'http_3xx');
+  assert.equal(result.httpStatus, 304);
+
+  probeHandler = async () => new Response(null, { status: 301 });
+  result = await probeBookSourceUrl('https://11.11.11.14/301');
+  assert.equal(result.kind, 'unknown');
+  assert.equal(result.reasonCode, 'redirect_error');
+  assert.equal(result.httpStatus, 301);
+});
+
 test('过期疑似不计入排除；最新结果覆盖旧结论', () => {
   const now = Date.now();
   addCollection([
@@ -1199,6 +1221,64 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
       }),
     (err) => err instanceof HttpError && err.status === 502
   );
+});
+
+test('reachable 保留停用书源条目（30 天内 suspected 与过期均保留），预览统计一致', () => {
+  const now = Date.now();
+  const collection = addCollection([
+    bookSource('https://11.11.11.93/disabled-fresh', { enabled: false }),
+    bookSource('https://11.11.11.93/disabled-old', { enabled: false }),
+    bookSource('https://11.11.11.93/enabled-fresh'),
+    bookSource('https://11.11.11.93/unchecked'),
+  ]);
+  insertCheck({
+    url: 'https://11.11.11.93/disabled-fresh',
+    status: 'suspect',
+    reasonCode: 'connect_error',
+    checkedAt: new Date(now - 1000).toISOString(),
+  });
+  insertCheck({
+    url: 'https://11.11.11.93/disabled-old',
+    status: 'suspect',
+    reasonCode: 'http_404',
+    checkedAt: new Date(now - 40 * 24 * 3600 * 1000).toISOString(),
+  });
+  insertCheck({
+    url: 'https://11.11.11.93/enabled-fresh',
+    status: 'suspect',
+    reasonCode: 'tls_error',
+    checkedAt: new Date(now - 1000).toISOString(),
+  });
+
+  const reachable = normalizeAggregateInput({
+    name: '停用保留',
+    slug: 'book-reachable-disabled',
+    kind: 'book_source',
+    config: { resourceIds: [collection.id], healthFilter: 'reachable' },
+  });
+  const built = buildBookSourceAggregateContent({
+    ...reachable.value,
+    id: 0,
+    updatedAt: new Date().toISOString(),
+  });
+  const urls = JSON.parse(built.content).map((item) => item.bookSourceUrl).sort();
+  assert.deepEqual(urls, [
+    'https://11.11.11.93/disabled-fresh',
+    'https://11.11.11.93/disabled-old',
+    'https://11.11.11.93/unchecked',
+  ]);
+  assert.equal(built.stats.bookSources, 3);
+  assert.equal(built.stats.excluded, 1);
+
+  const preview = previewBookSourceHealthAggregate({
+    mode: 'selected',
+    resourceIds: [collection.id],
+    healthFilter: 'reachable',
+  });
+  assert.equal(preview.stats.merged, 4);
+  assert.equal(preview.stats.excluded, 1);
+  assert.equal(preview.stats.retained, 3);
+  assert.equal(preview.stats.expired, 1);
 });
 
 test('通知阈值、脱敏与事件级/渠道级去重', async () => {

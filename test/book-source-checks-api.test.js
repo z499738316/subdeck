@@ -336,11 +336,17 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
     { bookSourceUrl: 'https://11.11.11.203/a', bookSourceName: '可达 A', enabled: true },
     { bookSourceUrl: 'https://11.11.11.203/b', bookSourceName: '疑似 B', enabled: true },
     { bookSourceUrl: 'https://11.11.11.203/c', bookSourceName: '未检 C', enabled: true },
+    { bookSourceUrl: 'https://11.11.11.203/d', bookSourceName: '停用疑似 D', enabled: false },
   ]);
   insertCheck('https://11.11.11.203/b', {
     name: '疑似 B',
     status: 'suspect',
     reasonCode: 'connect_error',
+  });
+  insertCheck('https://11.11.11.203/d', {
+    name: '停用疑似 D',
+    status: 'suspect',
+    reasonCode: 'http_404',
   });
 
   await createBookAggregate({
@@ -369,9 +375,10 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
   assert.equal(old.headers.get('access-control-allow-origin'), '*');
   assert.equal(old.headers.get('x-subdeck-mode'), 'book-source-aggregate');
   const oldBody = await old.text();
-  assert.equal(JSON.parse(oldBody).length, 3);
+  assert.equal(JSON.parse(oldBody).length, 4);
   assert.match(oldBody, /可达 A/);
   assert.match(oldBody, /疑似 B/);
+  assert.match(oldBody, /停用疑似 D/);
   assert.ok(!oldBody.includes('healthFilter'));
   assert.ok(!oldBody.includes('"status"'));
   const etag = old.headers.get('etag');
@@ -385,11 +392,24 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
 
   const reachable = await fetch(`${base}/booksource/api-book-reachable.json`);
   assert.equal(reachable.status, 200);
-  assert.equal(reachable.headers.get('x-subdeck-book-sources'), '2');
+  assert.equal(reachable.headers.get('x-subdeck-book-sources'), '3');
   const reachableBody = await reachable.text();
   const urls = JSON.parse(reachableBody).map((item) => item.bookSourceUrl).sort();
-  assert.deepEqual(urls, ['https://11.11.11.203/a', 'https://11.11.11.203/c']);
+  assert.deepEqual(urls, [
+    'https://11.11.11.203/a',
+    'https://11.11.11.203/c',
+    'https://11.11.11.203/d',
+  ]);
   assert.ok(!reachableBody.includes('11.11.11.203/b'));
+  assert.match(reachableBody, /停用疑似 D/);
+
+  const preview = await api(
+    `/api/book-source-checks/aggregate-preview?mode=selected&resourceIds=${collection.id}&healthFilter=reachable`
+  );
+  assert.equal(preview.response.status, 200, preview.text);
+  assert.equal(preview.json.stats.merged, 4);
+  assert.equal(preview.json.stats.excluded, 1);
+  assert.equal(preview.json.stats.retained, 3);
 
   const noToken = await fetch(`${base}/booksource/api-book-token.json`);
   assert.equal(noToken.status, 404);
@@ -397,7 +417,7 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
     `${base}/booksource/api-book-token.json?token=api-secret-token-123`
   );
   assert.equal(tokenOk.status, 200);
-  assert.equal(JSON.parse(await tokenOk.text()).length, 2);
+  assert.equal(JSON.parse(await tokenOk.text()).length, 3);
 
   const missing = await fetch(`${base}/booksource/api-book-missing.json`);
   assert.equal(missing.status, 404);
@@ -432,4 +452,37 @@ test('reachable 过滤后为空时公开链接返回 502，旧聚合仍正常', 
   const empty = await fetch(`${base}/booksource/api-book-empty-reachable.json`);
   assert.equal(empty.status, 502);
   assert.equal(await empty.text(), 'Book Source Aggregate Unavailable');
+});
+
+test('空 selected 范围返回 400，不创建批次也不消耗手动限频', async () => {
+  const collection = insertBookCollection([
+    { bookSourceUrl: 'ftp://11.11.11.205/a', bookSourceName: '空范围后备', enabled: true },
+  ]);
+  db.exec('DELETE FROM book_source_check_runs');
+  const before = db.prepare('SELECT COUNT(*) AS count FROM book_source_check_runs').get().count;
+
+  const emptyRun = await api('/api/book-source-checks/runs', {
+    method: 'POST',
+    body: { scope: { mode: 'selected', resourceIds: [] } },
+  });
+  assert.equal(emptyRun.response.status, 400, emptyRun.text);
+  assert.match(emptyRun.json.error.message, /没有可体检的书源/);
+  assert.equal(
+    db.prepare('SELECT COUNT(*) AS count FROM book_source_check_runs').get().count,
+    before
+  );
+
+  const estimate = await api('/api/book-source-checks/estimate?mode=selected&resourceIds=');
+  assert.equal(estimate.response.status, 200, estimate.text);
+  assert.equal(estimate.json.total, 0);
+  assert.equal(estimate.json.rateLimit.limited, false);
+
+  // 空范围没有占用 5 分钟限频，紧接着的合法批次仍可启动。
+  const started = await api('/api/book-source-checks/runs', {
+    method: 'POST',
+    body: { scope: { mode: 'selected', resourceIds: [collection.id] } },
+  });
+  assert.equal(started.response.status, 202, started.text);
+  const run = await waitForRun(started.json.run.runId);
+  assert.equal(run.finished, true);
 });
