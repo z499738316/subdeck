@@ -130,6 +130,8 @@ ssh -o BatchMode=yes gow-deploy 'cd /data/docker-compose/subdeck && docker compo
 - 容器状态 running/healthy；`docker compose ps` 无重启循环。
 - 失败时立即进入回滚，不要在生产上反复试。
 
+部署成功不等于发布闭环：助理会自动创建“发布后回归”任务，测试角色在生产上对测试自建对象做创建/更新/删除并清理。部署角色保留备份与回滚点，不参与回归的写操作，也不得把本次冒烟当作完整回归。
+
 ### 6. 回滚
 
 - **镜像回滚**：把 compose 的 `image:` 改回上一个版本 tag（或把上一个镜像重新 tag 为 `sub-deck:latest`），`docker compose up -d --wait`，再跑冒烟。发布前必须记录上一个版本 tag。
