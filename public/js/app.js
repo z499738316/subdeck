@@ -20,9 +20,11 @@ import {
 import { openAiAssistant, mountAiAssistant } from './ai.js';
 import { renderLogsPage } from './stats.js';
 import {
-  applyChecksSearch,
-  mountChecksBoard,
-  unmountChecksBoard,
+  applySubscriptionPageSearch,
+  mountSubscriptionPage,
+  reloadSubscriptionPage,
+  unmountSubscriptionPage,
+  updateSubscriptionPageSubscriptions,
 } from './health.js';
 import {
   applyBookSourceChecksSearch,
@@ -502,7 +504,6 @@ const state = {
   substoreLoading: false,
   substoreError: '',
   filter: 'all',
-  subscriptionView: 'list',
   bookSourceView: 'list',
   settingsFocus: '',
   logsFocus: '',
@@ -511,11 +512,12 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.24.0';
+let version = '1.25.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
 let substoreLoadPromise = null;
+let pendingLegacyChecksNotice = false;
 
 function registerCleanup(fn) {
   cleanups.push(fn);
@@ -543,7 +545,6 @@ function resetWorkspaceState() {
   state.substoreLoading = false;
   state.substoreError = '';
   state.filter = 'all';
-  state.subscriptionView = 'list';
   state.bookSourceView = 'list';
   state.settingsFocus = '';
   state.logsFocus = '';
@@ -849,7 +850,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.23.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.25.0' };
   }
   version = state.me.version || version;
 
@@ -900,10 +901,13 @@ function parseRoute() {
   if (raw === '/ai') return { name: 'ai' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
   if (raw === '/subscriptions/checks') {
-    return { name: 'list', filter: 'subscriptions', view: 'checks' };
+    return { name: 'list', filter: 'subscriptions', legacyChecks: true };
   }
-  if (raw === '/subscriptions' || raw === '/substore' || raw === '/collections') {
+  if (raw === '/subscriptions') {
     return { name: 'list', filter: 'subscriptions' };
+  }
+  if (raw === '/substore' || raw === '/collections') {
+    return { name: 'list', filter: 'subscriptions', legacyAlias: true };
   }
   if (raw === '/booksources/checks') {
     return { name: 'list', filter: 'legado_book_source', view: 'checks' };
@@ -963,13 +967,17 @@ async function render() {
     return render();
   }
   const hashChanged = location.hash !== lastHash;
+  const legacyChecks = route.name === 'list' && route.legacyChecks === true;
+  if (
+    route.name === 'list' &&
+    (route.legacyChecks || route.legacyAlias)
+  ) {
+    history.replaceState(null, '', '#/subscriptions');
+    if (legacyChecks) pendingLegacyChecksNotice = true;
+  }
   if (route.name === 'list' && route.filter && hashChanged) {
     state.filter = route.filter;
     state.search = '';
-  }
-  if (route.name === 'list' && route.filter === 'subscriptions') {
-    if (route.view === 'checks') state.subscriptionView = 'checks';
-    else if (hashChanged) state.subscriptionView = 'list';
   }
   if (route.name === 'list' && route.filter === 'legado_book_source') {
     if (route.view === 'checks') state.bookSourceView = 'checks';
@@ -1911,13 +1919,9 @@ async function renderList(page) {
           ${icon('search', 16)}
           <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
-        <div class="subscription-view-switch" id="subscription-view-switch" role="tablist" aria-label="代理订阅视图" hidden>
-          <button type="button" class="subscription-view-btn" data-sub-view="list" role="tab">${icon('list', 15)}<span>订阅列表</span></button>
-          <button type="button" class="subscription-view-btn" data-sub-view="checks" role="tab">${icon('shield', 15)}<span>体检看板</span></button>
-        </div>
-        <div class="subscription-view-switch" id="book-source-view-switch" role="tablist" aria-label="书源视图" hidden>
-          <button type="button" class="subscription-view-btn" data-book-view="list" role="tab">${icon('book', 15)}<span>书源合集</span></button>
-          <button type="button" class="subscription-view-btn" data-book-view="checks" role="tab">${icon('shield', 15)}<span>书源体检</span></button>
+        <div class="view-switch" id="book-source-view-switch" role="tablist" aria-label="书源视图" hidden>
+          <button type="button" class="view-switch-btn" data-book-view="list" role="tab">${icon('book', 15)}<span>书源合集</span></button>
+          <button type="button" class="view-switch-btn" data-book-view="checks" role="tab">${icon('shield', 15)}<span>书源体检</span></button>
         </div>
         <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
           <span class="rule-subfilter-label">规则子类型</span>
@@ -1939,17 +1943,15 @@ async function renderList(page) {
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
   const ruleSubfilterEl = page.querySelector('#rule-subfilter');
-  const viewSwitchEl = page.querySelector('#subscription-view-switch');
   const bookViewSwitchEl = page.querySelector('#book-source-view-switch');
   const actionsEl = page.querySelector('#list-actions');
-  let checksMounted = false;
+  let subscriptionPageMounted = false;
   let bookChecksMounted = false;
 
-  registerCleanup(() => unmountChecksBoard());
+  registerCleanup(() => unmountSubscriptionPage());
   registerCleanup(() => unmountBookSourceChecks());
 
   const isSubscriptions = () => state.filter === 'subscriptions';
-  const isChecks = () => isSubscriptions() && state.subscriptionView === 'checks';
   const isBookSources = () => state.filter === 'legado_book_source';
   const isBookChecks = () => isBookSources() && state.bookSourceView === 'checks';
   const isAll = () => state.filter === 'all';
@@ -1957,7 +1959,7 @@ async function renderList(page) {
   const syncHash = () => {
     let hash = '#/';
     if (isSubscriptions()) {
-      hash = isChecks() ? '#/subscriptions/checks' : '#/subscriptions';
+      hash = '#/subscriptions';
     } else if (isBookSources()) {
       hash = isBookChecks() ? '#/booksources/checks' : '#/booksources';
     }
@@ -1965,18 +1967,6 @@ async function renderList(page) {
       history.replaceState(null, '', hash);
       lastHash = hash;
     }
-  };
-
-  const setSubscriptionView = (view) => {
-    state.subscriptionView = view === 'checks' ? 'checks' : 'list';
-    state.search = '';
-    searchInput.value = '';
-    checksMounted = false;
-    unmountChecksBoard();
-    grid.className = 'grid';
-    page.scrollTop = 0;
-    syncHash();
-    paintAll();
   };
 
   const setBookSourceView = (view) => {
@@ -2007,7 +1997,9 @@ async function renderList(page) {
 
   const afterSubstoreChange = async () => {
     await loadSubstoreLists(true);
-    if (page.isConnected) paintAll();
+    if (!page.isConnected) return;
+    paintAll();
+    if (isSubscriptions()) void reloadSubscriptionPage();
   };
 
   const createSubscription = () => openSubscriptionModal(null, afterSubstoreChange);
@@ -2036,17 +2028,12 @@ async function renderList(page) {
     await loadSubstoreLists(true);
     if (!page.isConnected) return;
     paintAll();
+    if (isSubscriptions()) await reloadSubscriptionPage();
     if (state.substoreError) toast(state.substoreError, 'error', 5200);
     else toast('代理订阅列表已刷新', 'success');
   };
 
   const paintActions = () => {
-    if (isChecks()) {
-      actionsEl.innerHTML = `
-        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`;
-      actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
-      return;
-    }
     if (isBookChecks()) {
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="list-create-book">${icon('book', 16)}<span>新建书源合集</span></button>`;
@@ -2056,11 +2043,12 @@ async function renderList(page) {
       return;
     }
     if (isSubscriptions()) {
+      const readOnly = !state.substoreLoaded && Boolean(state.substoreError);
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="list-refresh" ${state.substoreLoading ? 'disabled' : ''}>${icon('refresh', 16)}<span>${state.substoreLoading ? '刷新中…' : '刷新'}</span></button>
-        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`;
+        ${readOnly ? '' : `<button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`}`;
       actionsEl.querySelector('#list-refresh').addEventListener('click', refreshSubstore);
-      actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
+      actionsEl.querySelector('#list-create')?.addEventListener('click', createSubscription);
       return;
     }
     if (isAll()) {
@@ -2096,14 +2084,6 @@ async function renderList(page) {
         if (count) count.textContent = String(countByFilter(el.dataset.ruleFilter));
       });
     }
-    if (viewSwitchEl) {
-      viewSwitchEl.hidden = !isSubscriptions();
-      viewSwitchEl.querySelectorAll('[data-sub-view]').forEach((el) => {
-        const selected = el.dataset.subView === state.subscriptionView;
-        el.classList.toggle('active', selected);
-        el.setAttribute('aria-selected', String(selected));
-      });
-    }
     if (bookViewSwitchEl) {
       bookViewSwitchEl.hidden = !isBookSources();
       bookViewSwitchEl.querySelectorAll('[data-book-view]').forEach((el) => {
@@ -2118,15 +2098,12 @@ async function renderList(page) {
     if (isBookChecks()) {
       searchInput.placeholder = '搜索书源名或 host';
       searchInput.setAttribute('aria-label', '搜索体检书源');
-    } else if (isChecks()) {
-      searchInput.placeholder = '搜索订阅名称或备注';
-      searchInput.setAttribute('aria-label', '搜索体检订阅');
     } else if (isBookSources()) {
       searchInput.placeholder = '搜索书源合集名称';
       searchInput.setAttribute('aria-label', '搜索书源合集');
     } else if (isSubscriptions()) {
-      searchInput.placeholder = '搜索代理订阅名称、备注或标签';
-      searchInput.setAttribute('aria-label', '搜索代理订阅');
+      searchInput.placeholder = '搜索名称、备注、标签或 host';
+      searchInput.setAttribute('aria-label', '搜索代理订阅名称、备注、标签或 host');
     } else if (isAll()) {
       searchInput.placeholder = '搜索名称、备注或标签';
       searchInput.setAttribute('aria-label', '搜索全部内容');
@@ -2144,14 +2121,6 @@ async function renderList(page) {
       <div class="empty-icon">${icon('refresh', 26)}</div>
       <h2>正在读取${label}…</h2>
       <p>首次进入时会从内置转换核心读取，通常只需要几秒。</p>
-    </div>`;
-
-  const errorHtml = (label, message, retryAttr) => `
-    <div class="empty">
-      <div class="empty-icon">${icon('alert', 26)}</div>
-      <h2>无法读取${label}</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="empty-actions"><button type="button" class="btn primary" ${retryAttr}>${icon('refresh', 16)}重试</button></div>
     </div>`;
 
   const subscriptionStatusHtml = () => {
@@ -2211,39 +2180,11 @@ async function renderList(page) {
   };
 
   const renderGrid = () => {
-    if (isChecks()) {
-      if (checksMounted) return;
-      checksMounted = true;
-      grid.className = 'grid checks-grid';
-      grid.innerHTML = '';
-      void mountChecksBoard(grid, {
-        search: state.search,
-        onSessionExpired: handleSessionExpired,
-        onSettings: () => {
-          state.settingsFocus = 'notify';
-          go('#/settings');
-        },
-        onList: () => setSubscriptionView('list'),
-        onClearSearch: () => {
-          state.search = '';
-          searchInput.value = '';
-        },
-      })
-        .then(() => {
-          if (page.isConnected && isChecks()) applyChecksSearch(state.search);
-        })
-        .catch((err) => {
-          if (err?.status === 401) handleSessionExpired();
-          else if (page.isConnected) toast(err.message || '体检看板加载失败', 'error');
-        });
-      return;
-    }
-    if (checksMounted) {
-      checksMounted = false;
-      unmountChecksBoard();
-      grid.className = 'grid';
-    }
     if (isBookChecks()) {
+      if (subscriptionPageMounted) {
+        subscriptionPageMounted = false;
+        unmountSubscriptionPage();
+      }
       if (bookChecksMounted) return;
       bookChecksMounted = true;
       grid.className = 'grid checks-grid';
@@ -2282,30 +2223,45 @@ async function renderList(page) {
       grid.className = 'grid';
     }
     if (isSubscriptions()) {
-      if (!state.substoreLoaded) {
-        grid.innerHTML = state.substoreError
-          ? errorHtml('代理订阅', state.substoreError, 'data-sub-retry')
-          : loadingHtml('代理订阅');
-        return;
+      grid.className = 'grid sub-view';
+      if (!subscriptionPageMounted) {
+        subscriptionPageMounted = true;
+        grid.innerHTML = '';
+        void mountSubscriptionPage(grid, {
+          subscriptions: state.subscriptions,
+          substoreLoaded: state.substoreLoaded,
+          substoreError: state.substoreError,
+          search: state.search,
+          onSessionExpired: handleSessionExpired,
+          onSettings: () => {
+            state.settingsFocus = 'subscriptionChecks';
+            go('#/settings');
+          },
+          onEdit: editSubscription,
+          onCreate: createSubscription,
+          onRefresh: refreshSubstore,
+          onClearSearch: () => {
+            state.search = '';
+            searchInput.value = '';
+          },
+        }).catch((err) => {
+          subscriptionPageMounted = false;
+          if (err?.status === 401) handleSessionExpired();
+          else if (page.isConnected) toast(err.message || '代理订阅加载失败', 'error');
+        });
+      } else {
+        updateSubscriptionPageSubscriptions(state.subscriptions, {
+          loaded: state.substoreLoaded,
+          error: state.substoreError,
+        });
       }
-      const items = filteredSubscriptions();
-      if (!items.length) {
-        const hasAny = state.subscriptions.length > 0;
-        grid.innerHTML = `
-          <div class="empty">
-            <div class="empty-icon">${icon(hasAny ? 'search' : 'globe', 26)}</div>
-            <h2>${hasAny ? '没有匹配的代理订阅' : '还没有代理订阅'}</h2>
-            <p>${hasAny ? '换个关键词试试。' : '添加第一个远程订阅，或直接粘贴本地节点内容。代理订阅可以直接被聚合配置引用并发布。'}</p>
-            ${
-              hasAny
-                ? ''
-                : `<div class="empty-actions"><button type="button" class="btn primary" data-sub-empty-create>${icon('plus', 16)}新建代理订阅</button></div>`
-            }
-          </div>`;
-        return;
-      }
-      grid.innerHTML = items.map(subscriptionCardHtml).join('');
       return;
+    }
+
+    if (subscriptionPageMounted) {
+      subscriptionPageMounted = false;
+      unmountSubscriptionPage();
+      grid.className = 'grid';
     }
 
     if (isAll()) {
@@ -2351,7 +2307,6 @@ async function renderList(page) {
     const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
     if (!tab || tab.dataset.tab === active) return;
     state.filter = tab.dataset.tab;
-    state.subscriptionView = 'list';
     state.bookSourceView = 'list';
     state.search = '';
     searchInput.value = '';
@@ -2372,15 +2327,9 @@ async function renderList(page) {
 
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
-    if (isChecks()) applyChecksSearch(state.search);
+    if (isSubscriptions()) applySubscriptionPageSearch(state.search);
     else if (isBookChecks()) applyBookSourceChecksSearch(state.search);
     else renderGrid();
-  });
-
-  viewSwitchEl?.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-sub-view]');
-    if (!button || button.dataset.subView === state.subscriptionView) return;
-    setSubscriptionView(button.dataset.subView);
   });
 
   bookViewSwitchEl?.addEventListener('click', (event) => {
@@ -2413,7 +2362,8 @@ async function renderList(page) {
       return;
     }
     if (event.target.closest('[data-sub-empty-create]')) {
-      createSubscription();
+      // 代理订阅合并页由 health.js 控制器处理该按钮，避免重复打开弹窗。
+      if (!isSubscriptions()) createSubscription();
       return;
     }
     if (event.target.closest('[data-sub-retry]')) {
@@ -2488,6 +2438,17 @@ async function renderList(page) {
     });
   }
   paintAll();
+  if (pendingLegacyChecksNotice) {
+    pendingLegacyChecksNotice = false;
+    if (isSubscriptions()) {
+      toast('体检看板已合并到代理订阅页，可在顶部查看状态并筛选', 'info', 5200);
+      requestAnimationFrame(() => {
+        grid
+          .querySelector('#sub-overview')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -8134,6 +8095,17 @@ async function renderSettings(page) {
           notifyRoot
             .querySelector('#settings-book-checks')
             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      if (state.settingsFocus === 'subscriptionChecks' && notifyRoot.isConnected) {
+        state.settingsFocus = '';
+        requestAnimationFrame(() => {
+          const form = notifyRoot.querySelector('#check-settings-form');
+          if (!form) return;
+          form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          form.classList.add('is-target-flash');
+          notifyRoot.querySelector('#check-auto')?.focus({ preventScroll: true });
+          setTimeout(() => form.classList.remove('is-target-flash'), 1600);
         });
       }
     } catch (err) {

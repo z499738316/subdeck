@@ -24,6 +24,12 @@
   --success: #3ddc97;
   --warn: #f3b95f;
   --danger: #ff6b81;
+  --success-soft: rgba(61, 220, 151, 0.1);
+  --success-border: rgba(61, 220, 151, 0.24);
+  --warn-soft: rgba(243, 185, 95, 0.1);
+  --warn-border: rgba(243, 185, 95, 0.26);
+  --danger-soft: rgba(255, 107, 129, 0.1);
+  --danger-border: rgba(255, 107, 129, 0.26);
   --code-bg: #0a0f16;
   --input-bg: #0c121b;
   --card-bg: linear-gradient(180deg, rgba(20, 28, 41, 0.72), rgba(15, 22, 33, 0.74));
@@ -60,6 +66,12 @@
   --success: #0f9d63;
   --warn: #b47811;
   --danger: #d93a54;
+  --success-soft: rgba(15, 157, 99, 0.08);
+  --success-border: rgba(15, 157, 99, 0.22);
+  --warn-soft: rgba(180, 120, 17, 0.08);
+  --warn-border: rgba(180, 120, 17, 0.24);
+  --danger-soft: rgba(217, 58, 84, 0.07);
+  --danger-border: rgba(217, 58, 84, 0.22);
   --code-bg: #f8fafd;
   --input-bg: #f8fafc;
   --card-bg: #ffffff;
@@ -8016,7 +8028,7 @@ body::before {
    ============================================================ */
 
 /* 代理订阅：列表 / 体检看板切换 */
-.subscription-view-switch {
+.view-switch {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -8026,11 +8038,11 @@ body::before {
   background: var(--input-bg);
 }
 
-.subscription-view-switch[hidden] {
+.view-switch[hidden] {
   display: none;
 }
 
-.subscription-view-btn {
+.view-switch-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -8046,18 +8058,18 @@ body::before {
   transition: color 0.16s, background 0.16s, border-color 0.16s;
 }
 
-.subscription-view-btn:hover {
+.view-switch-btn:hover {
   color: var(--text);
   background: rgba(148, 163, 184, 0.08);
 }
 
-.subscription-view-btn.active {
+.view-switch-btn.active {
   color: var(--accent-ink);
   border-color: var(--accent-border);
   background: var(--accent-soft);
 }
 
-.subscription-view-btn svg {
+.view-switch-btn svg {
   flex: none;
 }
 
@@ -8396,6 +8408,13 @@ body::before {
   line-height: 1.5;
 }
 
+.check-detail-remark {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .check-detail .check-disclaimer {
   padding: 0;
   color: var(--warn);
@@ -8574,6 +8593,590 @@ body::before {
   color: var(--muted);
   font-size: 12.5px;
   text-align: center;
+}
+
+/* ============================================================
+   1.25.0 代理订阅合并页（列表 + 体检）
+   ============================================================ */
+
+/* 合并页整页铺满，不沿用资源卡片网格 */
+.grid.sub-view {
+  display: block;
+}
+
+.sub-overview {
+  margin-bottom: 14px;
+}
+
+.sub-overview .panel-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sub-overview .panel-heading p {
+  margin-top: 2px;
+}
+
+.sub-overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.sub-overview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 20px 4px;
+}
+
+.sub-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sub-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 40px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.04);
+  color: var(--text-soft);
+  font-family: var(--sans);
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, color 0.16s;
+}
+
+.sub-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.sub-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sub-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sub-chip strong {
+  color: var(--text-soft);
+  font-size: 16px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-chip small {
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sub-chip.ok {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+
+.sub-chip.ok strong {
+  color: var(--success);
+}
+
+.sub-chip.bad {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.sub-chip.bad strong {
+  color: var(--danger);
+}
+
+.sub-chip.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.sub-chip.warn strong {
+  color: var(--warn);
+}
+
+.sub-chip.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sub-chip.active strong,
+.sub-chip.active small {
+  color: var(--accent-ink);
+}
+
+.sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sub-secondary-counts {
+  color: var(--dim);
+}
+
+.sub-meta-sep {
+  color: var(--dim);
+}
+
+.sub-meta-abs {
+  margin-left: 6px;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.sub-filter-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-clear-filter {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sub-clear-filter:hover {
+  color: var(--accent-ink);
+}
+
+.sub-run-progress {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sub-run-progress:empty {
+  display: none;
+}
+
+.sub-overview .sub-disclaimer {
+  padding: 0;
+}
+
+.sub-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px 18px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sub-card.is-failed {
+  border-color: var(--danger-border);
+}
+
+.sub-card.is-stale {
+  border-color: var(--warn-border);
+}
+
+.sub-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sub-card.is-readonly {
+  cursor: default;
+}
+
+.sub-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sub-card-identity {
+  min-width: 0;
+}
+
+.sub-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sub-card-title-row .card-title {
+  min-width: 0;
+}
+
+.sub-card .card-title {
+  overflow: hidden;
+  margin: 0;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-card-mobile-status {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.sub-card-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sub-card-primary-actions-mobile {
+  display: none;
+}
+
+.sub-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+.sub-card-host {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--muted);
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-dot {
+  opacity: 0.55;
+}
+
+.sub-card-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sub-card-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.sub-card-health-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.sub-card-health-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.sub-card-run-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.sub-card-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  background: var(--danger-soft);
+}
+
+.sub-card-error-label {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.sub-card-error-advice {
+  display: -webkit-box;
+  flex: 1 1 260px;
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.check-detail .sub-card-error-advice {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.sub-card-error-detail {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.sub-card-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.035);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.sub-card-notice strong {
+  color: var(--warn);
+  font-weight: 650;
+}
+
+.sub-card .check-stats {
+  padding-top: 10px;
+}
+
+.sub-card-secondary-actions {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sub-card-skeleton {
+  height: 168px;
+  margin: 0;
+}
+
+.sub-detail-error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.sub-detail-error .sub-card-error-advice {
+  color: var(--text-soft);
+}
+
+/* 详情抽屉的失败块是纵向 flex：重置两段的 flex-basis，避免被当成高度拉伸。 */
+.check-detail .sub-detail-error > .sub-card-error-advice,
+.check-detail .sub-detail-error > .sub-card-error-detail {
+  flex: 0 0 auto;
+}
+
+.sub-spin {
+  animation: sub-spin 1s linear infinite;
+}
+
+@keyframes sub-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-target-flash {
+  animation: target-flash 1.6s ease-out;
+}
+
+@keyframes target-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 2px var(--accent-border-strong);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (max-width: 640px) {
+  .sub-overview-body {
+    padding: 12px 14px 2px;
+  }
+
+  .sub-card {
+    padding: 14px;
+  }
+
+  .sub-card-head {
+    flex-wrap: wrap;
+  }
+
+  .sub-card-mobile-status {
+    display: inline-flex;
+  }
+
+  .sub-card-health-status,
+  .sub-card-run-actions {
+    display: none;
+  }
+
+  .sub-card-primary-actions-mobile {
+    display: flex;
+  }
+
+  .sub-card-primary-actions .btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .sub-card-secondary-actions .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  .sub-card-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .sub-card-actions [data-sub-edit],
+  .sub-card-actions [data-sub-link],
+  .sub-card-actions [data-delete-subscription] {
+    display: none;
+  }
+
+  .sub-card-secondary-actions {
+    display: flex;
+  }
+
+  .sub-card-health {
+    align-items: flex-start;
+  }
+
+  .sub-card-run-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .sub-filter-count {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .sub-summary-chips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sub-chip {
+    justify-content: center;
+  }
+
+  .sub-overview .panel-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sub-overview-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .sub-overview-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .sub-card-health-meta {
+    width: 100%;
+  }
+
+  .sub-card .card-title {
+    white-space: normal;
+  }
+
+  .sub-meta-abs {
+    display: block;
+    margin-left: 0;
+  }
+
+  .sub-card .check-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sub-card .check-stats > .check-stat:first-child {
+    grid-column: auto;
+  }
+
+  .sub-card .check-stats .sub-threshold {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sub-spin,
+  .is-target-flash {
+    animation: none;
+  }
 }
 
 /* ---------------- 设置页：通知与体检 ---------------- */
@@ -8855,12 +9458,12 @@ small.form-error {
     display: none;
   }
 
-  .subscription-view-switch {
+  .view-switch {
     order: 3;
     width: 100%;
   }
 
-  .subscription-view-btn {
+  .view-switch-btn {
     flex: 1;
     justify-content: center;
   }

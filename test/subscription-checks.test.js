@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,7 +12,9 @@ process.env.DATA_DIR = dataDir;
 const { db, setSetting, setSubscriptionEnabled } = await import('../src/db.js');
 const {
   DEFAULT_SUBSCRIPTION_UA,
+  PROBE_ERROR_CODES,
   __test,
+  classifyProbeError,
   evaluateThreshold,
   getRun,
   getSubscriptionCheckDetail,
@@ -59,7 +63,7 @@ function subscription(overrides = {}) {
 }
 
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async (input, options = {}) => {
+const fetchStub = async (input, options = {}) => {
   const url = typeof input === 'string' ? input : input?.url;
   if (String(url).startsWith(ENGINE)) {
     return engineResponse(subscriptions);
@@ -67,6 +71,7 @@ globalThis.fetch = async (input, options = {}) => {
   probeCalls.push({ url, options });
   return probe(url, options);
 };
+globalThis.fetch = fetchStub;
 
 test.after(() => {
   globalThis.fetch = originalFetch;
@@ -143,6 +148,85 @@ function countRows(name = 'sub-a') {
   return db
     .prepare('SELECT COUNT(*) AS count FROM subscription_checks WHERE subscription_name = ?')
     .get(name).count;
+}
+
+/* ------------------------- 本地真实网络 mock ------------------------- */
+
+/* 仅测试用的自签证书，不对应任何真实服务，也不会被信任。 */
+const TLS_TEST_KEY = `-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDMf5r0u1a4Cnv4
+GDoBQ5hI+0ishGudFImW+CjNn64943HYhu2SyKjxhF0HE6gTG1AB2UHfGCmTDwhv
+NLwrsJVkUM0ifeARLPb9IdCZdK2vq94lVwdqZmZWW8ldgAWKqRKi6zGqnlSIKbAv
+UnKDFRfO7jWPmmkzDbfnpIvWf5a8TgNDJMSRuu6K5KuC1T2DfUj8wkU3kaMyKFtP
++KiTX7HGrNWK7S77Qy8WbN3k1RTni5nutOIOAMnlysXTUqlbk9mh8+InnS8yea2R
+3LBwC9HqPlNL38sA5QqR/JGl4pYaAxo8XwnvOu1kHxlo+kcfT00s3LT3mSfrS+7v
+dvdw4M5BAgMBAAECggEAUEb7jn0IUuESv1bLVnmxi1zRr5+gGx7X0GMEqYu4u+TQ
+aT62fnu1DnJ2jnOh9DYxlzgxSqHSmD87gWRDRidgzeuGS7b8QeHT55ThrYwHLsIa
+R7A9YgBmxhnsF39NLZynizsm2SKkbntnBXypJVofaYVLk177UyZcfluy5XZatvp4
+9x/b7+gRPK3G1wqD2C8XPdlgzDMre8KQod3GuhXkM1L079UUBI5OfgA/VIkWkvXv
+Gck0RnZAcx2UYGhymfOWIZBaM0y3Nbh2+h+wBMbaJOwLgGOx0HYUyZJ2idJ1vV9D
+kk0gfO59sVOylRJQirS4ypZn9haeBF5fGDA/81ObPQKBgQD0bCFNE3G4MwHLQxVc
+by1ZzIRfywt1mtOFeKzDD1kCm4OlRC7zm9gTz3n6YzmEwjNNZ+SIGBpIsRhGo9yH
+jh6yaPh+YeTSocbOEndUACdvzq+CGRBQrHYys0A7A+IshWhe1T2hPSlczALviB56
+uq+QAiGQ+WJszP7iDUKcc6neJwKBgQDWL1tmYWtNPgOyrUrkBxkznA+KKTBB68Wh
+vsEPM0fO7cszxWeSxdZIzFl/ERTrgI6ttRJDiP7TL3uardsuPzEHxGK1o8JtMscl
+PujB/6Pp8i5muOxVKaLnCcyvqxOcjyvc1NRNuATw8q/P4I0XvTOwotA16MEkqjaH
+Bae7TjeZVwKBgGnnYBZxUlipYSGdE2hVk6TRBJos8+4lA3lVbCWoRLzofQXioSVU
+ZS9QOl3PGGD5dBkZ5t9A8kKE2SviW+8wGQTcjq7T472P8v/e6G0xE+VR/KG2Emei
+EiStnirz58+6jhpo8qcmRQG8M5lttScgNGmFQt358DeMKvPvIul/BB8JAoGAWrbS
+AkmudZeXX1zQBEYRYW9ukXiibLkcCkZNZE+20Sib0MCB/oL2H/0UxqGId7oKM/4l
+zx69tto8gqWx2COBc6W0nPPPzAoemGLNmCTa2qHtDyqxRdyNl0bqP1i4xK1KyYwG
+oygWR6qx1dxoRa6nrt82Si7bZtkEoSk/AjC9kZ8CgYBOBXv5htp+Zf0L58ynGQ7M
+GS80ROCb5KT0QUknOEUXLMdod2zkgGm9hSXXU8QCcdGajh+547TYo+ASvfy66Blj
+tNGHqNdcQhfbkiHu2ZvVvzMF41QUaqmeXUv4Bl/F7tCAxdxFCyy9loUA8KabTC/S
+pJuJVToA5Ajl64MC3tD3eQ==
+-----END PRIVATE KEY-----`;
+
+const TLS_TEST_CERT = `-----BEGIN CERTIFICATE-----
+MIIDJzCCAg+gAwIBAgIUErm22Eqo5H8J6VHCIfgVvERs8SYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTEwNTEwMjQ1NVoYDzIxMjYx
+MDEyMTAyNDU1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQDMf5r0u1a4Cnv4GDoBQ5hI+0ishGudFImW+CjNn649
+43HYhu2SyKjxhF0HE6gTG1AB2UHfGCmTDwhvNLwrsJVkUM0ifeARLPb9IdCZdK2v
+q94lVwdqZmZWW8ldgAWKqRKi6zGqnlSIKbAvUnKDFRfO7jWPmmkzDbfnpIvWf5a8
+TgNDJMSRuu6K5KuC1T2DfUj8wkU3kaMyKFtP+KiTX7HGrNWK7S77Qy8WbN3k1RTn
+i5nutOIOAMnlysXTUqlbk9mh8+InnS8yea2R3LBwC9HqPlNL38sA5QqR/JGl4pYa
+Axo8XwnvOu1kHxlo+kcfT00s3LT3mSfrS+7vdvdw4M5BAgMBAAGjbzBtMB0GA1Ud
+DgQWBBQQSDwlWvOBuQZAGfqjK/r9wvtw9zAfBgNVHSMEGDAWgBQQSDwlWvOBuQZA
+GfqjK/r9wvtw9zAPBgNVHRMBAf8EBTADAQH/MBoGA1UdEQQTMBGCCWxvY2FsaG9z
+dIcEfwAAATANBgkqhkiG9w0BAQsFAAOCAQEAYx829oc06Ypv29yFaOWBcRzA6iPp
+jK2sG5ta4mRJWrLM6k9oCZ3WdGLUi3eTqIrkXYQ519zbiDMiJlHQW4eW/rakUpNF
+GJ3gjOeNuGpHBsuABwtoUPd+wt4ArBzQiaKur+hNDIb4QV+8ymYlv+9yu5Kw94Xb
+XL1RMYMierPAFqIInom4TQxFEDdNuQAdI2nkGTJ74KYUJBXx3Ani/1MNxlU2rEc1
+eqwFBsRYl03CX1gRxjXZs488OmBcMvvzllAMWU64Ax+7zZiQCnTo6Vx9SZbAPd4b
+omA35Y7RAU6MCdk9d6EqP6PVHBCs2dTGjAA8gOz2RLYv0MUms1x7cQc5mg==
+-----END CERTIFICATE-----`;
+
+async function closeServer(server) {
+  server.closeAllConnections?.();
+  await new Promise((resolve) => server.close(resolve));
+}
+
+async function listenLocal(handler, { tls = false } = {}) {
+  const server = tls
+    ? https.createServer({ key: TLS_TEST_KEY, cert: TLS_TEST_CERT }, handler)
+    : http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    server,
+    port: server.address().port,
+    close: () => closeServer(server),
+  };
+}
+
+/* 真实网络断言期间临时恢复原生 fetch，结束后无条件还原 stub。 */
+async function withRealFetch(fn) {
+  globalThis.fetch = originalFetch;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = fetchStub;
+  }
 }
 
 test('解析 subscription-userinfo：秒/毫秒、0 到期与非法字段', () => {
@@ -316,6 +400,263 @@ test('探测限制 5 次重定向与 10 秒级超时', async () => {
   assert.ok(calls >= 1);
 });
 
+test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
+  const coded = (name, code, extra = {}) =>
+    Object.assign(new Error('sensitive raw text'), { name, code, ...extra });
+
+  assert.deepEqual(classifyProbeError(coded('Error', 'DEPTH_ZERO_SELF_SIGNED_CERT')), {
+    kind: 'tls',
+    errorCode: 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'ERR_TLS_CERT_ALTNAME_INVALID')), {
+    kind: 'tls',
+    errorCode: 'ERR_TLS_CERT_ALTNAME_INVALID',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE')), {
+    kind: 'tls',
+    errorCode: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'EPROTO')), {
+    kind: 'tls',
+    errorCode: 'EPROTO',
+  });
+  // 同类但不在白名单的 TLS 码仍归 tls，只用于分类、不落库。
+  assert.deepEqual(classifyProbeError(coded('Error', 'ERR_CERT_FUTURE_REASON')), {
+    kind: 'tls',
+    errorCode: '',
+  });
+
+  assert.deepEqual(classifyProbeError(coded('Error', 'ECONNREFUSED')), {
+    kind: 'connect',
+    errorCode: 'ECONNREFUSED',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'ECONNRESET')), {
+    kind: 'connect',
+    errorCode: 'ECONNRESET',
+  });
+  // TCP 连接阶段超时保持 connect，由 errorCode 区分具体原因。
+  assert.deepEqual(classifyProbeError(coded('Error', 'ETIMEDOUT')), {
+    kind: 'connect',
+    errorCode: 'ETIMEDOUT',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'ENOTFOUND')), {
+    kind: 'dns',
+    errorCode: 'ENOTFOUND',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'EAI_AGAIN')), {
+    kind: 'dns',
+    errorCode: 'EAI_AGAIN',
+  });
+  // 整次体检预算耗尽的 AbortError 归 timeout。
+  assert.deepEqual(classifyProbeError(coded('AbortError', 'ABORT_ERR')), {
+    kind: 'timeout',
+    errorCode: '',
+  });
+  assert.deepEqual(classifyProbeError(coded('Error', 'SOMETHING_INTERNAL')), {
+    kind: 'connect',
+    errorCode: '',
+  });
+
+  // undici 的包装链：fetch failed -> cause，及 AggregateError 多地址错误。
+  const wrapped = new TypeError('fetch failed', {
+    cause: coded('Error', 'UND_ERR_CONNECT_TIMEOUT'),
+  });
+  assert.deepEqual(classifyProbeError(wrapped), {
+    kind: 'connect',
+    errorCode: 'UND_ERR_CONNECT_TIMEOUT',
+  });
+  const aggregate = new AggregateError(
+    [coded('Error', 'ECONNREFUSED'), coded('Error', 'ETIMEDOUT')],
+    'all addresses failed'
+  );
+  assert.deepEqual(classifyProbeError(aggregate), {
+    kind: 'connect',
+    errorCode: 'ECONNREFUSED',
+  });
+
+  for (const code of [
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'UND_ERR_SOCKET',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'CERT_HAS_EXPIRED',
+    'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'ERR_TLS_CERT_ALTNAME_INVALID',
+    'EPROTO',
+  ]) {
+    assert.equal(PROBE_ERROR_CODES.has(code), true, `${code} 应在白名单`);
+  }
+});
+
+test('真实网络探测：关闭端口归 connect/ECONNREFUSED', async () => {
+  await withRealFetch(async () => {
+    const closed = await listenLocal(() => {});
+    const port = closed.port;
+    await closed.close();
+
+    const result = await probeSubscriptionUrl(`http://127.0.0.1:${port}/sub`, {
+      allowPrivate: true,
+      timeoutMs: 2000,
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.kind, 'connect');
+    assert.equal(result.errorCode, 'ECONNREFUSED');
+    assert.equal(result.httpStatus, 0);
+    assert.equal(result.ttfbMs, 0);
+    assert.equal(Object.hasOwn(result, 'message'), false);
+  });
+});
+
+test('真实网络探测：连接被重置仍归 connect', async () => {
+  await withRealFetch(async () => {
+    const reset = await listenLocal((req) => req.socket.destroy());
+    try {
+      const result = await probeSubscriptionUrl(`http://127.0.0.1:${reset.port}/sub`, {
+        allowPrivate: true,
+        timeoutMs: 2000,
+      });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.kind, 'connect');
+      // Node/undici 可能暴露底层 ECONNRESET，也可能包装成 UND_ERR_SOCKET。
+      assert.ok(
+        ['ECONNRESET', 'UND_ERR_SOCKET'].includes(result.errorCode),
+        `unexpected errorCode ${result.errorCode}`
+      );
+    } finally {
+      await reset.close();
+    }
+  });
+});
+
+test('真实网络探测：迟迟不返回响应头归 timeout', async () => {
+  await withRealFetch(async () => {
+    const hang = await listenLocal(() => {});
+    try {
+      const result = await probeSubscriptionUrl(`http://127.0.0.1:${hang.port}/sub`, {
+        allowPrivate: true,
+        timeoutMs: 150,
+      });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.kind, 'timeout');
+      assert.equal(result.errorCode, '');
+      assert.equal(result.httpStatus, 0);
+    } finally {
+      await hang.close();
+    }
+  });
+});
+
+test('真实网络探测：401/403/404/429/502 保留原始状态码', async () => {
+  await withRealFetch(async () => {
+    const server = await listenLocal((req, res) => {
+      const status = Number(String(req.url).replace(/^\//, '')) || 200;
+      res.writeHead(status, { 'content-type': 'text/plain' });
+      res.end('');
+    });
+    try {
+      for (const status of [401, 403, 404, 429]) {
+        const result = await probeSubscriptionUrl(
+          `http://127.0.0.1:${server.port}/${status}`,
+          { allowPrivate: true, timeoutMs: 2000 }
+        );
+        assert.equal(result.status, 'failed');
+        assert.equal(result.kind, 'http_4xx');
+        assert.equal(result.httpStatus, status);
+        assert.equal(result.errorCode, '');
+      }
+      const badGateway = await probeSubscriptionUrl(
+        `http://127.0.0.1:${server.port}/502`,
+        { allowPrivate: true, timeoutMs: 2000 }
+      );
+      assert.equal(badGateway.status, 'failed');
+      assert.equal(badGateway.kind, 'http_5xx');
+      assert.equal(badGateway.httpStatus, 502);
+      assert.equal(badGateway.errorCode, '');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test('真实网络探测：自签证书归 tls 且只记录白名单码', async () => {
+  await withRealFetch(async () => {
+    const server = await listenLocal(
+      (req, res) => {
+        res.writeHead(200, { 'content-type': 'text/yaml' });
+        res.end('');
+      },
+      { tls: true }
+    );
+    try {
+      const result = await probeSubscriptionUrl(`https://127.0.0.1:${server.port}/sub`, {
+        allowPrivate: true,
+        timeoutMs: 3000,
+      });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.kind, 'tls');
+      assert.ok(
+        [
+          'DEPTH_ZERO_SELF_SIGNED_CERT',
+          'SELF_SIGNED_CERT_IN_CHAIN',
+          'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+        ].includes(result.errorCode),
+        `unexpected errorCode ${result.errorCode}`
+      );
+      assert.equal(PROBE_ERROR_CODES.has(result.errorCode), true);
+      assert.equal(Object.hasOwn(result, 'message'), false);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test('真实网络探测：重定向循环归 redirects', async () => {
+  await withRealFetch(async () => {
+    let hits = 0;
+    const server = await listenLocal((req, res) => {
+      hits += 1;
+      res.writeHead(302, { location: '/loop' });
+      res.end('');
+    });
+    try {
+      const result = await probeSubscriptionUrl(`http://127.0.0.1:${server.port}/loop`, {
+        allowPrivate: true,
+        timeoutMs: 3000,
+      });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.kind, 'redirects');
+      assert.equal(result.httpStatus, 302);
+      assert.equal(result.errorCode, '');
+      assert.equal(hits, 6);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test('探测：.invalid 域名归 dns，非法地址归 invalid_url', async () => {
+  const dnsResult = await probeSubscriptionUrl('http://subdeck-check.invalid/sub');
+  assert.equal(dnsResult.status, 'failed');
+  assert.equal(dnsResult.kind, 'dns');
+  assert.equal(dnsResult.errorCode, '');
+
+  const invalid = await probeSubscriptionUrl('not a url');
+  assert.equal(invalid.status, 'failed');
+  assert.equal(invalid.kind, 'invalid_url');
+  assert.equal(invalid.errorCode, '');
+
+  const blocked = await probeSubscriptionUrl('http://127.0.0.1/sub');
+  assert.equal(blocked.status, 'failed');
+  assert.equal(blocked.kind, 'blocked_private');
+  assert.equal(blocked.errorCode, '');
+});
+
 test('体检落库成功结果并执行 5 分钟手动限频', async () => {
   subscriptions = [subscription()];
   probe = async () =>
@@ -339,6 +680,55 @@ test('体检落库成功结果并执行 5 分钟手动限频', async () => {
   const auto = await runSubscriptionCheck('sub-a', { trigger: 'auto' });
   assert.equal(auto.ok, true);
   assert.equal(countRows(), 2);
+});
+
+test('失败落库只保存白名单 errorCode，不保存异常原文/URL/token', async () => {
+  subscriptions = [
+    subscription({
+      url: 'http://8.8.8.8/sub.yaml?token=SUPER-SECRET-TOKEN',
+    }),
+  ];
+  probe = async () => {
+    const err = new Error(
+      'connect failed for http://8.8.8.8/sub.yaml?token=SUPER-SECRET-TOKEN raw-detail'
+    );
+    err.code = 'ECONNREFUSED';
+    throw err;
+  };
+  const result = await runSubscriptionCheck('sub-a', { trigger: 'auto' });
+  assert.equal(result.ok, false);
+  assert.equal(result.check.status, 'failed');
+  assert.equal(result.check.errorKind, 'connect');
+  assert.equal(result.check.errorCode, 'ECONNREFUSED');
+
+  let row = db.prepare('SELECT * FROM subscription_checks ORDER BY id DESC LIMIT 1').get();
+  assert.equal(row.error_code, 'ECONNREFUSED');
+  const serialized = JSON.stringify(row);
+  for (const forbidden of ['SUPER-SECRET-TOKEN', 'sub.yaml', 'raw-detail', 'connect failed']) {
+    assert.equal(serialized.includes(forbidden), false, `落库不应包含 ${forbidden}`);
+  }
+  const detail = await getSubscriptionCheckDetail('sub-a');
+  assert.equal(detail.history[0].errorCode, 'ECONNREFUSED');
+
+  // 非白名单错误码只用于分类，不落库。
+  probe = async () => {
+    const err = new Error('secret raw exception text');
+    err.code = 'ERR_INTERNAL_SECRET';
+    throw err;
+  };
+  const second = await runSubscriptionCheck('sub-a', { trigger: 'auto' });
+  assert.equal(second.check.errorKind, 'connect');
+  assert.equal(second.check.errorCode, '');
+  row = db.prepare('SELECT * FROM subscription_checks ORDER BY id DESC LIMIT 1').get();
+  assert.equal(row.error_code, '');
+  assert.equal(JSON.stringify(row).includes('secret raw exception text'), false);
+
+  // 1.25.0 之前的旧记录没有 error_code，接口回退为空串。
+  db.exec('DELETE FROM subscription_checks');
+  insertRow({});
+  const legacy = await getSubscriptionCheckDetail('sub-a');
+  assert.equal(legacy.history[0].errorCode, '');
+  assert.equal(legacy.item.latest.errorCode, '');
 });
 
 test('本地订阅拒绝体检，含远程地址的合并订阅仍可体检', async () => {
@@ -463,6 +853,49 @@ test('配置签名变化时旧结果标记为已变更且不参与阈值', async
   assert.equal(detail.hint, '正常只代表可拉取，不代表节点可用。');
 });
 
+test('概览汇总新增未体检/配置变更/流量预警/即将到期计数', async () => {
+  const okSignature = __test.signatureOf(subscription({ name: 'sub-ok' }));
+  const oldSignature = __test.signatureOf(
+    subscription({ name: 'sub-changed', url: 'http://8.8.8.8/old.yaml' })
+  );
+  subscriptions = [
+    subscription({ name: 'sub-ok', displayName: '正常订阅' }),
+    subscription({ name: 'sub-never', displayName: '未体检订阅' }),
+    subscription({ name: 'sub-changed', displayName: '配置变更订阅' }),
+  ];
+  insertRow({
+    name: 'sub-ok',
+    displayName: '正常订阅',
+    signature: okSignature,
+    upload: 900,
+    download: 0,
+    total: 1000,
+    expire: Date.now() + 3 * 86400_000,
+  });
+  insertRow({
+    name: 'sub-changed',
+    displayName: '配置变更订阅',
+    signature: oldSignature,
+  });
+
+  const overview = await getSubscriptionCheckOverview();
+  assert.equal(overview.summary.total, 3);
+  assert.equal(overview.summary.ok, 1);
+  assert.equal(overview.summary.failed, 0);
+  assert.equal(overview.summary.never, 1);
+  assert.equal(overview.summary.configChanged, 1);
+  assert.equal(overview.summary.flowWarn, 1);
+  assert.equal(overview.summary.expireWarn, 1);
+  assert.equal(overview.summary.attention, 1);
+  assert.equal(overview.summary.local, 0);
+  assert.equal(overview.summary.running, 0);
+
+  const okItem = overview.items.find((entry) => entry.name === 'sub-ok');
+  assert.equal(okItem.latest.errorCode, '');
+  const changedItem = overview.items.find((entry) => entry.name === 'sub-changed');
+  assert.equal(changedItem.checkState, 'config_changed');
+});
+
 test('详情返回最近 10 次历史与 html 警告', async () => {
   subscriptions = [subscription()];
   const signature = __test.signatureOf(subscriptions[0]);
@@ -584,6 +1017,26 @@ test('全部体检异步执行、跳过本地/停用/刚手动体检的订阅', 
     return true;
   });
   setSubscriptionEnabled('disabled-one', true);
+});
+
+test('全部体检任务项回传脱敏 errorCode', async () => {
+  subscriptions = [subscription()];
+  probe = async () => {
+    const err = new Error('raw failure text');
+    err.code = 'ECONNREFUSED';
+    throw err;
+  };
+  const run = await startRunAll();
+  let state = getRun(run.runId);
+  for (let index = 0; index < 100 && !state.finished; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    state = getRun(run.runId);
+  }
+  assert.equal(state.finished, true);
+  assert.equal(state.items[0].status, 'failed');
+  assert.equal(state.items[0].errorKind, 'connect');
+  assert.equal(state.items[0].errorCode, 'ECONNREFUSED');
+  assert.equal(JSON.stringify(state.items[0]).includes('raw failure text'), false);
 });
 
 test('引擎不可用时概览回退历史，体检返回 503', async () => {

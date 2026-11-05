@@ -179,6 +179,7 @@ export function mountModal({
   footerHtml = '',
   width = 540,
   drawer = false,
+  trapFocus = false,
   onMount,
   onClose,
   closeOnBackdrop = true,
@@ -204,13 +205,44 @@ export function mountModal({
   const footerEl = overlay.querySelector('.modal-foot');
 
   let closed = false;
+  const focusableSelector =
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
   const onKey = (event) => {
-    if (event.key !== 'Escape' || closed) return;
-    // 只关闭最上层弹窗，避免嵌套弹窗（例如预览）一起关闭、丢失表单内容。
+    if (closed) return;
+    // 只处理最上层弹窗，避免嵌套弹窗（例如预览）一起关闭或抢焦点。
     const overlays = document.querySelectorAll('.modal-overlay');
     const top = overlays[overlays.length - 1];
     if (top && top !== overlay) return;
-    close();
+    if (event.key === 'Escape') {
+      close();
+      return;
+    }
+    // 抽屉等需要焦点陷阱的场景显式开启；默认关闭，保持其他弹窗行为不变。
+    if (!trapFocus || event.key !== 'Tab') return;
+    const nodes = Array.from(el.querySelectorAll(focusableSelector)).filter(
+      (node) => node.getClientRects().length > 0
+    );
+    if (!nodes.length) {
+      event.preventDefault();
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+      el.focus();
+      return;
+    }
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const activeEl = document.activeElement;
+    if (!el.contains(activeEl)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey && activeEl === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && activeEl === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
   const close = (result) => {
     if (closed) return;

@@ -108,6 +108,8 @@ db.exec(`
    * 不保存完整订阅 URL 或请求头，避免 token 进入数据库明文。
    * status: ok（2xx 收到响应头）/ failed / unknown（未完成、进程中断）。
    * error_kind 为稳定枚举，展示层负责映射中文。
+   * error_code 只保存白名单内的底层网络错误码（如 ECONNREFUSED），
+   * 不保存原始异常文本、URL、路径或查询串；旧记录默认空串（1.25.0）。
    * config_signature 是 URL + UA + noFlow 的摘要；与当前订阅配置不一致时，
    * 旧结果标记「配置已变更」，保留展示但不参与阈值判断。
    */
@@ -120,6 +122,7 @@ db.exec(`
     http_status      INTEGER NOT NULL DEFAULT 0,
     ttfb_ms          INTEGER NOT NULL DEFAULT 0,
     error_kind       TEXT NOT NULL DEFAULT '',
+    error_code       TEXT NOT NULL DEFAULT '',
     host             TEXT NOT NULL DEFAULT '',
     content_type     TEXT NOT NULL DEFAULT '',
     upload           INTEGER,
@@ -306,6 +309,9 @@ function ensureColumn(table, column, definition) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
+
+/* 订阅体检的脱敏底层错误码（1.25.0）；旧库幂等补列，历史行默认空串。 */
+ensureColumn('subscription_checks', 'error_code', "TEXT NOT NULL DEFAULT ''");
 
 ensureColumn('aggregates', 'kind', "TEXT NOT NULL DEFAULT 'substore'");
 ensureColumn('aggregates', 'config', "TEXT NOT NULL DEFAULT '{}'");
