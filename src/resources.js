@@ -55,6 +55,116 @@ export {
   normalizeRuleType,
 };
 
+/* AI 模型计费（1.26.0）：价格单位元 / 百万 tokens，倍率为无单位系数。 */
+const AI_PRICE_MAX = 1_000_000;
+const AI_PRICE_MAX_DECIMALS = 6;
+const AI_MULTIPLIER_MAX = 100;
+const AI_MULTIPLIER_MAX_DECIMALS = 4;
+
+/** 校验单个计费数字；空白返回 fallback，非法返回可读错误。 */
+function normalizeAiBillingNumber(raw, { label, max, maxDecimals, fallback }) {
+  if (raw === undefined || raw === null) return { value: fallback };
+  const text = String(raw).trim();
+  if (!text) return { value: fallback };
+  if (/[eE]/.test(text)) return { error: '不支持科学计数法' };
+  if (/^-/.test(text)) return { error: `${label}不能为负数` };
+  // 仅接受半角十进制数字；全角数字、逗号、正号、多个小数点都归为数字错误。
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+    return { error: '请输入半角数字，例如 2 或 0.5' };
+  }
+  const value = Number(text);
+  if (!Number.isFinite(value)) {
+    return { error: '请输入半角数字，例如 2 或 0.5' };
+  }
+  if (value > max) {
+    return { error: `${label}不能超过 ${max.toLocaleString('en-US')}` };
+  }
+  // 小数位按去掉末尾无意义 0 后的有效位数计算（2.5000000 视为 2.5）。
+  const fraction = text.includes('.') ? text.split('.')[1] : '';
+  if (fraction.replace(/0+$/, '').length > maxDecimals) {
+    return { error: `${label}最多 ${maxDecimals} 位小数` };
+  }
+  return { value };
+}
+
+function aiBillingFlag(raw, fallback) {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string') {
+    const text = raw.trim().toLowerCase();
+    if (text === 'false' || text === '0' || text === 'off') return false;
+    if (text === 'true' || text === '1' || text === 'on') return true;
+  }
+  return Boolean(raw);
+}
+
+/**
+ * 归一化 AI 模型计费配置。
+ * - 计费对象可放在 ai.pricing 下，也兼容平铺在 ai 上；
+ * - 未提交整个计费对象时保留旧值（普通资源更新不会清空计费）；
+ * - 空白价格按 0、空白倍率按 1；
+ * - enabled / configured 是显式开关，不因填写价格自动开启。
+ */
+function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
+  const existing = existingAi?.pricing || {};
+  const raw = rawAi && typeof rawAi === 'object' ? rawAi : {};
+  const nested = raw.pricing && typeof raw.pricing === 'object' ? raw.pricing : null;
+  const flatKeys = [
+    'inputPrice', 'outputPrice', 'cacheWritePrice', 'cacheReadPrice', 'multiplier',
+    'input', 'output', 'cacheWrite', 'cacheRead', 'enabled', 'configured',
+  ];
+  const hasFlat = flatKeys.some((key) => raw[key] !== undefined);
+  const source = nested || (hasFlat ? raw : null);
+
+  const fallback = {
+    input: Number(existing.input) || 0,
+    output: Number(existing.output) || 0,
+    cacheWrite: Number(existing.cacheWrite) || 0,
+    cacheRead: Number(existing.cacheRead) || 0,
+    multiplier: existing.multiplier === undefined ? 1 : Number(existing.multiplier) || 0,
+    configured: Boolean(existing.configured),
+  };
+
+  if (!source) return { errors: [], value: fallback };
+  if (!validate) return { errors: [], value: fallback };
+
+  const errors = [];
+  const pick = (keys, defaultValue) => {
+    for (const key of keys) {
+      if (source[key] !== undefined) return source[key];
+    }
+    return defaultValue;
+  };
+  const fields = [
+    ['input', ['inputPrice', 'input'], '输入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['cacheWrite', ['cacheWritePrice', 'cacheWrite'], '缓存写入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['cacheRead', ['cacheReadPrice', 'cacheRead'], '缓存读取价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['multiplier', ['multiplier'], '倍率', AI_MULTIPLIER_MAX, AI_MULTIPLIER_MAX_DECIMALS],
+  ];
+  const pricing = { ...fallback };
+  for (const [key, aliases, label, max, maxDecimals] of fields) {
+    const rawValue = pick(aliases, undefined);
+    if (rawValue === undefined) {
+      // 未提交的字段保留旧值；显式空白才按 0 / 1。
+      pricing[key] = fallback[key];
+      continue;
+    }
+    const result = normalizeAiBillingNumber(rawValue, {
+      label,
+      max,
+      maxDecimals,
+      fallback: key === 'multiplier' ? 1 : 0,
+    });
+    if (result.error) errors.push(result.error);
+    else pricing[key] = result.value;
+  }
+  pricing.configured = aiBillingFlag(
+    pick(['enabled', 'configured'], undefined),
+    fallback.configured
+  );
+  return { errors, value: pricing };
+}
+
 /**
  * 「规则」资源下的子类型。子类型同样创建后不可变更，因为公开路径不同。
  * importPrefix 对应 Legado 的导入协议（legado://import/<prefix>?src=...）。
@@ -332,7 +442,11 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
  * 校验单个 AI 模型上游的配置。
  * apiKey 为 undefined 表示“保留已保存的密钥”；clearKey 为 true 表示显式清除。
  */
-export function normalizeAiModelConfig(input = {}, existingAi = null, { requireKey = true } = {}) {
+export function normalizeAiModelConfig(
+  input = {},
+  existingAi = null,
+  { requireKey = true, validatePricing = true } = {}
+) {
   const errors = [];
   const warnings = [];
   const raw = input && typeof input === 'object' ? input : {};
@@ -380,6 +494,9 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
   const allowPrivate = raw.allowPrivate === undefined
     ? Boolean(existingAi?.allowPrivate)
     : Boolean(raw.allowPrivate);
+  // 测试连接只关心上游连接，计费输错不阻止测试；保存时才执行同样校验。
+  const pricingResult = normalizeAiPricing(raw, existingAi, { validate: validatePricing });
+  errors.push(...pricingResult.errors);
   const existingHasKey = Boolean(existingAi?.hasKey);
   const clearKey = Boolean(raw.clearKey);
   const submittedKey = String(raw.apiKey ?? '').trim();
@@ -431,6 +548,7 @@ export function normalizeAiModelConfig(input = {}, existingAi = null, { requireK
       allowPrivate,
       apiKey,
       clearKey,
+      pricing: pricingResult.value,
     },
   };
 }

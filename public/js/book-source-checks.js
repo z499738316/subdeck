@@ -1264,6 +1264,122 @@ function createController(root, context) {
     }
   }
 
+  /* ---------------------- 体检设置弹窗 ---------------------- */
+
+  function openCheckSettings() {
+    const enabled = Boolean(data?.summary?.autoEnabled);
+    const current = Number(data?.summary?.autoIntervalHours) || 24;
+    const interval = [24, 72, 168].includes(current) ? current : 24;
+    let dirty = false;
+    let saving = false;
+    const modal = mountModal({
+      title: '书源体检设置',
+      subtitle: '只对启用中的书源合集做网络可达性探测，不执行书源 JS。',
+      width: 520,
+      trapFocus: true,
+      bodyHtml: `
+        <form id="bs-check-settings-form" novalidate>
+          <label class="switch-row">
+            <input type="checkbox" id="bs-check-auto" ${enabled ? 'checked' : ''}>
+            <span>自动体检</span>
+          </label>
+          <label class="field">
+            <span>体检间隔</span>
+            <select id="bs-check-interval" ${enabled ? '' : 'disabled'}>
+              ${[24, 72, 168]
+                .map(
+                  (hours) =>
+                    `<option value="${hours}" ${interval === hours ? 'selected' : ''}>每 ${hours} 小时</option>`
+                )
+                .join('')}
+            </select>
+            <small>开启后服务启动至少 60 秒后开始；每轮最多 200 条，最久未检查优先。</small>
+          </label>
+          <p class="form-note error-text" id="bs-check-settings-note" role="alert"></p>
+        </form>`,
+      footerHtml: `
+        <button type="button" class="btn ghost" data-cancel>取消</button>
+        <button type="button" class="btn primary" data-save>${icon('save', 15)}保存设置</button>`,
+      beforeClose: async () => {
+        if (saving || !dirty) return true;
+        return confirmDialog({
+          title: '放弃未保存的修改？',
+          message: '关闭后本次修改不会保存。',
+          confirmText: '放弃修改',
+          cancelText: '继续编辑',
+          danger: true,
+        });
+      },
+    });
+
+    const form = modal.bodyEl.querySelector('#bs-check-settings-form');
+    const autoInput = modal.bodyEl.querySelector('#bs-check-auto');
+    const intervalInput = modal.bodyEl.querySelector('#bs-check-interval');
+    const note = modal.bodyEl.querySelector('#bs-check-settings-note');
+    const saveBtn = modal.footerEl.querySelector('[data-save]');
+    const cancelBtn = modal.footerEl.querySelector('[data-cancel]');
+
+    autoInput.addEventListener('change', () => {
+      intervalInput.disabled = !autoInput.checked;
+      dirty = true;
+    });
+    intervalInput.addEventListener('change', () => {
+      dirty = true;
+    });
+    intervalInput.addEventListener('input', () => {
+      dirty = true;
+    });
+
+    const submit = async () => {
+      if (saving) return;
+      note.textContent = '';
+      const hours = Number(intervalInput.value);
+      if (![24, 72, 168].includes(hours)) {
+        note.textContent = '体检间隔只能是 24、72 或 168 小时';
+        return;
+      }
+      saving = true;
+      saveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      saveBtn.textContent = '保存中…';
+      try {
+        const autoEnabled = autoInput.checked;
+        await api.saveSettings({
+          bookSourceCheckAutoEnabled: autoEnabled,
+          bookSourceCheckIntervalHours: hours,
+        });
+        dirty = false;
+        saving = false;
+        if (data?.summary) {
+          data.summary.autoEnabled = autoEnabled;
+          data.summary.autoIntervalHours = hours;
+        }
+        render();
+        toast('书源体检设置已保存', 'success');
+        modal.close();
+        void load({ silent: true });
+      } catch (err) {
+        saving = false;
+        saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        saveBtn.innerHTML = `${icon('save', 15)}保存设置`;
+        if (err?.status === 401) {
+          modal.close();
+          context.onSessionExpired?.();
+          return;
+        }
+        note.textContent = err?.message || '保存失败，请稍后重试';
+      }
+    };
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submit();
+    });
+    saveBtn.addEventListener('click', () => void submit());
+    cancelBtn.addEventListener('click', () => modal.close());
+  }
+
   function onRootClick(event) {
     const runBtn = event.target.closest('[data-bs-run]');
     if (runBtn && !runBtn.disabled) {
@@ -1286,7 +1402,7 @@ function createController(root, context) {
     }
     if (event.target.closest('[data-bs-settings]')) {
       event.preventDefault();
-      context.onSettings?.();
+      openCheckSettings();
       return;
     }
     const editCollection = event.target.closest('[data-bs-edit-collection]');

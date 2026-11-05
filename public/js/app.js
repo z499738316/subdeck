@@ -18,6 +18,7 @@ import {
   themeModeIcon,
 } from './ui.js';
 import { openAiAssistant, mountAiAssistant } from './ai.js';
+import { hasStoredAccessToken, subscriptionAccessKeyView } from './access-key.js';
 import { renderLogsPage } from './stats.js';
 import {
   applySubscriptionPageSearch,
@@ -512,7 +513,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.25.0';
+let version = '1.26.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -850,7 +851,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.25.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.26.0' };
   }
   version = state.me.version || version;
 
@@ -1514,7 +1515,7 @@ function cardHtml(resource) {
         ${icon(resource.sourceUrl ? 'globe' : 'edit', 11)}${resource.sourceUrl ? '第三方链接' : '自定义'}
       </span>`;
   return `
-    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
+    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
       <div class="card-top">
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
         ${
@@ -1536,6 +1537,11 @@ function cardHtml(resource) {
             : resource.sourceUrl && resource.sourceAutoUpdate
               ? `<span class="meta-dot">·</span><span title="每 ${formatSourceInterval(resource.sourceInterval)} 自动检查">自动更新</span>`
               : ''
+        }
+        ${
+          isAi && ai.pricing?.configured
+            ? '<span class="meta-dot">·</span><span class="ai-pricing-badge">计费已启用</span>'
+            : ''
         }
       </div>
       <div class="card-foot">
@@ -1896,10 +1902,13 @@ async function renderList(page) {
 
   page.innerHTML = `
     <div class="page-inner">
-      <header class="page-head">
+      <header class="page-head resource-page-head">
         <div class="page-title">
-          <h1>资源配置</h1>
-          <p>集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
+          <div class="page-title-row">
+            <h1>资源配置</h1>
+            <button type="button" class="page-desc-toggle" id="page-desc-toggle" aria-expanded="false" aria-controls="list-page-desc">说明</button>
+          </div>
+          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -1942,6 +1951,15 @@ async function renderList(page) {
   const grid = page.querySelector('#resource-grid');
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
+  const descToggleEl = page.querySelector('#page-desc-toggle');
+  const descEl = page.querySelector('#list-page-desc');
+  descToggleEl?.addEventListener('click', () => {
+    const open = descToggleEl.getAttribute('aria-expanded') !== 'true';
+    descToggleEl.setAttribute('aria-expanded', String(open));
+    descToggleEl.textContent = open ? '收起说明' : '说明';
+    descEl?.classList.toggle('is-open', open);
+    page.querySelector('.resource-page-head')?.classList.toggle('is-desc-open', open);
+  });
   const ruleSubfilterEl = page.querySelector('#rule-subfilter');
   const bookViewSwitchEl = page.querySelector('#book-source-view-switch');
   const actionsEl = page.querySelector('#list-actions');
@@ -2192,10 +2210,6 @@ async function renderList(page) {
       void mountBookSourceChecks(grid, {
         search: state.search,
         onSessionExpired: handleSessionExpired,
-        onSettings: () => {
-          state.settingsFocus = 'bookChecks';
-          go('#/settings');
-        },
         onOpenBookSourceList: () => setBookSourceView('list'),
         onOpenAggregates: () => go('#/aggregates'),
         onEditCollection: (id) => go(`#/r/${id}`),
@@ -2233,10 +2247,6 @@ async function renderList(page) {
           substoreError: state.substoreError,
           search: state.search,
           onSessionExpired: handleSessionExpired,
-          onSettings: () => {
-            state.settingsFocus = 'subscriptionChecks';
-            go('#/settings');
-          },
           onEdit: editSubscription,
           onCreate: createSubscription,
           onRefresh: refreshSubstore,
@@ -3568,7 +3578,7 @@ async function renderEditor(page, id) {
   }
 
   function openResourceSettings() {
-    const tokenEnabled = Boolean(resource.accessToken);
+    const tokenEnabled = hasStoredAccessToken(resource);
     const sourceStatus = resource.sourceError
       ? `上次同步失败：${resource.sourceError}`
       : resource.sourceSyncedAt
@@ -3941,6 +3951,76 @@ async function renderAiModelEditor(page, initialResource) {
             </div>
           </div>
         </section>
+
+        <section class="panel ai-pricing-panel" aria-labelledby="ai-pricing-heading">
+          <div class="panel-head">
+            <span class="panel-icon">${icon('chart', 18)}</span>
+            <div class="panel-heading">
+              <h2 id="ai-pricing-heading">计费</h2>
+              <p>预估费用，按当前价格回算，不代表上游账单。</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <p class="form-error billing-error" id="ai-billing-error" role="alert" hidden></p>
+            <label class="switch-row">
+              <input type="checkbox" id="ai-billing-enabled" aria-describedby="ai-billing-state ai-billing-hint">
+              <span>启用计费估算</span>
+            </label>
+            <p class="billing-state" id="ai-billing-state">未启用 · AI 消耗显示「未配置」</p>
+            <p class="billing-hint" id="ai-billing-hint">关闭时 AI 消耗显示「未配置」；已填价格会保留。</p>
+            <div class="billing-fields" id="ai-billing-fields" role="group" aria-labelledby="ai-pricing-heading">
+              <div class="billing-price-heading">价格（元 / 百万 tokens）</div>
+              <div class="billing-price-grid">
+                <label class="field">
+                  <span>输入价格</span>
+                  <div class="input-suffix">
+                    <input id="ai-price-input" data-billing-field="inputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-input-hint ai-price-input-error">
+                    <span>元</span>
+                  </div>
+                  <small id="ai-price-input-hint">0 表示该项免费，留空按 0。</small>
+                  <small class="form-error billing-field-error" id="ai-price-input-error" hidden></small>
+                </label>
+                <label class="field">
+                  <span>输出价格</span>
+                  <div class="input-suffix">
+                    <input id="ai-price-output" data-billing-field="outputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-output-hint ai-price-output-error">
+                    <span>元</span>
+                  </div>
+                  <small id="ai-price-output-hint">0 表示该项免费，留空按 0。</small>
+                  <small class="form-error billing-field-error" id="ai-price-output-error" hidden></small>
+                </label>
+                <label class="field">
+                  <span>缓存写入价格</span>
+                  <div class="input-suffix">
+                    <input id="ai-price-cache-write" data-billing-field="cacheWritePrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-write-hint ai-price-cache-write-error">
+                    <span>元</span>
+                  </div>
+                  <small id="ai-price-cache-write-hint">0 表示该项免费，留空按 0。</small>
+                  <small class="form-error billing-field-error" id="ai-price-cache-write-error" hidden></small>
+                </label>
+                <label class="field">
+                  <span>缓存读取价格</span>
+                  <div class="input-suffix">
+                    <input id="ai-price-cache-read" data-billing-field="cacheReadPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-read-hint ai-price-cache-read-error">
+                    <span>元</span>
+                  </div>
+                  <small id="ai-price-cache-read-hint">0 表示该项免费，留空按 0。</small>
+                  <small class="form-error billing-field-error" id="ai-price-cache-read-error" hidden></small>
+                </label>
+              </div>
+              <label class="field billing-multiplier-field">
+                <span>统一倍率</span>
+                <div class="input-suffix">
+                  <input id="ai-multiplier" data-billing-field="multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-multiplier-hint ai-multiplier-error">
+                  <span>×</span>
+                </div>
+                <small id="ai-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
+                <small class="form-error billing-field-error" id="ai-multiplier-error" hidden></small>
+              </label>
+              <p class="billing-hint">旧日志没有缓存 token 时按 0 计。</p>
+            </div>
+          </div>
+        </section>
       </div>
 
       <div class="ai-test-result" id="ai-test-result" hidden></div>
@@ -3966,6 +4046,31 @@ async function renderAiModelEditor(page, initialResource) {
   const allowPrivateInput = page.querySelector('#ai-allow-private');
   const descriptionInput = page.querySelector('#ai-description');
   const enabledInput = page.querySelector('#ai-enabled');
+  const billingEnabledInput = page.querySelector('#ai-billing-enabled');
+  const billingFieldsEl = page.querySelector('#ai-billing-fields');
+  const billingStateEl = page.querySelector('#ai-billing-state');
+  const billingErrorEl = page.querySelector('#ai-billing-error');
+  const billingInputs = {
+    inputPrice: page.querySelector('#ai-price-input'),
+    outputPrice: page.querySelector('#ai-price-output'),
+    cacheWritePrice: page.querySelector('#ai-price-cache-write'),
+    cacheReadPrice: page.querySelector('#ai-price-cache-read'),
+    multiplier: page.querySelector('#ai-multiplier'),
+  };
+  const billingErrors = {
+    inputPrice: page.querySelector('#ai-price-input-error'),
+    outputPrice: page.querySelector('#ai-price-output-error'),
+    cacheWritePrice: page.querySelector('#ai-price-cache-write-error'),
+    cacheReadPrice: page.querySelector('#ai-price-cache-read-error'),
+    multiplier: page.querySelector('#ai-multiplier-error'),
+  };
+  const billingSpecs = {
+    inputPrice: { label: '输入价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    outputPrice: { label: '输出价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    cacheWritePrice: { label: '缓存写入价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    cacheReadPrice: { label: '缓存读取价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    multiplier: { label: '倍率', max: 100, decimals: 4, fallback: 1 },
+  };
   const saveBtn = page.querySelector('#ai-save');
   const saveState = page.querySelector('#ai-save-state');
   const errorEl = page.querySelector('#ai-form-error');
@@ -4006,6 +4111,123 @@ async function renderAiModelEditor(page, initialResource) {
     return [withConfig({ type, path: info.defaultPath, method: info.defaultMethod })];
   };
   let endpoints = endpointStateOf(ai);
+
+  /* 计费字段：旧资源或缺失字段按 0 / 倍率 1 / 开关关闭回显。 */
+  const billingDisplayValue = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? String(n) : String(fallback);
+  };
+  const applyBillingValues = (pricing = {}) => {
+    billingEnabledInput.checked = Boolean(pricing.configured);
+    billingInputs.inputPrice.value = billingDisplayValue(pricing.input ?? 0, 0);
+    billingInputs.outputPrice.value = billingDisplayValue(pricing.output ?? 0, 0);
+    billingInputs.cacheWritePrice.value = billingDisplayValue(pricing.cacheWrite ?? 0, 0);
+    billingInputs.cacheReadPrice.value = billingDisplayValue(pricing.cacheRead ?? 0, 0);
+    billingInputs.multiplier.value = billingDisplayValue(pricing.multiplier ?? 1, 1);
+  };
+  applyBillingValues(ai.pricing || {});
+
+  const parseBillingField = (key) => {
+    const spec = billingSpecs[key];
+    const text = billingInputs[key].value.trim();
+    if (!text) return { value: spec.fallback };
+    if (/[eE]/.test(text)) return { error: '不支持科学计数法' };
+    const noun = key === 'multiplier' ? '倍率' : '价格';
+    if (/^-/.test(text)) return { error: `${noun}不能为负数` };
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+      return { error: '请输入半角数字，例如 2 或 0.5' };
+    }
+    const value = Number(text);
+    if (!Number.isFinite(value)) {
+      return { error: '请输入半角数字，例如 2 或 0.5' };
+    }
+    if (value > spec.max) {
+      return { error: `${noun}不能超过 ${spec.max.toLocaleString('en-US')}` };
+    }
+    const fraction = text.includes('.') ? text.split('.')[1] : '';
+    if (fraction.replace(/0+$/, '').length > spec.decimals) {
+      return { error: `${noun}最多 ${spec.decimals} 位小数` };
+    }
+    return { value };
+  };
+
+  const showBillingFieldError = (key, message) => {
+    const input = billingInputs[key];
+    const errorEl = billingErrors[key];
+    if (!input || !errorEl) return;
+    errorEl.hidden = !message;
+    errorEl.textContent = message || '';
+    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  };
+  const clearBillingTopError = () => {
+    billingErrorEl.hidden = true;
+    billingErrorEl.textContent = '';
+  };
+  const clearBillingErrors = () => {
+    clearBillingTopError();
+    for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+  };
+  const validateBillingField = (key) => {
+    const result = parseBillingField(key);
+    showBillingFieldError(key, result.error || '');
+    return result.error || '';
+  };
+  const validateBilling = () => {
+    let firstError = '';
+    let firstKey = '';
+    for (const key of Object.keys(billingInputs)) {
+      const message = validateBillingField(key);
+      if (message && !firstError) {
+        firstError = message;
+        firstKey = key;
+      }
+    }
+    if (firstError) {
+      billingInputs[firstKey].scrollIntoView({ block: 'center' });
+      billingInputs[firstKey].focus();
+    }
+    return firstError;
+  };
+  const updateBillingState = () => {
+    if (!billingEnabledInput.checked) {
+      billingStateEl.className = 'billing-state off';
+      billingStateEl.textContent = '未启用 · AI 消耗显示「未配置」';
+      return;
+    }
+    let hasError = false;
+    let allPricesZero = true;
+    let multiplier = 1;
+    for (const key of Object.keys(billingInputs)) {
+      const result = parseBillingField(key);
+      if (result.error) {
+        hasError = true;
+        continue;
+      }
+      if (key === 'multiplier') multiplier = result.value;
+      else if (result.value !== 0) allPricesZero = false;
+    }
+    if (hasError) {
+      billingStateEl.className = 'billing-state danger';
+      billingStateEl.textContent = '已启用 · 输入有误，保存前请修正';
+    } else if (allPricesZero) {
+      billingStateEl.className = 'billing-state success';
+      billingStateEl.textContent = '已启用 · 免费（¥0.00）';
+    } else if (multiplier === 0) {
+      billingStateEl.className = 'billing-state muted';
+      billingStateEl.textContent = '已启用 · 倍率为 0，预估费用恒为 ¥0.00';
+    } else {
+      billingStateEl.className = 'billing-state success';
+      billingStateEl.textContent = '已启用 · 按当前价格估算';
+    }
+  };
+  const syncBillingDisabled = () => {
+    const enabled = billingEnabledInput.checked;
+    for (const input of Object.values(billingInputs)) input.disabled = !enabled;
+    billingFieldsEl.classList.toggle('disabled', !enabled);
+    billingFieldsEl.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+    updateBillingState();
+  };
+  syncBillingDisabled();
 
   const syncBaseHint = () => {
     const type = canonicalAiEndpointType(endpoints[0]?.type || '');
@@ -4156,13 +4378,22 @@ async function renderAiModelEditor(page, initialResource) {
     };
   };
 
+  const collectPricing = () => ({
+    enabled: billingEnabledInput.checked,
+    inputPrice: billingInputs.inputPrice.value,
+    outputPrice: billingInputs.outputPrice.value,
+    cacheWritePrice: billingInputs.cacheWritePrice.value,
+    cacheReadPrice: billingInputs.cacheReadPrice.value,
+    multiplier: billingInputs.multiplier.value,
+  });
+
   const collect = () => ({
     name: nameInput.value.trim(),
     slug: resource.slug,
     kind: 'ai_model',
     description: descriptionInput.value.trim(),
     enabled: enabledInput.checked,
-    ai: collectAi(),
+    ai: { ...collectAi(), pricing: collectPricing() },
   });
 
   let savedSnapshot = JSON.stringify(collect());
@@ -4359,6 +4590,24 @@ async function renderAiModelEditor(page, initialResource) {
       input.addEventListener('change', updateSaveUi);
     }
   );
+  billingEnabledInput.addEventListener('change', () => {
+    clearBillingTopError();
+    syncBillingDisabled();
+    updateSaveUi();
+  });
+  for (const [key, input] of Object.entries(billingInputs)) {
+    input.addEventListener('input', () => {
+      clearBillingTopError();
+      updateBillingState();
+      if (!billingErrors[key].hidden) validateBillingField(key);
+      updateSaveUi();
+    });
+    input.addEventListener('blur', () => {
+      if (input.disabled) return;
+      validateBillingField(key);
+      updateBillingState();
+    });
+  }
 
   const showError = (message) => {
     errorEl.hidden = false;
@@ -4367,6 +4616,32 @@ async function renderAiModelEditor(page, initialResource) {
   const clearError = () => {
     errorEl.hidden = true;
     errorEl.textContent = '';
+  };
+  const billingFieldForMessage = (message) => {
+    const text = String(message || '');
+    if (text.startsWith('输入价格')) return 'inputPrice';
+    if (text.startsWith('输出价格')) return 'outputPrice';
+    if (text.startsWith('缓存写入价格')) return 'cacheWritePrice';
+    if (text.startsWith('缓存读取价格')) return 'cacheReadPrice';
+    if (text.startsWith('倍率')) return 'multiplier';
+    return '';
+  };
+  /* 计费服务端错误留在计费区块并尽量定位到字段；其他错误仍走页面底部。 */
+  const showSaveError = (err) => {
+    const errors = err?.data?.error?.errors;
+    const messages = Array.isArray(errors) && errors.length ? errors : [err.message || '保存失败'];
+    const billingMessages = messages.filter((message) => billingFieldForMessage(message));
+    if (billingMessages.length) {
+      billingErrorEl.hidden = false;
+      billingErrorEl.textContent = billingMessages[0];
+      for (const message of billingMessages) {
+        const key = billingFieldForMessage(message);
+        if (key) showBillingFieldError(key, message);
+      }
+      updateBillingState();
+      return;
+    }
+    showError(err.message || '保存失败');
   };
 
   const setSaving = (value) => {
@@ -4411,11 +4686,13 @@ async function renderAiModelEditor(page, initialResource) {
   const save = async () => {
     if (saving) return;
     clearError();
+    clearBillingErrors();
     const message = validate();
     if (message) {
       showError(message);
       return;
     }
+    if (validateBilling()) return;
     setSaving(true);
     let force = false;
     try {
@@ -4429,6 +4706,9 @@ async function renderAiModelEditor(page, initialResource) {
           resource = result.resource;
           revision = resource.revision;
           ai = resource.ai || {};
+          applyBillingValues(ai.pricing || {});
+          syncBillingDisabled();
+          clearBillingErrors();
           endpoints = endpointStateOf(ai);
           noAuthInput.checked = ai.auth === 'none';
           renderEndpoints();
@@ -4467,7 +4747,7 @@ async function renderAiModelEditor(page, initialResource) {
         }
       }
     } catch (err) {
-      showError(err.message || '保存失败');
+      showSaveError(err);
     } finally {
       setSaving(false);
     }
@@ -4527,7 +4807,7 @@ async function renderAiModelEditor(page, initialResource) {
     if (isDirty()) {
       const ok = await confirmDialog({
         title: '存在未保存的修改',
-        message: '副本将基于已保存的版本创建，当前修改不会包含在内。继续吗？',
+        message: '副本将基于已保存的版本创建，当前修改（含计费）不会包含在内；已保存的计费配置会一并复制。继续吗？',
         confirmText: '继续创建',
       });
       if (!ok) return;
@@ -4546,7 +4826,7 @@ async function renderAiModelEditor(page, initialResource) {
   page.querySelector('#ai-delete').addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: '删除 AI 模型',
-      message: `确定删除「${resource.name}」吗？引用它的 AI 聚合会自动跳过该模型，此操作不可恢复。`,
+      message: `确定删除「${resource.name}」吗？引用它的 AI 聚合会自动跳过该模型，此操作不可恢复。历史访问日志会保留，但预估费用将显示「未配置」。`,
       confirmText: '删除资源',
       danger: true,
     });
@@ -5207,6 +5487,304 @@ function aggregateCardHtml(aggregate) {
 /* AI 助手页面                                                          */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 「AI 设置」弹窗（1.26.0）：入口从设置页迁到 AI 助手页。
+ * 复用原设置的字段、校验与接口，关闭时做未保存确认。
+ */
+async function openAiSettings({ onSaved, onSessionExpired = handleSessionExpired } = {}) {
+  let settings;
+  try {
+    settings = (await api.settings()).settings || {};
+    state.settings = settings;
+  } catch (err) {
+    if (err.status === 401) return onSessionExpired();
+    toast(err.message || '无法读取 AI 设置', 'error');
+    return;
+  }
+
+  let dirty = false;
+  let saving = false;
+  let revealedSavedKey = '';
+  let keyRevealVersion = 0;
+
+  const initialKeyPlaceholder = settings.aiApiKeySet
+    ? `已保存 ${settings.aiApiKeyMask || '****'}，留空保持不变`
+    : 'sk-...';
+
+  const modal = mountModal({
+    title: 'AI 设置',
+    subtitle: '兼容 OpenAI Chat Completions 协议：DeepSeek、OpenAI、Moonshot、各类中转站均可。',
+    width: 720,
+    trapFocus: true,
+    beforeClose: async () => {
+      if (!dirty) return true;
+      return confirmDialog({
+        title: '放弃未保存的修改？',
+        message: '关闭后本次修改不会保存。',
+        confirmText: '放弃',
+        cancelText: '继续编辑',
+        danger: true,
+      });
+    },
+    bodyHtml: `
+      <div class="form-grid">
+        <label class="field">
+          <span>接口地址 baseURL</span>
+          <input id="ai-base" value="${escapeHtml(settings.aiBaseUrl)}" placeholder="https://api.deepseek.com/v1" spellcheck="false" data-autofocus>
+          <small>一般以 <code>/v1</code> 结尾，系统会请求 <code>{baseURL}/chat/completions</code></small>
+        </label>
+        <label class="field">
+          <span>模型</span>
+          <input id="ai-model" value="${escapeHtml(settings.aiModel)}" placeholder="deepseek-chat" spellcheck="false">
+        </label>
+      </div>
+      <label class="field">
+        <span>API Key</span>
+        <div class="input-with-btn">
+          <input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(initialKeyPlaceholder)}">
+          <button type="button" class="icon-btn" id="toggle-key" aria-label="显示或隐藏密钥">${icon('eye', 16)}</button>
+        </div>
+        <small>
+          密钥使用 AES-256-GCM 加密保存在数据目录。
+          ${
+            settings.aiApiKeySet
+              ? '<button type="button" class="link-btn" id="view-key">查看已保存密钥</button> · <button type="button" class="link-btn danger-text" id="clear-key">清除密钥</button>'
+              : ''
+          }
+        </small>
+      </label>
+      <label class="field">
+        <span>AI 网关 thinking 紧急覆盖</span>
+        <select id="ai-thinking-override">
+          ${[['none', '不覆盖（按各模型策略）'], ['always', '总是注入 disabled'], ['never', '从不注入']]
+            .map(
+              ([value, label]) =>
+                `<option value="${value}" ${(settings.aiThinkingOverride || 'none') === value ? 'selected' : ''}>${label}</option>`
+            )
+            .join('')}
+        </select>
+        <small>保底开关：优先级高于单个模型的 thinking 策略与下面的模式/阈值，保存在数据库中，保存后立即生效，无需重启容器。</small>
+      </label>
+      <div class="form-grid">
+        <label class="field">
+          <span>AI 网关 thinking 模式</span>
+          <select id="ai-thinking-mode">
+            ${[['', '默认（跟随容器 env）'], ['off', '按阈值自动禁用'], ['passthrough', '永不注入（原样透传）']]
+              .map(
+                ([value, label]) =>
+                  `<option value="${value}" ${(settings.aiThinkingMode || '') === value ? 'selected' : ''}>${label}</option>`
+              )
+              .join('')}
+          </select>
+          <small>「按阈值自动禁用」在预算过小或强制工具选择时补 thinking disabled；「永不注入」完全保留上游默认行为。</small>
+        </label>
+        <label class="field">
+          <span>AI 网关 thinking 预算阈值</span>
+          <input id="ai-thinking-threshold" type="number" min="0" step="1" value="${escapeHtml(settings.aiThinkingMinMaxTokens || '')}" placeholder="留空=跟随 env（默认 1024）；0=从不注入" autocomplete="off" spellcheck="false">
+          <small>max_tokens 低于该值时补 thinking disabled；0 表示消息与 count_tokens 都从不注入。</small>
+        </label>
+      </div>
+      <small class="field-hint">优先级：紧急覆盖 &gt; 每个模型的 thinking 策略 &gt; 此处的模式/阈值 &gt; 容器 env（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）&gt; 代码默认（off / 1024）。保存后立即生效，无需重启容器。</small>
+      <p class="form-note" id="ai-settings-note" aria-live="polite"></p>
+    `,
+    footerHtml: `
+      <button type="button" class="btn ghost" id="ai-settings-test">保存并测试</button>
+      <span class="foot-spacer"></span>
+      <button type="button" class="btn ghost" data-cancel>取消</button>
+      <button type="button" class="btn primary" id="ai-settings-save">${icon('save', 15)}<span>保存</span></button>
+    `,
+  });
+
+  const body = modal.bodyEl;
+  const note = body.querySelector('#ai-settings-note');
+  const keyInput = body.querySelector('#ai-key');
+  const keyToggle = body.querySelector('#toggle-key');
+  const saveBtn = modal.footerEl.querySelector('#ai-settings-save');
+  const testBtn = modal.footerEl.querySelector('#ai-settings-test');
+  const clearKeyBtn = body.querySelector('#clear-key');
+  const viewKeyBtn = body.querySelector('#view-key');
+
+  const setNote = (text, kind = '') => {
+    note.className = `form-note ${kind}`.trim();
+    note.textContent = text;
+  };
+  const setBusy = (busy) => {
+    saving = busy;
+    saveBtn.disabled = busy;
+    testBtn.disabled = busy;
+    saveBtn.querySelector('span').textContent = busy ? '保存中…' : '保存';
+  };
+
+  body.addEventListener('input', () => {
+    dirty = true;
+  });
+  body.addEventListener('change', () => {
+    dirty = true;
+  });
+  modal.footerEl.querySelector('[data-cancel]').addEventListener('click', () => modal.close());
+
+  const collect = () => {
+    const thresholdRaw = String(body.querySelector('#ai-thinking-threshold').value || '').trim();
+    if (
+      thresholdRaw !== '' &&
+      (!/^\d+$/.test(thresholdRaw) || Number(thresholdRaw) > Number.MAX_SAFE_INTEGER)
+    ) {
+      throw new Error('思考阈值必须是非负整数，或留空跟随 env');
+    }
+    const payload = {
+      aiBaseUrl: body.querySelector('#ai-base').value.trim(),
+      aiModel: body.querySelector('#ai-model').value.trim(),
+      aiThinkingOverride: body.querySelector('#ai-thinking-override').value || 'none',
+      aiThinkingMode: body.querySelector('#ai-thinking-mode').value || '',
+      aiThinkingMinMaxTokens: thresholdRaw,
+    };
+    const key = keyInput.value.trim();
+    if (key && key !== revealedSavedKey) payload.aiApiKey = key;
+    return payload;
+  };
+
+  async function persist(test = false) {
+    if (saving) return;
+    let payload;
+    try {
+      payload = collect();
+    } catch (err) {
+      setNote(err.message, 'error-text');
+      return;
+    }
+    setBusy(true);
+    setNote(test ? '正在保存并测试连接…' : '正在保存…');
+    try {
+      const saved = await api.saveSettings(payload);
+      state.settings = saved.settings;
+      dirty = false;
+      keyRevealVersion += 1;
+      keyInput.value = '';
+      keyInput.type = 'password';
+      keyToggle.innerHTML = icon('eye', 16);
+      revealedSavedKey = '';
+      keyInput.placeholder = saved.settings.aiApiKeySet
+        ? `已保存 ${saved.settings.aiApiKeyMask || '****'}，留空保持不变`
+        : 'sk-...';
+      body.querySelector('#ai-thinking-threshold').value =
+        saved.settings.aiThinkingMinMaxTokens || '';
+      toast('AI 设置已保存', 'success');
+      if (!test) {
+        modal.close();
+        onSaved?.(saved.settings);
+        return;
+      }
+      onSaved?.(saved.settings);
+      setNote('正在测试 AI 接口连接…');
+      try {
+        const result = await api.testAi();
+        setNote(`连接成功 · ${result.model} · ${result.latencyMs} ms`, 'success-text');
+        toast('AI 接口连接正常', 'success');
+      } catch (err) {
+        if (err.status === 401) return onSessionExpired();
+        setNote(`连接失败：${err.message}`, 'error-text');
+        toast('AI 接口连接失败', 'error');
+      }
+    } catch (err) {
+      if (err.status === 401) return onSessionExpired();
+      setNote(err.message || '保存失败', 'error-text');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  saveBtn.addEventListener('click', () => void persist(false));
+  testBtn.addEventListener('click', () => void persist(true));
+
+  keyToggle.addEventListener('click', async () => {
+    if (keyInput.type === 'text') {
+      keyInput.type = 'password';
+      if (revealedSavedKey && keyInput.value === revealedSavedKey) {
+        keyInput.value = '';
+        revealedSavedKey = '';
+      }
+      keyToggle.innerHTML = icon('eye', 16);
+      return;
+    }
+    if (!keyInput.value.trim() && state.settings?.aiApiKeySet) {
+      keyToggle.disabled = true;
+      const versionAtClick = keyRevealVersion;
+      try {
+        const { apiKey } = await api.revealAiKey();
+        if (keyRevealVersion !== versionAtClick || !modal.bodyEl.isConnected) return;
+        if (!apiKey) {
+          toast('尚未配置 API Key', 'warn');
+          return;
+        }
+        revealedSavedKey = apiKey;
+        keyInput.value = apiKey;
+      } catch (err) {
+        if (err.status === 401) return onSessionExpired();
+        toast(err.message || '无法读取密钥', 'error');
+        return;
+      } finally {
+        if (keyToggle.isConnected) keyToggle.disabled = false;
+      }
+    }
+    keyInput.type = 'text';
+    keyToggle.innerHTML = icon('eyeOff', 16);
+  });
+
+  viewKeyBtn?.addEventListener('click', async () => {
+    viewKeyBtn.disabled = true;
+    try {
+      const { apiKey } = await api.revealAiKey();
+      if (!apiKey) {
+        toast('尚未配置 API Key', 'warn');
+        return;
+      }
+      const view = mountModal({
+        title: '已保存的 API Key',
+        subtitle: '仅当前登录会话可见，请勿分享或截图。',
+        width: 620,
+        bodyHtml: `<pre class="code-block agg-preview-code">${escapeHtml(apiKey)}</pre>`,
+        footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制密钥</button>`,
+      });
+      view.footerEl.querySelector('[data-close]').addEventListener('click', () => view.close());
+      view.footerEl.querySelector('[data-copy]').addEventListener('click', async () => {
+        const ok = await copyText(apiKey);
+        toast(ok ? '密钥已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
+      });
+    } catch (err) {
+      if (err.status === 401) return onSessionExpired();
+      toast(err.message || '无法读取密钥', 'error');
+    } finally {
+      if (viewKeyBtn.isConnected) viewKeyBtn.disabled = false;
+    }
+  });
+
+  clearKeyBtn?.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: '清除 API Key',
+      message: '清除后 AI 助手将无法使用，直到重新填写密钥。',
+      confirmText: '清除密钥',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const saved = await api.saveSettings({ aiApiKey: '' });
+      state.settings = saved.settings;
+      dirty = false;
+      keyRevealVersion += 1;
+      keyInput.value = '';
+      keyInput.placeholder = 'sk-...';
+      clearKeyBtn.remove();
+      viewKeyBtn?.remove();
+      setNote('密钥已清除', 'success-text');
+      toast('密钥已清除', 'success');
+      onSaved?.(saved.settings);
+    } catch (err) {
+      if (err.status === 401) return onSessionExpired();
+      setNote(err.message || '清除密钥失败', 'error-text');
+    }
+  });
+}
+
 async function renderAiPage(page) {
   document.title = 'AI 助手 · Sub-Deck';
   page.classList.add('ai-page-mode');
@@ -5222,7 +5800,7 @@ async function renderAiPage(page) {
         <div class="page-actions ai-page-actions">
           <span class="status-pill ${configured ? 'on' : ''}">${configured ? '已配置' : '未配置'}</span>
           <button type="button" class="btn ghost" id="ai-page-clear" disabled>${icon('trash', 16)}<span>清空对话</span></button>
-          <button type="button" class="btn ghost" id="ai-page-settings">${icon('settings', 16)}<span>AI 设置</span></button>
+          <button type="button" class="btn ${configured ? 'ghost' : 'primary'}" id="ai-page-settings">${icon('settings', 16)}<span>AI 设置</span></button>
         </div>
       </header>
       <section class="ai-page-mount" aria-label="AI 对话"></section>
@@ -5247,7 +5825,14 @@ async function renderAiPage(page) {
 
   registerCleanup(() => controller.close());
   clearBtn.addEventListener('click', () => controller.clear());
-  page.querySelector('#ai-page-settings').addEventListener('click', () => go('#/settings'));
+  page.querySelector('#ai-page-settings').addEventListener('click', () => {
+    void openAiSettings({
+      onSessionExpired: handleSessionExpired,
+      onSaved: () => {
+        void renderAiPage(page);
+      },
+    });
+  });
 }
 
 async function renderAggregates(page) {
@@ -5502,7 +6087,7 @@ function openAggregateModal(existing, overview, options = {}) {
     failover: existing?.kind === 'ai' ? existing.config?.failover !== false : true,
   };
 
-  const tokenEnabled = Boolean(existing?.accessToken);
+  const tokenEnabled = hasStoredAccessToken(existing);
   const initialName = existing?.name || preset.name || '';
 
   const reachableKindActive = () =>
@@ -6790,12 +7375,6 @@ function subscriptionCardHtml(item) {
     </article>`;
 }
 
-function subscriptionLinkName(item) {
-  const title = String(item.displayName || item.name || '代理订阅').trim() || '代理订阅';
-  const suffix = ' · 订阅链接';
-  return `${title.slice(0, 80 - suffix.length)}${suffix}`;
-}
-
 async function toggleSubscriptionEnabled(item, button) {
   const current = item.enabled !== false;
   if (button) button.disabled = true;
@@ -6833,55 +7412,38 @@ async function toggleSubscriptionEnabled(item, button) {
 }
 
 /**
- * 代理订阅卡片上的链接按钮：使用该代理订阅的隐藏独立链接；没有时自动创建一个。
- * 隐藏链接不出现在聚合配置列表里，但公开地址与原聚合链接完全一致。
+ * 代理订阅卡片上的链接按钮：调用已鉴权接口获取一次完整链接，只写入剪贴板。
+ * 服务端按需懒创建隐藏独立链接；含 token 的 URL 不进入 DOM/存储/日志。
  */
 async function copySubscriptionLink(item, button) {
   if (item.enabled === false) {
     toast('代理订阅已停用，请先启用后再创建公开链接', 'warn', 4200);
     return;
   }
-  if (item.link) {
-    openAggregateFormats(item.link);
-    return;
-  }
 
   if (button) button.disabled = true;
   try {
-    const baseSlug = autoGenerateSlug(item.name, AGGREGATE_SLUG_FALLBACK);
-    let slug = baseSlug;
-    let created = null;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        const result = await api.createAggregate({
-          name: subscriptionLinkName(item),
-          slug,
-          kind: 'substore',
-          subscriptions: [item.name],
-          accessToken: '',
-          enabled: true,
-          hidden: true,
-        });
-        created = result.aggregate;
-        break;
-      } catch (err) {
-        if (err.status === 409 && attempt < 4) {
-          slug = withRandomSlugSuffix(baseSlug);
-          continue;
-        }
-        throw err;
-      }
+    const result = await api.copySubscriptionLink(item.name);
+    const url = String(result?.url || '');
+    if (!url) throw new Error('复制失败，请稍后重试');
+    // 严格模式：禁止 textarea 回退，避免完整链接短暂进入 DOM。
+    const ok = await copyText(url, { fallback: false });
+    if (!ok) {
+      toast('复制失败，请检查浏览器剪贴板权限后重试', 'error', 5200);
+      return;
     }
-    if (!created) throw new Error('创建订阅链接失败，请重试');
-
-    // 隐藏链接只记录在代理订阅本身上，不加入聚合配置列表。
-    item.link = created;
-    toast('已创建该代理订阅的独立链接', 'success');
-    render();
-    openAggregateFormats(item.link);
+    if (result.hasAccessToken) {
+      item.hasAccessToken = true;
+      item.accessTokenMask = item.accessTokenMask || '****';
+    }
+    toast('已复制完整订阅链接', 'success');
   } catch (err) {
     if (err.status === 401) return handleSessionExpired();
-    toast(err.message || '创建订阅链接失败', 'error', 5200);
+    if (err.status === 403) {
+      toast('没有权限复制订阅链接，请重新登录', 'error', 5200);
+      return;
+    }
+    toast(err.message || '复制失败，请检查浏览器剪贴板权限后重试', 'error', 5200);
   } finally {
     if (button?.isConnected) button.disabled = false;
   }
@@ -6914,17 +7476,38 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
   }
 
   const isEdit = Boolean(existing);
+  // 读取接口只返回 hasAccessToken 与掩码；已有密钥即默认开启，不要求重新输入明文。
+  const accessView = subscriptionAccessKeyView(existing);
+  const hasSavedAccessToken = accessView.saved;
   const initialProcess =
     existing && Array.isArray(existing.process) && existing.process.length
       ? JSON.stringify(existing.process, null, 2)
       : '';
   const initialTags = existing && Array.isArray(existing.tag) ? existing.tag.join(', ') : '';
   const initialHost = existing?.url ? String(existing.url).split(/[\r\n]+/)[0].trim() : '';
+  let oneTimeLink = '';
+  let oneTimeLinkCopied = false;
 
   const modal = mountModal({
     title: isEdit ? '编辑代理订阅' : '新建代理订阅',
     subtitle: isEdit ? existing.name : '名称保存后仍可修改，引用它的聚合会自动使用最新节点。',
     width: 720,
+    trapFocus: true,
+    beforeClose: async () => {
+      if (!oneTimeLink || oneTimeLinkCopied) return true;
+      return confirmDialog({
+        title: '完整链接尚未复制',
+        message: '关闭后将不再显示完整链接。确定关闭吗？',
+        confirmText: '关闭',
+        cancelText: '继续复制',
+        danger: true,
+      });
+    },
+    onClose: () => {
+      oneTimeLink = '';
+      const input = modal.bodyEl.querySelector('#sub-one-time-link');
+      if (input) input.value = '';
+    },
     bodyHtml: `
       <div class="form-grid">
         <label class="field">
@@ -6982,6 +7565,28 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
         <label class="switch-row"><input type="checkbox" id="sub-no-cache" ${existing?.noCache ? 'checked' : ''}><span>不使用缓存，每次都重新拉取</span></label>
         <label class="switch-row"><input type="checkbox" id="sub-no-flow" ${existing?.noFlow ? 'checked' : ''}><span>不查询订阅流量信息</span></label>
       </div>
+      <div class="subkey-block" id="sub-key-block">
+        <div class="subkey-head">
+          <span>订阅链接访问密钥</span>
+          <span class="status-pill ${accessView.checked ? 'on' : ''}" data-sub-key-state>${accessView.statusText}</span>
+        </div>
+        <label class="switch-row">
+          <input type="checkbox" id="sub-access-enabled" ${accessView.checked ? 'checked' : ''}>
+          <span>启用访问密钥</span>
+        </label>
+        <label class="field">
+          <span>访问密钥</span>
+          <div class="secret-input-row input-with-btn">
+            <input id="sub-access-token" type="password" placeholder="${escapeHtml(accessView.placeholder)}" autocomplete="new-password" spellcheck="false" ${accessView.inputDisabled ? 'disabled' : ''}>
+            <button type="button" class="icon-btn" data-sub-key-toggle aria-label="显示或隐藏访问密钥">${icon('eye', 15)}</button>
+          </div>
+        </label>
+        <div class="secret-actions">
+          <button type="button" class="btn ghost small" data-sub-key-generate>${icon('key', 14)}随机生成</button>
+          ${accessView.showClear ? `<button type="button" class="link-btn" data-sub-key-clear>清除密钥</button>` : ''}
+        </div>
+        <small data-sub-key-note>6–128 个字符；只作用于该订阅的独立链接；忘记只能重设。</small>
+      </div>
       <details class="advanced-box">
         <summary>高级：处理流程</summary>
         <label class="field">
@@ -7020,6 +7625,161 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
   const previewEl = body.querySelector('#sub-preview-result');
   const saveBtn = modal.footerEl.querySelector('#sub-save');
   const previewBtn = modal.footerEl.querySelector('#sub-preview');
+  const accessToggle = body.querySelector('#sub-access-enabled');
+  const accessInput = body.querySelector('#sub-access-token');
+  const accessState = body.querySelector('[data-sub-key-state]');
+  const accessNote = body.querySelector('[data-sub-key-note]');
+  const accessClearBtn = body.querySelector('[data-sub-key-clear]');
+  const accessNoteBase = hasSavedAccessToken
+    ? '6–128 个字符；只作用于该订阅的独立链接；忘记只能重设。'
+    : '6–128 个字符；未设置时，独立链接保持公开；忘记只能重设。';
+  let clearAccessToken = false;
+
+  const paintAccessState = () => {
+    const value = accessInput.value.trim();
+    let text;
+    if (clearAccessToken) text = '保存后清除';
+    else if (value) text = '待保存';
+    else if (hasSavedAccessToken && accessToggle.checked) text = '已启用访问密钥';
+    else text = '未启用';
+    accessState.textContent = text;
+    accessState.classList.toggle(
+      'on',
+      Boolean(value) || (hasSavedAccessToken && accessToggle.checked && !clearAccessToken)
+    );
+  };
+
+  const setAccessEditable = (editable) => {
+    accessInput.disabled = !editable;
+  };
+
+  accessToggle.addEventListener('change', async () => {
+    showError('');
+    if (accessToggle.checked) {
+      clearAccessToken = false;
+      setAccessEditable(true);
+      accessInput.placeholder = hasSavedAccessToken
+        ? `已保存 ${existing.accessTokenMask || '****'}，留空保持不变`
+        : '6–128 个字符，留空表示不启用';
+      accessNote.textContent = accessNoteBase;
+      paintAccessState();
+      return;
+    }
+    if (hasSavedAccessToken && !clearAccessToken) {
+      const ok = await confirmDialog({
+        title: '清除访问密钥',
+        message: '关闭并保存后，该订阅的独立链接将恢复公开访问，任何人拿到链接即可打开。',
+        confirmText: '清除',
+        cancelText: '保留密钥',
+        danger: true,
+      });
+      if (!ok) {
+        accessToggle.checked = true;
+        return;
+      }
+      clearAccessToken = true;
+      accessInput.value = '';
+      accessInput.placeholder = '保存后清除';
+      accessNote.textContent = '保存后将清除访问密钥，独立链接恢复公开；重新打开开关可撤销。';
+    } else {
+      accessInput.value = '';
+      clearAccessToken = false;
+    }
+    setAccessEditable(false);
+    paintAccessState();
+  });
+
+  accessInput.addEventListener('input', () => {
+    if (accessInput.value.trim()) {
+      clearAccessToken = false;
+      accessToggle.checked = true;
+      setAccessEditable(true);
+    }
+    paintAccessState();
+  });
+
+  body.querySelector('[data-sub-key-toggle]')?.addEventListener('click', (event) => {
+    const show = accessInput.type === 'password';
+    accessInput.type = show ? 'text' : 'password';
+    event.currentTarget.setAttribute('aria-label', show ? '隐藏访问密钥' : '显示访问密钥');
+    event.currentTarget.innerHTML = icon(show ? 'eyeOff' : 'eye', 15);
+  });
+
+  body.querySelector('[data-sub-key-generate]')?.addEventListener('click', () => {
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const token = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    accessToggle.checked = true;
+    clearAccessToken = false;
+    accessInput.value = token;
+    accessInput.type = 'text';
+    setAccessEditable(true);
+    accessNote.textContent = '已生成 24 位随机密钥；保存后加密存储，只显示掩码。';
+    paintAccessState();
+  });
+
+  const clearAccess = async () => {
+    const ok = await confirmDialog({
+      title: '清除访问密钥',
+      message: '保存后该订阅的独立链接将恢复公开访问，任何人拿到链接即可打开。',
+      confirmText: '清除',
+      cancelText: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+    clearAccessToken = true;
+    accessToggle.checked = false;
+    accessInput.value = '';
+    accessInput.placeholder = '保存后清除';
+    setAccessEditable(false);
+    accessNote.textContent = '保存后将清除访问密钥，独立链接恢复公开；重新打开开关可撤销。';
+    paintAccessState();
+  };
+  accessClearBtn?.addEventListener('click', () => void clearAccess());
+
+  setAccessEditable(hasSavedAccessToken && accessToggle.checked);
+  accessNote.textContent = accessNoteBase;
+  paintAccessState();
+
+  const showOneTimePanel = (url) => {
+    oneTimeLink = url;
+    oneTimeLinkCopied = false;
+    body.innerHTML = `
+      <div class="one-time-link">
+        <p class="form-note success-text">${icon('check', 15)}访问密钥已保存</p>
+        <p class="field-hint">完整链接只显示这一次，关闭后不再显示。</p>
+        <div class="secret-input-row input-with-btn">
+          <input id="sub-one-time-link" type="text" readonly spellcheck="false" aria-label="一次性完整订阅链接">
+        </div>
+        <div class="secret-actions">
+          <button type="button" class="btn primary small" data-copy-one-time>${icon('copy', 14)}复制链接</button>
+        </div>
+        <p class="form-note" id="sub-one-time-note"></p>
+      </div>`;
+    const input = body.querySelector('#sub-one-time-link');
+    // 仅在一次性的面板里通过 JS 属性写入，不拼进 HTML、不落存储。
+    input.value = url;
+    const note = body.querySelector('#sub-one-time-note');
+    body.querySelector('[data-copy-one-time]')?.addEventListener('click', async () => {
+      const ok = await copyText(input.value, { fallback: false });
+      if (!ok) {
+        note.className = 'form-note error-text';
+        note.textContent = '复制失败，请检查浏览器剪贴板权限后重试';
+        return;
+      }
+      oneTimeLinkCopied = true;
+      note.className = 'form-note success-text';
+      note.textContent = '已复制完整订阅链接';
+      toast('已复制完整订阅链接', 'success');
+    });
+    modal.footerEl.innerHTML = `<button type="button" class="btn primary" data-one-time-close>关闭</button>`;
+    modal.footerEl
+      .querySelector('[data-one-time-close]')
+      ?.addEventListener('click', () => modal.close());
+  };
 
   const syncFields = () => {
     const source = sourceSelect.value;
@@ -7038,7 +7798,21 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     errorEl.textContent = message || '';
   };
 
-  const collect = () => {
+  const collectAccess = () => {
+    if (clearAccessToken) return { clearAccessToken: true };
+    if (!accessToggle.checked) return {};
+    const value = accessInput.value.trim();
+    if (value) {
+      if (value.length < 6 || value.length > 128) {
+        throw new Error('访问密钥需为 6–128 个字符');
+      }
+      return { accessToken: value };
+    }
+    if (hasSavedAccessToken) return {};
+    throw new Error('请输入访问密钥，或点击「随机生成」');
+  };
+
+  const collect = (skipAccess = false) => {
     const nameValue = nameInput.value.trim();
     const source = sourceSelect.value;
     const url = urlInput.value.trim();
@@ -7051,6 +7825,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     if (source === 'local' && !content.trim() && !mergeSelect.value) {
       throw new Error('请粘贴本地订阅内容');
     }
+    const access = skipAccess ? {} : collectAccess();
     return {
       name: nameValue,
       displayName: displayInput.value.trim(),
@@ -7067,6 +7842,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
         .map((tag) => tag.trim())
         .filter(Boolean),
       process: parseProcessText(processInput.value),
+      ...access,
     };
   };
 
@@ -7083,7 +7859,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     previewEl.hidden = true;
     let payload;
     try {
-      payload = collect();
+      payload = collect(true);
     } catch (err) {
       showError(err.message);
       return;
@@ -7115,9 +7891,34 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
     }
     setBusy(true);
     try {
-      if (isEdit) await api.updateSubscription(existing.name, payload);
-      else await api.createSubscription(payload);
-      toast(isEdit ? '代理订阅已保存' : '代理订阅已创建', 'success');
+      const result = isEdit
+        ? await api.updateSubscription(existing.name, payload)
+        : await api.createSubscription(payload);
+      const oneTime = String(result?.oneTimeLink || '');
+      const hasLink = Boolean(result?.subscription?.link || oneTime);
+      if (oneTime) {
+        toast('访问密钥已保存，请复制完整链接', 'success', 4200);
+        showOneTimePanel(oneTime);
+        if (typeof onSaved === 'function') {
+          try {
+            await onSaved();
+          } catch {
+            /* 列表刷新失败不影响一次性链接展示 */
+          }
+        }
+        return;
+      }
+      if (payload.clearAccessToken) {
+        toast('访问密钥已清除，链接恢复公开', 'success');
+      } else if (payload.accessToken && !hasLink) {
+        toast(
+          '已保存；首次点击「订阅链接」时生成并自动带上密钥',
+          'success',
+          5200
+        );
+      } else {
+        toast(isEdit ? '代理订阅已保存' : '代理订阅已创建', 'success');
+      }
       modal.close();
       if (typeof onSaved === 'function') await onSaved();
     } catch (err) {
@@ -7267,93 +8068,32 @@ async function renderSettings(page) {
       <header class="page-head settings-head">
         <div class="page-title">
           <h1>设置</h1>
-          <p>管理 AI 助手、公开地址、订阅引擎、资源校验与账号安全。</p>
+          <p>管理公开地址、订阅引擎、资源校验、通知与账号安全。</p>
         </div>
         <span class="settings-head-badge">${icon('lock', 13)}本地部署</span>
       </header>
 
+      <div class="settings-migration-note" id="settings-migration-note" role="status">
+        <div class="settings-migration-copy">
+          <strong>部分设置已移到功能页</strong>
+          <p>订阅体检、书源体检、AI 助手和日志与数据已归位；旧链接仍可使用。</p>
+        </div>
+        <nav class="settings-migration-links" aria-label="迁移后的功能入口">
+          <a href="#/subscriptions">代理订阅</a>
+          <a href="#/booksources/checks">书源体检</a>
+          <a href="#/ai">AI 助手</a>
+          <a href="#/logs">统计与日志</a>
+        </nav>
+        <button type="button" class="icon-btn" data-dismiss-migration aria-label="关闭迁移提示">${icon('x', 15)}</button>
+      </div>
+
       <section class="settings-section">
         <div class="settings-section-head">
           <h2>服务与集成</h2>
-          <p>AI 能力、公开链接与订阅转换。</p>
+          <p>公开链接、订阅转换、备案与资源校验。</p>
         </div>
-        <div class="settings-grid">
-        <section class="panel wide">
-          <div class="panel-head">
-            <div class="panel-icon">${icon('sparkles', 18)}</div>
-            <div class="panel-heading">
-              <h2>AI 助手</h2>
-              <p>兼容 OpenAI Chat Completions 协议：DeepSeek、OpenAI、Moonshot、各类中转站均可。</p>
-            </div>
-            <span class="status-pill ${settings.aiApiKeySet ? 'on' : ''}" id="ai-pill">${settings.aiApiKeySet ? '已配置' : '未配置'}</span>
-          </div>
-          <form class="panel-body" id="ai-form">
-            <div class="form-grid">
-              <label class="field">
-                <span>接口地址 baseURL</span>
-                <input id="ai-base" value="${escapeHtml(settings.aiBaseUrl)}" placeholder="https://api.deepseek.com/v1" spellcheck="false">
-                <small>一般以 <code>/v1</code> 结尾，系统会请求 <code>{baseURL}/chat/completions</code></small>
-              </label>
-              <label class="field">
-                <span>模型</span>
-                <input id="ai-model" value="${escapeHtml(settings.aiModel)}" placeholder="deepseek-chat" spellcheck="false">
-              </label>
-            </div>
-            <label class="field">
-              <span>API Key</span>
-              <div class="input-with-btn">
-                <input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${
-                  settings.aiApiKeySet
-                    ? `已保存 ${escapeHtml(settings.aiApiKeyMask)}，留空保持不变`
-                    : 'sk-...'
-                }">
-                <button type="button" class="icon-btn" id="toggle-key" title="显示或隐藏密钥">${icon('eye', 16)}</button>
-              </div>
-              <small>
-                密钥使用 AES-256-GCM 加密保存在数据目录。
-                ${settings.aiApiKeySet ? '<button type="button" class="link-btn" id="view-key">查看已保存密钥</button> · <button type="button" class="link-btn danger-text" id="clear-key">清除密钥</button>' : ''}
-              </small>
-            </label>
-            <label class="field">
-              <span>AI 网关 thinking 紧急覆盖</span>
-              <select id="ai-thinking-override">
-                ${[['none', '不覆盖（按各模型策略）'], ['always', '总是注入 disabled'], ['never', '从不注入']]
-                  .map(
-                    ([value, label]) =>
-                      `<option value="${value}" ${(settings.aiThinkingOverride || 'none') === value ? 'selected' : ''}>${label}</option>`
-                  )
-                  .join('')}
-              </select>
-              <small>保底开关：优先级高于单个模型的 thinking 策略与下面的模式/阈值，保存在数据库中，保存后立即生效，无需重启容器。</small>
-            </label>
-            <div class="form-grid">
-              <label class="field">
-                <span>AI 网关 thinking 模式</span>
-                <select id="ai-thinking-mode">
-                  ${[['', '默认（跟随容器 env）'], ['off', '按阈值自动禁用'], ['passthrough', '永不注入（原样透传）']]
-                    .map(
-                      ([value, label]) =>
-                        `<option value="${value}" ${(settings.aiThinkingMode || '') === value ? 'selected' : ''}>${label}</option>`
-                    )
-                    .join('')}
-                </select>
-                <small>「按阈值自动禁用」在预算过小或强制工具选择时补 thinking disabled；「永不注入」完全保留上游默认行为。</small>
-              </label>
-              <label class="field">
-                <span>AI 网关 thinking 预算阈值</span>
-                <input id="ai-thinking-threshold" type="number" min="0" step="1" value="${escapeHtml(settings.aiThinkingMinMaxTokens || '')}" placeholder="留空=跟随 env（默认 1024）；0=从不注入" autocomplete="off" spellcheck="false">
-                <small>max_tokens 低于该值时补 thinking disabled；0 表示消息与 count_tokens 都从不注入。</small>
-              </label>
-            </div>
-            <small class="field-hint">优先级：紧急覆盖 &gt; 每个模型的 thinking 策略 &gt; 此处的模式/阈值 &gt; 容器 env（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）&gt; 代码默认（off / 1024）。保存后立即生效，无需重启容器。</small>
-            <div class="panel-actions">
-              <button type="button" class="btn ghost" id="test-ai">保存并测试</button>
-              <button type="submit" class="btn primary">${icon('save', 15)}保存设置</button>
-            </div>
-            <p class="form-note" id="ai-note"></p>
-          </form>
-        </section>
-
+        <div class="settings-columns">
+          <div class="settings-col">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('globe', 18)}</div>
@@ -7379,6 +8119,21 @@ async function renderSettings(page) {
           </form>
         </section>
 
+        <section class="panel engine-panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('database', 18)}</div>
+            <div class="panel-heading">
+              <h2>订阅引擎</h2>
+              <p>内置转换核心，负责订阅管理与格式转换。</p>
+            </div>
+            <span class="status-pill pending" id="engine-pill">检查中</span>
+          </div>
+          <div class="panel-body engine-body" id="engine-body" aria-live="polite">
+            ${engineStatusView(null, '', true).body}
+          </div>
+        </section>
+          </div>
+          <div class="settings-col">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('shield', 18)}</div>
@@ -7405,21 +8160,7 @@ async function renderSettings(page) {
           </form>
         </section>
 
-        <section class="panel engine-panel">
-          <div class="panel-head">
-            <div class="panel-icon">${icon('database', 18)}</div>
-            <div class="panel-heading">
-              <h2>订阅引擎</h2>
-              <p>内置转换核心，负责订阅管理与格式转换。</p>
-            </div>
-            <span class="status-pill pending" id="engine-pill">检查中</span>
-          </div>
-          <div class="panel-body engine-body" id="engine-body" aria-live="polite">
-            ${engineStatusView(null, '', true).body}
-          </div>
-        </section>
-
-        <section class="panel wide">
+        <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('check', 18)}</div>
             <div class="panel-heading">
@@ -7436,29 +8177,7 @@ async function renderSettings(page) {
             <div id="validation-result" class="validation-result" aria-live="polite"></div>
           </div>
         </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <div class="panel-icon">${icon('list', 18)}</div>
-            <div class="panel-heading">
-              <h2>日志与数据</h2>
-              <p>访问日志的保留期；操作日志固定保留 365 天。</p>
-            </div>
           </div>
-          <form class="panel-body" id="log-form">
-            <label class="field">
-              <span>访问日志保留天数</span>
-              <input id="log-retention" type="number" min="7" max="365" step="1"
-                value="${escapeHtml(settings.logRetentionDays || '')}"
-                placeholder="留空 = 默认 90 天" autocomplete="off" spellcheck="false">
-              <small>合法范围 7-365 天；留空回落默认 90 天。过期日志每 6 小时自动清理，保存后立即按新保留期执行。</small>
-            </label>
-            <div class="panel-actions">
-              <button type="submit" class="btn primary">保存</button>
-            </div>
-            <p class="form-note" id="log-note"></p>
-          </form>
-        </section>
         </div>
       </section>
 
@@ -7469,8 +8188,9 @@ async function renderSettings(page) {
           <h2>外观与安全</h2>
           <p>主题、登录状态与管理员凭据。</p>
         </div>
-        <div class="settings-grid">
-        <section class="panel wide">
+        <div class="settings-columns">
+          <div class="settings-col">
+        <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('monitor', 18)}</div>
             <div class="panel-heading">
@@ -7500,7 +8220,9 @@ async function renderSettings(page) {
           </div>
         </section>
 
-        <section class="panel wide">
+          </div>
+          <div class="settings-col">
+        <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('lock', 18)}</div>
             <div class="panel-heading">
@@ -7536,6 +8258,7 @@ async function renderSettings(page) {
             <p class="form-note" id="pw-note"></p>
           </form>
         </section>
+          </div>
         </div>
       </section>
 
@@ -7554,361 +8277,31 @@ async function renderSettings(page) {
       </section>
     </div>`;
 
-  const aiForm = page.querySelector('#ai-form');
-  const aiNote = page.querySelector('#ai-note');
-  const keyInput = page.querySelector('#ai-key');
-  const keyToggle = page.querySelector('#toggle-key');
-  const viewKeyBtn = page.querySelector('#view-key');
-  const clearKeyBtn = page.querySelector('#clear-key');
-  const saveAiBtn = aiForm.querySelector('button[type="submit"]');
-  const testAiBtn = page.querySelector('#test-ai');
   const enginePill = page.querySelector('#engine-pill');
   const engineBody = page.querySelector('#engine-body');
-  let revealedSavedKey = '';
-  // 保存/清除成功后递增，用来丢弃之前发出的“查看密钥”迟到响应。
-  let keyRevealVersion = 0;
-  let savingAiSettings = false;
 
-  const paintEngineStatus = (overview, error, loading) => {
-    const view = engineStatusView(overview, error, loading);
-    if (enginePill) {
-      enginePill.textContent = view.pill;
-      enginePill.className = `status-pill ${view.pillClass}`.trim();
-    }
-    if (engineBody) engineBody.innerHTML = view.body;
-  };
-
-  const loadEngineStatus = async () => {
-    paintEngineStatus(null, '', true);
-    try {
-      const overview = await api.substoreOverview();
-      if (!page.isConnected) return;
-      paintEngineStatus(overview, '', false);
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      if (!page.isConnected) return;
-      paintEngineStatus(null, err.message || '无法连接订阅引擎', false);
-    }
-  };
-
-  engineBody?.addEventListener('click', (event) => {
-    if (event.target.closest('[data-engine-recheck]')) {
-      loadEngineStatus();
-      return;
-    }
-    if (event.target.closest('[data-manage-subscriptions]')) {
-      go('#/subscriptions');
-    }
-  });
-
-  loadEngineStatus();
-
-  const validationBtn = page.querySelector('#run-validation');
-  const validationPill = page.querySelector('#validation-pill');
-  const validationResult = page.querySelector('#validation-result');
-  const validationKindLabel = (item) => {
-    if (item.kind === 'rules' && item.ruleType) {
-      return (RULE_TYPE_UI[item.ruleType] && RULE_TYPE_UI[item.ruleType].label) || '规则';
-    }
-    return (KIND_UI[item.kind] && KIND_UI[item.kind].label) || item.kind || '未知类型';
-  };
-
-  const renderValidationReport = (data) => {
-    const summary = data.summary || {};
-    const items = Array.isArray(data.items) ? data.items : [];
-    const errors = Number(summary.errors || 0);
-    const warnings = Number(summary.warnings || 0);
-    if (!summary.resources) {
-      validationPill.textContent = '无资源';
-      validationPill.className = 'status-pill pending';
-      validationResult.innerHTML = '<p class="field-hint">还没有可校验的资源。</p>';
-      return;
-    }
-
-    const hasErrors = errors > 0;
-    validationPill.textContent = hasErrors ? '需修复' : warnings > 0 ? '有警告' : '全部通过';
-    validationPill.className = `status-pill ${hasErrors || warnings ? 'warn' : 'on'}`;
-
-    const stats = `
-      <div class="validation-summary">
-        <span><strong>${summary.resources}</strong> 个资源</span>
-        <span class="ok"><strong>${summary.clean}</strong> 个通过</span>
-        <span class="has-issues"><strong>${summary.withIssues}</strong> 个有问题</span>
-        <span class="${hasErrors ? 'error' : ''}"><strong>${errors}</strong> 个错误</span>
-        <span class="${warnings ? 'warning' : ''}"><strong>${warnings}</strong> 个警告</span>
-      </div>`;
-
-    if (!items.length) {
-      validationResult.innerHTML = `${stats}<p class="validation-empty success-text">${icon('check', 16)}所有资源均通过当前格式校验。</p>`;
-      return;
-    }
-
-    const shown = items.slice(0, 30);
-    const list = shown
-      .map((item) => {
-        const issues = (item.issues || [])
-          .map(
-            (issue) =>
-              `<li class="${issue.level === 'error' ? 'error' : 'warning'}"><b>${issue.level === 'error' ? '错误' : '警告'}</b><span>${escapeHtml(issue.message)}</span></li>`
-          )
-          .join('');
-        return `
-          <details class="validation-item">
-            <summary>
-              <strong>${escapeHtml(item.name || item.slug || `资源 ${item.id}`)}</strong>
-              <span class="validation-kind">${escapeHtml(validationKindLabel(item))}</span>
-              ${item.enabled === false ? '<span class="validation-kind">已停用</span>' : ''}
-              <span class="validation-counts">
-                ${item.errors ? `<em class="error">${item.errors} 错误</em>` : ''}
-                ${item.warnings ? `<em class="warning">${item.warnings} 警告</em>` : ''}
-              </span>
-            </summary>
-            <ul class="validation-issues">${issues}</ul>
-          </details>`;
-      })
-      .join('');
-    const truncated =
-      items.length > shown.length
-        ? `<p class="field-hint">仅显示前 ${shown.length} 项，共 ${items.length} 项有问题；完整结果请调用 GET /api/resources/validation。</p>`
-        : '';
-    validationResult.innerHTML = `${stats}<div class="validation-list">${list}</div>${truncated}`;
-  };
-
-  const runResourceValidation = async () => {
-    if (!validationBtn || validationBtn.disabled) return;
-    validationBtn.disabled = true;
-    validationPill.textContent = '检查中';
-    validationPill.className = 'status-pill pending';
-    validationResult.innerHTML = '<p class="field-hint">正在按当前规则扫描全部资源…</p>';
-    try {
-      const data = await api.validateResources();
-      if (!page.isConnected) return;
-      renderValidationReport(data);
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      if (!page.isConnected) return;
-      validationPill.textContent = '检查失败';
-      validationPill.className = 'status-pill warn';
-      validationResult.innerHTML = `<p class="form-note error-text">${escapeHtml(err.message || '校验失败')}</p>`;
-    } finally {
-      if (validationBtn.isConnected) validationBtn.disabled = false;
-    }
-  };
-
-  validationBtn?.addEventListener('click', runResourceValidation);
-
-  const updateAiPill = () => {
-    const pill = page.querySelector('#ai-pill');
-    if (!pill) return;
-    const configured = Boolean(state.settings && state.settings.aiApiKeySet);
-    pill.textContent = configured ? '已配置' : '未配置';
-    pill.classList.toggle('on', configured);
-  };
-
-  async function persistAiSettings(test = false) {
-    if (savingAiSettings) return;
-    savingAiSettings = true;
-    saveAiBtn.disabled = true;
-    testAiBtn.disabled = true;
-    const submittedKey = keyInput.value;
-    const baseUrl = page.querySelector('#ai-base').value.trim();
-    const model = page.querySelector('#ai-model').value.trim();
-    const thinkingOverride = page.querySelector('#ai-thinking-override')?.value || 'none';
-    const thinkingMode = page.querySelector('#ai-thinking-mode')?.value || '';
-    const thresholdRaw = (page.querySelector('#ai-thinking-threshold')?.value || '').trim();
-    // 阈值上送前本地校验：服务端对非法值静默忽略，不拦截会让用户误以为已保存
-    //（与「日志与数据」保留期表单同一做法）。空串合法 = 清除、跟随 env。
-    if (thresholdRaw !== '' && (!/^\d+$/.test(thresholdRaw) || Number(thresholdRaw) > Number.MAX_SAFE_INTEGER)) {
-      aiNote.className = 'form-note error-text';
-      aiNote.textContent = '思考阈值必须是非负整数，或留空跟随 env';
-      savingAiSettings = false;
-      saveAiBtn.disabled = false;
-      testAiBtn.disabled = false;
-      return;
-    }
-    const key = submittedKey.trim();
-    const payload = {
-      aiBaseUrl: baseUrl,
-      aiModel: model,
-      aiThinkingOverride: thinkingOverride,
-      aiThinkingMode: thinkingMode,
-      aiThinkingMinMaxTokens: thresholdRaw,
-    };
-    if (key && key !== revealedSavedKey) payload.aiApiKey = key;
-    aiNote.className = 'form-note';
-    aiNote.textContent = test ? '正在保存并测试连接…' : '正在保存…';
-    let keyNotice = '';
-    try {
-      const saved = await api.saveSettings(payload);
-      state.settings = saved.settings;
-      // 从响应回显阈值（服务端把非法值按未设置处理，回显生效值避免输入框与库不一致）。
-      const thresholdInput = page.querySelector('#ai-thinking-threshold');
-      if (thresholdInput) thresholdInput.value = saved.settings.aiThinkingMinMaxTokens || '';
-      keyRevealVersion += 1;
-      // 保存期间用户可能又输入了新密钥，或刚点过眼睛查看旧密钥。
-      const currentKey = keyInput.value;
-      const revealedOnly = Boolean(revealedSavedKey) && currentKey === revealedSavedKey;
-      const keyChangedDuringSave = currentKey !== submittedKey && !revealedOnly;
-      if (keyChangedDuringSave) {
-        // 不能把用户新输入清掉，也不能把它误标成已保存。
-        revealedSavedKey = '';
-        keyNotice = '；密钥有新的输入，请再次保存';
-        aiNote.className = 'form-note';
-        aiNote.textContent = `设置已保存${keyNotice}`;
-        toast('设置已保存，密钥有新的输入，请再次保存', 'warn');
-      } else {
-        keyInput.value = '';
-        keyInput.type = 'password';
-        keyToggle.innerHTML = icon('eye', 16);
-        revealedSavedKey = '';
-        aiNote.className = 'form-note success-text';
-        aiNote.textContent = '设置已保存';
-        toast('设置已保存', 'success');
-      }
-      if (state.settings.aiApiKeySet) {
-        keyInput.placeholder = `已保存 ${state.settings.aiApiKeyMask}，留空保持不变`;
-      }
-      updateAiPill();
-      if (test) {
-        aiNote.textContent = '正在测试 AI 接口连接…';
-        try {
-          const result = await api.testAi();
-          aiNote.className = 'form-note success-text';
-          aiNote.textContent = `连接成功 · ${result.model} · ${result.latencyMs} ms${keyNotice}`;
-          toast('AI 接口连接正常', 'success');
-        } catch (err) {
-          aiNote.className = 'form-note error-text';
-          aiNote.textContent = `连接失败：${err.message}${keyNotice}`;
-          toast('AI 接口连接失败', 'error');
-        }
-      }
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      aiNote.className = 'form-note error-text';
-      aiNote.textContent = err.message;
-    } finally {
-      savingAiSettings = false;
-      if (saveAiBtn.isConnected) saveAiBtn.disabled = false;
-      if (testAiBtn.isConnected) testAiBtn.disabled = false;
-    }
+  // 迁移提示：只存“本次会话已关闭”标记，不存任何配置或密钥。
+  const MIGRATION_NOTICE_KEY = 'subdeck:settings:migration-notice:1.26';
+  let migrationDismissed = false;
+  try {
+    migrationDismissed = sessionStorage.getItem(MIGRATION_NOTICE_KEY) === '1';
+  } catch {
+    /* 存储不可用时仅内存降级 */
   }
-
-  aiForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    persistAiSettings(false);
-  });
-  testAiBtn.addEventListener('click', () => persistAiSettings(true));
-
-  keyToggle.addEventListener('click', async () => {
-    if (keyInput.type === 'text') {
-      keyInput.type = 'password';
-      if (revealedSavedKey && keyInput.value === revealedSavedKey) {
-        keyInput.value = '';
-        revealedSavedKey = '';
-      }
-      keyToggle.innerHTML = icon('eye', 16);
-      return;
-    }
-
-    // 输入框为空但已保存密钥时，小眼睛直接读取并显示已保存的密钥。
-    if (!keyInput.value.trim() && state.settings && state.settings.aiApiKeySet) {
-      keyToggle.disabled = true;
-      const typeAtClick = keyInput.type;
-      const versionAtClick = keyRevealVersion;
-      const stateChanged = () =>
-        !page.isConnected ||
-        !keyInput.isConnected ||
-        !keyToggle.isConnected ||
-        keyRevealVersion !== versionAtClick ||
-        keyInput.type !== typeAtClick ||
-        Boolean(keyInput.value.trim()) ||
-        !(state.settings && state.settings.aiApiKeySet);
-      try {
-        const { apiKey } = await api.revealAiKey();
-        // 请求返回前用户可能输入新密钥、清除密钥或离开页面；状态变了就丢弃这次结果。
-        if (stateChanged()) return;
-        if (!apiKey) {
-          toast('尚未配置 API Key', 'warn');
-          return;
+  const migrationNote = page.querySelector('#settings-migration-note');
+  if (migrationDismissed) migrationNote?.remove();
+  else {
+    migrationNote
+      ?.querySelector('[data-dismiss-migration]')
+      ?.addEventListener('click', () => {
+        try {
+          sessionStorage.setItem(MIGRATION_NOTICE_KEY, '1');
+        } catch {
+          /* 忽略存储异常 */
         }
-        revealedSavedKey = apiKey;
-        keyInput.value = apiKey;
-      } catch (err) {
-        if (err.status === 401) return handleSessionExpired();
-        if (stateChanged()) return;
-        toast(err.message || '无法读取密钥', 'error');
-        return;
-      } finally {
-        if (keyToggle.isConnected) keyToggle.disabled = false;
-      }
-    }
-
-    keyInput.type = 'text';
-    keyToggle.innerHTML = icon('eyeOff', 16);
-  });
-
-  viewKeyBtn?.addEventListener('click', async () => {
-    viewKeyBtn.disabled = true;
-    const versionAtClick = keyRevealVersion;
-    try {
-      const { apiKey } = await api.revealAiKey();
-      // 请求返回前用户可能保存了新密钥、清除了密钥或离开设置页。
-      if (keyRevealVersion !== versionAtClick) return;
-      if (!viewKeyBtn.isConnected || !page.isConnected) return;
-      if (!apiKey) {
-        toast('尚未配置 API Key', 'warn');
-        return;
-      }
-      const modal = mountModal({
-        title: '已保存的 API Key',
-        subtitle: '仅当前登录会话可见，请勿分享或截图。',
-        width: 620,
-        bodyHtml: `<pre class="code-block agg-preview-code">${escapeHtml(apiKey)}</pre>`,
-        footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn primary" data-copy>${icon('copy', 15)}复制密钥</button>`,
+        migrationNote.remove();
       });
-      modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
-      modal.footerEl.querySelector('[data-copy]').addEventListener('click', async () => {
-        const ok = await copyText(apiKey);
-        toast(ok ? '密钥已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
-      });
-      registerCleanup(() => modal.close());
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      if (keyRevealVersion !== versionAtClick) return;
-      if (!viewKeyBtn.isConnected || !page.isConnected) return;
-      toast(err.message || '无法读取密钥', 'error');
-    } finally {
-      if (viewKeyBtn.isConnected) viewKeyBtn.disabled = false;
-    }
-  });
-
-  clearKeyBtn?.addEventListener('click', async () => {
-    const ok = await confirmDialog({
-      title: '清除 API Key',
-      message: '清除后 AI 助手将无法使用，直到重新填写密钥。',
-      confirmText: '清除密钥',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      const saved = await api.saveSettings({ aiApiKey: '' });
-      state.settings = saved.settings;
-      keyRevealVersion += 1;
-      keyInput.value = '';
-      keyInput.type = 'password';
-      keyToggle.innerHTML = icon('eye', 16);
-      revealedSavedKey = '';
-      keyInput.placeholder = 'sk-...';
-      clearKeyBtn.remove();
-      viewKeyBtn?.remove();
-      updateAiPill();
-      aiNote.className = 'form-note success-text';
-      aiNote.textContent = '密钥已清除';
-      toast('密钥已清除', 'success');
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  });
+  }
 
   const publicForm = page.querySelector('#public-form');
   const publicNote = page.querySelector('#public-note');
@@ -7966,34 +8359,6 @@ async function renderSettings(page) {
       if (err.status === 401) return handleSessionExpired();
       filingNote.className = 'form-note error-text';
       filingNote.textContent = err.message;
-    }
-  });
-
-  const logForm = page.querySelector('#log-form');
-  const logNote = page.querySelector('#log-note');
-  logForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const input = page.querySelector('#log-retention');
-    const value = String(input.value || '').trim();
-    logNote.className = 'form-note';
-    // 前端先校验：服务端对非法值静默忽略，不拦截会让用户误以为已保存。
-    if (value !== '' && (!/^\d+$/.test(value) || Number(value) < 7 || Number(value) > 365)) {
-      logNote.className = 'form-note error-text';
-      logNote.textContent = '保留天数必须是 7-365 的整数，或留空使用默认 90 天';
-      return;
-    }
-    logNote.textContent = '正在保存…';
-    try {
-      const saved = await api.saveSettings({ logRetentionDays: value });
-      state.settings = saved.settings;
-      input.value = saved.settings.logRetentionDays || '';
-      logNote.className = 'form-note success-text';
-      logNote.textContent = value === '' ? '已恢复默认保留期（90 天）' : '日志保留期已保存';
-      toast('日志保留期已保存', 'success');
-    } catch (err) {
-      if (err.status === 401) return handleSessionExpired();
-      logNote.className = 'form-note error-text';
-      logNote.textContent = err.message;
     }
   });
 
@@ -8087,25 +8452,6 @@ async function renderSettings(page) {
         state.settingsFocus = '';
         requestAnimationFrame(() => {
           notifyRoot.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      }
-      if (state.settingsFocus === 'bookChecks' && notifyRoot.isConnected) {
-        state.settingsFocus = '';
-        requestAnimationFrame(() => {
-          notifyRoot
-            .querySelector('#settings-book-checks')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      }
-      if (state.settingsFocus === 'subscriptionChecks' && notifyRoot.isConnected) {
-        state.settingsFocus = '';
-        requestAnimationFrame(() => {
-          const form = notifyRoot.querySelector('#check-settings-form');
-          if (!form) return;
-          form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          form.classList.add('is-target-flash');
-          notifyRoot.querySelector('#check-auto')?.focus({ preventScroll: true });
-          setTimeout(() => form.classList.remove('is-target-flash'), 1600);
         });
       }
     } catch (err) {

@@ -22,5 +22,11 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(/usr/local/bin/subdeck-prod:*)",
+      "Bash(subdeck-prod:*)"
+    ]
   }
 }

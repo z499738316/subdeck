@@ -8,6 +8,7 @@ import {
   normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
+import { encryptSecret, decryptSecret } from './crypto.js';
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');
@@ -101,6 +102,18 @@ db.exec(`
     name       TEXT PRIMARY KEY,
     enabled    INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
+  );
+
+  /*
+   * 1.26.0 代理订阅独立链接访问密钥。按订阅名归属，改名时跟随、删除时清理。
+   * 只保存 AES-256-GCM 密文；读取接口只返回 hasAccessToken 与掩码。
+   * 独立链接仍复用隐藏 substore 聚合的 access_token 做公开鉴权，
+   * 保存/懒创建时同步写入，普通聚合不受影响。
+   */
+  CREATE TABLE IF NOT EXISTS subscription_access_tokens (
+    name             TEXT PRIMARY KEY,
+    secret_encrypted TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
   );
 
   /*
@@ -340,6 +353,17 @@ ensureColumn('resources', 'ai_allow_private', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_thinking_policy', "TEXT NOT NULL DEFAULT 'auto'");
 /* 多端点配置（1.14.0）：JSON 数组 [{type,path,method}]；空数组按 ai_protocol 派生。 */
 ensureColumn('resources', 'ai_endpoints', "TEXT NOT NULL DEFAULT '[]'");
+/*
+ * AI 模型计费（1.26.0）：单价单位「元 / 百万 tokens」，multiplier 为倍率。
+ * 旧资源默认全 0 且 configured=0（未配置），不影响请求与统计；
+ * 关闭计费时保留已填数字，但统计按未配置处理。
+ */
+ensureColumn('resources', 'ai_price_input', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('resources', 'ai_price_output', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('resources', 'ai_price_cache_write', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('resources', 'ai_price_cache_read', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('resources', 'ai_multiplier', 'REAL NOT NULL DEFAULT 1');
+ensureColumn('resources', 'ai_pricing_configured', 'INTEGER NOT NULL DEFAULT 0');
 
 /*
  * 访问日志的 AI 消耗指标列（1.13.0，参考 new-api 消费日志设计）。
@@ -604,6 +628,60 @@ export function renameSubscriptionState(oldName, newName) {
   ).run(to, new Date().toISOString(), from);
 }
 
+/* ------------------------------------------------------------------ */
+/* 订阅独立链接访问密钥                                                */
+/* ------------------------------------------------------------------ */
+
+/** 返回解密后的访问密钥；未设置或无法解密时返回空串。 */
+export function getSubscriptionAccessToken(name) {
+  const row = db
+    .prepare('SELECT secret_encrypted FROM subscription_access_tokens WHERE name = ?')
+    .get(String(name));
+  if (!row) return '';
+  return decryptSecret(row.secret_encrypted) || '';
+}
+
+export function hasSubscriptionAccessToken(name) {
+  return Boolean(
+    db
+      .prepare('SELECT 1 AS found FROM subscription_access_tokens WHERE name = ?')
+      .get(String(name))
+  );
+}
+
+export function setSubscriptionAccessToken(name, token) {
+  const key = String(name);
+  if (!token) {
+    deleteSubscriptionAccessToken(key);
+    return;
+  }
+  db.prepare(
+    `INSERT INTO subscription_access_tokens (name, secret_encrypted, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET
+       secret_encrypted = excluded.secret_encrypted,
+       updated_at = excluded.updated_at`
+  ).run(key, encryptSecret(String(token)), new Date().toISOString());
+}
+
+export function deleteSubscriptionAccessToken(name) {
+  db.prepare('DELETE FROM subscription_access_tokens WHERE name = ?').run(String(name));
+}
+
+export function renameSubscriptionAccessToken(oldName, newName) {
+  const from = String(oldName);
+  const to = String(newName);
+  if (!from || !to || from === to) return;
+  const row = db
+    .prepare('SELECT secret_encrypted FROM subscription_access_tokens WHERE name = ?')
+    .get(from);
+  if (!row) return;
+  deleteSubscriptionAccessToken(to);
+  db.prepare(
+    'UPDATE subscription_access_tokens SET name = ?, updated_at = ? WHERE name = ?'
+  ).run(to, new Date().toISOString(), from);
+}
+
 export function setSetting(key, value) {
   db.prepare(
     `INSERT INTO settings (key, value) VALUES (?, ?)
@@ -658,6 +736,17 @@ export function rowToResource(row) {
         allowPrivate: Boolean(row.ai_allow_private),
         thinkingPolicy: row.ai_thinking_policy || 'auto',
         hasKey: Boolean(row.ai_key),
+        /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
+        pricing: {
+          input: Number(row.ai_price_input) || 0,
+          output: Number(row.ai_price_output) || 0,
+          cacheWrite: Number(row.ai_price_cache_write) || 0,
+          cacheRead: Number(row.ai_price_cache_read) || 0,
+          multiplier: row.ai_multiplier === undefined || row.ai_multiplier === null
+            ? 1
+            : Number(row.ai_multiplier) || 0,
+          configured: Boolean(row.ai_pricing_configured),
+        },
       }
     : null;
   return {
@@ -689,7 +778,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_multiplier, ai_pricing_configured, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -716,14 +805,18 @@ export function insertResource(resource) {
   const now = new Date().toISOString();
   const sourceUrl = resource.sourceUrl || '';
   const ai = resource.ai || {};
+  const pricing = ai.pricing || {};
   const result = db
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
          ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
-         ai_thinking_policy, access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+         ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
+         ai_price_cache_read, ai_multiplier, ai_pricing_configured,
+         access_token, enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -748,6 +841,12 @@ export function insertResource(resource) {
       resource.aiKeyCipher || '',
       ai.allowPrivate ? 1 : 0,
       ai.thinkingPolicy || 'auto',
+      Number(pricing.input) || 0,
+      Number(pricing.output) || 0,
+      Number(pricing.cacheWrite) || 0,
+      Number(pricing.cacheRead) || 0,
+      pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
+      pricing.configured ? 1 : 0,
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -769,6 +868,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
    * 不会把已保存的密钥清空；需要清除时应传 null。
    */
   const ai = resource.ai || {};
+  const pricing = ai.pricing || {};
   let aiKeyCipher = resource.aiKeyCipher;
   if (aiKeyCipher === undefined) {
     aiKeyCipher = db.prepare('SELECT ai_key FROM resources WHERE id = ?').get(Number(id))?.ai_key || '';
@@ -779,6 +879,8 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
       ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
+      ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
+      ai_multiplier = ?, ai_pricing_configured = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -803,6 +905,12 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,
     ai.thinkingPolicy || 'auto',
+    Number(pricing.input) || 0,
+    Number(pricing.output) || 0,
+    Number(pricing.cacheWrite) || 0,
+    Number(pricing.cacheRead) || 0,
+    pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
+    pricing.configured ? 1 : 0,
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,

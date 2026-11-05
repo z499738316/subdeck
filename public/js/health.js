@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import {
+  confirmDialog,
   escapeHtml,
   formatBytes,
   formatDateTime,
@@ -14,7 +15,7 @@ import {
  *
  * 列表与体检看板合并为一个页面：顶部紧凑汇总（计数/筛选/批量操作），
  * 下方单列订阅卡片同时承载订阅元信息、体检状态、流量/到期与全部操作。
- * 详情仍是右侧抽屉；体检设置仍跳现有设置页。
+ * 详情仍是右侧抽屉；体检设置改为当前页弹窗，保存后摘要就地更新。
  *
  * 数据来源两路合并：/api/subs 的订阅元信息优先，/api/subscription-checks
  * 的体检字段优先。本模块不读取、不渲染任何完整订阅 URL 或 token。
@@ -1514,6 +1515,185 @@ function createController(grid, context) {
     });
   };
 
+  /* ---------------------- 体检设置弹窗 ---------------------- */
+
+  const checkSettingsValues = () => {
+    const raw = data?.settings || {};
+    const interval = Number(raw.intervalHours);
+    const flow = Number(raw.flowThreshold);
+    const expire = Number(raw.expireDays);
+    return {
+      autoEnabled: raw.autoEnabled !== false,
+      intervalHours: [6, 12, 24].includes(interval) ? interval : 6,
+      flowThreshold: Number.isInteger(flow) ? flow : 80,
+      expireDays: Number.isInteger(expire) ? expire : 7,
+    };
+  };
+
+  const openCheckSettings = () => {
+    const initial = checkSettingsValues();
+    let dirty = false;
+    let saving = false;
+    const intervalOptions = [6, 12, 24]
+      .map(
+        (hours) =>
+          `<option value="${hours}" ${initial.intervalHours === hours ? 'selected' : ''}>每 ${hours} 小时</option>`
+      )
+      .join('');
+    const modal = mountModal({
+      title: '订阅体检设置',
+      subtitle: '自动体检只检查启用中的远程订阅，本地内容不参与。',
+      width: 520,
+      trapFocus: true,
+      bodyHtml: `
+        <form id="sub-check-settings-form" novalidate>
+          <label class="switch-row">
+            <input type="checkbox" id="sub-check-auto" ${initial.autoEnabled ? 'checked' : ''}>
+            <span>自动体检</span>
+          </label>
+          <label class="field">
+            <span>体检间隔</span>
+            <select id="sub-check-interval" ${initial.autoEnabled ? '' : 'disabled'}>${intervalOptions}</select>
+            <small>最短 6 小时；服务启动后至少延迟 60 秒开始。</small>
+          </label>
+          <div class="form-grid">
+            <label class="field">
+              <span>流量提醒阈值</span>
+              <div class="input-suffix">
+                <input id="sub-check-flow" type="number" inputmode="numeric" min="50" max="95" step="1" value="${escapeHtml(initial.flowThreshold)}">
+                <span>%</span>
+              </div>
+              <small>已用 ≥ 该百分比（50–95）。</small>
+            </label>
+            <label class="field">
+              <span>到期提醒阈值</span>
+              <div class="input-suffix">
+                <input id="sub-check-expire" type="number" inputmode="numeric" min="1" max="30" step="1" value="${escapeHtml(initial.expireDays)}">
+                <span>天</span>
+              </div>
+              <small>剩余 ≤ 该天数（1–30），已到期视为命中。</small>
+            </label>
+          </div>
+          <p class="form-note error-text" id="sub-check-settings-note" role="alert"></p>
+        </form>`,
+      footerHtml: `
+        <button type="button" class="btn ghost" data-cancel>取消</button>
+        <button type="button" class="btn primary" data-save>${icon('save', 15)}保存设置</button>`,
+      beforeClose: async () => {
+        if (saving || !dirty) return true;
+        return confirmDialog({
+          title: '放弃未保存的修改？',
+          message: '关闭后本次修改不会保存。',
+          confirmText: '放弃修改',
+          cancelText: '继续编辑',
+          danger: true,
+        });
+      },
+    });
+
+    const form = modal.bodyEl.querySelector('#sub-check-settings-form');
+    const autoInput = modal.bodyEl.querySelector('#sub-check-auto');
+    const intervalInput = modal.bodyEl.querySelector('#sub-check-interval');
+    const flowInput = modal.bodyEl.querySelector('#sub-check-flow');
+    const expireInput = modal.bodyEl.querySelector('#sub-check-expire');
+    const note = modal.bodyEl.querySelector('#sub-check-settings-note');
+    const saveBtn = modal.footerEl.querySelector('[data-save]');
+    const cancelBtn = modal.footerEl.querySelector('[data-cancel]');
+
+    const markDirty = () => {
+      dirty = true;
+    };
+    autoInput.addEventListener('change', () => {
+      intervalInput.disabled = !autoInput.checked;
+      markDirty();
+    });
+    for (const input of [intervalInput, flowInput, expireInput]) {
+      input.addEventListener('input', markDirty);
+      input.addEventListener('change', markDirty);
+    }
+    const showError = (message) => {
+      note.textContent = message;
+    };
+    const parseInteger = (input) => {
+      const value = input.value.trim();
+      if (!/^-?\d+$/.test(value)) return null;
+      const number = Number(value);
+      return Number.isSafeInteger(number) ? number : null;
+    };
+    const submit = async () => {
+      if (saving) return;
+      showError('');
+      const flow = parseInteger(flowInput);
+      if (flow === null || flow < 50 || flow > 95) {
+        showError('流量提醒阈值必须是 50–95 的整数');
+        flowInput.focus();
+        return;
+      }
+      const expire = parseInteger(expireInput);
+      if (expire === null || expire < 1 || expire > 30) {
+        showError('到期提醒阈值必须是 1–30 的整数');
+        expireInput.focus();
+        return;
+      }
+      const interval = Number(intervalInput.value);
+      if (![6, 12, 24].includes(interval)) {
+        showError('体检间隔只能是 6、12 或 24 小时');
+        return;
+      }
+      saving = true;
+      saveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      saveBtn.textContent = '保存中…';
+      try {
+        const autoEnabled = autoInput.checked;
+        await api.saveSettings({
+          checkAutoEnabled: autoEnabled,
+          checkIntervalHours: interval,
+          checkFlowThreshold: flow,
+          checkExpireDays: expire,
+        });
+        dirty = false;
+        saving = false;
+        if (data) {
+          data.settings = {
+            autoEnabled,
+            intervalHours: interval,
+            flowThreshold: flow,
+            expireDays: expire,
+          };
+          data.auto = {
+            ...(data.auto || {}),
+            enabled: autoEnabled,
+            intervalHours: interval,
+            nextRunAt: '',
+          };
+        }
+        render();
+        toast('体检设置已保存', 'success');
+        modal.close();
+        void load({ silent: true });
+      } catch (err) {
+        saving = false;
+        saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        saveBtn.innerHTML = `${icon('save', 15)}保存设置`;
+        if (err?.status === 401) {
+          modal.close();
+          context.onSessionExpired?.();
+          return;
+        }
+        showError(err?.message || '保存失败，请稍后重试');
+      }
+    };
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submit();
+    });
+    saveBtn.addEventListener('click', () => void submit());
+    cancelBtn.addEventListener('click', () => modal.close());
+  };
+
   const onGridClick = (event) => {
     const chip = event.target.closest('[data-sub-chip]');
     if (chip) {
@@ -1541,7 +1721,7 @@ function createController(grid, context) {
     const settingsBtn = event.target.closest('[data-check-settings]');
     if (settingsBtn) {
       event.preventDefault();
-      context.onSettings?.();
+      openCheckSettings();
       return;
     }
     const checksRetry = event.target.closest('[data-sub-checks-retry]');

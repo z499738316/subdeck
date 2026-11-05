@@ -10,3 +10,4 @@ tmp/
 substore-data/
 substore/sub-store.bundle.cjs
 substore/sub-store.bundle.js
+.deploy-tmp/

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { db } from './db.js';
 import { HttpError } from './errors.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
@@ -34,6 +35,13 @@ const MAX_TITLE_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 1000;
 const DEFAULT_TIMEOUT_MS = 10 * 1000;
 const DELIVERY_RETENTION_DAYS = 30;
+
+/* 固定签名头名称：不允许用户在自定义鉴权头中复用（大小写不敏感）。 */
+export const SIGNATURE_HEADER = 'X-SubDeck-Signature';
+export const TIMESTAMP_HEADER = 'X-SubDeck-Timestamp';
+export const SIGNING_SECRET_MIN = 16;
+export const SIGNING_SECRET_MAX = 256;
+const RESERVED_WEBHOOK_HEADERS = [SIGNATURE_HEADER.toLowerCase(), TIMESTAMP_HEADER.toLowerCase()];
 
 const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
@@ -140,7 +148,11 @@ export function publicChannel(row) {
   const configAvailable = Boolean(config);
   let meta = {};
   if (config && row.type === 'webhook') {
-    meta = { headerName: String(config.headerName || '') };
+    meta = {
+      headerName: String(config.headerName || ''),
+      hasSigningSecret: Boolean(config.signingSecret),
+      hasHeaderValue: Boolean(config.headerValue),
+    };
   }
   return {
     id: Number(row.id),
@@ -356,10 +368,30 @@ export function normalizeChannelInput(input = {}, existing = null) {
     if (headerName && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(headerName)) {
       errors.push('鉴权头名称包含非法字符');
     }
+    if (headerName && RESERVED_WEBHOOK_HEADERS.includes(headerName.toLowerCase())) {
+      errors.push(
+        '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp（不区分大小写）'
+      );
+    }
     config.headerName = headerName;
     config.headerValue = readOptionalSecret(input, 'headerValue', oldConfig?.headerValue, {
       clear: Boolean(input.clearHeaderValue),
     });
+
+    // 签名密钥：留空保持原值；clearSigningSecret 显式清除；只对 webhook 生效。
+    const signingRaw =
+      typeof input.signingSecret === 'string' ? input.signingSecret.trim() : '';
+    let signingSecret = oldConfig?.signingSecret || '';
+    if (signingRaw) {
+      if (signingRaw.length < SIGNING_SECRET_MIN || signingRaw.length > SIGNING_SECRET_MAX) {
+        errors.push(`签名密钥需为 ${SIGNING_SECRET_MIN}–${SIGNING_SECRET_MAX} 个字符`);
+      } else {
+        signingSecret = signingRaw;
+      }
+    } else if (input.clearSigningSecret) {
+      signingSecret = '';
+    }
+    if (signingSecret) config.signingSecret = signingSecret;
   }
 
   if (unavailable && !config.url && !config.token && !config.headerValue) {
@@ -900,6 +932,7 @@ export function buildChannelRequest(channel, payload) {
     'user-agent': 'Sub-Deck-Notify/1.22.0',
   };
   const authHeaders = [];
+  const signatureHeaders = [];
   let url = '';
   let body = {};
 
@@ -937,11 +970,25 @@ export function buildChannelRequest(channel, payload) {
     }
   }
 
+  const rawBody = JSON.stringify(body);
+  // 签名只对通用 Webhook 生效；签名串为「秒级时间戳 + '.' + 实际发送的原始 body」。
+  // 每次调用（含重试）重新生成时间戳，保证重试请求的签名同样有效。
+  if (channel.type === 'webhook' && config.signingSecret) {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac('sha256', String(config.signingSecret))
+      .update(`${timestamp}.${rawBody}`, 'utf8')
+      .digest('hex');
+    headers[TIMESTAMP_HEADER] = timestamp;
+    headers[SIGNATURE_HEADER] = `sha256=${signature}`;
+    signatureHeaders.push(TIMESTAMP_HEADER, SIGNATURE_HEADER);
+  }
+
   return {
     url,
     headers,
     authHeaders,
-    body: JSON.stringify(body),
+    signatureHeaders,
+    body: rawBody,
     parsedBody: body,
   };
 }
@@ -1149,9 +1196,10 @@ export async function deliverOnce({ channel, payload }) {
             message: '跨源重定向已阻止',
           };
         }
-        // 鉴权头可能只对原站有效，跨源重定向一律丢弃，避免泄露。
+        // 鉴权头与签名头可能只对原站有效，跨源重定向一律丢弃，避免泄露。
         headers = { ...headers };
         for (const name of request.authHeaders) delete headers[name];
+        for (const name of request.signatureHeaders) delete headers[name];
       }
       current = next;
       continue;

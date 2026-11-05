@@ -430,6 +430,13 @@ async function fetchWithRedirects(url, options) {
   } = options;
   let current = url;
   let redirects = 0;
+  // deadlineAt 可能是单条预算，也可能是批次预算（两者取小）。
+  // 只有命中批次预算时才标记 timedOut，单条超时仍按 incomplete/suspect 记录。
+  const runDeadlineAt = Number(state?.runDeadlineAt) || 0;
+  const deadlineMarksRun = Boolean(runDeadlineAt && deadlineAt && deadlineAt >= runDeadlineAt);
+  const markRunDeadline = () => {
+    if (deadlineMarksRun && state) state.timedOut = true;
+  };
 
   while (true) {
     if (isCancelled()) return { ...abortOutcome({ cancelled: true }), redirects };
@@ -437,6 +444,7 @@ async function fetchWithRedirects(url, options) {
       return { ...abortOutcome({ incomplete: true }), redirects };
     }
     if (deadlineAt && Date.now() >= deadlineAt) {
+      markRunDeadline();
       return { ...abortOutcome({ incomplete: true }), redirects };
     }
     if (state && state.requestCount >= state.requestLimit) {
@@ -476,6 +484,7 @@ async function fetchWithRedirects(url, options) {
 
     const remaining = deadlineAt ? deadlineAt - Date.now() : timing.requestTimeoutMs;
     if (remaining <= 0) {
+      markRunDeadline();
       return { ...abortOutcome({ incomplete: true }), redirects };
     }
     const controller = new AbortController();
@@ -483,6 +492,7 @@ async function fetchWithRedirects(url, options) {
     const timeoutMs = Math.max(1, Math.min(timing.requestTimeoutMs, remaining));
     const timer = setTimeout(() => {
       hopTimedOut = true;
+      markRunDeadline();
       controller.abort();
     }, timeoutMs);
     const onAbort = () => controller.abort();
@@ -1473,6 +1483,10 @@ async function executeRun(state) {
   const queue = state.queue.slice();
   const workers = Math.min(4, Math.max(1, queue.length));
   const startedAtMs = Date.parse(state.startedAt);
+  // 批次预算与单条探测预算可能同时到期；用绝对时间判定是否属于批次超时，
+  // 避免单条超时先触发后 finalize 把 deadlineTimer 清掉，导致批次未标记超时。
+  const runDeadlineAt = startedAtMs + timing.runBudgetMs;
+  state.runDeadlineAt = runDeadlineAt;
 
   const finalize = () => {
     clearTimeout(state.deadlineTimer);
@@ -1511,7 +1525,7 @@ async function executeRun(state) {
     if (state.finished) return;
     state.timedOut = true;
     state.controller.abort();
-  }, Math.max(0, timing.runBudgetMs));
+  }, Math.max(0, runDeadlineAt - Date.now()));
   state.deadlineTimer.unref?.();
 
   const worker = async () => {

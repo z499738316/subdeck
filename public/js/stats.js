@@ -7,6 +7,7 @@ import {
   timeAgo,
   debounce,
   mountModal,
+  toast,
 } from './ui.js';
 
 const ACCESS_KIND_LABELS = {
@@ -146,11 +147,13 @@ const RANGE_LABELS = {
 const view = {
   tab: 'traffic',
   trafficRange: '24h',
+  aiRange: '24h',
   accessRange: '7d',
   accessKind: '',
   accessStatus: 'all',
   accessQ: '',
-  accessModel: '',
+  accessCombo: '',
+  accessComboLabel: '',
   accessStream: false,
   accessPage: 1,
   auditRange: '30d',
@@ -158,18 +161,20 @@ const view = {
   auditPage: 1,
   notifyLimit: 20,
   traffic: null,
+  ai: null,
   access: null,
   audit: null,
   notify: null,
-  keys: { traffic: '', access: '', audit: '', notify: '' },
-  // 模型下拉选项：来自当前窗口的流量统计（stats.ai.models），不新增 API。
-  modelOptions: [],
-  modelOptionsKey: '',
+  keys: { traffic: '', ai: '', access: '', audit: '', notify: '' },
+  // AI 渠道 · 模型组合筛选：选项来自当前窗口统计，不新增 API。
+  comboOptions: [],
+  comboOptionsKey: '',
+  aiCombo: '',
+  aiComboLabel: '',
   loading: false,
   error: '',
   seq: 0,
 };
-
 function formatCount(value) {
   const n = Number(value) || 0;
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
@@ -188,6 +193,24 @@ function formatPercent(part, total) {
   if (!total) return '0%';
   const value = (part / total) * 100;
   return value < 1 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`;
+}
+
+/**
+ * 预估费用展示（1.26.0）：未配置与免费严格区分；服务端返回未舍入值，
+ * 因此 0 < value 且四舍五入到 2 位为 0 时显示 <¥0.01。总费用与明细共用。
+ */
+function formatEstimatedCost(value, pricingConfigured) {
+  if (pricingConfigured !== true || value === null || value === undefined) {
+    return '未配置';
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '未配置';
+  if (n === 0) return '¥0.00';
+  if (Math.round(n * 100) === 0) return '<¥0.01';
+  return `¥${new Intl.NumberFormat('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n)}`;
 }
 
 function rangeButtons(scope, current) {
@@ -458,26 +481,103 @@ function tokenChartHtml(ai) {
 }
 
 /**
- * 统计页 AI 消耗区块（1.13.0）：调用数 / token 总量（↓输入 ↑输出分列）/
- * 平均首字时间 / 流式占比 + token 消耗趋势图（1.13.1）+ 按模型明细表。
- * 窗口内没有 AI 请求时整块隐藏。
- * avgFirstByteMs=0 表示没有采集到首字时间（老数据），渲染 '—'。
+ * 「渠道 · 模型」组合筛选的编码：值放进 <option>，key 用 none 代表
+ * 未记录渠道；解析时再还原成 API 参数。选项由当前统计窗口的实际组合生成，
+ * 已选但不在新窗口的组合由调用方补回，避免回显丢失。
  */
-function aiSectionHtml(ai) {
-  if (!ai || !ai.requests) return '';
+function comboValue(channelKey, model) {
+  return JSON.stringify([channelKey || 'none', model || '']);
+}
+
+function parseCombo(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    const key = String(parsed[0] || 'none');
+    return {
+      channelKey: key === 'none' ? '' : key,
+      model: String(parsed[1] || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function comboText(item) {
+  return `${item.channel || '未记录渠道'} · ${item.model || '（未记录模型）'}`;
+}
+
+function comboOptionsFor(items, selected, selectedLabel) {
+  const options = [['', '全部渠道 · 全部模型']];
+  const seen = new Set();
+  for (const item of items) {
+    const value = comboValue(item.channelKey, item.model);
+    if (seen.has(value)) continue;
+    seen.add(value);
+    options.push([value, comboText(item)]);
+  }
+  if (selected && !seen.has(selected)) {
+    options.push([selected, selectedLabel || '已选组合']);
+  }
+  return options;
+}
+
+function channelQueryForKey(key) {
+  if (!key) return { channel: '__none__' };
+  if (key.startsWith('id:')) return { resource_id: key.slice(3) };
+  if (key.startsWith('slug:')) return { resource_slug: key.slice(5) };
+  if (key.startsWith('hist:')) return { channel: key.slice(5) };
+  return {};
+}
+
+/**
+ * 「AI 消耗」标签（1.26.0）：调用数 / input·output tokens / 失败 / 首字 /
+ * 流式占比 + token 趋势 + 渠道 · 模型明细。数据与流量统计同源，口径不变：
+ * token 不含 count_tokens，调用次数包含。明细按渠道身份 + 模型分组，
+ * 最多展示前 12 组，但筛选选项仍使用服务端返回的全部组合。
+ */
+function aiPanel(data) {
+  const ai = data?.ai || {};
+  const rangeLabel = RANGE_LABELS[data?.range] || data?.range || '';
+  const head = `
+    <div class="logs-panel-head">
+      ${rangeButtons('ai', view.aiRange)}
+      <span class="logs-hint">Token 统计不含 count_tokens 请求，调用次数包含。</span>
+    </div>`;
+
+  if (!ai.requests) {
+    return `
+      <section class="logs-panel">
+        ${head}
+        <div class="logs-empty">
+          <div class="logs-empty-icon">${icon('sparkles', 24)}</div>
+          <h2>还没有 AI 网关调用</h2>
+          <p>${escapeHtml(rangeLabel)}内没有记录到 AI 请求，切换时间范围或稍后再看。</p>
+        </div>
+      </section>`;
+  }
+
+  const totalTokens = (Number(ai.tokens?.input) || 0) + (Number(ai.tokens?.output) || 0);
+  const errorRate = formatPercent(ai.errors, ai.requests);
   const streamPercent = `${Math.round((Number(ai.streamRatio) || 0) * 100)}%`;
   const tokenChart = tokenChartHtml(ai);
   const tiles = `
-    <div class="logs-stats">
+    <div class="logs-stats ai-stats">
       <div class="logs-stat">
         <span class="logs-stat-label">AI 调用数</span>
         <strong class="logs-stat-value">${formatCount(ai.requests)}</strong>
-        <small>${ai.countRequests ? `含 Token 计数 ${formatCount(ai.countRequests)} 次` : '失败 ' + formatCount(ai.errors) + ' 次'}</small>
+        <small>${ai.countRequests ? `含 Token 计数 ${formatCount(ai.countRequests)} 次` : '不含 Token 计数请求'}</small>
       </div>
       <div class="logs-stat">
         <span class="logs-stat-label">Token 总量</span>
-        <strong class="logs-stat-value">${formatCount((ai.tokens?.input || 0) + (ai.tokens?.output || 0))}</strong>
+        <strong class="logs-stat-value">${formatCount(totalTokens)}</strong>
         <small class="ai-tokens-split"><span class="in">↓${formatCount(ai.tokens?.input)}</span><span class="out">↑${formatCount(ai.tokens?.output)}</span></small>
+      </div>
+      <div class="logs-stat">
+        <span class="logs-stat-label">失败请求</span>
+        <strong class="logs-stat-value ${ai.errors ? 'danger' : ''}">${formatCount(ai.errors)}</strong>
+        <small>${errorRate} 失败率</small>
       </div>
       <div class="logs-stat">
         <span class="logs-stat-label">平均首字时间</span>
@@ -491,49 +591,143 @@ function aiSectionHtml(ai) {
       </div>
     </div>`;
 
-  const rows = ai.models?.length
-    ? ai.models
+  const channels = Array.isArray(ai.channels) ? ai.channels : [];
+  /*
+   * AI 消耗筛选严格来自当前窗口的可归属分组：不补幽灵选项。
+   * 已选组合消失（切时间范围、资源被删）时回退到「全部渠道 · 全部模型」。
+   */
+  let selectedCombo = parseCombo(view.aiCombo);
+  if (
+    selectedCombo &&
+    !channels.some(
+      (item) => comboValue(item.channelKey, item.model) === view.aiCombo
+    )
+  ) {
+    view.aiCombo = '';
+    view.aiComboLabel = '';
+    selectedCombo = null;
+  }
+  const filtered = selectedCombo
+    ? channels.filter(
+        (item) =>
+          (item.channelKey || '') === selectedCombo.channelKey &&
+          (item.model || '') === selectedCombo.model
+      )
+    : channels;
+  const shown = filtered.slice(0, 12);
+  const rows = shown.length
+    ? shown
         .map(
           (item) => `
       <tr>
-        <td data-label="模型"><strong>${escapeHtml(item.model || '（未记录）')}</strong></td>
+        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong></td>
+        <td data-label="模型"><span class="${item.model ? '' : 'logs-muted'}">${escapeHtml(item.model || '（未记录）')}</span></td>
         <td class="num" data-label="请求">${formatCount(item.requests)}</td>
-        <td class="num" data-label="Tokens"><span class="ai-tokens-split"><span class="in">↓${formatCount(item.inputTokens)}</span><span class="out">↑${formatCount(item.outputTokens)}</span></span></td>
+        <td class="num" data-label="输入 tokens">${formatCount(item.inputTokens)}</td>
+        <td class="num" data-label="输出 tokens">${formatCount(item.outputTokens)}</td>
+        <td class="num ai-cost-cell" data-label="预估费用">${escapeHtml(formatEstimatedCost(item.estimatedCost, item.pricingConfigured))}</td>
         <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
         <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
         <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
       </tr>`
         )
         .join('')
-    : '<tr><td colspan="6" class="logs-table-empty">没有按模型的明细。</td></tr>';
+    : '<tr><td colspan="9" class="logs-table-empty">没有符合筛选的渠道与模型组合。</td></tr>';
+
+  const costRaw = ai.estimatedCost;
+  const hasCost =
+    costRaw !== null && costRaw !== undefined && Number.isFinite(Number(costRaw));
+  const estimatedCost = hasCost ? Number(costRaw) : null;
+  const pricingState = !hasCost
+    ? 'unconfigured'
+    : estimatedCost === 0
+      ? 'free'
+      : 'estimated';
+  const unattributed = Number(ai.unattributedRequests) || 0;
+  const hasUnconfigured = channels.some((item) => item.pricingConfigured !== true);
+  const costMeta = hasCost
+    ? `按当前价格估算${
+        hasUnconfigured || unattributed
+          ? '<small>仅含可归属且已配置计费的渠道</small>'
+          : ''
+      }`
+    : '在「AI 模型 → 计费」中启用后显示预估';
+  const costCard = `
+    <article class="logs-card ai-cost-card" data-pricing-state="${pricingState}">
+      <div class="ai-cost-main">
+        <span class="ai-cost-label">总预估费用</span>
+        <strong class="ai-cost-value" data-amount="${hasCost ? estimatedCost : ''}">${escapeHtml(formatEstimatedCost(estimatedCost, hasCost))}</strong>
+      </div>
+      <div class="ai-cost-meta ai-cost-note">${costMeta}</div>
+    </article>`;
+
+  const moreHint =
+    !selectedCombo && channels.length > 12
+      ? `<p class="logs-footnote ai-groups-hint">仅显示前 12 组，共 ${formatCount(channels.length)} 组；总预估费用按全部 ${formatCount(channels.length)} 组计算。</p>`
+      : '';
+  const hiddenNote =
+    channels.length > 0 && unattributed > 0
+      ? `<p class="logs-footnote ai-groups-hidden-note">未归属渠道的 ${formatCount(unattributed)} 次请求未在明细展示；调用与 Token 总量仍包含它们。</p>`
+      : '';
+  /*
+   * AI 消耗只列出可归属分组；channel 缺失属防御场景，显示 — 且不生成筛选项。
+   */
+  const comboOptions = [['', '全部渠道 · 全部模型']];
+  const seenCombos = new Set();
+  for (const item of channels) {
+    if (!item.channel) continue;
+    const value = comboValue(item.channelKey, item.model);
+    if (seenCombos.has(value)) continue;
+    seenCombos.add(value);
+    comboOptions.push([value, comboText(item)]);
+  }
+  const comboFilter = channels.length
+    ? `<div class="logs-filters ai-combo-filters">
+        ${selectFilter('ai-combo', comboOptions, view.aiCombo, '渠道 · 模型')}
+      </div>`
+    : '';
+  const emptyState = `
+    <div class="ai-groups-empty">
+      <p>当前时间范围内没有可归属渠道的 AI 请求</p>
+      <small>调用与 Token 总量仍包含这些请求；原始记录见「访问日志」。</small>
+    </div>`;
 
   return `
-    <article class="logs-card">
-      <header class="logs-card-head">
-        <div><h2>AI 消耗</h2><p>同一时间窗口内 AI 网关的调用量、token 与响应速度</p></div>
-      </header>
+    <section class="logs-panel">
+      ${head}
+      ${costCard}
       ${tiles}
       ${
         tokenChart
-          ? `<div class="logs-subchart">
-              <header class="logs-subchart-head">
-                <div>
-                  <h3>Token 消耗趋势</h3>
-                  <p>每个时间桶的输入与输出 token 合计，不含 Token 计数请求</p>
-                </div>
+          ? `<article class="logs-card">
+              <header class="logs-card-head">
+                <div><h2>Token 消耗趋势</h2><p>每个时间桶的输入与输出 token 合计</p></div>
                 <span class="viz-total">合计 ↓${formatCount(ai.tokens?.input)} ↑${formatCount(ai.tokens?.output)}</span>
               </header>
               ${tokenChart}
-            </div>`
+            </article>`
           : ''
       }
-      <div class="logs-table-wrap">
-        <table class="logs-table mobile-cards">
-          <thead><tr><th>模型</th><th class="num">请求</th><th class="num">Tokens ↓输入 ↑输出</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-    </article>`;
+      <article class="logs-card">
+        <header class="logs-card-head">
+          <div><h2>渠道与模型明细</h2><p>按渠道路径（资源 ID → slug → 历史名称）与模型分组，各自独立汇总</p></div>
+          <span class="viz-total">${formatCount(channels.length)} 组</span>
+        </header>
+        ${comboFilter}
+        ${
+          channels.length === 0
+            ? emptyState
+            : `<div class="logs-table-wrap">
+                <table class="logs-table ai-groups-table mobile-cards">
+                  <thead><tr><th>渠道</th><th>模型</th><th class="num">请求</th><th class="num">输入 tokens</th><th class="num">输出 tokens</th><th class="num">预估费用</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+              ${moreHint}
+              ${hiddenNote}`
+        }
+      </article>
+    </section>`;
 }
 
 /**
@@ -545,7 +739,6 @@ function aiSectionHtml(ai) {
 function trafficPanel(data) {
   const totals = data.totals;
   const errorRate = formatPercent(totals.errors, totals.requests);
-  const aiShare = formatPercent(totals.aiRequests, totals.requests);
 
   const statTiles = `
     <div class="logs-stats">
@@ -563,11 +756,6 @@ function trafficPanel(data) {
         <span class="logs-stat-label">失败请求</span>
         <strong class="logs-stat-value ${totals.errors ? 'danger' : ''}">${formatCount(totals.errors)}</strong>
         <small>${errorRate} 失败率</small>
-      </div>
-      <div class="logs-stat">
-        <span class="logs-stat-label">AI 网关调用</span>
-        <strong class="logs-stat-value">${formatCount(totals.aiRequests)}</strong>
-        <small>占全部请求 ${aiShare}</small>
       </div>
     </div>`;
 
@@ -637,7 +825,6 @@ function trafficPanel(data) {
       </div>
       ${statTiles}
       ${charts}
-      ${aiSectionHtml(data.ai)}
       <div class="logs-two-col">
         <article class="logs-card">
           <header class="logs-card-head"><div><h2>调用类型</h2><p>按公开入口拆分请求量</p></div></header>
@@ -657,6 +844,7 @@ function trafficPanel(data) {
           </table>
         </div>
       </article>
+      <p class="logs-footnote">AI 网关请求已计入请求总数、失败与流量趋势；Token 消耗和渠道 · 模型明细见「AI 消耗」标签。</p>
     </section>`;
 }
 
@@ -694,6 +882,20 @@ function pagerHtml(tab, data) {
     </footer>`;
 }
 
+function accessComboOptions() {
+  return comboOptionsFor(view.comboOptions, view.accessCombo, view.accessComboLabel);
+}
+
+/** 组合筛选值 → 访问日志 API 参数；渠道身份与模型同时精确匹配。 */
+function accessComboQuery() {
+  const combo = parseCombo(view.accessCombo);
+  if (!combo) return {};
+  return {
+    ...channelQueryForKey(combo.channelKey),
+    ...(combo.model ? { model: combo.model } : {}),
+  };
+}
+
 function accessPanel(data) {
   const rows = data.items.length
     ? data.items
@@ -714,26 +916,22 @@ function accessPanel(data) {
         .join('')
     : `<tr><td colspan="9" class="logs-table-empty">当前筛选条件下没有访问记录。</td></tr>`;
 
-  // 模型下拉与「只看流式」只在类型 = AI 网关时出现，其余类型筛选不受影响。
-  // 选项来自当前窗口流量统计的 models 列表；已选中的模型即使不在
-  // 统计前 12 名也保留为选项，避免下拉回显丢失。
-  const modelChoices = [...view.modelOptions];
-  if (view.accessModel && !modelChoices.includes(view.accessModel)) {
-    modelChoices.push(view.accessModel);
-  }
+  // 「渠道 · 模型」与「只看流式」只在类型 = AI 网关时出现，其余类型筛选
+  // 不受影响。选项来自当前窗口流量统计；已选中的组合即使不在新窗口出现也
+  // 保留为选项，避免下拉回显丢失。
   const aiFilters =
     view.accessKind === 'ai'
       ? `
-        ${selectFilter(
-          'access-model',
-          [['', '全部模型'], ...modelChoices.map((model) => [model, model])],
-          view.accessModel,
-          '模型'
-        )}
+        ${selectFilter('access-combo', accessComboOptions(), view.accessCombo, '渠道 · 模型')}
         <label class="logs-filter-check">
           <input type="checkbox" data-filter="access-stream" ${view.accessStream ? 'checked' : ''}>
           <span>只看流式</span>
-        </label>`
+        </label>
+        ${
+          view.accessRange === '90d'
+            ? '<span class="logs-hint">渠道与模型选项来自最近 30 天</span>'
+            : ''
+        }`
       : '';
 
   return `
@@ -773,7 +971,7 @@ function accessPanel(data) {
         </div>
         ${pagerHtml('access', data)}
       </article>
-      <p class="logs-footnote">访问日志保留 ${Number(data.retentionDays) || 90} 天（可在系统设置调整），查询参数不会记录，公开链接中的 token 不会进入日志。点击行可查看完整详情。</p>
+      <p class="logs-footnote">访问日志保留 ${Number(data.retentionDays) || 90} 天（可在「日志设置」调整），查询参数不会记录，公开链接中的 token 不会进入日志。点击行可查看完整详情。</p>
     </section>`;
 }
 
@@ -851,6 +1049,8 @@ const DETAIL_HANDLED_KEYS = new Set([
   'request_id',
   'upstream_request_id',
   'upstream_resource',
+  'resource_id',
+  'resource_slug',
   'error',
   'no_usage_from_upstream',
 ]);
@@ -871,6 +1071,15 @@ function logDetailRows(row) {
   if (row.kind === 'ai') {
     // 老数据没有 AI 指标列：空值一律渲染 '—'，不报错。
     push('首字时间', row.firstByteMs ? formatDuration(row.firstByteMs) : '—');
+    // 渠道与模型分开两行：渠道优先用服务端按当前资源解析的名称，
+    // 删除/历史行回退 detail 中的记录，仍无法归属时明确标注，不猜。
+    push(
+      '渠道',
+      row.channelName ||
+        row.detail?.upstream_resource ||
+        row.detail?.modelName ||
+        '未记录渠道'
+    );
     const model = row.model || row.detail?.model || '';
     push(
       '模型',
@@ -893,7 +1102,6 @@ function logDetailRows(row) {
     push('传输方式', row.isStream ? '流式' : '非流式');
     const requestType = row.detail?.request_type;
     push('请求类型', REQUEST_TYPE_LABELS[requestType] || requestType || '');
-    push('上游资源', row.detail?.upstream_resource || row.detail?.modelName || '');
     push('协议', PROTOCOL_LABELS[row.detail?.protocol] || row.detail?.protocol || '');
     push(
       '端点类型',
@@ -935,6 +1143,7 @@ function openLogDetail(row) {
       </dl>`,
     drawer: true,
     width: 560,
+    trapFocus: true,
   });
 }
 
@@ -1094,6 +1303,89 @@ function auditPanel(data) {
     </section>`;
 }
 
+/**
+ * 「日志设置」弹窗（1.26.0）：入口从设置页迁到统计与日志页头。
+ * 访问日志保留 7–365 天（留空 = 90），操作日志固定 365 天。
+ */
+async function openLogSettings({ onSaved, onSessionExpired } = {}) {
+  let settings;
+  try {
+    settings = (await api.settings()).settings || {};
+  } catch (err) {
+    if (err.status === 401) return onSessionExpired?.();
+    toast(err.message || '无法读取日志设置', 'error');
+    return;
+  }
+  let saving = false;
+  const modal = mountModal({
+    title: '日志设置',
+    subtitle: '访问日志的保留期；操作日志固定保留 365 天。',
+    width: 460,
+    trapFocus: true,
+    bodyHtml: `
+      <label class="field">
+        <span>访问日志保留天数</span>
+        <input id="log-retention" type="number" min="7" max="365" step="1"
+          value="${escapeHtml(settings.logRetentionDays || '')}"
+          placeholder="留空 = 默认 90 天" autocomplete="off" spellcheck="false" data-autofocus>
+        <small>合法范围 7–365 天；留空回落默认 90 天。过期日志每 6 小时自动清理，保存后立即按新保留期执行。</small>
+      </label>
+      <div class="advanced-box">
+        <p><strong>操作日志</strong></p>
+        <p>固定保留 365 天，不随访问日志调整；审计记录不保存密码或密钥。</p>
+      </div>
+      <p class="form-note" id="log-settings-note" aria-live="polite"></p>
+    `,
+    footerHtml: `
+      <button type="button" class="btn ghost" id="log-settings-cancel">取消</button>
+      <button type="button" class="btn primary" id="log-settings-save">${icon('save', 15)}<span>保存</span></button>
+    `,
+  });
+
+  const input = modal.bodyEl.querySelector('#log-retention');
+  const note = modal.bodyEl.querySelector('#log-settings-note');
+  const saveBtn = modal.footerEl.querySelector('#log-settings-save');
+  modal.footerEl.querySelector('#log-settings-cancel').addEventListener('click', () => modal.close());
+
+  const setNote = (text, kind = '') => {
+    note.className = `form-note ${kind}`.trim();
+    note.textContent = text;
+  };
+
+  saveBtn.addEventListener('click', async () => {
+    if (saving) return;
+    const value = String(input.value || '').trim();
+    // 服务端对非法值静默忽略，前端必须先拦截，避免误以为已保存。
+    if (value !== '' && (!/^\d+$/.test(value) || Number(value) < 7 || Number(value) > 365)) {
+      setNote('保留天数必须是 7–365 的整数，或留空使用默认 90 天', 'error-text');
+      return;
+    }
+    saving = true;
+    saveBtn.disabled = true;
+    saveBtn.querySelector('span').textContent = '保存中…';
+    setNote('正在保存…');
+    try {
+      const saved = await api.saveSettings({ logRetentionDays: value });
+      input.value = saved.settings.logRetentionDays || '';
+      setNote(value === '' ? '已恢复默认保留期（90 天）' : '日志保留期已保存', 'success-text');
+      toast('日志保留期已保存', 'success');
+      // 让访问日志标签按新的保留期重新加载一次。
+      view.keys.access = '';
+      modal.close();
+      onSaved?.();
+      return;
+    } catch (err) {
+      setNote(err.message || '保存失败', 'error-text');
+    } finally {
+      saving = false;
+      if (saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.querySelector('span').textContent = '保存';
+      }
+    }
+  });
+}
+
 export async function renderLogsPage(
   page,
   { onSessionExpired, initialTab = '', onOpenSettings } = {}
@@ -1111,6 +1403,7 @@ export async function renderLogsPage(
 
   const tabs = [
     ['traffic', '流量统计', 'chart'],
+    ['ai', 'AI 消耗', 'sparkles'],
     ['access', '访问日志', 'list'],
     ['audit', '操作日志', 'scroll'],
     ['notify', '通知记录', 'send'],
@@ -1124,6 +1417,9 @@ export async function renderLogsPage(
           <p>查看公开代理订阅、规则、TVBox、书源与 AI 网关的访问量和流量，追踪后台操作，以及通知渠道的发送结果。</p>
         </div>
         <div class="page-actions">
+          <button type="button" class="btn ghost" data-logs-settings>
+            ${icon('settings', 16)}<span>日志设置</span>
+          </button>
           <button type="button" class="btn ghost" data-refresh>
             ${icon('refresh', 16)}<span>刷新</span>
           </button>
@@ -1149,8 +1445,9 @@ export async function renderLogsPage(
 
   function currentKey() {
     if (view.tab === 'traffic') return view.trafficRange;
+    if (view.tab === 'ai') return view.aiRange;
     if (view.tab === 'access') {
-      return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessModel}|${view.accessStream ? 1 : 0}|${view.accessPage}`;
+      return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessCombo}|${view.accessStream ? 1 : 0}|${view.accessPage}`;
     }
     if (view.tab === 'notify') return 'all';
     return `${view.auditRange}|${view.auditQ}|${view.auditPage}`;
@@ -1232,6 +1529,8 @@ export async function renderLogsPage(
       panel.innerHTML = view.tab === 'notify' ? notifyLoadingHtml() : loadingHtml();
     } else if (view.tab === 'traffic') {
       panel.innerHTML = trafficPanel(data);
+    } else if (view.tab === 'ai') {
+      panel.innerHTML = aiPanel(data);
     } else if (view.tab === 'access') {
       panel.innerHTML = accessPanel(data);
     } else if (view.tab === 'notify') {
@@ -1271,10 +1570,15 @@ export async function renderLogsPage(
           range: view.trafficRange,
           tz: -new Date().getTimezoneOffset(),
         });
+      } else if (tab === 'ai') {
+        data = await api.trafficStats({
+          range: view.aiRange,
+          tz: -new Date().getTimezoneOffset(),
+        });
       } else if (tab === 'access') {
-        // kind=ai 时模型下拉选项取自同窗口的流量统计（stats.ai.models，
-        // 不新增 API）；统计请求失败不影响日志列表本身。90d 超出统计
-        // 范围上限，用 30d 窗口的模型列表近似。
+        // kind=ai 时模型/渠道下拉选项取自同窗口流量统计的 ai.accessChannels
+        // （未过滤来源，保留未记录渠道），不新增 API；统计请求失败不影响
+        // 日志列表本身。90d 超出统计范围上限，用 30d 窗口的选项近似。
         const wantModels = view.accessKind === 'ai';
         const statsRange = view.accessRange === '90d' ? '30d' : view.accessRange;
         const modelKey = `${view.accessKind}|${statsRange}`;
@@ -1284,22 +1588,40 @@ export async function renderLogsPage(
             kind: view.accessKind,
             status: view.accessStatus,
             q: view.accessQ,
-            model: wantModels ? view.accessModel : '',
             stream: wantModels && view.accessStream ? '1' : '',
+            ...(wantModels ? accessComboQuery() : {}),
             page: view.accessPage,
           }),
-          wantModels && view.modelOptionsKey !== modelKey
+          wantModels && view.comboOptionsKey !== modelKey
             ? api
                 .trafficStats({ range: statsRange, tz: -new Date().getTimezoneOffset() })
                 .catch(() => null)
             : Promise.resolve(undefined),
         ]);
         data = logsData;
-        if (statsData?.ai?.models) {
-          view.modelOptions = statsData.ai.models.map((item) => item.model).filter(Boolean);
-          view.modelOptionsKey = modelKey;
+        if (statsData?.ai) {
+          view.comboOptions = [];
+          const seenCombos = new Set();
+          /*
+           * 访问日志必须保留「未记录渠道」筛选，使用独立的未过滤来源；
+           * ai.channels 已按 FR-9 隐藏不可归属分组，不能复用于此处。
+           */
+          const accessChannels = Array.isArray(statsData.ai.accessChannels)
+            ? statsData.ai.accessChannels
+            : (statsData.ai.channels || []);
+          for (const item of accessChannels) {
+            const value = comboValue(item.channelKey, item.model);
+            if (seenCombos.has(value)) continue;
+            seenCombos.add(value);
+            view.comboOptions.push({
+              channelKey: item.channelKey || '',
+              model: item.model || '',
+              channel: item.channel || '未记录渠道',
+            });
+          }
+          view.comboOptionsKey = modelKey;
         } else if (!wantModels) {
-          view.modelOptionsKey = '';
+          view.comboOptionsKey = '';
         }
         view.accessPage = Number(data.page) || 1;
       } else if (tab === 'notify') {
@@ -1368,9 +1690,10 @@ export async function renderLogsPage(
     if (rangeButton) {
       const scope = rangeButton.dataset.scope;
       const range = rangeButton.dataset.range;
-      if (scope !== 'traffic') return;
-      view.trafficRange = range;
-      page.querySelectorAll('[data-scope="traffic"]').forEach((button) => {
+      if (scope === 'traffic') view.trafficRange = range;
+      else if (scope === 'ai') view.aiRange = range;
+      else return;
+      page.querySelectorAll(`[data-scope="${scope}"]`).forEach((button) => {
         const active = button.dataset.range === range;
         button.classList.toggle('active', active);
         button.setAttribute('aria-pressed', String(active));
@@ -1409,6 +1732,19 @@ export async function renderLogsPage(
       return;
     }
 
+    if (event.target.closest('[data-logs-settings]')) {
+      void openLogSettings({
+        onSessionExpired,
+        onSaved: () => {
+          if (view.tab === 'access') {
+            view.keys.access = '';
+            void load(true);
+          }
+        },
+      });
+      return;
+    }
+
     const pageButton = event.target.closest('[data-page-dir]');
     if (pageButton) {
       const tab = pageButton.dataset.pageTab;
@@ -1433,14 +1769,16 @@ export async function renderLogsPage(
       view.accessPage = 1;
     } else if (filter === 'access-kind') {
       view.accessKind = select.value;
-      // 模型/流式筛选只对 AI 网关有意义，切走时重置，避免隐形过滤。
+      // 渠道 · 模型 / 流式筛选只对 AI 网关有意义，切走时重置，避免隐形过滤。
       if (select.value !== 'ai') {
-        view.accessModel = '';
+        view.accessCombo = '';
+        view.accessComboLabel = '';
         view.accessStream = false;
       }
       view.accessPage = 1;
-    } else if (filter === 'access-model') {
-      view.accessModel = select.value;
+    } else if (filter === 'access-combo') {
+      view.accessCombo = select.value;
+      view.accessComboLabel = select.selectedOptions?.[0]?.textContent || '';
       view.accessPage = 1;
     } else if (filter === 'access-stream') {
       view.accessStream = Boolean(select.checked);
@@ -1448,6 +1786,12 @@ export async function renderLogsPage(
     } else if (filter === 'access-status') {
       view.accessStatus = select.value;
       view.accessPage = 1;
+    } else if (filter === 'ai-combo') {
+      // AI 消耗的筛选只作用于已加载的窗口数据，不重新请求统计接口。
+      view.aiCombo = select.value;
+      view.aiComboLabel = select.selectedOptions?.[0]?.textContent || '';
+      paintPanel();
+      return;
     } else if (filter === 'audit-range') {
       view.auditRange = select.value;
       view.auditPage = 1;

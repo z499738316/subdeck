@@ -1,11 +1,19 @@
 import { HttpError } from './errors.js';
 import {
   db,
+  deleteSubscriptionAccessToken,
   deleteSubscriptionState,
+  getSubscriptionAccessToken,
   listSubscriptionStates,
+  renameSubscriptionAccessToken,
   renameSubscriptionState,
+  setSubscriptionAccessToken,
   setSubscriptionEnabled as persistSubscriptionEnabled,
 } from './db.js';
+import { maskSecret } from './crypto.js';
+
+export const SUBSCRIPTION_ACCESS_TOKEN_MIN = 6;
+export const SUBSCRIPTION_ACCESS_TOKEN_MAX = 128;
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅引擎连接                                                    */
@@ -302,18 +310,109 @@ function hiddenSubscriptionLinks() {
       ? config.subscriptions.map(String)
       : [];
     if (names.length !== 1) continue;
+    const token = row.access_token || '';
     links.set(names[0], {
       id: Number(row.id),
       kind: 'substore',
       name: row.name,
       slug: row.slug,
-      accessToken: row.access_token || '',
+      // 读取接口只暴露状态与掩码，绝不返回明文 token。
+      hasAccessToken: Boolean(token),
+      accessTokenMask: maskSecret(token),
       enabled: Boolean(row.enabled),
       hidden: true,
       publicPath: `/sub/${row.slug}.yaml`,
     });
   }
   return links;
+}
+
+/**
+ * 解析订阅当前生效的访问密钥：优先使用 1.26.0 加密表；
+ * 兼容旧隐藏聚合上可能已设置的 access_token。
+ * 仅供服务端鉴权/复制接口使用，不得直接透传给前端。
+ */
+function resolveSubscriptionAccessToken(name) {
+  const key = String(name);
+  const stored = getSubscriptionAccessToken(key);
+  if (stored) return stored;
+  const rows = db
+    .prepare(
+      `SELECT config, access_token FROM aggregates
+        WHERE kind = 'substore' AND hidden = 1 AND access_token IS NOT NULL AND access_token != ''`
+    )
+    .all();
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+    if (names.length === 1 && String(names[0]) === key) return row.access_token || '';
+  }
+  return '';
+}
+
+export function subscriptionAccessInfo(name) {
+  const token = resolveSubscriptionAccessToken(name);
+  return {
+    hasAccessToken: Boolean(token),
+    accessTokenMask: maskSecret(token),
+  };
+}
+
+/** 供复制链接接口在服务端拼一次完整链接；绝不写日志或响应缓存。 */
+export function subscriptionAccessTokenForLink(name) {
+  return resolveSubscriptionAccessToken(name);
+}
+
+export function findHiddenSubscriptionLink(name) {
+  return hiddenSubscriptionLinks().get(String(name)) || null;
+}
+
+/** 把订阅密钥镜像到已存在的隐藏聚合，公开 /sub 路由沿用现有 access_token 校验。 */
+export function syncHiddenLinkAccessToken(name, token) {
+  const target = String(name);
+  const rows = db
+    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
+    .all();
+  const update = db.prepare(
+    'UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?'
+  );
+  for (const row of rows) {
+    let config;
+    try {
+      config = JSON.parse(row.config || '{}');
+    } catch {
+      continue;
+    }
+    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+    if (names.length !== 1 || String(names[0]) !== target) continue;
+    update.run(token || null, new Date().toISOString(), row.id);
+  }
+}
+
+function readAccessTokenChange(input = {}) {
+  if (input.clearAccessToken) return { clear: true };
+  if (input.accessToken === undefined || input.accessToken === null) return null;
+  const token = String(input.accessToken).trim();
+  if (!token) return null;
+  if (token.length < SUBSCRIPTION_ACCESS_TOKEN_MIN || token.length > SUBSCRIPTION_ACCESS_TOKEN_MAX) {
+    throw new HttpError(
+      400,
+      `访问密钥需为 ${SUBSCRIPTION_ACCESS_TOKEN_MIN}–${SUBSCRIPTION_ACCESS_TOKEN_MAX} 个字符`
+    );
+  }
+  return { token };
+}
+
+function applyAccessTokenChange(name, change) {
+  if (!change) return;
+  const token = change.clear ? '' : change.token || '';
+  setSubscriptionAccessToken(name, token);
+  syncHiddenLinkAccessToken(name, token);
 }
 
 function updateHiddenLinkSubscriptionName(oldName, newName) {
@@ -377,6 +476,7 @@ export async function listSubscriptions() {
         tag: Array.isArray(item?.tag) ? item.tag.map(String) : [],
         enabled: states.get(name) !== false,
         link: links.get(name) || null,
+        ...subscriptionAccessInfo(name),
       };
     })
     .filter((item) => item.name)
@@ -409,6 +509,7 @@ export async function listSubscriptionSummaries() {
         processCount: Array.isArray(item?.process) ? item.process.length : 0,
         enabled: states.get(name) !== false,
         link: links.get(name) || null,
+        ...subscriptionAccessInfo(name),
       };
     })
     .filter((item) => item.name)
@@ -453,11 +554,16 @@ export async function getSubscription(name) {
   const data = parseList(await request('/api/subs'), '订阅');
   const found = data.find((item) => String(item?.name || '').trim() === key);
   if (!found) throw new HttpError(404, `订阅「${key}」不存在`);
-  return found;
+  return {
+    ...found,
+    link: hiddenSubscriptionLinks().get(key) || null,
+    ...subscriptionAccessInfo(key),
+  };
 }
 
 export async function createSubscription(input) {
   const body = normalizeSubscriptionInput(input, { create: true });
+  const accessChange = readAccessTokenChange(input);
   // 上游对同名写入是覆盖语义，这里显式拒绝，避免误改已有订阅。
   if ((await subscriptionNames()).has(body.name)) {
     throw new HttpError(409, `订阅「${body.name}」已存在`);
@@ -467,12 +573,18 @@ export async function createSubscription(input) {
     { method: 'POST', body },
     '订阅'
   );
-  return data && typeof data === 'object' ? data : body;
+  // 链接尚未创建时只保存密钥，不主动创建隐藏聚合。
+  applyAccessTokenChange(body.name, accessChange);
+  return {
+    ...(data && typeof data === 'object' ? data : body),
+    ...subscriptionAccessInfo(body.name),
+  };
 }
 
 export async function updateSubscription(name, input) {
   const key = readName(name, '订阅名称');
   const body = normalizeSubscriptionInput(input);
+  const accessChange = readAccessTokenChange(input);
   // 上游允许改名为已有名称并产生重复记录，这里显式拦截。
   if (body.name && body.name !== key && (await subscriptionNames()).has(body.name)) {
     throw new HttpError(409, `订阅「${body.name}」已存在`);
@@ -482,17 +594,28 @@ export async function updateSubscription(name, input) {
     { method: 'PATCH', body },
     '订阅'
   );
-  if (body.name && body.name !== key) {
-    renameSubscriptionState(key, body.name);
-    updateHiddenLinkSubscriptionName(key, body.name);
+  const nextName =
+    (data && typeof data === 'object' && String(data.name || '').trim()) ||
+    body.name ||
+    key;
+  if (nextName !== key) {
+    renameSubscriptionState(key, nextName);
+    renameSubscriptionAccessToken(key, nextName);
+    updateHiddenLinkSubscriptionName(key, nextName);
   }
-  return data && typeof data === 'object' ? data : body;
+  applyAccessTokenChange(nextName, accessChange);
+  return {
+    ...(data && typeof data === 'object' ? data : body),
+    link: hiddenSubscriptionLinks().get(nextName) || null,
+    ...subscriptionAccessInfo(nextName),
+  };
 }
 
 export async function deleteSubscription(name) {
   const key = readName(name, '订阅名称');
   await requestJson(`/api/sub/${encodeURIComponent(key)}`, { method: 'DELETE' }, '订阅');
   deleteSubscriptionState(key);
+  deleteSubscriptionAccessToken(key);
   await deleteHiddenLinkAggregates(key);
 }
 

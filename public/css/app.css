@@ -10649,3 +10649,727 @@ small.form-error {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 首页头部压缩（1.26.0）：宽屏保持原样，窄屏收起说明，操作区可换行。 */
+.resource-page-head {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.resource-page-head .page-title {
+  min-width: 0;
+}
+
+.page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-title-row h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-desc-toggle {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.page-desc-toggle:hover,
+.page-desc-toggle:focus-visible {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.resource-page-head .page-desc {
+  overflow-wrap: anywhere;
+}
+
+#list-actions {
+  margin-left: auto;
+}
+
+@media (max-width: 1100px) {
+  /* 721–1100 必须保持标题与主操作同一行：不允许换行，标题让位给操作区。
+     901–1100 原本就同排；721–900 曾被旧规则 .page-actions{width:100%} 撑满整行，
+     导致操作区掉到第二行、头部高度 91.2px。这里显式复位宽度。 */
+  .resource-page-head {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .resource-page-head .page-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .resource-page-head .page-title-row {
+    flex-wrap: wrap;
+  }
+
+  .resource-page-head .page-desc-toggle {
+    display: inline-flex;
+  }
+
+  .resource-page-head .page-desc {
+    display: none;
+    margin-top: 8px;
+    margin-bottom: 16px;
+    max-width: 720px;
+  }
+
+  .resource-page-head.is-desc-open .page-desc {
+    display: block;
+  }
+
+  .resource-page-head #list-actions {
+    flex: none;
+    width: auto;
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .resource-page-head {
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .resource-page-head .page-title {
+    flex: none;
+    width: 100%;
+  }
+
+  .resource-page-head .page-title-row h1 {
+    font-size: 22px;
+  }
+
+  .resource-page-head .page-desc-toggle {
+    min-width: 40px;
+    height: 40px;
+    padding: 0 12px;
+  }
+
+  .resource-page-head .page-desc {
+    margin-bottom: 14px;
+  }
+
+  .resource-page-head #list-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .resource-page-head #list-actions .btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 订阅访问密钥 / Webhook 签名 / 一次性链接                             */
+/* ------------------------------------------------------------------ */
+
+.subkey-block {
+  margin: 14px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+
+.subkey-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.subkey-head .status-pill {
+  flex: none;
+  font-weight: 500;
+}
+
+.subkey-block .switch-row {
+  margin-bottom: 10px;
+}
+
+.subkey-block .field {
+  margin-bottom: 8px;
+}
+
+.secret-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.secret-input-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.secret-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.subkey-block > small,
+.signing-block > small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.signing-help {
+  margin-top: 6px;
+}
+
+.signing-help > summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.signing-help p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.signing-help code {
+  font-family: var(--mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.one-time-link {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 4px 6px;
+}
+
+.one-time-link .form-note {
+  margin: 0;
+}
+
+.one-time-link .secret-input-row input {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.one-time-link .secret-actions {
+  margin-top: 0;
+}
+
+.input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-suffix > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.input-suffix > span {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .subkey-block {
+    padding: 12px;
+  }
+
+  .subkey-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .secret-actions .btn,
+  .secret-actions .link-btn,
+  .one-time-link .btn {
+    min-height: 40px;
+  }
+
+  .one-time-link .secret-actions {
+    width: 100%;
+  }
+
+  .one-time-link .secret-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置页两列布局与迁移提示                                             */
+/* ------------------------------------------------------------------ */
+
+.settings-migration-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.settings-migration-copy {
+  min-width: 0;
+}
+
+.settings-migration-copy strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.settings-migration-copy p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-migration-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.settings-migration-links a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.settings-migration-links a:hover,
+.settings-migration-links a:focus-visible {
+  text-decoration: underline;
+}
+
+.settings-migration-note .icon-btn {
+  flex: none;
+}
+
+.settings-columns {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.settings-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.settings-page .panel {
+  flex: 0 0 auto;
+}
+
+.settings-page .panel-body {
+  flex: 0 0 auto;
+}
+
+.settings-page .panel-actions {
+  margin-top: 14px;
+}
+
+.notify-channels-wide {
+  margin-top: 16px;
+}
+
+@media (max-width: 1100px) {
+  .settings-page .form-grid,
+  .settings-page .form-grid.three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .settings-columns {
+    display: block;
+  }
+
+  .settings-col {
+    gap: 12px;
+  }
+
+  .settings-col + .settings-col {
+    margin-top: 12px;
+  }
+
+  .settings-migration-note {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .settings-migration-links {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .settings-migration-note .icon-btn {
+    margin-left: auto;
+  }
+
+  .notify-channels-wide {
+    margin-top: 12px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* AI 消耗标签                                                         */
+/* ------------------------------------------------------------------ */
+
+.ai-stats {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.ai-channel {
+  overflow-wrap: anywhere;
+}
+
+.ai-channel-missing {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.ai-groups-table td:first-child {
+  min-width: 120px;
+}
+
+.ai-groups-hint {
+  margin: 10px 0 0;
+}
+
+.ai-combo-filters {
+  margin: 0 0 12px;
+}
+
+@media (max-width: 1100px) {
+  .ai-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .ai-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ai-stats .logs-stat:nth-child(2) {
+    grid-column: span 2;
+  }
+
+  .ai-combo-filters .logs-filter {
+    width: 100%;
+  }
+}
+
+@media (max-width: 390px) {
+  .ai-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ai-stats .logs-stat:nth-child(2) {
+    grid-column: span 2;
+  }
+}
+
+/* ------------------------------ AI 模型计费（1.26.0） ---------------------- */
+
+.ai-pricing-panel {
+  grid-column: 1 / -1;
+}
+
+.billing-error {
+  margin: 0;
+}
+
+.billing-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.billing-state::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.billing-state.success {
+  color: var(--success);
+}
+
+.billing-state.danger {
+  color: var(--danger);
+}
+
+.billing-state.off,
+.billing-state.muted {
+  color: var(--muted);
+}
+
+.billing-hint {
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.billing-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.billing-fields.disabled {
+  opacity: 0.78;
+}
+
+.billing-price-heading {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.billing-price-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.billing-price-grid input,
+.billing-multiplier-field input {
+  height: 38px;
+}
+
+.billing-multiplier-field {
+  max-width: 240px;
+}
+
+.billing-field-error {
+  margin-top: 2px;
+}
+
+.ai-pricing-badge {
+  color: var(--muted);
+  font-size: inherit;
+}
+
+/* ------------------------------ AI 消耗预估费用 --------------------------- */
+
+.ai-cost-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.ai-cost-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.ai-cost-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ai-cost-value {
+  color: var(--text);
+  font-size: clamp(20px, 2.2vw, 28px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.ai-cost-card[data-pricing-state="unconfigured"] .ai-cost-value {
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.ai-cost-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+}
+
+.ai-cost-meta small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ai-cost-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ai-groups-table {
+  min-width: 880px;
+}
+
+.ai-groups-table th:nth-child(1),
+.ai-groups-table td:nth-child(1) {
+  min-width: 120px;
+}
+
+.ai-groups-table th:nth-child(2),
+.ai-groups-table td:nth-child(2) {
+  min-width: 110px;
+}
+
+.ai-groups-table th:nth-child(3),
+.ai-groups-table td:nth-child(3) {
+  min-width: 64px;
+}
+
+.ai-groups-table th:nth-child(4),
+.ai-groups-table td:nth-child(4),
+.ai-groups-table th:nth-child(5),
+.ai-groups-table td:nth-child(5) {
+  min-width: 84px;
+}
+
+.ai-groups-table th:nth-child(6),
+.ai-groups-table td:nth-child(6) {
+  min-width: 96px;
+}
+
+.ai-groups-table th:nth-child(7),
+.ai-groups-table td:nth-child(7) {
+  min-width: 56px;
+}
+
+.ai-groups-table th:nth-child(8),
+.ai-groups-table td:nth-child(8) {
+  min-width: 76px;
+}
+
+.ai-groups-table th:nth-child(9),
+.ai-groups-table td:nth-child(9) {
+  min-width: 64px;
+}
+
+.ai-groups-hidden-note {
+  margin: 6px 0 0;
+}
+
+.ai-groups-empty {
+  padding: 18px 12px;
+  text-align: center;
+}
+
+.ai-groups-empty p {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ai-groups-empty small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 1100px) {
+  .billing-price-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .billing-price-grid input,
+  .billing-multiplier-field input {
+    height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .billing-price-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .billing-multiplier-field {
+    max-width: none;
+  }
+
+  .ai-cost-meta {
+    text-align: left;
+  }
+
+  .ai-groups-table {
+    min-width: 0;
+  }
+}

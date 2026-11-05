@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { formatTestFailureMessage } from './notification-test-feedback.js';
 import {
   confirmDialog,
   escapeHtml,
@@ -29,6 +30,9 @@ const EVENT_LABELS = {
   test: '测试',
 };
 const FEISHU_URL_RE = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[^\s/]+$/;
+const RESERVED_SIGNATURE_HEADERS = new Set(['x-subdeck-signature', 'x-subdeck-timestamp']);
+const SIGNING_SECRET_MIN = 16;
+const SIGNING_SECRET_MAX = 256;
 
 let active = null;
 
@@ -66,51 +70,11 @@ function createController(root, context) {
   const sectionHtml = () => `
     <section class="settings-section notify-section" id="settings-notify">
       <div class="settings-section-head">
-        <h2>通知与体检</h2>
-        <p>订阅体检频率与阈值、书源体检、通知渠道。发送记录已移至『统计与日志 → 通知记录』。</p>
+        <h2>通知</h2>
+        <p>通知渠道与去重策略。发送记录已移至『统计与日志 → 通知记录』。</p>
       </div>
-      <div class="settings-grid">
-        <section class="panel">
-          <div class="panel-head">
-            <div class="panel-icon">${icon('shield', 18)}</div>
-            <div class="panel-heading">
-              <h2>订阅体检</h2>
-              <p>自动体检只检查启用中的远程订阅；本地内容不参与。</p>
-            </div>
-          </div>
-          <form class="panel-body" id="check-settings-form">
-            <label class="switch-row">
-              <input type="checkbox" id="check-auto" ${settings.autoEnabled !== false ? 'checked' : ''}>
-              <span>自动体检</span>
-            </label>
-            <label class="field">
-              <span>体检间隔</span>
-              <select id="check-interval" ${settings.autoEnabled === false ? 'disabled' : ''}>
-                ${[6, 12, 24]
-                  .map((hours) => `<option value="${hours}" ${Number(settings.intervalHours) === hours ? 'selected' : ''}>每 ${hours} 小时</option>`)
-                  .join('')}
-              </select>
-              <small>最短 6 小时；服务启动后至少延迟 60 秒开始。</small>
-            </label>
-            <div class="form-grid">
-              <label class="field">
-                <span>流量提醒阈值</span>
-                <input id="check-flow-threshold" type="number" min="50" max="95" step="1" value="${escapeHtml(settings.flowThreshold ?? 80)}">
-                <small>已用 ≥ 该百分比（50–95）。</small>
-              </label>
-              <label class="field">
-                <span>到期提醒阈值</span>
-                <input id="check-expire-days" type="number" min="1" max="30" step="1" value="${escapeHtml(settings.expireDays ?? 7)}">
-                <small>剩余 ≤ 该天数（1–30），已到期视为命中。</small>
-              </label>
-            </div>
-            <p class="form-note" id="check-settings-note"></p>
-            <div class="panel-actions">
-              <button type="submit" class="btn primary">${icon('save', 15)}保存体检设置</button>
-            </div>
-          </form>
-        </section>
-
+      <div class="settings-columns">
+        <div class="settings-col">
         <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('send', 18)}</div>
@@ -139,67 +103,44 @@ function createController(root, context) {
             </div>
           </form>
         </section>
+        </div>
 
-        <section class="panel wide" id="settings-book-checks">
+        <div class="settings-col">
+        <section class="panel">
           <div class="panel-head">
-            <div class="panel-icon">${icon('shield', 18)}</div>
+            <div class="panel-icon">${icon('scroll', 18)}</div>
             <div class="panel-heading">
-              <h2>书源体检</h2>
-              <p>只对启用中的书源合集做网络可达性探测，不执行书源 JS，不修改任何书源。</p>
+              <h2>通知记录</h2>
+              <p>最近的发送结果，只读；不在设置页编辑。</p>
             </div>
-          </div>
-          <div class="panel-body check-settings-body">
-            <form id="book-check-settings-form" class="check-settings-form">
-              <label class="switch-row">
-                <input type="checkbox" id="book-check-auto" ${settings.bookSourceCheckAutoEnabled === true ? 'checked' : ''}>
-                <span>自动体检</span>
-              </label>
-              <label class="field">
-                <span>体检间隔</span>
-                <select id="book-check-interval" ${settings.bookSourceCheckAutoEnabled === true ? '' : 'disabled'}>
-                  ${[24, 72, 168]
-                    .map(
-                      (hours) =>
-                        `<option value="${hours}" ${Number(settings.bookSourceCheckIntervalHours || 24) === hours ? 'selected' : ''}>每 ${hours} 小时</option>`
-                    )
-                    .join('')}
-                </select>
-                <small>开启后服务启动至少 60 秒后开始；每轮最多 200 条，最久未检查优先；有批次运行则跳过本轮；不占用手动限频。</small>
-              </label>
-              <p class="form-note" id="book-check-settings-note"></p>
-              <div class="panel-actions">
-                <button type="submit" class="btn primary">${icon('save', 15)}保存书源体检设置</button>
-                <button type="button" class="btn ghost" data-open-book-checks>${icon('book', 15)}打开书源体检看板</button>
-              </div>
-              <p class="check-muted">通知：一个批次正常完成且有明确结论 ≥5 条、疑似失效 ≥30% 时派发「书源大面积失效」；同一事件 24 小时最多一次，每渠道再按去重窗口限制。已有渠道不会自动订阅。</p>
-            </form>
-            <div class="advanced-box check-settings-fixed">
-              <p><strong>固定限制</strong></p>
-              <p>单次 200 条 / 800 请求；并发 4；同域 1 次/秒；单请求 10 秒；单书源 30 秒；批次 5 分钟。</p>
-              <p>手动批次 5 分钟一次；单条复检 5 分钟一次；页面可随时取消。</p>
-              <p>大面积失效：有明确结论 ≥5 且疑似 ≥30%。</p>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel wide">
-          <div class="panel-head">
-            <div class="panel-icon">${icon('send', 18)}</div>
-            <div class="panel-heading">
-              <h2>通知渠道</h2>
-              <p>飞书群机器人 / PushPlus / Webhook，最多 10 个；密钥只显示掩码。</p>
-            </div>
-            <button type="button" class="btn small ghost" data-channel-add>${icon('plus', 14)}新增渠道</button>
           </div>
           <div class="panel-body">
-            <div class="channel-panel-toolbar">
-              <span class="field-hint" data-channel-count>已配置 0/10 个渠道</span>
-              <button type="button" class="link-btn channel-records-link" data-open-deliveries>查看通知记录 →</button>
+            <p class="field-hint">已移到「统计与日志 → 通知记录」，可按事件、渠道和结果查看。</p>
+            <div class="panel-actions">
+              <button type="button" class="btn ghost small" data-open-deliveries>查看通知记录 →</button>
             </div>
-            <div id="channel-list" aria-live="polite"></div>
           </div>
         </section>
+        </div>
       </div>
+
+      <section class="panel notify-channels-wide">
+        <div class="panel-head">
+          <div class="panel-icon">${icon('send', 18)}</div>
+          <div class="panel-heading">
+            <h2>通知渠道</h2>
+            <p>飞书群机器人 / PushPlus / Webhook，最多 10 个；密钥只显示掩码。</p>
+          </div>
+          <button type="button" class="btn small ghost" data-channel-add>${icon('plus', 14)}新增渠道</button>
+        </div>
+        <div class="panel-body">
+          <div class="channel-panel-toolbar">
+            <span class="field-hint" data-channel-count>已配置 0/10 个渠道</span>
+            <button type="button" class="link-btn channel-records-link" data-open-deliveries>查看通知记录 →</button>
+          </div>
+          <div id="channel-list" aria-live="polite"></div>
+        </div>
+      </section>
     </section>`;
 
   const renderSection = () => {
@@ -260,6 +201,7 @@ function createController(root, context) {
                 <div class="check-channel-title">
                   <strong class="check-channel-name">${escapeHtml(channel.name)}</strong>
                   <span class="mini-badge${legacy ? ' warn-badge legacy-badge' : ''}">${escapeHtml(typeLabel)}</span>
+                  ${channel.meta?.hasSigningSecret ? '<span class="mini-badge">已启用签名</span>' : ''}
                   ${legacy ? `<span class="check-muted">原类型 ${escapeHtml(channel.type)}</span>` : ''}
                   <span class="status-pill ${channel.enabled ? 'on' : ''}">${channel.enabled ? '已启用' : '已停用'}</span>
                   ${!available && !legacy ? '<span class="mini-badge warn-badge">配置不可用</span>' : ''}
@@ -319,44 +261,6 @@ function createController(root, context) {
     }
   };
 
-  const saveCheckSettings = async () => {
-    const note = root.querySelector('#check-settings-note');
-    const auto = root.querySelector('#check-auto').checked;
-    const interval = Number(root.querySelector('#check-interval').value);
-    const flow = Number(root.querySelector('#check-flow-threshold').value);
-    const expire = Number(root.querySelector('#check-expire-days').value);
-    note.className = 'form-note';
-    if (!Number.isInteger(flow) || flow < 50 || flow > 95) {
-      note.className = 'form-note error-text';
-      note.textContent = '流量提醒阈值必须是 50-95 的整数';
-      return;
-    }
-    if (!Number.isInteger(expire) || expire < 1 || expire > 30) {
-      note.className = 'form-note error-text';
-      note.textContent = '到期提醒阈值必须是 1-30 的整数';
-      return;
-    }
-    note.textContent = '正在保存…';
-    try {
-      const saved = await api.saveSettings({
-        checkAutoEnabled: auto,
-        checkIntervalHours: interval,
-        checkFlowThreshold: flow,
-        checkExpireDays: expire,
-      });
-      if (destroyed) return;
-      settings = { ...settings, ...saved.settings };
-      context.onSettingsSaved?.(saved.settings);
-      note.className = 'form-note success-text';
-      note.textContent = '体检设置已保存';
-      toast('体检设置已保存', 'success');
-    } catch (err) {
-      if (onSessionExpired(err)) return;
-      note.className = 'form-note error-text';
-      note.textContent = err.message || '保存失败';
-    }
-  };
-
   const savePolicySettings = async () => {
     const note = root.querySelector('#notify-policy-note');
     const dedupe = Number(root.querySelector('#notify-dedupe').value);
@@ -375,35 +279,6 @@ function createController(root, context) {
       note.className = 'form-note success-text';
       note.textContent = '通知设置已保存';
       toast('通知设置已保存', 'success');
-    } catch (err) {
-      if (onSessionExpired(err)) return;
-      note.className = 'form-note error-text';
-      note.textContent = err.message || '保存失败';
-    }
-  };
-
-  const saveBookCheckSettings = async () => {
-    const note = root.querySelector('#book-check-settings-note');
-    const auto = root.querySelector('#book-check-auto').checked;
-    const interval = Number(root.querySelector('#book-check-interval').value);
-    note.className = 'form-note';
-    if (![24, 72, 168].includes(interval)) {
-      note.className = 'form-note error-text';
-      note.textContent = '体检间隔只能是 24、72 或 168 小时';
-      return;
-    }
-    note.textContent = '正在保存…';
-    try {
-      const saved = await api.saveSettings({
-        bookSourceCheckAutoEnabled: auto,
-        bookSourceCheckIntervalHours: interval,
-      });
-      if (destroyed) return;
-      settings = { ...settings, ...saved.settings };
-      context.onSettingsSaved?.(saved.settings);
-      note.className = 'form-note success-text';
-      note.textContent = '书源体检设置已保存';
-      toast('书源体检设置已保存', 'success');
     } catch (err) {
       if (onSessionExpired(err)) return;
       note.className = 'form-note error-text';
@@ -460,6 +335,7 @@ function createController(root, context) {
     }
     if (type === 'webhook') {
       const saved = channel?.type === 'webhook' && channel.configAvailable;
+      const hasSigningSecret = Boolean(saved && channel?.meta?.hasSigningSecret);
       return `
         <label class="field">
           <span>Webhook URL *</span>
@@ -482,11 +358,40 @@ function createController(root, context) {
             <small data-secret-note="headerValue">${saved && channel.hasSecret ? '留空保持不变；点击右侧按钮可清除。' : '可选，值会加密保存。'}</small>
           </label>
         </div>
+        <div class="subkey-block signing-block">
+          <div class="subkey-head">
+            <span>签名（可选）</span>
+            <span class="status-pill ${hasSigningSecret ? 'on' : ''}" data-signing-state>${hasSigningSecret ? '已启用签名' : '未启用签名'}</span>
+          </div>
+          <label class="field">
+            <span>签名密钥</span>
+            <div class="secret-input-row input-with-btn">
+              <input id="channel-signing-secret" type="password" placeholder="${escapeHtml(hasSigningSecret ? '已保存 ****，留空保持不变' : '16–256 个字符，留空表示不签名')}" autocomplete="new-password" spellcheck="false">
+              <button type="button" class="icon-btn" data-toggle-secret="channel-signing-secret" aria-label="显示或隐藏签名密钥">${icon('eye', 15)}</button>
+            </div>
+            ${fieldError('signingSecret')}
+          </label>
+          <div class="secret-actions">
+            <button type="button" class="btn ghost small" data-generate-signing>${icon('key', 14)}随机生成</button>
+            ${hasSigningSecret ? `<button type="button" class="link-btn" data-clear-signing>清除签名密钥</button>` : ''}
+          </div>
+          <small data-signing-note>16–256 个字符；加密保存，只显示掩码。留空且不点击清除时保持原值。</small>
+          <details class="signing-help">
+            <summary>接收方如何验签</summary>
+            <pre>头：X-SubDeck-Signature: sha256=&lt;64 位小写 hex&gt;
+X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
+签名串：&lt;X-SubDeck-Timestamp 十进制值&gt; + "." + 实际发送的原始 body 字节
+算法：HMAC-SHA256，输出小写 hex（64 字符）
+校验：用收到的 Timestamp 与原始 body 复算；建议 5 分钟窗口防重放
+注意：不要重新序列化、排序字段或压缩空白</pre>
+          </details>
+        </div>
         <label class="switch-row">
           <input type="checkbox" id="channel-allow-private" ${channel?.type === 'webhook' && channel.allowPrivate ? 'checked' : ''}>
           <span>允许内网/本机（高风险）</span>
         </label>
-        <p class="form-note check-risk-note">开启后该渠道可访问本机、RFC1918 内网、link-local 等地址；请确认目标地址可信。每次重定向仍会重新校验。</p>`;
+        <p class="form-note check-risk-note">飞书与 PushPlus 行为不变；签名仅通用 Webhook 支持。白名单和关键词由接收方或平台配置，Sub-Deck 不提供。</p>
+        <p class="form-note check-risk-note">开启内网后该渠道可访问本机、RFC1918 内网、link-local 等地址；请确认目标地址可信。每次重定向仍会重新校验。</p>`;
     }
     return '<p class="field-hint">请选择新类型后填写连接信息</p>';
   };
@@ -497,6 +402,7 @@ function createController(root, context) {
     let clearUrl = false;
     let clearToken = false;
     let clearHeaderValue = false;
+    let clearSigningSecret = false;
     let saving = false;
     let testing = false;
 
@@ -574,6 +480,7 @@ function createController(root, context) {
       title: editing ? '编辑通知渠道' : '新增通知渠道',
       subtitle: editing ? '密钥字段留空表示保持已保存值。' : '保存后可在事件命中时收到提醒。',
       width: 640,
+      trapFocus: true,
       bodyHtml,
       footerHtml: `<button type="button" class="btn ghost" data-modal-cancel>取消</button><button type="button" class="btn primary" data-channel-save>保存</button>`,
       onClose: () => {
@@ -607,6 +514,7 @@ function createController(root, context) {
       if (field === 'token') return modal.bodyEl.querySelector('#channel-token');
       if (field === 'headerValue') return modal.bodyEl.querySelector('#channel-header-value');
       if (field === 'headerName') return modal.bodyEl.querySelector('#channel-header-name');
+      if (field === 'signingSecret') return modal.bodyEl.querySelector('#channel-signing-secret');
       if (field === 'type') return null;
       return modal.bodyEl.querySelector(`#channel-${field}`);
     };
@@ -641,6 +549,16 @@ function createController(root, context) {
       if (tokenNote && clearToken) tokenNote.textContent = '保存后将清除已保存的 Token。重新输入可取消清除。';
       const headerNote = modal.bodyEl.querySelector('[data-secret-note="headerValue"]');
       if (headerNote && clearHeaderValue) headerNote.textContent = '保存后将清除已保存的鉴权头值。重新输入可取消清除。';
+      const signingState = modal.bodyEl.querySelector('[data-signing-state]');
+      if (signingState) {
+        const hasSaved = Boolean(editing && channel?.meta?.hasSigningSecret);
+        signingState.textContent = clearSigningSecret
+          ? '保存后清除'
+          : hasSaved
+            ? '已启用签名'
+            : '未启用签名';
+        signingState.classList.toggle('on', hasSaved && !clearSigningSecret);
+      }
     };
 
     const renderFields = () => {
@@ -654,6 +572,7 @@ function createController(root, context) {
       clearUrl = false;
       clearToken = false;
       clearHeaderValue = false;
+      clearSigningSecret = false;
       modal.bodyEl.querySelectorAll('[data-channel-type]').forEach((button) => {
         const selected = button.dataset.channelType === type;
         button.classList.toggle('active', selected);
@@ -693,6 +612,11 @@ function createController(root, context) {
         const headerValue = modal.bodyEl.querySelector('#channel-header-value')?.value.trim();
         if (headerValue) payload.headerValue = headerValue;
         if (clearHeaderValue) payload.clearHeaderValue = true;
+        const signingSecret = modal.bodyEl
+          .querySelector('#channel-signing-secret')
+          ?.value.trim();
+        if (signingSecret) payload.signingSecret = signingSecret;
+        if (clearSigningSecret) payload.clearSigningSecret = true;
       }
       return payload;
     };
@@ -733,6 +657,26 @@ function createController(root, context) {
         ) {
           errors.push({ field: 'headerValue', message: '请填写鉴权头值，或清空鉴权头名称' });
         }
+        if (
+          payload.headerName &&
+          RESERVED_SIGNATURE_HEADERS.has(payload.headerName.toLowerCase())
+        ) {
+          errors.push({
+            field: 'headerName',
+            message:
+              '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp（不区分大小写）',
+          });
+        }
+        if (
+          payload.signingSecret &&
+          (payload.signingSecret.length < SIGNING_SECRET_MIN ||
+            payload.signingSecret.length > SIGNING_SECRET_MAX)
+        ) {
+          errors.push({
+            field: 'signingSecret',
+            message: `签名密钥需为 ${SIGNING_SECRET_MIN}–${SIGNING_SECRET_MAX} 个字符`,
+          });
+        }
       }
       return errors;
     };
@@ -749,6 +693,7 @@ function createController(root, context) {
         if (message.includes('名称')) mapped.push({ field: 'name', message });
         else if (message.includes('类型')) mapped.push({ field: 'type', message });
         else if (message.includes('Token') || message.includes('token')) mapped.push({ field: 'token', message });
+        else if (message.includes('签名')) mapped.push({ field: 'signingSecret', message });
         else if (message.includes('鉴权头')) mapped.push({ field: 'headerName', message });
         else if (message.includes('Webhook') || message.includes('地址') || message.includes('URL')) mapped.push({ field: 'url', message });
       }
@@ -767,6 +712,15 @@ function createController(root, context) {
         paintErrors(errors);
         return;
       }
+      const hasSigningSecret =
+        type === 'webhook' &&
+        (Boolean(payload.signingSecret) ||
+          Boolean(
+            editing &&
+              channel?.type === 'webhook' &&
+              channel?.meta?.hasSigningSecret &&
+              !clearSigningSecret
+          ));
       testing = true;
       clearErrors();
       testStatus.className = 'check-test-status';
@@ -781,7 +735,10 @@ function createController(root, context) {
           toast(result.message, 'success');
         } else {
           testStatus.className = 'check-test-status error-text';
-          testStatus.textContent = result.message;
+          testStatus.textContent = formatTestFailureMessage(result, {
+            type,
+            hasSigningSecret,
+          });
           toast('测试通知发送失败', 'error');
         }
       } catch (err) {
@@ -830,6 +787,56 @@ function createController(root, context) {
       button.addEventListener('click', () => setType(button.dataset.channelType));
     });
     modal.bodyEl.addEventListener('click', async (event) => {
+      const generateSigning = event.target.closest('[data-generate-signing]');
+      if (generateSigning) {
+        const input = modal.bodyEl.querySelector('#channel-signing-secret');
+        if (!input) return;
+        const bytes = new Uint8Array(24);
+        crypto.getRandomValues(bytes);
+        const secret = btoa(String.fromCharCode(...bytes))
+          .replace(/\+/g, '-')
+          .replace(/\//g, '_')
+          .replace(/=+$/, '');
+        input.value = secret;
+        input.type = 'text';
+        clearSigningSecret = false;
+        paintSecretState();
+        const state = modal.bodyEl.querySelector('[data-signing-state]');
+        if (state) state.textContent = '待保存';
+        const note = modal.bodyEl.querySelector('[data-signing-note]');
+        if (note) note.textContent = '已生成 32 位随机密钥；保存后加密存储，只显示掩码。';
+        return;
+      }
+      const toggleSecret = event.target.closest('[data-toggle-secret]');
+      if (toggleSecret) {
+        const input = modal.bodyEl.querySelector(`#${toggleSecret.dataset.toggleSecret}`);
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggleSecret.setAttribute('aria-label', show ? '隐藏签名密钥' : '显示签名密钥');
+        toggleSecret.innerHTML = icon(show ? 'eyeOff' : 'eye', 15);
+        return;
+      }
+      const clearSigning = event.target.closest('[data-clear-signing]');
+      if (clearSigning) {
+        const ok = await confirmDialog({
+          title: '清除签名密钥',
+          message: '清除并保存后，该渠道的后续请求不再带签名头，接收方将无法验签。',
+          confirmText: '清除',
+          danger: true,
+        });
+        if (!ok) return;
+        clearSigningSecret = true;
+        const input = modal.bodyEl.querySelector('#channel-signing-secret');
+        if (input) {
+          input.value = '';
+          input.placeholder = '保存后清除';
+        }
+        paintSecretState();
+        const note = modal.bodyEl.querySelector('[data-signing-note]');
+        if (note) note.textContent = '保存后将清除签名密钥；重新输入可取消清除。';
+        return;
+      }
       const button = event.target.closest('[data-clear-secret]');
       if (!button) return;
       const target = button.dataset.clearSecret;
@@ -870,6 +877,27 @@ function createController(root, context) {
         toast('已允许该渠道访问内网/本机地址，请确认目标可信', 'warn', 4200);
       }
     });
+    fieldsEl.addEventListener('input', (event) => {
+      if (event.target?.id !== 'channel-signing-secret') return;
+      const hasValue = Boolean(event.target.value.trim());
+      if (hasValue) clearSigningSecret = false;
+      const state = modal.bodyEl.querySelector('[data-signing-state]');
+      const hasSaved = Boolean(editing && channel?.meta?.hasSigningSecret);
+      if (state) {
+        state.textContent = hasValue
+          ? '待保存'
+          : clearSigningSecret
+            ? '保存后清除'
+            : hasSaved
+              ? '已启用签名'
+              : '未启用签名';
+        state.classList.toggle('on', hasValue || (hasSaved && !clearSigningSecret));
+      }
+      const note = modal.bodyEl.querySelector('[data-signing-note]');
+      if (note && hasValue) {
+        note.textContent = '保存后加密存储，只显示掩码。';
+      }
+    });
     testBtn.addEventListener('click', runDraftTest);
     saveBtn.addEventListener('click', save);
     modal.footerEl
@@ -897,7 +925,14 @@ function createController(root, context) {
         setChannelStatus(channel.id, result.message, 'success-text');
         toast(result.message, 'success');
       } else {
-        setChannelStatus(channel.id, result.message, 'error-text');
+        setChannelStatus(
+          channel.id,
+          formatTestFailureMessage(result, {
+            type: channel.type,
+            hasSigningSecret: Boolean(channel.meta?.hasSigningSecret),
+          }),
+          'error-text'
+        );
         toast('测试通知发送失败', 'error');
       }
     } catch (err) {
@@ -990,10 +1025,6 @@ function createController(root, context) {
       context.onOpenDeliveries?.();
       return;
     }
-    if (event.target.closest('[data-open-book-checks]')) {
-      context.onOpenBookChecks?.();
-      return;
-    }
     const test = event.target.closest('[data-channel-test]');
     if (test) {
       const channel = channels.find((item) => item.id === Number(test.dataset.channelTest));
@@ -1021,36 +1052,14 @@ function createController(root, context) {
   };
 
   const onSubmit = (event) => {
-    if (event.target.closest('#check-settings-form')) {
-      event.preventDefault();
-      saveCheckSettings();
-      return;
-    }
     if (event.target.closest('#notify-policy-form')) {
       event.preventDefault();
       savePolicySettings();
-      return;
-    }
-    if (event.target.closest('#book-check-settings-form')) {
-      event.preventDefault();
-      saveBookCheckSettings();
-    }
-  };
-
-  const onAutoChange = (event) => {
-    if (event.target.closest('#check-auto')) {
-      const interval = root.querySelector('#check-interval');
-      if (interval) interval.disabled = !event.target.checked;
-    }
-    if (event.target.closest('#book-check-auto')) {
-      const interval = root.querySelector('#book-check-interval');
-      if (interval) interval.disabled = !event.target.checked;
     }
   };
 
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
-  root.addEventListener('change', onAutoChange);
   root.addEventListener('submit', onSubmit);
 
   renderSection();
@@ -1063,7 +1072,6 @@ function createController(root, context) {
     destroyed = true;
     root.removeEventListener('click', onClick);
     root.removeEventListener('change', onChange);
-    root.removeEventListener('change', onAutoChange);
     root.removeEventListener('submit', onSubmit);
     for (const modal of openModals) {
       try {

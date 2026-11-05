@@ -574,6 +574,208 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       avgFirstByteMs: Math.round(Number(row.avg_first_byte_ms) || 0),
       streamRequests: Number(row.stream_requests) || 0,
     }));
+
+  /*
+   * AI 消耗按「渠道 + 模型」分组（1.26.0）。
+   *
+   * 渠道身份优先级与可用性面板一致：resource_id > resource_slug > 历史名称
+   * （upstream_resource，缺失时用 modelName）；三者都没有的行单独归为
+   * 「未记录渠道」，不按模型名猜测归属。分组键保留 ID/slug 前缀，避免两个
+   * 同名资源或改名前后的记录被合并；展示名再按当前 resource 表解析。
+   */
+  const aiChannels = db
+    .prepare(
+      `WITH ai AS (
+         SELECT model,
+                CASE
+                  WHEN json_valid(detail) AND json_extract(detail, '$.resource_id') IS NOT NULL
+                    THEN 'id:' || CAST(json_extract(detail, '$.resource_id') AS TEXT)
+                  WHEN json_valid(detail) AND COALESCE(json_extract(detail, '$.resource_slug'), '') <> ''
+                    THEN 'slug:' || json_extract(detail, '$.resource_slug')
+                  WHEN json_valid(detail)
+                       AND (COALESCE(json_extract(detail, '$.upstream_resource'), '') <> ''
+                            OR COALESCE(json_extract(detail, '$.modelName'), '') <> '')
+                    THEN 'hist:' || COALESCE(
+                      NULLIF(json_extract(detail, '$.upstream_resource'), ''),
+                      json_extract(detail, '$.modelName')
+                    )
+                  ELSE ''
+                END AS channel_key,
+                COALESCE(json_extract(detail, '$.upstream_resource'), '') AS hist_name,
+                COALESCE(json_extract(detail, '$.modelName'), '') AS hist_model_name,
+                path, input_tokens, output_tokens, status, first_byte_ms, is_stream, detail
+           FROM access_logs
+          WHERE created_at >= ? AND kind = 'ai'
+       )
+       SELECT channel_key, model,
+              MAX(hist_name) AS hist_name,
+              MAX(hist_model_name) AS hist_model_name,
+              COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+              COALESCE(SUM(CASE
+                WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' AND json_valid(detail)
+                THEN COALESCE(CAST(json_extract(detail, '$.cache.creation_tokens') AS INTEGER), 0)
+                ELSE 0 END), 0) AS cache_write_tokens,
+              COALESCE(SUM(CASE
+                WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' AND json_valid(detail)
+                THEN COALESCE(CAST(json_extract(detail, '$.cache.read_tokens') AS INTEGER), 0)
+                ELSE 0 END), 0) AS cache_read_tokens,
+              COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
+              COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
+              COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
+              COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests
+         FROM ai
+        GROUP BY channel_key, model`
+    )
+    .all(since);
+  const aiResources = db
+    .prepare(
+      `SELECT id, slug, name,
+              ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read,
+              ai_multiplier, ai_pricing_configured
+         FROM resources WHERE kind = 'ai_model'`
+    )
+    .all();
+  const resourceById = new Map(
+    aiResources.map((row) => [Number(row.id), String(row.name || '').trim()])
+  );
+  const resourceBySlug = new Map(
+    aiResources.map((row) => [
+      String(row.slug || ''),
+      { id: Number(row.id), name: String(row.name || '').trim() },
+    ])
+  );
+  /* 费用按当前资源价格回算；找不到当前资源的分组无法定价。 */
+  const pricingById = new Map(
+    aiResources.map((row) => [
+      Number(row.id),
+      {
+        configured: Boolean(row.ai_pricing_configured),
+        input: Number(row.ai_price_input) || 0,
+        output: Number(row.ai_price_output) || 0,
+        cacheWrite: Number(row.ai_price_cache_write) || 0,
+        cacheRead: Number(row.ai_price_cache_read) || 0,
+        multiplier: Number(row.ai_multiplier) || 0,
+      },
+    ])
+  );
+  /*
+   * 把原始归属键归一到「当前资源 ID」：
+   * - resource_id / resource_slug 指向同一资源时合并为 id:<id>，避免同一渠道
+   *   因不同版本写入 ID 或 slug 而被拆成两行；
+   * - 资源已删除时回退历史名称，仍无法归属才归入「未记录渠道」。
+   */
+  const resolveChannel = (key, histName, histModelName) => {
+    if (key.startsWith('id:')) {
+      const id = Number(key.slice(3));
+      const current = resourceById.get(id);
+      if (current) return { key: `id:${id}`, name: current, resourceId: id };
+    } else if (key.startsWith('slug:')) {
+      const current = resourceBySlug.get(key.slice(5));
+      if (current) {
+        return { key: `id:${current.id}`, name: current.name, resourceId: current.id };
+      }
+    }
+    const historical = histName || histModelName;
+    if (historical) return { key: `hist:${historical}`, name: historical, resourceId: null };
+    return { key: '', name: '未记录渠道', resourceId: null };
+  };
+  const channelGroups = new Map();
+  for (const row of aiChannels) {
+    const resolved = resolveChannel(
+      row.channel_key || '',
+      String(row.hist_name || '').trim(),
+      String(row.hist_model_name || '').trim()
+    );
+    const groupKey = `${resolved.key}|${row.model || ''}`;
+    let group = channelGroups.get(groupKey);
+    if (!group) {
+      group = {
+        channelKey: resolved.key,
+        channel: resolved.name,
+        resourceId: resolved.resourceId,
+        model: row.model || '',
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadTokens: 0,
+        errors: 0,
+        streamRequests: 0,
+        latencySamples: 0,
+        latencyTotal: 0,
+      };
+      channelGroups.set(groupKey, group);
+    }
+    group.requests += Number(row.requests) || 0;
+    group.inputTokens += Number(row.input_tokens) || 0;
+    group.outputTokens += Number(row.output_tokens) || 0;
+    group.cacheWriteTokens += Number(row.cache_write_tokens) || 0;
+    group.cacheReadTokens += Number(row.cache_read_tokens) || 0;
+    group.errors += Number(row.errors) || 0;
+    group.streamRequests += Number(row.stream_requests) || 0;
+    const samples = Number(row.latency_samples) || 0;
+    group.latencySamples += samples;
+    group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
+  }
+  const allAiChannelRows = [...channelGroups.values()]
+    .map((group) => {
+      const pricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
+      const pricingConfigured = Boolean(pricing?.configured);
+      /*
+       * 预估费用 =（输入×输入价 + 输出×输出价 + 缓存写×缓存写价 +
+       * 缓存读×缓存读价）/ 1,000,000 × 倍率。服务端保留未舍入值，
+       * 便于前端区分免费 ¥0.00 与小额 <¥0.01。
+       */
+      const estimatedCost = pricingConfigured
+        ? (
+            group.inputTokens * pricing.input +
+            group.outputTokens * pricing.output +
+            group.cacheWriteTokens * pricing.cacheWrite +
+            group.cacheReadTokens * pricing.cacheRead
+          ) / 1_000_000 * pricing.multiplier
+        : null;
+      return {
+        channelKey: group.channelKey,
+        channel: group.channel,
+        model: group.model,
+        requests: group.requests,
+        inputTokens: group.inputTokens,
+        outputTokens: group.outputTokens,
+        errors: group.errors,
+        avgFirstByteMs: group.latencySamples
+          ? Math.round(group.latencyTotal / group.latencySamples)
+          : 0,
+        streamRequests: group.streamRequests,
+        pricingConfigured,
+        estimatedCost,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.requests - a.requests ||
+        a.channel.localeCompare(b.channel, 'zh-CN') ||
+        a.model.localeCompare(b.model, 'zh-CN')
+    );
+  /*
+   * AI 消耗明细只返回可归属分组；未归属请求不进入 channels，避免
+   * 「未记录渠道」噪音。访问日志筛选需要独立的未过滤来源，见 accessChannels。
+   */
+  const aiChannelRows = allAiChannelRows.filter((row) => row.channelKey !== '');
+  const unattributedRequests = allAiChannelRows
+    .filter((row) => row.channelKey === '')
+    .reduce((sum, row) => sum + row.requests, 0);
+  const pricedRows = aiChannelRows.filter((row) => row.pricingConfigured);
+  const aiEstimatedCost = pricedRows.length
+    ? pricedRows.reduce((sum, row) => sum + (Number(row.estimatedCost) || 0), 0)
+    : null;
+  const aiAccessChannelRows = allAiChannelRows.map((row) => ({
+    channelKey: row.channelKey,
+    channel: row.channel,
+    model: row.model,
+    requests: row.requests,
+  }));
   const aiSeriesRows = db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,
@@ -616,6 +818,11 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
     avgFirstByteMs: Math.round(Number(aiTotals?.avg_first_byte_ms) || 0),
     models: aiModels,
+    channels: aiChannelRows,
+    /* 访问日志筛选用的未过滤渠道来源（1.26.0），仍包含「未记录渠道」。 */
+    accessChannels: aiAccessChannelRows,
+    unattributedRequests,
+    estimatedCost: aiEstimatedCost,
     series: aiSeries,
   };
 
@@ -778,7 +985,18 @@ function likePattern(q) {
   return `%${String(q).replace(/[\\%_]/g, '\\$&')}%`;
 }
 
-function accessFilters({ range, kind, status, q, model, stream, now }) {
+function accessFilters({
+  range,
+  kind,
+  status,
+  q,
+  model,
+  stream,
+  resourceId,
+  resourceSlug,
+  channel,
+  now,
+}) {
   const clauses = [];
   const params = [];
   const normalizedRange = normalizeRange(range, ACCESS_LOG_RANGES, '7d');
@@ -801,6 +1019,78 @@ function accessFilters({ range, kind, status, q, model, stream, now }) {
   // 「只看流式」开关：仅接受真值形态，其余（''、'0'、非法值）不加条件。
   if (stream === true || stream === 1 || stream === '1') {
     clauses.push('is_stream = 1');
+  }
+  /*
+   * 渠道过滤（1.26.0）：与 AI 消耗分组的归属优先级一致。
+   * resource_id / resource_slug / 历史名称三者只取一个生效；历史名称只在
+   * 没有稳定 ID/slug 的行上匹配，避免把已绑定资源的记录重复算到历史渠道。
+   */
+  const wantedId = Number(resourceId);
+  const slug = String(resourceSlug || '').trim().slice(0, 200);
+  const channelName = String(channel || '').trim().slice(0, 200);
+  if (Number.isInteger(wantedId) && wantedId > 0) {
+    const resource = db
+      .prepare(`SELECT slug FROM resources WHERE id = ? AND kind = 'ai_model'`)
+      .get(wantedId);
+    if (resource?.slug) {
+      // 同一渠道的历史行可能只写了 slug：按 ID 筛选时一并命中。
+      clauses.push(
+        `(json_valid(detail) AND (
+           json_extract(detail, '$.resource_id') = ?
+           OR (json_extract(detail, '$.resource_id') IS NULL
+               AND json_extract(detail, '$.resource_slug') = ?)
+         ))`
+      );
+      params.push(wantedId, String(resource.slug));
+    } else {
+      clauses.push(`(json_valid(detail) AND json_extract(detail, '$.resource_id') = ?)`);
+      params.push(wantedId);
+    }
+  } else if (slug) {
+    clauses.push(
+      `(json_valid(detail) AND json_extract(detail, '$.resource_id') IS NULL
+        AND json_extract(detail, '$.resource_slug') = ?)`
+    );
+    params.push(slug);
+  } else if (channelName === '__none__') {
+    // 与消耗统计同一归属口径：只有无法解析到当前资源、且没有历史名称的行
+    // 才算「未记录渠道」；已删除资源但保留历史名称的行仍归历史渠道。
+    clauses.push(
+      `NOT (json_valid(detail) AND (
+         EXISTS (
+           SELECT 1 FROM resources r
+            WHERE r.kind = 'ai_model'
+              AND r.id = json_extract(detail, '$.resource_id')
+         )
+         OR (json_extract(detail, '$.resource_id') IS NULL AND EXISTS (
+           SELECT 1 FROM resources r
+            WHERE r.kind = 'ai_model'
+              AND r.slug = json_extract(detail, '$.resource_slug')
+         ))
+         OR COALESCE(json_extract(detail, '$.upstream_resource'), '') <> ''
+         OR COALESCE(json_extract(detail, '$.modelName'), '') <> ''
+       ))`
+    );
+  } else if (channelName) {
+    clauses.push(
+      `(json_valid(detail)
+        AND NOT EXISTS (
+          SELECT 1 FROM resources r
+           WHERE r.kind = 'ai_model'
+             AND r.id = json_extract(detail, '$.resource_id')
+        )
+        AND NOT (
+          json_extract(detail, '$.resource_id') IS NULL AND EXISTS (
+            SELECT 1 FROM resources r
+             WHERE r.kind = 'ai_model'
+               AND r.slug = json_extract(detail, '$.resource_slug')
+          )
+        )
+        AND (json_extract(detail, '$.upstream_resource') = ?
+             OR (COALESCE(json_extract(detail, '$.upstream_resource'), '') = ''
+                 AND json_extract(detail, '$.modelName') = ?)))`
+    );
+    params.push(channelName, channelName);
   }
   if (status === 'error') clauses.push('status >= 400');
   else if (status === 'success') clauses.push('status < 400');
@@ -832,11 +1122,25 @@ export function listAccessLogs({
   q = '',
   model = '',
   stream = '',
+  resourceId = '',
+  resourceSlug = '',
+  channel = '',
   now = Date.now(),
 } = {}) {
   // 分页查询前先落库：刚结束的请求要能出现在第一页。
   flushAccessLogs();
-  const filters = accessFilters({ range, kind, status, q, model, stream, now });
+  const filters = accessFilters({
+    range,
+    kind,
+    status,
+    q,
+    model,
+    stream,
+    resourceId,
+    resourceSlug,
+    channel,
+    now,
+  });
   const size = Math.min(100, Math.max(10, Number(pageSize) || 50));
   const total = Number(
     db.prepare(`SELECT COUNT(*) AS n FROM access_logs ${filters.where}`).get(...filters.params).n
@@ -844,6 +1148,31 @@ export function listAccessLogs({
   const totalPages = Math.ceil(total / size);
   const current = Math.min(Math.max(1, Number(page) || 1), Math.max(1, totalPages));
   const offset = (current - 1) * size;
+  const aiResources = db
+    .prepare(`SELECT id, slug, name FROM resources WHERE kind = 'ai_model'`)
+    .all();
+  const resourceById = new Map(
+    aiResources.map((row) => [Number(row.id), String(row.name || '').trim()])
+  );
+  const resourceBySlug = new Map(
+    aiResources.map((row) => [String(row.slug || ''), String(row.name || '').trim()])
+  );
+  // 与 AI 消耗统计同一归属口径，供详情抽屉展示渠道名（不写进 model 列）。
+  const channelNameOf = (detail) => {
+    if (!detail || typeof detail !== 'object') return '未记录渠道';
+    const id = Number(detail.resource_id);
+    if (Number.isInteger(id) && id > 0 && resourceById.has(id)) {
+      return resourceById.get(id);
+    }
+    if (detail.resource_id == null) {
+      const slug = String(detail.resource_slug || '');
+      if (slug && resourceBySlug.has(slug)) return resourceBySlug.get(slug);
+    }
+    const historical =
+      String(detail.upstream_resource || '').trim() ||
+      String(detail.modelName || '').trim();
+    return historical || '未记录渠道';
+  };
   const items = db
     .prepare(
       `SELECT id, created_at, kind, target_type, target_id, target_name, slug,
@@ -855,31 +1184,35 @@ export function listAccessLogs({
         LIMIT ? OFFSET ?`
     )
     .all(...filters.params, size, offset)
-    .map((row) => ({
-      id: Number(row.id),
-      createdAt: row.created_at,
-      kind: row.kind,
-      targetType: row.target_type,
-      targetId: row.target_id == null ? null : Number(row.target_id),
-      targetName: row.target_name,
-      slug: row.slug,
-      variant: row.variant,
-      method: row.method,
-      path: row.path,
-      status: Number(row.status) || 0,
-      bytes: Number(row.bytes) || 0,
-      durationMs: Number(row.duration_ms) || 0,
-      ip: row.ip,
-      userAgent: row.user_agent,
-      // 1.13.0 AI 消耗指标列；历史行是默认值（model=''、tokens=0）。
-      model: row.model || '',
-      upstreamModel: row.upstream_model || '',
-      inputTokens: Number(row.input_tokens) || 0,
-      outputTokens: Number(row.output_tokens) || 0,
-      isStream: Number(row.is_stream) === 1,
-      firstByteMs: Number(row.first_byte_ms) || 0,
-      detail: parseDetail(row.detail),
-    }));
+    .map((row) => {
+      const detail = parseDetail(row.detail);
+      return {
+        id: Number(row.id),
+        createdAt: row.created_at,
+        kind: row.kind,
+        targetType: row.target_type,
+        targetId: row.target_id == null ? null : Number(row.target_id),
+        targetName: row.target_name,
+        slug: row.slug,
+        variant: row.variant,
+        method: row.method,
+        path: row.path,
+        status: Number(row.status) || 0,
+        bytes: Number(row.bytes) || 0,
+        durationMs: Number(row.duration_ms) || 0,
+        ip: row.ip,
+        userAgent: row.user_agent,
+        // 1.13.0 AI 消耗指标列；历史行是默认值（model=''、tokens=0）。
+        model: row.model || '',
+        upstreamModel: row.upstream_model || '',
+        inputTokens: Number(row.input_tokens) || 0,
+        outputTokens: Number(row.output_tokens) || 0,
+        isStream: Number(row.is_stream) === 1,
+        firstByteMs: Number(row.first_byte_ms) || 0,
+        channelName: row.kind === 'ai' ? channelNameOf(detail) : '',
+        detail,
+      };
+    });
 
   return {
     items,

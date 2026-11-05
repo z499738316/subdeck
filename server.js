@@ -89,6 +89,7 @@ import {
   isSubStoreConfigured,
   setSubStoreApiUrl,
   listSubscriptionSummaries,
+  listSubscriptionDetails,
   getSubscription,
   createSubscription,
   updateSubscription,
@@ -99,6 +100,10 @@ import {
   aggregateCollectionName,
   ensureAggregateCollection,
   deleteAggregateCollection,
+  subscriptionAccessInfo,
+  subscriptionAccessTokenForLink,
+  findHiddenSubscriptionLink,
+  syncHiddenLinkAccessToken,
 } from './src/substore.js';
 import {
   startEmbeddedSubStore,
@@ -172,7 +177,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.25.0';
+const VERSION = '1.26.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -701,6 +706,8 @@ async function handleTestAiModel(req, res) {
   const aiInput = body.ai && typeof body.ai === 'object' ? body.ai : {};
   const { errors, warnings, value } = normalizeAiModelConfig(aiInput, resource?.ai, {
     requireKey: !resource?.ai?.hasKey,
+    /* 测试连接不校验计费，保证计费输入有误时仍可验证上游。 */
+    validatePricing: false,
   });
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
   const result = await testAiUpstream({ resource, ai: value, apiKey: value.apiKey });
@@ -991,12 +998,26 @@ async function handleUpdateSubStoreSubscription(req, res, { params }) {
     // 体检历史与阈值提醒去重状态跟随订阅改名迁移。
     renameSubscriptionCheckData(oldName, subscription.name);
   }
+  const name = subscription?.name || oldName;
+  const requestedToken =
+    typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+  const link = findHiddenSubscriptionLink(name);
+  const oneTimeLink =
+    requestedToken && link
+      ? subscriptionLinkUrl(req, link, subscriptionAccessTokenForLink(name))
+      : '';
   audit(req, 'subscription.update', {
     targetType: 'subscription',
-    targetName: subscription?.name || oldName,
-    detail: { renamed: Boolean(subscription?.name && subscription.name !== oldName) },
+    targetName: name,
+    detail: {
+      renamed: Boolean(subscription?.name && subscription.name !== oldName),
+      accessTokenChanged: Boolean(requestedToken) || Boolean(body.clearAccessToken),
+    },
   });
-  sendJson(res, 200, { subscription });
+  sendJson(res, 200, {
+    subscription,
+    ...(oneTimeLink ? { oneTimeLink } : {}),
+  });
 }
 
 async function handleDeleteSubStoreSubscription(req, res, { params }) {
@@ -1008,6 +1029,104 @@ async function handleDeleteSubStoreSubscription(req, res, { params }) {
     targetName: name,
   });
   sendJson(res, 200, { ok: true });
+}
+
+/* ------------------------------------------------------------------ */
+/* 订阅独立链接访问密钥                                                */
+/* ------------------------------------------------------------------ */
+
+function subscriptionLinkName(name) {
+  const title = String(name || '代理订阅').trim() || '代理订阅';
+  const suffix = ' · 订阅链接';
+  return `${title.slice(0, 80 - suffix.length)}${suffix}`;
+}
+
+function slugifySubscriptionLink(name) {
+  return String(name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[-._]+$/, '')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 64);
+}
+
+/** 懒创建/读取隐藏独立链接；不改动普通聚合。 */
+async function ensureSubscriptionLink(name) {
+  let link = findHiddenSubscriptionLink(name);
+  if (link) return { link, created: false };
+  const token = subscriptionAccessTokenForLink(name);
+  const base = slugifySubscriptionLink(name) || `agg-${Math.random().toString(36).slice(2, 8)}`;
+  let slug = base;
+  let suffix = 2;
+  while (findAggregateBySlug(slug)) {
+    slug = `${base.slice(0, 56)}-${suffix}`;
+    suffix += 1;
+    if (suffix > 999) {
+      slug = `agg-${Date.now().toString(36)}`;
+      break;
+    }
+  }
+  const { errors, value } = normalizeAggregateInput({
+    name: subscriptionLinkName(name),
+    slug,
+    kind: 'substore',
+    subscriptions: [name],
+    accessToken: token,
+    enabled: true,
+    hidden: true,
+  });
+  if (errors.length) throw new HttpError(400, errors[0], { errors });
+  const created = insertAggregate(value);
+  try {
+    await ensureAggregateCollection(aggregateCollectionName(created.id), [name], {
+      displayName: created.name,
+    });
+  } catch (err) {
+    deleteAggregate(created.id);
+    throw err;
+  }
+  link = findHiddenSubscriptionLink(name);
+  return { link, created: true };
+}
+
+function subscriptionLinkUrl(req, link, token) {
+  const base = publicBaseFor(req);
+  const path = link?.publicPath || `/sub/${link?.slug || ''}.yaml`;
+  const separator = path.includes('?') ? '&' : '?';
+  return `${base}${path}${token ? `${separator}token=${encodeURIComponent(token)}` : ''}`;
+}
+
+async function handleCopySubStoreSubscriptionLink(req, res, { params }) {
+  const name = decodeName(params[0]);
+  const details = await listSubscriptionDetails();
+  const subscription = details.find((item) => item.name === name);
+  if (!subscription) throw new HttpError(404, `订阅「${name}」不存在`);
+  if (!subscription.enabled) {
+    throw new HttpError(400, '代理订阅已停用，请先启用后再创建公开链接');
+  }
+  const token = subscriptionAccessTokenForLink(name);
+  const { link, created } = await ensureSubscriptionLink(name);
+  // 已存在的隐藏链接也要把当前密钥同步过去（含清除后的空值）。
+  syncHiddenLinkAccessToken(name, token);
+  audit(req, 'subscription.link', {
+    targetType: 'subscription',
+    targetName: name,
+    detail: { created, hasAccessToken: Boolean(token) },
+  });
+  sendJson(res, 200, {
+    url: subscriptionLinkUrl(req, link, token),
+    hasAccessToken: Boolean(token),
+    link: link
+      ? {
+          id: link.id,
+          slug: link.slug,
+          name: link.name,
+          publicPath: link.publicPath,
+        }
+      : null,
+  });
 }
 
 async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
@@ -1318,6 +1437,10 @@ async function handleAccessLogs(req, res, { query }) {
       model: query?.get('model') || '',
       // 「只看流式」开关（'1' 生效）。
       stream: query?.get('stream') || '',
+      // 渠道过滤（1.26.0）：resource_id > resource_slug > 历史名称，三者只生效一个。
+      resourceId: query?.get('resource_id') || '',
+      resourceSlug: query?.get('resource_slug') || '',
+      channel: query?.get('channel') || '',
     })
   );
 }
@@ -1386,6 +1509,12 @@ const apiRoutes = [
     path: '/api/substore/subscriptions/preview',
     auth: true,
     handler: handlePreviewSubStoreSubscription,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/substore\/subscriptions\/(.+)\/link$/,
+    auth: true,
+    handler: handleCopySubStoreSubscriptionLink,
   },
   {
     method: 'PATCH',

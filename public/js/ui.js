@@ -181,9 +181,14 @@ export function mountModal({
   drawer = false,
   trapFocus = false,
   onMount,
+  beforeClose,
   onClose,
   closeOnBackdrop = true,
 }) {
+  // 关闭后把焦点还给触发元素（键盘/读屏器可继续操作）。弹窗内部嵌套弹窗时，
+  // 由内层关闭恢复焦点到外层的触发按钮。
+  const returnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = document.createElement('div');
   // drawer 变体：同一套 ESC / 遮罩关闭逻辑，样式改为从右侧滑出（日志详情用）。
   overlay.className = drawer ? 'modal-overlay drawer' : 'modal-overlay';
@@ -205,6 +210,7 @@ export function mountModal({
   const footerEl = overlay.querySelector('.modal-foot');
 
   let closed = false;
+  let closing = false;
   const focusableSelector =
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
   const onKey = (event) => {
@@ -231,6 +237,13 @@ export function mountModal({
     const first = nodes[0];
     const last = nodes[nodes.length - 1];
     const activeEl = document.activeElement;
+    // 移动端为避免弹出软键盘会把焦点放在弹窗容器本身（tabindex=-1）。
+    // 此时正向/反向 Tab 都应进入弹窗内部循环，不能落到背景页面。
+    if (activeEl === el) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
     if (!el.contains(activeEl)) {
       event.preventDefault();
       first.focus();
@@ -244,7 +257,22 @@ export function mountModal({
       first.focus();
     }
   };
-  const close = (result) => {
+  const close = async (result) => {
+    if (closed || closing) return;
+    // beforeClose 可返回 false / Promise<false> 取消关闭（例如未保存修改的二次确认）。
+    // 默认没有该钩子时行为与旧版完全一致。
+    if (typeof beforeClose === 'function') {
+      closing = true;
+      let allowed = true;
+      try {
+        allowed = await beforeClose(result);
+      } catch {
+        allowed = true;
+      } finally {
+        closing = false;
+      }
+      if (closed || allowed === false) return;
+    }
     if (closed) return;
     closed = true;
     document.removeEventListener('keydown', onKey);
@@ -253,6 +281,16 @@ export function mountModal({
       overlay.remove();
       if (!document.querySelector('.modal-overlay')) {
         document.body.classList.remove('modal-open');
+      }
+      // 只有焦点没有被更新打开的弹窗接管时才恢复，避免抢走新弹窗焦点。
+      const activeEl = document.activeElement;
+      const otherModal = activeEl && activeEl.closest ? activeEl.closest('.modal-overlay') : null;
+      if (returnFocus && returnFocus.isConnected && (!otherModal || otherModal === overlay)) {
+        try {
+          returnFocus.focus({ preventScroll: true });
+        } catch {
+          /* 忽略已移除元素 */
+        }
       }
     }, 180);
     if (typeof onClose === 'function') onClose(result);
@@ -316,7 +354,7 @@ export function confirmDialog({
 
 /* --------------------------------- 小工具 --------------------------------- */
 
-export async function copyText(text) {
+export async function copyText(text, { fallback = true } = {}) {
   try {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(String(text));
@@ -325,6 +363,9 @@ export async function copyText(text) {
   } catch {
     /* 回退 */
   }
+  // 严格模式：含密钥的文本只允许走系统剪贴板，禁止用隐藏 textarea 兜底，
+  // 避免一次性链接/密钥进入 DOM。
+  if (fallback === false) return false;
   try {
     const area = document.createElement('textarea');
     area.value = String(text);
