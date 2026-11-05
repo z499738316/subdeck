@@ -19,6 +19,15 @@ import {
 } from './ui.js';
 import { openAiAssistant, mountAiAssistant } from './ai.js';
 import { renderLogsPage } from './stats.js';
+import {
+  applyChecksSearch,
+  mountChecksBoard,
+  unmountChecksBoard,
+} from './health.js';
+import {
+  mountNotificationSettings,
+  unmountNotificationSettings,
+} from './notifications.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                 */
@@ -479,12 +488,15 @@ const state = {
   substoreLoading: false,
   substoreError: '',
   filter: 'all',
+  subscriptionView: 'list',
+  settingsFocus: '',
+  logsFocus: '',
   search: '',
   route: null,
   leaveGuard: null,
 };
 
-let version = '1.21.0';
+let version = '1.23.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -516,6 +528,9 @@ function resetWorkspaceState() {
   state.substoreLoading = false;
   state.substoreError = '';
   state.filter = 'all';
+  state.subscriptionView = 'list';
+  state.settingsFocus = '';
+  state.logsFocus = '';
   state.search = '';
   substoreLoadPromise = null;
 }
@@ -816,7 +831,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.21.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.23.0' };
   }
   version = state.me.version || version;
 
@@ -866,6 +881,9 @@ function parseRoute() {
   if (raw === '/aggregates') return { name: 'aggregates' };
   if (raw === '/ai') return { name: 'ai' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
+  if (raw === '/subscriptions/checks') {
+    return { name: 'list', filter: 'subscriptions', view: 'checks' };
+  }
   if (raw === '/subscriptions' || raw === '/substore' || raw === '/collections') {
     return { name: 'list', filter: 'subscriptions' };
   }
@@ -925,6 +943,10 @@ async function render() {
     state.filter = route.filter;
     state.search = '';
   }
+  if (route.name === 'list' && route.filter === 'subscriptions') {
+    if (route.view === 'checks') state.subscriptionView = 'checks';
+    else if (hashChanged) state.subscriptionView = 'list';
+  }
   state.route = route;
   lastHash = location.hash;
 
@@ -943,7 +965,15 @@ async function render() {
     } else if (route.name === 'ai') {
       await renderAiPage(page);
     } else if (route.name === 'logs') {
-      await renderLogsPage(page, { onSessionExpired: handleSessionExpired });
+      await renderLogsPage(page, {
+        onSessionExpired: handleSessionExpired,
+        initialTab: state.logsFocus,
+        onOpenSettings: () => {
+          state.settingsFocus = 'notify';
+          go('#/settings');
+        },
+      });
+      state.logsFocus = '';
     } else {
       await renderList(page);
     }
@@ -1853,6 +1883,10 @@ async function renderList(page) {
           ${icon('search', 16)}
           <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
+        <div class="subscription-view-switch" id="subscription-view-switch" role="tablist" aria-label="代理订阅视图" hidden>
+          <button type="button" class="subscription-view-btn" data-sub-view="list" role="tab">${icon('list', 15)}<span>订阅列表</span></button>
+          <button type="button" class="subscription-view-btn" data-sub-view="checks" role="tab">${icon('shield', 15)}<span>体检看板</span></button>
+        </div>
         <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
           <span class="rule-subfilter-label">规则子类型</span>
           ${ruleSubFilters
@@ -1873,17 +1907,38 @@ async function renderList(page) {
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
   const ruleSubfilterEl = page.querySelector('#rule-subfilter');
+  const viewSwitchEl = page.querySelector('#subscription-view-switch');
   const actionsEl = page.querySelector('#list-actions');
+  let checksMounted = false;
+
+  registerCleanup(() => unmountChecksBoard());
 
   const isSubscriptions = () => state.filter === 'subscriptions';
+  const isChecks = () => isSubscriptions() && state.subscriptionView === 'checks';
   const isAll = () => state.filter === 'all';
 
   const syncHash = () => {
-    const hash = isSubscriptions() ? '#/subscriptions' : '#/';
+    const hash = isSubscriptions()
+      ? isChecks()
+        ? '#/subscriptions/checks'
+        : '#/subscriptions'
+      : '#/';
     if (location.hash !== hash) {
       history.replaceState(null, '', hash);
       lastHash = hash;
     }
+  };
+
+  const setSubscriptionView = (view) => {
+    state.subscriptionView = view === 'checks' ? 'checks' : 'list';
+    state.search = '';
+    searchInput.value = '';
+    checksMounted = false;
+    unmountChecksBoard();
+    grid.className = 'grid';
+    page.scrollTop = 0;
+    syncHash();
+    paintAll();
   };
 
   const openCreate = () => openCreateModal({}, afterSubstoreChange);
@@ -1925,6 +1980,12 @@ async function renderList(page) {
   };
 
   const paintActions = () => {
+    if (isChecks()) {
+      actionsEl.innerHTML = `
+        <button type="button" class="btn primary" id="list-create">${icon('plus', 16)}<span>新建代理订阅</span></button>`;
+      actionsEl.querySelector('#list-create').addEventListener('click', createSubscription);
+      return;
+    }
     if (isSubscriptions()) {
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="list-refresh" ${state.substoreLoading ? 'disabled' : ''}>${icon('refresh', 16)}<span>${state.substoreLoading ? '刷新中…' : '刷新'}</span></button>
@@ -1966,10 +2027,21 @@ async function renderList(page) {
         if (count) count.textContent = String(countByFilter(el.dataset.ruleFilter));
       });
     }
+    if (viewSwitchEl) {
+      viewSwitchEl.hidden = !isSubscriptions();
+      viewSwitchEl.querySelectorAll('[data-sub-view]').forEach((el) => {
+        const selected = el.dataset.subView === state.subscriptionView;
+        el.classList.toggle('active', selected);
+        el.setAttribute('aria-selected', String(selected));
+      });
+    }
   };
 
   const paintSearch = () => {
-    if (isSubscriptions()) {
+    if (isChecks()) {
+      searchInput.placeholder = '搜索订阅名称或备注';
+      searchInput.setAttribute('aria-label', '搜索体检订阅');
+    } else if (isSubscriptions()) {
       searchInput.placeholder = '搜索代理订阅名称、备注或标签';
       searchInput.setAttribute('aria-label', '搜索代理订阅');
     } else if (isAll()) {
@@ -2056,6 +2128,38 @@ async function renderList(page) {
   };
 
   const renderGrid = () => {
+    if (isChecks()) {
+      if (checksMounted) return;
+      checksMounted = true;
+      grid.className = 'grid checks-grid';
+      grid.innerHTML = '';
+      void mountChecksBoard(grid, {
+        search: state.search,
+        onSessionExpired: handleSessionExpired,
+        onSettings: () => {
+          state.settingsFocus = 'notify';
+          go('#/settings');
+        },
+        onList: () => setSubscriptionView('list'),
+        onClearSearch: () => {
+          state.search = '';
+          searchInput.value = '';
+        },
+      })
+        .then(() => {
+          if (page.isConnected && isChecks()) applyChecksSearch(state.search);
+        })
+        .catch((err) => {
+          if (err?.status === 401) handleSessionExpired();
+          else if (page.isConnected) toast(err.message || '体检看板加载失败', 'error');
+        });
+      return;
+    }
+    if (checksMounted) {
+      checksMounted = false;
+      unmountChecksBoard();
+      grid.className = 'grid';
+    }
     if (isSubscriptions()) {
       if (!state.substoreLoaded) {
         grid.innerHTML = state.substoreError
@@ -2126,6 +2230,7 @@ async function renderList(page) {
     const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
     if (!tab || tab.dataset.tab === active) return;
     state.filter = tab.dataset.tab;
+    state.subscriptionView = 'list';
     state.search = '';
     searchInput.value = '';
     page.scrollTop = 0;
@@ -2145,7 +2250,14 @@ async function renderList(page) {
 
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
-    renderGrid();
+    if (isChecks()) applyChecksSearch(state.search);
+    else renderGrid();
+  });
+
+  viewSwitchEl?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-sub-view]');
+    if (!button || button.dataset.subView === state.subscriptionView) return;
+    setSubscriptionView(button.dataset.subView);
   });
 
   grid.addEventListener('click', (event) => {
@@ -6895,6 +7007,11 @@ async function renderSettings(page) {
     publicBaseUrl: '',
     icpNumber: '',
     policeNumber: '',
+    checkAutoEnabled: true,
+    checkIntervalHours: 6,
+    checkFlowThreshold: 80,
+    checkExpireDays: 7,
+    notificationDedupeMinutes: 10,
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
 
@@ -7097,6 +7214,8 @@ async function renderSettings(page) {
         </section>
         </div>
       </section>
+
+      <div id="notification-settings-root"></div>
 
       <section class="settings-section">
         <div class="settings-section-head">
@@ -7700,6 +7819,36 @@ async function renderSettings(page) {
   });
 
   page.querySelector('#settings-logout')?.addEventListener('click', () => performLogout());
+
+  const notifyRoot = page.querySelector('#notification-settings-root');
+  if (notifyRoot) {
+    registerCleanup(() => unmountNotificationSettings());
+    try {
+      await mountNotificationSettings(notifyRoot, {
+        settings,
+        onSessionExpired: handleSessionExpired,
+        onSettingsSaved: (next) => {
+          state.settings = { ...(state.settings || {}), ...next };
+        },
+        onOpenDeliveries: () => {
+          state.logsFocus = 'notify';
+          go('#/logs');
+        },
+      });
+      if (state.settingsFocus === 'notify' && notifyRoot.isConnected) {
+        state.settingsFocus = '';
+        requestAnimationFrame(() => {
+          notifyRoot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      toast(err.message || '通知与体检设置加载失败', 'error');
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */

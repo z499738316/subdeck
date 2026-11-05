@@ -61,6 +61,53 @@ function parseThinkingThreshold(raw) {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+/*
+ * D2 订阅体检设置（1.22.0）。只增不改：新键缺失时按默认值工作，
+ * 旧库无需迁移。范围与产品口径一致：
+ * - 自动体检默认开启，间隔 6/12/24 小时（默认 6，最短 6）；
+ * - 已用流量 ≥ 50-95%（默认 80）或剩余 ≤ 1-30 天（默认 7）时提醒。
+ */
+export const CHECK_INTERVAL_HOURS = [6, 12, 24];
+export const CHECK_FLOW_THRESHOLD_DEFAULT = 80;
+export const CHECK_EXPIRE_DAYS_DEFAULT = 7;
+export const NOTIFY_DEDUPE_MINUTES_DEFAULT = 10;
+
+function parseBoundedInt(raw, min, max) {
+  const value = String(raw ?? '').trim();
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) return null;
+  return parsed;
+}
+
+function readBooleanSetting(key, fallback) {
+  const value = String(getSetting(key, '') || '').trim();
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  return fallback;
+}
+
+export function readCheckSettings() {
+  const rawInterval = parseBoundedInt(getSetting('subscription_check_interval_hours', ''), 1, 168);
+  return {
+    autoEnabled: readBooleanSetting('subscription_check_auto', true),
+    intervalHours: CHECK_INTERVAL_HOURS.includes(rawInterval) ? rawInterval : 6,
+    flowThreshold:
+      parseBoundedInt(getSetting('subscription_check_flow_threshold', ''), 50, 95) ??
+      CHECK_FLOW_THRESHOLD_DEFAULT,
+    expireDays:
+      parseBoundedInt(getSetting('subscription_check_expire_days', ''), 1, 30) ??
+      CHECK_EXPIRE_DAYS_DEFAULT,
+  };
+}
+
+export function readNotificationDedupeMinutes() {
+  return (
+    parseBoundedInt(getSetting('notification_dedupe_minutes', ''), 1, 60) ??
+    NOTIFY_DEDUPE_MINUTES_DEFAULT
+  );
+}
+
 export function getPublicBaseUrl() {
   return getSetting('public_base_url', '');
 }
@@ -144,6 +191,8 @@ export function getSettingsForClient() {
     publicBaseUrl: getPublicBaseUrl(),
     icpNumber: getIcpNumber(),
     policeNumber: getPoliceNumber(),
+    ...readCheckSettings(),
+    notificationDedupeMinutes: readNotificationDedupeMinutes(),
   };
 }
 
@@ -200,6 +249,28 @@ export function updateSettings(input = {}) {
     if (value === '' || parseLogRetentionDays(value) !== null) {
       setSetting('log_retention_days', value);
     }
+  }
+  if (typeof input.checkAutoEnabled === 'boolean') {
+    setSetting('subscription_check_auto', input.checkAutoEnabled ? '1' : '0');
+  }
+  if (input.checkIntervalHours !== undefined) {
+    // 只接受 6/12/24，非法值直接忽略，保持现有设置不变。
+    const value = Number(String(input.checkIntervalHours).trim());
+    if (CHECK_INTERVAL_HOURS.includes(value)) {
+      setSetting('subscription_check_interval_hours', String(value));
+    }
+  }
+  if (input.checkFlowThreshold !== undefined) {
+    const value = parseBoundedInt(input.checkFlowThreshold, 50, 95);
+    if (value !== null) setSetting('subscription_check_flow_threshold', String(value));
+  }
+  if (input.checkExpireDays !== undefined) {
+    const value = parseBoundedInt(input.checkExpireDays, 1, 30);
+    if (value !== null) setSetting('subscription_check_expire_days', String(value));
+  }
+  if (input.notificationDedupeMinutes !== undefined) {
+    const value = parseBoundedInt(input.notificationDedupeMinutes, 1, 60);
+    if (value !== null) setSetting('notification_dedupe_minutes', String(value));
   }
   if (typeof input.aiApiKey === 'string') {
     const key = input.aiApiKey.trim();

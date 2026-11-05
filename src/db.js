@@ -104,6 +104,87 @@ db.exec(`
   );
 
   /*
+   * D2 订阅体检历史（1.22.0）。只保存 host、状态、TTFB、流量字段与错误类别，
+   * 不保存完整订阅 URL 或请求头，避免 token 进入数据库明文。
+   * status: ok（2xx 收到响应头）/ failed / unknown（未完成、进程中断）。
+   * error_kind 为稳定枚举，展示层负责映射中文。
+   * config_signature 是 URL + UA + noFlow 的摘要；与当前订阅配置不一致时，
+   * 旧结果标记「配置已变更」，保留展示但不参与阈值判断。
+   */
+  CREATE TABLE IF NOT EXISTS subscription_checks (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    subscription_name TEXT NOT NULL,
+    display_name     TEXT NOT NULL DEFAULT '',
+    trigger          TEXT NOT NULL DEFAULT 'manual',
+    status           TEXT NOT NULL,
+    http_status      INTEGER NOT NULL DEFAULT 0,
+    ttfb_ms          INTEGER NOT NULL DEFAULT 0,
+    error_kind       TEXT NOT NULL DEFAULT '',
+    host             TEXT NOT NULL DEFAULT '',
+    content_type     TEXT NOT NULL DEFAULT '',
+    upload           INTEGER,
+    download         INTEGER,
+    total            INTEGER,
+    expire           INTEGER,
+    userinfo_present INTEGER NOT NULL DEFAULT 0,
+    no_flow          INTEGER NOT NULL DEFAULT 0,
+    config_signature TEXT NOT NULL DEFAULT '',
+    checked_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_subscription_checks_name
+    ON subscription_checks(subscription_name, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_subscription_checks_checked
+    ON subscription_checks(checked_at);
+
+  /*
+   * D5 通知渠道（1.22.0）。配置 JSON（URL、token、设备 key、鉴权头值）
+   * 整体使用 AES-256-GCM 加密，接口与页面只返回掩码。
+   */
+  CREATE TABLE IF NOT EXISTS notification_channels (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT NOT NULL UNIQUE,
+    type             TEXT NOT NULL,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    events           TEXT NOT NULL DEFAULT '["source_sync_failed","subscription_threshold"]',
+    allow_private    INTEGER NOT NULL DEFAULT 0,
+    config_encrypted TEXT NOT NULL DEFAULT '',
+    last_test_at     TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+  );
+
+  /*
+   * D5 发送记录与事件级 24 小时限频状态。
+   * result: success / failed / skipped；reason 只保存脱敏类别或固定文案。
+   * 删除渠道不删除发送记录（channel_id 保留，channel_name 为快照）。
+   */
+  CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at   TEXT NOT NULL,
+    event_type   TEXT NOT NULL,
+    object_name  TEXT NOT NULL DEFAULT '',
+    channel_id   INTEGER,
+    channel_name TEXT NOT NULL DEFAULT '',
+    result       TEXT NOT NULL,
+    reason       TEXT NOT NULL DEFAULT '',
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    duration_ms  INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_notification_deliveries_created
+    ON notification_deliveries(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS notification_event_state (
+    event_type       TEXT NOT NULL,
+    event_key        TEXT NOT NULL,
+    object_name      TEXT NOT NULL DEFAULT '',
+    last_dispatched_at TEXT NOT NULL,
+    PRIMARY KEY (event_type, event_key)
+  );
+
+  /*
    * 公开链接访问日志与后台操作日志。
    * 访问日志只记录公开订阅/规则/TVBox/AI 网关请求，不记录工作台 API；
    * 查询串不落库，避免 token 等敏感参数进入日志。

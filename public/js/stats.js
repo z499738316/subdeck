@@ -156,10 +156,12 @@ const view = {
   auditRange: '30d',
   auditQ: '',
   auditPage: 1,
+  notifyLimit: 20,
   traffic: null,
   access: null,
   audit: null,
-  keys: { traffic: '', access: '', audit: '' },
+  notify: null,
+  keys: { traffic: '', access: '', audit: '', notify: '' },
   // 模型下拉选项：来自当前窗口的流量统计（stats.ai.models），不新增 API。
   modelOptions: [],
   modelOptionsKey: '',
@@ -936,6 +938,107 @@ function openLogDetail(row) {
   });
 }
 
+/* ------------------------- 通知记录（第 4 标签） ------------------------- */
+
+const NOTIFY_EVENT_LABELS = {
+  source_sync_failed: '来源同步失败',
+  subscription_threshold: '订阅阈值',
+  test: '测试',
+};
+
+// 结果值由后端固定为 success / failed / skipped；未知值按「跳过」以外的
+// 中性文案兜底，避免历史数据或新结果导致页面出现空白。
+const NOTIFY_RESULT_LABELS = {
+  success: { text: '成功', tone: 'ok' },
+  failed: { text: '失败', tone: 'error' },
+  skipped: { text: '跳过', tone: 'warn' },
+};
+
+function notifyResultTag(result) {
+  const meta = NOTIFY_RESULT_LABELS[result] || { text: result || '未知', tone: 'muted' };
+  return `<span class="delivery-result ${meta.tone}" data-result="${escapeHtml(result || 'unknown')}"><i aria-hidden="true"></i>${escapeHtml(meta.text)}</span>`;
+}
+
+function notifyLoadingHtml() {
+  return `<div class="logs-loading notify-loading"><span class="agg-spinner"></span>正在读取通知记录…</div>`;
+}
+
+function notifyErrorHtml(message) {
+  return `
+    <div class="logs-empty">
+      <div class="logs-empty-icon">${icon('alert', 24)}</div>
+      <h2>无法读取通知记录</h2>
+      <p>${escapeHtml(message || '请稍后重试')}</p>
+      <button type="button" class="btn ghost" data-retry>${icon('refresh', 15)}<span>重试</span></button>
+    </div>`;
+}
+
+function notifyPanel(data) {
+  const days = Number(data.days) || 30;
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) {
+    return `
+      <section class="logs-panel notify-records-panel">
+        <div class="logs-panel-head">
+          <span class="logs-hint">最近 ${days} 天，按时间倒序；首屏 20 条，最多显示 100 条。</span>
+        </div>
+        <div class="logs-empty">
+          <div class="logs-empty-icon">${icon('send', 24)}</div>
+          <h2>还没有发送记录</h2>
+          <p>配置通知渠道后，测试通知和事件提醒会显示在这里。</p>
+          <div class="empty-actions">
+            <button type="button" class="btn ghost" data-open-notify-settings>${icon('settings', 15)}<span>前往设置添加渠道</span></button>
+          </div>
+        </div>
+        <p class="logs-footnote">保留最近 100 条 / ${days} 天；删除渠道不删除历史记录。</p>
+      </section>`;
+  }
+
+  const limit = Math.min(100, Math.max(20, Number(view.notifyLimit) || 20));
+  const rows = items
+    .slice(0, limit)
+    .map(
+      (row) => `
+      <tr>
+        <td class="notify-time" data-label="时间">${escapeHtml(formatDateTime(row.createdAt) || '—')}</td>
+        <td data-label="事件"><span class="notify-event">${escapeHtml(row.eventLabel || NOTIFY_EVENT_LABELS[row.eventType] || row.eventType || '—')}</span></td>
+        <td data-label="对象"><div class="logs-target"><strong>${escapeHtml(row.objectName || '—')}</strong></div></td>
+        <td data-label="渠道">${escapeHtml(row.channelName || '—')}</td>
+        <td data-label="结果">${notifyResultTag(row.result)}</td>
+        <td class="notify-reason" data-label="原因">${row.reason ? escapeHtml(row.reason) : '<span class="logs-muted">—</span>'}</td>
+      </tr>`
+    )
+    .join('');
+
+  const shown = Math.min(limit, items.length);
+  const more = shown < items.length && limit < 100;
+  return `
+    <section class="logs-panel notify-records-panel">
+      <div class="logs-panel-head">
+        <span class="logs-hint">最近 ${days} 天，按时间倒序；首屏 20 条，最多显示 100 条。</span>
+      </div>
+      <article class="logs-card">
+        <div class="logs-table-wrap notification-deliveries">
+          <table class="logs-table delivery-table mobile-cards">
+            <colgroup>
+              <col style="width:19%"><col style="width:18%"><col style="width:18%">
+              <col style="width:13%"><col style="width:11%"><col style="width:21%">
+            </colgroup>
+            <thead>
+              <tr><th>时间</th><th>事件</th><th>对象</th><th>渠道</th><th>结果</th><th>原因</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <footer class="logs-more">
+          <span class="logs-more-count">已显示 ${shown} / 100 条</span>
+          ${more ? '<button type="button" class="btn ghost small" data-notify-more>显示更多（最多 100 条）</button>' : ''}
+        </footer>
+      </article>
+      <p class="logs-footnote">保留最近 100 条 / ${days} 天；删除渠道不删除历史记录。</p>
+    </section>`;
+}
+
 function auditPanel(data) {
   const rows = data.items.length
     ? data.items
@@ -990,13 +1093,26 @@ function auditPanel(data) {
     </section>`;
 }
 
-export async function renderLogsPage(page, { onSessionExpired } = {}) {
+export async function renderLogsPage(
+  page,
+  { onSessionExpired, initialTab = '', onOpenSettings } = {}
+) {
   document.title = 'Sub-Deck · 统计与日志';
+
+  // 从设置页「查看通知记录」进入时定位第 4 标签；其余入口每次挂载回到
+  // 流量统计，避免上次停留的标签造成“点日志却看到旧页面”的困惑。
+  view.tab = initialTab === 'notify' ? 'notify' : 'traffic';
+  view.error = '';
+  if (initialTab === 'notify') {
+    view.notifyLimit = 20;
+    view.keys.notify = '';
+  }
 
   const tabs = [
     ['traffic', '流量统计', 'chart'],
     ['access', '访问日志', 'list'],
     ['audit', '操作日志', 'scroll'],
+    ['notify', '通知记录', 'send'],
   ];
 
   page.innerHTML = `
@@ -1004,7 +1120,7 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
       <header class="page-head">
         <div class="page-title">
           <h1>统计与日志</h1>
-          <p>查看公开代理订阅、规则、TVBox、书源与 AI 网关的访问量和流量，并追踪资源配置、聚合发布、登录与密钥查看等后台操作。</p>
+          <p>查看公开代理订阅、规则、TVBox、书源与 AI 网关的访问量和流量，追踪后台操作，以及通知渠道的发送结果。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" data-refresh>
@@ -1035,6 +1151,7 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
     if (view.tab === 'access') {
       return `${view.accessRange}|${view.accessKind}|${view.accessStatus}|${view.accessQ}|${view.accessModel}|${view.accessStream ? 1 : 0}|${view.accessPage}`;
     }
+    if (view.tab === 'notify') return 'all';
     return `${view.auditRange}|${view.auditQ}|${view.auditPage}`;
   }
 
@@ -1108,13 +1225,16 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
     const focus = capturePanelFocus();
     const data = view[view.tab];
     if (view.error) {
-      panel.innerHTML = errorHtml(view.error);
+      panel.innerHTML =
+        view.tab === 'notify' ? notifyErrorHtml(view.error) : errorHtml(view.error);
     } else if (!data) {
-      panel.innerHTML = loadingHtml();
+      panel.innerHTML = view.tab === 'notify' ? notifyLoadingHtml() : loadingHtml();
     } else if (view.tab === 'traffic') {
       panel.innerHTML = trafficPanel(data);
     } else if (view.tab === 'access') {
       panel.innerHTML = accessPanel(data);
+    } else if (view.tab === 'notify') {
+      panel.innerHTML = notifyPanel(data);
     } else {
       panel.innerHTML = auditPanel(data);
     }
@@ -1125,6 +1245,9 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
   async function load(force = false) {
     const tab = view.tab;
     const key = currentKey();
+    // 刷新按钮或从设置页跳转时回到首屏 20 条；「显示更多」只改前端上限，
+    // 不重复请求 API（GET /api/notification-deliveries 仍最多 100 条）。
+    if (force && tab === 'notify') view.notifyLimit = 20;
     if (!force && view.keys[tab] === key && view[tab]) {
       view.error = '';
       paintPanel();
@@ -1178,6 +1301,10 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
           view.modelOptionsKey = '';
         }
         view.accessPage = Number(data.page) || 1;
+      } else if (tab === 'notify') {
+        data = await api.notificationDeliveries();
+        if (!Array.isArray(data.items)) data.items = [];
+        view.notifyLimit = Math.min(view.notifyLimit, Math.max(20, data.items.length));
       } else {
         data = await api.auditLogs({
           range: view.auditRange,
@@ -1248,6 +1375,25 @@ export async function renderLogsPage(page, { onSessionExpired } = {}) {
         button.setAttribute('aria-pressed', String(active));
       });
       load();
+      return;
+    }
+
+    const notifyMore = event.target.closest('[data-notify-more]');
+    if (notifyMore) {
+      view.notifyLimit = Math.min(100, view.notifyLimit + 20);
+      paintPanel();
+      const nextMore = panel.querySelector('[data-notify-more]');
+      if (nextMore) nextMore.focus({ preventScroll: true });
+      else {
+        panel.setAttribute('tabindex', '-1');
+        panel.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    const openNotifySettings = event.target.closest('[data-open-notify-settings]');
+    if (openNotifySettings) {
+      onOpenSettings?.();
       return;
     }
 

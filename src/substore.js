@@ -415,6 +415,37 @@ export async function listSubscriptionSummaries() {
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
+/**
+ * 内部使用：一次性返回订阅的探测元信息（含上游地址与 UA）。
+ * 仅供服务端体检调度使用，绝不能直接透传给前端或公开响应。
+ */
+export async function listSubscriptionDetails() {
+  const data = parseList(await request('/api/subs'), '订阅');
+  const states = listSubscriptionStates();
+  return data
+    .map((item) => {
+      const name = String(item?.name || '').trim();
+      const url = String(item?.url || '').trim();
+      // 体检按「有无远程地址」判断本地/远程，避免把含远程地址的合并订阅
+      // 误当成纯本地内容；纯本地订阅不发起探测。
+      return {
+        name,
+        displayName: String(item?.displayName || item?.['display-name'] || '').trim(),
+        remark: String(item?.remark || '').trim(),
+        source: url ? 'remote' : 'local',
+        url,
+        ua: String(item?.ua || '').trim(),
+        noFlow: Boolean(item?.noFlow),
+        mergeSources: ['localFirst', 'remoteFirst'].includes(item?.mergeSources)
+          ? item.mergeSources
+          : '',
+        enabled: states.get(name) !== false,
+      };
+    })
+    .filter((item) => item.name)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
 export async function getSubscription(name) {
   const key = readName(name, '订阅名称');
   // 上游 GET /api/sub/:name 在订阅不存在时返回 HTML 500，这里改用列表查找，

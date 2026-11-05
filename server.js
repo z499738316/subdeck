@@ -126,6 +126,27 @@ import { importResourceFromUrl } from './src/resource-import.js';
 import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
+  getSubscriptionCheckDetail,
+  getSubscriptionCheckOverview,
+  getRun,
+  purgeSubscriptionCheckData,
+  renameSubscriptionCheckData,
+  runSubscriptionCheck,
+  startRunAll,
+  startSubscriptionChecks,
+} from './src/subscription-checks.js';
+import {
+  createChannel,
+  deleteChannel,
+  getChannel,
+  listChannels,
+  listDeliveries,
+  setChannelEnabled,
+  testDraftChannel,
+  testSavedChannel,
+  updateChannel,
+} from './src/notifications.js';
+import {
   flushAccessLogs,
   getResourceAvailability,
   getTrafficStats,
@@ -139,7 +160,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.21.0';
+const VERSION = '1.23.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -639,6 +660,11 @@ async function handleUpdateSettings(req, res) {
           'aiThinkingMode',
           'aiThinkingMinMaxTokens',
           'logRetentionDays',
+          'checkAutoEnabled',
+          'checkIntervalHours',
+          'checkFlowThreshold',
+          'checkExpireDays',
+          'notificationDedupeMinutes',
         ].includes(key)
       ),
       aiKeyChanged: typeof body.aiApiKey === 'string',
@@ -939,11 +965,16 @@ async function handleCreateSubStoreSubscription(req, res) {
 
 async function handleUpdateSubStoreSubscription(req, res, { params }) {
   const body = await readJson(req);
-  const subscription = await updateSubscription(decodeName(params[0]), body);
+  const oldName = decodeName(params[0]);
+  const subscription = await updateSubscription(oldName, body);
+  if (subscription?.name && subscription.name !== oldName) {
+    // 体检历史与阈值提醒去重状态跟随订阅改名迁移。
+    renameSubscriptionCheckData(oldName, subscription.name);
+  }
   audit(req, 'subscription.update', {
     targetType: 'subscription',
-    targetName: subscription?.name || decodeName(params[0]),
-    detail: { renamed: Boolean(subscription?.name && subscription.name !== decodeName(params[0])) },
+    targetName: subscription?.name || oldName,
+    detail: { renamed: Boolean(subscription?.name && subscription.name !== oldName) },
   });
   sendJson(res, 200, { subscription });
 }
@@ -951,6 +982,7 @@ async function handleUpdateSubStoreSubscription(req, res, { params }) {
 async function handleDeleteSubStoreSubscription(req, res, { params }) {
   const name = decodeName(params[0]);
   await deleteSubscription(name);
+  purgeSubscriptionCheckData(name);
   audit(req, 'subscription.delete', {
     targetType: 'subscription',
     targetName: name,
@@ -975,6 +1007,149 @@ async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
 async function handlePreviewSubStoreSubscription(req, res) {
   const body = await readJson(req);
   sendJson(res, 200, await previewSubscription(body));
+}
+
+/* ------------------------------------------------------------------ */
+/* D2 订阅体检                                                         */
+/* ------------------------------------------------------------------ */
+
+async function handleSubscriptionCheckOverview(req, res) {
+  sendJson(res, 200, await getSubscriptionCheckOverview());
+}
+
+async function handleSubscriptionCheckDetail(req, res, { params }) {
+  sendJson(
+    res,
+    200,
+    await getSubscriptionCheckDetail(decodeName(params[0]))
+  );
+}
+
+async function handleRunSubscriptionCheck(req, res, { params }) {
+  const name = decodeName(params[0]);
+  const result = await runSubscriptionCheck(name, { trigger: 'manual' });
+  audit(req, 'subscription.check', {
+    targetType: 'subscription',
+    targetName: name,
+    detail: { status: result.check?.status || 'unknown' },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleRunAllSubscriptionChecks(req, res) {
+  const run = await startRunAll();
+  audit(req, 'subscription.check_all', {
+    targetType: 'subscription',
+    targetName: '全部订阅',
+    detail: { total: run.total, skippedRecent: run.skippedRecent },
+  });
+  sendJson(res, 202, { run });
+}
+
+async function handleGetSubscriptionCheckRun(req, res, { params }) {
+  sendJson(res, 200, { run: getRun(decodeName(params[0])) });
+}
+
+/* ------------------------------------------------------------------ */
+/* D5 通知渠道                                                         */
+/* ------------------------------------------------------------------ */
+
+function channelAuditDetail(channel) {
+  return {
+    type: channel?.type || '',
+    enabled: Boolean(channel?.enabled),
+    events: channel?.events || [],
+    allowPrivate: Boolean(channel?.allowPrivate),
+    configAvailable: Boolean(channel?.configAvailable),
+  };
+}
+
+async function handleListNotificationChannels(req, res) {
+  sendJson(res, 200, { items: listChannels() });
+}
+
+async function handleCreateNotificationChannel(req, res) {
+  const body = await readJson(req);
+  const channel = createChannel(body);
+  audit(req, 'notification.create', {
+    targetType: 'notification_channel',
+    targetId: channel.id,
+    targetName: channel.name,
+    detail: channelAuditDetail(channel),
+  });
+  sendJson(res, 201, { channel });
+}
+
+async function handleUpdateNotificationChannel(req, res, { params }) {
+  const id = Number(params[0]);
+  const channel = updateChannel(id, await readJson(req));
+  audit(req, 'notification.update', {
+    targetType: 'notification_channel',
+    targetId: channel.id,
+    targetName: channel.name,
+    detail: channelAuditDetail(channel),
+  });
+  sendJson(res, 200, { channel });
+}
+
+async function handleDeleteNotificationChannel(req, res, { params }) {
+  const id = Number(params[0]);
+  const channel = getChannel(id);
+  deleteChannel(id);
+  audit(req, 'notification.delete', {
+    targetType: 'notification_channel',
+    targetId: id,
+    targetName: channel?.name || String(id),
+  });
+  sendJson(res, 200, { ok: true });
+}
+
+async function handleSetNotificationChannelEnabled(req, res, { params }) {
+  const id = Number(params[0]);
+  const body = await readJson(req);
+  if (typeof body.enabled !== 'boolean') {
+    throw new HttpError(400, '启用状态必须是布尔值');
+  }
+  const channel = setChannelEnabled(id, body.enabled);
+  audit(req, body.enabled ? 'notification.enable' : 'notification.disable', {
+    targetType: 'notification_channel',
+    targetId: channel.id,
+    targetName: channel.name,
+  });
+  sendJson(res, 200, { channel });
+}
+
+async function handleTestNotificationChannel(req, res, { params }) {
+  const id = Number(params[0]);
+  const channel = getChannel(id);
+  const result = await testSavedChannel(id);
+  audit(req, 'notification.test', {
+    targetType: 'notification_channel',
+    targetId: id,
+    targetName: channel?.name || String(id),
+    detail: { ok: result.ok, errorKind: result.errorKind || '' },
+  });
+  sendJson(res, 200, { result });
+}
+
+async function handleTestNotificationDraft(req, res) {
+  const body = await readJson(req);
+  const result = await testDraftChannel(body);
+  audit(req, 'notification.test', {
+    targetType: 'notification_channel',
+    targetId: body.id === undefined || body.id === null || body.id === '' ? null : Number(body.id),
+    targetName: String(body.name || '未保存渠道').slice(0, 100),
+    detail: { ok: result.ok, errorKind: result.errorKind || '', unsaved: true },
+  });
+  sendJson(res, 200, { result });
+}
+
+async function handleListNotificationDeliveries(req, res, { query }) {
+  sendJson(
+    res,
+    200,
+    listDeliveries({ limit: query?.get('limit') || 100 })
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -1118,6 +1293,84 @@ const apiRoutes = [
     path: /^\/api\/substore\/subscriptions\/(.+)$/,
     auth: true,
     handler: handleDeleteSubStoreSubscription,
+  },
+  {
+    method: 'GET',
+    path: '/api/subscription-checks',
+    auth: true,
+    handler: handleSubscriptionCheckOverview,
+  },
+  {
+    method: 'POST',
+    path: '/api/subscription-checks/run-all',
+    auth: true,
+    handler: handleRunAllSubscriptionChecks,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/subscription-checks\/run\/([^/]+)$/,
+    auth: true,
+    handler: handleGetSubscriptionCheckRun,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/subscription-checks\/([^/]+)\/run$/,
+    auth: true,
+    handler: handleRunSubscriptionCheck,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/subscription-checks\/([^/]+)$/,
+    auth: true,
+    handler: handleSubscriptionCheckDetail,
+  },
+  {
+    method: 'GET',
+    path: '/api/notification-channels',
+    auth: true,
+    handler: handleListNotificationChannels,
+  },
+  {
+    method: 'POST',
+    path: '/api/notification-channels',
+    auth: true,
+    handler: handleCreateNotificationChannel,
+  },
+  {
+    method: 'POST',
+    path: '/api/notification-channels/test',
+    auth: true,
+    handler: handleTestNotificationDraft,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/notification-channels\/(\d+)\/test$/,
+    auth: true,
+    handler: handleTestNotificationChannel,
+  },
+  {
+    method: 'PATCH',
+    path: /^\/api\/notification-channels\/(\d+)\/enabled$/,
+    auth: true,
+    handler: handleSetNotificationChannelEnabled,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/notification-channels\/(\d+)$/,
+    auth: true,
+    handler: handleUpdateNotificationChannel,
+  },
+  {
+    method: 'DELETE',
+    path: /^\/api\/notification-channels\/(\d+)$/,
+    auth: true,
+    handler: handleDeleteNotificationChannel,
+  },
+  {
+    method: 'GET',
+    path: '/api/notification-deliveries',
+    auth: true,
+    handler: handleListNotificationDeliveries,
   },
   { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
   { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
@@ -2192,6 +2445,7 @@ async function main() {
   server.listen(PORT, HOST, () => {
     const ai = readAiConfig();
     startResourceSync();
+    startSubscriptionChecks();
     startLogRetention();
     console.log('');
     console.log(`  Sub-Deck v${VERSION} 已启动`);

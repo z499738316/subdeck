@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /data/myProject/subdeck/.claude/hooks/pipeline-agent-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /data/myProject/subdeck/.claude/hooks/pipeline-agent-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

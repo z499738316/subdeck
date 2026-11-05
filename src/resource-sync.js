@@ -6,6 +6,10 @@ import {
   recordResourceSyncFailure,
 } from './db.js';
 import { importResourceFromUrl } from './resource-import.js';
+import {
+  clearNotificationEventState,
+  dispatchEvent,
+} from './notifications.js';
 
 const CONTENT_LIMIT = 4 * 1024 * 1024;
 const TICK_MS = 60 * 1000;
@@ -13,6 +17,65 @@ const MAX_PER_TICK = 5;
 
 let running = false;
 let timer = null;
+
+function sourceHost(value) {
+  const first = String(value || '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  try {
+    return new URL(first).host;
+  } catch {
+    return '';
+  }
+}
+
+/** 把 resource-import 的中文错误归一到稳定的通知错误类别。 */
+function syncErrorKind(message) {
+  const text = String(message || '');
+  if (text.includes('超时')) return 'timeout';
+  if (text.includes('无法解析')) return 'dns';
+  if (text.includes('内网') || text.includes('本地网络')) return 'blocked_private';
+  const http = text.match(/HTTP (\d{3})/);
+  if (http) return Number(http[1]) >= 500 ? 'http_5xx' : 'http_4xx';
+  if (text.includes('TLS') || text.includes('证书')) return 'tls';
+  return 'connect';
+}
+
+const SYNC_ERROR_LABELS = {
+  timeout: '请求超时',
+  dns: 'DNS 解析失败',
+  blocked_private: '被安全策略阻止（内网/本机）',
+  http_4xx: '上游返回 HTTP 4xx',
+  http_5xx: '上游返回 HTTP 5xx',
+  tls: 'TLS 证书错误',
+  connect: '网络连接失败',
+};
+
+function notifySourceSyncFailure(resource, message) {
+  try {
+    // 通知正文只带稳定错误类别，不透传可能含地址/查询串的原始异常信息。
+    const kind = syncErrorKind(message);
+    dispatchEvent({
+      eventType: 'source_sync_failed',
+      eventKey: String(resource.id),
+      objectName: resource.name || resource.slug,
+      title: `来源同步失败：${resource.name || resource.slug}`,
+      message: `资源「${resource.name || resource.slug}」（${resource.kind}）自动同步失败：${SYNC_ERROR_LABELS[kind] || '同步失败'}。host：${sourceHost(resource.sourceUrl) || '未知'}。`,
+    });
+  } catch (err) {
+    // 通知底座故障不能影响来源同步，也不能改写 source_error。
+    console.warn(`[resource-sync] 失败通知派发异常：${err.message}`);
+  }
+}
+
+function clearSourceSyncFailureState(resource) {
+  try {
+    clearNotificationEventState('source_sync_failed', String(resource.id));
+  } catch {
+    /* ignore */
+  }
+}
 
 /**
  * 检查并同步到期的第三方来源。
@@ -62,11 +125,14 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
         } else {
           stats.unchanged += 1;
         }
+        // 成功拉取（含内容未变化/手动修改优先）后重置 24h 失败提醒状态。
+        clearSourceSyncFailureState(resource);
       } catch (err) {
         stats.failed += 1;
         const message = err && err.message ? err.message : '同步失败';
         recordResourceSyncFailure(resource.id, message);
         console.warn(`[resource-sync] ${resource.slug} 同步失败：${message}`);
+        notifySourceSyncFailure(resource, message);
       }
     }
     return stats;

@@ -10,6 +10,11 @@ process.env.DATA_DIR = dataDir;
 const { applyResourceSync, db, findResourceById, insertResource } = await import('../src/db.js');
 const { syncDueResources } = await import('../src/resource-sync.js');
 const { normalizeResourceInput } = await import('../src/resources.js');
+const {
+  createChannel,
+  listDeliveries,
+  waitForNotificationsIdle,
+} = await import('../src/notifications.js');
 
 const originalFetch = globalThis.fetch;
 test.after(() => {
@@ -106,6 +111,49 @@ test('拉取失败时保留旧内容并记录错误', async () => {
   assert.equal(updated.revision, resource.revision);
   assert.match(updated.sourceError, /HTTP 503/);
   assert.ok(updated.sourceCheckedAt);
+});
+
+test('自动同步失败派发脱敏通知，且不影响旧内容与同步结果', async () => {
+  const resource = makeResource({
+    sourceUrl: 'https://1.1.1.1/config.txt?token=secret-url-token',
+  });
+  makeDue(resource);
+  createChannel({
+    name: '同步失败 Webhook',
+    type: 'webhook',
+    url: 'http://127.0.0.1:18080/hook',
+    allowPrivate: true,
+    events: ['source_sync_failed'],
+  });
+
+  let notifyBody = '';
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).startsWith('http://127.0.0.1:18080/')) {
+      notifyBody = String(options.body || '');
+      return new Response('{}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('offline', { status: 503 });
+  };
+
+  const stats = await syncDueResources();
+  assert.equal(stats.failed, 1);
+  await waitForNotificationsIdle();
+
+  const updated = findResourceById(resource.id);
+  assert.equal(updated.content, 'old content\n');
+  assert.match(updated.sourceError, /HTTP 503/);
+
+  const delivery = listDeliveries().items.find(
+    (item) => item.channelName === '同步失败 Webhook'
+  );
+  assert.equal(delivery.result, 'success');
+  assert.match(notifyBody, /HTTP 5xx/);
+  assert.match(notifyBody, /host：1\.1\.1\.1/);
+  assert.ok(!notifyBody.includes('secret-url-token'));
+  assert.ok(!notifyBody.includes('config.txt'));
 });
 
 test('同步期间资源被手动修改时跳过本次更新', () => {

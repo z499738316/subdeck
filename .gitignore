@@ -5,6 +5,7 @@ tmp/
 .shots/
 .env
 *.log
+.claude/pipeline/
 .DS_Store
 substore-data/
 substore/sub-store.bundle.cjs

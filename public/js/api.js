@@ -115,6 +115,31 @@ export const api = {
   previewSubscription: (data) =>
     request('/api/substore/subscriptions/preview', { method: 'POST', body: data }),
 
+  subscriptionChecks: () => request('/api/subscription-checks'),
+  subscriptionCheck: (name) =>
+    request(`/api/subscription-checks/${encodeURIComponent(name)}`),
+  runSubscriptionCheck: (name) =>
+    request(`/api/subscription-checks/${encodeURIComponent(name)}/run`, { method: 'POST' }),
+  runAllSubscriptionChecks: () =>
+    request('/api/subscription-checks/run-all', { method: 'POST' }),
+  subscriptionCheckRun: (runId) =>
+    request(`/api/subscription-checks/run/${encodeURIComponent(runId)}`),
+
+  notificationChannels: () => request('/api/notification-channels'),
+  createNotificationChannel: (data) =>
+    request('/api/notification-channels', { method: 'POST', body: data }),
+  updateNotificationChannel: (id, data) =>
+    request(`/api/notification-channels/${id}`, { method: 'PUT', body: data }),
+  deleteNotificationChannel: (id) =>
+    request(`/api/notification-channels/${id}`, { method: 'DELETE' }),
+  setNotificationChannelEnabled: (id, data) =>
+    request(`/api/notification-channels/${id}/enabled`, { method: 'PATCH', body: data }),
+  testNotificationChannel: (id) =>
+    request(`/api/notification-channels/${id}/test`, { method: 'POST' }),
+  testNotificationDraft: (data) =>
+    request('/api/notification-channels/test', { method: 'POST', body: data }),
+  notificationDeliveries: () => request('/api/notification-deliveries'),
+
   settings: () => request('/api/settings'),
   revealAiKey: () => request('/api/settings/ai-key'),
   saveSettings: (data) => request('/api/settings', { method: 'PUT', body: data }),
