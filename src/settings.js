@@ -129,6 +129,74 @@ export function readNotificationDedupeMinutes() {
   );
 }
 
+/*
+ * D6 版本保留策略（1.27.0）。默认每资源保留最近 50 个版本或 180 天，
+ * 先到者为准；可配置 10-200 个 / 30-365 天。缺失或旧库非法值回落到默认，
+ * 不影响旧数据读写。清理由 versions 模块负责，设置只保存数字。
+ */
+export const VERSION_RETENTION_COUNT_DEFAULT = 50;
+export const VERSION_RETENTION_DAYS_DEFAULT = 180;
+export const VERSION_RETENTION_COUNT_MIN = 10;
+export const VERSION_RETENTION_COUNT_MAX = 200;
+export const VERSION_RETENTION_DAYS_MIN = 30;
+export const VERSION_RETENTION_DAYS_MAX = 365;
+
+/** 严格解析保留策略：只接受整数（数字或十进制整数字符串），越界/空返回 null。 */
+function parseRetentionValue(raw, min, max) {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw >= min && raw <= max ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) return null;
+  return parsed;
+}
+
+/** 生效的版本保留策略；缺失或非法值使用默认 50 / 180。 */
+export function readVersionRetention() {
+  return {
+    count:
+      parseBoundedInt(
+        getSetting('version_retention_count', ''),
+        VERSION_RETENTION_COUNT_MIN,
+        VERSION_RETENTION_COUNT_MAX
+      ) ?? VERSION_RETENTION_COUNT_DEFAULT,
+    days:
+      parseBoundedInt(
+        getSetting('version_retention_days', ''),
+        VERSION_RETENTION_DAYS_MIN,
+        VERSION_RETENTION_DAYS_MAX
+      ) ?? VERSION_RETENTION_DAYS_DEFAULT,
+  };
+}
+
+/**
+ * 校验 PUT /api/settings 的保留策略字段。只校验请求中出现的字段；
+ * 返回 { ok, value: { count?, days? } } 或 { ok:false, field, message }。
+ */
+export function validateVersionRetention(input = {}) {
+  const value = {};
+  for (const [field, min, max, label] of [
+    ['versionRetentionCount', VERSION_RETENTION_COUNT_MIN, VERSION_RETENTION_COUNT_MAX, '保留版本数'],
+    ['versionRetentionDays', VERSION_RETENTION_DAYS_MIN, VERSION_RETENTION_DAYS_MAX, '保留天数'],
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(input, field)) continue;
+    const parsed = parseRetentionValue(input[field], min, max);
+    if (parsed === null) {
+      return {
+        ok: false,
+        field,
+        message: `${label}需为 ${min}–${max} 的整数`,
+      };
+    }
+    value[field] = parsed;
+  }
+  return { ok: true, value };
+}
+
+
 export function getPublicBaseUrl() {
   return getSetting('public_base_url', '');
 }
@@ -215,6 +283,8 @@ export function getSettingsForClient() {
     ...readCheckSettings(),
     ...readBookSourceCheckSettings(),
     notificationDedupeMinutes: readNotificationDedupeMinutes(),
+    versionRetentionCount: readVersionRetention().count,
+    versionRetentionDays: readVersionRetention().days,
   };
 }
 
@@ -307,6 +377,26 @@ export function updateSettings(input = {}) {
   if (typeof input.aiApiKey === 'string') {
     const key = input.aiApiKey.trim();
     setSetting('ai_api_key', key ? encryptSecret(key) : '');
+  }
+  /*
+   * 保留策略由接口层先用 validateVersionRetention 校验；这里只写入合法值，
+   * 保持 updateSettings 对其他调用方的宽松风格。
+   */
+  if (input.versionRetentionCount !== undefined) {
+    const value = parseRetentionValue(
+      input.versionRetentionCount,
+      VERSION_RETENTION_COUNT_MIN,
+      VERSION_RETENTION_COUNT_MAX
+    );
+    if (value !== null) setSetting('version_retention_count', String(value));
+  }
+  if (input.versionRetentionDays !== undefined) {
+    const value = parseRetentionValue(
+      input.versionRetentionDays,
+      VERSION_RETENTION_DAYS_MIN,
+      VERSION_RETENTION_DAYS_MAX
+    );
+    if (value !== null) setSetting('version_retention_days', String(value));
   }
   return getSettingsForClient();
 }

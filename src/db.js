@@ -57,6 +57,37 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources(kind);
 
+  /*
+   * D6 资源版本历史（1.27.0）。payload 为版本化字段的规范化 JSON，
+   * 整体使用 DATA_DIR/secret.key 的 AES-256-GCM 加密，表内不落明文。
+   * version_no 按资源从 1 单调递增；清理后不回收、不重排。
+   * summary/ai_flags 只含计数、字段名与布尔值，不含内容或密钥。
+   */
+  CREATE TABLE IF NOT EXISTS resource_versions (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id             INTEGER NOT NULL,
+    version_no              INTEGER NOT NULL,
+    created_at              TEXT NOT NULL,
+    actor                   TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    content_bytes           INTEGER NOT NULL DEFAULT 0,
+    content_hash            TEXT NOT NULL,
+    summary                 TEXT NOT NULL DEFAULT '{}',
+    restored_from_version_no INTEGER,
+    payload_version         INTEGER NOT NULL DEFAULT 1,
+    ai_flags                TEXT,
+    payload_encrypted       TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY(resource_id) REFERENCES resources(id) ON DELETE CASCADE,
+    UNIQUE(resource_id, version_no)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_resource_versions_resource
+    ON resource_versions(resource_id, version_no DESC);
+  CREATE INDEX IF NOT EXISTS idx_resource_versions_hash
+    ON resource_versions(resource_id, content_hash);
+  CREATE INDEX IF NOT EXISTS idx_resource_versions_created
+    ON resource_versions(created_at);
+
   CREATE TABLE IF NOT EXISTS aggregates (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     slug           TEXT NOT NULL UNIQUE,

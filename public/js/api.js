@@ -81,6 +81,17 @@ export const api = {
   updateResource: (id, data) => request(`/api/resources/${id}`, { method: 'PUT', body: data }),
   deleteResource: (id) => request(`/api/resources/${id}`, { method: 'DELETE' }),
   duplicateResource: (id) => request(`/api/resources/${id}/duplicate`, { method: 'POST' }),
+  syncResource: (id, data) =>
+    request(`/api/resources/${id}/sync`, { method: 'POST', body: data || {} }),
+  resourceVersions: (id, params) =>
+    request(withQuery(`/api/resources/${id}/versions`, params || {})),
+  resourceVersionDiff: (id, from, to) =>
+    request(withQuery(`/api/resources/${id}/versions/diff`, { from, to })),
+  restoreResourceVersion: (id, versionId, data) =>
+    request(`/api/resources/${id}/versions/${versionId}/restore`, {
+      method: 'POST',
+      body: data,
+    }),
   testAiModel: (data) => request('/api/ai/models/test', { method: 'POST', body: data }),
   previewTvbox: (data) => request('/api/tvbox/preview', { method: 'POST', body: data }),
 

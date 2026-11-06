@@ -685,6 +685,7 @@ export function openAiAssistant(options = {}) {
       const result = await api.updateResource(action.resourceId, {
         content: action.content,
         revision: action.revision,
+        origin: 'ai',
       });
       markAction(message, 'savedActionIds', action.id);
       if (button) button.textContent = '已保存';
@@ -734,6 +735,7 @@ export function openAiAssistant(options = {}) {
         content: action.content,
         accessToken: '',
         enabled: true,
+        origin: 'ai',
       });
       markAction(message, 'createdActionIds', action.id);
       toast('资源已创建', 'success');
@@ -826,6 +828,7 @@ export function openAiAssistant(options = {}) {
         content: message.newResource.content,
         accessToken: '',
         enabled: true,
+        origin: 'ai',
       };
       const result = await api.createResource(payload);
       message.created = true;

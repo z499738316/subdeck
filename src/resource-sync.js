@@ -10,6 +10,7 @@ import {
   clearNotificationEventState,
   dispatchEvent,
 } from './notifications.js';
+import { recordVersionSafe } from './versions.js';
 
 const CONTENT_LIMIT = 4 * 1024 * 1024;
 const TICK_MS = 60 * 1000;
@@ -120,6 +121,15 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
           markResourceSyncChecked(resource.id);
           stats.skipped = true;
         } else if (applied.changed) {
+          /*
+           * 只记录实际变化的同步。版本写入失败不回滚已应用的同步内容，
+           * 也不发送误导性的同步失败通知；recordVersionSafe 内部记录日志。
+           */
+          recordVersionSafe(findResourceById(resource.id), {
+            source: 'sync',
+            actor: 'system',
+            previousResource: resource,
+          });
           stats.updated += 1;
           console.info(`[resource-sync] 已更新 ${resource.slug}`);
         } else {

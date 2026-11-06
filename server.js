@@ -17,6 +17,7 @@ import {
   insertResource,
   updateResource,
   deleteResource,
+  applyResourceSync,
   rowToResource,
 } from './src/db.js';
 import {
@@ -46,6 +47,7 @@ import {
   getPublicBaseUrl,
   getIcpNumber,
   getPoliceNumber,
+  validateVersionRetention,
 } from './src/settings.js';
 import {
   normalizeAiModelConfig,
@@ -131,6 +133,14 @@ import { importResourceFromUrl } from './src/resource-import.js';
 import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
+  cleanupAllResourceVersions,
+  diffResourceVersions,
+  listResourceVersions,
+  recordVersionSafe,
+  restoreResourceVersion,
+  startVersionRetention,
+} from './src/versions.js';
+import {
   getSubscriptionCheckDetail,
   getSubscriptionCheckOverview,
   getRun,
@@ -177,7 +187,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.26.0';
+const VERSION = '1.27.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -511,6 +521,11 @@ async function handleCreateResource(req, res) {
   if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
   assertResourceSlugAvailable(value.slug, value.kind, value.ruleType);
   const created = insertResource(value);
+  const version = recordVersionSafe(created, {
+    source: body.origin === 'ai' ? 'ai' : 'manual',
+    actor: getAdminUsername(),
+  });
+  const responseWarnings = version.warning ? [...warnings, version.warning] : warnings;
   audit(req, 'resource.create', {
     targetType: 'resource',
     targetId: created.id,
@@ -520,7 +535,7 @@ async function handleCreateResource(req, res) {
       source: created.sourceUrl ? 'remote' : 'manual',
     },
   });
-  sendJson(res, 201, { resource: serializeResource(created), warnings });
+  sendJson(res, 201, { resource: serializeResource(created), warnings: responseWarnings });
 }
 
 async function handleImportResource(req, res) {
@@ -574,6 +589,16 @@ async function handleUpdateResource(req, res, { params }) {
     // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
     resetSourceSync: value.sourceUrl !== existing.sourceUrl,
   });
+  /*
+   * 只有客户端显式声明 origin=ai 才记 AI 来源；sync/restore 只能由服务端
+   * 内部产生，客户端伪造时按普通手动保存处理。版本写入失败不回滚保存。
+   */
+  const version = recordVersionSafe(updated, {
+    source: body.origin === 'ai' ? 'ai' : 'manual',
+    actor: getAdminUsername(),
+    previousResource: existing,
+  });
+  const responseWarnings = version.warning ? [...warnings, version.warning] : warnings;
   audit(req, 'resource.update', {
     targetType: 'resource',
     targetId: updated.id,
@@ -584,7 +609,7 @@ async function handleUpdateResource(req, res, { params }) {
       aiKeyChanged: Boolean(value.ai?.clearKey || value.ai?.apiKey),
     },
   });
-  sendJson(res, 200, { resource: serializeResource(updated), warnings });
+  sendJson(res, 200, { resource: serializeResource(updated), warnings: responseWarnings });
 }
 
 async function handleDeleteResource(req, res, { params }) {
@@ -611,6 +636,7 @@ async function handleDuplicateResource(req, res, { params }) {
     aiKeyCipher: existingRow?.ai_key || '',
   };
   const created = insertResource(copy);
+  recordVersionSafe(created, { source: 'manual', actor: getAdminUsername() });
   audit(req, 'resource.duplicate', {
     targetType: 'resource',
     targetId: created.id,
@@ -622,6 +648,95 @@ async function handleDuplicateResource(req, res, { params }) {
 
 async function handleGetSettings(req, res) {
   sendJson(res, 200, { settings: getSettingsForClient() });
+}
+
+/* ------------------------- D6 版本历史 API ------------------------- */
+
+async function handleListResourceVersions(req, res, { params, query }) {
+  const result = listResourceVersions(params[0], {
+    page: query.get('page'),
+    pageSize: query.get('pageSize'),
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleDiffResourceVersions(req, res, { params, query }) {
+  const result = diffResourceVersions(params[0], query.get('from'), query.get('to'));
+  sendJson(res, 200, result);
+}
+
+async function handleRestoreResourceVersion(req, res, { params }) {
+  const body = await readJson(req);
+  const result = restoreResourceVersion(params[0], params[1], {
+    revision: body.revision,
+    actor: getAdminUsername(),
+  });
+  const resource = findResourceById(params[0]);
+  audit(req, 'resource.restore', {
+    targetType: 'resource',
+    targetId: Number(params[0]),
+    targetName: resource?.name || '',
+    detail: {
+      targetVersionNo: result.version.restoredFromVersionNo,
+      newVersionNo: result.version.versionNo,
+    },
+  });
+  sendJson(res, 200, result);
+}
+
+/** 手动「更新来源」按来源同步口径应用，不经过客户端伪造 source。 */
+async function handleSyncResource(req, res, { params }) {
+  const existing = findResourceById(params[0]);
+  if (!existing) throw new HttpError(404, '资源不存在', { code: 'resource_not_found' });
+  if (!existing.sourceUrl) throw new HttpError(400, '该资源没有配置来源链接');
+  const body = await readJson(req);
+  if (body.revision !== undefined) {
+    const revision = Number(body.revision);
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new HttpError(400, '请求参数无效', { code: 'invalid_parameter' });
+    }
+    if (revision !== existing.revision) {
+      throw new HttpError(409, '该资源已在其他地方被修改，请刷新后重新操作', {
+        code: 'revision_conflict',
+        resource: serializeResource(existing),
+      });
+    }
+  }
+  const result = await importResourceFromUrl({
+    url: existing.sourceUrl,
+    kind: existing.kind,
+    ruleType: existing.kind === 'rules' ? existing.ruleType : '',
+  });
+  const applied = applyResourceSync(existing.id, existing.revision, result.content);
+  if (applied.skipped === 'deleted') {
+    throw new HttpError(404, '资源不存在', { code: 'resource_not_found' });
+  }
+  if (applied.skipped === 'modified') {
+    throw new HttpError(409, '该资源已在其他地方被修改，请刷新后重新操作', {
+      code: 'revision_conflict',
+    });
+  }
+  const updated = findResourceById(existing.id);
+  let versionWarning = '';
+  if (applied.changed) {
+    const version = recordVersionSafe(updated, {
+      source: 'sync',
+      actor: 'system',
+      previousResource: existing,
+    });
+    if (version.warning) versionWarning = version.warning;
+    audit(req, 'resource.sync', {
+      targetType: 'resource',
+      targetId: existing.id,
+      targetName: existing.name,
+      detail: { kind: existing.kind, changed: true },
+    });
+  }
+  sendJson(res, 200, {
+    resource: serializeResource(updated),
+    changed: applied.changed,
+    warnings: versionWarning ? [versionWarning] : [],
+  });
 }
 
 async function handleRevealAiKey(req, res) {
@@ -662,6 +777,11 @@ async function handleUpdateSettings(req, res) {
       throw new HttpError(400, '公开地址必须以 http:// 或 https:// 开头');
     }
   }
+  const retention = validateVersionRetention(body);
+  if (!retention.ok) {
+    // 保留策略非法时整个保存不生效，原值保持不变。
+    throw new HttpError(400, retention.message, { code: 'invalid_retention' });
+  }
   const settings = updateSettings(body);
   audit(req, 'settings.update', {
     targetType: 'settings',
@@ -682,12 +802,24 @@ async function handleUpdateSettings(req, res) {
           'checkFlowThreshold',
           'checkExpireDays',
           'notificationDedupeMinutes',
+          'versionRetentionCount',
+          'versionRetentionDays',
         ].includes(key)
       ),
       aiKeyChanged: typeof body.aiApiKey === 'string',
     },
   });
   sendJson(res, 200, { settings });
+  if (retention.value.versionRetentionCount !== undefined || retention.value.versionRetentionDays !== undefined) {
+    // 保存成功后立即按新策略全库清理一次；异步执行，不阻塞响应。
+    setImmediate(() => {
+      try {
+        cleanupAllResourceVersions();
+      } catch {
+        /* 清理失败由 versions 模块记录日志，下次清理重试 */
+      }
+    });
+  }
 }
 
 async function handleTestAi(req, res) {
@@ -1471,6 +1603,10 @@ const apiRoutes = [
   { method: 'GET', path: '/api/resources/validation', auth: true, handler: handleValidateResources },
   { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
   { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
+  { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions\/diff$/, auth: true, handler: handleDiffResourceVersions },
+  { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions$/, auth: true, handler: handleListResourceVersions },
+  { method: 'POST', path: /^\/api\/resources\/([^/]+)\/versions\/([^/]+)\/restore$/, auth: true, handler: handleRestoreResourceVersion },
+  { method: 'POST', path: /^\/api\/resources\/(\d+)\/sync$/, auth: true, handler: handleSyncResource },
   { method: 'GET', path: /^\/api\/resources\/(\d+)\/ai-key$/, auth: true, handler: handleRevealResourceAiKey },
   { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleGetResource },
   { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
@@ -1699,7 +1835,7 @@ async function handleApi(req, res, pathname, query) {
     if (route.auth) {
       const { session } = getAuth(req);
       if (!session) {
-        sendError(res, 401, '请先登录');
+        sendError(res, 401, '请先登录', { code: 'unauthorized' });
         return;
       }
     }
@@ -2745,6 +2881,7 @@ async function main() {
   server.listen(PORT, HOST, () => {
     const ai = readAiConfig();
     startResourceSync();
+    startVersionRetention();
     startSubscriptionChecks();
     startBookSourceChecks();
     startLogRetention();

@@ -36,6 +36,7 @@ import {
   mountNotificationSettings,
   unmountNotificationSettings,
 } from './notifications.js';
+import { notifyResourceSaved, openVersionHistory } from './versions.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                 */
@@ -513,7 +514,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.26.0';
+let version = '1.27.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -851,7 +852,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.26.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.27.0' };
   }
   version = state.me.version || version;
 
@@ -3006,6 +3007,7 @@ async function renderEditor(page, id) {
           <button type="button" class="btn ghost" id="open-ai" title="打开 AI 助手">${icon('sparkles', 15)}<span>AI</span></button>
           <button type="button" class="btn ghost" id="refresh-source-btn" title="立即从第三方链接拉取最新内容" ${resource.sourceUrl ? '' : 'hidden'}>${icon('refresh', 15)}<span>更新来源</span></button>
           <button type="button" class="btn ghost" id="edit-settings-btn" title="资源设置">${icon('settings', 15)}<span>设置</span></button>
+          <button type="button" class="btn ghost" id="version-history-btn" title="版本历史" aria-label="版本历史" aria-haspopup="dialog">${icon('clock', 15)}<span>历史</span></button>
           <button type="button" class="btn ghost" id="duplicate-btn" title="创建副本">${icon('copy', 15)}<span>副本</span></button>
           <button type="button" class="btn primary" id="save-btn" title="保存并发布（Ctrl+S）">${icon('save', 15)}<span>保存</span></button>
           <button type="button" class="icon-btn" id="delete-resource-btn" title="删除资源" aria-label="删除资源">${icon('trash', 18)}</button>
@@ -3308,6 +3310,45 @@ async function renderEditor(page, id) {
     saveDraft();
   }
 
+  /** 版本恢复/来源同步后用服务器返回的完整资源重建编辑器基线。 */
+  function applyResourceSnapshot(next) {
+    resource = next;
+    content = resource.content ?? '';
+    savedContent = content;
+    revision = resource.revision;
+    metaDirty = false;
+    textarea.value = content;
+    saveDraft.cancel();
+    localStorage.removeItem(draftKey);
+    draftBanner.hidden = true;
+    updateHeader();
+    updateStats();
+    updateLineNumbers();
+    updateSaveUi();
+    syncResourceToState(resource);
+    const sourceBtn = page.querySelector('#refresh-source-btn');
+    if (sourceBtn) sourceBtn.hidden = !resource.sourceUrl;
+  }
+
+  async function reloadResourceFromServer() {
+    const data = await api.resource(resource.id);
+    applyResourceSnapshot(data.resource);
+    return data.resource;
+  }
+
+  function openHistory() {
+    const panel = openVersionHistory({
+      resourceId: resource.id,
+      getResource: () => resource,
+      getRevision: () => revision,
+      isDirty,
+      reloadResource: reloadResourceFromServer,
+      onSessionExpired: handleSessionExpired,
+    });
+    // 路由切换/退出编辑器时关闭版本历史，避免旧资源的弹窗叠加到新页面。
+    if (panel) registerCleanup(() => panel.closeImmediately());
+  }
+
   textarea.addEventListener('input', markChanged);
   textarea.addEventListener('scroll', () => {
     lineNumbers.scrollTop = textarea.scrollTop;
@@ -3429,6 +3470,7 @@ async function renderEditor(page, id) {
           updateStats();
           updateSaveUi();
           syncResourceToState(resource);
+          notifyResourceSaved(resource.id);
           toast('已保存并发布', 'success');
           if (result.warnings && result.warnings.length) {
             toast(result.warnings[0], 'warn', 5200);
@@ -3552,7 +3594,7 @@ async function renderEditor(page, id) {
   async function deleteResourceById() {
     const ok = await confirmDialog({
       title: '删除资源',
-      message: `确定删除「${resource.name}」吗？公开链接会立即失效，此操作不可恢复。`,
+      message: `确定删除「${resource.name}」吗？公开链接会立即失效，此操作不可恢复。同时删除版本历史，无法恢复。`,
       confirmText: '删除资源',
       danger: true,
     });
@@ -3750,22 +3792,34 @@ async function renderEditor(page, id) {
       if (!ok) return;
     }
     try {
-      const result = await api.importResource({
-        url: resource.sourceUrl,
-        kind: resource.kind,
-        ruleType: resource.kind === 'rules' ? resourceRuleType(resource) : '',
-      });
-      if (isMihomo && result.format && result.format !== resource.format) {
-        resource.format = result.format;
-        metaDirty = true;
+      let result;
+      try {
+        // 手动更新来源与自动同步同一口径：服务端拉取、落库并记录 sync 版本。
+        result = await api.syncResource(resource.id, { revision });
+      } catch (err) {
+        if (err.status !== 409 || !err.data || !err.data.error || err.data.error.code !== 'revision_conflict') {
+          throw err;
+        }
+        const ok = await confirmDialog({
+          title: '来源更新冲突',
+          message: '该资源已在其他地方被修改。继续会用第三方链接的最新内容覆盖服务器版本。',
+          confirmText: '覆盖更新',
+          danger: true,
+        });
+        if (!ok) return;
+        result = await api.syncResource(resource.id, {});
       }
-      setContent(result.content);
-      updateSaveUi();
-      toast(
-        `已从来源更新（${formatBytes(result.bytes)}），点击「保存」后发布`,
-        'success',
-        5200
-      );
+      const changed = Boolean(result.changed);
+      applyResourceSnapshot(result.resource);
+      if (changed) {
+        notifyResourceSaved(resource.id);
+        toast('已从来源更新并发布', 'success', 5200);
+      } else {
+        toast('来源内容没有变化', 'info');
+      }
+      if (result.warnings && result.warnings.length) {
+        toast(result.warnings.join('；'), 'warn', 5200);
+      }
     } catch (err) {
       if (err.status === 401) {
         handleSessionExpired();
@@ -3778,6 +3832,7 @@ async function renderEditor(page, id) {
   // 常用操作直接放在保存按钮旁边；删除同样放在操作区，但会二次确认。
   page.querySelector('#refresh-source-btn').addEventListener('click', refreshFromSource);
   page.querySelector('#edit-settings-btn').addEventListener('click', openResourceSettings);
+  page.querySelector('#version-history-btn').addEventListener('click', openHistory);
   page.querySelector('#duplicate-btn').addEventListener('click', duplicateResource);
   page.querySelector('#delete-resource-btn').addEventListener('click', deleteResourceById);
 
@@ -3851,6 +3906,7 @@ async function renderAiModelEditor(page, initialResource) {
         </div>
         <div class="page-actions ai-editor-actions">
           <button type="button" class="btn ghost" id="ai-test">${icon('play', 15)}<span>测试连接</span></button>
+          <button type="button" class="btn ghost" id="ai-version-history" title="版本历史" aria-label="版本历史" aria-haspopup="dialog">${icon('clock', 15)}<span>历史</span></button>
           <button type="button" class="btn ghost" id="ai-duplicate">${icon('copy', 15)}<span>副本</span></button>
           <button type="button" class="btn primary" id="ai-save">${icon('save', 15)}<span>保存</span></button>
           <button type="button" class="icon-btn" id="ai-delete" title="删除资源" aria-label="删除资源">${icon('trash', 18)}</button>
@@ -4409,6 +4465,61 @@ async function renderAiModelEditor(page, initialResource) {
     saveState.classList.toggle('dirty', isDirty());
   };
 
+  /** 版本恢复后用服务器返回的完整资源回填 AI 编辑器；密钥输入框始终清空。 */
+  function applyAiSnapshot(next) {
+    resource = next;
+    revision = resource.revision;
+    ai = resource.ai || {};
+    nameInput.value = resource.name || '';
+    descriptionInput.value = resource.description || '';
+    enabledInput.checked = resource.enabled !== false;
+    modelInput.value = ai.model || '';
+    baseUrlInput.value = ai.baseUrl || '';
+    noAuthInput.checked = ai.auth === 'none';
+    allowPrivateInput.checked = Boolean(ai.allowPrivate);
+    thinkingPolicySelect.value = ['auto', 'always', 'never'].includes(ai.thinkingPolicy)
+      ? ai.thinkingPolicy
+      : 'auto';
+    endpoints = endpointStateOf(ai);
+    renderEndpoints();
+    applyBillingValues(ai.pricing || {});
+    syncBillingDisabled();
+    clearBillingErrors();
+    keyRevealVersion += 1;
+    keyInput.value = '';
+    clearKeyInput.checked = false;
+    resetKeyVisibility();
+    syncNoAuthUi();
+    clearError();
+    testResult.hidden = true;
+    page.querySelector('#ai-title').textContent = resource.name;
+    page.querySelector('#ai-status-pill').textContent = resource.enabled ? '已启用' : '已停用';
+    page.querySelector('#ai-status-pill').classList.toggle('on', Boolean(resource.enabled));
+    document.title = `${resource.name} · Sub-Deck`;
+    syncResourceToState(resource);
+    savedSnapshot = JSON.stringify(collect());
+    updateSaveUi();
+  }
+
+  async function reloadAiFromServer() {
+    const data = await api.resource(resource.id);
+    applyAiSnapshot(data.resource);
+    return data.resource;
+  }
+
+  function openAiHistory() {
+    const panel = openVersionHistory({
+      resourceId: resource.id,
+      getResource: () => resource,
+      getRevision: () => revision,
+      isDirty,
+      reloadResource: reloadAiFromServer,
+      onSessionExpired: handleSessionExpired,
+    });
+    // 与普通编辑器一致：路由切换时关闭版本历史，避免跨资源叠加。
+    if (panel) registerCleanup(() => panel.closeImmediately());
+  }
+
   const syncNoAuthUi = () => {
     const isNone = noAuthInput.checked;
     clearKeyInput.disabled = !isNone;
@@ -4724,6 +4835,7 @@ async function renderAiModelEditor(page, initialResource) {
           document.title = `${resource.name} · Sub-Deck`;
           syncResourceToState(resource);
           updateSaveUi();
+          notifyResourceSaved(resource.id);
           toast('AI 模型已保存', 'success');
           if (result.warnings && result.warnings.length) toast(result.warnings[0], 'warn', 5200);
           return;
@@ -4802,6 +4914,7 @@ async function renderAiModelEditor(page, initialResource) {
   });
 
   page.querySelector('#ai-back').addEventListener('click', () => go('#/'));
+  page.querySelector('#ai-version-history').addEventListener('click', openAiHistory);
   saveBtn.addEventListener('click', save);
   page.querySelector('#ai-duplicate').addEventListener('click', async () => {
     if (isDirty()) {
@@ -4826,7 +4939,7 @@ async function renderAiModelEditor(page, initialResource) {
   page.querySelector('#ai-delete').addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: '删除 AI 模型',
-      message: `确定删除「${resource.name}」吗？引用它的 AI 聚合会自动跳过该模型，此操作不可恢复。历史访问日志会保留，但预估费用将显示「未配置」。`,
+      message: `确定删除「${resource.name}」吗？引用它的 AI 聚合会自动跳过该模型，此操作不可恢复。同时删除版本历史，无法恢复。历史访问日志会保留，但预估费用将显示「未配置」。`,
       confirmText: '删除资源',
       danger: true,
     });
@@ -8060,6 +8173,8 @@ async function renderSettings(page) {
     bookSourceCheckAutoEnabled: false,
     bookSourceCheckIntervalHours: 24,
     notificationDedupeMinutes: 10,
+    versionRetentionCount: 50,
+    versionRetentionDays: 180,
   };
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
 
@@ -8090,7 +8205,7 @@ async function renderSettings(page) {
       <section class="settings-section">
         <div class="settings-section-head">
           <h2>服务与集成</h2>
-          <p>公开链接、订阅转换、备案与资源校验。</p>
+          <p>公开链接、订阅转换、备案、版本保留与资源校验。</p>
         </div>
         <div class="settings-columns">
           <div class="settings-col">
@@ -8134,6 +8249,48 @@ async function renderSettings(page) {
         </section>
           </div>
           <div class="settings-col">
+        <section class="panel settings-version-retention">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('clock', 18)}</div>
+            <div class="panel-heading">
+              <h2>版本历史</h2>
+              <p>控制每份资源配置保留的版本数量与时长。</p>
+            </div>
+          </div>
+          <form class="panel-body" id="version-retention-form" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>每资源保留版本数</span>
+                <div class="input-suffix">
+                  <input id="version-retention-count" type="number" min="10" max="200" step="1" inputmode="numeric" value="${escapeHtml(settings.versionRetentionCount ?? 50)}" aria-describedby="version-retention-count-hint version-retention-count-error">
+                  <span>个</span>
+                </div>
+                <small id="version-retention-count-hint">10–200 的整数，默认 50。</small>
+                <small class="form-error" id="version-retention-count-error" role="alert" hidden></small>
+              </label>
+              <label class="field">
+                <span>保留天数</span>
+                <div class="input-suffix">
+                  <input id="version-retention-days" type="number" min="30" max="365" step="1" inputmode="numeric" value="${escapeHtml(settings.versionRetentionDays ?? 180)}" aria-describedby="version-retention-days-hint version-retention-days-error">
+                  <span>天</span>
+                </div>
+                <small id="version-retention-days-hint">30–365 的整数，默认 180。</small>
+                <small class="form-error" id="version-retention-days-error" role="alert" hidden></small>
+              </label>
+            </div>
+            <div class="version-retention-notes">
+              <p>${icon('info', 14)}<span>每个资源至少保留最新 1 个版本；清理只删除旧版本，不影响当前内容和公开链接。</span></p>
+              <p>${icon('info', 14)}<span>保存后立即按新策略清理一次。</span></p>
+              <p>${icon('info', 14)}<span>版本历史从本功能上线后开始记录；升级前的修改不可追溯。</span></p>
+            </div>
+            <div class="panel-actions">
+              <button type="button" class="btn ghost" id="version-retention-reset">恢复默认</button>
+              <button type="submit" class="btn primary" id="version-retention-save">保存</button>
+            </div>
+            <p class="form-note" id="version-retention-note"></p>
+          </form>
+        </section>
+
         <section class="panel">
           <div class="panel-head">
             <div class="panel-icon">${icon('shield', 18)}</div>
@@ -8327,6 +8484,135 @@ async function renderSettings(page) {
       if (err.status === 401) return handleSessionExpired();
       publicNote.className = 'form-note error-text';
       publicNote.textContent = err.message;
+    }
+  });
+
+  const versionRetentionForm = page.querySelector('#version-retention-form');
+  const retentionCountInput = page.querySelector('#version-retention-count');
+  const retentionDaysInput = page.querySelector('#version-retention-days');
+  const retentionCountError = page.querySelector('#version-retention-count-error');
+  const retentionDaysError = page.querySelector('#version-retention-days-error');
+  const retentionNote = page.querySelector('#version-retention-note');
+  const retentionReset = page.querySelector('#version-retention-reset');
+  const retentionSave = page.querySelector('#version-retention-save');
+  let currentRetention = {
+    count: Number(settings.versionRetentionCount) || 50,
+    days: Number(settings.versionRetentionDays) || 180,
+  };
+  const savedRetention = () => ({ ...currentRetention });
+
+  const retentionField = (field) =>
+    field === 'count'
+      ? {
+          input: retentionCountInput,
+          error: retentionCountError,
+          label: '保留版本数',
+          empty: '请输入保留版本数',
+          invalid: '保留版本数需为 10–200 的整数',
+          min: 10,
+          max: 200,
+        }
+      : {
+          input: retentionDaysInput,
+          error: retentionDaysError,
+          label: '保留天数',
+          empty: '请输入保留天数',
+          invalid: '保留天数需为 30–365 的整数',
+          min: 30,
+          max: 365,
+        };
+
+  function setRetentionFieldError(field, message) {
+    const spec = retentionField(field);
+    spec.error.hidden = !message;
+    spec.error.textContent = message || '';
+    if (message) spec.input.setAttribute('aria-invalid', 'true');
+    else spec.input.removeAttribute('aria-invalid');
+  }
+
+  function validateRetentionField(field) {
+    const spec = retentionField(field);
+    const raw = spec.input.value.trim();
+    if (!raw) {
+      setRetentionFieldError(field, spec.empty);
+      return null;
+    }
+    if (!/^\d+$/.test(raw)) {
+      setRetentionFieldError(field, spec.invalid);
+      return null;
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < spec.min || value > spec.max) {
+      setRetentionFieldError(field, spec.invalid);
+      return null;
+    }
+    setRetentionFieldError(field, '');
+    return value;
+  }
+
+  retentionCountInput.addEventListener('blur', () => validateRetentionField('count'));
+  retentionDaysInput.addEventListener('blur', () => validateRetentionField('days'));
+
+  retentionReset.addEventListener('click', () => {
+    retentionCountInput.value = '50';
+    retentionDaysInput.value = '180';
+    setRetentionFieldError('count', '');
+    setRetentionFieldError('days', '');
+    retentionNote.className = 'form-note';
+    retentionNote.textContent = '点击保存后生效';
+    retentionCountInput.focus();
+  });
+
+  versionRetentionForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const count = validateRetentionField('count');
+    const days = validateRetentionField('days');
+    if (count === null || days === null) {
+      (count === null ? retentionCountInput : retentionDaysInput).focus();
+      return;
+    }
+    const current = savedRetention();
+    retentionNote.className = 'form-note';
+    retentionNote.textContent = '';
+    if (count === current.count && days === current.days) {
+      toast('保留策略未变化', 'info');
+      return;
+    }
+    if (count < current.count || days < current.days) {
+      const ok = await confirmDialog({
+        title: '保存保留策略',
+        message:
+          '保存后会立即按新策略清理一次旧版本；超出保留数量或天数的版本将被删除且无法恢复（每个资源至少保留最新 1 个版本）。继续保存吗？',
+        confirmText: '保存并清理',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    retentionSave.disabled = true;
+    retentionSave.textContent = '保存中…';
+    try {
+      const saved = await api.saveSettings({
+        versionRetentionCount: count,
+        versionRetentionDays: days,
+      });
+      state.settings = saved.settings;
+      const nextCount = Number(saved.settings.versionRetentionCount) || count;
+      const nextDays = Number(saved.settings.versionRetentionDays) || days;
+      currentRetention = { count: nextCount, days: nextDays };
+      retentionCountInput.value = String(nextCount);
+      retentionDaysInput.value = String(nextDays);
+      retentionNote.className = 'form-note success-text';
+      retentionNote.textContent = '已保存；超出新策略的旧版本将在后台清理。';
+      toast('版本保留策略已保存', 'success');
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      retentionNote.className = 'form-note error-text';
+      retentionNote.textContent = err.message;
+    } finally {
+      if (retentionSave.isConnected) {
+        retentionSave.disabled = false;
+        retentionSave.textContent = '保存';
+      }
     }
   });
 
