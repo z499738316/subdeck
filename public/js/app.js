@@ -7525,41 +7525,122 @@ async function toggleSubscriptionEnabled(item, button) {
 }
 
 /**
- * 代理订阅卡片上的链接按钮：调用已鉴权接口获取一次完整链接，只写入剪贴板。
- * 服务端按需懒创建隐藏独立链接；含 token 的 URL 不进入 DOM/存储/日志。
+ * 代理订阅卡片上的链接按钮：先打开客户端格式列表，只有点击某个格式时才请求服务端。
+ * 完整链接（含访问密钥）只在点击复制后一次性返回并写入剪贴板，不进入 DOM/存储。
  */
-async function copySubscriptionLink(item, button) {
+function copySubscriptionLink(item, button) {
   if (item.enabled === false) {
     toast('代理订阅已停用，请先启用后再创建公开链接', 'warn', 4200);
     return;
   }
+  // 打开格式列表不请求 /link，也不预取任何完整链接。
+  openSubscriptionFormats(item, button);
+}
 
-  if (button) button.disabled = true;
-  try {
-    const result = await api.copySubscriptionLink(item.name);
-    const url = String(result?.url || '');
-    if (!url) throw new Error('复制失败，请稍后重试');
-    // 严格模式：禁止 textarea 回退，避免完整链接短暂进入 DOM。
-    const ok = await copyText(url, { fallback: false });
-    if (!ok) {
-      toast('复制失败，请检查浏览器剪贴板权限后重试', 'error', 5200);
-      return;
+function openSubscriptionFormats(item, trigger) {
+  const formats = aggregateFormats();
+  const options = {
+    includeUnsupportedProxy: false,
+    prettyYaml: false,
+    noFlow: false,
+  };
+  const rows = formats
+    .map((format) => {
+      const label = escapeHtml(format.label);
+      return `
+      <div class="format-row">
+        <div class="format-main">
+          <strong>${label}${format.id === 'mihomo' ? '<span class="mini-badge">默认</span>' : ''}</strong>
+          <small>${escapeHtml(format.description || '订阅引擎原样输出')}</small>
+        </div>
+        <div class="format-actions">
+          <button type="button" class="icon-btn" data-sub-format-copy="${escapeHtml(format.id)}" title="复制 ${label} 链接" aria-label="复制 ${label} 链接">${icon('copy', 15)}</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  const modal = mountModal({
+    title: '复制订阅链接',
+    subtitle: `Sub-Store 全部 ${formats.length} 种输出格式，选择客户端后复制对应链接。`,
+    width: 620,
+    bodyHtml: `
+      <p class="modal-text">所有格式均由订阅引擎原样输出，Sub-Deck 不额外添加规则或代理组。</p>
+      <div class="format-options">
+        <label><input type="checkbox" data-format-option="includeUnsupportedProxy"> 含不支持的协议</label>
+        <label><input type="checkbox" data-format-option="prettyYaml"> 更易读的 YAML</label>
+        <label><input type="checkbox" data-format-option="noFlow"> 不查询订阅流量信息</label>
+      </div>
+      <div class="format-list">${rows}</div>
+      <p class="modal-note">提示：以上 3 个选项会原样传给订阅引擎；访问密钥只在复制时由服务端追加。</p>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+  });
+
+  modal.bodyEl.querySelectorAll('[data-format-option]').forEach((input) => {
+    input.addEventListener('change', () => {
+      options[input.dataset.formatOption] = input.checked;
+    });
+  });
+
+  modal.bodyEl.addEventListener('click', async (event) => {
+    const copyBtn = event.target.closest('[data-sub-format-copy]');
+    if (!copyBtn || copyBtn.disabled) return;
+    const format = formats.find((entry) => entry.id === copyBtn.dataset.subFormatCopy);
+    if (!format) return;
+    const originalTitle = copyBtn.title;
+    copyBtn.disabled = true;
+    copyBtn.setAttribute('aria-busy', 'true');
+    copyBtn.title = '复制中…';
+    try {
+      const result = await api.copySubscriptionLink(item.name, {
+        target: format.id,
+        includeUnsupportedProxy: options.includeUnsupportedProxy,
+        prettyYaml: options.prettyYaml,
+        noFlow: options.noFlow,
+      });
+      const url = String(result?.url || '');
+      if (!url) throw new Error('复制失败，请稍后重试');
+      // 严格模式：禁止 textarea 回退，避免完整链接短暂进入 DOM。
+      const ok = await copyText(url, { fallback: false });
+      if (!ok) {
+        toast('复制失败，请检查浏览器剪贴板权限后重试', 'error', 5200);
+        return;
+      }
+      if (result.hasAccessToken) {
+        item.hasAccessToken = true;
+        item.accessTokenMask = item.accessTokenMask || '****';
+      }
+      toast(`已复制 ${format.label} 链接`, 'success', 3200);
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (err.status === 403) {
+        toast('没有权限复制订阅链接，请重新登录', 'error', 5200);
+        return;
+      }
+      if (err.status === 404) {
+        toast('订阅不存在，可能已被删除', 'error', 5200);
+        return;
+      }
+      if (err.status === 400) {
+        toast(err.message || '复制失败，请稍后重试', 'error', 5200);
+        return;
+      }
+      // 失败提示不拼接 URL，避免完整链接（含访问密钥）进入页面。
+      toast('复制失败，请稍后重试', 'error', 5200);
+    } finally {
+      if (copyBtn.isConnected) {
+        copyBtn.disabled = false;
+        copyBtn.removeAttribute('aria-busy');
+        copyBtn.title = originalTitle;
+      }
     }
-    if (result.hasAccessToken) {
-      item.hasAccessToken = true;
-      item.accessTokenMask = item.accessTokenMask || '****';
-    }
-    toast('已复制完整订阅链接', 'success');
-  } catch (err) {
-    if (err.status === 401) return handleSessionExpired();
-    if (err.status === 403) {
-      toast('没有权限复制订阅链接，请重新登录', 'error', 5200);
-      return;
-    }
-    toast(err.message || '复制失败，请检查浏览器剪贴板权限后重试', 'error', 5200);
-  } finally {
-    if (button?.isConnected) button.disabled = false;
-  }
+  });
+
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  registerCleanup(() => modal.close());
 }
 
 function parseProcessText(text) {

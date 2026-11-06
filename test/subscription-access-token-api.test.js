@@ -184,8 +184,11 @@ async function createSub(name, extra = {}) {
   return created.data.subscription;
 }
 
-async function copyLink(name) {
-  return api(`/api/substore/subscriptions/${encodeURIComponent(name)}/link`, { method: 'POST' });
+async function copyLink(name, body) {
+  return api(`/api/substore/subscriptions/${encodeURIComponent(name)}/link`, {
+    method: 'POST',
+    ...(body === undefined ? {} : { body }),
+  });
 }
 
 function hiddenAggregatesFor(name) {
@@ -398,4 +401,247 @@ test('改名后密钥跟随订阅，删除后链接失效；复制接口未登�
   assert.equal(hiddenAggregatesFor('sub-a-renamed').length, 0);
   assert.equal((await publicGet(`/sub/${oldSlug}.yaml?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 404);
   assert.equal((await api('/api/substore/subscriptions/sub-a-renamed')).response.status, 404);
+});
+
+/* ------------------------------------------------------------------ */
+/* AC-SUBFMT-02/03/04/05：复制链接按客户端格式与选项                    */
+/* ------------------------------------------------------------------ */
+
+test('复制链接无 body/target 缺省保持 mihomo 兼容，其他格式使用规范 id', async () => {
+  await createSub('fmt-a');
+  const first = await copyLink('fmt-a');
+  assert.equal(first.response.status, 200, `${first.text}\n${serverLog}`);
+  assert.equal(first.response.headers.get('cache-control'), 'no-store');
+  const slug = hiddenAggregatesFor('fmt-a')[0].slug;
+  const mihomoUrl = `${base}/sub/${slug}.yaml`;
+  assert.equal(first.data.url, mihomoUrl);
+  assert.equal(first.data.hasAccessToken, false);
+  assert.equal(first.data.link.publicPath, `/sub/${slug}.yaml`);
+  assert.deepEqual(first.data.format, { id: 'mihomo', label: 'Clash.Meta (mihomo)' });
+
+  // 无 body / {} / 空 target / mihomo 与既有别名都返回同一条默认链接。
+  for (const body of [
+    {},
+    { target: '' },
+    { target: null },
+    { target: 'mihomo' },
+    { target: 'clash' },
+    { target: 'ClashMeta' },
+    { unknownField: 'ignored' },
+  ]) {
+    const copied = await copyLink('fmt-a', body);
+    assert.equal(copied.response.status, 200, copied.text);
+    assert.equal(copied.data.url, mihomoUrl, `body=${JSON.stringify(body)}`);
+    assert.equal(copied.data.format.id, 'mihomo');
+  }
+
+  // 非 mihomo 由 slug 重新拼 /sub/<slug>?target=<规范 id>，不对 .yaml 做替换。
+  const singbox = await copyLink('fmt-a', { target: 'singbox' });
+  assert.equal(singbox.data.url, `${base}/sub/${slug}?target=singbox`);
+  assert.deepEqual(singbox.data.format, { id: 'singbox', label: 'sing-box' });
+
+  const general = await copyLink('fmt-a', { target: 'base64' });
+  assert.equal(general.data.url, `${base}/sub/${slug}?target=default`);
+  assert.equal(general.data.format.id, 'default');
+
+  const qx = await copyLink('fmt-a', { target: 'qx' });
+  assert.equal(qx.data.url, `${base}/sub/${slug}?target=quantumultx`);
+  assert.equal(qx.data.format.id, 'quantumultx');
+  assert.equal(qx.data.link.publicPath, `/sub/${slug}.yaml`, 'link.publicPath 始终是默认 mihomo 路径');
+
+  const json = await copyLink('fmt-a', { target: 'json' });
+  assert.equal(json.data.url, `${base}/sub/${slug}?target=json`);
+});
+
+test('复制链接的格式选项按固定顺序追加，仅 true 生效', async () => {
+  const all = await copyLink('fmt-a', {
+    target: 'singbox',
+    includeUnsupportedProxy: true,
+    prettyYaml: true,
+    noFlow: true,
+  });
+  assert.equal(
+    all.data.url,
+    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}?target=singbox&includeUnsupportedProxy=true&prettyYaml=true&noFlow=true`
+  );
+
+  const partial = await copyLink('fmt-a', {
+    target: 'singbox',
+    includeUnsupportedProxy: false,
+    prettyYaml: true,
+    noFlow: true,
+  });
+  assert.equal(
+    partial.data.url,
+    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}?target=singbox&prettyYaml=true&noFlow=true`
+  );
+
+  // mihomo 的 .yaml 路径在存在选项时用 ? 起头。
+  const mihomoOptions = await copyLink('fmt-a', {
+    includeUnsupportedProxy: true,
+    prettyYaml: true,
+    noFlow: true,
+  });
+  assert.equal(
+    mihomoOptions.data.url,
+    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}.yaml?includeUnsupportedProxy=true&prettyYaml=true&noFlow=true`
+  );
+
+  const disabled = await copyLink('fmt-a', {
+    target: 'singbox',
+    includeUnsupportedProxy: true,
+    prettyYaml: false,
+    noFlow: false,
+  });
+  assert.equal(
+    disabled.data.url,
+    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}?target=singbox&includeUnsupportedProxy=true`
+  );
+});
+
+test('复制链接对访问密钥做 encodeURIComponent，有 query 时用 & 连接', async () => {
+  const encodedToken = 'sub+token/=&测试';
+  await createSub('fmt-token', { accessToken: encodedToken });
+  const copied = await copyLink('fmt-token', { target: 'qx', prettyYaml: true });
+  assert.equal(copied.response.status, 200, copied.text);
+  const slug = hiddenAggregatesFor('fmt-token')[0].slug;
+  assert.equal(
+    copied.data.url,
+    `${base}/sub/${slug}?target=quantumultx&prettyYaml=true&token=${encodeURIComponent(encodedToken)}`
+  );
+  assert.equal(copied.data.hasAccessToken, true);
+  assert.equal(JSON.stringify(copied.data.format).includes(encodedToken), false, 'format 元数据不含 token');
+  assert.equal(JSON.stringify(copied.data.link).includes(encodedToken), false, 'link 元数据不含 token');
+
+  const mihomo = await copyLink('fmt-token');
+  assert.equal(
+    mihomo.data.url,
+    `${base}/sub/${slug}.yaml?token=${encodeURIComponent(encodedToken)}`
+  );
+
+  // 编码后的 token 仍可通过公开链接访问。
+  const publicRes = await publicGet(
+    `/sub/${slug}?target=singbox&token=${encodeURIComponent(encodedToken)}`
+  );
+  assert.equal(publicRes.response.status, 200, publicRes.text);
+});
+
+test('未知格式与非法选项返回 400，且不创建或修改隐藏链接', async () => {
+  await createSub('fmt-unknown');
+  assert.equal(hiddenAggregatesFor('fmt-unknown').length, 0);
+  for (const body of [
+    { target: 'not-a-format' },
+    { target: 'ClashMetaXX' },
+    { target: 42 },
+    { target: { id: 'singbox' } },
+  ]) {
+    const res = await copyLink('fmt-unknown', body);
+    assert.equal(res.response.status, 400, `body=${JSON.stringify(body)} ${res.text}`);
+    assert.equal(res.data.error.message, '不支持的订阅格式');
+    assert.equal(hiddenAggregatesFor('fmt-unknown').length, 0, '未知格式不得创建隐藏链接');
+  }
+
+  await createSub('fmt-opt');
+  for (const body of [
+    { target: 'singbox', includeUnsupportedProxy: 'true' },
+    { target: 'singbox', prettyYaml: 1 },
+    { target: 'singbox', noFlow: null },
+  ]) {
+    const res = await copyLink('fmt-opt', body);
+    assert.equal(res.response.status, 400, `body=${JSON.stringify(body)} ${res.text}`);
+    assert.equal(res.data.error.message, '订阅格式选项不合法');
+    assert.equal(hiddenAggregatesFor('fmt-opt').length, 0, '非法选项不得创建隐藏链接');
+  }
+
+  // 已存在的隐藏链接与 token 在错误请求前后保持不变。
+  const safeSlug = hiddenAggregatesFor('fmt-token')[0].slug;
+  const safeToken = hiddenAggregatesFor('fmt-token')[0].access_token;
+  const before = JSON.stringify(hiddenAggregatesFor('fmt-token'));
+  const badTarget = await copyLink('fmt-token', { target: 'nope' });
+  assert.equal(badTarget.response.status, 400);
+  const badOption = await copyLink('fmt-token', { target: 'singbox', prettyYaml: 'yes' });
+  assert.equal(badOption.response.status, 400);
+  assert.equal(JSON.stringify(hiddenAggregatesFor('fmt-token')), before, '错误请求不得修改隐藏链接');
+  assert.equal(hiddenAggregatesFor('fmt-token')[0].slug, safeSlug);
+  assert.equal(hiddenAggregatesFor('fmt-token')[0].access_token, safeToken);
+});
+
+test('复制链接错误顺序：订阅不存在 404、停用 400 先于格式校验；未登录拒绝', async () => {
+  const missing = await copyLink('fmt-missing', { target: 'nope' });
+  assert.equal(missing.response.status, 404, missing.text);
+
+  await createSub('fmt-off');
+  const disabled = await api('/api/substore/subscriptions/fmt-off/enabled', {
+    method: 'PATCH',
+    body: { enabled: false },
+  });
+  assert.equal(disabled.response.status, 200, disabled.text);
+  const off = await copyLink('fmt-off', { target: 'nope' });
+  assert.equal(off.response.status, 400, off.text);
+  assert.match(off.data.error.message, /已停用/);
+  assert.equal(hiddenAggregatesFor('fmt-off').length, 0, '停用订阅不得创建隐藏链接');
+
+  const unauth = await fetch(`${base}/api/substore/subscriptions/fmt-a/link`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ target: 'singbox' }),
+  });
+  assert.ok([401, 403].includes(unauth.status), `未登录复制接口应拒绝，实际 ${unauth.status}`);
+
+  const badJson = await fetch(`${base}/api/substore/subscriptions/fmt-a/link`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: '{not-json',
+  });
+  assert.equal(badJson.status, 400);
+});
+
+test('复制链接审计只记录 target/选项/created/hasAccessToken，不记录 URL/token', async () => {
+  const token = 'sub+token/=&测试';
+  const auditCopy = await copyLink('fmt-token', {
+    target: 'qx',
+    includeUnsupportedProxy: true,
+    prettyYaml: true,
+    noFlow: true,
+  });
+  assert.equal(auditCopy.response.status, 200, auditCopy.text);
+  const row = db
+    .prepare("SELECT detail FROM audit_logs WHERE action = 'subscription.link' ORDER BY id DESC LIMIT 1")
+    .get();
+  assert.ok(row, '应写入 subscription.link 审计');
+  const detail = JSON.parse(row.detail);
+  assert.equal(detail.target, 'quantumultx', '审计记录规范格式 id');
+  assert.equal(detail.includeUnsupportedProxy, true);
+  assert.equal(detail.prettyYaml, true);
+  assert.equal(detail.noFlow, true);
+  assert.equal(detail.hasAccessToken, true);
+  assert.equal(typeof detail.created, 'boolean');
+  assert.equal(row.detail.includes(token), false, '审计 detail 不含 token');
+  assert.equal(row.detail.includes(encodeURIComponent(token)), false, '审计 detail 不含编码 token');
+  assert.equal(row.detail.includes('/sub/'), false, '审计 detail 不含完整链接');
+  assert.deepEqual(Object.keys(detail).sort(), [
+    'created',
+    'hasAccessToken',
+    'includeUnsupportedProxy',
+    'noFlow',
+    'prettyYaml',
+    'target',
+  ]);
+
+  const alias = await copyLink('fmt-a', { target: 'clash' });
+  assert.equal(alias.response.status, 200, alias.text);
+  const aliasRow = db
+    .prepare("SELECT detail FROM audit_logs WHERE action = 'subscription.link' ORDER BY id DESC LIMIT 1")
+    .get();
+  assert.equal(JSON.parse(aliasRow.detail).target, 'mihomo', '别名审计记录规范 id');
+  assert.equal(JSON.parse(aliasRow.detail).hasAccessToken, false);
+});
+
+test('复制链接接口不因未知 target 或选项触发订阅引擎转换请求', async () => {
+  const downloads = () =>
+    engineState.requests.filter((entry) => entry.path.startsWith('/download/')).length;
+  const before = downloads();
+  await copyLink('fmt-a', { target: 'nope' });
+  await copyLink('fmt-a', { target: 'singbox', noFlow: 'yes' });
+  assert.equal(downloads(), before, '错误请求不应触发订阅转换');
 });

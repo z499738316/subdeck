@@ -125,9 +125,10 @@ export const api = {
     }),
   previewSubscription: (data) =>
     request('/api/substore/subscriptions/preview', { method: 'POST', body: data }),
-  copySubscriptionLink: (name) =>
+  copySubscriptionLink: (name, data) =>
     request(`/api/substore/subscriptions/${encodeURIComponent(name)}/link`, {
       method: 'POST',
+      ...(data === undefined ? {} : { body: data }),
     }),
 
   subscriptionChecks: () => request('/api/subscription-checks'),

@@ -1223,21 +1223,79 @@ async function ensureSubscriptionLink(name) {
   return { link, created: true };
 }
 
-function subscriptionLinkUrl(req, link, token) {
+/** 复制链接支持的格式选项，顺序即 URL 查询参数顺序。 */
+const SUBSCRIPTION_FORMAT_OPTIONS = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
+
+function resolveSubscriptionLinkFormat(input) {
+  const target = input?.target;
+  if (target === undefined || target === null || target === '') {
+    return resolveAggregateFormat('mihomo');
+  }
+  if (typeof target !== 'string') throw new HttpError(400, '不支持的订阅格式');
+  const format = resolveAggregateFormat(target);
+  if (!format) throw new HttpError(400, '不支持的订阅格式');
+  return format;
+}
+
+function readSubscriptionFormatOptions(input) {
+  const options = {};
+  for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
+    const value = input?.[key];
+    if (value === undefined) {
+      options[key] = false;
+      continue;
+    }
+    if (typeof value !== 'boolean') throw new HttpError(400, '订阅格式选项不合法');
+    options[key] = value;
+  }
+  return options;
+}
+
+function subscriptionLinkPath(link, format, options = {}) {
+  // 非 mihomo 格式必须由 slug 重新拼 /sub/<slug>?target=<规范 id>，
+  // 不能对默认 .yaml 的 publicPath 做字符串替换。
+  const slug = String(link?.slug || '');
+  const query = [];
+  if (format.id === 'mihomo') {
+    for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
+      if (options[key]) query.push(`${key}=true`);
+    }
+    const path = slug ? `/sub/${slug}.yaml` : link?.publicPath || '/sub/.yaml';
+    return query.length ? `${path}?${query.join('&')}` : path;
+  }
+  query.push(`target=${encodeURIComponent(format.id)}`);
+  for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
+    if (options[key]) query.push(`${key}=true`);
+  }
+  return `/sub/${slug}?${query.join('&')}`;
+}
+
+function subscriptionLinkUrl(
+  req,
+  link,
+  token,
+  format = resolveAggregateFormat('mihomo'),
+  options = {}
+) {
   const base = publicBaseFor(req);
-  const path = link?.publicPath || `/sub/${link?.slug || ''}.yaml`;
+  const path = subscriptionLinkPath(link, format, options);
   const separator = path.includes('?') ? '&' : '?';
   return `${base}${path}${token ? `${separator}token=${encodeURIComponent(token)}` : ''}`;
 }
 
 async function handleCopySubStoreSubscriptionLink(req, res, { params }) {
   const name = decodeName(params[0]);
+  const body = await readJson(req);
+  const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   const details = await listSubscriptionDetails();
   const subscription = details.find((item) => item.name === name);
   if (!subscription) throw new HttpError(404, `订阅「${name}」不存在`);
   if (!subscription.enabled) {
     throw new HttpError(400, '代理订阅已停用，请先启用后再创建公开链接');
   }
+  // 格式与选项必须在懒创建/同步隐藏链接之前校验，避免错误请求产生副作用。
+  const format = resolveSubscriptionLinkFormat(input);
+  const options = readSubscriptionFormatOptions(input);
   const token = subscriptionAccessTokenForLink(name);
   const { link, created } = await ensureSubscriptionLink(name);
   // 已存在的隐藏链接也要把当前密钥同步过去（含清除后的空值）。
@@ -1245,10 +1303,17 @@ async function handleCopySubStoreSubscriptionLink(req, res, { params }) {
   audit(req, 'subscription.link', {
     targetType: 'subscription',
     targetName: name,
-    detail: { created, hasAccessToken: Boolean(token) },
+    detail: {
+      created,
+      hasAccessToken: Boolean(token),
+      target: format.id,
+      includeUnsupportedProxy: options.includeUnsupportedProxy,
+      prettyYaml: options.prettyYaml,
+      noFlow: options.noFlow,
+    },
   });
   sendJson(res, 200, {
-    url: subscriptionLinkUrl(req, link, token),
+    url: subscriptionLinkUrl(req, link, token, format, options),
     hasAccessToken: Boolean(token),
     link: link
       ? {
@@ -1258,6 +1323,7 @@ async function handleCopySubStoreSubscriptionLink(req, res, { params }) {
           publicPath: link.publicPath,
         }
       : null,
+    format: { id: format.id, label: format.label },
   });
 }
 
