@@ -410,21 +410,31 @@ function createController(grid, context) {
     if (entry && isLocal(entry)) {
       return renderStatusPill('', 'file', '本地');
     }
-    if (!item) return renderStatusPill('', 'info', '未知');
+    if (!item) {
+      return checksError && !isLocal(entry)
+        ? renderStatusPill('warn', 'alert', '结果不可读')
+        : renderStatusPill('', 'info', '未知');
+    }
     if (item.running || item.checkState === 'running') {
       return renderStatusPill('pending', 'refresh', '体检中', true);
+    }
+    if (item.checkState === 'failed' || item.status === 'failed') {
+      return renderStatusPill('bad', 'x', '失败');
     }
     if (item.checkState === 'config_changed') {
       return renderStatusPill('warn', 'alert', '配置已变更');
     }
+    if (item.checkState === 'unknown' || item.status === 'unknown') {
+      return renderStatusPill('warn', 'alert', '未完成');
+    }
+    if (entry && isLocal(entry)) {
+      return renderStatusPill('', 'file', '本地');
+    }
     if (item.checkState === 'never') {
-      return renderStatusPill('', 'clock', '尚未体检');
+      return renderStatusPill('', 'clock', '未体检');
     }
     if (item.status === 'ok') {
       return renderStatusPill('on', 'check', '正常');
-    }
-    if (item.status === 'failed') {
-      return renderStatusPill('bad', 'x', '失败');
     }
     return renderStatusPill('pending', 'info', '未知');
   };
@@ -471,10 +481,13 @@ function createController(grid, context) {
   };
 
   const detailButtonHtml = (entry) => {
-    if (isLocal(entry)) return '';
-    const disabled = !entry.item || !healthReadable();
-    const title = disabled ? '体检结果读取失败，暂时无法查看详情' : '查看体检详情与最近 10 次记录';
-    return `<button type="button" class="btn ghost small" data-check-detail="${escapeHtml(entry.name)}" ${disabled ? 'disabled' : ''} title="${escapeHtml(title)}">详情</button>`;
+    const disabled = !isLocal(entry) && (!entry.item || !healthReadable());
+    const title = disabled
+      ? '体检结果读取失败，暂时无法查看详情'
+      : isLocal(entry)
+        ? '查看本地内容说明'
+        : '查看体检详情与最近 10 次记录';
+    return `<button type="button" class="btn small" data-check-detail="${escapeHtml(entry.name)}" ${disabled ? 'disabled' : ''} title="${escapeHtml(title)}">详情</button>`;
   };
 
   const healthRetryHtml = (entry) => {
@@ -555,11 +568,73 @@ function createController(grid, context) {
     return `<div class="check-stat sub-threshold"><span>阈值</span><strong>${flow}% / ${days} 天</strong>${hint}</div>`;
   };
 
+  const compactTrafficHtml = (entry, item, latest, staleMark, staleTitle) => {
+    const threshold = Number(data?.settings?.flowThreshold) || 80;
+    if (item?.noFlow) {
+      return `<div class="check-stat"><span>流量</span><strong class="check-muted">已关闭查询</strong><small>—</small></div>`;
+    }
+    if (!item) {
+      return `<div class="check-stat"><span>流量</span><strong class="check-muted">—</strong><small>结果不可读</small></div>`;
+    }
+    const traffic = item.traffic || {};
+    if (!traffic.present && traffic.used === null && traffic.total === null) {
+      return `<div class="check-stat"><span>流量</span><strong class="check-muted">上游未提供</strong><small>${staleMark}</small></div>`;
+    }
+    const usedText = formatTraffic(traffic.used);
+    const totalText =
+      traffic.total === null || traffic.total === undefined ? '—' : formatTraffic(traffic.total);
+    if (traffic.percent === null || traffic.percent === undefined) {
+      return `<div class="check-stat"><span>流量</span><strong title="${escapeHtml(staleTitle)}">${usedText} / ${totalText}${staleMark}</strong><small>总量未知</small></div>`;
+    }
+    const percent = Number(traffic.percent);
+    const tone = percent >= 100 ? 'error-text' : percent >= threshold ? 'is-warn' : '';
+    return `<div class="check-stat">
+      <span>流量 <b class="check-percent ${tone}" title="${escapeHtml(staleTitle)}">${percent.toFixed(1)}%${staleMark}</b></span>
+      <strong>${usedText} / ${totalText}</strong>
+      <small>阈值 ${threshold}%</small>
+    </div>`;
+  };
+
+  const compactExpireHtml = (entry, item, staleMark, staleTitle) => {
+    const threshold = Number(data?.settings?.expireDays) || 7;
+    if (item?.noFlow) {
+      return `<div class="check-stat"><span>到期</span><strong class="check-muted">已关闭查询</strong><small>—</small></div>`;
+    }
+    if (!item) {
+      return `<div class="check-stat"><span>到期</span><strong class="check-muted">—</strong><small>结果不可读</small></div>`;
+    }
+    const expire = item.expire || {};
+    if (expire.known && expire.noExpiry) {
+      return `<div class="check-stat"><span>到期</span><strong>无到期时间</strong><small>${staleMark}</small></div>`;
+    }
+    if (expire.expired) {
+      return `<div class="check-stat sub-stat-warn"><span>到期</span><strong class="error-text" title="${escapeHtml(staleTitle)}">已到期${staleMark}</strong><small>${expire.value ? escapeHtml(formatDate(expire.value)) : '阈值 ' + threshold + ' 天'}</small></div>`;
+    }
+    if (expire.known && Number(expire.daysLeft) === 0) {
+      return `<div class="check-stat sub-stat-warn"><span>到期</span><strong class="is-warn" title="${escapeHtml(staleTitle)}">今天到期${staleMark}</strong><small>${expire.value ? escapeHtml(formatDate(expire.value)) : '阈值 ' + threshold + ' 天'}</small></div>`;
+    }
+    if (expire.known) {
+      const hit = Number(expire.daysLeft) <= threshold;
+      return `<div class="check-stat ${hit ? 'sub-stat-warn' : ''}"><span>到期</span><strong class="${hit ? 'is-warn' : ''}" title="${escapeHtml(staleTitle)}">剩 ${Number(expire.daysLeft)} 天${staleMark}</strong><small>${expire.value ? escapeHtml(formatDate(expire.value)) : '—'} · 阈值 ${threshold} 天</small></div>`;
+    }
+    return `<div class="check-stat"><span>到期</span><strong class="check-muted">上游未提供</strong><small>${staleMark}</small></div>`;
+  };
+
+  const compactResponseHtml = (item, latest, staleMark, staleTitle) => {
+    const ttfb = item?.ttfb?.recent;
+    const ttfbText = ttfb === null || ttfb === undefined ? '—' : `${ttfb} ms${staleMark}`;
+    const httpText = latest?.httpStatus ? `HTTP ${latest.httpStatus}` : 'HTTP —';
+    return `<div class="check-stat"><span>响应</span><strong title="${escapeHtml(staleTitle)}">${escapeHtml(ttfbText)}</strong><small>${escapeHtml(httpText)}</small></div>`;
+  };
+
   const cardHtml = (entry) => {
     const item = entry.item;
     const latest = item?.latest || null;
     const local = isLocal(entry);
-    const failed = latest?.status === 'failed';
+    const failed =
+      !local && (Boolean(item?.checkState === 'failed') || item?.latest?.status === 'failed');
+    const incomplete =
+      !local && !failed && (item?.checkState === 'unknown' || item?.latest?.status === 'unknown');
     const busy = Boolean(item?.running || item?.checkState === 'running');
     const err = failed ? errorView(latest) : null;
     const manage = canManage(entry);
@@ -567,127 +642,95 @@ function createController(grid, context) {
     const displayName = entry.displayName || entry.name;
     const tags = entry.tag.slice(0, 2);
     const moreTags = entry.tag.length - tags.length;
+    const staleMark = (failed || item?.configChanged) && item?.lastSuccessAt ? '（旧）' : '';
+    const staleTitle = staleMark
+      ? `上次成功值：${absoluteTime(item.lastSuccessAt)}`
+      : latest?.checkedAt
+        ? `最近体检：${absoluteTime(latest.checkedAt)}`
+        : '尚未体检';
 
     const metaBits = [];
     if (entry.host) {
       metaBits.push(
-        `<span class="sub-card-host" title="${escapeHtml(entry.host)}">${escapeHtml(entry.host)}</span>`
+        `<span class="sub-host" title="${escapeHtml(entry.host)}">${escapeHtml(entry.host)}</span>`
       );
     }
     metaBits.push(`<span>${local ? '本地' : '远程'}</span>`);
-    if (entry.processCount > 0) metaBits.push(`<span>${entry.processCount} 处理器</span>`);
-    if (entry.multiAddress) metaBits.push('<span>多地址</span>');
+    if (entry.multiAddress) metaBits.push('<span class="mini-badge">多地址</span>');
     metaBits.push(
       ...tags.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`),
-      moreTags > 0 ? `<span class="mini-badge">+${moreTags}</span>` : ''
+      moreTags > 0 ? `<span class="mini-badge" title="${escapeHtml(entry.tag.join('、'))}">+${moreTags}</span>` : ''
     );
 
-    const healthMeta = [];
-    if (!item) {
-      healthMeta.push('<span class="check-time">体检结果读取失败</span>');
-    } else if (latest?.checkedAt) {
-      healthMeta.push(
-        `<span class="check-time" title="${escapeHtml(absoluteTime(latest.checkedAt))}"><time datetime="${escapeHtml(latest.checkedAt)}" aria-label="上次体检 ${escapeHtml(absoluteTime(latest.checkedAt))}">上次体检 ${escapeHtml(timeAgo(latest.checkedAt))}</time></span>`
-      );
-    } else {
-      healthMeta.push('<span class="check-time">尚未体检</span>');
-    }
-    const ttfbValue = item?.ttfb?.recent;
-    const ttfbText =
-      ttfbValue === null || ttfbValue === undefined
-        ? 'TTFB —'
-        : `TTFB ${ttfbValue} ms${latest && (item.configChanged || latest.status !== 'ok') && item.lastSuccessAt ? '（上次成功）' : ''}`;
-    healthMeta.push(`<span class="check-http">${escapeHtml(ttfbText)}</span>`);
-    const httpText = latest?.httpStatus ? `HTTP ${latest.httpStatus}` : 'HTTP —';
-    healthMeta.push(`<span class="check-http">${escapeHtml(httpText)}</span>`);
+    const lastText = latest?.checkedAt
+      ? `${timeAgo(latest.checkedAt)}${staleMark}`
+      : local
+        ? '本地内容'
+        : item
+          ? '尚未体检'
+          : checksError
+            ? '结果不可读'
+            : '尚未体检';
+    const lastTitle = latest?.checkedAt
+      ? `${absoluteTime(latest.checkedAt)}${staleMark ? ' · 非当前配置' : ''}`
+      : '尚未体检';
 
-    const notices = [];
-    if (item?.configChanged) {
-      notices.push(
-        `<p class="sub-card-notice"><strong>配置已变更，需重新体检</strong><span>旧结果仅供参考，不参与阈值判断。</span></p>`
-      );
-    }
-    if (entry.multiAddress) {
-      notices.push(`<p class="sub-card-notice"><span>多地址订阅，仅检测首个地址。</span></p>`);
-    }
-    if (entry.enabled === false) {
-      notices.push(
-        `<p class="sub-card-notice"><strong>该订阅已停用</strong><span>仍可手动体检；不参与全部体检与聚合。</span></p>`
-      );
-    }
-    if (local) {
-      notices.push(
-        `<p class="sub-card-notice"><span>本地内容，无上游地址，无需体检。</span></p>`
-      );
-    }
-    if (item && latest && latest.status === 'unknown' && !item.configChanged) {
-      notices.push(
-        `<p class="sub-card-notice"><strong>最近一次体检未完成</strong><span>结果未知，可稍后重试。</span></p>`
-      );
-    }
+    const flags = attentionHtml(item);
 
-    const toggle = manage
-      ? `<button type="button" class="status-btn ${entry.enabled ? '' : 'off'}" data-toggle-subscription="${nameAttr}"
-          title="${entry.enabled ? '点击停用；停用后不参与聚合，但仍可手动体检' : '点击启用'}"><i></i>${entry.enabled ? '已启用' : '已停用'}</button>`
+    const toggle =
+      manage
+        ? `<button type="button" class="status-btn ${entry.enabled ? '' : 'off'}" data-toggle-subscription="${nameAttr}"
+            title="${entry.enabled ? '点击停用；停用后不参与聚合，但仍可手动体检' : '点击启用'}"><i></i>${entry.enabled ? '已启用' : '已停用'}</button>`
+        : '';
+    const linkButton = entry.hasMeta
+      ? `<button type="button" class="icon-btn" data-sub-link="${nameAttr}" title="订阅链接" aria-label="打开订阅「${escapeHtml(displayName)}」的订阅链接">${icon('link', 15)}</button>`
       : '';
-    const headActions = manage
-      ? `<div class="sub-card-actions">
-          ${toggle}
-          <button type="button" class="btn ghost small" data-sub-edit="${nameAttr}">编辑</button>
-          <button type="button" class="icon-btn" data-sub-link="${nameAttr}" title="订阅链接" aria-label="打开订阅「${escapeHtml(displayName)}」的订阅链接">${icon('link', 15)}</button>
-          <button type="button" class="icon-btn" data-delete-subscription="${nameAttr}" title="删除订阅" aria-label="删除订阅「${escapeHtml(displayName)}」">${icon('trash', 15)}</button>
-        </div>`
-      : '';
+    const headActions =
+      toggle || linkButton
+        ? `<div class="sub-head-actions">${toggle}${linkButton}</div>`
+        : '';
 
-    const primaryActions = `${runButtonHtml(entry)}${detailButtonHtml(entry)}${healthRetryHtml(entry)}`;
-    const mobilePrimaryActions = primaryActions
-      ? `<div class="sub-card-primary-actions sub-card-primary-actions-mobile">${primaryActions}</div>`
-      : '';
+    const noticeBits = [];
+    if (item?.configChanged) noticeBits.push('配置已变更 · 旧值仅参考');
+    else if (incomplete) noticeBits.push('最近一次体检未完成，结果仅供参考');
+    if (entry.enabled === false) noticeBits.push('已停用 · 不参与全部体检');
+    if (local) noticeBits.push('本地内容，无上游可体检');
+    if (entry.multiAddress) noticeBits.push('多地址 · 仅检测首个地址');
 
-    const secondaryActions = manage
-      ? `<div class="sub-card-secondary-actions">
-          <button type="button" class="btn ghost small" data-sub-edit="${nameAttr}">${icon('edit', 14)}编辑</button>
-          <button type="button" class="btn ghost small" data-sub-link="${nameAttr}" aria-label="打开订阅「${escapeHtml(displayName)}」的订阅链接">${icon('link', 14)}订阅链接</button>
-          <button type="button" class="btn ghost small" data-delete-subscription="${nameAttr}" aria-label="删除订阅「${escapeHtml(displayName)}」">${icon('trash', 14)}删除</button>
-        </div>`
-      : '';
+    const footActions = `${runButtonHtml(entry)}${detailButtonHtml(entry)}${healthRetryHtml(entry)}`;
 
     return `
-      <article class="resource-card sub-card ${failed ? 'is-failed' : ''} ${item?.configChanged ? 'is-stale' : ''} ${manage ? '' : 'is-readonly'}"
+      <article class="resource-card sub-card sub-card-compact ${failed ? 'is-failed' : ''} ${item?.configChanged ? 'is-stale' : ''} ${local ? 'is-local' : ''} ${entry.enabled === false ? 'is-disabled' : ''} ${busy ? 'is-running' : ''} ${manage ? '' : 'is-readonly'}"
         data-sub-card-name="${nameAttr}" data-sub-card-editable="${manage ? '1' : '0'}"
-        ${manage ? `role="link" tabindex="0" aria-label="编辑订阅 ${escapeHtml(displayName)}"` : ''} ${busy ? 'aria-busy="true"' : ''}>
-        <div class="sub-card-head">
-          <div class="sub-card-identity">
-            <div class="sub-card-title-row">
-              <h3 class="card-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
-              <span class="sub-card-mobile-status">${healthPill(item, entry)}${attentionHtml(item)}</span>
-            </div>
-            <div class="sub-card-meta">${metaBits.filter(Boolean).join('<span class="meta-dot">·</span>')}</div>
+        ${manage ? `role="link" tabindex="0" aria-label="编辑代理订阅：${escapeHtml(displayName)}"` : ''} ${busy ? 'aria-busy="true"' : ''}>
+        <div class="sub-head">
+          <div class="sub-identity">
+            <h3 class="card-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
+            <div class="sub-meta-line">${metaBits.join('<span class="meta-dot">·</span>')}</div>
           </div>
           ${headActions}
         </div>
-        <div class="sub-card-health">
-          <div class="sub-card-health-status">${healthPill(item, entry)}${attentionHtml(item)}</div>
-          <div class="sub-card-health-meta">${healthMeta.join('<span class="sub-meta-sep">·</span>')}</div>
-          <div class="sub-card-run-actions">${primaryActions}</div>
+        <div class="sub-health-line">
+          ${healthPill(item, entry)}
+          <span class="check-time" title="${escapeHtml(lastTitle)}">${escapeHtml(lastText)}</span>
+        </div>
+        <div class="sub-flag-line">${flags}</div>
+        <div class="check-stats sub-stats">
+          ${compactTrafficHtml(entry, item, latest, staleMark, staleTitle)}
+          ${compactExpireHtml(entry, item, staleMark, staleTitle)}
+          ${compactResponseHtml(item, latest, staleMark, staleTitle)}
         </div>
         ${
           failed
-            ? `<div class="sub-card-error" role="note">
-                <span class="sub-card-error-label">${icon('alert', 14)}${escapeHtml(err?.label || '请求失败')}</span>
-                <p class="sub-card-error-advice">${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}</p>
-                ${entry.item && healthReadable() ? `<button type="button" class="btn ghost small" data-check-detail="${nameAttr}">查看建议</button>` : ''}
-              </div>`
+            ? `<p class="sub-error-line" title="${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}">
+                <strong>${icon('alert', 13)}${escapeHtml(err?.label || '请求失败')}</strong> · ${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}
+              </p>`
             : ''
         }
-        ${notices.join('')}
-        <div class="check-stats">
-          ${trafficHtml(entry)}
-          ${expireHtml(entry)}
-          ${thresholdHtml(entry)}
+        ${noticeBits.length ? `<p class="sub-notice-line">${escapeHtml(noticeBits.join(' · '))}</p>` : ''}
+        <div class="sub-card-foot">
+          <div class="sub-foot-actions">${footActions}</div>
         </div>
-        ${mobilePrimaryActions}
-        ${secondaryActions}
       </article>`;
   };
 
@@ -863,11 +906,9 @@ function createController(grid, context) {
 
   const skeletonHtml = () => `
     <section class="panel sub-overview"><div class="check-skeleton"></div></section>
-    <div class="sub-card-list">
-      <div class="sub-card-skeleton check-skeleton-row"></div>
-      <div class="sub-card-skeleton check-skeleton-row"></div>
-      <div class="sub-card-skeleton check-skeleton-row"></div>
-    </div>`;
+    <div class="sub-card-skeleton check-skeleton-row"></div>
+    <div class="sub-card-skeleton check-skeleton-row"></div>
+    <div class="sub-card-skeleton check-skeleton-row"></div>`;
 
   const errorEmptyHtml = () => `
     <div class="empty">
@@ -881,9 +922,7 @@ function createController(grid, context) {
     const entries = mergedEntries();
     const visible = visibleEntries();
     return `${overviewHtml(entries, visible)}
-      <div class="sub-card-list" id="sub-card-list">
-        ${visible.length ? visible.map(cardHtml).join('') : emptyListHtml(entries, visible)}
-      </div>`;
+      ${visible.length ? visible.map(cardHtml).join('') : emptyListHtml(entries, visible)}`;
   };
 
   const render = () => {
@@ -1078,13 +1117,12 @@ function createController(grid, context) {
         `[data-sub-card-name="${cssEscape(runItem.name)}"]`
       );
       if (!card) continue;
-      // 桌面与移动端各有一个状态容器，二者都必须即时更新；关注 badge 仍取已知 item。
-      const html = `${runStatusPillHtml(runItem.status)}${attentionHtml(itemsByName.get(runItem.name))}`;
-      for (const box of card.querySelectorAll(
-        '.sub-card-health-status, .sub-card-mobile-status'
-      )) {
-        box.innerHTML = html;
-      }
+      // 紧凑卡片只有一条健康行：原位替换 pill，关注 badge 单独占一行。
+      const line = card.querySelector('.sub-health-line');
+      const pill = line?.querySelector('.status-pill');
+      if (pill) pill.outerHTML = runStatusPillHtml(runItem.status);
+      const flagLine = card.querySelector('.sub-flag-line');
+      if (flagLine) flagLine.innerHTML = attentionHtml(itemsByName.get(runItem.name));
     }
     if (run.finished) {
       toast(
@@ -1366,8 +1404,50 @@ function createController(grid, context) {
         : '';
   };
 
+  const localDetailHtml = (entry) => `
+    <div class="check-detail">
+      <div class="check-detail-head">
+        ${renderStatusPill('', 'file', '本地')}
+        ${entry.enabled === false ? '<span class="mini-badge warn-badge">已停用</span>' : ''}
+        ${entry.multiAddress ? '<span class="mini-badge">多地址</span>' : ''}
+      </div>
+      <p class="check-detail-host">本地内容，无上游地址，无需体检。</p>
+      ${entry.remark ? `<p class="check-detail-remark">备注：${escapeHtml(entry.remark)}</p>` : ''}
+      <div class="check-detail-block">
+        <div class="check-detail-row"><span>名称</span><strong>${escapeHtml(entry.displayName || entry.name)}</strong></div>
+        <div class="check-detail-row"><span>来源</span><strong>本地内容</strong></div>
+        <div class="check-detail-row"><span>状态</span><strong>${entry.enabled === false ? '已停用' : '已启用'}</strong></div>
+        ${entry.tag.length ? `<div class="check-detail-row"><span>标签</span><strong>${escapeHtml(entry.tag.join('、'))}</strong></div>` : ''}
+        ${entry.remark ? `<div class="check-detail-row"><span>备注</span><strong>${escapeHtml(entry.remark)}</strong></div>` : ''}
+      </div>
+      <div class="grid-note"><span class="grid-note-icon">${icon('info', 16)}</span><span class="grid-note-text"><strong>本地内容不发起体检</strong><small>本地节点内容没有远程订阅地址，无法检测拉取、流量或到期。</small></span></div>
+      <p class="check-detail-note">说明：本地内容仍可被聚合配置引用；不读取、不展示任何完整订阅地址或 token。</p>
+    </div>`;
+
   const loadDetail = async (name) => {
     detailName = name;
+    const entry = mergedEntries().find((candidate) => candidate.name === name);
+    if (entry && isLocal(entry)) {
+      detailData = {
+        local: true,
+        engineReady: engineReady(),
+        settings: data?.settings || {},
+        item: {
+          name,
+          source: 'local',
+          status: 'local',
+          checkState: 'local',
+          enabled: entry.enabled,
+          host: '',
+          remark: entry.remark,
+          multiAddress: entry.multiAddress,
+        },
+        history: [],
+      };
+      if (detailModal) detailModal.bodyEl.innerHTML = localDetailHtml(entry);
+      syncDetailRunButton();
+      return detailData;
+    }
     try {
       const detail = await api.subscriptionCheck(name);
       if (destroyed) return null;
@@ -1404,6 +1484,64 @@ function createController(grid, context) {
     });
   };
 
+  const detailFooterHtml = (entry) => {
+    const local = isLocal(entry);
+    const manage = canManage(entry);
+    return `<div class="sub-detail-actions">
+      ${manage ? `<button type="button" class="btn ghost small danger-text" data-detail-delete>${icon('trash', 14)}删除</button>` : ''}
+      <span class="sub-detail-spacer"></span>
+      ${entry.hasMeta ? `<button type="button" class="btn ghost small" data-detail-link>${icon('link', 14)}订阅链接</button>` : ''}
+      ${manage ? `<button type="button" class="btn ghost small" data-detail-edit>${icon('edit', 14)}编辑</button>` : ''}
+      ${local ? '' : `<button type="button" class="btn primary" data-detail-run="${escapeHtml(entry.name)}" disabled>${icon('refresh', 15)}<span data-countdown-label>立即体检</span></button>`}
+    </div>`;
+  };
+
+  const deleteFromDetail = async () => {
+    if (!detailName || !detailModal) return;
+    const name = detailName;
+    const entry = mergedEntries().find((candidate) => candidate.name === name);
+    const displayName = entry?.displayName || name;
+    const ok = await confirmDialog({
+      title: '删除代理订阅',
+      message: `删除代理订阅「${displayName}」？删除后公开链接将失效，且不可恢复。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok || !detailModal) return;
+    detailModal.bodyEl.querySelector('[data-detail-delete-error]')?.remove();
+    try {
+      await api.deleteSubscription(name);
+      toast(`已删除代理订阅「${displayName}」`, 'success');
+      detailModal.close();
+      detailModal = null;
+      detailName = '';
+      detailData = null;
+      await context.onRefresh?.();
+      if (!destroyed) await load({ silent: true });
+    } catch (err) {
+      if (fail(err)) return;
+      if (err.status === 404) {
+        toast('订阅已不存在，列表已刷新', 'warn');
+        detailModal?.close();
+        detailModal = null;
+        detailName = '';
+        detailData = null;
+        await context.onRefresh?.();
+        if (!destroyed) await load({ silent: true });
+        return;
+      }
+      if (!detailModal) return;
+      detailModal.bodyEl.insertAdjacentHTML(
+        'afterbegin',
+        `<div class="grid-note error" role="status" data-detail-delete-error>
+          <span class="grid-note-icon">${icon('alert', 17)}</span>
+          <span class="grid-note-text"><strong>删除失败</strong><small>${escapeHtml(err.message || '请稍后重试')}</small></span>
+          <button type="button" class="btn small ghost" data-detail-delete-retry>重试</button>
+        </div>`
+      );
+    }
+  };
+
   const openDetail = async (name) => {
     if (!name) return;
     restoreFocusName = name;
@@ -1417,10 +1555,7 @@ function createController(grid, context) {
         width: 560,
         trapFocus: true,
         bodyHtml: `<div class="empty check-detail-loading"><div class="empty-icon">${icon('refresh', 24)}</div><h2>正在读取体检详情…</h2></div>`,
-        footerHtml: `<button type="button" class="btn ghost" data-detail-close>关闭</button>
-          <button type="button" class="btn primary" data-detail-run="${escapeHtml(name)}" disabled>
-            ${icon('refresh', 15)}<span data-countdown-label>立即体检</span>
-          </button>`,
+        footerHtml: entry ? detailFooterHtml(entry) : '',
         onClose: () => {
           if (detailModal === modal) {
             detailModal = null;
@@ -1432,14 +1567,39 @@ function createController(grid, context) {
         },
       });
       detailModal = modal;
-      modal.footerEl.querySelector('[data-detail-close]').addEventListener('click', () => modal.close());
       modal.footerEl.addEventListener('click', (event) => {
+        if (event.target.closest('[data-detail-delete]')) {
+          event.preventDefault();
+          void deleteFromDetail();
+          return;
+        }
+        if (event.target.closest('[data-detail-retry]')) {
+          detailModal.bodyEl.innerHTML = `<div class="empty check-detail-loading"><div class="empty-icon">${icon('refresh', 24)}</div><h2>正在读取体检详情…</h2></div>`;
+          void loadDetail(name);
+          return;
+        }
+        if (event.target.closest('[data-detail-link]')) {
+          event.preventDefault();
+          modal.close();
+          context.onCopyLink?.(name);
+          return;
+        }
+        if (event.target.closest('[data-detail-edit]')) {
+          event.preventDefault();
+          modal.close();
+          context.onEdit?.(name);
+          return;
+        }
         const run = event.target.closest('[data-detail-run]');
         if (run) void runDetail(run);
       });
       modal.bodyEl.addEventListener('click', (event) => {
-        const retry = event.target.closest('[data-detail-retry]');
-        if (retry) {
+        if (event.target.closest('[data-detail-delete-retry]')) {
+          event.preventDefault();
+          void deleteFromDetail();
+          return;
+        }
+        if (event.target.closest('[data-detail-retry]')) {
           detailModal.bodyEl.innerHTML = `<div class="empty check-detail-loading"><div class="empty-icon">${icon('refresh', 24)}</div><h2>正在读取体检详情…</h2></div>`;
           void loadDetail(name);
           return;
@@ -1503,7 +1663,10 @@ function createController(grid, context) {
 
   // 筛选后卡片区若不在视口内，滚到列表顶部；已在视口内不改变滚动位置。
   const revealCardListIfNeeded = () => {
-    const list = grid.querySelector('#sub-card-list');
+    const list =
+      grid.querySelector('.sub-card-compact') ||
+      grid.querySelector('.empty') ||
+      grid.querySelector('.sub-card-skeleton');
     if (!list) return;
     const rect = list.getBoundingClientRect();
     const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
@@ -1748,9 +1911,7 @@ function createController(grid, context) {
       render();
       requestAnimationFrame(() => {
         grid.querySelector('[data-sub-chip="failed"]')?.focus({ preventScroll: true });
-        grid
-          .querySelector('#sub-card-list')
-          ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        revealCardListIfNeeded();
       });
       return;
     }

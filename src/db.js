@@ -393,6 +393,8 @@ ensureColumn('resources', 'ai_price_input', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_price_output', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_price_cache_write', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_price_cache_read', 'REAL NOT NULL DEFAULT 0');
+/* 按请求计费（1.27.0）：单价单位「元 / 次」，与四项 token 单价并存。 */
+ensureColumn('resources', 'ai_price_request', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_multiplier', 'REAL NOT NULL DEFAULT 1');
 ensureColumn('resources', 'ai_pricing_configured', 'INTEGER NOT NULL DEFAULT 0');
 
@@ -773,6 +775,7 @@ export function rowToResource(row) {
           output: Number(row.ai_price_output) || 0,
           cacheWrite: Number(row.ai_price_cache_write) || 0,
           cacheRead: Number(row.ai_price_cache_read) || 0,
+          request: Number(row.ai_price_request) || 0,
           multiplier: row.ai_multiplier === undefined || row.ai_multiplier === null
             ? 1
             : Number(row.ai_multiplier) || 0,
@@ -809,7 +812,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_multiplier, ai_pricing_configured, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -844,10 +847,10 @@ export function insertResource(resource) {
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
          ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
-         ai_price_cache_read, ai_multiplier, ai_pricing_configured,
+         ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -876,6 +879,7 @@ export function insertResource(resource) {
       Number(pricing.output) || 0,
       Number(pricing.cacheWrite) || 0,
       Number(pricing.cacheRead) || 0,
+      Number(pricing.request) || 0,
       pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
       pricing.configured ? 1 : 0,
       resource.accessToken || null,
@@ -911,7 +915,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
-      ai_multiplier = ?, ai_pricing_configured = ?,
+      ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -940,6 +944,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     Number(pricing.output) || 0,
     Number(pricing.cacheWrite) || 0,
     Number(pricing.cacheRead) || 0,
+    Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
     resource.accessToken || null,

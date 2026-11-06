@@ -115,6 +115,7 @@ function normalizeAiForPayload(ai = {}) {
       output: Number(pricing.output) || 0,
       cacheWrite: Number(pricing.cacheWrite) || 0,
       cacheRead: Number(pricing.cacheRead) || 0,
+      request: Number(pricing.request) || 0,
       multiplier:
         pricing.multiplier === undefined || pricing.multiplier === null
           ? 1
@@ -1359,7 +1360,7 @@ function restoreAiResource(resource, payload, now) {
        ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?,
        ai_allow_private = ?, ai_thinking_policy = ?,
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
-       ai_multiplier = ?, ai_pricing_configured = ?,
+       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
        revision = revision + 1, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -1374,6 +1375,7 @@ function restoreAiResource(resource, payload, now) {
     Number(pricing.output) || 0,
     Number(pricing.cacheWrite) || 0,
     Number(pricing.cacheRead) || 0,
+    Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
     now,

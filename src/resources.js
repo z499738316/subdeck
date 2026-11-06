@@ -66,15 +66,15 @@ function normalizeAiBillingNumber(raw, { label, max, maxDecimals, fallback }) {
   if (raw === undefined || raw === null) return { value: fallback };
   const text = String(raw).trim();
   if (!text) return { value: fallback };
-  if (/[eE]/.test(text)) return { error: '不支持科学计数法' };
+  if (/[eE]/.test(text)) return { error: `${label}不支持科学计数法` };
   if (/^-/.test(text)) return { error: `${label}不能为负数` };
   // 仅接受半角十进制数字；全角数字、逗号、正号、多个小数点都归为数字错误。
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
-    return { error: '请输入半角数字，例如 2 或 0.5' };
+    return { error: `${label}请输入半角数字，例如 2 或 0.5` };
   }
   const value = Number(text);
   if (!Number.isFinite(value)) {
-    return { error: '请输入半角数字，例如 2 或 0.5' };
+    return { error: `${label}请输入半角数字，例如 2 或 0.5` };
   }
   if (value > max) {
     return { error: `${label}不能超过 ${max.toLocaleString('en-US')}` };
@@ -109,7 +109,8 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
   const raw = rawAi && typeof rawAi === 'object' ? rawAi : {};
   const nested = raw.pricing && typeof raw.pricing === 'object' ? raw.pricing : null;
   const flatKeys = [
-    'inputPrice', 'outputPrice', 'cacheWritePrice', 'cacheReadPrice', 'multiplier',
+    'inputPrice', 'outputPrice', 'cacheWritePrice', 'cacheReadPrice',
+    'requestPrice', 'request', 'multiplier',
     'input', 'output', 'cacheWrite', 'cacheRead', 'enabled', 'configured',
   ];
   const hasFlat = flatKeys.some((key) => raw[key] !== undefined);
@@ -120,6 +121,7 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     output: Number(existing.output) || 0,
     cacheWrite: Number(existing.cacheWrite) || 0,
     cacheRead: Number(existing.cacheRead) || 0,
+    request: Number(existing.request) || 0,
     multiplier: existing.multiplier === undefined ? 1 : Number(existing.multiplier) || 0,
     configured: Boolean(existing.configured),
   };
@@ -139,6 +141,7 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['cacheWrite', ['cacheWritePrice', 'cacheWrite'], '缓存写入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['cacheRead', ['cacheReadPrice', 'cacheRead'], '缓存读取价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['request', ['requestPrice', 'request'], '每次请求价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['multiplier', ['multiplier'], '倍率', AI_MULTIPLIER_MAX, AI_MULTIPLIER_MAX_DECIMALS],
   ];
   const pricing = { ...fallback };

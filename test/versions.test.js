@@ -86,6 +86,7 @@ function makeResource(kind = 'raw', overrides = {}) {
         output: 2,
         cacheWrite: 0,
         cacheRead: 0,
+        request: 0.5,
         multiplier: 1.5,
         configured: true,
       },
@@ -464,6 +465,7 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.equal(afterRestore.ai.allowPrivate, true);
   assert.equal(afterRestore.ai.hasKey, false);
   assert.equal(afterRestore.ai.auth, 'bearer');
+  assert.equal(afterRestore.ai.pricing.request, 0.5);
   assert.equal(afterRestore.revision, before.revision + 1);
 
   const afterList = listResourceVersions(aiResource.resource.id);
@@ -1140,7 +1142,7 @@ test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
       allowPrivate: false,
       apiKey: 'sk-should-not-appear',
       hasKey: true,
-      pricing: { input: 1, configured: true },
+      pricing: { input: 1, request: 2.5, configured: true },
     },
   };
   const aiPayload = buildVersionPayload(ai);
@@ -1150,10 +1152,48 @@ test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
     { type: 'chat', path: '/v1/chat/completions', method: 'POST' },
   ]);
   assert.equal(aiPayload.ai.pricing.multiplier, 1);
+  assert.equal(aiPayload.ai.pricing.request, 2.5);
+  // 旧版本 payload 没有 request 字段时按 0 处理。
+  assert.equal(
+    buildVersionPayload({ ...ai, ai: { ...ai.ai, pricing: { input: 1 } } }).ai.pricing.request,
+    0
+  );
   assert.equal(
     versionPayloadHash(buildVersionPayload(raw)),
     versionPayloadHash(buildVersionPayload({ ...raw, name: '另一个名称', enabled: true }))
   );
+});
+
+test('AC-D6-02 旧版本 payload 缺少请求价格时恢复为 0 并写回', () => {
+  const { resource, ai } = makeResourceForAi();
+  // 当前请求价改为 2，确保恢复动作确实把旧 payload 的缺省 0 写回数据库。
+  const changed = updateResource(resource.id, {
+    ...resource,
+    ai: { ...ai, pricing: { ...ai.pricing, request: 2 } },
+  });
+  assert.equal(findResourceById(resource.id).ai.pricing.request, 2);
+  const version = recordResourceVersion(changed, { source: 'ai', actor: '管理员' });
+  assert.equal(version.created, true);
+  const [row] = versionRows(resource.id);
+  const payload = JSON.parse(decryptSecret(row.payload_encrypted));
+  assert.equal(payload.ai.pricing.request, 2);
+  delete payload.ai.pricing.request;
+  db.prepare(
+    'UPDATE resource_versions SET payload_encrypted = ?, content_hash = ? WHERE id = ?'
+  ).run(encryptSecret(JSON.stringify(payload)), versionPayloadHash(payload), row.id);
+
+  const before = findResourceById(resource.id);
+  const restored = restoreResourceVersion(resource.id, version.version.id, {
+    revision: before.revision,
+    actor: '管理员',
+  });
+  assert.equal(restored.version.restoredFromVersionNo, 1);
+  assert.equal(findResourceById(resource.id).ai.pricing.request, 0);
+  // 恢复生成的版本保留目标快照原样；旧 payload 再读取时仍按 0 处理。
+  const [, restoredRow] = versionRows(resource.id);
+  const restoredPayload = JSON.parse(decryptSecret(restoredRow.payload_encrypted));
+  assert.equal(restoredPayload.ai.pricing.request, undefined);
+  assert.equal(buildVersionPayload(findResourceById(resource.id)).ai.pricing.request, 0);
 });
 
 /* ---------------------- 真实 DOM 运行时冒烟（Chrome + CDP） ---------------------- */

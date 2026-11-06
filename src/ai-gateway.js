@@ -43,8 +43,57 @@ const ERROR_BODY_TIMEOUT_MS = 5_000;
 const GATEWAY_USER_AGENT = 'Sub-Deck-AI-Gateway';
 
 const cooldowns = new Map();
-const roundRobin = new Map();
 const countTokensUnsupportedUntil = new Map();
+
+const DEFAULT_MODEL_WEIGHT = 10;
+const MIN_MODEL_WEIGHT = 1;
+const MAX_MODEL_WEIGHT = 100;
+
+// 权重抽样使用的随机源：默认 Math.random，测试可注入确定性序列。
+let randomSource = Math.random;
+
+/** 测试用：注入确定性随机源；传非函数时恢复 Math.random。 */
+export function setAiGatewayRandomSource(fn) {
+  randomSource = typeof fn === 'function' ? fn : Math.random;
+}
+
+/** 读取一次随机值并安全夹到 [0, 1)，避免注入源返回越界/非数值破坏抽样。 */
+function nextRandom() {
+  let value;
+  try {
+    value = Number(randomSource());
+  } catch {
+    return 0;
+  }
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (value >= 1) return 1 - Number.EPSILON;
+  return value;
+}
+
+/** 权重有效性：1–100 整数（API 写入允许数字字符串）才生效，否则按默认 10。 */
+function normalizeModelWeight(value) {
+  let weight = value;
+  if (typeof value === 'string' && value.trim() !== '') weight = Number(value);
+  if (
+    typeof weight === 'number' &&
+    Number.isInteger(weight) &&
+    weight >= MIN_MODEL_WEIGHT &&
+    weight <= MAX_MODEL_WEIGHT
+  ) {
+    return weight;
+  }
+  return DEFAULT_MODEL_WEIGHT;
+}
+
+function modelWeightOf(aggregate, resourceId) {
+  const weights = aggregate?.config?.modelWeights;
+  if (!weights || typeof weights !== 'object' || Array.isArray(weights)) {
+    return DEFAULT_MODEL_WEIGHT;
+  }
+  const key = String(resourceId);
+  if (!Object.hasOwn(weights, key)) return DEFAULT_MODEL_WEIGHT;
+  return normalizeModelWeight(weights[key]);
+}
 
 export class AiUpstreamError extends Error {
   constructor(message, {
@@ -140,6 +189,7 @@ function enabledAiResources(aggregate) {
 
 export function listAiAggregateModels(aggregate) {
   // 只暴露客户端需要的信息；上游接口地址与描述不通过公开网关信息接口下发。
+  // weight 是有效权重（1–100 整数，缺省 10），不是密钥，可明文展示。
   return enabledAiResources(aggregate).map((resource) => ({
     id: resource.id,
     name: resource.name,
@@ -149,33 +199,76 @@ export function listAiAggregateModels(aggregate) {
     enabled: Boolean(resource.enabled),
     hasKey: Boolean(resource.ai?.hasKey),
     auth: resource.ai?.auth || 'auto',
+    weight: modelWeightOf(aggregate, resource.id),
   }));
-}
-
-function shuffle(values) {
-  const list = [...values];
-  for (let i = list.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [list[i], list[j]] = [list[j], list[i]];
-  }
-  return list;
 }
 
 function isAiResourceReady(resource) {
   return resource?.ai?.auth === 'none' || Boolean(resource?.ai?.hasKey);
 }
 
+/** 按聚合 config.modelIds 顺序排列候选；不在列表中的资源保持原有相对顺序排在最后。 */
+function orderByModelIds(aggregate, resources) {
+  const ids = Array.isArray(aggregate?.config?.modelIds) ? aggregate.config.modelIds : [];
+  if (!ids.length) return resources;
+  const positions = new Map();
+  for (const rawId of ids) {
+    const id = Number(rawId);
+    if (Number.isInteger(id) && id > 0 && !positions.has(id)) {
+      positions.set(id, positions.size);
+    }
+  }
+  if (!positions.size) return resources;
+  const tail = Number.MAX_SAFE_INTEGER;
+  return resources
+    .map((resource, index) => ({ resource, index }))
+    .sort((a, b) => {
+      const aPos = positions.has(a.resource.id) ? positions.get(a.resource.id) : tail;
+      const bPos = positions.has(b.resource.id) ? positions.get(b.resource.id) : tail;
+      return aPos - bPos || a.index - b.index;
+    })
+    .map((entry) => entry.resource);
+}
+
+/**
+ * 在给定候选池内按权重做不放回抽样，返回完整尝试顺序。
+ * 权重在池内重新归一化（总和不必为 100）；同一池内绝不重复。
+ */
+function weightedOrder(pool, aggregate) {
+  const remaining = pool.map((resource) => ({
+    resource,
+    weight: modelWeightOf(aggregate, resource.id),
+  }));
+  const ordered = [];
+  while (remaining.length) {
+    const total = remaining.reduce((sum, item) => sum + item.weight, 0);
+    // nextRandom() 严格小于 1，target 一定落在 [0, total) 内。
+    let target = nextRandom() * total;
+    let picked = remaining.length - 1;
+    for (let index = 0; index < remaining.length; index += 1) {
+      target -= remaining[index].weight;
+      if (target < 0) {
+        picked = index;
+        break;
+      }
+    }
+    ordered.push(remaining[picked].resource);
+    remaining.splice(picked, 1);
+  }
+  return ordered;
+}
+
 /**
  * 选出本次请求的候选顺序。
  * - 停用或未配置 API Key 的模型直接排除；
- * - random：每次随机打乱；
- * - round_robin：按聚合维护游标轮转；
- * - first：按勾选顺序返回全部可用模型，「首个生效」始终从第 1 个开始；
+ * - first：严格按已选顺序返回全部可用模型，冷却不改变起点，权重运行时忽略；
  *   是否真的切换下一个由 failover 决定（见 requestWithFailover）；
- * - 冷却中的上游排到最后，只有其余都不可用时才会再尝试（first 除外）。
+ * - 其余所有策略（weighted、旧 random/round_robin、未知/缺失）都按权重不放回抽样：
+ *   每次请求独立、无跨请求游标；先非冷却池，再冷却池，各自按权重重新归一化。
  */
 export function orderCandidates(aggregate, resources, now = Date.now(), { advance = true } = {}) {
-  const enabled = resources.filter((resource) => resource.enabled);
+  void advance; // 旧轮询实现的遗留参数：保留签名兼容调用方，权重抽样没有游标可推进。
+  const enabled = orderByModelIds(aggregate, resources).filter((resource) => resource.enabled);
   if (!enabled.length) {
     throw new HttpError(503, '聚合中没有可用的 AI 模型');
   }
@@ -184,26 +277,15 @@ export function orderCandidates(aggregate, resources, now = Date.now(), { advanc
     throw new HttpError(503, '所选 AI 模型均未配置 API Key');
   }
 
-  const strategy = aggregate?.config?.strategy;
-  if (strategy === 'first') {
-    // “首个生效”：按勾选顺序排列，始终从第 1 个可用模型开始；
+  if (aggregate?.config?.strategy === 'first') {
+    // “首个生效”：按已选顺序排列，始终从第 1 个可用模型开始；
     // failover=false 时 requestWithFailover 只取第一个，true 时按顺序尝试下一个。
     return ready;
   }
-  const normalized = strategy === 'round_robin' ? 'round_robin' : 'random';
-  let ordered;
-  if (normalized === 'round_robin') {
-    const cursor = Number(roundRobin.get(aggregate.id) || 0) % ready.length;
-    ordered = [...ready.slice(cursor), ...ready.slice(0, cursor)];
-    // count_tokens 是消息请求的辅助计数，不应消耗消息请求的轮询游标。
-    if (advance) roundRobin.set(aggregate.id, cursor + 1);
-  } else {
-    ordered = shuffle(ready);
-  }
 
-  const available = ordered.filter((resource) => (cooldowns.get(resource.id) || 0) <= now);
-  const cooling = ordered.filter((resource) => (cooldowns.get(resource.id) || 0) > now);
-  return [...available, ...cooling];
+  const available = ready.filter((resource) => (cooldowns.get(resource.id) || 0) <= now);
+  const cooling = ready.filter((resource) => (cooldowns.get(resource.id) || 0) > now);
+  return [...weightedOrder(available, aggregate), ...weightedOrder(cooling, aggregate)];
 }
 
 function markCooldown(resourceId, status) {
@@ -217,8 +299,8 @@ function clearCooldown(resourceId) {
 
 export function resetAiGatewayState() {
   cooldowns.clear();
-  roundRobin.clear();
   countTokensUnsupportedUntil.clear();
+  randomSource = Math.random;
 }
 
 /*
@@ -2333,10 +2415,8 @@ export async function handleCountTokensRequest({
 
   let candidates = [];
   try {
-    // count_tokens 是消息请求的辅助计数，不消耗轮询游标，避免后续消息请求被固定到同一上游。
-    candidates = orderCandidates(aggregate, enabledAiResources(aggregate), Date.now(), {
-      advance: false,
-    });
+    // 每次独立抽样，不共享游标；与消息请求不保证命中同一模型。
+    candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
   } catch {
     // 聚合暂时没有可用模型时仍返回本地估算；count_tokens 不应阻断客户端。
     candidates = [];
@@ -2510,9 +2590,8 @@ export function sendModel(res, aggregate, rawModelId) {
 
 export function sendGatewayInfo(res, aggregate) {
   const models = listAiAggregateModels(aggregate);
-  const strategy = ['round_robin', 'first'].includes(aggregate.config?.strategy)
-    ? aggregate.config.strategy
-    : 'random';
+  // 只对外暴露归一化后的两种策略：first 保持，其余一律视为 weighted。
+  const strategy = aggregate?.config?.strategy === 'first' ? 'first' : 'weighted';
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',

@@ -27,6 +27,7 @@ const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
   book_source_check_failed: '书源大面积失效',
+  ai_gateway_error_burst: 'AI 网关批量报错',
   test: '测试',
 };
 const FEISHU_URL_RE = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[^\s/]+$/;
@@ -90,15 +91,18 @@ function createController(root, context) {
                 <input id="notify-dedupe" type="number" min="1" max="60" step="1" value="${escapeHtml(settings.notificationDedupeMinutes ?? 10)}">
                 <span class="check-unit">分钟</span>
               </div>
-              <small>范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制。</small>
+              <small>范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 网关批量报错另受每聚合/模型 30 分钟限制。</small>
             </label>
             <div class="advanced-box">
               <p><strong>固定限制</strong></p>
               <p>测试通知只尝试 1 次（10 秒）；正式通知失败重试 2 次（1s/4s）；单次最多 5 次重定向。</p>
               <p>未配置通知渠道时，阈值只在看板显示标记，不报错。</p>
+              <p>AI 网关批量报错：同一聚合与模型 10 分钟内失败 ≥5 次才提醒，30 分钟内最多一条。</p>
+              <p>聚合名与模型名会出现在该通知的标题和正文中，请勿在名称里填写密钥或敏感信息。</p>
             </div>
             <p class="form-note" id="notify-policy-note"></p>
             <div class="panel-actions">
+              <button type="button" class="btn ghost" data-open-book-checks>${icon('book', 15)}书源体检设置</button>
               <button type="submit" class="btn primary">${icon('save', 15)}保存通知设置</button>
             </div>
           </form>
@@ -176,7 +180,7 @@ function createController(root, context) {
       box.innerHTML = `<div class="empty check-empty-inline">
         <div class="empty-icon">${icon('send', 24)}</div>
         <h2>还没有通知渠道</h2>
-        <p>添加渠道后，来源同步失败、订阅阈值和书源大面积失效可以推送到手机。</p>
+        <p>添加渠道后，来源同步失败、订阅阈值、书源大面积失效和 AI 网关批量报错可以推送到手机。</p>
         <div class="empty-actions"><button type="button" class="btn primary" data-channel-add>${icon('plus', 15)}添加渠道</button></div>
       </div>`;
       return;
@@ -466,6 +470,11 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
             <input type="checkbox" data-channel-event="book_source_check_failed" ${!channel || channel.events.includes('book_source_check_failed') ? 'checked' : ''}>
             <span>书源大面积失效</span>
           </label>
+          <label class="switch-row compact">
+            <input type="checkbox" data-channel-event="ai_gateway_error_burst" ${!channel || channel.events.includes('ai_gateway_error_burst') ? 'checked' : ''}>
+            <span>AI 网关批量报错</span>
+          </label>
+          <small>AI 网关批量报错：同一聚合与模型在 10 分钟内失败 ≥5 次时提醒，30 分钟内最多一条；仅统计最终失败的请求，不含客户端错误。</small>
           <small>新建渠道默认订阅全部事件；已有渠道需手动勾选新事件。</small>
         </div>
         <div class="check-test-box">
@@ -1023,6 +1032,11 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
     const openDeliveries = event.target.closest('[data-open-deliveries]');
     if (openDeliveries) {
       context.onOpenDeliveries?.();
+      return;
+    }
+    const openBookChecks = event.target.closest('[data-open-book-checks]');
+    if (openBookChecks) {
+      context.onOpenBookChecks?.();
       return;
     }
     const test = event.target.closest('[data-channel-test]');

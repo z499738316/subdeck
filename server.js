@@ -93,6 +93,7 @@ import {
   listSubscriptionSummaries,
   listSubscriptionDetails,
   getSubscription,
+  getSubscriptionAuditSnapshot,
   createSubscription,
   updateSubscription,
   deleteSubscription,
@@ -129,6 +130,7 @@ import {
   testAiUpstream,
   validateAnthropicVersionHeader,
 } from './src/ai-gateway.js';
+import { recordAiGatewayFailure } from './src/ai-gateway-alerts.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
@@ -160,7 +162,32 @@ import {
   testDraftChannel,
   testSavedChannel,
   updateChannel,
+  channelAuditState,
 } from './src/notifications.js';
+import {
+  aggregateCreateAudit,
+  aggregateDeleteAudit,
+  aggregateToggleAudit,
+  aggregateUpdateAudit,
+  credentialsUpdateAudit,
+  notificationCreateAudit,
+  notificationDeleteAudit,
+  notificationToggleAudit,
+  notificationUpdateAudit,
+  resourceCreateAudit,
+  resourceDeleteAudit,
+  resourceDuplicateAudit,
+  resourceImportAudit,
+  resourceRestoreAudit,
+  resourceSyncAudit,
+  resourceUpdateAudit,
+  settingsUpdateAudit,
+  setupAudit,
+  subscriptionCreateAudit,
+  subscriptionDeleteAudit,
+  subscriptionToggleAudit,
+  subscriptionUpdateAudit,
+} from './src/audit-detail.js';
 import {
   cancelBookSourceCheckRun,
   estimateBookSourceCheckScope,
@@ -441,6 +468,7 @@ async function handleSetup(req, res) {
     targetType: 'auth',
     targetName: username,
     username,
+    detail: setupAudit({ username }),
   });
   sendJson(res, 201, { ok: true, username });
 }
@@ -530,10 +558,7 @@ async function handleCreateResource(req, res) {
     targetType: 'resource',
     targetId: created.id,
     targetName: created.name,
-    detail: {
-      kind: created.kind,
-      source: created.sourceUrl ? 'remote' : 'manual',
-    },
+    detail: resourceCreateAudit(created, { version: version.version }),
   });
   sendJson(res, 201, { resource: serializeResource(created), warnings: responseWarnings });
 }
@@ -548,11 +573,7 @@ async function handleImportResource(req, res) {
   audit(req, 'resource.import', {
     targetType: 'resource',
     targetName: result.suggestedName || '',
-    detail: {
-      kind: result.kind,
-      ...(result.ruleType ? { rule_type: result.ruleType } : {}),
-      bytes: result.bytes,
-    },
+    detail: resourceImportAudit(result, { sourceUrl: body.url }),
   });
   sendJson(res, 200, result);
 }
@@ -574,14 +595,16 @@ async function handleUpdateResource(req, res, { params }) {
   if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
   assertResourceSlugAvailable(value.slug, value.kind, value.ruleType, existing.id);
 
+  let previousAiKeyCipher = '';
   if (value.ai) {
     const existingRow = findResourceRowById(existing.id);
+    previousAiKeyCipher = existingRow?.ai_key || '';
     if (value.ai.clearKey) {
       value.aiKeyCipher = '';
     } else if (value.ai.apiKey) {
       value.aiKeyCipher = encryptSecret(value.ai.apiKey);
     } else {
-      value.aiKeyCipher = existingRow?.ai_key || '';
+      value.aiKeyCipher = previousAiKeyCipher;
     }
   }
 
@@ -599,15 +622,22 @@ async function handleUpdateResource(req, res, { params }) {
     previousResource: existing,
   });
   const responseWarnings = version.warning ? [...warnings, version.warning] : warnings;
+  let aiKeyStatus = '';
+  if (value.ai?.clearKey) {
+    aiKeyStatus = previousAiKeyCipher ? 'cleared' : '';
+  } else if (value.ai?.apiKey) {
+    const oldKey = previousAiKeyCipher ? decryptSecret(previousAiKeyCipher) || '' : '';
+    aiKeyStatus = !oldKey ? 'set' : oldKey === value.ai.apiKey ? '' : 'updated';
+  }
   audit(req, 'resource.update', {
     targetType: 'resource',
     targetId: updated.id,
     targetName: updated.name,
-    detail: {
-      kind: updated.kind,
-      sourceChanged: value.sourceUrl !== existing.sourceUrl,
+    detail: resourceUpdateAudit(existing, updated, {
+      version: version.version,
+      aiKeyStatus,
       aiKeyChanged: Boolean(value.ai?.clearKey || value.ai?.apiKey),
-    },
+    }),
   });
   sendJson(res, 200, { resource: serializeResource(updated), warnings: responseWarnings });
 }
@@ -615,12 +645,30 @@ async function handleUpdateResource(req, res, { params }) {
 async function handleDeleteResource(req, res, { params }) {
   const existing = findResourceById(params[0]);
   if (!existing) throw new HttpError(404, '资源不存在');
+  let versionMeta = null;
+  if (existing.kind !== 'ai_model') {
+    try {
+      const versions = listResourceVersions(existing.id, { page: 1, pageSize: 1 });
+      const latest = versions.items?.[0] || null;
+      if (versions.currentVersionNo) {
+        versionMeta = {
+          versionNo: versions.currentVersionNo,
+          contentBytes: latest?.contentBytes ?? Buffer.byteLength(existing.content || '', 'utf8'),
+          contentHash: latest?.contentHash || '',
+        };
+      }
+    } catch {
+      versionMeta = {
+        contentBytes: Buffer.byteLength(existing.content || '', 'utf8'),
+      };
+    }
+  }
   deleteResource(existing.id);
   audit(req, 'resource.delete', {
     targetType: 'resource',
     targetId: existing.id,
     targetName: existing.name,
-    detail: { kind: existing.kind },
+    detail: resourceDeleteAudit(existing, { versionMeta }),
   });
   sendJson(res, 200, { ok: true });
 }
@@ -636,12 +684,12 @@ async function handleDuplicateResource(req, res, { params }) {
     aiKeyCipher: existingRow?.ai_key || '',
   };
   const created = insertResource(copy);
-  recordVersionSafe(created, { source: 'manual', actor: getAdminUsername() });
+  const version = recordVersionSafe(created, { source: 'manual', actor: getAdminUsername() });
   audit(req, 'resource.duplicate', {
     targetType: 'resource',
     targetId: created.id,
     targetName: created.name,
-    detail: { kind: created.kind, copiedFrom: existing.id },
+    detail: resourceDuplicateAudit(created, existing, { version: version.version }),
   });
   sendJson(res, 201, { resource: serializeResource(created) });
 }
@@ -667,6 +715,7 @@ async function handleDiffResourceVersions(req, res, { params, query }) {
 
 async function handleRestoreResourceVersion(req, res, { params }) {
   const body = await readJson(req);
+  const before = findResourceById(params[0]);
   const result = restoreResourceVersion(params[0], params[1], {
     revision: body.revision,
     actor: getAdminUsername(),
@@ -676,10 +725,7 @@ async function handleRestoreResourceVersion(req, res, { params }) {
     targetType: 'resource',
     targetId: Number(params[0]),
     targetName: resource?.name || '',
-    detail: {
-      targetVersionNo: result.version.restoredFromVersionNo,
-      newVersionNo: result.version.versionNo,
-    },
+    detail: resourceRestoreAudit(before, resource, { version: result.version }),
   });
   sendJson(res, 200, result);
 }
@@ -729,7 +775,7 @@ async function handleSyncResource(req, res, { params }) {
       targetType: 'resource',
       targetId: existing.id,
       targetName: existing.name,
-      detail: { kind: existing.kind, changed: true },
+      detail: resourceSyncAudit(existing, updated, { version: version.version }),
     });
   }
   sendJson(res, 200, {
@@ -782,32 +828,18 @@ async function handleUpdateSettings(req, res) {
     // 保留策略非法时整个保存不生效，原值保持不变。
     throw new HttpError(400, retention.message, { code: 'invalid_retention' });
   }
+  const beforeSettings = getSettingsForClient();
+  const beforeApiKey = readAiConfig().apiKey;
   const settings = updateSettings(body);
+  const afterApiKey = readAiConfig().apiKey;
   audit(req, 'settings.update', {
     targetType: 'settings',
     targetName: '系统设置',
-    detail: {
-      fields: Object.keys(body).filter((key) =>
-        [
-          'aiBaseUrl',
-          'aiModel',
-          'aiApiKey',
-          'publicBaseUrl',
-          'aiThinkingOverride',
-          'aiThinkingMode',
-          'aiThinkingMinMaxTokens',
-          'logRetentionDays',
-          'checkAutoEnabled',
-          'checkIntervalHours',
-          'checkFlowThreshold',
-          'checkExpireDays',
-          'notificationDedupeMinutes',
-          'versionRetentionCount',
-          'versionRetentionDays',
-        ].includes(key)
-      ),
-      aiKeyChanged: typeof body.aiApiKey === 'string',
-    },
+    detail: settingsUpdateAudit(beforeSettings, settings, {
+      input: body,
+      beforeApiKey,
+      afterApiKey,
+    }),
   });
   sendJson(res, 200, { settings });
   if (retention.value.versionRetentionCount !== undefined || retention.value.versionRetentionDays !== undefined) {
@@ -855,7 +887,8 @@ async function handleChangePassword(req, res) {
     throw new HttpError(400, '当前密码不正确');
   }
 
-  const usernameChanged = username !== undefined && username !== getAdminUsername();
+  const previousUsername = getAdminUsername();
+  const usernameChanged = username !== undefined && username !== previousUsername;
   const passwordChanged = Boolean(next);
   if (!usernameChanged && !passwordChanged) {
     throw new HttpError(400, '没有需要更新的内容');
@@ -874,7 +907,11 @@ async function handleChangePassword(req, res) {
     audit(req, 'auth.credentials_update', {
       targetType: 'auth',
       targetName: getAdminUsername(),
-      detail: { usernameChanged, passwordChanged: true },
+      detail: credentialsUpdateAudit({
+        oldUsername: previousUsername,
+        newUsername: getAdminUsername(),
+        passwordChanged: true,
+      }),
     });
     clearSessionCookie(req, res);
     sendJson(res, 200, { ok: true, message: '密码已更新，请重新登录' });
@@ -884,7 +921,11 @@ async function handleChangePassword(req, res) {
   audit(req, 'auth.credentials_update', {
     targetType: 'auth',
     targetName: getAdminUsername(),
-    detail: { usernameChanged, passwordChanged: false },
+    detail: credentialsUpdateAudit({
+      oldUsername: previousUsername,
+      newUsername: getAdminUsername(),
+      passwordChanged: false,
+    }),
   });
   sendJson(res, 200, { ok: true, message: '管理员账号已更新' });
 }
@@ -999,7 +1040,7 @@ async function handleCreateAggregate(req, res) {
     targetType: 'aggregate',
     targetId: created.id,
     targetName: created.name,
-    detail: { kind: created.kind, subscriptions: subscriptions.length },
+    detail: aggregateCreateAudit(created),
   });
   sendJson(res, 201, { aggregate: serializeAggregate(created), warnings });
 }
@@ -1037,7 +1078,7 @@ async function handleUpdateAggregate(req, res, { params }) {
     targetType: 'aggregate',
     targetId: updated.id,
     targetName: updated.name,
-    detail: { kind: updated.kind, enabled: updated.enabled },
+    detail: aggregateUpdateAudit(existing, updated),
   });
   sendJson(res, 200, { aggregate: serializeAggregate(updated), warnings });
 }
@@ -1060,7 +1101,7 @@ async function handleSetAggregateEnabled(req, res, { params }) {
     targetType: 'aggregate',
     targetId: updated.id,
     targetName: updated.name,
-    detail: { kind: updated.kind },
+    detail: aggregateToggleAudit(existing, updated),
   });
   sendJson(res, 200, { aggregate: serializeAggregate(updated) });
 }
@@ -1080,7 +1121,7 @@ async function handleDeleteAggregate(req, res, { params }) {
     targetType: 'aggregate',
     targetId: existing.id,
     targetName: existing.name,
-    detail: { kind: existing.kind },
+    detail: aggregateDeleteAudit(existing),
   });
   sendJson(res, 200, { ok: true });
 }
@@ -1118,6 +1159,10 @@ async function handleCreateSubStoreSubscription(req, res) {
   audit(req, 'subscription.create', {
     targetType: 'subscription',
     targetName: subscription?.name || String(body.name || '').slice(0, 200),
+    detail: subscriptionCreateAudit(
+      { ...subscription, enabled: true },
+      { enabled: true, hasAccessToken: Boolean(subscription?.hasAccessToken) }
+    ),
   });
   sendJson(res, 201, { subscription });
 }
@@ -1125,12 +1170,34 @@ async function handleCreateSubStoreSubscription(req, res) {
 async function handleUpdateSubStoreSubscription(req, res, { params }) {
   const body = await readJson(req);
   const oldName = decodeName(params[0]);
+  // 审计快照失败不能影响业务保存；取不到时降级为只记录更新后的状态。
+  let beforeSubscription = null;
+  try {
+    beforeSubscription = await getSubscriptionAuditSnapshot(oldName);
+  } catch {
+    beforeSubscription = null;
+  }
+  let beforeToken = '';
+  try {
+    beforeToken = subscriptionAccessTokenForLink(oldName);
+  } catch {
+    beforeToken = '';
+  }
   const subscription = await updateSubscription(oldName, body);
   if (subscription?.name && subscription.name !== oldName) {
     // 体检历史与阈值提醒去重状态跟随订阅改名迁移。
     renameSubscriptionCheckData(oldName, subscription.name);
   }
   const name = subscription?.name || oldName;
+  const afterToken = subscriptionAccessTokenForLink(name);
+  const accessTokenChange =
+    beforeToken === afterToken
+      ? ''
+      : !beforeToken
+        ? 'set'
+        : !afterToken
+          ? 'cleared'
+          : 'updated';
   const requestedToken =
     typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
   const link = findHiddenSubscriptionLink(name);
@@ -1141,10 +1208,14 @@ async function handleUpdateSubStoreSubscription(req, res, { params }) {
   audit(req, 'subscription.update', {
     targetType: 'subscription',
     targetName: name,
-    detail: {
-      renamed: Boolean(subscription?.name && subscription.name !== oldName),
-      accessTokenChanged: Boolean(requestedToken) || Boolean(body.clearAccessToken),
-    },
+    detail: subscriptionUpdateAudit(
+      beforeSubscription,
+      { ...subscription, enabled: beforeSubscription?.enabled ?? subscription?.enabled ?? true },
+      {
+        accessTokenChange,
+        accessTokenRequested: Boolean(requestedToken) || Boolean(body.clearAccessToken),
+      }
+    ),
   });
   sendJson(res, 200, {
     subscription,
@@ -1154,11 +1225,21 @@ async function handleUpdateSubStoreSubscription(req, res, { params }) {
 
 async function handleDeleteSubStoreSubscription(req, res, { params }) {
   const name = decodeName(params[0]);
+  let before = null;
+  try {
+    before = await getSubscriptionAuditSnapshot(name);
+  } catch {
+    before = null;
+  }
   await deleteSubscription(name);
   purgeSubscriptionCheckData(name);
   audit(req, 'subscription.delete', {
     targetType: 'subscription',
     targetName: name,
+    detail: subscriptionDeleteAudit(before || { name }, {
+      enabled: before?.enabled ?? true,
+      hasAccessToken: Boolean(before?.hasAccessToken),
+    }),
   });
   sendJson(res, 200, { ok: true });
 }
@@ -1333,10 +1414,17 @@ async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
     throw new HttpError(400, '启用状态必须是布尔值');
   }
   const name = decodeName(params[0]);
+  let before = null;
+  try {
+    before = await getSubscriptionAuditSnapshot(name);
+  } catch {
+    before = null;
+  }
   const subscription = await setSubscriptionEnabled(name, body.enabled);
   audit(req, body.enabled ? 'subscription.enable' : 'subscription.disable', {
     targetType: 'subscription',
     targetName: name,
+    detail: subscriptionToggleAudit(name, before?.enabled ?? !body.enabled, body.enabled),
   });
   sendJson(res, 200, { subscription });
 }
@@ -1488,16 +1576,6 @@ async function handleBookSourceCheckDetail(req, res, { params }) {
 /* D5 通知渠道                                                         */
 /* ------------------------------------------------------------------ */
 
-function channelAuditDetail(channel) {
-  return {
-    type: channel?.type || '',
-    enabled: Boolean(channel?.enabled),
-    events: channel?.events || [],
-    allowPrivate: Boolean(channel?.allowPrivate),
-    configAvailable: Boolean(channel?.configAvailable),
-  };
-}
-
 async function handleListNotificationChannels(req, res) {
   sendJson(res, 200, { items: listChannels() });
 }
@@ -1509,31 +1587,34 @@ async function handleCreateNotificationChannel(req, res) {
     targetType: 'notification_channel',
     targetId: channel.id,
     targetName: channel.name,
-    detail: channelAuditDetail(channel),
+    detail: notificationCreateAudit(channelAuditState(channel.id)),
   });
   sendJson(res, 201, { channel });
 }
 
 async function handleUpdateNotificationChannel(req, res, { params }) {
   const id = Number(params[0]);
+  const before = channelAuditState(id);
   const channel = updateChannel(id, await readJson(req));
   audit(req, 'notification.update', {
     targetType: 'notification_channel',
     targetId: channel.id,
     targetName: channel.name,
-    detail: channelAuditDetail(channel),
+    detail: notificationUpdateAudit(before, channelAuditState(channel.id)),
   });
   sendJson(res, 200, { channel });
 }
 
 async function handleDeleteNotificationChannel(req, res, { params }) {
   const id = Number(params[0]);
+  const before = channelAuditState(id);
   const channel = getChannel(id);
   deleteChannel(id);
   audit(req, 'notification.delete', {
     targetType: 'notification_channel',
     targetId: id,
     targetName: channel?.name || String(id),
+    detail: notificationDeleteAudit(before),
   });
   sendJson(res, 200, { ok: true });
 }
@@ -1544,11 +1625,13 @@ async function handleSetNotificationChannelEnabled(req, res, { params }) {
   if (typeof body.enabled !== 'boolean') {
     throw new HttpError(400, '启用状态必须是布尔值');
   }
+  const before = channelAuditState(id);
   const channel = setChannelEnabled(id, body.enabled);
   audit(req, body.enabled ? 'notification.enable' : 'notification.disable', {
     targetType: 'notification_channel',
     targetId: channel.id,
     targetName: channel.name,
+    detail: notificationToggleAudit(before, channelAuditState(channel.id)),
   });
   sendJson(res, 200, { channel });
 }
@@ -2204,6 +2287,51 @@ function applyAiUsage(res, usage) {
 }
 
 /**
+ * AI 报错通知的失败字段：只保留来源枚举与数字状态码，绝不携带异常
+ * message/detail、上游响应、URL 或请求内容。
+ */
+function gatewayFailureFields(err) {
+  if (err instanceof AiUpstreamError) {
+    return {
+      errorType: 'upstream',
+      clientStatus: Number(err.status) || 0,
+      upstreamStatus: Number(err.upstreamStatus) || 0,
+    };
+  }
+  if (err instanceof HttpError) {
+    return { errorType: 'http', clientStatus: Number(err.status) || 0, upstreamStatus: 0 };
+  }
+  return { errorType: 'internal', clientStatus: 500, upstreamStatus: 0 };
+}
+
+/**
+ * 每个 AI 网关请求一个 one-shot 失败上报器。抛错路径在错误响应写出后调用，
+ * 流式中途 error 在 onUsage（响应已结束）里调用；一次客户端请求最多计 1 次，
+ * 故障转移/重试不重复计数。所有异常在 recordAiGatewayFailure 内吸收。
+ */
+function createAiGatewayFailureReporter({ aggregate, body, requestId, res }) {
+  let reported = false;
+  const model = typeof body?.model === 'string' ? body.model.trim() : '';
+  return (failure) => {
+    if (reported) return;
+    // 客户端中途断开（访问日志记 499）不计入，避免把主动取消当成上游故障。
+    if (failure?.streamError && (!res.writableEnded || res.destroyed)) return;
+    reported = true;
+    try {
+      recordAiGatewayFailure({
+        aggregateId: aggregate.id,
+        aggregateName: aggregate.name,
+        model,
+        requestId,
+        ...failure,
+      });
+    } catch (err) {
+      console.warn(`[ai-gateway] AI 报错通知接入失败：${err.message}`);
+    }
+  };
+}
+
+/**
  * 观测字段：客户端原始请求模型与是否携带 safeguards（1.13.0 协议审查 minor-3，
  * 修订版）。挂在入站 body 解析成功后、调 handler 前——reportUsage 只在成功终点
  * 触发，失败路径（throw / 中断 / handler 内 400 直接返回）会丢字段，而分类器
@@ -2354,6 +2482,7 @@ async function handleAiGateway(req, res, pathname, query) {
 
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const notifyFailure = createAiGatewayFailureReporter({ aggregate, body, requestId, res });
     try {
       await handleChatCompletionsRequest({
         res,
@@ -2376,7 +2505,12 @@ async function handleAiGateway(req, res, pathname, query) {
             },
           });
         },
-        onUsage: (usage) => applyAiUsage(res, usage),
+        onUsage: (usage) => {
+          applyAiUsage(res, usage);
+          if (usage?.detail?.stream_error === true) {
+            notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
+          }
+        },
       });
     } catch (err) {
       if (controller.signal.aborted) return true;
@@ -2387,6 +2521,7 @@ async function handleAiGateway(req, res, pathname, query) {
         console.error('[ai-gateway] OpenAI 入站请求失败:', err.message);
         sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
       }
+      notifyFailure(gatewayFailureFields(err));
     }
     return true;
   }
@@ -2414,6 +2549,7 @@ async function handleAiGateway(req, res, pathname, query) {
     recordGatewayRequestBody(res, body);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const notifyFailure = createAiGatewayFailureReporter({ aggregate, body, requestId, res });
     try {
       await handleResponsesRequest({
         res,
@@ -2435,7 +2571,12 @@ async function handleAiGateway(req, res, pathname, query) {
             },
           });
         },
-        onUsage: (usage) => applyAiUsage(res, usage),
+        onUsage: (usage) => {
+          applyAiUsage(res, usage);
+          if (usage?.detail?.stream_error === true) {
+            notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
+          }
+        },
       });
     } catch (err) {
       if (controller.signal.aborted) return true;
@@ -2446,6 +2587,7 @@ async function handleAiGateway(req, res, pathname, query) {
         console.error('[ai-gateway] Responses 入站请求失败:', err.message);
         sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
       }
+      notifyFailure(gatewayFailureFields(err));
     }
     return true;
   }
@@ -2492,9 +2634,19 @@ async function handleAiGateway(req, res, pathname, query) {
         },
       });
     };
-    const onUsage = (usage) => applyAiUsage(res, usage);
+    // count_tokens 是辅助计数（失败回退本地估算），不进入 AI 报错通知口径。
+    const countTokensOnly = rest.endsWith('/count_tokens');
+    const notifyFailure = countTokensOnly
+      ? null
+      : createAiGatewayFailureReporter({ aggregate, body, requestId, res });
+    const onUsage = (usage) => {
+      applyAiUsage(res, usage);
+      if (notifyFailure && usage?.detail?.stream_error === true) {
+        notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
+      }
+    };
     try {
-      if (rest.endsWith('/count_tokens')) {
+      if (countTokensOnly) {
         await handleCountTokensRequest({
           res,
           aggregate,
@@ -2524,6 +2676,7 @@ async function handleAiGateway(req, res, pathname, query) {
         console.error('[ai-gateway] 请求失败:', err.message);
         sendAnthropicError(res, 500, '网关内部错误', AI_CORS_HEADERS);
       }
+      if (notifyFailure) notifyFailure(gatewayFailureFields(err));
     }
     return true;
   }

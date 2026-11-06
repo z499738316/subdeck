@@ -17,6 +17,7 @@ const {
   handleChatCompletionsRequest,
   handleMessagesRequest,
   isSseKeepAliveFrame,
+  listAiAggregateModels,
   orderCandidates,
   readResponseText,
   requestWithFailover,
@@ -29,6 +30,7 @@ const {
   sendGatewayInfo,
   sendModel,
   sendModels,
+  setAiGatewayRandomSource,
   setGatewayRequestId,
   testAiUpstream,
   validateAnthropicMessagesBody,
@@ -111,13 +113,44 @@ function addAiAggregate(modelIds, config = {}) {
     kind: 'ai',
     config: {
       modelIds,
-      strategy: 'round_robin',
+      // 默认用确定性的「首个生效」；权重测试直接构造普通 aggregate 对象，
+      // 不依赖 aggregates.js 的策略归一化（由另一处改动并行维护）。
+      strategy: 'first',
       failover: true,
       ...config,
     },
   });
   assert.deepEqual(normalized.errors, []);
   return insertAggregate(normalized.value);
+}
+
+let plainAggregateCounter = 0;
+
+/** 不落库的普通聚合对象，供权重/策略单测直接传给 orderCandidates/requestWithFailover。 */
+function aiAggregateConfig(modelIds, config = {}) {
+  plainAggregateCounter += 1;
+  return {
+    id: 900000 + plainAggregateCounter,
+    name: '权重聚合',
+    slug: `weighted-${plainAggregateCounter}`,
+    kind: 'ai',
+    enabled: true,
+    config: {
+      modelIds,
+      strategy: 'weighted',
+      failover: true,
+      ...config,
+    },
+  };
+}
+
+/** 固定种子 LCG，供分布统计测试使用（不依赖 Math.random，避免 flaky）。 */
+function seededRandom(seed = 20261106) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
 }
 
 function jsonResponse(value, status = 200) {
@@ -127,37 +160,401 @@ function jsonResponse(value, status = 200) {
   });
 }
 
-test('orderCandidates 过滤停用与未配置密钥的资源，并支持轮询与随机', () => {
+test('orderCandidates 过滤停用与未配置密钥的资源，旧策略统一按权重抽样', () => {
   const a = addAiResource();
   const b = addAiResource();
   const disabled = addAiResource({ enabled: false });
   const noKey = addAiResource({ key: '' });
-  const aggregate = { id: 999, config: { strategy: 'round_robin' } };
   const resources = [a, b, disabled, noKey];
+  setAiGatewayRandomSource(() => 0);
+  try {
+    const first = orderCandidates(aiAggregateConfig([a.id, b.id]), resources).map((item) => item.id);
+    const second = orderCandidates(aiAggregateConfig([a.id, b.id]), resources).map((item) => item.id);
+    assert.deepEqual(first, [a.id, b.id]);
+    assert.deepEqual(second, [a.id, b.id], '同一随机源下可复现，且不存在跨请求游标');
+    assert.ok(!first.includes(disabled.id));
+    assert.ok(!first.includes(noKey.id));
 
-  const first = orderCandidates(aggregate, resources).map((item) => item.id);
-  const second = orderCandidates(aggregate, resources).map((item) => item.id);
-  assert.deepEqual(first, [a.id, b.id]);
-  assert.deepEqual(second, [b.id, a.id]);
-  assert.ok(!first.includes(disabled.id));
-  assert.ok(!first.includes(noKey.id));
+    // 旧 random / round_robin 以及未知、缺失策略全部按权重处理，不再有轮询状态。
+    for (const strategy of ['random', 'round_robin', 'unknown', undefined]) {
+      const ordered = orderCandidates(
+        aiAggregateConfig([a.id, b.id], { strategy }),
+        resources
+      ).map((item) => item.id);
+      assert.deepEqual(ordered, [a.id, b.id], `策略 ${strategy} 应按权重抽样`);
+    }
 
-  resetAiGatewayState();
-  const random = orderCandidates(
-    { id: 1000, config: { strategy: 'random' } },
-    resources
-  ).map((item) => item.id);
-  assert.equal(random.length, 2);
-  assert.deepEqual(new Set(random), new Set([a.id, b.id]));
+    assert.throws(
+      () => orderCandidates(aiAggregateConfig([]), [disabled]),
+      (err) => err instanceof HttpError && err.status === 503 && /没有可用的 AI 模型/.test(err.message)
+    );
+    assert.throws(
+      () => orderCandidates(aiAggregateConfig([]), [noKey]),
+      (err) => err instanceof HttpError && err.status === 503 && /API Key/.test(err.message)
+    );
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
 
-  assert.throws(
-    () => orderCandidates({ id: 1001, config: {} }, [disabled]),
-    (err) => err instanceof HttpError && err.status === 503
-  );
-  assert.throws(
-    () => orderCandidates({ id: 1002, config: {} }, [noKey]),
-    (err) => err instanceof HttpError && err.status === 503 && /API Key/.test(err.message)
-  );
+test('weighted 按权重不放回抽样：70/30 边界、单模型 100% 与越界随机值', () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id], {
+    modelWeights: { [a.id]: 70, [b.id]: 30 },
+  });
+  const resources = [a, b];
+  const firstId = (random) => {
+    setAiGatewayRandomSource(() => random);
+    return orderCandidates(aggregate, resources)[0].id;
+  };
+  try {
+    assert.equal(firstId(0), a.id);
+    assert.equal(firstId(0.699999), a.id, '严格小于 70% 命中第一个模型');
+    assert.equal(firstId(0.7), b.id, '恰好 70% 命中第二个模型');
+    assert.equal(firstId(0.999999), b.id);
+    assert.equal(firstId(1), b.id, '越界随机值被夹到 [0,1)');
+    assert.equal(firstId(-1), a.id, '负数随机值被夹到 0');
+    assert.equal(firstId(Number.NaN), a.id, '非数值随机值安全回落到 0');
+
+    const single = aiAggregateConfig([b.id], { modelWeights: { [b.id]: 1 } });
+    for (const random of [0, 0.5, 0.999]) {
+      setAiGatewayRandomSource(() => random);
+      assert.deepEqual(orderCandidates(single, [b]).map((item) => item.id), [b.id]);
+    }
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('weighted 等权 3 模型可复现且不放回、不重复', () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id]);
+  const resources = [a, b, c];
+  const draws = [0.9, 0.9, 0.9];
+  const run = () => {
+    let index = 0;
+    setAiGatewayRandomSource(() => draws[Math.min(index++, draws.length - 1)]);
+    return orderCandidates(aggregate, resources).map((item) => item.id);
+  };
+  try {
+    const first = run();
+    const second = run();
+    assert.deepEqual(first, second, '相同随机序列必须得到相同顺序');
+    assert.equal(first.length, 3);
+    assert.equal(new Set(first).size, 3, '同一请求内不重复模型');
+    assert.deepEqual(new Set(first), new Set([a.id, b.id, c.id]));
+
+    // 旧调用方仍可传 advance；权重抽样没有游标可推进。
+    setAiGatewayRandomSource(() => 0);
+    assert.deepEqual(
+      orderCandidates(aggregate, resources, Date.now(), { advance: false }).map((item) => item.id),
+      orderCandidates(aggregate, resources, Date.now(), { advance: true }).map((item) => item.id)
+    );
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('weighted 统计：70/20/10 的首个候选占比在容差内（固定种子）', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id], {
+    failover: true,
+    modelWeights: { [a.id]: 70, [b.id]: 20, [c.id]: 10 },
+  });
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  setAiGatewayRandomSource(seededRandom(70));
+  try {
+    for (let index = 0; index < 2000; index += 1) {
+      const { resource } = await requestWithFailover(aggregate, {
+        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      });
+      assert.equal(resource.ai.model, calls[calls.length - 1]);
+    }
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+  assert.equal(calls.length, 2000, '首个候选成功时每次请求只调用一次上游');
+  const ratio = (model) => calls.filter((item) => item === model).length / calls.length;
+  assert.ok(Math.abs(ratio(a.ai.model) - 0.7) <= 0.05, `70% 实际 ${ratio(a.ai.model)}`);
+  assert.ok(Math.abs(ratio(b.ai.model) - 0.2) <= 0.05, `20% 实际 ${ratio(b.ai.model)}`);
+  assert.ok(Math.abs(ratio(c.ai.model) - 0.1) <= 0.05, `10% 实际 ${ratio(c.ai.model)}`);
+});
+
+test('weighted 统计：等权 3 模型各约 1/3（固定种子）', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id]);
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  setAiGatewayRandomSource(seededRandom(333));
+  try {
+    for (let index = 0; index < 1000; index += 1) {
+      await requestWithFailover(aggregate, {
+        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      });
+    }
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+  const ratio = (model) => calls.filter((item) => item === model).length / calls.length;
+  for (const resource of [a, b, c]) {
+    assert.ok(Math.abs(ratio(resource.ai.model) - 1 / 3) <= 0.05, `实际 ${ratio(resource.ai.model)}`);
+  }
+});
+
+test('weighted 故障转移：首个 500 后按抽样顺序尝试下一个且不重复', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id]);
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    if (calls.length === 1) return jsonResponse({ error: { message: 'boom' } }, 500);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  setAiGatewayRandomSource(() => 0); // 抽样顺序 = 列表顺序 a, b, c
+  try {
+    const { resource } = await requestWithFailover(aggregate, {
+      body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+    });
+    assert.equal(resource.id, b.id);
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+  assert.deepEqual(calls, [a.ai.model, b.ai.model], '同一请求内不重复尝试已失败模型');
+});
+
+test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  try {
+    for (const status of [400, 422]) {
+      resetAiGatewayState();
+      const aggregate = aiAggregateConfig([a.id, b.id]);
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return jsonResponse({ error: { message: 'invalid field' } }, status);
+      };
+      setAiGatewayRandomSource(() => 0);
+      await assert.rejects(
+        () => requestWithFailover(aggregate, {
+          body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
+        (err) => err instanceof AiUpstreamError && err.status === 400 && err.retryable === false
+      );
+      assert.equal(calls, 1, `HTTP ${status} 不应继续尝试下一个模型`);
+    }
+
+    resetAiGatewayState();
+    const closed = aiAggregateConfig([a.id, b.id], { failover: false });
+    let closedCalls = 0;
+    globalThis.fetch = async () => {
+      closedCalls += 1;
+      return jsonResponse({ error: { message: 'boom' } }, 500);
+    };
+    setAiGatewayRandomSource(() => 0);
+    await assert.rejects(
+      () => requestWithFailover(closed, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
+      (err) => err instanceof AiUpstreamError && err.status === 502
+    );
+    assert.equal(closedCalls, 1, 'failover=false 只尝试抽样第 1 个');
+
+    resetAiGatewayState();
+    const aborted = aiAggregateConfig([a.id, b.id]);
+    let abortedCalls = 0;
+    globalThis.fetch = async () => {
+      abortedCalls += 1;
+      return jsonResponse({ type: 'message', content: [] });
+    };
+    setAiGatewayRandomSource(() => 0);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      () => requestWithFailover(aborted, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+        signal: controller.signal,
+      }),
+      (err) => err instanceof HttpError && err.status === 499
+    );
+    assert.equal(abortedCalls, 0);
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('weighted 冷却：优先非冷却池，池内按权重重新归一化', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const weighted = aiAggregateConfig([a.id, b.id, c.id], {
+    modelWeights: { [a.id]: 70, [b.id]: 20, [c.id]: 10 },
+  });
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) return jsonResponse({ error: { message: 'boom' } }, 500);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  setAiGatewayRandomSource(() => 0);
+  try {
+    // 第一次请求：A 失败进入冷却，按抽样顺序切到 B。
+    const { resource } = await requestWithFailover(weighted, {
+      body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+    });
+    assert.equal(resource.id, b.id);
+    const now = Date.now();
+
+    // 非冷却池 [B(20), C(10)]：0.65 * 30 = 19.5 → B；0.67 * 30 = 20.1 → C。
+    setAiGatewayRandomSource(() => 0.65);
+    assert.deepEqual(
+      orderCandidates(weighted, [a, b, c], now).map((item) => item.id),
+      [b.id, c.id, a.id],
+      '冷却池只排在非冷却池之后'
+    );
+    setAiGatewayRandomSource(() => 0.67);
+    assert.deepEqual(
+      orderCandidates(weighted, [a, b, c], now).map((item) => item.id),
+      [c.id, b.id, a.id],
+      '池内按剩余权重重新归一化'
+    );
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('weighted 全部冷却时仍回退冷却池，并保持不放回', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id]);
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    return jsonResponse({ error: { message: 'boom' } }, 500);
+  };
+  setAiGatewayRandomSource(() => 0);
+  try {
+    await assert.rejects(
+      () => requestWithFailover(aggregate, {
+        body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
+      (err) => err instanceof AiUpstreamError && err.status === 502
+    );
+    assert.equal(calls.length, 3, '故障转移耗尽全部候选');
+    const ordered = orderCandidates(aggregate, [a, b, c], Date.now()).map((item) => item.id);
+    assert.deepEqual(ordered, [a.id, b.id, c.id], '全部冷却时回退冷却池抽样');
+    assert.equal(new Set(ordered).size, 3);
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('停用/缺密钥模型不参与抽样，其权重不影响其余模型相对比例', () => {
+  const a = addAiResource();
+  const disabled = addAiResource({ enabled: false });
+  const noKey = addAiResource({ key: '' });
+  const d = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, disabled.id, noKey.id, d.id], {
+    modelWeights: { [a.id]: 100, [disabled.id]: 1, [noKey.id]: 1, [d.id]: 10 },
+  });
+  const resources = [a, disabled, noKey, d];
+  try {
+    // 仅 A(100) 与 D(10) 进入候选池，阈值 100/110 ≈ 0.9091。
+    // 若停用/缺密钥的权重被计入（总和 112），0.9 会错误命中 D。
+    setAiGatewayRandomSource(() => 0.9);
+    assert.deepEqual(orderCandidates(aggregate, resources).map((item) => item.id), [a.id, d.id]);
+    setAiGatewayRandomSource(() => 0.91);
+    assert.deepEqual(orderCandidates(aggregate, resources).map((item) => item.id), [d.id, a.id]);
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
+
+test('listAiAggregateModels 为每个已选模型返回有效权重（1–100，缺省 10）', () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  const disabled = addAiResource({ enabled: false });
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id, disabled.id], {
+    modelWeights: {
+      [a.id]: '50',
+      [b.id]: 101,
+      [c.id]: 1.5,
+      [disabled.id]: 7,
+    },
+  });
+  const byId = new Map(listAiAggregateModels(aggregate).map((item) => [item.id, item]));
+  assert.equal(byId.get(a.id).weight, 50, '数字字符串按整数生效');
+  assert.equal(byId.get(b.id).weight, 10, '越界值回退默认 10');
+  assert.equal(byId.get(c.id).weight, 10, '小数回退默认 10');
+  assert.equal(byId.get(disabled.id).weight, 7, '停用模型仍展示权重');
+  assert.equal(listAiAggregateModels(aiAggregateConfig([a.id]))[0].weight, 10);
+});
+
+test('weighted 不按入站协议预过滤：故障转移开时跳过不支持模型，关时返回 400', async () => {
+  const anthropic = addAiResource();
+  const responsesModel = addAiResource({
+    protocol: 'openai',
+    endpoints: [{ type: 'openai-response', path: '/v1/responses', method: 'POST' }],
+  });
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ object: 'response' });
+  };
+  try {
+    const aggregate = aiAggregateConfig([anthropic.id, responsesModel.id], { failover: true });
+    setAiGatewayRandomSource(() => 0); // 抽样顺序 [anthropic, responsesModel]
+    const { resource } = await requestWithFailover(aggregate, {
+      inbound: 'responses',
+      stream: false,
+      body: { model: 'x', input: 'hi' },
+    });
+    assert.equal(resource.id, responsesModel.id);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /\/v1\/responses$/);
+
+    resetAiGatewayState();
+    const closed = aiAggregateConfig([anthropic.id, responsesModel.id], { failover: false });
+    setAiGatewayRandomSource(() => 0);
+    await assert.rejects(
+      () => requestWithFailover(closed, {
+        inbound: 'responses',
+        stream: false,
+        body: { model: 'x', input: 'hi' },
+      }),
+      (err) => err instanceof HttpError && err.status === 400 &&
+        /未配置 OpenAI Responses 端点/.test(err.message)
+    );
+    assert.equal(calls.length, 1, 'failover=false 只尝试抽样第 1 个');
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
 });
 
 test('orderCandidates 的 first 策略按勾选顺序返回全部可用模型', () => {
@@ -234,6 +631,46 @@ test('first 策略开启故障转移时按勾选顺序切换到下一个模型',
   assert.equal(calls[0].body.model, first.ai.model);
   assert.equal(calls[1].body.model, second.ai.model);
   assert.equal(calls[2].body.model, third.ai.model);
+});
+
+test('first 策略冷却不改变起点，运行时忽略权重', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const c = addAiResource();
+  // 权重故意设为 b 最高，验证 first 不按权重改变顺序。
+  const aggregate = aiAggregateConfig([a.id, b.id, c.id], {
+    strategy: 'first',
+    failover: true,
+    modelWeights: { [a.id]: 1, [b.id]: 100, [c.id]: 1 },
+  });
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) return jsonResponse({ error: { message: 'boom' } }, 500);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+
+  const firstOut = await requestWithFailover(aggregate, {
+    body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(firstOut.resource.id, b.id, '从列表第 1 个 A 开始，失败后按顺序切到 B');
+  assert.equal(calls, 2);
+  const now = Date.now();
+
+  // A 已进入冷却，但 first 的起点仍是 A；资源传入顺序也故意打乱。
+  assert.deepEqual(
+    orderCandidates(aggregate, [c, b, a], now).map((item) => item.id),
+    [a.id, b.id, c.id]
+  );
+
+  const closed = aiAggregateConfig([a.id, b.id, c.id], { strategy: 'first', failover: false });
+  const closedOut = await requestWithFailover(closed, {
+    body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(closedOut.resource.id, a.id, 'failover=false 时即便 A 冷却也只尝试 A');
+  assert.equal(calls, 3);
 });
 
 test('requestWithFailover 将 OpenAI 入站请求转换为上游协议', async () => {
@@ -1506,62 +1943,91 @@ test('count_tokens 拒绝非法的 input_tokens 类型并回退本地估算', as
   }
 });
 
-test('count_tokens 不推进轮询游标，后续消息仍按顺序轮询', async () => {
-  const first = addAiResource({ protocol: 'openai' });
-  const second = addAiResource({ protocol: 'openai' });
-  const aggregate = addAiAggregate([first.id, second.id], {
-    strategy: 'round_robin',
-    failover: true,
-  });
+test('count_tokens 每次独立抽样、不推进任何游标', async () => {
+  const a = addAiResource();
+  const b = addAiResource();
+  const aggregate = aiAggregateConfig([a.id, b.id], { failover: true });
   const body = { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] };
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push(JSON.parse(init.body).model);
-    return jsonResponse({});
+    return jsonResponse({ input_tokens: 7 });
   };
-
-  const res = mockResponse();
-  await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
-  assert.equal(res.statusCode, 200);
-  assert.equal(calls.length, 0);
-
-  for (let index = 0; index < 2; index += 1) {
-    await requestWithFailover(aggregate, {
-      body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-    });
+  setAiGatewayRandomSource(() => 0.99); // 等权 2 模型时每次都应抽中第 2 个
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      const res = mockResponse();
+      await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
+      assert.equal(res.statusCode, 200);
+      assert.equal(JSON.parse(res.body).input_tokens, 7);
+    }
+    // 消息请求同样独立抽样，仍固定第 2 个；不存在 count_tokens 推进的游标。
+    for (let index = 0; index < 2; index += 1) {
+      const { resource } = await requestWithFailover(aggregate, {
+        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      });
+      assert.equal(resource.id, b.id);
+    }
+  } finally {
+    setAiGatewayRandomSource(null);
   }
-  assert.deepEqual(calls, [first.ai.model, second.ai.model]);
+  assert.deepEqual(calls, Array(5).fill(b.ai.model));
 });
 
-test('count_tokens 在 failover=false 时遵循消息请求选中的第一个候选', async () => {
+test('count_tokens failover=false 时只取抽样第 1 个，非 Anthropic 端点回退本地估算', async () => {
   const openai = addAiResource({ protocol: 'openai' });
   const anthropic = addAiResource();
-  const aggregate = addAiAggregate([openai.id, anthropic.id], {
-    strategy: 'round_robin',
-    failover: false,
-  });
+  const aggregate = aiAggregateConfig([openai.id, anthropic.id], { failover: false });
   const body = { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] };
   const expected = estimateAnthropicTokens(body);
-  const calls = [];
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), body: JSON.parse(init.body) });
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
     return jsonResponse({ input_tokens: 42 });
   };
 
-  const res = mockResponse();
-  await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
-  assert.equal(res.statusCode, 200);
-  assert.equal(JSON.parse(res.body).input_tokens, expected);
-  assert.equal(calls.length, 0, '选中的是 OpenAI 上游时不应调用 Anthropic count_tokens');
+  setAiGatewayRandomSource(() => 0); // 抽中第 1 个 OpenAI 模型
+  try {
+    const res = mockResponse();
+    await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
+    assert.equal(res.statusCode, 200);
+    assert.equal(JSON.parse(res.body).input_tokens, expected);
+    assert.equal(res.headers['x-subdeck-token-estimate'], '1');
+    assert.equal(calls, 0, '抽中的是非 Anthropic 端点时不调用上游');
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+});
 
-  const { resource } = await requestWithFailover(aggregate, {
-    body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
-    stream: false,
-  });
-  assert.equal(resource.id, openai.id);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].url, /\/v1\/chat\/completions$/);
+test('count_tokens failover=true 时在 Anthropic 端点中按抽样顺序尝试', async () => {
+  const openai = addAiResource({ protocol: 'openai' });
+  const firstAnthropic = addAiResource();
+  const secondAnthropic = addAiResource();
+  const aggregate = aiAggregateConfig(
+    [openai.id, firstAnthropic.id, secondAnthropic.id],
+    { failover: true }
+  );
+  const body = { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] };
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (calls.length === 1) return jsonResponse({ error: { message: 'not found' } }, 404);
+    return jsonResponse({ input_tokens: 99 });
+  };
+
+  setAiGatewayRandomSource(() => 0); // 抽样顺序 [openai, firstAnthropic, secondAnthropic]
+  try {
+    const res = mockResponse();
+    await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
+    assert.equal(res.statusCode, 200);
+    assert.equal(JSON.parse(res.body).input_tokens, 99);
+  } finally {
+    setAiGatewayRandomSource(null);
+  }
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /\/v1\/messages\/count_tokens$/);
+  assert.match(calls[1], /\/v1\/messages\/count_tokens$/);
 });
 
 test('readResponseText 在响应体停顿时按超时中止', async () => {
@@ -1913,6 +2379,57 @@ test('sendGatewayInfo 返回配置中的 failover 值', () => {
   assert.equal(info.endpoints.chat_completions, '/cc/first-only/v1/chat/completions');
   assert.equal(info.endpoints.responses, '/cc/first-only/v1/responses');
   assert.equal(info.endpoints.responses_compact, '/cc/first-only/v1/responses/compact');
+});
+
+test('sendGatewayInfo 归一化策略并为 models[] 增加有效权重且不泄漏密钥', () => {
+  const a = addAiResource();
+  const b = addAiResource({ key: '' });
+  const base = {
+    id: 1,
+    name: '权重聚合',
+    slug: 'weighted-info',
+    kind: 'ai',
+    enabled: true,
+    config: {
+      modelIds: [a.id, b.id],
+      failover: true,
+      modelWeights: { [a.id]: 30, [b.id]: 0 },
+    },
+  };
+  for (const strategy of ['random', 'round_robin', 'weighted', 'unknown', undefined]) {
+    const res = mockResponse();
+    sendGatewayInfo(res, { ...base, config: { ...base.config, strategy } });
+    const info = JSON.parse(res.body);
+    assert.equal(info.strategy, 'weighted', `策略 ${strategy} 应归一化为 weighted`);
+    const byId = new Map(info.models.map((item) => [item.id, item]));
+    assert.equal(byId.get(a.id).weight, 30);
+    assert.equal(byId.get(b.id).weight, 10, '非法权重回退默认 10');
+    assert.equal(byId.get(a.id).hasKey, true);
+    assert.equal(byId.get(b.id).hasKey, false);
+    for (const model of info.models) {
+      assert.equal(Object.hasOwn(model, 'apiKey'), false);
+      assert.equal(Object.hasOwn(model, 'baseUrl'), false);
+      assert.equal(Object.hasOwn(model, 'key'), false);
+    }
+    assert.doesNotMatch(res.body, /test-key/);
+  }
+
+  const firstRes = mockResponse();
+  sendGatewayInfo(firstRes, { ...base, config: { ...base.config, strategy: 'first' } });
+  assert.equal(JSON.parse(firstRes.body).strategy, 'first');
+});
+
+test('sendModels 的 /v1/models 输出保持现状，不新增 weight 字段', () => {
+  const resource = addAiResource();
+  const aggregate = aiAggregateConfig([resource.id], {
+    modelWeights: { [resource.id]: 77 },
+  });
+  const res = mockResponse();
+  sendModels(res, aggregate);
+  const list = JSON.parse(res.body);
+  assert.equal(list.data.length, 1);
+  assert.equal(Object.hasOwn(list.data[0], 'weight'), false);
+  assert.equal(list.data[0].id, resource.ai.model);
 });
 
 test('sanitizeSseErrorBlock 脱敏流式 error 事件中的密钥与上游地址', () => {

@@ -119,11 +119,14 @@ const BILLING_KEYS = new Set([
   'outputPrice',
   'cacheWritePrice',
   'cacheReadPrice',
+  'requestPrice',
+  'request',
   'multiplier',
   'ai_price_input',
   'ai_price_output',
   'ai_price_cache_write',
   'ai_price_cache_read',
+  'ai_price_request',
   'ai_multiplier',
   'ai_pricing_configured',
   'configured',
@@ -190,6 +193,7 @@ test.before(async () => {
           outputPrice: '2',
           cacheWritePrice: '0.5',
           cacheReadPrice: '0.1',
+          requestPrice: '0.75',
           multiplier: '2',
         },
       },
@@ -202,6 +206,7 @@ test.before(async () => {
     output: 2,
     cacheWrite: 0.5,
     cacheRead: 0.1,
+    request: 0.75,
     multiplier: 2,
     configured: true,
   });
@@ -238,6 +243,7 @@ test('管理员接口返回计费字段，列表接口不丢失', async () => {
     output: 2,
     cacheWrite: 0.5,
     cacheRead: 0.1,
+    request: 0.75,
     multiplier: 2,
     configured: true,
   });
@@ -263,9 +269,56 @@ test('服务端拒绝非法计费输入，错误可读', async () => {
     output: 2,
     cacheWrite: 0.5,
     cacheRead: 0.1,
+    request: 0.75,
     multiplier: 2,
     configured: true,
   }, '非法保存不能改动已保存计费');
+});
+
+test('请求价格支持别名、未提交保留与空白归零', async () => {
+  const current = await api(`/api/resources/${resourceId}`);
+  assert.equal(current.response.status, 200, current.text);
+  const base = current.data.resource;
+  const update = (ai) => api(`/api/resources/${resourceId}`, {
+    method: 'PUT',
+    body: { name: base.name, ai },
+  });
+
+  // 主入参：嵌套 ai.pricing.requestPrice。
+  let saved = await update({ pricing: { requestPrice: '0.25' } });
+  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(saved.data.resource.ai.pricing.request, 0.25);
+
+  // 只改其他计费字段时，未提交的请求价格保留旧值。
+  saved = await update({ pricing: { inputPrice: '1' } });
+  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(saved.data.resource.ai.pricing.request, 0.25);
+
+  // 兼容 ai.pricing.request 与平铺 ai.requestPrice 两种旧写法。
+  saved = await update({ pricing: { request: '0.5' } });
+  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(saved.data.resource.ai.pricing.request, 0.5);
+
+  saved = await update({ requestPrice: '0.6' });
+  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(saved.data.resource.ai.pricing.request, 0.6);
+
+  // 显式空白按 0，允许把请求费清零。
+  saved = await update({ pricing: { requestPrice: '   ' } });
+  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(saved.data.resource.ai.pricing.request, 0);
+
+  // 恢复 0.75，供后面的重启持久化断言使用。
+  saved = await update({ pricing: { requestPrice: '0.75' } });
+  assert.equal(saved.response.status, 200, saved.text);
+
+  // 非法请求价格给出带字段名的可读错误，且不改动已保存值。
+  const invalid = await update({ pricing: { requestPrice: '1e3' } });
+  assert.equal(invalid.response.status, 400, invalid.text);
+  assert.ok(invalid.data.error.errors.some((message) => message.includes('每次请求价格')));
+  const after = await api(`/api/resources/${resourceId}`);
+  assert.equal(after.response.status, 200, after.text);
+  assert.equal(after.data.resource.ai.pricing.request, 0.75);
 });
 
 test('测试连接不受计费输入影响', async () => {
@@ -313,6 +366,7 @@ test('重启服务后计费字段保留，新增列迁移幂等', async () => {
     output: 2,
     cacheWrite: 0.5,
     cacheRead: 0.1,
+    request: 0.75,
     multiplier: 2,
     configured: true,
   });

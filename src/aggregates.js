@@ -52,10 +52,90 @@ import {
 
 export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source'];
 
-const AI_STRATEGIES = new Set(['random', 'round_robin', 'first']);
+// 切换策略只保留「首个生效」和「权重」两个值；random / round_robin 仅用于
+// 兼容旧数据，读取和写入都会归一化为 weighted。
+const AI_STRATEGIES = new Set(['first', 'weighted']);
+const LEGACY_AI_STRATEGIES = new Set(['random', 'round_robin']);
+const LEGACY_AI_STRATEGY_LABELS = {
+  random: '随机切换',
+  round_robin: '轮询',
+};
+const DEFAULT_AI_MODEL_WEIGHT = 10;
+const MIN_AI_MODEL_WEIGHT = 1;
+const MAX_AI_MODEL_WEIGHT = 100;
 
-function normalizeAiStrategy(value, fallback = 'random') {
-  return AI_STRATEGIES.has(value) ? value : fallback;
+export function normalizeAiStrategy(value, fallback = 'weighted') {
+  if (AI_STRATEGIES.has(value)) return value;
+  if (LEGACY_AI_STRATEGIES.has(value)) return 'weighted';
+  return fallback;
+}
+
+function isLegacyAiStrategy(value) {
+  return LEGACY_AI_STRATEGIES.has(value);
+}
+
+/**
+ * 解析单个模型权重。空值（未配置 / null / 空字符串）按默认 10 处理且不告警；
+ * 其余不合法的数字（0、负数、小数、>100、非数字、布尔、对象等）同样回退 10，
+ * 但会标记 invalid 供写入路径生成 warning。
+ */
+function readAiModelWeight(value) {
+  if (value === undefined || value === null) {
+    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: false };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: false };
+    const parsed = Number(trimmed);
+    if (
+      Number.isInteger(parsed) &&
+      parsed >= MIN_AI_MODEL_WEIGHT &&
+      parsed <= MAX_AI_MODEL_WEIGHT
+    ) {
+      return { weight: parsed, invalid: false };
+    }
+    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
+  }
+  if (typeof value === 'number') {
+    if (
+      Number.isInteger(value) &&
+      value >= MIN_AI_MODEL_WEIGHT &&
+      value <= MAX_AI_MODEL_WEIGHT
+    ) {
+      return { weight: value, invalid: false };
+    }
+    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
+  }
+  // 布尔、数组、对象等不能隐式转成有效权重。
+  return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
+}
+
+/**
+ * 按 modelIds 生成有效权重表：
+ * - 只为已选模型保留条目，未选中的权重静默丢弃；
+ * - 缺省 / 空值按 10，非法值回退 10；
+ * - 传入 warn 时才输出 warning，读取路径保持静默。
+ */
+function normalizeAiModelWeights(modelIds, rawWeights, { modelNames = null, warn = null } = {}) {
+  const weights = {};
+  let source = {};
+  if (rawWeights !== undefined && rawWeights !== null) {
+    if (typeof rawWeights !== 'object' || Array.isArray(rawWeights)) {
+      if (warn) warn('模型权重格式不正确，已使用默认权重 10');
+    } else {
+      source = rawWeights;
+    }
+  }
+  for (const id of modelIds) {
+    const key = String(id);
+    const parsed = readAiModelWeight(source[key]);
+    weights[key] = parsed.weight;
+    if (parsed.invalid && warn) {
+      const name = modelNames?.get(id) || `#${id}`;
+      warn(`「${name}」的权重不合法，已使用默认权重 10`);
+    }
+  }
+  return weights;
 }
 
 export function aggregatePublicPath(aggregate) {
@@ -312,12 +392,16 @@ export function rowToAggregate(row) {
           format: FORMATS.includes(config.format) ? config.format : 'text',
         };
   } else if (kind === 'ai') {
+    const modelIds = Array.isArray(config.modelIds)
+      ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+      : [];
+    // 读取时静默归一化：旧 random / round_robin 统一为 weighted，
+    // 权重缺失或非法按 10 返回；这里不写库，也不触碰任何密钥字段。
     config = {
-      modelIds: Array.isArray(config.modelIds)
-        ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
-        : [],
+      modelIds,
       strategy: normalizeAiStrategy(config.strategy),
       failover: config.failover !== false,
+      modelWeights: normalizeAiModelWeights(modelIds, config.modelWeights),
     };
   } else if (kind === 'book_source') {
     config = {
@@ -707,6 +791,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     if (!Array.isArray(rawModelIds)) errors.push('AI 模型列表格式不正确');
     const seenModels = new Set();
     const modelIds = [];
+    const modelNames = new Map();
     for (const raw of Array.isArray(rawModelIds) ? rawModelIds : []) {
       const id = Number(raw);
       if (!Number.isInteger(id) || id <= 0 || seenModels.has(id)) continue;
@@ -725,24 +810,37 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       } else if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
         warnings.push(`「${resource.name}」还没有配置 API Key，请求时会跳过`);
       }
+      modelNames.set(id, resource.name);
       modelIds.push(id);
     }
     if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
 
-    let strategy = String(sourceConfig.strategy ?? 'random');
-    if (!AI_STRATEGIES.has(strategy)) {
-      if (sourceConfig.strategy !== undefined) warnings.push('切换策略不合法，已使用随机切换');
-      strategy = 'random';
+    // 新写入只产生 first / weighted；旧 random / round_robin 升级为 weighted 并提示，
+    // 未知值同样回退 weighted，但不让已有脚本直接 400。
+    const rawStrategy = sourceConfig.strategy;
+    let strategy = 'weighted';
+    if (AI_STRATEGIES.has(rawStrategy)) {
+      strategy = rawStrategy;
+    } else if (isLegacyAiStrategy(rawStrategy)) {
+      warnings.push(
+        `切换策略「${LEGACY_AI_STRATEGY_LABELS[rawStrategy]}」已升级为「权重」`
+      );
+    } else if (rawStrategy !== undefined && rawStrategy !== null) {
+      warnings.push('切换策略不合法，已使用权重');
     }
     // 「首个生效」也可以开启故障转移：正常从第 1 个开始，失败后按顺序尝试下一个。
     const failover =
       sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
+    const modelWeights = normalizeAiModelWeights(modelIds, sourceConfig.modelWeights, {
+      modelNames,
+      warn: (message) => warnings.push(message),
+    });
 
     collection = '';
     ruleIds = [];
     rulePolicies = {};
     options = {};
-    config = { modelIds, strategy, failover };
+    config = { modelIds, strategy, failover, modelWeights };
     // 网关 token 与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
     if (!accessToken) {
       accessToken = randomToken(24);
@@ -1316,6 +1414,7 @@ export async function previewAggregateConfig(input, baseUrl) {
 
   if (value.kind === 'ai') {
     const models = [];
+    const modelWeights = value.config.modelWeights || {};
     for (const id of value.config.modelIds) {
       const resource = findResourceById(id);
       if (!resource || resource.kind !== 'ai_model') continue;
@@ -1328,6 +1427,8 @@ export async function previewAggregateConfig(input, baseUrl) {
         enabled: Boolean(resource.enabled),
         hasKey: Boolean(resource.ai?.hasKey),
         auth: resource.ai?.auth || 'auto',
+        // 权重不是密钥，可明文展示；缺省按 10，与读接口口径一致。
+        weight: modelWeights[String(resource.id)] ?? DEFAULT_AI_MODEL_WEIGHT,
       });
     }
     const gateway = `${String(baseUrl || '').replace(/\/+$/, '')}/cc/${value.slug}`;

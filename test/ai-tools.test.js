@@ -417,7 +417,12 @@ test('聚合总览与详情不泄露访问密钥', async () => {
     name: 'AI 聚合测试',
     slug: 'ai-agg-test',
     kind: 'ai',
-    config: { modelIds: [ai.id], strategy: 'random', failover: true },
+    config: {
+      modelIds: [ai.id],
+      strategy: 'random',
+      failover: true,
+      modelWeights: { [ai.id]: 35 },
+    },
     enabled: true,
   });
   assert.deepEqual(aiInput.errors, []);
@@ -428,7 +433,10 @@ test('聚合总览与详情不泄露访问密钥', async () => {
   const list = await executeAiTool('list_aggregates', {}, ctx);
   assert.equal(list.ok, true);
   assert.ok(list.aggregates.some((item) => item.id === rulesAggregate.id));
-  assert.ok(list.aggregates.some((item) => item.id === aiAggregate.id));
+  const aiSummary = list.aggregates.find((item) => item.id === aiAggregate.id);
+  assert.ok(aiSummary);
+  // 旧 random 写入时归一化为 weighted，摘要默认也应是 weighted。
+  assert.equal(aiSummary.strategy, 'weighted');
   assert.ok(!JSON.stringify(list).includes(aiAggregate.accessToken));
 
   const detail = await executeAiTool(
@@ -437,7 +445,8 @@ test('聚合总览与详情不泄露访问密钥', async () => {
     ctx
   );
   assert.equal(detail.ok, true);
-  assert.ok(detail.models.some((item) => item.id === ai.id));
+  assert.equal(detail.strategy, 'weighted');
+  assert.equal(detail.models.find((item) => item.id === ai.id).weight, 35);
   assert.ok(!JSON.stringify(detail).includes(aiAggregate.accessToken));
 });
 

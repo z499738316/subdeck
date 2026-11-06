@@ -19,6 +19,7 @@ const {
   insertAggregate,
   listAggregates,
   normalizeAggregateInput,
+  previewAggregateConfig,
   resolveAggregateFormat,
   serializeAggregate,
 } = await import('../src/aggregates.js');
@@ -379,7 +380,12 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.deepEqual(result.errors, []);
   assert.equal(result.value.kind, 'ai');
   assert.deepEqual(result.value.config.modelIds, [enabled.id, disabled.id, noKey.id]);
-  assert.equal(result.value.config.strategy, 'round_robin');
+  assert.equal(result.value.config.strategy, 'weighted');
+  assert.deepEqual(result.value.config.modelWeights, {
+    [String(enabled.id)]: 10,
+    [String(disabled.id)]: 10,
+    [String(noKey.id)]: 10,
+  });
   assert.equal(result.value.config.failover, false);
   assert.deepEqual(result.value.ruleIds, []);
   assert.deepEqual(result.value.options, {});
@@ -388,6 +394,7 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.match(result.warnings.join('\n'), /无密钥模型」还没有配置 API Key/);
   assert.match(result.warnings.join('\n'), /不是 AI 模型资源/);
   assert.match(result.warnings.join('\n'), /#999999 不存在/);
+  assert.match(result.warnings.join('\n'), /切换策略「轮询」已升级为「权重」/);
   assert.match(result.warnings.join('\n'), /已自动生成/);
 
   const explicitToken = normalizeAggregateInput({
@@ -399,8 +406,10 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   });
   assert.deepEqual(explicitToken.errors, []);
   assert.equal(explicitToken.value.accessToken, 'gateway-token-123456');
-  assert.equal(explicitToken.value.config.strategy, 'random');
+  assert.equal(explicitToken.value.config.strategy, 'weighted');
   assert.equal(explicitToken.value.config.failover, true);
+  assert.deepEqual(explicitToken.value.config.modelWeights, { [String(enabled.id)]: 10 });
+  assert.ok(!explicitToken.warnings.some((warning) => /切换策略/.test(warning)));
 
   const empty = normalizeAggregateInput({
     name: '空 AI',
@@ -417,12 +426,23 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
     config: { modelIds: [enabled.id, disabled.id], strategy: 'first', failover: false },
   });
   assert.deepEqual(firstOnly.errors, []);
-  assert.equal(firstOnly.value.config.strategy, 'first');
-  assert.equal(firstOnly.value.config.failover, false);
-  assert.deepEqual(firstOnly.value.config.modelIds, [enabled.id, disabled.id]);
-  const firstSerialized = serializeAggregate(insertAggregate(firstOnly.value));
+  assert.deepEqual(firstOnly.value.config, {
+    modelIds: [enabled.id, disabled.id],
+    strategy: 'first',
+    failover: false,
+    modelWeights: {
+      [String(enabled.id)]: 10,
+      [String(disabled.id)]: 10,
+    },
+  });
+  // AC-1.3 / AC-1.5：first 保存后重新读取，策略、顺序、权重、故障转移完整回显。
+  const firstSaved = insertAggregate(firstOnly.value);
+  const firstSerialized = serializeAggregate(firstSaved);
   assert.equal(firstSerialized.stats.strategy, 'first');
   assert.equal(firstSerialized.stats.failover, false);
+  const firstReread = findAggregateById(firstSaved.id);
+  assert.deepEqual(firstReread.config, firstOnly.value.config);
+  assert.equal(firstReread.config.strategy, 'first');
 
   const firstFailover = normalizeAggregateInput({
     name: '首个生效并故障转移',
@@ -433,6 +453,7 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.deepEqual(firstFailover.errors, []);
   assert.equal(firstFailover.value.config.strategy, 'first');
   assert.equal(firstFailover.value.config.failover, true);
+  assert.deepEqual(firstFailover.value.config.modelWeights, { [String(enabled.id)]: 10 });
   assert.equal(serializeAggregate(insertAggregate(firstFailover.value)).stats.failover, true);
 
   const invalidStrategy = normalizeAggregateInput({
@@ -441,8 +462,9 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
     kind: 'ai',
     config: { modelIds: [enabled.id], strategy: 'sequential' },
   });
-  assert.equal(invalidStrategy.value.config.strategy, 'random');
-  assert.match(invalidStrategy.warnings.join('\n'), /切换策略不合法/);
+  assert.equal(invalidStrategy.value.config.strategy, 'weighted');
+  assert.match(invalidStrategy.warnings.join('\n'), /切换策略不合法，已使用权重/);
+  assert.deepEqual(invalidStrategy.value.config.modelWeights, { [String(enabled.id)]: 10 });
 
   const saved = insertAggregate(result.value);
   const renamed = normalizeAggregateInput({ name: 'AI 网关改名' }, saved);
@@ -455,8 +477,419 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.equal(serialized.stats.models, 3);
   assert.equal(serialized.stats.enabledModels, 2);
   assert.equal(serialized.stats.readyModels, 1);
-  assert.equal(serialized.stats.strategy, 'round_robin');
+  assert.equal(serialized.stats.strategy, 'weighted');
   assert.equal(serialized.stats.failover, false);
+});
+
+test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
+  const first = addAiResource({ name: '权重模型甲' });
+  const second = addAiResource({ name: '权重模型乙' });
+  const third = addAiResource({ name: '权重模型丙' });
+  const disabled = addAiResource({ name: '停用权重模型', enabled: false });
+  const noKey = addAiResource({ name: '缺密钥权重模型', aiKeyCipher: '' });
+
+  const saved = normalizeAggregateInput({
+    name: '权重聚合',
+    slug: 'ai-weighted',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id, third.id, disabled.id, noKey.id],
+      strategy: 'weighted',
+      failover: true,
+      modelWeights: {
+        [String(first.id)]: 5,
+        [String(second.id)]: 15,
+        [String(third.id)]: 80,
+        [String(disabled.id)]: 1,
+        [String(noKey.id)]: 100,
+        // 未选中模型的权重条目应静默丢弃。
+        '999999': 42,
+        [String(first.id + 1000)]: 'not-a-number',
+      },
+    },
+  });
+  assert.deepEqual(saved.errors, []);
+  assert.equal(saved.value.config.strategy, 'weighted');
+  assert.deepEqual(saved.value.config.modelWeights, {
+    [String(first.id)]: 5,
+    [String(second.id)]: 15,
+    [String(third.id)]: 80,
+    [String(disabled.id)]: 1,
+    [String(noKey.id)]: 100,
+  });
+  assert.ok(
+    !saved.warnings.some((warning) => /的权重不合法|模型权重格式不正确/.test(warning))
+  );
+
+  // 数字字符串可接受，边界 1 / 100 保留。
+  const numericStrings = normalizeAggregateInput({
+    name: '数字字符串权重',
+    slug: 'ai-weight-strings',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id, third.id],
+      strategy: 'weighted',
+      modelWeights: {
+        [String(first.id)]: '1',
+        [String(second.id)]: ' 100 ',
+        [String(third.id)]: '050',
+      },
+    },
+  });
+  assert.deepEqual(numericStrings.errors, []);
+  assert.deepEqual(numericStrings.value.config.modelWeights, {
+    [String(first.id)]: 1,
+    [String(second.id)]: 100,
+    [String(third.id)]: 50,
+  });
+
+  // 未配置 modelWeights → 全部默认 10。
+  const defaults = normalizeAggregateInput({
+    name: '默认权重',
+    slug: 'ai-weight-defaults',
+    kind: 'ai',
+    config: { modelIds: [first.id, second.id] },
+  });
+  assert.deepEqual(defaults.errors, []);
+  assert.deepEqual(defaults.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+
+  // 0 / 负数 / 小数 / >100 / 非数字 → 10 + 逐项 warning，errors 仍为空（HTTP 不 400）。
+  const invalid = normalizeAggregateInput({
+    name: '非法权重',
+    slug: 'ai-weight-invalid',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id, third.id],
+      strategy: 'weighted',
+      modelWeights: {
+        [String(first.id)]: 0,
+        [String(second.id)]: 101,
+        [String(third.id)]: 1.5,
+      },
+    },
+  });
+  assert.deepEqual(invalid.errors, []);
+  assert.deepEqual(invalid.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+    [String(third.id)]: 10,
+  });
+  const invalidWarnings = invalid.warnings.join('\n');
+  assert.match(invalidWarnings, /「权重模型甲」的权重不合法，已使用默认权重 10/);
+  assert.match(invalidWarnings, /「权重模型乙」的权重不合法，已使用默认权重 10/);
+  assert.match(invalidWarnings, /「权重模型丙」的权重不合法，已使用默认权重 10/);
+
+  // null / 空字符串 / 纯空白 → 10，不告警。
+  const empties = normalizeAggregateInput({
+    name: '空权重',
+    slug: 'ai-weight-empty',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id, third.id],
+      strategy: 'weighted',
+      modelWeights: {
+        [String(first.id)]: null,
+        [String(second.id)]: '',
+        [String(third.id)]: '   ',
+      },
+    },
+  });
+  assert.deepEqual(empties.errors, []);
+  assert.deepEqual(empties.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+    [String(third.id)]: 10,
+  });
+  assert.ok(!empties.warnings.some((warning) => /权重/.test(warning)));
+
+  // 布尔 / 对象 / 数组不能隐式转成权重。
+  const badTypes = normalizeAggregateInput({
+    name: '类型错误权重',
+    slug: 'ai-weight-bad-types',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id, third.id],
+      strategy: 'weighted',
+      modelWeights: {
+        [String(first.id)]: true,
+        [String(second.id)]: { value: 50 },
+        [String(third.id)]: [50],
+      },
+    },
+  });
+  assert.deepEqual(badTypes.errors, []);
+  assert.deepEqual(badTypes.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+    [String(third.id)]: 10,
+  });
+  assert.equal(
+    badTypes.warnings.filter((warning) => /的权重不合法，已使用默认权重 10/.test(warning)).length,
+    3
+  );
+
+  // 非法形状（数组）→ 全部 10 + 单条 warning。
+  const badShape = normalizeAggregateInput({
+    name: '形状错误权重',
+    slug: 'ai-weight-shape',
+    kind: 'ai',
+    config: {
+      modelIds: [first.id, second.id],
+      strategy: 'weighted',
+      modelWeights: [30, 70],
+    },
+  });
+  assert.deepEqual(badShape.errors, []);
+  assert.deepEqual(badShape.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+  assert.equal(
+    badShape.warnings.filter((warning) => warning === '模型权重格式不正确，已使用默认权重 10')
+      .length,
+    1
+  );
+
+  // AC-2.5：只改名不传 config 保留权重；传 config 缺 modelWeights → 全部 10。
+  const inserted = insertAggregate(saved.value);
+  assert.deepEqual(findAggregateById(inserted.id).config, saved.value.config);
+  const renamed = normalizeAggregateInput({ name: '权重聚合改名' }, inserted);
+  assert.deepEqual(renamed.value.config, inserted.config);
+  const replaced = normalizeAggregateInput(
+    {
+      name: '权重聚合改名',
+      config: { modelIds: [first.id, second.id], strategy: 'weighted', failover: true },
+    },
+    inserted
+  );
+  assert.deepEqual(replaced.value.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+});
+
+test('旧 random / round_robin 读取归一化为权重且不写库', () => {
+  const first = addAiResource({ name: '旧策略模型甲' });
+  const second = addAiResource({ name: '旧策略模型乙' });
+
+  function insertLegacy(slug, config) {
+    return insertAggregate({
+      slug,
+      name: slug,
+      kind: 'ai',
+      collection: '',
+      config,
+      ruleIds: [],
+      rulePolicies: {},
+      options: {},
+      accessToken: 'legacy-token-123456',
+      enabled: true,
+      hidden: false,
+    });
+  }
+
+  const randomRow = insertLegacy('ai-legacy-random', {
+    modelIds: [first.id, second.id],
+    strategy: 'random',
+    failover: false,
+  });
+  const randomRead = findAggregateById(randomRow.id);
+  assert.equal(randomRead.config.strategy, 'weighted');
+  assert.equal(randomRead.config.failover, false);
+  assert.deepEqual(randomRead.config.modelIds, [first.id, second.id]);
+  assert.deepEqual(randomRead.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+  assert.equal(serializeAggregate(randomRead).stats.strategy, 'weighted');
+
+  const roundRobinRow = insertLegacy('ai-legacy-round-robin', {
+    modelIds: [first.id, second.id],
+    strategy: 'round_robin',
+    failover: true,
+  });
+  const roundRobinRead = findAggregateById(roundRobinRow.id);
+  assert.equal(roundRobinRead.config.strategy, 'weighted');
+  assert.deepEqual(roundRobinRead.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+
+  // 库中非法权重读取时静默回退 10，不写库。
+  const invalidRow = insertLegacy('ai-legacy-invalid-weights', {
+    modelIds: [first.id, second.id],
+    strategy: 'round_robin',
+    failover: true,
+    modelWeights: { [String(first.id)]: 0, [String(second.id)]: 'abc' },
+  });
+  const invalidRead = findAggregateById(invalidRow.id);
+  assert.deepEqual(invalidRead.config.modelWeights, {
+    [String(first.id)]: 10,
+    [String(second.id)]: 10,
+  });
+  const badShapeRow = insertLegacy('ai-legacy-bad-shape', {
+    modelIds: [first.id],
+    strategy: 'random',
+    modelWeights: [30],
+  });
+  assert.deepEqual(findAggregateById(badShapeRow.id).config.modelWeights, {
+    [String(first.id)]: 10,
+  });
+
+  // 读取路径不得回写数据库，旧枚举仍在库中，等待编辑保存时升级。
+  const rawConfig = (id) =>
+    JSON.parse(db.prepare('SELECT config FROM aggregates WHERE id = ?').get(id).config);
+  assert.equal(rawConfig(randomRow.id).strategy, 'random');
+  assert.equal(rawConfig(randomRow.id).modelWeights, undefined);
+  assert.equal(rawConfig(roundRobinRow.id).strategy, 'round_robin');
+  assert.equal(rawConfig(roundRobinRow.id).modelWeights, undefined);
+  assert.equal(rawConfig(invalidRow.id).strategy, 'round_robin');
+  assert.deepEqual(rawConfig(invalidRow.id).modelWeights, {
+    [String(first.id)]: 0,
+    [String(second.id)]: 'abc',
+  });
+  assert.equal(rawConfig(badShapeRow.id).strategy, 'random');
+  assert.deepEqual(rawConfig(badShapeRow.id).modelWeights, [30]);
+});
+
+test('写入旧策略与缺失策略时的归一化与 warning', () => {
+  const model = addAiResource({ name: '写入策略模型' });
+
+  const randomWrite = normalizeAggregateInput({
+    name: '旧随机写入',
+    slug: 'ai-legacy-write-random',
+    kind: 'ai',
+    config: { modelIds: [model.id], strategy: 'random' },
+  });
+  assert.deepEqual(randomWrite.errors, []);
+  assert.equal(randomWrite.value.config.strategy, 'weighted');
+  assert.deepEqual(randomWrite.value.config.modelWeights, { [String(model.id)]: 10 });
+  assert.match(randomWrite.warnings.join('\n'), /切换策略「随机切换」已升级为「权重」/);
+
+  const roundRobinWrite = normalizeAggregateInput({
+    name: '旧轮询写入',
+    slug: 'ai-legacy-write-round-robin',
+    kind: 'ai',
+    config: { modelIds: [model.id], strategy: 'round_robin' },
+  });
+  assert.deepEqual(roundRobinWrite.errors, []);
+  assert.equal(roundRobinWrite.value.config.strategy, 'weighted');
+  assert.deepEqual(roundRobinWrite.value.config.modelWeights, { [String(model.id)]: 10 });
+  assert.match(roundRobinWrite.warnings.join('\n'), /切换策略「轮询」已升级为「权重」/);
+
+  // 缺 strategy → weighted，不因缺失告警。
+  const missing = normalizeAggregateInput({
+    name: '缺策略写入',
+    slug: 'ai-write-missing-strategy',
+    kind: 'ai',
+    config: { modelIds: [model.id] },
+  });
+  assert.deepEqual(missing.errors, []);
+  assert.equal(missing.value.config.strategy, 'weighted');
+  assert.ok(!missing.warnings.some((warning) => /切换策略/.test(warning)));
+
+  // 旧策略写入后落库为新枚举 + 权重。
+  const stored = insertAggregate(roundRobinWrite.value);
+  const rawStored = JSON.parse(
+    db.prepare('SELECT config FROM aggregates WHERE id = ?').get(stored.id).config
+  );
+  assert.equal(rawStored.strategy, 'weighted');
+  assert.deepEqual(rawStored.modelWeights, { [String(model.id)]: 10 });
+});
+
+test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏密钥', async () => {
+  const ready = addAiResource({ name: '可用模型', aiKeyCipher: 'v1.secret.encrypted' });
+  const noKey = addAiResource({ name: '缺密钥模型', aiKeyCipher: '' });
+  const disabled = addAiResource({ name: '停用模型', enabled: false });
+
+  const input = {
+    name: '预览权重聚合',
+    slug: 'ai-preview-weights',
+    kind: 'ai',
+    accessToken: 'preview-token-123456',
+    config: {
+      modelIds: [ready.id, noKey.id, disabled.id],
+      strategy: 'first',
+      failover: true,
+      modelWeights: { [String(ready.id)]: 30, [String(noKey.id)]: 20, [String(disabled.id)]: 50 },
+    },
+  };
+
+  const normalized = normalizeAggregateInput(input);
+  assert.deepEqual(normalized.errors, []);
+  const inserted = insertAggregate(normalized.value);
+  const read = serializeAggregate(findAggregateById(inserted.id));
+  assert.equal(read.config.strategy, 'first');
+  assert.deepEqual(read.config.modelWeights, {
+    [String(ready.id)]: 30,
+    [String(noKey.id)]: 20,
+    [String(disabled.id)]: 50,
+  });
+  const readJson = JSON.stringify(read);
+  assert.doesNotMatch(readJson, /v1\.secret\.encrypted/);
+  assert.doesNotMatch(readJson, /aiKeyCipher|baseUrl|apiKey/i);
+
+  const preview = await previewAggregateConfig(input, 'https://deck.example');
+  assert.equal(preview.kind, 'ai');
+  assert.equal(preview.stats.strategy, 'first');
+  const content = JSON.parse(preview.content);
+  assert.equal(content.strategy, 'first');
+  assert.equal(content.models.length, 3);
+  const byId = new Map(content.models.map((model) => [model.id, model]));
+  assert.equal(byId.get(ready.id).weight, 30);
+  assert.equal(byId.get(noKey.id).weight, 20);
+  assert.equal(byId.get(disabled.id).weight, 50);
+  assert.equal(byId.get(ready.id).enabled, true);
+  assert.equal(byId.get(ready.id).hasKey, true);
+  assert.equal(byId.get(noKey.id).hasKey, false);
+  assert.equal(byId.get(disabled.id).enabled, false);
+  assert.doesNotMatch(preview.content, /v1\.secret\.encrypted/);
+  assert.doesNotMatch(preview.content, /aiKeyCipher|baseUrl|apiKey/i);
+
+  // 未配置权重时预览默认 10。
+  const defaultPreview = await previewAggregateConfig(
+    {
+      name: '预览默认权重',
+      slug: 'ai-preview-default-weights',
+      kind: 'ai',
+      accessToken: 'preview-token-123456',
+      config: { modelIds: [ready.id, noKey.id], strategy: 'weighted', failover: true },
+    },
+    'https://deck.example'
+  );
+  assert.deepEqual(
+    JSON.parse(defaultPreview.content).models.map((model) => model.weight),
+    [10, 10]
+  );
+});
+
+test('AI 权重不新增数据库列，config 仍是 JSON', () => {
+  const columns = db
+    .prepare('PRAGMA table_info(aggregates)')
+    .all()
+    .map((column) => column.name);
+  assert.ok(columns.includes('config'));
+  assert.ok(!columns.some((name) => /weight/i.test(name)));
+
+  const model = addAiResource({ name: 'schema 模型' });
+  const normalized = normalizeAggregateInput({
+    name: 'schema 聚合',
+    slug: 'ai-schema',
+    kind: 'ai',
+    config: {
+      modelIds: [model.id],
+      strategy: 'weighted',
+      modelWeights: { [String(model.id)]: 42 },
+    },
+  });
+  assert.deepEqual(normalized.errors, []);
+  const inserted = insertAggregate(normalized.value);
+  const raw = db.prepare('SELECT config FROM aggregates WHERE id = ?').get(inserted.id);
+  assert.equal(typeof raw.config, 'string');
+  assert.deepEqual(JSON.parse(raw.config).modelWeights, { [String(model.id)]: 42 });
 });
 
 test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源使用公开链接', async () => {

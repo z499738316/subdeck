@@ -7,6 +7,7 @@ import {
   findAggregateById,
   findAggregateBySlug,
   listAggregates,
+  normalizeAiStrategy,
 } from './aggregates.js';
 import { testAiUpstream } from './ai-gateway.js';
 import { ACCESS_KINDS, flushAccessLogs } from './logs.js';
@@ -1112,7 +1113,7 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: 'AI 网关',
-    body: 'AI 模型资源支持 Anthropic、OpenAI Chat、OpenAI Responses 等端点类型，可以给一个模型配置多条端点，并选择鉴权方式、thinking 策略和是否允许本机地址。AI 聚合按随机、轮询或首个可用策略在多个模型间切换，失败时可故障转移。AI 助手可以查看模型列表并实测端点，但不能读取或修改 API Key。',
+    body: 'AI 模型资源支持 Anthropic、OpenAI Chat、OpenAI Responses 等端点类型，可以给一个模型配置多条端点，并选择鉴权方式、thinking 策略和是否允许本机地址。AI 聚合按「权重」或「首个生效」策略在多个模型间切换；权重为 1–100 的整数（默认 10，不必合计 100），失败时可故障转移。AI 助手可以查看模型列表和有效权重并实测端点，但不能读取或修改 API Key。',
   },
   {
     topic: '订阅',
@@ -1838,7 +1839,7 @@ function aggregateSummary(aggregate) {
     item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
   } else if (aggregate.kind === 'ai') {
     item.modelCount = Array.isArray(config.modelIds) ? config.modelIds.length : 0;
-    item.strategy = config.strategy || 'random';
+    item.strategy = normalizeAiStrategy(config.strategy);
     item.failover = config.failover !== false;
   }
   return item;
@@ -2032,11 +2033,12 @@ function toolGetAggregate(args) {
         protocol: resource.ai?.protocol || 'anthropic',
         model: resource.ai?.model || '',
         endpoints: (resource.ai?.endpoints || []).map((endpoint) => endpoint.type),
+        weight: config.modelWeights?.[String(ref.id)] ?? 10,
         hasKey: Boolean(resource.ai?.hasKey),
         ready: resource.ai?.auth === 'none' || Boolean(resource.ai?.hasKey),
       };
     });
-    result.strategy = config.strategy || 'random';
+    result.strategy = normalizeAiStrategy(config.strategy);
     result.failover = config.failover !== false;
   }
 

@@ -172,7 +172,7 @@ const AGGREGATE_KIND_UI = {
   ai: {
     label: 'AI 模型',
     short: 'AI 模型',
-    desc: '勾选多个 AI 模型，发布可随机切换的 Anthropic 网关',
+    desc: '勾选多个 AI 模型并设置权重，发布按权重或首个生效切换的 Anthropic 网关',
     icon: 'sparkles',
     theme: 'ai',
     path: (slug) => `/cc/${slug}`,
@@ -370,7 +370,17 @@ const AI_STRATEGY_UI = {
   random: '随机切换',
   round_robin: '轮询',
   first: '首个生效',
+  weighted: '权重',
 };
+
+/**
+ * 聚合当前策略的展示名。编辑器只写 first / weighted；旧枚举（random、
+ * round_robin）和未知值在列表/网关信息里一律按「权重」展示，历史审计文案
+ * 仍由 AI_STRATEGY_UI 保留。
+ */
+function aiStrategyLabel(value) {
+  return value === 'first' ? AI_STRATEGY_UI.first : AI_STRATEGY_UI.weighted;
+}
 
 const PUBLIC_PATH = {
   rules: (slug, ruleType) => (RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy).publicPath(slug),
@@ -506,7 +516,6 @@ const state = {
   substoreLoading: false,
   substoreError: '',
   filter: 'all',
-  bookSourceView: 'list',
   settingsFocus: '',
   logsFocus: '',
   search: '',
@@ -520,6 +529,8 @@ let lastHash = '';
 let skipGuard = false;
 let substoreLoadPromise = null;
 let pendingLegacyChecksNotice = false;
+let pendingBookChecksNotice = false;
+let pendingBookChecksView = '';
 
 function registerCleanup(fn) {
   cleanups.push(fn);
@@ -547,7 +558,6 @@ function resetWorkspaceState() {
   state.substoreLoading = false;
   state.substoreError = '';
   state.filter = 'all';
-  state.bookSourceView = 'list';
   state.settingsFocus = '';
   state.logsFocus = '';
   state.search = '';
@@ -912,7 +922,7 @@ function parseRoute() {
     return { name: 'list', filter: 'subscriptions', legacyAlias: true };
   }
   if (raw === '/booksources/checks') {
-    return { name: 'list', filter: 'legado_book_source', view: 'checks' };
+    return { name: 'list', filter: 'legado_book_source', legacyBookChecks: true };
   }
   if (raw === '/booksources') {
     return { name: 'list', filter: 'legado_book_source' };
@@ -970,6 +980,7 @@ async function render() {
   }
   const hashChanged = location.hash !== lastHash;
   const legacyChecks = route.name === 'list' && route.legacyChecks === true;
+  const legacyBookChecks = route.name === 'list' && route.legacyBookChecks === true;
   if (
     route.name === 'list' &&
     (route.legacyChecks || route.legacyAlias)
@@ -977,13 +988,13 @@ async function render() {
     history.replaceState(null, '', '#/subscriptions');
     if (legacyChecks) pendingLegacyChecksNotice = true;
   }
+  if (legacyBookChecks) {
+    history.replaceState(null, '', '#/booksources');
+    pendingBookChecksNotice = true;
+  }
   if (route.name === 'list' && route.filter && hashChanged) {
     state.filter = route.filter;
     state.search = '';
-  }
-  if (route.name === 'list' && route.filter === 'legado_book_source') {
-    if (route.view === 'checks') state.bookSourceView = 'checks';
-    else if (hashChanged) state.bookSourceView = 'list';
   }
   state.route = route;
   lastHash = location.hash;
@@ -1909,7 +1920,7 @@ async function renderList(page) {
             <h1>资源配置</h1>
             <button type="button" class="page-desc-toggle" id="page-desc-toggle" aria-expanded="false" aria-controls="list-page-desc">说明</button>
           </div>
-          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型后可在聚合配置中发布随机切换的网关。</p>
+          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型、设置权重后可在聚合配置中发布按权重或首个生效切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -1929,10 +1940,6 @@ async function renderList(page) {
           ${icon('search', 16)}
           <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
-        <div class="view-switch" id="book-source-view-switch" role="tablist" aria-label="书源视图" hidden>
-          <button type="button" class="view-switch-btn" data-book-view="list" role="tab">${icon('book', 15)}<span>书源合集</span></button>
-          <button type="button" class="view-switch-btn" data-book-view="checks" role="tab">${icon('shield', 15)}<span>书源体检</span></button>
-        </div>
         <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
           <span class="rule-subfilter-label">规则子类型</span>
           ${ruleSubFilters
@@ -1962,17 +1969,16 @@ async function renderList(page) {
     page.querySelector('.resource-page-head')?.classList.toggle('is-desc-open', open);
   });
   const ruleSubfilterEl = page.querySelector('#rule-subfilter');
-  const bookViewSwitchEl = page.querySelector('#book-source-view-switch');
   const actionsEl = page.querySelector('#list-actions');
   let subscriptionPageMounted = false;
   let bookChecksMounted = false;
+  let bookChecksController = null;
 
   registerCleanup(() => unmountSubscriptionPage());
   registerCleanup(() => unmountBookSourceChecks());
 
   const isSubscriptions = () => state.filter === 'subscriptions';
   const isBookSources = () => state.filter === 'legado_book_source';
-  const isBookChecks = () => isBookSources() && state.bookSourceView === 'checks';
   const isAll = () => state.filter === 'all';
 
   const syncHash = () => {
@@ -1980,24 +1986,12 @@ async function renderList(page) {
     if (isSubscriptions()) {
       hash = '#/subscriptions';
     } else if (isBookSources()) {
-      hash = isBookChecks() ? '#/booksources/checks' : '#/booksources';
+      hash = '#/booksources';
     }
     if (location.hash !== hash) {
       history.replaceState(null, '', hash);
       lastHash = hash;
     }
-  };
-
-  const setBookSourceView = (view) => {
-    state.bookSourceView = view === 'checks' ? 'checks' : 'list';
-    state.search = '';
-    searchInput.value = '';
-    bookChecksMounted = false;
-    unmountBookSourceChecks();
-    grid.className = 'grid';
-    page.scrollTop = 0;
-    syncHash();
-    paintAll();
   };
 
   const openReachableAggregate = async (preset) => {
@@ -2053,9 +2047,11 @@ async function renderList(page) {
   };
 
   const paintActions = () => {
-    if (isBookChecks()) {
+    if (isBookSources()) {
       actionsEl.innerHTML = `
-        <button type="button" class="btn ghost" id="list-create-book">${icon('book', 16)}<span>新建书源合集</span></button>`;
+        <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
+        <button type="button" class="btn primary" id="list-create-book">${icon('book', 16)}<span>新建书源合集</span></button>`;
+      actionsEl.querySelector('#ai-new-btn').addEventListener('click', openAiCreate);
       actionsEl.querySelector('#list-create-book').addEventListener('click', () =>
         openCreateModal({ kind: 'legado_book_source' })
       );
@@ -2103,21 +2099,10 @@ async function renderList(page) {
         if (count) count.textContent = String(countByFilter(el.dataset.ruleFilter));
       });
     }
-    if (bookViewSwitchEl) {
-      bookViewSwitchEl.hidden = !isBookSources();
-      bookViewSwitchEl.querySelectorAll('[data-book-view]').forEach((el) => {
-        const selected = el.dataset.bookView === state.bookSourceView;
-        el.classList.toggle('active', selected);
-        el.setAttribute('aria-selected', String(selected));
-      });
-    }
   };
 
   const paintSearch = () => {
-    if (isBookChecks()) {
-      searchInput.placeholder = '搜索书源名或 host';
-      searchInput.setAttribute('aria-label', '搜索体检书源');
-    } else if (isBookSources()) {
+    if (isBookSources()) {
       searchInput.placeholder = '搜索书源合集名称';
       searchInput.setAttribute('aria-label', '搜索书源合集');
     } else if (isSubscriptions()) {
@@ -2199,46 +2184,69 @@ async function renderList(page) {
   };
 
   const renderGrid = () => {
-    if (isBookChecks()) {
+    if (isBookSources()) {
       if (subscriptionPageMounted) {
         subscriptionPageMounted = false;
         unmountSubscriptionPage();
       }
-      if (bookChecksMounted) return;
+      if (bookChecksMounted) {
+        bookChecksController?.setResources(state.resources);
+        return;
+      }
       bookChecksMounted = true;
-      grid.className = 'grid checks-grid';
+      const initialView = pendingBookChecksView;
+      pendingBookChecksView = '';
+      grid.className = 'bs-page-host';
       grid.innerHTML = '';
       void mountBookSourceChecks(grid, {
         search: state.search,
+        resources: state.resources,
+        initialView,
         onSessionExpired: handleSessionExpired,
-        onOpenBookSourceList: () => setBookSourceView('list'),
         onOpenAggregates: () => go('#/aggregates'),
         onEditCollection: (id) => go(`#/r/${id}`),
+        onAiCreate: openAiCreate,
         onCreateBookSource: () => openCreateModal({ kind: 'legado_book_source' }),
         onCreateAggregate: (preset) => {
           void openReachableAggregate(preset);
+        },
+        onCopyResource: (id) => {
+          const resource = state.resources.find((entry) => entry.id === Number(id));
+          if (resource) copyResourceLink(resource);
+        },
+        onToggleResource: (id, button) => {
+          const resource = state.resources.find((entry) => entry.id === Number(id));
+          if (resource) toggleResourceEnabled(resource, button);
         },
         onClearSearch: () => {
           state.search = '';
           searchInput.value = '';
         },
       })
-        .then(() => {
-          if (page.isConnected && isBookChecks()) applyBookSourceChecksSearch(state.search);
+        .then((controller) => {
+          if (!page.isConnected || !isBookSources()) return;
+          bookChecksController = controller;
+          applyBookSourceChecksSearch(state.search);
+          if (pendingBookChecksNotice) {
+            pendingBookChecksNotice = false;
+            toast('书源体检已合并到书源合集，点「体检详情」查看书源明细', 'info', 5200);
+            controller.focusSummary();
+          }
         })
         .catch((err) => {
           if (err?.status === 401) handleSessionExpired();
-          else if (page.isConnected) toast(err.message || '书源体检看板加载失败', 'error');
+          else if (page.isConnected) toast(err.message || '书源合集加载失败', 'error');
         });
       return;
     }
     if (bookChecksMounted) {
       bookChecksMounted = false;
+      bookChecksController = null;
       unmountBookSourceChecks();
       grid.className = 'grid';
     }
     if (isSubscriptions()) {
-      grid.className = 'grid sub-view';
+      grid.className = 'grid sub-grid';
       if (!subscriptionPageMounted) {
         subscriptionPageMounted = true;
         grid.innerHTML = '';
@@ -2251,6 +2259,10 @@ async function renderList(page) {
           onEdit: editSubscription,
           onCreate: createSubscription,
           onRefresh: refreshSubstore,
+          onCopyLink: (name) => {
+            const item = state.subscriptions.find((entry) => entry.name === name);
+            if (item) copySubscriptionLink(item);
+          },
           onClearSearch: () => {
             state.search = '';
             searchInput.value = '';
@@ -2318,7 +2330,6 @@ async function renderList(page) {
     const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
     if (!tab || tab.dataset.tab === active) return;
     state.filter = tab.dataset.tab;
-    state.bookSourceView = 'list';
     state.search = '';
     searchInput.value = '';
     page.scrollTop = 0;
@@ -2339,14 +2350,8 @@ async function renderList(page) {
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
     if (isSubscriptions()) applySubscriptionPageSearch(state.search);
-    else if (isBookChecks()) applyBookSourceChecksSearch(state.search);
+    else if (isBookSources()) applyBookSourceChecksSearch(state.search);
     else renderGrid();
-  });
-
-  bookViewSwitchEl?.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-book-view]');
-    if (!button || button.dataset.bookView === state.bookSourceView) return;
-    setBookSourceView(button.dataset.bookView);
   });
 
   grid.addEventListener('click', (event) => {
@@ -2387,6 +2392,8 @@ async function renderList(page) {
       return;
     }
     if (isSubscriptions()) return;
+    // 书源合集页由 book-source-checks.js 自己处理内部交互，避免同一事件重复触发。
+    if (isBookSources()) return;
 
     const emptyCreate = event.target.closest('[data-empty-create]');
     if (emptyCreate) {
@@ -2437,6 +2444,7 @@ async function renderList(page) {
       return;
     }
     if (isSubscriptions()) return;
+    if (isBookSources()) return;
     const card = event.target.closest('[data-resource-id]');
     if (!card) return;
     event.preventDefault();
@@ -3902,7 +3910,7 @@ async function renderAiModelEditor(page, initialResource) {
             <span class="kind-chip small kind-ai">${icon('sparkles', 13)}AI 模型</span>
             <span class="status-pill ${resource.enabled ? 'on' : ''}" id="ai-status-pill">${resource.enabled ? '已启用' : '已停用'}</span>
           </div>
-          <p>单模型上游配置。保存后可在「聚合配置 → AI 模型」中勾选，由聚合发布可随机切换的网关地址。</p>
+          <p>单模型上游配置。保存后可在「聚合配置 → AI 模型」中勾选并设置权重，由聚合发布按权重或首个生效切换的网关地址。</p>
         </div>
         <div class="page-actions ai-editor-actions">
           <button type="button" class="btn ghost" id="ai-test">${icon('play', 15)}<span>测试连接</span></button>
@@ -4022,57 +4030,80 @@ async function renderAiModelEditor(page, initialResource) {
               <input type="checkbox" id="ai-billing-enabled" aria-describedby="ai-billing-state ai-billing-hint">
               <span>启用计费估算</span>
             </label>
-            <p class="billing-state" id="ai-billing-state">未启用 · AI 消耗显示「未配置」</p>
+            <p class="billing-state" id="ai-billing-state" role="status" aria-live="polite" aria-atomic="true">未启用 · AI 消耗显示「未配置」</p>
             <p class="billing-hint" id="ai-billing-hint">关闭时 AI 消耗显示「未配置」；已填价格会保留。</p>
             <div class="billing-fields" id="ai-billing-fields" role="group" aria-labelledby="ai-pricing-heading">
-              <div class="billing-price-heading">价格（元 / 百万 tokens）</div>
-              <div class="billing-price-grid">
-                <label class="field">
-                  <span>输入价格</span>
+              <div class="billing-group billing-token-group" role="group" aria-labelledby="ai-billing-token-heading">
+                <div class="billing-price-heading" id="ai-billing-token-heading">按 token 计费（元 / 百万 tokens）</div>
+                <div class="billing-price-grid">
+                  <label class="field">
+                    <span>输入价格</span>
+                    <div class="input-suffix">
+                      <input id="ai-price-input" data-billing-field="inputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-input-hint ai-price-input-error">
+                      <span>元</span>
+                    </div>
+                    <small id="ai-price-input-hint">0 表示该项免费，留空按 0。</small>
+                    <small class="form-error billing-field-error" id="ai-price-input-error" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>输出价格</span>
+                    <div class="input-suffix">
+                      <input id="ai-price-output" data-billing-field="outputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-output-hint ai-price-output-error">
+                      <span>元</span>
+                    </div>
+                    <small id="ai-price-output-hint">0 表示该项免费，留空按 0。</small>
+                    <small class="form-error billing-field-error" id="ai-price-output-error" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>缓存写入价格</span>
+                    <div class="input-suffix">
+                      <input id="ai-price-cache-write" data-billing-field="cacheWritePrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-write-hint ai-price-cache-write-error">
+                      <span>元</span>
+                    </div>
+                    <small id="ai-price-cache-write-hint">0 表示该项免费，留空按 0。</small>
+                    <small class="form-error billing-field-error" id="ai-price-cache-write-error" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>缓存读取价格</span>
+                    <div class="input-suffix">
+                      <input id="ai-price-cache-read" data-billing-field="cacheReadPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-read-hint ai-price-cache-read-error">
+                      <span>元</span>
+                    </div>
+                    <small id="ai-price-cache-read-hint">0 表示该项免费，留空按 0。</small>
+                    <small class="form-error billing-field-error" id="ai-price-cache-read-error" hidden></small>
+                  </label>
+                </div>
+              </div>
+
+              <div class="billing-group billing-request-group" role="group" aria-labelledby="ai-billing-request-heading">
+                <div class="billing-price-heading" id="ai-billing-request-heading">按请求计费（元 / 次）</div>
+                <div class="billing-request-row">
+                  <label class="field billing-request-field">
+                    <span>每次请求价格</span>
+                    <div class="input-suffix">
+                      <input id="ai-price-request" data-billing-field="requestPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-request-hint ai-price-request-error">
+                      <span>元/次</span>
+                    </div>
+                    <small id="ai-price-request-hint">只计成功完成的推理请求；留空按 0。</small>
+                    <small class="form-error billing-field-error" id="ai-price-request-error" hidden></small>
+                  </label>
+                  <p class="billing-hint billing-request-note">仅按请求计费时，把上方四项 token 价格设为 0；同时按 token 与请求计费时，两项费用相加。</p>
+                </div>
+              </div>
+
+              <div class="billing-group billing-multiplier-group">
+                <label class="field billing-multiplier-field">
+                  <span>统一倍率</span>
                   <div class="input-suffix">
-                    <input id="ai-price-input" data-billing-field="inputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-input-hint ai-price-input-error">
-                    <span>元</span>
+                    <input id="ai-multiplier" data-billing-field="multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-multiplier-hint ai-multiplier-error">
+                    <span>×</span>
                   </div>
-                  <small id="ai-price-input-hint">0 表示该项免费，留空按 0。</small>
-                  <small class="form-error billing-field-error" id="ai-price-input-error" hidden></small>
-                </label>
-                <label class="field">
-                  <span>输出价格</span>
-                  <div class="input-suffix">
-                    <input id="ai-price-output" data-billing-field="outputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-output-hint ai-price-output-error">
-                    <span>元</span>
-                  </div>
-                  <small id="ai-price-output-hint">0 表示该项免费，留空按 0。</small>
-                  <small class="form-error billing-field-error" id="ai-price-output-error" hidden></small>
-                </label>
-                <label class="field">
-                  <span>缓存写入价格</span>
-                  <div class="input-suffix">
-                    <input id="ai-price-cache-write" data-billing-field="cacheWritePrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-write-hint ai-price-cache-write-error">
-                    <span>元</span>
-                  </div>
-                  <small id="ai-price-cache-write-hint">0 表示该项免费，留空按 0。</small>
-                  <small class="form-error billing-field-error" id="ai-price-cache-write-error" hidden></small>
-                </label>
-                <label class="field">
-                  <span>缓存读取价格</span>
-                  <div class="input-suffix">
-                    <input id="ai-price-cache-read" data-billing-field="cacheReadPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-read-hint ai-price-cache-read-error">
-                    <span>元</span>
-                  </div>
-                  <small id="ai-price-cache-read-hint">0 表示该项免费，留空按 0。</small>
-                  <small class="form-error billing-field-error" id="ai-price-cache-read-error" hidden></small>
+                  <small id="ai-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
+                  <small class="form-error billing-field-error" id="ai-multiplier-error" hidden></small>
                 </label>
               </div>
-              <label class="field billing-multiplier-field">
-                <span>统一倍率</span>
-                <div class="input-suffix">
-                  <input id="ai-multiplier" data-billing-field="multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-multiplier-hint ai-multiplier-error">
-                  <span>×</span>
-                </div>
-                <small id="ai-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
-                <small class="form-error billing-field-error" id="ai-multiplier-error" hidden></small>
-              </label>
+
+              <p class="billing-hint billing-formula">预估费用 =（token 费用 + 计费请求数 × 每次请求价格）× 统一倍率。</p>
               <p class="billing-hint">旧日志没有缓存 token 时按 0 计。</p>
             </div>
           </div>
@@ -4111,6 +4142,7 @@ async function renderAiModelEditor(page, initialResource) {
     outputPrice: page.querySelector('#ai-price-output'),
     cacheWritePrice: page.querySelector('#ai-price-cache-write'),
     cacheReadPrice: page.querySelector('#ai-price-cache-read'),
+    requestPrice: page.querySelector('#ai-price-request'),
     multiplier: page.querySelector('#ai-multiplier'),
   };
   const billingErrors = {
@@ -4118,14 +4150,16 @@ async function renderAiModelEditor(page, initialResource) {
     outputPrice: page.querySelector('#ai-price-output-error'),
     cacheWritePrice: page.querySelector('#ai-price-cache-write-error'),
     cacheReadPrice: page.querySelector('#ai-price-cache-read-error'),
+    requestPrice: page.querySelector('#ai-price-request-error'),
     multiplier: page.querySelector('#ai-multiplier-error'),
   };
   const billingSpecs = {
-    inputPrice: { label: '输入价格', max: 1_000_000, decimals: 6, fallback: 0 },
-    outputPrice: { label: '输出价格', max: 1_000_000, decimals: 6, fallback: 0 },
-    cacheWritePrice: { label: '缓存写入价格', max: 1_000_000, decimals: 6, fallback: 0 },
-    cacheReadPrice: { label: '缓存读取价格', max: 1_000_000, decimals: 6, fallback: 0 },
-    multiplier: { label: '倍率', max: 100, decimals: 4, fallback: 1 },
+    inputPrice: { label: '输入价格', noun: '价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    outputPrice: { label: '输出价格', noun: '价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    cacheWritePrice: { label: '缓存写入价格', noun: '价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    cacheReadPrice: { label: '缓存读取价格', noun: '价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    requestPrice: { label: '每次请求价格', noun: '每次请求价格', max: 1_000_000, decimals: 6, fallback: 0 },
+    multiplier: { label: '倍率', noun: '倍率', max: 100, decimals: 4, fallback: 1 },
   };
   const saveBtn = page.querySelector('#ai-save');
   const saveState = page.querySelector('#ai-save-state');
@@ -4179,6 +4213,7 @@ async function renderAiModelEditor(page, initialResource) {
     billingInputs.outputPrice.value = billingDisplayValue(pricing.output ?? 0, 0);
     billingInputs.cacheWritePrice.value = billingDisplayValue(pricing.cacheWrite ?? 0, 0);
     billingInputs.cacheReadPrice.value = billingDisplayValue(pricing.cacheRead ?? 0, 0);
+    billingInputs.requestPrice.value = billingDisplayValue(pricing.request ?? 0, 0);
     billingInputs.multiplier.value = billingDisplayValue(pricing.multiplier ?? 1, 1);
   };
   applyBillingValues(ai.pricing || {});
@@ -4187,15 +4222,15 @@ async function renderAiModelEditor(page, initialResource) {
     const spec = billingSpecs[key];
     const text = billingInputs[key].value.trim();
     if (!text) return { value: spec.fallback };
-    if (/[eE]/.test(text)) return { error: '不支持科学计数法' };
-    const noun = key === 'multiplier' ? '倍率' : '价格';
+    if (/[eE]/.test(text)) return { error: `${spec.noun}不支持科学计数法` };
+    const noun = spec.noun;
     if (/^-/.test(text)) return { error: `${noun}不能为负数` };
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
-      return { error: '请输入半角数字，例如 2 或 0.5' };
+      return { error: `${noun}请输入半角数字，例如 2 或 0.5` };
     }
     const value = Number(text);
     if (!Number.isFinite(value)) {
-      return { error: '请输入半角数字，例如 2 或 0.5' };
+      return { error: `${noun}请输入半角数字，例如 2 或 0.5` };
     }
     if (value > spec.max) {
       return { error: `${noun}不能超过 ${spec.max.toLocaleString('en-US')}` };
@@ -4440,6 +4475,7 @@ async function renderAiModelEditor(page, initialResource) {
     outputPrice: billingInputs.outputPrice.value,
     cacheWritePrice: billingInputs.cacheWritePrice.value,
     cacheReadPrice: billingInputs.cacheReadPrice.value,
+    requestPrice: billingInputs.requestPrice.value,
     multiplier: billingInputs.multiplier.value,
   });
 
@@ -4702,7 +4738,8 @@ async function renderAiModelEditor(page, initialResource) {
     }
   );
   billingEnabledInput.addEventListener('change', () => {
-    clearBillingTopError();
+    /* 关闭时禁用字段，避免红字残留在禁用输入下方；已填数值一律保留。 */
+    clearBillingErrors();
     syncBillingDisabled();
     updateSaveUi();
   });
@@ -4734,6 +4771,7 @@ async function renderAiModelEditor(page, initialResource) {
     if (text.startsWith('输出价格')) return 'outputPrice';
     if (text.startsWith('缓存写入价格')) return 'cacheWritePrice';
     if (text.startsWith('缓存读取价格')) return 'cacheReadPrice';
+    if (text.startsWith('每次请求价格')) return 'requestPrice';
     if (text.startsWith('倍率')) return 'multiplier';
     return '';
   };
@@ -4748,6 +4786,12 @@ async function renderAiModelEditor(page, initialResource) {
       for (const message of billingMessages) {
         const key = billingFieldForMessage(message);
         if (key) showBillingFieldError(key, message);
+      }
+      const firstKey = billingFieldForMessage(billingMessages[0]);
+      const firstInput = firstKey ? billingInputs[firstKey] : null;
+      if (firstInput) {
+        firstInput.scrollIntoView({ block: 'center' });
+        firstInput.focus();
       }
       updateBillingState();
       return;
@@ -5310,9 +5354,7 @@ function openAiGatewayInfo(aggregate) {
     .filter((item) => item && item.kind === 'ai_model');
   const firstEnabled = models.find((item) => item.enabled);
   const defaultModel = firstEnabled?.ai?.model || models[0]?.ai?.model || 'claude-sonnet-5';
-  const strategy = ['round_robin', 'first'].includes(aggregate.config?.strategy)
-    ? aggregate.config.strategy
-    : 'random';
+  const strategy = aggregate.config?.strategy === 'first' ? 'first' : 'weighted';
   const failover = aggregate.config?.failover !== false;
   const firstMode = failover ? '首个生效 + 故障转移' : '首个生效';
   const subtitle =
@@ -5511,7 +5553,7 @@ function aggregateMetaHtml(aggregate) {
     }
   } else if (aggregate.kind === 'ai') {
     items.push([icon('sparkles', 13), `${stats.readyModels || 0}/${stats.models || 0} 个模型可用`]);
-    items.push([icon('refresh', 13), AI_STRATEGY_UI[stats.strategy] || '随机切换']);
+    items.push([icon('refresh', 13), aiStrategyLabel(stats.strategy)]);
     if (stats.failover) {
       items.push([icon('shield', 13), '故障转移']);
     } else if (stats.strategy === 'first') {
@@ -6188,17 +6230,32 @@ function openAggregateModal(existing, overview, options = {}) {
         ? 'reachable'
         : 'all';
   let tvboxSpec = readTvboxSpecConfig(existing);
+  const initialAiIds =
+    existing?.kind === 'ai' && Array.isArray(existing.config?.modelIds)
+      ? existing.config.modelIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+  const initialAiWeights =
+    existing?.kind === 'ai' &&
+    existing.config?.modelWeights &&
+    typeof existing.config.modelWeights === 'object' &&
+    !Array.isArray(existing.config.modelWeights)
+      ? existing.config.modelWeights
+      : {};
   let aiConfig = {
-    modelIds: new Set(
-      existing?.kind === 'ai' && Array.isArray(existing.config?.modelIds)
-        ? existing.config.modelIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-        : []
-    ),
-    strategy: ['round_robin', 'first'].includes(existing?.kind === 'ai' ? existing.config?.strategy : '')
-      ? existing.config.strategy
-      : 'random',
+    modelIds: new Set(initialAiIds),
+    // 编辑器只识别 first；旧 random / round_robin / 未知值 / 缺失一律按权重展示。
+    strategy: existing?.kind === 'ai' && existing.config?.strategy === 'first' ? 'first' : 'weighted',
     failover: existing?.kind === 'ai' ? existing.config?.failover !== false : true,
+    // 编辑态保留输入原文（字符串），提交时才转成 1–100 整数。
+    weights: new Map(),
   };
+  for (const id of initialAiIds) {
+    const raw = initialAiWeights[id] ?? initialAiWeights[String(id)];
+    const text = raw === undefined || raw === null ? '' : String(raw).trim();
+    const value = /^[0-9]+$/.test(text) ? Number(text) : NaN;
+    aiConfig.weights.set(id, Number.isInteger(value) && value >= 1 && value <= 100 ? String(value) : '10');
+  }
+  const aiWeightErrors = new Map();
 
   const tokenEnabled = hasStoredAccessToken(existing);
   const initialName = existing?.name || preset.name || '';
@@ -6267,7 +6324,7 @@ function openAggregateModal(existing, overview, options = {}) {
       <span>发布到公开链接</span>
     </label>
 
-    <p class="form-error" id="agg-error" hidden></p>`;
+    <p class="form-error" id="agg-error" role="alert" hidden></p>`;
 
   const modal = mountModal({
     title: isEdit ? '编辑聚合配置' : '新建聚合配置',
@@ -6275,6 +6332,7 @@ function openAggregateModal(existing, overview, options = {}) {
       ? '保存后立即生效；公开链接与客户端无需修改。'
       : '选择聚合类型并配置来源，保存后立即发布固定链接。',
     width: 820,
+    trapFocus: true,
     bodyHtml,
     footerHtml: `
       ${isEdit ? `<button type="button" class="btn ghost danger-text" data-delete>${icon('trash', 15)}删除</button><span class="foot-spacer"></span>` : ''}
@@ -6846,181 +6904,482 @@ function openAggregateModal(existing, overview, options = {}) {
     scheduleHealthPreview();
   };
 
+  let prepareAiForSave = () => true;
+
   const renderAiFields = () => {
     const resources = state.resources.filter((item) => item.kind === 'ai_model');
     const resourceById = new Map(resources.map((item) => [item.id, item]));
     for (const id of [...aiConfig.modelIds]) {
-      if (!resourceById.has(id)) aiConfig.modelIds.delete(id);
+      if (!resourceById.has(id)) {
+        aiConfig.modelIds.delete(id);
+        aiConfig.weights.delete(id);
+        aiWeightErrors.delete(id);
+      }
     }
-    const rows = resources.length
-      ? resources
-          .map((item) => {
-            const checked = aiConfig.modelIds.has(item.id);
-            const protocol = aiEndpointShortList(item.ai);
-            const ready = item.ai?.hasKey || item.ai?.auth === 'none';
-            return `<label class="agg-rule ${checked ? 'selected' : ''} ${item.enabled ? '' : 'is-off'}" data-ai-row="${item.id}">
-              <input type="checkbox" data-ai-id="${item.id}" ${checked ? 'checked' : ''}>
-              <span class="agg-rule-main">
-                <span class="agg-rule-name">${escapeHtml(item.name)}</span>
-                <span class="agg-rule-meta">${escapeHtml(protocol)} · ${escapeHtml(item.ai?.model || '未填写模型')}${
-                  ready ? '' : ' · 缺少密钥'
-                }</span>
-              </span>
-              <span class="agg-rule-state ${item.enabled ? (ready ? 'ok' : 'warn') : 'off'}">${
-                item.enabled ? (ready ? '可用' : '缺少密钥') : '已停用'
-              }</span>
-            </label>`;
-          })
-          .join('')
-      : '<p class="agg-empty-note">还没有 AI 模型资源。请先在「资源配置 → AI 模型」中添加上游模型。</p>';
+    for (const id of [...aiWeightErrors.keys()]) {
+      if (!aiConfig.modelIds.has(id)) aiWeightErrors.delete(id);
+    }
 
-    const orderHtml = () => {
-      const ids = [...aiConfig.modelIds].filter((id) => resourceById.has(id));
+    const selectedIds = () => [...aiConfig.modelIds].filter((id) => resourceById.has(id));
+    const isReady = (item) => Boolean(item.ai?.hasKey || item.ai?.auth === 'none');
+    const statusOf = (item) => {
+      if (!item.enabled) return { text: '已停用', className: 'off' };
+      if (isReady(item)) return { text: '可用', className: 'ok' };
+      return { text: '缺少密钥', className: 'warn' };
+    };
+    const unselected = () => resources.filter((item) => !aiConfig.modelIds.has(item.id));
+    const enabledUnselected = () =>
+      resources.filter((item) => item.enabled && !aiConfig.modelIds.has(item.id));
+    const weightRaw = (id) => aiConfig.weights.get(id) ?? '10';
+    const announce = (message) => {
+      const live = kindBody.querySelector('#agg-ai-live');
+      if (live) live.textContent = message;
+    };
+    const scrollToElement = (el) => {
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+    };
+
+    const rowHtml = (id, index, ids) => {
+      const item = resourceById.get(id);
+      const status = statusOf(item);
+      const protocol = aiEndpointShortList(item.ai) || '未配置端点';
+      const model = item.ai?.model || '未填写模型';
+      const meta = `${protocol} · ${model}`;
+      const error = aiWeightErrors.get(id) || '';
+      const inputId = `agg-ai-weight-${id}`;
+      const errorId = `agg-ai-weight-error-${id}`;
+      const describedBy = error ? `agg-ai-weight-help ${errorId}` : 'agg-ai-weight-help';
+      return `<li class="agg-ai-model-row ${item.enabled ? '' : 'is-off'}" data-ai-model-id="${id}">
+        <span class="agg-ai-index" aria-hidden="true">${index + 1}</span>
+        <span class="agg-ai-main">
+          <span class="agg-ai-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+          <span class="agg-ai-meta" title="${escapeHtml(meta)}">${escapeHtml(meta)}</span>
+        </span>
+        <span class="agg-ai-status agg-rule-state ${status.className}">${status.text}</span>
+        <span class="agg-ai-weight">
+          <label class="agg-ai-weight-label" for="${inputId}">权重</label>
+          <input type="number" class="agg-ai-weight-input" id="${inputId}" data-ai-weight="${id}" min="1" max="100" step="1" inputmode="numeric" autocomplete="off" value="${escapeHtml(weightRaw(id))}" aria-label="${escapeHtml(`「${item.name}」的权重`)}" aria-describedby="${describedBy}" ${error ? 'aria-invalid="true"' : ''}>
+        </span>
+        <span class="agg-ai-actions">
+          <button type="button" class="icon-btn agg-ai-action-btn" data-ai-action="up" title="上移" aria-label="${escapeHtml(`上移「${item.name}」`)}" ${index === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
+          <button type="button" class="icon-btn agg-ai-action-btn" data-ai-action="down" title="下移" aria-label="${escapeHtml(`下移「${item.name}」`)}" ${index === ids.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
+          <button type="button" class="icon-btn agg-ai-action-btn" data-ai-action="remove" title="移除" aria-label="${escapeHtml(`从聚合中移除「${item.name}」`)}">${icon('x', 14)}</button>
+        </span>
+        <p class="agg-ai-weight-error" id="${errorId}" role="alert" ${error ? '' : 'hidden'}>${escapeHtml(error)}</p>
+      </li>`;
+    };
+
+    const listHtml = () => {
+      const ids = selectedIds();
       if (!ids.length) {
-        return '<p class="agg-empty-note">还没有选择模型。在下方勾选后，这里会显示可调整的切换顺序。</p>';
+        const message = enabledUnselected().length
+          ? '还没有选择模型。从上方下拉框添加模型，或点击「添加全部已启用」。至少添加 1 个模型后才能保存。'
+          : '还没有选择模型。从上方下拉框添加模型；当前没有可一键添加的已启用模型。至少添加 1 个模型后才能保存。';
+        return `<li class="agg-ai-empty"><p class="agg-empty-note">${escapeHtml(message)}</p></li>`;
       }
-      return ids
-        .map((id, index) => {
-          const item = resourceById.get(id);
-          const protocol = aiEndpointShortList(item.ai);
-          const ready = item.ai?.hasKey || item.ai?.auth === 'none';
-          const warn = !item.enabled ? '已停用' : ready ? '' : '缺少密钥';
-          return `<div class="agg-ai-order-row ${item.enabled ? '' : 'is-off'} ${warn && item.enabled ? 'is-warn' : ''}" data-ai-order-row="${id}">
-            <span class="agg-ai-order-index">${index + 1}</span>
-            <span class="agg-ai-order-main">
-              <span class="agg-ai-order-name">${escapeHtml(item.name)}</span>
-              <span class="agg-ai-order-meta">${escapeHtml(protocol)} · ${escapeHtml(item.ai?.model || '未填写模型')}${
-                warn ? ` · ${warn}` : ''
-              }</span>
-            </span>
-            <span class="agg-ai-order-actions">
-              <button type="button" class="icon-btn agg-ai-order-btn" data-ai-move="up" data-ai-order-id="${id}" title="上移" aria-label="上移 ${escapeHtml(item.name)}" ${index === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
-              <button type="button" class="icon-btn agg-ai-order-btn" data-ai-move="down" data-ai-order-id="${id}" title="下移" aria-label="下移 ${escapeHtml(item.name)}" ${index === ids.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
-            </span>
-          </div>`;
-        })
-        .join('');
+      return ids.map((id, index) => rowHtml(id, index, ids)).join('');
     };
 
-    kindBody.innerHTML = `
-      <div class="form-grid">
-        <label class="field">
-          <span>切换策略</span>
-          <select id="agg-ai-strategy">
-            <option value="random" ${aiConfig.strategy === 'random' ? 'selected' : ''}>随机切换</option>
-            <option value="round_robin" ${aiConfig.strategy === 'round_robin' ? 'selected' : ''}>轮询</option>
-            <option value="first" ${aiConfig.strategy === 'first' ? 'selected' : ''}>首个生效</option>
-          </select>
-          <small id="agg-ai-strategy-hint"></small>
-        </label>
-        <label class="field">
-          <span>网关协议</span>
-          <input value="Anthropic Messages + OpenAI Chat Completions + OpenAI Responses" disabled>
-          <small>Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions 或 /v1/responses；Responses 只直通配置了对应端点的模型。</small>
-        </label>
-      </div>
-      <div class="agg-rules-box agg-ai-order-box">
-        <div class="agg-rules-head">
-          <div><strong>已选顺序</strong><p>轮询和故障转移都会按这里的顺序切换；「首个生效」从第 1 个可用模型开始。</p></div>
-        </div>
-        <div class="agg-ai-order" id="agg-ai-order">${orderHtml()}</div>
-      </div>
-      <div class="agg-rules-box">
-        <div class="agg-rules-head">
-          <div><strong>AI 模型</strong><p>勾选聚合中的上游模型；「已选顺序」决定请求顺序；停用的资源会保留勾选，但不会参与请求。</p></div>
-          <button type="button" class="btn small ghost" id="agg-ai-select-enabled">全选已启用</button>
-        </div>
-        <div class="agg-rules-list" id="agg-ai-list">${rows}</div>
-      </div>
-      <label class="switch-row" id="agg-ai-failover-row">
-        <input type="checkbox" id="agg-ai-failover" ${aiConfig.failover ? 'checked' : ''}>
-        <span>上游失败时自动切换下一个模型（故障转移）</span>
-      </label>
-      <p class="modal-note" id="agg-ai-note"></p>`;
+    const addRowHtml = () => {
+      const options = unselected();
+      const allSelected = options.length === 0;
+      const canAddAll = enabledUnselected().length > 0;
+      const optionHtml = allSelected
+        ? '<option value="" selected disabled>已添加全部模型</option>'
+        : `<option value="" selected disabled>选择要添加的模型…</option>${options
+            .map((item) => {
+              const suffix = !item.enabled ? '（已停用）' : isReady(item) ? '' : '（缺少密钥）';
+              return `<option value="${item.id}">${escapeHtml(`${item.name}${suffix}`)}</option>`;
+            })
+            .join('')}`;
+      return `<select class="agg-ai-add-select" id="agg-ai-add-select" aria-label="选择要添加的模型" ${allSelected ? 'disabled' : ''}>${optionHtml}</select>
+        <button type="button" class="btn small agg-ai-add-btn" id="agg-ai-add-btn" data-ai-action="add" disabled>${icon('plus', 14)}添加</button>
+        <button type="button" class="btn small ghost agg-ai-add-all" id="agg-ai-add-all" data-ai-action="add-all" ${canAddAll ? '' : 'disabled'}${canAddAll ? '' : ' title="没有未添加的已启用模型"'}>添加全部已启用</button>`;
+    };
 
-    const listEl = kindBody.querySelector('#agg-ai-list');
-    const orderEl = kindBody.querySelector('#agg-ai-order');
-    const strategySelect = kindBody.querySelector('#agg-ai-strategy');
-    const strategyHint = kindBody.querySelector('#agg-ai-strategy-hint');
-    const failoverInput = kindBody.querySelector('#agg-ai-failover');
-    const noteEl = kindBody.querySelector('#agg-ai-note');
-
-    const updateStrategyUi = () => {
-      if (aiConfig.strategy === 'first') {
-        failoverInput.disabled = false;
-        strategyHint.textContent = aiConfig.failover
-          ? '按「已选顺序」从第 1 个可用模型开始，失败时依次切换到下一个。'
-          : '只使用已选顺序中的第 1 个可用模型，不会轮询或切换。';
-      } else if (aiConfig.strategy === 'round_robin') {
-        strategyHint.textContent = '按「已选顺序」依次轮询，到达末尾后回到第一个。';
-        failoverInput.disabled = false;
+    const updateDerived = () => {
+      const summaryEl = kindBody.querySelector('#agg-ai-summary');
+      if (!summaryEl) return;
+      const ids = selectedIds();
+      const available = ids.filter((id) => {
+        const item = resourceById.get(id);
+        return item.enabled && isReady(item);
+      }).length;
+      if (!ids.length) {
+        summaryEl.hidden = true;
+        summaryEl.innerHTML = '';
+        summaryEl.classList.remove('is-error');
       } else {
-        strategyHint.textContent = '每次请求随机选择一个模型，适合分散额度。';
-        failoverInput.disabled = false;
+        summaryEl.hidden = false;
+        if (aiConfig.strategy === 'first') {
+          summaryEl.classList.remove('is-error');
+          summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 当前策略不使用权重（设置已保留）。`;
+        } else if (aiWeightErrors.size) {
+          summaryEl.classList.add('is-error');
+          summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 权重合计 —；有 <strong>${aiWeightErrors.size}</strong> 个权重待修正。`;
+        } else {
+          const total = ids.reduce((sum, id) => {
+            const value = Number(weightRaw(id));
+            return sum + (Number.isInteger(value) && value >= 1 && value <= 100 ? value : 10);
+          }, 0);
+          summaryEl.classList.remove('is-error');
+          summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 权重合计 <strong>${total}</strong>；权重 1–100，默认 10，按相对比例分配，不必合计 100。`;
+        }
       }
-      const count = aiConfig.modelIds.size;
-      if (aiConfig.strategy === 'first') {
-        noteEl.innerHTML = aiConfig.failover
-          ? `已选 <strong>${count}</strong> 个模型。当前「首个生效」：请求从第 1 个可用模型开始，遇到可重试的上游错误或网络错误时按顺序尝试下一个。`
-          : `已选 <strong>${count}</strong> 个模型。当前「首个生效」：请求只会发送给顺序中的第 1 个可用模型，失败时也不会切换到其他模型。`;
+      const warningEl = kindBody.querySelector('#agg-ai-warning');
+      if (warningEl) {
+        warningEl.hidden = !ids.length || available > 0;
+      }
+      const overflowEl = kindBody.querySelector('#agg-ai-overflow');
+      if (overflowEl) {
+        overflowEl.hidden = ids.length <= 20;
+        overflowEl.textContent = ids.length > 20 ? `已选 ${ids.length} 个模型，建议精简以方便排障。` : '';
+      }
+      const listEl = kindBody.querySelector('#agg-ai-list');
+      if (listEl) listEl.classList.toggle('is-empty', ids.length === 0);
+    };
+
+    const paintAddRow = () => {
+      const addRow = kindBody.querySelector('#agg-ai-add-row');
+      if (addRow) addRow.innerHTML = addRowHtml();
+    };
+
+    const paintList = () => {
+      const listEl = kindBody.querySelector('#agg-ai-list');
+      if (listEl) listEl.innerHTML = listHtml();
+      updateDerived();
+    };
+
+    const refreshStructure = () => {
+      paintList();
+      paintAddRow();
+      updateDerived();
+    };
+
+    const paintWeightError = (id, message) => {
+      const row = kindBody.querySelector(`[data-ai-model-id="${id}"]`);
+      if (!row) return;
+      const input = row.querySelector('[data-ai-weight]');
+      const errorEl = row.querySelector('.agg-ai-weight-error');
+      if (!input || !errorEl) return;
+      if (message) {
+        errorEl.hidden = false;
+        errorEl.textContent = message;
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', `agg-ai-weight-help agg-ai-weight-error-${id}`);
       } else {
-        noteEl.innerHTML = `已选 <strong>${count}</strong> 个模型。请求会按策略选择一个上游；${
-          aiConfig.failover ? '遇到可重试的上游错误或网络错误时自动尝试下一个，并短暂冷却失败的上游。' : '故障转移已关闭，失败时直接返回错误。'
-        }`;
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        input.removeAttribute('aria-invalid');
+        input.setAttribute('aria-describedby', 'agg-ai-weight-help');
       }
     };
 
-    const refreshUi = () => {
-      kindBody.querySelectorAll('[data-ai-row]').forEach((row) => {
-        const checked = Boolean(row.querySelector('input')?.checked);
-        row.classList.toggle('selected', checked);
-      });
-      orderEl.innerHTML = orderHtml();
-      updateStrategyUi();
+    const commitWeight = (id, input) => {
+      const raw = input ? input.value : weightRaw(id);
+      const text = String(raw ?? '').trim();
+      if (!text) {
+        aiConfig.weights.set(id, '10');
+        if (input) input.value = '10';
+        aiWeightErrors.delete(id);
+        paintWeightError(id, '');
+        updateDerived();
+        return true;
+      }
+      if (/^[0-9]+$/.test(text)) {
+        const value = Number(text);
+        if (Number.isInteger(value) && value >= 1 && value <= 100) {
+          aiConfig.weights.set(id, String(value));
+          if (input) input.value = String(value);
+          aiWeightErrors.delete(id);
+          paintWeightError(id, '');
+          updateDerived();
+          return true;
+        }
+      }
+      aiConfig.weights.set(id, String(raw ?? ''));
+      aiWeightErrors.set(id, '权重需为 1–100 的整数。');
+      paintWeightError(id, '权重需为 1–100 的整数。');
+      updateDerived();
+      return false;
     };
 
-    strategySelect.addEventListener('change', () => {
-      aiConfig.strategy = ['round_robin', 'first'].includes(strategySelect.value)
-        ? strategySelect.value
-        : 'random';
-      updateStrategyUi();
-    });
-    failoverInput.addEventListener('change', () => {
-      aiConfig.failover = failoverInput.checked;
-      updateStrategyUi();
-    });
-    listEl.addEventListener('change', (event) => {
-      const checkbox = event.target.closest('[data-ai-id]');
-      if (!checkbox) return;
-      const id = Number(checkbox.dataset.aiId);
-      if (checkbox.checked) aiConfig.modelIds.add(id);
-      else aiConfig.modelIds.delete(id);
-      refreshUi();
-    });
-    orderEl.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-ai-move]');
-      if (!button || button.disabled) return;
-      const ids = [...aiConfig.modelIds];
-      const id = Number(button.dataset.aiOrderId);
+    const applyStrategyView = () => {
+      const weighted = aiConfig.strategy !== 'first';
+      const listEl = kindBody.querySelector('#agg-ai-list');
+      if (listEl) listEl.classList.toggle('is-first', !weighted);
+      const strategyHint = kindBody.querySelector('#agg-ai-strategy-hint');
+      if (strategyHint) {
+        strategyHint.textContent = weighted
+          ? '按权重随机选择首个模型。'
+          : '按已选顺序从第 1 个可用模型开始。';
+      }
+      const failoverHint = kindBody.querySelector('#agg-ai-failover-hint');
+      if (failoverHint) {
+        failoverHint.textContent = weighted
+          ? aiConfig.failover
+            ? '失败时在未尝试的模型中按剩余权重继续。'
+            : '关闭后只尝试抽中的 1 个模型，失败直接返回。'
+          : aiConfig.failover
+            ? '失败时按顺序尝试下一个模型。'
+            : '关闭后只使用第 1 个模型，失败直接返回。';
+      }
+      const orderHint = kindBody.querySelector('#agg-ai-order-hint');
+      if (orderHint) {
+        orderHint.textContent = weighted
+          ? '顺序决定列表展示和「首个生效」的起点；权重按概率抽样，顺序不改变概率。'
+          : '按此顺序从第 1 个可用模型开始；权重设置会保留，切回「权重」后继续使用。';
+      }
+      const legacyNote = kindBody.querySelector('#agg-ai-legacy-note');
+      if (legacyNote) legacyNote.hidden = !weighted || resources.length === 0;
+      updateDerived();
+    };
+
+    const focusRowWeight = (id) => {
+      const input = kindBody.querySelector(`[data-ai-model-id="${id}"] [data-ai-weight]`);
+      if (input) {
+        input.focus();
+        scrollToElement(input);
+      }
+      return input;
+    };
+
+    const focusRowAction = (id, action) => {
+      const button = kindBody.querySelector(`[data-ai-model-id="${id}"] [data-ai-action="${action}"]`);
+      if (button && !button.disabled) {
+        button.focus();
+        scrollToElement(button);
+        return button;
+      }
+      return null;
+    };
+
+    const focusAfterAdd = (id) => {
+      if (aiConfig.strategy === 'weighted') focusRowWeight(id);
+      else focusRowAction(id, 'remove');
+    };
+
+    const addSelected = () => {
+      const select = kindBody.querySelector('#agg-ai-add-select');
+      const id = Number(select?.value);
+      const item = resourceById.get(id);
+      if (!select || !item || aiConfig.modelIds.has(id)) return;
+      aiConfig.modelIds.add(id);
+      aiConfig.weights.set(id, '10');
+      aiWeightErrors.delete(id);
+      refreshStructure();
+      const position = selectedIds().indexOf(id) + 1;
+      announce(`已添加「${item.name}」，当前第 ${position} 位。`);
+      focusAfterAdd(id);
+    };
+
+    const addAllEnabled = () => {
+      const candidates = enabledUnselected();
+      if (!candidates.length) return;
+      for (const item of candidates) {
+        aiConfig.modelIds.add(item.id);
+        aiConfig.weights.set(item.id, '10');
+        aiWeightErrors.delete(item.id);
+      }
+      refreshStructure();
+      announce(`已添加 ${candidates.length} 个已启用模型，当前共 ${aiConfig.modelIds.size} 个。`);
+      focusAfterAdd(candidates[0].id);
+    };
+
+    const moveModel = (id, delta) => {
+      const ids = selectedIds();
       const index = ids.indexOf(id);
-      const target = button.dataset.aiMove === 'up' ? index - 1 : index + 1;
-      if (index < 0 || target < 0 || target >= ids.length) return;
-      [ids[index], ids[target]] = [ids[target], ids[index]];
+      const targetIndex = index + delta;
+      if (index < 0 || targetIndex < 0 || targetIndex >= ids.length) return;
+      const item = resourceById.get(id);
+      [ids[index], ids[targetIndex]] = [ids[targetIndex], ids[index]];
       aiConfig.modelIds = new Set(ids);
-      refreshUi();
-    });
-    kindBody.querySelector('#agg-ai-select-enabled')?.addEventListener('click', () => {
-      kindBody.querySelectorAll('[data-ai-row]').forEach((row) => {
-        if (row.classList.contains('is-off')) return;
-        const checkbox = row.querySelector('input');
-        if (!checkbox) return;
-        checkbox.checked = true;
-        aiConfig.modelIds.add(Number(row.dataset.aiRow));
-      });
-      refreshUi();
-    });
+      refreshStructure();
+      const direction = delta < 0 ? 'up' : 'down';
+      const position = selectedIds().indexOf(id) + 1;
+      announce(`「${item.name}」已${delta < 0 ? '上移' : '下移'}到第 ${position} 位。`);
+      if (!focusRowAction(id, direction)) {
+        const other = direction === 'up' ? 'down' : 'up';
+        if (!focusRowAction(id, other)) focusRowAction(id, 'remove');
+      }
+    };
 
-    refreshUi();
+    const removeModel = (id) => {
+      const ids = selectedIds();
+      const index = ids.indexOf(id);
+      const item = resourceById.get(id);
+      if (index < 0 || !item) return;
+      aiConfig.modelIds.delete(id);
+      aiConfig.weights.delete(id);
+      aiWeightErrors.delete(id);
+      refreshStructure();
+      announce(`已移除「${item.name}」，当前共 ${aiConfig.modelIds.size} 个模型。`);
+      const rows = [...kindBody.querySelectorAll('#agg-ai-list [data-ai-model-id]')];
+      let target = null;
+      if (rows.length) {
+        const nextRow = rows[index] || rows[rows.length - 1];
+        target = nextRow.querySelector('[data-ai-action="remove"]');
+      } else {
+        target = kindBody.querySelector('#agg-ai-add-select');
+      }
+      if (target) {
+        target.focus();
+        scrollToElement(target);
+      }
+    };
+
+    const weighted = aiConfig.strategy !== 'first';
+    kindBody.innerHTML = `
+      <div class="agg-ai-section">
+        <div class="agg-rules-box agg-ai-strategy-box">
+          <div class="agg-ai-strategy-grid">
+            <label class="field agg-ai-strategy-field">
+              <span>切换策略</span>
+              <select id="agg-ai-strategy" aria-describedby="agg-ai-strategy-hint">
+                <option value="first" ${weighted ? '' : 'selected'}>首个生效</option>
+                <option value="weighted" ${weighted ? 'selected' : ''}>权重</option>
+              </select>
+              <small class="agg-ai-hint" id="agg-ai-strategy-hint"></small>
+            </label>
+            <div class="agg-ai-failover">
+              <span class="agg-ai-failover-label">故障转移</span>
+              <label class="switch-row">
+                <input type="checkbox" id="agg-ai-failover" aria-describedby="agg-ai-failover-hint" ${aiConfig.failover ? 'checked' : ''}>
+                <span>上游失败时自动切换下一个模型</span>
+              </label>
+              <small class="agg-ai-hint" id="agg-ai-failover-hint"></small>
+            </div>
+          </div>
+          <p class="agg-ai-legacy-note" id="agg-ai-legacy-note" ${weighted && resources.length ? '' : 'hidden'}>${icon('info', 13)}<span>「随机切换 / 轮询」已合并为「权重」；旧聚合按等权处理，保存后完成升级。</span></p>
+        </div>
+        <div class="agg-rules-box agg-ai-models-box">
+          <div class="agg-rules-head">
+            <div><strong id="agg-ai-models-title">已选模型</strong><p id="agg-ai-order-hint"></p></div>
+          </div>
+          ${
+            resources.length
+              ? `<div class="agg-ai-add-row" id="agg-ai-add-row"></div>
+            <ol class="agg-ai-list${weighted ? '' : ' is-first'}" id="agg-ai-list" aria-labelledby="agg-ai-models-title"></ol>
+            <div class="agg-warning-box agg-ai-warning" id="agg-ai-warning" hidden><strong>当前没有可用模型</strong><span>，网关会拒绝请求；请启用模型或补充 API Key。</span></div>
+            <div class="agg-ai-summary" id="agg-ai-summary" hidden></div>
+            <div class="agg-ai-overflow" id="agg-ai-overflow" hidden></div>
+            <span class="sr-only" id="agg-ai-weight-help">权重 1–100，默认 10，按相对比例分配，不必合计 100。</span>`
+              : '<p class="agg-empty-note agg-ai-empty-resources">还没有 AI 模型资源。请先在「资源配置 → AI 模型」中添加上游模型。</p>'
+          }
+          <p class="sr-only" id="agg-ai-live" role="status" aria-live="polite"></p>
+        </div>
+        <details class="agg-advanced agg-ai-protocol">
+          <summary>网关协议：Anthropic Messages · OpenAI Chat Completions · OpenAI Responses</summary>
+          <p class="agg-ai-protocol-note">Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions 或 /v1/responses；Responses 只直通配置了对应端点的模型。</p>
+        </details>
+      </div>`;
+
+    paintAddRow();
+    paintList();
+    applyStrategyView();
+
+    prepareAiForSave = () => {
+      let valid = true;
+      for (const input of kindBody.querySelectorAll('[data-ai-weight]')) {
+        const id = Number(input.dataset.aiWeight);
+        if (!aiConfig.modelIds.has(id)) continue;
+        if (!commitWeight(id, input)) valid = false;
+      }
+      for (const id of aiConfig.modelIds) {
+        if (!aiConfig.weights.has(id)) aiConfig.weights.set(id, '10');
+      }
+      if (valid) return true;
+      if (aiConfig.strategy === 'first') {
+        aiConfig.strategy = 'weighted';
+        const strategySelect = kindBody.querySelector('#agg-ai-strategy');
+        if (strategySelect) strategySelect.value = 'weighted';
+        applyStrategyView();
+      }
+      const message = `有 ${aiWeightErrors.size} 个权重无效，请修正后再保存。`;
+      showError(message);
+      toast(message, 'error', 5200);
+      announce(message);
+      const firstInput = [...kindBody.querySelectorAll('[data-ai-weight]')].find((input) =>
+        aiWeightErrors.has(Number(input.dataset.aiWeight))
+      );
+      if (firstInput) {
+        firstInput.focus();
+        firstInput.scrollIntoView({ block: 'center' });
+      }
+      return false;
+    };
+
+    const sectionEl = kindBody.querySelector('.agg-ai-section');
+    sectionEl.addEventListener('change', (event) => {
+      const target = event.target;
+      if (target.matches('#agg-ai-strategy')) {
+        const next = target.value === 'first' ? 'first' : 'weighted';
+        if (next !== aiConfig.strategy) {
+          aiConfig.strategy = next;
+          applyStrategyView();
+          announce(
+            next === 'weighted'
+              ? '已切换到权重策略，权重列已显示。'
+              : '已切换到首个生效策略，权重设置已保留。'
+          );
+        }
+        return;
+      }
+      if (target.matches('#agg-ai-failover')) {
+        aiConfig.failover = target.checked;
+        applyStrategyView();
+        announce(target.checked ? '故障转移已开启。' : '故障转移已关闭。');
+        return;
+      }
+      if (target.matches('#agg-ai-add-select')) {
+        const addBtn = kindBody.querySelector('#agg-ai-add-btn');
+        if (addBtn) addBtn.disabled = !target.value;
+        return;
+      }
+      if (target.matches('[data-ai-weight]')) {
+        commitWeight(Number(target.dataset.aiWeight), target);
+      }
+    });
+    sectionEl.addEventListener('keydown', (event) => {
+      const target = event.target;
+      if (target.matches('[data-ai-weight]') && event.key === 'Enter') {
+        event.preventDefault();
+        commitWeight(Number(target.dataset.aiWeight), target);
+      }
+    });
+    sectionEl.addEventListener('input', (event) => {
+      const target = event.target;
+      if (!target.matches('[data-ai-weight]')) return;
+      const id = Number(target.dataset.aiWeight);
+      aiConfig.weights.set(id, target.value);
+      if (!aiWeightErrors.has(id)) return;
+      const text = target.value.trim();
+      const value = /^[0-9]+$/.test(text) ? Number(text) : NaN;
+      if (!text || (Number.isInteger(value) && value >= 1 && value <= 100)) {
+        aiWeightErrors.delete(id);
+        paintWeightError(id, '');
+        updateDerived();
+      }
+    });
+    sectionEl.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-ai-action]');
+      if (!button || button.disabled) return;
+      const action = button.dataset.aiAction;
+      if (action === 'add') {
+        addSelected();
+        return;
+      }
+      if (action === 'add-all') {
+        addAllEnabled();
+        return;
+      }
+      const row = button.closest('[data-ai-model-id]');
+      if (!row) return;
+      const id = Number(row.dataset.aiModelId);
+      if (action === 'up') moveModel(id, -1);
+      else if (action === 'down') moveModel(id, 1);
+      else if (action === 'remove') removeModel(id);
+    });
   };
 
   const renderTvboxFields = () => {
@@ -7211,10 +7570,18 @@ function openAggregateModal(existing, overview, options = {}) {
           : { ruleType: rulesConfig.ruleType };
       payload.ruleIds = [...selectedRuleIds];
     } else if (kind === 'ai') {
+      const modelWeights = {};
+      for (const id of aiConfig.modelIds) {
+        const raw = String(aiConfig.weights.get(id) ?? '10').trim();
+        const value = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+        modelWeights[String(id)] =
+          Number.isInteger(value) && value >= 1 && value <= 100 ? value : 10;
+      }
       payload.config = {
         modelIds: [...aiConfig.modelIds],
-        strategy: aiConfig.strategy,
+        strategy: aiConfig.strategy === 'first' ? 'first' : 'weighted',
         failover: aiConfig.failover,
+        modelWeights,
       };
     } else if (kind === 'book_source') {
       payload.config =
@@ -7296,6 +7663,7 @@ function openAggregateModal(existing, overview, options = {}) {
   const submit = async () => {
     if (busy) return;
     clearError();
+    if (kind === 'ai' && !prepareAiForSave()) return;
     const payload = collect();
     const message = validate(payload);
     if (message) {
@@ -7350,7 +7718,9 @@ function openAggregateModal(existing, overview, options = {}) {
         handleSessionExpired();
         return;
       }
-      showError(err.message || '保存失败');
+      const failureMessage = err.message || '保存失败';
+      showError(failureMessage);
+      toast(failureMessage, 'error', 5200);
     } finally {
       setBusy(false);
       saveBtn.textContent = label;
@@ -8276,7 +8646,7 @@ async function renderSettings(page) {
         </div>
         <nav class="settings-migration-links" aria-label="迁移后的功能入口">
           <a href="#/subscriptions">代理订阅</a>
-          <a href="#/booksources/checks">书源体检</a>
+          <a href="#/booksources">书源合集与体检</a>
           <a href="#/ai">AI 助手</a>
           <a href="#/logs">统计与日志</a>
         </nav>
@@ -8813,7 +9183,10 @@ async function renderSettings(page) {
           state.logsFocus = 'notify';
           go('#/logs');
         },
-        onOpenBookChecks: () => go('#/booksources/checks'),
+        onOpenBookChecks: () => {
+          pendingBookChecksView = 'settings';
+          go('#/booksources');
+        },
       });
       if (state.settingsFocus === 'notify' && notifyRoot.isConnected) {
         state.settingsFocus = '';

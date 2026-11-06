@@ -48,6 +48,7 @@ const KIND_LABELS = {
   resource: '资源',
   aggregate: '聚合配置',
   subscription: '代理订阅',
+  notification_channel: '通知渠道',
 };
 
 const PROTOCOL_LABELS = {
@@ -79,6 +80,20 @@ const ACTION_LABELS = {
   'subscription.delete': '删除代理订阅',
   'subscription.enable': '启用代理订阅',
   'subscription.disable': '停用代理订阅',
+  'subscription.link': '复制订阅链接',
+  'subscription.check': '订阅体检',
+  'subscription.check_all': '订阅批量体检',
+  'resource.restore': '恢复资源版本',
+  'resource.sync': '同步资源来源',
+  'notification.create': '新建通知渠道',
+  'notification.update': '更新通知渠道',
+  'notification.delete': '删除通知渠道',
+  'notification.enable': '启用通知渠道',
+  'notification.disable': '停用通知渠道',
+  'notification.test': '测试通知渠道',
+  'book_source.check_run': '书源批量体检',
+  'book_source.check_cancel': '取消书源体检',
+  'book_source.check_single': '书源单个体检',
 };
 
 const DETAIL_LABELS = {
@@ -129,11 +144,98 @@ const ENDPOINT_TYPE_LABELS = {
   anthropic: 'Anthropic Messages',
 };
 
+// 设置字段与审计明细字段共用的中文名。审计抽屉只显示这里的白名单字段。
 const FIELD_LABELS = {
+  name: '名称',
+  slug: '公开路径',
+  kind: '类型',
+  ruleType: '规则子类型',
+  behavior: '规则行为',
+  format: '输出格式',
+  enabled: '启用状态',
+  description: '描述',
+  interval: '更新间隔',
+  sourceUrl: '来源地址',
+  sourceAutoUpdate: '自动更新来源',
+  sourceInterval: '来源更新间隔',
+  accessToken: '访问密钥',
+  'ai.protocol': '协议',
+  'ai.baseUrl': '接口地址',
+  'ai.model': '模型',
+  'ai.auth': '鉴权方式',
+  'ai.thinkingPolicy': '思考策略',
+  'ai.allowPrivate': '允许内网',
+  'ai.endpoints': '端点类型',
+  'ai.pricing.input': '输入价格',
+  'ai.pricing.output': '输出价格',
+  'ai.pricing.cacheWrite': '缓存写入价格',
+  'ai.pricing.cacheRead': '缓存读取价格',
+  'ai.pricing.multiplier': '计费倍率',
+  'ai.pricing.configured': '启用计费',
+  'ai.apiKey': 'AI 密钥',
+  bookSourceHeaders: '书源请求头',
+  copiedFrom: '复制来源',
+  collection: '组合订阅',
+  'config.subscriptions': '代理订阅成员',
+  'config.ruleType': '规则子类型',
+  'config.behavior': '规则行为',
+  'config.format': '输出格式',
+  'config.mode': '成员模式',
+  'config.healthFilter': '健康过滤',
+  'config.modelIds': 'AI 模型成员',
+  'config.strategy': '切换策略',
+  'config.failover': '故障转移',
+  'config.modelWeights': '模型权重',
+  'config.sources': 'TVBox 源',
+  'config.customResourceIds': '自定义 TVBox 源',
+  ruleIds: '规则资源成员',
+  'config.resourceIds': '书源成员',
+  'options.mixedPort': '混合端口',
+  'options.allowLan': '允许局域网',
+  'options.ipv6': 'IPv6',
+  'options.dns': 'DNS 模式',
+  displayName: '显示名称',
+  remark: '备注',
+  source: '来源类型',
+  sourceHost: '来源主机',
+  ua: 'User-Agent',
+  subUserinfo: '订阅用户信息',
+  noCache: '禁用缓存',
+  noFlow: '流量信息',
+  mergeSources: '合并来源',
+  tag: '标签',
+  process: '处理链',
+  'content.bytes': '内容大小',
+  username: '账号',
+  password: '密码',
+  type: '类型',
+  events: '事件订阅',
+  allowPrivate: '允许内网',
+  target: '目标地址',
+  headerName: '鉴权头名称',
+  headerValue: '鉴权头值',
+  token: 'PushPlus Token',
+  signingSecret: '签名密钥',
+  configAvailable: '配置可用',
   aiBaseUrl: 'AI 接口地址',
   aiModel: 'AI 模型',
   aiApiKey: 'AI 密钥',
   publicBaseUrl: '公开地址',
+  icpNumber: 'ICP 备案号',
+  policeNumber: '公安备案号',
+  aiThinkingOverride: '思考覆盖',
+  aiThinkingMode: '思考模式',
+  aiThinkingMinMaxTokens: '思考阈值',
+  logRetentionDays: '访问日志保留天数',
+  checkAutoEnabled: '订阅自动体检',
+  checkIntervalHours: '订阅体检间隔',
+  checkFlowThreshold: '订阅流量阈值',
+  checkExpireDays: '订阅到期提醒天数',
+  bookSourceCheckAutoEnabled: '书源自动体检',
+  bookSourceCheckIntervalHours: '书源体检间隔',
+  notificationDedupeMinutes: '通知去重分钟数',
+  versionRetentionCount: '版本保留数量',
+  versionRetentionDays: '版本保留天数',
 };
 
 const RANGE_LABELS = {
@@ -625,7 +727,7 @@ function aiPanel(data) {
         <td class="num" data-label="请求">${formatCount(item.requests)}</td>
         <td class="num" data-label="输入 tokens">${formatCount(item.inputTokens)}</td>
         <td class="num" data-label="输出 tokens">${formatCount(item.outputTokens)}</td>
-        <td class="num ai-cost-cell" data-label="预估费用">${escapeHtml(formatEstimatedCost(item.estimatedCost, item.pricingConfigured))}</td>
+        <td class="num ai-cost-cell" data-label="预估费用" title="含 token 与请求费">${escapeHtml(formatEstimatedCost(item.estimatedCost, item.pricingConfigured))}</td>
         <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
         <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
         <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
@@ -645,8 +747,12 @@ function aiPanel(data) {
       : 'estimated';
   const unattributed = Number(ai.unattributedRequests) || 0;
   const hasUnconfigured = channels.some((item) => item.pricingConfigured !== true);
+  /*
+   * 费用包含 token 费与请求费（1.27.0）：已配置时统一说明口径；
+   * 请求列仍包含失败与 count_tokens，只有费用按成功推理请求计。
+   */
   const costMeta = hasCost
-    ? `按当前价格估算${
+    ? `按当前价格估算 · 含 token 与请求费<small>请求列包含失败与 Token 计数；费用只计成功推理请求。</small>${
         hasUnconfigured || unattributed
           ? '<small>仅含可归属且已配置计费的渠道</small>'
           : ''
@@ -975,6 +1081,40 @@ function accessPanel(data) {
     </section>`;
 }
 
+function detailValueText(key, raw) {
+  if (key === 'kind' || key === 'desiredKind') return KIND_LABELS[raw] || raw;
+  if (key === 'source') return raw === 'remote' ? '第三方链接' : '手动填写';
+  if (key === 'bytes') return formatBytes(raw);
+  if (key === 'fields' && Array.isArray(raw)) {
+    return raw.map((field) => FIELD_LABELS[field] || field).join('、');
+  }
+  if (key === 'subscriptions') return `${Number(raw) || 0} 个`;
+  if (key === 'copiedFrom') return `#${raw}`;
+  if (key === 'protocol') return PROTOCOL_LABELS[raw] || raw;
+  if (key === 'request_type') return REQUEST_TYPE_LABELS[raw] || String(raw);
+  if (key === 'cache' && typeof raw === 'object') {
+    return `读 ${formatTokens(raw.read_tokens)} · 写 ${formatTokens(raw.creation_tokens)}`;
+  }
+  if (key === 'error' && typeof raw === 'object') {
+    const type = ERROR_TYPE_LABELS[raw.type] || raw.type || '未知错误';
+    const upstream = raw.code ? `，上游状态 ${raw.code}` : '';
+    return `${type}${upstream}，返回状态 ${raw.status_code || 0}`;
+  }
+  if (key === 'enabled') return raw ? '已启用' : '已停用';
+  if (raw === true) return '是';
+  if (raw === false) return '否';
+  if (Array.isArray(raw)) return raw.join('、');
+  if (typeof raw === 'object') {
+    // 未识别的嵌套对象兜底序列化，避免渲染成 [object Object]。
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return String(raw);
+    }
+  }
+  return String(raw);
+}
+
 function detailText(detail) {
   if (!detail || typeof detail !== 'object') return '';
   const parts = [];
@@ -983,48 +1123,7 @@ function detailText(detail) {
     if (raw === false && key !== 'enabled') continue;
     if (Array.isArray(raw) && !raw.length) continue;
     const label = DETAIL_LABELS[key] || key;
-    let value;
-    if (key === 'kind' || key === 'desiredKind') {
-      value = KIND_LABELS[raw] || raw;
-    } else if (key === 'source') {
-      value = raw === 'remote' ? '第三方链接' : '手动填写';
-    } else if (key === 'bytes') {
-      value = formatBytes(raw);
-    } else if (key === 'fields' && Array.isArray(raw)) {
-      value = raw.map((field) => FIELD_LABELS[field] || field).join('、');
-    } else if (key === 'subscriptions') {
-      value = `${Number(raw) || 0} 个`;
-    } else if (key === 'copiedFrom') {
-      value = `#${raw}`;
-    } else if (key === 'protocol') {
-      value = PROTOCOL_LABELS[raw] || raw;
-    } else if (key === 'request_type') {
-      value = REQUEST_TYPE_LABELS[raw] || String(raw);
-    } else if (key === 'cache' && typeof raw === 'object') {
-      value = `读 ${formatTokens(raw.read_tokens)} · 写 ${formatTokens(raw.creation_tokens)}`;
-    } else if (key === 'error' && typeof raw === 'object') {
-      const type = ERROR_TYPE_LABELS[raw.type] || raw.type || '未知错误';
-      const upstream = raw.code ? `，上游状态 ${raw.code}` : '';
-      value = `${type}${upstream}，返回状态 ${raw.status_code || 0}`;
-    } else if (key === 'enabled') {
-      value = raw ? '已启用' : '已停用';
-    } else if (raw === true) {
-      value = '是';
-    } else if (raw === false) {
-      value = '否';
-    } else if (Array.isArray(raw)) {
-      value = raw.join('、');
-    } else if (typeof raw === 'object') {
-      // 未识别的嵌套对象兜底序列化，避免渲染成 [object Object]。
-      try {
-        value = JSON.stringify(raw);
-      } catch {
-        value = String(raw);
-      }
-    } else {
-      value = String(raw);
-    }
-    parts.push(`${label}：${value}`);
+    parts.push(`${label}：${detailValueText(key, raw)}`);
   }
   return parts.join(' · ');
 }
@@ -1153,6 +1252,7 @@ const NOTIFY_EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
   book_source_check_failed: '书源大面积失效',
+  ai_gateway_error_burst: 'AI 网关批量报错',
   test: '测试',
 };
 
@@ -1249,13 +1349,416 @@ function notifyPanel(data) {
     </section>`;
 }
 
+/* ------------------------- 操作日志字段级明细（1.27.0） ------------------------- */
+
+const AUDIT_SECRET_LABELS = {
+  set: '已设置',
+  updated: '已更新',
+  cleared: '已清除',
+  copied: '随复制保留',
+};
+
+const AUDIT_ENUM_LABELS = {
+  kind: KIND_LABELS,
+  ruleType: { proxy: '代理', replace: '书源净化', toc: '书源目录' },
+  'config.strategy': {
+    random: '随机切换',
+    round_robin: '轮询',
+    first: '首个生效',
+    weighted: '权重',
+    fallback: '故障转移',
+  },
+  'config.mode': { all: '全部', selected: '手动选择' },
+  'config.healthFilter': { all: '全部', reachable: '仅可用' },
+  'config.dns': { system: '系统', 'fake-ip': 'Fake-IP' },
+  'ai.protocol': PROTOCOL_LABELS,
+  'ai.auth': { bearer: 'Bearer', 'x-api-key': 'x-api-key' },
+  'ai.thinkingPolicy': { auto: '自动', disabled: '关闭', always: '总是', never: '从不' },
+  aiThinkingOverride: { none: '不覆盖', always: '总是关闭思考', never: '从不关闭思考' },
+  aiThinkingMode: { off: '关闭', passthrough: '透传' },
+  source: { local: '手动填写', manual: '手动填写', remote: '第三方链接' },
+  'notification.type': { feishu: '飞书', pushplus: 'PushPlus', webhook: 'Webhook' },
+};
+
+function auditEnumLabel(field, value) {
+  const map = AUDIT_ENUM_LABELS[field];
+  if (map && Object.prototype.hasOwnProperty.call(map, value)) return map[value];
+  return value;
+}
+
+function compactAuditText(value, max = 60) {
+  const text = String(value == null ? '' : value)
+    .replace(/\s+/g, ' ')
+    .trim();
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text;
+}
+
+function structuredAuditDetail(detail) {
+  return Boolean(
+    detail &&
+      typeof detail === 'object' &&
+      (detail.v === 1 || Array.isArray(detail.changes) || (detail.content && typeof detail.content === 'object'))
+  );
+}
+
+function auditSummaryText(row) {
+  const detail = row?.detail;
+  if (!detail || typeof detail !== 'object' || !Object.keys(detail).length) return '';
+  if (!structuredAuditDetail(detail)) {
+    return compactAuditText(detailText(detail) || '—', 60);
+  }
+  let summary = String(detail.summary || '').trim();
+  if (!summary) {
+    const labels = (Array.isArray(detail.changes) ? detail.changes : [])
+      .map((entry) => FIELD_LABELS[entry?.field] || entry?.label || entry?.field)
+      .filter(Boolean);
+    if (labels.length) summary = [...new Set(labels)].slice(0, 3).join('、');
+    else if (detail.content) summary = detail.content.versionNo ? `内容（v${detail.content.versionNo}）` : '内容已更新';
+    else summary = '无字段变化';
+  }
+
+  let prefix = '';
+  const action = String(row.action || '');
+  if (action.endsWith('.delete')) {
+    prefix = '删除前快照 · ';
+  } else if (detail.snapshot && action === 'resource.duplicate') {
+    const copied = (Array.isArray(detail.changes) ? detail.changes : []).find(
+      (entry) => entry?.field === 'copiedFrom'
+    );
+    prefix = copied?.to ? `复制自 ${String(copied.to).slice(0, 80)} · ` : '复制快照 · ';
+  } else if (detail.snapshot && (action.endsWith('.create') || action === 'auth.setup')) {
+    prefix = '创建快照 · ';
+  } else if (detail.snapshot) {
+    prefix = '操作快照 · ';
+  }
+
+  let text = `${prefix}${summary || '无字段变化'}`;
+  if (detail.truncated && !/等 \d+ 项|已截断/.test(text)) {
+    const omitted = Number(detail.omitted) || 0;
+    text += omitted > 0 ? ` · 等 ${omitted} 项` : ' · 已截断';
+  }
+  return compactAuditText(text, 60);
+}
+
+function auditDetailCell(row) {
+  const summary = auditSummaryText(row);
+  if (!summary) return '<span class="logs-muted">—</span>';
+  return `<div class="audit-summary"><span class="audit-summary-text">${escapeHtml(summary)}</span><span class="audit-summary-hint" aria-hidden="true">查看 ›</span></div>`;
+}
+
+function auditValueText(entry, value) {
+  if (entry.field === 'content.bytes') return formatBytes(value);
+  if (entry.type === 'bool') {
+    if (String(entry.field || '') === 'enabled' || String(entry.field || '').endsWith('.enabled')) {
+      return value ? '已启用' : '已停用';
+    }
+    return value ? '是' : '否';
+  }
+  if (entry.type === 'url') return String(value);
+  if (entry.type === 'enum') return String(auditEnumLabel(entry.field, value));
+  if (entry.field === 'events') return NOTIFY_EVENT_LABELS[value] || String(value);
+  return String(value);
+}
+
+function auditEmptyValue() {
+  return '—';
+}
+
+function auditValueInner(entry, value) {
+  if (Array.isArray(value)) {
+    return auditChips(
+      value.map((item) => (entry.field === 'events' ? NOTIFY_EVENT_LABELS[item] || item : item))
+    );
+  }
+  if (value === undefined || value === null) return auditEmptyValue();
+  if (value === '') return '（空）';
+  return escapeHtml(auditValueText(entry, value));
+}
+
+function auditValueCell(entry, side, value) {
+  const label = side === 'old' ? '旧值' : side === 'new' ? '新值' : side === 'before' ? '删除前' : '创建时';
+  const className = `${
+    side === 'old' || side === 'before'
+      ? ' audit-value-old'
+      : side === 'new'
+        ? ' audit-value-new'
+        : ''
+  }${entry.type === 'url' ? ' audit-mono' : ''}`;
+  return `<div class="audit-change-cell"><span class="audit-change-label">${label}</span><div class="audit-change-value${className}">${auditValueInner(entry, value)}</div></div>`;
+}
+
+function auditChips(values, kind = '') {
+  const list = (Array.isArray(values) ? values : []).filter(
+    (value) => ['string', 'number', 'boolean'].includes(typeof value)
+  );
+  if (!list.length) return '（空）';
+  const className = kind === 'add' ? 'audit-chip add' : kind === 'remove' ? 'audit-chip remove' : 'audit-chip';
+  const render = (value, index) =>
+    `<span class="${className}">${kind === 'add' ? '+' : kind === 'remove' ? '−' : ''}${escapeHtml(String(value))}</span>`;
+  const visible = list.slice(0, 6);
+  const rest = list.slice(6);
+  return `<div class="audit-chips">${visible
+    .map(render)
+    .join('')}${
+    rest.length
+      ? `<details class="audit-more"><summary tabindex="0">展开其余 ${rest.length} 项</summary>${rest
+          .map(render)
+          .join('')}</details>`
+      : ''
+  }</div>`;
+}
+
+function auditSecretText(entry) {
+  const status = AUDIT_SECRET_LABELS[entry.change] || '状态已记录';
+  if (entry.field === 'headerValue' || entry.field === 'bookSourceHeaders') {
+    if (entry.change === 'updated') return '请求头值已更新（不记录内容）';
+    if (entry.change === 'set') return '请求头值已设置';
+    if (entry.change === 'cleared') return '请求头值已清除';
+  }
+  return status;
+}
+
+function auditChangeHtml(entry, ctx = {}) {
+  if (!entry || typeof entry !== 'object') return '';
+  const label = FIELD_LABELS[entry.field] || entry.label || entry.field || '字段';
+  const field = String(entry.field || '');
+  const truncated = entry.truncated ? '<span class="audit-trunc-tag">已截断</span>' : '';
+  const head = `<div class="audit-change-head"><span class="audit-change-name">${escapeHtml(label)}</span><code class="audit-change-key">${escapeHtml(field)}</code>${truncated}</div>`;
+
+  if (entry.type === 'secret' || entry.secret) {
+    const status = auditSecretText(entry);
+    const tone = entry.change === 'cleared' ? ' data-change="cleared"' : entry.change === 'copied' ? ' data-change="copied"' : '';
+    return `<li class="audit-change">${head}<div class="audit-change-values audit-change-secret-values"><span class="audit-secret"${tone}>${escapeHtml(status)}</span></div></li>`;
+  }
+
+  if (entry.type === 'members') {
+    const from = Number.isFinite(Number(entry.from)) ? Number(entry.from) : 0;
+    const to = Number.isFinite(Number(entry.to)) ? Number(entry.to) : 0;
+    const parts = [
+      `<div class="audit-change-cell"><span class="audit-change-label">成员数</span><div class="audit-change-value">${from} → ${to}</div></div>`,
+    ];
+    if (Array.isArray(entry.added) && entry.added.length) {
+      parts.push(
+        `<div class="audit-change-cell audit-width-all"><span class="audit-change-label">新增</span>${auditChips(entry.added, 'add')}</div>`
+      );
+    }
+    if (Array.isArray(entry.removed) && entry.removed.length) {
+      parts.push(
+        `<div class="audit-change-cell audit-width-all"><span class="audit-change-label">移除</span>${auditChips(entry.removed, 'remove')}</div>`
+      );
+    }
+    return `<li class="audit-change">${head}<div class="audit-change-values audit-change-members">${parts.join('')}</div></li>`;
+  }
+
+  if (entry.type === 'length') {
+    return `<li class="audit-change">${head}<div class="audit-change-values">${auditValueCell(
+      entry,
+      'old',
+      Number.isFinite(Number(entry.from)) ? `${Number(entry.from)} 字` : '0 字'
+    )}<span class="audit-change-arrow" aria-hidden="true">→</span>${auditValueCell(
+      entry,
+      'new',
+      Number.isFinite(Number(entry.to)) ? `${Number(entry.to)} 字` : '0 字'
+    )}</div></li>`;
+  }
+
+  if (ctx.snapshotSide) {
+    const value = ctx.snapshotSide === 'before' ? entry.from : entry.to;
+    return `<li class="audit-change">${head}<div class="audit-change-values audit-change-snapshot">${auditValueCell(
+      entry,
+      ctx.snapshotSide,
+      value
+    )}</div></li>`;
+  }
+
+  return `<li class="audit-change">${head}<div class="audit-change-values">${auditValueCell(
+    entry,
+    'old',
+    entry.from
+  )}<span class="audit-change-arrow" aria-hidden="true">→</span>${auditValueCell(
+    entry,
+    'new',
+    entry.to
+  )}</div></li>`;
+}
+
+function auditContentHtml(content) {
+  if (!content || typeof content !== 'object') return '';
+  const rows = [];
+  const push = (label, value) => {
+    if (value === undefined || value === null || value === '') return;
+    rows.push(`<dt>${label}</dt><dd>${value}</dd>`);
+  };
+  if (Number.isFinite(Number(content.bytes))) {
+    push('大小', escapeHtml(formatBytes(content.bytes)));
+  }
+  if (Number.isFinite(Number(content.bytesDelta))) {
+    const delta = Number(content.bytesDelta);
+    const sign = delta > 0 ? '+' : delta < 0 ? '−' : '';
+    push('变化量', escapeHtml(`${sign}${formatBytes(Math.abs(delta))}`));
+  }
+  if (content.versionNo) {
+    push(
+      '版本',
+      escapeHtml(
+        content.previousVersionNo
+          ? `v${content.previousVersionNo} → v${content.versionNo}`
+          : `v${content.versionNo}`
+      )
+    );
+  }
+  if (content.hash) {
+    push(
+      '哈希',
+      `<code class="audit-mono">${escapeHtml(String(content.hash).slice(0, 12))}…</code>`
+    );
+  }
+  if (content.sourceHost) {
+    push('来源主机', `<code class="audit-mono">${escapeHtml(String(content.sourceHost))}</code>`);
+  }
+  if (Array.isArray(content.changedFields) && content.changedFields.length) {
+    push(
+      '变更字段',
+      escapeHtml(content.changedFields.map((field) => FIELD_LABELS[field] || field).join('、'))
+    );
+  }
+  const entryParts = [];
+  if (Number.isFinite(Number(content.added)) && Number(content.added) !== 0) {
+    entryParts.push(`新增 ${Number(content.added)}`);
+  }
+  if (Number.isFinite(Number(content.removed)) && Number(content.removed) !== 0) {
+    entryParts.push(`移除 ${Number(content.removed)}`);
+  }
+  if (Number.isFinite(Number(content.modified)) && Number(content.modified) !== 0) {
+    entryParts.push(`修改 ${Number(content.modified)}`);
+  }
+  if (entryParts.length) push('条目变化', escapeHtml(entryParts.join(' · ')));
+  if (!rows.length) return '';
+  const note = content.versionNo
+    ? '<p class="audit-note">完整内容差异请到资源版本历史查看。</p>'
+    : '<p class="audit-note">版本历史未生成，仅记录字节变化。</p>';
+  return `<section class="audit-section audit-content"><div class="audit-section-head"><h3>内容摘要</h3></div><dl class="log-detail-list audit-content-list">${rows.join('')}</dl>${note}${
+    content.truncated ? '<p class="audit-warn">内容摘要已截断。</p>' : ''
+  }</section>`;
+}
+
+function legacyDetailHtml(detail) {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+    return '<p class="audit-empty">—</p><p class="audit-note">这条日志没有可展示的详情。</p>';
+  }
+  const rows = [];
+  for (const [key, raw] of Object.entries(detail)) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (raw === false && key !== 'enabled') continue;
+    if (Array.isArray(raw) && !raw.length) continue;
+    let text;
+    try {
+      text = detailValueText(key, raw);
+    } catch {
+      text = '';
+    }
+    if (!text) continue;
+    rows.push(`<dt>${escapeHtml(DETAIL_LABELS[key] || key)}</dt><dd>${escapeHtml(text)}</dd>`);
+  }
+  if (!rows.length) {
+    return '<p class="audit-empty">—</p><p class="audit-note">这条日志没有可展示的详情。</p>';
+  }
+  return `<dl class="log-detail-list audit-legacy-list">${rows.join('')}</dl>`;
+}
+
+function auditSnapshotBadge(detail, action) {
+  if (!detail.snapshot) return '';
+  if (action.endsWith('.delete')) return '删除前快照';
+  if (action === 'resource.duplicate') return '复制快照';
+  if (action.endsWith('.create') || action === 'auth.setup') return '创建快照';
+  return '操作快照';
+}
+
+function auditDetailHtml(row) {
+  const detail = row?.detail;
+  const action = String(row?.action || '');
+  const basic = `
+    <dl class="log-detail-list audit-basic">
+      <dt>时间</dt><dd>${escapeHtml(formatDateTime(row.createdAt))}</dd>
+      <dt>操作</dt><dd>${escapeHtml(ACTION_LABELS[action] || action)} <code class="audit-action-key">${escapeHtml(action)}</code></dd>
+      <dt>对象</dt><dd>${escapeHtml(row.targetName || '—')}<small class="audit-muted"> · ${escapeHtml(KIND_LABELS[row.targetType] || row.targetType || '')}</small></dd>
+      <dt>账号</dt><dd>${escapeHtml(row.username || '—')}</dd>
+      <dt>来源 IP</dt><dd class="audit-mono">${escapeHtml(row.ip || '—')}</dd>
+      <dt>User-Agent</dt><dd class="audit-ua">${escapeHtml(row.userAgent || '—')}</dd>
+      <dt>日志 ID</dt><dd>#${Number(row.id) || 0}</dd>
+    </dl>`;
+
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail) || !structuredAuditDetail(detail)) {
+    return `${basic}<section class="audit-section"><div class="audit-section-head"><h3>操作详情</h3></div>${legacyDetailHtml(detail)}</section><p class="audit-sensitive-note">旧版日志只记录了摘要；新日志会展示字段级变更。</p>`;
+  }
+
+  const changes = Array.isArray(detail.changes) ? detail.changes : [];
+  const content = detail.content && typeof detail.content === 'object' ? detail.content : null;
+  const badge = auditSnapshotBadge(detail, action);
+  const snapshotSide = action.endsWith('.delete') ? 'before' : 'create';
+  const parts = [];
+  if (changes.length) {
+    const note = detail.snapshot
+      ? '<p class="audit-note">以下为操作时的安全字段快照，不是逐字段差异。</p>'
+      : '';
+    parts.push(
+      `<section class="audit-section"><div class="audit-section-head"><h3>字段变更</h3><span class="audit-count">${changes.length} 项</span>${
+        badge ? `<span class="audit-badge">${escapeHtml(badge)}</span>` : ''
+      }</div>${note}<ol class="audit-change-list">${changes
+        .map((entry) => auditChangeHtml(entry, { snapshotSide: detail.snapshot ? snapshotSide : '' }))
+        .join('')}</ol></section>`
+    );
+  }
+  if (content) parts.push(auditContentHtml(content));
+  if (!changes.length && !content) {
+    parts.push(`<p class="audit-empty">${icon('info', 14)} 本次操作没有字段级变化。</p>`);
+  }
+  if (
+    !detail.truncated &&
+    changes.length &&
+    ['resource.update', 'aggregate.update', 'subscription.update', 'notification.update'].includes(action)
+  ) {
+    parts.push('<p class="audit-note">未列出的敏感字段本次未发生变化。</p>');
+  }
+  if (detail.truncated) {
+    const omitted = Number(detail.omitted) || 0;
+    parts.push(
+      omitted > 0
+        ? `<p class="audit-warn">明细较长，已省略 ${omitted} 项。</p>`
+        : '<p class="audit-warn">部分字段值过长，已截断显示。</p>'
+    );
+  }
+  return `${basic}${parts.join('')}<p class="audit-sensitive-note">密钥、密码、完整 URL 和正文只记录状态，不显示原文。</p>`;
+}
+
+function openAuditDetail(row) {
+  mountModal({
+    title: '操作日志详情',
+    subtitle: `${ACTION_LABELS[row.action] || row.action} · ${formatDateTime(row.createdAt)}`,
+    bodyHtml: auditDetailHtml(row),
+    width: 640,
+    drawer: true,
+    trapFocus: true,
+    onMount: ({ overlay, bodyEl }) => {
+      overlay.classList.add('audit-drawer');
+      bodyEl.classList.add('audit-drawer-body');
+      bodyEl.setAttribute('tabindex', '0');
+      bodyEl.setAttribute('role', 'region');
+      bodyEl.setAttribute('aria-label', '操作变更明细，可使用方向键滚动');
+      bodyEl.setAttribute('data-autofocus', '');
+    },
+  });
+}
+
 function auditPanel(data) {
   const rows = data.items.length
     ? data.items
         .map((row) => {
-          const detail = detailText(row.detail);
           return `
-      <tr>
+      <tr class="audit-row" tabindex="0" data-audit-id="${Number(row.id) || 0}" aria-label="${escapeHtml(
+        `${ACTION_LABELS[row.action] || row.action || '操作'}，${row.targetName || '—'}，按 Enter 查看变更详情`
+      )}">
         <td class="logs-id" title="日志 ID">#${Number(row.id) || 0}</td>
         <td class="logs-time">${escapeHtml(formatDateTime(row.createdAt))}</td>
         <td data-label="操作"><span class="logs-action ${actionClass(row.action)}">${escapeHtml(ACTION_LABELS[row.action] || row.action)}</span></td>
@@ -1265,7 +1768,7 @@ function auditPanel(data) {
             <small>${escapeHtml(KIND_LABELS[row.targetType] || row.targetType || '')}</small>
           </div>
         </td>
-        <td class="logs-detail" data-label="详情">${detail ? escapeHtml(detail) : '<span class="logs-muted">—</span>'}</td>
+        <td class="logs-detail" data-label="详情">${auditDetailCell(row)}</td>
         <td class="logs-nowrap" data-label="账号">${escapeHtml(row.username || '—')}</td>
         <td class="logs-source-cell" data-label="来源">${sourceCell(row.ip, row.userAgent)}</td>
       </tr>`;
@@ -1284,7 +1787,7 @@ function auditPanel(data) {
         )}
         <label class="search logs-search">
           ${icon('search', 16)}
-          <input data-search="audit" type="search" placeholder="搜索操作、对象或账号"
+          <input data-search="audit" type="search" placeholder="搜索操作、对象、字段或账号"
             value="${escapeHtml(view.auditQ)}" aria-label="搜索操作日志">
         </label>
       </div>
@@ -1299,7 +1802,7 @@ function auditPanel(data) {
         </div>
         ${pagerHtml('audit', data)}
       </article>
-      <p class="logs-footnote">操作日志保留 ${365} 天，只记录配置变更、登录和密钥查看等动作，不保存密码、API Key 或订阅内容。</p>
+      <p class="logs-footnote">操作日志记录字段级变更的安全值；密码、密钥、完整 URL、请求头和正文不会保存。操作日志保留 365 天。</p>
     </section>`;
 }
 
@@ -1667,6 +2170,24 @@ export async function renderLogsPage(
   }, 320);
 
   page.addEventListener('click', (event) => {
+    // 点击操作日志行 → 字段级详情抽屉（1.27.0）。
+    const auditRow = event.target.closest('[data-audit-id]');
+    if (auditRow && view.tab === 'audit' && view.audit?.items) {
+      if (event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const selection = window.getSelection ? String(window.getSelection()) : '';
+      if (selection) return;
+      const id = Number(auditRow.dataset.auditId) || 0;
+      const row = view.audit.items.find((item) => Number(item.id) === id);
+      if (!row) {
+        toast('日志记录已刷新，请重试', 'error');
+        return;
+      }
+      auditRow.focus({ preventScroll: true });
+      openAuditDetail(row);
+      return;
+    }
+
     // 点击访问日志行 → 右侧详情抽屉（1.13.0）。
     const logRow = event.target.closest('[data-log-id]');
     if (logRow && view.access?.items) {
@@ -1758,6 +2279,22 @@ export async function renderLogsPage(
       }
       load();
     }
+  });
+
+  // 操作日志行键盘可达：Enter / Space 打开详情，焦点由 mountModal 关闭后恢复。
+  page.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const rowEl = event.target.closest?.('[data-audit-id]');
+    if (!rowEl || event.target !== rowEl || view.tab !== 'audit' || !view.audit?.items) return;
+    event.preventDefault();
+    const id = Number(rowEl.dataset.auditId) || 0;
+    const row = view.audit.items.find((item) => Number(item.id) === id);
+    if (!row) {
+      toast('日志记录已刷新，请重试', 'error');
+      return;
+    }
+    rowEl.focus({ preventScroll: true });
+    openAuditDetail(row);
   });
 
   page.addEventListener('change', (event) => {

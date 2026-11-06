@@ -561,6 +561,14 @@ export async function getSubscription(name) {
   };
 }
 
+/** 审计专用：订阅完整状态 + 本地启停状态；只在服务端内存中使用。 */
+export async function getSubscriptionAuditSnapshot(name) {
+  const key = readName(name, '订阅名称');
+  const subscription = await getSubscription(key);
+  const states = listSubscriptionStates();
+  return { ...subscription, enabled: states.get(key) !== false };
+}
+
 export async function createSubscription(input) {
   const body = normalizeSubscriptionInput(input, { create: true });
   const accessChange = readAccessTokenChange(input);

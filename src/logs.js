@@ -57,11 +57,26 @@ function truncate(value, max) {
 
 function safeDetail(detail) {
   if (!detail || typeof detail !== 'object') return '{}';
+  let json;
   try {
-    return truncate(JSON.stringify(detail), 8000);
+    json = JSON.stringify(detail);
   } catch {
     return '{}';
   }
+  if (!json) return '{}';
+  if (json.length <= 8000) return json;
+  /*
+   * 旧逻辑直接 slice JSON 字符串，会写出无法解析的半截 JSON。
+   * 这里降级为合法对象；新明细在 audit-detail 中已按语义裁剪到预算内，
+   * 走到这里的只会是异常的超大旧式 detail。
+   */
+  return JSON.stringify({
+    v: 1,
+    summary: '明细过长，已省略',
+    changes: [],
+    truncated: true,
+    omitted: 1,
+  });
 }
 
 function parseDetail(value) {
@@ -416,6 +431,30 @@ const AI_FAIL_EXPR = `(status >= 500 OR status = 429
       OR (status IN (400, 422) AND json_valid(detail) AND json_extract(detail, '$.error') IS NOT NULL)
       OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
 
+/*
+ * 按请求计费的「计费请求数」口径（1.27.0）：只计成功完成的推理 POST 请求。
+ * - 必须是 POST，2xx，路径为四个推理端点之一；
+ * - 排除 count_tokens（免费计数接口）；
+ * - 排除 detail.stream_error=1 的流式中途错误（状态码仍是 2xx）；
+ * - 4xx/5xx、499、status=0、GET 信息/模型接口、OPTIONS/HEAD 自然被排除；
+ * - access_logs 不新增列，aiTotals 与 aiChannels 复用这一条表达式，避免口径漂移。
+ * detail 为 TEXT NOT NULL DEFAULT '{}'，json_valid 守卫历史脏值。
+ */
+const AI_BILLABLE_REQUESTS_EXPR = `COALESCE(SUM(CASE
+  WHEN method = 'POST'
+   AND status >= 200 AND status < 300
+   AND (
+        path LIKE '%/v1/messages'
+     OR path LIKE '%/v1/chat/completions'
+     OR path LIKE '%/v1/responses'
+     OR path LIKE '%/v1/responses/compact'
+   )
+   AND path NOT LIKE '%/count\\_tokens' ESCAPE '\\'
+   AND COALESCE(CASE WHEN json_valid(detail)
+                     THEN json_extract(detail, '$.stream_error') END, 0) = 0
+  THEN 1 ELSE 0
+END), 0)`;
+
 export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzMinutes = 0 } = {}) {
   // 查询前先落库，保证刚完成的请求在统计里立即可见。
   flushAccessLogs();
@@ -544,7 +583,8 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
          COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests,
          COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
          COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
-         COALESCE(SUM(CASE WHEN path LIKE '%/count\\_tokens' ESCAPE '\\' THEN 1 ELSE 0 END), 0) AS count_requests
+         COALESCE(SUM(CASE WHEN path LIKE '%/count\\_tokens' ESCAPE '\\' THEN 1 ELSE 0 END), 0) AS count_requests,
+         ${AI_BILLABLE_REQUESTS_EXPR} AS billable_requests
        FROM access_logs
        WHERE created_at >= ? AND kind = 'ai'`
     )
@@ -603,7 +643,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
                 END AS channel_key,
                 COALESCE(json_extract(detail, '$.upstream_resource'), '') AS hist_name,
                 COALESCE(json_extract(detail, '$.modelName'), '') AS hist_model_name,
-                path, input_tokens, output_tokens, status, first_byte_ms, is_stream, detail
+                method, path, input_tokens, output_tokens, status, first_byte_ms, is_stream, detail
            FROM access_logs
           WHERE created_at >= ? AND kind = 'ai'
        )
@@ -624,7 +664,8 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
               COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
               COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
-              COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests
+              COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests,
+              ${AI_BILLABLE_REQUESTS_EXPR} AS billable_requests
          FROM ai
         GROUP BY channel_key, model`
     )
@@ -633,7 +674,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     .prepare(
       `SELECT id, slug, name,
               ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read,
-              ai_multiplier, ai_pricing_configured
+              ai_price_request, ai_multiplier, ai_pricing_configured
          FROM resources WHERE kind = 'ai_model'`
     )
     .all();
@@ -656,6 +697,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         output: Number(row.ai_price_output) || 0,
         cacheWrite: Number(row.ai_price_cache_write) || 0,
         cacheRead: Number(row.ai_price_cache_read) || 0,
+        request: Number(row.ai_price_request) || 0,
         multiplier: Number(row.ai_multiplier) || 0,
       },
     ])
@@ -703,6 +745,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         cacheReadTokens: 0,
         errors: 0,
         streamRequests: 0,
+        billableRequests: 0,
         latencySamples: 0,
         latencyTotal: 0,
       };
@@ -715,6 +758,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     group.cacheReadTokens += Number(row.cache_read_tokens) || 0;
     group.errors += Number(row.errors) || 0;
     group.streamRequests += Number(row.stream_requests) || 0;
+    group.billableRequests += Number(row.billable_requests) || 0;
     const samples = Number(row.latency_samples) || 0;
     group.latencySamples += samples;
     group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
@@ -724,23 +768,28 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       const pricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
       const pricingConfigured = Boolean(pricing?.configured);
       /*
-       * 预估费用 =（输入×输入价 + 输出×输出价 + 缓存写×缓存写价 +
-       * 缓存读×缓存读价）/ 1,000,000 × 倍率。服务端保留未舍入值，
-       * 便于前端区分免费 ¥0.00 与小额 <¥0.01。
+       * 预估费用 =（token 费用 + 计费请求数 × 每次请求价格）× 倍率。
+       * token 费用 =（输入×输入价 + 输出×输出价 + 缓存写×缓存写价 +
+       * 缓存读×缓存读价）/ 1,000,000；倍率只乘一次，作用于两项合计。
+       * 服务端保留未舍入值，便于前端区分免费 ¥0.00 与小额 <¥0.01。
        */
       const estimatedCost = pricingConfigured
         ? (
-            group.inputTokens * pricing.input +
-            group.outputTokens * pricing.output +
-            group.cacheWriteTokens * pricing.cacheWrite +
-            group.cacheReadTokens * pricing.cacheRead
-          ) / 1_000_000 * pricing.multiplier
+            (
+              group.inputTokens * pricing.input +
+              group.outputTokens * pricing.output +
+              group.cacheWriteTokens * pricing.cacheWrite +
+              group.cacheReadTokens * pricing.cacheRead
+            ) / 1_000_000 +
+            group.billableRequests * pricing.request
+          ) * pricing.multiplier
         : null;
       return {
         channelKey: group.channelKey,
         channel: group.channel,
         model: group.model,
         requests: group.requests,
+        billableRequests: group.billableRequests,
         inputTokens: group.inputTokens,
         outputTokens: group.outputTokens,
         errors: group.errors,
@@ -808,6 +857,8 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
   const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
   const ai = {
     requests: aiRequests,
+    /* 计费请求数：成功完成的推理 POST，口径见 AI_BILLABLE_REQUESTS_EXPR。 */
+    billableRequests: Number(aiTotals?.billable_requests) || 0,
     countRequests: Number(aiTotals?.count_requests) || 0,
     errors: Number(aiTotals?.errors) || 0,
     tokens: {

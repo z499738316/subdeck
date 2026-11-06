@@ -138,7 +138,7 @@ const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助�
 
 ## AI 网关
 - 用户问某个 AI 模型是否可用：test_ai_model，它会对端点发起真实测试请求。只报告是否通过、延迟和错误摘要，不读取或输出 API Key。
-- 用户问网关、端点类型、鉴权、thinking、随机/轮询/故障转移时，先用 get_aggregate 和 get_app_help 了解现状再回答；不要修改模型资源。
+- 用户问网关、端点类型、鉴权、thinking、权重/首个生效/故障转移时，先用 get_aggregate 和 get_app_help 了解现状再回答；不要修改模型资源。
 
 ## 访问日志
 - 用户问“最近有没有报错/访问情况/用量”：get_recent_issues，按 24h/7d/30d 和类型聚合。

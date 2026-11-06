@@ -22,6 +22,7 @@ export const NOTIFICATION_EVENTS = [
   'source_sync_failed',
   'subscription_threshold',
   'book_source_check_failed',
+  'ai_gateway_error_burst',
 ];
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
@@ -47,6 +48,7 @@ const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
   book_source_check_failed: '书源大面积失效',
+  ai_gateway_error_burst: 'AI 网关批量报错',
   test: '测试',
 };
 
@@ -200,6 +202,41 @@ export function getChannel(id) {
 
 function getChannelRow(id) {
   return db.prepare('SELECT * FROM notification_channels WHERE id = ?').get(Number(id)) || null;
+}
+
+/**
+ * 审计专用状态：安全展示值 + 仅用于比较的原始秘密字段。
+ * 调用方只能把 mask/状态交给 audit-detail；targetRaw/tokenRaw 等绝不可序列化。
+ */
+export function channelAuditState(idOrRow) {
+  const row = idOrRow && typeof idOrRow === 'object' ? idOrRow : getChannelRow(idOrRow);
+  if (!row) return null;
+  const config = parseConfig(row);
+  const type = String(row.type || '');
+  const headerName =
+    config && type === 'webhook' ? String(config.headerName || '').trim() : '';
+  return {
+    id: Number(row.id),
+    name: String(row.name || ''),
+    type,
+    enabled: Boolean(row.enabled),
+    events: parseEvents(row.events),
+    allowPrivate: Boolean(row.allow_private),
+    configAvailable: Boolean(config),
+    targetMask: config ? fixedTarget(type) || maskChannelTarget(config) : '',
+    targetRaw: config && typeof config.url === 'string' ? config.url : '',
+    headerName,
+    headerValueRaw:
+      config && type === 'webhook' && typeof config.headerValue === 'string'
+        ? config.headerValue
+        : '',
+    tokenRaw:
+      config && type === 'pushplus' && typeof config.token === 'string' ? config.token : '',
+    signingSecretRaw:
+      config && type === 'webhook' && typeof config.signingSecret === 'string'
+        ? config.signingSecret
+        : '',
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -605,7 +642,7 @@ export function listDeliveries({ limit = 100 } = {}) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 事件级 24 小时限频（来源同步失败 / 订阅阈值）                       */
+/* 事件级限频（旧事件默认 24 小时；AI 网关批量报错显式 30 分钟）      */
 /* ------------------------------------------------------------------ */
 
 function readEventState(eventType, eventKey) {
