@@ -10,6 +10,17 @@
  *   由统计/试算层提示，不阻断查询。
  */
 import { getSetting, setSetting } from './db.js';
+import {
+  HOLIDAY_BACKUP_HOST,
+  HOLIDAY_BACKUP_SOURCE,
+  HOLIDAY_PRIMARY_HOSTS,
+  HOLIDAY_PRIMARY_SOURCE,
+  getHolidayCacheVersion,
+  holidayWindowYears,
+  listHolidayFetchStates,
+  readHolidayCacheSnapshot,
+  readHolidayRemoteConfig,
+} from './holiday-fetch.js';
 
 export const BUILTIN_HOLIDAY_VERSION = 'builtin-2026-2027.1';
 export const BUILTIN_HOLIDAY_SOURCE = '国务院办公厅';
@@ -382,14 +393,60 @@ export function readHolidayOverrides() {
 }
 
 /**
- * 合并内置表与覆盖表。覆盖年份整体替换内置年份。
- * calendar: { years: Map<number,{holidays:Set,workdays:Set}>, overrides, warnings }
+ * 把远程缓存行还原为集合。缓存数据可能来自旧版本或被外部修改，任何非法
+ * 日期、年份错位、放假/补班交叉都视为整行无效，回退内置，不猜测。
  */
-export function loadHolidayCalendar() {
+function cacheRowSets(row) {
+  if (!row || !Array.isArray(row.holidays) || !Array.isArray(row.workdays)) {
+    return { ok: false };
+  }
+  const holidays = new Set();
+  const workdays = new Set();
+  for (const dateText of row.holidays) {
+    const date = dateFromString(dateText);
+    if (!date || date.year !== Number(row.year)) return { ok: false };
+    holidays.add(dateText);
+  }
+  for (const dateText of row.workdays) {
+    const date = dateFromString(dateText);
+    if (!date || date.year !== Number(row.year)) return { ok: false };
+    if (holidays.has(dateText)) return { ok: false };
+    workdays.add(dateText);
+  }
+  if (holidays.size > HOLIDAY_MAX_DATES_PER_KIND || workdays.size > HOLIDAY_MAX_DATES_PER_KIND) {
+    return { ok: false };
+  }
+  return { ok: true, holidays, workdays };
+}
+
+function buildHolidayCalendar(now = Date.now()) {
   const stored = readHolidayOverrides();
+  const snapshot = readHolidayCacheSnapshot({ now });
   const years = new Map();
+  const sources = new Map();
   for (const [year, sets] of BUILTIN_SETS) {
     years.set(year, { holidays: new Set(sets.holidays), workdays: new Set(sets.workdays) });
+    sources.set(year, 'builtin');
+  }
+  const warnings = [...stored.warnings];
+  const remoteYears = new Map();
+  for (const [year, row] of snapshot.rows) {
+    remoteYears.set(year, row);
+    if (snapshot.conflictYears.has(year)) {
+      warnings.push(`${year} 年远程节假日存在跨年冲突，已回退内置表`);
+      continue;
+    }
+    const sets = cacheRowSets(row);
+    if (!sets.ok) {
+      warnings.push(`${year} 年远程缓存数据无效，已回退内置表`);
+      continue;
+    }
+    // 远程按年整体替换内置；fresh/stale 都优先于内置（stale 是上次成功数据）。
+    years.set(year, { holidays: sets.holidays, workdays: sets.workdays });
+    sources.set(year, 'remote');
+    if (row.status === 'stale') {
+      warnings.push(`${year} 年远程缓存已过期，仍使用上次成功数据`);
+    }
   }
   if (stored.value) {
     for (const [yearText, value] of Object.entries(stored.value.years)) {
@@ -397,13 +454,46 @@ export function loadHolidayCalendar() {
         holidays: new Set(value.holidays),
         workdays: new Set(value.workdays),
       });
+      sources.set(Number(yearText), 'manual');
     }
   }
   return {
     years,
     overrides: stored.value,
-    warnings: stored.warnings,
+    warnings: [...new Set(warnings)],
+    sources,
+    remoteYears,
+    conflictYears: snapshot.conflictYears,
+    remoteSnapshot: snapshot,
+    now,
   };
+}
+
+let calendarMemo = null;
+let calendarMemoKey = '';
+let calendarLocalVersion = 0;
+
+/** 手动覆盖保存/清除后递增本地版本；远程写缓存由 holiday-fetch 递增。 */
+function invalidateLocalCalendar() {
+  calendarLocalVersion += 1;
+}
+
+/** 测试与内部使用：强制下次重建（不影响数据）。 */
+export function invalidateHolidayCalendarCache() {
+  invalidateLocalCalendar();
+}
+
+/**
+ * 构建求值快照。优先级：手动覆盖 → 远程缓存（fresh/stale）→ 内置 →
+ * 工作日回退由 resolveHolidayDay 处理。只读本地 DB，绝不发起网络请求。
+ * 同版本内复用对象；任何缓存/覆盖变更都会递增版本触发重建。
+ */
+export function loadHolidayCalendar() {
+  const key = `${getHolidayCacheVersion()}:${calendarLocalVersion}`;
+  if (calendarMemo && calendarMemoKey === key) return calendarMemo;
+  calendarMemo = buildHolidayCalendar();
+  calendarMemoKey = key;
+  return calendarMemo;
 }
 
 /**
@@ -445,14 +535,255 @@ function prettyJson(value) {
   return value ? JSON.stringify(value, null, 2) : '';
 }
 
-/** 设置页/管理接口使用的完整日历描述；不含任何密钥。 */
-export function describeHolidayCalendar() {
+function toTime(value) {
+  const at = Date.parse(String(value || ''));
+  return Number.isFinite(at) ? at : 0;
+}
+
+function latestStateForYear(states, year) {
+  const rows = states.filter((row) => Number(row.year) === Number(year));
+  if (!rows.length) return null;
+  return rows.sort((a, b) => toTime(b.lastAttemptAt) - toTime(a.lastAttemptAt))[0];
+}
+
+function latestErrorForYear(states, year) {
+  const rows = states
+    .filter(
+      (row) =>
+        Number(row.year) === Number(year) &&
+        row.lastErrorAt &&
+        row.lastErrorCode &&
+        row.lastErrorCode !== 'not_published'
+    )
+    .sort((a, b) => toTime(b.lastErrorAt) - toTime(a.lastErrorAt));
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    code: row.lastErrorCode,
+    host: row.lastErrorHost || '',
+    httpStatus: Number(row.lastHttpStatus) || 0,
+    at: row.lastErrorAt || '',
+    source: row.source,
+  };
+}
+
+function sourceLabel(source, remoteSource) {
+  if (source === 'manual') return '手动覆盖';
+  if (source === 'remote') {
+    return remoteSource === HOLIDAY_BACKUP_SOURCE ? '远程 timor' : '远程 holiday-cn';
+  }
+  if (source === 'builtin') return '内置';
+  return '工作日回退';
+}
+
+function yearFetchStatus(calendar, year, state, config) {
+  if (calendar.sources.get(year) === 'manual') return 'manual';
+  if (!config.enabled) return calendar.years.has(year) ? 'builtin' : 'weekday';
+  if (calendar.conflictYears.has(year)) return 'conflict';
+  if (calendar.sources.get(year) === 'remote') {
+    const row = calendar.remoteYears.get(year);
+    return row?.status === 'stale' ? 'stale' : 'fresh';
+  }
+  if (state?.lastErrorCode === 'not_published') return 'not_published';
+  if (
+    state?.lastErrorCode &&
+    state.lastErrorCode !== 'not_published' &&
+    toTime(state.lastErrorAt) > 0
+  ) {
+    return 'error';
+  }
+  return calendar.years.has(year) ? 'builtin' : 'weekday';
+}
+
+function describeRemoteBlock(calendar, states, config, now) {
+  const windowYears = holidayWindowYears(now);
+  const builtinYears = BUILTIN_HOLIDAY_YEARS;
+  const overrideYears = calendar.overrides
+    ? Object.keys(calendar.overrides.years).map(Number)
+    : [];
+  const years = [
+    ...new Set([
+      ...builtinYears,
+      ...overrideYears,
+      ...calendar.remoteSnapshot.rawRows.keys(),
+      ...states.map((row) => Number(row.year)),
+      ...windowYears,
+    ]),
+  ]
+    .filter((year) => Number.isInteger(year) && year >= MIN_YEAR && year <= MAX_YEAR)
+    .sort((a, b) => a - b);
+
+  const yearRows = years.map((year) => {
+    const source = calendar.sources.get(year) || (calendar.years.has(year) ? 'builtin' : 'none');
+    const row = calendar.remoteSnapshot.rawRows.get(year) || calendar.remoteYears.get(year) || null;
+    const state = latestStateForYear(states, year);
+    const lastError = latestErrorForYear(states, year);
+    const sets = calendar.years.get(year);
+    const status = yearFetchStatus(calendar, year, state, config);
+    const freshBase = Math.max(
+      Date.parse(row?.fetchedAt || '') || 0,
+      Date.parse(row?.checkedAt || '') || 0
+    );
+    const remoteStatus =
+      row && row.status === 'conflict'
+        ? 'conflict'
+        : row
+          ? freshBase > 0 && now - freshBase <= config.refreshHours * 3600_000
+            ? 'fresh'
+            : 'stale'
+          : '';
+    const warnings = [];
+    if (row?.status === 'conflict') {
+      warnings.push('远程数据跨年冲突，已回退内置表');
+    }
+    if (row?.status === 'stale' && source !== 'manual') {
+      warnings.push('使用上次成功缓存，等待刷新');
+    }
+    if (calendar.overrides?.years?.[String(year)] && row) {
+      warnings.push('远程缓存已保留，但被手动覆盖');
+    }
+    return {
+      year,
+      source,
+      sourceLabel: sourceLabel(source, row?.source),
+      status,
+      remoteStatus,
+      remoteSource: row?.source || '',
+      remoteActive: config.enabled && Boolean(row) && row.status !== 'conflict',
+      remoteCovered: Boolean(calendar.overrides?.years?.[String(year)] && row),
+      fetchedAt: row?.fetchedAt || '',
+      checkedAt: row?.checkedAt || '',
+      holidays: sets ? sets.holidays.size : 0,
+      workdays: sets ? sets.workdays.size : 0,
+      entries: row?.entries || 0,
+      payloadBytes: row?.payloadBytes || 0,
+      lastError,
+      lastAttemptAt: state?.lastAttemptAt || '',
+      nextRetryAt: state?.nextRetryAt || '',
+      warnings,
+    };
+  });
+
+  const sourceStates = [HOLIDAY_PRIMARY_SOURCE, HOLIDAY_BACKUP_SOURCE].map((source) => {
+    const rows = states.filter((row) => row.source === source);
+    const latest = rows.sort(
+      (a, b) => toTime(b.lastAttemptAt) - toTime(a.lastAttemptAt)
+    )[0];
+    const lastErrorRow = rows
+      .filter(
+        (row) =>
+          row.lastErrorAt &&
+          row.lastErrorCode &&
+          row.lastErrorCode !== 'not_published'
+      )
+      .sort((a, b) => toTime(b.lastErrorAt) - toTime(a.lastErrorAt))[0];
+    const nextRetry = rows
+      .map((row) => toTime(row.nextRetryAt))
+      .filter(Boolean)
+      .sort((a, b) => a - b)[0];
+    return {
+      source,
+      label: source === HOLIDAY_PRIMARY_SOURCE ? 'holiday-cn' : 'timor.tech',
+      hosts: source === HOLIDAY_PRIMARY_SOURCE ? HOLIDAY_PRIMARY_HOSTS : [HOLIDAY_BACKUP_HOST],
+      lastAttempt: latest?.lastAttemptAt || '',
+      lastSuccess: latest?.lastSuccessAt || '',
+      lastError: lastErrorRow
+        ? {
+            code: lastErrorRow.lastErrorCode,
+            host: lastErrorRow.lastErrorHost || '',
+            httpStatus: Number(lastErrorRow.lastHttpStatus) || 0,
+            at: lastErrorRow.lastErrorAt || '',
+            year: Number(lastErrorRow.year),
+          }
+        : null,
+      nextRetryAt: nextRetry ? new Date(nextRetry).toISOString() : '',
+      consecutiveFailures: latest ? Number(latest.consecutiveFailures) || 0 : 0,
+    };
+  });
+
+  const lastAttempt = states
+    .map((row) => toTime(row.lastAttemptAt))
+    .filter(Boolean)
+    .sort((a, b) => b - a)[0];
+  const lastErrorState = states
+    .filter(
+      (row) =>
+        row.lastErrorAt &&
+        row.lastErrorCode &&
+        row.lastErrorCode !== 'not_published'
+    )
+    .sort((a, b) => toTime(b.lastErrorAt) - toTime(a.lastErrorAt))[0];
+
+  const nextCandidates = [];
+  if (config.enabled) {
+    for (const year of windowYears) {
+      const row = calendar.remoteSnapshot.rawRows.get(year);
+      const freshBase = row
+        ? Math.max(toTime(row.fetchedAt), toTime(row.checkedAt))
+        : 0;
+      if (row && row.status !== 'conflict' && freshBase) {
+        nextCandidates.push(freshBase + config.refreshHours * 3600_000);
+      }
+      const state = latestStateForYear(states, year);
+      if (state?.nextRetryAt && toTime(state.nextRetryAt)) {
+        nextCandidates.push(toTime(state.nextRetryAt));
+      }
+    }
+    if (!nextCandidates.length) nextCandidates.push(now);
+  }
+  const nextRefreshAt = nextCandidates.length
+    ? new Date(Math.min(...nextCandidates)).toISOString()
+    : '';
+
+  return {
+    enabled: config.enabled,
+    refreshHours: config.refreshHours,
+    lastManualRefreshAt: config.lastManualRefreshAt,
+    primary: {
+      source: HOLIDAY_PRIMARY_SOURCE,
+      label: 'holiday-cn',
+      description: 'jsDelivr → GitHub raw',
+      hosts: HOLIDAY_PRIMARY_HOSTS,
+    },
+    backup: {
+      source: HOLIDAY_BACKUP_SOURCE,
+      label: 'timor.tech',
+      description: '仅主源失败时调用',
+      hosts: [HOLIDAY_BACKUP_HOST],
+    },
+    windowYears,
+    years: yearRows,
+    effectiveYears: yearRows
+      .filter((row) => ['manual', 'remote', 'builtin'].includes(row.source))
+      .map((row) => row.year),
+    conflictYears: [...calendar.conflictYears].sort((a, b) => a - b),
+    lastAttempt: lastAttempt ? new Date(lastAttempt).toISOString() : '',
+    lastError: lastErrorState
+      ? {
+          code: lastErrorState.lastErrorCode,
+          host: lastErrorState.lastErrorHost || '',
+          httpStatus: Number(lastErrorState.lastHttpStatus) || 0,
+          at: lastErrorState.lastErrorAt || '',
+          source: lastErrorState.source,
+          year: Number(lastErrorState.year),
+        }
+      : null,
+    nextRefreshAt,
+    sourceStates,
+  };
+}
+
+/** 设置页/管理接口使用的完整日历描述；不含任何密钥或响应原文。 */
+export function describeHolidayCalendar({ now = Date.now() } = {}) {
   const stored = readHolidayOverrides();
+  const calendar = buildHolidayCalendar(now);
   const overrideYears = stored.value
     ? Object.keys(stored.value.years)
         .map(Number)
         .sort((a, b) => a - b)
     : [];
+  const config = readHolidayRemoteConfig();
+  const states = listHolidayFetchStates();
   return {
     builtin: {
       version: BUILTIN_HOLIDAY_VERSION,
@@ -468,8 +799,9 @@ export function describeHolidayCalendar() {
           yearsText: yearRangeText(overrideYears),
         }
       : null,
+    remote: describeRemoteBlock(calendar, states, config, now),
     json: stored.raw,
-    warnings: stored.warnings,
+    warnings: calendar.warnings,
   };
 }
 
@@ -478,16 +810,19 @@ export function saveHolidayOverrides(rawText) {
   const text = String(rawText == null ? '' : rawText).trim();
   if (!text) {
     setSetting(HOLIDAY_OVERRIDES_SETTING, '');
+    invalidateLocalCalendar();
     return { ok: true, ...describeHolidayCalendar() };
   }
   const result = validateHolidayOverrides(text);
   if (!result.ok) return { ok: false, errors: result.errors, warnings: result.warnings };
   const canonical = JSON.stringify(result.value, null, 2);
   setSetting(HOLIDAY_OVERRIDES_SETTING, canonical);
+  invalidateLocalCalendar();
   return { ok: true, ...describeHolidayCalendar(), warnings: result.warnings };
 }
 
 export function resetHolidayOverrides() {
   setSetting(HOLIDAY_OVERRIDES_SETTING, '');
+  invalidateLocalCalendar();
   return describeHolidayCalendar();
 }

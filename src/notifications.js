@@ -17,17 +17,25 @@ import { assertSafeUrl } from './tvbox.js';
  * - 接口/页面只返回掩码，日志与通知正文不含完整 URL/token。
  */
 
-export const NOTIFICATION_TYPES = ['feishu', 'pushplus', 'webhook'];
+export const NOTIFICATION_TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify'];
 export const NOTIFICATION_EVENTS = [
   'source_sync_failed',
   'subscription_threshold',
   'book_source_check_failed',
   'ai_gateway_error_burst',
+  'tvbox_check_failed',
+  'ai_budget_alert',
 ];
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
 export const FEISHU_WEBHOOK_PREFIX = 'https://open.feishu.cn/open-apis/bot/v2/hook/';
 export const PUSHPLUS_ENDPOINT = 'https://www.pushplus.plus/send';
+export const NTFY_DEFAULT_SERVER = 'https://ntfy.sh';
+export const BARK_DEFAULT_SERVER = 'https://api.day.app';
+const NTFY_OFFICIAL_HOST = 'ntfy.sh';
+const BARK_OFFICIAL_HOST = 'api.day.app';
+const BARK_LEVELS = ['active', 'timeSensitive', 'passive'];
+const NEW_CHANNEL_TYPES = new Set(['ntfy', 'bark', 'gotify']);
 
 const QUEUE_LIMIT = 200;
 const REDIRECT_LIMIT = 5;
@@ -49,6 +57,8 @@ const EVENT_LABELS = {
   subscription_threshold: '订阅阈值',
   book_source_check_failed: '书源大面积失效',
   ai_gateway_error_burst: 'AI 网关批量报错',
+  tvbox_check_failed: 'TVBox 体检失败',
+  ai_budget_alert: 'AI 预算告警',
   test: '测试',
 };
 
@@ -56,6 +66,9 @@ const TYPE_LABELS = {
   feishu: '飞书群机器人',
   pushplus: 'PushPlus',
   webhook: 'Webhook',
+  ntfy: 'ntfy',
+  bark: 'Bark',
+  gotify: 'Gotify',
 };
 
 // 单元测试可以压缩重试间隔；生产固定 1s / 4s。
@@ -117,6 +130,22 @@ function urlOrigin(value) {
   }
 }
 
+function urlHostname(value) {
+  try {
+    return new URL(String(value || '')).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** 官方 host 不允许访问内网，忽略历史 allow_private 与本次输入。 */
+export function isOfficialChannelHost(type, value) {
+  const host = urlHostname(value);
+  if (type === 'ntfy') return host === NTFY_OFFICIAL_HOST;
+  if (type === 'bark') return host === BARK_OFFICIAL_HOST;
+  return false;
+}
+
 /** 只显示协议 + host，路径/query 与密钥一律 ****。 */
 export function maskChannelTarget(config) {
   const origin = urlOrigin(config?.url);
@@ -124,9 +153,15 @@ export function maskChannelTarget(config) {
 }
 
 /** 固定官方 host 的渠道使用固定掩码，不依赖保存的完整 URL。 */
-function fixedTarget(type) {
+function fixedTarget(type, config) {
   if (type === 'feishu') return 'https://open.feishu.cn/****';
   if (type === 'pushplus') return 'https://www.pushplus.plus/****';
+  if (type === 'ntfy' && isOfficialChannelHost('ntfy', config?.url)) {
+    return 'https://ntfy.sh/****';
+  }
+  if (type === 'bark' && isOfficialChannelHost('bark', config?.url)) {
+    return 'https://api.day.app/****';
+  }
   return '';
 }
 
@@ -135,7 +170,15 @@ function hasSecret(type, config) {
   if (type === 'feishu') return Boolean(config.url);
   if (type === 'pushplus') return Boolean(config.token);
   if (type === 'webhook') return Boolean(config.headerValue);
+  if (type === 'ntfy') return Boolean(config.token);
+  if (type === 'bark') return Boolean(config.key);
+  if (type === 'gotify') return Boolean(config.token);
   return false;
+}
+
+function channelAllowPrivate(type, stored, config) {
+  if (isOfficialChannelHost(type, config?.url)) return false;
+  return Boolean(stored);
 }
 
 export function isSupportedType(type) {
@@ -155,6 +198,25 @@ export function publicChannel(row) {
       hasSigningSecret: Boolean(config.signingSecret),
       hasHeaderValue: Boolean(config.headerValue),
     };
+  } else if (config && row.type === 'ntfy') {
+    const priority = Number(config.priority);
+    meta = {
+      priority: Number.isInteger(priority) && priority >= 1 && priority <= 5 ? priority : 3,
+      tags: Array.isArray(config.tags)
+        ? config.tags.slice(0, 10).map((tag) => String(tag).slice(0, 32))
+        : [],
+    };
+  } else if (config && row.type === 'bark') {
+    meta = {
+      group: String(config.group || '').slice(0, 64),
+      sound: String(config.sound || '').slice(0, 64),
+      level: BARK_LEVELS.includes(config.level) ? config.level : 'active',
+    };
+  } else if (config && row.type === 'gotify') {
+    const priority = Number(config.priority);
+    meta = {
+      priority: Number.isInteger(priority) && priority >= 0 && priority <= 10 ? priority : 5,
+    };
   }
   return {
     id: Number(row.id),
@@ -165,10 +227,10 @@ export function publicChannel(row) {
     sendable: !legacy && configAvailable,
     enabled: legacy ? false : Boolean(row.enabled),
     events,
-    allowPrivate: legacy ? false : Boolean(row.allow_private),
+    allowPrivate: legacy ? false : channelAllowPrivate(row.type, row.allow_private, config),
     configAvailable,
     maskedTarget: config
-      ? fixedTarget(row.type) || maskChannelTarget(config)
+      ? fixedTarget(row.type, config) || maskChannelTarget(config)
       : '',
     hasSecret: !legacy && hasSecret(row.type, config),
     meta,
@@ -221,9 +283,9 @@ export function channelAuditState(idOrRow) {
     type,
     enabled: Boolean(row.enabled),
     events: parseEvents(row.events),
-    allowPrivate: Boolean(row.allow_private),
+    allowPrivate: channelAllowPrivate(type, row.allow_private, config),
     configAvailable: Boolean(config),
-    targetMask: config ? fixedTarget(type) || maskChannelTarget(config) : '',
+    targetMask: config ? fixedTarget(type, config) || maskChannelTarget(config) : '',
     targetRaw: config && typeof config.url === 'string' ? config.url : '',
     headerName,
     headerValueRaw:
@@ -236,6 +298,13 @@ export function channelAuditState(idOrRow) {
       config && type === 'webhook' && typeof config.signingSecret === 'string'
         ? config.signingSecret
         : '',
+    // 仅用于审计比较的秘密原文，绝不序列化到接口/日志。
+    ntfyTokenRaw:
+      config && type === 'ntfy' && typeof config.token === 'string' ? config.token : '',
+    barkKeyRaw:
+      config && type === 'bark' && typeof config.key === 'string' ? config.key : '',
+    gotifyTokenRaw:
+      config && type === 'gotify' && typeof config.token === 'string' ? config.token : '',
   };
 }
 
@@ -243,7 +312,7 @@ export function channelAuditState(idOrRow) {
 /* 渠道校验                                                            */
 /* ------------------------------------------------------------------ */
 
-function readHttpUrl(raw, { required = true, defaultValue = '' } = {}) {
+function readHttpUrl(raw, { required = true, defaultValue = '', forbidQuery = false } = {}) {
   let text = String(raw ?? '').trim();
   if (!text) text = defaultValue;
   if (!text) {
@@ -264,6 +333,120 @@ function readHttpUrl(raw, { required = true, defaultValue = '' } = {}) {
     return { error: '服务器地址不能包含账号密码' };
   }
   if (!parsed.hostname) return { error: '服务器地址缺少域名' };
+  if (forbidQuery && (parsed.search || parsed.hash)) {
+    return { error: '服务器地址不能包含查询参数或片段' };
+  }
+  return { value: text.replace(/\/+$/, '') };
+}
+
+function readSecretValue(input, key, existingValue, {
+  clear = false,
+  label,
+  min = 1,
+  max = 512,
+} = {}) {
+  const raw = input[key];
+  if (typeof raw === 'string' && raw.trim()) {
+    const value = raw.trim();
+    if (value.length < min || value.length > max) {
+      return { error: `${label}长度需为 ${min}–${max} 个字符` };
+    }
+    if (/\s/.test(value) || /[\u0000-\u001f\u007f]/.test(value)) {
+      return { error: `${label}不能包含空白或控制字符` };
+    }
+    return { value };
+  }
+  if (clear) return { value: '' };
+  return { value: existingValue || '' };
+}
+
+function readChannelPriority(input, existingValue, { min, max, defaultValue, label }) {
+  const raw = input.priority;
+  const blank = raw === undefined || raw === null || String(raw).trim() === '';
+  if (blank) {
+    const existing = Number(existingValue);
+    if (
+      existingValue !== undefined &&
+      existingValue !== null &&
+      existingValue !== '' &&
+      Number.isInteger(existing) &&
+      existing >= min &&
+      existing <= max
+    ) {
+      return { value: existing };
+    }
+    return { value: defaultValue };
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    return { error: `${label}需为 ${min}–${max} 的整数` };
+  }
+  return { value };
+}
+
+function readNtfyTopic(input, existingValue) {
+  const raw = input.topic;
+  if (typeof raw === 'string' && raw.trim()) {
+    const topic = raw.trim();
+    if (topic.length < 1 || topic.length > 64) {
+      return { error: 'ntfy topic 长度需为 1–64 个字符' };
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(topic)) {
+      return { error: 'ntfy topic 只能包含字母、数字、下划线和短横线' };
+    }
+    return { value: topic };
+  }
+  if (typeof existingValue === 'string' && existingValue) {
+    return { value: existingValue };
+  }
+  return { error: 'ntfy topic 不能为空' };
+}
+
+function readNtfyTags(input, existingValue) {
+  let rawList;
+  if (input.tags === undefined) {
+    rawList = Array.isArray(existingValue) ? existingValue : [];
+  } else if (Array.isArray(input.tags)) {
+    rawList = input.tags;
+  } else if (typeof input.tags === 'string') {
+    rawList = input.tags.split(/[,，]/);
+  } else {
+    return { error: 'ntfy tags 必须是数组' };
+  }
+  const tags = [];
+  for (const raw of rawList) {
+    if (raw === undefined || raw === null) continue;
+    const tag = String(raw).trim();
+    if (!tag) continue;
+    if (tag.length < 1 || tag.length > 32) {
+      return { error: 'ntfy 单个 tag 长度需为 1–32 个字符' };
+    }
+    if (/[\u0000-\u001f\u007f]/.test(tag)) {
+      return { error: 'ntfy tags 不能包含控制字符' };
+    }
+    tags.push(tag);
+  }
+  if (tags.length > 10) return { error: 'ntfy tags 最多 10 个' };
+  return { value: tags };
+}
+
+function readBarkLevel(input, existingValue) {
+  const raw = input.level === undefined ? existingValue : input.level;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { value: 'active' };
+  }
+  const level = String(raw).trim();
+  if (!BARK_LEVELS.includes(level)) {
+    return { error: 'Bark level 只能是 active、timeSensitive 或 passive' };
+  }
+  return { value: level };
+}
+
+function readOptionalText(input, key, existingValue, max, label) {
+  const raw = input[key] === undefined ? existingValue : input[key];
+  if (raw === undefined || raw === null) return { value: '' };
+  const text = String(raw).trim();
+  if (text.length > max) return { error: `${label}不能超过 ${max} 个字符` };
   return { value: text };
 }
 
@@ -361,13 +544,14 @@ export function normalizeChannelInput(input = {}, existing = null) {
     events = [];
   }
 
-  // 飞书/PushPlus 使用固定官方地址，不接受也不保存「允许内网」。
-  const allowPrivate =
-    type !== 'webhook'
-      ? false
-      : input.allowPrivate === undefined
+  // 飞书/PushPlus 使用固定官方地址，不接受也不保存「允许内网」；
+  // Webhook 与 ntfy/Bark/Gotify 逐渠道显式放行，官方 host 仍强制阻断。
+  let allowPrivate =
+    type === 'webhook' || NEW_CHANNEL_TYPES.has(type)
+      ? input.allowPrivate === undefined
         ? Boolean(existing?.allowPrivate)
-        : Boolean(input.allowPrivate);
+        : Boolean(input.allowPrivate)
+      : false;
   // 旧类型转换后默认停用，必须由用户显式启用。
   const enabled = converting
     ? false
@@ -429,9 +613,107 @@ export function normalizeChannelInput(input = {}, existing = null) {
       signingSecret = '';
     }
     if (signingSecret) config.signingSecret = signingSecret;
+  } else if (type === 'ntfy') {
+    const urlBlank = input.url === undefined || String(input.url).trim() === '';
+    const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
+      required: false,
+      defaultValue: NTFY_DEFAULT_SERVER,
+      forbidQuery: true,
+    });
+    if (urlResult.error) errors.push(urlResult.error);
+    else config.url = urlResult.value;
+
+    const topicResult = readNtfyTopic(input, oldConfig?.topic);
+    if (topicResult.error) errors.push(topicResult.error);
+    else config.topic = topicResult.value;
+
+    const tokenResult = readSecretValue(input, 'token', oldConfig?.token, {
+      clear: Boolean(input.clearToken),
+      label: 'ntfy Token',
+    });
+    if (tokenResult.error) errors.push(tokenResult.error);
+    else if (tokenResult.value) config.token = tokenResult.value;
+
+    const priorityResult = readChannelPriority(input, oldConfig?.priority, {
+      min: 1,
+      max: 5,
+      defaultValue: 3,
+      label: 'ntfy 优先级',
+    });
+    if (priorityResult.error) errors.push(priorityResult.error);
+    else config.priority = priorityResult.value;
+
+    const tagsResult = readNtfyTags(input, oldConfig?.tags);
+    if (tagsResult.error) errors.push(tagsResult.error);
+    else config.tags = tagsResult.value;
+  } else if (type === 'bark') {
+    const urlBlank = input.url === undefined || String(input.url).trim() === '';
+    const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
+      required: false,
+      defaultValue: BARK_DEFAULT_SERVER,
+      forbidQuery: true,
+    });
+    if (urlResult.error) errors.push(urlResult.error);
+    else config.url = urlResult.value;
+
+    const keyResult = readSecretValue(input, 'key', oldConfig?.key, {
+      clear: Boolean(input.clearKey),
+      label: 'Bark device key',
+      min: 1,
+      max: 256,
+    });
+    if (keyResult.error) errors.push(keyResult.error);
+    else if (!keyResult.value) errors.push('Bark device key 不能为空');
+    else config.key = keyResult.value;
+
+    const groupResult = readOptionalText(input, 'group', oldConfig?.group, 64, 'Bark group');
+    if (groupResult.error) errors.push(groupResult.error);
+    else if (groupResult.value) config.group = groupResult.value;
+
+    const soundResult = readOptionalText(input, 'sound', oldConfig?.sound, 64, 'Bark sound');
+    if (soundResult.error) errors.push(soundResult.error);
+    else if (soundResult.value) config.sound = soundResult.value;
+
+    const levelResult = readBarkLevel(input, oldConfig?.level);
+    if (levelResult.error) errors.push(levelResult.error);
+    else config.level = levelResult.value;
+  } else if (type === 'gotify') {
+    const urlBlank = input.url === undefined || String(input.url).trim() === '';
+    const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
+      required: true,
+      forbidQuery: true,
+    });
+    if (urlResult.error) errors.push(urlResult.error);
+    else config.url = urlResult.value;
+
+    const tokenResult = readSecretValue(input, 'token', oldConfig?.token, {
+      clear: Boolean(input.clearToken),
+      label: 'Gotify app token',
+    });
+    if (tokenResult.error) errors.push(tokenResult.error);
+    else if (!tokenResult.value) errors.push('Gotify app token 不能为空');
+    else config.token = tokenResult.value;
+
+    const priorityResult = readChannelPriority(input, oldConfig?.priority, {
+      min: 0,
+      max: 10,
+      defaultValue: 5,
+      label: 'Gotify 优先级',
+    });
+    if (priorityResult.error) errors.push(priorityResult.error);
+    else config.priority = priorityResult.value;
   }
 
-  if (unavailable && !config.url && !config.token && !config.headerValue) {
+  // 官方 ntfy.sh / api.day.app 不允许访问内网，即使请求里显式开启。
+  if (isOfficialChannelHost(type, config.url)) allowPrivate = false;
+
+  if (
+    unavailable &&
+    !config.url &&
+    !config.token &&
+    !config.headerValue &&
+    !config.key
+  ) {
     errors.push('已保存的配置不可用，请重新填写');
   }
   return { errors, value: { name, type, enabled, events, allowPrivate, config } };
@@ -961,7 +1243,8 @@ async function deliverWithRetry({ channel, payload }) {
 /** 三类渠道的请求构造；导出便于单元测试断言。 */
 export function buildChannelRequest(channel, payload) {
   const config = channel.config || {};
-  const title = clampText(payload.title, MAX_TITLE_LENGTH);
+  const newType = NEW_CHANNEL_TYPES.has(channel.type);
+  const title = clampText(payload.title, newType ? 100 : MAX_TITLE_LENGTH);
   const message = clampText(payload.message, MAX_MESSAGE_LENGTH);
   const headers = {
     'content-type': 'application/json',
@@ -1004,6 +1287,48 @@ export function buildChannelRequest(channel, payload) {
     if (config.headerName && config.headerValue) {
       headers[config.headerName] = config.headerValue;
       authHeaders.push(config.headerName);
+    }
+  } else if (channel.type === 'ntfy') {
+    const server = String(config.url || '').replace(/\/+$/, '');
+    const topic = String(config.topic || '');
+    if (server && topic) {
+      url = `${server}/${encodeURIComponent(topic)}`;
+      const priority = Number(config.priority);
+      body = {
+        title,
+        message,
+        priority: Number.isInteger(priority) && priority >= 1 && priority <= 5 ? priority : 3,
+        tags: Array.isArray(config.tags) ? config.tags.map((tag) => String(tag)) : [],
+      };
+      if (config.token) {
+        headers.Authorization = `Bearer ${String(config.token)}`;
+        authHeaders.push('Authorization');
+      }
+    }
+  } else if (channel.type === 'bark') {
+    const server = String(config.url || '').replace(/\/+$/, '');
+    const key = String(config.key || '');
+    if (server && key) {
+      url = `${server}/${encodeURIComponent(key)}`;
+      body = {
+        title,
+        body: message,
+        group: String(config.group || ''),
+        sound: String(config.sound || ''),
+        level: BARK_LEVELS.includes(config.level) ? config.level : 'active',
+      };
+    }
+  } else if (channel.type === 'gotify') {
+    const server = String(config.url || '').replace(/\/+$/, '');
+    const token = String(config.token || '');
+    if (server && token) {
+      url = `${server}/message?token=${encodeURIComponent(token)}`;
+      const priority = Number(config.priority);
+      body = {
+        title,
+        message,
+        priority: Number.isInteger(priority) && priority >= 0 && priority <= 10 ? priority : 5,
+      };
     }
   }
 
@@ -1165,8 +1490,8 @@ function interpretPushplusResponse(status, text) {
 
 /**
  * 发送一次通知。最多 5 次重定向，逐跳做 SSRF 校验；Webhook 跨源重定向
- * 丢弃自定义鉴权头；飞书/PushPlus 遇到跨源重定向直接失败，避免把 URL 或
- * 请求体中的 token 发到新 host；单次尝试 10s 超时；响应体最多读 64KB。
+ * 丢弃自定义鉴权头；飞书/PushPlus/ntfy/Bark/Gotify 遇到跨源重定向直接失败，
+ * 避免把 URL 或请求体中的 token 发到新 host；单次尝试 10s 超时；响应体最多读 64KB。
  */
 export async function deliverOnce({ channel, payload }) {
   const request = buildChannelRequest(channel, payload);
@@ -1174,9 +1499,16 @@ export async function deliverOnce({ channel, payload }) {
     return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
   }
 
-  // 固定官方 host 的渠道强制禁止内网，忽略数据库中的历史 allow_private 值。
-  const allowPrivate =
-    channel.type === 'webhook' ? Boolean(channel.allowPrivate) : false;
+  // 固定官方 host 的渠道强制禁止内网，忽略数据库中的历史 allow_private 值；
+  // ntfy/Bark/Gotify 自建服务器可逐渠道放行，但官方 ntfy.sh / api.day.app 仍强制阻断。
+  let allowPrivate = false;
+  if (channel.type === 'webhook') {
+    allowPrivate = Boolean(channel.allowPrivate);
+  } else if (NEW_CHANNEL_TYPES.has(channel.type)) {
+    allowPrivate = isOfficialChannelHost(channel.type, request.url)
+      ? false
+      : Boolean(channel.allowPrivate);
+  }
   const deadline = Date.now() + timing.timeoutMs;
   let current;
   try {

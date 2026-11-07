@@ -252,7 +252,7 @@ test('三种渠道请求构造：固定端点、正文格式与 Webhook 兼容',
 
 test('类型收敛：旧类型与未知类型被拒绝，Webhook 规则保持', () => {
   assert.throws(
-    () => createChannel({ name: '旧渠道', type: 'ntfy', url: 'https://ntfy.sh' }),
+    () => createChannel({ name: '旧渠道', type: 'serverchan', url: 'https://example.com' }),
     /该通知渠道类型已下线/
   );
   assert.throws(
@@ -383,9 +383,9 @@ test('编辑渠道：敏感字段留空保持、显式清除、切换类型重�
 
 test('旧类型列表降级：统一字段、不可发送、不写发送记录、不发起请求', async () => {
   const validConfig = encryptSecret(JSON.stringify({ url: 'https://ntfy.sh', topic: 't' }));
-  const ntfyId = seedLegacy('ntfy', { name: '旧 ntfy', config: validConfig });
-  const barkId = seedLegacy('bark', { name: '旧 Bark', config: 'not-decryptable' });
-  const emptyId = seedLegacy('gotify', { name: '空配置 Gotify', config: '' });
+  const ntfyId = seedLegacy('serverchan', { name: '旧 serverchan', config: validConfig });
+  const barkId = seedLegacy('pushdeer', { name: '旧 pushdeer', config: 'not-decryptable' });
+  const emptyId = seedLegacy('oldtype', { name: '空配置旧类型', config: '' });
 
   const channels = listChannels();
   assert.equal(channels.length, 3);
@@ -425,12 +425,12 @@ test('旧类型列表降级：统一字段、不可发送、不写发送记录�
   );
 
   const request = buildChannelRequest(
-    { type: 'ntfy', config: { url: 'https://ntfy.sh' } },
+    { type: 'serverchan', config: { url: 'https://ntfy.sh' } },
     payload()
   );
   assert.equal(request.url, '');
   const single = await deliverOnce({
-    channel: { type: 'ntfy', config: { url: 'https://ntfy.sh' } },
+    channel: { type: 'serverchan', config: { url: 'https://ntfy.sh' } },
     payload: payload(),
   });
   assert.equal(single.ok, false);
@@ -439,7 +439,7 @@ test('旧类型列表降级：统一字段、不可发送、不写发送记录�
 });
 
 test('旧类型可编辑转换为新类型：保存后默认停用，配置只含新字段', () => {
-  const id = seedLegacy('ntfy', {
+  const id = seedLegacy('serverchan', {
     name: '待转换',
     config: encryptSecret(JSON.stringify({ url: 'https://ntfy.sh', topic: 't' })),
   });
@@ -469,12 +469,12 @@ test('旧类型可编辑转换为新类型：保存后默认停用，配置只�
 });
 
 test('旧类型未选新类型或未填凭据时拒绝保存', () => {
-  const id = seedLegacy('bark', { config: 'bad-config' });
+  const id = seedLegacy('pushdeer', { config: 'bad-config' });
   assert.throws(() => updateChannel(id, { name: '待转换' }), /请选择新的渠道类型/);
   const { errors } = normalizeChannelInput(
     { name: '待转换', type: 'feishu' },
     {
-      type: 'bark',
+      type: 'pushdeer',
       name: '待转换',
       enabled: true,
       events: [],

@@ -69,6 +69,20 @@ async function api(pathname, { method = 'GET', body, auth = true } = {}) {
   return { response, text, json };
 }
 
+async function apiRaw(pathname) {
+  const response = await fetch(`${base}${pathname}`, { headers: { cookie } });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return { response, text: buffer.toString('utf8'), buffer };
+}
+
+function insertExportRun(runId) {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO book_source_check_runs (run_id, started_at, created_at)
+     VALUES (?, ?, ?)`
+  ).run(runId, now, now);
+}
+
 function insertBookCollection(sources, { name = 'API 书源合集' } = {}) {
   resourceCounter += 1;
   const now = new Date().toISOString();
@@ -329,6 +343,81 @@ test('批次启动/轮询/历史/取消与单条复检限频走 HTTP', async () 
     method: 'POST',
   });
   assert.equal(missingCancel.response.status, 404, missingCancel.text);
+});
+
+test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only 与审计脱敏', async () => {
+  const runId = 'export-run-1';
+  insertExportRun(runId);
+  insertBookCollection([
+    {
+      bookSourceUrl: 'https://11.11.11.204/a',
+      bookSourceName: '=SUM(A1)',
+      bookSourceGroup: '导出分组',
+      enabled: true,
+    },
+    {
+      bookSourceUrl: 'https://11.11.11.204/b',
+      bookSourceName: '导出唯一B',
+      bookSourceGroup: '导出分组',
+      enabled: true,
+    },
+  ]);
+  insertCheck('https://11.11.11.204/a', { name: '=SUM(A1)', status: 'pass' });
+  insertCheck('https://11.11.11.204/b', {
+    name: '导出唯一B',
+    status: 'suspect',
+    reasonCode: 'dns_error',
+  });
+
+  const unauth = await fetch(
+    `${base}/api/book-source-checks/runs/${encodeURIComponent(runId)}/export`
+  );
+  assert.equal(unauth.status, 401);
+
+  const all = await apiRaw(
+    `/api/book-source-checks/runs/${encodeURIComponent(runId)}/export?status=all&q=11.11.11.204`
+  );
+  assert.equal(all.response.status, 200, all.text);
+  assert.match(all.response.headers.get('content-type'), /^text\/csv; charset=utf-8$/);
+  assert.equal(all.response.headers.get('cache-control'), 'no-store');
+  assert.match(
+    all.response.headers.get('content-disposition'),
+    /^attachment; filename="book-source-checks-export-run-1-\d{8}-\d{4}\.csv"$/
+  );
+  assert.equal(all.response.headers.get('x-export-rows'), '2');
+  assert.deepEqual([...all.buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'CSV 必须带 UTF-8 BOM');
+  assert.match(all.text, /"合集","书源名称","host","状态"/);
+  assert.ok(all.text.includes('"\'=SUM(A1)"'), '公式触发字符必须前置单引号');
+  assert.equal(all.text.includes('https://'), false, '导出不得包含完整 URL');
+  assert.equal(all.text.includes('token='), false);
+
+  const filtered = await apiRaw(
+    `/api/book-source-checks/runs/${encodeURIComponent(runId)}/export?status=suspect&q=${encodeURIComponent('导出唯一B')}`
+  );
+  assert.equal(filtered.response.status, 200, filtered.text);
+  assert.equal(filtered.response.headers.get('x-export-rows'), '1');
+  assert.ok(filtered.text.includes('"导出唯一B"'));
+  assert.equal(filtered.text.includes('=SUM(A1)'), false);
+
+  const empty = await api(
+    `/api/book-source-checks/runs/${encodeURIComponent(runId)}/export?q=${encodeURIComponent('不存在的书源 xyz')}`
+  );
+  assert.equal(empty.response.status, 409, empty.text);
+  assert.equal(empty.json.error.code, 'export_empty');
+
+  const missing = await api('/api/book-source-checks/runs/not-exist/export');
+  assert.equal(missing.response.status, 404, missing.text);
+  assert.equal(missing.json.error.code, 'run_not_found');
+
+  const auditRow = db
+    .prepare("SELECT detail, target_name FROM audit_logs WHERE action = 'book_source.export' ORDER BY id DESC LIMIT 1")
+    .get();
+  assert.ok(auditRow);
+  assert.equal(auditRow.target_name, '书源体检导出');
+  assert.ok(auditRow.detail.includes(runId));
+  assert.ok(auditRow.detail.includes('"rows"'));
+  assert.equal(auditRow.detail.includes('https://'), false, '审计不得写入导出内容或完整 URL');
+  assert.equal(auditRow.detail.includes('书源名称'), false);
 });
 
 test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETag/304 正常', async () => {

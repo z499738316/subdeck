@@ -16,6 +16,9 @@ import {
   listResourceRows,
   insertResource,
   updateResource,
+  updateResourceAiBudget,
+  updateResourceAiKeyStrategy,
+  updateResourceTvboxTemplates,
   deleteResource,
   applyResourceSync,
   rowToResource,
@@ -50,6 +53,14 @@ import {
   resetHolidayOverrides,
 } from './src/ai-holidays.js';
 import {
+  clearHolidayRemoteCache,
+  readHolidayRemoteConfig,
+  refreshHolidayCalendar,
+  saveHolidayRemoteConfig,
+  startHolidayRefreshScheduler,
+  stopHolidayRefreshScheduler,
+} from './src/holiday-fetch.js';
+import {
   getSettingsForClient,
   updateSettings,
   readAiConfig,
@@ -65,6 +76,7 @@ import {
   renderPublicContent,
   resourcePublicPath,
   uniqueSlug,
+  BEHAVIORS,
 } from './src/resources.js';
 import {
   LEGADO_RULE_TYPE_REPLACE,
@@ -95,6 +107,64 @@ import {
   getAggregateFormats,
   resolveAggregateFormat,
 } from './src/aggregates.js';
+import {
+  buildProfileContent,
+  ensureProfileSubscriptionLinks,
+} from './src/profile.js';
+import {
+  diffAggregateVersions,
+  listAggregateVersions,
+  recordAggregateVersionSafe,
+  restoreAggregateVersion,
+  startAggregateVersionRetention,
+} from './src/aggregate-versions.js';
+import {
+  convertRuleSources,
+  normalizeRuleFormat,
+  normalizeStrategy,
+  parseRuleSource,
+  RULE_FORMAT_ADGUARD,
+  RULE_FORMAT_IDS,
+  RULE_FORMAT_MIHOMO_TEXT,
+  RULE_FORMAT_MIHOMO_YAML,
+  RULE_FORMAT_SING_BOX,
+  RULE_FORMAT_INFO,
+} from './src/rule-formats.js';
+import {
+  checkMcpServer,
+  createMcpServer,
+  deleteMcpServer,
+  exportMcpConfig,
+  getMcpServer,
+  listMcpServers,
+  updateMcpServer,
+} from './src/mcp.js';
+import {
+  checkAllFamilyServices,
+  checkFamilyService,
+  createFamilyService,
+  deleteFamilyService,
+  familyStatusPageData,
+  getFamilyService,
+  getFamilyStatusPageConfig,
+  getFamilyStatusPageLink,
+  getPublicFamilyStatusPage,
+  isFamilyProbeEnabled,
+  listFamilyChecks,
+  listFamilyServices,
+  setFamilyProbeEnabled,
+  startFamilyChecks,
+  stopFamilyChecks,
+  updateFamilyService,
+  updateFamilyStatusPage,
+} from './src/family.js';
+import {
+  buildClientGuide,
+  copyClientGuideValue,
+  getClientLabels,
+  getClientStatus,
+  saveClientLabels,
+} from './src/client-guide.js';
 import {
   getSubStoreOverview,
   isSubStoreConfigured,
@@ -140,6 +210,23 @@ import {
   validateAnthropicVersionHeader,
 } from './src/ai-gateway.js';
 import { recordAiGatewayFailure } from './src/ai-gateway-alerts.js';
+import {
+  budgetHasConfig,
+  normalizeAiBudget,
+} from './src/ai-budget-config.js';
+import {
+  getAiUsageReport,
+  getBudgetUsage,
+  pruneAiUsageCounters,
+  recordAiUsage,
+} from './src/ai-budget.js';
+import {
+  AI_UPSTREAM_KEY_MAX,
+  createUpstreamKey,
+  deleteUpstreamKey,
+  listUpstreamKeys,
+  updateUpstreamKey,
+} from './src/ai-upstream-keys.js';
 import { importResourceFromUrl } from './src/resource-import.js';
 import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
@@ -200,6 +287,7 @@ import {
 import {
   cancelBookSourceCheckRun,
   estimateBookSourceCheckScope,
+  exportBookSourceCheckCsv,
   getBookSourceCheckDetail,
   getBookSourceCheckOverview,
   getBookSourceCheckRun,
@@ -209,6 +297,17 @@ import {
   startBookSourceCheckRun,
   startBookSourceChecks,
 } from './src/book-source-checks.js';
+import {
+  cancelTvboxCheckRun,
+  getTvboxCheckDetail,
+  getTvboxCheckSummary,
+  invalidateTvboxLiveChannels,
+  listTvboxCheckRuns,
+  previewTvboxTemplates,
+  startTvboxCheckRun,
+  startTvboxChecks,
+} from './src/tvbox-checks.js';
+import { normalizeTvboxTemplates } from './src/tvbox-templates.js';
 import {
   flushAccessLogs,
   getResourceAvailability,
@@ -223,7 +322,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.29.1';
+const VERSION = '1.30.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -637,6 +736,13 @@ async function handleUpdateResource(req, res, { params }) {
     // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
     resetSourceSync: value.sourceUrl !== existing.sourceUrl,
   });
+  // W2-D4：TVBox 内容或来源变化后，旧的直播频道缓存立即失效。
+  if (
+    existing.kind === 'tvbox_json' &&
+    (updated.content !== existing.content || updated.sourceUrl !== existing.sourceUrl)
+  ) {
+    invalidateTvboxLiveChannels(existing.id);
+  }
   /*
    * 只有客户端显式声明 origin=ai 才记 AI 来源；sync/restore 只能由服务端
    * 内部产生，客户端伪造时按普通手动保存处理。版本写入失败不回滚保存。
@@ -689,6 +795,7 @@ async function handleDeleteResource(req, res, { params }) {
     }
   }
   deleteResource(existing.id);
+  if (existing.kind === 'tvbox_json') invalidateTvboxLiveChannels(existing.id);
   audit(req, 'resource.delete', {
     targetType: 'resource',
     targetId: existing.id,
@@ -777,6 +884,63 @@ async function handleSaveAiHolidays(req, res) {
 
 async function handleResetAiHolidays(req, res) {
   sendJson(res, 200, resetHolidayOverrides());
+}
+
+async function handleRefreshAiHolidays(req, res) {
+  const body = await readJson(req);
+  const year =
+    body.year === undefined || body.year === null || body.year === ''
+      ? null
+      : Number(body.year);
+  const result = await refreshHolidayCalendar({ year });
+  audit(req, 'holiday.refresh', {
+    targetType: 'settings',
+    targetName: '节假日数据',
+    detail: {
+      years: result.years,
+      trigger: 'manual',
+      results: (result.results || []).map((item) => ({
+        year: item.year,
+        status: item.status,
+        source: item.source,
+        httpStatus: item.httpStatus,
+        durationMs: item.durationMs,
+        entries: item.entries,
+        errorCode: item.code || undefined,
+      })),
+      conflictYears: result.conflictYears,
+    },
+  });
+  sendJson(res, 200, { ...result, remote: describeHolidayCalendar().remote });
+}
+
+async function handleUpdateAiHolidaySource(req, res) {
+  const body = await readJson(req);
+  const before = readHolidayRemoteConfig();
+  const config = saveHolidayRemoteConfig(body);
+  if (config.enabled) startHolidayRefreshScheduler();
+  else stopHolidayRefreshScheduler();
+  audit(req, 'holiday.source', {
+    targetType: 'settings',
+    targetName: '节假日数据源',
+    detail: {
+      enabled: config.enabled,
+      refreshHours: config.refreshHours,
+      beforeEnabled: before.enabled,
+      beforeRefreshHours: before.refreshHours,
+    },
+  });
+  sendJson(res, 200, { remote: describeHolidayCalendar().remote });
+}
+
+async function handleClearAiHolidayCache(req, res) {
+  const result = clearHolidayRemoteCache();
+  audit(req, 'holiday.cache_clear', {
+    targetType: 'settings',
+    targetName: '节假日远程缓存',
+    detail: { clearedYears: result.clearedYears },
+  });
+  sendJson(res, 200, { ...result, remote: describeHolidayCalendar().remote });
 }
 
 /* ------------------------- D6 版本历史 API ------------------------- */
@@ -895,6 +1059,160 @@ async function handleRevealResourceAiKey(req, res, { params }) {
     targetName: resource.name,
   });
   sendJson(res, 200, { apiKey });
+}
+
+/* ------------------------------------------------------------------ */
+/* D8：AI 预算与上游多 key（管理端）                                    */
+/* ------------------------------------------------------------------ */
+
+function requireAiModelResource(id) {
+  const resource = findResourceById(id);
+  if (!resource) throw new HttpError(404, 'AI 模型不存在');
+  if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
+  return resource;
+}
+
+function budgetPayload(budget) {
+  const value = normalizeAiBudget(budget || {}, { strict: false }).value;
+  return budgetHasConfig(value) ? value : null;
+}
+
+function budgetUsagePreview(resource, now = Date.now()) {
+  return {
+    day: getBudgetUsage('model', resource.id, 'day', now),
+    month: getBudgetUsage('model', resource.id, 'month', now),
+  };
+}
+
+function handleGetResourceAiBudget(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  sendJson(res, 200, {
+    budget: budgetPayload(resource.ai?.budget),
+    keyStrategy: resource.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
+    usage: budgetUsagePreview(resource),
+  });
+}
+
+async function updateResourceAiBudgetHandler(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  const body = await readJson(req);
+  if (!Object.prototype.hasOwnProperty.call(body, 'budget')) {
+    throw new HttpError(400, '缺少预算配置');
+  }
+  const normalized = normalizeAiBudget(body.budget || {});
+  if (normalized.errors.length) {
+    throw new HttpError(400, normalized.errors[0], {
+      errors: normalized.errors,
+      errorDetails: normalized.errorDetails,
+      code: 'invalid_ai_budget',
+    });
+  }
+  let updated = resource;
+  if (body.budget === null || !budgetHasConfig(normalized.value)) {
+    updated = updateResourceAiBudget(resource.id, null);
+  } else {
+    updated = updateResourceAiBudget(resource.id, normalized.value);
+  }
+  let strategyChanged = false;
+  if (typeof body.keyStrategy === 'string' && body.keyStrategy.trim()) {
+    const strategy = body.keyStrategy.trim();
+    if (strategy !== 'rotate' && strategy !== 'first') {
+      throw new HttpError(400, '上游密钥策略必须是 rotate 或 first', {
+        code: 'invalid_ai_key_strategy',
+      });
+    }
+    if (strategy !== (resource.ai?.keyStrategy || 'rotate')) {
+      updated = updateResourceAiKeyStrategy(resource.id, strategy);
+      strategyChanged = true;
+    }
+  }
+  audit(req, 'resource.ai_budget_update', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: {
+      budget: budgetPayload(updated.ai?.budget),
+      keyStrategyChanged: strategyChanged,
+    },
+  });
+  sendJson(res, 200, {
+    budget: budgetPayload(updated.ai?.budget),
+    keyStrategy: updated.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
+    usage: budgetUsagePreview(updated),
+  });
+}
+
+function handleListResourceUpstreamKeys(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  sendJson(res, 200, {
+    ...listUpstreamKeys(resource.id),
+    max: AI_UPSTREAM_KEY_MAX,
+    resource: { id: resource.id, name: resource.name },
+  });
+}
+
+async function handleCreateResourceUpstreamKey(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  const body = await readJson(req);
+  const key = createUpstreamKey(resource.id, body);
+  const list = listUpstreamKeys(resource.id);
+  audit(req, 'resource.ai_upstream_key_create', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: {
+      keyName: key.name,
+      enabled: key.enabled,
+      count: list?.count || 0,
+    },
+  });
+  sendJson(res, 201, { key });
+}
+
+async function handleUpdateResourceUpstreamKey(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  const body = await readJson(req);
+  const before = listUpstreamKeys(resource.id)?.items.find(
+    (item) => Number(item.id) === Number(params[1])
+  );
+  if (!before) throw new HttpError(404, '上游密钥不存在');
+  const key = updateUpstreamKey(resource.id, params[1], body);
+  const list = listUpstreamKeys(resource.id);
+  audit(req, 'resource.ai_upstream_key_update', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: {
+      keyName: key.name,
+      enabled: key.enabled,
+      keyChanged: Boolean(
+        body.key !== undefined && body.key !== null && String(body.key).trim()
+      ),
+      count: list?.count || 0,
+    },
+  });
+  sendJson(res, 200, { key });
+}
+
+function handleDeleteResourceUpstreamKey(req, res, { params }) {
+  const resource = requireAiModelResource(params[0]);
+  const before = listUpstreamKeys(resource.id)?.items.find(
+    (item) => Number(item.id) === Number(params[1])
+  );
+  if (!before) throw new HttpError(404, '上游密钥不存在');
+  deleteUpstreamKey(resource.id, params[1]);
+  const list = listUpstreamKeys(resource.id);
+  audit(req, 'resource.ai_upstream_key_delete', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: {
+      keyName: before.name,
+      enabled: before.enabled,
+      count: list?.count || 0,
+    },
+  });
+  sendJson(res, 200, { ok: true });
 }
 
 async function handleUpdateSettings(req, res) {
@@ -1096,14 +1414,69 @@ async function handleGetAggregate(req, res, { params }) {
   sendJson(res, 200, { aggregate: serializeAggregate(enriched) });
 }
 
+/* D8：聚合级预算读写；只改 config.budget，不动模型列表与其他配置。 */
+function requireAiAggregate(id) {
+  const aggregate = findAggregateById(id);
+  if (!aggregate) throw new HttpError(404, '聚合配置不存在');
+  if (aggregate.kind !== 'ai') throw new HttpError(400, '该聚合不是 AI 聚合');
+  return aggregate;
+}
+
+function aggregateBudgetUsagePreview(aggregate, now = Date.now()) {
+  return {
+    day: getBudgetUsage('aggregate', aggregate.id, 'day', now),
+    month: getBudgetUsage('aggregate', aggregate.id, 'month', now),
+  };
+}
+
+function handleGetAggregateAiBudget(req, res, { params }) {
+  const aggregate = requireAiAggregate(params[0]);
+  sendJson(res, 200, {
+    budget: budgetPayload(aggregate.config?.budget),
+    usage: aggregateBudgetUsagePreview(aggregate),
+  });
+}
+
+async function handleUpdateAggregateAiBudget(req, res, { params }) {
+  const aggregate = requireAiAggregate(params[0]);
+  const body = await readJson(req);
+  if (!Object.prototype.hasOwnProperty.call(body, 'budget')) {
+    throw new HttpError(400, '缺少预算配置');
+  }
+  const normalized = normalizeAiBudget(body.budget || {});
+  if (normalized.errors.length) {
+    throw new HttpError(400, normalized.errors[0], {
+      errors: normalized.errors,
+      errorDetails: normalized.errorDetails,
+      code: 'invalid_ai_budget',
+    });
+  }
+  const config = { ...(aggregate.config || {}) };
+  if (budgetHasConfig(normalized.value)) config.budget = normalized.value;
+  else delete config.budget;
+  const updated = updateAggregate(aggregate.id, { ...aggregate, config });
+  audit(req, 'aggregate.ai_budget_update', {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    detail: { budget: budgetPayload(updated.config?.budget) },
+  });
+  sendJson(res, 200, {
+    budget: budgetPayload(updated.config?.budget),
+    usage: aggregateBudgetUsagePreview(updated),
+  });
+}
+
 async function handleCreateAggregate(req, res) {
   const body = await readJson(req);
-  const { errors, warnings, value } = normalizeAggregateInput(body);
-  if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body);
+  if (errors.length) {
+    throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
+  }
   assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType);
   const created = insertAggregate(value);
   const subscriptions = aggregateSubscriptionNames(created);
-  if (subscriptions.length) {
+  if (created.kind === 'substore' && subscriptions.length) {
     try {
       await ensureAggregateCollection(aggregateCollectionName(created.id), subscriptions, {
         displayName: created.name,
@@ -1112,6 +1485,14 @@ async function handleCreateAggregate(req, res) {
       deleteAggregate(created.id);
       throw err;
     }
+  }
+  if (created.kind === 'profile') {
+    ensureProfileSubscriptionLinks(created.config);
+    const version = recordAggregateVersionSafe(created, {
+      source: 'manual',
+      actor: getAdminUsername(),
+    });
+    if (version.warning) warnings.push(version.warning);
   }
   if (created.kind === 'book_source' && created.config?.healthFilter === 'reachable') {
     const preview = previewBookSourceHealthAggregate(created.config);
@@ -1138,19 +1519,30 @@ async function handleUpdateAggregate(req, res, { params }) {
     });
   }
 
-  const { errors, warnings, value } = normalizeAggregateInput(body, existing);
-  if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body, existing);
+  if (errors.length) {
+    throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
+  }
 
   assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType, existing.id);
 
   const subscriptions = aggregateSubscriptionNames(value);
-  if (subscriptions.length) {
+  if (value.kind === 'substore' && subscriptions.length) {
     await ensureAggregateCollection(aggregateCollectionName(existing.id), subscriptions, {
       displayName: value.name,
     });
   }
 
   const updated = updateAggregate(existing.id, value);
+  if (updated.kind === 'profile') {
+    ensureProfileSubscriptionLinks(updated.config);
+    const version = recordAggregateVersionSafe(updated, {
+      source: 'manual',
+      actor: getAdminUsername(),
+      previousConfig: existing.config,
+    });
+    if (version.warning) warnings.push(version.warning);
+  }
   if (updated.kind === 'book_source' && updated.config?.healthFilter === 'reachable') {
     const preview = previewBookSourceHealthAggregate(updated.config);
     warnings.push(...preview.warnings);
@@ -1211,6 +1603,121 @@ async function handlePreviewAggregate(req, res) {
   const body = await readJson(req);
   const result = await previewAggregateConfig(body, publicBaseFor(req));
   sendJson(res, 200, result);
+}
+
+/* ------------------------------------------------------------------ */
+/* D1 整包配置                                                         */
+/* ------------------------------------------------------------------ */
+
+function requireProfileAggregate(id) {
+  const aggregate = findAggregateById(id);
+  if (!aggregate) throw new HttpError(404, '聚合配置不存在');
+  if (aggregate.kind !== 'profile') throw new HttpError(400, '该聚合不是整包配置');
+  return aggregate;
+}
+
+function profileAuditDetail(aggregate, stats = null, extra = {}) {
+  const config = aggregate.config || {};
+  return {
+    slug: aggregate.slug,
+    subscriptions: Array.isArray(config.subscriptions) ? config.subscriptions.length : 0,
+    rules: Array.isArray(config.rules) ? config.rules.length : 0,
+    groups: Array.isArray(config.groups) ? config.groups.length : 0,
+    bytes: Number(stats?.bytes) || 0,
+    ...extra,
+  };
+}
+
+async function handleProfilePreview(req, res, { params }) {
+  const aggregate = requireProfileAggregate(params[0]);
+  ensureProfileSubscriptionLinks(aggregate.config);
+  const result = buildProfileContent(aggregate, {
+    baseUrl: publicBaseFor(req),
+    maskTokens: true,
+    createLinks: true,
+  });
+  sendJson(res, 200, {
+    kind: 'profile',
+    content: result.content,
+    contentType: 'text/yaml; charset=utf-8',
+    stats: result.stats,
+    skipped: result.skipped,
+    warnings: result.warnings,
+    tokensMasked: true,
+  });
+}
+
+function handleProfileDownload(req, res, { params }) {
+  const aggregate = requireProfileAggregate(params[0]);
+  ensureProfileSubscriptionLinks(aggregate.config);
+  const result = buildProfileContent(aggregate, {
+    baseUrl: publicBaseFor(req),
+    maskTokens: false,
+    createLinks: true,
+  });
+  const body = result.content;
+  const filename = `${aggregate.slug}.yaml`;
+  res.writeHead(200, {
+    'Content-Type': 'text/yaml; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+    Pragma: 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+  audit(req, 'aggregate.profile_download', {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    detail: profileAuditDetail(aggregate, result.stats),
+  });
+}
+
+function handleProfileVersions(req, res, { params, query }) {
+  const result = listAggregateVersions(params[0], {
+    page: query.get('page'),
+    pageSize: query.get('pageSize'),
+  });
+  sendJson(res, 200, result);
+}
+
+function handleProfileVersionDiff(req, res, { params, query }) {
+  const result = diffAggregateVersions(
+    params[0],
+    query.get('from'),
+    query.get('to')
+  );
+  sendJson(res, 200, result);
+}
+
+async function handleProfileRestore(req, res, { params }) {
+  const body = await readJson(req);
+  const before = requireProfileAggregate(params[0]);
+  const restored = restoreAggregateVersion(before.id, params[1], {
+    actor: getAdminUsername(),
+    revision: body.revision,
+    force: Boolean(body.force),
+  });
+  ensureProfileSubscriptionLinks(restored.aggregate.config);
+  audit(req, 'aggregate.profile_restore', {
+    targetType: 'aggregate',
+    targetId: restored.aggregate.id,
+    targetName: restored.aggregate.name,
+    detail: profileAuditDetail(
+      restored.aggregate,
+      { bytes: restored.version?.contentBytes || 0 },
+      {
+        versionNo: restored.restoredFromVersionNo,
+        newVersionNo: restored.version?.versionNo ?? null,
+      }
+    ),
+  });
+  sendJson(res, 200, {
+    aggregate: serializeAggregate(restored.aggregate),
+    version: restored.version,
+    restoredFromVersionNo: restored.restoredFromVersionNo,
+  });
 }
 
 async function handleSubStoreOverview(req, res) {
@@ -1653,6 +2160,151 @@ async function handleBookSourceCheckDetail(req, res, { params }) {
   sendJson(res, 200, getBookSourceCheckDetail(params[0]));
 }
 
+async function handleExportBookSourceCheckRun(req, res, { params, query }) {
+  const result = exportBookSourceCheckCsv({
+    runId: params[0],
+    status: query.get('status') || 'all',
+    collectionId: Number(query.get('collectionId') || 0) || 0,
+    q: query.get('q') || '',
+  });
+  // 审计只记录批次、行数与筛选指纹，不写 CSV 内容。
+  audit(req, 'book_source.export', {
+    targetType: 'book_source',
+    targetName: '书源体检导出',
+    detail: {
+      runId: result.runId,
+      rows: result.rowCount,
+      filterHash: result.filterHash,
+    },
+  });
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Length': Buffer.byteLength(result.csv),
+    'Content-Disposition': `attachment; filename="${result.filename}"`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Export-Rows': String(result.rowCount),
+  });
+  res.end(result.csv);
+}
+
+/* ------------------------------------------------------------------ */
+/* W2-D4 TVBox / 直播源体检                                            */
+/* ------------------------------------------------------------------ */
+
+function templateAuditHost(template) {
+  if (!template) return '';
+  try {
+    const sample = String(template)
+      .replace(/\{name\}/g, 'channel')
+      .replace(/\{id\}/g, 'channel')
+      .replace(/\{group\}/g, 'group')
+      .replace(/\{date\}/g, '20260101');
+    return new URL(sample).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function tvboxTemplateAudit(templates = {}) {
+  return {
+    epg: Boolean(templates.epgTemplate),
+    logo: Boolean(templates.logoTemplate),
+    epgHost: templateAuditHost(templates.epgTemplate),
+    logoHost: templateAuditHost(templates.logoTemplate),
+    epgLength: String(templates.epgTemplate || '').length,
+    logoLength: String(templates.logoTemplate || '').length,
+  };
+}
+
+async function handleTvboxCheckSummary(req, res) {
+  sendJson(res, 200, { summary: getTvboxCheckSummary() });
+}
+
+async function handleListTvboxCheckRuns(req, res, { query }) {
+  sendJson(res, 200, {
+    items: listTvboxCheckRuns(Number(query.get('limit') || 50) || 50),
+  });
+}
+
+async function handleStartTvboxCheckRun(req, res) {
+  const body = await readJson(req);
+  const run = await startTvboxCheckRun({
+    scope: body.scope || body,
+    sampleChannels: Boolean(body.sampleChannels),
+  });
+  audit(req, 'tvbox.check_run', {
+    targetType: 'tvbox',
+    targetName: 'TVBox 体检',
+    detail: {
+      runId: run.runId,
+      total: run.total,
+      resources: run.resources,
+      sampleChannels: Boolean(body.sampleChannels),
+    },
+  });
+  sendJson(res, 202, { run });
+}
+
+async function handleGetTvboxCheckDetail(req, res, { params }) {
+  sendJson(res, 200, getTvboxCheckDetail(params[0]));
+}
+
+async function handleCancelTvboxCheckRun(req, res, { params }) {
+  const result = cancelTvboxCheckRun(params[0]);
+  audit(req, 'tvbox.check_cancel', {
+    targetType: 'tvbox',
+    targetName: 'TVBox 体检',
+    detail: { runId: result.runId },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleUpdateTvboxTemplates(req, res, { params }) {
+  const resource = findResourceById(params[0]);
+  if (!resource) throw new HttpError(404, '资源不存在');
+  if (resource.kind !== 'tvbox_json') {
+    throw new HttpError(400, '只有 TVBox 资源支持 EPG / 台标模板');
+  }
+  const body = await readJson(req);
+  const normalized = normalizeTvboxTemplates({
+    epgTemplate: body.epgTemplate,
+    logoTemplate: body.logoTemplate,
+  });
+  if (!normalized.ok) {
+    throw new HttpError(400, normalized.error, { field: normalized.field });
+  }
+  const updated = updateResourceTvboxTemplates(resource.id, normalized.value);
+  audit(req, 'tvbox.template_update', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: tvboxTemplateAudit(normalized.value),
+  });
+  sendJson(res, 200, { resource: serializeResource(updated) });
+}
+
+async function handlePreviewTvboxTemplates(req, res, { params }) {
+  const resource = findResourceById(params[0]);
+  if (!resource) throw new HttpError(404, '资源不存在');
+  const body = await readJson(req);
+  const result = await previewTvboxTemplates(resource, {
+    epgTemplate: body.epgTemplate,
+    logoTemplate: body.logoTemplate,
+  });
+  audit(req, 'tvbox.template_preview', {
+    targetType: 'resource',
+    targetId: resource.id,
+    targetName: resource.name,
+    detail: {
+      source: result.source,
+      channelCount: result.channelCount,
+      previewCount: result.channels.length,
+    },
+  });
+  sendJson(res, 200, result);
+}
+
 /* ------------------------------------------------------------------ */
 /* D5 通知渠道                                                         */
 /* ------------------------------------------------------------------ */
@@ -1784,6 +2436,28 @@ async function handleResourceAvailability(req, res, { params, query }) {
   );
 }
 
+let lastAiUsagePruneAt = 0;
+
+async function handleAiUsage(req, res, { query }) {
+  // 13 个月保留：查询时懒清理，每小时最多一次，避免每次统计都扫表。
+  if (Date.now() - lastAiUsagePruneAt > 60 * 60 * 1000) {
+    lastAiUsagePruneAt = Date.now();
+    try {
+      pruneAiUsageCounters();
+    } catch {
+      /* 清理失败不影响用量查询 */
+    }
+  }
+  sendJson(
+    res,
+    200,
+    getAiUsageReport({
+      scope: query?.get('scope') || 'aggregate',
+      period: query?.get('period') || 'day',
+    })
+  );
+}
+
 async function handleAccessLogs(req, res, { query }) {
   sendJson(
     res,
@@ -1821,6 +2495,460 @@ async function handleAuditLogs(req, res, { query }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* D9 MCP 配置中心 API                                                 */
+/* ------------------------------------------------------------------ */
+
+function parseMcpId(raw) {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'MCP 服务器 ID 无效');
+  return id;
+}
+
+async function handleListMcpServers(req, res) {
+  sendJson(res, 200, { items: listMcpServers() });
+}
+
+async function handleGetMcpServer(req, res, { params }) {
+  const id = parseMcpId(params[0]);
+  const server = getMcpServer(id);
+  if (!server) throw new HttpError(404, 'MCP 服务器不存在');
+  sendJson(res, 200, { server });
+}
+
+async function handleCreateMcpServer(req, res) {
+  const body = await readJson(req);
+  const server = createMcpServer(body);
+  audit(req, 'mcp.create', {
+    targetType: 'mcp',
+    targetId: server.id,
+    targetName: server.name,
+    detail: { transport: server.transport, host: server.host },
+  });
+  sendJson(res, 201, { server });
+}
+
+async function handleUpdateMcpServer(req, res, { params }) {
+  const id = parseMcpId(params[0]);
+  const body = await readJson(req);
+  const server = updateMcpServer(id, body);
+  audit(req, 'mcp.update', {
+    targetType: 'mcp',
+    targetId: server.id,
+    targetName: server.name,
+    detail: {
+      transport: server.transport,
+      host: server.host,
+      enabled: server.enabled,
+      envCount: server.envCount,
+      headerCount: server.headerCount,
+    },
+  });
+  sendJson(res, 200, { server });
+}
+
+async function handleDeleteMcpServer(req, res, { params }) {
+  const id = parseMcpId(params[0]);
+  const existing = getMcpServer(id);
+  if (!existing) throw new HttpError(404, 'MCP 服务器不存在');
+  deleteMcpServer(id);
+  audit(req, 'mcp.delete', {
+    targetType: 'mcp',
+    targetId: id,
+    targetName: existing.name,
+    detail: { transport: existing.transport },
+  });
+  sendJson(res, 200, { ok: true });
+}
+
+async function handleCheckMcpServer(req, res, { params }) {
+  const id = parseMcpId(params[0]);
+  const result = await checkMcpServer(id);
+  audit(req, 'mcp.check', {
+    targetType: 'mcp',
+    targetId: result.server.id,
+    targetName: result.server.name,
+    detail: { status: result.result.status, httpStatus: result.result.httpStatus },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleExportMcpConfig(req, res, { query }) {
+  const result = exportMcpConfig({
+    format: query?.get('format') || 'claude',
+    plaintext: queryFlag(query, 'plaintext'),
+    confirm: queryFlag(query, 'confirm'),
+  });
+  // 明文导出不落缓存、不进日志；sendJson 默认已是 no-store。
+  audit(req, 'mcp.export', {
+    targetType: 'mcp',
+    detail: {
+      format: result.format,
+      plaintext: result.plaintext,
+      servers: result.serverCount,
+    },
+  });
+  sendJson(res, 200, result, result.plaintext ? { Pragma: 'no-cache', Expires: '0' } : {});
+}
+
+/* ------------------------------------------------------------------ */
+/* D11 家庭服务与只读状态页 API                                        */
+/* ------------------------------------------------------------------ */
+
+function parseFamilyId(raw) {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, '家庭服务 ID 无效');
+  return id;
+}
+
+async function handleListFamilyServices(req, res) {
+  sendJson(res, 200, {
+    items: listFamilyServices(),
+    probeEnabled: isFamilyProbeEnabled(),
+    statusPage: getFamilyStatusPageConfig(),
+  });
+}
+
+async function handleFamilyStatus(req, res) {
+  const data = familyStatusPageData();
+  const counts = { online: 0, auth: 0, error: 0, offline: 0, unknown: 0, disabled: 0 };
+  for (const service of listFamilyServices()) {
+    if (!service.enabled) counts.disabled += 1;
+    else if (counts[service.lastStatus] !== undefined) counts[service.lastStatus] += 1;
+  }
+  sendJson(res, 200, {
+    probeEnabled: isFamilyProbeEnabled(),
+    statusPage: getFamilyStatusPageConfig(),
+    overall: data.overall,
+    updatedAt: data.updatedAt,
+    counts,
+    total: data.services.length + counts.disabled,
+  });
+}
+
+async function handleCreateFamilyService(req, res) {
+  const body = await readJson(req);
+  const service = await createFamilyService(body);
+  audit(req, 'family.service.create', {
+    targetType: 'family_service',
+    targetId: service.id,
+    targetName: service.name,
+    detail: {
+      host: service.host,
+      group: service.group,
+      allowPrivate: service.allowPrivate,
+      intervalSeconds: service.intervalSeconds,
+      enabled: service.enabled,
+    },
+  });
+  sendJson(res, 201, { service });
+}
+
+async function handleUpdateFamilyService(req, res, { params }) {
+  const id = parseFamilyId(params[0]);
+  const body = await readJson(req);
+  const service = await updateFamilyService(id, body);
+  audit(req, 'family.service.update', {
+    targetType: 'family_service',
+    targetId: service.id,
+    targetName: service.name,
+    detail: {
+      host: service.host,
+      group: service.group,
+      allowPrivate: service.allowPrivate,
+      intervalSeconds: service.intervalSeconds,
+      enabled: service.enabled,
+    },
+  });
+  sendJson(res, 200, { service });
+}
+
+async function handleDeleteFamilyService(req, res, { params }) {
+  const id = parseFamilyId(params[0]);
+  const existing = getFamilyService(id);
+  if (!existing) throw new HttpError(404, '家庭服务不存在');
+  deleteFamilyService(id);
+  audit(req, 'family.service.delete', {
+    targetType: 'family_service',
+    targetId: id,
+    targetName: existing.name,
+    detail: { host: existing.host, group: existing.group },
+  });
+  sendJson(res, 200, { ok: true });
+}
+
+async function handleCheckFamilyService(req, res, { params }) {
+  const id = parseFamilyId(params[0]);
+  const result = await checkFamilyService(id);
+  audit(req, 'family.service.check', {
+    targetType: 'family_service',
+    targetId: id,
+    targetName: result.name,
+    detail: {
+      status: result.status,
+      httpStatus: result.httpStatus,
+      elapsedMs: result.elapsedMs,
+    },
+  });
+  sendJson(res, 200, { result, service: getFamilyService(id) });
+}
+
+async function handleCheckAllFamilyServices(req, res) {
+  const result = await checkAllFamilyServices({ manual: true });
+  audit(req, 'family.check_all', {
+    targetType: 'family_service',
+    detail: {
+      checked: result.checked,
+      online: result.online,
+      auth: result.auth,
+      error: result.error,
+      offline: result.offline,
+    },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleFamilyChecks(req, res, { params, query }) {
+  const id = parseFamilyId(params[0]);
+  sendJson(res, 200, {
+    items: listFamilyChecks(id, { limit: query?.get('limit') }),
+  });
+}
+
+async function handleUpdateFamilyProbe(req, res) {
+  const body = await readJson(req);
+  if (body?.enabled === undefined) {
+    throw new HttpError(400, '缺少 enabled 字段', { field: 'enabled' });
+  }
+  const probeEnabled = setFamilyProbeEnabled(Boolean(body.enabled));
+  audit(req, 'family.probe.update', {
+    targetType: 'family_service',
+    detail: { enabled: probeEnabled },
+  });
+  sendJson(res, 200, { probeEnabled });
+}
+
+async function handleUpdateFamilyStatusPage(req, res) {
+  const body = await readJson(req);
+  const { config, token } = updateFamilyStatusPage(body);
+  audit(req, 'family.status_page.update', {
+    targetType: 'family_status',
+    targetName: config.slug,
+    detail: {
+      enabled: config.enabled,
+      hasToken: config.hasToken,
+      rotated: Boolean(token),
+    },
+  });
+  // token 只在启用/轮换的这次响应里出现一次；前端必须直接写剪贴板。
+  sendJson(res, 200, {
+    statusPage: config,
+    ...(token ? { token } : {}),
+  });
+}
+
+async function handleFamilyStatusPageLink(req, res) {
+  const link = getFamilyStatusPageLink();
+  const base = publicBaseFor(req).replace(/\/+$/, '');
+  audit(req, 'family.status_page.link', {
+    targetType: 'family_status',
+    targetName: link.path.replace(/^\/status\//, ''),
+    detail: { hasToken: true },
+  });
+  sendJson(res, 200, { url: `${base}${link.queryPath}` }, { Pragma: 'no-cache', Expires: '0' });
+}
+
+/* ------------------------------------------------------------------ */
+/* D7 设备接入向导与客户端状态 API                                     */
+/* ------------------------------------------------------------------ */
+
+function parseGuideTarget(query) {
+  const type = String(query?.get('type') || '');
+  const id = Number(query?.get('id'));
+  if (type !== 'resource' && type !== 'aggregate') {
+    throw new HttpError(400, 'type 只支持 resource 或 aggregate', { field: 'type' });
+  }
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new HttpError(400, 'id 无效', { field: 'id' });
+  }
+  return { type, id };
+}
+
+async function handleClientGuide(req, res, { query }) {
+  const { type, id } = parseGuideTarget(query);
+  sendJson(res, 200, {
+    guide: buildClientGuide({ type, id, baseUrl: publicBaseFor(req) }),
+  });
+}
+
+async function handleCopyClientGuide(req, res) {
+  const body = await readJson(req);
+  const type = String(body?.type || '');
+  const id = Number(body?.id);
+  if (type !== 'resource' && type !== 'aggregate') {
+    throw new HttpError(400, 'type 只支持 resource 或 aggregate', { field: 'type' });
+  }
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new HttpError(400, 'id 无效', { field: 'id' });
+  }
+  const result = copyClientGuideValue({
+    type,
+    id,
+    kind: body?.kind || 'link',
+    baseUrl: publicBaseFor(req),
+  });
+  // 审计只记录对象与复制类别，绝不记录完整链接或 token。
+  audit(req, 'client.guide_copy', {
+    targetType: type,
+    targetId: id,
+    detail: { kind: result.kind },
+  });
+  sendJson(res, 200, result, { Pragma: 'no-cache', Expires: '0' });
+}
+
+async function handleClientStatus(req, res, { query }) {
+  sendJson(res, 200, getClientStatus({ days: query?.get('days') || 7 }));
+}
+
+async function handleClientLabels(req, res) {
+  sendJson(res, 200, { labels: getClientLabels() });
+}
+
+async function handleUpdateClientLabels(req, res) {
+  const body = await readJson(req);
+  const labels = saveClientLabels(body);
+  audit(req, 'client.labels.update', {
+    targetType: 'client',
+    detail: {
+      families: labels.filter((item) => item.customized).map((item) => item.family),
+      count: labels.filter((item) => item.customized).length,
+    },
+  });
+  sendJson(res, 200, { labels });
+}
+
+/* ------------------------------------------------------------------ */
+/* D12 规则格式预览 API                                                */
+/* ------------------------------------------------------------------ */
+
+async function handlePreviewRuleFormat(req, res, { query }) {
+  const format = normalizeRuleFormat(query?.get('format'));
+  if (!format) {
+    throw new HttpError(400, '不支持的规则输出格式', {
+      formats: RULE_FORMAT_IDS,
+    });
+  }
+  const resourceId = String(query?.get('resourceId') || '').trim();
+  const aggregateId = String(query?.get('aggregateId') || '').trim();
+  if (Boolean(resourceId) === Boolean(aggregateId)) {
+    throw new HttpError(400, 'resourceId 与 aggregateId 必须且只能提供一个');
+  }
+  const strategy = normalizeStrategy(query?.get('strategy'));
+  const newFormat = format === RULE_FORMAT_SING_BOX || format === RULE_FORMAT_ADGUARD;
+
+  if (resourceId) {
+    const resource = findResourceById(resourceId);
+    if (!resource) throw new HttpError(404, '资源不存在');
+    if (
+      resource.kind !== 'rules' ||
+      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY
+    ) {
+      throw new HttpError(400, '该资源不是代理规则');
+    }
+    const lastModified = resource.updatedAt;
+    if (!newFormat) {
+      const rendered = renderPublicContent({
+        ...resource,
+        format: format === RULE_FORMAT_MIHOMO_YAML ? 'yaml' : 'text',
+      });
+      const parsed = parseRuleSource(resource.content, { behavior: resource.behavior });
+      sendJson(res, 200, {
+        format,
+        contentType: rendered.contentType,
+        content: rendered.body,
+        stats: {
+          format,
+          converted: parsed.rules.length,
+          skipped: parsed.skipped.length,
+          total: parsed.rules.length + parsed.skipped.length,
+        },
+        skipped: parsed.skipped,
+        lastModified,
+      });
+      return;
+    }
+    const result = convertRuleSources(
+      [{ content: resource.content, behavior: resource.behavior }],
+      { format, strategy }
+    );
+    sendJson(res, 200, {
+      format,
+      contentType: result.contentType,
+      content: result.body,
+      stats: result.stats,
+      skipped: result.skipped,
+      lastModified,
+    });
+    return;
+  }
+
+  const aggregate = findAggregateById(aggregateId);
+  if (!aggregate) throw new HttpError(404, '聚合不存在');
+  if (
+    aggregate.kind !== 'rules' ||
+    normalizeRuleType(aggregate.config?.ruleType) !== RULE_TYPE_PROXY
+  ) {
+    throw new HttpError(400, '该聚合不是代理规则聚合');
+  }
+  const collected = collectRuleFormatSourcesForAggregate(aggregate);
+  if (!newFormat) {
+    let content = '';
+    let contentType =
+      format === RULE_FORMAT_MIHOMO_YAML
+        ? RULE_FORMAT_INFO[RULE_FORMAT_MIHOMO_YAML].contentType
+        : RULE_FORMAT_INFO[RULE_FORMAT_MIHOMO_TEXT].contentType;
+    let skipped = [];
+    if (collected.sources.length) {
+      try {
+        const rendered = buildRulesAggregateContent({
+          ...aggregate,
+          config: {
+            ...aggregate.config,
+            format: format === RULE_FORMAT_MIHOMO_YAML ? 'yaml' : 'text',
+          },
+        });
+        content = rendered.content;
+        contentType = rendered.contentType;
+        skipped = rendered.skipped || [];
+      } catch (err) {
+        if (!(err instanceof HttpError) || err.status !== 502) throw err;
+      }
+    }
+    const parsedRules = collected.sources.reduce((total, source) => {
+      const parsed = parseRuleSource(source.content, { behavior: source.behavior });
+      return total + parsed.rules.length + parsed.skipped.length;
+    }, 0);
+    sendJson(res, 200, {
+      format,
+      contentType,
+      content,
+      stats: { format, converted: parsedRules, skipped: skipped.length, total: parsedRules },
+      skipped,
+      lastModified: collected.lastModified,
+    });
+    return;
+  }
+  const result = convertRuleSources(collected.sources, { format, strategy });
+  sendJson(res, 200, {
+    format,
+    contentType: result.contentType,
+    content: result.body,
+    stats: result.stats,
+    skipped: result.skipped,
+    lastModified: collected.lastModified,
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 路由表                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -1833,11 +2961,101 @@ const apiRoutes = [
   { method: 'GET', path: '/api/resources/validation', auth: true, handler: handleValidateResources },
   { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
   { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
+  { method: 'GET', path: '/api/rule-formats/preview', auth: true, handler: handlePreviewRuleFormat },
+  { method: 'GET', path: '/api/mcp/servers', auth: true, handler: handleListMcpServers },
+  { method: 'POST', path: '/api/mcp/servers', auth: true, handler: handleCreateMcpServer },
+  { method: 'GET', path: '/api/mcp/export', auth: true, handler: handleExportMcpConfig },
+  { method: 'GET', path: /^\/api\/mcp\/servers\/(\d+)$/, auth: true, handler: handleGetMcpServer },
+  { method: 'PUT', path: /^\/api\/mcp\/servers\/(\d+)$/, auth: true, handler: handleUpdateMcpServer },
+  { method: 'DELETE', path: /^\/api\/mcp\/servers\/(\d+)$/, auth: true, handler: handleDeleteMcpServer },
+  {
+    method: 'POST',
+    path: /^\/api\/mcp\/servers\/(\d+)\/check$/,
+    auth: true,
+    handler: handleCheckMcpServer,
+  },
+  { method: 'GET', path: '/api/family/services', auth: true, handler: handleListFamilyServices },
+  { method: 'POST', path: '/api/family/services', auth: true, handler: handleCreateFamilyService },
+  { method: 'GET', path: '/api/family/status', auth: true, handler: handleFamilyStatus },
+  { method: 'POST', path: '/api/family/check-all', auth: true, handler: handleCheckAllFamilyServices },
+  { method: 'PUT', path: '/api/family/status-page', auth: true, handler: handleUpdateFamilyStatusPage },
+  {
+    method: 'POST',
+    path: '/api/family/status-page/link',
+    auth: true,
+    handler: handleFamilyStatusPageLink,
+  },
+  { method: 'PUT', path: '/api/family/probe', auth: true, handler: handleUpdateFamilyProbe },
+  {
+    method: 'GET',
+    path: /^\/api\/family\/services\/(\d+)\/checks$/,
+    auth: true,
+    handler: handleFamilyChecks,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/family\/services\/(\d+)\/check$/,
+    auth: true,
+    handler: handleCheckFamilyService,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/family\/services\/(\d+)$/,
+    auth: true,
+    handler: handleUpdateFamilyService,
+  },
+  {
+    method: 'DELETE',
+    path: /^\/api\/family\/services\/(\d+)$/,
+    auth: true,
+    handler: handleDeleteFamilyService,
+  },
+  { method: 'GET', path: '/api/clients/status', auth: true, handler: handleClientStatus },
+  { method: 'GET', path: '/api/clients/labels', auth: true, handler: handleClientLabels },
+  { method: 'PUT', path: '/api/clients/labels', auth: true, handler: handleUpdateClientLabels },
+  { method: 'GET', path: '/api/clients/guide', auth: true, handler: handleClientGuide },
+  { method: 'POST', path: '/api/clients/guide/copy', auth: true, handler: handleCopyClientGuide },
   { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions\/diff$/, auth: true, handler: handleDiffResourceVersions },
   { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions$/, auth: true, handler: handleListResourceVersions },
   { method: 'POST', path: /^\/api\/resources\/([^/]+)\/versions\/([^/]+)\/restore$/, auth: true, handler: handleRestoreResourceVersion },
   { method: 'POST', path: /^\/api\/resources\/(\d+)\/sync$/, auth: true, handler: handleSyncResource },
   { method: 'GET', path: /^\/api\/resources\/(\d+)\/ai-key$/, auth: true, handler: handleRevealResourceAiKey },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/(\d+)\/ai-budget$/,
+    auth: true,
+    handler: handleGetResourceAiBudget,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/resources\/(\d+)\/ai-budget$/,
+    auth: true,
+    handler: updateResourceAiBudgetHandler,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/(\d+)\/ai-upstream-keys$/,
+    auth: true,
+    handler: handleListResourceUpstreamKeys,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/resources\/(\d+)\/ai-upstream-keys$/,
+    auth: true,
+    handler: handleCreateResourceUpstreamKey,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/resources\/(\d+)\/ai-upstream-keys\/(\d+)$/,
+    auth: true,
+    handler: handleUpdateResourceUpstreamKey,
+  },
+  {
+    method: 'DELETE',
+    path: /^\/api\/resources\/(\d+)\/ai-upstream-keys\/(\d+)$/,
+    auth: true,
+    handler: handleDeleteResourceUpstreamKey,
+  },
   { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleGetResource },
   { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
@@ -1845,10 +3063,53 @@ const apiRoutes = [
   { method: 'GET', path: /^\/api\/resources\/(\d+)\/availability$/, auth: true, handler: handleResourceAvailability },
   { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: handlePreviewTvbox },
   { method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel },
+  { method: 'GET', path: '/api/ai/usage', auth: true, handler: handleAiUsage },
   { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
   { method: 'POST', path: '/api/aggregates', auth: true, handler: handleCreateAggregate },
   { method: 'POST', path: '/api/aggregates/preview', auth: true, handler: handlePreviewAggregate },
   { method: 'GET', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleGetAggregate },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)\/profile\/preview$/,
+    auth: true,
+    handler: handleProfilePreview,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)\/profile\/download$/,
+    auth: true,
+    handler: handleProfileDownload,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)\/profile\/versions$/,
+    auth: true,
+    handler: handleProfileVersions,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)\/profile\/versions\/diff$/,
+    auth: true,
+    handler: handleProfileVersionDiff,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/aggregates\/(\d+)\/profile\/versions\/(\d+)\/restore$/,
+    auth: true,
+    handler: handleProfileRestore,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)\/ai-budget$/,
+    auth: true,
+    handler: handleGetAggregateAiBudget,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/aggregates\/(\d+)\/ai-budget$/,
+    auth: true,
+    handler: handleUpdateAggregateAiBudget,
+  },
   { method: 'PUT', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleUpdateAggregate },
   {
     method: 'PATCH',
@@ -1968,6 +3229,12 @@ const apiRoutes = [
   },
   {
     method: 'GET',
+    path: /^\/api\/book-source-checks\/runs\/([^/]+)\/export$/,
+    auth: true,
+    handler: handleExportBookSourceCheckRun,
+  },
+  {
+    method: 'GET',
     path: /^\/api\/book-source-checks\/runs\/([^/]+)$/,
     auth: true,
     handler: handleGetBookSourceCheckRun,
@@ -1989,6 +3256,48 @@ const apiRoutes = [
     path: /^\/api\/book-source-checks\/([^/]+)$/,
     auth: true,
     handler: handleBookSourceCheckDetail,
+  },
+  {
+    method: 'GET',
+    path: '/api/tvbox-checks/summary',
+    auth: true,
+    handler: handleTvboxCheckSummary,
+  },
+  {
+    method: 'GET',
+    path: '/api/tvbox-checks/runs',
+    auth: true,
+    handler: handleListTvboxCheckRuns,
+  },
+  {
+    method: 'POST',
+    path: '/api/tvbox-checks/runs',
+    auth: true,
+    handler: handleStartTvboxCheckRun,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/tvbox-checks\/runs\/([^/]+)\/cancel$/,
+    auth: true,
+    handler: handleCancelTvboxCheckRun,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/tvbox-checks\/runs\/([^/]+)$/,
+    auth: true,
+    handler: handleGetTvboxCheckDetail,
+  },
+  {
+    method: 'PUT',
+    path: /^\/api\/resources\/(\d+)\/tvbox-templates$/,
+    auth: true,
+    handler: handleUpdateTvboxTemplates,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/resources\/(\d+)\/tvbox-templates\/preview$/,
+    auth: true,
+    handler: handlePreviewTvboxTemplates,
   },
   {
     method: 'GET',
@@ -2058,6 +3367,24 @@ const apiRoutes = [
     path: '/api/settings/ai-holidays/reset',
     auth: true,
     handler: handleResetAiHolidays,
+  },
+  {
+    method: 'POST',
+    path: '/api/settings/ai-holidays/refresh',
+    auth: true,
+    handler: handleRefreshAiHolidays,
+  },
+  {
+    method: 'PUT',
+    path: '/api/settings/ai-holidays/source',
+    auth: true,
+    handler: handleUpdateAiHolidaySource,
+  },
+  {
+    method: 'DELETE',
+    path: '/api/settings/ai-holidays/cache',
+    auth: true,
+    handler: handleClearAiHolidayCache,
   },
   {
     method: 'POST',
@@ -2167,6 +3494,50 @@ async function sendAggregateContent(req, res, aggregate, format, query) {
   }
 }
 
+async function handlePublicProfile(req, res, slug, query) {
+  trackAccess(req, res);
+  setAccessContext(res, {
+    kind: 'subscription',
+    targetType: 'aggregate',
+    slug,
+    variant: 'profile',
+  });
+  const aggregate = findAggregateBySlugAndKind(slug, 'profile');
+  // 整包天然含订阅 token：没有访问密钥、停用或密钥错误一律 404，不提供匿名模式。
+  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
+    sendText(res, 404, 'Not Found');
+    return;
+  }
+  const provided =
+    query.get('token') || req.headers['x-access-token'] || req.headers['x-token'] || '';
+  if (!safeEqual(aggregate.accessToken, String(provided))) {
+    sendText(res, 404, 'Not Found');
+    return;
+  }
+  setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: 'profile',
+  });
+  try {
+    ensureProfileSubscriptionLinks(aggregate.config);
+    const result = buildProfileContent(aggregate, {
+      baseUrl: publicBaseFor(req),
+      maskTokens: false,
+      createLinks: true,
+    });
+    sendPublicContent(req, res, result.content, 'text/yaml; charset=utf-8');
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 409) {
+      sendText(res, 409, 'No Usable Members');
+      return;
+    }
+    throw err;
+  }
+}
+
 async function handlePublicAggregate(req, res, slug, query) {
   trackAccess(req, res);
   setAccessContext(res, {
@@ -2246,6 +3617,59 @@ async function sendRulesAggregateContent(req, res, aggregate) {
     console.error(`[${ruleType}-rules-aggregate] 「${aggregate.name}」生成失败:`, err.message);
     sendText(res, 502, 'Rules Aggregate Unavailable');
   }
+}
+
+/**
+ * D12：聚合的可用规则来源。behavior 不一致、停用、类型不匹配的资源
+ * 与旧 .list 聚合口径一致，直接排除（不计入规则级跳过）。
+ */
+function collectRuleFormatSourcesForAggregate(aggregate) {
+  const behavior = BEHAVIORS.includes(aggregate.config?.behavior)
+    ? aggregate.config.behavior
+    : 'classical';
+  const sources = [];
+  let lastModified = Date.parse(aggregate.updatedAt || '') || 0;
+  for (const id of aggregate.ruleIds || []) {
+    const resource = findResourceById(id);
+    if (
+      !resource ||
+      resource.kind !== 'rules' ||
+      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY ||
+      !resource.enabled ||
+      resource.behavior !== behavior
+    ) {
+      continue;
+    }
+    sources.push({
+      content: resource.content,
+      behavior,
+      label: resource.name,
+    });
+    lastModified = Math.max(lastModified, Date.parse(resource.updatedAt || '') || 0);
+  }
+  return {
+    sources,
+    lastModified: lastModified
+      ? new Date(lastModified).toISOString()
+      : aggregate.updatedAt,
+  };
+}
+
+function sendRuleFormatContent(req, res, { resource = null, aggregate = null, format, strategy }) {
+  const collected = aggregate ? collectRuleFormatSourcesForAggregate(aggregate) : null;
+  const sources = aggregate
+    ? collected.sources
+    : [{ content: resource.content, behavior: resource.behavior }];
+  const result = convertRuleSources(sources, { format, strategy });
+  const headers = {
+    'X-SubDeck-Mode': aggregate ? 'rules-aggregate' : 'resource',
+    'X-SubDeck-Format': format,
+    'X-SubDeck-Converted': String(result.stats.converted),
+    'X-SubDeck-Skipped': String(result.stats.skipped),
+  };
+  const lastModified = aggregate ? collected.lastModified : resource.updatedAt;
+  if (lastModified) headers['Last-Modified'] = new Date(lastModified).toUTCString();
+  sendPublicContent(req, res, result.body, result.contentType, headers);
 }
 
 async function sendBookSourceAggregateContent(req, res, aggregate) {
@@ -2392,6 +3816,30 @@ function applyAiUsage(res, usage) {
 }
 
 /**
+ * D8：响应完成后写入聚合/模型、日/月用量计数。
+ * 只在确实拿到上游响应时调用；计数或告警失败绝不能影响网关响应。
+ */
+function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
+  if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
+  try {
+    recordAiUsage({
+      aggregate,
+      resource: upstreamInfo.resource,
+      usage: {
+        inputTokens: usage?.inputTokens || 0,
+        outputTokens: usage?.outputTokens || 0,
+        cacheReadTokens: Number(usage?.detail?.cache?.read_tokens) || 0,
+        cacheWriteTokens: Number(usage?.detail?.cache?.creation_tokens) || 0,
+      },
+      protocol: upstreamInfo.protocol,
+      path,
+    });
+  } catch {
+    /* 计数失败不影响响应 */
+  }
+}
+
+/**
  * AI 报错通知的失败字段：只保留来源枚举与数字状态码，绝不携带异常
  * message/detail、上游响应、URL 或请求内容。
  */
@@ -2489,9 +3937,25 @@ async function handleAiGateway(req, res, pathname, query) {
     rest === '/v1/chat/completions' ||
     rest === '/v1/responses' ||
     rest === '/v1/responses/compact';
-  const sendGatewayError = (status, message, headers = {}) => {
-    if (openAiInbound) sendOpenAiError(res, status, message, headers);
-    else sendAnthropicError(res, status, message, headers);
+  const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
+    if (openAiInbound) sendOpenAiError(res, status, message, headers, errorExtra);
+    else sendAnthropicError(res, status, message, headers, errorExtra);
+  };
+  // D8：429 需要同时带 Retry-After/resetAt；其他错误路径保持 1.29.1 的响应结构。
+  const sendGatewayFailure = (err, fallbackMessage = '网关内部错误') => {
+    if (err instanceof AiUpstreamError || err instanceof HttpError) {
+      const budgetHeaders = err?.extra?.headers || {};
+      const errorExtra = err?.extra?.error || null;
+      sendGatewayError(
+        err.status,
+        err.message,
+        { ...AI_CORS_HEADERS, ...budgetHeaders },
+        errorExtra
+      );
+      return;
+    }
+    console.error(`[ai-gateway] ${fallbackMessage}:`, err.message);
+    sendGatewayError(500, fallbackMessage, AI_CORS_HEADERS);
   };
 
   const aggregate = findAggregateBySlugAndKind(slug, 'ai');
@@ -2588,6 +4052,7 @@ async function handleAiGateway(req, res, pathname, query) {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const notifyFailure = createAiGatewayFailureReporter({ aggregate, body, requestId, res });
+    let upstreamInfo = null;
     try {
       await handleChatCompletionsRequest({
         res,
@@ -2596,6 +4061,7 @@ async function handleAiGateway(req, res, pathname, query) {
         clientHeaders: req.headers,
         signal: controller.signal,
         onUpstream: (upstream) => {
+          upstreamInfo = upstream;
           setAccessContext(res, {
             detail: {
               model: upstream.model,
@@ -2612,6 +4078,7 @@ async function handleAiGateway(req, res, pathname, query) {
         },
         onUsage: (usage) => {
           applyAiUsage(res, usage);
+          recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
           if (usage?.detail?.stream_error === true) {
             notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
           }
@@ -2620,12 +4087,7 @@ async function handleAiGateway(req, res, pathname, query) {
     } catch (err) {
       if (controller.signal.aborted) return true;
       recordGatewayError(res, err);
-      if (err instanceof AiUpstreamError || err instanceof HttpError) {
-        sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
-      } else {
-        console.error('[ai-gateway] OpenAI 入站请求失败:', err.message);
-        sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
-      }
+      sendGatewayFailure(err);
       notifyFailure(gatewayFailureFields(err));
     }
     return true;
@@ -2655,6 +4117,7 @@ async function handleAiGateway(req, res, pathname, query) {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const notifyFailure = createAiGatewayFailureReporter({ aggregate, body, requestId, res });
+    let upstreamInfo = null;
     try {
       await handleResponsesRequest({
         res,
@@ -2664,6 +4127,7 @@ async function handleAiGateway(req, res, pathname, query) {
         signal: controller.signal,
         compact: rest === '/v1/responses/compact',
         onUpstream: (upstream) => {
+          upstreamInfo = upstream;
           setAccessContext(res, {
             detail: {
               model: upstream.model,
@@ -2678,6 +4142,7 @@ async function handleAiGateway(req, res, pathname, query) {
         },
         onUsage: (usage) => {
           applyAiUsage(res, usage);
+          recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
           if (usage?.detail?.stream_error === true) {
             notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
           }
@@ -2686,12 +4151,7 @@ async function handleAiGateway(req, res, pathname, query) {
     } catch (err) {
       if (controller.signal.aborted) return true;
       recordGatewayError(res, err);
-      if (err instanceof AiUpstreamError || err instanceof HttpError) {
-        sendOpenAiError(res, err.status, err.message, AI_CORS_HEADERS);
-      } else {
-        console.error('[ai-gateway] Responses 入站请求失败:', err.message);
-        sendOpenAiError(res, 500, '网关内部错误', AI_CORS_HEADERS);
-      }
+      sendGatewayFailure(err);
       notifyFailure(gatewayFailureFields(err));
     }
     return true;
@@ -2725,7 +4185,9 @@ async function handleAiGateway(req, res, pathname, query) {
     recordGatewayRequestBody(res, body);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    let upstreamInfo = null;
     const onUpstream = (upstream) => {
+      upstreamInfo = upstream;
       setAccessContext(res, {
         detail: {
           model: upstream.model,
@@ -2746,6 +4208,9 @@ async function handleAiGateway(req, res, pathname, query) {
       : createAiGatewayFailureReporter({ aggregate, body, requestId, res });
     const onUsage = (usage) => {
       applyAiUsage(res, usage);
+      if (!countTokensOnly) {
+        recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+      }
       if (notifyFailure && usage?.detail?.stream_error === true) {
         notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
       }
@@ -2775,12 +4240,7 @@ async function handleAiGateway(req, res, pathname, query) {
     } catch (err) {
       if (controller.signal.aborted) return true;
       recordGatewayError(res, err);
-      if (err instanceof AiUpstreamError || err instanceof HttpError) {
-        sendAnthropicError(res, err.status, err.message, AI_CORS_HEADERS);
-      } else {
-        console.error('[ai-gateway] 请求失败:', err.message);
-        sendAnthropicError(res, 500, '网关内部错误', AI_CORS_HEADERS);
-      }
+      sendGatewayFailure(err);
       if (notifyFailure) notifyFailure(gatewayFailureFields(err));
     }
     return true;
@@ -2790,17 +4250,92 @@ async function handleAiGateway(req, res, pathname, query) {
   return true;
 }
 
+async function handlePublicFamilyStatus(req, res, slug, query) {
+  trackAccess(req, res);
+  setAccessContext(res, {
+    kind: 'family',
+    targetType: 'family_status',
+    slug,
+  });
+  const provided =
+    query.get('token') ||
+    req.headers['x-access-token'] ||
+    req.headers['x-token'] ||
+    '';
+  const html = getPublicFamilyStatusPage(slug, provided);
+  if (!html) {
+    sendText(res, 404, 'Not Found');
+    return;
+  }
+  setAccessContext(res, { targetName: slug });
+  sendPublicContent(req, res, html, 'text/html; charset=utf-8', {
+    'Content-Security-Policy':
+      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+  });
+}
+
 async function handlePublic(req, res, pathname, query) {
   let match;
   let expectedKind;
   let expectedRuleType = '';
   let tvboxRoute = false;
-  if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
+  let ruleFormatRoute = '';
+  let ruleFormatStrategy = '';
+  if ((match = pathname.match(/^\/status\/([A-Za-z0-9._-]+)$/))) {
+    await handlePublicFamilyStatus(req, res, match[1], query);
+    return true;
+  } else if ((match = pathname.match(/^\/profile\/([A-Za-z0-9._-]+)\.yaml$/))) {
+    await handlePublicProfile(req, res, match[1], query);
+    return true;
+  } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
     await handlePublicAggregate(req, res, match[1], query);
     return true;
   } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)$/))) {
     await handlePublicAggregateFormat(req, res, match[1], query);
     return true;
+  } else if (
+    (match = pathname.match(
+      /^\/rules\/proxy\/([A-Za-z0-9._-]+)\.(sing-box\.json|adguard\.txt)$/
+    ))
+  ) {
+    trackAccess(req, res);
+    ruleFormatRoute =
+      match[2] === 'sing-box.json' ? RULE_FORMAT_SING_BOX : RULE_FORMAT_ADGUARD;
+    ruleFormatStrategy = normalizeStrategy(query.get('strategy'));
+    setAccessContext(res, {
+      kind: 'rules',
+      targetType: 'aggregate',
+      slug: match[1],
+      variant: ruleFormatRoute,
+    });
+    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
+    if (
+      aggregate &&
+      normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY
+    ) {
+      setAccessContext(res, {
+        targetType: 'aggregate',
+        targetId: aggregate.id,
+        targetName: aggregate.name,
+        slug: aggregate.slug,
+      });
+      const allowed = getPublicAggregate(req, match[1], query, 'rules');
+      if (!allowed) {
+        sendText(res, 404, 'Not Found');
+        return true;
+      }
+      sendRuleFormatContent(req, res, {
+        aggregate: allowed,
+        format: ruleFormatRoute,
+        strategy: ruleFormatStrategy,
+      });
+      return true;
+    }
+    expectedKind = 'rules';
+    expectedRuleType = RULE_TYPE_PROXY;
+    setAccessContext(res, { targetType: 'resource' });
   } else if (
     (match = pathname.match(/^\/rules\/proxy\/([A-Za-z0-9._-]+)\.list$/))
   ) {
@@ -2925,6 +4460,15 @@ async function handlePublic(req, res, pathname, query) {
     }
     expectedKind = 'legado_book_source';
     setAccessContext(res, { targetType: 'resource', variant: 'source' });
+  } else if ((match = pathname.match(/^\/opml\/([A-Za-z0-9._-]+)\.xml$/))) {
+    trackAccess(req, res);
+    setAccessContext(res, {
+      kind: 'opml',
+      targetType: 'resource',
+      slug: match[1],
+      variant: 'xml',
+    });
+    expectedKind = 'opml';
   } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
     trackAccess(req, res);
     setAccessContext(res, {
@@ -2948,13 +4492,16 @@ async function handlePublic(req, res, pathname, query) {
       targetName: resource.name,
       slug: resource.slug,
       variant:
-        resource.kind === 'rules'
+        ruleFormatRoute ||
+        (resource.kind === 'rules'
           ? normalizeRuleType(resource.ruleType) === RULE_TYPE_PROXY
             ? 'list'
             : 'json'
-          : resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source'
-            ? 'source'
-            : resource.format || 'text',
+          : resource.kind === 'opml'
+            ? 'xml'
+            : resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source'
+              ? 'source'
+              : resource.format || 'text'),
     });
   }
   if (!resource || !resource.enabled) return notFound();
@@ -2972,7 +4519,23 @@ async function handlePublic(req, res, pathname, query) {
     if (!safeEqual(resource.accessToken, String(provided))) return notFound();
   }
 
-  const { body, contentType } = renderPublicContent(resource);
+  let body;
+  let contentType;
+  const formatHeaders = {};
+  if (ruleFormatRoute) {
+    const result = convertRuleSources(
+      [{ content: resource.content, behavior: resource.behavior }],
+      { format: ruleFormatRoute, strategy: ruleFormatStrategy }
+    );
+    body = result.body;
+    contentType = result.contentType;
+    formatHeaders['X-SubDeck-Mode'] = 'resource';
+    formatHeaders['X-SubDeck-Format'] = ruleFormatRoute;
+    formatHeaders['X-SubDeck-Converted'] = String(result.stats.converted);
+    formatHeaders['X-SubDeck-Skipped'] = String(result.stats.skipped);
+  } else {
+    ({ body, contentType } = renderPublicContent(resource));
+  }
   const etag = `"${sha1(body)}"`;
   const headers = {
     'Content-Type': contentType,
@@ -2981,6 +4544,7 @@ async function handlePublic(req, res, pathname, query) {
     'X-Content-Type-Options': 'nosniff',
     ETag: etag,
     'Last-Modified': new Date(resource.updatedAt).toUTCString(),
+    ...formatHeaders,
   };
 
   const inm = String(req.headers['if-none-match'] || '');
@@ -3206,8 +4770,12 @@ async function main() {
     const ai = readAiConfig();
     startResourceSync();
     startVersionRetention();
+    startAggregateVersionRetention();
     startSubscriptionChecks();
     startBookSourceChecks();
+    startTvboxChecks();
+    startFamilyChecks();
+    if (readHolidayRemoteConfig().enabled) startHolidayRefreshScheduler();
     startLogRetention();
     console.log('');
     console.log(`  Sub-Deck v${VERSION} 已启动`);
@@ -3233,6 +4801,7 @@ async function main() {
 
   const shutdown = () => {
     console.log('\n[server] 正在关闭…');
+    stopFamilyChecks();
     // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
     const closeDb = () => {
       try {

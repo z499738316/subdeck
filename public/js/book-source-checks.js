@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { downloadResponse, errorMessageFor } from './error-state.js';
 import {
   confirmDialog,
   debounce,
@@ -1412,6 +1413,8 @@ function createController(root, context) {
       detailErrors: new Map(),
       history: null,
       runError: '',
+      exporting: false,
+      exportError: '',
       settings: { dirty: false, saving: false, error: '' },
       fromNotification,
       searchDebounced: null,
@@ -1517,6 +1520,141 @@ function createController(root, context) {
     return Number(summary[FILTER_STAT_KEYS[status]]) || 0;
   }
 
+  /* ---------------------- 导出当前筛选（D3） ---------------------- */
+
+  function exportableRun() {
+    const summary = modal?.data?.summary || {};
+    // 优先最近一次“已完成”批次；lastRun 可能是进行中/中断批次。
+    for (const run of [summary.lastFinishedRun, summary.lastRun]) {
+      if (!run || !run.runId) continue;
+      if (!run.finished) continue;
+      if (run.interrupted || run.cancelled || run.timedOut) continue;
+      if (Number(run.notStarted) > 0) continue;
+      return run;
+    }
+    return null;
+  }
+
+  function modalExportState() {
+    if (!modal?.data) return { run: null, disabled: true, reason: '' };
+    const summary = modal.data.summary || {};
+    const run = exportableRun();
+    if (!run) {
+      const hasRun = Boolean(summary.lastFinishedRun?.runId || summary.lastRun?.runId);
+      return {
+        run: null,
+        disabled: true,
+        reason: hasRun
+          ? '最近一次体检批次未完成或已中断，暂时无法导出。'
+          : '当前没有体检批次，先完成一次体检后再导出。',
+      };
+    }
+    if ((Number(modal.data.total) || 0) <= 0) {
+      return { run, disabled: true, reason: '当前筛选没有可导出的结果。' };
+    }
+    return { run, disabled: false, reason: '' };
+  }
+
+  function modalExportStatusInnerHtml(state = modalExportState()) {
+    const error = modal.exportError
+      ? `<p class="form-error bs-export-error" role="alert">${escapeHtml(modal.exportError)}
+        <button type="button" class="btn small ghost" data-bs-export-retry>重试</button></p>`
+      : '';
+    const hint = state.reason
+      ? `<p class="field-hint bs-export-hint">${escapeHtml(state.reason)}</p>`
+      : '';
+    return `${error}${hint}`;
+  }
+
+  function updateExportControls() {
+    if (!modal || modal.view !== 'list') return;
+    const body = modal.controller?.bodyEl;
+    if (!body || !body.isConnected) return;
+    const state = modalExportState();
+    const busy = Boolean(modal.exporting);
+    const button = body.querySelector('[data-bs-modal-export]');
+    if (button) {
+      button.disabled = busy || state.disabled;
+      button.setAttribute('aria-busy', busy ? 'true' : 'false');
+      button.innerHTML = `${icon('download', 15)}<span>${busy ? '导出中…' : '导出 CSV'}</span>`;
+    }
+    const statusHost = body.querySelector('[data-bs-export-status]');
+    if (statusHost) statusHost.innerHTML = modalExportStatusInnerHtml(state);
+  }
+
+  async function startModalExport({ retry = false } = {}) {
+    if (!modal || modal.exporting) return;
+    const initial = modalExportState();
+    if (initial.disabled || !initial.run) return;
+    if (!retry) {
+      const ok = await confirmDialog({
+        title: '导出体检清单',
+        // confirmDialog 只接受纯文本 message；换行在窄屏会自然折成两行。
+        message:
+          '仅网络层体检结果，不代表搜索/目录/正文规则可用；清理前请人工确认。\n' +
+          '导出文件不含完整 URL、Cookie、Authorization 或 token。',
+        confirmText: '导出 CSV',
+        cancelText: '取消',
+      });
+      if (!ok || !modal || destroyed) return;
+    }
+    const current = modalExportState();
+    if (current.disabled || !current.run) {
+      updateExportControls();
+      return;
+    }
+    const run = current.run;
+    const collectionId =
+      modal.scopeMode === 'collection'
+        ? Number(modal.collectionId) || 0
+        : Number(modal.collectionFilter) || 0;
+    const params = new URLSearchParams({
+      format: 'csv',
+      status: modal.filter,
+      collectionId: String(collectionId),
+      q: modal.search.trim(),
+    });
+    // 与 api.js 的 /deck/api 前缀规则保持一致；兼容根路径部署。
+    const apiBase = window.location.pathname.startsWith('/deck') ? '/deck/api' : '/api';
+    const url = `${apiBase}/book-source-checks/runs/${encodeURIComponent(run.runId)}/export?${params.toString()}`;
+    const fallbackRows = Number(modal.data?.total) || 0;
+    modal.exporting = true;
+    modal.exportError = '';
+    updateExportControls();
+    try {
+      const response = await fetch(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'text/csv' },
+      });
+      if (response.status === 401) {
+        if (modal) modal.exporting = false;
+        fail({ status: 401 });
+        return;
+      }
+      if (!response.ok) {
+        throw Object.assign(new Error('导出失败'), { status: response.status });
+      }
+      const headerValue = response.headers.get('x-export-rows');
+      const parsedRows = headerValue == null || headerValue === '' ? NaN : Number(headerValue);
+      const rows = Number.isFinite(parsedRows) && parsedRows >= 0 ? parsedRows : fallbackRows;
+      await downloadResponse(response, 'book-source-checks.csv');
+      toast(`已导出 ${rows} 行（仅网络层结果）`, 'success');
+    } catch (err) {
+      const message = `导出失败：${errorMessageFor(err)}`;
+      if (destroyed || !modal || modal.view !== 'list') {
+        toast(message, 'error', 5200);
+      } else {
+        modal.exportError = message;
+      }
+    } finally {
+      if (!destroyed && modal) {
+        modal.exporting = false;
+        updateExportControls();
+      }
+    }
+  }
+
   function modalToolbarHtml() {
     const rangeButtons = `
       <div class="view-switch bs-range-switch" role="group" aria-label="体检范围">
@@ -1544,6 +1682,9 @@ function createController(root, context) {
         : '';
     const hasFilter =
       modal.filter !== 'all' || modal.search.trim() || Number(modal.collectionFilter);
+    const exportState = modalExportState();
+    const exportBusy = Boolean(modal.exporting);
+    const exportDisabled = exportBusy || exportState.disabled;
     return `<div class="bs-modal-toolbar">
       ${rangeButtons}
       <div class="bs-status-filter" role="group" aria-label="按体检状态筛选">${statusButtons}</div>
@@ -1554,7 +1695,11 @@ function createController(root, context) {
       </label>
       ${hasFilter ? `<button type="button" class="link-btn bs-clear-filter" data-bs-modal-clear>清除筛选</button>` : ''}
       <span class="bs-filter-summary">共 ${Number(modal.data?.total) || 0} 条 · 本页 ${(modal.data?.items || []).length} 条</span>
-    </div>`;
+      <button type="button" class="btn ghost bs-export-btn" data-bs-modal-export data-testid="check-export"
+        ${exportDisabled ? 'disabled' : ''} aria-busy="${exportBusy ? 'true' : 'false'}"
+        title="导出当前筛选结果（最多 200 行）">${icon('download', 15)}<span>${exportBusy ? '导出中…' : '导出 CSV'}</span></button>
+    </div>
+    <div class="bs-export-status" data-bs-export-status>${modalExportStatusInnerHtml(exportState)}</div>`;
   }
 
   function modalRowHtml(item, colCount) {
@@ -2236,6 +2381,16 @@ function createController(root, context) {
 
   function onModalBodyClick(event) {
     if (!modal) return;
+    if (event.target.closest('[data-bs-modal-export]')) {
+      event.preventDefault();
+      void startModalExport();
+      return;
+    }
+    if (event.target.closest('[data-bs-export-retry]')) {
+      event.preventDefault();
+      void startModalExport({ retry: true });
+      return;
+    }
     const retry = event.target.closest('[data-bs-modal-retry]');
     if (retry) {
       void modalLoad();

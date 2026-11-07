@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { HttpError } from './errors.js';
+import { applyTvboxTemplates } from './tvbox-templates.js';
 
 export const TVBOX_SPEC_VERSION = 1;
 export const TVBOX_MAX_SOURCES = 20;
@@ -864,6 +865,10 @@ export async function buildTvboxConfig(spec, { resolveResource } = {}) {
     }
     try {
       const config = parseTvboxJson(resource.content, `自定义资源「${resource.name}」`);
+      // W2-D4：单配置聚合同样应用资源级 EPG / 台标模板；多仓不修改子内容。
+      if (!isTvboxMultiRepo(config)) {
+        applyTvboxTemplates(config, resource.tvbox || {});
+      }
       const branch = await loadConfigTree({
         name: resource.name,
         kind: 'resource',

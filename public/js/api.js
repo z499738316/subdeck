@@ -74,6 +74,20 @@ export const api = {
   validateResources: () => request('/api/resources/validation'),
   resource: (id) => request(`/api/resources/${id}`),
   resourceAiKey: (id) => request(`/api/resources/${id}/ai-key`),
+  resourceAiBudget: (id) => request(`/api/resources/${id}/ai-budget`),
+  updateResourceAiBudget: (id, data) =>
+    request(`/api/resources/${id}/ai-budget`, { method: 'PUT', body: data }),
+  resourceUpstreamKeys: (id) => request(`/api/resources/${id}/ai-upstream-keys`),
+  createResourceUpstreamKey: (id, data) =>
+    request(`/api/resources/${id}/ai-upstream-keys`, { method: 'POST', body: data }),
+  updateResourceUpstreamKey: (id, keyId, data) =>
+    request(`/api/resources/${id}/ai-upstream-keys/${keyId}`, {
+      method: 'PUT',
+      body: data,
+    }),
+  deleteResourceUpstreamKey: (id, keyId) =>
+    request(`/api/resources/${id}/ai-upstream-keys/${keyId}`, { method: 'DELETE' }),
+  aiUsage: (params) => request(withQuery('/api/ai/usage', params || {})),
   resourceAvailability: (id, params) =>
     request(withQuery(`/api/resources/${id}/availability`, params)),
   createResource: (data) => request('/api/resources', { method: 'POST', body: data }),
@@ -95,13 +109,52 @@ export const api = {
   testAiModel: (data) => request('/api/ai/models/test', { method: 'POST', body: data }),
   previewTvbox: (data) => request('/api/tvbox/preview', { method: 'POST', body: data }),
 
+  tvboxCheckSummary: () => request('/api/tvbox-checks/summary'),
+  tvboxCheckRuns: (limit = 50) => request(withQuery('/api/tvbox-checks/runs', { limit })),
+  tvboxCheckRun: (runId) =>
+    request(`/api/tvbox-checks/runs/${encodeURIComponent(runId)}`),
+  startTvboxCheckRun: (data) =>
+    request('/api/tvbox-checks/runs', { method: 'POST', body: data || {} }),
+  cancelTvboxCheckRun: (runId) =>
+    request(`/api/tvbox-checks/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+    }),
+  updateTvboxTemplates: (id, data) =>
+    request(`/api/resources/${id}/tvbox-templates`, { method: 'PUT', body: data || {} }),
+  previewTvboxTemplates: (id, data) =>
+    request(`/api/resources/${id}/tvbox-templates/preview`, {
+      method: 'POST',
+      body: data || {},
+    }),
+
   aggregates: () => request('/api/aggregates'),
   aggregate: (id) => request(`/api/aggregates/${id}`),
+  aggregateAiBudget: (id) => request(`/api/aggregates/${id}/ai-budget`),
+  updateAggregateAiBudget: (id, data) =>
+    request(`/api/aggregates/${id}/ai-budget`, { method: 'PUT', body: data }),
   createAggregate: (data) => request('/api/aggregates', { method: 'POST', body: data }),
   updateAggregate: (id, data) => request(`/api/aggregates/${id}`, { method: 'PUT', body: data }),
   setAggregateEnabled: (id, data) =>
     request(`/api/aggregates/${id}/enabled`, { method: 'PATCH', body: data }),
   deleteAggregate: (id) => request(`/api/aggregates/${id}`, { method: 'DELETE' }),
+  aggregateProfilePreview: (id) => request(`/api/aggregates/${id}/profile/preview`),
+  aggregateProfileDownload: (id) =>
+    fetch(`${API_BASE}/aggregates/${id}/profile/download`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    }),
+  previewAggregate: (data) => request('/api/aggregates/preview', { method: 'POST', body: data }),
+  aggregateProfileVersions: (id, params) =>
+    request(withQuery(`/api/aggregates/${id}/profile/versions`, params || {})),
+  aggregateProfileVersionDiff: (id, from, to) =>
+    request(
+      withQuery(`/api/aggregates/${id}/profile/versions/diff`, { from, to })
+    ),
+  restoreAggregateProfileVersion: (id, versionId, data) =>
+    request(`/api/aggregates/${id}/profile/versions/${versionId}/restore`, {
+      method: 'POST',
+      body: data || {},
+    }),
   substoreOverview: () => request('/api/substore/overview'),
 
   subscriptions: () => request('/api/substore/subscriptions'),
@@ -188,8 +241,57 @@ export const api = {
     request('/api/settings/ai-holidays', { method: 'PUT', body: data }),
   resetAiHolidays: () =>
     request('/api/settings/ai-holidays/reset', { method: 'POST' }),
+  refreshAiHolidays: (year) =>
+    request('/api/settings/ai-holidays/refresh', {
+      method: 'POST',
+      body: year ? { year } : {},
+    }),
+  saveAiHolidaySource: (data) =>
+    request('/api/settings/ai-holidays/source', { method: 'PUT', body: data }),
+  clearAiHolidayCache: () =>
+    request('/api/settings/ai-holidays/cache', { method: 'DELETE' }),
 
   aiChat: (data, options = {}) => request('/api/ai/chat', { method: 'POST', body: data, ...options }),
+
+  ruleFormatPreview: (params) => request(withQuery('/api/rule-formats/preview', params || {})),
+
+  mcpServers: () => request('/api/mcp/servers'),
+  mcpServer: (id) => request(`/api/mcp/servers/${id}`),
+  createMcpServer: (data) => request('/api/mcp/servers', { method: 'POST', body: data }),
+  updateMcpServer: (id, data) => request(`/api/mcp/servers/${id}`, { method: 'PUT', body: data }),
+  deleteMcpServer: (id) => request(`/api/mcp/servers/${id}`, { method: 'DELETE' }),
+  checkMcpServer: (id) => request(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
+  exportMcpConfig: (params) => request(withQuery('/api/mcp/export', params || {})),
+
+  familyServices: () => request('/api/family/services'),
+  familyStatus: () => request('/api/family/status'),
+  createFamilyService: (data) =>
+    request('/api/family/services', { method: 'POST', body: data }),
+  updateFamilyService: (id, data) =>
+    request(`/api/family/services/${id}`, { method: 'PUT', body: data }),
+  deleteFamilyService: (id) =>
+    request(`/api/family/services/${id}`, { method: 'DELETE' }),
+  checkFamilyService: (id) =>
+    request(`/api/family/services/${id}/check`, { method: 'POST' }),
+  checkAllFamilyServices: () =>
+    request('/api/family/check-all', { method: 'POST' }),
+  familyChecks: (id, limit = 100) =>
+    request(withQuery(`/api/family/services/${id}/checks`, { limit })),
+  updateFamilyStatusPage: (data) =>
+    request('/api/family/status-page', { method: 'PUT', body: data }),
+  familyStatusPageLink: () =>
+    request('/api/family/status-page/link', { method: 'POST' }),
+  updateFamilyProbe: (enabled) =>
+    request('/api/family/probe', { method: 'PUT', body: { enabled } }),
+
+  clientStatus: (days = 7) => request(withQuery('/api/clients/status', { days })),
+  clientLabels: () => request('/api/clients/labels'),
+  saveClientLabels: (labels) =>
+    request('/api/clients/labels', { method: 'PUT', body: { labels } }),
+  clientGuide: (type, id) =>
+    request(withQuery('/api/clients/guide', { type, id })),
+  copyClientGuide: (type, id, kind) =>
+    request('/api/clients/guide/copy', { method: 'POST', body: { type, id, kind } }),
 
   trafficStats: (params) => request(withQuery('/api/stats/traffic', params)),
   accessLogs: (params) => request(withQuery('/api/logs/access', params)),

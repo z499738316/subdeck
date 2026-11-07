@@ -18,6 +18,7 @@ import {
   isValidBillingMode,
   validateExpression,
 } from './ai-pricing.js';
+import { normalizeAiBudget } from './ai-budget-config.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
   LEGADO_BOOK_SOURCE_KIND,
@@ -38,6 +39,13 @@ import {
 } from './legado-rules.js';
 import { analyzeProxyRules, normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
+  OPML_CONTENT_TYPE,
+  OPML_KIND,
+  normalizeOpmlContent,
+  opmlStats,
+  renderOpmlXml,
+} from './opml.js';
+import {
   collectTvboxWarnings,
   isBlockedHostname,
   isPrivateIp,
@@ -45,11 +53,13 @@ import {
   parseTvboxJson,
   resolveRelativeTvboxUrls,
 } from './tvbox.js';
+import { applyTvboxTemplates } from './tvbox-templates.js';
 
 export const KINDS = [
   'rules',
   'tvbox_json',
   LEGADO_BOOK_SOURCE_KIND,
+  OPML_KIND,
   'raw',
   'ai_model',
 ];
@@ -305,6 +315,13 @@ export const KIND_INFO = {
     theme: 'book',
     ext: 'json',
     publicPath: (r) => `/booksource/${r.slug}.json`,
+  },
+  [OPML_KIND]: {
+    label: '订阅清单',
+    short: '订阅清单',
+    theme: 'opml',
+    ext: 'xml',
+    publicPath: (r) => `/opml/${r.slug}.xml`,
   },
   raw: {
     label: '通用文件',
@@ -581,6 +598,33 @@ export function normalizeAiModelConfig(
   const clearKey = Boolean(raw.clearKey);
   const submittedKey = String(raw.apiKey ?? '').trim();
 
+  /*
+   * D8 预算与上游 key 策略：budget 未提交时保留旧值（普通保存不清空预算）；
+   * 显式提交空对象/空值视为清空。只做字段级校验，不读取数据库。
+   */
+  let budget = existingAi?.budget || null;
+  if (raw.budget !== undefined) {
+    if (raw.budget === null || raw.budget === '') {
+      budget = null;
+    } else if (typeof raw.budget !== 'object' || Array.isArray(raw.budget)) {
+      errors.push('预算配置格式不正确');
+    } else {
+      const budgetResult = normalizeAiBudget(raw.budget);
+      errors.push(...budgetResult.errors);
+      errorDetails.push(...(budgetResult.errorDetails || []));
+      budget = budgetResult.value;
+    }
+  }
+  let keyStrategy = existingAi?.keyStrategy === 'first' ? 'first' : 'rotate';
+  if (raw.keyStrategy !== undefined && raw.keyStrategy !== null && raw.keyStrategy !== '') {
+    const value = String(raw.keyStrategy).trim();
+    if (value !== 'rotate' && value !== 'first') {
+      errors.push('上游密钥策略必须是 rotate 或 first');
+    } else {
+      keyStrategy = value;
+    }
+  }
+
   if (clearKey && submittedKey) {
     errors.push('不能同时保存并清除 API Key');
   }
@@ -630,6 +674,8 @@ export function normalizeAiModelConfig(
       apiKey,
       clearKey,
       pricing: pricingResult.value,
+      budget,
+      keyStrategy,
     },
   };
 }
@@ -840,6 +886,23 @@ export function normalizeResourceInput(input, existing = null) {
     }
   }
 
+  if (kind === OPML_KIND) {
+    behavior = 'classical';
+    format = 'text';
+    interval = 86400;
+    if (content.trim()) {
+      const result = normalizeOpmlContent(content, { fallbackTitle: name });
+      errors.push(...result.errors);
+      errorDetails.push(...(result.errorDetails || []));
+      warnings.push(...result.warnings);
+      if (result.value) content = result.value;
+    } else if (existing) {
+      // 已存在的清单被清空时拒绝保存；新建资源允许空内容以便进入编辑器。
+      errors.push('订阅清单至少需要 1 个 feed');
+      errorDetails.push({ field: 'feeds', message: '订阅清单至少需要 1 个 feed' });
+    }
+  }
+
   if (kind === 'rules' && isLegadoRuleType(ruleType)) {
     behavior = 'classical';
     format = 'text';
@@ -980,6 +1043,11 @@ export function computeStats(resource) {
       stats.bookSources = 0;
       stats.entries = 0;
     }
+  } else if (resource.kind === OPML_KIND) {
+    const result = opmlStats(content);
+    stats.feeds = result.feeds;
+    stats.categories = result.categories;
+    stats.entries = result.entries;
   } else {
     stats.entries = lines.filter((line) => line.trim()).length;
   }
@@ -1030,7 +1098,9 @@ export function renderPublicContent(resource) {
 
   if (resource.kind === 'tvbox_json') {
     let body = resource.content || '';
-    if (resource.sourceUrl) {
+    const templates = resource.tvbox || {};
+    const hasTemplates = Boolean(templates.epgTemplate || templates.logoTemplate);
+    if (resource.sourceUrl || hasTemplates) {
       try {
         let strictValid = true;
         try {
@@ -1040,8 +1110,12 @@ export function renderPublicContent(resource) {
         }
         const parsed = parseTvboxJson(body, 'TVBox 配置');
         // 兼容升级前保存、尚未经过规范化处理的旧内容。
-        const resolvedCount = resolveRelativeTvboxUrls(parsed, resource.sourceUrl);
-        if (resolvedCount || !strictValid) {
+        const resolvedCount = resource.sourceUrl
+          ? resolveRelativeTvboxUrls(parsed, resource.sourceUrl)
+          : 0;
+        // W2-D4：模板只补 lives[] 中为空的 epg/logo，已有值不覆盖。
+        const applied = applyTvboxTemplates(parsed, templates);
+        if (resolvedCount || !strictValid || applied.updated > 0) {
           body = `${JSON.stringify(parsed, null, 2)}\n`;
         }
       } catch {
@@ -1064,6 +1138,13 @@ export function renderPublicContent(resource) {
       /* 内容损坏时保留原文，避免公开链接直接返回 500 */
     }
     return { body, contentType: LEGADO_BOOK_SOURCE_CONTENT_TYPE };
+  }
+
+  if (resource.kind === OPML_KIND) {
+    return {
+      body: renderOpmlXml(resource.content, { fallbackTitle: resource.name }),
+      contentType: OPML_CONTENT_TYPE,
+    };
   }
 
   return { body: resource.content || '', contentType: 'text/plain; charset=utf-8' };

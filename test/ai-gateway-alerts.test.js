@@ -423,7 +423,7 @@ test('重启后重新累计 5 次可发送', async () => {
   assert.equal(received.length, 1);
 });
 
-test('已有渠道 events 原样保留；新渠道默认四个事件；编辑不勾选仍不订阅', () => {
+test('已有渠道 events 原样保留；新渠道默认六个事件；编辑不勾选仍不订阅', () => {
   // 模拟升级前的渠道：保存时只有三个旧事件，升级后不自动追加新事件。
   const upgraded = makeChannel({
     name: '升级前渠道',
@@ -449,6 +449,8 @@ test('已有渠道 events 原样保留；新渠道默认四个事件；编辑不
     'subscription_threshold',
     'book_source_check_failed',
     'ai_gateway_error_burst',
+    'tvbox_check_failed',
+    'ai_budget_alert',
   ]);
 
   const edited = updateChannel(fresh.id, {

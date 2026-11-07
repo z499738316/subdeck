@@ -20,20 +20,62 @@ const TYPES = [
   { key: 'feishu', label: '飞书群机器人', icon: 'send', desc: '群自定义机器人 Webhook' },
   { key: 'pushplus', label: 'PushPlus', icon: 'send', desc: '微信推送 · 需实名' },
   { key: 'webhook', label: 'Webhook', icon: 'link', desc: '通用 HTTP POST' },
+  { key: 'ntfy', label: 'ntfy', icon: 'send', desc: '官方或自建 ntfy' },
+  { key: 'bark', label: 'Bark', icon: 'send', desc: 'iOS Bark 推送' },
+  { key: 'gotify', label: 'Gotify', icon: 'link', desc: '自托管 Gotify' },
 ];
 
 const TYPE_LABELS = Object.fromEntries(TYPES.map((item) => [item.key, item.label]));
+const NEW_CHANNEL_TYPES = new Set(['ntfy', 'bark', 'gotify']);
+const BARK_LEVELS = ['active', 'timeSensitive', 'passive'];
 const EVENT_LABELS = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅阈值',
   book_source_check_failed: '书源大面积失效',
   ai_gateway_error_burst: 'AI 网关批量报错',
+  tvbox_check_failed: 'TVBox 体检失败',
+  ai_budget_alert: 'AI 预算告警',
   test: '测试',
 };
 const FEISHU_URL_RE = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[^\s/]+$/;
 const RESERVED_SIGNATURE_HEADERS = new Set(['x-subdeck-signature', 'x-subdeck-timestamp']);
 const SIGNING_SECRET_MIN = 16;
 const SIGNING_SECRET_MAX = 256;
+
+function parseHttpUrl(value) {
+  try {
+    const parsed = new URL(String(value || '').trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (!parsed.hostname) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function splitTags(value) {
+  return String(value || '')
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function appendTestHint(message, result, type) {
+  if (!result || result.ok) return message;
+  const status = Number(result.status);
+  const raw = String(result.message || '');
+  if (result.errorKind === 'blocked_private' || raw.includes('内网') || raw.includes('本机')) {
+    return `${message} 目标地址在内网/本机，请开启「允许内网」后重试；官方 ntfy.sh / api.day.app 仍会阻断。`;
+  }
+  if (NEW_CHANNEL_TYPES.has(type) && (status === 401 || status === 403)) {
+    return `${message} 请检查 token/密钥是否正确。`;
+  }
+  if (result.errorKind === 'timeout' || raw.includes('超时')) {
+    return `${message} 单次测试最长等待 10 秒，请检查服务器地址与网络。`;
+  }
+  return message;
+}
 
 let active = null;
 
@@ -133,7 +175,7 @@ function createController(root, context) {
           <div class="panel-icon">${icon('send', 18)}</div>
           <div class="panel-heading">
             <h2>通知渠道</h2>
-            <p>飞书群机器人 / PushPlus / Webhook，最多 10 个；密钥只显示掩码。</p>
+            <p>飞书 / PushPlus / Webhook / ntfy / Bark / Gotify，最多 10 个；密钥只显示掩码。</p>
           </div>
           <button type="button" class="btn small ghost" data-channel-add>${icon('plus', 14)}新增渠道</button>
         </div>
@@ -180,7 +222,7 @@ function createController(root, context) {
       box.innerHTML = `<div class="empty check-empty-inline">
         <div class="empty-icon">${icon('send', 24)}</div>
         <h2>还没有通知渠道</h2>
-        <p>添加渠道后，来源同步失败、订阅阈值、书源大面积失效和 AI 网关批量报错可以推送到手机。</p>
+        <p>添加渠道后，来源同步失败、订阅阈值、书源大面积失效、AI 网关批量报错、TVBox 体检失败和 AI 预算告警可以推送到手机。</p>
         <div class="empty-actions"><button type="button" class="btn primary" data-channel-add>${icon('plus', 15)}添加渠道</button></div>
       </div>`;
       return;
@@ -397,6 +439,160 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
         <p class="form-note check-risk-note">飞书与 PushPlus 行为不变；签名仅通用 Webhook 支持。白名单和关键词由接收方或平台配置，Sub-Deck 不提供。</p>
         <p class="form-note check-risk-note">开启内网后该渠道可访问本机、RFC1918 内网、link-local 等地址；请确认目标地址可信。每次重定向仍会重新校验。</p>`;
     }
+    if (type === 'ntfy') {
+      const saved = channel?.type === 'ntfy' && channel.configAvailable;
+      const meta = saved ? channel.meta || {} : {};
+      const priority =
+        Number.isInteger(meta.priority) && meta.priority >= 1 && meta.priority <= 5
+          ? meta.priority
+          : 3;
+      const tags = Array.isArray(meta.tags) ? meta.tags.join(', ') : '';
+      return `
+        <div class="form-grid">
+          <label class="field">
+            <span>服务器地址</span>
+            <input id="channel-url" type="url" inputmode="url" maxlength="2048" value=""
+              placeholder="${escapeHtml(saved && channel.maskedTarget ? `已保存 ${channel.maskedTarget}，留空保持不变` : 'https://ntfy.sh')}"
+              spellcheck="false" autocomplete="off">
+            ${fieldError('url')}
+            <small>默认 https://ntfy.sh；自建服务器支持 http/https。</small>
+          </label>
+          <label class="field">
+            <span>topic *</span>
+            <input id="channel-topic" maxlength="64" value=""
+              placeholder="${saved ? '已保存，留空保持不变' : '例如：subdeck-alerts'}"
+              autocomplete="off" spellcheck="false">
+            ${fieldError('topic')}
+            <small>1–64 个字符，仅字母、数字、下划线、短横线。</small>
+          </label>
+        </div>
+        <label class="field">
+          <span>Token</span>
+          <div class="input-with-btn">
+            <input id="channel-token" type="password" maxlength="512"
+              placeholder="${secretPlaceholder(channel, '可选，私有 topic 的访问令牌', saved)}"
+              autocomplete="new-password" spellcheck="false">
+            ${saved && channel.hasSecret ? `<button type="button" class="icon-btn" data-clear-secret="token" title="清除已保存的 Token">${icon('trash', 15)}</button>` : ''}
+          </div>
+          ${fieldError('token')}
+          <small data-secret-note="token">${saved && channel.hasSecret ? '已保存的 token 只显示掩码；留空保持不变，点击右侧按钮可清除。' : '可选；填写后会以 Authorization: Bearer 发送。'}</small>
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span>优先级</span>
+            <input id="channel-priority" type="number" min="1" max="5" step="1" value="${priority}">
+            ${fieldError('priority')}
+            <small>1–5，默认 3。</small>
+          </label>
+          <label class="field">
+            <span>tags</span>
+            <input id="channel-tags" maxlength="400" value="${escapeHtml(tags)}"
+              placeholder="备份,体检" autocomplete="off" spellcheck="false">
+            ${fieldError('tags')}
+            <small>逗号分隔，最多 10 个，每个 1–32 字符。</small>
+          </label>
+        </div>
+        <label class="switch-row">
+          <input type="checkbox" id="channel-allow-private" ${saved && channel.allowPrivate ? 'checked' : ''}>
+          <span>允许访问内网/本机（高风险）</span>
+        </label>
+        <p class="form-note check-risk-note">官方 ntfy.sh 始终阻断内网/本机地址；自建服务器可按需开启，每次重定向仍会重新校验。</p>`;
+    }
+    if (type === 'bark') {
+      const saved = channel?.type === 'bark' && channel.configAvailable;
+      const meta = saved ? channel.meta || {} : {};
+      const level = BARK_LEVELS.includes(meta.level) ? meta.level : 'active';
+      return `
+        <div class="form-grid">
+          <label class="field">
+            <span>服务器地址</span>
+            <input id="channel-url" type="url" inputmode="url" maxlength="2048" value=""
+              placeholder="${escapeHtml(saved && channel.maskedTarget ? `已保存 ${channel.maskedTarget}，留空保持不变` : 'https://api.day.app')}"
+              spellcheck="false" autocomplete="off">
+            ${fieldError('url')}
+            <small>默认 https://api.day.app；支持自建 Bark 服务。</small>
+          </label>
+          <label class="field">
+            <span>device key *</span>
+            <div class="input-with-btn">
+              <input id="channel-key" type="password" maxlength="256"
+                placeholder="${secretPlaceholder(channel, 'Bark App 中的设备 key', saved)}"
+                autocomplete="new-password" spellcheck="false">
+              ${saved && channel.hasSecret ? `<button type="button" class="icon-btn" data-clear-secret="key" title="清除已保存的 device key">${icon('trash', 15)}</button>` : ''}
+            </div>
+            ${fieldError('key')}
+            <small data-secret-note="key">${saved && channel.hasSecret ? '已保存的 device key 只显示掩码；留空保持不变，点击右侧按钮可清除。' : '在 Bark App 首页复制设备 key。'}</small>
+          </label>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>group</span>
+            <input id="channel-group" maxlength="64" value="${escapeHtml(meta.group || '')}"
+              placeholder="可选，例如 Sub-Deck" autocomplete="off">
+            ${fieldError('group')}
+          </label>
+          <label class="field">
+            <span>sound</span>
+            <input id="channel-sound" maxlength="64" value="${escapeHtml(meta.sound || '')}"
+              placeholder="可选，例如 alarm" autocomplete="off">
+            ${fieldError('sound')}
+          </label>
+        </div>
+        <label class="field">
+          <span>level</span>
+          <select id="channel-level">
+            ${BARK_LEVELS.map((item) => `<option value="${item}" ${item === level ? 'selected' : ''}>${item}</option>`).join('')}
+          </select>
+          ${fieldError('level')}
+          <small>active（默认）/ timeSensitive / passive。</small>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="channel-allow-private" ${saved && channel.allowPrivate ? 'checked' : ''}>
+          <span>允许访问内网/本机（高风险）</span>
+        </label>
+        <p class="form-note check-risk-note">官方 api.day.app 始终阻断内网/本机地址；自建服务器可按需开启，每次重定向仍会重新校验。</p>`;
+    }
+    if (type === 'gotify') {
+      const saved = channel?.type === 'gotify' && channel.configAvailable;
+      const meta = saved ? channel.meta || {} : {};
+      const priority =
+        Number.isInteger(meta.priority) && meta.priority >= 0 && meta.priority <= 10
+          ? meta.priority
+          : 5;
+      return `
+        <div class="form-grid">
+          <label class="field">
+            <span>服务器地址 *</span>
+            <input id="channel-url" type="url" inputmode="url" maxlength="2048" value=""
+              placeholder="${escapeHtml(saved && channel.maskedTarget ? `已保存 ${channel.maskedTarget}，留空保持不变` : 'https://gotify.example')}"
+              spellcheck="false" autocomplete="off">
+            ${fieldError('url')}
+            <small>Gotify 服务根地址，不要带 /message。</small>
+          </label>
+          <label class="field">
+            <span>app token *</span>
+            <div class="input-with-btn">
+              <input id="channel-token" type="password" maxlength="512"
+                placeholder="${secretPlaceholder(channel, 'Gotify 应用 token', saved)}"
+                autocomplete="new-password" spellcheck="false">
+              ${saved && channel.hasSecret ? `<button type="button" class="icon-btn" data-clear-secret="token" title="清除已保存的 app token">${icon('trash', 15)}</button>` : ''}
+            </div>
+            ${fieldError('token')}
+            <small data-secret-note="token">${saved && channel.hasSecret ? '已保存的 app token 只显示掩码；留空保持不变，点击右侧按钮可清除。' : '在 Gotify 的 Apps 中创建应用后复制 token。'}</small>
+          </label>
+        </div>
+        <label class="field">
+          <span>优先级</span>
+          <input id="channel-priority" type="number" min="0" max="10" step="1" value="${priority}">
+          ${fieldError('priority')}
+          <small>0–10，默认 5。</small>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="channel-allow-private" ${saved && channel.allowPrivate ? 'checked' : ''}>
+          <span>允许访问内网/本机（高风险）</span>
+        </label>
+        <p class="form-note check-risk-note">自托管 Gotify 常部署在内网；仅在你信任目标时开启，每次重定向仍会重新校验。</p>`;
+    }
     return '<p class="field-hint">请选择新类型后填写连接信息</p>';
   };
 
@@ -405,6 +601,7 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
     let type = channel ? (channel.legacy ? '' : channel.type) : 'feishu';
     let clearUrl = false;
     let clearToken = false;
+    let clearKey = false;
     let clearHeaderValue = false;
     let clearSigningSecret = false;
     let saving = false;
@@ -415,7 +612,7 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
           <span class="legacy-warning-icon">${icon('alert', 17)}</span>
           <div>
             <strong>该渠道为旧类型（已下线）</strong>
-            <p>该渠道类型已下线，不会发送通知；可删除或编辑转换为新类型。保存前请改选飞书群机器人 / PushPlus / Webhook，并重新填写连接信息；转换后默认停用。</p>
+            <p>该渠道类型已下线，不会发送通知；可删除或编辑转换为新类型。保存前请改选飞书群机器人 / PushPlus / Webhook / ntfy / Bark / Gotify，并重新填写连接信息；转换后默认停用。</p>
             ${!channel.configAvailable ? '<p>当前配置无法解密，请重新填写。</p>' : ''}
           </div>
         </div>`
@@ -473,6 +670,14 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
           <label class="switch-row compact">
             <input type="checkbox" data-channel-event="ai_gateway_error_burst" ${!channel || channel.events.includes('ai_gateway_error_burst') ? 'checked' : ''}>
             <span>AI 网关批量报错</span>
+          </label>
+          <label class="switch-row compact">
+            <input type="checkbox" data-channel-event="tvbox_check_failed" ${!channel || channel.events.includes('tvbox_check_failed') ? 'checked' : ''}>
+            <span>TVBox 体检失败</span>
+          </label>
+          <label class="switch-row compact">
+            <input type="checkbox" data-channel-event="ai_budget_alert" ${!channel || channel.events.includes('ai_budget_alert') ? 'checked' : ''}>
+            <span>AI 预算告警</span>
           </label>
           <small>AI 网关批量报错：同一聚合与模型在 10 分钟内失败 ≥5 次时提醒，30 分钟内最多一条；仅统计最终失败的请求，不含客户端错误。</small>
           <small>新建渠道默认订阅全部事件；已有渠道需手动勾选新事件。</small>
@@ -558,6 +763,8 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       if (tokenNote && clearToken) tokenNote.textContent = '保存后将清除已保存的 Token。重新输入可取消清除。';
       const headerNote = modal.bodyEl.querySelector('[data-secret-note="headerValue"]');
       if (headerNote && clearHeaderValue) headerNote.textContent = '保存后将清除已保存的鉴权头值。重新输入可取消清除。';
+      const keyNote = modal.bodyEl.querySelector('[data-secret-note="key"]');
+      if (keyNote && clearKey) keyNote.textContent = '保存后将清除已保存的 device key，请重新填写。';
       const signingState = modal.bodyEl.querySelector('[data-signing-state]');
       if (signingState) {
         const hasSaved = Boolean(editing && channel?.meta?.hasSigningSecret);
@@ -580,6 +787,7 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       type = next;
       clearUrl = false;
       clearToken = false;
+      clearKey = false;
       clearHeaderValue = false;
       clearSigningSecret = false;
       modal.bodyEl.querySelectorAll('[data-channel-type]').forEach((button) => {
@@ -626,6 +834,28 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
           ?.value.trim();
         if (signingSecret) payload.signingSecret = signingSecret;
         if (clearSigningSecret) payload.clearSigningSecret = true;
+      } else if (type === 'ntfy') {
+        const topic = modal.bodyEl.querySelector('#channel-topic')?.value.trim();
+        if (topic) payload.topic = topic;
+        const token = modal.bodyEl.querySelector('#channel-token')?.value.trim();
+        if (token) payload.token = token;
+        if (clearToken) payload.clearToken = true;
+        const priority = modal.bodyEl.querySelector('#channel-priority')?.value.trim();
+        if (priority) payload.priority = Number(priority);
+        payload.tags = splitTags(modal.bodyEl.querySelector('#channel-tags')?.value);
+      } else if (type === 'bark') {
+        const key = modal.bodyEl.querySelector('#channel-key')?.value.trim();
+        if (key) payload.key = key;
+        if (clearKey) payload.clearKey = true;
+        payload.group = (modal.bodyEl.querySelector('#channel-group')?.value || '').trim();
+        payload.sound = (modal.bodyEl.querySelector('#channel-sound')?.value || '').trim();
+        payload.level = modal.bodyEl.querySelector('#channel-level')?.value || 'active';
+      } else if (type === 'gotify') {
+        const token = modal.bodyEl.querySelector('#channel-token')?.value.trim();
+        if (token) payload.token = token;
+        if (clearToken) payload.clearToken = true;
+        const priority = modal.bodyEl.querySelector('#channel-priority')?.value.trim();
+        if (priority) payload.priority = Number(priority);
       }
       return payload;
     };
@@ -686,6 +916,117 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
             message: `签名密钥需为 ${SIGNING_SECRET_MIN}–${SIGNING_SECRET_MAX} 个字符`,
           });
         }
+      } else if (type === 'ntfy') {
+        if (payload.url && !parseHttpUrl(payload.url)) {
+          errors.push({
+            field: 'url',
+            message: '服务器地址必须是 http/https URL，且不能包含账号密码',
+          });
+        }
+        if (!payload.topic && !sameSavedConfig) {
+          errors.push({ field: 'topic', message: 'ntfy topic 不能为空' });
+        } else if (payload.topic && !/^[A-Za-z0-9_-]{1,64}$/.test(payload.topic)) {
+          errors.push({
+            field: 'topic',
+            message: 'ntfy topic 只能包含字母、数字、下划线、短横线，长度 1–64',
+          });
+        }
+        if (
+          payload.token &&
+          (payload.token.length > 512 ||
+            /\s/.test(payload.token) ||
+            /[\u0000-\u001f\u007f]/.test(payload.token))
+        ) {
+          errors.push({
+            field: 'token',
+            message: 'ntfy Token 需为 1–512 个字符，且不能包含空白或控制字符',
+          });
+        }
+        if (
+          payload.priority !== undefined &&
+          (!Number.isInteger(payload.priority) ||
+            payload.priority < 1 ||
+            payload.priority > 5)
+        ) {
+          errors.push({ field: 'priority', message: 'ntfy 优先级需为 1–5 的整数' });
+        }
+        if (Array.isArray(payload.tags)) {
+          if (payload.tags.length > 10) {
+            errors.push({ field: 'tags', message: 'tags 最多 10 个' });
+          } else if (
+            payload.tags.some(
+              (tag) =>
+                tag.length < 1 || tag.length > 32 || /[\u0000-\u001f\u007f]/.test(tag)
+            )
+          ) {
+            errors.push({
+              field: 'tags',
+              message: '每个 tag 需为 1–32 个字符，且不能包含控制字符',
+            });
+          }
+        }
+      } else if (type === 'bark') {
+        if (payload.url && !parseHttpUrl(payload.url)) {
+          errors.push({
+            field: 'url',
+            message: '服务器地址必须是 http/https URL，且不能包含账号密码',
+          });
+        }
+        if (!payload.key && !sameSavedConfig) {
+          errors.push({ field: 'key', message: 'Bark device key 不能为空' });
+        } else if (
+          payload.key &&
+          (payload.key.length > 256 ||
+            /\s/.test(payload.key) ||
+            /[\u0000-\u001f\u007f]/.test(payload.key))
+        ) {
+          errors.push({
+            field: 'key',
+            message: 'Bark device key 需为 1–256 个字符，且不能包含空白或控制字符',
+          });
+        }
+        if (payload.group && payload.group.length > 64) {
+          errors.push({ field: 'group', message: 'Bark group 不能超过 64 个字符' });
+        }
+        if (payload.sound && payload.sound.length > 64) {
+          errors.push({ field: 'sound', message: 'Bark sound 不能超过 64 个字符' });
+        }
+        if (!BARK_LEVELS.includes(payload.level)) {
+          errors.push({
+            field: 'level',
+            message: 'Bark level 只能是 active、timeSensitive 或 passive',
+          });
+        }
+      } else if (type === 'gotify') {
+        if (!payload.url && !sameSavedConfig) {
+          errors.push({ field: 'url', message: 'Gotify 服务器地址不能为空' });
+        } else if (payload.url && !parseHttpUrl(payload.url)) {
+          errors.push({
+            field: 'url',
+            message: '服务器地址必须是 http/https URL，且不能包含账号密码',
+          });
+        }
+        if (!payload.token && !sameSavedConfig) {
+          errors.push({ field: 'token', message: 'Gotify app token 不能为空' });
+        } else if (
+          payload.token &&
+          (payload.token.length > 512 ||
+            /\s/.test(payload.token) ||
+            /[\u0000-\u001f\u007f]/.test(payload.token))
+        ) {
+          errors.push({
+            field: 'token',
+            message: 'Gotify app token 需为 1–512 个字符，且不能包含空白或控制字符',
+          });
+        }
+        if (
+          payload.priority !== undefined &&
+          (!Number.isInteger(payload.priority) ||
+            payload.priority < 0 ||
+            payload.priority > 10)
+        ) {
+          errors.push({ field: 'priority', message: 'Gotify 优先级需为 0–10 的整数' });
+        }
       }
       return errors;
     };
@@ -701,10 +1042,21 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       for (const message of list.length ? list : [err.message || '保存失败']) {
         if (message.includes('名称')) mapped.push({ field: 'name', message });
         else if (message.includes('类型')) mapped.push({ field: 'type', message });
+        else if (message.includes('优先级')) mapped.push({ field: 'priority', message });
+        else if (message.includes('device key')) mapped.push({ field: 'key', message });
+        else if (message.includes('app token')) mapped.push({ field: 'token', message });
+        else if (message.includes('topic')) mapped.push({ field: 'topic', message });
+        else if (message.includes('tags') || message.includes('tag ')) {
+          mapped.push({ field: 'tags', message });
+        } else if (message.includes('level')) mapped.push({ field: 'level', message });
+        else if (message.includes('group')) mapped.push({ field: 'group', message });
+        else if (message.includes('sound')) mapped.push({ field: 'sound', message });
         else if (message.includes('Token') || message.includes('token')) mapped.push({ field: 'token', message });
         else if (message.includes('签名')) mapped.push({ field: 'signingSecret', message });
         else if (message.includes('鉴权头')) mapped.push({ field: 'headerName', message });
-        else if (message.includes('Webhook') || message.includes('地址') || message.includes('URL')) mapped.push({ field: 'url', message });
+        else if (message.includes('Bark')) mapped.push({ field: 'key', message });
+        else if (message.includes('Gotify')) mapped.push({ field: 'token', message });
+        else if (message.includes('Webhook') || message.includes('地址') || message.includes('URL') || message.includes('服务器')) mapped.push({ field: 'url', message });
       }
       if (mapped.length) paintErrors(mapped);
       else {
@@ -744,10 +1096,14 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
           toast(result.message, 'success');
         } else {
           testStatus.className = 'check-test-status error-text';
-          testStatus.textContent = formatTestFailureMessage(result, {
-            type,
-            hasSigningSecret,
-          });
+          testStatus.textContent = appendTestHint(
+            formatTestFailureMessage(result, {
+              type,
+              hasSigningSecret,
+            }),
+            result,
+            type
+          );
           toast('测试通知发送失败', 'error');
         }
       } catch (err) {
@@ -852,6 +1208,7 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       const labels = {
         url: ['清除已保存的 Webhook 地址', '清除后该渠道将无法发送，直到重新填写地址。'],
         token: ['清除已保存的 Token', '清除后该渠道将无法发送，直到重新填写。'],
+        key: ['清除已保存的 device key', '清除后该渠道将无法发送，直到重新填写。'],
         headerValue: ['清除鉴权头值', '清除后该渠道的鉴权头将不再发送，直到重新填写。'],
       };
       const [title, message] = labels[target] || labels.token;
@@ -864,6 +1221,7 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       if (!ok) return;
       if (target === 'url') clearUrl = true;
       else if (target === 'token') clearToken = true;
+      else if (target === 'key') clearKey = true;
       else clearHeaderValue = true;
       const input = inputForField(target);
       if (input) {
@@ -936,10 +1294,14 @@ X-SubDeck-Timestamp: &lt;10 位秒级 Unix 时间戳&gt;
       } else {
         setChannelStatus(
           channel.id,
-          formatTestFailureMessage(result, {
-            type: channel.type,
-            hasSigningSecret: Boolean(channel.meta?.hasSigningSecret),
-          }),
+          appendTestHint(
+            formatTestFailureMessage(result, {
+              type: channel.type,
+              hasSigningSecret: Boolean(channel.meta?.hasSigningSecret),
+            }),
+            result,
+            channel.type
+          ),
           'error-text'
         );
         toast('测试通知发送失败', 'error');

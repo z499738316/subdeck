@@ -9,6 +9,10 @@ import {
   mountModal,
   toast,
 } from './ui.js';
+import {
+  aiBudgetUsageCardHtml,
+  mountAiBudgetUsageCard,
+} from './ai-budget.js';
 
 const ACCESS_KIND_LABELS = {
   subscription: '订阅链接',
@@ -19,6 +23,7 @@ const ACCESS_KIND_LABELS = {
   booksource: '书源合集',
   raw: '通用文件',
   ai: 'AI 网关',
+  family: '状态页',
 };
 
 const ACCESS_KIND_OPTIONS = [
@@ -30,6 +35,7 @@ const ACCESS_KIND_OPTIONS = [
   ['tvbox', 'TVBox'],
   ['booksource', '书源合集'],
   ['ai', 'AI 网关'],
+  ['family', '状态页'],
   // 「通用文件」永远排最后（与资源配置页任务 D 的用户意图一致）。
   ['raw', '通用文件'],
 ];
@@ -69,12 +75,32 @@ const ACTION_LABELS = {
   'resource.import': '导入资源内容',
   'ai.key_reveal': '查看 AI 密钥',
   'ai.chat': 'AI 助手对话',
+  'resource.ai_budget_update': '更新 AI 预算',
+  'resource.ai_upstream_key_create': '新增上游密钥',
+  'resource.ai_upstream_key_update': '更新上游密钥',
+  'resource.ai_upstream_key_delete': '吊销上游密钥',
+  'aggregate.ai_budget_update': '更新聚合预算',
   'settings.update': '更新系统设置',
   'aggregate.create': '新建聚合',
   'aggregate.update': '更新聚合',
   'aggregate.delete': '删除聚合',
   'aggregate.enable': '启用聚合',
   'aggregate.disable': '停用聚合',
+  'mcp.create': '新建 MCP 服务器',
+  'mcp.update': '更新 MCP 服务器',
+  'mcp.delete': '删除 MCP 服务器',
+  'mcp.check': '检查 MCP 服务器',
+  'mcp.export': '导出 MCP 配置',
+  'family.service.create': '新建家庭服务',
+  'family.service.update': '更新家庭服务',
+  'family.service.delete': '删除家庭服务',
+  'family.service.check': '检查家庭服务',
+  'family.check_all': '全部检查家庭服务',
+  'family.status_page.update': '更新公开状态页',
+  'family.status_page.link': '复制状态页链接',
+  'family.probe.update': '更新全局探测开关',
+  'client.guide_copy': '复制客户端接入信息',
+  'client.labels.update': '更新客户端显示名称',
   'subscription.create': '新建代理订阅',
   'subscription.update': '更新代理订阅',
   'subscription.delete': '删除代理订阅',
@@ -354,6 +380,28 @@ function billingModesOf(channels) {
   return modes;
 }
 
+function holidayDataLine(ai) {
+  const rows = Array.isArray(ai?.holidayData) ? ai.holidayData : [];
+  if (!rows.length) return '';
+  const parts = rows.map((row) => {
+    const label =
+      row.source === 'manual'
+        ? '手动覆盖'
+        : row.source === 'remote'
+          ? '远程'
+          : row.source === 'builtin'
+            ? '内置'
+            : '未获取';
+    return `${row.year} ${label}`;
+  });
+  const weekday = rows.some((row) => row.source !== 'manual' && row.source !== 'remote' && row.source !== 'builtin')
+    ? '（按周一至周五）'
+    : '';
+  return `<p class="logs-hint holiday-data-hint" data-testid="stats-holiday-data">节假日数据：${escapeHtml(
+    parts.join(' · ')
+  )}${weekday}</p>`;
+}
+
 function totalCostView(ai, channels) {
   const priced = channels.filter(
     (item) => item?.billingConfigured === true || item?.pricingConfigured === true
@@ -543,7 +591,7 @@ function showAxisLabel(index, total) {
  * 通用柱状图（1.13.1 抽成可复用片段）：柱高取 valueKey，悬停文案可由 tip
  * 自定义，数据表由调用方传入。表头/总计留给外层卡片。
  */
-function chartFigureHtml(series, valueKey, { title, format, tip, tableHtml }) {
+function chartFigureHtml(series, valueKey, { title, format, tip, tableHtml, columnKey }) {
   const maxValue = Math.max(0, ...series.map((point) => Number(point[valueKey]) || 0));
   const scaleMax = niceMax(maxValue);
   const ticks = [scaleMax, scaleMax / 2, 0];
@@ -553,8 +601,10 @@ function chartFigureHtml(series, valueKey, { title, format, tip, tableHtml }) {
       const value = Number(point[valueKey]) || 0;
       const height = value > 0 ? Math.max(1.5, (value / scaleMax) * 100) : 0;
       const tipText = tip ? tip(point, value) : `${point.label} · ${format(value)}`;
+      const vizKey = columnKey ? columnKey(point) : '';
       return `
         <button type="button" class="viz-col" data-tip="${escapeHtml(tipText)}"
+          ${vizKey ? `data-viz-key="${escapeHtml(vizKey)}"` : ''}
           aria-label="${escapeHtml(`${point.label}，${title} ${format(value)}`)}">
           <span class="viz-bar" style="height:${height.toFixed(2)}%"></span>
         </button>`;
@@ -728,9 +778,10 @@ function summaryCell(row) {
 }
 
 /**
- * AI Token 消耗趋势（1.13.1）：柱高是每个时间桶的输入 + 输出合计，悬停与
- * 数据表再拆分输入/输出。口径由服务端 logs.js 计算，与「Token 总量」一致：
- * 不含 count_tokens 请求。窗口内没有 token 消耗时返回空串，不占版面。
+ * AI Token 消耗趋势（1.30.0 第 16 组）：柱高 = 每个时间桶的
+ * 「输入（非缓存）+ 输出 + 缓存读取 + 缓存写入」，与「Token 总量」卡片一致。
+ * 悬停与数据表拆分四项；缓存读取 / 写入单列，不重复计入输入。
+ * 窗口内没有 token 消耗时返回空串，不占版面；仅缓存窗口 total > 0 仍渲染。
  */
 function tokenChartHtml(ai) {
   const series = ai?.series;
@@ -744,21 +795,27 @@ function tokenChartHtml(ai) {
         <td>${escapeHtml(point.label)}</td>
         <td class="num">${formatCount(point.input)}</td>
         <td class="num">${formatCount(point.output)}</td>
+        <td class="num">${formatCount(point.cacheRead)}</td>
+        <td class="num">${formatCount(point.cacheWrite)}</td>
         <td class="num">${formatCount(point.total)}</td>
       </tr>`
     )
     .join('');
   const tableHtml = `
-            <table>
-              <thead><tr><th>时间</th><th class="num">计费输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead>
+            <table data-testid="ai-token-trend-table">
+              <caption class="sr-only">Token 消耗趋势数据表：时间、输入（非缓存）、输出、缓存读取、缓存写入、合计</caption>
+              <thead><tr><th scope="col">时间</th><th scope="col" class="num">输入（非缓存）</th><th scope="col" class="num">输出</th><th scope="col" class="num">缓存读取</th><th scope="col" class="num">缓存写入</th><th scope="col" class="num">合计</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>`;
   return chartFigureHtml(series, 'total', {
     title: 'Token 消耗',
     format: (value) => `${formatCount(value)} tokens`,
     tip: (point) =>
-      `${point.label} · 合计 ${formatCount(point.total)}（↓计费输入 ${formatCount(point.input)} ↑${formatCount(point.output)}）`,
+      `${point.label} · 合计 ${formatCount(point.total)}\n` +
+      `输入（非缓存）${formatCount(point.input)} · 输出 ${formatCount(point.output)}\n` +
+      `缓存读取 ${formatCount(point.cacheRead)} · 缓存写入 ${formatCount(point.cacheWrite)}`,
     tableHtml,
+    columnKey: (point) => point.label,
   });
 }
 
@@ -814,67 +871,162 @@ function channelQueryForKey(key) {
 }
 
 /**
- * 「AI 消耗」标签（1.26.0）：调用数 / input·output tokens / 失败 / 首字 /
- * 流式占比 + token 趋势 + 渠道 · 模型明细。数据与流量统计同源，口径不变：
- * token 不含 count_tokens，调用次数包含。明细按渠道身份 + 模型分组，
- * 最多展示前 12 组，但筛选选项仍使用服务端返回的全部组合。
+ * 单张 token 卡的精确值：data-value / title / aria-label 保留完整整数，
+ * 可见值沿用 formatCount；≥10,000 时追加 sr-only 精确值，保证不省略。
  */
-function aiPanel(data) {
-  const ai = data?.ai || {};
-  const rangeLabel = RANGE_LABELS[data?.range] || data?.range || '';
-  const head = `
-    <div class="logs-panel-head">
-      ${rangeButtons('ai', view.aiRange)}
-      <span class="logs-hint">Token 统计不含 count_tokens 请求，调用次数包含。</span>
-    </div>`;
+function aiTokenValueParts(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return {
+    value: n,
+    display: formatCount(n),
+    exact: formatTokens(n),
+    srSuffix: n >= 10_000 ? `<span class="sr-only">（精确值 ${formatTokens(n)}）</span>` : '',
+  };
+}
 
-  if (!ai.requests) {
-    return `
-      <section class="logs-panel">
-        ${head}
-        <div class="logs-empty">
-          <div class="logs-empty-icon">${icon('sparkles', 24)}</div>
-          <h2>还没有 AI 网关调用</h2>
-          <p>${escapeHtml(rangeLabel)}内没有记录到 AI 请求，切换时间范围或稍后再看。</p>
+function aiTokenCardHtml({
+  token,
+  testid,
+  label,
+  value,
+  glyph,
+  glyphClass = '',
+  desc1,
+  desc2 = '',
+  title,
+  isTotal = false,
+}) {
+  const parts = aiTokenValueParts(value);
+  const labelId = `ai-token-card-${token}-label`;
+  const descId = `ai-token-card-${token}-desc`;
+  return `
+      <div class="logs-stat ai-token-card${isTotal ? ' is-total' : ''}"
+        data-token="${token}" data-testid="${testid}" role="group"
+        aria-labelledby="${labelId}" aria-describedby="${descId}">
+        <span class="logs-stat-label ai-token-label" id="${labelId}">
+          <span class="ai-token-glyph ${glyphClass}" aria-hidden="true">${glyph}</span>
+          ${label}
+        </span>
+        <div class="ai-token-value-row">
+          <strong class="logs-stat-value ai-token-value" data-value="${parts.value}"
+            title="${escapeHtml(`${title}精确值：${parts.exact} tokens`)}"
+            aria-label="${escapeHtml(`${label} ${parts.exact} tokens，精确值 ${parts.exact}`)}">${parts.display}${parts.srSuffix}</strong>
+          <span class="ai-token-unit" aria-hidden="true">tokens</span>
         </div>
-      </section>`;
+        <small class="ai-token-desc" id="${descId}">${desc1}</small>
+        ${desc2 ? `<small class="ai-token-desc">${desc2}</small>` : ''}
+      </div>`;
+}
+
+/**
+ * Token 五卡（1.30.0 第 16 组）：总量 / 输入（非缓存）/ 输出 / 缓存读取 /
+ * 缓存写入。数字唯一来源是服务端 ai.tokens.total / billableInput / output /
+ * cacheRead / cacheWrite，前端不得用原始 input 重算总量。
+ */
+function aiTokenCardsHtml(tokens) {
+  const tokenTotal = Math.max(0, Number(tokens?.total) || 0);
+  const tokenInput = Math.max(0, Number(tokens?.billableInput) || 0);
+  const tokenOutput = Math.max(0, Number(tokens?.output) || 0);
+  const tokenCacheRead = Math.max(0, Number(tokens?.cacheRead) || 0);
+  const tokenCacheWrite = Math.max(0, Number(tokens?.cacheWrite) || 0);
+  const cards = [
+    aiTokenCardHtml({
+      token: 'total',
+      testid: 'ai-token-total',
+      label: 'Token 总量',
+      value: tokenTotal,
+      glyph: 'Σ',
+      glyphClass: 'is-total',
+      desc1: '= 输入 + 输出 + 缓存读取 + 缓存写入',
+      desc2: '规模统计，不代表费用',
+      title: 'Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入。仅反映规模，不代表费用。',
+      isTotal: true,
+    }),
+    aiTokenCardHtml({
+      token: 'input',
+      testid: 'ai-token-input',
+      label: '输入',
+      value: tokenInput,
+      glyph: icon('arrowDown', 12),
+      glyphClass: 'is-input',
+      desc1: '非缓存输入',
+      desc2: 'OpenAI 已扣除缓存命中',
+      title: '非缓存输入 token。Anthropic input_tokens 不含缓存；OpenAI 原始输入含缓存命中，展示时已扣除。',
+    }),
+    aiTokenCardHtml({
+      token: 'output',
+      testid: 'ai-token-output',
+      label: '输出',
+      value: tokenOutput,
+      glyph: icon('arrowUp', 12),
+      glyphClass: 'is-output',
+      desc1: '上游 output_tokens',
+      title: '上游返回的 output_tokens。',
+    }),
+    aiTokenCardHtml({
+      token: 'cacheRead',
+      testid: 'ai-token-cache-read',
+      label: '缓存读取',
+      value: tokenCacheRead,
+      glyph: icon('download', 12),
+      glyphClass: 'is-cache-read',
+      desc1: 'cache_read / cached_tokens',
+      desc2: '不计入输入',
+      title: 'Anthropic cache_read_input_tokens 或 OpenAI cached_tokens；单独统计，不重复计入输入。',
+    }),
+    aiTokenCardHtml({
+      token: 'cacheWrite',
+      testid: 'ai-token-cache-write',
+      label: '缓存写入',
+      value: tokenCacheWrite,
+      glyph: icon('upload', 12),
+      glyphClass: 'is-cache-write',
+      desc1: 'cache_creation',
+      desc2: 'OpenAI 恒为 0',
+      title: 'Anthropic cache_creation_input_tokens；OpenAI 不上报，按 0 计。',
+    }),
+  ];
+  return { tokenTotal, cards };
+}
+
+/**
+ * 渠道 · 模型明细行（10 列，1.30.0 第 16 组）：输入主值为非缓存输入，
+ * 原始输入放小字；OpenAI 行按「原始输入 = 输入 + 缓存读」给出等式；
+ * 缓存读取 / 写入单列两行，桌面直接可见。
+ */
+function aiGroupsRowsHtml(shown) {
+  if (!shown.length) {
+    return '<tr><td colspan="10" class="logs-table-empty">没有符合筛选的渠道与模型组合。</td></tr>';
   }
+  return shown
+    .map((item) => {
+      const rawInput = Math.max(0, Number(item.inputTokens) || 0);
+      const billableInput = Math.max(0, Number(item.billableInputTokens) || 0);
+      const cacheRead = Math.max(0, Number(item.cacheReadTokens) || 0);
+      const cacheWrite = Math.max(0, Number(item.cacheWriteTokens) || 0);
+      const equation =
+        rawInput > billableInput && rawInput === billableInput + cacheRead
+          ? ` = 输入 ${formatCount(billableInput)} + 缓存读 ${formatCount(cacheRead)}`
+          : '';
+      return `
+      <tr data-channel-key="${escapeHtml(item.channelKey || '')}" data-model="${escapeHtml(item.model || '')}">
+        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong>${channelModeChip(item)}</td>
+        <td data-label="模型"><span class="${item.model ? '' : 'logs-muted'}">${escapeHtml(item.model || '（未记录）')}</span></td>
+        <td class="num" data-label="请求">${formatCount(item.requests)}</td>
+        <td class="num" data-label="输入（非缓存）"><span>${formatCount(billableInput)}</span><small class="ai-billable-input ai-raw-input">原始输入 ${formatCount(rawInput)}${equation}</small></td>
+        <td class="num" data-label="输出">${formatCount(item.outputTokens)}</td>
+        <td class="num ai-cache-cell" data-label="缓存读取 / 写入"><span class="ai-cache-pair"><span class="ai-cache-read">读 ${formatCount(cacheRead)}</span><span class="ai-cache-write">写 ${formatCount(cacheWrite)}</span></span></td>
+        <td class="num ai-cost-cell" data-label="预估费用" title="${escapeHtml(channelCostTitle(item))}">${channelCostHtml(item)}</td>
+        <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
+        <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
+        <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
+      </tr>`;
+    })
+    .join('');
+}
 
-  const totalTokens = (Number(ai.tokens?.input) || 0) + (Number(ai.tokens?.output) || 0);
-  const errorRate = formatPercent(ai.errors, ai.requests);
-  const streamPercent = `${Math.round((Number(ai.streamRatio) || 0) * 100)}%`;
-  const tokenChart = tokenChartHtml(ai);
-  const tiles = `
-    <div class="logs-stats ai-stats">
-      <div class="logs-stat">
-        <span class="logs-stat-label">AI 调用数</span>
-        <strong class="logs-stat-value">${formatCount(ai.requests)}</strong>
-        <small>${ai.countRequests ? `含 Token 计数 ${formatCount(ai.countRequests)} 次` : '不含 Token 计数请求'}</small>
-      </div>
-      <div class="logs-stat">
-        <span class="logs-stat-label">Token 总量</span>
-        <strong class="logs-stat-value">${formatCount(totalTokens)}</strong>
-        <small class="ai-tokens-split"><span class="in">↓原始输入 ${formatCount(ai.tokens?.input)}</span><span class="out">↑输出 ${formatCount(ai.tokens?.output)}</span></small>
-        <small class="ai-tokens-cache">缓存读 ${formatCount(ai.tokens?.cacheRead)} · 写 ${formatCount(ai.tokens?.cacheWrite)}</small>
-      </div>
-      <div class="logs-stat">
-        <span class="logs-stat-label">失败请求</span>
-        <strong class="logs-stat-value ${ai.errors ? 'danger' : ''}">${formatCount(ai.errors)}</strong>
-        <small>${errorRate} 失败率</small>
-      </div>
-      <div class="logs-stat">
-        <span class="logs-stat-label">平均首字时间</span>
-        <strong class="logs-stat-value">${ai.avgFirstByteMs ? formatDuration(ai.avgFirstByteMs) : '—'}</strong>
-        <small>上游首个数据帧</small>
-      </div>
-      <div class="logs-stat">
-        <span class="logs-stat-label">流式占比</span>
-        <strong class="logs-stat-value">${streamPercent}</strong>
-        <small>流式 ${formatCount(ai.streamRequests)} 次</small>
-      </div>
-    </div>`;
-
-  const channels = Array.isArray(ai.channels) ? ai.channels : [];
+function aiGroupsSelection(ai) {
+  const channels = Array.isArray(ai?.channels) ? ai.channels : [];
   /*
    * AI 消耗筛选严格来自当前窗口的可归属分组：不补幽灵选项。
    * 已选组合消失（切时间范围、资源被删）时回退到「全部渠道 · 全部模型」。
@@ -897,29 +1049,157 @@ function aiPanel(data) {
           (item.model || '') === selectedCombo.model
       )
     : channels;
-  const shown = filtered.slice(0, 12);
-  const rows = shown.length
-    ? shown
-        .map((item) => {
-          const billableInput = Number(item.billableInputTokens) || 0;
-          const cacheRead = Number(item.cacheReadTokens) || 0;
-          const cacheWrite = Number(item.cacheWriteTokens) || 0;
-          return `
-      <tr>
-        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong>${channelModeChip(item)}</td>
-        <td data-label="模型"><span class="${item.model ? '' : 'logs-muted'}">${escapeHtml(item.model || '（未记录）')}</span></td>
-        <td class="num" data-label="请求">${formatCount(item.requests)}</td>
-        <td class="num" data-label="输入 tokens" title="原始输入 ${formatCount(item.inputTokens)}；计费输入 ${formatCount(billableInput)}（已扣除缓存命中）；缓存读取 ${formatCount(cacheRead)}；缓存写入 ${formatCount(cacheWrite)}"><span>${formatCount(item.inputTokens)}</span><small class="ai-billable-input">计费 ${formatCount(billableInput)} · 缓存读 ${formatCount(cacheRead)} · 缓存写 ${formatCount(cacheWrite)}</small></td>
-        <td class="num" data-label="输出 tokens">${formatCount(item.outputTokens)}</td>
-        <td class="num ai-cost-cell" data-label="预估费用" title="${escapeHtml(channelCostTitle(item))}">${channelCostHtml(item)}</td>
-        <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
-        <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
-        <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
-      </tr>`;
-        })
-        .join('')
-    : '<tr><td colspan="9" class="logs-table-empty">没有符合筛选的渠道与模型组合。</td></tr>';
+  return { channels, selectedCombo, filtered, shown: filtered.slice(0, 12) };
+}
 
+function aiGroupsCountText({ channels, selectedCombo, filtered }) {
+  return selectedCombo
+    ? `筛选后 ${formatCount(filtered.length)} / ${formatCount(channels.length)} 组`
+    : `${formatCount(channels.length)} 组`;
+}
+
+function aiGroupsFootnotesHtml(ai, selectedCombo) {
+  const channels = Array.isArray(ai?.channels) ? ai.channels : [];
+  const unattributed = Number(ai?.unattributedRequests) || 0;
+  let html = '';
+  if (!selectedCombo && channels.length > 12) {
+    html += `<p class="logs-footnote ai-groups-hint">仅显示前 12 组，共 ${formatCount(channels.length)} 组；总预估费用按全部 ${formatCount(channels.length)} 组计算。</p>`;
+  }
+  if (channels.length > 0 && unattributed > 0) {
+    html += `<p class="logs-footnote ai-groups-hidden-note">未归属渠道的 ${formatCount(unattributed)} 次请求未在明细展示；调用与 Token 总量仍包含它们。</p>`;
+  }
+  if (selectedCombo) {
+    html +=
+      '<p class="logs-footnote ai-filter-scope-note" data-ai-filter-note>筛选只影响本表；上方卡片与趋势仍为全部渠道合计。</p>';
+  }
+  return html;
+}
+
+/**
+ * 「AI 消耗」标签（1.26.0，1.30.0 第 16 组调整）：Token 五卡 + 公式 / 口径
+ * 说明、调用指标四卡、Token 趋势（柱高 = 四项之和）与渠道 · 模型明细。
+ * token 不含 count_tokens，调用次数包含；明细按渠道身份 + 模型分组，
+ * 最多展示前 12 组，但筛选选项仍使用服务端返回的全部组合。
+ */
+function aiPanel(data) {
+  const ai = data?.ai || {};
+  const rangeLabel = RANGE_LABELS[data?.range] || data?.range || '';
+  const head = `
+    <div class="logs-panel-head">
+      ${rangeButtons('ai', view.aiRange)}
+      <span class="logs-hint">Token 统计不含 count_tokens 请求，调用次数包含。</span>
+    </div>`;
+
+  if (!ai.requests) {
+    return `
+      <section class="logs-panel">
+        ${head}
+        ${aiBudgetUsageCardHtml()}
+        <div class="logs-empty">
+          <div class="logs-empty-icon">${icon('sparkles', 24)}</div>
+          <h2>还没有 AI 网关调用</h2>
+          <p>${escapeHtml(rangeLabel)}内没有记录到 AI 请求，切换时间范围或稍后再看。</p>
+        </div>
+      </section>`;
+  }
+
+  const { tokenTotal, cards: tokenCards } = aiTokenCardsHtml(ai.tokens);
+  const tokenInput = Math.max(0, Number(ai.tokens?.billableInput) || 0);
+  const tokenOutput = Math.max(0, Number(ai.tokens?.output) || 0);
+  const tokenCacheRead = Math.max(0, Number(ai.tokens?.cacheRead) || 0);
+  const tokenCacheWrite = Math.max(0, Number(ai.tokens?.cacheWrite) || 0);
+  const errorRate = formatPercent(ai.errors, ai.requests);
+  const streamPercent = `${Math.round((Number(ai.streamRatio) || 0) * 100)}%`;
+
+  const zeroNote =
+    tokenTotal === 0
+      ? '<p class="logs-footnote ai-token-zero-note">当前窗口 Token 均为 0；可能只包含 Token 计数或失败请求。Token 统计不含 count_tokens 请求。</p>'
+      : '';
+
+  const tokenSection = `
+    <section class="ai-token-section" aria-labelledby="ai-token-title" aria-describedby="ai-token-notes">
+      <div class="logs-card-head ai-token-head">
+        <div>
+          <h2 id="ai-token-title">Token 消耗（按类型）</h2>
+          <p>单位：tokens；当前时间范围合计。输入为非缓存输入，与趋势、明细同口径。</p>
+        </div>
+        <span class="ai-token-scope">5 项合计 = Token 总量</span>
+      </div>
+      <div class="logs-stats ai-token-grid" data-testid="ai-token-cards">${tokenCards.join('')}
+      </div>
+      <div class="ai-token-notes" id="ai-token-notes" data-testid="ai-token-notes">
+        <p class="ai-token-formula" data-testid="ai-token-formula">Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入</p>
+        <ul>
+          <li>输入：Anthropic 的 input_tokens 不含缓存；OpenAI 的原始输入包含缓存命中，展示时已扣除。</li>
+          <li>缓存读取：Anthropic cache_read_input_tokens / OpenAI cached_tokens；单列统计，不重复计入输入。</li>
+          <li>缓存写入：Anthropic cache_creation_input_tokens；OpenAI 不上报，按 0 计。</li>
+          <li>总量只反映规模，不代表费用；不同 token 类型单价不同，费用见「总预估费用」。</li>
+          <li>历史记录未采集缓存明细时按 0 展示，不代表上游一定未使用缓存。</li>
+        </ul>
+      </div>
+      ${zeroNote}
+    </section>`;
+
+  const opsSection = `
+    <section class="ai-ops-section" aria-labelledby="ai-ops-title">
+      <div class="logs-card-head ai-ops-head">
+        <div>
+          <h2 id="ai-ops-title">调用指标</h2>
+          <p>调用次数包含 count_tokens；上方 Token 卡片不含。</p>
+        </div>
+      </div>
+      <div class="logs-stats ai-ops-grid">
+        <div class="logs-stat">
+          <span class="logs-stat-label">AI 调用数</span>
+          <strong class="logs-stat-value">${formatCount(ai.requests)}</strong>
+          <small>${ai.countRequests ? `含 Token 计数 ${formatCount(ai.countRequests)} 次` : '不含 Token 计数请求'}</small>
+        </div>
+        <div class="logs-stat">
+          <span class="logs-stat-label">失败请求</span>
+          <strong class="logs-stat-value ${ai.errors ? 'danger' : ''}">${formatCount(ai.errors)}</strong>
+          <small>${errorRate} 失败率</small>
+        </div>
+        <div class="logs-stat">
+          <span class="logs-stat-label">平均首字时间</span>
+          <strong class="logs-stat-value">${ai.avgFirstByteMs ? formatDuration(ai.avgFirstByteMs) : '—'}</strong>
+          <small>上游首个数据帧</small>
+        </div>
+        <div class="logs-stat">
+          <span class="logs-stat-label">流式占比</span>
+          <strong class="logs-stat-value">${streamPercent}</strong>
+          <small>流式 ${formatCount(ai.streamRequests)} 次</small>
+        </div>
+      </div>
+    </section>`;
+
+  const trendSummary =
+    `合计 ${formatCount(tokenTotal)} · 输入 ${formatCount(tokenInput)} · 输出 ${formatCount(tokenOutput)}` +
+    ` · 缓存读取 ${formatCount(tokenCacheRead)} · 缓存写入 ${formatCount(tokenCacheWrite)}`;
+  const tokenChart = tokenChartHtml(ai);
+  let trendBlock = '';
+  if (tokenChart) {
+    trendBlock = `
+    <article class="logs-card ai-token-chart" data-testid="ai-token-trend">
+      <header class="logs-card-head">
+        <div><h2>Token 消耗趋势</h2><p>柱高 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入，与「Token 总量」一致</p></div>
+        <span class="viz-total ai-token-chart-summary" data-testid="ai-token-trend-summary">${trendSummary}</span>
+      </header>
+      ${tokenChart}
+      <p class="logs-footnote ai-token-chart-note">缓存读取 / 写入单列，不重复计入输入；悬停或展开数据表查看四项。</p>
+    </article>`;
+  } else if (tokenTotal > 0) {
+    trendBlock = `
+    <article class="logs-card ai-token-chart" data-testid="ai-token-trend">
+      <header class="logs-card-head">
+        <div><h2>Token 消耗趋势</h2><p>柱高 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入，与「Token 总量」一致</p></div>
+        <span class="viz-total ai-token-chart-summary" data-testid="ai-token-trend-summary">${trendSummary}</span>
+      </header>
+      <p class="logs-footnote ai-token-chart-note">当前窗口没有可用的趋势分桶数据，卡片合计仍为准。</p>
+    </article>`;
+  }
+
+  const { channels, selectedCombo, filtered, shown } = aiGroupsSelection(ai);
+  const rows = aiGroupsRowsHtml(shown);
   const unattributed = Number(ai.unattributedRequests) || 0;
   const cost = totalCostView(ai, channels);
   const costAmountAttr =
@@ -940,14 +1220,6 @@ function aiPanel(data) {
       <div class="ai-cost-meta ai-cost-note">${cost.metaHtml}</div>
     </article>`;
 
-  const moreHint =
-    !selectedCombo && channels.length > 12
-      ? `<p class="logs-footnote ai-groups-hint">仅显示前 12 组，共 ${formatCount(channels.length)} 组；总预估费用按全部 ${formatCount(channels.length)} 组计算。</p>`
-      : '';
-  const hiddenNote =
-    channels.length > 0 && unattributed > 0
-      ? `<p class="logs-footnote ai-groups-hidden-note">未归属渠道的 ${formatCount(unattributed)} 次请求未在明细展示；调用与 Token 总量仍包含它们。</p>`
-      : '';
   /*
    * AI 消耗只列出可归属分组；channel 缺失属防御场景，显示 — 且不生成筛选项。
    */
@@ -974,41 +1246,35 @@ function aiPanel(data) {
   return `
     <section class="logs-panel">
       ${head}
+      ${aiBudgetUsageCardHtml()}
       ${costCard}
-      ${tiles}
-      ${
-        tokenChart
-          ? `<article class="logs-card">
-              <header class="logs-card-head">
-                <div><h2>Token 消耗趋势</h2><p>每个时间桶的计费输入（已扣除缓存命中）与输出 token 合计</p></div>
-                <span class="viz-total">合计 ↓计费输入 ${formatCount(ai.tokens?.billableInput)} ↑输出 ${formatCount(ai.tokens?.output)}</span>
-              </header>
-              ${tokenChart}
-              <p class="logs-footnote ai-token-chart-note">缓存读取单列，不重复计入输入趋势。</p>
-            </article>`
-          : ''
-      }
-      <article class="logs-card">
+      ${holidayDataLine(ai)}
+      ${tokenSection}
+      ${opsSection}
+      ${trendBlock}
+      <article class="logs-card ai-groups-card">
         <header class="logs-card-head">
-          <div><h2>渠道与模型明细</h2><p>按渠道路径（资源 ID → slug → 历史名称）与模型分组，各自独立汇总</p></div>
-          <span class="viz-total">${formatCount(channels.length)} 组</span>
+          <div><h2>渠道与模型明细</h2><p>按渠道路径（资源 ID → slug → 历史名称）与模型分组，各自独立汇总；输入为非缓存输入，缓存读取 / 写入单列，不重复计入输入。</p></div>
+          <span class="viz-total" data-ai-groups-count>${aiGroupsCountText({ channels, selectedCombo, filtered })}</span>
         </header>
         ${comboFilter}
         ${
           channels.length === 0
             ? emptyState
             : `<div class="logs-table-wrap">
-                <table class="logs-table ai-groups-table mobile-cards">
-                  <thead><tr><th>渠道</th><th>模型</th><th class="num">请求</th><th class="num">输入 tokens</th><th class="num">输出 tokens</th><th class="num">预估费用</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
+                <table class="logs-table ai-groups-table mobile-cards" data-testid="ai-groups-table">
+                  <thead><tr><th>渠道</th><th>模型</th><th class="num">请求</th><th class="num">输入（非缓存）</th><th class="num">输出</th><th class="num">缓存读取 / 写入</th><th class="num">预估费用</th><th class="num">失败</th><th class="num">平均首字</th><th class="num">流式</th></tr></thead>
                   <tbody>${rows}</tbody>
                 </table>
-              </div>
-              ${moreHint}
-              ${hiddenNote}`
+              </div>`
         }
+        <div data-ai-groups-footnotes>${aiGroupsFootnotesHtml(ai, selectedCombo)}</div>
       </article>
     </section>`;
 }
+
+// 供统计页 DOM / 文案单元测试直接渲染 AI 面板（不影响运行时）。
+export { aiPanel, tokenChartHtml };
 
 /**
  * 统计页 AI 区块的组装：总量卡片、Token 趋势与按模型明细。
@@ -2127,9 +2393,11 @@ export async function renderLogsPage(
           .join('')}
       </div>
       <div id="logs-panel" role="tabpanel" aria-label="统计与日志内容"></div>
+      <p class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="ai-token-live"></p>
     </div>`;
 
   const panel = page.querySelector('#logs-panel');
+  const liveRegion = page.querySelector('[data-testid="ai-token-live"]');
   const refreshButton = page.querySelector('[data-refresh]');
 
   function currentKey() {
@@ -2180,6 +2448,9 @@ export async function renderLogsPage(
         range: active.dataset.range,
       };
     }
+    if (active.matches('[data-viz-key]')) {
+      return { type: 'viz', key: active.dataset.vizKey };
+    }
     return null;
   }
 
@@ -2192,6 +2463,12 @@ export async function renderLogsPage(
       target = panel.querySelector(
         `[data-range="${focus.range}"][data-scope="${focus.scope}"]`
       );
+    } else if (focus.type === 'viz') {
+      target = Array.from(panel.querySelectorAll('[data-viz-key]')).find(
+        (node) => node.dataset.vizKey === focus.key
+      );
+      // 刷新后同一时间桶仍存在则恢复；否则回到当前激活的范围按钮。
+      if (!target) target = panel.querySelector('[data-range][aria-pressed="true"]');
     }
     if (!target) return;
     target.focus({ preventScroll: true });
@@ -2220,6 +2497,7 @@ export async function renderLogsPage(
       panel.innerHTML = trafficPanel(data);
     } else if (view.tab === 'ai') {
       panel.innerHTML = aiPanel(data);
+      mountAiBudgetUsageCard(panel, { onSessionExpired });
     } else if (view.tab === 'access') {
       panel.innerHTML = accessPanel(data);
     } else if (view.tab === 'notify') {
@@ -2229,6 +2507,35 @@ export async function renderLogsPage(
     }
     restorePanelFocus(focus);
     updatePanelBusy();
+    // 范围切换 / 首次加载 / 刷新后播报一次 Token 汇总；筛选不重新渲染，不播报。
+    if (liveRegion) {
+      if (view.tab === 'ai' && !view.error && view.ai?.ai) {
+        const tokens = view.ai.ai.tokens || {};
+        liveRegion.textContent =
+          `Token 消耗已更新：总量 ${formatCount(tokens.total)}，输入 ${formatCount(tokens.billableInput)}，` +
+          `输出 ${formatCount(tokens.output)}，缓存读取 ${formatCount(tokens.cacheRead)}，缓存写入 ${formatCount(tokens.cacheWrite)}`;
+      } else {
+        liveRegion.textContent = '';
+      }
+    }
+  }
+
+  /*
+   * 渠道 · 模型筛选只更新明细 tbody 与组数 / 脚注，不重绘 5 张卡、调用指标
+   * 与趋势，也不重新请求；卡片与趋势保持当前窗口合计。
+   */
+  function updateAiGroupsOnly() {
+    if (!panel || !view.ai || view.tab !== 'ai') return;
+    const ai = view.ai.ai || {};
+    const selection = aiGroupsSelection(ai);
+    const tbody = panel.querySelector('[data-testid="ai-groups-table"] tbody');
+    if (tbody) tbody.innerHTML = aiGroupsRowsHtml(selection.shown);
+    const count = panel.querySelector('[data-ai-groups-count]');
+    if (count) count.textContent = aiGroupsCountText(selection);
+    const notes = panel.querySelector('[data-ai-groups-footnotes]');
+    if (notes) notes.innerHTML = aiGroupsFootnotesHtml(ai, selection.selectedCombo);
+    const select = panel.querySelector('[data-filter="ai-combo"]');
+    if (select && select.value !== view.aiCombo) select.value = view.aiCombo;
   }
 
   async function load(force = false) {
@@ -2510,10 +2817,10 @@ export async function renderLogsPage(
       view.accessStatus = select.value;
       view.accessPage = 1;
     } else if (filter === 'ai-combo') {
-      // AI 消耗的筛选只作用于已加载的窗口数据，不重新请求统计接口。
+      // AI 消耗的筛选只作用于明细表，不重新请求统计接口，也不重绘卡片与趋势。
       view.aiCombo = select.value;
       view.aiComboLabel = select.selectedOptions?.[0]?.textContent || '';
-      paintPanel();
+      updateAiGroupsOnly();
       return;
     } else if (filter === 'audit-range') {
       view.auditRange = select.value;

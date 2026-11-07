@@ -1053,7 +1053,8 @@ console.log(JSON.stringify({ written }));
           statusText: document.querySelector('.ai-cost-status')?.textContent.trim() || '',
           modeChip: document.querySelector('.ai-mode-chip')?.textContent.trim() || '',
           rowText: row ? row.innerText.replace(/\\s+/g, ' ').trim() : '',
-          inputCell: row ? row.querySelector('td[data-label="输入 tokens"]')?.innerText.replace(/\\s+/g, ' ').trim() : '',
+          inputCell: row ? row.querySelector('td[data-label="输入（非缓存）"]')?.innerText.replace(/\\s+/g, ' ').trim() : '',
+          cacheCell: row ? row.querySelector('td[data-label="缓存读取 / 写入"]')?.innerText.replace(/\\s+/g, ' ').trim() : '',
           costTitle: row?.querySelector('.ai-cost-cell')?.getAttribute('title') || '',
           headers: Array.from(document.querySelectorAll('.ai-groups-table thead th')).map((th) => th.textContent.trim())
         };
@@ -1065,11 +1066,13 @@ console.log(JSON.stringify({ written }));
       assert.match(stats.metaText, /表达式 · 逐条请求求值后汇总/);
       assert.match(stats.metaText, /按当前配置估算，不代表上游账单/);
       assert.match(stats.statusText, /表达式/);
-      assert.match(stats.inputCell, /计费 80/);
+      assert.match(stats.inputCell, /原始输入 100/);
+      assert.match(stats.inputCell, /输入 80/);
       assert.match(stats.inputCell, /缓存读 20/);
-      assert.match(stats.inputCell, /缓存写 10/);
+      assert.match(stats.cacheCell, /读 20/);
+      assert.match(stats.cacheCell, /写 10/);
       assert.equal(stats.costTitle, '表达式：逐条求值汇总');
-      assert.equal(stats.headers.length, 9);
+      assert.equal(stats.headers.length, 10);
 
       /* 11. 设置页节假日卡片：读取、保存覆盖、非法 JSON 不覆盖、恢复内置 */
       await navigate(

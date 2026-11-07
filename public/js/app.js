@@ -33,10 +33,32 @@ import {
   unmountBookSourceChecks,
 } from './book-source-checks.js';
 import {
+  applyTvboxCheckSearch,
+  mountTvboxCheckPanel,
+  openTvboxCheckOverview,
+  openTvboxTemplateDialog,
+  unmountTvboxCheckPanel,
+} from './tvbox-checks.js';
+import {
   mountNotificationSettings,
   unmountNotificationSettings,
 } from './notifications.js';
 import { notifyResourceSaved, openVersionHistory } from './versions.js';
+import { openRuleFormats } from './rule-formats.js';
+import { renderOpmlEditor } from './opml-editor.js';
+import { renderServicesPage } from './services-page.js';
+import { openClientGuide } from './client-guide.js';
+import { renderProfileEditor } from './profile-editor.js';
+import { errorBannerHtml, errorMessageFor } from './error-state.js';
+import {
+  aiBudgetPanelHtml,
+  budgetFieldsHtml,
+  budgetUsagePreviewHtml,
+  confirmZeroQuota,
+  mountAiBudgetPanel,
+  readBudgetFields,
+  zeroQuotaChanges,
+} from './ai-budget.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                 */
@@ -66,6 +88,14 @@ const KIND_UI = {
     icon: 'book',
     theme: 'book',
     ext: 'json',
+  },
+  opml: {
+    label: '订阅清单',
+    short: '订阅清单',
+    desc: 'RSS / Atom / 播客订阅清单，发布为 OPML 2.0',
+    icon: 'scroll',
+    theme: 'opml',
+    ext: 'xml',
   },
   raw: {
     label: '通用文件',
@@ -168,6 +198,14 @@ const AGGREGATE_KIND_UI = {
     icon: 'book',
     theme: 'book',
     path: (slug) => `/booksource/${slug}.json`,
+  },
+  profile: {
+    label: '整包配置',
+    short: '整包',
+    desc: '订阅 + 规则集 + 策略组生成 mihomo / Nikki 整包 YAML，强制访问密钥',
+    icon: 'shield',
+    theme: 'mihomo',
+    path: (slug) => `/profile/${slug}.yaml`,
   },
   ai: {
     label: 'AI 模型',
@@ -386,6 +424,7 @@ const PUBLIC_PATH = {
   rules: (slug, ruleType) => (RULE_TYPE_UI[ruleType] || RULE_TYPE_UI.proxy).publicPath(slug),
   tvbox_json: (slug) => `/tvbox/${slug}.json`,
   legado_book_source: (slug) => `/booksource/${slug}.json`,
+  opml: (slug) => `/opml/${slug}.xml`,
   raw: (slug) => `/raw/${slug}.txt`,
 };
 
@@ -443,6 +482,8 @@ const TEMPLATES = {
     "enable": true
   }
 ]
+`,
+  opml: `{"version":1,"title":"我的订阅","feeds":[]}
 `,
   tvbox_json: `{
   "sites": [
@@ -521,9 +562,12 @@ const state = {
   search: '',
   route: null,
   leaveGuard: null,
+  loadErrors: { resources: '', settings: '', aggregates: '' },
+  loaded: { resources: false, settings: false, aggregates: false },
+  globalsAttempted: false,
 };
 
-let version = '1.29.1';
+let version = '1.30.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -562,6 +606,9 @@ function resetWorkspaceState() {
   state.settingsFocus = '';
   state.logsFocus = '';
   state.search = '';
+  state.loadErrors = { resources: '', settings: '', aggregates: '' };
+  state.loaded = { resources: false, settings: false, aggregates: false };
+  state.globalsAttempted = false;
   substoreLoadPromise = null;
 }
 
@@ -863,7 +910,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.29.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.30.0' };
   }
   version = state.me.version || version;
 
@@ -893,17 +940,49 @@ async function boot() {
   render();
 }
 
+async function loadGlobalPart(part) {
+  if (part === 'resources') {
+    const resources = await api.resources();
+    state.resources = resources.items || [];
+  } else if (part === 'settings') {
+    const settings = await api.settings();
+    state.settings = settings.settings;
+  } else if (part === 'aggregates') {
+    const aggregates = await api.aggregates();
+    state.aggregates = aggregates.items || [];
+    state.aggregateFormats = Array.isArray(aggregates.formats) ? aggregates.formats : [];
+  }
+  state.loaded[part] = true;
+  state.loadErrors[part] = '';
+  return { part, ok: true };
+}
+
+/**
+ * 资源 / 设置 / 聚合独立加载：任一失败只标记该分区，不清空已成功的数据，
+ * 也不在每次 render 时静默重发；列表页错误条的重试按钮才再次请求。
+ */
 async function ensureGlobals(force = false) {
-  if (state.settings && !force) return;
-  const [resources, settings, aggregates] = await Promise.all([
-    api.resources(),
-    api.settings(),
-    api.aggregates(),
-  ]);
-  state.resources = resources.items || [];
-  state.settings = settings.settings;
-  state.aggregates = aggregates.items || [];
-  state.aggregateFormats = Array.isArray(aggregates.formats) ? aggregates.formats : [];
+  state.globalsAttempted = true;
+  const parts = ['resources', 'settings', 'aggregates'].filter(
+    (part) => force || !state.loaded[part]
+  );
+  if (!parts.length) return;
+  const outcomes = await Promise.all(
+    parts.map(async (part) => {
+      try {
+        return await loadGlobalPart(part);
+      } catch (err) {
+        if (err?.status === 401) return { part, unauthorized: true };
+        state.loadErrors[part] = errorMessageFor(err);
+        return { part, ok: false, error: err };
+      }
+    })
+  );
+  if (outcomes.some((item) => item.unauthorized)) {
+    const error = new Error('登录已失效');
+    error.status = 401;
+    throw error;
+  }
 }
 
 /* 资源配置列表筛选的 URL 映射（与 02-ui.md 2.2 节一致，解析/同步共用一份）。 */
@@ -915,6 +994,7 @@ const FILTER_HASH = {
   'rules:toc': '#/rules/toc',
   tvbox_json: '#/tvbox',
   legado_book_source: '#/booksources',
+  opml: '#/opml',
   ai_model: '#/ai-models',
   subscriptions: '#/subscriptions',
   raw: '#/generic',
@@ -939,7 +1019,7 @@ function returnFilterForResource(resource) {
     const ruleType = resourceRuleType(resource);
     return RULE_TYPE_UI[ruleType] ? `rules:${ruleType}` : 'rules:proxy';
   }
-  if (kind === 'tvbox_json' || kind === 'legado_book_source' || kind === 'ai_model' || kind === 'raw') {
+  if (kind === 'tvbox_json' || kind === 'legado_book_source' || kind === 'opml' || kind === 'ai_model' || kind === 'raw') {
     return kind;
   }
   return 'all';
@@ -987,11 +1067,18 @@ function parseRoute(hash = location.hash) {
   if (raw === '/settings') return { name: 'settings' };
   if (raw === '/aggregates') return { name: 'aggregates' };
   if (raw === '/ai') return { name: 'ai' };
+  if (raw === '/services' || raw === '/services/family') {
+    return { name: 'services', section: 'family' };
+  }
+  if (raw === '/services/mcp') return { name: 'services', section: 'mcp' };
+  if (raw === '/services/clients') return { name: 'services', section: 'clients' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
   const filter = hashToFilter(`#${raw}`);
   if (filter) return { name: 'list', filter };
   const editor = raw.match(/^\/r\/(\d+)$/);
   if (editor) return { name: 'editor', id: Number(editor[1]) };
+  const profile = raw.match(/^\/profile\/(\d+)$/);
+  if (profile) return { name: 'profile', id: Number(profile[1]) };
   return { name: 'list', filter: 'all', unknown: true };
 }
 
@@ -1027,7 +1114,7 @@ async function render() {
     return;
   }
 
-  if (!state.settings) {
+  if (!state.globalsAttempted) {
     try {
       await ensureGlobals(true);
     } catch (err) {
@@ -1076,12 +1163,31 @@ async function render() {
     if (route.name === 'editor') {
       page.classList.add('editor-mode');
       await renderEditor(page, route.id);
+    } else if (route.name === 'profile') {
+      await renderProfileEditor({
+        page,
+        id: route.id,
+        go,
+        registerCleanup,
+        onSessionExpired: handleSessionExpired,
+        resources: state.resources,
+        aggregates: state.aggregates,
+        publicBaseUrl: (state.settings && state.settings.publicBaseUrl) || '',
+        setLeaveGuard: (guard) => {
+          state.leaveGuard = guard;
+        },
+      });
     } else if (route.name === 'settings') {
       await renderSettings(page);
     } else if (route.name === 'aggregates') {
       await renderAggregates(page);
     } else if (route.name === 'ai') {
       await renderAiPage(page);
+    } else if (route.name === 'services') {
+      await renderServicesPage(page, {
+        section: route.section || 'family',
+        onSessionExpired: handleSessionExpired,
+      });
     } else if (route.name === 'logs') {
       await renderLogsPage(page, {
         onSessionExpired: handleSessionExpired,
@@ -1406,8 +1512,9 @@ function paintAppFooter(values = state.settings) {
 function shellHtml(route) {
   const onResources = route.name === 'list' || route.name === 'editor';
   const onSettings = route.name === 'settings';
-  const onAggregates = route.name === 'aggregates';
+  const onAggregates = route.name === 'aggregates' || route.name === 'profile';
   const onAi = route.name === 'ai';
+  const onServices = route.name === 'services';
   const onLogs = route.name === 'logs';
   const resourceCount = countByFilter('all');
 
@@ -1435,6 +1542,10 @@ function shellHtml(route) {
           <button type="button" class="nav-item ${onAi ? 'active' : ''}" data-ai-nav>
             <span class="nav-icon">${icon('sparkles', 20)}</span>
             <span class="nav-text"><strong>AI 助手</strong><small>生成与修改配置</small></span>
+          </button>
+          <button type="button" class="nav-item ${onServices ? 'active' : ''}" data-services-nav>
+            <span class="nav-icon">${icon('filing', 20)}</span>
+            <span class="nav-text"><strong>接入与状态</strong><small>家庭服务 · MCP · 客户端接入</small></span>
           </button>
           <button type="button" class="nav-item ${onLogs ? 'active' : ''}" data-logs-nav>
             <span class="nav-icon">${icon('chart', 20)}</span>
@@ -1521,6 +1632,13 @@ function bindShell(app) {
     });
   });
 
+  app.querySelectorAll('[data-services-nav]').forEach((button) => {
+    button.addEventListener('click', () => {
+      closeMenu();
+      go('#/services/family');
+    });
+  });
+
   app.querySelectorAll('[data-logs-nav]').forEach((button) => {
     button.addEventListener('click', () => {
       closeMenu();
@@ -1572,6 +1690,10 @@ function cardStat(resource) {
       stats.missingName ? `${stats.missingName} 个缺名称` : '',
     ].filter(Boolean);
     return `${stats.bookSources || 0} 个书源${extras.length ? ` · ${extras.join(' · ')}` : ''} · ${formatBytes(stats.bytes || 0)}`;
+  }
+  if (resource.kind === 'opml') {
+    const extras = stats.categories ? ` · ${stats.categories} 个分类` : '';
+    return `${stats.feeds || 0} 个订阅${extras}`;
   }
   if (resource.kind === 'ai_model') {
     const protocols = (stats.endpointTypes || [stats.protocol])
@@ -1647,6 +1769,11 @@ function cardHtml(resource) {
             isAi
               ? `<button type="button" class="avail-open-btn" data-availability="${resource.id}" title="查看当前可用率、延迟与历史趋势">${icon('chart', 13)}可用性</button>`
               : ''
+          }
+          ${
+            resource.kind === 'raw'
+              ? ''
+              : `<button type="button" class="avail-open-btn card-guide-btn" data-guide-resource="${resource.id}" title="打开客户端接入向导">${icon('link', 13)}接入</button>`
           }
         </span>
         <span class="card-badges">
@@ -1980,6 +2107,7 @@ async function renderList(page) {
     ['rules', '规则'],
     ['tvbox_json', 'TVBox'],
     ['legado_book_source', '书源'],
+    ['opml', '订阅清单'],
     ['ai_model', 'AI 模型'],
     ['subscriptions', '代理订阅'],
     ['raw', '通用'],
@@ -2002,7 +2130,7 @@ async function renderList(page) {
             <h1>资源配置</h1>
             <button type="button" class="page-desc-toggle" id="page-desc-toggle" aria-expanded="false" aria-controls="list-page-desc">说明</button>
           </div>
-          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型、设置权重后可在聚合配置中发布按权重或首个生效切换的网关。</p>
+          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、订阅清单、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型、设置权重后可在聚合配置中发布按权重或首个生效切换的网关。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -2035,10 +2163,16 @@ async function renderList(page) {
         </div>
       </div>
 
+      <div id="list-load-errors" class="list-error-stack" role="status" aria-live="polite"></div>
+
+      <div id="tvbox-check-root" class="tvbox-check-host" hidden></div>
+
       <div class="grid" id="resource-grid" role="tabpanel" aria-labelledby="filter-tab-${activeTab}"></div>
     </div>`;
 
   const grid = page.querySelector('#resource-grid');
+  const loadErrorsEl = page.querySelector('#list-load-errors');
+  const tvboxCheckRoot = page.querySelector('#tvbox-check-root');
   const searchInput = page.querySelector('#search-input');
   const tabsEl = page.querySelector('#filter-tabs');
   const descToggleEl = page.querySelector('#page-desc-toggle');
@@ -2055,12 +2189,16 @@ async function renderList(page) {
   let subscriptionPageMounted = false;
   let bookChecksMounted = false;
   let bookChecksController = null;
+  let tvboxChecksMounted = false;
+  let tvboxChecksController = null;
 
   registerCleanup(() => unmountSubscriptionPage());
   registerCleanup(() => unmountBookSourceChecks());
+  registerCleanup(() => unmountTvboxCheckPanel());
 
   const isSubscriptions = () => state.filter === 'subscriptions';
   const isBookSources = () => state.filter === 'legado_book_source';
+  const isTvbox = () => state.filter === 'tvbox_json';
   const isAll = () => state.filter === 'all';
 
   const syncHash = () => {
@@ -2207,6 +2345,62 @@ async function renderList(page) {
       <p>首次进入时会从内置转换核心读取，通常只需要几秒。</p>
     </div>`;
 
+  const LOAD_ERROR_TITLES = {
+    resources: '资源列表加载失败',
+    settings: '设置加载失败',
+    aggregates: '聚合数据加载失败',
+  };
+
+  const renderListLoadErrors = () => {
+    if (!loadErrorsEl) return;
+    const entries = Object.entries(state.loadErrors).filter(([, message]) => message);
+    if (!entries.length) {
+      loadErrorsEl.hidden = true;
+      loadErrorsEl.innerHTML = '';
+      return;
+    }
+    loadErrorsEl.hidden = false;
+    loadErrorsEl.innerHTML = entries
+      .map(([part, message]) =>
+        errorBannerHtml({
+          part,
+          title: LOAD_ERROR_TITLES[part],
+          message,
+          detail: state.loaded[part]
+            ? '当前显示上次成功加载的数据；可稍后重试刷新。'
+            : '可先检查网络或稍后重试；已成功加载的分区不受影响。',
+          testId: `list-error-${part}`,
+        })
+      )
+      .join('');
+  };
+
+  loadErrorsEl?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-retry-part]');
+    if (!button) return;
+    const part = button.dataset.retryPart;
+    if (!LOAD_ERROR_TITLES[part] || button.disabled) return;
+    button.disabled = true;
+    button.textContent = '重试中…';
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const outcome = await loadGlobalPart(part);
+      if (!page.isConnected) return;
+      if (!outcome.ok) {
+        // 失败原因已写入 state.loadErrors，下方重绘会保留错误条。
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      state.loadErrors[part] = errorMessageFor(err);
+    }
+    if (!page.isConnected) return;
+    renderListLoadErrors();
+    paintAll();
+  });
+
   const subscriptionStatusHtml = () => {
     if (!isAll() || state.substoreLoaded) return '';
     if (state.substoreError) {
@@ -2233,6 +2427,12 @@ async function renderList(page) {
     ];
     const hasKeyword = Boolean(state.search.trim());
     const status = subscriptionStatusHtml();
+
+    if (!state.loaded.resources) {
+      // 资源分区加载失败时不渲染「还没有任何内容」；已成功读取的订阅卡片保留。
+      grid.innerHTML = subscriptions.map(subscriptionCardHtml).join('');
+      return;
+    }
 
     if (!cards.length && !hasKeyword && !state.substoreLoaded && !state.substoreError) {
       grid.innerHTML = loadingHtml('全部内容');
@@ -2264,6 +2464,65 @@ async function renderList(page) {
   };
 
   const renderGrid = () => {
+    if (!state.loaded.resources && !isSubscriptions()) {
+      grid.innerHTML = '';
+      return;
+    }
+    if (isTvbox()) {
+      if (subscriptionPageMounted) {
+        subscriptionPageMounted = false;
+        unmountSubscriptionPage();
+      }
+      if (bookChecksMounted) {
+        bookChecksMounted = false;
+        bookChecksController = null;
+        unmountBookSourceChecks();
+        grid.className = 'grid';
+      }
+      const hasTvbox = state.resources.some(
+        (resource) => resource.kind === 'tvbox_json'
+      );
+      if (!hasTvbox) {
+        if (tvboxChecksMounted) {
+          tvboxChecksMounted = false;
+          tvboxChecksController = null;
+          unmountTvboxCheckPanel();
+        }
+        tvboxCheckRoot.hidden = true;
+      } else {
+        tvboxCheckRoot.hidden = false;
+        if (tvboxChecksMounted) {
+          tvboxChecksController?.setResources(state.resources);
+        } else {
+          tvboxChecksMounted = true;
+          void mountTvboxCheckPanel(tvboxCheckRoot, {
+            search: state.search,
+            resources: state.resources,
+            onSessionExpired: handleSessionExpired,
+            onEditResource: (id) => openEditorFromList(id),
+          })
+            .then((controller) => {
+              if (!page.isConnected || !isTvbox()) {
+                controller.destroy();
+                return;
+              }
+              tvboxChecksController = controller;
+              applyTvboxCheckSearch(state.search);
+            })
+            .catch((err) => {
+              if (!page.isConnected || !isTvbox()) return;
+              tvboxChecksMounted = false;
+              if (err?.status === 401) handleSessionExpired();
+              else toast(err.message || 'TVBox 体检状态加载失败', 'error');
+            });
+        }
+      }
+    } else if (tvboxChecksMounted) {
+      tvboxChecksMounted = false;
+      tvboxChecksController = null;
+      unmountTvboxCheckPanel();
+      tvboxCheckRoot.hidden = true;
+    }
     if (isBookSources()) {
       if (subscriptionPageMounted) {
         subscriptionPageMounted = false;
@@ -2393,6 +2652,7 @@ async function renderList(page) {
     paintTabs();
     paintActions();
     paintSearch();
+    renderListLoadErrors();
     renderGrid();
     const navCount = document.getElementById('nav-resource-count');
     if (navCount) {
@@ -2427,6 +2687,7 @@ async function renderList(page) {
     state.search = searchInput.value;
     if (isSubscriptions()) applySubscriptionPageSearch(state.search);
     else if (isBookSources()) applyBookSourceChecksSearch(state.search);
+    else if (isTvbox()) applyTvboxCheckSearch(state.search);
     else renderGrid();
   });
 
@@ -2504,6 +2765,16 @@ async function renderList(page) {
         (r) => r.id === Number(availabilityBtn.dataset.availability)
       );
       if (resource) openAvailabilityModal(resource);
+      return;
+    }
+    const guideBtn = event.target.closest('[data-guide-resource]');
+    if (guideBtn) {
+      event.stopPropagation();
+      openClientGuide({
+        type: 'resource',
+        id: Number(guideBtn.dataset.guideResource),
+        onSessionExpired: handleSessionExpired,
+      });
       return;
     }
     const card = event.target.closest('[data-resource-id]');
@@ -2681,7 +2952,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         const isSubscription = selectedKind === 'subscription';
         const isAi = selectedKind === 'ai_model';
         const isRules = selectedKind === 'rules';
-        sourceField.hidden = isSubscription || isAi;
+        sourceField.hidden = isSubscription || isAi || selectedKind === 'opml';
         aiFields.hidden = !isAi;
         ruleTypeField.hidden = !isRules;
         subNote.hidden = !isSubscription;
@@ -3027,6 +3298,31 @@ async function renderEditor(page, id) {
     return;
   }
 
+  if (resource.kind === 'opml') {
+    await renderOpmlEditor({
+      page,
+      resource,
+      publicBaseUrl: ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(
+        /\/+$/,
+        ''
+      ),
+      registerCleanup,
+      setLeaveGuard: (guard) => {
+        state.leaveGuard = guard;
+      },
+      onSaved: (next) => {
+        syncResourceToState(next);
+        notifyResourceSaved(next.id);
+      },
+      onDeleted: () => {
+        state.resources = state.resources.filter((item) => item.id !== resource.id);
+        go('#/opml', { skipLeaveGuard: true });
+      },
+      onSessionExpired: handleSessionExpired,
+    });
+    return;
+  }
+
   const info = resourceUiInfo(resource);
   const ruleType = resourceRuleType(resource);
   const isRules = resource.kind === 'rules';
@@ -3094,6 +3390,8 @@ async function renderEditor(page, id) {
           <button type="button" class="tool" id="copy-content-btn">${icon('copy', 15)}复制</button>
           ${isJsonContent ? `<button type="button" class="tool" id="format-btn">${icon('code', 15)}格式化 JSON</button>` : ''}
           ${isMihomo ? `<button type="button" class="tool" id="snippet-btn">${icon('code', 15)}配置片段</button>` : ''}
+          ${isMihomo ? `<button type="button" class="tool" id="more-formats-btn">${icon('layers', 15)}更多格式</button>` : ''}
+          ${isTvbox ? `<button type="button" class="tool" id="tvbox-tools-btn">${icon('shield', 15)}体检与模板</button>` : ''}
         </div>
         <div class="tool-right" id="tool-stat"></div>
       </div>
@@ -3923,6 +4221,16 @@ async function renderEditor(page, id) {
 
   page.querySelector('#download-btn').addEventListener('click', downloadResource);
   page.querySelector('#snippet-btn')?.addEventListener('click', showSnippet);
+  page.querySelector('#more-formats-btn')?.addEventListener('click', () => {
+    openRuleFormats({
+      source: { type: 'resource', resource },
+      publicBaseUrl: ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(
+        /\/+$/,
+        ''
+      ),
+      onSessionExpired: handleSessionExpired,
+    });
+  });
   page.querySelector('#copy-content-btn').addEventListener('click', async () => {
     const ok = await copyText(content);
     toast(ok ? '内容已复制' : '复制失败，请手动选择', ok ? 'success' : 'error');
@@ -3936,6 +4244,29 @@ async function renderEditor(page, id) {
     } catch (err) {
       toast(`JSON 语法错误：${err.message}`, 'error', 5200);
     }
+  });
+
+  page.querySelector('#tvbox-tools-btn')?.addEventListener('click', () => {
+    openTvboxTemplateDialog(resource, {
+      onSessionExpired: handleSessionExpired,
+      onSaved: (updated) => {
+        // 模板保存会提升资源 revision；同步基线但保留编辑器里未保存的正文。
+        resource.tvbox = updated.tvbox;
+        resource.revision = updated.revision;
+        revision = updated.revision;
+        syncResourceToState(resource);
+        if (isDirty()) {
+          try {
+            localStorage.setItem(
+              draftKey,
+              JSON.stringify({ content, baseRevision: revision, at: Date.now() })
+            );
+          } catch {
+            /* 忽略存储失败 */
+          }
+        }
+      },
+    });
   });
 
   page.querySelector('#import-btn').addEventListener('click', () => importFile.click());
@@ -4218,6 +4549,7 @@ async function renderAiModelEditor(page, initialResource) {
 
               <div class="billing-mode-panel billing-expression" data-mode-panel="expression">
                 <p class="billing-hint billing-expression-off" id="ai-expression-off-hint" hidden>未启用计费估算：表达式可继续编辑和试算，但不会参与统计。</p>
+                <p class="billing-hint holiday-expression-hint" id="ai-expression-holiday-hint" data-testid="ai-expression-holiday-hint">节假日：读取中…</p>
                 <div class="billing-expression-head">
                   <label for="ai-pricing-expression">表达式（元/次）</label>
                   <span class="billing-expression-counter" id="ai-expression-counter">0 / 2,000</span>
@@ -4300,6 +4632,8 @@ async function renderAiModelEditor(page, initialResource) {
             </div>
           </div>
         </section>
+
+        ${aiBudgetPanelHtml(ai)}
       </div>
 
       <div class="ai-test-result" id="ai-test-result" hidden></div>
@@ -4408,6 +4742,7 @@ async function renderAiModelEditor(page, initialResource) {
   const expressionErrorEl = page.querySelector('#ai-expression-error');
   const expressionHelpEl = page.querySelector('#ai-expression-help');
   const expressionOffHint = page.querySelector('#ai-expression-off-hint');
+  const holidayExpressionHint = page.querySelector('#ai-expression-holiday-hint');
   const trialInputs = {
     input: page.querySelector('#ai-trial-input'),
     output: page.querySelector('#ai-trial-output'),
@@ -4421,6 +4756,53 @@ async function renderAiModelEditor(page, initialResource) {
   const BILLING_MODES = new Set(['usage', 'per_request', 'expression']);
   const BILLING_MODE_LABELS = { usage: '按量', per_request: '按次', expression: '表达式' };
   const EXPRESSION_MAX_CHARS = 2000;
+
+  async function loadHolidayExpressionHint() {
+    if (!holidayExpressionHint) return;
+    try {
+      const data = await api.aiHolidays();
+      if (!holidayExpressionHint.isConnected) return;
+      const currentYear = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
+      const rows = (data?.remote?.years || [])
+        .filter((row) => row.year >= currentYear && row.year <= currentYear + 2)
+        .sort((a, b) => a.year - b.year);
+      if (!rows.length) {
+        holidayExpressionHint.textContent = '节假日：数据读取失败';
+        return;
+      }
+      const parts = rows.map((row) => {
+        const label =
+          row.source === 'manual'
+            ? '手动覆盖'
+            : row.source === 'remote'
+              ? '远程'
+              : row.source === 'builtin'
+                ? '内置'
+                : '未获取';
+        return `${row.year} ${label}`;
+      });
+      const current = rows.find((row) => row.year === currentYear);
+      const missing = current && !['manual', 'remote', 'builtin'].includes(current.source);
+      holidayExpressionHint.className = missing
+        ? 'form-note holiday-expression-hint'
+        : 'billing-hint holiday-expression-hint';
+      holidayExpressionHint.innerHTML = `节假日：${escapeHtml(parts.join(' · '))}${
+        missing ? '；当前年份节假日数据未获取，将按周一至周五判定。' : ''
+      } <button type="button" class="link-btn" id="ai-holiday-settings-link">去设置</button>`;
+      holidayExpressionHint
+        .querySelector('#ai-holiday-settings-link')
+        ?.addEventListener('click', () => {
+          state.settingsFocus = 'holiday';
+          go('#/settings');
+        });
+    } catch (err) {
+      if (err.status === 401 || !holidayExpressionHint.isConnected) return;
+      holidayExpressionHint.textContent = '节假日：数据读取失败';
+    }
+  }
+
+  void loadHolidayExpressionHint();
+
   const EXPRESSION_EXAMPLES = {
     peak: 'weekday >= 1 && weekday <= 5 && !holiday && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18)) ? tier("peak", p * 2 + c * 8 + cr * 0.04) : tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
     length: 'len <= 32000 ? tier("short", fixed(0.01)) : tier("long", fixed(0.05))',
@@ -4875,6 +5257,13 @@ async function renderAiModelEditor(page, initialResource) {
   applyBillingValues(ai.pricing || {});
   syncBillingDisabled();
 
+  const budgetPanel = mountAiBudgetPanel(page.querySelector('#ai-budget-panel'), {
+    resource,
+    ai,
+    onChange: () => updateSaveUi(),
+    onSessionExpired: () => handleSessionExpired(),
+  });
+
   const syncBaseHint = () => {
     const type = canonicalAiEndpointType(endpoints[0]?.type || '');
     const info = aiEndpointUiInfo(type);
@@ -5002,6 +5391,11 @@ async function renderAiModelEditor(page, initialResource) {
   const collectAi = () => {
     const noAuth = noAuthInput.checked;
     const keyValue = noAuth ? '' : keyInput.value.trim();
+    const budgetFields = readBudgetFields(page.querySelector('#ai-budget-panel'));
+    const keyStrategy =
+      page.querySelector('input[name="ai-key-strategy"]:checked')?.value === 'first'
+        ? 'first'
+        : 'rotate';
     return {
       endpoints: endpoints.map((endpoint) => {
         const type = canonicalAiEndpointType(endpoint.type);
@@ -5021,6 +5415,8 @@ async function renderAiModelEditor(page, initialResource) {
       allowPrivate: allowPrivateInput.checked,
       thinkingPolicy: thinkingPolicySelect.value,
       clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && noAuth),
+      budget: budgetFields.budget,
+      keyStrategy,
     };
   };
 
@@ -5105,6 +5501,7 @@ async function renderAiModelEditor(page, initialResource) {
     renderEndpoints();
     applyBillingValues(ai.pricing || {});
     syncBillingDisabled();
+    budgetPanel.apply(ai);
     clearBillingErrors();
     keyRevealVersion += 1;
     keyInput.value = '';
@@ -5577,6 +5974,14 @@ async function renderAiModelEditor(page, initialResource) {
       return;
     }
     if (validateBilling()) return;
+    const budgetError = await budgetPanel.validate();
+    if (budgetError) {
+      showError(budgetError);
+      return;
+    }
+    const nextBudget = readBudgetFields(page.querySelector('#ai-budget-panel')).budget;
+    const zeroChanges = zeroQuotaChanges(budgetPanel.appliedBudget(), nextBudget);
+    if (!(await confirmZeroQuota(zeroChanges))) return;
     setSaving(true);
     let force = false;
     try {
@@ -5592,6 +5997,7 @@ async function renderAiModelEditor(page, initialResource) {
           ai = resource.ai || {};
           applyBillingValues(ai.pricing || {});
           syncBillingDisabled();
+          budgetPanel.apply(ai);
           clearBillingErrors();
           endpoints = endpointStateOf(ai);
           noAuthInput.checked = ai.auth === 'none';
@@ -5993,6 +6399,19 @@ async function copyAggregateLink(aggregate) {
     openAiGatewayInfo(aggregate);
     return;
   }
+  if (aggregate.kind === 'profile') {
+    if (!aggregate.accessToken) {
+      toast('整包配置缺少访问密钥，请进入编辑器生成', 'error', 5200);
+      return;
+    }
+    const ok = await copyText(aggregateUrl(aggregate), { fallback: false });
+    toast(
+      ok ? '整包访问链接已复制（含访问密钥）' : '浏览器未允许剪贴板，请进入整包编辑器下载或手动复制',
+      ok ? 'success' : 'error',
+      ok ? 3200 : 5200
+    );
+    return;
+  }
   if (aggregate.kind === 'tvbox') {
     openTvboxLinks(aggregate);
     return;
@@ -6064,7 +6483,13 @@ function openTvboxLinks(aggregate) {
           .join('')}
       </div>
       <p class="modal-note">如果影视仓仍提示解析失败，请先在客户端删除同一地址的旧线路或旧配置，再重新添加多仓索引。兼容单仓会由 Sub-Deck 合并所选 TVBox 源，多仓资源中的子配置会临时拉取；上游不可用时可能生成失败。</p>`,
-    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button>`,
+    footerHtml: `<button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-tvbox-check>${icon('shield', 15)}体检</button>`,
+  });
+
+  modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
+  modal.footerEl.querySelector('[data-tvbox-check]').addEventListener('click', () => {
+    modal.close();
+    void openTvboxCheckOverview({ onSessionExpired: handleSessionExpired });
   });
 
   modal.bodyEl.addEventListener('click', async (event) => {
@@ -6321,6 +6746,17 @@ function aggregateMetaHtml(aggregate) {
     if (aggregate.config?.healthFilter === 'reachable') {
       items.push([icon('shield', 13), '排除疑似失效']);
     }
+  } else if (aggregate.kind === 'profile') {
+    items.push([
+      icon('globe', 13),
+      `${stats.enabledSubscriptions ?? stats.subscriptions ?? 0}/${stats.subscriptions || 0} 个订阅`,
+    ]);
+    items.push([
+      icon('code', 13),
+      `${stats.enabledRules ?? stats.rules ?? 0}/${stats.rules || 0} 个规则集`,
+    ]);
+    items.push([icon('shield', 13), `${stats.groups || 0} 个策略组`]);
+    if (stats.final) items.push([icon('lock', 13), `最终 ${stats.final}`]);
   } else {
     const subscriptions = Array.isArray(aggregate.subscriptions)
       ? aggregate.subscriptions
@@ -6348,15 +6784,22 @@ function aggregateCardHtml(aggregate) {
           ? '选择多仓或兼容单仓链接'
           : aggregate.kind === 'book_source'
             ? '复制书源订阅与 Legado 导入链接'
-            : aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') !== 'proxy'
-              ? '复制规则地址与 Legado 导入链接'
-              : '复制公开链接';
+            : aggregate.kind === 'profile'
+              ? '复制整包访问链接（含访问密钥）'
+              : aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') !== 'proxy'
+                ? '复制规则地址与 Legado 导入链接'
+                : '复制公开链接';
   const cacheError = aggregate.kind === 'tvbox' && aggregate.cache?.lastError;
   return `
     <article class="aggregate-card" data-agg-id="${aggregate.id}" tabindex="0" role="link" aria-label="${escapeHtml(aggregate.name)}">
       <div class="card-top">
         <span class="kind-chip kind-${ui.theme}">${icon(ui.icon, 14)}${ui.label}</span>
-        <button type="button" class="icon-btn card-copy" data-agg-copy="${aggregate.id}" title="${copyTitle}" aria-label="${copyTitle}">${icon('link', 15)}</button>
+        <div class="card-actions">
+          <button type="button" class="icon-btn card-copy" data-guide-aggregate="${aggregate.id}" title="打开客户端接入向导" aria-label="打开接入向导">${icon('link', 15)}</button>
+          <button type="button" class="icon-btn card-copy" data-agg-copy="${aggregate.id}" title="${copyTitle}" aria-label="${copyTitle}">${icon('link', 15)}</button>
+          ${aggregate.kind === 'rules' && (aggregate.config?.ruleType || 'proxy') === 'proxy' ? `<button type="button" class="icon-btn card-copy" data-agg-formats="${aggregate.id}" title="更多规则格式（sing-box / AdGuard）" aria-label="打开规则格式预览">${icon('layers', 15)}</button>` : ''}
+          ${aggregate.kind === 'tvbox' ? `<button type="button" class="icon-btn card-copy" data-agg-check="${aggregate.id}" title="TVBox 体检（全部启用资源）" aria-label="打开 TVBox 体检">${icon('shield', 15)}</button>` : ''}
+        </div>
       </div>
       <h3 class="card-title">${escapeHtml(aggregate.name)}</h3>
       <div class="card-path">${escapeHtml(aggregatePath(aggregate))}</div>
@@ -6369,6 +6812,7 @@ function aggregateCardHtml(aggregate) {
           <span class="card-badges">
             ${cacheError ? `<span class="mini-badge warn-badge">缓存异常</span>` : ''}
             ${aggregate.kind === 'book_source' && aggregate.config?.healthFilter === 'reachable' ? `<span class="mini-badge">${icon('shield', 11)}排除疑似失效</span>` : ''}
+            ${aggregate.kind === 'profile' ? `<span class="mini-badge">${icon('key', 11)}需要访问密钥</span>` : ''}
             ${aggregate.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
           </span>
           <span class="card-edit">配置 ${icon('arrowRight', 13)}</span>
@@ -6734,12 +7178,50 @@ async function renderAggregates(page) {
   document.title = '聚合配置 · Sub-Deck';
   let overview = null;
 
+  if (!state.loaded.aggregates) {
+    page.innerHTML = `
+      <div class="page-inner aggregates-page">
+        <header class="page-head">
+          <div class="page-title">
+            <h1>聚合配置</h1>
+            <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源、AI 网关或整包配置。</p>
+          </div>
+        </header>
+        <div id="aggregates-load-errors" class="list-error-stack">
+          ${errorBannerHtml({
+            part: 'aggregates',
+            title: '聚合数据加载失败',
+            message: state.loadErrors.aggregates || '加载失败，请稍后重试',
+            detail: '聚合列表暂不可用；资源与设置分区不受影响。',
+            testId: 'aggregates-load-error',
+          })}
+        </div>
+      </div>`;
+    page.querySelector('[data-retry-part="aggregates"]')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = '重试中…';
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await loadGlobalPart('aggregates');
+      } catch (err) {
+        if (err.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+        state.loadErrors.aggregates = errorMessageFor(err);
+      }
+      await render();
+    });
+    return;
+  }
+
   page.innerHTML = `
     <div class="page-inner aggregates-page">
       <header class="page-head">
         <div class="page-title">
           <h1>聚合配置</h1>
-          <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源或 AI 网关。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
+          <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源、AI 网关或整包配置。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新</span></button>
@@ -6759,7 +7241,7 @@ async function renderAggregates(page) {
         <div class="empty">
           <div class="empty-icon">${icon('layers', 26)}</div>
           <h2>还没有聚合配置</h2>
-          <p>聚合配置有五种类型：订阅聚合、规则、TVBox、书源和 AI 模型，其中规则聚合按代理规则、书源净化规则、书源目录规则分别合并。保存后获得固定公开链接，之后可以随时更换来源。</p>
+          <p>聚合配置有六种类型：订阅聚合、规则、TVBox、书源、AI 模型和整包配置，其中规则聚合按代理规则、书源净化规则、书源目录规则分别合并。保存后获得固定公开链接，之后可以随时更换来源。</p>
           <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
         </div>`;
       return;
@@ -6854,6 +7336,40 @@ async function renderAggregates(page) {
       if (aggregate) copyAggregateLink(aggregate);
       return;
     }
+    const guideBtn = event.target.closest('[data-guide-aggregate]');
+    if (guideBtn) {
+      event.stopPropagation();
+      openClientGuide({
+        type: 'aggregate',
+        id: Number(guideBtn.dataset.guideAggregate),
+        onSessionExpired: handleSessionExpired,
+      });
+      return;
+    }
+    const formatsBtn = event.target.closest('[data-agg-formats]');
+    if (formatsBtn) {
+      event.stopPropagation();
+      const aggregate = state.aggregates.find(
+        (item) => item.id === Number(formatsBtn.dataset.aggFormats)
+      );
+      if (aggregate) {
+        openRuleFormats({
+          source: { type: 'aggregate', aggregate },
+          publicBaseUrl: ((state.settings && state.settings.publicBaseUrl) || location.origin).replace(
+            /\/+$/,
+            ''
+          ),
+          onSessionExpired: handleSessionExpired,
+        });
+      }
+      return;
+    }
+    const checkBtn = event.target.closest('[data-agg-check]');
+    if (checkBtn) {
+      event.stopPropagation();
+      void openTvboxCheckOverview({ onSessionExpired: handleSessionExpired });
+      return;
+    }
     if (event.target.closest('[data-agg-empty-create]')) {
       openCreate();
       return;
@@ -6861,7 +7377,13 @@ async function renderAggregates(page) {
     const card = event.target.closest('[data-agg-id]');
     if (card) {
       const aggregate = state.aggregates.find((item) => item.id === Number(card.dataset.aggId));
-      if (aggregate) void openAggregate(aggregate);
+      if (aggregate) {
+        if (aggregate.kind === 'profile') {
+          go(`#/profile/${aggregate.id}`);
+        } else {
+          void openAggregate(aggregate);
+        }
+      }
     }
   });
 
@@ -6872,7 +7394,13 @@ async function renderAggregates(page) {
     if (!card) return;
     event.preventDefault();
     const aggregate = state.aggregates.find((item) => item.id === Number(card.dataset.aggId));
-    if (aggregate) void openAggregate(aggregate);
+    if (aggregate) {
+      if (aggregate.kind === 'profile') {
+        go(`#/profile/${aggregate.id}`);
+      } else {
+        void openAggregate(aggregate);
+      }
+    }
   });
 
   await ensureOverview();
@@ -6988,6 +7516,8 @@ function openAggregateModal(existing, overview, options = {}) {
     failover: existing?.kind === 'ai' ? existing.config?.failover !== false : true,
     // 编辑态保留输入原文（字符串），提交时才转成 1–100 整数。
     weights: new Map(),
+    // D8：聚合级预算随 config.budget 保存；未配置时为 null。
+    budget: existing?.kind === 'ai' ? existing.config?.budget || null : null,
   };
   for (const id of initialAiIds) {
     const raw = initialAiWeights[id] ?? initialAiWeights[String(id)];
@@ -7076,6 +7606,7 @@ function openAggregateModal(existing, overview, options = {}) {
     bodyHtml,
     footerHtml: `
       ${isEdit ? `<button type="button" class="btn ghost danger-text" data-delete>${icon('trash', 15)}删除</button><span class="foot-spacer"></span>` : ''}
+      ${isEdit && existing?.kind === 'tvbox' ? `<button type="button" class="btn ghost" data-tvbox-aggregate-check>${icon('shield', 15)}体检</button>` : ''}
       <button type="button" class="btn ghost" data-cancel>取消</button>
       <button type="button" class="btn primary" data-save>${isEdit ? '保存并发布' : '创建聚合'}</button>`,
   });
@@ -7089,8 +7620,14 @@ function openAggregateModal(existing, overview, options = {}) {
   const errorEl = modal.bodyEl.querySelector('#agg-error');
   const saveBtn = modal.footerEl.querySelector('[data-save]');
   const deleteBtn = modal.footerEl.querySelector('[data-delete]');
+  modal.footerEl.querySelector('[data-tvbox-aggregate-check]')?.addEventListener('click', () => {
+    void openTvboxCheckOverview({ onSessionExpired: handleSessionExpired });
+  });
 
   let busy = false;
+  // 整包配置的真实访问密钥只保存在内存中；DOM 只显示 ****，避免密钥进入页面。
+  let profileToken =
+    existing?.kind === 'profile' && existing.accessToken ? existing.accessToken : '';
 
   const showError = (message) => {
     errorEl.hidden = false;
@@ -8008,6 +8545,13 @@ function openAggregateModal(existing, overview, options = {}) {
           }
           <p class="sr-only" id="agg-ai-live" role="status" aria-live="polite"></p>
         </div>
+        <details class="agg-advanced agg-ai-budget" id="agg-ai-budget">
+          <summary>预算与限额</summary>
+          ${budgetFieldsHtml('agg-ai-budget', aiConfig.budget)}
+          <div class="budget-preview-box" data-agg-budget-preview>
+            <span class="budget-preview-empty">${existing?.kind === 'ai' ? '当前周期用量加载中…' : '保存后可查看当前周期用量。'}</span>
+          </div>
+        </details>
         <details class="agg-advanced agg-ai-protocol">
           <summary>网关协议：Anthropic Messages · OpenAI Chat Completions · OpenAI Responses</summary>
           <p class="agg-ai-protocol-note">Claude Code 使用 /v1/messages；OpenAI 客户端使用 /v1/chat/completions 或 /v1/responses；Responses 只直通配置了对应端点的模型。</p>
@@ -8019,6 +8563,15 @@ function openAggregateModal(existing, overview, options = {}) {
     applyStrategyView();
 
     prepareAiForSave = () => {
+      const budgetState = readBudgetFields(kindBody.querySelector('#agg-ai-budget'));
+      if (budgetState.errors.length) {
+        showError(budgetState.errors[0]);
+        toast(budgetState.errors[0], 'error', 5200);
+        announce(budgetState.errors[0]);
+        const firstInvalid = kindBody.querySelector('#agg-ai-budget [data-budget-field]');
+        firstInvalid?.focus();
+        return false;
+      }
       let valid = true;
       for (const input of kindBody.querySelectorAll('[data-ai-weight]')) {
         const id = Number(input.dataset.aiWeight);
@@ -8050,6 +8603,21 @@ function openAggregateModal(existing, overview, options = {}) {
     };
 
     const sectionEl = kindBody.querySelector('.agg-ai-section');
+    if (existing?.kind === 'ai') {
+      api
+        .aggregateAiBudget(existing.id)
+        .then((data) => {
+          if (!kindBody.isConnected) return;
+          const preview = kindBody.querySelector('[data-agg-budget-preview]');
+          if (preview) preview.innerHTML = budgetUsagePreviewHtml(data?.usage, data?.budget);
+        })
+        .catch(() => {
+          const preview = kindBody.querySelector('[data-agg-budget-preview]');
+          if (preview) {
+            preview.innerHTML = '<span class="budget-preview-empty">当前周期用量读取失败。</span>';
+          }
+        });
+    }
     sectionEl.addEventListener('change', (event) => {
       const target = event.target;
       if (target.matches('#agg-ai-strategy')) {
@@ -8226,12 +8794,29 @@ function openAggregateModal(existing, overview, options = {}) {
     testBtn.addEventListener('click', runTest);
   };
 
+  const renderProfileCreateFields = () => {
+    kindBody.innerHTML = `
+      <div class="agg-rules-box profile-create-box">
+        <div class="profile-create-icon">${icon('shield', 26)}</div>
+        <div class="profile-create-text">
+          <strong>整包 mihomo / Nikki 配置</strong>
+          <p>创建后进入独立编辑器，可配置代理订阅、规则集、策略组、白名单设置与最终规则。默认模板为 <code>PROXY / AUTO / DIRECT / REJECT</code>，最终规则 <code>MATCH,PROXY</code>。</p>
+          <ul class="profile-create-list">
+            <li>${icon('lock', 13)}访问密钥强制启用并自动生成，公开链接缺少密钥时返回 404。</li>
+            <li>${icon('globe', 13)}订阅与规则集通过 Sub-Deck 公开链接引用，不在配置里暴露管理端地址。</li>
+            <li>${icon('clock', 13)}保存后自动生成版本，可在编辑器「历史」中查看差异与恢复。</li>
+          </ul>
+        </div>
+      </div>`;
+  };
+
   const renderKindBody = () => {
     updateTokenMode();
     if (kind === 'substore') renderSubstoreFields();
     else if (kind === 'rules') renderRulesFields();
     else if (kind === 'ai') renderAiFields();
     else if (kind === 'book_source') renderBookSourceFields();
+    else if (kind === 'profile') renderProfileCreateFields();
     else renderTvboxFields();
   };
 
@@ -8267,11 +8852,26 @@ function openAggregateModal(existing, overview, options = {}) {
       tokenCheckbox.disabled = true;
       tokenCheckbox.checked = true;
       tokenInput.disabled = false;
+      tokenInput.readOnly = false;
+      if (tokenInput.value === '****') tokenInput.value = '';
       if (!tokenInput.value.trim()) tokenInput.value = generateToken();
       tokenHint.innerHTML = 'AI 网关必须启用访问密钥。已自动生成，可点击「随机生成」更换；客户端通过 <code>x-api-key</code> 或 <code>Authorization: Bearer</code> 携带。';
       return;
     }
+    if (kind === 'profile') {
+      tokenCheckbox.disabled = true;
+      tokenCheckbox.checked = true;
+      if (!profileToken) profileToken = generateToken();
+      // 只显示掩码；真实密钥保存在内存中，保存时随 payload 发送。
+      tokenInput.value = '****';
+      tokenInput.readOnly = true;
+      tokenInput.disabled = false;
+      tokenHint.innerHTML = '整包配置包含订阅访问密钥，必须启用访问密钥。已自动生成，页面只显示 <code>****</code>；创建后可在编辑器中轮换。公开链接缺少密钥时返回 404。';
+      return;
+    }
     tokenCheckbox.disabled = false;
+    tokenInput.readOnly = false;
+    if (tokenInput.value === '****') tokenInput.value = '';
     tokenInput.disabled = !tokenCheckbox.checked;
     tokenHint.innerHTML = '启用后，公开链接需追加 <code>?token=密钥</code>。复制链接时会自动带上。';
   };
@@ -8281,6 +8881,12 @@ function openAggregateModal(existing, overview, options = {}) {
     if (tokenCheckbox.checked && !tokenInput.value) tokenInput.value = generateToken();
   });
   genTokenBtn.addEventListener('click', () => {
+    if (kind === 'profile') {
+      profileToken = generateToken();
+      tokenInput.value = '****';
+      tokenCheckbox.checked = true;
+      return;
+    }
     tokenInput.value = generateToken();
     tokenInput.disabled = false;
     tokenCheckbox.checked = true;
@@ -8293,7 +8899,12 @@ function openAggregateModal(existing, overview, options = {}) {
       name,
       slug,
       kind,
-      accessToken: tokenCheckbox.checked ? tokenInput.value.trim() : '',
+      accessToken:
+        kind === 'profile'
+          ? profileToken
+          : tokenCheckbox.checked
+            ? tokenInput.value.trim()
+            : '',
       enabled: modal.bodyEl.querySelector('#agg-enabled').checked,
     };
 
@@ -8322,6 +8933,7 @@ function openAggregateModal(existing, overview, options = {}) {
         strategy: aiConfig.strategy === 'first' ? 'first' : 'weighted',
         failover: aiConfig.failover,
         modelWeights,
+        budget: readBudgetFields(kindBody.querySelector('#agg-ai-budget')).budget,
       };
     } else if (kind === 'book_source') {
       payload.config =
@@ -8332,6 +8944,9 @@ function openAggregateModal(existing, overview, options = {}) {
               resourceIds: [...bookSourceIds],
               healthFilter: bookSourceHealthFilter,
             };
+    } else if (kind === 'profile') {
+      // 创建时使用服务端默认模板，随后跳转独立编辑器继续配置。
+      payload.config = existing?.kind === 'profile' ? existing.config : {};
     } else {
       payload.config = {
         sources: tvboxSpec.sources.map((source) => ({
@@ -8368,6 +8983,9 @@ function openAggregateModal(existing, overview, options = {}) {
       if (!payload.config.modelIds.length) return '请至少选择一个 AI 模型';
       return '';
     }
+    if (payload.kind === 'profile' && !payload.accessToken) {
+      return '整包配置必须启用访问密钥';
+    }
     if (
       payload.kind === 'book_source' &&
       payload.config.mode !== 'all' &&
@@ -8392,6 +9010,11 @@ function openAggregateModal(existing, overview, options = {}) {
     if (Array.isArray(result.warnings) && result.warnings.length) {
       toast(result.warnings[0], 'warn', 5200);
     }
+    if (result.aggregate.kind === 'profile') {
+      // 整包配置使用独立全页编辑器；创建/保存后直接进入，避免二次弹窗。
+      go(`#/profile/${result.aggregate.id}`, { skipLeaveGuard: true });
+      return;
+    }
     if (options.openLinksOnSuccess && result.aggregate.kind === 'book_source') {
       openBookSourceLinks(result.aggregate.name, aggregateUrl(result.aggregate), {
         healthFilter: result.aggregate.config?.healthFilter,
@@ -8404,6 +9027,11 @@ function openAggregateModal(existing, overview, options = {}) {
     if (busy) return;
     clearError();
     if (kind === 'ai' && !prepareAiForSave()) return;
+    if (kind === 'ai') {
+      const nextBudget = readBudgetFields(kindBody.querySelector('#agg-ai-budget')).budget;
+      const previousBudget = existing?.kind === 'ai' ? existing.config?.budget || null : null;
+      if (!(await confirmZeroQuota(zeroQuotaChanges(previousBudget, nextBudget)))) return;
+    }
     const payload = collect();
     const message = validate(payload);
     if (message) {
@@ -9335,38 +9963,53 @@ function engineStatusView(overview, error, loading) {
 
 async function renderSettings(page) {
   document.title = '设置 · Sub-Deck';
+  let settingsLoadError = '';
   try {
     const data = await api.settings();
     state.settings = data.settings;
+    state.loaded.settings = true;
+    state.loadErrors.settings = '';
   } catch (err) {
     if (err.status === 401) {
       handleSessionExpired();
       return;
     }
+    settingsLoadError = errorMessageFor(err);
+    state.loadErrors.settings = settingsLoadError;
+    if (!state.settings) state.loaded.settings = false;
   }
 
-  const settings = state.settings || {
-    aiBaseUrl: 'https://api.openai.com/v1',
-    aiModel: '',
-    aiApiKeySet: false,
-    aiApiKeyMask: '',
-    aiThinkingOverride: 'none',
-    aiThinkingMode: '',
-    aiThinkingMinMaxTokens: '',
-    logRetentionDays: '',
-    publicBaseUrl: '',
-    icpNumber: '',
-    policeNumber: '',
-    checkAutoEnabled: true,
-    checkIntervalHours: 6,
-    checkFlowThreshold: 80,
-    checkExpireDays: 7,
-    bookSourceCheckAutoEnabled: false,
-    bookSourceCheckIntervalHours: 24,
-    notificationDedupeMinutes: 10,
-    versionRetentionCount: 50,
-    versionRetentionDays: 180,
-  };
+  if (!state.settings) {
+    page.innerHTML = `
+      <div class="page-inner settings-page">
+        <header class="page-head settings-head">
+          <div class="page-title">
+            <h1>设置</h1>
+            <p>管理公开地址、订阅引擎、资源校验、通知与账号安全。</p>
+          </div>
+          <span class="settings-head-badge">${icon('lock', 13)}本地部署</span>
+        </header>
+        <div id="settings-load-errors" class="list-error-stack">
+          ${errorBannerHtml({
+            part: 'settings',
+            title: '设置加载失败',
+            message: settingsLoadError,
+            detail: '设置表单暂不可用；可先检查网络或稍后重试。',
+            testId: 'settings-load-error',
+          })}
+        </div>
+      </div>`;
+    page.querySelector('[data-retry-part="settings"]')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = '重试中…';
+      button.setAttribute('aria-busy', 'true');
+      await render();
+    });
+    return;
+  }
+
+  const settings = state.settings;
   const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
 
   page.innerHTML = `
@@ -9378,6 +10021,18 @@ async function renderSettings(page) {
         </div>
         <span class="settings-head-badge">${icon('lock', 13)}本地部署</span>
       </header>
+
+      ${
+        settingsLoadError
+          ? `<div id="settings-load-errors" class="list-error-stack">${errorBannerHtml({
+              part: 'settings',
+              title: '设置加载失败',
+              message: settingsLoadError,
+              detail: '当前显示上次成功加载的数据；保存前建议先重试刷新。',
+              testId: 'settings-load-error',
+            })}</div>`
+          : ''
+      }
 
       <div class="settings-migration-note" id="settings-migration-note" role="status">
         <div class="settings-migration-copy">
@@ -9546,6 +10201,51 @@ async function renderSettings(page) {
             <span class="status-pill pending" id="holiday-status">读取中</span>
           </div>
           <div class="panel-body">
+            <div class="holiday-remote" id="holiday-remote">
+              <div class="holiday-remote-head">
+                <div class="holiday-remote-title">
+                  <strong>主源 holiday-cn</strong>
+                  <small>jsDelivr → GitHub raw</small>
+                </div>
+                <span class="status-pill pending" id="holiday-remote-status">读取中</span>
+              </div>
+              <p class="holiday-remote-sub">备用 timor.tech · 仅 HTTPS · host 白名单只读 · 响应严格校验</p>
+              <div class="holiday-remote-meta">
+                <span>最近刷新 <strong id="holiday-last-refresh">—</strong></span>
+                <span>下次 <strong id="holiday-next-refresh">—</strong></span>
+                <span>覆盖 <strong id="holiday-remote-years">—</strong></span>
+              </div>
+              <div class="holiday-remote-controls">
+                <label class="holiday-toggle">
+                  <input type="checkbox" id="holiday-remote-enabled" data-testid="holiday-remote-enabled">
+                  <span>远程拉取</span>
+                </label>
+                <label class="holiday-interval">
+                  <span>间隔</span>
+                  <select id="holiday-refresh-hours" data-testid="holiday-refresh-hours" aria-label="远程刷新间隔">
+                    <option value="6">6h</option>
+                    <option value="12">12h</option>
+                    <option value="24">24h</option>
+                    <option value="48">48h</option>
+                    <option value="72">72h</option>
+                    <option value="168">168h</option>
+                  </select>
+                </label>
+                <button type="button" class="btn small primary" id="holiday-refresh" data-testid="holiday-refresh">立即刷新</button>
+                <button type="button" class="btn small ghost danger-text" id="holiday-clear-cache" data-testid="holiday-clear-cache">清除远程缓存</button>
+              </div>
+              <div class="holiday-remote-error" id="holiday-remote-error" role="status" hidden></div>
+            </div>
+            <div class="holiday-year-wrap">
+              <table class="holiday-year-table">
+                <thead>
+                  <tr><th>年份</th><th>生效来源</th><th>放假</th><th>补班</th><th>最近更新</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
+                </thead>
+                <tbody id="holiday-year-body">
+                  <tr><td colspan="7" class="holiday-year-loading">正在读取…</td></tr>
+                </tbody>
+              </table>
+            </div>
             <div class="holiday-facts" id="holiday-facts">
               <div class="holiday-fact"><span>内置年份</span><strong id="holiday-builtin-years">—</strong></div>
               <div class="holiday-fact"><span>内置版本</span><strong class="holiday-mono" id="holiday-builtin-version">—</strong></div>
@@ -9576,6 +10276,34 @@ async function renderSettings(page) {
             </div>
             <p class="field-hint">只影响表达式计费判定，不影响公开接口；覆盖数据仅管理员可见。</p>
           </div>
+        </section>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>AI 预算</h2>
+          <p>紧急暂停预算执行；预算配置与用量计数不受影响。</p>
+        </div>
+        <section class="panel" id="ai-budget-panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('shield', 18)}</div>
+            <div class="panel-heading">
+              <h2>预算执行开关</h2>
+              <p>关闭后不返回 429、不发送预算告警，但用量继续计数；重新开启立即恢复。</p>
+            </div>
+          </div>
+          <form class="panel-body" id="ai-budget-settings-form">
+            <label class="switch-row">
+              <input type="checkbox" id="ai-budget-enforcement" data-testid="ai-budget-enforcement" ${settings.aiBudgetEnforcement !== false ? 'checked' : ''}>
+              <span>启用预算执行（全局）</span>
+            </label>
+            <p class="field-hint">默认开启。这里不会删除任何聚合或模型的预算配置。</p>
+            <div class="panel-actions">
+              <button type="submit" class="btn primary" id="ai-budget-settings-save">保存</button>
+              <a class="btn ghost" href="#/logs">查看预算用量</a>
+            </div>
+            <p class="form-note" id="ai-budget-settings-note" aria-live="polite"></p>
+          </form>
         </section>
       </section>
 
@@ -9684,6 +10412,14 @@ async function renderSettings(page) {
   } catch {
     /* 存储不可用时仅内存降级 */
   }
+  page.querySelector('[data-retry-part="settings"]')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = '重试中…';
+    button.setAttribute('aria-busy', 'true');
+    await render();
+  });
+
   const migrationNote = page.querySelector('#settings-migration-note');
   if (migrationDismissed) migrationNote?.remove();
   else {
@@ -9887,6 +10623,34 @@ async function renderSettings(page) {
     }
   });
 
+  const budgetSettingsForm = page.querySelector('#ai-budget-settings-form');
+  if (budgetSettingsForm) {
+    const budgetNote = page.querySelector('#ai-budget-settings-note');
+    budgetSettingsForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const enabled = page.querySelector('#ai-budget-enforcement').checked;
+      const saveButton = page.querySelector('#ai-budget-settings-save');
+      saveButton.disabled = true;
+      budgetNote.className = 'form-note';
+      budgetNote.textContent = '正在保存…';
+      try {
+        const saved = await api.saveSettings({ aiBudgetEnforcement: enabled });
+        state.settings = saved.settings;
+        budgetNote.className = 'form-note success-text';
+        budgetNote.textContent = enabled
+          ? '预算执行已开启：达到硬限额的请求会返回 429，预算告警恢复发送。'
+          : '预算执行已暂停：不返回 429、不发预算告警；用量仍在计数。';
+        toast('预算执行设置已保存', 'success');
+      } catch (err) {
+        if (err.status === 401) return handleSessionExpired();
+        budgetNote.className = 'form-note error-text';
+        budgetNote.textContent = err.message || '保存失败';
+      } finally {
+        if (saveButton.isConnected) saveButton.disabled = false;
+      }
+    });
+  }
+
   const passwordForm = page.querySelector('#password-form');
   const passwordNote = page.querySelector('#pw-note');
   passwordForm.addEventListener('submit', async (event) => {
@@ -9968,10 +10732,277 @@ async function renderSettings(page) {
   const holidayNote = page.querySelector('#holiday-note');
   const holidaySave = page.querySelector('#holiday-save');
   const holidayReset = page.querySelector('#holiday-reset');
+  const holidayRemoteEl = page.querySelector('#holiday-remote');
+  const holidayRemoteStatus = page.querySelector('#holiday-remote-status');
+  const holidayRemoteEnabled = page.querySelector('#holiday-remote-enabled');
+  const holidayRefreshHours = page.querySelector('#holiday-refresh-hours');
+  const holidayLastRefresh = page.querySelector('#holiday-last-refresh');
+  const holidayNextRefresh = page.querySelector('#holiday-next-refresh');
+  const holidayRemoteYears = page.querySelector('#holiday-remote-years');
+  const holidayRefresh = page.querySelector('#holiday-refresh');
+  const holidayClearCache = page.querySelector('#holiday-clear-cache');
+  const holidayRemoteError = page.querySelector('#holiday-remote-error');
+  const holidayYearBody = page.querySelector('#holiday-year-body');
   const HOLIDAY_MAX_BYTES = 64 * 1024;
   let holidayCalendar = null;
   let holidayLoaded = false;
   let holidaySaving = false;
+  let holidayRemoteBusy = false;
+  let holidayRemoteYearBusy = 0;
+  let holidayCooldownUntil = 0;
+  let holidayCooldownTimer = null;
+
+  const HOLIDAY_STATUS_META = {
+    fresh: ['新鲜', 'on'],
+    stale: ['已过期', 'warn'],
+    not_published: ['未发布', 'pending'],
+    error: ['错误', 'bad'],
+    conflict: ['冲突', 'bad'],
+    builtin: ['内置', 'pending'],
+    manual: ['手动覆盖', 'on'],
+    weekday: ['工作日回退', 'pending'],
+  };
+
+  const holidayRemoteTime = (value) => {
+    if (!value) return '—';
+    const text = formatDateTime(value);
+    return text ? text.slice(5, 16) : '—';
+  };
+
+  const holidayYearRange = (years) => {
+    const list = Array.isArray(years)
+      ? [...new Set(years.map(Number).filter(Number.isInteger))].sort((a, b) => a - b)
+      : [];
+    if (!list.length) return '—';
+    if (list.length === 1) return String(list[0]);
+    const contiguous = list.every((year, index) => index === 0 || year === list[index - 1] + 1);
+    return contiguous ? `${list[0]}–${list[list.length - 1]}` : list.join('、');
+  };
+
+  function holidayCooldownRemaining(remote = holidayCalendar?.remote) {
+    const at = Date.parse(String(remote?.lastManualRefreshAt || ''));
+    const serverLeft = Number.isFinite(at) ? Math.max(0, 60_000 - (Date.now() - at)) : 0;
+    return Math.max(serverLeft, Math.max(0, holidayCooldownUntil - Date.now()));
+  }
+
+  function scheduleHolidayCooldown() {
+    if (holidayCooldownRemaining() <= 0) {
+      if (holidayCooldownTimer) clearInterval(holidayCooldownTimer);
+      holidayCooldownTimer = null;
+      return;
+    }
+    if (holidayCooldownTimer) return;
+    holidayCooldownTimer = setInterval(() => {
+      if (!holidayRefresh?.isConnected) {
+        clearInterval(holidayCooldownTimer);
+        holidayCooldownTimer = null;
+        return;
+      }
+      updateHolidayRemoteControls();
+      if (holidayCooldownRemaining() <= 0) {
+        clearInterval(holidayCooldownTimer);
+        holidayCooldownTimer = null;
+      }
+    }, 1000);
+    registerCleanup(() => {
+      if (holidayCooldownTimer) clearInterval(holidayCooldownTimer);
+      holidayCooldownTimer = null;
+    });
+  }
+
+  function updateHolidayRemoteControls() {
+    if (!holidayRemoteEl) return;
+    const remote = holidayCalendar?.remote || {};
+    const enabled = Boolean(remote.enabled);
+    const cooldown = holidayCooldownRemaining(remote);
+    holidayRemoteEnabled.checked = enabled;
+    holidayRemoteEnabled.disabled = holidayRemoteBusy;
+    holidayRefreshHours.disabled = holidayRemoteBusy || !enabled;
+    holidayRefreshHours.value = String(remote.refreshHours || 24);
+    holidayClearCache.disabled = holidayRemoteBusy;
+    if (holidayRemoteBusy) {
+      holidayRefresh.textContent =
+        holidayRemoteYearBusy > 0 ? `刷新 ${holidayRemoteYearBusy} 年…` : '刷新中…（最多 30 秒）';
+      holidayRefresh.disabled = true;
+    } else if (!enabled) {
+      holidayRefresh.textContent = '已关闭';
+      holidayRefresh.disabled = true;
+    } else if (cooldown > 0) {
+      holidayRefresh.textContent = `${Math.ceil(cooldown / 1000)}s 后可再次刷新`;
+      holidayRefresh.disabled = true;
+    } else {
+      holidayRefresh.textContent = '立即刷新';
+      holidayRefresh.disabled = false;
+    }
+    for (const button of holidayYearBody?.querySelectorAll('[data-holiday-year-refresh]') || []) {
+      button.disabled = holidayRemoteBusy || !enabled || cooldown > 0;
+    }
+    scheduleHolidayCooldown();
+  }
+
+  function renderHolidayRemote(remote) {
+    if (!holidayRemoteEl) return;
+    const data = remote && typeof remote === 'object' ? remote : {};
+    const rows = Array.isArray(data.years) ? data.years : [];
+    const freshCount = rows.filter((row) => row.status === 'fresh').length;
+    const staleCount = rows.filter((row) => row.status === 'stale').length;
+    const conflictCount = Array.isArray(data.conflictYears) ? data.conflictYears.length : 0;
+    const windowYears = Array.isArray(data.windowYears) ? data.windowYears : [];
+    const errorCount = rows.filter((row) => row.lastError).length;
+
+    holidayLastRefresh.textContent = data.lastAttempt
+      ? holidayRemoteTime(data.lastAttempt)
+      : '—';
+    holidayLastRefresh.title = data.lastAttempt ? formatDateTime(data.lastAttempt) : '';
+    holidayNextRefresh.textContent =
+      data.enabled && data.nextRefreshAt ? holidayRemoteTime(data.nextRefreshAt) : '—';
+    holidayNextRefresh.title =
+      data.enabled && data.nextRefreshAt ? formatDateTime(data.nextRefreshAt) : '';
+    holidayRemoteYears.textContent = holidayYearRange(windowYears);
+    holidayRemoteYears.title = windowYears.join('、');
+
+    let statusLabel = '未获取';
+    let statusClass = 'pending';
+    if (!data.enabled) {
+      statusLabel = '已关闭';
+      statusClass = 'pending';
+    } else if (conflictCount) {
+      statusLabel = '存在冲突';
+      statusClass = 'bad';
+    } else if (staleCount) {
+      statusLabel = '缓存已过期';
+      statusClass = 'warn';
+    } else if (freshCount) {
+      statusLabel = errorCount ? '部分失败' : '远程正常';
+      statusClass = errorCount ? 'warn' : 'on';
+    } else if (rows.some((row) => row.status === 'not_published')) {
+      statusLabel = '未发布';
+      statusClass = 'pending';
+    } else if (data.lastError) {
+      statusLabel = '远程异常';
+      statusClass = 'bad';
+    }
+    holidayRemoteStatus.className = `status-pill ${statusClass}`;
+    holidayRemoteStatus.textContent = statusLabel;
+    holidayRemoteStatus.title = '';
+    holidayRemoteEl.classList.toggle('is-disabled', !data.enabled);
+
+    if (!rows.length) {
+      holidayYearBody.innerHTML =
+        '<tr><td colspan="7" class="holiday-year-loading">尚无远程数据，当前使用内置表。</td></tr>';
+    } else {
+      holidayYearBody.innerHTML = rows
+        .map((row) => {
+          const meta = HOLIDAY_STATUS_META[row.status] || [row.status || '未知', 'pending'];
+          const covered = row.remoteCovered
+            ? '<small class="holiday-year-sub">远程缓存已保留（被覆盖）</small>'
+            : '';
+          return `<tr id="holiday-year-${row.year}" data-testid="holiday-year-${row.year}">
+            <td data-label="年份"><strong>${escapeHtml(String(row.year))}</strong></td>
+            <td data-label="生效来源">${escapeHtml(row.sourceLabel || '—')}${covered}</td>
+            <td class="num" data-label="放假">${Number(row.holidays) || 0}</td>
+            <td class="num" data-label="补班">${Number(row.workdays) || 0}</td>
+            <td data-label="最近更新">${escapeHtml(holidayRemoteTime(row.fetchedAt))}</td>
+            <td data-label="状态"><span class="status-pill ${meta[1]}">${escapeHtml(meta[0])}</span></td>
+            <td class="num"><button type="button" class="btn small ghost" data-holiday-year-refresh="${escapeHtml(String(row.year))}" data-testid="holiday-year-refresh-${escapeHtml(String(row.year))}">刷新</button></td>
+          </tr>`;
+        })
+        .join('');
+    }
+
+    const errors = rows
+      .filter((row) => row.lastError)
+      .map((row) => ({ year: row.year, ...row.lastError }))
+      .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    if (!errors.length && data.lastError) {
+      errors.push({ year: data.lastError.year, ...data.lastError });
+    }
+    if (errors.length && data.enabled) {
+      holidayRemoteError.hidden = false;
+      holidayRemoteError.innerHTML = `<strong>最近错误</strong><ul>${errors
+        .slice(0, 4)
+        .map((item) => {
+          const parts = [
+            item.year,
+            item.code || 'error',
+            item.host || '',
+            item.at ? holidayRemoteTime(item.at) : '',
+          ].filter(Boolean);
+          return `<li>${escapeHtml(parts.join(' · '))}</li>`;
+        })
+        .join('')}</ul>`;
+    } else {
+      holidayRemoteError.hidden = true;
+      holidayRemoteError.innerHTML = '';
+    }
+
+    for (const button of holidayYearBody.querySelectorAll('[data-holiday-year-refresh]')) {
+      button.addEventListener('click', () => {
+        const year = Number(button.dataset.holidayYearRefresh);
+        if (Number.isInteger(year)) void runHolidayRefresh(year);
+      });
+    }
+    updateHolidayRemoteControls();
+  }
+
+  async function runHolidayRefresh(year = null) {
+    if (holidayRemoteBusy || !holidayCalendar?.remote?.enabled) return;
+    if (holidayCooldownRemaining() > 0) return;
+    holidayRemoteBusy = true;
+    holidayRemoteYearBusy = Number(year) || 0;
+    updateHolidayRemoteControls();
+    try {
+      const data = await api.refreshAiHolidays(year || null);
+      if (!holidayRemoteEl?.isConnected) return;
+      holidayCalendar = { ...(holidayCalendar || {}), remote: data.remote };
+      holidayCooldownUntil = Math.max(holidayCooldownUntil, Date.now() + 60_000);
+      renderHolidayRemote(data.remote);
+      const results = Array.isArray(data.results) ? data.results : [];
+      const partial = results.some((item) => item.status === 'error' || item.status === 'conflict');
+      toast(
+        partial ? '部分年份未完成，可稍后重试' : '节假日数据已刷新',
+        partial ? 'warn' : 'success'
+      );
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      if (err.status === 429) {
+        const seconds = Number(err.data?.error?.retryAfterSeconds) || 60;
+        holidayCooldownUntil = Math.max(holidayCooldownUntil, Date.now() + seconds * 1000);
+      }
+      toast(err.message || '刷新失败，请稍后重试', 'error');
+    } finally {
+      holidayRemoteBusy = false;
+      holidayRemoteYearBusy = 0;
+      if (holidayRemoteEl?.isConnected) updateHolidayRemoteControls();
+    }
+  }
+
+  async function saveHolidaySource(patch, successText) {
+    if (holidayRemoteBusy) return;
+    const previous = holidayCalendar?.remote || {};
+    holidayRemoteBusy = true;
+    holidayRemoteEnabled.disabled = true;
+    holidayRefreshHours.disabled = true;
+    holidayRefresh.disabled = true;
+    holidayClearCache.disabled = true;
+    for (const button of holidayYearBody?.querySelectorAll('[data-holiday-year-refresh]') || []) {
+      button.disabled = true;
+    }
+    try {
+      const data = await api.saveAiHolidaySource(patch);
+      if (!holidayRemoteEl?.isConnected) return;
+      holidayCalendar = { ...(holidayCalendar || {}), remote: data.remote };
+      renderHolidayRemote(data.remote);
+      toast(successText, 'success');
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      if (holidayRemoteEl?.isConnected) renderHolidayRemote(previous);
+      toast(err.message || '节假日保存失败，原设置未改变', 'error');
+    } finally {
+      holidayRemoteBusy = false;
+      if (holidayRemoteEl?.isConnected) updateHolidayRemoteControls();
+    }
+  }
 
   const holidayByteText = (bytes) =>
     bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -10065,6 +11096,7 @@ async function renderSettings(page) {
     clearHolidayErrors();
     holidayNote.className = 'form-note';
     holidayNote.textContent = calendar.warnings?.length ? calendar.warnings.join('；') : '';
+    renderHolidayRemote(calendar.remote);
     updateHolidayBytes();
   }
 
@@ -10092,6 +11124,17 @@ async function renderSettings(page) {
       holidayJson.placeholder = '节假日数据读取失败';
       holidaySave.disabled = true;
       holidayReset.disabled = true;
+      if (holidayRemoteStatus) {
+        holidayRemoteStatus.className = 'status-pill bad';
+        holidayRemoteStatus.textContent = '读取失败';
+      }
+      if (holidayYearBody) {
+        holidayYearBody.innerHTML =
+          '<tr><td colspan="7" class="holiday-year-loading">节假日数据读取失败。</td></tr>';
+      }
+      for (const el of [holidayRefresh, holidayClearCache, holidayRemoteEnabled, holidayRefreshHours]) {
+        if (el) el.disabled = true;
+      }
       for (const el of [
         holidayBuiltinYears,
         holidayBuiltinVersion,
@@ -10208,7 +11251,72 @@ async function renderSettings(page) {
     }
   });
 
+  holidayRemoteEnabled?.addEventListener('change', () => {
+    void saveHolidaySource(
+      { enabled: holidayRemoteEnabled.checked },
+      holidayRemoteEnabled.checked
+        ? '已开启远程节假日拉取'
+        : '已关闭远程节假日拉取（缓存保留）'
+    );
+  });
+
+  holidayRefreshHours?.addEventListener('change', () => {
+    const value = Number(holidayRefreshHours.value);
+    if (!Number.isInteger(value)) return;
+    void saveHolidaySource({ refreshHours: value }, '刷新间隔已保存');
+  });
+
+  holidayRefresh?.addEventListener('click', () => {
+    void runHolidayRefresh();
+  });
+
+  holidayClearCache?.addEventListener('click', async () => {
+    if (holidayRemoteBusy) return;
+    const ok = await confirmDialog({
+      title: '清除远程节假日缓存？',
+      message:
+        '清除远程缓存后，表达式将回退到内置表；手动覆盖不受影响。下一次刷新会重新拉取。',
+      confirmText: '清除缓存',
+      danger: true,
+    });
+    if (!ok) return;
+    holidayRemoteBusy = true;
+    updateHolidayRemoteControls();
+    try {
+      const data = await api.clearAiHolidayCache();
+      if (!holidayRemoteEl?.isConnected) return;
+      holidayCalendar = { ...(holidayCalendar || {}), remote: data.remote };
+      renderHolidayRemote(data.remote);
+      toast(
+        data.clearedYears
+          ? `已清除 ${data.clearedYears} 个年份的远程缓存`
+          : '没有可清除的远程缓存',
+        'success'
+      );
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast(err.message || '清除缓存失败，原缓存未改变', 'error');
+    } finally {
+      holidayRemoteBusy = false;
+      if (holidayRemoteEl?.isConnected) updateHolidayRemoteControls();
+    }
+  });
+
   if (holidaySave) await loadHolidayCalendar();
+
+  if (state.settingsFocus === 'holiday' && page.querySelector('#holiday-panel')) {
+    state.settingsFocus = '';
+    requestAnimationFrame(() => {
+      page.querySelector('#holiday-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  if (state.settingsFocus === 'ai-budget' && page.querySelector('#ai-budget-panel')) {
+    state.settingsFocus = '';
+    requestAnimationFrame(() => {
+      page.querySelector('#ai-budget-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 
   const notifyRoot = page.querySelector('#notification-settings-root');
   if (notifyRoot) {

@@ -14,8 +14,8 @@ import { readVersionRetention } from './settings.js';
  * D6 资源配置版本历史（1.27.0）。
  *
  * 设计要点：
- * - 只有 5 类资源进入版本历史：规则、TVBox、书源合集、AI 模型、通用文件；
- *   聚合、代理订阅、设置、通知渠道不记录。
+ * - 只有 6 类资源进入版本历史：规则、TVBox、书源合集、订阅清单、AI 模型、
+ *   通用文件；聚合、代理订阅、设置、通知渠道不记录。
  * - payload 只包含版本化字段，整体 AES-256-GCM 加密后落库；表的其他列
  *   仅保存计数、哈希、来源与中文无关的摘要，任何列表/日志接口都不返回密文。
  * - 版本写入失败不影响已经成功的保存/同步主流程，调用方只拿到 warning。
@@ -27,6 +27,7 @@ export const VERSIONED_KINDS = new Set([
   'rules',
   'tvbox_json',
   'legado_book_source',
+  'opml',
   'ai_model',
   'raw',
 ]);

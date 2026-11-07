@@ -18,13 +18,14 @@ const EXPECTED = [
   ['rules:toc', '#/rules/toc'],
   ['tvbox_json', '#/tvbox'],
   ['legado_book_source', '#/booksources'],
+  ['opml', '#/opml'],
   ['ai_model', '#/ai-models'],
   ['subscriptions', '#/subscriptions'],
   ['raw', '#/generic'],
 ];
 
-test('筛选映射：10 个状态 hash 两两不同且可双向解析', () => {
-  assert.equal(EXPECTED.length, 10);
+test('筛选映射：11 个状态 hash 两两不同且可双向解析', () => {
+  assert.equal(EXPECTED.length, 11);
   assert.deepEqual(Object.keys(FILTER_HASH).sort(), EXPECTED.map(([filter]) => filter).sort());
   const hashes = new Set();
   for (const [filter, hash] of EXPECTED) {
@@ -32,10 +33,10 @@ test('筛选映射：10 个状态 hash 两两不同且可双向解析', () => {
     assert.equal(hashToFilter(hash), filter, `${hash} 反解为 ${filter}`);
     hashes.add(hash);
   }
-  assert.equal(hashes.size, 10, '10 个筛选 URL 必须两两不同');
+  assert.equal(hashes.size, 11, '11 个筛选 URL 必须两两不同');
 });
 
-test('parseRoute：10 个规范筛选 URL 解析为列表筛选', () => {
+test('parseRoute：11 个规范筛选 URL 解析为列表筛选', () => {
   for (const [filter, hash] of EXPECTED) {
     assert.deepEqual(parseRoute(hash), { name: 'list', filter }, `${hash} → ${filter}`);
   }
@@ -100,6 +101,7 @@ test('returnFilterForResource：规则按子类型兜底，其余按类型', () 
   assert.equal(returnFilterForResource({ kind: 'rules', ruleType: 'bogus' }), 'rules:proxy');
   assert.equal(returnFilterForResource({ kind: 'tvbox_json' }), 'tvbox_json');
   assert.equal(returnFilterForResource({ kind: 'legado_book_source' }), 'legado_book_source');
+  assert.equal(returnFilterForResource({ kind: 'opml' }), 'opml');
   assert.equal(returnFilterForResource({ kind: 'ai_model' }), 'ai_model');
   assert.equal(returnFilterForResource({ kind: 'raw' }), 'raw');
   assert.equal(returnFilterForResource({ kind: 'unknown' }), 'all');

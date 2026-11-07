@@ -10,6 +10,7 @@ import {
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
+import { parseAiBudget, serializeAiBudget } from './ai-budget-config.js';
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');
@@ -107,6 +108,84 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_aggregates_updated ON aggregates(updated_at DESC);
+
+  /*
+   * W3-D1 整包配置版本（1.30.0）。只记录 profile 聚合的配置快照；
+   * config_json 不含访问密钥/订阅 URL，仅用于 diff 与恢复。
+   */
+  CREATE TABLE IF NOT EXISTS aggregate_versions (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    aggregate_id             INTEGER NOT NULL,
+    version_no               INTEGER NOT NULL,
+    created_at               TEXT NOT NULL,
+    actor                    TEXT NOT NULL DEFAULT '',
+    source                   TEXT NOT NULL,
+    content_bytes            INTEGER NOT NULL DEFAULT 0,
+    content_hash             TEXT NOT NULL,
+    summary                  TEXT NOT NULL DEFAULT '{}',
+    config_json              TEXT NOT NULL DEFAULT '{}',
+    restored_from_version_no INTEGER,
+    FOREIGN KEY(aggregate_id) REFERENCES aggregates(id) ON DELETE CASCADE,
+    UNIQUE(aggregate_id, version_no)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_aggregate_versions_aggregate
+    ON aggregate_versions(aggregate_id, version_no DESC);
+  CREATE INDEX IF NOT EXISTS idx_aggregate_versions_created
+    ON aggregate_versions(created_at);
+
+  /*
+   * D8 上游多 key（1.30.0）。默认密钥仍保存在 resources.ai_key；
+   * 本表只保存额外密钥，避免复制/同步默认密钥。key_cipher 使用
+   * DATA_DIR/secret.key 的 AES-256-GCM 加密，key_prefix 只保存掩码。
+   * cooldown_until 为 ISO 时间；last_error_code 只保存状态码或稳定枚举，
+   * 不保存上游错误原文。删除资源时级联删除。
+   */
+  CREATE TABLE IF NOT EXISTS ai_upstream_keys (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id     INTEGER NOT NULL,
+    name            TEXT NOT NULL,
+    key_cipher      TEXT NOT NULL,
+    key_prefix      TEXT NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    weight          INTEGER NOT NULL DEFAULT 10,
+    created_at      TEXT NOT NULL,
+    last_used_at    TEXT,
+    cooldown_until  TEXT,
+    failure_count   INTEGER NOT NULL DEFAULT 0,
+    last_error_code TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY(resource_id) REFERENCES resources(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ai_upstream_keys_resource
+    ON ai_upstream_keys(resource_id, id ASC);
+
+  /*
+   * D8 预算用量计数（1.30.0）。主键为作用域 + 周期四元组，
+   * period_key 固定按 Asia/Shanghai 生成（日 YYYY-MM-DD / 月 YYYY-MM）。
+   * cost_unknown 记录本周期费用未知的请求数；soft_alert_at /
+   * hard_alert_at 用于保证每个作用域每个周期每类告警最多一次，
+   * 进程重启后仍然有效。计数只增不减，按周期键保留 13 个月。
+   */
+  CREATE TABLE IF NOT EXISTS ai_usage_counters (
+    scope_type        TEXT NOT NULL,
+    scope_id          INTEGER NOT NULL,
+    period_type       TEXT NOT NULL,
+    period_key        TEXT NOT NULL,
+    tokens_in         INTEGER NOT NULL DEFAULT 0,
+    tokens_out        INTEGER NOT NULL DEFAULT 0,
+    requests          INTEGER NOT NULL DEFAULT 0,
+    billable_requests INTEGER NOT NULL DEFAULT 0,
+    cost              REAL NOT NULL DEFAULT 0,
+    cost_unknown      INTEGER NOT NULL DEFAULT 0,
+    soft_alert_at     TEXT,
+    hard_alert_at     TEXT,
+    updated_at        TEXT NOT NULL,
+    PRIMARY KEY (scope_type, scope_id, period_type, period_key)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_counters_period
+    ON ai_usage_counters(period_type, period_key);
 
   CREATE TABLE IF NOT EXISTS tvbox_cache (
     resource_id INTEGER PRIMARY KEY,
@@ -254,6 +333,99 @@ db.exec(`
     ON book_source_check_runs(started_at DESC);
 
   /*
+   * W2-D4 TVBox / 直播源体检（1.30.0）。只保存 target_hash、host、名称、
+   * 状态与网络指标；不保存完整 URL、查询串或响应正文。
+   * target_type: site（sites[].api）/ live（lives[].url）/ multirepo（聚合子源）。
+   * status: pass / suspect / unknown。
+   */
+  CREATE TABLE IF NOT EXISTS tvbox_checks (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id           TEXT NOT NULL DEFAULT '',
+    resource_id      INTEGER,
+    resource_name    TEXT NOT NULL DEFAULT '',
+    target_hash      TEXT NOT NULL,
+    target_type      TEXT NOT NULL DEFAULT 'site',
+    target_name      TEXT NOT NULL DEFAULT '',
+    host             TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL,
+    reason_code      TEXT NOT NULL DEFAULT '',
+    http_status      INTEGER NOT NULL DEFAULT 0,
+    redirects        INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms       INTEGER NOT NULL DEFAULT 0,
+    body_bytes       INTEGER NOT NULL DEFAULT 0,
+    attempts         INTEGER NOT NULL DEFAULT 1,
+    channel_count    INTEGER NOT NULL DEFAULT 0,
+    group_count      INTEGER NOT NULL DEFAULT 0,
+    bad_line_count   INTEGER NOT NULL DEFAULT 0,
+    parse_status     TEXT NOT NULL DEFAULT '',
+    trigger          TEXT NOT NULL DEFAULT 'manual',
+    checked_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_tvbox_checks_resource
+    ON tvbox_checks(resource_id, target_hash, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_tvbox_checks_checked
+    ON tvbox_checks(checked_at);
+  CREATE INDEX IF NOT EXISTS idx_tvbox_checks_run
+    ON tvbox_checks(run_id);
+
+  /*
+   * W2-D4 批次表。scope_names 只保存资源名称，不保存 URL。
+   * sample_channels=1 表示本次开启频道抽样（默认关闭）。
+   */
+  CREATE TABLE IF NOT EXISTS tvbox_check_runs (
+    run_id             TEXT PRIMARY KEY,
+    trigger            TEXT NOT NULL DEFAULT 'manual',
+    scope_mode         TEXT NOT NULL DEFAULT 'all',
+    scope_resource_ids TEXT NOT NULL DEFAULT '[]',
+    scope_names        TEXT NOT NULL DEFAULT '[]',
+    started_at         TEXT NOT NULL,
+    finished_at        TEXT,
+    total              INTEGER NOT NULL DEFAULT 0,
+    checked            INTEGER NOT NULL DEFAULT 0,
+    passed             INTEGER NOT NULL DEFAULT 0,
+    suspect            INTEGER NOT NULL DEFAULT 0,
+    unknown            INTEGER NOT NULL DEFAULT 0,
+    not_started        INTEGER NOT NULL DEFAULT 0,
+    cancelled          INTEGER NOT NULL DEFAULT 0,
+    timed_out          INTEGER NOT NULL DEFAULT 0,
+    interrupted        INTEGER NOT NULL DEFAULT 0,
+    request_count      INTEGER NOT NULL DEFAULT 0,
+    duration_ms        INTEGER NOT NULL DEFAULT 0,
+    sample_channels    INTEGER NOT NULL DEFAULT 0,
+    live_lists         INTEGER NOT NULL DEFAULT 0,
+    channels           INTEGER NOT NULL DEFAULT 0,
+    bad_lines          INTEGER NOT NULL DEFAULT 0,
+    created_at         TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_tvbox_check_runs_started
+    ON tvbox_check_runs(started_at DESC);
+
+  /*
+   * W2-D4 直播频道缓存。只保存频道名、分组、tvg-id 与目标 host；
+   * 不保存频道 URL、台标 URL 或 EPG URL。缓存 24 小时或源内容变更时失效。
+   */
+  CREATE TABLE IF NOT EXISTS tvbox_live_channels (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id   INTEGER NOT NULL,
+    target_hash   TEXT NOT NULL,
+    run_id        TEXT NOT NULL DEFAULT '',
+    channel_index INTEGER NOT NULL DEFAULT 0,
+    channel_name  TEXT NOT NULL DEFAULT '',
+    group_name    TEXT NOT NULL DEFAULT '',
+    tvg_id        TEXT NOT NULL DEFAULT '',
+    host          TEXT NOT NULL DEFAULT '',
+    reachable     TEXT NOT NULL DEFAULT 'untested',
+    checked_at    TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_tvbox_live_channels_source
+    ON tvbox_live_channels(resource_id, target_hash, id DESC);
+
+  /*
    * D5 通知渠道（1.22.0）。配置 JSON（URL、token、设备 key、鉴权头值）
    * 整体使用 AES-256-GCM 加密，接口与页面只返回掩码。
    */
@@ -298,6 +470,105 @@ db.exec(`
     last_dispatched_at TEXT NOT NULL,
     PRIMARY KEY (event_type, event_key)
   );
+
+  /*
+   * 1.30.0 · H 节假日接口化
+   *
+   * holiday_cache 按「日期所属年份」保存一份成功的远程数据；同一年只保留
+   * 最近一次成功结果。source 为来源标识（holiday-cn / timor），source_years
+   * 记录该结果来自哪些年份文件，便于审计跨年数据。status 在写入时为 fresh，
+   * 读取时按 ai_holiday_refresh_hours 计算是否 stale；conflict 表示跨年冲突，
+   * 该年份远程数据整体作废。表只增不改，回滚旧版本保留但不读取。
+   */
+  CREATE TABLE IF NOT EXISTS holiday_cache (
+    year           INTEGER PRIMARY KEY,
+    source         TEXT NOT NULL,
+    source_years   TEXT NOT NULL DEFAULT '[]',
+    holidays_json  TEXT NOT NULL DEFAULT '[]',
+    workdays_json  TEXT NOT NULL DEFAULT '[]',
+    fetched_at     TEXT NOT NULL,
+    checked_at     TEXT NOT NULL,
+    etag           TEXT NOT NULL DEFAULT '',
+    last_modified  TEXT NOT NULL DEFAULT '',
+    entries        INTEGER NOT NULL DEFAULT 0,
+    payload_bytes  INTEGER NOT NULL DEFAULT 0,
+    papers_json    TEXT NOT NULL DEFAULT '[]',
+    status         TEXT NOT NULL DEFAULT 'fresh',
+    warnings_json  TEXT NOT NULL DEFAULT '[]'
+  );
+
+  /*
+   * holiday_fetch_state 按「来源 + 请求年份」记录抓取状态。last_error_code
+   * 与 last_error_host 只保存脱敏错误码和 host，不保存响应原文或堆栈。
+   */
+  CREATE TABLE IF NOT EXISTS holiday_fetch_state (
+    source             TEXT NOT NULL,
+    year               INTEGER NOT NULL,
+    last_attempt_at    TEXT,
+    last_success_at    TEXT,
+    last_error_at      TEXT,
+    last_error_code    TEXT NOT NULL DEFAULT '',
+    last_error_host    TEXT NOT NULL DEFAULT '',
+    last_http_status   INTEGER NOT NULL DEFAULT 0,
+    next_retry_at      TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source, year)
+  );
+
+  /*
+   * D9 MCP 配置中心。配置（命令/参数/URL/env/headers/allowPrivate）
+   * 整体加密进 config_cipher；host 只用于列表展示，不含凭据。
+   * 旧版本回滚时保留该表但不读取。
+   */
+  CREATE TABLE IF NOT EXISTS mcp_servers (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT NOT NULL UNIQUE,
+    transport         TEXT NOT NULL,
+    config_cipher     TEXT NOT NULL,
+    host              TEXT NOT NULL DEFAULT '',
+    enabled           INTEGER NOT NULL DEFAULT 1,
+    last_check_status TEXT NOT NULL DEFAULT '',
+    last_check_at     TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(enabled);
+
+  /*
+   * D11 家庭服务入口与只读状态页。URL 整体加密进 url_cipher，url_host
+   * 只保存 host（含端口）供列表展示；公开页不读取该表之外的地址字段。
+   * 最近状态从 family_service_checks 派生，不在服务表冗余。
+   */
+  CREATE TABLE IF NOT EXISTS family_services (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT NOT NULL,
+    group_name       TEXT NOT NULL DEFAULT '',
+    url_cipher       TEXT NOT NULL,
+    url_host         TEXT NOT NULL DEFAULT '',
+    allow_private    INTEGER NOT NULL DEFAULT 0,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    interval_seconds INTEGER NOT NULL DEFAULT 300,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_family_services_enabled ON family_services(enabled);
+  CREATE INDEX IF NOT EXISTS idx_family_services_group ON family_services(group_name);
+
+  CREATE TABLE IF NOT EXISTS family_service_checks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    service_id  INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    http_status INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms  INTEGER NOT NULL DEFAULT 0,
+    error_code  TEXT NOT NULL DEFAULT '',
+    checked_at  TEXT NOT NULL,
+    FOREIGN KEY (service_id) REFERENCES family_services(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_family_checks_service_checked
+    ON family_service_checks(service_id, checked_at DESC);
 
   /*
    * 公开链接访问日志与后台操作日志。
@@ -404,6 +675,20 @@ ensureColumn('resources', 'ai_pricing_configured', 'INTEGER NOT NULL DEFAULT 0')
  */
 ensureColumn('resources', 'ai_billing_mode', "TEXT NOT NULL DEFAULT 'usage'");
 ensureColumn('resources', 'ai_billing_expression', "TEXT NOT NULL DEFAULT ''");
+/*
+ * D8 预算与上游 key 策略（1.30.0）：ai_budget 存规范化 JSON，空串=未配置；
+ * ai_key_strategy 只允许 rotate / first，旧行默认 rotate，行为与 1.29.1 一致。
+ * 聚合预算存在 aggregates.config.budget，不新增列。
+ */
+ensureColumn('resources', 'ai_budget', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_key_strategy', "TEXT NOT NULL DEFAULT 'rotate'");
+
+/*
+ * W2-D4 TVBox EPG / 台标模板（1.30.0）。只对 kind=tvbox_json 生效；
+ * 空串表示未配置，公开输出保持 1.29.1 原样（逐字节一致）。
+ */
+ensureColumn('resources', 'tvbox_epg_template', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'tvbox_logo_template', "TEXT NOT NULL DEFAULT ''");
 
 /*
  * 访问日志的 AI 消耗指标列（1.13.0，参考 new-api 消费日志设计）。
@@ -786,6 +1071,9 @@ export function rowToResource(row) {
         allowPrivate: Boolean(row.ai_allow_private),
         thinkingPolicy: row.ai_thinking_policy || 'auto',
         hasKey: Boolean(row.ai_key),
+        /* D8：预算配置与上游 key 策略只返回管理端；公开网关响应不包含。 */
+        budget: parseAiBudget(row.ai_budget || ''),
+        keyStrategy: row.ai_key_strategy === 'first' ? 'first' : 'rotate',
         /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
         pricing: {
           mode: normalizeBillingMode(row.ai_billing_mode),
@@ -809,6 +1097,13 @@ export function rowToResource(row) {
         },
       }
     : null;
+  /* W2-D4：TVBox 资源的 EPG / 台标模板；其他类型不返回该字段。 */
+  const tvbox = row.kind === 'tvbox_json'
+    ? {
+        epgTemplate: row.tvbox_epg_template || '',
+        logoTemplate: row.tvbox_logo_template || '',
+      }
+    : null;
   return {
     id: Number(row.id),
     slug: row.slug,
@@ -827,6 +1122,7 @@ export function rowToResource(row) {
     sourceCheckedAt: row.source_checked_at || '',
     sourceError: row.source_error || '',
     ai,
+    tvbox,
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
     revision: Number(row.revision),
@@ -838,7 +1134,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -874,10 +1170,15 @@ export function insertResource(resource) {
          ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
          ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
-         ai_billing_mode, ai_billing_expression,
+         ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy,
          access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, '',
+               ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?,
+               ?, ?, ?, ?,
+               ?, ?, ?, ?,
+               ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -911,6 +1212,8 @@ export function insertResource(resource) {
       pricing.configured ? 1 : 0,
       normalizeBillingMode(pricing.mode),
       typeof pricing.expression === 'string' ? pricing.expression : '',
+      resource.kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
+      ai.keyStrategy === 'first' ? 'first' : 'rotate',
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -937,6 +1240,17 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
   if (aiKeyCipher === undefined) {
     aiKeyCipher = db.prepare('SELECT ai_key FROM resources WHERE id = ?').get(Number(id))?.ai_key || '';
   }
+  // D8 预算/策略同样只在 AI 资源提交了值或显式保留时写入；普通旧调用不丢配置。
+  const existingAiBudget =
+    ai.budget === undefined
+      ? db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(Number(id))?.ai_budget || ''
+      : serializeAiBudget(ai.budget);
+  const existingKeyStrategy =
+    ai.keyStrategy === undefined
+      ? db.prepare('SELECT ai_key_strategy FROM resources WHERE id = ?').get(Number(id))?.ai_key_strategy || 'rotate'
+      : ai.keyStrategy === 'first'
+        ? 'first'
+        : 'rotate';
   db.prepare(
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
@@ -945,7 +1259,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       ai_allow_private = ?, ai_thinking_policy = ?,
       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
-      ai_billing_mode = ?, ai_billing_expression = ?,
+      ai_billing_mode = ?, ai_billing_expression = ?, ai_budget = ?, ai_key_strategy = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -979,6 +1293,8 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     pricing.configured ? 1 : 0,
     normalizeBillingMode(pricing.mode),
     typeof pricing.expression === 'string' ? pricing.expression : '',
+    existingAiBudget,
+    existingKeyStrategy,
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,
@@ -989,6 +1305,40 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
 
 export function deleteResource(id) {
   return db.prepare('DELETE FROM resources WHERE id = ?').run(Number(id)).changes > 0;
+}
+
+/** D8：只更新 AI 模型预算，不触碰内容、密钥或计费字段。 */
+export function updateResourceAiBudget(id, budget) {
+  const now = new Date().toISOString();
+  const serialized = serializeAiBudget(budget);
+  const result = db
+    .prepare(
+      `UPDATE resources SET ai_budget = ?, revision = revision + 1, updated_at = ? WHERE id = ?`
+    )
+    .run(serialized, now, Number(id));
+  return result.changes > 0 ? findResourceById(id) : null;
+}
+
+/** D8：只更新上游 key 策略（rotate / first）。 */
+export function updateResourceAiKeyStrategy(id, strategy) {
+  const value = strategy === 'first' ? 'first' : 'rotate';
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE resources SET ai_key_strategy = ?, revision = revision + 1, updated_at = ? WHERE id = ?`
+  ).run(value, now, Number(id));
+  return findResourceById(id);
+}
+
+/** W2-D4：只更新 TVBox EPG / 台标模板，不触碰内容或其他字段。 */
+export function updateResourceTvboxTemplates(id, { epgTemplate = '', logoTemplate = '' } = {}) {
+  const now = new Date().toISOString();
+  const result = db
+    .prepare(
+      `UPDATE resources SET tvbox_epg_template = ?, tvbox_logo_template = ?,
+         revision = revision + 1, updated_at = ? WHERE id = ?`
+    )
+    .run(String(epgTemplate || ''), String(logoTemplate || ''), now, Number(id));
+  return result.changes > 0 ? findResourceById(id) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1047,6 +1397,10 @@ export function applyResourceSync(id, expectedRevision, content) {
     )
     .run(content, now, now, now, Number(id), expectedRevision);
   if (!result.changes) return { changed: false, skipped: 'modified' };
+  // W2-D4：定时/手动从来源拉取的新内容同样立即使直播频道缓存失效。
+  if (current.kind === 'tvbox_json') {
+    db.prepare('DELETE FROM tvbox_live_channels WHERE resource_id = ?').run(Number(id));
+  }
   return { changed: true, skipped: '' };
 }
 

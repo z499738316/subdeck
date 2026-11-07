@@ -40,6 +40,9 @@ const P0_FIELDS = new Set([
   'headerValue',
   'token',
   'signingSecret',
+  'ntfyToken',
+  'barkKey',
+  'gotifyToken',
 ]);
 // P2：最先丢弃的字段（计费、options、标签、事件、描述/备注长度、间隔）。
 const P2_FIELDS = new Set([
@@ -2078,6 +2081,9 @@ function channelState(input) {
     tokenRaw: String(state.tokenRaw || ''),
     headerValueRaw: String(state.headerValueRaw || ''),
     signingSecretRaw: String(state.signingSecretRaw || ''),
+    ntfyTokenRaw: String(state.ntfyTokenRaw || ''),
+    barkKeyRaw: String(state.barkKeyRaw || ''),
+    gotifyTokenRaw: String(state.gotifyTokenRaw || ''),
   };
 }
 
@@ -2086,6 +2092,9 @@ function pushChannelSecrets(changes, state, { snapshot = false } = {}) {
     ['token', 'PushPlus Token', state.tokenRaw],
     ['headerValue', '鉴权头值', state.headerValueRaw],
     ['signingSecret', '签名密钥', state.signingSecretRaw],
+    ['ntfyToken', 'ntfy Token', state.ntfyTokenRaw],
+    ['barkKey', 'Bark device key', state.barkKeyRaw],
+    ['gotifyToken', 'Gotify app token', state.gotifyTokenRaw],
   ];
   for (const [field, label, raw] of entries) {
     if (snapshot) {
@@ -2211,6 +2220,21 @@ export function notificationUpdateAudit(beforeInput, afterInput) {
     field: 'signingSecret',
     label: '签名密钥',
     change: secretStatus(before.signingSecretRaw, after.signingSecretRaw),
+  });
+  pushSecret(changes, {
+    field: 'ntfyToken',
+    label: 'ntfy Token',
+    change: secretStatus(before.ntfyTokenRaw, after.ntfyTokenRaw),
+  });
+  pushSecret(changes, {
+    field: 'barkKey',
+    label: 'Bark device key',
+    change: secretStatus(before.barkKeyRaw, after.barkKeyRaw),
+  });
+  pushSecret(changes, {
+    field: 'gotifyToken',
+    label: 'Gotify app token',
+    change: secretStatus(before.gotifyTokenRaw, after.gotifyTokenRaw),
   });
   return buildAuditDetail({
     changes,

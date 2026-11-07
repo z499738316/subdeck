@@ -276,6 +276,8 @@ export function getSettingsForClient() {
     aiThinkingOverride: readAiThinkingOverride(),
     aiThinkingMode: readStoredAiThinkingMode(),
     aiThinkingMinMaxTokens: readStoredAiThinkingMinMaxTokens(),
+    // D8：预算执行全局开关，默认开；关闭后不 429、不告警，但计数继续。
+    aiBudgetEnforcement: getSetting('ai_budget_enforcement', '1') !== '0',
     logRetentionDays: readStoredLogRetentionDays(),
     publicBaseUrl: getPublicBaseUrl(),
     icpNumber: getIcpNumber(),
@@ -367,7 +369,10 @@ export function updateSettings(input = {}) {
   if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
     setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
   }
-  if (input.bookSourceCheckIntervalHours !== undefined) {
+  if (typeof input.aiBudgetEnforcement === 'boolean') {
+    // D8 全局执行开关：只控制 429 与告警，不删除预算配置，计数继续。
+    setSetting('ai_budget_enforcement', input.aiBudgetEnforcement ? '1' : '0');
+  }  if (input.bookSourceCheckIntervalHours !== undefined) {
     // 只接受 24/72/168，非法值直接忽略，保持现有设置不变。
     const value = Number(String(input.bookSourceCheckIntervalHours).trim());
     if (BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(value)) {

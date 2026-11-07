@@ -7,6 +7,7 @@ const statsJs = fs.readFileSync(new URL('../public/js/stats.js', import.meta.url
 
 const HEAD_MEDIA = '(min-width: 721px) and (max-width: 900px)';
 const NARROW_MEDIA = '(max-width: 720px)';
+const MID_MEDIA = '(min-width: 901px) and (max-width: 1100px)';
 
 function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -109,6 +110,78 @@ test('新增日志页响应式规则全部限定在 .logs-page 作用域', () =>
         );
       }
     }
+  }
+});
+
+test('901–1100px 日志页头部：区间独占、标题不换行、按钮不拉伸', () => {
+  const blocks = mediaBlocks(MID_MEDIA);
+  assert.equal(blocks.length, 1, `应恰好有一个 @media ${MID_MEDIA} 日志页覆盖块`);
+  const block = blocks[0];
+
+  const head = declaration(block, '.logs-page .page-head');
+  assert.match(head, /flex-wrap: wrap/);
+  assert.match(head, /align-items: flex-start/);
+  assert.match(head, /gap: 16px/);
+  const title = declaration(block, '.logs-page .page-title');
+  assert.match(title, /flex: 1 1 380px/);
+  assert.match(title, /min-width: 320px/);
+  assert.match(declaration(block, '.logs-page .page-title h1'), /white-space: nowrap/);
+
+  const actions = declaration(block, '.logs-page .page-actions');
+  assert.match(actions, /flex: none/);
+  assert.match(actions, /width: auto/);
+  assert.match(actions, /margin-left: auto/);
+  assert.match(actions, /flex-wrap: nowrap/);
+  const button = declaration(block, '.logs-page .page-actions .btn');
+  assert.match(button, /flex: 0 0 auto/);
+  assert.match(button, /width: auto/);
+
+  const tabs = declaration(block, '.logs-page .logs-tabs');
+  assert.match(tabs, /width: max-content/);
+  assert.match(tabs, /max-width: 100%/);
+  assert.match(tabs, /flex-wrap: wrap/);
+  assert.match(tabs, /row-gap: 4px/);
+  const tab = declaration(block, '.logs-page .logs-tabs .tab');
+  assert.match(tab, /flex: 0 0 auto/);
+  assert.match(tab, /height: 40px/);
+
+  assert.doesNotMatch(block, /!important/);
+  for (const selector of ruleMap(block).keys()) {
+    for (const part of selector.split(',')) {
+      assert.ok(
+        part.trim().startsWith('.logs-page '),
+        `901–1100 规则选择器越界：${part.trim()}`
+      );
+    }
+  }
+});
+
+test('901–1100 区间不覆盖 390/900/1101 的既有断点', () => {
+  // 新规则只在 901–1100 生效；1101 以上不新增日志页覆盖，390/900 由
+  // 既有 ≤720 / ≤900 块负责，不能出现交集或重复定义。
+  assert.equal(css.includes('(min-width: 1101px)'), false);
+  assert.equal(css.includes('(min-width: 390px) and (max-width: 1100px)'), false);
+  assert.equal(mediaBlocks(MID_MEDIA).length, 1);
+
+  const mid = mediaBlocks(MID_MEDIA)[0];
+  const narrow = mediaBlocks(NARROW_MEDIA).filter((block) =>
+    ruleMap(block).has('.logs-page .page-actions .btn')
+  );
+  const head = mediaBlocks(HEAD_MEDIA);
+  assert.equal(narrow.length, 1);
+  assert.equal(head.length, 1);
+  // 三个区间都有各自的日志页按钮覆盖；区间条件互不重叠。
+  assert.match(
+    declaration(narrow[0], '.logs-page .page-actions .btn'),
+    /flex: 1 1 0/,
+    '≤720 仍保持两按钮等宽'
+  );
+  for (const block of [head[0], mid]) {
+    assert.match(
+      declaration(block, '.logs-page .page-actions .btn'),
+      /flex: 0 0 auto/,
+      '721–1100 按钮不得被拉伸'
+    );
   }
 });
 

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-notify-api-test-'));
@@ -178,7 +179,7 @@ test('未登录访问通知渠道与发送记录返回 401', async () => {
 });
 
 test('GET 旧类型行：200、降级字段完整、空配置不崩', async () => {
-  const ntfyId = seedLegacy('ntfy');
+  const ntfyId = seedLegacy('serverchan');
   const unknownId = seedLegacy('teams', {
     name: '未来类型',
     config: 'not-a-valid-encrypted-payload',
@@ -198,7 +199,7 @@ test('GET 旧类型行：200、降级字段完整、空配置不崩', async () =
     assert.equal(channel.allowPrivate, false);
     assert.deepEqual(channel.events, ['source_sync_failed', 'subscription_threshold']);
   }
-  assert.equal(list.json.items.find((item) => item.id === ntfyId).type, 'ntfy');
+  assert.equal(list.json.items.find((item) => item.id === ntfyId).type, 'serverchan');
   assert.equal(list.json.items.find((item) => item.id === unknownId).type, 'teams');
 
   // 页面外壳正常返回，旧类型行不会让设置页崩溃。
@@ -207,7 +208,7 @@ test('GET 旧类型行：200、降级字段完整、空配置不崩', async () =
 });
 
 test('POST 旧类型/未知类型 400「该通知渠道类型已下线」且不落库', async () => {
-  for (const type of ['ntfy', 'bark', 'gotify', 'teams']) {
+  for (const type of ['serverchan', 'pushdeer', 'oldtype', 'teams']) {
     const result = await api('/api/notification-channels', {
       method: 'POST',
       body: { name: `非法-${type}`, type, url: 'https://example.com', token: '12345678' },
@@ -221,7 +222,7 @@ test('POST 旧类型/未知类型 400「该通知渠道类型已下线」且不�
 });
 
 test('旧类型启停/测试被拒绝，PUT 可转换且默认停用', async () => {
-  const id = seedLegacy('bark', { config: 'bad-config' });
+  const id = seedLegacy('pushdeer', { config: 'bad-config' });
 
   const enabled = await api(`/api/notification-channels/${id}/enabled`, {
     method: 'PATCH',
@@ -424,4 +425,97 @@ test('发送记录 API：字段、30 天窗口、limit 与删除渠道后保留'
   assert.equal(after.response.status, 200, after.text);
   assert.equal(after.json.items.length, 3);
   assert.ok(after.json.items.some((item) => item.channelName === '待删除渠道'));
+});
+
+test('D5 新渠道 API：CRUD、掩码、测试发送走本地假服务器且审计不泄漏 secret', async () => {
+  const server = await startFakeServer((req, res) => sendJson(res, 200, { ok: true }));
+  const secrets = {
+    ntfy: 'ntfy-api-secret-0001',
+    bark: 'bark-api-secret-0001',
+    gotify: 'gotify-api-secret-0001',
+  };
+  try {
+    const fixtures = [
+      {
+        type: 'ntfy',
+        name: 'ntfy API',
+        body: { type: 'ntfy', url: server.url, topic: 'api-alerts', token: secrets.ntfy },
+        expectedMask: `${server.url}/****`,
+        expectedPath: '/api-alerts',
+      },
+      {
+        type: 'bark',
+        name: 'Bark API',
+        body: { type: 'bark', url: server.url, key: secrets.bark },
+        expectedMask: `${server.url}/****`,
+        expectedPath: `/${secrets.bark}`,
+      },
+      {
+        type: 'gotify',
+        name: 'Gotify API',
+        body: { type: 'gotify', url: server.url, token: secrets.gotify, priority: 4 },
+        expectedMask: `${server.url}/****`,
+        expectedPath: '/message',
+      },
+    ];
+
+    const ids = [];
+    for (const fixture of fixtures) {
+      const created = await api('/api/notification-channels', {
+        method: 'POST',
+        body: { name: fixture.name, allowPrivate: true, ...fixture.body },
+      });
+      assert.equal(created.response.status, 201, created.text);
+      assert.equal(created.json.channel.type, fixture.type);
+      assert.equal(created.json.channel.maskedTarget, fixture.expectedMask);
+      assert.equal(created.json.channel.allowPrivate, true);
+      assert.equal(created.json.channel.hasSecret, true);
+      const serialized = JSON.stringify(created.json);
+      assert.equal(serialized.includes(secrets[fixture.type]), false);
+      ids.push(created.json.channel.id);
+
+      const before = server.requests.length;
+      const tested = await api(`/api/notification-channels/${created.json.channel.id}/test`, {
+        method: 'POST',
+      });
+      assert.equal(tested.response.status, 200, tested.text);
+      assert.equal(tested.json.result.ok, true);
+      assert.equal(server.requests.length, before + 1);
+      const request = server.requests.at(-1);
+      assert.equal(request.method, 'POST');
+      assert.ok(request.url.startsWith(fixture.expectedPath));
+      if (fixture.type === 'ntfy') {
+        assert.equal(request.headers.authorization, `Bearer ${secrets.ntfy}`);
+      }
+      if (fixture.type === 'gotify') {
+        assert.match(request.url, new RegExp(`\\?token=${secrets.gotify}$`));
+        assert.equal(request.headers.authorization, undefined);
+      }
+    }
+
+    const list = await api('/api/notification-channels');
+    assert.equal(list.response.status, 200, list.text);
+    assert.equal(list.json.items.length, 3);
+    const listText = JSON.stringify(list.json);
+    for (const secret of Object.values(secrets)) {
+      assert.equal(listText.includes(secret), false, '列表不得返回完整 secret');
+    }
+    assert.ok(listText.includes(`${server.url}/****`), '列表应返回掩码后的目标');
+    assert.equal(listText.includes('/api-alerts'), false);
+
+    const audit = await api('/api/logs/audit?q=notification&pageSize=100');
+    assert.equal(audit.response.status, 200, audit.text);
+    const auditText = JSON.stringify(audit.json);
+    for (const secret of Object.values(secrets)) {
+      assert.equal(auditText.includes(secret), false, '审计不得记录完整 secret');
+    }
+    assert.equal(auditText.includes('/api-alerts'), false);
+
+    for (const id of ids) {
+      const removed = await api(`/api/notification-channels/${id}`, { method: 'DELETE' });
+      assert.equal(removed.response.status, 200, removed.text);
+    }
+  } finally {
+    await server.close();
+  }
 });

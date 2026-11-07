@@ -7,7 +7,7 @@ import {
   parseExpression,
   evaluateRequestExpression,
 } from './ai-pricing.js';
-import { loadHolidayCalendar } from './ai-holidays.js';
+import { loadHolidayCalendar, describeHolidayCalendar } from './ai-holidays.js';
 
 /*
  * 访问日志 / 操作日志 / 流量统计。
@@ -48,6 +48,7 @@ export const ACCESS_KINDS = [
   'booksource',
   'raw',
   'ai',
+  'family',
 ];
 
 const RANGE_MS = {
@@ -1100,6 +1101,16 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         .flatMap((row) => row.missingYears || [])
     ),
   ].sort((a, b) => a - b);
+  const holidayCalendar = describeHolidayCalendar();
+  const currentHolidayYear = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
+  const holidayData = (holidayCalendar.remote?.years || [])
+    .filter((row) => row.year >= currentHolidayYear && row.year <= currentHolidayYear + 2)
+    .map((row) => ({
+      year: row.year,
+      source: row.source,
+      sourceLabel: row.sourceLabel,
+      status: row.status,
+    }));
   const aiAccessChannelRows = allAiChannelRows.map((row) => ({
     channelKey: row.channelKey,
     channel: row.channel,
@@ -1111,7 +1122,9 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       `SELECT ${bucketExpr} AS bucket,
               COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN input_tokens ELSE 0 END), 0) AS input_tokens,
               COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_BILLABLE_INPUT_EXPR} ELSE 0 END), 0) AS billable_input_tokens,
-              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN output_tokens ELSE 0 END), 0) AS output_tokens
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_READ_EXPR} ELSE 0 END), 0) AS cache_read_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_WRITE_EXPR} ELSE 0 END), 0) AS cache_write_tokens
          FROM access_logs
         WHERE created_at >= ? AND kind = 'ai'
         GROUP BY bucket`
@@ -1119,27 +1132,40 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     .all(since);
   const aiByBucket = new Map(aiSeriesRows.map((row) => [row.bucket, row]));
   /*
-   * AI Token 消耗趋势（1.13.1）：与上方图表同一窗口、同一时区分桶，口径与
-   * aiTotals 一致——排除 count_tokens 行，只统计上游实际消耗的输入/输出 token。
-   * total 是输入 + 输出合计，前端据此画柱高，明细表再拆分输入/输出。
+   * AI Token 消耗趋势（1.13.1，1.30.0 第 16 组调整）：与上方图表同一窗口、
+   * 同一时区分桶，口径与 aiTotals 一致——排除 count_tokens 行。柱高改为
+   * 「输入（非缓存）+ 输出 + 缓存读取 + 缓存写入」四项之和，并保留原始输入
+   * rawInput 供明细辅助展示。缓存读取 / 写入单列，不重复计入输入。
    */
   const aiSeries = buckets.map((bucket) => {
     const row = aiByBucket.get(bucket.key);
-    // 趋势输入按「计费输入」展示，缓存读取在统计说明里单列，不重复计入柱高。
-    const input = Number(row?.billable_input_tokens) || 0;
-    const rawInput = Number(row?.input_tokens) || 0;
-    const output = Number(row?.output_tokens) || 0;
+    const input = nonNegInt(row?.billable_input_tokens);
+    const rawInput = nonNegInt(row?.input_tokens);
+    const output = nonNegInt(row?.output_tokens);
+    const cacheRead = nonNegInt(row?.cache_read_tokens);
+    const cacheWrite = nonNegInt(row?.cache_write_tokens);
     return {
       bucket: bucket.key,
       label: bucket.label,
       input,
       rawInput,
       output,
-      total: input + output,
+      cacheRead,
+      cacheWrite,
+      total: input + output + cacheRead + cacheWrite,
     };
   });
   const aiRequests = Number(aiTotals?.requests) || 0;
   const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
+  /*
+   * ai.tokens（1.30.0 第 16 组）：input 仍是原始输入，语义不变；
+   * billableInput 是非缓存输入；total 是四项之和，供统计页五张卡片与趋势
+   * 头部汇总使用，前端不得用 input 重算，避免 OpenAI 缓存命中重复计数。
+   */
+  const aiBillableInput = nonNegInt(aiTotals?.billable_input_tokens);
+  const aiOutput = nonNegInt(aiTotals?.output_tokens);
+  const aiCacheRead = nonNegInt(aiTotals?.cache_read_tokens);
+  const aiCacheWrite = nonNegInt(aiTotals?.cache_write_tokens);
   const ai = {
     requests: aiRequests,
     /* 计费请求数：成功完成的推理 POST，口径见 AI_BILLABLE_REQUESTS_EXPR。 */
@@ -1147,11 +1173,12 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     countRequests: Number(aiTotals?.count_requests) || 0,
     errors: Number(aiTotals?.errors) || 0,
     tokens: {
-      input: Number(aiTotals?.input_tokens) || 0,
-      billableInput: Number(aiTotals?.billable_input_tokens) || 0,
-      output: Number(aiTotals?.output_tokens) || 0,
-      cacheRead: Number(aiTotals?.cache_read_tokens) || 0,
-      cacheWrite: Number(aiTotals?.cache_write_tokens) || 0,
+      input: nonNegInt(aiTotals?.input_tokens),
+      billableInput: aiBillableInput,
+      output: aiOutput,
+      cacheRead: aiCacheRead,
+      cacheWrite: aiCacheWrite,
+      total: aiBillableInput + aiOutput + aiCacheRead + aiCacheWrite,
     },
     streamRequests: aiStreamRequests,
     streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
@@ -1165,6 +1192,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     estimatedCost: aiEstimatedCost,
     costPartial: aiCostPartial,
     holidayDataMissingYears,
+    holidayData,
     series: aiSeries,
   };
 

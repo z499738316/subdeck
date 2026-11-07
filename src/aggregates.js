@@ -6,6 +6,7 @@ import {
 } from './db.js';
 import { randomToken, sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
+import { budgetHasConfig, normalizeAiBudget } from './ai-budget-config.js';
 import {
   BEHAVIORS,
   FORMATS,
@@ -45,12 +46,16 @@ import {
   getTvboxCacheInfo,
   previewTvboxAggregate,
 } from './tvbox-aggregates.js';
+import {
+  buildProfileContent,
+  normalizeProfileConfig,
+} from './profile.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                */
 /* ------------------------------------------------------------------ */
 
-export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source'];
+export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile'];
 
 // 切换策略只保留「首个生效」和「权重」两个值；random / round_robin 仅用于
 // 兼容旧数据，读取和写入都会归一化为 weighted。
@@ -139,6 +144,7 @@ function normalizeAiModelWeights(modelIds, rawWeights, { modelNames = null, warn
 }
 
 export function aggregatePublicPath(aggregate) {
+  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
     if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}.json`;
@@ -382,7 +388,10 @@ export function rowToAggregate(row) {
   const kind = AGGREGATE_KINDS.includes(row.kind) ? row.kind : 'substore';
   let config =
     configRaw && typeof configRaw === 'object' && !Array.isArray(configRaw) ? configRaw : {};
-  if (kind === 'rules') {
+  if (kind === 'profile') {
+    // 读取时只做宽松归一化，不因旧数据/成员删除产生噪音；保存前再严格校验。
+    config = normalizeProfileConfig(configRaw, { strict: false }).config;
+  } else if (kind === 'rules') {
     const ruleType = normalizeRuleType(config.ruleType);
     config = isLegadoRuleType(ruleType)
       ? { ruleType }
@@ -397,11 +406,14 @@ export function rowToAggregate(row) {
       : [];
     // 读取时静默归一化：旧 random / round_robin 统一为 weighted，
     // 权重缺失或非法按 10 返回；这里不写库，也不触碰任何密钥字段。
+    const budget = normalizeAiBudget(config.budget || {}, { strict: false }).value;
     config = {
       modelIds,
       strategy: normalizeAiStrategy(config.strategy),
       failover: config.failover !== false,
       modelWeights: normalizeAiModelWeights(modelIds, config.modelWeights),
+      // D8：只有确实配置过预算时才输出 budget，未配置的旧聚合返回结构保持 1.29.1。
+      ...(budgetHasConfig(budget) ? { budget } : {}),
     };
   } else if (kind === 'book_source') {
     config = {
@@ -448,13 +460,55 @@ export function aggregateSubscriptionNames(aggregate) {
   if (!Array.isArray(raw)) return [];
   const names = [];
   for (const item of raw) {
-    const name = String(item ?? '').trim();
+    const name =
+      item && typeof item === 'object'
+        ? String(item.name ?? '').trim()
+        : String(item ?? '').trim();
     if (name && !names.includes(name)) names.push(name);
   }
   return names;
 }
 
 function aggregateStats(aggregate) {
+  if (aggregate.kind === 'profile') {
+    const config = aggregate.config || {};
+    const subscriptions = Array.isArray(config.subscriptions) ? config.subscriptions : [];
+    const rules = Array.isArray(config.rules) ? config.rules : [];
+    const groups = Array.isArray(config.groups) ? config.groups : [];
+    let enabledRules = 0;
+    for (const entry of rules) {
+      if (entry?.type === 'aggregate') {
+        const source = findAggregateById(entry.id);
+        if (
+          source &&
+          source.kind === 'rules' &&
+          normalizeRuleType(source.config?.ruleType) === RULE_TYPE_PROXY &&
+          source.enabled
+        ) {
+          enabledRules += 1;
+        }
+      } else {
+        const source = findResourceById(entry?.id);
+        if (
+          source &&
+          source.kind === 'rules' &&
+          normalizeRuleType(source.ruleType) === RULE_TYPE_PROXY &&
+          source.enabled
+        ) {
+          enabledRules += 1;
+        }
+      }
+    }
+    return {
+      subscriptions: subscriptions.length,
+      enabledSubscriptions: subscriptions.filter((item) => isSubscriptionEnabled(item?.name)).length,
+      rules: rules.length,
+      enabledRules,
+      groups: groups.length,
+      final: config.final || 'DIRECT',
+      hasAccessToken: Boolean(aggregate.accessToken),
+    };
+  }
   if (aggregate.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate.config?.ruleType);
     let enabledRules = 0;
@@ -604,6 +658,7 @@ function readSubscriptionNames(value, errors) {
 export function normalizeAggregateInput(input = {}, existing = null) {
   const errors = [];
   const warnings = [];
+  const fieldErrors = [];
 
   const name = String(input.name ?? existing?.name ?? '').trim();
   const slug = String(input.slug ?? existing?.slug ?? '').trim();
@@ -836,11 +891,37 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       warn: (message) => warnings.push(message),
     });
 
+    // D8：预算未提交时保留已有配置；提交空对象视为清空。
+    let budget = existing?.kind === 'ai' ? existing.config?.budget || null : null;
+    if (sourceConfig.budget !== undefined) {
+      if (
+        sourceConfig.budget === null ||
+        sourceConfig.budget === '' ||
+        (typeof sourceConfig.budget === 'object' &&
+          !Array.isArray(sourceConfig.budget) &&
+          Object.keys(sourceConfig.budget).length === 0)
+      ) {
+        budget = null;
+      } else if (typeof sourceConfig.budget !== 'object' || Array.isArray(sourceConfig.budget)) {
+        errors.push('预算配置格式不正确');
+      } else {
+        const budgetResult = normalizeAiBudget(sourceConfig.budget);
+        errors.push(...budgetResult.errors);
+        budget = budgetResult.value;
+      }
+    }
+
     collection = '';
     ruleIds = [];
     rulePolicies = {};
     options = {};
-    config = { modelIds, strategy, failover, modelWeights };
+    config = {
+      modelIds,
+      strategy,
+      failover,
+      modelWeights,
+      ...(budget ? { budget } : {}),
+    };
     // 网关 token 与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
     if (!accessToken) {
       accessToken = randomToken(24);
@@ -909,11 +990,40 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     rulePolicies = {};
     options = {};
     config = { mode, resourceIds, healthFilter };
+  } else if (kind === 'profile') {
+    let rawConfig = input.config;
+    if (rawConfig === undefined) rawConfig = existing?.config ?? {};
+    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+      errors.push('整包配置格式不正确');
+      fieldErrors.push({ field: 'config', message: '整包配置格式不正确' });
+      rawConfig = existing?.config ?? {};
+    }
+    const normalized = normalizeProfileConfig(rawConfig, {
+      previous: existing?.kind === 'profile' ? existing.config : null,
+      warnings,
+      errors,
+      fieldErrors,
+    });
+    config = normalized.config;
+    collection = '';
+    ruleIds = [];
+    rulePolicies = {};
+    options = {};
+    // 整包配置天然包含订阅 token，必须启用访问密钥且不提供关闭入口。
+    if (!accessToken) {
+      if (existing?.accessToken) {
+        accessToken = existing.accessToken;
+      } else {
+        accessToken = randomToken(24);
+        warnings.push('整包配置必须启用访问密钥，已自动生成');
+      }
+    }
   }
 
   return {
     errors,
     warnings,
+    fieldErrors,
     value: {
       slug,
       name,
@@ -1455,6 +1565,22 @@ export async function previewAggregateConfig(input, baseUrl) {
         failover: value.config.failover,
       },
       warnings,
+    };
+  }
+
+  if (value.kind === 'profile') {
+    const generated = buildProfileContent(
+      { ...value, id: 0, name: value.name },
+      { baseUrl, maskTokens: true, createLinks: false }
+    );
+    return {
+      kind: 'profile',
+      content: generated.content,
+      contentType: 'text/yaml; charset=utf-8',
+      stats: generated.stats,
+      skipped: generated.skipped,
+      warnings: [...warnings, ...generated.warnings],
+      tokensMasked: true,
     };
   }
 

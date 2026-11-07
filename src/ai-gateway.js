@@ -28,6 +28,13 @@ import { findResourceById, findResourceRowById } from './db.js';
 import { HttpError } from './errors.js';
 import { readAiThinkingMode, readAiThinkingMinMaxTokens, readAiThinkingOverride } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
+import { budgetHttpError, checkBudgetScope } from './ai-budget.js';
+import {
+  hasEnabledExtraKeys,
+  markUpstreamKeyFailure,
+  markUpstreamKeySuccess,
+  selectUpstreamKeys,
+} from './ai-upstream-keys.js';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
 // 与管理端“测试连接”共用同一个上游超时；思考模型冷启动可能超过 20 秒，
@@ -198,14 +205,20 @@ export function listAiAggregateModels(aggregate) {
     protocol: resource.ai?.protocol || 'anthropic',
     endpointTypes: resourceEndpointTypes(resource.ai),
     enabled: Boolean(resource.enabled),
-    hasKey: Boolean(resource.ai?.hasKey),
+    hasKey:
+      Boolean(resource.ai?.hasKey) ||
+      (resource.kind === 'ai_model' && hasEnabledExtraKeys(resource.id)),
     auth: normalizeAiAuthMode(resource.ai?.auth),
     weight: modelWeightOf(aggregate, resource.id),
   }));
 }
 
 function isAiResourceReady(resource) {
-  return normalizeAiAuthMode(resource?.ai?.auth) === 'none' || Boolean(resource?.ai?.hasKey);
+  if (normalizeAiAuthMode(resource?.ai?.auth) === 'none') return true;
+  if (resource?.ai?.hasKey) return true;
+  // D8：没有默认 ai_key 但配置了启用的上游额外 key，也算可用；
+  // 未配置额外 key 时结果与 1.29.1 完全一致。
+  return resource?.kind === 'ai_model' && hasEnabledExtraKeys(resource.id);
 }
 
 /** 按聚合 config.modelIds 顺序排列候选；不在列表中的资源保持原有相对顺序排在最后。 */
@@ -1012,11 +1025,24 @@ export async function requestWithFailover(aggregate, {
   inbound = 'anthropic',
   onUpstream,
 } = {}) {
+  /*
+   * D8：聚合级预算先于候选排序检查；未配置预算时 checkBudgetScope 立即返回
+   * null，不查询计数、不改变 1.29.1 的请求路径。
+   */
+  const aggregateBlock = checkBudgetScope({
+    scopeType: 'aggregate',
+    scopeId: aggregate?.id || 0,
+    name: aggregate?.name || '',
+    budget: aggregate?.config?.budget,
+  });
+  if (aggregateBlock) throw budgetHttpError(aggregateBlock);
+
   const candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
   const failover = aggregate?.config?.failover !== false;
   const list = failover ? candidates : candidates.slice(0, 1);
 
   let lastError = null;
+  let budgetBlock = null;
   let sawSupported = false;
   for (const resource of list) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
@@ -1026,14 +1052,49 @@ export async function requestWithFailover(aggregate, {
     sawSupported = true;
     const { endpoint, wire } = selection;
 
-    let apiKey = '';
-    try {
-      apiKey = resourceKey(resource);
-    } catch (err) {
-      lastError = err instanceof HttpError
-        ? new AiUpstreamError(err.message, { status: 502, retryable: true })
-        : new AiUpstreamError('无法读取上游 API Key', { status: 502, retryable: true });
+    /*
+     * 模型级预算：命中硬限额时跳过该模型；若所有候选都被预算拦住，
+     * 最后返回 429（而不是 502）。warn 模式不会走到这里。
+     */
+    const modelBlock = checkBudgetScope({
+      scopeType: 'model',
+      scopeId: resource.id,
+      name: resource.name,
+      budget: ai.budget,
+    });
+    if (modelBlock) {
+      budgetBlock = budgetBlock || modelBlock;
       continue;
+    }
+
+    /*
+     * 上游多 key：没有额外 key 时完全走 1.29.1 的单 key 路径
+     * （保留 resourceKey 的解密错误文案与原有冷却行为）。
+     */
+    const useMultiKey =
+      normalizeAiAuthMode(ai?.auth) !== 'none' && hasEnabledExtraKeys(resource.id);
+    let keyEntries = [];
+    if (useMultiKey) {
+      keyEntries = selectUpstreamKeys(resource);
+      if (!keyEntries.length) {
+        // 所有 key 都在冷却：跳过该模型，交给既有故障转移。
+        lastError = new AiUpstreamError(
+          `AI 模型「${resource.name}」的所有上游密钥均在冷却中`,
+          { status: 503, retryable: true }
+        );
+        continue;
+      }
+    } else {
+      let apiKey = '';
+      try {
+        apiKey = resourceKey(resource);
+      } catch (err) {
+        lastError = err instanceof HttpError
+          ? new AiUpstreamError(err.message, { status: 502, retryable: true })
+          : new AiUpstreamError('无法读取上游 API Key', { status: 502, retryable: true });
+        continue;
+      }
+      keyEntries = [{ id: 'default', key: apiKey, isDefault: true }];
     }
 
     let upstreamBody;
@@ -1062,65 +1123,91 @@ export async function requestWithFailover(aggregate, {
     upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body, wire);
     const injectedThinking = upstreamBody !== bodyBeforeThinking;
 
-    const fetchUpstream = (requestBody) =>
-      fetchAiUpstream({
-        ai,
-        apiKey,
-        body: requestBody,
-        stream,
-        clientHeaders,
-        signal,
-        endpointPath: endpoint.path,
-        method: endpoint.method,
-        wire,
-      });
-
-    try {
-      let response;
+    let modelFailed = false;
+    let stopAll = false;
+    for (const keyEntry of keyEntries) {
+      const apiKey = keyEntry.key;
+      const fetchUpstream = (requestBody) =>
+        fetchAiUpstream({
+          ai,
+          apiKey,
+          body: requestBody,
+          stream,
+          clientHeaders,
+          signal,
+          endpointPath: endpoint.path,
+          method: endpoint.method,
+          wire,
+        });
       try {
-        response = await fetchUpstream(upstreamBody);
-      } catch (err) {
-        if (!injectedThinking || !isInjectedThinkingRejection(err)) throw err;
-        const retryBody = { ...upstreamBody };
-        delete retryBody.thinking;
-        response = await fetchUpstream(retryBody);
-      }
-      clearCooldown(resource.id);
-      if (typeof onUpstream === 'function') {
+        let response;
         try {
-          onUpstream({
-            resource,
-            model: ai.model,
-            protocol: wire,
-            endpointType: endpoint.type,
-          });
-        } catch {
-          /* 访问日志失败不能影响网关响应 */
+          response = await fetchUpstream(upstreamBody);
+        } catch (err) {
+          if (!injectedThinking || !isInjectedThinkingRejection(err)) throw err;
+          const retryBody = { ...upstreamBody };
+          delete retryBody.thinking;
+          response = await fetchUpstream(retryBody);
         }
-      }
-      return { response, resource, apiKey, endpoint, wire };
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      if (err instanceof HttpError) {
-        // SSRF / DNS 阻止消息会带上配置的主机名；先脱敏再回显给网关客户端。
-        lastError = new AiUpstreamError(
-          sanitizeUpstreamError(err.message, [], upstreamRedactValues(ai)),
-          { status: 502, retryable: true }
-        );
-      } else if (err instanceof AiUpstreamError) {
+        clearCooldown(resource.id);
+        if (useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
+        if (typeof onUpstream === 'function') {
+          try {
+            onUpstream({
+              resource,
+              model: ai.model,
+              protocol: wire,
+              endpointType: endpoint.type,
+            });
+          } catch {
+            /* 访问日志失败不能影响网关响应 */
+          }
+        }
+        return { response, resource, apiKey, endpoint, wire };
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        modelFailed = true;
+        if (err instanceof HttpError) {
+          // SSRF / DNS 阻止消息会带上配置的主机名；先脱敏再回显给网关客户端。
+          lastError = new AiUpstreamError(
+            sanitizeUpstreamError(err.message, [], upstreamRedactValues(ai)),
+            { status: 502, retryable: true }
+          );
+          // 配置/地址错误与具体 key 无关，换 key 无意义；继续下一个模型。
+          break;
+        }
+        if (err instanceof AiUpstreamError) {
+          lastError = err;
+          // 400/422 是客户端参数问题，换 key 或换模型都不会成功，立即停止。
+          if (err.retryable === false) {
+            stopAll = true;
+            break;
+          }
+          if (useMultiKey) {
+            markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
+          }
+          continue;
+        }
         lastError = err;
-        // 400/422 是客户端参数问题，换一个模型也不会成功，立即停止故障转移。
-        if (err.retryable === false) break;
-        markCooldown(resource.id, err.upstreamStatus);
-      } else {
-        markCooldown(resource.id, 0);
-        lastError = err;
+        if (useMultiKey) markUpstreamKeyFailure(resource.id, keyEntry, 0);
       }
+    }
+    if (stopAll) break;
+    if (modelFailed && !useMultiKey) {
+      const status = lastError instanceof AiUpstreamError ? lastError.upstreamStatus : 0;
+      markCooldown(resource.id, status);
+    } else if (modelFailed && useMultiKey) {
+      // 多个 key 都失败后仍按模型级冷却，避免下一请求立刻重试同一上游。
+      const status = lastError instanceof AiUpstreamError ? lastError.upstreamStatus : 0;
+      markCooldown(resource.id, status);
     }
   }
 
   if (!sawSupported && list.length) {
     throw new HttpError(400, missingEndpointMessage(inbound));
+  }
+  if (budgetBlock && !(lastError instanceof AiUpstreamError)) {
+    throw budgetHttpError(budgetBlock);
   }
   if (lastError instanceof AiUpstreamError) {
     const message = list.length > 1 && lastError.retryable !== false
@@ -1133,6 +1220,7 @@ export async function requestWithFailover(aggregate, {
       detail: lastError.detail,
     });
   }
+  if (budgetBlock) throw budgetHttpError(budgetBlock);
   throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
 }
 
@@ -1172,12 +1260,17 @@ export function anthropicErrorType(status) {
   }
 }
 
-export function sendAnthropicError(res, status, message, headers = {}) {
+export function sendAnthropicError(res, status, message, headers = {}, errorExtra = null) {
+  const extra = errorExtra && typeof errorExtra === 'object' ? errorExtra : {};
   if (res.headersSent) {
     if (!res.writableEnded) {
       res.write(sseEvent('error', {
         type: 'error',
-        error: { type: anthropicErrorType(status), message: String(message || '请求失败') },
+        error: {
+          type: anthropicErrorType(status),
+          message: String(message || '请求失败'),
+          ...extra,
+        },
       }));
       res.end();
     }
@@ -1191,6 +1284,7 @@ export function sendAnthropicError(res, status, message, headers = {}) {
     error: {
       type: anthropicErrorType(code),
       message: String(message || '请求失败'),
+      ...extra,
     },
   });
   res.writeHead(code, {
@@ -1226,13 +1320,15 @@ export function openAiErrorType(status) {
   }
 }
 
-export function sendOpenAiError(res, status, message, headers = {}) {
+export function sendOpenAiError(res, status, message, headers = {}, errorExtra = null) {
+  const extra = errorExtra && typeof errorExtra === 'object' ? errorExtra : {};
   const body = {
     error: {
       message: String(message || '请求失败'),
       type: openAiErrorType(status),
       param: null,
       code: null,
+      ...extra,
     },
   };
   if (res.headersSent) {

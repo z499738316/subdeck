@@ -611,6 +611,7 @@ test('历史行（无 AI 指标）返回默认值，列表与统计不报错', (
     billableInput: 0,
     cacheRead: 0,
     cacheWrite: 0,
+    total: 0,
   });
   assert.equal(stats.ai.avgFirstByteMs, 0);
 });
@@ -704,6 +705,7 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
     billableInput: 1500,
     cacheRead: 0,
     cacheWrite: 0,
+    total: 1800,
   });
   assert.equal(ai.streamRequests, 1);
   assert.ok(Math.abs(ai.streamRatio - 1 / 3) < 1e-9);

@@ -107,8 +107,15 @@ function addAiResource(overrides = {}) {
   });
 }
 
-test('五种聚合类型使用各自的公开路径', () => {
-  assert.deepEqual(AGGREGATE_KINDS, ['substore', 'rules', 'tvbox', 'ai', 'book_source']);
+test('六种聚合类型使用各自的公开路径', () => {
+  assert.deepEqual(AGGREGATE_KINDS, [
+    'substore',
+    'rules',
+    'tvbox',
+    'ai',
+    'book_source',
+    'profile',
+  ]);
   assert.equal(aggregatePublicPath({ kind: 'substore', slug: 'sub-a' }), '/sub/sub-a.yaml');
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'rules-a' }),
@@ -125,9 +132,13 @@ test('五种聚合类型使用各自的公开路径', () => {
   assert.equal(aggregatePublicPath({ kind: 'tvbox', slug: 'tvbox-a' }), '/tvbox/tvbox-a.json');
   assert.equal(aggregatePublicPath({ kind: 'book_source', slug: 'book-a' }), '/booksource/book-a.json');
   assert.equal(aggregatePublicPath({ kind: 'ai', slug: 'ai-a' }), '/cc/ai-a');
+  assert.equal(
+    aggregatePublicPath({ kind: 'profile', slug: 'profile-a' }),
+    '/profile/profile-a.yaml'
+  );
 });
 
-test('normalizeAggregateInput 校验五种聚合类型', () => {
+test('normalizeAggregateInput 校验六种聚合类型', () => {
   const rule = addRuleResource({ name: '启用规则' });
   const disabledRule = addRuleResource({ name: '停用规则', enabled: false });
   const domainRule = addRuleResource({ name: '域名规则', behavior: 'domain' });
