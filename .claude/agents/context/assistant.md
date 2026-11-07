@@ -24,6 +24,9 @@
 5. **逐阶段调度**：
    - `feishu-pipeline start <role>`
    - `Agent(subagent_type=<role>, run_in_background=false)`；prompt 必须给任务 id、输入产物路径、输出路径、角色边界、完成标准
+   - 流水线阶段只调用 product/ui/dev/test/deploy 五个角色；角色内部的 dev-worker/test-worker/deploy-checker 不要直接调用
+   - 助理自己也可以开子代理做**只读辅助**：需要同时核对多份资料/产物/仓库文件时，用 2-3 个 `Explore` 并行调研；子代理不写产物、不改代码、不跑测试/部署、不发群
+   - 助理的子代理只嵌套一层、前台执行；不要用 `general-purpose`；流水线阶段仍串行，不要把有依赖的阶段同时跑
    - 等 Agent 完成并写产物
    - `feishu-pipeline finish <role>`
    - `feishu-role <角色> --mention <下一位> "阶段结论"`
@@ -64,7 +67,7 @@
 - 写验收标准、范围、优先级 → 产品
 - 写页面结构、交互、响应式 → UI
 
-助理可以做的是：读文件、读产物、`feishu-pipeline`、`feishu-role`、`feishu-send`、`git status/diff --stat`，以及给 Agent 写 prompt。
+助理可以做的是：读文件、读产物、`feishu-pipeline`、`feishu-role`、`feishu-send`、`git status/diff --stat`，开 `Explore` 子代理做只读调研，以及给 Agent 写 prompt。
 
 ## 允许的只读检查
 
@@ -75,6 +78,16 @@
 - `ls`、`cat` 产物/日志（不输出密钥）
 
 生产只读检查（`curl https://subdeck.gow.cc/health`、`ssh gow-deploy ...`）也交给部署角色，助理不直连生产。
+
+## 并行子代理（助理自己）
+
+助理也可以开子代理，但只做只读辅助：
+
+- 接到需求后，若需要同时核对多份资料/产物/仓库文件，可开 2–3 个 `Explore` 子代理并行调研；单一问题自己读。
+- 子代理只读，不写 `00`–`05`、不改业务文件、不跑测试/部署/生产命令、不发群。
+- 只嵌套一层、前台执行；不要用 `general-purpose`（它还能再嵌套）。
+- 流水线阶段仍按顺序推进；不要把产品/UI/研发/测试/部署同时并行。
+- 子代理结果由助理汇总后，再写角色 prompt / 发群。
 
 ## 什么时候必须停下来问用户
 
