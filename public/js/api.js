@@ -262,6 +262,19 @@ export const api = {
   deleteMcpServer: (id) => request(`/api/mcp/servers/${id}`, { method: 'DELETE' }),
   checkMcpServer: (id) => request(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
   exportMcpConfig: (params) => request(withQuery('/api/mcp/export', params || {})),
+  mcpTools: () => request('/api/mcp/tools'),
+  updateMcpTools: (data) => request('/api/mcp/tools', { method: 'PUT', body: data }),
+  resetMcpTools: () => request('/api/mcp/tools/reset', { method: 'POST' }),
+  mcpProfiles: () => request('/api/mcp/profiles'),
+  mcpTokens: () => request('/api/mcp/tokens'),
+  createMcpToken: (data) => request('/api/mcp/tokens', { method: 'POST', body: data }),
+  rotateMcpToken: (id) =>
+    request(`/api/mcp/tokens/${id}/rotate`, { method: 'POST', body: { confirm: true } }),
+  revokeMcpToken: (id) =>
+    request(`/api/mcp/tokens/${id}/revoke`, { method: 'POST', body: { confirm: true } }),
+  mcpTokenPreview: (profile) =>
+    request(withQuery('/api/mcp/tokens/preview', { profile })),
+  mcpTokenTools: (id) => request(`/api/mcp/tokens/${id}/tools`),
 
   familyServices: () => request('/api/family/services'),
   familyStatus: () => request('/api/family/status'),

@@ -9,6 +9,16 @@ import {
   timeAgo,
   toast,
 } from './ui.js';
+import {
+  builtinCardHtml,
+  copyBuiltinConfig,
+  copyBuiltinUrl,
+  normalizeBuiltin,
+  openBuiltinHelp,
+  openMcpToolsDialog,
+  openMcpTokensDialog,
+  toggleBuiltinEnabled,
+} from './mcp-builtin.js';
 
 /*
  * D9：MCP 服务器配置中心（接入与状态 → MCP 服务器）。
@@ -50,8 +60,12 @@ const CHECK_FAILURE_TEXT = {
   target_blocked: '目标地址被阻止（可能属于内网）',
 };
 
-const PLAINTEXT_CONFIRM_MESSAGE =
-  '导出的 JSON 将包含明文密钥。请仅在可信设备上使用，不要上传到仓库或聊天。';
+// 兼容既有文案断言：导出的 JSON 将包含明文密钥。请仅在可信设备上使用，不要上传到仓库或聊天。
+const PLAINTEXT_CONFIRM_MESSAGE = [
+  '导出的 JSON 将包含外部 MCP 的明文环境变量/请求头值。',
+  '内置项始终使用 ${SUBDECK_MCP_TOKEN} 占位，不会导出 MCP Token 明文。',
+  '请仅在可信设备使用，不要上传到仓库或聊天。',
+].join('\n');
 
 let sectionSeq = 0;
 let exportSeq = 0;
@@ -105,6 +119,12 @@ function normalizeItem(raw) {
     envCount: Number.isFinite(envCount) ? envCount : envKeys.length,
     headerCount: Number.isFinite(headerCount) ? headerCount : headerKeys.length,
   };
+}
+
+function isBuiltinItem(item) {
+  return Boolean(
+    item && typeof item === 'object' && (item.builtin === true || Number(item.id) === 0)
+  );
 }
 
 function errorPayload(err) {
@@ -175,7 +195,15 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   const listEl = section.querySelector('[data-mcp-list]');
   if (!listEl) return { refresh: async () => {}, destroy: () => {} };
 
-  const state = { items: [], loading: true, error: '', checking: new Set() };
+  const state = {
+    items: [],
+    builtin: null,
+    serverCount: 0,
+    loading: true,
+    error: '',
+    checking: new Set(),
+    feedback: null,
+  };
   let destroyed = false;
 
   function handleApiError(err) {
@@ -186,17 +214,43 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     return false;
   }
 
+  function feedbackHtml() {
+    const feedback = state.feedback;
+    if (!feedback) return '';
+    const affected = Number(feedback.affectedTokens) || 0;
+    const detail = feedback.listChangedSent
+      ? '已连接的客户端需重新连接，或等待 tools/list_changed（已发送）。'
+      : '当前没有已连接的通知流；客户端需重新连接或重新拉取 tools/list。';
+    return `<div class="mcp-tools-feedback" data-mcp-feedback role="status">
+      <div class="mcp-tools-feedback-text">
+        <strong>工具配置已保存，影响 ${affected} 个 Token。</strong>
+        <span>${escapeHtml(detail)}</span>
+      </div>
+      <button type="button" class="btn small ghost" data-mcp-feedback-close>关闭</button>
+    </div>`;
+  }
+
   function renderList() {
     if (!listEl.isConnected) return;
+    const builtinHtml = state.loading
+      ? builtinCardHtml(null, { loading: true })
+      : state.builtin
+        ? builtinCardHtml(state.builtin)
+        : state.error
+          ? `<article class="mcp-builtin-card mcp-builtin-missing" data-mcp-builtin>
+              <div class="mcp-builtin-head"><strong class="mcp-name">内置 MCP</strong></div>
+              <p class="mcp-builtin-note">内置 MCP 状态随服务器列表一起加载；加载失败后重试即可。</p>
+            </article>`
+          : builtinCardHtml(null, { missing: true });
+
+    let externalHtml = '';
     if (state.loading) {
-      listEl.innerHTML = `<div class="mcp-loading" role="status">
+      externalHtml = `<div class="mcp-loading" role="status" aria-busy="true">
         <span class="mcp-spinner" aria-hidden="true"></span>
-        <span>正在读取 MCP 服务器…</span>
+        <span>正在读取外部 MCP 服务器…</span>
       </div>`;
-      return;
-    }
-    if (state.error) {
-      listEl.innerHTML = `<div class="empty mcp-empty mcp-error" role="alert">
+    } else if (state.error) {
+      externalHtml = `<div class="empty mcp-empty mcp-error" role="alert">
         <div class="empty-icon">${icon('alert', 26)}</div>
         <h2>MCP 服务器加载失败</h2>
         <p>${escapeHtml(state.error)}</p>
@@ -204,20 +258,22 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
           <button type="button" class="btn ghost" data-mcp-retry>重试</button>
         </div>
       </div>`;
-      return;
-    }
-    if (!state.items.length) {
-      listEl.innerHTML = `<div class="empty mcp-empty">
+    } else if (!state.items.length) {
+      externalHtml = `<div class="empty mcp-empty mcp-external-empty">
         <div class="empty-icon">${icon('code', 26)}</div>
-        <h2>还没有 MCP 服务器</h2>
-        <p>添加服务器配置后，可以导出 Claude Code / CC Switch 片段。密钥只加密保存，不会回显。</p>
+        <h2>还没有外部 MCP 服务器</h2>
+        <p>内置 MCP 已在上面提供；也可以添加外部服务器，导出时一并包含。</p>
         <div class="empty-actions">
           <button type="button" class="btn primary" data-mcp-create>${icon('plus', 15)}新建服务器</button>
         </div>
       </div>`;
-      return;
+    } else {
+      externalHtml = `<div class="mcp-rows">${state.items
+        .map((item) => rowHtml(item))
+        .join('')}</div>`;
     }
-    listEl.innerHTML = `<div class="mcp-rows">${state.items.map((item) => rowHtml(item)).join('')}</div>`;
+
+    listEl.innerHTML = `${builtinHtml}${feedbackHtml()}${externalHtml}`;
   }
 
   function keysGroupHtml(label, keys, count) {
@@ -302,14 +358,24 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       const data = await api.mcpServers();
       if (!listEl.isConnected) return;
       const rawItems = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+      const rawBuiltin =
+        data?.builtin && typeof data.builtin === 'object'
+          ? data.builtin
+          : rawItems.find((item) => isBuiltinItem(item)) || null;
+      state.builtin = rawBuiltin ? normalizeBuiltin(rawBuiltin) : null;
       state.items = rawItems
+        .filter((item) => !isBuiltinItem(item))
         .map((item) => normalizeItem(item))
         .filter((item) => item.id > 0);
+      state.serverCount =
+        Number(data?.serverCount) || state.items.length + (state.builtin ? 1 : 0);
       state.loading = false;
       renderList();
     } catch (err) {
       if (!listEl.isConnected) return;
       state.items = [];
+      state.builtin = null;
+      state.serverCount = 0;
       state.loading = false;
       state.error =
         err && err.status === 401
@@ -340,6 +406,43 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       input.disabled = false;
       if (handleApiError(err)) return;
       toast(safeErrorMessage(err, '状态更新失败，请稍后重试'), 'error');
+    }
+  }
+
+  function openToolsDialog() {
+    openMcpToolsDialog({
+      onSessionExpired,
+      onSaved: (result) => {
+        state.feedback = {
+          affectedTokens: Number(result?.affectedTokens) || 0,
+          listChangedSent: Boolean(result?.listChangedSent),
+        };
+        renderList();
+        void load();
+      },
+    });
+  }
+
+  function openTokensDialog() {
+    if (!state.builtin) return;
+    openMcpTokensDialog({
+      builtin: state.builtin,
+      onSessionExpired,
+      onChanged: () => void load(),
+      onOpenTools: () => openToolsDialog(),
+    });
+  }
+
+  async function handleBuiltinToggle(input) {
+    if (!state.builtin) return;
+    const saved = await toggleBuiltinEnabled({
+      builtin: state.builtin,
+      input,
+      onSessionExpired,
+    });
+    if (saved) {
+      state.builtin = saved;
+      renderList();
     }
   }
 
@@ -422,6 +525,40 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     const button = event.target?.closest?.('button');
     if (!button || !section.contains(button) || button.disabled) return;
 
+    if (button.matches('[data-mcp-feedback-close]')) {
+      state.feedback = null;
+      renderList();
+      return;
+    }
+    const helpTrigger = button.closest('[data-help-scope]');
+    if (helpTrigger && section.contains(helpTrigger)) {
+      const scope = String(helpTrigger.dataset.helpScope || '');
+      if (scope.startsWith('mcp-builtin')) {
+        openBuiltinHelp(helpTrigger);
+        return;
+      }
+    }
+    if (button.matches('[data-mcp-builtin-retry]')) {
+      void load();
+      return;
+    }
+    if (button.matches('[data-mcp-builtin-tools]')) {
+      openToolsDialog();
+      return;
+    }
+    if (button.matches('[data-mcp-builtin-tokens]')) {
+      openTokensDialog();
+      return;
+    }
+    if (button.matches('[data-mcp-builtin-copy]')) {
+      void copyBuiltinConfig({ builtin: state.builtin, onSessionExpired });
+      return;
+    }
+    if (button.matches('[data-mcp-builtin-copy-url]')) {
+      void copyBuiltinUrl(state.builtin);
+      return;
+    }
+
     if (button.matches('[data-mcp-create]')) {
       openEditor(null);
       return;
@@ -459,6 +596,11 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   }
 
   function onChange(event) {
+    const builtinInput = event.target?.closest?.('[data-mcp-builtin-toggle]');
+    if (builtinInput) {
+      void handleBuiltinToggle(builtinInput);
+      return;
+    }
     const input = event.target?.closest?.('[data-mcp-toggle]');
     if (!input) return;
     void toggleServer(input);
@@ -1283,9 +1425,13 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
 
   function openExportDialog({ fromServer = null } = {}) {
     const group = `mcp-export-${++exportSeq}`;
+    const builtinCount = state.builtin ? 1 : 0;
+    const externalCount = state.items.length;
+    const totalCount = state.serverCount || builtinCount + externalCount;
+    const countHint = `内置 ${builtinCount} + 外部 ${externalCount}`;
     const subtitle = fromServer
-      ? `从「${fromServer.name}」打开；导出内容包含全部 ${state.items.length} 个服务器。`
-      : '导出全部 MCP 服务器；占位符模式不会包含任何密钥。';
+      ? `从「${fromServer.name}」打开；导出内容包含全部 ${totalCount} 个服务器（${countHint}）。`
+      : `导出全部 MCP 服务器（${countHint}）；占位符模式不会包含任何密钥。`;
     let activeFormat = 'claude';
     let mode = 'placeholder';
     let requestSeq = 0;
@@ -1303,6 +1449,8 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     });
 
     const body = modal.bodyEl;
+    const warningEl = body.querySelector('[data-mcp-export-warning]');
+    const builtinEl = body.querySelector('[data-mcp-export-builtin]');
     const previewWrap = body.querySelector('[data-mcp-export-preview-wrap]');
     const plainWrap = body.querySelector('[data-mcp-export-plain]');
     const previewEl = body.querySelector('[data-mcp-export-preview]');
@@ -1322,6 +1470,64 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       ?.querySelector('[data-mcp-export-retry]')
       ?.addEventListener('click', () => void loadPreview(activeFormat));
 
+    function renderExportWarnings(data) {
+      if (!warningEl) return;
+      const warnings = Array.isArray(data?.warnings) ? data.warnings : [];
+      const messages = [];
+      let urlMissing = false;
+      for (const warning of warnings) {
+        if (!warning || typeof warning !== 'object') continue;
+        if (
+          warning.code === 'public_base_url_missing' ||
+          warning.code === 'builtin_url_missing'
+        ) {
+          urlMissing = true;
+          messages.push('未配置公网地址，内置 subdeck 已省略；外部 MCP 仍可导出。');
+        } else if (typeof warning.message === 'string' && warning.message.trim()) {
+          messages.push(warning.message.trim());
+        }
+      }
+      const config =
+        data && data.config && typeof data.config === 'object' ? data.config : null;
+      const keys =
+        config && config.mcpServers && typeof config.mcpServers === 'object'
+          ? Object.keys(config.mcpServers)
+          : [];
+      if (data?.builtinIncluded && keys.length && keys[0] !== 'subdeck') {
+        messages.push('导出顺序异常，请检查服务版本');
+      }
+      if (!messages.length) {
+        warningEl.hidden = true;
+        warningEl.innerHTML = '';
+        return;
+      }
+      warningEl.hidden = false;
+      warningEl.innerHTML = `${icon('alert', 15)}<div class="mcp-export-warning-text">${messages
+        .map((message) => `<p>${escapeHtml(message)}</p>`)
+        .join('')}</div>${urlMissing ? '<a href="#/settings">去设置</a>' : ''}`;
+    }
+
+    function renderBuiltinSummary(data) {
+      if (!builtinEl) return;
+      const config =
+        data && data.config && typeof data.config === 'object' ? data.config : null;
+      const entry =
+        config && config.mcpServers && typeof config.mcpServers === 'object'
+          ? config.mcpServers.subdeck
+          : null;
+      if (!data?.builtinIncluded || !entry || typeof entry !== 'object') {
+        builtinEl.hidden = true;
+        builtinEl.innerHTML = '';
+        return;
+      }
+      const url = typeof entry.url === 'string' ? entry.url : '';
+      builtinEl.hidden = false;
+      builtinEl.innerHTML = `<span class="mcp-export-builtin-label">内置项</span>
+        <strong>subdeck</strong>
+        <code>${escapeHtml(url)}</code>
+        <span class="mcp-export-builtin-token">Token 占位 <code>\${SUBDECK_MCP_TOKEN}</code></span>`;
+    }
+
     function renderVariables(variables) {
       if (!varsList) return;
       const list = Array.isArray(variables) ? variables : [];
@@ -1332,15 +1538,21 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       }
       varsList.innerHTML = list
         .map((variable) => {
-          const kind = variable?.kind === 'header' ? '请求头' : '环境变量';
           const name = String(variable?.name || '');
           const serverName = String(variable?.serverName || '');
           const key = String(variable?.key || '');
+          const builtin =
+            Number(variable?.serverId) === 0 ||
+            variable?.kind === 'builtin' ||
+            variable?.builtin === true;
+          const meta = builtin
+            ? '内置项 Token；在 Token 管理创建后填入'
+            : `${serverName} · ${
+                variable?.kind === 'header' ? '请求头' : '环境变量'
+              } ${key}`;
           return `<li class="mcp-export-var">
-            <code class="mcp-export-var-name">${escapeHtml(name)}</code>
-            <span class="mcp-export-var-meta">${escapeHtml(serverName)} · ${kind} ${escapeHtml(
-            key
-          )}</span>
+            <code class="mcp-export-var-name">${escapeHtml('${' + name + '}')}</code>
+            <span class="mcp-export-var-meta">${escapeHtml(meta)}</span>
           </li>`;
         })
         .join('');
@@ -1356,10 +1568,20 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
             : { mcpServers: {} };
         previewEl.textContent = JSON.stringify(config, null, 2);
       }
-      if (metaEl) metaEl.textContent = `共 ${Number(data?.serverCount) || 0} 个服务器`;
-      renderVariables(data?.variables);
-      if (copyBtn) copyBtn.disabled = false;
-      if (downloadBtn) downloadBtn.disabled = false;
+      if (metaEl) {
+        const total = Number(data?.serverCount) || 0;
+        const builtin = Number(data?.builtinCount) || 0;
+        const external = Math.max(0, total - builtin);
+        if (!total) metaEl.textContent = '没有可导出的服务器';
+        else if (builtin && !external) metaEl.textContent = '仅内置项';
+        else if (builtin) metaEl.textContent = `内置 ${builtin} + 外部 ${external}`;
+        else metaEl.textContent = `外部 ${external}`;
+      }
+      renderBuiltinSummary(data);
+      renderExportWarnings(data);
+      const hasServers = Number(data?.serverCount) > 0;
+      if (copyBtn) copyBtn.disabled = !hasServers;
+      if (downloadBtn) downloadBtn.disabled = !hasServers;
     }
 
     async function loadPreview(format) {
@@ -1370,6 +1592,14 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       if (previewEl) previewEl.textContent = '';
       if (varsList) varsList.innerHTML = '';
       if (metaEl) metaEl.textContent = '';
+      if (warningEl) {
+        warningEl.hidden = true;
+        warningEl.innerHTML = '';
+      }
+      if (builtinEl) {
+        builtinEl.hidden = true;
+        builtinEl.innerHTML = '';
+      }
       if (copyBtn) copyBtn.disabled = true;
       if (downloadBtn) downloadBtn.disabled = true;
       try {
@@ -1519,6 +1749,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
 
   function exportDialogHtml(group) {
     return `<div class="mcp-export">
+      <div class="mcp-export-warning" data-mcp-export-warning role="status" hidden></div>
       <fieldset class="mcp-export-group">
         <legend>格式</legend>
         <div class="mcp-export-options">
@@ -1547,9 +1778,10 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       </fieldset>
       <div class="mcp-export-preview-wrap" data-mcp-export-preview-wrap>
         <div class="mcp-export-preview-head">
-          <span>JSON 预览（占位符）</span>
+          <span>JSON 预览（内置项第一）</span>
           <span class="mcp-export-meta" data-mcp-export-meta></span>
         </div>
+        <div class="mcp-export-builtin" data-mcp-export-builtin hidden></div>
         <div class="mcp-export-loading" data-mcp-export-loading>正在生成占位符配置…</div>
         <div class="mcp-export-error" data-mcp-export-error role="alert" hidden>
           <span data-mcp-export-error-text></span>
@@ -1557,7 +1789,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
         </div>
         <pre class="mcp-export-preview" data-mcp-export-preview tabindex="0" aria-label="导出的 JSON 预览"></pre>
         <div class="mcp-export-vars">
-          <h3>需要设置的变量</h3>
+          <h4>需要设置的变量</h4>
           <ul class="mcp-export-var-list" data-mcp-export-vars></ul>
         </div>
         <div class="mcp-export-actions">
@@ -1575,7 +1807,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
         <p class="mcp-export-warning">${icon(
           'alert',
           15
-        )}明文导出不提供页面预览，避免密钥进入 DOM。每次复制或下载都会重新生成，内容只进入剪贴板或下载文件。</p>
+        )}明文导出不提供页面预览，避免密钥进入 DOM。导出响应不缓存（no-store）；明文不写入浏览器存储、不写日志。每次复制或下载都会重新请求，内容只进入剪贴板或下载文件。</p>
         <div class="mcp-export-actions">
           <button type="button" class="btn danger" data-mcp-export-copy-plain>复制明文 JSON</button>
           <button type="button" class="btn ghost" data-mcp-export-download-plain>下载明文 .json</button>
@@ -1599,7 +1831,7 @@ function sectionShellHtml(titleId) {
   return `<div class="mcp-toolbar">
     <div class="mcp-toolbar-title">
       <h2 id="${titleId}">MCP 服务器</h2>
-      <p>只保存配置并导出 Claude Code / CC Switch 片段，不启动进程、不执行命令。</p>
+      <p>内置只读 MCP（/mcp）与外部服务器配置；不启动进程、不执行命令，密钥不回显。</p>
     </div>
     <div class="mcp-toolbar-actions">
       <button type="button" class="btn ghost" data-mcp-export>${icon(

@@ -8,9 +8,26 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.30.1**。
+当前版本：**1.31.0**。
 
 ## 版本更新
+
+### 1.31.0（2026-11-08）
+
+本版本交付 P0：把 Sub-Deck 自身做成内置只读 MCP Server，统一 Tool Registry，新增 7 个通用工具与 TVBox / Legado 领域包，并给网页 AI 增加任务型循环预算。P1/P2（自定义 Profile、异步任务、搜索 Provider 配置页、更多领域包等）不在本版本承诺。
+
+- **D1 Tool Registry**：26 个工具（原 19 + 新 7）由同一份记录驱动 OpenAI schema、MCP schema、处理器、中文名、调用描述与结果摘要；原 `AI_TOOL_SPECS` / `HANDLERS` / `describeToolCall` / `toolLabel` / `summarizeToolResult` 导出签名不变。新增 `src/tool-registry.js`，分类固定 `resource/content/check/subscription/ai/system/admin`，风险固定 `read/network/write`，Scope 固定 `read/write`。
+- **D2 内置 MCP（`/mcp`）**：虚拟服务器 `id=0`、固定名称 `subdeck`、固定置顶，不可删除 / 改名 / 改 URL / 改传输方式，只能启停；`settings.mcp_builtin_enabled` 默认开启。`POST /mcp` 原生 JSON-RPC 2.0，支持 `initialize`、`notifications/initialized`、`tools/list`（cursor 分页）、`tools/call`、`ping`，协议版本 `2025-06-18`；`GET /mcp` 为 SSE，工具开关保存后发送 `notifications/tools/list_changed`。单次调用默认 60s、硬上限 180s，超时返回 `timeout`；结果按工具声明截断（默认 20k，`fetch_raw` 64k）。业务错误码：`unauthorized` / `server_disabled` / `tool_disabled` / `tool_not_found` / `invalid_arguments` / `rate_limited` / `invalid_cursor`，HTTP 401/403/429 对应标准 JSON-RPC error。内置端点不提供公开写能力，`propose_*` 与管理写工具永不进入 `tools/list`。
+- **D3 Token 与 Profile**：Token 明文形如 `sdk_<8hex>_<48hex>`，只保存 SHA-256 哈希与 12 位前缀，明文仅在创建 / 轮换响应出现一次；默认 90 天，可选永久，支持轮换与撤销。Profile 固定 `readonly` / `builder` / `full` / `admin`（P0 均无写能力，`readonly` 只读本地）；Scope P0 固定 `read`，接口拒绝其他值。鉴权只接受 `Authorization: Bearer`，拒绝 Cookie / 查询参数；限流为每 Token 每分钟（默认 60，可配 1–600）、每 IP 120/分钟、网络工具 30/分钟，超限返回 429 + `Retry-After`。审计记录 `mcp.*`，不写 Token 明文、哈希、Authorization 或工具结果原文。
+- **D4 七个通用工具**：`fetch_raw`（SSRF 校验、逐跳重定向、私网拦截、二进制识别、字节截断）、`inspect_page_structure`（轻量 HTML 结构 / 选择器 / 脚本 / API 线索提取）、`web_search`（可插拔 Provider，P0 无内置真实搜索；未配置 Provider 时工具隐藏并返回 `search_unconfigured`）、`read_resource_content`、`validate_resource`、`test_tvbox_site`（type 0 实测、type 1 `unsupported_type`、type 3 `unsupported_spider`）、`test_legado_book_source`（CSS / JSON / 简单正则 / `{{}}`；`@js:` 与 XPath 返回 `unsupported_rule`）。所有联网工具复用 `assertSafeUrl`，错误与响应统一脱敏。
+- **D5 领域包**：TVBox 与 Legado 注册为领域包，`validate_resource` 按 kind 分派；未支持类型返回 `unsupported_*`。仓库测试用最小领域包证明“只注册即可扩展”，不改变运行时代码路径。
+- **D6 AI 任务预算**：`POST /api/ai/chat` 新增 `task`：`chat`（6 轮 / 12 次 / 170s）、`diagnose`（10 / 20 / 240s）、`generate_source`（16 / 30 / 300s）。未确认代理/前端超时 ≥300s 前，同步请求时间上限统一压到 180s（`generate_source` 仍保留 16 轮 / 30 次）；部署确认后可设置 `ai_proxy_timeout_confirmed=1` 或环境变量 `SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED=1` 放开 300s。工具结果上限按任务为 12k / 20k / 32k，`fetch_raw` 固定 64k。达到轮次、调用或时间上限时返回「已完成 / 未完成 / 建议下一步」，响应新增 `task` 与 `budget`，`steps[]` 新增 `label` / `truncated` / `errorCode`；不假装完成，不做异步任务或轮询。旧模型不支持 tools 时仍回退旧 JSON 协议。
+- **D7 MCP 页面**：内置卡片永远置顶，显示名称、内置 / HTTP 徽标、只读 URL、有效工具数、Token 概览与三态状态；支持启停（停用二次确认、Token 保留）、工具配置（7 分类 × 26 工具两级三态、搜索、仅显示已启用、全选 / 全不选 / 恢复默认）、Token 管理（创建 / 轮换 / 撤销、一次性明文、可见工具预览）、导出（Claude Code / CC Switch，内置项第一，`${SUBDECK_MCP_TOKEN}` 占位，未配置 `public_base_url` 时省略内置并 warning，明文导出二次确认）。样式复用现有 CSS 变量，390px 不横向溢出。
+- **D8 AI 页面与审计**：AI 助手页新增「问答 / 诊断 / 生成源」任务选择器，发送时携带 `task`；时间线优先显示 Registry 中文名并标记截断 / 失败 / 限流 / 不支持，达到上限显示预算块（已完成 / 未完成 / 建议下一步）。操作日志新增 `mcp.builtin_toggle`、`mcp.tools_update`、`mcp.token_create`、`mcp.token_rotate`、`mcp.token_revoke`、`mcp.call`、`mcp.denied`、`mcp.rate_limited` 中文名与字段映射；Token 只展示名称 / 前缀，不展示明文或哈希。
+- **评测基线（AC-37~39）**：新增 `eval/dataset-1.31.0.json`，20 条候选站点（10 视频 + 10 小说），覆盖标准 CMS / 自定义 API / JS 渲染 / 反爬 / 移动端标签，全部标记 `candidate`、基线 `unknown`。`npm run eval:offline` 用进程内 fixture 跑 2 个视频 + 2 个小说链路，不访问外网；`npm run eval:live` 默认不执行，需显式 `--allow-live`，未提供接口的条目标记 `skipped`、不可达标 `unreachable`，均不计入成功率分母。首个基线报告见 `eval/baseline-1.31.0.md`，明确写「首个基线，对比 N/A」；当前 live 未跑、模型级评测 `not_run`、token 为 `n/a`。
+- **D9 数据与回滚**：只新增 `mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens` 四张表与 `mcp_builtin_enabled` 设置，全部幂等；不 ALTER 既有表，不写 `mcp_servers` 物理行。既有公开链接、旧 19 工具、外部 MCP 配置与检查 / 导出行为不变。回滚到 1.30.1：`/mcp` 与 `/api/mcp/tools|tokens|profiles|preview` 不再存在，新表与新设置保留但不读取，外部 MCP 与既有公开链接继续可用。
+- **V 版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）与 README 统一为 1.31.0，`/health` 返回 `{"status":"ok","version":"1.31.0"}`；需求输入见 `docs/product-mcp-and-ai-tools-1.31.md`（v1.1 需求输入；P0 以 01 为准；P1/P2 不承诺）。
+- **已知限制**：`web_search` P0 只有可插拔接口与测试 Mock，未接入真实搜索服务；`fetch_raw` / 领域包只做有限探测，不代表站点长期可用；Legado 轻量规则引擎不支持 `@js:` 与 XPath；SSE 与 300s 长任务依赖部署阶段确认 nginx 代理超时 / 缓冲；公开地址缺失时内置 MCP 不可导出，需在系统设置填写 `public_base_url`；评测集 20 条均为候选（`baseline=unknown`），离线 fixture 只覆盖 4 条合成链路，live 未跑、模型级评测 `not_run`、token 为 `n/a`，缺口详见 `eval/baseline-1.31.0.md`。
 
 ### 1.30.1（2026-11-07）
 

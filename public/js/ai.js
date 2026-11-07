@@ -23,6 +23,36 @@ const RULE_TYPE_LABELS = {
   toc: '书源目录规则',
 };
 
+const AI_TASKS = [
+  {
+    value: 'chat',
+    label: '问答',
+    hint: '最多 6 轮 / 12 次工具调用',
+  },
+  {
+    value: 'diagnose',
+    label: '诊断',
+    hint: '最多 10 轮 / 20 次工具调用',
+  },
+  {
+    value: 'generate_source',
+    label: '生成源',
+    hint: '最多 16 轮 / 30 次工具调用；会先抓取/校验再生成',
+  },
+];
+
+const AI_TASK_LABELS = Object.fromEntries(AI_TASKS.map((task) => [task.value, task.label]));
+
+const STEP_ERROR_LABELS = {
+  timeout: '超时',
+  rate_limited: '限流',
+  tool_disabled: '已禁用',
+  unsupported_rule: '不支持',
+  unsupported_type: '不支持',
+  unsupported_spider: '不支持',
+  tool_budget_exhausted: '预算用尽',
+};
+
 function kindLabel(kind, ruleType) {
   if (kind === 'rules') {
     return RULE_TYPE_LABELS[ruleType] || RULE_TYPE_LABELS.proxy;
@@ -184,6 +214,8 @@ export function openAiAssistant(options = {}) {
   const resource = options.resource || null;
   const storageKey = `subdeck:ai:${mode}:${mode === 'edit' && resource ? resource.id : 'new'}`;
   const aiConfigured = Boolean(options.aiConfigured);
+  const showTaskPicker = Boolean(options.showTaskPicker) && mode === 'create';
+  let selectedTask = AI_TASK_LABELS[options.task] ? options.task : 'chat';
   let history = loadHistory(storageKey);
   let busy = false;
   let abortController = null;
@@ -213,8 +245,28 @@ export function openAiAssistant(options = {}) {
     <div class="ai-compose-wrap">
       <div class="ai-compose">
         ${
+          showTaskPicker
+            ? `<div class="ai-task-row" data-ai-task-row>
+                <span class="ai-task-title">任务</span>
+                <div class="ai-task-picker" role="group" aria-label="任务">
+                  ${AI_TASKS.map(
+                    (task) =>
+                      `<button type="button" class="ai-task-option" data-ai-task="${task.value}" aria-pressed="${
+                        task.value === selectedTask ? 'true' : 'false'
+                      }">${task.label}</button>`
+                  ).join('')}
+                </div>
+                <div class="ai-task-hint" data-ai-task-hint>${
+                  AI_TASKS.find((task) => task.value === selectedTask)?.hint || ''
+                }</div>
+              </div>`
+            : ''
+        }
+        ${
           mode === 'create'
-            ? `<div class="ai-kind-row">
+            ? `<div class="ai-kind-row" data-ai-kind-row ${
+                showTaskPicker && selectedTask !== 'generate_source' ? 'hidden' : ''
+              }>
                 <span>目标类型</span>
                 <select data-ai-kind>
                   ${KIND_OPTIONS.map(
@@ -277,6 +329,30 @@ export function openAiAssistant(options = {}) {
   const sendBtn = screen.querySelector('[data-ai-send]');
   const suggestionsEl = screen.querySelector('[data-ai-suggestions]');
   const kindSelect = screen.querySelector('[data-ai-kind]');
+  const kindRow = screen.querySelector('[data-ai-kind-row]');
+  const taskButtons = [...screen.querySelectorAll('[data-ai-task]')];
+  const taskHintEl = screen.querySelector('[data-ai-task-hint]');
+
+  function updateTaskPicker() {
+    for (const button of taskButtons) {
+      const active = button.dataset.aiTask === selectedTask;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (taskHintEl) {
+      taskHintEl.textContent = AI_TASKS.find((task) => task.value === selectedTask)?.hint || '';
+    }
+    if (kindRow) kindRow.hidden = selectedTask !== 'generate_source';
+  }
+
+  for (const button of taskButtons) {
+    button.addEventListener('click', () => {
+      if (busy) return;
+      selectedTask = AI_TASK_LABELS[button.dataset.aiTask] ? button.dataset.aiTask : 'chat';
+      updateTaskPicker();
+    });
+  }
+  updateTaskPicker();
 
   function suggestionKey() {
     if (mode === 'edit' && resource) {
@@ -348,26 +424,91 @@ export function openAiAssistant(options = {}) {
       </div>`;
   }
 
+  function stepBadge(step) {
+    const labels = [];
+    if (step.truncated) labels.push('已截断');
+    const errorLabel = STEP_ERROR_LABELS[step.errorCode];
+    if (errorLabel) labels.push(errorLabel);
+    if (step.ok === false && !errorLabel) labels.push('失败');
+    return labels
+      .map((label) => `<span class="mini-badge ${label === '失败' ? 'danger' : 'warn'}">${label}</span>`)
+      .join('');
+  }
+
   function stepsHtml(message) {
     const steps = Array.isArray(message.steps) ? message.steps : [];
     if (!steps.length) return '';
     const failed = steps.filter((step) => step && step.ok === false).length;
+    const truncated = steps.filter((step) => step && step.truncated).length;
     const rows = steps
       .map((step) => {
         if (!step || !step.name) return '';
         return `<div class="ai-step ${step.ok === false ? 'failed' : ''}">
           <span class="ai-step-dot" aria-hidden="true"></span>
-          <span class="ai-step-label">${escapeHtml(step.label || step.name)}</span>
+          <span class="ai-step-label" title="${escapeHtml(step.name)}">${escapeHtml(
+            step.label || step.title || step.name
+          )}</span>
+          <span class="ai-step-badges">${stepBadge(step)}</span>
           <span class="ai-step-detail">${escapeHtml(String(step.detail || ''))}</span>
           <span class="ai-step-summary">${escapeHtml(String(step.summary || ''))}</span>
           <span class="ai-step-time">${Math.max(0, Number(step.durationMs) || 0)}ms</span>
         </div>`;
       })
       .join('');
-    return `<details class="ai-steps">
-      <summary>${icon('globe', 13)}<span>执行了 ${steps.length} 步${failed ? ` · ${failed} 步失败` : ''}</span></summary>
+    const open = failed || truncated ? ' open' : '';
+    const meta = [
+      `执行了 ${steps.length} 步`,
+      failed ? `${failed} 步失败` : '',
+      truncated ? `${truncated} 条结果截断` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return `<details class="ai-steps"${open}>
+      <summary>${icon('globe', 13)}<span>${meta}</span></summary>
       <div class="ai-steps-body">${rows}</div>
     </details>`;
+  }
+
+  function budgetHtml(message) {
+    const budget = message && message.budget;
+    if (!budget) return '';
+    const stopReason = String(budget.stopReason || '');
+    if (!stopReason || stopReason === 'done' || stopReason === 'completed' || stopReason === 'legacy_fallback') {
+      return '';
+    }
+    const task = AI_TASK_LABELS[budget.task] ? budget.task : 'chat';
+    const titleMap = {
+      rounds: `达到轮次上限（${budget.rounds || budget.maxRounds || 0}/${budget.maxRounds || 0}）`,
+      calls: `达到工具调用上限（${budget.toolCalls || budget.maxToolCalls || 0}/${budget.maxToolCalls || 0}）`,
+      tool_calls: `达到工具调用上限（${budget.toolCalls || budget.maxToolCalls || 0}/${budget.maxToolCalls || 0}）`,
+      time: `达到时间上限（${Math.round((Number(budget.elapsedMs) || 0) / 1000)}s / ${Math.round(
+        (Number(budget.budgetMs) || 0) / 1000
+      )}s）`,
+      error: '任务中止',
+    };
+    const title = titleMap[stopReason] || '任务未完成';
+    const completed = Array.isArray(budget.completed) && budget.completed.length
+      ? budget.completed
+      : [`已执行 ${Number(budget.toolCalls) || 0} 次工具调用`];
+    const unfinished = Array.isArray(budget.unfinished) && budget.unfinished.length
+      ? budget.unfinished
+      : ['受预算限制，本轮未完成全部计划'];
+    const nextSteps = Array.isArray(budget.nextSteps) && budget.nextSteps.length
+      ? budget.nextSteps
+      : [task === 'generate_source' ? '缩小生成范围后重试，或先做诊断。' : '缩小问题范围后重试，或改用「诊断」。'];
+    const list = (items) => items.map((item) => `<li>${escapeHtml(String(item))}</li>`).join('');
+    return `<div class="ai-budget" role="status">
+      <div class="ai-budget-title">${escapeHtml(title)}</div>
+      <div class="ai-budget-row"><strong>已完成</strong><ul>${list(completed)}</ul></div>
+      <div class="ai-budget-row"><strong>未完成</strong><ul>${list(unfinished)}</ul></div>
+      <div class="ai-budget-row"><strong>建议下一步</strong><ul>${list(nextSteps)}</ul></div>
+      <div class="ai-budget-actions">
+        <button type="button" class="btn small ghost" data-ai-budget-continue>继续对话</button>
+        <button type="button" class="btn small ghost" data-ai-budget-diagnose ${
+          task === 'diagnose' ? 'disabled' : ''
+        }>改用诊断</button>
+      </div>
+    </div>`;
   }
 
   function actionLabel(action) {
@@ -493,6 +634,10 @@ export function openAiAssistant(options = {}) {
     const parts = [
       `<div class="ai-msg assistant"><div class="ai-avatar">${icon('sparkles', 14)}</div><div class="ai-msg-col">`,
     ];
+    if (message.task && AI_TASK_LABELS[message.task]) {
+      parts.push(`<span class="ai-task-tag">${escapeHtml(AI_TASK_LABELS[message.task])}</span>`);
+    }
+    parts.push(budgetHtml(message));
     if (message.steps?.length) parts.push(stepsHtml(message));
     parts.push(`<div class="ai-bubble">${escapeHtml(message.reply || '')}</div>`);
     if (actions.length) {
@@ -566,6 +711,7 @@ export function openAiAssistant(options = {}) {
   function setBusy(value) {
     busy = value;
     inputEl.disabled = !aiConfigured || busy;
+    for (const button of taskButtons) button.disabled = busy;
     updateSendButton();
   }
 
@@ -589,6 +735,7 @@ export function openAiAssistant(options = {}) {
           messages: toApiMessages(history),
           currentContent: mode === 'edit' && typeof options.getContent === 'function' ? options.getContent() : undefined,
           desiredKind: mode === 'create' ? desiredKind || undefined : undefined,
+          task: showTaskPicker ? selectedTask : 'chat',
         },
         { signal: abortController.signal }
       );
@@ -601,6 +748,8 @@ export function openAiAssistant(options = {}) {
         newResource: result.newResource || null,
         actions: Array.isArray(result.actions) ? result.actions : [],
         steps: Array.isArray(result.steps) ? result.steps : [],
+        task: result.task || (showTaskPicker ? selectedTask : 'chat'),
+        budget: result.budget || null,
         model: result.model || '',
         createdAt: Date.now(),
       });
@@ -609,11 +758,16 @@ export function openAiAssistant(options = {}) {
       if (err && err.name === 'AbortError') {
         toast('已停止生成', 'info');
       } else {
+        const baseMessage = err?.message || 'AI 请求失败';
+        const timeoutHint =
+          err?.status === 504 || /timeout|超时/i.test(baseMessage)
+            ? '\n\n任务超时，已完成部分见上方时间线。可继续对话，或改用「诊断」缩小范围。'
+            : '';
         history.push({
           id: uid(),
           role: 'assistant',
           failed: true,
-          reply: err?.message || 'AI 请求失败',
+          reply: `${baseMessage}${timeoutHint}`,
           createdAt: Date.now(),
         });
         saveHistory(storageKey, history);
@@ -918,6 +1072,23 @@ export function openAiAssistant(options = {}) {
   });
 
   messagesEl.addEventListener('click', async (event) => {
+    const continueBtn = event.target.closest('[data-ai-budget-continue]');
+    if (continueBtn) {
+      inputEl.value = '基于上面的未完成项继续：';
+      inputEl.focus();
+      inputEl.style.height = 'auto';
+      inputEl.style.height = `${Math.min(inputEl.scrollHeight, 140)}px`;
+      return;
+    }
+    const diagnoseBtn = event.target.closest('[data-ai-budget-diagnose]');
+    if (diagnoseBtn) {
+      if (showTaskPicker && !busy) {
+        selectedTask = 'diagnose';
+        updateTaskPicker();
+      }
+      inputEl.focus();
+      return;
+    }
     const settingsBtn = event.target.closest('[data-go-settings]');
     if (settingsBtn) {
       close();

@@ -569,7 +569,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.30.1';
+let version = '1.31.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -912,7 +912,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.30.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.31.0' };
   }
   version = state.me.version || version;
 
@@ -7151,6 +7151,7 @@ async function renderAiPage(page) {
   const controller = mountAiAssistant(page.querySelector('.ai-page-mount'), {
     mode: 'create',
     aiConfigured: configured,
+    showTaskPicker: true,
     onHistoryChange: (count) => {
       clearBtn.disabled = count === 0;
     },

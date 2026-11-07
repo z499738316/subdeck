@@ -97,6 +97,10 @@ export function getMcpServer(id) {
 }
 
 function assertUniqueName(name, excludeId = null) {
+  // 1.31.0：内置 MCP 固定名称 subdeck，外部服务器不得占用。
+  if (String(name || '').trim().toLowerCase() === 'subdeck') {
+    throw new HttpError(400, '名称 subdeck 为内置 MCP 保留名称', { field: 'name' });
+  }
   const row = db
     .prepare('SELECT id FROM mcp_servers WHERE lower(name) = lower(?) AND id <> ?')
     .get(name, excludeId === null ? -1 : excludeId);
@@ -490,7 +494,13 @@ function buildExportEntry(row, { format, plaintext }) {
  * 生成导出片段。plaintext 必须显式 confirm=true；调用方负责 no-store
  * 响应头与“不写日志 / 审计内容”的约束。
  */
-export function exportMcpConfig({ format = 'claude', plaintext = false, confirm = false } = {}) {
+export function exportMcpConfig({
+  format = 'claude',
+  plaintext = false,
+  confirm = false,
+  builtin = null,
+  builtinOnly = false,
+} = {}) {
   const exportFormat = String(format || 'claude').toLowerCase();
   if (!MCP_EXPORT_FORMATS.includes(exportFormat)) {
     throw new HttpError(400, '导出格式只支持 claude / ccswitch', { field: 'format' });
@@ -500,9 +510,36 @@ export function exportMcpConfig({ format = 'claude', plaintext = false, confirm 
     throw new HttpError(400, '明文导出需要二次确认', { field: 'confirm' });
   }
 
-  const rows = db.prepare('SELECT * FROM mcp_servers ORDER BY id ASC').all();
+  const rows = builtinOnly
+    ? []
+    : db.prepare('SELECT * FROM mcp_servers ORDER BY id ASC').all();
   const mcpServers = {};
   const variables = [];
+  const warnings = [];
+  let builtinCount = 0;
+  // 内置 MCP 置顶；未配置 public_base_url 时省略并给出明确警告。
+  if (builtin) {
+    if (builtin.urlConfigured && builtin.url) {
+      mcpServers.subdeck = {
+        type: 'http',
+        url: builtin.url,
+        headers: { Authorization: 'Bearer ${SUBDECK_MCP_TOKEN}' },
+      };
+      variables.push({
+        name: 'SUBDECK_MCP_TOKEN',
+        serverId: 0,
+        serverName: 'subdeck',
+        key: 'Authorization',
+        kind: 'builtin',
+      });
+      builtinCount = 1;
+    } else {
+      warnings.push({
+        code: 'public_base_url_missing',
+        message: '未配置公网地址（public_base_url），已省略内置 MCP 服务器；其他服务器不受影响。',
+      });
+    }
+  }
   for (const row of rows) {
     const { entry, variables: rowVariables } = buildExportEntry(row, {
       format: exportFormat,
@@ -515,9 +552,15 @@ export function exportMcpConfig({ format = 'claude', plaintext = false, confirm 
   return {
     format: exportFormat,
     plaintext: includePlaintext,
-    serverCount: rows.length,
+    serverCount: rows.length + builtinCount,
+    builtinCount,
+    builtinIncluded: builtinCount === 1,
+    builtinOnly: Boolean(builtinOnly),
     config: { mcpServers },
     variables,
+    warnings,
+    notice:
+      '内置 MCP 的 Token 用 ${SUBDECK_MCP_TOKEN} 占位；导出内容永不包含 MCP Token 明文。',
   };
 }
 

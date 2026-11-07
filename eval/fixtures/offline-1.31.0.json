@@ -1,0 +1,187 @@
+{
+  "version": "1.31.0",
+  "fixtureHost": "https://93.184.216.34",
+  "description": "离线 fixture：只使用 93.184.216.34 占位公网 IP，评测进程内替换 fetch，不访问外网。不是真实站点验证。",
+  "cases": [
+    {
+      "id": "video-a",
+      "entryId": "video-01",
+      "kind": "video",
+      "tool": "test_tvbox_site",
+      "args": {
+        "url": "https://93.184.216.34/eval/video-a/api.php/provide/vod/",
+        "type": 0,
+        "keyword": "测试"
+      },
+      "expect": {
+        "verdict": "pass",
+        "stages": ["search", "detail", "play"]
+      }
+    },
+    {
+      "id": "video-b",
+      "entryId": "video-10",
+      "kind": "video",
+      "tool": "test_tvbox_site",
+      "args": {
+        "url": "https://93.184.216.34/eval/video-b/api.php/provide/vod/",
+        "type": 0,
+        "keyword": "测试"
+      },
+      "expect": {
+        "verdict": "pass",
+        "stages": ["search", "detail", "play"]
+      }
+    },
+    {
+      "id": "novel-a",
+      "entryId": "novel-01",
+      "kind": "novel",
+      "tool": "test_legado_book_source",
+      "args": {
+        "keyword": "测试",
+        "max_items": 2,
+        "book_source": {
+          "bookSourceUrl": "https://93.184.216.34/eval/novel-a",
+          "searchUrl": "https://93.184.216.34/eval/novel-a/search?q={{key}}",
+          "ruleSearch": {
+            "bookList": "@css:.book-item",
+            "name": "@css:.title@text",
+            "author": "@css:.author@text",
+            "bookUrl": "@css:.title@href"
+          },
+          "ruleBookInfo": {
+            "name": "@css:.book-title@text",
+            "intro": "@css:.intro@text",
+            "tocUrl": "@css:.toc@href"
+          },
+          "ruleToc": {
+            "chapterList": "@css:.chapter",
+            "chapterName": "@css:.chapter@text",
+            "chapterUrl": "@css:.chapter@href"
+          },
+          "ruleContent": {
+            "content": "@css:.content@text"
+          }
+        }
+      },
+      "expect": {
+        "verdict": "pass",
+        "stages": ["search", "detail", "toc", "content"]
+      }
+    },
+    {
+      "id": "novel-b",
+      "entryId": "novel-07",
+      "kind": "novel",
+      "tool": "test_legado_book_source",
+      "args": {
+        "keyword": "测试",
+        "max_items": 2,
+        "book_source": {
+          "bookSourceUrl": "https://93.184.216.34/eval/novel-b",
+          "searchUrl": "https://93.184.216.34/eval/novel-b/search.json?q={{key}}",
+          "ruleSearch": {
+            "bookList": "@json:data.books",
+            "name": "@json:name",
+            "author": "@json:author",
+            "bookUrl": "@json:url"
+          },
+          "ruleBookInfo": {
+            "name": "@css:.book-title@text",
+            "intro": "@css:.intro@text",
+            "tocUrl": "@css:.toc@href"
+          },
+          "ruleToc": {
+            "chapterList": "@css:.chapter",
+            "chapterName": "@css:.chapter@text",
+            "chapterUrl": "@css:.chapter@href"
+          },
+          "ruleContent": {
+            "content": "@css:.content@text"
+          }
+        }
+      },
+      "expect": {
+        "verdict": "pass",
+        "stages": ["search", "detail", "toc", "content"]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "path": "/eval/video-a/api.php/provide/vod/",
+      "query": { "ac": "list" },
+      "contentType": "application/xml; charset=utf-8",
+      "body": "<rss><list><video><id>101</id><name>Fixture 视频一</name><pic>https://93.184.216.34/eval/video-a/cover.jpg</pic></video></list></rss>"
+    },
+    {
+      "path": "/eval/video-a/api.php/provide/vod/",
+      "query": { "ac": "detail" },
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\"list\":[{\"vod_id\":101,\"vod_name\":\"Fixture 视频一\",\"vod_play_url\":\"第1集$https://93.184.216.34/eval/video-a/play.m3u8\"}]}"
+    },
+    {
+      "path": "/eval/video-a/play.m3u8",
+      "contentType": "application/vnd.apple.mpegurl",
+      "body": "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:1.0,\nhttps://93.184.216.34/eval/video-a/seg-1.ts\n#EXT-X-ENDLIST\n"
+    },
+    {
+      "path": "/eval/video-b/api.php/provide/vod/",
+      "query": { "ac": "list" },
+      "contentType": "application/xml; charset=utf-8",
+      "body": "<rss><list><video><id>202</id><name>Fixture 视频二</name><pic>https://93.184.216.34/eval/video-b/cover.jpg</pic></video></list></rss>"
+    },
+    {
+      "path": "/eval/video-b/api.php/provide/vod/",
+      "query": { "ac": "detail" },
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\"list\":[{\"vod_id\":202,\"vod_name\":\"Fixture 视频二\",\"vod_play_url\":\"第1集$https://93.184.216.34/eval/video-b/play.m3u8\"}]}"
+    },
+    {
+      "path": "/eval/video-b/play.m3u8",
+      "contentType": "application/vnd.apple.mpegurl",
+      "body": "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:1.0,\nhttps://93.184.216.34/eval/video-b/seg-1.ts\n#EXT-X-ENDLIST\n"
+    },
+    {
+      "path": "/eval/novel-a/search",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<ul><li class='book-item'><a class='title' href='https://93.184.216.34/eval/novel-a/book/1'>Fixture 小说一</a><span class='author'>作者一</span></li></ul>"
+    },
+    {
+      "path": "/eval/novel-a/book/1",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<h1 class='book-title'>Fixture 小说一</h1><div class='intro'>简介一</div><a class='toc' href='https://93.184.216.34/eval/novel-a/toc'>目录</a>"
+    },
+    {
+      "path": "/eval/novel-a/toc",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<a class='chapter' href='https://93.184.216.34/eval/novel-a/chapter/1'>第一章</a><a class='chapter' href='https://93.184.216.34/eval/novel-a/chapter/2'>第二章</a><a class='chapter' href='https://93.184.216.34/eval/novel-a/chapter/3'>第三章</a>"
+    },
+    {
+      "path": "/eval/novel-a/chapter/1",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<div class='content'>Fixture 小说一正文内容</div>"
+    },
+    {
+      "path": "/eval/novel-b/search.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\"data\":{\"books\":[{\"name\":\"Fixture 小说二\",\"author\":\"作者二\",\"url\":\"https://93.184.216.34/eval/novel-b/book/2\"}]}}"
+    },
+    {
+      "path": "/eval/novel-b/book/2",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<h1 class='book-title'>Fixture 小说二</h1><div class='intro'>简介二</div><a class='toc' href='https://93.184.216.34/eval/novel-b/toc'>目录</a>"
+    },
+    {
+      "path": "/eval/novel-b/toc",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<a class='chapter' href='https://93.184.216.34/eval/novel-b/chapter/1'>第一章</a><a class='chapter' href='https://93.184.216.34/eval/novel-b/chapter/2'>第二章</a>"
+    },
+    {
+      "path": "/eval/novel-b/chapter/1",
+      "contentType": "text/html; charset=utf-8",
+      "body": "<div class='content'>Fixture 小说二正文内容</div>"
+    }
+  ]
+}

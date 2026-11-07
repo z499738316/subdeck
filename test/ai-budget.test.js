@@ -137,9 +137,19 @@ test('未配置预算：不检查、不告警，计数仍按聚合/模型两级�
     usage: usage({ inputTokens: 11, outputTokens: 22 }),
   });
 
-  const dayAggregate = counter('aggregate', aggregate.id, 'day', new Date().toISOString().slice(0, 10));
+  const dayAggregate = counter(
+    'aggregate',
+    aggregate.id,
+    'day',
+    getBudgetUsage('aggregate', aggregate.id, 'day').periodKey
+  );
   assert.ok(dayAggregate);
-  const dayModel = counter('model', model.id, 'day', new Date().toISOString().slice(0, 10));
+  const dayModel = counter(
+    'model',
+    model.id,
+    'day',
+    getBudgetUsage('model', model.id, 'day').periodKey
+  );
   assert.equal(Number(dayModel.tokens_in), 11);
   assert.equal(Number(dayModel.tokens_out), 22);
   assert.equal(Number(dayModel.requests), 1);

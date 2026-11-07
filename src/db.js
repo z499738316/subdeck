@@ -536,6 +536,52 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(enabled);
 
   /*
+   * 1.31.0 内置 MCP（只增表，不改旧表）：
+   * - mcp_profiles / mcp_profile_tools：Profile 与每档允许的工具；
+   * - mcp_tool_prefs：工具级开关（分类开关由工具开关推导，三态展示）；
+   * - mcp_tokens：只存 SHA-256 哈希与前缀，明文只在创建/轮换时返回一次。
+   */
+  CREATE TABLE IF NOT EXISTS mcp_profiles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    key         TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    readonly    INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_profile_tools (
+    profile_key TEXT NOT NULL,
+    tool_name   TEXT NOT NULL,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (profile_key, tool_name)
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_tool_prefs (
+    tool_name  TEXT PRIMARY KEY,
+    enabled    INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    prefix       TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    profile      TEXT NOT NULL,
+    scope        TEXT NOT NULL DEFAULT 'read',
+    rate_limit   INTEGER NOT NULL DEFAULT 60,
+    expires_at   TEXT,
+    revoked_at   TEXT,
+    last_used_at TEXT,
+    created_at   TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_mcp_tokens_hash ON mcp_tokens(token_hash);
+
+
+  /*
    * D11 家庭服务入口与只读状态页。URL 整体加密进 url_cipher，url_host
    * 只保存 host（含端口）供列表展示；公开页不读取该表之外的地址字段。
    * 最近状态从 family_service_checks 派生，不在服务表冗余。

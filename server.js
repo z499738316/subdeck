@@ -140,6 +140,31 @@ import {
   updateMcpServer,
 } from './src/mcp.js';
 import {
+  authenticateMcpRequest,
+  broadcastMcpToolsChanged,
+  builtinMcpServerItem,
+  closeMcpStreamsForToken,
+  consumeMcpRateLimit,
+  createMcpToken,
+  ensureMcpProfiles,
+  getMcpBuiltinEnabled,
+  getMcpTokenSummary,
+  getMcpToolConfigForClient,
+  getEffectiveTools,
+  listMcpProfiles,
+  listMcpTokens,
+  MCP_PROTOCOL_VERSION,
+  MCP_SERVER_VERSION,
+  processMcpMessage,
+  registerMcpStream,
+  resetMcpToolPrefs,
+  revokeMcpToken,
+  rotateMcpToken,
+  setMcpBuiltinEnabled,
+  unregisterMcpStream,
+  updateMcpToolPrefs,
+} from './src/mcp-server.js';
+import {
   checkAllFamilyServices,
   checkFamilyService,
   clearFamilyStatusPageToken,
@@ -324,7 +349,7 @@ import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
 
-const VERSION = '1.30.1';
+const VERSION = '1.31.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -1344,12 +1369,13 @@ async function handleAiChat(req, res) {
     resource,
     content: currentContent,
     desiredKind: body.desiredKind,
+    task: body.task,
   });
   audit(req, 'ai.chat', {
     targetType: resource ? 'resource' : 'settings',
     targetId: resource?.id ?? null,
     targetName: resource?.name || 'AI 助手',
-    detail: { desiredKind: body.desiredKind || '' },
+    detail: { desiredKind: body.desiredKind || '', task: result.budget?.task || body.task || 'chat' },
   });
   sendJson(res, 200, result);
 }
@@ -2507,10 +2533,22 @@ function parseMcpId(raw) {
 }
 
 async function handleListMcpServers(req, res) {
-  sendJson(res, 200, { items: listMcpServers() });
+  const external = listMcpServers();
+  const builtin = builtinMcpServerItem();
+  sendJson(res, 200, {
+    items: [builtin, ...external],
+    builtin,
+    builtinCount: 1,
+    serverCount: external.length + 1,
+  });
 }
 
 async function handleGetMcpServer(req, res, { params }) {
+  const rawId = Number(params[0]);
+  if (rawId === 0) {
+    sendJson(res, 200, { server: builtinMcpServerItem() });
+    return;
+  }
   const id = parseMcpId(params[0]);
   const server = getMcpServer(id);
   if (!server) throw new HttpError(404, 'MCP 服务器不存在');
@@ -2530,6 +2568,25 @@ async function handleCreateMcpServer(req, res) {
 }
 
 async function handleUpdateMcpServer(req, res, { params }) {
+  const rawId = Number(params[0]);
+  if (rawId === 0) {
+    const body = await readJson(req);
+    const keys = Object.keys(body || {});
+    if (!keys.length || keys.some((key) => key !== 'enabled')) {
+      throw new HttpError(400, '内置 MCP 只允许修改 enabled');
+    }
+    const enabled = Boolean(body.enabled);
+    setMcpBuiltinEnabled(enabled);
+    recordAuditLog({
+      action: 'mcp.builtin_toggle',
+      targetType: 'mcp',
+      targetId: 0,
+      targetName: 'subdeck',
+      detail: { enabled },
+    });
+    sendJson(res, 200, { server: builtinMcpServerItem() });
+    return;
+  }
   const id = parseMcpId(params[0]);
   const body = await readJson(req);
   const server = updateMcpServer(id, body);
@@ -2549,6 +2606,8 @@ async function handleUpdateMcpServer(req, res, { params }) {
 }
 
 async function handleDeleteMcpServer(req, res, { params }) {
+  const rawId = Number(params[0]);
+  if (rawId === 0) throw new HttpError(400, '内置 MCP 不能删除');
   const id = parseMcpId(params[0]);
   const existing = getMcpServer(id);
   if (!existing) throw new HttpError(404, 'MCP 服务器不存在');
@@ -2575,10 +2634,13 @@ async function handleCheckMcpServer(req, res, { params }) {
 }
 
 async function handleExportMcpConfig(req, res, { query }) {
+  const builtin = builtinMcpServerItem();
   const result = exportMcpConfig({
     format: query?.get('format') || 'claude',
     plaintext: queryFlag(query, 'plaintext'),
     confirm: queryFlag(query, 'confirm'),
+    builtinOnly: queryFlag(query, 'builtinOnly'),
+    builtin,
   });
   // 明文导出不落缓存、不进日志；sendJson 默认已是 no-store。
   audit(req, 'mcp.export', {
@@ -2587,9 +2649,135 @@ async function handleExportMcpConfig(req, res, { query }) {
       format: result.format,
       plaintext: result.plaintext,
       servers: result.serverCount,
+      builtinCount: result.builtinCount,
     },
   });
   sendJson(res, 200, result, result.plaintext ? { Pragma: 'no-cache', Expires: '0' } : {});
+}
+
+/* ---------------------- 1.31.0 内置 MCP 工具与 Token ---------------------- */
+
+async function handleGetMcpTools(req, res) {
+  sendJson(res, 200, getMcpToolConfigForClient());
+}
+
+async function handleUpdateMcpTools(req, res) {
+  const body = await readJson(req);
+  const result = updateMcpToolPrefs(body);
+  const sent = broadcastMcpToolsChanged();
+  result.listChangedSent = sent > 0;
+  audit(req, 'mcp.tools_update', {
+    targetType: 'mcp',
+    targetId: 0,
+    targetName: 'subdeck',
+    detail: {
+      changed: result.changed,
+      categories: result.categories,
+      tools: result.tools,
+      affectedTokens: result.affectedTokens,
+      version: result.version,
+      listChangedSent: result.listChangedSent,
+    },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleResetMcpTools(req, res) {
+  const result = resetMcpToolPrefs();
+  const sent = broadcastMcpToolsChanged();
+  result.listChangedSent = sent > 0;
+  audit(req, 'mcp.tools_update', {
+    targetType: 'mcp',
+    targetId: 0,
+    targetName: 'subdeck',
+    detail: { reset: true, version: result.version, listChangedSent: result.listChangedSent },
+  });
+  sendJson(res, 200, { ...result, config: getMcpToolConfigForClient() });
+}
+
+async function handleListMcpProfiles(req, res) {
+  sendJson(res, 200, { profiles: listMcpProfiles() });
+}
+
+async function handleListMcpTokens(req, res) {
+  const items = listMcpTokens();
+  sendJson(res, 200, { items, summary: getMcpTokenSummary(items), profiles: listMcpProfiles() });
+}
+
+async function handleCreateMcpToken(req, res) {
+  const body = await readJson(req);
+  const result = createMcpToken(body);
+  audit(req, 'mcp.token_create', {
+    targetType: 'mcp_token',
+    targetId: result.item.id,
+    targetName: result.item.name,
+    detail: {
+      profile: result.item.profile,
+      scope: result.item.scope,
+      prefix: result.item.prefix,
+      expiresAt: result.item.expiresAt,
+    },
+  });
+  // 明文只在本次响应出现一次，不写入审计/日志。
+  sendJson(res, 201, result);
+}
+
+async function handleRotateMcpToken(req, res, { params }) {
+  const result = rotateMcpToken(Number(params[0]));
+  audit(req, 'mcp.token_rotate', {
+    targetType: 'mcp_token',
+    targetId: result.item.id,
+    targetName: result.item.name,
+    detail: { oldPrefix: result.previousPrefix, prefix: result.item.prefix },
+  });
+  sendJson(res, 200, result);
+}
+
+async function handleRevokeMcpToken(req, res, { params }) {
+  const item = revokeMcpToken(Number(params[0]));
+  audit(req, 'mcp.token_revoke', {
+    targetType: 'mcp_token',
+    targetId: item.id,
+    targetName: item.name,
+    detail: { prefix: item.prefix, status: item.status },
+  });
+  sendJson(res, 200, { item });
+}
+
+function toolPreviewPayload(profile) {
+  const tools = getEffectiveTools({ profile });
+  return {
+    profile,
+    scope: 'read',
+    count: tools.length,
+    toolCount: tools.length,
+    tools: tools.map((tool) => ({
+      name: tool.name,
+      title: tool.title,
+      label: tool.title,
+      category: tool.category,
+      permission: 'read',
+      risk: tool.risk,
+    })),
+    notice: '实际可见工具 = 全局分类开 AND 全局工具开 AND Profile 允许 AND Scope 允许 AND 依赖可用。',
+  };
+}
+
+async function handleMcpPreview(req, res, { query }) {
+  const profile = String(query?.get('profile') || 'readonly');
+  const profiles = new Set(listMcpProfiles().map((item) => item.key));
+  if (!profiles.has(profile)) throw new HttpError(400, '未知 Profile');
+  sendJson(res, 200, toolPreviewPayload(profile));
+}
+
+async function handleMcpTokenTools(req, res, { params }) {
+  const id = Number(params[0]);
+  const token = listMcpTokens().find((item) => item.id === id);
+  if (!token) throw new HttpError(404, 'Token 不存在');
+  sendJson(res, 200, {
+    ...toolPreviewPayload(token.profile),
+    token: { id: token.id, name: token.name, prefix: token.prefix },
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -2997,6 +3185,38 @@ const apiRoutes = [
     auth: true,
     handler: handleCheckMcpServer,
   },
+  { method: 'GET', path: '/api/mcp/tools', auth: true, handler: handleGetMcpTools },
+  { method: 'PUT', path: '/api/mcp/tools', auth: true, handler: handleUpdateMcpTools },
+  { method: 'POST', path: '/api/mcp/tools/reset', auth: true, handler: handleResetMcpTools },
+  { method: 'GET', path: '/api/mcp/profiles', auth: true, handler: handleListMcpProfiles },
+  { method: 'GET', path: '/api/mcp/tokens', auth: true, handler: handleListMcpTokens },
+  { method: 'POST', path: '/api/mcp/tokens', auth: true, handler: handleCreateMcpToken },
+  { method: 'GET', path: '/api/mcp/tokens/preview', auth: true, handler: handleMcpPreview },
+  {
+    method: 'GET',
+    path: /^\/api\/mcp\/tokens\/(\d+)\/tools$/,
+    auth: true,
+    handler: handleMcpTokenTools,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/mcp\/tokens\/(\d+)\/rotate$/,
+    auth: true,
+    handler: handleRotateMcpToken,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/mcp\/tokens\/(\d+)\/revoke$/,
+    auth: true,
+    handler: handleRevokeMcpToken,
+  },
+  {
+    method: 'DELETE',
+    path: /^\/api\/mcp\/tokens\/(\d+)$/,
+    auth: true,
+    handler: handleRevokeMcpToken,
+  },
+  { method: 'GET', path: '/api/mcp/preview', auth: true, handler: handleMcpPreview },
   { method: 'GET', path: '/api/family/services', auth: true, handler: handleListFamilyServices },
   { method: 'POST', path: '/api/family/services', auth: true, handler: handleCreateFamilyService },
   { method: 'GET', path: '/api/family/status', auth: true, handler: handleFamilyStatus },
@@ -4627,6 +4847,132 @@ function serveStatic(req, res, pathname) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 内置 MCP 端点：JSON-RPC over HTTP + SSE                             */
+/* ------------------------------------------------------------------ */
+
+const MCP_BODY_LIMIT = 1024 * 1024;
+
+function sendMcpJson(res, status, payload, headers = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    ...headers,
+  });
+  res.end(body);
+}
+
+function mcpRpcError(code, message, data) {
+  const error = { code, message };
+  if (data !== undefined) error.data = data;
+  return { jsonrpc: '2.0', error };
+}
+
+async function handleMcpEndpoint(req, res) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.writeHead(405, { Allow: 'GET, POST', 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  const auth = authenticateMcpRequest(req);
+  if (!auth.ok) {
+    recordAuditLog({
+      action: 'mcp.denied',
+      targetType: 'mcp',
+      targetId: 0,
+      targetName: 'subdeck',
+      detail: { reason: 'unauthorized', method: req.method },
+      username: 'mcp:unknown',
+      ip: clientIp(req),
+      userAgent: req.headers['user-agent'] || '',
+    });
+    sendMcpJson(res, 401, mcpRpcError(-32001, 'Unauthorized', { error_code: 'unauthorized' }), {
+      'WWW-Authenticate': 'Bearer',
+    });
+    return;
+  }
+
+  if (!getMcpBuiltinEnabled()) {
+    sendMcpJson(res, 403, mcpRpcError(-32003, 'Server disabled', { error_code: 'server_disabled' }));
+    return;
+  }
+
+  const token = auth.token;
+  const ip = clientIp(req);
+
+  if (req.method === 'GET') {
+    // SSE：只用于 notifications/tools/list_changed 与断线重连提示。
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write('event: endpoint\ndata: /mcp\n\n');
+    registerMcpStream(token.id, res);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': keep-alive\n\n');
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 25000);
+    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      unregisterMcpStream(token.id, res);
+    });
+    return;
+  }
+
+  const contentType = String(req.headers['content-type'] || '');
+  if (!/^application\/json\b/i.test(contentType)) {
+    sendMcpJson(res, 415, mcpRpcError(-32700, 'Unsupported Media Type', { error_code: 'invalid_arguments' }));
+    return;
+  }
+
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared > MCP_BODY_LIMIT) {
+    sendMcpJson(res, 413, mcpRpcError(-32600, 'Payload Too Large'));
+    return;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MCP_BODY_LIMIT) {
+      sendMcpJson(res, 413, mcpRpcError(-32600, 'Payload Too Large'));
+      return;
+    }
+    chunks.push(chunk);
+  }
+  let message;
+  try {
+    message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    sendMcpJson(res, 200, mcpRpcError(-32700, 'Parse error', { error_code: 'invalid_arguments' }));
+    return;
+  }
+
+  const payload = await processMcpMessage(message, {
+    token,
+    ip,
+    userAgent: req.headers['user-agent'] || '',
+  });
+  if (payload === null) {
+    res.writeHead(202, { 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+  const { _httpStatus, _retryAfter, ...clean } = payload;
+  const headers = {};
+  if (_httpStatus === 429) headers['Retry-After'] = String(_retryAfter || 60);
+  sendMcpJson(res, _httpStatus || 200, clean, headers);
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP 入口                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -4686,6 +5032,12 @@ async function handleRequest(req, res) {
       if (await handleAiGateway(req, res, pathname, url.searchParams)) return;
     }
 
+    // 2.5 内置 MCP：只接受 Bearer Token，不复用登录 Cookie / 查询参数。
+    if (pathname === '/mcp') {
+      await handleMcpEndpoint(req, res);
+      return;
+    }
+
     // 3. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (await handlePublic(req, res, pathname, url.searchParams)) return;
@@ -4724,6 +5076,8 @@ const server = http.createServer(handleRequest);
 
 async function main() {
   await ensureAdminPassword((line) => console.log(line));
+  // 1.31.0：幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
+  ensureMcpProfiles();
 
   // 解析 TRUST_PROXY 中的主机名（如 iStoreOS.lan），并定期刷新以跟随地址变化。
   // 解析失败不会中断启动，只是暂不信任该主机名指向的地址。

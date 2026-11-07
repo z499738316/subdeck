@@ -4,7 +4,7 @@
 
 ## 产品是什么
 
-Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理规则、Legado 书源规则、TVBox 源、书源合集、代理订阅和 AI 模型，保存后发布为固定公开链接；内置 Sub-Store 订阅转换和 Anthropic / OpenAI 多协议 AI 网关。当前版本以 `package.json` 为准（2026-11-07 为 **1.30.1**）。
+Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理规则、Legado 书源规则、TVBox 源、书源合集、代理订阅和 AI 模型，保存后发布为固定公开链接；内置 Sub-Store 订阅转换和 Anthropic / OpenAI 多协议 AI 网关。当前版本以 `package.json` 为准（2026-11-08 为 **1.31.0**）。
 
 - 生产站点：`https://subdeck.gow.cc/`
 - 部署形态：单 Docker 镜像、单容器、端口 `8787`

@@ -553,7 +553,13 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
 
   const list = await api('/api/mcp/servers');
   assert.equal(list.response.status, 200, list.text);
-  assert.equal(list.json.items.length, 4);
+  // 1.31.0：内置虚拟服务 id=0 置顶，外部 4 个紧随其后。
+  assert.equal(list.json.items.length, 5);
+  assert.equal(list.json.items[0].id, 0);
+  assert.equal(list.json.items[0].builtin, true);
+  assert.equal(list.json.items[0].name, 'subdeck');
+  assert.equal(list.json.builtinCount, 1);
+  assert.equal(list.json.items.filter((item) => item.id > 0).length, 4);
   assert.ok(!list.text.includes('secret'));
   assert.ok(!list.text.includes('npx'));
 

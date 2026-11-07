@@ -104,11 +104,13 @@ test('工具声明包含完整能力且名称唯一', () => {
     names.sort(),
     [
       'analyze_mihomo_rules',
+      'fetch_raw',
       'fetch_url',
       'get_aggregate',
       'get_app_help',
       'get_recent_issues',
       'get_tvbox_resource',
+      'inspect_page_structure',
       'inspect_site',
       'inspect_tvbox_resource',
       'list_aggregates',
@@ -120,8 +122,13 @@ test('工具声明包含完整能力且名称唯一', () => {
       'propose_merge_tvbox_sites',
       'propose_remove_tvbox_sites',
       'propose_update_resource',
+      'read_resource_content',
       'test_ai_model',
+      'test_legado_book_source',
+      'test_tvbox_site',
+      'validate_resource',
       'validate_tvbox_config',
+      'web_search',
     ].sort()
   );
   for (const tool of AI_TOOL_SPECS) {

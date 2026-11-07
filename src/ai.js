@@ -1,4 +1,5 @@
 import { readAiConfig } from './settings.js';
+import { getSetting } from './db.js';
 import { HttpError } from './errors.js';
 import {
   KINDS,
@@ -21,11 +22,85 @@ import {
 
 const MAX_HISTORY = 24;
 const MAX_MESSAGE_CHARS = 12000;
-const AGENT_MAX_ROUNDS = 6;
-const AGENT_MAX_TOOL_CALLS = 12;
-const AGENT_BUDGET_MS = 170_000;
 const AGENT_REQUEST_TIMEOUT_MS = 120_000;
-const TOOL_RESULT_MAX_CHARS = 12000;
+
+/**
+ * 任务型循环预算（1.31.0）。轮次/工具调用次数按任务固定；时间预算默认受
+ * 同步请求安全上限 180s 约束，只有部署确认代理/前端超时 ≥300s 后才放开。
+ */
+export const AI_TASK_KEYS = ['chat', 'diagnose', 'generate_source'];
+export const AI_TASK_LABELS = {
+  chat: '对话',
+  diagnose: '诊断',
+  generate_source: '生成配置',
+};
+export const AI_SYNC_BUDGET_CAP_MS = 180_000;
+export const AI_PROXY_TIMEOUT_CONFIRMED_KEY = 'ai_proxy_timeout_confirmed';
+
+export const AI_TASK_BUDGETS = Object.freeze({
+  chat: Object.freeze({ maxRounds: 6, maxToolCalls: 12, budgetMs: 170_000, toolResultChars: 12_000 }),
+  diagnose: Object.freeze({ maxRounds: 10, maxToolCalls: 20, budgetMs: 240_000, toolResultChars: 20_000 }),
+  generate_source: Object.freeze({ maxRounds: 16, maxToolCalls: 30, budgetMs: 300_000, toolResultChars: 32_000 }),
+});
+
+export function isProxyTimeoutConfirmed() {
+  const raw = process.env.SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED ?? getSetting(AI_PROXY_TIMEOUT_CONFIRMED_KEY, '0');
+  return String(raw || '').trim().toLowerCase() === '1' || String(raw || '').trim().toLowerCase() === 'true';
+}
+
+export function normalizeAiTask(task) {
+  if (task === undefined || task === null || task === '') return 'chat';
+  const value = String(task).trim();
+  if (!AI_TASK_KEYS.includes(value)) {
+    throw new HttpError(400, `不支持的任务类型：${value}（可选 chat / diagnose / generate_source）`);
+  }
+  return value;
+}
+
+export function getAiTaskBudget(task) {
+  const key = normalizeAiTask(task);
+  const def = AI_TASK_BUDGETS[key];
+  const confirmed = isProxyTimeoutConfirmed();
+  // 仅 300s 任务需要部署确认代理超时；240s 诊断预算按 AC-34 保留。
+  const budgetMs =
+    def.budgetMs > 240_000 && !confirmed ? AI_SYNC_BUDGET_CAP_MS : def.budgetMs;
+  return {
+    task: key,
+    label: AI_TASK_LABELS[key],
+    maxRounds: def.maxRounds,
+    maxToolCalls: def.maxToolCalls,
+    budgetMs,
+    declaredBudgetMs: def.budgetMs,
+    toolResultChars: def.toolResultChars,
+    capped: budgetMs < def.budgetMs,
+    longTaskConfirmed: confirmed,
+  };
+}
+
+function toolResultLimit(budget, toolName) {
+  const limit = budget.toolResultChars;
+  return toolName === 'fetch_raw' ? Math.max(limit, 64_000) : limit;
+}
+
+const BUDGET_STOP_TEXT = {
+  rounds: '模型轮次已达上限',
+  tool_calls: '工具调用次数已达上限',
+  time: '任务时间预算已达上限',
+  error: '模型请求失败',
+};
+
+function composeBudgetNotice(reply, budget) {
+  if (!['rounds', 'tool_calls', 'time', 'error'].includes(budget.stopReason)) return reply;
+  const reason = BUDGET_STOP_TEXT[budget.stopReason] || '预算已达上限';
+  const done = String(reply || '').trim() || '已整理当前工具调用得到的结果。';
+  const suggestion =
+    budget.task === 'generate_source'
+      ? '缩小生成范围（例如一次只处理一个源或少量条目）后重试，或先让助手完成诊断再生成。'
+      : '缩小问题范围、补充目标资源/站点后重试，或先执行只读诊断再继续。';
+  return `已完成：${done}\n未完成：${reason}（${budget.maxRounds} 轮 / ${budget.maxToolCalls} 次调用 / ${Math.round(
+    budget.budgetMs / 1000
+  )}s），本轮未完成全部计划。\n建议下一步：${suggestion}`;
+}
 
 /* 旧版单次 JSON 协议，保留给不支持 tools 的上游模型。 */
 const LEGACY_SYSTEM_PROMPT = `你是 Sub-Deck 的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置、Legado 书源以及通用配置文件。
@@ -162,6 +237,27 @@ const AGENT_SYSTEM_PROMPT = `你是 Sub-Deck 的内置 agent，用中文帮助�
 - 体检、审计、日志类结果用短列表或表格；不要粘贴大段原始响应。
 - 提案提交后，用一两句话说明改了什么、验证结果如何、还需要用户确认什么。`;
 
+const TASK_PLAYBOOKS = {
+  chat: `## 任务模式：对话（chat）
+- 预算 6 轮 / 12 次工具调用；优先用最少工具回答，避免为同一信息重复抓取。
+- 只是咨询时直接回答，不要生成提案；需要写入时遵循下方提案规则。
+- 接近预算上限时先给出阶段性结论，不要开始新的长链路探测。`,
+  diagnose: `## 任务模式：诊断（diagnose）
+- 预算 10 轮 / 20 次工具调用；按“现象 → 只读证据 → 根因 → 建议”组织结论。
+- 优先只读工具：read_resource_content、validate_resource、inspect_page_structure、test_tvbox_site、test_legado_book_source、get_recent_issues。
+- 单次失败不能直接判定永久失效；说明这是本次探测时刻的结果，并给出可复现依据（状态码/错误码/耗时）。
+- 诊断模式下默认不生成写提案；用户明确要求修复时再生成。`,
+  generate_source: `## 任务模式：生成配置（generate_source）
+- 预算 16 轮 / 30 次工具调用；允许较多探测，但每次探测前先说明目标，避免盲目猜测接口。
+- 推荐流程：读取现有资源 → 抓取/探测候选接口 → 结构化提取 → validate_resource 自检 → 生成提案。
+- 内容较长时分批处理，单次只聚焦一个站点/书源；不要一次性生成大量未经校验的条目。
+- 达到轮次或调用上限时，必须明确列出已生成的片段、未完成的条目和下一步建议，不能把半成品当成完整配置。`,
+};
+
+function buildTaskSection(task) {
+  return TASK_PLAYBOOKS[task] || TASK_PLAYBOOKS.chat;
+}
+
 function chatEndpoint(baseUrl) {
   const base = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (/\/chat\/completions$/i.test(base)) return base;
@@ -288,8 +384,9 @@ function summarizeUsage(usage) {
   return usage;
 }
 
-export function buildSystemPrompt({ resource, content, desiredKind, agent = true }) {
+export function buildSystemPrompt({ resource, content, desiredKind, agent = true, task = 'chat' }) {
   const parts = [agent ? AGENT_SYSTEM_PROMPT : LEGACY_SYSTEM_PROMPT];
+  if (agent) parts.push(buildTaskSection(task));
   if (!resource) {
     const kindHint = KINDS.includes(desiredKind)
       ? `用户希望新建的资源类型是 ${desiredKind}（${KIND_INFO[desiredKind].label}）。`
@@ -421,15 +518,43 @@ function toLegacyResult(parsed, raw, { resource, usage, model, steps = [] }) {
   return result;
 }
 
-async function runLegacyAiChat({ cleanMessages, resource, content, desiredKind, steps = [] }) {
-  const system = buildSystemPrompt({ resource, content, desiredKind, agent: false });
+async function runLegacyAiChat({ cleanMessages, resource, content, desiredKind, steps = [], task = 'chat', budget }) {
+  const startedAt = Date.now();
+  const system = buildSystemPrompt({ resource, content, desiredKind, agent: false, task });
   const { content: raw, usage, model } = await callChatCompletions({
     messages: [{ role: 'system', content: system }, ...cleanMessages],
   });
-  return toLegacyResult(extractJson(raw), raw, { resource, usage, model, steps });
+  const result = toLegacyResult(extractJson(raw), raw, { resource, usage, model, steps });
+  if (budget) {
+    result.budget = makeBudgetInfo(budget, {
+      rounds: 1,
+      toolCalls: 0,
+      elapsedMs: Date.now() - startedAt,
+      stopReason: 'legacy_fallback',
+    });
+  }
+  return result;
 }
 
-function finalizeAgentResult({ finalText, ctx, resource, usage, model, steps }) {
+function makeBudgetInfo(budget, { rounds = 0, toolCalls = 0, elapsedMs = 0, stopReason = 'completed' } = {}) {
+  return {
+    task: budget.task,
+    label: budget.label,
+    maxRounds: budget.maxRounds,
+    maxToolCalls: budget.maxToolCalls,
+    budgetMs: budget.budgetMs,
+    declaredBudgetMs: budget.declaredBudgetMs,
+    toolResultChars: budget.toolResultChars,
+    capped: budget.capped,
+    longTaskConfirmed: budget.longTaskConfirmed,
+    rounds,
+    toolCalls,
+    elapsedMs,
+    stopReason,
+  };
+}
+
+function finalizeAgentResult({ finalText, ctx, resource, usage, model, steps, budget }) {
   const raw = String(finalText || '').trim();
   const parsed = extractJson(raw);
   const legacy = parsed && ('reply' in parsed || 'proposal' in parsed || 'new_resource' in parsed);
@@ -442,6 +567,7 @@ function finalizeAgentResult({ finalText, ctx, resource, usage, model, steps }) 
       ? `已生成 ${actions.length} 个提案，请确认后再写入。`
       : '已完成检查，没有需要写入的改动。';
   }
+  if (budget) reply = composeBudgetNotice(reply, budget);
 
   const result = {
     reply,
@@ -452,6 +578,7 @@ function finalizeAgentResult({ finalText, ctx, resource, usage, model, steps }) 
     model,
     usage: summarizeUsage(usage),
   };
+  if (budget) result.budget = budget;
 
   const updateAction = actions.find(
     (action) => action.type === 'update' && resource && action.resourceId === resource.id
@@ -500,27 +627,32 @@ async function requestFinalAnswer(conversation, deadline) {
   }
 }
 
-export async function runAiChat({ messages, resource, content, desiredKind }) {
+export async function runAiChat({ messages, resource, content, desiredKind, task }) {
   const cleanMessages = sanitizeMessages(messages);
   if (!cleanMessages.length) {
     throw new HttpError(400, '消息不能为空');
   }
 
+  const taskKey = normalizeAiTask(task);
+  const budget = getAiTaskBudget(taskKey);
+  const startedAt = Date.now();
   const ctx = createAiToolContext({ resource, content });
-  const system = buildSystemPrompt({ resource, content, desiredKind, agent: true });
+  const system = buildSystemPrompt({ resource, content, desiredKind, agent: true, task: taskKey });
   const conversation = [{ role: 'system', content: system }, ...cleanMessages];
-  const deadline = Date.now() + AGENT_BUDGET_MS;
+  const deadline = startedAt + budget.budgetMs;
   const steps = [];
   let usage = null;
   let model = '';
   let finalText = '';
   let usedTools = false;
-  let toolsExhausted = false;
+  let roundsUsed = 0;
+  let stopReason = '';
 
-  for (let round = 0; round < AGENT_MAX_ROUNDS; round += 1) {
+  for (let round = 0; round < budget.maxRounds; round += 1) {
+    roundsUsed = round + 1;
     const remaining = deadline - Date.now();
     if (remaining < 5000) {
-      toolsExhausted = true;
+      stopReason = 'time';
       break;
     }
 
@@ -534,7 +666,15 @@ export async function runAiChat({ messages, resource, content, desiredKind }) {
       });
     } catch (err) {
       if (!usedTools && round === 0 && isToolsUnsupported(err)) {
-        return runLegacyAiChat({ cleanMessages, resource, content, desiredKind, steps });
+        return runLegacyAiChat({
+          cleanMessages,
+          resource,
+          content,
+          desiredKind,
+          steps,
+          task: taskKey,
+          budget,
+        });
       }
       if (usedTools) {
         // 工具已经执行过，尽量保留提案；模型总结失败不应让整轮结果丢失。
@@ -542,6 +682,7 @@ export async function runAiChat({ messages, resource, content, desiredKind }) {
         finalText =
           fallback ||
           `工具已经执行，但生成最终说明时模型请求失败：${err.message}。已生成的提案仍可在下方确认。`;
+        stopReason = 'error';
         break;
       }
       throw err;
@@ -553,6 +694,7 @@ export async function runAiChat({ messages, resource, content, desiredKind }) {
     const calls = response.toolCalls || [];
     if (!calls.length) {
       finalText = response.content;
+      if (!stopReason) stopReason = 'completed';
       break;
     }
 
@@ -568,22 +710,28 @@ export async function runAiChat({ messages, resource, content, desiredKind }) {
     });
 
     for (const call of calls) {
-      if (ctx.toolCalls >= AGENT_MAX_TOOL_CALLS) {
+      if (ctx.toolCalls >= budget.maxToolCalls) {
         conversation.push({
           role: 'tool',
           tool_call_id: call.id,
-          content: JSON.stringify({ ok: false, error: '工具调用次数已达上限，请直接总结现有结果' }),
+          content: JSON.stringify({ ok: false, error_code: 'tool_budget_exhausted', error: '工具调用次数已达上限，请直接总结现有结果' }),
         });
-        toolsExhausted = true;
+        if (!stopReason) stopReason = 'tool_calls';
         continue;
       }
 
       const started = Date.now();
-      const result = await executeAiTool(call.name, call.arguments, ctx);
+      let result;
+      try {
+        result = await executeAiTool(call.name, call.arguments, ctx);
+      } catch (err) {
+        result = { ok: false, error_code: 'tool_failed', error: err.message };
+      }
       let resultText = JSON.stringify(result);
-      const truncated = resultText.length > TOOL_RESULT_MAX_CHARS;
+      const limit = toolResultLimit(budget, call.name);
+      const truncated = resultText.length > limit;
       if (truncated) {
-        resultText = `${resultText.slice(0, TOOL_RESULT_MAX_CHARS)}\n…（工具结果已截断）`;
+        resultText = `${resultText.slice(0, limit)}\n…（工具结果已截断）`;
       }
       conversation.push({ role: 'tool', tool_call_id: call.id, content: resultText });
 
@@ -596,27 +744,39 @@ export async function runAiChat({ messages, resource, content, desiredKind }) {
         summary: summarizeToolResult(call.name, result),
         durationMs: Date.now() - started,
         truncated,
+        errorCode: result?.error_code || '',
       });
     }
   }
+
+  if (!stopReason) stopReason = 'rounds';
+  if (stopReason === 'completed') roundsUsed = roundsUsed || 1;
 
   if (!finalText) {
     finalText = await requestFinalAnswer(conversation, deadline);
   }
 
-  if (toolsExhausted) {
+  if (['rounds', 'tool_calls', 'time', 'error'].includes(stopReason)) {
+    const reasonLabel = BUDGET_STOP_TEXT[stopReason] || '预算已达上限';
     steps.push({
       name: 'limit',
       label: '工具预算',
-      detail: '',
+      detail: `${budget.maxRounds} 轮 / ${budget.maxToolCalls} 次调用 / ${Math.round(budget.budgetMs / 1000)}s`,
       ok: true,
-      summary: '工具调用已达上限，基于现有结果收尾',
+      summary: `${reasonLabel}，基于现有结果收尾`,
       durationMs: 0,
       truncated: false,
+      errorCode: `budget_${stopReason}`,
     });
   }
 
-  return finalizeAgentResult({ finalText, ctx, resource, usage, model, steps });
+  const budgetInfo = makeBudgetInfo(budget, {
+    rounds: roundsUsed,
+    toolCalls: ctx.toolCalls,
+    elapsedMs: Date.now() - startedAt,
+    stopReason,
+  });
+  return finalizeAgentResult({ finalText, ctx, resource, usage, model, steps, budget: budgetInfo });
 }
 
 export async function testAiConnection() {

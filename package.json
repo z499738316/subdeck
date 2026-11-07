@@ -1,6 +1,6 @@
 {
   "name": "sub-deck",
-  "version": "1.30.1",
+  "version": "1.31.0",
   "description": "Sub-Deck — 自托管配置工作台：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -16,6 +16,8 @@
     "start": "node --no-warnings server.js",
     "dev": "node --no-warnings --watch server.js",
     "test": "SUB_DECK_HOLIDAY_SCHEDULER=0 node --no-warnings --test --test-concurrency=2",
-    "test:ui": "node --no-warnings --test --test-name-pattern='版本历史真实 DOM' test/versions.test.js"
+    "test:ui": "node --no-warnings --test --test-name-pattern='版本历史真实 DOM' test/versions.test.js",
+    "eval:offline": "node --no-warnings scripts/eval-sources.js --mode offline",
+    "eval:live": "node --no-warnings scripts/eval-sources.js --mode live"
   }
 }
