@@ -2,7 +2,7 @@
 
 ## 测试形态
 
-- `npm test` → `node --no-warnings --test`，自动发现 `test/*.test.js`，当前共 20 个文件。
+- `npm test` → `node --no-warnings --test`，自动发现 `test/*.test.js`，当前共 92 个文件（以 `ls test/*.test.js | wc -l` 为准）。
 - 每个测试文件用 `fs.mkdtempSync()` 创建临时 `DATA_DIR`，不会碰仓库里的 `data/`。
 - 纯逻辑测试直接 import `src/`；HTTP 测试会 `spawn` 一个临时 `server.js`，监听 `127.0.0.1` 随机端口，并用 mock 上游验证网关。
 - 重点测试域：资源/聚合、代理规则、Legado 规则、TVBox、Sub-Store 输入、AI 网关/协议/工具、认证、日志、公开路径。

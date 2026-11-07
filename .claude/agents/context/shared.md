@@ -16,7 +16,7 @@ Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理�
 - `server.js`：HTTP 入口、路由、静态文件、公开资源/聚合响应
 - `src/`：业务模块。常用：`db.js`（SQLite/schema）、`auth.js`、`resources.js`、`aggregates.js`、`proxy-rules.js`、`legado*.js`、`tvbox*.js`、`substore*.js`、`ai-gateway.js`、`ai-protocol.js`、`ai-tools.js`、`logs.js`、`settings.js`
 - `public/`：`index.html`、`css/app.css`、`js/{app,ui,api,stats,ai,theme,diff}.js`
-- `test/`：20 个 `node:test` 测试文件，均使用临时 `DATA_DIR`
+- `test/`：92 个 `node:test` 测试文件，均使用临时 `DATA_DIR`
 - `docs/screenshots/`：`resources.png`、`aggregates.png`、`editor.png`、`ai.png`、`settings.png`、`mobile.png`
 
 ## 常用命令

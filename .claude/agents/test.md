@@ -23,7 +23,7 @@ tools: Agent, Read, Write, Grep, Glob, Bash
 
 ## 要求
 
-- 主命令 `npm test`（全量 20 个测试文件）；手工冒烟用 `DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings server.js` + `curl -fsS http://127.0.0.1:8788/health`。
+- 主命令 `npm test`（全量 92 个测试文件）；手工冒烟用 `DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings server.js` + `curl -fsS http://127.0.0.1:8788/health`。
 - 先读测试与实现，设计覆盖验收标准的检查项（功能、边界、移动端、回归、公开链接兼容）。
 - 运行自动化测试；默认做只读的手动/接口验证。任务明确授权“发布后写操作回归”时，只对测试自建对象做创建/更新/删除，并在 `trap`/`finally` 中清理；不得修改/删除既有生产对象，不得真实发送通知。
 - 测试必须用临时 `DATA_DIR`，不要碰仓库 `data/`；不要部署、不要重启、不要改既有生产数据。
