@@ -309,13 +309,27 @@ export function mountFamilySection(page, { onSessionExpired } = {}) {
           </div>
           <small>${config.publicPath ? `当前路径 ${escapeHtml(config.publicPath)}` : '启用后生成公开路径。'}</small>
         </label>
-        <div class="field family-field">
+        <div class="field family-field family-token-field" data-testid="family-token-field" tabindex="-1">
           <span>访问 token</span>
           <div class="family-token-row">
-            <code data-family-page-token>${config.hasToken ? escapeHtml(config.maskedToken || '已保存') : '尚未生成'}</code>
-            <button type="button" class="btn small ghost" data-family-page-rotate>${icon('refresh', 14)}轮换 token</button>
+            <code data-family-page-token data-testid="family-page-token">${config.hasToken ? escapeHtml(config.maskedToken || '已保存') : '尚未生成'}</code>
+            <button type="button" class="btn small ghost" data-family-page-rotate data-testid="family-page-rotate"${
+              config.hasToken ? '' : ' disabled aria-describedby="family-page-token-empty-hint"'
+            }>${icon('refresh', 14)}轮换 token</button>
           </div>
-          <small>token 只在启用或轮换时显示一次并直接复制，页面不会回显明文。</small>
+          ${
+            config.hasToken
+              ? ''
+              : '<small class="family-token-empty-hint" id="family-page-token-empty-hint" data-testid="family-page-token-empty-hint">尚未生成；启用状态页时会生成新 token。</small>'
+          }
+          <small class="family-token-safety" data-testid="family-page-token-safety">token 只在启用或轮换时显示一次，页面不会回显明文。停用只关闭公开访问并保留 token；清除会删除 token 并停用状态页，旧链接无法恢复。</small>
+          ${
+            config.hasToken
+              ? `<div class="family-token-danger">
+                  <button type="button" class="btn ghost danger-text" data-family-page-clear-token data-testid="family-page-clear-token">清除访问密钥</button>
+                </div>`
+              : ''
+          }
         </div>
       </div>
       <div class="family-page-actions">
@@ -611,6 +625,150 @@ export function mountFamilySection(page, { onSessionExpired } = {}) {
     }
   }
 
+  /* ----------------------- 公开状态页 token 清除 ----------------------- */
+
+  function statusSlugDraft() {
+    const input = pagePanel.querySelector('[data-family-page-slug]');
+    return input ? input.value : null;
+  }
+
+  function restoreStatusSlugDraft(value) {
+    if (value === null) return;
+    const input = pagePanel.querySelector('[data-family-page-slug]');
+    if (input) input.value = value;
+  }
+
+  /** 只读刷新状态页配置；保留用户尚未保存的路径输入，不整页 load()。 */
+  async function refreshStatusPageConfig() {
+    const draft = statusSlugDraft();
+    try {
+      const data = await api.familyStatus();
+      if (!section.isConnected) return;
+      state.probeEnabled = data?.probeEnabled !== false;
+      state.statusPage = normalizeStatusPage(data?.statusPage);
+      state.statusCounts = data?.counts || null;
+      renderStatusPage();
+      restoreStatusSlugDraft(draft);
+      renderToolbar();
+    } catch (err) {
+      if (err && err.status === 401) onSessionExpired?.();
+    }
+  }
+
+  function announceTokenCleared() {
+    const live = section.querySelector('[data-testid="family-token-status"]');
+    if (live) {
+      live.textContent = '访问密钥已清除，公开状态页已停用。重新启用时会生成新 token。';
+    }
+  }
+
+  async function clearStatusPageToken() {
+    if (state.savingPage) return;
+    // subtitle / 确认按钮 / toast 都按服务端保存态，而不是未保存的开关。
+    const wasEnabled = state.statusPage.enabled;
+    const confirmLabel = wasEnabled ? '清除并停用' : '清除';
+    let submitting = false;
+    let succeeded = false;
+    let skipRefresh = false;
+
+    const modal = mountModal({
+      title: '清除访问密钥？',
+      subtitle: wasEnabled
+        ? '公开状态页当前已启用；清除会同时停用并永久删除访问密钥。'
+        : '公开状态页当前已停用；清除会永久删除访问密钥。',
+      width: 520,
+      trapFocus: true,
+      closeOnBackdrop: true,
+      bodyHtml: `<p>确认后会立即执行，且无法在页面内撤销：</p>
+        <ol class="help-list is-danger" data-testid="family-token-clear-consequences">
+          <li>将永久删除已保存的访问密钥。</li>
+          <li>公开状态页会同时停用。</li>
+          <li>旧公开链接立即失效，页面内无法恢复。</li>
+          <li>家庭服务、检查历史和其他公开链接不受影响。</li>
+          <li>重新启用时会生成新的 token，旧 token 不会恢复。</li>
+        </ol>
+        <p class="modal-note warn-note">数据库备份中的旧密文不会随本次清除删除。</p>
+        <p role="alert" data-testid="family-token-clear-error" hidden></p>`,
+      footerHtml: `<button type="button" class="btn ghost" data-testid="family-token-clear-cancel" data-autofocus>取消</button>
+        <button type="button" class="btn danger" data-testid="family-token-clear-confirm">${confirmLabel}</button>`,
+      // 提交中阻止 Esc / 遮罩关闭；成功后 submitting 已复位，允许关闭。
+      beforeClose: () => !submitting,
+      onClose: () => {
+        if (succeeded || skipRefresh) return;
+        // 关闭确认层后只读刷新，展示服务端真实状态；延迟让焦点先回到触发按钮。
+        setTimeout(() => {
+          if (!succeeded && !skipRefresh) void refreshStatusPageConfig();
+        }, 220);
+      },
+    });
+    modal.el.id = 'family-token-clear-dialog';
+    modal.el.setAttribute('data-testid', 'family-token-clear-dialog');
+    const cancelBtn = modal.footerEl.querySelector('[data-testid="family-token-clear-cancel"]');
+    const confirmBtn = modal.footerEl.querySelector('[data-testid="family-token-clear-confirm"]');
+    const closeBtn = modal.el.querySelector('[data-modal-close]');
+    const errorEl = modal.bodyEl.querySelector('[data-testid="family-token-clear-error"]');
+
+    cancelBtn.addEventListener('click', () => modal.close());
+    confirmBtn.addEventListener('click', () => {
+      void submit();
+    });
+
+    async function submit() {
+      if (submitting) return;
+      submitting = true;
+      cancelBtn.disabled = true;
+      closeBtn.disabled = true;
+      confirmBtn.disabled = true;
+      confirmBtn.setAttribute('aria-busy', 'true');
+      confirmBtn.textContent = '正在清除…';
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+      const draft = statusSlugDraft();
+      try {
+        const data = await api.clearFamilyStatusPageToken();
+        succeeded = true;
+        submitting = false;
+        if (section.isConnected) {
+          if (data?.statusPage) {
+            state.statusPage = normalizeStatusPage(data.statusPage);
+          } else {
+            await refreshStatusPageConfig();
+          }
+          renderStatusPage();
+          restoreStatusSlugDraft(draft);
+          renderToolbar();
+          announceTokenCleared();
+        }
+        modal.close();
+        toast(wasEnabled ? '访问密钥已清除，公开状态页已停用' : '访问密钥已清除', 'success');
+        if (section.isConnected) {
+          // 触发按钮已随重渲染移除；焦点落到 token 字段容器，避免落回文档开头。
+          setTimeout(() => {
+            if (!section.isConnected) return;
+            const field = pagePanel.querySelector('[data-testid="family-token-field"]');
+            if (field && typeof field.focus === 'function') field.focus({ preventScroll: true });
+          }, 220);
+        }
+      } catch (err) {
+        submitting = false;
+        cancelBtn.disabled = false;
+        closeBtn.disabled = false;
+        confirmBtn.disabled = false;
+        confirmBtn.removeAttribute('aria-busy');
+        confirmBtn.textContent = confirmLabel;
+        if (err && err.status === 401) {
+          skipRefresh = true;
+          modal.close();
+          onSessionExpired?.();
+          return;
+        }
+        const reason = safeErrorMessage(err, '请稍后重试').replace(/[。！？.!?]+$/, '');
+        errorEl.textContent = `清除失败：${reason}。请重试；如仍失败，请刷新页面确认当前状态。`;
+        errorEl.hidden = false;
+      }
+    }
+  }
+
   /* ---------------------------- 编辑器 ---------------------------- */
 
   function editorHtml(item) {
@@ -815,6 +973,10 @@ export function mountFamilySection(page, { onSessionExpired } = {}) {
       void saveStatusPage({ rotate: true });
       return;
     }
+    if (button.matches('[data-family-page-clear-token]')) {
+      void clearStatusPageToken();
+      return;
+    }
     if (button.matches('[data-family-page-link]')) {
       void copyStatusPageLink();
       return;
@@ -892,5 +1054,6 @@ function sectionShellHtml(titleId) {
     </div>
   </div>
   <div class="family-page" data-family-status-page></div>
+  <p class="sr-only" role="status" aria-live="polite" data-testid="family-token-status"></p>
   <div class="family-list" data-family-list aria-live="polite"></div>`;
 }

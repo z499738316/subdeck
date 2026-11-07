@@ -6,7 +6,7 @@
  * 自定义请求头；云元数据地址（尤其 169.254.169.254）即使开启
  * allow_private 也永远阻断。
  */
-import { db, getSetting, setSetting } from './db.js';
+import { db, deleteSetting, getSetting, setSetting } from './db.js';
 import {
   decryptSecret,
   encryptSecret,
@@ -759,6 +759,43 @@ export function updateFamilyStatusPage(input = {}) {
   setSetting(STATUS_PAGE_SLUG_KEY, slug);
   if (cipher) setSetting(STATUS_PAGE_TOKEN_KEY, cipher);
   return { config: getFamilyStatusPageConfig(), token };
+}
+
+/**
+ * 清除公开状态页访问密钥（不可逆）。
+ *
+ * 原子完成：停用状态页并删除 token 密文设置项；slug、家庭服务、检查历史和其他
+ * 设置全部保持不变。不清除密文行、也不依赖解密结果，因此密文损坏时仍可删除。
+ * 返回值只包含状态摘要，绝不包含 token 明文/密文/掩码。
+ */
+export function clearFamilyStatusPageToken() {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const previousEnabled = getSetting(STATUS_PAGE_ENABLED_KEY, '0') === '1';
+    const previousSlug = getSetting(STATUS_PAGE_SLUG_KEY, '') || '';
+    // 以设置行是否存在判断，而不是以解密结果/非空值判断：空值或损坏密文
+    // 同样属于需要清除的残留行。
+    const tokenRow = db
+      .prepare('SELECT 1 AS present FROM settings WHERE key = ?')
+      .get(STATUS_PAGE_TOKEN_KEY);
+    const hadToken = Boolean(tokenRow);
+    if (hadToken) deleteSetting(STATUS_PAGE_TOKEN_KEY);
+    setSetting(STATUS_PAGE_ENABLED_KEY, '0');
+    db.exec('COMMIT');
+    return {
+      cleared: hadToken,
+      previousEnabled,
+      previousSlug,
+      config: getFamilyStatusPageConfig(),
+    };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务已结束 */
+    }
+    throw err;
+  }
 }
 
 export function validateFamilyStatusPageToken(slug, providedToken) {

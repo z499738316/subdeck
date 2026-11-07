@@ -8,6 +8,8 @@ import {
   debounce,
   mountModal,
   toast,
+  helpButtonHtml,
+  openHelpDialog,
 } from './ui.js';
 import {
   aiBudgetUsageCardHtml,
@@ -990,6 +992,24 @@ function aiTokenCardsHtml(tokens) {
 }
 
 /**
+ * Token 口径说明（1.30.1）：公式 + 6 条口径，默认收进「Token 口径说明」弹层。
+ * 文本与 02-ui §4.2 逐字一致；只做呈现搬移，不改变统计口径。
+ */
+export function aiTokenHelpHtml() {
+  return `<div class="ai-token-notes" id="ai-token-notes" data-testid="ai-token-notes">
+    <p class="ai-token-formula" data-testid="ai-token-formula">Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入</p>
+    <ul>
+      <li>输入：Anthropic 的 input_tokens 不含缓存；OpenAI 的原始输入包含缓存命中，展示时已扣除。</li>
+      <li>缓存读取：Anthropic cache_read_input_tokens / OpenAI cached_tokens；单列统计，不重复计入输入。</li>
+      <li>缓存写入：Anthropic cache_creation_input_tokens；OpenAI 不上报，按 0 计。</li>
+      <li>总量只反映规模，不代表费用；不同 token 类型单价不同，费用见「总预估费用」。</li>
+      <li>历史记录未采集缓存明细时按 0 展示，不代表上游一定未使用缓存。</li>
+      <li>Token 统计不含 count_tokens 请求，调用次数包含。</li>
+    </ul>
+  </div>`;
+}
+
+/**
  * 渠道 · 模型明细行（10 列，1.30.0 第 16 组）：输入主值为非缓存输入，
  * 原始输入放小字；OpenAI 行按「原始输入 = 输入 + 缓存读」给出等式；
  * 缓存读取 / 写入单列两行，桌面直接可见。
@@ -1117,25 +1137,18 @@ function aiPanel(data) {
       : '';
 
   const tokenSection = `
-    <section class="ai-token-section" aria-labelledby="ai-token-title" aria-describedby="ai-token-notes">
+    <section class="ai-token-section" aria-labelledby="ai-token-title" aria-describedby="ai-token-subtitle">
       <div class="logs-card-head ai-token-head">
         <div>
-          <h2 id="ai-token-title">Token 消耗（按类型）</h2>
-          <p>单位：tokens；当前时间范围合计。输入为非缓存输入，与趋势、明细同口径。</p>
+          <div class="title-with-help">
+            <h2 id="ai-token-title">Token 消耗（按类型）</h2>
+            ${helpButtonHtml('ai-token', 'Token 口径说明', { testid: 'ai-token-help' })}
+          </div>
+          <p id="ai-token-subtitle" data-testid="ai-token-subtitle">单位：tokens；当前时间范围合计。输入为非缓存输入，与趋势、明细同口径。</p>
         </div>
-        <span class="ai-token-scope">5 项合计 = Token 总量</span>
+        <span class="ai-token-scope" data-testid="ai-token-scope">5 项合计 = Token 总量</span>
       </div>
       <div class="logs-stats ai-token-grid" data-testid="ai-token-cards">${tokenCards.join('')}
-      </div>
-      <div class="ai-token-notes" id="ai-token-notes" data-testid="ai-token-notes">
-        <p class="ai-token-formula" data-testid="ai-token-formula">Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入</p>
-        <ul>
-          <li>输入：Anthropic 的 input_tokens 不含缓存；OpenAI 的原始输入包含缓存命中，展示时已扣除。</li>
-          <li>缓存读取：Anthropic cache_read_input_tokens / OpenAI cached_tokens；单列统计，不重复计入输入。</li>
-          <li>缓存写入：Anthropic cache_creation_input_tokens；OpenAI 不上报，按 0 计。</li>
-          <li>总量只反映规模，不代表费用；不同 token 类型单价不同，费用见「总预估费用」。</li>
-          <li>历史记录未采集缓存明细时按 0 展示，不代表上游一定未使用缓存。</li>
-        </ul>
       </div>
       ${zeroNote}
     </section>`;
@@ -2663,6 +2676,18 @@ export async function renderLogsPage(
   }, 320);
 
   page.addEventListener('click', (event) => {
+    // Token 口径说明：静态文案弹层，不重新请求统计接口。
+    const helpTrigger = event.target.closest('[data-help-scope="ai-token"]');
+    if (helpTrigger) {
+      openHelpDialog({
+        trigger: helpTrigger,
+        title: 'Token 口径说明',
+        bodyHtml: aiTokenHelpHtml(),
+        scope: 'ai-token',
+      });
+      return;
+    }
+
     // 点击操作日志行 → 字段级详情抽屉（1.27.0）。
     const auditRow = event.target.closest('[data-audit-id]');
     if (auditRow && view.tab === 'audit' && view.audit?.items) {

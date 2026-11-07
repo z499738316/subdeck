@@ -352,6 +352,95 @@ export function confirmDialog({
   });
 }
 
+/* ------------------------------- 说明帮助层 ------------------------------- */
+
+// 每个触发按钮同时只保留一个说明弹层；再次点击同一按钮即关闭。
+const OPEN_HELP = new WeakMap();
+
+/**
+ * 「?」说明按钮（1.30.1）：原生 button，可读名称由 .sr-only 文本提供，
+ * ? 字形对读屏器隐藏。点击区固定 32×32，样式见 .help-btn。
+ */
+export function helpButtonHtml(scope, label, options = {}) {
+  const name = String(label ?? '');
+  const title = options && options.title !== undefined ? String(options.title) : name;
+  // 默认 help-<scope>；个别位置（如 AI Token 的 ai-token-help）按 UI 方案覆盖。
+  const testid =
+    options && options.testid !== undefined ? String(options.testid) : `help-${scope}`;
+  return (
+    `<button type="button" class="help-btn" data-help-scope="${escapeHtml(scope)}" ` +
+    `data-testid="${escapeHtml(testid)}" aria-haspopup="dialog" aria-expanded="false" ` +
+    `aria-controls="${escapeHtml(scope)}-help-dialog" title="${escapeHtml(title)}">` +
+    `<span class="help-glyph" aria-hidden="true">?</span>` +
+    `<span class="sr-only">${escapeHtml(name)}</span>` +
+    `</button>`
+  );
+}
+
+/**
+ * 打开静态说明弹层（复用 mountModal）：Esc / 遮罩 / 关闭按钮 / 再次点击触发按钮
+ * 均可关闭；打开期间 aria-expanded=true，关闭后复位并移除 aria-controls，
+ * 焦点由 mountModal 还给触发按钮。正文不改动 mountModal 既有行为。
+ */
+export function openHelpDialog({
+  trigger,
+  title,
+  bodyHtml,
+  scope,
+  width = 520,
+  onClose,
+}) {
+  if (!trigger || !scope) return null;
+  const opened = OPEN_HELP.get(trigger);
+  if (opened) {
+    opened();
+    return null;
+  }
+  // mountModal 关闭时把焦点还给打开前的 activeElement；先确保就是触发按钮。
+  if (document.activeElement !== trigger) {
+    try {
+      trigger.focus({ preventScroll: true });
+    } catch {
+      /* 忽略不可聚焦的触发元素 */
+    }
+  }
+  const dialogId = `${scope}-help-dialog`;
+  trigger.setAttribute('aria-expanded', 'true');
+  trigger.setAttribute('aria-controls', dialogId);
+
+  let modal = null;
+  const close = () => {
+    if (modal) modal.close();
+  };
+  modal = mountModal({
+    title,
+    bodyHtml: `<div class="help-body" data-testid="${escapeHtml(scope)}-help-body">${bodyHtml || ''}</div>`,
+    width,
+    trapFocus: true,
+    onMount(controller) {
+      const dialog = controller.el;
+      dialog.id = dialogId;
+      dialog.setAttribute('data-testid', dialogId);
+      dialog.setAttribute('tabindex', '-1');
+      // 长正文可滚动时允许键盘聚焦后滚动，关闭按钮始终在滚动区外。
+      controller.bodyEl?.setAttribute('tabindex', '0');
+      try {
+        dialog.focus({ preventScroll: true });
+      } catch {
+        /* 忽略聚焦异常 */
+      }
+    },
+    onClose() {
+      OPEN_HELP.delete(trigger);
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.removeAttribute('aria-controls');
+      if (typeof onClose === 'function') onClose();
+    },
+  });
+  OPEN_HELP.set(trigger, close);
+  return modal;
+}
+
 /* --------------------------------- 小工具 --------------------------------- */
 
 export async function copyText(text, { fallback = true } = {}) {

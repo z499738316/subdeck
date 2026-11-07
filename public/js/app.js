@@ -16,6 +16,8 @@ import {
   cycleTheme,
   themeModeLabel,
   themeModeIcon,
+  helpButtonHtml,
+  openHelpDialog,
 } from './ui.js';
 import { openAiAssistant, mountAiAssistant } from './ai.js';
 import { hasStoredAccessToken, subscriptionAccessKeyView } from './access-key.js';
@@ -567,7 +569,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.30.0';
+let version = '1.30.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -910,7 +912,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.30.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.30.1' };
   }
   version = state.me.version || version;
 
@@ -9872,6 +9874,7 @@ async function openSubscriptionModal(name, onSaved, preset = {}) {
 function engineStatusView(overview, error, loading) {
   if (loading) {
     return {
+      state: 'loading',
       pill: '检查中',
       pillClass: 'pending',
       body: `<div class="engine-state is-loading">
@@ -9886,6 +9889,7 @@ function engineStatusView(overview, error, loading) {
 
   if (error) {
     return {
+      state: 'error',
       pill: '连接失败',
       pillClass: 'warn',
       body: `<div class="engine-state warn">
@@ -9903,6 +9907,7 @@ function engineStatusView(overview, error, loading) {
 
   if (!overview || !overview.configured) {
     return {
+      state: 'not-ready',
       pill: '未就绪',
       pillClass: 'warn',
       body: `<div class="engine-state warn">
@@ -9920,6 +9925,7 @@ function engineStatusView(overview, error, loading) {
 
   if (!overview.reachable) {
     return {
+      state: 'unreachable',
       pill: '连接失败',
       pillClass: 'warn',
       body: `<div class="engine-state warn">
@@ -9940,6 +9946,7 @@ function engineStatusView(overview, error, loading) {
     (item) => !String(item?.name || '').startsWith('__subdeck_')
   );
   return {
+    state: 'ready',
     pill: '已就绪',
     pillClass: 'on',
     body: `<div class="engine-state ok">
@@ -10059,8 +10066,10 @@ async function renderSettings(page) {
           <div class="panel-head">
             <div class="panel-icon">${icon('globe', 18)}</div>
             <div class="panel-heading">
-              <h2>公开地址</h2>
-              <p>生成公开链接时使用的站点地址。</p>
+              <div class="title-with-help">
+                <h2>公开地址</h2>
+                ${helpButtonHtml('public-base', '公开地址说明')}
+              </div>
             </div>
           </div>
           <form class="panel-body" id="public-form">
@@ -10084,12 +10093,14 @@ async function renderSettings(page) {
           <div class="panel-head">
             <div class="panel-icon">${icon('database', 18)}</div>
             <div class="panel-heading">
-              <h2>订阅引擎</h2>
-              <p>内置转换核心，负责订阅管理与格式转换。</p>
+              <div class="title-with-help">
+                <h2>订阅引擎</h2>
+                ${helpButtonHtml('engine', '订阅引擎说明')}
+              </div>
             </div>
             <span class="status-pill pending" id="engine-pill">检查中</span>
           </div>
-          <div class="panel-body engine-body" id="engine-body" aria-live="polite">
+          <div class="panel-body engine-body" id="engine-body" data-engine-state="loading" aria-live="polite">
             ${engineStatusView(null, '', true).body}
           </div>
         </section>
@@ -10099,8 +10110,10 @@ async function renderSettings(page) {
           <div class="panel-head">
             <div class="panel-icon">${icon('clock', 18)}</div>
             <div class="panel-heading">
-              <h2>版本历史</h2>
-              <p>控制每份资源配置保留的版本数量与时长。</p>
+              <div class="title-with-help">
+                <h2>版本历史</h2>
+                ${helpButtonHtml('version-retention', '版本历史说明')}
+              </div>
             </div>
           </div>
           <form class="panel-body" id="version-retention-form" novalidate>
@@ -10124,11 +10137,6 @@ async function renderSettings(page) {
                 <small class="form-error" id="version-retention-days-error" role="alert" hidden></small>
               </label>
             </div>
-            <div class="version-retention-notes">
-              <p>${icon('info', 14)}<span>每个资源至少保留最新 1 个版本；清理只删除旧版本，不影响当前内容和公开链接。</span></p>
-              <p>${icon('info', 14)}<span>保存后立即按新策略清理一次。</span></p>
-              <p>${icon('info', 14)}<span>版本历史从本功能上线后开始记录；升级前的修改不可追溯。</span></p>
-            </div>
             <div class="panel-actions">
               <button type="button" class="btn ghost" id="version-retention-reset">恢复默认</button>
               <button type="submit" class="btn primary" id="version-retention-save">保存</button>
@@ -10141,8 +10149,10 @@ async function renderSettings(page) {
           <div class="panel-head">
             <div class="panel-icon">${icon('shield', 18)}</div>
             <div class="panel-heading">
-              <h2>备案信息</h2>
-              <p>展示在页面底部，两者都留空时只保留占位高度。</p>
+              <div class="title-with-help">
+                <h2>备案信息</h2>
+                ${helpButtonHtml('filing', '备案信息说明')}
+              </div>
             </div>
           </div>
           <form class="panel-body" id="filing-form">
@@ -10195,8 +10205,10 @@ async function renderSettings(page) {
           <div class="panel-head">
             <div class="panel-icon">${icon('clock', 18)}</div>
             <div class="panel-heading">
-              <h2>中国法定节假日</h2>
-              <p>表达式中的 holiday / workday 按北京时间判定；覆盖表按年份替换内置表。</p>
+              <div class="title-with-help">
+                <h2>中国法定节假日</h2>
+                ${helpButtonHtml('holiday', '中国法定节假日说明')}
+              </div>
             </div>
             <span class="status-pill pending" id="holiday-status">读取中</span>
           </div>
@@ -10403,6 +10415,72 @@ async function renderSettings(page) {
 
   const enginePill = page.querySelector('#engine-pill');
   const engineBody = page.querySelector('#engine-body');
+
+  // 订阅引擎状态刷新（1.30.1）：初始渲染只有「检查中」，进入设置页后拉取
+  // overview 并就地更新 #engine-pill / #engine-body；页面已卸载时丢弃过期结果。
+  let engineSeq = 0;
+  const paintEngineStatus = (overview, error, loading) => {
+    if (!enginePill?.isConnected || !engineBody?.isConnected) return;
+    const status = engineStatusView(overview, error, loading);
+    enginePill.className = `status-pill ${status.pillClass}`;
+    enginePill.textContent = status.pill;
+    engineBody.dataset.engineState = status.state;
+    engineBody.innerHTML = status.body;
+  };
+  const loadEngineStatus = async () => {
+    const seq = ++engineSeq;
+    paintEngineStatus(null, '', true);
+    try {
+      const overview = await api.substoreOverview();
+      if (seq !== engineSeq) return;
+      paintEngineStatus(overview, '', false);
+    } catch (err) {
+      if (seq !== engineSeq) return;
+      if (err.status === 401) return handleSessionExpired();
+      paintEngineStatus(null, errorMessageFor(err), false);
+    }
+  };
+  engineBody?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-engine-recheck]')) {
+      void loadEngineStatus();
+      return;
+    }
+    if (event.target.closest('[data-manage-subscriptions]')) {
+      go('#/subscriptions');
+    }
+  });
+
+  // 说明按钮：静态描述只进弹层；状态、错误、安全警告与字段约束保持常驻。
+  const bindHelp = (scope, title, bodyHtml) => {
+    const trigger = page.querySelector(`[data-help-scope="${scope}"]`);
+    if (!trigger) return;
+    trigger.addEventListener('click', () => {
+      openHelpDialog({ trigger, title, bodyHtml, scope });
+    });
+  };
+  bindHelp(
+    'engine',
+    '订阅引擎说明',
+    '<p data-testid="engine-help-text">内置转换核心，负责订阅管理与格式转换。</p>'
+  );
+  bindHelp('public-base', '公开地址说明', '<p>生成公开链接时使用的站点地址。</p>');
+  bindHelp(
+    'version-retention',
+    '版本历史说明',
+    `<p>控制每份资源配置保留的版本数量与时长。</p>
+      <ul class="help-list">
+        <li>每个资源至少保留最新 1 个版本；清理只删除旧版本，不影响当前内容和公开链接。</li>
+        <li>保存后立即按新策略清理一次。</li>
+        <li>版本历史从本功能上线后开始记录；升级前的修改不可追溯。</li>
+      </ul>`
+  );
+  bindHelp('filing', '备案信息说明', '<p>展示在页面底部，两者都留空时只保留占位高度。</p>');
+  bindHelp(
+    'holiday',
+    '中国法定节假日说明',
+    '<p>表达式中的 holiday / workday 按北京时间判定；覆盖表按年份替换内置表。</p>'
+  );
+  void loadEngineStatus();
 
   // 迁移提示：只存“本次会话已关闭”标记，不存任何配置或密钥。
   const MIGRATION_NOTICE_KEY = 'subdeck:settings:migration-notice:1.26';

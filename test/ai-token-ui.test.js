@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { aiPanel, tokenChartHtml } = await import('../public/js/stats.js');
+const { aiPanel, tokenChartHtml, aiTokenHelpHtml } = await import('../public/js/stats.js');
 
 function channelRow(overrides = {}) {
   return {
@@ -149,25 +149,46 @@ test('五张 token 卡片：testid / data-value / 可见标签 735/210/95/400/30
   }
   assert.ok(html.includes('非缓存输入'), '输入卡必须可见「非缓存」含义');
   assert.ok(html.includes('tokens'));
+  assert.ok(html.includes('id="ai-token-subtitle"'), '单位/时间范围副标题必须常驻可见');
+  assert.ok(
+    html.includes('单位：tokens；当前时间范围合计。输入为非缓存输入，与趋势、明细同口径。'),
+    '可见副标题文案不得改变'
+  );
+  assert.ok(
+    html.includes('aria-describedby="ai-token-subtitle"'),
+    'section 的 aria-describedby 必须指向可见副标题'
+  );
+  assert.ok(html.includes('data-testid="ai-token-scope"'), '5 项合计必须保留 testid');
+  assert.ok(html.includes('5 项合计 = Token 总量'), '5 项合计常驻可见');
+  assert.ok(html.includes('data-testid="ai-token-help"'), '必须有 Token 口径帮助按钮');
+  assert.ok(html.includes('data-help-scope="ai-token"'));
+  assert.ok(
+    html.includes('Token 统计不含 count_tokens 请求，调用次数包含。'),
+    '面板头 count_tokens 提示必须常驻可见'
+  );
 });
 
-test('页面文案：公式、协议差异、缓存单列、总量非费用、历史按 0', () => {
+test('页面文案：公式与 6 条口径收进 aiTokenHelpHtml 弹层内容', () => {
   const html = render();
-  assert.ok(html.includes('Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入'));
+  const help = aiTokenHelpHtml();
+  assert.ok(!html.includes('data-testid="ai-token-notes"'), '口径说明默认不得常驻在页面 DOM');
+  assert.ok(help.includes('data-testid="ai-token-notes"'));
+  assert.ok(help.includes('data-testid="ai-token-formula"'));
+  assert.ok(help.includes('Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入'));
   for (const copy of [
-    'Anthropic 的 input_tokens 不含缓存',
-    'OpenAI 的原始输入包含缓存命中，展示时已扣除',
-    '单列统计，不重复计入输入',
-    'OpenAI 不上报，按 0 计',
-    '不代表费用',
-    '历史记录未采集缓存明细时按 0 展示',
-    '调用次数包含 count_tokens',
-    '调用指标',
+    '输入：Anthropic 的 input_tokens 不含缓存；OpenAI 的原始输入包含缓存命中，展示时已扣除。',
+    '缓存读取：Anthropic cache_read_input_tokens / OpenAI cached_tokens；单列统计，不重复计入输入。',
+    '缓存写入：Anthropic cache_creation_input_tokens；OpenAI 不上报，按 0 计。',
+    '总量只反映规模，不代表费用；不同 token 类型单价不同，费用见「总预估费用」。',
+    '历史记录未采集缓存明细时按 0 展示，不代表上游一定未使用缓存。',
+    'Token 统计不含 count_tokens 请求，调用次数包含。',
   ]) {
-    assert.ok(html.includes(copy), `缺少文案：${copy}`);
+    assert.ok(help.includes(copy), `缺少口径文案：${copy}`);
   }
-  const noteItems = (html.match(/<li>/g) || []).length;
-  assert.ok(noteItems >= 5, '口径说明至少 5 条可见列表');
+  assert.equal((help.match(/<li>/g) || []).length, 6, '弹层内必须有 6 条口径列表');
+  for (const copy of ['调用次数包含 count_tokens', '调用指标']) {
+    assert.ok(html.includes(copy), `缺少常驻文案：${copy}`);
+  }
 });
 
 test('趋势图：柱高按四项之和、六列表格、工具提示含四项', () => {

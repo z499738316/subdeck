@@ -142,6 +142,7 @@ import {
 import {
   checkAllFamilyServices,
   checkFamilyService,
+  clearFamilyStatusPageToken,
   createFamilyService,
   deleteFamilyService,
   familyStatusPageData,
@@ -321,8 +322,9 @@ import {
 } from './src/logs.js';
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
+import { ifNoneMatchMatches } from './src/http-conditional.js';
 
-const VERSION = '1.30.0';
+const VERSION = '1.30.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -2757,6 +2759,27 @@ async function handleFamilyStatusPageLink(req, res) {
   sendJson(res, 200, { url: `${base}${link.queryPath}` }, { Pragma: 'no-cache', Expires: '0' });
 }
 
+async function handleFamilyStatusPageClear(req, res) {
+  const result = clearFamilyStatusPageToken();
+  if (result.cleared) {
+    audit(req, 'family.status_page.clear', {
+      targetType: 'family_status',
+      targetName: result.previousSlug,
+      detail: {
+        slug: result.previousSlug,
+        enabled: result.previousEnabled,
+        hadToken: true,
+      },
+    });
+  }
+  // 响应只返回状态摘要与脱敏配置，绝不包含 token 明/密文或掩码。
+  sendJson(res, 200, {
+    ok: true,
+    cleared: result.cleared,
+    statusPage: result.config,
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* D7 设备接入向导与客户端状态 API                                     */
 /* ------------------------------------------------------------------ */
@@ -2984,6 +3007,12 @@ const apiRoutes = [
     path: '/api/family/status-page/link',
     auth: true,
     handler: handleFamilyStatusPageLink,
+  },
+  {
+    method: 'POST',
+    path: '/api/family/status-page/clear',
+    auth: true,
+    handler: handleFamilyStatusPageClear,
   },
   { method: 'PUT', path: '/api/family/probe', auth: true, handler: handleUpdateFamilyProbe },
   {
@@ -3461,7 +3490,7 @@ function sendPublicContent(req, res, body, contentType, extraHeaders = {}) {
   };
 
   const inm = String(req.headers['if-none-match'] || '');
-  if (inm && inm.split(',').map((value) => value.trim()).includes(etag)) {
+  if (ifNoneMatchMatches(inm, etag)) {
     res.writeHead(304, headers);
     res.end();
     return;
@@ -4548,7 +4577,7 @@ async function handlePublic(req, res, pathname, query) {
   };
 
   const inm = String(req.headers['if-none-match'] || '');
-  if (inm && inm.split(',').map((s) => s.trim()).includes(etag)) {
+  if (ifNoneMatchMatches(inm, etag)) {
     res.writeHead(304, headers);
     res.end();
     return true;

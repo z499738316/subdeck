@@ -281,6 +281,8 @@ export const api = {
     request('/api/family/status-page', { method: 'PUT', body: data }),
   familyStatusPageLink: () =>
     request('/api/family/status-page/link', { method: 'POST' }),
+  clearFamilyStatusPageToken: () =>
+    request('/api/family/status-page/clear', { method: 'POST' }),
   updateFamilyProbe: (enabled) =>
     request('/api/family/probe', { method: 'PUT', body: { enabled } }),
 

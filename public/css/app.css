@@ -7740,6 +7740,96 @@ html.ai-open body {
   font-size: 11.5px;
 }
 
+/* ---------------- 说明帮助按钮与弹层（1.30.1） ---------------- */
+
+.help-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.help-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.help-btn[aria-expanded='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.help-glyph {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.title-with-help {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title-with-help h1,
+.title-with-help h2 {
+  min-width: 0;
+}
+
+/* 设置页标题行：32px 按钮用上下 −5px 负外边距视觉居中，不把标题行撑高，
+   保持 pill 与 h2 顶线对齐；面板内边距足够容纳焦点环。 */
+.panel-heading .title-with-help .help-btn {
+  margin: -5px 0;
+}
+
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.help-body p {
+  margin: 0;
+}
+
+.help-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.help-list li::marker {
+  color: var(--accent);
+}
+
+.help-list.is-danger li::marker {
+  color: var(--danger);
+}
+
 /* ---------------- 统计页 AI Token 五卡（1.30.0 第 16 组） ---------------- */
 
 .ai-token-section,
@@ -7968,7 +8058,20 @@ html.ai-open body {
   }
 
   .ai-token-scope {
-    display: none;
+    display: block;
+    flex: 1 0 100%;
+    padding-top: 0;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .ai-token-head {
+    flex-wrap: wrap;
+  }
+
+  .ai-token-head > div {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 }
 
@@ -19408,6 +19511,52 @@ small.form-error {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* 1.30.1：状态页 token 清除入口与常驻安全说明 */
+.family-token-field:focus {
+  outline: none;
+}
+
+.family-token-field:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+.family-token-row .btn {
+  flex: none;
+}
+
+.family-token-empty-hint,
+.family-token-safety {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.65;
+}
+
+.family-token-safety {
+  overflow-wrap: anywhere;
+}
+
+.family-token-danger {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.family-token-danger .btn {
+  min-height: 36px;
+}
+
+@media (max-width: 390px) {
+  .family-token-danger .btn {
+    flex: 1 1 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
 }
 
 .family-form {

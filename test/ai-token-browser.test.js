@@ -214,14 +214,65 @@ test(
           gridColumns: grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0,
           gridRect: grid ? { left: grid.getBoundingClientRect().left, right: grid.getBoundingClientRect().right, width: grid.getBoundingClientRect().width, top: grid.getBoundingClientRect().top } : null,
           totalRect: cards[0] ? { left: cards[0].getBoundingClientRect().left, right: cards[0].getBoundingClientRect().right } : null,
-          formula: document.querySelector('[data-testid="ai-token-formula"]')?.textContent.trim() || '',
-          notes: document.querySelector('[data-testid="ai-token-notes"]')?.innerText.replace(/\\s+/g, ' ').trim() || '',
+          subtitle: document.querySelector('[data-testid="ai-token-subtitle"]')?.textContent.trim() || '',
+          subtitleVisible: (() => {
+            const el = document.querySelector('[data-testid="ai-token-subtitle"]');
+            return Boolean(el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none');
+          })(),
+          describedBy: document.querySelector('.ai-token-section')?.getAttribute('aria-describedby') || '',
+          scope: document.querySelector('[data-testid="ai-token-scope"]')?.textContent.trim() || '',
+          scopeDisplay: (() => {
+            const el = document.querySelector('[data-testid="ai-token-scope"]');
+            return el ? getComputedStyle(el).display : 'missing';
+          })(),
+          scopeVisible: (() => {
+            const el = document.querySelector('[data-testid="ai-token-scope"]');
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && getComputedStyle(el).display !== 'none';
+          })(),
           live: document.querySelector('[data-testid="ai-token-live"]')?.textContent.trim() || '',
           cardsHtml: grid ? grid.innerText : '',
           opsHeading: document.querySelector('.ai-ops-section h2')?.textContent.trim() || '',
           opsCards: document.querySelectorAll('.ai-ops-grid .logs-stat').length
         };
       })()`);
+
+    const openTokenHelp = async () => {
+      await evalJs(
+        "document.querySelector('[data-testid=\"ai-token-help\"]')?.click(); true"
+      );
+      await waitFor(
+        "Boolean(document.querySelector('[data-testid=\"ai-token-help-dialog\"] [data-testid=\"ai-token-notes\"]'))",
+        { label: 'Token 口径弹层打开' }
+      );
+    };
+
+    const helpSnapshot = () =>
+      evalJs(`(() => {
+        const dialog = document.querySelector('[data-testid="ai-token-help-dialog"]');
+        const trigger = document.querySelector('[data-testid="ai-token-help"]');
+        return {
+          dialog: Boolean(dialog),
+          role: dialog?.getAttribute('role') || '',
+          label: dialog?.getAttribute('aria-label') || '',
+          formula: dialog?.querySelector('[data-testid="ai-token-formula"]')?.textContent.trim() || '',
+          notes: dialog?.querySelector('[data-testid="ai-token-notes"]')?.innerText.replace(/\\s+/g, ' ').trim() || '',
+          liCount: dialog?.querySelectorAll('[data-testid="ai-token-notes"] li').length || 0,
+          expanded: trigger?.getAttribute('aria-expanded') || '',
+          controls: trigger?.getAttribute('aria-controls') || '',
+          activeInside: Boolean(dialog && dialog.contains(document.activeElement))
+        };
+      })()`);
+
+    const closeTokenHelp = async () => {
+      await evalJs(
+        "document.querySelector('[data-testid=\"ai-token-help-dialog\"] [data-modal-close]')?.click(); true"
+      );
+      await waitFor("!document.querySelector('[data-testid=\"ai-token-help-dialog\"]')", {
+        label: 'Token 口径弹层关闭',
+      });
+    };
 
     const trendSnapshot = () =>
       evalJs(`(() => {
@@ -519,11 +570,67 @@ console.log(JSON.stringify({ written }));
       );
       assert.equal(cards.values[1].visible, '100');
       assert.match(cards.values[1].text, /非缓存/);
-      assert.match(cards.formula, /输入（非缓存）/);
-      assert.match(cards.notes, /Anthropic/);
-      assert.match(cards.notes, /OpenAI/);
-      assert.match(cards.notes, /不重复计入输入/);
-      assert.match(cards.notes, /历史记录未采集缓存/);
+      assert.equal(
+        cards.subtitle,
+        '单位：tokens；当前时间范围合计。输入为非缓存输入，与趋势、明细同口径。'
+      );
+      assert.ok(cards.subtitleVisible, '单位/时间范围副标题必须常驻可见');
+      assert.equal(cards.describedBy, 'ai-token-subtitle', 'aria-describedby 必须指向可见副标题');
+      assert.equal(cards.scope, '5 项合计 = Token 总量');
+      assert.ok(cards.scopeVisible, '5 项合计默认必须可见');
+      assert.equal(
+        await evalJs("Boolean(document.querySelector('[data-testid=\"ai-token-notes\"]'))"),
+        false,
+        '口径说明默认不得常驻在页面 DOM'
+      );
+
+      /* 公式与口径收进弹层：点击问号后逐字核对，关闭后 aria 状态复位且焦点回触发按钮。 */
+      await openTokenHelp();
+      const help = await helpSnapshot();
+      assert.ok(help.dialog, '点击问号应打开 Token 口径弹层');
+      assert.equal(help.role, 'dialog');
+      assert.equal(help.label, 'Token 口径说明');
+      assert.equal(
+        help.formula,
+        'Token 总量 = 输入（非缓存）+ 输出 + 缓存读取 + 缓存写入'
+      );
+      assert.equal(help.liCount, 6, '口径弹层必须包含 6 条列表');
+      for (const copy of [
+        'Anthropic 的 input_tokens 不含缓存',
+        'OpenAI 的原始输入包含缓存命中，展示时已扣除',
+        '单列统计，不重复计入输入',
+        'OpenAI 不上报，按 0 计',
+        '不代表费用',
+        '历史记录未采集缓存明细',
+        '不含 count_tokens 请求，调用次数包含',
+      ]) {
+        assert.ok(help.notes.includes(copy), `口径弹层缺少文案：${copy}`);
+      }
+      assert.equal(help.expanded, 'true');
+      assert.equal(help.controls, 'ai-token-help-dialog');
+      assert.ok(help.activeInside, '打开后焦点应进入弹层');
+      await closeTokenHelp();
+      assert.equal(
+        await evalJs(
+          "document.querySelector('[data-testid=\"ai-token-help\"]')?.getAttribute('aria-expanded')"
+        ),
+        'false',
+        '关闭后 aria-expanded 必须复位'
+      );
+      assert.equal(
+        await evalJs(
+          "document.querySelector('[data-testid=\"ai-token-help\"]')?.hasAttribute('aria-controls')"
+        ),
+        false,
+        '关闭后必须移除 aria-controls'
+      );
+      assert.equal(
+        await evalJs(
+          "document.activeElement === document.querySelector('[data-testid=\"ai-token-help\"]')"
+        ),
+        true,
+        '关闭后焦点必须回到问号按钮'
+      );
       assert.equal(cards.opsHeading, '调用指标');
       assert.equal(cards.opsCards, 4);
       assert.match(cards.live, /总量 380/);
@@ -914,6 +1021,14 @@ console.log(JSON.stringify({ written }));
         await assertNoTruncation(`390 ${theme}`);
         cards = await cardValues();
         assert.equal(cards.gridColumns, 2, `390 ${theme} 应 2 列`);
+        assert.equal(
+          cards.scope,
+          '5 项合计 = Token 总量',
+          `390 ${theme} 5 项合计文案不得改变`
+        );
+        assert.notEqual(cards.scopeDisplay, 'none', `390 ${theme} 5 项合计不得 display:none`);
+        assert.ok(cards.scopeVisible, `390 ${theme} 5 项合计必须可见`);
+        assert.ok(cards.subtitleVisible, `390 ${theme} 单位/时间范围副标题必须可见`);
         assert.ok(
           cards.totalRect.left <= cards.gridRect.left + 1 &&
             cards.totalRect.right >= cards.gridRect.right - 1,

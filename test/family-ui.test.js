@@ -113,10 +113,93 @@ test('D11 API 客户端包含家庭服务、状态页与探测开关端点', () 
     "request('/api/family/check-all'",
     "request('/api/family/status-page'",
     "request('/api/family/status-page/link'",
+    "request('/api/family/status-page/clear'",
     "request('/api/family/probe'",
   ]) {
     assert.ok(apiSource.includes(marker), `缺少 API 端点：${marker}`);
   }
+});
+
+test('1.30.1 状态页 token 清除入口、二次确认与安全边界', () => {
+  for (const marker of [
+    'data-family-page-clear-token',
+    'data-testid="family-page-clear-token"',
+    "'family-token-clear-dialog'",
+    'data-testid="family-token-clear-consequences"',
+    'data-testid="family-token-clear-cancel"',
+    'data-testid="family-token-clear-confirm"',
+    'data-testid="family-token-clear-error"',
+    'data-testid="family-token-status"',
+    'data-testid="family-page-token-empty-hint"',
+    'data-testid="family-page-token-safety"',
+    'data-testid="family-token-field"',
+    'data-testid="family-page-token"',
+    'data-testid="family-page-rotate"',
+    '清除访问密钥？',
+    '清除并停用',
+    '正在清除…',
+    '数据库备份中的旧密文不会随本次清除删除。',
+    'token 只在启用或轮换时显示一次，页面不会回显明文。停用只关闭公开访问并保留 token；清除会删除 token 并停用状态页，旧链接无法恢复。',
+    '尚未生成；启用状态页时会生成新 token。',
+    '访问密钥已清除，公开状态页已停用。重新启用时会生成新 token。',
+  ]) {
+    assert.ok(moduleSource.includes(marker), `缺少 token 清除 UI：${marker}`);
+  }
+
+  for (const consequence of [
+    '将永久删除已保存的访问密钥。',
+    '公开状态页会同时停用。',
+    '旧公开链接立即失效，页面内无法恢复。',
+    '家庭服务、检查历史和其他公开链接不受影响。',
+    '重新启用时会生成新的 token，旧 token 不会恢复。',
+  ]) {
+    assert.ok(moduleSource.includes(consequence), `缺少清除后果文案：${consequence}`);
+  }
+
+  assert.ok(
+    moduleSource.includes(
+      '清除失败：${reason}。请重试；如仍失败，请刷新页面确认当前状态。'
+    ),
+    '失败提示必须按 UI 方案给出安全化错误与刷新指引'
+  );
+  assert.ok(
+    moduleSource.includes(
+      'config.hasToken ? \'\' : \' disabled aria-describedby="family-page-token-empty-hint"\''
+    ),
+    '无 token 时轮换按钮必须禁用并用空态提示说明原因'
+  );
+  assert.ok(
+    moduleSource.includes('if (data?.statusPage)'),
+    '清除成功后必须用响应中的脱敏配置更新状态'
+  );
+  const clearSource = moduleSource.slice(
+    moduleSource.indexOf('async function clearStatusPageToken'),
+    moduleSource.indexOf('/* ---------------------------- 编辑器')
+  );
+  assert.ok(clearSource.length > 0, '缺少 clearStatusPageToken 实现');
+  assert.ok(
+    !/data\??\.token/.test(clearSource),
+    '清除流程不得读取或渲染响应中的 token 字段'
+  );
+  assert.ok(
+    /querySelector\('\[data-testid="family-token-field"\]'\)/.test(moduleSource),
+    '清除成功后焦点应回到 token 字段容器'
+  );
+
+  for (const marker of [
+    '.family-token-field',
+    '.family-token-field:focus-visible',
+    '.family-token-empty-hint',
+    '.family-token-safety',
+    '.family-token-danger',
+  ]) {
+    assert.ok(cssSource.includes(marker), `缺少 token 清除样式：${marker}`);
+  }
+  assert.match(
+    cssSource,
+    /@media \(max-width: 390px\) \{\s*\.family-token-danger \.btn \{[^}]*flex: 1 1 100%[^}]*min-height: 40px/,
+    '390px 清除按钮必须整行且满足触控高度'
+  );
 });
 
 test('D11 390px 与深浅色样式存在，状态色不只靠文字', () => {

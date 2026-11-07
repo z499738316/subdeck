@@ -1014,6 +1014,10 @@ export function setSetting(key, value) {
   ).run(key, String(value));
 }
 
+export function deleteSetting(key) {
+  db.prepare('DELETE FROM settings WHERE key = ?').run(String(key));
+}
+
 /**
  * 解析 ai_endpoints 列。老数据或损坏的 JSON 都按旧 protocol 派生默认端点，
  * 保证升级后现有模型继续可用；写回时由 normalizeAiModelConfig 重新校验。

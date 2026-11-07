@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXPECTED_VERSION = '1.30.0';
+const EXPECTED_VERSION = '1.30.1';
 
 function read(...parts) {
   return fs.readFileSync(path.join(root, ...parts), 'utf8');
@@ -53,8 +53,9 @@ test('版本号在 package.json / server.js / app.js 两处 / README 中一致',
   );
 
   const readme = read('README.md');
-  assert.match(readme, /当前版本：\*\*1\.30\.0\*\*/, 'README 当前版本不正确');
-  assert.match(readme, /### 1\.30\.0（2026-11-07）/, 'README 缺少 1.30.0 小节');
+  assert.match(readme, /当前版本：\*\*1\.30\.1\*\*/, 'README 当前版本不正确');
+  assert.match(readme, /### 1\.30\.1（2026-11-07）/, 'README 缺少 1.30.1 小节');
+  assert.match(readme, /### 1\.30\.0（2026-11-07）/, 'README 缺少 1.30.0 历史小节');
 });
 
 test('本地启动后 /health 与登录页、前端入口可加载', async () => {
@@ -119,7 +120,7 @@ test('本地启动后 /health 与登录页、前端入口可加载', async () =>
 
     const app = await fetch(`${base}/js/app.js`);
     assert.equal(app.status, 200);
-    assert.match(await app.text(), /let version = '1\.30\.0'/);
+    assert.match(await app.text(), /let version = '1\.30\.1'/);
 
     const css = await fetch(`${base}/css/app.css`);
     assert.equal(css.status, 200);
