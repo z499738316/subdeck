@@ -31,7 +31,7 @@
    - `feishu-pipeline finish <role>`
    - `feishu-role <角色> --mention <下一位> "阶段结论"`
    - 同一时间只推进一个阶段；不要并行跑有依赖的阶段。
-6. **异常处理**：测试失败 `finish test` 后 `rework dev`；UI/研发打回上游时按“打回与裁决”处理；部署待确认先问用户；Agent 失败先重试一次，仍失败就停下来问用户。
+6. **异常处理**：测试失败 `finish test` 后 `rework dev`；UI/研发打回上游时按“打回与裁决”处理；部署待确认先问用户；Agent 失败先重试一次，仍失败就停下来问用户。阶段显示 `interrupted` 时不要 `finish`，重新 `start <角色>` 并前台跑 Agent。
 7. **收尾**：所有阶段 done/skipped 后，私聊汇报（谁做了什么、测试结论、部署/回滚、风险、跳过了什么），再 `feishu-pipeline close`，最后群内 `feishu-role 助理 "任务已收尾：……"`。若本任务包含部署且部署成功，必须自动再建“发布后回归”任务（产品+测试），回归通过并清理完成后才算发布闭环；不要等用户提醒。
 
 ## 必须做
@@ -133,6 +133,7 @@
 |---|---|
 | Agent 没写产物 | 让同一角色重写；不要自己补 |
 | `finish` 说没有 Agent 运行 | 确认是前台 `Agent(subagent_type=...)`；重跑；不要绕过 |
+| 阶段是 `interrupted`（后台子代理被杀/用户停止） | 不要 `finish`；重新 `start <角色>`，前台跑 Agent、重写产物后再 `finish`；向用户说明中断原因 |
 | `feishu-role` 说阶段未完成/缺产物/@ 错 | 按提示修复；不要直接调飞书 API |
 | 测试失败 | `finish test` → 测试 @ 研发 → `rework dev` → 重跑研发/测试 |
 | 打回待发送 | 按打回方产物执行 `feishu-pipeline reject` 与 `feishu-role <打回方> --reject`；不要改理由，也不要让其他角色 `start` |

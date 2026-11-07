@@ -72,7 +72,8 @@ feishu-role 产品 --mention UI "需求与验收标准已出：……"
 - **部署前必须提交并推送**：进入部署阶段前，工作区必须干净（`git status --short` 为空），本地 `main` 与 `origin/main` 同步（`git fetch` 后 HEAD 一致）；代码、版本号、测试、README 必须先 commit 并 push。未提交、未推送、落后或分叉时不得构建镜像或发布；部署角色 D-01 预检必须复核并记录 commit。
 - **发布后必须做回归（含受控写操作与清理）**：部署成功后，助理必须自动创建“发布后回归”任务，产品定义回归矩阵、测试执行，不需要用户再次提醒。默认覆盖资源、订阅、通知渠道等**测试自建对象**的创建-读取-更新-删除，公开链接/访问密钥，以及产品列明的可逆设置；对象统一前缀，`trap`/`finally` 清理，结束时核对业务数据零残留、既有对象 ID 与基线计数不变。用户对发布的确认即视为授权回归中对测试自建对象的受控写操作；修改/删除既有对象、真实发送通知、数据恢复仍需单独确认。不得删除审计/访问/发送记录，报告中列明测试产生的条数。回归通过并清理完成前，不得声称发布闭环。
 - **生产备份属于部署角色**：包括开发前预备份。助理不得自己 `ssh`/`docker`，不得把备份写成助理的 `00` 产物，也不得以助理身份代发部署结果；开发前备份应单独走部署任务/阶段，由部署发群并 @ 助理。
-- **Agent 必须前台执行**（`run_in_background: false`），等它完成并写好产物，再 `finish`、再发群。流水线 gate 会校验是否真的有一次对应角色的 Agent 运行记录；没有记录不能 `finish`。
+- **Agent 必须前台执行**（`run_in_background: false`），等它完成并写好产物，再 `finish`、再发群。流水线 gate 会校验是否真的有一次对应角色的 Agent 运行记录；没有记录不能 `finish`。**后台子代理（`run_in_background: true`）不会被记录，并且会随本轮 Claude 进程结束被终止；桥接会把阶段自动标记为 `interrupted`。**
+- **`interrupted` 是中断，不是完成**：不能直接 `finish`，必须重新 `start <角色>`，重新跑前台 Agent 后再 `finish`；`start` 会重置开始时间，旧产物不会通过时间校验。
 - Agent prompt 必须包含：任务 id、必读输入产物路径、输出产物路径、角色边界、完成标准。
 - 小需求可裁剪，但 **产品、测试不可跳过**；UI/研发/部署可 `feishu-pipeline skip <role> --reason "……"`，最终汇报要说明跳过了什么。
 - 测试失败必须 `rework dev`，不能口头说“返工”但实际不重跑。
@@ -132,6 +133,6 @@ feishu-pipeline start product --task <id>
 
 - `feishu-send <文件路径> [说明]`：把图片/音视频/普通文件发到当前私聊（≤10MB 图片，≤30MB 其他）。
 - `feishu-role ...`：以角色身份发群并 @ 其他角色；角色消息会校验流水线产物和 @ 对象。
-- `feishu-pipeline ...`：流水线状态机（init/check-request/start/finish/skip/rework/reject/decide/check/status/close/list），管理任务产物、打回、裁决与阶段门禁。
+- `feishu-pipeline ...`：流水线状态机（init/check-request/start/finish/interrupt/skip/rework/reject/decide/check/status/close/list），管理任务产物、打回、裁决与阶段门禁。
 - 长驻命令（node server、npm dev、docker compose up 等）必须 `run_in_background: true` 或 `timeout 20s` 包裹。
 - 项目测试与构建按仓库 README / package.json 执行；提交前保持工作区整洁。
