@@ -1,5 +1,7 @@
 import { getSetting, setSetting } from './db.js';
 import { encryptSecret, decryptSecret, maskSecret } from './crypto.js';
+import { HttpError } from './errors.js';
+import { normalizePublicBaseUrl } from './public-url.js';
 
 export const DEFAULT_AI_BASE_URL = 'https://api.openai.com/v1';
 
@@ -305,8 +307,19 @@ export function updateSettings(input = {}) {
     setSetting('ai_model', input.aiModel.trim());
   }
   if (typeof input.publicBaseUrl === 'string') {
-    const value = input.publicBaseUrl.trim().replace(/\/+$/, '');
-    setSetting('public_base_url', value);
+    const raw = input.publicBaseUrl.trim();
+    if (!raw) {
+      setSetting('public_base_url', '');
+    } else {
+      const value = normalizePublicBaseUrl(raw);
+      if (!value) {
+        throw new HttpError(400, '对外地址必须是完整的 http(s) 地址，且不能包含查询参数、锚点或账号密码', {
+          code: 'invalid_public_base_url',
+          field: 'publicBaseUrl',
+        });
+      }
+      setSetting('public_base_url', value);
+    }
   }
   if (typeof input.icpNumber === 'string') {
     setSetting('icp_number', normalizeFilingNumber(input.icpNumber));

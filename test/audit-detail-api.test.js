@@ -380,7 +380,8 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
       aiBaseUrl: 'https://api.example.com/v1',
       aiModel: 'settings-audit-model',
       aiApiKey: 'sk-SETTINGS_SECRET_MARKER_ONE',
-      publicBaseUrl: 'https://audit.example.com/base?token=PUBLIC_URL_SECRET_MARKER',
+      // 1.32.0 起 publicBaseUrl 严格校验：带查询参数会整条拒绝，这里提交合法地址。
+      publicBaseUrl: 'https://audit.example.com/base',
       logRetentionDays: '30',
     },
   });
@@ -425,6 +426,31 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
   assert.ok(byField.length >= 1);
   const byValue = await auditRows('settings-audit-model');
   assert.ok(byValue.length >= 1);
+
+  // 1.32.0：publicBaseUrl 严格校验，带查询参数的地址整体拒绝，不写审计、不落库。
+  const countSettingsUpdates = (items) =>
+    items.filter((row) => row.action === 'settings.update').length;
+  const beforeInvalid = countSettingsUpdates(await auditRows());
+  const invalid = await api('/api/settings', {
+    method: 'PUT',
+    body: { publicBaseUrl: 'https://audit.example.com/base?token=PUBLIC_URL_SECRET_MARKER' },
+  });
+  assert.equal(invalid.response.status, 400, invalid.text);
+  assert.equal(invalid.data.error.code, 'invalid_public_base_url');
+  assert.equal(invalid.data.error.field, 'publicBaseUrl');
+  assert.equal(
+    countSettingsUpdates(await auditRows()),
+    beforeInvalid,
+    '非法 publicBaseUrl 不应写入审计'
+  );
+  const afterInvalid = await api('/api/settings');
+  assert.equal(afterInvalid.response.status, 200, afterInvalid.text);
+  assert.equal(
+    afterInvalid.data.settings.publicBaseUrl,
+    'https://audit.example.com/base',
+    '非法 publicBaseUrl 不应落库'
+  );
+  assert.equal((await auditRows('PUBLIC_URL_SECRET_MARKER')).length, 0);
 });
 
 test('系统设置记录订阅体检四项旧值→新值，未变化不写条目', async () => {

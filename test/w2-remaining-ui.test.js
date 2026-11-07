@@ -26,6 +26,7 @@ const statsSource = read('public/js/stats.js');
 const ruleFormatsSource = read('public/js/rule-formats.js');
 const opmlEditorSource = read('public/js/opml-editor.js');
 const mcpSource = read('public/js/mcp.js');
+const mcpBuiltinSource = read('public/js/mcp-builtin.js');
 const servicesPageSource = read('public/js/services-page.js');
 
 /* ------------------------------ D12 ------------------------------ */
@@ -163,8 +164,8 @@ test('D10：订阅清单接入资源类型、筛选、模板与编辑器分支',
 
 test('D9：MCP transport 与状态/失败/导出文件名纯函数', () => {
   assert.deepEqual(MCP_TRANSPORTS, ['stdio', 'http', 'sse', 'ws']);
-  assert.deepEqual(mcpStatusInfo('on'), { label: '在线', className: 'on' });
-  assert.equal(mcpStatusInfo('warn').label, '异常');
+  assert.deepEqual(mcpStatusInfo('on'), { label: '正常', className: 'on' });
+  assert.equal(mcpStatusInfo('warn').label, '警告');
   assert.equal(mcpStatusInfo('bad').label, '异常');
   assert.equal(mcpStatusInfo(undefined).label, '未检查');
   assert.equal(mcpCheckFailureText('timeout'), '连接超时');
@@ -180,6 +181,7 @@ test('D9：页面、API、审计标签与关键交互接线', () => {
   assert.match(appSource, /import \{ renderServicesPage \} from '\.\/services-page\.js'/);
   assert.match(appSource, /raw === '\/services' \|\| raw === '\/services\/family'/);
   assert.match(appSource, /raw === '\/services\/mcp'/);
+  assert.match(appSource, /raw === '\/services\/mcp-aggregations'/);
   assert.match(appSource, /raw === '\/services\/clients'/);
   assert.match(
     appSource,
@@ -191,6 +193,7 @@ test('D9：页面、API、审计标签与关键交互接线', () => {
 
   assert.match(servicesPageSource, /export async function renderServicesPage/);
   assert.match(servicesPageSource, /mountMcpSection/);
+  assert.match(servicesPageSource, /mountMcpAggregationSection/);
 
   for (const marker of [
     "mcpServers: () => request('/api/mcp/servers')",
@@ -199,24 +202,43 @@ test('D9：页面、API、审计标签与关键交互接线', () => {
     'deleteMcpServer',
     'checkMcpServer',
     "exportMcpConfig: (params) => request(withQuery('/api/mcp/export'",
+    "mcpPublicUrl:",
+    'mcpServerTools',
+    'createMcpServerToken',
+    'mcpAggregations',
   ]) {
     assert.ok(apiSource.includes(marker), `API 缺少 ${marker}`);
   }
 
-  for (const label of ['新建 MCP 服务器', '更新 MCP 服务器', '删除 MCP 服务器', '检查 MCP 服务器', '导出 MCP 配置']) {
+  for (const label of [
+    '新建 MCP 服务器',
+    '更新 MCP 服务器',
+    '删除 MCP 服务器',
+    '检查 MCP 服务器',
+    '导出 MCP 配置',
+    '启停内置 MCP',
+    '更新 MCP 工具开关',
+    '创建 MCP Token',
+    '轮换 MCP Token',
+    '撤销 MCP Token',
+    'MCP 工具调用',
+    'MCP 调用被拒绝',
+    'MCP 调用被限流',
+  ]) {
     assert.ok(statsSource.includes(label), `审计标签缺少 ${label}`);
   }
 
-  // 明文导出必须二次确认、不进入 DOM，并复用统一登录失效处理。
+  // 明文导出走共享弹窗：二次确认、无存储、Token 明文不导出。
+  assert.match(mcpBuiltinSource, /导出明文配置？/);
   assert.match(
-    mcpSource,
-    /导出的 JSON 将包含明文密钥。请仅在可信设备上使用，不要上传到仓库或聊天。/
+    mcpBuiltinSource,
+    /将包含环境变量与请求头值（不包含 MCP Token）。请只发送给可信客户端，并避免截图\/转发到聊天群。/
   );
-  assert.match(mcpSource, /data-mcp-export-copy-plain/);
-  assert.match(mcpSource, /data-mcp-export-download-plain/);
-  assert.match(mcpSource, /明文导出不提供页面预览/);
-  assert.match(mcpSource, /onSessionExpired\?\.\(\)/);
-  assert.match(mcpSource, /type="password"/);
+  assert.match(mcpBuiltinSource, /data-mcp-export-plaintext/);
+  assert.match(mcpBuiltinSource, /data-mcp-export-preview/);
+  assert.match(mcpBuiltinSource, /onSessionExpired\?\.\(\)/);
+  assert.equal(mcpBuiltinSource.includes('localStorage.setItem'), false);
+  assert.equal(mcpBuiltinSource.includes('sessionStorage.setItem'), false);
 
   for (const selector of [
     '.services-page',
@@ -226,6 +248,8 @@ test('D9：页面、API、审计标签与关键交互接线', () => {
     '.mcp-pair-row',
     '.mcp-export-option',
     '.mcp-export-warning',
+    '.mcp-builtin-card',
+    '.mcp-agg-card',
   ]) {
     assert.ok(cssSource.includes(selector), `缺少样式 ${selector}`);
   }

@@ -237,7 +237,13 @@ test('已有 1.29.1 库升级：补齐 1.30.0 表/列且不破坏旧数据，重
       assert.equal(countRows(db, 'resources'), 1);
       assert.equal(countRows(db, 'resource_versions'), 1);
       assert.equal(countRows(db, 'aggregates'), 1);
-      assert.equal(countRows(db, 'settings'), 1);
+      // 1.32.0 的 MCP schema 迁移会写入 marker，settings 从 1 行变 2 行；
+      // 旧键 legacy_setting 已在上方断言仍然保留。
+      assert.equal(
+        db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
+        '2'
+      );
+      assert.equal(countRows(db, 'settings'), 2);
     });
 
     const second = await runProbe(dataDir);
@@ -247,7 +253,15 @@ test('已有 1.29.1 库升级：补齐 1.30.0 表/列且不破坏旧数据，重
       assert.equal(countRows(db, 'resources'), 1);
       assert.equal(countRows(db, 'resource_versions'), 1);
       assert.equal(countRows(db, 'aggregates'), 1);
-      assert.equal(countRows(db, 'settings'), 1);
+      assert.equal(countRows(db, 'settings'), 2);
+      assert.equal(
+        db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
+        'legacy-value'
+      );
+      assert.equal(
+        db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
+        '2'
+      );
       assert.equal(countRows(db, 'subscription_states'), 1);
       assert.equal(countRows(db, 'access_logs'), 1);
       for (const table of NEW_TABLES) {

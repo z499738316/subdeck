@@ -8,9 +8,22 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.31.0**。
+当前版本：**1.32.0**。
 
 ## 版本更新
+
+### 1.32.0（2026-11-08）
+
+本版本把 MCP 从配置中心升级为「资源层直连 + 聚合层」两级网关，重构 Token、公开地址与工具开关。**1.32.0 重建 MCP 表，旧 MCP 配置与 Token 不迁移**：升级时一次性、幂等地 DROP 并重建 9 张 MCP 表（`mcp_servers`、`mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens`、`mcp_aggregations`、`mcp_aggregation_servers`、`mcp_aggregation_tools`、`mcp_tool_cache`），不读取、不迁移旧 MCP 配置或 Token；非 MCP 表与既有公开链接不受影响。回滚需恢复升级前数据库备份；旧版本不会读取新 MCP 结构。
+
+- **两级端点**：资源层 `/mcp/s/<slug>` 直连单个 MCP；聚合层 `/mcp/g/<slug>` 合并多个成员并以前缀 `<成员slug>__<工具名>` 暴露；`/mcp` 等价于 `/mcp/s/subdeck`。支持 `initialize`、`ping`、`tools/list`、`tools/call`，`tools/list` 每页 100，空聚合返回 `[]`，工具不存在返回 `tool_not_found`，端点停用返回 `endpoint_disabled`，工具开关变更广播 `notifications/tools/list_changed`。内置 `subdeck` 为虚拟 `id=0`，固定锁定、slug 固定、直连固定开启。
+- **四传输**：Streamable HTTP、HTTP+SSE、WebSocket（Node 22 原生 `WebSocket`）与 stdio（`spawn`、`shell:false`、newline JSON-RPC、环境变量白名单、`DATA_DIR/mcp-work` 工作目录、超时/输出上限/并发/进程组杀死）。上游 URL 统一 SSRF 校验，重定向逐跳复检；私网地址必须显式 `allowPrivate`。外部资源直连默认关闭。
+- **Token 与安全**：Token 绑定端点，使用 SHA-256 哈希、12 位前缀、明文仅创建/轮换时返回一次，支持过期、撤销、轮换；四维限流（IP 120/分钟、端点 300/分钟、Token 默认 60 可配 1–600、网络工具 30/分钟），超限返回 429 + `Retry-After`。工具开关按端点生效；审计记录端点/Token/MCP/工具/参数摘要/结果/耗时，不写 Token、哈希、env/header 值或完整参数。
+- **公开地址**：新增 `src/public-url.js`，按「手动配置 → 受信代理 `X-Forwarded-Proto/Host/Prefix` → 请求 Host/TLS → 相对路径」推导；严格校验 Host（含 IPv6 方括号），伪造 `X-Forwarded-Host` 在非受信代理下无效。API 返回 `baseUrl` / `urlSource` / `publicUrlAvailable` / `warning`，数据库不写入绝对地址；设置页标签改为「对外地址（可选）」，未配置不再报 `public_base_url_missing`。
+- **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
+- **UI**：MCP 服务页新增内置锁定卡、外部资源行、共享编辑器与按端点参数化的工具 / Token / 导出弹窗；新增 `#/services/mcp-aggregations` 聚合列表与详情；设置页显示公开地址预览与来源。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
+- **1.31.1 修复合并**：`validate_resource` 未知 kind 返回 `unsupported_kind`；统一 `tool_disabled`；内置工具统计为只读 12 / 可暴露 22 / 当前可用 21。
+- **已知限制**：Token 工具范围（P1）未开放；WebSocket 与 stdio 上游兼容性受第三方实现影响；SSE 长连接需生产 Nginx 关闭缓冲并放宽读超时；聚合/资源复制、OPML/raw/CMS 增强仍在 backlog。
 
 ### 1.31.0（2026-11-08）
 
@@ -919,13 +932,14 @@ GET /api/resources/validation
 
 ### 8. 接入与状态（家庭服务 / MCP / 客户端）
 
-侧栏「接入与状态」（`#/services`）包含三个 tab，默认打开家庭服务：
+侧栏「接入与状态」（`#/services`）包含四个 tab，默认打开家庭服务：
 
 - **家庭服务**（`#/services/family`）：维护 NAS、路由、PVE 等服务入口并做只读 HTTP 探测。URL 使用 AES-256-GCM 加密，列表与接口只返回 host；默认阻断本机 / 内网 / link-local / CGNAT，云元数据地址始终阻断，只有逐项开启「允许内网」才放行。探测固定 GET、5 秒截止、无 Cookie / Authorization / 自定义头、不自动跟随重定向（最多 3 跳且逐跳复检）、响应体最多 64 KB；每服务可设 60–3600 秒间隔（默认 300 秒），历史保留 100 条 / 30 天。公开状态页默认关闭，开启后强制 token，`/status/<slug>` 只显示名称、分组、状态、最近检查与耗时，不显示 URL / host / IP / HTTP 状态码，并带 CSP 与 `noindex`。
-- **MCP 服务器**（`#/services/mcp`）：维护 stdio / http / sse / ws 类型的 MCP server 名称、命令 / URL、env 与 header，整体加密保存，列表只显示键名与数量。健康检查仅支持 http / sse / ws，5 秒总超时、64 KB、最多 3 跳、默认阻断内网、不发送自定义 header；stdio 直接返回 400，不启动子进程。导出支持 Claude Code / CC Switch 两种格式，默认输出 `${SUB_DECK_MCP_<SERVER>_<KEY>}` 占位符与变量清单，明文导出必须二次确认且响应 `no-store`。
+- **MCP 服务器**（`#/services/mcp`）：资源层维护 stdio / http / sse / ws 类型的 MCP server，配置整体加密保存，列表只显示键名与数量；外部资源直连默认关闭，开启后通过 `/mcp/s/<slug>` 访问。健康检查真实执行 `initialize` + `tools/list`（含 stdio），5 秒初始化预算、最多 3 跳、默认拒绝私网、`allowPrivate` 显式放行；工具开关按端点保存，Token 绑定端点并支持过期 / 轮换 / 撤销。导出支持 Claude Code / CC Switch，默认输出 `${SUBDECK_MCP_TOKEN}` 与 env/header 占位符，明文导出必须二次确认且响应 `no-store`。
+- **MCP 聚合**（`#/services/mcp-aggregations`）：把多个资源层 MCP 聚合为 `/mcp/g/<slug>`，工具名固定 `<成员slug>__<工具名>`；成员停用后其工具立即不可用，聚合 Token 不能访问资源直连或其他聚合。空聚合仍可启用并返回空 `tools/list`。
 - **客户端接入**（`#/services/clients`）：只读既有访问日志，按 UA 家族汇总 7 / 30 天的请求数、最近访问与最近状态，不显示 IP、完整 UA 或 target 名称；可编辑显示名（最多 20 条），清空恢复默认。资源与聚合卡片的「接入」按钮打开接入向导，按类型展示 mihomo / sing-box / TVBox / Legado / Claude Code / OPML 的步骤、公开路径与掩码片段；复制完整链接 / token / 片段走一次性接口，值不进入页面 DOM、`data-*`、前端存储或 console。
 
-回滚 1.29.1 后这些页面与 `/status/*` 返回 404，数据保留；MCP、家庭服务与客户端标签不会影响既有公开链接。
+回滚 1.29.1 后这些页面与 `/status/*` 返回 404，数据保留；MCP、家庭服务与客户端标签不会影响既有公开链接。MCP 数据结构回滚需使用升级前数据库备份（1.32.0 重建 MCP 表且不迁移旧配置）。
 
 ## 反向代理
 
@@ -1159,11 +1173,15 @@ docker compose up -d
 │   ├── book-source-checks.js # 书源体检：探测、三态判定、批次、历史、CSV 导出与通知
 │   ├── legado.js          # Legado / 阅读书源解析、去重与聚合合并
 │   ├── legado-rules.js    # Legado 书源净化 / 目录规则解析、去重与聚合合并
-│   ├── mcp.js             # MCP 服务器配置、加密、健康检查与片段导出
+│   ├── mcp.js             # MCP 资源/聚合配置、加密、工具开关、健康检查与导出
+│   ├── mcp-gateway.js     # 资源层 / 聚合层 JSON-RPC 网关、鉴权、限流与 SSE
+│   ├── mcp-tokens.js      # MCP Token 哈希、端点绑定、轮换与撤销
+│   ├── mcp-upstream.js    # HTTP / SSE / WebSocket / stdio 上游会话与 SSRF 校验
 │   ├── notifications.js   # 通知渠道加密、异步发送、SSRF 防护、去重与发送记录
 │   ├── opml.js            # 订阅清单校验、去重、OPML 生成与统计
 │   ├── paths.js           # 目录路径
 │   ├── profile.js         # 整包 mihomo / Nikki 配置校验与确定性 YAML 生成
+│   ├── public-url.js      # 公开地址推导与受信代理 Host 校验
 │   ├── resource-import.js # 第三方链接导入（规则转换、TVBox 解码、书源解析）
 │   ├── resource-sync.js   # 第三方来源定时更新
 │   ├── resources.js       # 资源校验、统计、公开内容渲染

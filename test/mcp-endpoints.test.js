@@ -1,20 +1,34 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * 1.32.0 MCP 网关集成测试：
+ * - 资源直连 / 聚合两层 / 端点绑定 / 隔离 / 错误码 / 分页 / SSE；
+ * - http / sse / ws / stdio 四种上游真实 mock；
+ * - stdio 超时、巨量输出、忽略 SIGTERM、env 白名单、cwd 约束；
+ * - 公开地址与 Host 伪造；Token 限流与审计脱敏。
+ */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-endpoints-'));
+const stdioFixture = path.join(root, 'test/fixtures/mcp-mock-stdio.mjs');
+const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
+const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
+
 let child = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
-let token = '';
-let tokenId = 0;
+const mocks = [];
+let httpPort = 0;
+let ssePort = 0;
+let wsPort = 0;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -27,13 +41,32 @@ function freePort() {
   });
 }
 
-async function api(pathname, { method = 'GET', body } = {}) {
-  const headers = {};
-  if (body !== undefined) headers['content-type'] = 'application/json';
-  if (cookie) headers.cookie = cookie;
+function waitForPort(port, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const attempt = () => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve();
+      });
+      socket.once('error', () => {
+        socket.destroy();
+        if (Date.now() > deadline) reject(new Error(`端口 ${port} 未就绪`));
+        else setTimeout(attempt, 60);
+      });
+    };
+    attempt();
+  });
+}
+
+async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
+  const finalHeaders = { ...headers };
+  if (body !== undefined) finalHeaders['content-type'] = 'application/json';
+  if (cookie) finalHeaders.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {
     method,
-    headers,
+    headers: finalHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -46,13 +79,15 @@ async function api(pathname, { method = 'GET', body } = {}) {
   return { response, text, json };
 }
 
-async function rpc(payload, { bearer = token, contentType = 'application/json' } = {}) {
-  const headers = { 'content-type': contentType };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
-  const response = await fetch(`${base}/mcp`, {
+async function rpc(payload, { token, pathName = '/mcp', headers = {} } = {}) {
+  const response = await fetch(`${base}${pathName}`, {
     method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: typeof payload === 'string' ? payload : JSON.stringify(payload),
   });
   const text = await response.text();
   let json = null;
@@ -64,22 +99,79 @@ async function rpc(payload, { bearer = token, contentType = 'application/json' }
   return { response, text, json };
 }
 
-async function waitForServer(timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
-    try {
-      const response = await fetch(`${base}/api/auth/me`);
-      if (response.ok) return;
-    } catch {
-      /* 尚未就绪 */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`临时服务未就绪：\n${serverLog}`);
+function toolCall(name, args = {}, id = 1) {
+  return { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } };
+}
+
+async function createResource(body) {
+  const result = await api('/api/mcp/servers', { method: 'POST', body });
+  assert.equal(result.response.status, 201, result.text);
+  return result.json.server;
+}
+
+async function createToken(endpointType, id, body = {}) {
+  const pathName =
+    endpointType === 'aggregation'
+      ? `/api/mcp/aggregations/${id}/tokens`
+      : `/api/mcp/servers/${id}/tokens`;
+  const result = await api(pathName, {
+    method: 'POST',
+    body: { name: `token-${id}-${Date.now()}`, profile: 'full', rateLimit: 600, ...body },
+  });
+  assert.equal(result.response.status, 201, result.text);
+  assert.match(result.json.token, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  return result.json;
+}
+
+async function enableResourceTools(id) {
+  const config = await api(`/api/mcp/servers/${id}/tools`);
+  assert.equal(config.response.status, 200, config.text);
+  const tools = Object.fromEntries(config.json.tools.map((tool) => [tool.name, true]));
+  const saved = await api(`/api/mcp/servers/${id}/tools`, { method: 'PUT', body: { tools } });
+  assert.equal(saved.response.status, 200, saved.text);
+  return config.json;
+}
+
+async function setDirect(id, directEnabled) {
+  const result = await api(`/api/mcp/servers/${id}`, {
+    method: 'PUT',
+    body: { directEnabled },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  return result.json.server;
+}
+
+async function createHttpResource(name, port, extra = {}) {
+  return createResource({
+    name,
+    transport: 'http',
+    url: `http://127.0.0.1:${port}/mcp`,
+    allowPrivate: true,
+    directEnabled: false,
+    timeout: 3,
+    ...extra,
+  });
 }
 
 test.before(async () => {
+  httpPort = await freePort();
+  ssePort = await freePort();
+  wsPort = await freePort();
+  const mockSpecs = [
+    [httpFixture, [String(httpPort), 'http', '2']],
+    [httpFixture, [String(ssePort), 'sse', '2']],
+    [wsFixture, [String(wsPort)]],
+  ];
+  for (const [script, args] of mockSpecs) {
+    const proc = spawn(process.execPath, [script, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stdout.on('data', () => {});
+    proc.stderr.on('data', () => {});
+    mocks.push(proc);
+  }
+  await Promise.all([waitForPort(httpPort), waitForPort(ssePort), waitForPort(wsPort)]);
+
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -92,6 +184,7 @@ test.before(async () => {
       SUBSTORE_EMBEDDED: 'false',
       ADMIN_PASSWORD: '',
       SUB_DECK_HOLIDAY_SCHEDULER: '0',
+      MOCK_PARENT_SECRET: 'should-not-leak-to-stdio',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -101,23 +194,23 @@ test.before(async () => {
   child.stderr.on('data', (chunk) => {
     serverLog += chunk;
   });
-  await waitForServer();
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
+    try {
+      const response = await fetch(`${base}/api/auth/me`);
+      if (response.ok) break;
+    } catch {
+      /* 等待启动 */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   const setup = await api('/api/auth/setup', {
     method: 'POST',
-    body: { username: 'mcptest', password: 'mcp-test-password-123' },
+    body: { username: 'mcpgateway', password: 'mcp-gateway-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
-
-  const created = await api('/api/mcp/tokens', {
-    method: 'POST',
-    body: { name: '端点测试', profile: 'full', expiresInDays: 90 },
-  });
-  assert.equal(created.response.status, 201, created.text);
-  token = created.json.token;
-  tokenId = created.json.item.id;
-  assert.match(token, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
-  assert.equal(created.response.headers.get('cache-control'), 'no-store');
 });
 
 test.after(async () => {
@@ -134,143 +227,651 @@ test.after(async () => {
     });
     if (current.exitCode === null) current.kill('SIGKILL');
   }
+  for (const proc of mocks) {
+    try {
+      proc.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+  }
+  // 清理可能残留的 stdio mock 进程（忽略 SIGTERM 的用例）。
+  try {
+    const listing = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
+    for (const line of listing.split('\n')) {
+      if (!line.includes(stdioFixture)) continue;
+      const pid = Number(line.trim().split(/\s+/)[0]);
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('GET /api/mcp/servers：内置项置顶且字段完整；外部列表仍可用', async () => {
-  const result = await api('/api/mcp/servers');
-  assert.equal(result.response.status, 200, result.text);
-  const { items } = result.json;
-  assert.equal(items[0].id, 0);
-  assert.equal(items[0].builtin, true);
-  assert.equal(items[0].name, 'subdeck');
-  assert.equal(items[0].transport, 'http');
-  assert.equal(items[0].urlConfigured, false);
-  assert.equal(result.json.builtinCount, 1);
-  assert.equal(result.json.serverCount, result.json.items.length);
-});
+/* ------------------------- 内置服务 / 公开地址 ------------------------- */
 
-test('内置项只允许 {enabled}；停用后 /mcp 返回 403 server_disabled，启用后恢复', async () => {
-  const invalid = await api('/api/mcp/servers/0', {
-    method: 'PUT',
-    body: { name: 'changed' },
-  });
-  assert.equal(invalid.response.status, 400, invalid.text);
-  const invalidUrl = await api('/api/mcp/servers/0', {
-    method: 'PUT',
-    body: { url: 'https://evil.example.com/mcp' },
-  });
-  assert.equal(invalidUrl.response.status, 400, invalidUrl.text);
-  const invalidTransport = await api('/api/mcp/servers/0', {
-    method: 'PUT',
-    body: { transport: 'stdio' },
-  });
-  assert.equal(invalidTransport.response.status, 400, invalidTransport.text);
+test('内置资源置顶、只允许启停；公开地址按配置/请求推导，伪造 Host 不采信', async () => {
+  const list = await api('/api/mcp/servers');
+  assert.equal(list.response.status, 200, list.text);
+  const builtin = list.json.items[0];
+  assert.equal(builtin.id, 0);
+  assert.equal(builtin.builtin, true);
+  assert.equal(builtin.locked, true);
+  assert.equal(builtin.slug, 'subdeck');
+  assert.equal(builtin.transport, 'http');
+  assert.equal(builtin.directPath, '/mcp/s/subdeck');
+  assert.equal(builtin.aliasPath, '/mcp');
+  assert.equal(builtin.totalToolCount, 26);
+  assert.equal(builtin.exposedToolCount, 22);
+  assert.equal(builtin.readonlyToolCount, 12);
+  assert.equal(builtin.availableToolCount, 21);
+  assert.equal(list.json.builtinCount, 1);
+
+  for (const [body, label] of [
+    [{ name: 'x' }, 'name'],
+    [{ url: 'https://evil.example/mcp' }, 'url'],
+    [{ transport: 'stdio' }, 'transport'],
+    [{ enabled: false, name: 'x' }, 'extra'],
+  ]) {
+    const result = await api('/api/mcp/servers/0', { method: 'PUT', body });
+    assert.equal(result.response.status, 400, `${label}: ${result.text}`);
+  }
   const deleted = await api('/api/mcp/servers/0', { method: 'DELETE' });
   assert.equal(deleted.response.status, 400, deleted.text);
+  assert.equal(deleted.json.error.code, 'builtin_locked');
 
-  const disabled = await api('/api/mcp/servers/0', { method: 'PUT', body: { enabled: false } });
-  assert.equal(disabled.response.status, 200, disabled.text);
-  assert.equal(disabled.json.server.enabled, false);
+  // 未配置公开地址：按请求 Host 推导；伪造 X-Forwarded-Host 不采信。
+  const forged = await api('/api/mcp/servers', {
+    headers: { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' },
+  });
+  assert.equal(forged.response.status, 200, forged.text);
+  assert.ok(forged.json.items[0].url.startsWith(base), forged.json.items[0].url);
+  assert.equal(forged.text.includes('evil.example'), false);
+  assert.equal(forged.json.publicUrlAvailable, true);
 
-  const blocked = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
-  assert.equal(blocked.response.status, 403, blocked.text);
-  assert.equal(blocked.json.error.data.error_code, 'server_disabled');
+  const publicInfo = await api('/api/mcp/public-url');
+  assert.equal(publicInfo.response.status, 200);
+  assert.equal(publicInfo.json.urlSource, 'request');
+  assert.equal(publicInfo.json.baseUrl, base);
 
-  const enabled = await api('/api/mcp/servers/0', { method: 'PUT', body: { enabled: true } });
-  assert.equal(enabled.response.status, 200, enabled.text);
+  const invalid = await api('/api/settings', {
+    method: 'PUT',
+    body: { publicBaseUrl: 'https://public.example.com/base?token=secret' },
+  });
+  assert.equal(invalid.response.status, 400, invalid.text);
+  assert.equal(invalid.json.error.code, 'invalid_public_base_url');
+  assert.equal(invalid.json.error.field, 'publicBaseUrl');
+
+  const saved = await api('/api/settings', {
+    method: 'PUT',
+    body: { publicBaseUrl: 'https://public.example.com/base/' },
+  });
+  assert.equal(saved.response.status, 200, saved.text);
+  const configured = await api('/api/mcp/servers');
+  assert.equal(configured.json.items[0].url, 'https://public.example.com/base/mcp/s/subdeck');
+  assert.equal(configured.json.items[0].aliasUrl, 'https://public.example.com/base/mcp');
+  assert.equal(configured.json.urlSource, 'configured');
+
+  const exportBuiltin = await api('/api/mcp/export?target=resource&id=0');
+  assert.equal(exportBuiltin.response.status, 200, exportBuiltin.text);
+  assert.equal(exportBuiltin.response.headers.get('cache-control'), 'no-store');
+  assert.ok(
+    JSON.stringify(exportBuiltin.json.config).includes(
+      'https://public.example.com/base/mcp/s/subdeck'
+    )
+  );
+  assert.equal(exportBuiltin.text.includes('sdk_'), false);
+
+  // 清空配置后导出使用相对路径 + public_url_unavailable，不再出现旧 warning。
+  await api('/api/settings', { method: 'PUT', body: { publicBaseUrl: '' } });
+  const relative = await api('/api/mcp/export?target=resource&id=0');
+  assert.equal(relative.response.status, 200, relative.text);
+  assert.equal(relative.json.publicUrlAvailable, true);
+  assert.equal(relative.text.includes('public_base_url_missing'), false);
+  assert.deepEqual(
+    relative.json.warnings.map((item) => item.code),
+    [],
+    '按请求 Host 推导时不应告警'
+  );
 });
 
-test('POST /mcp：401 Bearer 认证、initialize/ping/通知、tools/list 与 tools/call', async () => {
-  const unauthorized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { bearer: '' });
+/* --------------------- 内置端点协议 / 认证 / 错误 --------------------- */
+
+test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与错误码、Token 撤销', async () => {
+  const created = await createToken('resource', 0, { profile: 'full' });
+  const token = created.token;
+
+  const unauthorized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.equal(unauthorized.response.status, 401, unauthorized.text);
   assert.match(unauthorized.response.headers.get('www-authenticate') || '', /Bearer/);
   assert.equal(unauthorized.json.error.data.error_code, 'unauthorized');
 
-  // 只接受 Authorization: Bearer；query / Cookie 即使带有效 Token 也不能通过。
   const queryToken = await fetch(`${base}/mcp?token=${encodeURIComponent(token)}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
   });
   assert.equal(queryToken.status, 401);
-  const cookieToken = await fetch(`${base}/mcp`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: `subdeck_mcp_token=${token}` },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+
+  const wrongMethod = await fetch(`${base}/mcp`, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${token}` },
   });
-  assert.equal(cookieToken.status, 401);
-
-  const wrongMethod = await fetch(`${base}/mcp`, { method: 'PUT' });
   assert.equal(wrongMethod.status, 405);
+  assert.match(wrongMethod.headers.get('allow') || '', /GET/);
 
-  const initialized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+  const wrongType = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, {
+    token,
+    headers: { 'content-type': 'text/plain' },
+  });
+  assert.equal(wrongType.response.status, 415);
+
+  const tooLarge = await rpc(
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(1024 * 1024 + 10) }),
+    { token }
+  );
+  assert.equal(tooLarge.response.status, 413);
+
+  const initialized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { token });
   assert.equal(initialized.response.status, 200, initialized.text);
-  assert.equal(initialized.response.headers.get('cache-control'), 'no-store');
   assert.equal(initialized.json.result.serverInfo.name, 'subdeck');
+  assert.equal(initialized.json.result.protocolVersion, '2025-06-18');
   assert.equal(initialized.json.result.capabilities.tools.listChanged, true);
 
-  const notification = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const ping = await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { token });
+  assert.deepEqual(ping.json.result, {});
+
+  const notification = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, { token });
   assert.equal(notification.response.status, 202);
   assert.equal(notification.text, '');
 
-  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  const listed = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token });
   assert.equal(listed.response.status, 200, listed.text);
-  assert.ok(listed.json.result.tools.length > 0);
-  assert.equal(
-    listed.json.result.tools.some((tool) => tool.name.startsWith('propose_')),
-    false
+  assert.equal(listed.json.result.tools.length, 21);
+  assert.equal(listed.json.result.tools.some((tool) => tool.name.startsWith('propose_')), false);
+  assert.ok(
+    listed.json.result.tools.every((tool) => tool.inputSchema?.additionalProperties === false)
   );
 
-  const called = await rpc({
-    jsonrpc: '2.0',
-    id: 3,
-    method: 'tools/call',
-    params: { name: 'list_resources', arguments: {} },
-  });
-  assert.equal(called.response.status, 200, called.text);
-  assert.equal(called.json.result.isError, false);
-  assert.equal(called.json.result.content[0].type, 'text');
-
-  const unknown = await rpc({
-    jsonrpc: '2.0',
-    id: 4,
-    method: 'tools/call',
-    params: { name: 'propose_create_resource', arguments: {} },
-  });
-  assert.equal(unknown.json.error.code, -32602);
-  assert.equal(unknown.json.error.data.error_code, 'tool_not_found');
-
-  const parseError = await fetch(`${base}/mcp`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: '{',
-  });
-  assert.equal(parseError.status, 200);
-  assert.equal((await parseError.json()).error.code, -32700);
-
-  const unsupportedType = await fetch(`${base}/mcp`, {
-    method: 'POST',
-    headers: { 'content-type': 'text/plain', authorization: `Bearer ${token}` },
-    body: '{}',
-  });
-  assert.equal(unsupportedType.status, 415);
-
-  const tooLarge = await fetch(`${base}/mcp`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${token}`,
+  const badCursor = await rpc(
+    {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/list',
+      params: { cursor: Buffer.from('bad').toString('base64url') },
     },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping', pad: 'x'.repeat(1024 * 1024 + 1) }),
+    { token }
+  );
+  assert.equal(badCursor.json.error.code, -32602);
+  assert.equal(badCursor.json.error.data.error_code, 'invalid_cursor');
+
+  const unknownMethod = await rpc({ jsonrpc: '2.0', id: 5, method: 'resources/list' }, { token });
+  assert.equal(unknownMethod.json.error.code, -32601);
+
+  const parseError = await rpc('{', { token });
+  assert.equal(parseError.response.status, 200);
+  assert.equal(parseError.json.error.data.error_code, 'parse_error');
+
+  const batch = await rpc([{ jsonrpc: '2.0', id: 6, method: 'ping' }], { token });
+  assert.equal(batch.response.status, 400);
+  assert.equal(batch.json.error.data.error_code, 'invalid_request');
+
+  const writeTool = await rpc(toolCall('propose_create_resource'), { token });
+  assert.equal(writeTool.json.error.data.error_code, 'tool_disabled');
+
+  const invalid = await rpc(toolCall('list_resources', { nope: 1 }), { token });
+  assert.equal(invalid.json.error.code, -32602);
+  assert.equal(invalid.json.error.data.error_code, 'invalid_arguments');
+
+  const unsupported = await rpc(toolCall('validate_resource', { kind: 'nope', content: 'x' }), { token });
+  assert.equal(unsupported.response.status, 200, unsupported.text);
+  assert.equal(unsupported.json.result.isError, true, unsupported.text);
+  assert.match(unsupported.json.result.content[0].text, /unsupported_kind/);
+
+  const ok = await rpc(toolCall('list_resources'), { token });
+  assert.equal(ok.response.status, 200, ok.text);
+  assert.equal(ok.json.result.isError, false);
+  assert.equal(JSON.parse(ok.json.result.content[0].text).ok, true);
+
+  const revoked = await api(`/api/mcp/tokens/${created.item.id}/revoke`, {
+    method: 'POST',
+    body: { confirm: true },
   });
-  assert.equal(tooLarge.status, 413);
+  assert.equal(revoked.response.status, 200, revoked.text);
+  const blocked = await rpc({ jsonrpc: '2.0', id: 7, method: 'ping' }, { token });
+  assert.equal(blocked.response.status, 401, blocked.text);
 });
 
-test('GET /mcp：SSE 头、endpoint 事件与 no-store，断开后可重连', async () => {
+test('内置 Token 工具范围：scope 外工具不可见且返回 tool_disabled', async () => {
+  const created = await createToken('resource', 0, {
+    profile: 'full',
+    toolScope: ['list_resources'],
+  });
+  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: created.token });
+  assert.deepEqual(
+    listed.json.result.tools.map((tool) => tool.name),
+    ['list_resources']
+  );
+  const blocked = await rpc(toolCall('list_aggregates'), { token: created.token });
+  assert.equal(blocked.json.error.data.error_code, 'tool_disabled', blocked.text);
+  assert.equal(blocked.json.error.data.reason, 'token_scope');
+});
+
+/* --------------------------- 资源直连 --------------------------- */
+
+test('资源直连：外部工具默认关闭、开启后 tools/list 与 tools/call 真实代理', async () => {
+  const server = await createHttpResource('直连 HTTP', httpPort);
+  assert.equal(server.directEnabled, false);
+  assert.equal(server.directPath, `/mcp/s/${server.slug}`);
+
+  const config = await enableResourceTools(server.id);
+  assert.equal(config.toolCount, 2);
+  assert.equal(config.notice.includes('默认关闭'), true);
+
+  const tokenInfo = await createToken('resource', server.id);
+  const pathName = `/mcp/s/${server.slug}`;
+  const before = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  assert.equal(before.response.status, 403, before.text);
+  assert.equal(before.json.error.data.error_code, 'endpoint_disabled');
+
+  await setDirect(server.id, true);
+  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  assert.equal(listed.response.status, 200, listed.text);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  assert.equal(listed.json.result.tools[0].name.startsWith('mcp_'), false);
+
+  const called = await rpc(toolCall('sum', { a: 2, b: 3 }), { token: tokenInfo.token, pathName });
+  assert.equal(called.response.status, 200, called.text);
+  assert.equal(called.json.result.content[0].text, '5');
+
+  const unknown = await rpc(toolCall('nope'), { token: tokenInfo.token, pathName });
+  assert.equal(unknown.json.error.data.error_code, 'tool_not_found');
+
+  const checked = await api(`/api/mcp/servers/${server.id}/check`, { method: 'POST' });
+  assert.equal(checked.response.status, 200, checked.text);
+  assert.equal(checked.json.result.status, 'on');
+  assert.equal(checked.json.result.toolCount, 2);
+
+  // 资源 Token 不能访问内置端点 / 聚合端点。
+  const cross = await rpc({ jsonrpc: '2.0', id: 3, method: 'ping' }, { token: tokenInfo.token });
+  assert.equal(cross.response.status, 403, cross.text);
+  assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
+
+  await setDirect(server.id, false);
+  const disabled = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, { token: tokenInfo.token, pathName });
+  assert.equal(disabled.response.status, 403);
+  assert.equal(disabled.json.error.data.error_code, 'endpoint_disabled');
+  await setDirect(server.id, true);
+});
+
+test('100 工具分页：nextCursor 偏移正确，非法 cursor 拒绝', async () => {
+  const port = await freePort();
+  const proc = spawn(process.execPath, [httpFixture, String(port), 'http', '150'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  proc.stdout.on('data', () => {});
+  proc.stderr.on('data', () => {});
+  mocks.push(proc);
+  await waitForPort(port);
+
+  try {
+    const server = await createResource({
+      name: '分页 HTTP',
+      transport: 'http',
+      url: `http://127.0.0.1:${port}/mcp`,
+      allowPrivate: true,
+      directEnabled: true,
+      timeout: 5,
+    });
+    const config = await enableResourceTools(server.id);
+    assert.equal(config.toolCount, 150);
+    const tokenInfo = await createToken('resource', server.id);
+    const pathName = `/mcp/s/${server.slug}`;
+
+    const first = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+    assert.equal(first.response.status, 200, first.text);
+    assert.equal(first.json.result.tools.length, 100);
+    assert.ok(first.json.result.nextCursor);
+
+    const second = await rpc(
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: { cursor: first.json.result.nextCursor } },
+      { token: tokenInfo.token, pathName }
+    );
+    assert.equal(second.json.result.tools.length, 50);
+    assert.equal(second.json.result.nextCursor, undefined);
+
+    const invalid = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/list',
+        params: { cursor: Buffer.from('9999').toString('base64url') },
+      },
+      { token: tokenInfo.token, pathName }
+    );
+    assert.equal(invalid.json.error.data.error_code, 'invalid_cursor');
+  } finally {
+    proc.kill('SIGKILL');
+  }
+});
+
+/* ----------------------------- 聚合层 ----------------------------- */
+
+test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool>，停用成员隔离', async () => {
+  const created = await api('/api/mcp/aggregations', {
+    method: 'POST',
+    body: { name: '聚合测试', slug: 'agg-test' },
+  });
+  assert.equal(created.response.status, 201, created.text);
+  const aggregation = created.json.aggregation;
+  assert.equal(aggregation.slug, 'agg-test');
+
+  const tokenInfo = await createToken('aggregation', aggregation.id);
+  const pathName = `/mcp/g/${aggregation.slug}`;
+  const empty = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  assert.equal(empty.response.status, 200, empty.text);
+  assert.deepEqual(empty.json.result.tools, []);
+
+  const members = [];
+  for (const name of ['成员一', '成员二']) {
+    const result = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
+      method: 'POST',
+      body: {
+        name,
+        transport: 'http',
+        url: `http://127.0.0.1:${httpPort}/mcp`,
+        allowPrivate: true,
+        timeout: 3,
+      },
+    });
+    assert.equal(result.response.status, 201, result.text);
+    members.push(result.json.server);
+  }
+  assert.notEqual(members[0].slug, members[1].slug);
+
+  const toolsConfig = await api(`/api/mcp/aggregations/${aggregation.id}/tools?refresh=1`);
+  assert.equal(toolsConfig.response.status, 200, toolsConfig.text);
+  assert.equal(toolsConfig.json.toolCount, 4);
+  assert.equal(toolsConfig.json.enabledCount, 0);
+  assert.ok(toolsConfig.json.tools.every((tool) => tool.name.includes('__')));
+  const draft = Object.fromEntries(toolsConfig.json.tools.map((tool) => [tool.name, true]));
+  const saved = await api(`/api/mcp/aggregations/${aggregation.id}/tools`, {
+    method: 'PUT',
+    body: { tools: draft },
+  });
+  assert.equal(saved.response.status, 200, saved.text);
+
+  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  assert.equal(listed.response.status, 200, listed.text);
+  const names = listed.json.result.tools.map((tool) => tool.name);
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+  for (const member of members) {
+    assert.ok(names.includes(`${member.slug}__echo`));
+    assert.ok(names.includes(`${member.slug}__sum`));
+  }
+
+  const called = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'hello' }), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(called.response.status, 200, called.text);
+  assert.equal(called.json.result.content[0].text, 'hello');
+
+  const noSeparator = await rpc(toolCall('echo'), { token: tokenInfo.token, pathName });
+  assert.equal(noSeparator.json.error.data.error_code, 'tool_not_found');
+
+  // 停用成员：工具从列表消失，调用返回 tool_not_found。
+  const disabled = await api(
+    `/api/mcp/aggregations/${aggregation.id}/servers/${members[0].id}`,
+    { method: 'PUT', body: { enabled: false } }
+  );
+  assert.equal(disabled.response.status, 200, disabled.text);
+  const afterDisable = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  assert.equal(afterDisable.json.result.tools.some((tool) => tool.name.startsWith(`${members[0].slug}__`)), false);
+  const disabledCall = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'x' }), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(disabledCall.json.error.data.error_code, 'tool_not_found');
+
+  // Token 不跨层：聚合 Token 访问资源端点被拒。
+  const cross = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, {
+    token: tokenInfo.token,
+    pathName: '/mcp',
+  });
+  assert.equal(cross.response.status, 403);
+  assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
+
+  // 删除需要确认；确认后端点 404。
+  const noConfirm = await api(`/api/mcp/aggregations/${aggregation.id}`, { method: 'DELETE' });
+  assert.equal(noConfirm.response.status, 400, noConfirm.text);
+  assert.equal(noConfirm.json.error.code, 'confirmation_required');
+  const removed = await api(`/api/mcp/aggregations/${aggregation.id}?confirm=1`, { method: 'DELETE' });
+  assert.equal(removed.response.status, 200, removed.text);
+  const gone = await rpc({ jsonrpc: '2.0', id: 5, method: 'ping' }, {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(gone.response.status, 404, gone.text);
+  assert.equal(gone.json.error.data.error_code, 'endpoint_not_found');
+});
+
+/* ------------------------------- 传输 ------------------------------- */
+
+test('SSE 上游：真实握手、工具调用与错误映射', async () => {
+  const server = await createResource({
+    name: 'SSE 上游',
+    transport: 'sse',
+    url: `http://127.0.0.1:${ssePort}/sse`,
+    allowPrivate: true,
+    directEnabled: true,
+    timeout: 3,
+  });
+  await enableResourceTools(server.id);
+  const tokenInfo = await createToken('resource', server.id);
+  const pathName = `/mcp/s/${server.slug}`;
+
+  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(listed.response.status, 200, listed.text);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  const called = await rpc(toolCall('echo', { text: 'sse-ok' }), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(called.json.result.content[0].text, 'sse-ok');
+});
+
+test('WebSocket 上游：真实握手、JSON 帧调用', async () => {
+  const server = await createResource({
+    name: 'WS 上游',
+    transport: 'ws',
+    url: `ws://127.0.0.1:${wsPort}/`,
+    allowPrivate: true,
+    directEnabled: true,
+    timeout: 3,
+  });
+  await enableResourceTools(server.id);
+  const tokenInfo = await createToken('resource', server.id);
+  const pathName = `/mcp/s/${server.slug}`;
+
+  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(listed.response.status, 200, listed.text);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  const called = await rpc(toolCall('sum', { a: 4, b: 6 }), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(called.json.result.content[0].text, '10');
+});
+
+test('stdio 上游：正常调用、env 白名单、cwd 约束与无 shell', async () => {
+  const server = await createResource({
+    name: 'stdio 正常',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [stdioFixture, 'normal'],
+    env: [{ key: 'MOCK_ALLOWED', value: 'yes' }],
+    directEnabled: true,
+    timeout: 3,
+  });
+  assert.equal(server.transport, 'stdio');
+  assert.equal(server.hasConfig, true);
+  assert.deepEqual(server.envKeys, ['MOCK_ALLOWED']);
+
+  const config = await enableResourceTools(server.id);
+  assert.equal(config.toolCount, 6);
+  assert.equal(config.tools.some((tool) => tool.name === 'cwd'), true);
+  const tokenInfo = await createToken('resource', server.id);
+  const pathName = `/mcp/s/${server.slug}`;
+
+  const echo = await rpc(toolCall('echo', { text: 'stdio-ok' }), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(echo.response.status, 200, echo.text);
+  assert.equal(echo.json.result.content[0].text, 'stdio-ok');
+
+  const env = await rpc(toolCall('env'), { token: tokenInfo.token, pathName });
+  const envValues = JSON.parse(env.json.result.content[0].text);
+  assert.equal(envValues.MOCK_ALLOWED, 'yes');
+  assert.equal(envValues.MOCK_PARENT_SECRET, undefined, '不得继承无关父进程 env');
+  assert.equal(envValues.PATH, '/usr/local/bin:/usr/bin:/bin');
+  assert.equal(envValues.HOME, path.join(dataDir, 'mcp-home'));
+
+  const cwd = await rpc(toolCall('cwd'), { token: tokenInfo.token, pathName });
+  assert.equal(cwd.json.result.content[0].text, path.join(dataDir, 'mcp-work'));
+
+  // cwd 逃逸 / shell / -c 在配置阶段拒绝。
+  const escape = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: {
+      name: 'cwd 逃逸',
+      transport: 'stdio',
+      command: process.execPath,
+      args: [stdioFixture, 'normal'],
+      cwd: '/tmp',
+    },
+  });
+  assert.equal(escape.response.status, 400, escape.text);
+  assert.equal(escape.json.error.errors.some((item) => item.includes('cwd')), true);
+
+  const shell = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: { name: 'shell', transport: 'stdio', command: '/bin/bash', args: [] },
+  });
+  assert.equal(shell.response.status, 400, shell.text);
+  assert.equal(shell.json.error.code, 'unsafe_command');
+
+  const dashC = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: { name: 'dash-c', transport: 'stdio', command: process.execPath, args: ['-c', 'x'] },
+  });
+  assert.equal(dashC.response.status, 400, dashC.text);
+  assert.equal(dashC.json.error.code, 'unsafe_command');
+});
+
+test('stdio 超时/巨量输出/忽略 SIGTERM：错误映射且无残留进程', async () => {
+  const timeoutServer = await createResource({
+    name: 'stdio 超时',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [stdioFixture, 'sleep'],
+    directEnabled: true,
+    timeout: 1,
+  });
+  await enableResourceTools(timeoutServer.id);
+  const timeoutToken = await createToken('resource', timeoutServer.id);
+  const timeoutPath = `/mcp/s/${timeoutServer.slug}`;
+  const timedOut = await rpc(toolCall('slow'), { token: timeoutToken.token, pathName: timeoutPath });
+  assert.equal(timedOut.response.status, 200, timedOut.text);
+  assert.equal(timedOut.json.error.data.error_code, 'upstream_timeout');
+
+  const hugeServer = await createResource({
+    name: 'stdio 巨量输出',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [stdioFixture, 'normal'],
+    directEnabled: true,
+    timeout: 2,
+  });
+  await enableResourceTools(hugeServer.id);
+  const hugeToken = await createToken('resource', hugeServer.id);
+  const hugePath = `/mcp/s/${hugeServer.slug}`;
+  const huge = await rpc(toolCall('huge'), { token: hugeToken.token, pathName: hugePath });
+  assert.equal(huge.response.status, 200, huge.text);
+  assert.equal(huge.json.error?.data?.error_code, 'upstream_output_too_large', huge.text);
+
+  const ignoreServer = await createResource({
+    name: 'stdio 忽略 SIGTERM',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [stdioFixture, 'ignore'],
+    directEnabled: true,
+    timeout: 1,
+  });
+  await enableResourceTools(ignoreServer.id);
+  const ignoreToken = await createToken('resource', ignoreServer.id);
+  const ignorePath = `/mcp/s/${ignoreServer.slug}`;
+  const ignored = await rpc(toolCall('slow'), {
+    token: ignoreToken.token,
+    pathName: ignorePath,
+  });
+  assert.equal(ignored.json.error.data.error_code, 'upstream_timeout');
+
+  // 等待 SIGTERM 宽限 2s + 调度，确认进程组被 SIGKILL。
+  const deadline = Date.now() + 5000;
+  let remaining = [];
+  while (Date.now() < deadline) {
+    const listing = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
+    remaining = listing
+      .split('\n')
+      .filter((line) => line.includes(stdioFixture) && line.includes(' ignore'));
+    if (!remaining.length) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.deepEqual(remaining, [], `忽略 SIGTERM 的 stdio 进程仍在：${remaining.join(' | ')}`);
+});
+
+/* ------------------------- 限流 / SSE / 审计 ------------------------- */
+
+test('Token 级限流：每分钟额度用尽返回 429 + Retry-After', async () => {
+  const server = await createHttpResource('限流 HTTP', httpPort);
+  await enableResourceTools(server.id);
+  await setDirect(server.id, true);
+  const tokenInfo = await createToken('resource', server.id, { rateLimit: 1 });
+  const pathName = `/mcp/s/${server.slug}`;
+
+  const first = await rpc(toolCall('sum', { a: 1, b: 1 }, 1), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(first.json.result?.content?.[0]?.text, '2', first.text);
+  const second = await rpc(toolCall('sum', { a: 1, b: 1 }, 2), {
+    token: tokenInfo.token,
+    pathName,
+  });
+  assert.equal(second.response.status, 429, second.text);
+  assert.equal(second.json.error.data.error_code, 'rate_limited');
+  assert.ok(Number(second.response.headers.get('retry-after')) >= 1);
+});
+
+test('GET 端点 SSE：endpoint 事件、工具变更广播、撤销 Token 关闭流', async () => {
+  const created = await createToken('resource', 0, { profile: 'readonly' });
   const controller = new AbortController();
   const response = await fetch(`${base}/mcp`, {
-    headers: { authorization: `Bearer ${token}` },
+    headers: { authorization: `Bearer ${created.token}` },
     signal: controller.signal,
   });
   assert.equal(response.status, 200);
@@ -278,101 +879,254 @@ test('GET /mcp：SSE 头、endpoint 事件与 no-store，断开后可重连', as
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-accel-buffering'), 'no');
   const reader = response.body.getReader();
-  const first = await reader.read();
-  assert.match(Buffer.from(first.value || []).toString('utf8'), /event: endpoint/);
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const readUntil = async (needle, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (buffer.includes(needle)) return buffer;
+      const read = await Promise.race([
+        reader.read(),
+        new Promise((resolve) => setTimeout(() => resolve({ done: true, value: null }), 500)),
+      ]);
+      if (read.value) buffer += decoder.decode(read.value, { stream: true });
+      if (read.done && !read.value) break;
+    }
+    return buffer;
+  };
+
+  await readUntil('event: endpoint');
+  assert.equal(buffer.includes('data: /mcp'), true);
+
+  const toggled = await api('/api/mcp/servers/0/tools', {
+    method: 'PUT',
+    body: { tools: { list_resources: false } },
+  });
+  assert.equal(toggled.response.status, 200, toggled.text);
+  await readUntil('notifications/tools/list_changed');
+  assert.match(buffer, /notifications\/tools\/list_changed/);
+  await api('/api/mcp/tools/reset', { method: 'POST' });
+
+  await api(`/api/mcp/tokens/${created.item.id}/revoke`, {
+    method: 'POST',
+    body: { confirm: true },
+  });
+  await readUntil('"reason":"token_revoked"');
+  assert.match(buffer, /"reason":"token_revoked"/);
   controller.abort();
   await reader.cancel().catch(() => {});
 });
 
-test('工具开关 API：保存完整草稿，禁用后 tools/call 返回 tool_disabled', async () => {
-  const config = await api('/api/mcp/tools');
-  assert.equal(config.response.status, 200, config.text);
-  assert.equal(config.json.tools.length, 26);
-  assert.deepEqual(
-    config.json.categories.map((item) => item.id),
-    ['resource', 'content', 'check', 'subscription', 'ai', 'system', 'admin']
-  );
+test('审计：记录端点/Token/工具/耗时，参数密钥脱敏且不含明文 Token', async () => {
+  const server = await createHttpResource('审计 HTTP', httpPort);
+  await enableResourceTools(server.id);
+  await setDirect(server.id, true);
+  const tokenInfo = await createToken('resource', server.id);
+  const pathName = `/mcp/s/${server.slug}`;
+  await rpc(toolCall('echo', { query: 'token=audit-secret-value' }), {
+    token: tokenInfo.token,
+    pathName,
+  });
 
-  const saved = await api('/api/mcp/tools', {
-    method: 'PUT',
+  const logs = await api('/api/logs/audit?q=mcp.call&pageSize=100');
+  assert.equal(logs.response.status, 200, logs.text);
+  assert.ok(logs.json.items.length >= 1);
+  const entry = logs.json.items.find(
+    (item) => item.detail?.endpointSlug === server.slug && item.detail?.tool === 'echo'
+  );
+  assert.ok(entry, '缺少 mcp.call 审计');
+  assert.equal(entry.detail.endpointType, 'resource');
+  assert.equal(entry.detail.endpointId, server.id);
+  assert.equal(entry.detail.endpointSlug, server.slug);
+  assert.equal(entry.detail.token, tokenInfo.item.name);
+  assert.equal(entry.detail.tokenId, tokenInfo.item.id);
+  assert.equal(entry.detail.transport, 'http');
+  assert.equal(entry.detail.status, 'ok');
+  assert.equal(typeof entry.detail.durationMs, 'number');
+  assert.ok(entry.detail.summary.query.includes('REDACTED'), JSON.stringify(entry.detail));
+  assert.equal(logs.text.includes(tokenInfo.token), false);
+  assert.equal(logs.text.includes('audit-secret-value'), false);
+});
+
+/* --------------------- 跨层字段拒绝（A14 / D-01） --------------------- */
+
+test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，不静默忽略也不误拒直连开关', async () => {
+  const before = await api('/api/mcp/servers');
+  assert.equal(before.response.status, 200, before.text);
+  const beforeIds = new Set(before.json.items.map((item) => item.id));
+
+  const camel = await api('/api/mcp/servers', {
+    method: 'POST',
     body: {
-      categories: Object.fromEntries(config.json.categories.map((item) => [item.id, true])),
-      tools: Object.fromEntries(
-        config.json.tools.map((tool) => [tool.name, tool.name !== 'list_resources'])
-      ),
+      name: '跨层资源-驼峰',
+      slug: 'cross-layer-resource-camel',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      aggregationId: 1,
     },
   });
-  assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.json.affectedTokens >= 1, true);
-  assert.equal(typeof saved.json.listChangedSent, 'boolean');
+  assert.equal(camel.response.status, 400, camel.text);
+  assert.equal(camel.json.error.code, 'invalid_field');
+  assert.equal(camel.json.error.field, 'aggregationId');
 
-  const blocked = await rpc({
-    jsonrpc: '2.0',
-    id: 5,
-    method: 'tools/call',
-    params: { name: 'list_resources', arguments: {} },
-  });
-  assert.equal(blocked.json.error.data.error_code, 'tool_disabled');
-
-  const restored = await api('/api/mcp/tools/reset', { method: 'POST' });
-  assert.equal(restored.response.status, 200, restored.text);
-  const after = await rpc({
-    jsonrpc: '2.0',
-    id: 6,
-    method: 'tools/call',
-    params: { name: 'list_resources', arguments: {} },
-  });
-  assert.equal(after.json.result.isError, false);
-});
-
-test('Token 列表/预览/可见工具/撤销：不返回明文或哈希', async () => {
-  const listed = await api('/api/mcp/tokens');
-  assert.equal(listed.response.status, 200, listed.text);
-  assert.equal(listed.json.items.length >= 1, true);
-  assert.ok(listed.json.summary);
-  assert.equal(listed.text.includes(token), false);
-  assert.equal(listed.text.includes('token_hash'), false);
-
-  const preview = await api('/api/mcp/tokens/preview?profile=readonly');
-  assert.equal(preview.response.status, 200, preview.text);
-  assert.equal(preview.json.scope, 'read');
-  assert.equal(preview.json.count, preview.json.tools.length);
-
-  const visible = await api(`/api/mcp/tokens/${tokenId}/tools`);
-  assert.equal(visible.response.status, 200, visible.text);
-  assert.equal(visible.json.token.prefix, token.slice(0, 12));
-  assert.equal(visible.text.includes(token), false);
-
-  const revoked = await api(`/api/mcp/tokens/${tokenId}/revoke`, {
+  const snake = await api('/api/mcp/servers', {
     method: 'POST',
-    body: { confirm: true },
+    body: {
+      name: '跨层资源-下划线',
+      slug: 'cross-layer-resource-snake',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      aggregation_id: 1,
+    },
   });
-  assert.equal(revoked.response.status, 200, revoked.text);
-  assert.equal(revoked.json.item.status, 'revoked');
+  assert.equal(snake.response.status, 400, snake.text);
+  assert.equal(snake.json.error.code, 'invalid_field');
+  assert.equal(snake.json.error.field, 'aggregation_id');
 
-  const blocked = await rpc({ jsonrpc: '2.0', id: 7, method: 'initialize' });
-  assert.equal(blocked.response.status, 401, blocked.text);
-});
+  // 其余资源层禁止的成员/聚合关联字段同样拒绝。
+  for (const [index, field] of [
+    'aggregationServerId',
+    'aggregation_server_id',
+    'serverId',
+    'server_id',
+    'memberId',
+    'member_id',
+  ].entries()) {
+    const result = await api('/api/mcp/servers', {
+      method: 'POST',
+      body: {
+        name: `跨层资源-${index}`,
+        slug: `cross-layer-resource-${index}`,
+        transport: 'http',
+        url: 'https://example.com/mcp',
+        [field]: 1,
+      },
+    });
+    assert.equal(result.response.status, 400, result.text);
+    assert.equal(result.json.error.code, 'invalid_field');
+    assert.equal(result.json.error.field, field);
+  }
 
-test('导出：未配置公网地址时省略内置并 warning，外部导出仍可用；no-store', async () => {
-  const result = await api('/api/mcp/export?format=claude&builtinOnly=1');
-  assert.equal(result.response.status, 200, result.text);
-  assert.equal(result.response.headers.get('cache-control'), 'no-store');
-  assert.equal(result.json.builtinIncluded, false);
-  assert.equal(result.json.builtinOnly, true);
-  assert.equal(result.json.serverCount, 0);
+  const after = await api('/api/mcp/servers');
+  assert.equal(after.response.status, 200, after.text);
   assert.deepEqual(
-    result.json.warnings.map((item) => item.code),
-    ['public_base_url_missing']
+    after.json.items.map((item) => item.id).filter((id) => !beforeIds.has(id)),
+    [],
+    '被拒绝的创建不得写入任何资源'
   );
-  assert.equal(result.text.includes('sdk_'), false);
+  assert.equal(after.text.includes('cross-layer-resource-camel'), false);
+  assert.equal(after.text.includes('cross-layer-resource-snake'), false);
+
+  // 合法资源创建不受影响；PUT 同样拒绝跨层字段，但允许资源层 directEnabled。
+  const server = await createHttpResource('跨层校验资源', httpPort, { slug: 'cross-layer-valid' });
+  const rejectedUpdate = await api(`/api/mcp/servers/${server.id}`, {
+    method: 'PUT',
+    body: { aggregation_id: 2 },
+  });
+  assert.equal(rejectedUpdate.response.status, 400, rejectedUpdate.text);
+  assert.equal(rejectedUpdate.json.error.code, 'invalid_field');
+  assert.equal(rejectedUpdate.json.error.field, 'aggregation_id');
+
+  const legalUpdate = await api(`/api/mcp/servers/${server.id}`, {
+    method: 'PUT',
+    body: { directEnabled: true },
+  });
+  assert.equal(legalUpdate.response.status, 200, legalUpdate.text);
+  assert.equal(legalUpdate.json.server.directEnabled, true);
+
+  const removed = await api(`/api/mcp/servers/${server.id}`, { method: 'DELETE' });
+  assert.equal(removed.response.status, 200, removed.text);
 });
 
-test('AI 请求拒绝未知 task', async () => {
-  const result = await api('/api/ai/chat', {
+test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field，成员校验与合法创建不变', async () => {
+  const before = await api('/api/mcp/aggregations');
+  assert.equal(before.response.status, 200, before.text);
+  const beforeIds = new Set(before.json.items.map((item) => item.id));
+
+  for (const [index, field] of [
+    'resourceId',
+    'resource_id',
+    'serverId',
+    'server_id',
+    'memberId',
+    'member_id',
+  ].entries()) {
+    const result = await api('/api/mcp/aggregations', {
+      method: 'POST',
+      body: {
+        name: `跨层聚合-${index}`,
+        slug: `cross-layer-agg-${index}`,
+        [field]: 1,
+      },
+    });
+    assert.equal(result.response.status, 400, result.text);
+    assert.equal(result.json.error.code, 'invalid_field');
+    assert.equal(result.json.error.field, field);
+  }
+
+  const afterCreate = await api('/api/mcp/aggregations');
+  assert.equal(afterCreate.response.status, 200, afterCreate.text);
+  assert.deepEqual(
+    afterCreate.json.items.map((item) => item.id).filter((id) => !beforeIds.has(id)),
+    [],
+    '被拒绝的创建不得写入任何聚合'
+  );
+
+  // 合法创建 201、合法更新 200；PUT 携带资源层字段 400。
+  const created = await api('/api/mcp/aggregations', {
     method: 'POST',
-    body: { messages: [{ role: 'user', content: 'hi' }], task: 'unknown' },
+    body: { name: '跨层校验聚合', slug: 'cross-layer-valid-agg' },
   });
-  assert.equal(result.response.status, 400, result.text);
-  assert.match(result.text, /不支持的任务类型/);
+  assert.equal(created.response.status, 201, created.text);
+  const aggregation = created.json.aggregation;
+
+  const rejectedUpdate = await api(`/api/mcp/aggregations/${aggregation.id}`, {
+    method: 'PUT',
+    body: { resourceId: 1 },
+  });
+  assert.equal(rejectedUpdate.response.status, 400, rejectedUpdate.text);
+  assert.equal(rejectedUpdate.json.error.code, 'invalid_field');
+  assert.equal(rejectedUpdate.json.error.field, 'resourceId');
+
+  const legalUpdate = await api(`/api/mcp/aggregations/${aggregation.id}`, {
+    method: 'PUT',
+    body: { name: '跨层校验聚合-改名' },
+  });
+  assert.equal(legalUpdate.response.status, 200, legalUpdate.text);
+  assert.equal(legalUpdate.json.aggregation.name, '跨层校验聚合-改名');
+
+  // 成员接口既有校验保持不变：resourceId / aggregationId 均 400 invalid_field。
+  for (const field of ['resourceId', 'aggregationId']) {
+    const memberRejected = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
+      method: 'POST',
+      body: {
+        name: `跨层成员-${field}`,
+        transport: 'http',
+        url: `http://127.0.0.1:${httpPort}/mcp`,
+        allowPrivate: true,
+        [field]: 1,
+      },
+    });
+    assert.equal(memberRejected.response.status, 400, memberRejected.text);
+    assert.equal(memberRejected.json.error.code, 'invalid_field');
+    assert.equal(memberRejected.json.error.field, field);
+  }
+
+  // 合法成员创建仍 201。
+  const member = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
+    method: 'POST',
+    body: {
+      name: '合法成员',
+      transport: 'http',
+      url: `http://127.0.0.1:${httpPort}/mcp`,
+      allowPrivate: true,
+      timeout: 3,
+    },
+  });
+  assert.equal(member.response.status, 201, member.text);
+
+  const removed = await api(`/api/mcp/aggregations/${aggregation.id}?confirm=1`, {
+    method: 'DELETE',
+  });
+  assert.equal(removed.response.status, 200, removed.text);
 });

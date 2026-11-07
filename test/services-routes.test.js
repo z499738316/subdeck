@@ -10,16 +10,24 @@ import { fileURLToPath } from 'node:url';
 import { SERVICES_TABS, renderServicesPage } from '../public/js/services-page.js';
 
 /*
- * 接入与状态（#/services/family|mcp|clients）路由级回归。
+ * 接入与状态（#/services/family|mcp|mcp-aggregations|clients）路由级回归。
  *
  * 背景：1.30.0 验收发现 app.js 以 `renderServicesPage(page, { ... })` 调用，
  * 而渲染器曾按 `({ page, ... })` 解构第一个参数，导致三个路由整页空白。
  * 这里不再只做源码正则：第一条用例按 app.js 的真实调用形态直接执行渲染器，
- * 第二条用例在真实 Chromium 里通过 app.js 路由加载三个页面，覆盖
+ * 第二条用例在真实 Chromium 里通过 app.js 路由加载四个页面，覆盖
  * 390/820/1440 × 深浅色、tab 切换与 console error。
  */
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 1.32.0 四个一级标签各自的页面标题。 */
+const TAB_TITLES = {
+  family: '接入与状态 · Sub-Deck',
+  mcp: 'MCP 服务 · Sub-Deck',
+  'mcp-aggregations': 'MCP 聚合 · Sub-Deck',
+  clients: '接入与状态 · Sub-Deck',
+};
 
 /* ---------------------- 调用约定（无浏览器也能跑） ---------------------- */
 
@@ -57,9 +65,13 @@ test('services 渲染器接受 app.js 的位置参数调用形态（回归：整
         new RegExp(`data-services-tab="${tab.id}"[^>]*aria-selected="true"`),
         `${tab.id} 的 tab 未标记为选中`
       );
-      assert.equal(root.innerHTML.match(/data-services-tab=/g)?.length, 3);
+      assert.equal(root.innerHTML.match(/data-services-tab=/g)?.length, SERVICES_TABS.length);
       assert.equal(stage.innerHTML, '', '未连接的 stage 不应挂载子页面');
-      assert.equal(globalThis.document.title, '接入与状态 · Sub-Deck');
+      assert.equal(
+        globalThis.document.title,
+        TAB_TITLES[tab.id],
+        `${tab.id} 的页面标题不正确`
+      );
     }
 
     // 兼容选择器字符串与旧的单对象形态，避免其它调用方再次回归。
@@ -201,6 +213,7 @@ const chromePath = findChrome();
 const SECTIONS = [
   { id: 'family', marker: '[data-family-section]' },
   { id: 'mcp', marker: '[data-mcp-section]' },
+  { id: 'mcp-aggregations', marker: '[data-mcp-agg-section]' },
   { id: 'clients', marker: '[data-clients-section]' },
 ];
 
@@ -211,7 +224,7 @@ const VIEWPORTS = [
 ];
 
 test(
-  'AC-D11-05/AC-D7-05/AC-D9 services 路由真实 DOM：三个路由 × 390/820/1440 × 深浅色',
+  'AC-D11-05/AC-D7-05/AC-D9 services 路由真实 DOM：四个路由 × 390/820/1440 × 深浅色',
   { skip: chromePath ? false : '未找到 Chrome；设置 CHROME_BIN 后重跑', timeout: 180_000 },
   async (t) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-services-routes-'));
@@ -303,7 +316,7 @@ test(
       assert.equal(info.hash, servicesHash(section.id), `${where}: hash 未落到 services 路由`);
       assert.ok(info.htmlLength > 0, `${where}: #page 为空（整页空白回归）`);
       assert.equal(info.h1, '接入与状态', `${where}: 页面标题缺失`);
-      assert.equal(info.tabs, 3, `${where}: tab 数量应为 3`);
+      assert.equal(info.tabs, SERVICES_TABS.length, `${where}: tab 数量应为 ${SERVICES_TABS.length}`);
       assert.equal(info.activeTab, section.id, `${where}: 激活 tab 不正确`);
       assert.equal(info.stage, true, `${where}: services-stage 缺失`);
       assert.equal(info.section, true, `${where}: ${section.id} 区块未挂载`);
@@ -450,13 +463,24 @@ test(
       });
       assert.equal(await evalJs('location.hash'), '#/services/clients');
 
+      await evalJs(
+        "document.querySelector('[data-services-tab=\"mcp-aggregations\"]').click(); true"
+      );
+      await waitFor("document.querySelector('[data-mcp-agg-section]')", {
+        label: '切换 MCP 聚合区块',
+      });
+      await waitFor("document.querySelector('[data-clients-section]') === null", {
+        label: '切换后卸载客户端接入区块',
+      });
+      assert.equal(await evalJs('location.hash'), '#/services/mcp-aggregations');
+
       await evalJs("document.querySelector('[data-services-tab=\"family\"]').click(); true");
       await waitFor("document.querySelector('[data-family-section]')", {
         label: '切回家庭服务区块',
       });
       assert.equal(await evalJs('location.hash'), '#/services/family');
 
-      /* 路由矩阵：直接打开三个路由。 */
+      /* 路由矩阵：直接打开四个路由。 */
       for (const mode of ['light', 'dark']) {
         await evalJs(`localStorage.setItem('subdeck:theme', ${JSON.stringify(mode)}); true`);
         for (const viewport of VIEWPORTS) {
@@ -483,7 +507,7 @@ test(
       assert.deepEqual(consoleErrors, [], `console error：${consoleErrors.join(' | ')}`);
       assert.deepEqual(exceptions, [], `未捕获异常：${exceptions.join(' | ')}`);
       t.diagnostic(
-        `services 路由真实 DOM 通过：${matrix.length} 个组合（3 路由 × 3 视口 × 深浅色），无横向滚动、无 console error`
+        `services 路由真实 DOM 通过：${matrix.length} 个组合（${SECTIONS.length} 路由 × 3 视口 × 深浅色），无横向滚动、无 console error`
       );
     } finally {
       if (cdp) cdp.close();

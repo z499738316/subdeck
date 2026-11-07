@@ -174,6 +174,24 @@ function isTrusted(list, address) {
 }
 
 /**
+ * 判断请求是否来自可信反向代理通道（与 resolveClientIp 使用同一套语义）。
+ *
+ * 只有可信代理发来的 `X-Forwarded-*` 才允许采信；普通直连一律忽略。
+ */
+export function isTrustedProxyRequest(
+  req,
+  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {}
+) {
+  const socketIp = normalizeIp(
+    req?.socket?.remoteAddress || req?.connection?.remoteAddress || ''
+  );
+  if (req?.socket?.[TRUSTED_PROXY_SOCKET]) return true;
+  if (matchesProxySecret(req, proxySecret)) return true;
+  const list = buildTrustList(trustProxy);
+  return Boolean(list && socketIp && isTrusted(list, socketIp));
+}
+
+/**
  * 解析真实客户端 IP。
  *
  * 默认不信任 `X-Forwarded-For`：只有直连对端在 `TRUST_PROXY` 列表中时，

@@ -15,6 +15,36 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
+/**
+ * 提取所有指定媒体块的正文（按花括号配平）。
+ * 1.32.0 起 app.css 末尾还有其它 390px 块，不能只取最后一个。
+ */
+function mediaBlocks(source, query = '@media (max-width: 390px)') {
+  const blocks = [];
+  let index = source.indexOf(query);
+  while (index >= 0) {
+    const open = source.indexOf('{', index + query.length);
+    assert.ok(open >= 0, `媒体块缺少左花括号：${query}`);
+    let depth = 0;
+    let close = -1;
+    for (let cursor = open; cursor < source.length; cursor += 1) {
+      if (source[cursor] === '{') depth += 1;
+      else if (source[cursor] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          close = cursor;
+          break;
+        }
+      }
+    }
+    assert.ok(close > open, `媒体块未闭合：${query}`);
+    blocks.push(source.slice(open + 1, close));
+    index = source.indexOf(query, close + 1);
+  }
+  assert.ok(blocks.length > 0, `未找到媒体块：${query}`);
+  return blocks;
+}
+
 const moduleSource = read('public/js/client-guide.js');
 const servicesSource = read('public/js/services-page.js');
 const appSource = read('public/js/app.js');
@@ -164,7 +194,13 @@ test('D7 向导与状态页有 390px / 深色浅色样式', () => {
   ]) {
     assert.ok(cssSource.includes(marker), `缺少样式：${marker}`);
   }
-  const slice = cssSource.slice(cssSource.lastIndexOf('@media (max-width: 390px)'));
-  assert.ok(slice.includes('.guide-tabs') || slice.includes('.guide-'));
-  assert.ok(slice.includes('.clients-'));
+  const narrowBlocks = mediaBlocks(cssSource);
+  assert.ok(
+    narrowBlocks.some((block) => block.includes('.guide-tabs') || block.includes('.guide-')),
+    '390px 媒体块必须包含向导样式'
+  );
+  assert.ok(
+    narrowBlocks.some((block) => block.includes('.clients-')),
+    '390px 媒体块必须包含客户端状态样式'
+  );
 });

@@ -522,7 +522,15 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
     method: 'POST',
     body: { name: 'FAMILY-FILES', transport: 'stdio', command: 'echo' },
   });
-  assert.equal(duplicate.response.status, 409);
+  // 1.32.0：名称允许重名，slug 自动去重。
+  assert.equal(duplicate.response.status, 201, duplicate.text);
+  assert.equal(duplicate.json.server.name, 'FAMILY-FILES');
+  assert.notEqual(duplicate.json.server.slug, stdio.json.server.slug);
+  assert.equal(duplicate.json.server.directEnabled, false);
+  const duplicateDeleted = await api(`/api/mcp/servers/${duplicate.json.server.id}`, {
+    method: 'DELETE',
+  });
+  assert.equal(duplicateDeleted.response.status, 200, duplicateDeleted.text);
 
   const remote = await api('/api/mcp/servers', {
     method: 'POST',
@@ -583,7 +591,7 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
     claudeConfig.search.headers.Authorization,
     /^\$\{SUB_DECK_MCP_SEARCH_AUTHORIZATION\}$/
   );
-  assert.equal(claude.json.variables.length, 5);
+  assert.equal(claude.json.variables.length, 6);
   assert.ok(!claude.text.includes('stdio-secret-value'));
   assert.ok(!claude.text.includes('header-secret-value'));
 
@@ -642,7 +650,7 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
   assert.equal((await api(`/api/mcp/servers/${ws.json.server.id}`)).response.status, 404);
 });
 
-test('D9 健康检查：默认阻断内网、显式允许后可达、限制生效、stdio 400', async () => {
+test('D9 健康检查：默认拒绝私网、显式允许后可达、非 MCP/stdio 失败不阻塞', async () => {
   const fake = await startFakeServer((req, res, body, entry) => {
     if (req.url === '/redirect-loop') {
       res.writeHead(302, { location: '/redirect-loop' });
@@ -660,7 +668,8 @@ test('D9 健康检查：默认阻断内网、显式允许后可达、限制生�
     sendJson(res, 200, { ok: true, ua: req.headers['user-agent'] || '' });
   });
   try {
-    const created = await api('/api/mcp/servers', {
+    // 1.32.0：保存私网地址必须显式 allowPrivate，默认直接 400 且不发起请求。
+    const blockedCreate = await api('/api/mcp/servers', {
       method: 'POST',
       body: {
         name: 'local-http',
@@ -670,34 +679,38 @@ test('D9 健康检查：默认阻断内网、显式允许后可达、限制生�
         env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
       },
     });
-    assert.equal(created.response.status, 201, created.text);
-    const id = created.json.server.id;
-
-    const blocked = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
-    assert.equal(blocked.response.status, 200, blocked.text);
-    assert.equal(blocked.json.result.status, 'bad');
-    assert.equal(blocked.json.result.error, 'target_blocked');
+    assert.equal(blockedCreate.response.status, 400, blockedCreate.text);
+    assert.equal(blockedCreate.json.error.code, 'invalid_config');
+    assert.equal(blockedCreate.json.error.field, 'url');
     assert.equal(fake.requests.length, 0);
 
-    const allowed = await api(`/api/mcp/servers/${id}`, {
-      method: 'PUT',
-      body: { allowPrivate: true },
+    const created = await api('/api/mcp/servers', {
+      method: 'POST',
+      body: {
+        name: 'local-http',
+        transport: 'http',
+        url: `${fake.url}/ok`,
+        allowPrivate: true,
+        headers: [{ key: 'Authorization', value: 'Bearer should-not-be-sent' }],
+        env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
+      },
     });
-    assert.equal(allowed.response.status, 200, allowed.text);
-    assert.equal(allowed.json.server.allowPrivate, true);
+    assert.equal(created.response.status, 201, created.text);
+    const id = created.json.server.id;
+    assert.equal(created.json.server.allowPrivate, true);
 
     const ok = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
     assert.equal(ok.response.status, 200, ok.text);
     assert.equal(ok.json.result.status, 'on');
-    assert.equal(ok.json.result.httpStatus, 200);
+    assert.equal(ok.json.result.error, '');
     assert.equal(ok.json.server.lastCheckStatus, 'on');
     assert.ok(ok.json.server.lastCheckAt);
     const hit = fake.requests.at(-1);
-    assert.equal(hit.method, 'GET');
+    assert.equal(hit.method, 'POST');
     assert.equal(hit.url, '/ok');
-    assert.equal(hit.headers.authorization, undefined);
+    // 管理员配置的上游 header 会用于健康检查；env 不会转成请求 header。
+    assert.equal(hit.headers.authorization, 'Bearer should-not-be-sent');
     assert.equal(hit.headers['x-secret'], undefined);
-    assert.match(hit.headers['user-agent'], /Sub-Deck-MCPCheck/);
 
     const big = await api(`/api/mcp/servers/${id}`, {
       method: 'PUT',
@@ -706,8 +719,9 @@ test('D9 健康检查：默认阻断内网、显式允许后可达、限制生�
     assert.equal(big.response.status, 200, big.text);
     const bigCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
     assert.equal(bigCheck.response.status, 200, bigCheck.text);
-    assert.equal(bigCheck.json.result.status, 'on');
-    assert.equal(bigCheck.json.result.bytes, 64 * 1024);
+    // 1.32.0 健康检查要求真实 MCP JSON-RPC；普通 JSON 响应判为协议错误。
+    assert.equal(bigCheck.json.result.status, 'bad');
+    assert.equal(bigCheck.json.result.errorCode, 'upstream_protocol_error');
 
     const loop = await api(`/api/mcp/servers/${id}`, {
       method: 'PUT',
@@ -717,7 +731,8 @@ test('D9 健康检查：默认阻断内网、显式允许后可达、限制生�
     const loopCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
     assert.equal(loopCheck.response.status, 200, loopCheck.text);
     assert.equal(loopCheck.json.result.status, 'bad');
-    assert.equal(loopCheck.json.result.error, 'redirect_limit');
+    assert.equal(loopCheck.json.result.errorCode, 'upstream_protocol_error');
+    assert.match(loopCheck.json.result.error, /重定向次数过多/);
 
     const stdio = await api('/api/mcp/servers', {
       method: 'POST',
@@ -726,7 +741,10 @@ test('D9 健康检查：默认阻断内网、显式允许后可达、限制生�
     const stdioCheck = await api(`/api/mcp/servers/${stdio.json.server.id}/check`, {
       method: 'POST',
     });
-    assert.equal(stdioCheck.response.status, 400, stdioCheck.text);
+    // 1.32.0 对 stdio 也执行真实 initialize；echo 不是 MCP，返回 bad 而不是 400/崩溃。
+    assert.equal(stdioCheck.response.status, 200, stdioCheck.text);
+    assert.equal(stdioCheck.json.result.status, 'bad');
+    assert.ok(stdioCheck.json.result.errorCode);
   } finally {
     await fake.close();
   }

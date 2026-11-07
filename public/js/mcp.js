@@ -1,7 +1,6 @@
 import { api } from './api.js';
 import {
   confirmDialog,
-  copyText,
   escapeHtml,
   formatDateTime,
   icon,
@@ -10,46 +9,50 @@ import {
   toast,
 } from './ui.js';
 import {
+  buildEndpointUrl,
   builtinCardHtml,
-  copyBuiltinConfig,
-  copyBuiltinUrl,
+  copyEndpointFromButton,
   normalizeBuiltin,
   openBuiltinHelp,
-  openMcpToolsDialog,
+  openMcpExportDialog,
   openMcpTokensDialog,
+  openMcpToolsDialog,
   toggleBuiltinEnabled,
 } from './mcp-builtin.js';
 
 /*
- * D9：MCP 服务器配置中心（接入与状态 → MCP 服务器）。
+ * 1.32.0 MCP 服务页（资源层）与共享编辑器。
  *
- * 只负责列表、编辑器、健康检查与导出弹窗：
- * - 列表只展示名称、transport、host、键名与数量，不展示任何密钥值；
- * - 编辑时已保存的值只显示「已保存（不显示）」，替换才出现新值输入；
- * - 明文导出每次点击都重新请求，结果只进入剪贴板 / Blob，不写入 DOM，
- *   不保存到页面变量，关闭弹窗后随闭包一起释放；
- * - 不启动任何子进程，健康检查只调用后端 GET 探测接口。
+ * - 列表/内置卡/外部行只读取 API 字段，复制地址时用当前入口重新拼；
+ * - 工具/Token/导出均按端点参数化，共享弹窗在 mcp-builtin.js；
+ * - 编辑器同时服务资源层与 MCP 聚合成员（scope='aggregation'），成员表单不出现直连字段。
  */
 
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse', 'ws'];
 
 const TRANSPORT_SET = new Set(MCP_TRANSPORTS);
-const MAX_NAME = 60;
-const MAX_COMMAND = 500;
-const MAX_URL = 1000;
-const MAX_ARGS = 20;
-const MAX_ARG = 500;
+const MAX_NAME = 64;
+const MAX_SLUG = 40;
+const MAX_COMMAND = 512;
+const MAX_ARGS = 50;
+const MAX_ARG = 2048;
+const MAX_ARGS_TOTAL = 8 * 1024;
+const MAX_CWD = 1024;
+const MAX_URL = 2048;
 const MAX_ENV = 30;
 const MAX_HEADERS = 20;
 const MAX_VALUE = 4096;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const REMOTE_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const RESERVED_SLUG = 'subdeck';
 
 const STATUS_UI = {
-  on: { label: '在线', className: 'on' },
-  warn: { label: '异常', className: 'warn' },
+  on: { label: '正常', className: 'on' },
+  warn: { label: '警告', className: 'warn' },
   bad: { label: '异常', className: 'bad' },
+  unknown: { label: '未检查', className: 'pending' },
 };
 
 const CHECK_FAILURE_TEXT = {
@@ -58,24 +61,28 @@ const CHECK_FAILURE_TEXT = {
   redirect_limit: '重定向次数过多',
   redirect_blocked: '重定向目标被阻止',
   target_blocked: '目标地址被阻止（可能属于内网）',
+  tool_limit_exceeded: '工具数量超过上限，已截断',
+  upstream_unavailable: '上游不可用',
+  unauthorized: '上游要求登录',
 };
 
-// 兼容既有文案断言：导出的 JSON 将包含明文密钥。请仅在可信设备上使用，不要上传到仓库或聊天。
-const PLAINTEXT_CONFIRM_MESSAGE = [
-  '导出的 JSON 将包含外部 MCP 的明文环境变量/请求头值。',
-  '内置项始终使用 ${SUBDECK_MCP_TOKEN} 占位，不会导出 MCP Token 明文。',
-  '请仅在可信设备使用，不要上传到仓库或聊天。',
-].join('\n');
+const TRANSPORT_HINTS = {
+  stdio:
+    'stdio 仅管理员可配置；命令不经过 shell；环境变量只传白名单基础变量和下方显式配置；cwd 必须在数据目录内。',
+  http: 'Streamable HTTP 上游；网关会先 initialize 并维护上游会话。',
+  sse: 'HTTP+SSE 上游；网关先建立事件流并等待 endpoint 事件。',
+  ws: '非标准 MCP 传输；上游不兼容时会明确报错，不会降级为 http/sse。',
+};
 
 let sectionSeq = 0;
-let exportSeq = 0;
+let editorSeq = 0;
 
 export function mcpStatusInfo(status) {
-  return STATUS_UI[status] || { label: '未检查', className: 'pending' };
+  return STATUS_UI[status] || STATUS_UI.unknown;
 }
 
 export function mcpCheckFailureText(code) {
-  return CHECK_FAILURE_TEXT[code] || '';
+  return CHECK_FAILURE_TEXT[String(code || '')] || '';
 }
 
 export function mcpExportFilename(format, plaintext = false) {
@@ -83,9 +90,27 @@ export function mcpExportFilename(format, plaintext = false) {
   return `subdeck-mcp-${name}${plaintext ? '-plaintext' : ''}.json`;
 }
 
+/** MCP slug 规则：小写、数字、连字符；首尾字母/数字；最长 40。 */
+export function mcpSlugify(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .trim()
+    .replace(/[\s_.]+/g, '-')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_SLUG)
+    .replace(/^-+|-+$/g, '');
+}
+
 /* ------------------------------------------------------------------ */
-/* 小工具                                                              */
+/* 通用小工具                                                          */
 /* ------------------------------------------------------------------ */
+
+function num(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 function transportName(value) {
   return TRANSPORT_SET.has(value) ? value : 'stdio';
@@ -93,38 +118,6 @@ function transportName(value) {
 
 function isRemoteTransport(value) {
   return transportName(value) !== 'stdio';
-}
-
-function normalizeItem(raw) {
-  const item = raw && typeof raw === 'object' ? raw : {};
-  const envKeys = Array.isArray(item.envKeys)
-    ? item.envKeys.filter((key) => typeof key === 'string')
-    : [];
-  const headerKeys = Array.isArray(item.headerKeys)
-    ? item.headerKeys.filter((key) => typeof key === 'string')
-    : [];
-  const envCount = Number(item.envCount);
-  const headerCount = Number(item.headerCount);
-  return {
-    id: Number(item.id) || 0,
-    name: typeof item.name === 'string' ? item.name : '',
-    transport: transportName(item.transport),
-    host: typeof item.host === 'string' ? item.host : '',
-    enabled: Boolean(item.enabled),
-    allowPrivate: Boolean(item.allowPrivate),
-    lastCheckStatus: typeof item.lastCheckStatus === 'string' ? item.lastCheckStatus : '',
-    lastCheckAt: typeof item.lastCheckAt === 'string' ? item.lastCheckAt : '',
-    envKeys,
-    headerKeys,
-    envCount: Number.isFinite(envCount) ? envCount : envKeys.length,
-    headerCount: Number.isFinite(headerCount) ? headerCount : headerKeys.length,
-  };
-}
-
-function isBuiltinItem(item) {
-  return Boolean(
-    item && typeof item === 'object' && (item.builtin === true || Number(item.id) === 0)
-  );
 }
 
 function errorPayload(err) {
@@ -144,23 +137,86 @@ function safeErrorMessage(err, fallback) {
   return fallback;
 }
 
-function downloadJson(text, filename) {
-  // 内容只进入 Blob 与临时 object URL，不写入页面。
-  const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function truncateText(value, max = 200) {
+  const text = String(value || '');
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function normalizeItem(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {};
+  const health = item.health && typeof item.health === 'object' ? item.health : {};
+  const envKeys = Array.isArray(item.envKeys)
+    ? item.envKeys.filter((key) => typeof key === 'string')
+    : [];
+  const headerKeys = Array.isArray(item.headerKeys)
+    ? item.headerKeys.filter((key) => typeof key === 'string')
+    : [];
+  const transport = transportName(item.transport);
+  const lastCheckStatus =
+    typeof item.lastCheckStatus === 'string'
+      ? item.lastCheckStatus
+      : typeof health.status === 'string'
+        ? health.status
+        : '';
+  return {
+    id: num(item.id),
+    name: typeof item.name === 'string' ? item.name : '',
+    slug: typeof item.slug === 'string' ? item.slug : '',
+    builtin: Boolean(item.builtin),
+    transport,
+    host: typeof item.host === 'string' ? item.host : '',
+    enabled: Boolean(item.enabled),
+    directEnabled: Boolean(item.directEnabled),
+    directPath:
+      typeof item.directPath === 'string' && item.directPath
+        ? item.directPath
+        : typeof item.path === 'string' && item.path
+          ? item.path
+          : `/mcp/s/${item.slug || ''}`,
+    allowPrivate: Boolean(item.allowPrivate),
+    envKeys,
+    headerKeys,
+    envCount: Number.isFinite(Number(item.envCount)) ? Number(item.envCount) : envKeys.length,
+    headerCount: Number.isFinite(Number(item.headerCount))
+      ? Number(item.headerCount)
+      : headerKeys.length,
+    lastCheckStatus,
+    lastCheckAt:
+      typeof item.lastCheckAt === 'string'
+        ? item.lastCheckAt
+        : typeof health.lastCheckAt === 'string'
+          ? health.lastCheckAt
+          : '',
+    lastError:
+      typeof item.lastError === 'string'
+        ? item.lastError
+        : typeof health.lastError === 'string'
+          ? health.lastError
+          : '',
+    toolCount: num(item.toolCount ?? health.toolCount),
+    tokenCount: num(item.tokenCount),
+    activeTokenCount: num(item.activeTokenCount),
+    expiredTokenCount: num(item.expiredTokenCount),
+    revokedTokenCount: num(item.revokedTokenCount),
+  };
+}
+
+function isBuiltinItem(item) {
+  return Boolean(
+    item && typeof item === 'object' && (item.builtin === true || Number(item.id) === 0)
+  );
+}
+
+function endpointState(item) {
+  if (!item.enabled) return { label: '已停用', className: 'bad' };
+  if (!item.directEnabled) return { label: '直连未开启', className: 'warn' };
+  return { label: '地址可用', className: 'on' };
 }
 
 function closestField(el) {
-  if (!el || typeof el.closest !== 'function') return el && el.parentElement ? el.parentElement : null;
+  if (!el || typeof el.closest !== 'function') {
+    return el && el.parentElement ? el.parentElement : null;
+  }
   return el.closest('.field, .mcp-pair-row, .mcp-arg-row, .mcp-pairs') || el.parentElement || null;
 }
 
@@ -174,11 +230,16 @@ function focusElement(el) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 挂载                                                                */
+/* MCP 服务列表                                                        */
 /* ------------------------------------------------------------------ */
 
 export function mountMcpSection(page, { onSessionExpired } = {}) {
-  const host = resolveHost(page);
+  const host =
+    page && typeof page.querySelector === 'function'
+      ? page.matches?.('[data-services-stage]')
+        ? page
+        : page.querySelector('[data-services-stage]') || page
+      : null;
   if (!host) return { refresh: async () => {}, destroy: () => {} };
 
   const section = document.createElement('section');
@@ -186,7 +247,19 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   section.dataset.mcpSection = '';
   const titleId = `mcp-section-title-${++sectionSeq}`;
   section.setAttribute('aria-labelledby', titleId);
-  section.innerHTML = sectionShellHtml(titleId);
+  section.innerHTML = `<div class="mcp-toolbar">
+    <div class="mcp-toolbar-title">
+      <h2 id="${titleId}">MCP 服务</h2>
+      <p>每个 MCP 可独立生成直连地址；聚合在「MCP 聚合」中管理。</p>
+    </div>
+    <div class="mcp-toolbar-actions">
+      <button type="button" class="btn primary" data-mcp-create>${icon(
+        'plus',
+        15
+      )}新建 MCP</button>
+    </div>
+  </div>
+  <div class="mcp-list" data-mcp-list aria-live="polite"></div>`;
 
   const previous = host.querySelector('[data-mcp-section]');
   if (previous) previous.replaceWith(section);
@@ -198,15 +271,13 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   const state = {
     items: [],
     builtin: null,
-    serverCount: 0,
     loading: true,
     error: '',
     checking: new Set(),
     feedback: null,
   };
-  let destroyed = false;
 
-  function handleApiError(err) {
+  function handleAuthError(err) {
     if (err && err.status === 401) {
       onSessionExpired?.();
       return true;
@@ -215,117 +286,108 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   }
 
   function feedbackHtml() {
-    const feedback = state.feedback;
-    if (!feedback) return '';
-    const affected = Number(feedback.affectedTokens) || 0;
-    const detail = feedback.listChangedSent
-      ? '已连接的客户端需重新连接，或等待 tools/list_changed（已发送）。'
-      : '当前没有已连接的通知流；客户端需重新连接或重新拉取 tools/list。';
-    return `<div class="mcp-tools-feedback" data-mcp-feedback role="status">
+    if (!state.feedback) return '';
+    const affected = num(state.feedback.affectedTokens);
+    const sent = Boolean(state.feedback.listChangedSent);
+    const detail = sent
+      ? '已发送 tools/list_changed；已连接客户端也会收到更新。'
+      : '当前没有已连接的客户端通知流；客户端重新连接后可获取新工具。';
+    return `<div class="mcp-tools-feedback" data-mcp-tools-feedback role="status">
       <div class="mcp-tools-feedback-text">
-        <strong>工具配置已保存，影响 ${affected} 个 Token。</strong>
+        <strong>工具配置已保存，已通知已连接客户端</strong>
+        ${
+          affected > 0
+            ? `<span>影响 ${escapeHtml(String(affected))} 个 Token。</span>`
+            : ''
+        }
         <span>${escapeHtml(detail)}</span>
       </div>
       <button type="button" class="btn small ghost" data-mcp-feedback-close>关闭</button>
     </div>`;
   }
 
-  function renderList() {
-    if (!listEl.isConnected) return;
-    const builtinHtml = state.loading
-      ? builtinCardHtml(null, { loading: true })
-      : state.builtin
-        ? builtinCardHtml(state.builtin)
-        : state.error
-          ? `<article class="mcp-builtin-card mcp-builtin-missing" data-mcp-builtin>
-              <div class="mcp-builtin-head"><strong class="mcp-name">内置 MCP</strong></div>
-              <p class="mcp-builtin-note">内置 MCP 状态随服务器列表一起加载；加载失败后重试即可。</p>
-            </article>`
-          : builtinCardHtml(null, { missing: true });
-
-    let externalHtml = '';
-    if (state.loading) {
-      externalHtml = `<div class="mcp-loading" role="status" aria-busy="true">
-        <span class="mcp-spinner" aria-hidden="true"></span>
-        <span>正在读取外部 MCP 服务器…</span>
-      </div>`;
-    } else if (state.error) {
-      externalHtml = `<div class="empty mcp-empty mcp-error" role="alert">
-        <div class="empty-icon">${icon('alert', 26)}</div>
-        <h2>MCP 服务器加载失败</h2>
-        <p>${escapeHtml(state.error)}</p>
-        <div class="empty-actions">
-          <button type="button" class="btn ghost" data-mcp-retry>重试</button>
-        </div>
-      </div>`;
-    } else if (!state.items.length) {
-      externalHtml = `<div class="empty mcp-empty mcp-external-empty">
-        <div class="empty-icon">${icon('code', 26)}</div>
-        <h2>还没有外部 MCP 服务器</h2>
-        <p>内置 MCP 已在上面提供；也可以添加外部服务器，导出时一并包含。</p>
-        <div class="empty-actions">
-          <button type="button" class="btn primary" data-mcp-create>${icon('plus', 15)}新建服务器</button>
-        </div>
-      </div>`;
-    } else {
-      externalHtml = `<div class="mcp-rows">${state.items
-        .map((item) => rowHtml(item))
-        .join('')}</div>`;
-    }
-
-    listEl.innerHTML = `${builtinHtml}${feedbackHtml()}${externalHtml}`;
-  }
-
-  function keysGroupHtml(label, keys, count) {
-    const total = Number.isFinite(Number(count)) ? Number(count) : keys.length;
-    if (!keys.length && total <= 0) return '';
-    const shown = keys.slice(0, 8);
-    const more =
-      total > shown.length ? `<span class="mcp-key-more">+${total - shown.length}</span>` : '';
-    const items = shown
-      .map((key) => `<code class="mcp-key">${escapeHtml(key)}</code>`)
-      .join('');
-    return `<span class="mcp-key-group">
-      <span class="mcp-key-label">${escapeHtml(label)} ${total}</span>
-      ${items}${more}
-    </span>`;
+  function builtinHtml() {
+    if (state.loading) return builtinCardHtml(null, { loading: true });
+    if (state.builtin) return builtinCardHtml(state.builtin);
+    return builtinCardHtml(null, {
+      missing: true,
+      error: state.error ? truncateText(state.error) : '',
+    });
   }
 
   function rowHtml(item) {
-    const status = mcpStatusInfo(item.lastCheckStatus);
-    const remote = isRemoteTransport(item.transport);
+    const endpoint = endpointState(item);
+    const health = mcpStatusInfo(item.lastCheckStatus);
     const checking = state.checking.has(item.id);
-    const envGroup = keysGroupHtml('环境变量', item.envKeys, item.envCount);
-    const headerGroup = keysGroupHtml('请求头', item.headerKeys, item.headerCount);
-    const keysHtml = [envGroup, headerGroup].filter(Boolean).join('');
+    const url = buildEndpointUrl(item.directPath);
     const lastCheck = item.lastCheckAt
       ? `<span class="mcp-check-time" title="${escapeHtml(
           formatDateTime(item.lastCheckAt) || ''
         )}">最近检查 ${escapeHtml(timeAgo(item.lastCheckAt) || formatDateTime(item.lastCheckAt))}</span>`
       : '<span class="mcp-check-time">最近检查 —</span>';
-    const checkButton = remote
-      ? `<button type="button" class="btn small ghost mcp-check-btn" data-mcp-check="${item.id}"${
-          checking ? ' disabled aria-busy="true"' : ''
-        } aria-label="检查 ${escapeHtml(item.name)}">${checking ? '检查中…' : '检查'}</button>`
-      : `<button type="button" class="btn small ghost mcp-check-btn" data-mcp-check-disabled disabled title="stdio 不启动进程，无法检查" aria-label="检查 ${escapeHtml(
-          item.name
-        )}（stdio 不启动进程，无法检查）">检查</button>`;
+    const lastError = String(item.lastError || '').trim();
+    const errorText = lastError ? truncateText(lastError, 200) : '';
+    const unavailableHint =
+      !item.enabled || !item.directEnabled
+        ? '<p class="mcp-endpoint-hint">地址当前不可用；Token 保留，重新开启后恢复。</p>'
+        : '';
     return `<article class="mcp-row${item.enabled ? '' : ' is-disabled'}" data-mcp-row="${item.id}">
       <div class="mcp-row-main">
         <div class="mcp-title-row">
           <strong class="mcp-name">${escapeHtml(item.name)}</strong>
-          <span class="mini-badge mcp-transport-badge mcp-transport-${item.transport}">${escapeHtml(
+          <code class="mcp-slug">${escapeHtml(item.slug || '—')}</code>
+          <span class="mini-badge mcp-transport-badge mcp-transport-${escapeHtml(
             item.transport
-          )}</span>
-          ${item.enabled ? '' : '<span class="mini-badge warn-badge mcp-disabled-badge">已停用</span>'}
-          <span class="status-pill mcp-status ${status.className}">${status.label}</span>
+          )}" data-mcp-transport="${escapeHtml(item.transport)}">${escapeHtml(item.transport)}</span>
+          <span class="status-pill mcp-endpoint-state ${endpoint.className}" data-mcp-endpoint-state="${escapeHtml(
+            item.enabled ? (item.directEnabled ? 'ready' : 'direct_off') : 'disabled'
+          )}">${endpoint.label}</span>
+          <span class="status-pill mcp-health ${health.className}" data-mcp-health="${escapeHtml(
+            item.lastCheckStatus || 'unknown'
+          )}">${health.label}</span>
         </div>
+        <div class="mcp-url-line">
+          <span class="mcp-url-label">直连地址</span>
+          <code class="mcp-url" data-mcp-url>${escapeHtml(url)}</code>
+          <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
+            item.directPath
+          )}" aria-label="复制 ${escapeHtml(item.name)} 的直连地址">${icon(
+            'copy',
+            14
+          )}复制地址</button>
+          <label class="switch-row mcp-direct">
+            <input type="checkbox" data-mcp-direct-toggle="${item.id}"${
+              item.directEnabled ? ' checked' : ''
+            } aria-label="开启 ${escapeHtml(item.name)} 直连">
+            <span>直连</span>
+          </label>
+        </div>
+        ${unavailableHint}
         <div class="mcp-meta">
-          <span class="mcp-host">${remote ? escapeHtml(item.host || '远程地址') : '本地命令'}</span>
           ${lastCheck}
-          ${remote ? '' : '<span class="mcp-check-note">stdio 不启动进程，无法检查</span>'}
+          <span class="mcp-tool-count">工具 ${item.toolCount}
+            <button type="button" class="link-btn" data-mcp-tools-open="${item.id}" aria-label="配置 ${escapeHtml(
+              item.name
+            )} 的工具">配置</button>
+          </span>
+          <span class="mcp-token-count">Token ${item.tokenCount}
+            <button type="button" class="link-btn" data-mcp-tokens-open="${item.id}" aria-label="管理 ${escapeHtml(
+              item.name
+            )} 的 Token">管理</button>
+          </span>
+          ${
+            errorText
+              ? `<button type="button" class="link-btn mcp-error-toggle" data-mcp-error-toggle="${item.id}" aria-expanded="false">查看原因</button>`
+              : ''
+          }
         </div>
-        ${keysHtml ? `<div class="mcp-keys">${keysHtml}</div>` : ''}
+        ${
+          errorText
+            ? `<p class="mcp-error-text" data-mcp-error-detail="${item.id}" hidden>${escapeHtml(
+                errorText
+              )}</p>`
+            : ''
+        }
       </div>
       <div class="mcp-row-side">
         <label class="switch-row mcp-toggle-row">
@@ -335,19 +397,58 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
           <span>${item.enabled ? '已启用' : '已停用'}</span>
         </label>
         <div class="mcp-row-actions">
-          ${checkButton}
-          <button type="button" class="btn small ghost" data-mcp-edit="${item.id}" aria-label="编辑 ${escapeHtml(
+          <button type="button" class="btn small ghost mcp-check-btn" data-mcp-check="${
+            item.id
+          }"${checking ? ' disabled aria-busy="true"' : ''} aria-label="检查 ${escapeHtml(
             item.name
-          )}">编辑</button>
-          <button type="button" class="btn small ghost" data-mcp-export-row="${item.id}" aria-label="导出 ${escapeHtml(
-            item.name
-          )} 的配置（包含全部服务器）">导出</button>
-          <button type="button" class="btn small ghost mcp-danger" data-mcp-delete="${item.id}" aria-label="删除 ${escapeHtml(
-            item.name
-          )}">删除</button>
+          )}">${checking ? '检查中…' : '检查'}</button>
+          <button type="button" class="btn small ghost" data-mcp-edit="${
+            item.id
+          }" aria-label="编辑 ${escapeHtml(item.name)}">编辑</button>
+          <button type="button" class="btn small ghost" data-mcp-export-row="${
+            item.id
+          }" aria-label="导出 ${escapeHtml(item.name)} 的配置">导出配置</button>
+          <button type="button" class="btn small ghost mcp-danger" data-mcp-delete="${
+            item.id
+          }" aria-label="删除 ${escapeHtml(item.name)}">删除</button>
         </div>
       </div>
     </article>`;
+  }
+
+  function renderList() {
+    if (!listEl.isConnected) return;
+    let externalHtml = '';
+    if (state.loading) {
+      externalHtml = `<div class="mcp-loading" role="status" aria-busy="true">
+        <span class="mcp-spinner" aria-hidden="true"></span>
+        <span>正在读取 MCP 服务…</span>
+      </div>`;
+    } else if (state.error) {
+      externalHtml = `<div class="empty mcp-empty mcp-error" role="alert">
+        <div class="empty-icon">${icon('alert', 26)}</div>
+        <h2>MCP 服务加载失败</h2>
+        <p>${escapeHtml(state.error)}</p>
+        <div class="empty-actions">
+          <button type="button" class="btn ghost" data-mcp-retry>重试</button>
+        </div>
+      </div>`;
+    } else if (!state.items.length) {
+      externalHtml = `<div class="empty mcp-empty mcp-external-empty">
+        <div class="empty-icon">${icon('code', 26)}</div>
+        <h2>还没有外部 MCP</h2>
+        <p>新建后即可生成 <code>/mcp/s/&lt;slug&gt;</code> 直连地址；内置 subdeck 已在上方提供。</p>
+        <div class="empty-actions">
+          <button type="button" class="btn primary" data-mcp-create>${icon(
+            'plus',
+            15
+          )}新建 MCP</button>
+        </div>
+      </div>`;
+    } else {
+      externalHtml = `<div class="mcp-rows">${state.items.map((item) => rowHtml(item)).join('')}</div>`;
+    }
+    listEl.innerHTML = `${builtinHtml()}${feedbackHtml()}${externalHtml}`;
   }
 
   async function load() {
@@ -365,24 +466,23 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       state.builtin = rawBuiltin ? normalizeBuiltin(rawBuiltin) : null;
       state.items = rawItems
         .filter((item) => !isBuiltinItem(item))
-        .map((item) => normalizeItem(item))
+        .map(normalizeItem)
         .filter((item) => item.id > 0);
-      state.serverCount =
-        Number(data?.serverCount) || state.items.length + (state.builtin ? 1 : 0);
       state.loading = false;
       renderList();
     } catch (err) {
       if (!listEl.isConnected) return;
       state.items = [];
       state.builtin = null;
-      state.serverCount = 0;
       state.loading = false;
-      state.error =
-        err && err.status === 401
-          ? '登录已失效，请重新登录后再试。'
-          : safeErrorMessage(err, '加载失败，请稍后重试');
+      if (err && err.status === 401) {
+        state.error = '';
+        renderList();
+        onSessionExpired?.();
+        return;
+      }
+      state.error = safeErrorMessage(err, '加载失败，请稍后重试');
       renderList();
-      if (err && err.status === 401) onSessionExpired?.();
     }
   }
 
@@ -390,90 +490,177 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     return state.items.find((item) => item.id === Number(id)) || null;
   }
 
-  async function toggleServer(input) {
-    const item = findItem(input.dataset.mcpToggle);
-    if (!item) return;
-    const enabled = Boolean(input.checked);
-    input.disabled = true;
-    try {
-      const data = await api.updateMcpServer(item.id, { enabled });
-      const saved = data?.server ? normalizeItem(data.server) : { ...item, enabled };
-      state.items = state.items.map((entry) => (entry.id === item.id ? saved : entry));
-      renderList();
-      toast(enabled ? `已启用「${saved.name}」` : `已停用「${saved.name}」`, 'success');
-    } catch (err) {
-      input.checked = !enabled;
-      input.disabled = false;
-      if (handleApiError(err)) return;
-      toast(safeErrorMessage(err, '状态更新失败，请稍后重试'), 'error');
-    }
+  function updateFeedback(result) {
+    state.feedback = {
+      affectedTokens: num(result?.affectedTokens),
+      listChangedSent: Boolean(result?.listChangedSent),
+    };
+    renderList();
   }
 
-  function openToolsDialog() {
+  function openToolsFor(item) {
     openMcpToolsDialog({
+      endpointType: 'resource',
+      endpointId: item.id,
+      name: item.name,
+      slug: item.slug,
+      builtin: false,
       onSessionExpired,
       onSaved: (result) => {
-        state.feedback = {
-          affectedTokens: Number(result?.affectedTokens) || 0,
-          listChangedSent: Boolean(result?.listChangedSent),
-        };
-        renderList();
+        updateFeedback(result);
         void load();
       },
     });
   }
 
-  function openTokensDialog() {
+  function openTokensFor(item) {
+    openMcpTokensDialog({
+      endpointType: 'resource',
+      endpointId: item.id,
+      name: item.name,
+      slug: item.slug,
+      builtin: false,
+      onSessionExpired,
+      onChanged: () => void load(),
+      onOpenTools: () => openToolsFor(item),
+    });
+  }
+
+  function exportFor(item) {
+    openMcpExportDialog({
+      target: 'resource',
+      id: item.id,
+      name: item.name,
+      slug: item.slug,
+      enabled: item.enabled,
+      directEnabled: item.directEnabled,
+      onSessionExpired,
+    });
+  }
+
+  function openBuiltinTools() {
+    if (!state.builtin) return;
+    openMcpToolsDialog({
+      endpointType: 'resource',
+      endpointId: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      builtin: true,
+      onSessionExpired,
+      onSaved: (result) => {
+        updateFeedback(result);
+        void load();
+      },
+    });
+  }
+
+  function openBuiltinTokens() {
     if (!state.builtin) return;
     openMcpTokensDialog({
+      endpointType: 'resource',
+      endpointId: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
       builtin: state.builtin,
       onSessionExpired,
       onChanged: () => void load(),
-      onOpenTools: () => openToolsDialog(),
+      onOpenTools: openBuiltinTools,
+    });
+  }
+
+  function openBuiltinExport() {
+    if (!state.builtin) return;
+    openMcpExportDialog({
+      target: 'resource',
+      id: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      enabled: state.builtin.enabled,
+      directEnabled: true,
+      onSessionExpired,
+    });
+  }
+
+  function openResourceEditor(item) {
+    openMcpEditorDialog({
+      scope: 'resource',
+      server: item,
+      onSessionExpired,
+      onSaved: () => void load(),
     });
   }
 
   async function handleBuiltinToggle(input) {
     if (!state.builtin) return;
+    const enabled = Boolean(input.checked);
     const saved = await toggleBuiltinEnabled({
       builtin: state.builtin,
       input,
       onSessionExpired,
     });
     if (saved) {
-      state.builtin = saved;
+      state.builtin = normalizeBuiltin(saved);
       renderList();
     }
+    return enabled;
   }
 
-  function focusCheckButton(id) {
-    const button = section.querySelector(`[data-mcp-check="${Number(id)}"]`);
-    if (button && !button.disabled) focusElement(button);
+  async function toggleEndpoint(item, input, { direct = false } = {}) {
+    if (!input || !item) return;
+    const field = direct ? 'directEnabled' : 'enabled';
+    const next = Boolean(input.checked);
+    const previous = Boolean(item[field]);
+    if (next === previous) return;
+    input.disabled = true;
+    input.setAttribute('aria-busy', 'true');
+    try {
+      const data = await api.updateMcpServer(item.id, { [field]: next });
+      if (!listEl.isConnected) return;
+      const saved = data?.server ? normalizeItem(data.server) : { ...item, [field]: next };
+      state.items = state.items.map((entry) => (entry.id === saved.id ? saved : entry));
+      renderList();
+      toast(
+        direct
+          ? next
+            ? `已开启「${saved.name}」直连`
+            : `已关闭「${saved.name}」直连`
+          : next
+            ? `已启用「${saved.name}」`
+            : `已停用「${saved.name}」`,
+        'success'
+      );
+    } catch (err) {
+      if (input.isConnected) {
+        input.checked = previous;
+        input.disabled = false;
+        input.removeAttribute('aria-busy');
+      }
+      if (handleAuthError(err)) return;
+      toast(safeErrorMessage(err, '状态更新失败，请稍后重试'), 'error');
+    }
   }
 
   function announceCheckResult(server, result) {
-    const name = server && server.name ? server.name : '该服务器';
+    const name = server && server.name ? server.name : '该 MCP';
     const httpStatus = Number(result?.httpStatus) || 0;
     const status = String(result?.status || server?.lastCheckStatus || '');
     if (status === 'on') {
-      if (httpStatus === 401 || httpStatus === 403) {
-        toast(`「${name}」需要登录（HTTP ${httpStatus}）`, 'warn');
-      } else {
-        toast(`「${name}」在线${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'success');
-      }
+      toast(`「${name}」正常${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'success');
       return;
     }
     if (status === 'warn') {
-      toast(`「${name}」响应异常${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'warn');
+      toast(`「${name}」检查通过但有警告${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'warn');
       return;
     }
-    const reason = mcpCheckFailureText(result?.error);
+    const reason =
+      mcpCheckFailureText(result?.errorCode) ||
+      (typeof result?.error === 'string' ? result.error : '');
     toast(`「${name}」检查失败${reason ? `：${reason}` : ''}`, 'error');
   }
 
   async function checkServer(id, trigger) {
     const item = findItem(id);
-    if (!item || state.checking.has(item.id) || !isRemoteTransport(item.transport)) return;
+    if (!item || state.checking.has(item.id)) return;
     const hadFocus = document.activeElement === trigger;
     state.checking.add(item.id);
     renderList();
@@ -486,26 +673,33 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
             ...item,
             lastCheckStatus: result.status || item.lastCheckStatus,
             lastCheckAt: result.checkedAt || item.lastCheckAt,
+            lastError: result.error || item.lastError,
           };
       state.items = state.items.map((entry) => (entry.id === item.id ? saved : entry));
       state.checking.delete(item.id);
       renderList();
-      if (hadFocus) focusCheckButton(item.id);
+      if (hadFocus) {
+        const next = section.querySelector(`[data-mcp-check="${item.id}"]`);
+        if (next && !next.disabled) focusElement(next);
+      }
       announceCheckResult(saved, result);
     } catch (err) {
       state.checking.delete(item.id);
       renderList();
-      if (hadFocus) focusCheckButton(item.id);
-      if (handleApiError(err)) return;
+      if (hadFocus) {
+        const next = section.querySelector(`[data-mcp-check="${item.id}"]`);
+        if (next) focusElement(next);
+      }
+      if (handleAuthError(err)) return;
       toast(safeErrorMessage(err, '检查失败，请稍后重试'), 'error');
     }
   }
 
   async function removeServer(item) {
     const confirmed = await confirmDialog({
-      title: '删除 MCP 服务器？',
-      message: `删除「${item.name}」后，已保存的配置与密钥会一并删除，导出的片段将不再包含它。`,
-      confirmText: '删除',
+      title: `删除 MCP「${item.name}」？`,
+      message: `直连地址 /mcp/s/${item.slug} 将立即返回 404；该资源的 ${item.tokenCount} 个 Token 全部失效，工具开关与缓存会被清除。不会影响任何 MCP 聚合。`,
+      confirmText: '删除 MCP',
       danger: true,
     });
     if (!confirmed) return;
@@ -516,59 +710,73 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       renderList();
       toast(`已删除「${item.name}」`, 'success');
     } catch (err) {
-      if (handleApiError(err)) return;
+      if (handleAuthError(err)) return;
       toast(safeErrorMessage(err, '删除失败，请稍后重试'), 'error');
     }
   }
 
   function onClick(event) {
-    const button = event.target?.closest?.('button');
+    const button = event.target?.closest?.('button, [data-help-scope]');
     if (!button || !section.contains(button) || button.disabled) return;
 
+    if (button.matches('[data-help-scope]')) {
+      const scope = String(button.dataset.helpScope || '');
+      if (scope.startsWith('mcp-builtin')) openBuiltinHelp(button);
+      return;
+    }
     if (button.matches('[data-mcp-feedback-close]')) {
       state.feedback = null;
       renderList();
       return;
-    }
-    const helpTrigger = button.closest('[data-help-scope]');
-    if (helpTrigger && section.contains(helpTrigger)) {
-      const scope = String(helpTrigger.dataset.helpScope || '');
-      if (scope.startsWith('mcp-builtin')) {
-        openBuiltinHelp(helpTrigger);
-        return;
-      }
     }
     if (button.matches('[data-mcp-builtin-retry]')) {
       void load();
       return;
     }
     if (button.matches('[data-mcp-builtin-tools]')) {
-      openToolsDialog();
+      openBuiltinTools();
       return;
     }
     if (button.matches('[data-mcp-builtin-tokens]')) {
-      openTokensDialog();
+      openBuiltinTokens();
       return;
     }
-    if (button.matches('[data-mcp-builtin-copy]')) {
-      void copyBuiltinConfig({ builtin: state.builtin, onSessionExpired });
+    if (button.matches('[data-mcp-builtin-export]')) {
+      openBuiltinExport();
       return;
     }
-    if (button.matches('[data-mcp-builtin-copy-url]')) {
-      void copyBuiltinUrl(state.builtin);
+    if (button.matches('[data-mcp-copy-url]')) {
+      void copyEndpointFromButton(button);
       return;
     }
-
     if (button.matches('[data-mcp-create]')) {
-      openEditor(null);
+      openResourceEditor(null);
       return;
     }
     if (button.matches('[data-mcp-retry]')) {
       void load();
       return;
     }
-    if (button.matches('[data-mcp-export]')) {
-      openExportDialog();
+    const toolsId = Number(button.dataset.mcpToolsOpen || 0);
+    if (toolsId) {
+      const item = findItem(toolsId);
+      if (item) openToolsFor(item);
+      return;
+    }
+    const tokensId = Number(button.dataset.mcpTokensOpen || 0);
+    if (tokensId) {
+      const item = findItem(tokensId);
+      if (item) openTokensFor(item);
+      return;
+    }
+    const errorId = Number(button.dataset.mcpErrorToggle || 0);
+    if (errorId) {
+      const detail = section.querySelector(`[data-mcp-error-detail="${errorId}"]`);
+      if (!detail) return;
+      const expanded = button.getAttribute('aria-expanded') === 'true';
+      button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      button.textContent = expanded ? '查看原因' : '收起原因';
+      detail.hidden = expanded;
       return;
     }
     const checkId = Number(button.dataset.mcpCheck || 0);
@@ -579,13 +787,13 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     const editId = Number(button.dataset.mcpEdit || 0);
     if (editId) {
       const item = findItem(editId);
-      if (item) openEditor(item);
+      if (item) openResourceEditor(item);
       return;
     }
     const exportId = Number(button.dataset.mcpExportRow || 0);
     if (exportId) {
       const item = findItem(exportId);
-      openExportDialog({ fromServer: item });
+      if (item) exportFor(item);
       return;
     }
     const deleteId = Number(button.dataset.mcpDelete || 0);
@@ -596,14 +804,23 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   }
 
   function onChange(event) {
-    const builtinInput = event.target?.closest?.('[data-mcp-builtin-toggle]');
-    if (builtinInput) {
-      void handleBuiltinToggle(builtinInput);
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.matches('[data-mcp-builtin-toggle]')) {
+      void handleBuiltinToggle(target);
       return;
     }
-    const input = event.target?.closest?.('[data-mcp-toggle]');
-    if (!input) return;
-    void toggleServer(input);
+    const directId = Number(target.dataset.mcpDirectToggle || 0);
+    if (directId) {
+      const item = findItem(directId);
+      if (item) void toggleEndpoint(item, target, { direct: true });
+      return;
+    }
+    const id = Number(target.dataset.mcpToggle || 0);
+    if (id) {
+      const item = findItem(id);
+      if (item) void toggleEndpoint(item, target, { direct: false });
+    }
   }
 
   section.addEventListener('click', onClick);
@@ -614,308 +831,464 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
   return {
     refresh: () => load(),
     destroy: () => {
-      if (destroyed) return;
-      destroyed = true;
+      section.removeEventListener('click', onClick);
+      section.removeEventListener('change', onChange);
       section.remove();
     },
   };
+}
 
-  /* ---------------------------------------------------------------- */
-  /* 编辑器                                                            */
-  /* ---------------------------------------------------------------- */
+/* ------------------------------------------------------------------ */
+/* 共享编辑器：资源层 / MCP 聚合成员                                    */
+/* ------------------------------------------------------------------ */
 
-  function openEditor(server) {
-    const isEdit = Boolean(server);
-    const item = server ? normalizeItem(server) : null;
-    const modal = mountModal({
-      title: isEdit ? '编辑 MCP 服务器' : '新建 MCP 服务器',
-      width: 720,
-      bodyHtml: editorHtml(item),
-      footerHtml: `
-        <button type="button" class="btn ghost" data-mcp-cancel>取消</button>
-        <button type="button" class="btn primary" data-mcp-save>${icon('save', 15)}保存</button>`,
+function transportButtonHtml(value, active) {
+  return `<button type="button" class="mcp-transport-btn${
+    value === active ? ' is-active' : ''
+  }" data-mcp-transport="${value}" aria-pressed="${value === active}">${value}</button>`;
+}
+
+function pairsSectionHtml(kind, title, label, max, hidden, hint) {
+  return `<section class="mcp-pairs" data-mcp-pairs="${kind}"${hidden ? ' hidden' : ''}>
+    <div class="mcp-pairs-head">
+      <h3>${escapeHtml(title)}</h3>
+      <span class="mcp-pairs-hint">最多 ${max} 对；只显示键名，值不回显</span>
+    </div>
+    <div class="mcp-pair-list" data-mcp-pair-list></div>
+    <div class="mcp-pair-foot">
+      <button type="button" class="btn small ghost" data-mcp-add-pair="${kind}">+ 添加${escapeHtml(
+        label
+      )}</button>
+      <small class="mcp-pairs-rule">${escapeHtml(hint)}</small>
+    </div>
+  </section>`;
+}
+
+function editorHtml({ server, isMember, aggregationName }) {
+  const isEdit = Boolean(server);
+  const transport = server ? normalizeItem(server).transport : 'stdio';
+  const remote = isRemoteTransport(transport);
+  const name = server ? String(server.name || '') : '';
+  const slug = server ? String(server.slug || '') : '';
+  const enabled = isEdit ? Boolean(server.enabled) : true;
+  const allowPrivate = isEdit ? Boolean(server.allowPrivate) : false;
+  const commandPlaceholder =
+    isEdit && !remote ? '留空保持原命令不变' : '例如 npx';
+  const urlPlaceholder = isEdit && remote ? '留空保持原地址不变' : 'https://example.com/mcp';
+  const memberHint = isMember
+    ? `<p class="mcp-form-hint">此 MCP 只属于「${escapeHtml(
+        aggregationName || 'MCP 聚合'
+      )}」，不生成直连地址，也不会出现在资源层；slug 仅在本聚合内唯一。</p>`
+    : '';
+  return `<form class="mcp-form" data-mcp-form data-mcp-scope="${
+    isMember ? 'aggregation' : 'resource'
+  }" novalidate>
+    ${memberHint}
+    <div class="mcp-form-grid">
+      <label class="field mcp-field">
+        <span>名称</span>
+        <input data-mcp-field="name" type="text" maxlength="${MAX_NAME}" value="${escapeHtml(
+          name
+        )}" placeholder="例如：家庭文件" autocomplete="off" spellcheck="false" data-autofocus>
+        <small>1–${MAX_NAME} 个字符，允许重名。</small>
+      </label>
+      <div class="field mcp-field mcp-transport-field">
+        <span>传输方式</span>
+        <div class="mcp-transport-group" role="group" aria-label="传输方式">
+          ${MCP_TRANSPORTS.map((value) => transportButtonHtml(value, transport)).join('')}
+        </div>
+        <small data-mcp-transport-hint>${escapeHtml(TRANSPORT_HINTS[transport])}</small>
+      </div>
+    </div>
+    <label class="field mcp-field mcp-slug-field">
+      <span>slug</span>
+      <input data-mcp-field="slug" type="text" maxlength="${MAX_SLUG}" value="${escapeHtml(
+        slug
+      )}" placeholder="留空由服务端按名称生成" autocomplete="off" spellcheck="false">
+      <small class="mcp-slug-preview" data-mcp-slug-preview></small>
+      <small class="mcp-slug-warning" data-mcp-slug-warning role="status" hidden></small>
+    </label>
+    <div class="mcp-stdio-fields" data-mcp-stdio ${remote ? 'hidden' : ''}>
+      <label class="field mcp-field">
+        <span>命令</span>
+        <input data-mcp-field="command" type="text" maxlength="${MAX_COMMAND}" placeholder="${escapeHtml(
+          commandPlaceholder
+        )}" autocomplete="off" spellcheck="false">
+        <small>仅管理员可配置；命令不经过 shell，不会经过 sh/bash 执行。</small>
+      </label>
+      <div class="field mcp-field mcp-args-field">
+        <span>参数</span>
+        <div class="mcp-arg-list" data-mcp-args></div>
+        <div class="mcp-arg-foot">
+          <button type="button" class="btn small ghost" data-mcp-add-arg>+ 添加参数</button>
+          <small class="mcp-arg-hint">最多 ${MAX_ARGS} 个，单个不超过 ${MAX_ARG} 个字符，总计不超过 8 KB${
+            isEdit && !remote ? '；添加或删除后会替换原有参数列表' : ''
+          }。</small>
+        </div>
+      </div>
+      <label class="field mcp-field">
+        <span>cwd</span>
+        <input data-mcp-field="cwd" type="text" maxlength="${MAX_CWD}" placeholder="留空使用默认 ${escapeHtml(
+          'DATA_DIR/mcp-work'
+        )}" autocomplete="off" spellcheck="false">
+        <small>可空；自定义必须是数据目录内的绝对路径，不允许 <code>..</code> 或符号链接逃逸。</small>
+      </label>
+    </div>
+    <div class="mcp-remote-fields" data-mcp-remote ${remote ? '' : 'hidden'}>
+      <label class="field mcp-field">
+        <span>URL</span>
+        <input data-mcp-field="url" type="url" maxlength="${MAX_URL}" placeholder="${escapeHtml(
+          urlPlaceholder
+        )}" autocomplete="off" spellcheck="false" inputmode="url">
+        <small>http/sse 使用 http(s)，ws 使用 ws(s)；不能包含账号密码。</small>
+      </label>
+    </div>
+    ${pairsSectionHtml(
+      'env',
+      '环境变量',
+      '环境变量',
+      MAX_ENV,
+      remote,
+      '只传白名单基础变量和下方显式配置；值加密保存、不回显。'
+    )}
+    ${pairsSectionHtml(
+      'headers',
+      '请求头',
+      '请求头',
+      MAX_HEADERS,
+      !remote,
+      '请求头名只含字母、数字与连字符；值加密保存、不回显。'
+    )}
+    <div class="mcp-switches">
+      <label class="switch-row mcp-switch mcp-allow-private" data-mcp-allow-private ${
+        remote ? '' : 'hidden'
+      }>
+        <input type="checkbox" data-mcp-field="allowPrivate" ${allowPrivate ? 'checked' : ''}>
+        <span>允许访问内网</span>
+        <small class="mcp-switch-hint" data-mcp-switch-hint>允许访问内网会增加 SSRF 风险，仅在你信任该地址时开启。</small>
+      </label>
+      <label class="switch-row mcp-switch">
+        <input type="checkbox" data-mcp-field="enabled" ${enabled ? 'checked' : ''}>
+        <span>启用</span>
+      </label>
+    </div>
+    <p class="mcp-note">环境变量与请求头的值加密保存，页面不回显；不会启动外部命令。</p>
+    <p class="form-error mcp-form-error" data-mcp-form-error role="alert" hidden></p>
+  </form>`;
+}
+
+function newArgRow() {
+  const row = document.createElement('div');
+  row.className = 'mcp-arg-row';
+  row.innerHTML = `<input class="mcp-arg-input" data-mcp-arg type="text" maxlength="${MAX_ARG}" placeholder="参数值" autocomplete="off" spellcheck="false" aria-label="参数值"><button type="button" class="icon-btn" data-mcp-arg-remove aria-label="删除参数" title="删除参数">${icon(
+    'trash',
+    15
+  )}</button>`;
+  return row;
+}
+
+function savedPairRow(kind, key) {
+  const row = document.createElement('div');
+  row.className = 'mcp-pair-row is-saved';
+  row.dataset.mcpPair = kind;
+  row.dataset.mcpPairState = 'saved';
+  row.dataset.mcpPairKey = key;
+  row.innerHTML = `<code class="mcp-pair-key">${escapeHtml(key)}</code>
+    <span class="mcp-pair-value">已设置（不显示）</span>
+    <div class="mcp-pair-actions">
+      <button type="button" class="btn small ghost" data-mcp-pair-replace>替换</button>
+      <button type="button" class="btn small ghost mcp-danger" data-mcp-pair-clear>清除</button>
+    </div>`;
+  return row;
+}
+
+function newPairRow(kind) {
+  const row = document.createElement('div');
+  row.className = 'mcp-pair-row is-new';
+  row.dataset.mcpPair = kind;
+  row.dataset.mcpPairState = 'new';
+  const env = kind === 'env';
+  row.innerHTML = `<input class="mcp-pair-key-input" data-mcp-pair-key type="text" maxlength="64" placeholder="${
+    env ? 'KEY' : 'Header-Name'
+  }" autocomplete="off" spellcheck="false" aria-label="${
+    env ? '环境变量键名' : '请求头名称'
+  }"><input class="mcp-pair-value mcp-pair-input" data-mcp-pair-value type="password" maxlength="${MAX_VALUE}" placeholder="值" autocomplete="new-password" spellcheck="false" aria-label="${
+    env ? '环境变量值' : '请求头值'
+  }"><div class="mcp-pair-actions"><button type="button" class="btn small ghost" data-mcp-pair-remove>删除</button></div>`;
+  return row;
+}
+
+function startReplace(row) {
+  const kind = row.dataset.mcpPair === 'headers' ? 'headers' : 'env';
+  const key = row.dataset.mcpPairKey || '';
+  const current = row.querySelector('.mcp-pair-value');
+  if (!current) return;
+  row.classList.remove('is-saved');
+  row.classList.add('is-replaced');
+  row.dataset.mcpPairState = 'replaced';
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.className = 'mcp-pair-value mcp-pair-input';
+  input.setAttribute('data-mcp-pair-value', '');
+  input.autocomplete = 'new-password';
+  input.spellcheck = false;
+  input.maxLength = MAX_VALUE;
+  input.placeholder = '输入新值（留空保持不变）';
+  input.setAttribute('aria-label', `${key} 的新值`);
+  current.replaceWith(input);
+  const actions = row.querySelector('.mcp-pair-actions');
+  if (actions) {
+    actions.innerHTML = `<button type="button" class="btn small ghost" data-mcp-pair-cancel>取消</button>
+      <button type="button" class="btn small ghost mcp-danger" data-mcp-pair-clear>清除</button>`;
+  }
+  row.dataset.mcpPair = kind;
+  focusElement(input);
+}
+
+async function clearPair(row) {
+  const kind = row.dataset.mcpPair === 'headers' ? 'headers' : 'env';
+  const key = row.dataset.mcpPairKey || '';
+  const label = kind === 'env' ? '环境变量' : '请求头';
+  const confirmed = await confirmDialog({
+    title: `清除${label}「${key}」？`,
+    message: `保存后「${key}」及已保存的值会被删除，无法恢复。`,
+    confirmText: '清除',
+    danger: true,
+  });
+  if (!confirmed || !row.isConnected) return;
+  row.classList.remove('is-replaced');
+  row.classList.add('is-cleared');
+  row.dataset.mcpPairState = 'cleared';
+  const current = row.querySelector('.mcp-pair-value, .mcp-pair-input');
+  if (current) {
+    const span = document.createElement('span');
+    span.className = 'mcp-pair-value mcp-pair-cleared';
+    span.textContent = '保存后清除';
+    current.replaceWith(span);
+  }
+  const actions = row.querySelector('.mcp-pair-actions');
+  if (actions) {
+    actions.innerHTML =
+      '<button type="button" class="btn small ghost" data-mcp-pair-restore>撤销</button>';
+    focusElement(actions.querySelector('[data-mcp-pair-restore]'));
+  }
+}
+
+export function openMcpEditorDialog({
+  scope = 'resource',
+  aggregationId = null,
+  aggregationName = '',
+  server = null,
+  onSaved,
+  onSessionExpired,
+} = {}) {
+  const isMember = scope === 'aggregation';
+  const isEdit = Boolean(server && Number(server.id) > 0);
+  const original = server ? normalizeItem(server) : null;
+  const originalTransport = original ? original.transport : 'stdio';
+  const originalSlug = original ? original.slug : '';
+  const uid = ++editorSeq;
+
+  const modal = mountModal({
+    title: isMember
+      ? isEdit
+        ? `编辑 MCP（聚合：${aggregationName || 'MCP 聚合'}）`
+        : `添加 MCP（聚合：${aggregationName || 'MCP 聚合'}）`
+      : isEdit
+        ? '编辑 MCP'
+        : '新建 MCP',
+    width: 720,
+    trapFocus: true,
+    bodyHtml: editorHtml({ server: original, isMember, aggregationName }),
+    footerHtml: `<button type="button" class="btn ghost" data-mcp-cancel>取消</button>
+      <button type="button" class="btn primary" data-mcp-save>${icon('save', 15)}保存</button>`,
+  });
+
+  const form = modal.bodyEl.querySelector('[data-mcp-form]');
+  if (!form) return modal;
+  const saveBtn = modal.footerEl?.querySelector('[data-mcp-save]');
+  const cancelBtn = modal.footerEl?.querySelector('[data-mcp-cancel]');
+  const formError = form.querySelector('[data-mcp-form-error]');
+  const nameInput = form.querySelector('[data-mcp-field="name"]');
+  const slugInput = form.querySelector('[data-mcp-field="slug"]');
+  const commandInput = form.querySelector('[data-mcp-field="command"]');
+  const cwdInput = form.querySelector('[data-mcp-field="cwd"]');
+  const urlInput = form.querySelector('[data-mcp-field="url"]');
+  const enabledInput = form.querySelector('[data-mcp-field="enabled"]');
+  const allowPrivateInput = form.querySelector('[data-mcp-field="allowPrivate"]');
+  const slugPreview = form.querySelector('[data-mcp-slug-preview]');
+  const slugWarning = form.querySelector('[data-mcp-slug-warning]');
+  const transportHint = form.querySelector('[data-mcp-transport-hint]');
+  const envList = form.querySelector('[data-mcp-pairs="env"] [data-mcp-pair-list]');
+  const headerList = form.querySelector('[data-mcp-pairs="headers"] [data-mcp-pair-list]');
+  let autoSlug = !isEdit;
+  let submitting = false;
+
+  (original?.envKeys || []).forEach((key) => envList?.appendChild(savedPairRow('env', key)));
+  (original?.headerKeys || []).forEach((key) =>
+    headerList?.appendChild(savedPairRow('headers', key))
+  );
+
+  cancelBtn?.addEventListener('click', () => modal.close());
+
+  function currentTransport() {
+    const active = form.querySelector('[data-mcp-transport].is-active');
+    return active && TRANSPORT_SET.has(active.dataset.mcpTransport)
+      ? active.dataset.mcpTransport
+      : 'stdio';
+  }
+
+  function updateSlugPreview() {
+    if (!slugPreview) return;
+    const value = String(slugInput?.value || '').trim();
+    if (isMember) {
+      slugPreview.textContent = value
+        ? `工具前缀：${value}__`
+        : '工具前缀：保存后按名称生成';
+    } else {
+      slugPreview.textContent = value
+        ? `直连地址：${buildEndpointUrl(`/mcp/s/${value}`)}`
+        : '直连地址：留空由服务端按名称生成';
+    }
+  }
+
+  function updateSlugWarning() {
+    if (!slugWarning) return;
+    const value = String(slugInput?.value || '').trim();
+    const changed = isEdit && value !== '' && value !== originalSlug;
+    if (!changed) {
+      slugWarning.hidden = true;
+      slugWarning.textContent = '';
+      return;
+    }
+    slugWarning.hidden = false;
+    slugWarning.textContent = isMember
+      ? `保存后旧工具前缀 ${originalSlug}__ 立即失效；聚合工具列表需要更新。`
+      : `保存后旧地址 /mcp/s/${originalSlug} 立即返回 404；已有 Token 仍可用，但外部客户端需要更新地址。`;
+  }
+
+  nameInput?.addEventListener('input', () => {
+    if (!autoSlug || !slugInput) return;
+    slugInput.value = mcpSlugify(nameInput.value);
+    updateSlugPreview();
+    updateSlugWarning();
+  });
+
+  slugInput?.addEventListener('input', () => {
+    autoSlug = false;
+    updateSlugPreview();
+    updateSlugWarning();
+  });
+
+  form.querySelectorAll('[data-mcp-transport]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const value = button.dataset.mcpTransport;
+      if (!TRANSPORT_SET.has(value)) return;
+      form.querySelectorAll('[data-mcp-transport]').forEach((entry) => {
+        const active = entry === button;
+        entry.classList.toggle('is-active', active);
+        entry.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      form.dataset.transport = value;
+      const stdio = value === 'stdio';
+      const stdioFields = form.querySelector('[data-mcp-stdio]');
+      const remoteFields = form.querySelector('[data-mcp-remote]');
+      const envSection = form.querySelector('[data-mcp-pairs="env"]');
+      const headerSection = form.querySelector('[data-mcp-pairs="headers"]');
+      const allowPrivate = form.querySelector('[data-mcp-allow-private]');
+      if (stdioFields) stdioFields.hidden = !stdio;
+      if (remoteFields) remoteFields.hidden = stdio;
+      if (envSection) envSection.hidden = !stdio;
+      if (headerSection) headerSection.hidden = stdio;
+      if (allowPrivate) allowPrivate.hidden = stdio;
+      if (transportHint) transportHint.textContent = TRANSPORT_HINTS[value];
+      clearFormErrors();
+      focusElement(button);
     });
-    const form = modal.bodyEl.querySelector('[data-mcp-form]');
-    if (!form) return;
-    const formError = form.querySelector('[data-mcp-form-error]');
-    const saveBtn = modal.footerEl.querySelector('[data-mcp-save]');
-    const cancelBtn = modal.footerEl.querySelector('[data-mcp-cancel]');
-    cancelBtn?.addEventListener('click', () => modal.close());
+  });
 
-    wireEditor(form, { server: item });
+  form.querySelector('[data-mcp-add-arg]')?.addEventListener('click', () => {
+    const list = form.querySelector('[data-mcp-args]');
+    if (!list) return;
+    if (list.querySelectorAll('.mcp-arg-row').length >= MAX_ARGS) {
+      toast(`参数最多 ${MAX_ARGS} 个`, 'warn');
+      return;
+    }
+    const row = newArgRow();
+    list.appendChild(row);
+    form.dataset.mcpArgsTouched = '1';
+    updateArgAddState();
+    focusElement(row.querySelector('[data-mcp-arg]'));
+  });
 
-    const submit = async () => {
-      if (!saveBtn || saveBtn.disabled) return;
-      clearFormErrors(form);
-      const built = buildEditorPayload(form, item);
-      const issues = validateEditor(item, built);
-      if (issues.length) {
-        applyIssues(form, issues);
+  form.querySelector('[data-mcp-args]')?.addEventListener('click', (event) => {
+    const button = event.target?.closest?.('[data-mcp-arg-remove]');
+    if (!button) return;
+    const row = button.closest('.mcp-arg-row');
+    if (!row) return;
+    row.remove();
+    form.dataset.mcpArgsTouched = '1';
+    updateArgAddState();
+  });
+
+  form.querySelectorAll('[data-mcp-add-pair]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const kind = button.dataset.mcpAddPair === 'headers' ? 'headers' : 'env';
+      const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
+      const list = sectionEl?.querySelector('[data-mcp-pair-list]');
+      if (!sectionEl || !list) return;
+      const max = kind === 'env' ? MAX_ENV : MAX_HEADERS;
+      if (list.querySelectorAll('[data-mcp-pair]').length >= max) {
+        toast(kind === 'env' ? `环境变量最多 ${MAX_ENV} 对` : `请求头最多 ${MAX_HEADERS} 对`, 'warn');
         return;
       }
-      const originalHtml = saveBtn.innerHTML;
-      saveBtn.disabled = true;
-      saveBtn.setAttribute('aria-busy', 'true');
-      saveBtn.textContent = '保存中…';
-      try {
-        const data = isEdit
-          ? await api.updateMcpServer(item.id, built.payload)
-          : await api.createMcpServer(built.payload);
-        const saved = data?.server ? normalizeItem(data.server) : null;
-        if (saved) {
-          state.items = isEdit
-            ? state.items.map((entry) => (entry.id === saved.id ? saved : entry))
-            : [...state.items, saved];
-          renderList();
-        } else {
-          void load();
-        }
-        if (modal.overlay.isConnected) modal.close();
-        const name = saved ? saved.name : built.payload.name;
-        toast(isEdit ? `已保存「${name}」` : `已创建「${name}」`, 'success');
-      } catch (err) {
-        if (err && err.status === 401) {
-          if (modal.overlay.isConnected) modal.close();
-          onSessionExpired?.();
-          return;
-        }
-        showServerError(form, errorPayload(err), built, err);
-        if (saveBtn.isConnected) {
-          saveBtn.disabled = false;
-          saveBtn.removeAttribute('aria-busy');
-          saveBtn.innerHTML = originalHtml;
-        }
+      const row = newPairRow(kind);
+      list.appendChild(row);
+      updatePairAddState(kind);
+      focusElement(row.querySelector('[data-mcp-pair-key]'));
+    });
+  });
+
+  form.querySelectorAll('[data-mcp-pair-list]').forEach((list) => {
+    list.addEventListener('click', (event) => {
+      const button = event.target?.closest?.('button');
+      if (!button) return;
+      const row = button.closest('[data-mcp-pair]');
+      if (!row) return;
+      const kind = row.dataset.mcpPair === 'headers' ? 'headers' : 'env';
+      if (button.matches('[data-mcp-pair-replace]')) {
+        startReplace(row);
+        return;
       }
-    };
-
-    saveBtn?.addEventListener('click', () => void submit());
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void submit();
+      if (button.matches('[data-mcp-pair-cancel]') || button.matches('[data-mcp-pair-restore]')) {
+        row.replaceWith(savedPairRow(kind, row.dataset.mcpPairKey || ''));
+        return;
+      }
+      if (button.matches('[data-mcp-pair-clear]')) {
+        void clearPair(row);
+        return;
+      }
+      if (button.matches('[data-mcp-pair-remove]')) {
+        row.remove();
+        updatePairAddState(kind);
+      }
     });
-    // 让错误提示区域在切换字段后仍可复用；提交成功后弹窗随之关闭。
-    if (formError) formError.hidden = true;
-  }
+  });
 
-  function editorHtml(server) {
-    const isEdit = Boolean(server);
-    const transport = server ? normalizeItem(server).transport : 'stdio';
-    const originalRemote = server ? isRemoteTransport(transport) : false;
-    const remote = isRemoteTransport(transport);
-    const name = server ? String(server.name || '') : '';
-    const enabled = isEdit ? Boolean(server.enabled) : true;
-    const allowPrivate = isEdit ? Boolean(server.allowPrivate) : false;
-    const commandHint =
-      isEdit && !originalRemote
-        ? '已保存的命令不显示；留空保持不变。'
-        : '只保存配置，不会执行命令。';
-    const commandPlaceholder =
-      isEdit && !originalRemote ? '留空保持原命令不变' : '例如 npx';
-    const hostHint = server && server.host ? `（当前主机 ${escapeHtml(server.host)}）` : '';
-    const urlHint =
-      isEdit && originalRemote
-        ? `已保存的地址不显示${hostHint}；留空保持不变。`
-        : '只支持 http / https / ws / wss，不能包含账号密码。';
-    const urlPlaceholder =
-      isEdit && originalRemote ? '留空保持原地址不变' : 'https://example.com/mcp';
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void submit();
+  });
+  saveBtn?.addEventListener('click', () => void submit());
 
-    return `<form class="mcp-form" data-mcp-form novalidate>
-      <div class="mcp-form-grid">
-        <label class="field mcp-field">
-          <span>名称</span>
-          <input data-mcp-field="name" type="text" maxlength="${MAX_NAME}" value="${escapeHtml(
-            name
-          )}" placeholder="例如：家庭文件" autocomplete="off" spellcheck="false" data-autofocus>
-          <small>1–${MAX_NAME} 个字符，不能与已有服务器重名。</small>
-        </label>
-        <div class="field mcp-field mcp-transport-field">
-          <span>transport</span>
-          <div class="mcp-transport-group" role="group" aria-label="transport">
-            ${MCP_TRANSPORTS.map(
-              (value) => `<button type="button" class="mcp-transport-btn${
-                value === transport ? ' is-active' : ''
-              }" data-mcp-transport="${value}" aria-pressed="${value === transport}">${value}</button>`
-            ).join('')}
-          </div>
-          <small>stdio 保存命令与参数；http/sse/ws 保存 URL。</small>
-        </div>
-      </div>
-      <div class="mcp-stdio-fields" data-mcp-stdio ${remote ? 'hidden' : ''}>
-        <label class="field mcp-field">
-          <span>命令</span>
-          <input data-mcp-field="command" type="text" maxlength="${MAX_COMMAND}" placeholder="${escapeHtml(
-            commandPlaceholder
-          )}" autocomplete="off" spellcheck="false">
-          <small>${escapeHtml(commandHint)}</small>
-        </label>
-        <div class="field mcp-field mcp-args-field">
-          <span>参数</span>
-          <div class="mcp-arg-list" data-mcp-args></div>
-          <div class="mcp-arg-foot">
-            <button type="button" class="btn small ghost" data-mcp-add-arg>+ 添加参数</button>
-            <small class="mcp-arg-hint">最多 ${MAX_ARGS} 个，每个不超过 ${MAX_ARG} 个字符${
-              isEdit && !originalRemote ? '；添加后会替换原有参数列表' : ''
-            }。</small>
-          </div>
-        </div>
-      </div>
-      <div class="mcp-remote-fields" data-mcp-remote ${remote ? '' : 'hidden'}>
-        <label class="field mcp-field">
-          <span>URL</span>
-          <input data-mcp-field="url" type="url" maxlength="${MAX_URL}" placeholder="${escapeHtml(
-            urlPlaceholder
-          )}" autocomplete="off" spellcheck="false" inputmode="url">
-          <small>${escapeHtml(urlHint)}</small>
-        </label>
-      </div>
-      ${pairsSectionHtml('env', '环境变量', '环境变量', MAX_ENV, false, '变量名以字母或下划线开头，最多 64 个字符。')}
-      ${pairsSectionHtml(
-        'headers',
-        '请求头',
-        '请求头',
-        MAX_HEADERS,
-        !remote,
-        '请求头名只含字母、数字与连字符。'
-      )}
-      <div class="mcp-switches">
-        <label class="switch-row mcp-switch mcp-allow-private" data-mcp-allow-private ${
-          remote ? '' : 'hidden'
-        }>
-          <input type="checkbox" data-mcp-field="allowPrivate" ${allowPrivate ? 'checked' : ''}>
-          <span>允许访问内网</span>
-          <small class="mcp-switch-hint">仍会阻断云元数据等危险地址。</small>
-        </label>
-        <label class="switch-row mcp-switch">
-          <input type="checkbox" data-mcp-field="enabled" ${enabled ? 'checked' : ''}>
-          <span>启用</span>
-        </label>
-      </div>
-      <p class="mcp-note">只保存配置，不启动进程、不执行命令；环境变量与请求头的值不会回显。</p>
-      <p class="form-error mcp-form-error" data-mcp-form-error role="alert" hidden></p>
-    </form>`;
-  }
-
-  function pairsSectionHtml(kind, title, label, max, hidden, hint) {
-    return `<section class="mcp-pairs" data-mcp-pairs="${kind}"${hidden ? ' hidden' : ''}>
-      <div class="mcp-pairs-head">
-        <h3>${escapeHtml(title)}</h3>
-        <span class="mcp-pairs-hint">最多 ${max} 对；只显示键名，不显示值</span>
-      </div>
-      <div class="mcp-pair-list" data-mcp-pair-list></div>
-      <div class="mcp-pair-foot">
-        <button type="button" class="btn small ghost" data-mcp-add-pair="${kind}">+ 添加${escapeHtml(
-          label
-        )}</button>
-        <small class="mcp-pairs-rule">${escapeHtml(hint)}</small>
-      </div>
-    </section>`;
-  }
-
-  function newArgRow() {
-    const row = document.createElement('div');
-    row.className = 'mcp-arg-row';
-    row.innerHTML = `<input class="mcp-arg-input" data-mcp-arg type="text" maxlength="${MAX_ARG}" placeholder="参数值" autocomplete="off" spellcheck="false" aria-label="参数值"><button type="button" class="icon-btn" data-mcp-arg-remove aria-label="删除参数" title="删除参数">${icon(
-      'trash',
-      15
-    )}</button>`;
-    return row;
-  }
-
-  function savedPairRow(kind, key) {
-    const row = document.createElement('div');
-    row.className = 'mcp-pair-row is-saved';
-    row.dataset.mcpPair = kind;
-    row.dataset.mcpPairState = 'saved';
-    row.dataset.mcpPairKey = key;
-    row.innerHTML = `<code class="mcp-pair-key">${escapeHtml(key)}</code>
-      <span class="mcp-pair-value">已保存（不显示）</span>
-      <div class="mcp-pair-actions">
-        <button type="button" class="btn small ghost" data-mcp-pair-replace>替换</button>
-        <button type="button" class="btn small ghost mcp-danger" data-mcp-pair-clear>清除</button>
-      </div>`;
-    return row;
-  }
-
-  function newPairRow(kind) {
-    const row = document.createElement('div');
-    row.className = 'mcp-pair-row is-new';
-    row.dataset.mcpPair = kind;
-    row.dataset.mcpPairState = 'new';
-    const env = kind === 'env';
-    row.innerHTML = `<input class="mcp-pair-key-input" data-mcp-pair-key type="text" maxlength="64" placeholder="${
-      env ? 'KEY' : 'Header-Name'
-    }" autocomplete="off" spellcheck="false" aria-label="${
-      env ? '环境变量键名' : '请求头名称'
-    }"><input class="mcp-pair-value mcp-pair-input" data-mcp-pair-value type="password" maxlength="${MAX_VALUE}" placeholder="值" autocomplete="new-password" spellcheck="false" aria-label="${
-      env ? '环境变量值' : '请求头值'
-    }"><div class="mcp-pair-actions"><button type="button" class="btn small ghost" data-mcp-pair-remove>删除</button></div>`;
-    return row;
-  }
-
-  function startReplace(row) {
-    const kind = row.dataset.mcpPair || 'env';
-    const key = row.dataset.mcpPairKey || '';
-    const current = row.querySelector('.mcp-pair-value');
-    if (!current) return;
-    row.classList.remove('is-saved');
-    row.classList.add('is-replaced');
-    row.dataset.mcpPairState = 'replaced';
-    const input = document.createElement('input');
-    input.type = 'password';
-    input.className = 'mcp-pair-value mcp-pair-input';
-    input.setAttribute('data-mcp-pair-value', '');
-    input.autocomplete = 'new-password';
-    input.spellcheck = false;
-    input.maxLength = MAX_VALUE;
-    input.placeholder = '输入新值（留空保持不变）';
-    input.setAttribute('aria-label', `${key} 的新值`);
-    current.replaceWith(input);
-    const actions = row.querySelector('.mcp-pair-actions');
-    if (actions) {
-      actions.innerHTML = `<button type="button" class="btn small ghost" data-mcp-pair-cancel>取消</button>
-        <button type="button" class="btn small ghost mcp-danger" data-mcp-pair-clear>清除</button>`;
-    }
-    input.focus();
-    row.dataset.mcpPair = kind;
-  }
-
-  async function clearPair(row) {
-    const kind = row.dataset.mcpPair === 'headers' ? 'headers' : 'env';
-    const key = row.dataset.mcpPairKey || '';
-    const label = kind === 'env' ? '环境变量' : '请求头';
-    const confirmed = await confirmDialog({
-      title: `清除${label}「${key}」？`,
-      message: `保存后「${key}」及已保存的值会被删除，无法恢复。`,
-      confirmText: '清除',
-      danger: true,
-    });
-    if (!confirmed || !row.isConnected) return;
-    row.classList.remove('is-replaced');
-    row.classList.add('is-cleared');
-    row.dataset.mcpPairState = 'cleared';
-    const current = row.querySelector('.mcp-pair-value, .mcp-pair-input');
-    if (current) {
-      const span = document.createElement('span');
-      span.className = 'mcp-pair-value mcp-pair-cleared';
-      span.textContent = '保存后清除';
-      current.replaceWith(span);
-    }
-    const actions = row.querySelector('.mcp-pair-actions');
-    if (actions) {
-      actions.innerHTML =
-        '<button type="button" class="btn small ghost" data-mcp-pair-restore>撤销</button>';
-      focusElement(actions.querySelector('[data-mcp-pair-restore]'));
-    }
-  }
-
-  function updateArgAddState(form) {
+  function updateArgAddState() {
     const list = form.querySelector('[data-mcp-args]');
     const button = form.querySelector('[data-mcp-add-arg]');
     if (!list || !button) return;
     button.disabled = list.querySelectorAll('.mcp-arg-row').length >= MAX_ARGS;
   }
 
-  function updatePairAddState(form, kind) {
+  function updatePairAddState(kind) {
     const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
     if (!sectionEl) return;
     const list = sectionEl.querySelector('[data-mcp-pair-list]');
@@ -925,146 +1298,28 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     button.disabled = list.querySelectorAll('[data-mcp-pair]').length >= max;
   }
 
-  function wireEditor(form, { server }) {
-    form.dataset.transport = server ? normalizeItem(server).transport : 'stdio';
-    const originalTransport = server ? normalizeItem(server).transport : '';
-    const envList = form.querySelector('[data-mcp-pairs="env"] [data-mcp-pair-list]');
-    const headerList = form.querySelector('[data-mcp-pairs="headers"] [data-mcp-pair-list]');
-    const envKeys = server && Array.isArray(server.envKeys) ? server.envKeys : [];
-    const headerKeys =
-      server && Array.isArray(server.headerKeys) && isRemoteTransport(originalTransport)
-        ? server.headerKeys
-        : [];
-    envKeys.forEach((key) => envList?.appendChild(savedPairRow('env', key)));
-    headerKeys.forEach((key) => headerList?.appendChild(savedPairRow('headers', key)));
-
-    form.querySelectorAll('[data-mcp-transport]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const value = button.dataset.mcpTransport;
-        if (!TRANSPORT_SET.has(value)) return;
-        form.querySelectorAll('[data-mcp-transport]').forEach((entry) => {
-          const active = entry === button;
-          entry.classList.toggle('is-active', active);
-          entry.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-        form.dataset.transport = value;
-        const stdio = value === 'stdio';
-        const stdioFields = form.querySelector('[data-mcp-stdio]');
-        const remoteFields = form.querySelector('[data-mcp-remote]');
-        const headerSection = form.querySelector('[data-mcp-pairs="headers"]');
-        const allowPrivate = form.querySelector('[data-mcp-allow-private]');
-        if (stdioFields) stdioFields.hidden = !stdio;
-        if (remoteFields) remoteFields.hidden = stdio;
-        if (headerSection) headerSection.hidden = stdio;
-        if (allowPrivate) allowPrivate.hidden = stdio;
-        clearFormErrors(form);
-        focusElement(button);
-      });
-    });
-
-    form.querySelector('[data-mcp-add-arg]')?.addEventListener('click', () => {
-      const list = form.querySelector('[data-mcp-args]');
-      if (!list) return;
-      if (list.querySelectorAll('.mcp-arg-row').length >= MAX_ARGS) {
-        toast(`参数最多 ${MAX_ARGS} 个`, 'warn');
-        return;
-      }
-      const row = newArgRow();
-      list.appendChild(row);
-      form.dataset.mcpArgsTouched = '1';
-      updateArgAddState(form);
-      focusElement(row.querySelector('[data-mcp-arg]'));
-    });
-
-    form.querySelector('[data-mcp-args]')?.addEventListener('click', (event) => {
-      const button = event.target?.closest?.('[data-mcp-arg-remove]');
-      if (!button) return;
-      const row = button.closest('.mcp-arg-row');
-      if (!row) return;
-      row.remove();
-      form.dataset.mcpArgsTouched = '1';
-      updateArgAddState(form);
-    });
-
-    form.querySelectorAll('[data-mcp-add-pair]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const kind = button.dataset.mcpAddPair === 'headers' ? 'headers' : 'env';
-        const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
-        const list = sectionEl?.querySelector('[data-mcp-pair-list]');
-        if (!sectionEl || !list) return;
-        const max = kind === 'env' ? MAX_ENV : MAX_HEADERS;
-        if (list.querySelectorAll('[data-mcp-pair]').length >= max) {
-          toast(kind === 'env' ? `环境变量最多 ${MAX_ENV} 对` : `请求头最多 ${MAX_HEADERS} 对`, 'warn');
-          return;
-        }
-        const row = newPairRow(kind);
-        list.appendChild(row);
-        updatePairAddState(form, kind);
-        focusElement(row.querySelector('[data-mcp-pair-key]'));
-      });
-    });
-
-    form.querySelectorAll('[data-mcp-pair-list]').forEach((list) => {
-      list.addEventListener('click', (event) => {
-        const button = event.target?.closest?.('button');
-        if (!button) return;
-        const row = button.closest('[data-mcp-pair]');
-        if (!row) return;
-        const kind = row.dataset.mcpPair === 'headers' ? 'headers' : 'env';
-        if (button.matches('[data-mcp-pair-replace]')) {
-          startReplace(row);
-          return;
-        }
-        if (button.matches('[data-mcp-pair-cancel]') || button.matches('[data-mcp-pair-restore]')) {
-          row.replaceWith(savedPairRow(kind, row.dataset.mcpPairKey || ''));
-          return;
-        }
-        if (button.matches('[data-mcp-pair-clear]')) {
-          void clearPair(row);
-          return;
-        }
-        if (button.matches('[data-mcp-pair-remove]')) {
-          row.remove();
-          updatePairAddState(form, kind);
-        }
-      });
-    });
-
-    updateArgAddState(form);
-    updatePairAddState(form, 'env');
-    updatePairAddState(form, 'headers');
-  }
-
-  function currentTransport(form) {
-    const active = form.querySelector('[data-mcp-transport].is-active');
-    return active && TRANSPORT_SET.has(active.dataset.mcpTransport)
-      ? active.dataset.mcpTransport
-      : 'stdio';
-  }
-
-  function collectPairs(form, kind) {
+  function collectPairs(kind) {
     const rows = Array.from(form.querySelectorAll(`[data-mcp-pair="${kind}"]`));
     const result = [];
     for (const row of rows) {
-      const pairState = row.dataset.mcpPairState || 'new';
-      if (pairState === 'cleared') {
+      const state = row.dataset.mcpPairState || 'new';
+      if (state === 'cleared') {
         result.push({ row, pair: { key: row.dataset.mcpPairKey || '', remove: true } });
         continue;
       }
-      if (pairState === 'new') {
-        const keyInput = row.querySelector('[data-mcp-pair-key]');
-        const valueInput = row.querySelector('[data-mcp-pair-value]');
-        const key = keyInput ? keyInput.value.trim() : '';
-        const value = valueInput ? valueInput.value : '';
+      if (state === 'new') {
+        const keyInputEl = row.querySelector('[data-mcp-pair-key]');
+        const valueInputEl = row.querySelector('[data-mcp-pair-value]');
+        const key = keyInputEl ? keyInputEl.value.trim() : '';
+        const value = valueInputEl ? valueInputEl.value : '';
         if (!key && !value) continue;
         result.push({ row, pair: { key, value } });
         continue;
       }
       const key = row.dataset.mcpPairKey || '';
-      if (pairState === 'replaced') {
+      if (state === 'replaced') {
         const input = row.querySelector('[data-mcp-pair-value]');
         const value = input ? input.value : '';
-        // 替换但留空 = 保留旧值，不把空字符串发给服务端。
         result.push({ row, pair: value === '' ? { key } : { key, value } });
         continue;
       }
@@ -1073,153 +1328,51 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     return result;
   }
 
-  function buildEditorPayload(form, server) {
-    const isEdit = Boolean(server);
-    const originalTransport = server ? normalizeItem(server).transport : '';
-    const transport = currentTransport(form);
-    const nameInput = form.querySelector('[data-mcp-field="name"]');
-    const commandInput = form.querySelector('[data-mcp-field="command"]');
-    const urlInput = form.querySelector('[data-mcp-field="url"]');
-    const enabledInput = form.querySelector('[data-mcp-field="enabled"]');
-    const allowPrivateInput = form.querySelector('[data-mcp-field="allowPrivate"]');
-    const argRows = [];
+  function buildPayload() {
+    const transport = currentTransport();
     const args = [];
+    const argRows = [];
     form.querySelectorAll('[data-mcp-arg]').forEach((input) => {
       if (input.value === '') return;
       args.push(input.value);
       argRows.push(input);
     });
-    const env = collectPairs(form, 'env');
-    const headers = collectPairs(form, 'headers');
+    const env = collectPairs('env');
+    const headers = collectPairs('headers');
     const payload = {
       name: nameInput ? nameInput.value.trim() : '',
       transport,
-      env: env.map((entry) => entry.pair),
       allowPrivate: transport === 'stdio' ? false : Boolean(allowPrivateInput?.checked),
       enabled: enabledInput ? Boolean(enabledInput.checked) : true,
     };
-
+    const slug = String(slugInput?.value || '').trim();
+    if (slug) payload.slug = slug;
     if (transport === 'stdio') {
-      const keepCommand = isEdit && originalTransport === 'stdio' && commandInput.value.trim() === '';
-      if (!keepCommand) payload.command = commandInput ? commandInput.value : '';
-      const keepArgs = isEdit && originalTransport === 'stdio' && form.dataset.mcpArgsTouched !== '1';
+      payload.env = env.map((entry) => entry.pair);
+      const command = commandInput ? commandInput.value : '';
+      const keepCommand = isEdit && originalTransport === 'stdio' && command.trim() === '';
+      if (!keepCommand) payload.command = command;
+      const keepArgs =
+        isEdit && originalTransport === 'stdio' && form.dataset.mcpArgsTouched !== '1';
       if (!keepArgs) payload.args = args;
+      const cwd = cwdInput ? cwdInput.value.trim() : '';
+      if (!isEdit || originalTransport !== 'stdio' || cwdInput?.value) payload.cwd = cwd;
     } else {
-      const keepUrl = isEdit && originalTransport !== 'stdio' && urlInput.value.trim() === '';
-      if (!keepUrl) payload.url = urlInput ? urlInput.value.trim() : '';
+      const url = urlInput ? urlInput.value.trim() : '';
+      const keepUrl = isEdit && originalTransport !== 'stdio' && url === '';
+      if (!keepUrl) payload.url = url;
       payload.headers = headers.map((entry) => entry.pair);
     }
-
     return {
       payload,
       transport,
-      isEdit,
-      originalTransport,
-      nameInput,
-      commandInput,
-      urlInput,
-      transportButton: form.querySelector('[data-mcp-transport].is-active'),
-      argList: form.querySelector('[data-mcp-args]'),
+      args,
       argRows,
-      envRows: env.map((entry) => entry.row),
-      headerRows: headers.map((entry) => entry.row),
-      envPairs: env.map((entry) => entry.pair),
-      headerPairs: headers.map((entry) => entry.pair),
+      env,
+      headers,
       envSection: form.querySelector('[data-mcp-pairs="env"]'),
       headerSection: form.querySelector('[data-mcp-pairs="headers"]'),
     };
-  }
-
-  function validateEditor(server, built) {
-    const issues = [];
-    const name = built.nameInput ? built.nameInput.value.trim() : '';
-    if (!name) {
-      issues.push({
-        el: built.nameInput,
-        container: closestField(built.nameInput),
-        message: '名称不能为空',
-      });
-    } else if (name.length > MAX_NAME) {
-      issues.push({
-        el: built.nameInput,
-        container: closestField(built.nameInput),
-        message: `名称不能超过 ${MAX_NAME} 个字符`,
-      });
-    }
-
-    if (!TRANSPORT_SET.has(built.transport)) {
-      issues.push({
-        el: built.transportButton,
-        container: closestField(built.transportButton),
-        message: '不支持的 transport',
-      });
-    }
-
-    if (built.transport === 'stdio') {
-      const command = built.commandInput ? built.commandInput.value : '';
-      const keepCommand =
-        built.isEdit && built.originalTransport === 'stdio' && command.trim() === '';
-      if (!keepCommand) {
-        if (!command.trim()) {
-          issues.push({
-            el: built.commandInput,
-            container: closestField(built.commandInput),
-            message: 'stdio 服务器必须填写命令',
-          });
-        } else if (command.length > MAX_COMMAND) {
-          issues.push({
-            el: built.commandInput,
-            container: closestField(built.commandInput),
-            message: `命令不能超过 ${MAX_COMMAND} 个字符`,
-          });
-        }
-      }
-    } else {
-      const url = built.urlInput ? built.urlInput.value.trim() : '';
-      const keepUrl = built.isEdit && built.originalTransport !== 'stdio' && url === '';
-      if (!keepUrl) {
-        const problem = validateRemoteUrl(url);
-        if (problem) {
-          issues.push({
-            el: built.urlInput,
-            container: closestField(built.urlInput),
-            message: problem,
-          });
-        }
-      }
-    }
-
-    if (built.payload.args) {
-      if (built.payload.args.length > MAX_ARGS) {
-        issues.push({
-          el: built.argList,
-          container: closestField(built.argList),
-          message: `参数最多 ${MAX_ARGS} 个`,
-        });
-      }
-      built.payload.args.forEach((value, index) => {
-        if (value.length > MAX_ARG) {
-          const input = built.argRows[index];
-          issues.push({
-            el: input || built.argList,
-            container: input ? input.closest('.mcp-arg-row') : closestField(built.argList),
-            message: `参数不能超过 ${MAX_ARG} 个字符`,
-          });
-        }
-      });
-    }
-
-    validatePairGroup('env', built.envSection, built.envPairs, built.envRows, issues);
-    if (built.payload.headers) {
-      validatePairGroup(
-        'headers',
-        built.headerSection,
-        built.headerPairs,
-        built.headerRows,
-        issues
-      );
-    }
-    return issues;
   }
 
   function validateRemoteUrl(value) {
@@ -1236,7 +1389,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     return '';
   }
 
-  function validatePairGroup(kind, sectionEl, pairs, rows, issues) {
+  function validatePairs(kind, sectionEl, pairs, rows, issues) {
     const max = kind === 'env' ? MAX_ENV : MAX_HEADERS;
     const keyRe = kind === 'env' ? ENV_KEY_RE : HEADER_KEY_RE;
     const label = kind === 'env' ? '环境变量' : '请求头';
@@ -1253,10 +1406,10 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       const row = rows[index];
       if (!row || pair.remove) return;
       const key = pair.key;
-      const keyInput = row.querySelector('[data-mcp-pair-key]');
+      const keyInputEl = row.querySelector('[data-mcp-pair-key]');
       if (!key) {
         issues.push({
-          el: keyInput || row,
+          el: keyInputEl || row,
           container: row,
           message: '键名不能为空',
         });
@@ -1264,7 +1417,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       }
       if (!keyRe.test(key)) {
         issues.push({
-          el: keyInput || row,
+          el: keyInputEl || row,
           container: row,
           message: '键名格式不合法',
         });
@@ -1273,7 +1426,7 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       const compareKey = kind === 'headers' ? key.toLowerCase() : key;
       if (seen.has(compareKey)) {
         issues.push({
-          el: keyInput || row,
+          el: keyInputEl || row,
           container: row,
           message: `键名「${key}」重复`,
         });
@@ -1281,16 +1434,16 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       }
       seen.add(compareKey);
       if (pair.value !== undefined) {
-        const valueInput = row.querySelector('[data-mcp-pair-value]');
+        const valueInputEl = row.querySelector('[data-mcp-pair-value]');
         if (!pair.value) {
           issues.push({
-            el: valueInput || row,
+            el: valueInputEl || row,
             container: row,
             message: '值不能为空',
           });
         } else if (pair.value.length > MAX_VALUE) {
           issues.push({
-            el: valueInput || row,
+            el: valueInputEl || row,
             container: row,
             message: `值不能超过 ${MAX_VALUE} 个字符`,
           });
@@ -1299,10 +1452,105 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     });
   }
 
-  function markInvalidField({ el, container, message }) {
-    if (el && typeof el.setAttribute === 'function') {
-      el.setAttribute('aria-invalid', 'true');
+  function validate(built) {
+    const issues = [];
+    const name = nameInput ? nameInput.value.trim() : '';
+    if (!name) {
+      issues.push({ el: nameInput, container: closestField(nameInput), message: '名称不能为空' });
+    } else if (name.length > MAX_NAME) {
+      issues.push({
+        el: nameInput,
+        container: closestField(nameInput),
+        message: `名称不能超过 ${MAX_NAME} 个字符`,
+      });
     }
+    const slug = String(slugInput?.value || '').trim();
+    if (slug) {
+      if (slug === RESERVED_SLUG) {
+        issues.push({
+          el: slugInput,
+          container: closestField(slugInput),
+          message: 'subdeck 是内置保留 slug，请换一个。',
+        });
+      } else if (!SLUG_RE.test(slug)) {
+        issues.push({
+          el: slugInput,
+          container: closestField(slugInput),
+          message: 'slug 只能包含小写字母、数字和连字符，首尾必须是字母或数字（1–40 字符）。',
+        });
+      }
+    }
+    if (built.transport === 'stdio') {
+      const command = commandInput ? commandInput.value : '';
+      const keepCommand = isEdit && originalTransport === 'stdio' && command.trim() === '';
+      if (!keepCommand) {
+        if (!command.trim()) {
+          issues.push({
+            el: commandInput,
+            container: closestField(commandInput),
+            message: 'stdio 服务器必须填写命令',
+          });
+        } else if (command.length > MAX_COMMAND) {
+          issues.push({
+            el: commandInput,
+            container: closestField(commandInput),
+            message: `命令不能超过 ${MAX_COMMAND} 个字符`,
+          });
+        }
+      }
+      if (built.payload.args) {
+        if (built.payload.args.length > MAX_ARGS) {
+          issues.push({
+            el: form.querySelector('[data-mcp-args]'),
+            container: closestField(form.querySelector('[data-mcp-args]')),
+            message: `参数最多 ${MAX_ARGS} 个`,
+          });
+        }
+        let total = 0;
+        built.payload.args.forEach((value, index) => {
+          total += value.length;
+          if (value.length > MAX_ARG) {
+            const input = built.argRows[index];
+            issues.push({
+              el: input || form.querySelector('[data-mcp-args]'),
+              container: input ? input.closest('.mcp-arg-row') : closestField(form.querySelector('[data-mcp-args]')),
+              message: `参数不能超过 ${MAX_ARG} 个字符`,
+            });
+          }
+        });
+        if (total > MAX_ARGS_TOTAL) {
+          issues.push({
+            el: form.querySelector('[data-mcp-args]'),
+            container: closestField(form.querySelector('[data-mcp-args]')),
+            message: '参数总长度不能超过 8 KB',
+          });
+        }
+      }
+    } else {
+      const url = urlInput ? urlInput.value.trim() : '';
+      const keepUrl = isEdit && originalTransport !== 'stdio' && url === '';
+      if (!keepUrl) {
+        const problem = validateRemoteUrl(url);
+        if (problem) {
+          issues.push({ el: urlInput, container: closestField(urlInput), message: problem });
+        }
+      }
+    }
+    validatePairs('env', built.envSection, built.env.map((entry) => entry.pair), built.env.map((entry) => entry.row), issues);
+    if (built.transport !== 'stdio') {
+      validatePairs(
+        'headers',
+        built.headerSection,
+        built.headers.map((entry) => entry.pair),
+        built.headers.map((entry) => entry.row),
+        issues
+      );
+    }
+    return issues;
+  }
+
+  function markInvalidField({ el, container, message }) {
+    if (el && typeof el.setAttribute === 'function') el.setAttribute('aria-invalid', 'true');
     const holder =
       container ||
       (el && typeof el.closest === 'function'
@@ -1320,526 +1568,228 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
     errorEl.textContent = message || '格式不正确';
   }
 
-  function showFormError(form, message) {
-    const errorEl = form.querySelector('[data-mcp-form-error]');
-    if (!errorEl) return;
-    errorEl.textContent = message || '保存失败，请检查输入后重试';
-    errorEl.hidden = false;
+  function showFormError(message) {
+    if (!formError) return;
+    formError.textContent = message || '保存失败，请检查输入后重试';
+    formError.hidden = false;
   }
 
-  function clearFormErrors(form) {
+  function clearFormErrors() {
     form.querySelectorAll('.mcp-field-error').forEach((el) => el.remove());
     form.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute('aria-invalid'));
     form.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
-    const errorEl = form.querySelector('[data-mcp-form-error]');
-    if (errorEl) {
-      errorEl.hidden = true;
-      errorEl.textContent = '';
+    if (formError) {
+      formError.hidden = true;
+      formError.textContent = '';
     }
   }
 
-  function applyIssues(form, issues) {
+  function applyIssues(issues) {
     if (!issues.length) return;
-    issues.forEach((issue) => markInvalidField(issue));
-    showFormError(form, issues[0].message);
+    issues.forEach(markInvalidField);
+    showFormError(issues[0].message);
     focusElement(issues[0].el);
   }
 
-  function locateDetailField(form, detail, built) {
+  function locateDetailField(detail) {
     const field = String(detail?.field || '');
     if (!field) return null;
     const wrap = (el, container) =>
       el ? { el, container: container || closestField(el) || el } : null;
-    if (field === 'name') return wrap(built.nameInput, closestField(built.nameInput));
-    if (field === 'command') return wrap(built.commandInput, closestField(built.commandInput));
-    if (field === 'url') return wrap(built.urlInput, closestField(built.urlInput));
+    if (field === 'name') return wrap(nameInput, closestField(nameInput));
+    if (field === 'slug') return wrap(slugInput, closestField(slugInput));
+    if (field === 'command') return wrap(commandInput, closestField(commandInput));
+    if (field === 'cwd') return wrap(cwdInput, closestField(cwdInput));
+    if (field === 'url') return wrap(urlInput, closestField(urlInput));
+    if (field === 'allowPrivate') return wrap(allowPrivateInput, closestField(allowPrivateInput));
+    if (field === 'enabled') return wrap(enabledInput, closestField(enabledInput));
     if (field === 'transport') {
-      return wrap(built.transportButton, closestField(built.transportButton));
+      return wrap(form.querySelector('[data-mcp-transport].is-active'));
     }
-    if (field === 'args') return wrap(built.argList, closestField(built.argList));
-    const argMatch = field.match(/^args\[(\d+)\](?:\.\w+)?$/);
+    if (field === 'args') return wrap(form.querySelector('[data-mcp-args]'));
+    const argMatch = field.match(/^args\[(\d+)\]/);
     if (argMatch) {
-      const input = built.argRows[Number(argMatch[1])] || built.argList;
-      return wrap(input, input?.closest('.mcp-arg-row') || closestField(built.argList));
+      const inputs = Array.from(form.querySelectorAll('[data-mcp-arg]')).filter(
+        (input) => input.value !== ''
+      );
+      const input = inputs[Number(argMatch[1])];
+      return wrap(input || form.querySelector('[data-mcp-args]'));
     }
-    const pairMatch = field.match(/^(环境变量|请求头)\[(\d+)\](?:\.(key|value))?$/);
+    const pairMatch = field.match(/^(环境变量|请求头|env|headers)(?:\[(\d+)\])?(?:\.(key|value))?$/);
     if (pairMatch) {
-      const kind = pairMatch[1] === '环境变量' ? 'env' : 'headers';
-      const row = (kind === 'env' ? built.envRows : built.headerRows)[Number(pairMatch[2])];
-      if (!row) {
-        const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
-        return wrap(sectionEl, sectionEl);
-      }
+      const kind = pairMatch[1] === '请求头' || pairMatch[1] === 'headers' ? 'headers' : 'env';
+      const index = pairMatch[2] === undefined ? null : Number(pairMatch[2]);
+      const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
+      if (index === null) return wrap(sectionEl, sectionEl);
+      const row = collectPairs(kind)[index]?.row || null;
+      if (!row) return wrap(sectionEl, sectionEl);
       const part = pairMatch[3];
       const input = part ? row.querySelector(`[data-mcp-pair-${part}]`) : null;
       return wrap(input || row, row);
     }
-    if (field === '环境变量' || field === '请求头') {
-      const kind = field === '环境变量' ? 'env' : 'headers';
-      const sectionEl = form.querySelector(`[data-mcp-pairs="${kind}"]`);
-      return wrap(sectionEl, sectionEl);
-    }
     return null;
   }
 
-  function showServerError(form, payload, built, err) {
-    clearFormErrors(form);
-    const details = Array.isArray(payload?.errorDetails) ? payload.errorDetails : [];
-    const messages = [];
-    if (payload && typeof payload.message === 'string') messages.push(payload.message);
-    if (payload && Array.isArray(payload.errors)) {
-      payload.errors.forEach((message) => {
-        if (typeof message === 'string' && message) messages.push(message);
-      });
-    }
+  function errorCode(payload) {
+    return String(payload?.code || payload?.error?.code || '');
+  }
+
+  function showServerError(err) {
+    clearFormErrors();
+    const payload = errorPayload(err) || {};
+    const code = errorCode(payload);
+    const details = Array.isArray(payload.errorDetails)
+      ? payload.errorDetails
+      : Array.isArray(payload.errors) && payload.errors.every((item) => typeof item === 'object')
+        ? payload.errors
+        : [];
     let focused = false;
-    details.forEach((detail) => {
-      if (!detail || typeof detail !== 'object') return;
-      const message = typeof detail.message === 'string' ? detail.message : '';
-      if (message) messages.push(message);
-      const target = locateDetailField(form, detail, built);
+    const mark = (target, message) => {
       if (!target) return;
       markInvalidField({ ...target, message: message || '格式不正确' });
       if (!focused) {
         focusElement(target.el);
         focused = true;
       }
-    });
-    if (payload?.field) {
-      const target = locateDetailField(form, { field: payload.field }, built);
-      if (target) {
-        markInvalidField({ ...target, message: payload.message || '格式不正确' });
-        if (!focused) {
-          focusElement(target.el);
-          focused = true;
-        }
-      }
-    }
-    const first = messages.find((message) => typeof message === 'string' && message.trim());
-    showFormError(form, first || safeErrorMessage(err, '保存失败，请检查输入后重试'));
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* 导出弹窗                                                          */
-  /* ---------------------------------------------------------------- */
-
-  function openExportDialog({ fromServer = null } = {}) {
-    const group = `mcp-export-${++exportSeq}`;
-    const builtinCount = state.builtin ? 1 : 0;
-    const externalCount = state.items.length;
-    const totalCount = state.serverCount || builtinCount + externalCount;
-    const countHint = `内置 ${builtinCount} + 外部 ${externalCount}`;
-    const subtitle = fromServer
-      ? `从「${fromServer.name}」打开；导出内容包含全部 ${totalCount} 个服务器（${countHint}）。`
-      : `导出全部 MCP 服务器（${countHint}）；占位符模式不会包含任何密钥。`;
-    let activeFormat = 'claude';
-    let mode = 'placeholder';
-    let requestSeq = 0;
-    const previewCache = new Map();
-
-    const modal = mountModal({
-      title: '导出 MCP 配置',
-      subtitle,
-      width: 760,
-      bodyHtml: exportDialogHtml(group),
-      footerHtml: '<button type="button" class="btn ghost" data-mcp-export-close>关闭</button>',
-      onClose: () => {
-        requestSeq += 1;
-      },
-    });
-
-    const body = modal.bodyEl;
-    const warningEl = body.querySelector('[data-mcp-export-warning]');
-    const builtinEl = body.querySelector('[data-mcp-export-builtin]');
-    const previewWrap = body.querySelector('[data-mcp-export-preview-wrap]');
-    const plainWrap = body.querySelector('[data-mcp-export-plain]');
-    const previewEl = body.querySelector('[data-mcp-export-preview]');
-    const varsList = body.querySelector('[data-mcp-export-vars]');
-    const metaEl = body.querySelector('[data-mcp-export-meta]');
-    const loadingEl = body.querySelector('[data-mcp-export-loading]');
-    const errorEl = body.querySelector('[data-mcp-export-error]');
-    const copyBtn = body.querySelector('[data-mcp-export-copy]');
-    const downloadBtn = body.querySelector('[data-mcp-export-download]');
-    const copyPlainBtn = body.querySelector('[data-mcp-export-copy-plain]');
-    const downloadPlainBtn = body.querySelector('[data-mcp-export-download-plain]');
-
-    modal.footerEl
-      .querySelector('[data-mcp-export-close]')
-      ?.addEventListener('click', () => modal.close());
-    errorEl
-      ?.querySelector('[data-mcp-export-retry]')
-      ?.addEventListener('click', () => void loadPreview(activeFormat));
-
-    function renderExportWarnings(data) {
-      if (!warningEl) return;
-      const warnings = Array.isArray(data?.warnings) ? data.warnings : [];
-      const messages = [];
-      let urlMissing = false;
-      for (const warning of warnings) {
-        if (!warning || typeof warning !== 'object') continue;
-        if (
-          warning.code === 'public_base_url_missing' ||
-          warning.code === 'builtin_url_missing'
-        ) {
-          urlMissing = true;
-          messages.push('未配置公网地址，内置 subdeck 已省略；外部 MCP 仍可导出。');
-        } else if (typeof warning.message === 'string' && warning.message.trim()) {
-          messages.push(warning.message.trim());
-        }
-      }
-      const config =
-        data && data.config && typeof data.config === 'object' ? data.config : null;
-      const keys =
-        config && config.mcpServers && typeof config.mcpServers === 'object'
-          ? Object.keys(config.mcpServers)
-          : [];
-      if (data?.builtinIncluded && keys.length && keys[0] !== 'subdeck') {
-        messages.push('导出顺序异常，请检查服务版本');
-      }
-      if (!messages.length) {
-        warningEl.hidden = true;
-        warningEl.innerHTML = '';
-        return;
-      }
-      warningEl.hidden = false;
-      warningEl.innerHTML = `${icon('alert', 15)}<div class="mcp-export-warning-text">${messages
-        .map((message) => `<p>${escapeHtml(message)}</p>`)
-        .join('')}</div>${urlMissing ? '<a href="#/settings">去设置</a>' : ''}`;
-    }
-
-    function renderBuiltinSummary(data) {
-      if (!builtinEl) return;
-      const config =
-        data && data.config && typeof data.config === 'object' ? data.config : null;
-      const entry =
-        config && config.mcpServers && typeof config.mcpServers === 'object'
-          ? config.mcpServers.subdeck
-          : null;
-      if (!data?.builtinIncluded || !entry || typeof entry !== 'object') {
-        builtinEl.hidden = true;
-        builtinEl.innerHTML = '';
-        return;
-      }
-      const url = typeof entry.url === 'string' ? entry.url : '';
-      builtinEl.hidden = false;
-      builtinEl.innerHTML = `<span class="mcp-export-builtin-label">内置项</span>
-        <strong>subdeck</strong>
-        <code>${escapeHtml(url)}</code>
-        <span class="mcp-export-builtin-token">Token 占位 <code>\${SUBDECK_MCP_TOKEN}</code></span>`;
-    }
-
-    function renderVariables(variables) {
-      if (!varsList) return;
-      const list = Array.isArray(variables) ? variables : [];
-      if (!list.length) {
-        varsList.innerHTML =
-          '<li class="mcp-export-var-empty">没有需要额外设置的变量。</li>';
-        return;
-      }
-      varsList.innerHTML = list
-        .map((variable) => {
-          const name = String(variable?.name || '');
-          const serverName = String(variable?.serverName || '');
-          const key = String(variable?.key || '');
-          const builtin =
-            Number(variable?.serverId) === 0 ||
-            variable?.kind === 'builtin' ||
-            variable?.builtin === true;
-          const meta = builtin
-            ? '内置项 Token；在 Token 管理创建后填入'
-            : `${serverName} · ${
-                variable?.kind === 'header' ? '请求头' : '环境变量'
-              } ${key}`;
-          return `<li class="mcp-export-var">
-            <code class="mcp-export-var-name">${escapeHtml('${' + name + '}')}</code>
-            <span class="mcp-export-var-meta">${escapeHtml(meta)}</span>
-          </li>`;
-        })
-        .join('');
-    }
-
-    function applyPreview(data) {
-      if (loadingEl) loadingEl.hidden = true;
-      if (errorEl) errorEl.hidden = true;
-      if (previewEl) {
-        const config =
-          data && data.config && typeof data.config === 'object'
-            ? data.config
-            : { mcpServers: {} };
-        previewEl.textContent = JSON.stringify(config, null, 2);
-      }
-      if (metaEl) {
-        const total = Number(data?.serverCount) || 0;
-        const builtin = Number(data?.builtinCount) || 0;
-        const external = Math.max(0, total - builtin);
-        if (!total) metaEl.textContent = '没有可导出的服务器';
-        else if (builtin && !external) metaEl.textContent = '仅内置项';
-        else if (builtin) metaEl.textContent = `内置 ${builtin} + 外部 ${external}`;
-        else metaEl.textContent = `外部 ${external}`;
-      }
-      renderBuiltinSummary(data);
-      renderExportWarnings(data);
-      const hasServers = Number(data?.serverCount) > 0;
-      if (copyBtn) copyBtn.disabled = !hasServers;
-      if (downloadBtn) downloadBtn.disabled = !hasServers;
-    }
-
-    async function loadPreview(format) {
-      if (mode !== 'placeholder' || !modal.overlay.isConnected) return;
-      const seq = ++requestSeq;
-      if (loadingEl) loadingEl.hidden = false;
-      if (errorEl) errorEl.hidden = true;
-      if (previewEl) previewEl.textContent = '';
-      if (varsList) varsList.innerHTML = '';
-      if (metaEl) metaEl.textContent = '';
-      if (warningEl) {
-        warningEl.hidden = true;
-        warningEl.innerHTML = '';
-      }
-      if (builtinEl) {
-        builtinEl.hidden = true;
-        builtinEl.innerHTML = '';
-      }
-      if (copyBtn) copyBtn.disabled = true;
-      if (downloadBtn) downloadBtn.disabled = true;
-      try {
-        const data = await api.exportMcpConfig({ format, plaintext: 0 });
-        if (seq !== requestSeq || mode !== 'placeholder' || !modal.overlay.isConnected) return;
-        previewCache.set(format, data);
-        applyPreview(data);
-      } catch (err) {
-        if (seq !== requestSeq || mode !== 'placeholder' || !modal.overlay.isConnected) return;
-        if (loadingEl) loadingEl.hidden = true;
-        if (errorEl) {
-          errorEl.hidden = false;
-          const textEl = errorEl.querySelector('[data-mcp-export-error-text]');
-          if (textEl) {
-            textEl.textContent = safeErrorMessage(err, '导出配置加载失败，请稍后重试');
-          }
-        }
-        if (err && err.status === 401) onSessionExpired?.();
-      }
-    }
-
-    const formatInputs = Array.from(body.querySelectorAll('[data-mcp-format]'));
-    formatInputs.forEach((input) => {
-      input.addEventListener('change', () => {
-        if (!input.checked) return;
-        activeFormat = input.value === 'ccswitch' ? 'ccswitch' : 'claude';
-        if (mode !== 'placeholder') return;
-        const cached = previewCache.get(activeFormat);
-        if (cached) applyPreview(cached);
-        else void loadPreview(activeFormat);
-      });
-    });
-
-    const modeInputs = Array.from(body.querySelectorAll('[data-mcp-mode]'));
-    const placeholderInput = modeInputs.find((input) => input.value === 'placeholder');
-    modeInputs.forEach((input) => {
-      input.addEventListener('change', async () => {
-        if (!input.checked) return;
-        if (input.value === 'plaintext') {
-          modeInputs.forEach((entry) => {
-            entry.disabled = true;
-          });
-          const confirmed = await confirmDialog({
-            title: '导出明文密钥？',
-            message: PLAINTEXT_CONFIRM_MESSAGE,
-            confirmText: '包含明文导出',
-            danger: true,
-          });
-          modeInputs.forEach((entry) => {
-            entry.disabled = false;
-          });
-          if (!confirmed) {
-            if (placeholderInput) placeholderInput.checked = true;
-            return;
-          }
-          mode = 'plaintext';
-          requestSeq += 1;
-          if (previewWrap) previewWrap.hidden = true;
-          if (plainWrap) plainWrap.hidden = false;
-          if (previewEl) previewEl.textContent = '';
-          if (varsList) varsList.innerHTML = '';
-          if (metaEl) metaEl.textContent = '';
-          if (loadingEl) loadingEl.hidden = true;
-          if (errorEl) errorEl.hidden = true;
-          return;
-        }
-        mode = 'placeholder';
-        if (plainWrap) plainWrap.hidden = true;
-        if (previewWrap) previewWrap.hidden = false;
-        const cached = previewCache.get(activeFormat);
-        if (cached) applyPreview(cached);
-        else void loadPreview(activeFormat);
-      });
-    });
-
-    copyBtn?.addEventListener('click', async () => {
-      const data = previewCache.get(activeFormat);
-      if (!data) return;
-      const text = JSON.stringify(data.config || { mcpServers: {} }, null, 2);
-      const ok = await copyText(text);
-      toast(ok ? '已复制 JSON' : '复制失败，请手动选择预览文本', ok ? 'success' : 'error');
-    });
-
-    downloadBtn?.addEventListener('click', () => {
-      const data = previewCache.get(activeFormat);
-      if (!data) return;
-      downloadJson(
-        JSON.stringify(data.config || { mcpServers: {} }, null, 2),
-        mcpExportFilename(activeFormat, false)
+    };
+    if (code === 'invalid_slug') {
+      mark(
+        { el: slugInput, container: closestField(slugInput) },
+        'slug 只能包含小写字母、数字和连字符，首尾必须是字母或数字（1–40 字符）。'
       );
-      toast('已下载 JSON', 'success');
+    } else if (code === 'slug_conflict') {
+      mark({ el: slugInput, container: closestField(slugInput) }, '该 slug 已被使用，请换一个。');
+    } else if (code === 'reserved_slug' || payload.message === 'subdeck 是内置保留 slug') {
+      mark(
+        { el: slugInput, container: closestField(slugInput) },
+        'subdeck 是内置保留 slug，请换一个。'
+      );
+    } else if (code === 'unsafe_command') {
+      mark(
+        { el: commandInput, container: closestField(commandInput) },
+        '该命令不允许执行；不能使用 sh/bash 等 shell。'
+      );
+    } else if (code === 'invalid_cwd') {
+      mark(
+        { el: cwdInput, container: closestField(cwdInput) },
+        'cwd 必须是数据目录内的绝对路径，且不能通过 .. 或符号链接逃逸。'
+      );
+    } else if (code === 'invalid_url' || code === 'private_address_blocked' || code === 'url_blocked') {
+      mark(
+        { el: urlInput, container: closestField(urlInput) },
+        'URL 不合法或指向不允许的地址；如确需内网访问，请开启“允许访问内网”。'
+      );
+    } else if (code === 'admin_required') {
+      showFormError('stdio 仅管理员可配置。');
+    } else if (code === 'invalid_field') {
+      showFormError('不支持跨层关联字段。');
+    }
+    details.forEach((detail) => {
+      if (!detail || typeof detail !== 'object') return;
+      const target = locateDetailField(detail);
+      if (!target) return;
+      const detailMessage =
+        detail.field === 'url'
+          ? 'URL 不合法或指向不允许的地址；如确需内网访问，请开启“允许访问内网”。'
+          : typeof detail.message === 'string'
+            ? detail.message
+            : '格式不正确';
+      mark(target, detailMessage);
     });
+    if (payload.field) {
+      const target = locateDetailField(payload);
+      if (target) mark(target, typeof payload.message === 'string' ? payload.message : '');
+    }
+    if (err && err.status === 401) return;
+    let summary = '';
+    if (code === 'admin_required') {
+      summary = 'stdio 仅管理员可配置。';
+    } else if (code === 'invalid_field') {
+      summary = '不支持跨层关联字段。';
+    } else if (err && (err.status === 0 || err.status >= 500)) {
+      summary = '保存失败，请稍后重试。';
+    } else if (payload.message) {
+      summary = `保存失败：${payload.message}`;
+    } else {
+      summary = '保存失败，请稍后重试。';
+    }
+    showFormError(summary);
+  }
 
-    async function withPlaintext(action) {
+  async function confirmSlugChange() {
+    const slug = String(slugInput?.value || '').trim();
+    if (!isEdit || !slug || slug === originalSlug) return true;
+    return confirmDialog({
+      title: isMember ? '修改工具前缀？' : '修改直连地址？',
+      message: isMember
+        ? `保存后旧工具前缀 ${originalSlug}__ 立即失效；已有 Token 仍可用，但外部客户端需要更新工具列表。`
+        : `保存后旧地址 /mcp/s/${originalSlug} 立即返回 404；已有 Token 仍可用，但所有外部客户端都必须改成新地址。`,
+      confirmText: '保存并更换地址',
+      danger: true,
+    });
+  }
+
+  async function submit() {
+    if (!saveBtn || saveBtn.disabled || submitting) return;
+    clearFormErrors();
+    const built = buildPayload();
+    const issues = validate(built);
+    if (issues.length) {
+      applyIssues(issues);
+      return;
+    }
+    const confirmed = await confirmSlugChange();
+    if (!confirmed) return;
+    submitting = true;
+    saveBtn.disabled = true;
+    saveBtn.setAttribute('aria-busy', 'true');
+    saveBtn.textContent = '保存中…';
+    try {
+      let response = null;
+      if (isMember) {
+        if (!aggregationId) throw new Error('缺少 MCP 聚合 ID');
+        response = isEdit
+          ? await api.updateMcpAggregationServer(aggregationId, original.id, built.payload)
+          : await api.addMcpAggregationServer(aggregationId, built.payload);
+      } else {
+        response = isEdit
+          ? await api.updateMcpServer(original.id, built.payload)
+          : await api.createMcpServer(built.payload);
+      }
       if (!modal.overlay.isConnected) return;
-      const buttons = [copyPlainBtn, downloadPlainBtn].filter(Boolean);
-      buttons.forEach((button) => {
-        button.disabled = true;
-      });
-      try {
-        // 每次点击都重新请求；明文结果只存在于本函数的局部变量。
-        const data = await api.exportMcpConfig({
-          format: activeFormat,
-          plaintext: 1,
-          confirm: 1,
-        });
-        if (!modal.overlay.isConnected) return;
-        let text = JSON.stringify(
-          data && data.config && typeof data.config === 'object'
-            ? data.config
-            : { mcpServers: {} },
-          null,
-          2
-        );
-        await action(text);
-        text = '';
-      } catch (err) {
-        if (err && err.status === 401) {
-          onSessionExpired?.();
-          return;
-        }
-        toast(safeErrorMessage(err, '明文导出失败，请稍后重试'), 'error');
-      } finally {
-        buttons.forEach((button) => {
-          if (button.isConnected) button.disabled = false;
-        });
+      const saved = response?.server || response?.aggregation || null;
+      const savedName = saved?.name || built.payload.name;
+      submitting = false;
+      modal.close();
+      toast(
+        isEdit ? `已保存「${savedName}」` : isMember ? `已添加「${savedName}」` : `已创建「${savedName}」`,
+        'success'
+      );
+      onSaved?.(saved, { created: !isEdit });
+    } catch (err) {
+      submitting = false;
+      if (err && err.status === 401) {
+        if (modal.overlay.isConnected) modal.close();
+        onSessionExpired?.();
+        return;
+      }
+      showServerError(err);
+      if (saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute('aria-busy');
+        saveBtn.innerHTML = `${icon('save', 15)}保存`;
       }
     }
-
-    copyPlainBtn?.addEventListener('click', () => {
-      void withPlaintext(async (text) => {
-        const ok = await copyText(text, { fallback: false });
-        if (ok) toast('已复制明文 JSON', 'success');
-        else toast('复制失败：请确认使用 HTTPS，或改用下载明文 .json', 'error');
-      });
-    });
-
-    downloadPlainBtn?.addEventListener('click', () => {
-      void withPlaintext(async (text) => {
-        downloadJson(text, mcpExportFilename(activeFormat, true));
-        toast('已下载明文 JSON', 'success');
-      });
-    });
-
-    void loadPreview('claude');
   }
 
-  function exportDialogHtml(group) {
-    return `<div class="mcp-export">
-      <div class="mcp-export-warning" data-mcp-export-warning role="status" hidden></div>
-      <fieldset class="mcp-export-group">
-        <legend>格式</legend>
-        <div class="mcp-export-options">
-          <label class="mcp-export-option">
-            <input type="radio" name="${group}-format" value="claude" data-mcp-format checked>
-            <span class="mcp-export-option-text"><strong>Claude Code</strong><small>.mcp.json</small></span>
-          </label>
-          <label class="mcp-export-option">
-            <input type="radio" name="${group}-format" value="ccswitch" data-mcp-format>
-            <span class="mcp-export-option-text"><strong>CC Switch</strong><small>mcpServers 片段</small></span>
-          </label>
-        </div>
-      </fieldset>
-      <fieldset class="mcp-export-group">
-        <legend>模式</legend>
-        <div class="mcp-export-options">
-          <label class="mcp-export-option">
-            <input type="radio" name="${group}-mode" value="placeholder" data-mcp-mode checked>
-            <span class="mcp-export-option-text"><strong>占位符</strong><small>推荐；不包含密钥</small></span>
-          </label>
-          <label class="mcp-export-option">
-            <input type="radio" name="${group}-mode" value="plaintext" data-mcp-mode>
-            <span class="mcp-export-option-text"><strong>包含明文值</strong><small>危险；仅可信设备使用</small></span>
-          </label>
-        </div>
-      </fieldset>
-      <div class="mcp-export-preview-wrap" data-mcp-export-preview-wrap>
-        <div class="mcp-export-preview-head">
-          <span>JSON 预览（内置项第一）</span>
-          <span class="mcp-export-meta" data-mcp-export-meta></span>
-        </div>
-        <div class="mcp-export-builtin" data-mcp-export-builtin hidden></div>
-        <div class="mcp-export-loading" data-mcp-export-loading>正在生成占位符配置…</div>
-        <div class="mcp-export-error" data-mcp-export-error role="alert" hidden>
-          <span data-mcp-export-error-text></span>
-          <button type="button" class="btn small ghost" data-mcp-export-retry>重试</button>
-        </div>
-        <pre class="mcp-export-preview" data-mcp-export-preview tabindex="0" aria-label="导出的 JSON 预览"></pre>
-        <div class="mcp-export-vars">
-          <h4>需要设置的变量</h4>
-          <ul class="mcp-export-var-list" data-mcp-export-vars></ul>
-        </div>
-        <div class="mcp-export-actions">
-          <button type="button" class="btn ghost" data-mcp-export-copy disabled>${icon(
-            'copy',
-            15
-          )}复制 JSON</button>
-          <button type="button" class="btn ghost" data-mcp-export-download disabled>${icon(
-            'download',
-            15
-          )}下载 .json</button>
-        </div>
-      </div>
-      <div class="mcp-export-plain" data-mcp-export-plain hidden>
-        <p class="mcp-export-warning">${icon(
-          'alert',
-          15
-        )}明文导出不提供页面预览，避免密钥进入 DOM。导出响应不缓存（no-store）；明文不写入浏览器存储、不写日志。每次复制或下载都会重新请求，内容只进入剪贴板或下载文件。</p>
-        <div class="mcp-export-actions">
-          <button type="button" class="btn danger" data-mcp-export-copy-plain>复制明文 JSON</button>
-          <button type="button" class="btn ghost" data-mcp-export-download-plain>下载明文 .json</button>
-        </div>
-      </div>
-    </div>`;
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* 页面外壳                                                            */
-/* ------------------------------------------------------------------ */
-
-function resolveHost(page) {
-  if (!page || typeof page.querySelector !== 'function') return null;
-  if (typeof page.matches === 'function' && page.matches('[data-services-stage]')) return page;
-  return page.querySelector('[data-services-stage]') || page;
-}
-
-function sectionShellHtml(titleId) {
-  return `<div class="mcp-toolbar">
-    <div class="mcp-toolbar-title">
-      <h2 id="${titleId}">MCP 服务器</h2>
-      <p>内置只读 MCP（/mcp）与外部服务器配置；不启动进程、不执行命令，密钥不回显。</p>
-    </div>
-    <div class="mcp-toolbar-actions">
-      <button type="button" class="btn ghost" data-mcp-export>${icon(
-        'download',
-        15
-      )}导出配置</button>
-      <button type="button" class="btn primary" data-mcp-create>${icon('plus', 15)}新建服务器</button>
-    </div>
-  </div>
-  <div class="mcp-list" data-mcp-list aria-live="polite"></div>`;
+  form.dataset.transport = originalTransport;
+  updateArgAddState();
+  updatePairAddState('env');
+  updatePairAddState('headers');
+  if (isEdit) autoSlug = false;
+  updateSlugPreview();
+  updateSlugWarning();
+  // uid 只用于与并发弹窗区分，避免同一表单 id 冲突。
+  form.dataset.mcpEditor = String(uid);
+  return modal;
 }

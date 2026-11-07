@@ -4,201 +4,518 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { builtinCardHtml, normalizeBuiltin } from '../public/js/mcp-builtin.js';
+import {
+  buildEndpointUrl,
+  builtinCardHtml,
+  currentMountPrefix,
+  normalizeBuiltin,
+} from '../public/js/mcp-builtin.js';
+import { normalizeMember } from '../public/js/mcp-aggregations.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 
 const mcp = read('public/js/mcp.js');
 const builtin = read('public/js/mcp-builtin.js');
+const aggregations = read('public/js/mcp-aggregations.js');
+const services = read('public/js/services-page.js');
 const ai = read('public/js/ai.js');
 const app = read('public/js/app.js');
 const stats = read('public/js/stats.js');
 const api = read('public/js/api.js');
 const css = read('public/css/app.css');
 
-const activeBuiltin = {
+const builtinFixture = {
   id: 0,
   builtin: true,
+  locked: true,
   name: 'subdeck',
+  slug: 'subdeck',
   transport: 'http',
-  url: 'https://deck.example.com/mcp',
-  urlConfigured: true,
+  directPath: '/mcp/s/subdeck',
+  aliasPath: '/mcp',
   enabled: true,
-  effectiveToolCount: 18,
-  readonlyToolCount: 22,
+  totalToolCount: 26,
+  exposedToolCount: 22,
+  readonlyToolCount: 12,
+  availableToolCount: 21,
   tokenCount: 3,
   activeTokenCount: 2,
-  expiredTokenCount: 1,
-  revokedTokenCount: 0,
+  expiredToolCount: 0,
+  revokedToolCount: 0,
+  health: { status: 'on' },
 };
 
-test('内置卡片：加载/缺失/正常/停用/无 Token/无公网地址都可如实表达', () => {
+function withLocation(location, fn) {
+  const previous = globalThis.window;
+  globalThis.window = { location };
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+}
+
+test('内置卡片：锁定、双地址、四项统计、Token/健康与操作入口，无编辑删除', () => {
+  const html = withLocation(
+    { origin: 'https://deck.example.com', protocol: 'https:', pathname: '/admin/index.html' },
+    () => builtinCardHtml(normalizeBuiltin(builtinFixture))
+  );
+  assert.match(html, /data-mcp-builtin/);
+  assert.match(html, /data-mcp-lock/);
+  assert.match(html, /内置项不可删除、改名、改 slug 或改传输方式/);
+  assert.match(html, /<strong class="mcp-name">subdeck<\/strong>/);
+  assert.match(html, /已启用/);
+  assert.match(html, /https:\/\/deck\.example\.com\/admin\/mcp\/s\/subdeck/);
+  assert.match(html, /https:\/\/deck\.example\.com\/admin\/mcp/);
+  const copies = html.match(/data-mcp-copy-url/g) || [];
+  assert.equal(copies.length, 2);
+  assert.match(html, /data-copy-path="\/mcp\/s\/subdeck"/);
+  assert.match(html, /data-copy-path="\/mcp"/);
+  for (const [kind, value] of [
+    ['total', '26'],
+    ['exposed', '22'],
+    ['readonly', '12'],
+    ['available', '21'],
+  ]) {
+    assert.match(html, new RegExp(`data-mcp-builtin-stat="${kind}"[^>]*>[^<]*<strong>${value}</strong>`));
+  }
+  assert.match(html, /工具总数/);
+  assert.match(html, /可暴露/);
+  assert.match(html, /只读/);
+  assert.match(html, /当前可用/);
+  assert.match(html, /data-help-scope="mcp-builtin-count"/);
+  assert.match(html, /Token 3 个（可用 2）/);
+  assert.match(html, /健康 <span class="status-pill on">正常/);
+  assert.match(html, /直连固定开启/);
+  assert.match(html, /data-mcp-builtin-toggle checked/);
+  assert.match(html, /data-mcp-builtin-tools/);
+  assert.match(html, /data-mcp-builtin-tokens/);
+  assert.match(html, /data-mcp-builtin-export/);
+  for (const forbidden of [
+    'data-mcp-builtin-edit',
+    'data-mcp-builtin-delete',
+    'data-mcp-builtin-rename',
+    'data-mcp-direct-toggle',
+    'data-mcp-edit=',
+    'data-mcp-delete=',
+  ]) {
+    assert.equal(html.includes(forbidden), false, `内置卡片不应有 ${forbidden}`);
+  }
+  assert.equal(html.includes('sdk_'), false);
+});
+
+test('内置卡片：加载/缺失/停用/无 Token/无绝对地址状态可表达', () => {
   const loading = builtinCardHtml(null, { loading: true });
   assert.match(loading, /data-mcp-builtin/);
   assert.match(loading, /aria-busy="true"/);
   assert.match(loading, /mcp-builtin-skeleton/);
 
-  const missing = builtinCardHtml(null, { missing: true });
+  const missing = builtinCardHtml(null, { missing: true, error: '读取失败' });
   assert.match(missing, /未读取到内置 MCP/);
-  assert.match(missing, /1\.31\.0/);
+  assert.match(missing, /读取失败/);
   assert.match(missing, /data-mcp-builtin-retry/);
 
-  const normal = builtinCardHtml(activeBuiltin);
-  assert.match(normal, /Sub-Deck（内置）/);
-  assert.match(normal, /内置/);
-  assert.match(normal, /HTTP/);
-  assert.match(normal, /运行中/);
-  assert.match(normal, /https:\/\/deck\.example\.com\/mcp/);
-  assert.match(normal, /有效工具 <strong>18\/22/);
-  assert.match(normal, /Token 2 可用 \/ 共 3/);
-  assert.match(normal, /data-mcp-builtin-toggle checked/);
-  assert.match(normal, /data-mcp-builtin-tools/);
-  assert.match(normal, /data-mcp-builtin-tokens/);
-  assert.match(normal, /data-mcp-builtin-copy/);
-  assert.match(normal, /data-mcp-builtin-copy-url/);
-  assert.doesNotMatch(normal, /data-mcp-builtin-copy[^ >]*\sdisabled/);
-  assert.doesNotMatch(normal, /未配置公网地址/);
-
-  const disabled = builtinCardHtml({ ...activeBuiltin, enabled: false });
+  const disabled = builtinCardHtml({ ...builtinFixture, enabled: false, health: { status: 'unknown' } });
   assert.match(disabled, /已停用/);
   assert.match(disabled, /403（server_disabled）/);
-  assert.match(disabled, /Token 保留，重新启用后/);
+  assert.match(disabled, /Token 保留，重新启用后恢复/);
   assert.doesNotMatch(disabled, /data-mcp-builtin-toggle checked/);
 
-  const noToken = builtinCardHtml({ ...activeBuiltin, tokenCount: 0, activeTokenCount: 0 });
-  assert.match(noToken, /已启用 · 无 Token/);
-  assert.match(noToken, /创建第一个 Token/);
-  assert.match(noToken, /data-mcp-builtin-copy\s+disabled|disabled[^>]*>\s*.*复制配置/s);
+  const noToken = builtinCardHtml({ ...builtinFixture, tokenCount: 0, activeTokenCount: 0 });
+  assert.match(noToken, /Token 0 个/);
 
-  const expired = builtinCardHtml({
-    ...activeBuiltin,
-    tokenCount: 2,
-    activeTokenCount: 0,
-  });
-  assert.match(expired, /已启用 · Token 全部失效/);
-  assert.match(expired, /Token 全部失效/);
-  assert.match(expired, /去 Token 管理/);
+  const relative = withLocation(
+    { origin: 'null', protocol: 'file:', pathname: '/tmp/index.html' },
+    () => builtinCardHtml(normalizeBuiltin(builtinFixture))
+  );
+  assert.match(relative, /data-mcp-url>\/mcp\/s\/subdeck</);
+  assert.match(relative, /data-mcp-url>\/mcp</);
+  assert.match(relative, /data-mcp-copy-url/);
 
-  const noUrl = builtinCardHtml({ ...activeBuiltin, url: '', urlConfigured: false });
-  assert.match(noUrl, /未配置公网地址/);
-  assert.match(noUrl, /data-mcp-builtin-copy-url disabled/);
-  assert.match(noUrl, /data-mcp-builtin-copy disabled/);
-  assert.match(noUrl, /href="#\/settings"/);
-
-  const badTransport = builtinCardHtml({ ...activeBuiltin, transport: 'ws' });
-  assert.match(badTransport, /内置传输方式异常/);
+  // 停用不是删除：停用卡片仍提供工具/Token/导出入口。
+  for (const marker of [
+    'data-mcp-builtin-tools',
+    'data-mcp-builtin-tokens',
+    'data-mcp-builtin-export',
+  ]) {
+    assert.ok(disabled.includes(marker), `停用卡片缺少 ${marker}`);
+  }
 });
 
-test('内置卡片没有删除/改名/改 URL/改 transport 入口，也不包含 Token 明文', () => {
-  const html = builtinCardHtml(activeBuiltin);
-  for (const forbidden of [
-    'data-mcp-delete',
-    'data-mcp-edit',
-    'data-mcp-rename',
-    'data-mcp-url',
-    'data-mcp-transport',
+test('normalizeBuiltin：固定 id/内置/锁定/直连，字段缺省安全且保留接口统计', () => {
+  const defaults = normalizeBuiltin(null);
+  assert.equal(defaults.id, 0);
+  assert.equal(defaults.builtin, true);
+  assert.equal(defaults.locked, true);
+  assert.equal(defaults.name, 'subdeck');
+  assert.equal(defaults.slug, 'subdeck');
+  assert.equal(defaults.directPath, '/mcp/s/subdeck');
+  assert.equal(defaults.aliasPath, '/mcp');
+  assert.equal(defaults.directEnabled, true);
+  assert.equal(defaults.enabled, false);
+  assert.equal(defaults.totalToolCount, 0);
+  assert.equal(defaults.availableToolCount, 0);
+  assert.equal(defaults.tokenCount, 0);
+  assert.equal(defaults.healthStatus, 'unknown');
+
+  const normalized = normalizeBuiltin({
+    ...builtinFixture,
+    availableToolCount: undefined,
+    effectiveToolCount: 18,
+    health: { status: 'warn' },
+  });
+  assert.equal(normalized.name, 'subdeck');
+  assert.equal(normalized.availableToolCount, 18);
+  assert.equal(normalized.healthStatus, 'warn');
+});
+
+test('buildEndpointUrl：origin + 挂载前缀，无 origin 时退回相对路径', () => {
+  withLocation(
+    { origin: 'https://deck.example.com', protocol: 'https:', pathname: '/admin/' },
+    () => {
+      assert.equal(currentMountPrefix(), '/admin');
+      assert.equal(buildEndpointUrl('/mcp/s/demo'), 'https://deck.example.com/admin/mcp/s/demo');
+      assert.equal(buildEndpointUrl('mcp'), 'https://deck.example.com/admin/mcp');
+    }
+  );
+  withLocation({ origin: 'https://deck.example.com', protocol: 'https:', pathname: '/' }, () => {
+    assert.equal(buildEndpointUrl('/mcp'), 'https://deck.example.com/mcp');
+  });
+  withLocation({ origin: 'null', protocol: 'file:', pathname: '/tmp/index.html' }, () => {
+    assert.equal(buildEndpointUrl('/mcp/s/demo'), '/mcp/s/demo');
+  });
+  assert.ok(builtin.includes('data-mcp-url-fallback'));
+  assert.ok(builtin.includes('复制失败，请手动选择并复制'));
+  assert.ok(builtin.includes('无法获取当前访问地址，已复制相对路径'));
+});
+
+test('资源层卡片与共享编辑器：状态、开关、复制、确认与错误定位', () => {
+  for (const marker of [
+    'data-mcp-row="${item.id}"',
+    'data-mcp-endpoint-state',
+    'data-mcp-direct-toggle',
+    'data-mcp-toggle=',
+    'data-mcp-health',
+    'data-mcp-copy-url',
+    'data-mcp-tools-open',
+    'data-mcp-tokens-open',
+    'data-mcp-error-toggle',
+    'data-mcp-error-detail',
     'data-mcp-check',
+    'data-mcp-edit',
+    'data-mcp-export-row',
+    'data-mcp-delete',
+    '地址当前不可用；Token 保留，重新开启后恢复',
+    '直连未开启',
+    '已停用',
   ]) {
-    assert.equal(html.includes(forbidden), false, `内置卡片不应有 ${forbidden}`);
+    assert.ok(mcp.includes(marker), `mcp.js 缺少 ${marker}`);
   }
-  assert.equal(html.includes('sdk_'), false);
-  assert.doesNotMatch(html, /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/);
-  assert.equal(builtin.includes('data-mcp-builtin-delete'), false);
-  assert.equal(builtin.includes('data-mcp-builtin-edit'), false);
+  assert.ok(mcp.includes('不会影响任何 MCP 聚合'));
+  assert.ok(mcp.includes('该资源的 ${item.tokenCount} 个 Token 全部失效'));
+  assert.ok(mcp.includes('允许重名'));
+  assert.equal(mcp.includes('不能重名'), false);
+  assert.equal(mcp.includes('stdio 不启动进程，无法检查'), false);
+  // 操作顺序：检查 / 编辑 / 导出 / 删除。
+  const actions = mcp.slice(mcp.indexOf('mcp-row-actions'), mcp.indexOf('</div>', mcp.indexOf('mcp-row-actions')));
+  const order = ['data-mcp-check', 'data-mcp-edit', 'data-mcp-export-row', 'data-mcp-delete'].map(
+    (key) => actions.indexOf(key)
+  );
+  assert.deepEqual(order, [...order].sort((left, right) => left - right));
 });
 
-test('normalizeBuiltin：固定 id/name/transport，缺省值安全', () => {
-  assert.deepEqual(normalizeBuiltin(null), {
-    id: 0,
-    builtin: true,
-    name: 'subdeck',
-    transport: 'http',
-    url: '',
-    urlConfigured: false,
-    enabled: false,
-    status: '',
-    effectiveToolCount: 0,
-    readonlyToolCount: 0,
-    tokenCount: 0,
-    activeTokenCount: 0,
-    expiredTokenCount: 0,
-    revokedTokenCount: 0,
-    toolsVersion: 0,
-    lastUsedAt: '',
-    notice: '',
-  });
-  const normalized = normalizeBuiltin({ ...activeBuiltin, url: ' https://a.example.com/mcp ' });
-  assert.equal(normalized.url, 'https://a.example.com/mcp');
-  assert.equal(normalized.builtin, true);
-  assert.equal(normalized.id, 0);
+test('共享编辑器：资源/聚合两种 scope、stdlib 字段、slug 警告与二次确认', () => {
+  for (const marker of [
+    'data-mcp-form',
+    'data-mcp-scope="${',
+    '此 MCP 只属于',
+    '不生成直连地址，也不会出现在资源层',
+    'data-mcp-field="command"',
+    'data-mcp-field="cwd"',
+    'data-mcp-stdio',
+    'data-mcp-pairs="env"',
+    'data-mcp-field="allowPrivate"',
+    'data-mcp-switch-hint',
+    '允许访问内网会增加 SSRF 风险',
+    'data-mcp-slug-warning',
+    'data-mcp-slug-preview',
+    'data-mcp-form-error',
+    'data-mcp-transport-hint',
+    '工具前缀：',
+    '直连地址：',
+    '修改直连地址？',
+    '保存后旧地址',
+    '保存并更换地址',
+    'stdio 仅管理员可配置。',
+    '不支持跨层关联字段。',
+    '该命令不允许执行；不能使用 sh/bash 等 shell。',
+    'cwd 必须是数据目录内的绝对路径',
+  ]) {
+    assert.ok(mcp.includes(marker), `mcp.js 缺少 ${marker}`);
+  }
+  for (const transport of ['stdio', 'http', 'sse', 'ws']) {
+    assert.ok(mcp.includes(`'${transport}'`), `mcp.js 缺少传输 ${transport}`);
+  }
+  // 跨层字段不出现在表单控件里。
+  assert.equal(mcp.includes('data-mcp-field="directEnabled"'), false);
+  assert.equal(mcp.includes('resourceId'), false);
 });
 
-test('MCP 页集成：内置卡片先于外部列表，复用外部编辑器，导出带内置占位符', () => {
-  for (const hook of [
-    "from './mcp-builtin.js'",
-    'builtinCardHtml',
-    'normalizeBuiltin',
-    'openMcpToolsDialog',
-    'openMcpTokensDialog',
-    'data-mcp-list',
-    'builtinIncluded',
-    'SUBDECK_MCP_TOKEN',
-  ]) {
-    assert.ok(mcp.includes(hook), `mcp.js 缺少 ${hook}`);
-  }
-  // renderList 先拼内置卡片，再拼反馈与外部列表。
-  assert.ok(mcp.includes('const builtinHtml'));
-  assert.ok(mcp.indexOf('const builtinHtml') < mcp.indexOf('let externalHtml'));
-  assert.ok(mcp.includes('${builtinHtml}${feedbackHtml()}${externalHtml}'));
-  for (const hook of [
-    'data-mcp-tools-list',
-    'data-mcp-tools-summary',
+test('工具弹窗：按端点、聚合分组/最终名/不可用原因、未保存关闭确认', () => {
+  for (const marker of [
+    'data-mcp-tools-modal',
+    'data-mcp-tools-notice',
     'data-mcp-tools-save',
+    'data-mcp-tools-feedback',
+    'data-mcp-tools-summary',
+    'data-mcp-tools-list',
+    'data-mcp-tools-group',
+    'data-mcp-tool-final',
+    'data-mcp-tool-unavailable',
+    '工具配置已保存，已通知已连接客户端',
+    '放弃未保存的工具配置？',
+    '关闭后当前草稿会被丢弃，服务端配置不会改变。',
+    '只读工具默认开启；写/提案工具不会通过端点暴露。',
+    '外部 MCP 无法识别读写；新发现工具默认关闭',
+    '成员停用后其工具不可用；聚合工具名始终带成员前缀。',
+    '工具名始终为 <成员 slug>__<工具名>',
+  ]) {
+    assert.ok(builtin.includes(marker), `mcp-builtin.js 缺少 ${marker}`);
+  }
+  assert.ok(builtin.includes('endpointType'));
+  assert.ok(builtin.includes('endpointId'));
+});
+
+test('Token 弹窗：端点归属、仅前缀、明文一次性并清空、无存储、无哈希', () => {
+  for (const marker of [
+    'data-mcp-token-modal',
+    'data-mcp-token-prefix',
     'data-mcp-token-create',
     'data-mcp-token-rotate',
     'data-mcp-token-revoke',
-    'data-mcp-token-plain',
-    'data-mcp-token-preview',
-    'data-mcp-builtin-toggle',
+    'data-mcp-token-plaintext',
+    'data-mcp-token-copy',
+    'data-mcp-token-profile-note',
+    '此 Token 仅能访问',
+    'Token 只保存哈希，明文只显示一次',
+    '关闭后无法再次查看',
+    '工具范围将在后续版本提供',
+    '旧 Token 立即失效并断开已连接客户端',
+    '调用将立即返回 401，已连接的 SSE 会断开',
   ]) {
-    assert.ok(builtin.includes(hook), `mcp-builtin.js 缺少 ${hook}`);
+    assert.ok(builtin.includes(marker), `mcp-builtin.js 缺少 ${marker}`);
   }
-  // Token 明文只在创建/轮换响应中出现；关闭弹窗必须清空。
-  assert.ok(builtin.includes('plain ='));
-  assert.ok(builtin.includes('plaintext'));
-  assert.ok(!builtin.includes('localStorage.setItem'));
-  assert.ok(!builtin.includes('sessionStorage.setItem'));
-  // 工具保存提交完整草稿，不是逐项立即写库。
-  assert.ok(builtin.includes('categories'));
-  assert.ok(builtin.includes('tools:'));
-  assert.ok(builtin.includes('工具配置已保存，影响'));
-  // 未保存关闭要确认。
-  assert.ok(builtin.includes('放弃未保存的工具配置'));
-  // 内置配置复制只用占位符。
-  assert.ok(builtin.includes('builtinOnly'));
-  assert.ok(builtin.includes('Token 使用占位符'));
+  assert.ok(builtin.includes('/mcp/s/'));
+  assert.ok(builtin.includes('/mcp/g/'));
+  assert.ok(builtin.includes("plain = ''"));
+  assert.ok(builtin.includes('area.value = '));
+  assert.ok(builtin.includes('copyText(text, { fallback: false })'));
+  assert.equal(builtin.includes('localStorage.setItem'), false);
+  assert.equal(builtin.includes('sessionStorage.setItem'), false);
+  assert.equal(builtin.includes('token_hash'), false);
+  assert.equal(builtin.includes('tokenHash'), false);
 });
 
-test('API client：MCP 工具/Token/预览/导出方法齐全', () => {
-  for (const hook of [
-    'mcpTools:',
-    'updateMcpTools:',
-    'resetMcpTools:',
-    'mcpProfiles:',
-    'mcpTokens:',
-    'createMcpToken:',
-    'rotateMcpToken:',
-    'revokeMcpToken:',
-    'mcpTokenPreview:',
-    'mcpTokenTools:',
+test('导出弹窗：按资源/聚合、占位符默认、明文确认与 403/空聚合/相对路径 warning', () => {
+  for (const marker of [
+    'data-mcp-export-modal',
+    'data-mcp-export-warning',
+    'data-mcp-export-plaintext',
+    'data-mcp-export-copy',
+    'data-mcp-export-download',
+    '导出明文配置？',
+    '将包含环境变量与请求头值（不包含 MCP Token）',
+    '端点当前不可用，客户端连接会返回 403。',
+    '聚合内没有启用的 MCP，仍可导出，但 tools/list 为空。',
+    '无法生成绝对地址，导出将使用相对路径。',
+    '已复制配置',
+    'mcp-export-var-name',
+    '需要设置的变量',
+    '没有需要额外设置的变量。',
   ]) {
-    assert.ok(api.includes(hook), `api.js 缺少 ${hook}`);
+    assert.ok(builtin.includes(marker), `mcp-builtin.js 缺少 ${marker}`);
   }
+  assert.equal(builtin.includes('localStorage.setItem'), false);
+  assert.equal(builtin.includes('sessionStorage.setItem'), false);
 });
 
-test('AI 页：任务选择器只在新对话显示，生成源才显示资源类型', () => {
-  for (const hook of [
+test('聚合页：列表/详情/成员/空聚合/删除确认，工具栏无跨层入口', () => {
+  for (const marker of [
+    'data-mcp-agg-section',
+    'data-mcp-agg-card',
+    'data-mcp-agg-copy-url',
+    'data-mcp-agg-count',
+    'data-mcp-agg-health',
+    'data-mcp-agg-toggle',
+    'data-mcp-agg-tokens-open',
+    'data-mcp-agg-open',
+    'data-mcp-agg-empty',
+    'data-mcp-agg-add-member',
+    'data-mcp-agg-member',
+    'data-mcp-agg-member-toggle',
+    'data-mcp-agg-member-check',
+    'data-mcp-agg-member-edit',
+    'data-mcp-agg-member-delete',
+    'data-mcp-agg-tools-open',
+    'data-mcp-agg-export',
+    'data-mcp-agg-delete',
+    'data-mcp-agg-url',
+    '空聚合，暂无 MCP',
+    '仍可复制地址、启用和创建 Token',
+    '工具名始终为 &lt;成员 slug&gt;__&lt;工具名&gt;',
+    '删除聚合会同时删除',
+    '此操作不可撤销',
+    '该成员的工具会立即从 /mcp/g/',
+  ]) {
+    assert.ok(aggregations.includes(marker), `mcp-aggregations.js 缺少 ${marker}`);
+  }
+  assert.equal(aggregations.includes('data-mcp-agg-copy='), false);
+  assert.equal(aggregations.includes('从资源选择'), false);
+  assert.equal(aggregations.includes('加入聚合'), false);
+  assert.ok(services.includes("id: 'mcp-aggregations'"));
+  assert.ok(services.includes("'mcp-aggregations': 'MCP 聚合 · Sub-Deck'"));
+  assert.ok(app.includes("section: 'mcp-aggregations'"));
+  assert.ok(app.includes('/services/mcp-aggregations'));
+});
+
+test('聚合成员编辑：normalizeMember 保留 allowPrivate 与表单回填字段（A44/D-03）', () => {
+  const member = normalizeMember({
+    id: 7,
+    aggregationId: 2,
+    name: '私网成员',
+    slug: 'lan',
+    transport: 'http',
+    enabled: true,
+    allowPrivate: true,
+    envKeys: ['A'],
+    headerKeys: ['B'],
+    toolCount: 3,
+  });
+  assert.equal(member.allowPrivate, true);
+  assert.equal(member.id, 7);
+  assert.equal(member.aggregationId, 2);
+  assert.equal(member.name, '私网成员');
+  assert.equal(member.slug, 'lan');
+  assert.equal(member.transport, 'http');
+  assert.equal(member.enabled, true);
+  assert.equal(member.host, '');
+  assert.deepEqual(member.envKeys, ['A']);
+  assert.deepEqual(member.headerKeys, ['B']);
+  assert.equal(member.envCount, 1);
+  assert.equal(member.headerCount, 1);
+  assert.equal(member.toolCount, 3);
+  for (const [key, value] of Object.entries(member)) {
+    assert.notEqual(value, undefined, `normalizeMember 不应输出 undefined 字段 ${key}`);
+  }
+
+  // 字段缺失时安全降级为 false / 0 / 空数组，不下传 undefined。
+  const defaults = normalizeMember(null);
+  assert.equal(defaults.allowPrivate, false);
+  assert.equal(defaults.enabled, false);
+  assert.equal(defaults.transport, 'stdio');
+  assert.equal(defaults.host, '');
+  assert.deepEqual(defaults.envKeys, []);
+  assert.deepEqual(defaults.headerKeys, []);
+  assert.equal(defaults.envCount, 0);
+  assert.equal(defaults.headerCount, 0);
+  assert.equal(defaults.toolCount, 0);
+
+  // 后端显式返回 allowPrivate=false、计数 0 时保持原值。
+  const explicit = normalizeMember({
+    id: 8,
+    name: '公网成员',
+    slug: 'wan',
+    transport: 'sse',
+    allowPrivate: false,
+    envKeys: ['A'],
+    envCount: 0,
+  });
+  assert.equal(explicit.allowPrivate, false);
+  assert.equal(explicit.envCount, 0);
+  assert.equal(explicit.headerCount, 0);
+
+  // 成员编辑把规范化后的成员交给共享编辑器；编辑器回填读取 server.allowPrivate。
+  assert.match(aggregations, /export function normalizeMember/);
+  assert.match(aggregations, /allowPrivate: Boolean\(item\.allowPrivate\)/);
+  assert.match(aggregations, /server: member,/);
+  assert.match(mcp, /const allowPrivate = isEdit \? Boolean\(server\.allowPrivate\) : false;/);
+  assert.match(mcp, /data-mcp-field="allowPrivate" \$\{allowPrivate \? 'checked' : ''\}/);
+  // 保存后回填路径（检查/开关/整页加载）都经过 normalizeMember，不能丢 allowPrivate。
+  assert.match(aggregations, /normalizeMember\(data\.member\)/);
+  assert.match(
+    aggregations,
+    /normalizeMember\(data\?\.server \|\| \{ \.\.\.member, enabled: next \}\)/
+  );
+});
+
+test('设置页：对外地址可选、预览来源、非法提示与唯一 warning', () => {
+  for (const marker of [
+    'id="public-base"',
+    'id="public-preview"',
+    'id="public-note"',
+    'id="public-link-example"',
+    'data-public-source',
+    'data-public-warning="public_url_unavailable"',
+    '对外地址',
+    '留空：按当前访问地址自动生成（推荐）',
+    '填写：强制使用该地址；必须是 http(s)，不能带查询参数、锚点或账号密码。',
+    '已保存的对外地址无效，当前已回退到按访问地址生成。请修正后保存。',
+    '无法生成绝对地址。复制时会使用当前访问地址；导出将使用相对路径。可在上方填写对外地址。',
+    '已保存，新的公开链接将使用该地址',
+    '手动配置',
+    '当前访问地址',
+    '相对路径',
+    '当前解析',
+  ]) {
+    assert.ok(app.includes(marker), `app.js 缺少 ${marker}`);
+  }
+  assert.equal(app.includes('public_base_url_missing'), false);
+  assert.equal(app.includes('publicBaseUrl_missing'), false);
+  assert.equal(app.includes('未配置公网地址，Claude Code'), false);
+  assert.ok(app.includes('validatePublicBaseUrl'));
+  assert.ok(app.includes("if (/[?#@\\\\]/.test(text))"));
+});
+
+test('API client：资源/聚合/Token/工具/导出/公开地址方法齐全且按端点', () => {
+  for (const marker of [
+    'mcpServers:',
+    'mcpServer:',
+    'createMcpServer:',
+    'updateMcpServer:',
+    'deleteMcpServer:',
+    'checkMcpServer:',
+    'exportMcpConfig:',
+    'mcpPublicUrl:',
+    'mcpServerTools:',
+    'updateMcpServerTools:',
+    'mcpServerTokens:',
+    'createMcpServerToken:',
+    'mcpAggregations:',
+    'mcpAggregation:',
+    'createMcpAggregation:',
+    'updateMcpAggregation:',
+    'deleteMcpAggregation:',
+    'mcpAggregationTools:',
+    'updateMcpAggregationTools:',
+    'mcpAggregationTokens:',
+    'createMcpAggregationToken:',
+    'addMcpAggregationServer:',
+    'updateMcpAggregationServer:',
+    'deleteMcpAggregationServer:',
+    'checkMcpAggregationServer:',
+    'checkMcpAggregation:',
+  ]) {
+    assert.ok(api.includes(marker), `api.js 缺少 ${marker}`);
+  }
+  assert.ok(api.includes("request('/api/mcp/aggregations')"));
+  assert.ok(api.includes('/servers/${id}/tools'));
+  assert.ok(api.includes('/aggregations/${id}/servers'));
+});
+
+test('AI 页：任务选择器与预算提示保持 1.31 行为（无回归）', () => {
+  for (const marker of [
     'const AI_TASKS =',
     "value: 'chat'",
     "value: 'diagnose'",
@@ -212,16 +529,7 @@ test('AI 页：任务选择器只在新对话显示，生成源才显示资源�
     'data-ai-task-hint',
     'data-ai-kind-row',
     'selectedTask =',
-    'task: showTaskPicker ? selectedTask : \'chat\'',
-  ]) {
-    assert.ok(ai.includes(hook), `ai.js 缺少 ${hook}`);
-  }
-  assert.ok(app.includes('showTaskPicker: true'));
-  assert.ok(ai.includes("selectedTask !== 'generate_source'"));
-});
-
-test('AI 页：预算提示展示已完成/未完成/建议下一步，不假装完成', () => {
-  for (const hook of [
+    "task: showTaskPicker ? selectedTask : 'chat'",
     'data-ai-budget-continue',
     'data-ai-budget-diagnose',
     'ai-budget-title',
@@ -237,14 +545,16 @@ test('AI 页：预算提示展示已完成/未完成/建议下一步，不假装
     '限流',
     'tool_budget_exhausted',
   ]) {
-    assert.ok(ai.includes(hook), `ai.js 缺少 ${hook}`);
+    assert.ok(ai.includes(marker), `ai.js 缺少 ${marker}`);
   }
-  assert.ok(ai.includes("stopReason === 'legacy_fallback'"));
+  assert.ok(app.includes('showTaskPicker: true'));
+  assert.ok(ai.includes("selectedTask !== 'generate_source'"));
   assert.ok(ai.includes('err?.status === 504'));
+  assert.ok(ai.includes("stopReason === 'legacy_fallback'"));
 });
 
-test('审计展示：MCP 动作与字段有中文标签', () => {
-  for (const hook of [
+test('审计展示：MCP 动作与字段中文标签', () => {
+  for (const marker of [
     'mcp.builtin_toggle',
     'mcp.tools_update',
     'mcp.token_create',
@@ -259,26 +569,32 @@ test('审计展示：MCP 动作与字段有中文标签', () => {
     'listChangedSent',
     'retryAfter',
   ]) {
-    assert.ok(stats.includes(hook), `stats.js 缺少 ${hook}`);
+    assert.ok(stats.includes(marker), `stats.js 缺少 ${marker}`);
   }
 });
 
-test('CSS：MCP 内置卡片/工具/Token 与 AI 任务预算有移动端规则', () => {
-  for (const hook of [
+test('CSS：MCP 新增结构、390px 与深浅主题可读性', () => {
+  for (const marker of [
     '.mcp-builtin-card',
-    '.mcp-builtin-head',
-    '.mcp-builtin-warning',
-    '.mcp-builtin-actions',
-    '.mcp-tools-list',
-    '.mcp-token-row',
-    '.mcp-token-plain',
-    '.ai-task-picker',
-    '.ai-task-option',
-    '.ai-budget',
-    '.ai-budget-actions',
+    '.mcp-builtin-stats',
+    '.mcp-builtin-stat',
+    '.mcp-builtin-url',
+    '.mcp-lock-badge',
+    '.mcp-url-fallback',
+    '.mcp-agg-card',
+    '.mcp-agg-empty',
+    '.mcp-agg-member',
+    '.mcp-tools-group',
+    '.mcp-tools-tool-reason',
+    '.mcp-token-plaintext',
+    '.mcp-token-profile-note',
+    '.mcp-export-warning',
+    '.mcp-endpoint-hint',
   ]) {
-    assert.ok(css.includes(hook), `app.css 缺少 ${hook}`);
+    assert.ok(css.includes(marker), `app.css 缺少 ${marker}`);
   }
-  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.mcp-builtin/);
-  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.ai-task-picker/);
+  assert.match(css, /@media \(max-width: 390px\)[\s\S]*\.mcp-agg/);
+  assert.match(css, /@media \(max-width: 390px\)[\s\S]*\.mcp-url-fallback/);
+  assert.match(css, /\.mcp-agg-card\.is-disabled/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
 });

@@ -569,7 +569,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.31.0';
+let version = '1.32.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -912,7 +912,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.31.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.32.0' };
   }
   version = state.me.version || version;
 
@@ -1073,6 +1073,15 @@ function parseRoute(hash = location.hash) {
     return { name: 'services', section: 'family' };
   }
   if (raw === '/services/mcp') return { name: 'services', section: 'mcp' };
+  if (raw === '/services/mcp-aggregations' || raw.startsWith('/services/mcp-aggregations/')) {
+    const match = raw.match(/^\/services\/mcp-aggregations\/(\d+)$/);
+    const id = match ? Number(match[1]) : 0;
+    // 非法/非数字 id 回到聚合列表；unknown 标记对渲染无影响。
+    if (Number.isSafeInteger(id) && id > 0) {
+      return { name: 'services', section: 'mcp-aggregations', id };
+    }
+    return { name: 'services', section: 'mcp-aggregations' };
+  }
   if (raw === '/services/clients') return { name: 'services', section: 'clients' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
   const filter = hashToFilter(`#${raw}`);
@@ -1188,8 +1197,14 @@ async function render() {
     } else if (route.name === 'services') {
       await renderServicesPage(page, {
         section: route.section || 'family',
+        id: route.id,
         onSessionExpired: handleSessionExpired,
       });
+      // 列表标题由路由兜底；聚合详情标题由 services-page.js 按聚合名称设置。
+      if (route.section === 'mcp') document.title = 'MCP 服务 · Sub-Deck';
+      else if (route.section === 'mcp-aggregations' && !route.id) {
+        document.title = 'MCP 聚合 · Sub-Deck';
+      }
     } else if (route.name === 'logs') {
       await renderLogsPage(page, {
         onSessionExpired: handleSessionExpired,
@@ -9969,11 +9984,117 @@ function engineStatusView(overview, error, loading) {
   };
 }
 
+const PUBLIC_BASE_INVALID_MESSAGE =
+  '请填写完整的 http(s) 地址，不能包含查询参数、锚点或账号密码。';
+const PUBLIC_SOURCE_LABELS = {
+  configured: '手动配置',
+  request: '当前访问地址',
+  relative: '相对路径',
+};
+
+function currentAccessOrigin() {
+  const origin = String(location.origin || '');
+  if (!origin || origin === 'null') return '';
+  return /^https?:\/\//i.test(origin) ? origin.replace(/\/+$/, '') : '';
+}
+
+function publicSourceLabel(source) {
+  return PUBLIC_SOURCE_LABELS[source] || PUBLIC_SOURCE_LABELS.relative;
+}
+
+/** 响应缺少公开地址字段时，按已保存配置 / 当前访问地址本地推导（02-ui D-12）。 */
+function derivePublicInfo(settings) {
+  const configured = String((settings && settings.publicBaseUrl) || '').trim();
+  if (configured) {
+    return {
+      baseUrl: configured.replace(/\/+$/, ''),
+      urlSource: 'configured',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+    };
+  }
+  const origin = currentAccessOrigin();
+  if (origin) {
+    return {
+      baseUrl: origin,
+      urlSource: 'request',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+    };
+  }
+  return {
+    baseUrl: '',
+    urlSource: 'relative',
+    publicUrlAvailable: false,
+    warning: { code: 'public_url_unavailable' },
+    configuredInvalid: false,
+  };
+}
+
+function publicInfoFromResponse(payload, fallbackSettings) {
+  if (payload && typeof payload.baseUrl === 'string') {
+    let urlSource = payload.urlSource;
+    if (typeof urlSource !== 'string') {
+      urlSource = payload.baseUrl ? 'request' : 'relative';
+    }
+    return {
+      baseUrl: payload.baseUrl.replace(/\/+$/, ''),
+      urlSource,
+      publicUrlAvailable: payload.publicUrlAvailable !== false,
+      warning: payload.warning || null,
+      configuredInvalid: Boolean(payload.configuredInvalid),
+    };
+  }
+  return derivePublicInfo((payload && payload.settings) || fallbackSettings);
+}
+
+function publicWarningsHtml(info) {
+  const banners = [];
+  if (info.configuredInvalid) {
+    banners.push('已保存的对外地址无效，当前已回退到按访问地址生成。请修正后保存。');
+  }
+  if (info.publicUrlAvailable === false) {
+    banners.push(
+      '无法生成绝对地址。复制时会使用当前访问地址；导出将使用相对路径。可在上方填写对外地址。'
+    );
+  }
+  return banners
+    .map(
+      (text) =>
+        `<div class="banner" role="status" data-public-warning="public_url_unavailable"><span>${icon('alert', 14)}<span>${escapeHtml(text)}</span></span></div>`
+    )
+    .join('');
+}
+
+function validatePublicBaseUrl(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (text.length > 255) return PUBLIC_BASE_INVALID_MESSAGE;
+  if (!/^https?:\/\//i.test(text)) return PUBLIC_BASE_INVALID_MESSAGE;
+  if (/[\u0000-\u001f\u007f]/.test(text)) return PUBLIC_BASE_INVALID_MESSAGE;
+  if (/[?#@\\]/.test(text)) return PUBLIC_BASE_INVALID_MESSAGE;
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return PUBLIC_BASE_INVALID_MESSAGE;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return PUBLIC_BASE_INVALID_MESSAGE;
+  }
+  if (!parsed.host || parsed.username || parsed.password) return PUBLIC_BASE_INVALID_MESSAGE;
+  return '';
+}
+
 async function renderSettings(page) {
   document.title = '设置 · Sub-Deck';
+  let settingsPayload = null;
   let settingsLoadError = '';
   try {
     const data = await api.settings();
+    settingsPayload = data;
     state.settings = data.settings;
     state.loaded.settings = true;
     state.loadErrors.settings = '';
@@ -10018,7 +10139,10 @@ async function renderSettings(page) {
   }
 
   const settings = state.settings;
-  const publicBasePreview = `${(settings.publicBaseUrl || location.origin).replace(/\/+$/, '')}/sub/example.yaml`;
+  let publicInfo = publicInfoFromResponse(settingsPayload, settings);
+  const publicPreviewBase = publicInfo.baseUrl.replace(/\/+$/, '');
+  const publicMcpPreview = `${publicPreviewBase}/mcp/s/subdeck`;
+  const publicLinkPreview = `${publicPreviewBase}/sub/example.yaml`;
 
   page.innerHTML = `
     <div class="page-inner settings-page">
@@ -10068,20 +10192,27 @@ async function renderSettings(page) {
             <div class="panel-icon">${icon('globe', 18)}</div>
             <div class="panel-heading">
               <div class="title-with-help">
-                <h2>公开地址</h2>
+                <h2>对外地址</h2>
+                <span class="mini-badge">可选</span>
                 ${helpButtonHtml('public-base', '公开地址说明')}
               </div>
             </div>
           </div>
           <form class="panel-body" id="public-form">
+            <div id="public-warnings">${publicWarningsHtml(publicInfo)}</div>
             <label class="field">
-              <span>站点访问地址</span>
-              <input id="public-base" value="${escapeHtml(settings.publicBaseUrl)}" placeholder="https://config.example.com" spellcheck="false">
-              <small>留空则使用浏览器当前地址。放在反向代理后面时建议填写。</small>
+              <span>对外地址</span>
+              <input id="public-base" value="${escapeHtml(settings.publicBaseUrl)}" placeholder="https://subdeck.gow.cc" maxlength="255" autocomplete="off" spellcheck="false" aria-describedby="public-base-hint public-base-rule public-base-error">
+              <small id="public-base-hint">留空：按当前访问地址自动生成（推荐）</small>
+              <small id="public-base-rule">填写：强制使用该地址；必须是 http(s)，不能带查询参数、锚点或账号密码。</small>
+              <small class="form-error" id="public-base-error" role="alert" hidden></small>
             </label>
             <div class="settings-preview">
-              <span>公开链接预览</span>
-              <code id="public-preview">${escapeHtml(publicBasePreview)}</code>
+              <span>当前解析 <span class="mini-badge" data-public-source>${escapeHtml(
+                publicSourceLabel(publicInfo.urlSource)
+              )}</span></span>
+              <code id="public-preview">${escapeHtml(publicMcpPreview)}</code>
+              <span>公开链接示例：<code id="public-link-example">${escapeHtml(publicLinkPreview)}</code></span>
             </div>
             <div class="panel-actions">
               <button type="submit" class="btn primary">保存</button>
@@ -10518,26 +10649,73 @@ async function renderSettings(page) {
   const publicNote = page.querySelector('#public-note');
   const publicInput = page.querySelector('#public-base');
   const publicPreview = page.querySelector('#public-preview');
-  const paintPublicPreview = () => {
-    const base = publicInput.value.trim() || location.origin;
-    publicPreview.textContent = `${base.replace(/\/+$/, '')}/sub/example.yaml`;
+  const publicLinkExample = page.querySelector('#public-link-example');
+  const publicSource = page.querySelector('[data-public-source]');
+  const publicWarnings = page.querySelector('#public-warnings');
+  const publicError = page.querySelector('#public-base-error');
+
+  const setPublicFieldError = (message) => {
+    if (!message) {
+      publicError.hidden = true;
+      publicError.textContent = '';
+      publicInput.removeAttribute('aria-invalid');
+      return;
+    }
+    publicError.hidden = false;
+    publicError.textContent = message;
+    publicInput.setAttribute('aria-invalid', 'true');
   };
-  publicInput.addEventListener('input', paintPublicPreview);
+
+  const paintPublicPreview = () => {
+    const typed = publicInput.value.trim();
+    const base = (typed || publicInfo.baseUrl).replace(/\/+$/, '');
+    publicPreview.textContent = `${base}/mcp/s/subdeck`;
+    publicLinkExample.textContent = `${base}/sub/example.yaml`;
+    publicSource.textContent = publicSourceLabel(typed ? 'configured' : publicInfo.urlSource);
+  };
+  const refreshPublicState = (payload, fallbackSettings) => {
+    publicInfo = publicInfoFromResponse(payload, fallbackSettings);
+    publicWarnings.innerHTML = publicWarningsHtml(publicInfo);
+    paintPublicPreview();
+  };
+  publicInput.addEventListener('input', () => {
+    setPublicFieldError('');
+    paintPublicPreview();
+  });
+  paintPublicPreview();
+
   publicForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const value = page.querySelector('#public-base').value.trim();
+    const value = publicInput.value.trim();
+    const invalid = validatePublicBaseUrl(value);
+    if (invalid) {
+      setPublicFieldError(invalid);
+      publicNote.className = 'form-note';
+      publicNote.textContent = '';
+      publicInput.focus();
+      return;
+    }
+    setPublicFieldError('');
     publicNote.className = 'form-note';
     publicNote.textContent = '正在保存…';
     try {
       const saved = await api.saveSettings({ publicBaseUrl: value });
-      state.settings = saved.settings;
+      const savedSettings = (saved && saved.settings) || { ...state.settings, publicBaseUrl: value };
+      state.settings = savedSettings;
+      publicInput.value = savedSettings.publicBaseUrl || '';
+      refreshPublicState(saved, savedSettings);
       publicNote.className = 'form-note success-text';
-      publicNote.textContent = '公开地址已保存';
-      toast('公开地址已保存', 'success');
+      publicNote.textContent = '已保存，新的公开链接将使用该地址';
+      toast('对外地址已保存', 'success');
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
+      const code = err && err.data && err.data.error ? err.data.error.code : '';
+      const message =
+        code === 'invalid_public_base_url' ? PUBLIC_BASE_INVALID_MESSAGE : errorMessageFor(err);
+      setPublicFieldError(message);
       publicNote.className = 'form-note error-text';
-      publicNote.textContent = err.message;
+      publicNote.textContent = message;
+      publicInput.focus();
     }
   });
 

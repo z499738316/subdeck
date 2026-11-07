@@ -515,72 +515,7 @@ db.exec(`
     PRIMARY KEY (source, year)
   );
 
-  /*
-   * D9 MCP 配置中心。配置（命令/参数/URL/env/headers/allowPrivate）
-   * 整体加密进 config_cipher；host 只用于列表展示，不含凭据。
-   * 旧版本回滚时保留该表但不读取。
-   */
-  CREATE TABLE IF NOT EXISTS mcp_servers (
-    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    name              TEXT NOT NULL UNIQUE,
-    transport         TEXT NOT NULL,
-    config_cipher     TEXT NOT NULL,
-    host              TEXT NOT NULL DEFAULT '',
-    enabled           INTEGER NOT NULL DEFAULT 1,
-    last_check_status TEXT NOT NULL DEFAULT '',
-    last_check_at     TEXT,
-    created_at        TEXT NOT NULL,
-    updated_at        TEXT NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(enabled);
-
-  /*
-   * 1.31.0 内置 MCP（只增表，不改旧表）：
-   * - mcp_profiles / mcp_profile_tools：Profile 与每档允许的工具；
-   * - mcp_tool_prefs：工具级开关（分类开关由工具开关推导，三态展示）；
-   * - mcp_tokens：只存 SHA-256 哈希与前缀，明文只在创建/轮换时返回一次。
-   */
-  CREATE TABLE IF NOT EXISTS mcp_profiles (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    key         TEXT NOT NULL UNIQUE,
-    name        TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    readonly    INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS mcp_profile_tools (
-    profile_key TEXT NOT NULL,
-    tool_name   TEXT NOT NULL,
-    enabled     INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (profile_key, tool_name)
-  );
-
-  CREATE TABLE IF NOT EXISTS mcp_tool_prefs (
-    tool_name  TEXT PRIMARY KEY,
-    enabled    INTEGER NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS mcp_tokens (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    name         TEXT NOT NULL,
-    prefix       TEXT NOT NULL,
-    token_hash   TEXT NOT NULL UNIQUE,
-    profile      TEXT NOT NULL,
-    scope        TEXT NOT NULL DEFAULT 'read',
-    rate_limit   INTEGER NOT NULL DEFAULT 60,
-    expires_at   TEXT,
-    revoked_at   TEXT,
-    last_used_at TEXT,
-    created_at   TEXT NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_mcp_tokens_hash ON mcp_tokens(token_hash);
-
-
+  /* MCP 表在 db.exec 之后由 createMcpSchema() 创建，便于 1.32.0 一次性重建。 */
   /*
    * D11 家庭服务入口与只读状态页。URL 整体加密进 url_cipher，url_host
    * 只保存 host（含端口）供列表展示；公开页不读取该表之外的地址字段。
@@ -663,6 +598,210 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
     ON audit_logs(action, created_at DESC);
 `);
+
+/*
+ * ------------------------------------------------------------------
+ * MCP schema（1.32.0）
+ * ------------------------------------------------------------------
+ * 用户已确认 MCP 数据可完全重来：只重建下表白名单，不迁移旧 MCP 配置 /
+ * 旧 Token / 旧工具开关。非 MCP 表、审计与访问日志一条都不动。
+ *
+ * 迁移一次性：settings.mcp_schema_version = '2' 后不再执行破坏性重建；
+ * 新装直接创建新结构，不 drop。
+ */
+export const MCP_SCHEMA_VERSION = '2';
+
+export const MCP_TABLES = [
+  'mcp_servers',
+  'mcp_profiles',
+  'mcp_profile_tools',
+  'mcp_tool_prefs',
+  'mcp_tokens',
+  'mcp_aggregations',
+  'mcp_aggregation_servers',
+  'mcp_aggregation_tools',
+  'mcp_tool_cache',
+];
+
+function createMcpSchema() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_servers (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      name              TEXT NOT NULL,
+      slug              TEXT NOT NULL UNIQUE,
+      transport         TEXT NOT NULL,
+      config_cipher     TEXT NOT NULL,
+      host              TEXT NOT NULL DEFAULT '',
+      enabled           INTEGER NOT NULL DEFAULT 1,
+      direct_enabled    INTEGER NOT NULL DEFAULT 0,
+      builtin           INTEGER NOT NULL DEFAULT 0,
+      locked            INTEGER NOT NULL DEFAULT 0,
+      last_check_status TEXT NOT NULL DEFAULT '',
+      last_check_at     TEXT,
+      last_error        TEXT NOT NULL DEFAULT '',
+      created_at        TEXT NOT NULL,
+      updated_at        TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(enabled);
+    CREATE INDEX IF NOT EXISTS idx_mcp_servers_direct ON mcp_servers(direct_enabled);
+
+    CREATE TABLE IF NOT EXISTS mcp_profiles (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      key         TEXT NOT NULL UNIQUE,
+      name        TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      readonly    INTEGER NOT NULL DEFAULT 1,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mcp_profile_tools (
+      profile_key TEXT NOT NULL,
+      tool_name   TEXT NOT NULL,
+      enabled     INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (profile_key, tool_name)
+    );
+
+    /* 资源层工具开关；内置为 server_id=0，分类开关保留 category:<id> 伪键。 */
+    CREATE TABLE IF NOT EXISTS mcp_tool_prefs (
+      server_id  INTEGER NOT NULL DEFAULT 0,
+      tool_name  TEXT NOT NULL,
+      enabled    INTEGER NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (server_id, tool_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS mcp_tokens (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL,
+      endpoint_type TEXT NOT NULL DEFAULT 'resource',
+      endpoint_id   INTEGER NOT NULL DEFAULT 0,
+      profile       TEXT NOT NULL DEFAULT 'readonly',
+      token_hash    TEXT NOT NULL UNIQUE,
+      token_prefix  TEXT NOT NULL,
+      scopes        TEXT NOT NULL DEFAULT 'read',
+      tool_scope    TEXT NOT NULL DEFAULT '[]',
+      rate_limit    INTEGER NOT NULL DEFAULT 60,
+      expires_at    TEXT,
+      last_used_at  TEXT,
+      enabled       INTEGER NOT NULL DEFAULT 1,
+      revoked_at    TEXT,
+      created_at    TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mcp_tokens_hash ON mcp_tokens(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_mcp_tokens_endpoint
+      ON mcp_tokens(endpoint_type, endpoint_id);
+
+    CREATE TABLE IF NOT EXISTS mcp_aggregations (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      slug        TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      enabled     INTEGER NOT NULL DEFAULT 1,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mcp_aggregation_servers (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      aggregation_id    INTEGER NOT NULL,
+      name              TEXT NOT NULL,
+      slug              TEXT NOT NULL,
+      transport         TEXT NOT NULL,
+      config_cipher     TEXT NOT NULL,
+      host              TEXT NOT NULL DEFAULT '',
+      enabled           INTEGER NOT NULL DEFAULT 1,
+      last_check_status TEXT NOT NULL DEFAULT '',
+      last_check_at     TEXT,
+      last_error        TEXT NOT NULL DEFAULT '',
+      created_at        TEXT NOT NULL,
+      updated_at        TEXT NOT NULL,
+      UNIQUE(aggregation_id, slug),
+      FOREIGN KEY(aggregation_id) REFERENCES mcp_aggregations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mcp_agg_servers_agg
+      ON mcp_aggregation_servers(aggregation_id);
+
+    CREATE TABLE IF NOT EXISTS mcp_aggregation_tools (
+      aggregation_id INTEGER NOT NULL,
+      server_id      INTEGER NOT NULL,
+      tool_name      TEXT NOT NULL,
+      enabled        INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (aggregation_id, server_id, tool_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS mcp_tool_cache (
+      server_kind  TEXT NOT NULL,
+      server_id    INTEGER NOT NULL,
+      tools_json   TEXT NOT NULL DEFAULT '[]',
+      tool_count   INTEGER NOT NULL DEFAULT 0,
+      last_seen_at TEXT,
+      last_error   TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (server_kind, server_id)
+    );
+  `);
+}
+
+function tableExists(name) {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+  );
+}
+
+function tableColumns(name) {
+  return db.prepare(`PRAGMA table_info(${name})`).all().map((row) => row.name);
+}
+
+function migrateMcpSchema() {
+  const marker = getSetting('mcp_schema_version', '');
+  const legacy =
+    tableExists('mcp_servers') &&
+    (!tableColumns('mcp_servers').includes('slug') ||
+      !tableColumns('mcp_tool_prefs').includes('server_id') ||
+      !tableColumns('mcp_tokens').includes('endpoint_type'));
+  if (marker === MCP_SCHEMA_VERSION && !legacy) return { rebuilt: false };
+  if (!legacy) {
+    setSetting('mcp_schema_version', MCP_SCHEMA_VERSION);
+    return { rebuilt: false };
+  }
+
+  // 只 drop 9 张 MCP 表白名单；子表先删，避免外键顺序问题。
+  const dropOrder = [
+    'mcp_aggregation_tools',
+    'mcp_aggregation_servers',
+    'mcp_aggregations',
+    'mcp_tool_cache',
+    'mcp_tokens',
+    'mcp_tool_prefs',
+    'mcp_profile_tools',
+    'mcp_profiles',
+    'mcp_servers',
+  ];
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const table of dropOrder) {
+      if (tableExists(table)) db.exec(`DROP TABLE ${table}`);
+    }
+    createMcpSchema();
+    setSetting('mcp_schema_version', MCP_SCHEMA_VERSION);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务可能已自动回滚 */
+    }
+    throw err;
+  }
+  console.info('[db] 已按 1.32.0 重建 MCP 表（旧 MCP 配置与 Token 不迁移）');
+  return { rebuilt: true };
+}
+
+migrateMcpSchema();
+createMcpSchema();
 
 /* 聚合配置最初只有 Sub-Store 一种类型；新增 kind/config 时保持旧数据默认值。 */
 function ensureColumn(table, column, definition) {

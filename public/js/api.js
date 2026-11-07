@@ -262,6 +262,7 @@ export const api = {
   deleteMcpServer: (id) => request(`/api/mcp/servers/${id}`, { method: 'DELETE' }),
   checkMcpServer: (id) => request(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
   exportMcpConfig: (params) => request(withQuery('/api/mcp/export', params || {})),
+  mcpPublicUrl: () => request('/api/mcp/public-url'),
   mcpTools: () => request('/api/mcp/tools'),
   updateMcpTools: (data) => request('/api/mcp/tools', { method: 'PUT', body: data }),
   resetMcpTools: () => request('/api/mcp/tools/reset', { method: 'POST' }),
@@ -270,11 +271,44 @@ export const api = {
   createMcpToken: (data) => request('/api/mcp/tokens', { method: 'POST', body: data }),
   rotateMcpToken: (id) =>
     request(`/api/mcp/tokens/${id}/rotate`, { method: 'POST', body: { confirm: true } }),
-  revokeMcpToken: (id) =>
-    request(`/api/mcp/tokens/${id}/revoke`, { method: 'POST', body: { confirm: true } }),
+  revokeMcpToken: (id) => request(`/api/mcp/tokens/${id}`, { method: 'DELETE' }),
   mcpTokenPreview: (profile) =>
     request(withQuery('/api/mcp/tokens/preview', { profile })),
   mcpTokenTools: (id) => request(`/api/mcp/tokens/${id}/tools`),
+
+  mcpServerTools: (id) => request(`/api/mcp/servers/${id}/tools`),
+  updateMcpServerTools: (id, data) =>
+    request(`/api/mcp/servers/${id}/tools`, { method: 'PUT', body: data }),
+  mcpServerTokens: (id) => request(`/api/mcp/servers/${id}/tokens`),
+  createMcpServerToken: (id, data) =>
+    request(`/api/mcp/servers/${id}/tokens`, { method: 'POST', body: data }),
+
+  mcpAggregations: () => request('/api/mcp/aggregations'),
+  mcpAggregation: (id) => request(`/api/mcp/aggregations/${id}`),
+  createMcpAggregation: (data) =>
+    request('/api/mcp/aggregations', { method: 'POST', body: data }),
+  updateMcpAggregation: (id, data) =>
+    request(`/api/mcp/aggregations/${id}`, { method: 'PUT', body: data }),
+  deleteMcpAggregation: (id, params) =>
+    request(withQuery(`/api/mcp/aggregations/${id}`, { confirm: true, ...(params || {}) }), {
+      method: 'DELETE',
+    }),
+  mcpAggregationTools: (id) => request(`/api/mcp/aggregations/${id}/tools`),
+  updateMcpAggregationTools: (id, data) =>
+    request(`/api/mcp/aggregations/${id}/tools`, { method: 'PUT', body: data }),
+  mcpAggregationTokens: (id) => request(`/api/mcp/aggregations/${id}/tokens`),
+  createMcpAggregationToken: (id, data) =>
+    request(`/api/mcp/aggregations/${id}/tokens`, { method: 'POST', body: data }),
+  addMcpAggregationServer: (id, data) =>
+    request(`/api/mcp/aggregations/${id}/servers`, { method: 'POST', body: data }),
+  updateMcpAggregationServer: (id, serverId, data) =>
+    request(`/api/mcp/aggregations/${id}/servers/${serverId}`, { method: 'PUT', body: data }),
+  deleteMcpAggregationServer: (id, serverId) =>
+    request(`/api/mcp/aggregations/${id}/servers/${serverId}`, { method: 'DELETE' }),
+  checkMcpAggregationServer: (id, serverId) =>
+    request(`/api/mcp/aggregations/${id}/servers/${serverId}/check`, { method: 'POST' }),
+  checkMcpAggregation: (id) =>
+    request(`/api/mcp/aggregations/${id}/check`, { method: 'POST' }),
 
   familyServices: () => request('/api/family/services'),
   familyStatus: () => request('/api/family/status'),
