@@ -21,6 +21,7 @@ import {
   defaultAiEndpoints,
   defaultAnthropicVersion,
   findAiEndpoint,
+  normalizeAiAuthMode,
 } from './ai-protocol.js';
 import { decryptSecret } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
@@ -198,13 +199,13 @@ export function listAiAggregateModels(aggregate) {
     endpointTypes: resourceEndpointTypes(resource.ai),
     enabled: Boolean(resource.enabled),
     hasKey: Boolean(resource.ai?.hasKey),
-    auth: resource.ai?.auth || 'auto',
+    auth: normalizeAiAuthMode(resource.ai?.auth),
     weight: modelWeightOf(aggregate, resource.id),
   }));
 }
 
 function isAiResourceReady(resource) {
-  return resource?.ai?.auth === 'none' || Boolean(resource?.ai?.hasKey);
+  return normalizeAiAuthMode(resource?.ai?.auth) === 'none' || Boolean(resource?.ai?.hasKey);
 }
 
 /** 按聚合 config.modelIds 顺序排列候选；不在列表中的资源保持原有相对顺序排在最后。 */
@@ -675,7 +676,7 @@ export function setGatewayRequestId(res, requestId = randomUUID()) {
 }
 
 function resourceKey(resource) {
-  if (resource.ai?.auth === 'none') return '';
+  if (normalizeAiAuthMode(resource.ai?.auth) === 'none') return '';
   const row = findResourceRowById(resource.id);
   if (!row?.ai_key) {
     throw new HttpError(503, `AI 模型「${resource.name}」还没有配置 API Key`);
@@ -693,17 +694,12 @@ function requestHeaders(ai, apiKey, { stream, clientHeaders = {}, wire = ai?.pro
     'user-agent': GATEWAY_USER_AGENT,
   };
   /*
-   * 新资源默认 auth='auto'：按端点协议选择鉴权头，和 new-api 一致。
-   * x-api-key / bearer 是旧资源或特殊上游的显式覆盖；none 不发送。
+   * 鉴权方式只保留 auto / none：none 不发送；其余（含历史 x-api-key / bearer、
+   * 空值与未知值）一律按本次实际端点的协议选择，避免旧值造成显式覆盖。
+   * 非 Anthropic（含无法识别的 wire）按 OpenAI 系发送 Bearer 作为防御性回退。
    */
-  if (apiKey && ai.auth !== 'none') {
-    const authMode =
-      ai.auth === 'x-api-key' || ai.auth === 'bearer'
-        ? ai.auth
-        : wire === 'anthropic'
-          ? 'x-api-key'
-          : 'bearer';
-    if (authMode === 'x-api-key') headers['x-api-key'] = apiKey;
+  if (apiKey && normalizeAiAuthMode(ai?.auth) !== 'none') {
+    if (wire === 'anthropic') headers['x-api-key'] = apiKey;
     else headers.authorization = `Bearer ${apiKey}`;
   }
   if (wire === 'anthropic') {
@@ -2697,7 +2693,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     throw new HttpError(400, '请先填写接口地址和模型名称');
   }
   let key = String(apiKey || '');
-  if (!key && config.auth !== 'none') {
+  if (!key && normalizeAiAuthMode(config.auth) !== 'none') {
     if (!resource?.id) throw new HttpError(400, '请填写 API Key');
     const row = findResourceRowById(resource.id);
     if (!row?.ai_key) throw new HttpError(400, '请填写 API Key');

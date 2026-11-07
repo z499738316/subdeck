@@ -410,6 +410,127 @@ test('auth=none 不向上游发送鉴权头', async () => {
   assert.equal(headers.authorization, undefined);
 });
 
+test('旧鉴权值 / 未知值 / 缺失进入网关时按端点协议选择，不做显式覆盖', async () => {
+  const resource = addAiResource({
+    baseUrl: 'https://1.1.1.1',
+    auth: 'auto',
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  });
+
+  const legacyValues = ['x-api-key', 'bearer', '', '   ', 'foo', 'None', undefined];
+  for (const legacy of legacyValues) {
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const wire = String(url).endsWith('/v1/messages') ? 'anthropic' : 'openai';
+      calls.push({ wire, headers: init.headers });
+      return wire === 'anthropic'
+        ? jsonResponse({
+            id: 'msg_legacy',
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'text', text: 'pong' }],
+          })
+        : jsonResponse({
+            id: 'chatcmpl-legacy',
+            object: 'chat.completion',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'pong' } }],
+          });
+    };
+
+    const ai = { ...resource.ai };
+    if (legacy === undefined) delete ai.auth;
+    else ai.auth = legacy;
+
+    const result = await testAiUpstream({ resource, ai });
+    assert.equal(result.ok, true, `auth=${JSON.stringify(legacy)}`);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].headers['x-api-key'], 'test-key', `auth=${JSON.stringify(legacy)}`);
+    assert.equal(calls[0].headers.authorization, undefined);
+    assert.equal(calls[1].headers.authorization, 'Bearer test-key', `auth=${JSON.stringify(legacy)}`);
+    assert.equal(calls[1].headers['x-api-key'], undefined);
+  }
+});
+
+test('库中残留旧鉴权方式时，网关按实际端点选择鉴权头', async () => {
+  const resource = addAiResource({
+    baseUrl: 'https://1.1.1.1',
+    auth: 'auto',
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ],
+  });
+  // 模拟 1.27 及更早版本直接落库的旧值。
+  db.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', resource.id);
+  const aggregate = addAiAggregate([resource.id], { failover: false });
+
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const wire = String(url).endsWith('/v1/messages') ? 'anthropic' : 'openai';
+    calls.push({ wire, headers: init.headers });
+    return wire === 'anthropic'
+      ? jsonResponse({
+          id: 'msg_old_auth',
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'text', text: 'pong' }],
+        })
+      : jsonResponse({
+          id: 'chatcmpl-old-auth',
+          object: 'chat.completion',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'pong' } }],
+        });
+  };
+
+  await requestWithFailover(aggregate, {
+    body: { max_tokens: 16, messages: [{ role: 'user', content: 'ping' }] },
+    stream: false,
+    inbound: 'anthropic',
+  });
+  await requestWithFailover(aggregate, {
+    body: { messages: [{ role: 'user', content: 'ping' }] },
+    stream: false,
+    inbound: 'openai',
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers['x-api-key'], 'test-key');
+  assert.equal(calls[0].headers.authorization, undefined);
+  assert.equal(calls[1].headers.authorization, 'Bearer test-key');
+  assert.equal(calls[1].headers['x-api-key'], undefined);
+});
+
+test('auth=none 即使库中存有 Key 也不发送任何鉴权头（聚合调用）', async () => {
+  const resource = addAiResource({
+    key: 'stored-but-unused',
+    baseUrl: 'https://1.1.1.1',
+    auth: 'none',
+    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+  });
+  const aggregate = addAiAggregate([resource.id], { failover: false });
+  let headers = null;
+  globalThis.fetch = async (url, init) => {
+    headers = init.headers;
+    return jsonResponse({
+      id: 'msg_none_with_key',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'pong' }],
+    });
+  };
+
+  await requestWithFailover(aggregate, {
+    body: { max_tokens: 16, messages: [{ role: 'user', content: 'ping' }] },
+    stream: false,
+    inbound: 'anthropic',
+  });
+  assert.equal(headers['x-api-key'], undefined);
+  assert.equal(headers.authorization, undefined);
+});
+
 test('testAiUpstream 逐个测试全部端点并返回每项结果', async () => {
   const resource = addAiResource({
     baseUrl: 'https://1.1.1.1',

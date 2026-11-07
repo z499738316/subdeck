@@ -19,6 +19,7 @@ const {
 } = await import('../src/db.js');
 const { decryptSecret, encryptSecret } = await import('../src/crypto.js');
 const {
+  aiFlagsForPayload,
   buildVersionPayload,
   cleanupAllResourceVersions,
   cleanupResourceVersions,
@@ -28,6 +29,7 @@ const {
   recordVersionSafe,
   redactUrlsInText,
   restoreResourceVersion,
+  versionContentBytes,
   versionPayloadHash,
 } = await import('../src/versions.js');
 const {
@@ -464,7 +466,8 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.equal(afterRestore.ai.model, 'gpt-4o');
   assert.equal(afterRestore.ai.allowPrivate, true);
   assert.equal(afterRestore.ai.hasKey, false);
-  assert.equal(afterRestore.ai.auth, 'bearer');
+  // 旧快照里的 bearer 在恢复时归一为 auto。
+  assert.equal(afterRestore.ai.auth, 'auto');
   assert.equal(afterRestore.ai.pricing.request, 0.5);
   assert.equal(afterRestore.revision, before.revision + 1);
 
@@ -549,6 +552,187 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
     400,
     'invalid_parameter'
   );
+});
+
+let legacyVersionSeq = 0;
+function insertLegacyAiVersion(resourceId, auth, { model = 'snapshot-model' } = {}) {
+  legacyVersionSeq += 1;
+  const ai = {
+    protocol: 'anthropic',
+    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    baseUrl: 'https://api.example.com',
+    model,
+    thinkingPolicy: 'auto',
+    allowPrivate: false,
+    pricing: {
+      input: 0,
+      output: 0,
+      cacheWrite: 0,
+      cacheRead: 0,
+      request: 0,
+      multiplier: 1,
+      configured: false,
+    },
+  };
+  if (auth.include) ai.auth = auth.value;
+  const payload = { v: 1, kind: 'ai_model', ai };
+  const latest = db
+    .prepare('SELECT MAX(version_no) AS n FROM resource_versions WHERE resource_id = ?')
+    .get(Number(resourceId));
+  const versionNo = (Number(latest?.n) || 0) + 1;
+  const result = db
+    .prepare(
+      `INSERT INTO resource_versions
+        (resource_id, version_no, created_at, actor, source, content_bytes, content_hash,
+         summary, restored_from_version_no, payload_version, ai_flags, payload_encrypted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
+    )
+    .run(
+      Number(resourceId),
+      versionNo,
+      new Date().toISOString(),
+      '历史脚本',
+      'manual',
+      versionContentBytes(payload),
+      versionPayloadHash(payload),
+      JSON.stringify({ mode: 'initial' }),
+      JSON.stringify(aiFlagsForPayload(payload)),
+      encryptSecret(JSON.stringify(payload))
+    );
+  return { id: Number(result.lastInsertRowid), versionNo, payload };
+}
+
+function aiResourceWithAuth(auth, model = 'current-model') {
+  return makeResource('ai_model', {
+    ai: {
+      protocol: 'anthropic',
+      endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+      baseUrl: 'https://api.example.com',
+      model,
+      auth,
+      thinkingPolicy: 'auto',
+      allowPrivate: false,
+      pricing: {
+        input: 0,
+        output: 0,
+        cacheWrite: 0,
+        cacheRead: 0,
+        request: 0,
+        multiplier: 1,
+        configured: false,
+      },
+    },
+  });
+}
+
+test('AC-1 新版本快照只写 auto / none', () => {
+  for (const legacy of ['x-api-key', 'bearer', '', 'foo', 'None']) {
+    const payload = buildVersionPayload({
+      kind: 'ai_model',
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: 'https://api.example.com',
+        model: 'm',
+        auth: legacy,
+      },
+    });
+    assert.equal(payload.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
+  }
+  const none = buildVersionPayload({
+    kind: 'ai_model',
+    ai: { protocol: 'anthropic', baseUrl: 'https://api.example.com', model: 'm', auth: 'none' },
+  });
+  assert.equal(none.ai.auth, 'none');
+
+  const missing = buildVersionPayload({
+    kind: 'ai_model',
+    ai: { protocol: 'anthropic', baseUrl: 'https://api.example.com', model: 'm' },
+  });
+  assert.equal(missing.ai.auth, 'auto');
+});
+
+test('AC-3 恢复旧鉴权方式快照：资源行与新快照归一，旧版本行保持原值', () => {
+  const cases = [
+    { include: true, value: 'x-api-key', expected: 'auto', requiresAuth: true },
+    { include: true, value: 'bearer', expected: 'auto', requiresAuth: true },
+    { include: false, value: undefined, expected: 'auto', requiresAuth: true },
+    { include: true, value: '', expected: 'auto', requiresAuth: true },
+    { include: true, value: 'foo', expected: 'auto', requiresAuth: true },
+    { include: true, value: 'none', expected: 'none', requiresAuth: false },
+  ];
+
+  for (const item of cases) {
+    // 当前生效值与快照不同，确保每次恢复都真实发生。
+    const currentAuth = item.expected === 'none' ? 'auto' : 'none';
+    const resource = aiResourceWithAuth(currentAuth);
+    const legacy = insertLegacyAiVersion(resource.id, {
+      include: item.include,
+      value: item.value,
+    });
+    const beforeRows = versionRows(resource.id);
+
+    const before = findResourceById(resource.id);
+    const restored = restoreResourceVersion(resource.id, legacy.id, {
+      revision: before.revision,
+      actor: '管理员',
+    });
+
+    // 资源行归一。
+    assert.equal(
+      db.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(resource.id).ai_auth,
+      item.expected,
+      `auth=${JSON.stringify(item.value)}`
+    );
+    assert.equal(findResourceById(resource.id).ai.auth, item.expected);
+
+    // 恢复动作生成的新快照只写 auto / none，旧版本行不被改写。
+    const rows = versionRows(resource.id);
+    assert.equal(rows.length, beforeRows.length + 1);
+    const newRow = rows.find((row) => Number(row.id) === restored.version.id);
+    assert.equal(newRow.source, 'restore');
+    assert.equal(storedPayload(newRow).ai.auth, item.expected);
+    for (const oldRow of beforeRows) {
+      const after = rows.find((row) => Number(row.id) === Number(oldRow.id));
+      assert.ok(after, '旧版本行应保留');
+      assert.deepEqual(after, oldRow, '旧版本行内容与 ID 不应改变');
+    }
+    assert.deepEqual(storedPayload(rows.find((row) => Number(row.id) === legacy.id)), legacy.payload);
+
+    // 版本列表仍可识别历史值：none 不需鉴权，其余需要。
+    const list = listResourceVersions(resource.id);
+    const legacyItem = list.items.find((entry) => entry.versionNo === legacy.versionNo);
+    assert.deepEqual(legacyItem.aiFlags, {
+      allowPrivate: false,
+      requiresAuth: item.requiresAuth,
+    });
+
+    // 差异展示保留历史原值，不归一成 auto。
+    const currentRow = rows.find((row) => Number(row.id) === restored.version.id);
+    const diff = diffResourceVersions(resource.id, legacy.id, Number(currentRow.id));
+    const authField = diff.fields.find((field) => field.key === 'auth');
+    if (item.include && item.value !== item.expected) {
+      assert.equal(authField.oldValue, item.value, '历史值应原样展示');
+      assert.equal(authField.newValue, item.expected);
+    }
+  }
+});
+
+test('AC-3 旧快照仅鉴权原值不同也能恢复为 auto（no_change 用原始快照判断）', () => {
+  const resource = aiResourceWithAuth('auto');
+  const legacy = insertLegacyAiVersion(resource.id, { include: true, value: 'bearer' }, { model: 'current-model' });
+  const before = findResourceById(resource.id);
+  const restored = restoreResourceVersion(resource.id, legacy.id, {
+    revision: before.revision,
+    actor: '管理员',
+  });
+  assert.equal(restored.version.source, 'restore');
+  assert.equal(findResourceById(resource.id).ai.auth, 'auto');
+  assert.equal(
+    db.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(resource.id).ai_auth,
+    'auto'
+  );
+  const newRow = versionRows(resource.id).find((row) => Number(row.id) === restored.version.id);
+  assert.equal(storedPayload(newRow).ai.auth, 'auto');
 });
 
 test('AC-D6-05/09 恢复 AI 版本保留当前 Key', () => {
@@ -1194,6 +1378,108 @@ test('AC-D6-02 旧版本 payload 缺少请求价格时恢复为 0 并写回', ()
   const restoredPayload = JSON.parse(decryptSecret(restoredRow.payload_encrypted));
   assert.equal(restoredPayload.ai.pricing.request, undefined);
   assert.equal(buildVersionPayload(findResourceById(resource.id)).ai.pricing.request, 0);
+});
+
+test('AC-4 版本快照保留计费方式/表达式，旧快照恢复降级并提示', () => {
+  // 新快照：合法 mode/expression 原样写入；未知 mode / 非字符串表达式归一。
+  const base = makeResource('ai_model');
+  const normalized = buildVersionPayload({
+    ...base,
+    ai: {
+      ...base.ai,
+      pricing: {
+        ...base.ai.pricing,
+        mode: 'per_request',
+        expression: 'fixed(0.01)',
+      },
+    },
+  });
+  assert.equal(normalized.ai.pricing.mode, 'per_request');
+  assert.equal(normalized.ai.pricing.expression, 'fixed(0.01)');
+
+  const invalid = buildVersionPayload({
+    ...base,
+    ai: {
+      ...base.ai,
+      pricing: { ...base.ai.pricing, mode: 'token', expression: 42 },
+    },
+  });
+  assert.equal(invalid.ai.pricing.mode, 'usage');
+  assert.equal(invalid.ai.pricing.expression, '');
+
+  const missing = buildVersionPayload({
+    ...base,
+    ai: { ...base.ai, pricing: { ...base.ai.pricing } },
+  });
+  assert.equal(missing.ai.pricing.mode, 'usage');
+  assert.equal(missing.ai.pricing.expression, '');
+
+  // diff：mode/expression 单独成行，其它价格字段仍合并为“计费”。
+  const resource = makeResource('ai_model');
+  const v1 = recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
+  const changed = updateResource(resource.id, {
+    ...resource,
+    ai: {
+      ...resource.ai,
+      pricing: {
+        ...resource.ai.pricing,
+        mode: 'expression',
+        expression: 'tier("peak", fixed(0.02))',
+      },
+    },
+  });
+  const v2 = recordResourceVersion(changed, { source: 'manual', actor: '管理员' });
+  const modeDiff = diffResourceVersions(resource.id, v1.version.id, v2.version.id);
+  const modeField = modeDiff.fields.find((field) => field.key === 'pricing.mode');
+  const expressionField = modeDiff.fields.find((field) => field.key === 'pricing.expression');
+  assert.equal(modeField.label, '计费方式');
+  assert.equal(modeField.oldValue, 'usage');
+  assert.equal(modeField.newValue, 'expression');
+  assert.equal(expressionField.label, '计费表达式');
+  assert.equal(expressionField.oldValue, '');
+  assert.equal(expressionField.newValue, 'tier("peak", fixed(0.02))');
+  assert.equal(
+    modeDiff.fields.some((field) => field.key === 'pricing'),
+    false,
+    '仅 mode/expression 变化时不应产生“计费”汇总行'
+  );
+
+  // 旧快照（1.27 及更早）没有 mode/expression：恢复为按量 + 空表达式并提示。
+  const legacyResource = makeResource('ai_model');
+  const current = findResourceById(legacyResource.id);
+  updateResource(legacyResource.id, {
+    ...current,
+    ai: {
+      ...current.ai,
+      pricing: {
+        ...current.ai.pricing,
+        mode: 'expression',
+        expression: 'fixed(1)',
+      },
+    },
+  });
+  const legacy = insertLegacyAiVersion(legacyResource.id, { include: true, value: 'none' });
+  const before = findResourceById(legacyResource.id);
+  const restored = restoreResourceVersion(legacyResource.id, legacy.id, {
+    revision: before.revision,
+    actor: '管理员',
+  });
+  assert.ok(
+    restored.warnings.includes('该版本早于表达式计费，计费方式已恢复为按量，表达式已清空'),
+    JSON.stringify(restored.warnings)
+  );
+  const after = findResourceById(legacyResource.id);
+  assert.equal(after.ai.pricing.mode, 'usage');
+  assert.equal(after.ai.pricing.expression, '');
+  const newRow = versionRows(legacyResource.id).find(
+    (row) => Number(row.id) === restored.version.id
+  );
+  // 恢复动作生成的新版本行保留目标旧快照原样（缺少字段）；
+  // 当前资源行与后续新快照按 usage / 空表达式处理。
+  assert.equal(storedPayload(newRow).ai.pricing.mode, undefined);
+  assert.equal(storedPayload(newRow).ai.pricing.expression, undefined);
+  assert.equal(buildVersionPayload(after).ai.pricing.mode, 'usage');
+  assert.equal(buildVersionPayload(after).ai.pricing.expression, '');
 });
 
 /* ---------------------- 真实 DOM 运行时冒烟（Chrome + CDP） ---------------------- */

@@ -243,6 +243,143 @@ test('AI Key 相同不记录变更；无权展示的 URL 只记状态', () => {
   assert.deepEqual(settings.changes, []);
 });
 
+test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁剪优先级', () => {
+  const aiPricing = (pricing = {}) => ({
+    protocol: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    model: 'gpt-4o',
+    auth: 'none',
+    thinkingPolicy: 'auto',
+    allowPrivate: false,
+    endpoints: ['openai'],
+    pricing: {
+      mode: 'usage',
+      expression: '',
+      input: 1,
+      output: 2,
+      cacheWrite: 0,
+      cacheRead: 0,
+      request: 0.5,
+      multiplier: 1,
+      configured: true,
+      ...pricing,
+    },
+    hasKey: false,
+  });
+  const before = resource({ kind: 'ai_model', content: '', ai: aiPricing() });
+  const after = resource({
+    kind: 'ai_model',
+    content: '',
+    ai: aiPricing({
+      mode: 'expression',
+      expression: 'tier("peak", fixed(0.01))',
+    }),
+  });
+
+  const detail = resourceUpdateAudit(before, after);
+  const mode = changeOf(detail, 'ai.pricing.mode');
+  assert.equal(mode.label, '计费方式');
+  assert.equal(mode.type, 'enum');
+  assert.equal(mode.from, '按量');
+  assert.equal(mode.to, '表达式');
+  const expression = changeOf(detail, 'ai.pricing.expression');
+  assert.equal(expression.label, '计费表达式');
+  assert.equal(expression.type, 'code');
+  assert.equal(expression.from, '');
+  assert.equal(expression.to, 'tier("peak", fixed(0.01))');
+
+  const snapshot = resourceCreateAudit(after);
+  assert.equal(changeOf(snapshot, 'ai.pricing.mode').to, '表达式');
+  assert.equal(
+    changeOf(snapshot, 'ai.pricing.expression').to,
+    'tier("peak", fixed(0.01))'
+  );
+
+  const duplicate = resourceDuplicateAudit({ ...after, id: 2, name: '副本' }, after);
+  assert.equal(changeOf(duplicate, 'ai.pricing.mode').to, '表达式');
+  assert.equal(changeOf(duplicate, 'ai.pricing.expression').to, 'tier("peak", fixed(0.01))');
+  assert.equal(changeOf(duplicate, 'copiedFrom').to, '#1 旧名称');
+
+  // 超长表达式：整体仍为合法 JSON 且不超过 8KB；模式条目优先级最高，不能被裁掉。
+  const longExpression = `fixed(0.01)${'+0'.repeat(900)}`;
+  const longDetail = resourceCreateAudit(
+    resource({
+      kind: 'ai_model',
+      content: '',
+      ai: aiPricing({ mode: 'expression', expression: longExpression }),
+    })
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(longDetail), 'utf8') <= AUDIT_DETAIL_MAX);
+  assert.equal(changeOf(longDetail, 'ai.pricing.mode').to, '表达式');
+});
+
+test('历史鉴权方式在审计快照与已落库记录中原样保留', () => {
+  const aiBase = {
+    protocol: 'anthropic',
+    baseUrl: 'https://api.example.com',
+    model: 'm',
+    thinkingPolicy: 'auto',
+    allowPrivate: false,
+    endpoints: ['anthropic'],
+    pricing: {
+      input: 0,
+      output: 0,
+      cacheWrite: 0,
+      cacheRead: 0,
+      request: 0,
+      multiplier: 1,
+      configured: false,
+    },
+    hasKey: true,
+  };
+  const legacy = resource({
+    kind: 'ai_model',
+    content: '',
+    ai: { ...aiBase, auth: 'bearer' },
+  });
+
+  // 历史审计快照按原值记录，不归一成 auto。
+  const legacyCreate = resourceCreateAudit(legacy);
+  assert.equal(changeOf(legacyCreate, 'ai.auth').to, 'bearer');
+  assert.ok(JSON.stringify(legacyCreate).includes('"bearer"'));
+
+  // 旧记录落库后读取仍返回原始值，不被读取路径改写。
+  recordAuditLog({
+    action: 'resource.create',
+    targetType: 'resource',
+    targetId: 9101,
+    targetName: '历史鉴权记录',
+    detail: legacyCreate,
+  });
+  const rows = listAuditLogs({ pageSize: 10, range: 'all' });
+  const stored = rows.items.find((row) => row.targetName === '历史鉴权记录');
+  assert.ok(stored, '历史审计记录应可读取');
+  assert.equal(
+    stored.detail.changes.find((entry) => entry.field === 'ai.auth').to,
+    'bearer'
+  );
+
+  // 新记录只出现 auto / none；从旧值变更到 auto 时旧值仍可追溯。
+  const modern = resource({
+    ...legacy,
+    ai: { ...legacy.ai, auth: 'auto' },
+  });
+  const updated = resourceUpdateAudit(legacy, modern);
+  assert.equal(changeOf(updated, 'ai.auth').from, 'bearer');
+  assert.equal(changeOf(updated, 'ai.auth').to, 'auto');
+
+  // 新审计详情只写 auto / none。
+  const modernCreate = resourceCreateAudit(modern);
+  assert.equal(changeOf(modernCreate, 'ai.auth').to, 'auto');
+
+  const none = resource({
+    ...legacy,
+    ai: { ...legacy.ai, auth: 'none', hasKey: false },
+  });
+  const noneUpdate = resourceUpdateAudit(modern, none);
+  assert.equal(changeOf(noneUpdate, 'ai.auth').to, 'none');
+});
+
 test('书源请求头只记录键名/状态，绝不记录 header 值', () => {
   const before = resource({
     kind: 'legado_book_source',

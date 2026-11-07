@@ -181,6 +181,13 @@ export const api = {
   saveSettings: (data) => request('/api/settings', { method: 'PUT', body: data }),
   testAi: () => request('/api/settings/ai/test', { method: 'POST' }),
   changePassword: (data) => request('/api/settings/password', { method: 'PUT', body: data }),
+  previewAiPricing: (data) =>
+    request('/api/ai/pricing/preview', { method: 'POST', body: data }),
+  aiHolidays: () => request('/api/settings/ai-holidays'),
+  saveAiHolidays: (data) =>
+    request('/api/settings/ai-holidays', { method: 'PUT', body: data }),
+  resetAiHolidays: () =>
+    request('/api/settings/ai-holidays/reset', { method: 'POST' }),
 
   aiChat: (data, options = {}) => request('/api/ai/chat', { method: 'POST', body: data, ...options }),
 

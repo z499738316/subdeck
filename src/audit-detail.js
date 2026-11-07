@@ -26,6 +26,7 @@ const ALLOWED_TYPES = new Set([
   'list',
   'length',
   'headers',
+  'code',
 ]);
 const SECRET_STATUSES = new Set(['set', 'updated', 'cleared', 'copied']);
 
@@ -72,6 +73,8 @@ const FIELD_LABELS = {
   'ai.thinkingPolicy': '思考策略',
   'ai.allowPrivate': '允许内网',
   'ai.endpoints': '端点类型',
+  'ai.pricing.mode': '计费方式',
+  'ai.pricing.expression': '计费表达式',
   'ai.pricing.input': '输入价格',
   'ai.pricing.output': '输出价格',
   'ai.pricing.cacheWrite': '缓存写入价格',
@@ -257,6 +260,8 @@ export function maskHost(raw) {
 
 function entryPriority(entry) {
   if (P0_FIELDS.has(entry.field)) return 0;
+  // 模式变化比普通计费字段更重要，避免大额价格/表达式明细把它裁掉。
+  if (entry.field === 'ai.pricing.mode') return 0;
   if (P2_FIELDS.has(entry.field)) return 2;
   if (entry.field.startsWith('ai.pricing.') || entry.field.startsWith('options.')) return 2;
   return 1;
@@ -310,7 +315,7 @@ function sanitizeEntry(raw) {
     if (typeof raw.from === 'boolean') entry.from = raw.from;
     if (typeof raw.to === 'boolean') entry.to = raw.to;
   } else {
-    const max = type === 'url' ? 500 : 200;
+    const max = type === 'url' ? 500 : type === 'code' ? 2000 : 200;
     for (const side of ['from', 'to']) {
       if (raw[side] === undefined || raw[side] === null) continue;
       if (typeof raw[side] === 'number' && Number.isFinite(raw[side])) {
@@ -773,6 +778,11 @@ function resourceState(resource) {
           allowPrivate: Boolean(ai.allowPrivate),
           endpoints: Array.isArray(ai.endpoints) ? ai.endpoints.map((item) => String(item)) : [],
           pricing: {
+            mode: ai.pricing?.mode === 'per_request' || ai.pricing?.mode === 'expression'
+              ? ai.pricing.mode
+              : 'usage',
+            expression:
+              typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '',
             input: Number(ai.pricing?.input) || 0,
             output: Number(ai.pricing?.output) || 0,
             cacheWrite: Number(ai.pricing?.cacheWrite) || 0,
@@ -840,6 +850,16 @@ function pushResourceCommonSnapshot(changes, state, side, { includeDescription =
   }
 }
 
+const BILLING_MODE_LABELS = {
+  usage: '按量',
+  per_request: '按次',
+  expression: '表达式',
+};
+
+function billingModeLabel(value) {
+  return BILLING_MODE_LABELS[value] || BILLING_MODE_LABELS.usage;
+}
+
 function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
   if (!ai) return;
   changes.push({ field: 'ai.protocol', label: '协议', type: 'enum', [side]: ai.protocol });
@@ -852,6 +872,20 @@ function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
   changes.push({ field: 'ai.allowPrivate', label: '允许内网', type: 'bool', [side]: ai.allowPrivate });
   if (ai.endpoints.length) {
     changes.push({ field: 'ai.endpoints', label: '端点类型', type: 'list', [side]: ai.endpoints });
+  }
+  changes.push({
+    field: 'ai.pricing.mode',
+    label: '计费方式',
+    type: 'enum',
+    [side]: billingModeLabel(ai.pricing.mode),
+  });
+  if (ai.pricing.expression) {
+    changes.push({
+      field: 'ai.pricing.expression',
+      label: '计费表达式',
+      type: 'code',
+      [side]: ai.pricing.expression,
+    });
   }
   changes.push({ field: 'ai.pricing.input', label: '输入价格', type: 'number', [side]: ai.pricing.input });
   changes.push({ field: 'ai.pricing.output', label: '输出价格', type: 'number', [side]: ai.pricing.output });
@@ -918,6 +952,20 @@ function pushAiChanges(changes, before, after, { aiKeyStatus } = {}) {
     label: '端点类型',
     before: before.endpoints,
     after: after.endpoints,
+  });
+  pushValue(changes, {
+    field: 'ai.pricing.mode',
+    label: '计费方式',
+    type: 'enum',
+    from: billingModeLabel(before.pricing.mode),
+    to: billingModeLabel(after.pricing.mode),
+  });
+  pushValue(changes, {
+    field: 'ai.pricing.expression',
+    label: '计费表达式',
+    type: 'code',
+    from: before.pricing.expression,
+    to: after.pricing.expression,
   });
   const pricingFields = [
     ['input', '输入价格'],

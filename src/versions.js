@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { normalizeAiAuthMode } from './ai-protocol.js';
 import {
   db,
   findResourceById,
@@ -52,6 +53,8 @@ const FIELD_LABELS = {
   thinkingPolicy: 'thinking 策略',
   allowPrivate: '允许局域网',
   pricing: '计费',
+  'pricing.mode': '计费方式',
+  'pricing.expression': '计费表达式',
 };
 
 const AI_FIELD_KEYS = [
@@ -107,10 +110,15 @@ function normalizeAiForPayload(ai = {}) {
       : [],
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
-    auth: String(ai.auth || 'x-api-key'),
+    // 新快照只写 auto / none；历史旧值在写入前归一，旧版本行保持原样。
+    auth: normalizeAiAuthMode(ai.auth),
     thinkingPolicy: String(ai.thinkingPolicy || 'auto'),
     allowPrivate: Boolean(ai.allowPrivate),
     pricing: {
+      mode: pricing.mode === 'per_request' || pricing.mode === 'expression'
+        ? pricing.mode
+        : 'usage',
+      expression: typeof pricing.expression === 'string' ? pricing.expression : '',
       input: Number(pricing.input) || 0,
       output: Number(pricing.output) || 0,
       cacheWrite: Number(pricing.cacheWrite) || 0,
@@ -159,22 +167,50 @@ export function aiFlagsForPayload(payload) {
   const ai = payload.ai || {};
   return {
     allowPrivate: Boolean(ai.allowPrivate),
-    requiresAuth: String(ai.auth || 'x-api-key') !== 'none',
+    // 历史快照里的 x-api-key / bearer / 缺失同样视为需要鉴权。
+    requiresAuth: normalizeAiAuthMode(ai.auth) !== 'none',
   };
+}
+
+/*
+ * 版本 diff 的计费字段拆分：
+ * - mode / expression 单独成行，方便看懂“计费方式/计费表达式”的变化；
+ * - 其余价格字段仍合成一行“计费”，保持 1.27 的展示习惯；
+ * - 旧快照缺少 mode/expression 时按 usage/空串比较，避免无意义的默认值 diff。
+ */
+function pricingRemainder(pricing) {
+  if (!pricing || typeof pricing !== 'object') return {};
+  const { mode, expression, ...rest } = pricing;
+  return rest;
+}
+
+function payloadFieldValue(payload, key) {
+  if (payload?.kind !== 'ai_model') return payload?.[key];
+  const ai = payload.ai || {};
+  if (key === 'pricing') return pricingRemainder(ai.pricing);
+  if (key === 'pricing.mode') {
+    return ai.pricing?.mode === 'per_request' || ai.pricing?.mode === 'expression'
+      ? ai.pricing.mode
+      : 'usage';
+  }
+  if (key === 'pricing.expression') {
+    return typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '';
+  }
+  return ai[key];
 }
 
 function changedFieldKeys(fromPayload, toPayload) {
   if (!fromPayload || !toPayload || fromPayload.kind !== toPayload.kind) return [];
   const keys =
     toPayload.kind === 'ai_model'
-      ? AI_FIELD_KEYS
+      ? [...AI_FIELD_KEYS.filter((key) => key !== 'pricing'), 'pricing.mode', 'pricing.expression', 'pricing']
       : toPayload.kind === 'rules'
         ? RULE_FIELD_KEYS
         : [];
   const changed = [];
   for (const key of keys) {
-    const from = fromPayload.kind === 'ai_model' ? fromPayload.ai?.[key] : fromPayload[key];
-    const to = toPayload.kind === 'ai_model' ? toPayload.ai?.[key] : toPayload[key];
+    const from = payloadFieldValue(fromPayload, key);
+    const to = payloadFieldValue(toPayload, key);
     if (stableStringify(from ?? null) !== stableStringify(to ?? null)) changed.push(key);
   }
   return changed;
@@ -1151,9 +1187,8 @@ function buildFieldDiff(fromPayload, toPayload) {
   const fields = [];
   let redacted = false;
   for (const key of keys) {
-    const fromValue =
-      toPayload.kind === 'ai_model' ? fromPayload.ai?.[key] : fromPayload[key];
-    const toValue = toPayload.kind === 'ai_model' ? toPayload.ai?.[key] : toPayload[key];
+    const fromValue = payloadFieldValue(fromPayload, key);
+    const toValue = payloadFieldValue(toPayload, key);
     const oldResult = redactDeepWithFlag(fromValue ?? null);
     const newResult = redactDeepWithFlag(toValue ?? null);
     redacted = redacted || oldResult.changed || newResult.changed;
@@ -1326,6 +1361,15 @@ function restoreWarnings(targetPayload, currentResource) {
   if (flags.allowPrivate && !currentAi.allowPrivate) {
     warnings.push('该版本允许访问本机/局域网，恢复后会重新开启');
   }
+  const pricing = targetPayload.ai?.pricing;
+  if (
+    !pricing ||
+    typeof pricing !== 'object' ||
+    pricing.mode === undefined ||
+    pricing.expression === undefined
+  ) {
+    warnings.push('该版本早于表达式计费，计费方式已恢复为按量，表达式已清空');
+  }
   return warnings;
 }
 
@@ -1352,6 +1396,17 @@ function restoreNonAiResource(resource, payload, now) {
   ).run(String(payload.content ?? ''), now, resource.id);
 }
 
+/**
+ * 恢复旧快照时归一 AI 鉴权方式：旧值 / 缺失 / 空 / 未知值 → auto，none 保持。
+ * 只作用于本次恢复写入的资源行与新建快照，不修改被恢复的旧版本行。
+ */
+function normalizeRestorePayload(payload) {
+  if (!payload || payload.kind !== 'ai_model' || !payload.ai) return payload;
+  const auth = normalizeAiAuthMode(payload.ai.auth);
+  if (payload.ai.auth === auth) return payload;
+  return { ...payload, ai: { ...payload.ai, auth } };
+}
+
 function restoreAiResource(resource, payload, now) {
   const ai = payload.ai || {};
   const pricing = ai.pricing || {};
@@ -1361,6 +1416,7 @@ function restoreAiResource(resource, payload, now) {
        ai_allow_private = ?, ai_thinking_policy = ?,
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
        ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
+       ai_billing_mode = ?, ai_billing_expression = ?,
        revision = revision + 1, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -1368,7 +1424,7 @@ function restoreAiResource(resource, payload, now) {
     JSON.stringify(Array.isArray(ai.endpoints) ? ai.endpoints : []),
     String(ai.baseUrl || ''),
     String(ai.model || ''),
-    String(ai.auth || 'x-api-key'),
+    normalizeAiAuthMode(ai.auth),
     ai.allowPrivate ? 1 : 0,
     String(ai.thinkingPolicy || 'auto'),
     Number(pricing.input) || 0,
@@ -1378,6 +1434,11 @@ function restoreAiResource(resource, payload, now) {
     Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
+    // 1.27 及更早快照没有这两个字段：按量 + 空表达式，行为与旧版一致。
+    pricing.mode === 'per_request' || pricing.mode === 'expression'
+      ? pricing.mode
+      : 'usage',
+    typeof pricing.expression === 'string' ? pricing.expression : '',
     now,
     resource.id
   );
@@ -1401,17 +1462,23 @@ export function restoreResourceVersion(resourceId, versionId, {
   if (!targetRow) {
     throw versionError(404, 'version_not_found', '该版本不存在或已被保留策略清理');
   }
-  const targetPayload = decryptVersionPayload(targetRow);
+  const storedTargetPayload = decryptVersionPayload(targetRow);
   if (
-    !targetPayload ||
-    targetPayload.kind !== normalizePayloadKind(resource) ||
-    !VERSIONED_KINDS.has(targetPayload.kind)
+    !storedTargetPayload ||
+    storedTargetPayload.kind !== normalizePayloadKind(resource) ||
+    !VERSIONED_KINDS.has(storedTargetPayload.kind)
   ) {
     throw versionError(422, 'payload_invalid', '版本内容校验失败，当前内容未改变');
   }
-  if (targetPayload.kind === 'ai_model' && !targetPayload.ai) {
+  if (storedTargetPayload.kind === 'ai_model' && !storedTargetPayload.ai) {
     throw versionError(422, 'payload_invalid', '版本内容校验失败，当前内容未改变');
   }
+  /*
+   * no_change 用旧快照的原始内容比较：旧快照里的 x-api-key / bearer 与当前
+   * auto 在原始内容上不同，仍视为一次有效恢复并归一后写入；真正相同的快照
+   * 依旧返回 409。
+   */
+  const targetPayload = normalizeRestorePayload(storedTargetPayload);
 
   let newVersion = null;
   let updatedAt = now;
@@ -1430,7 +1497,7 @@ export function restoreResourceVersion(resourceId, versionId, {
     }
 
     const currentPayload = buildVersionPayload(currentResource);
-    if (versionPayloadHash(currentPayload) === versionPayloadHash(targetPayload)) {
+    if (versionPayloadHash(currentPayload) === versionPayloadHash(storedTargetPayload)) {
       throw versionError(409, 'no_change', '该版本与当前内容一致，无需恢复');
     }
     warnings = restoreWarnings(targetPayload, currentResource);

@@ -32,6 +32,23 @@ export const AI_ENDPOINT_TYPES = [
 
 export const AI_ENDPOINT_METHODS = ['POST', 'GET'];
 
+/*
+ * AI 上游可写入的鉴权模式只有两种：
+ * - auto：按本次实际端点的协议选择鉴权头（Anthropic → x-api-key，OpenAI 系 → Bearer）；
+ * - none：上游不需要鉴权，任何鉴权头都不发送。
+ * x-api-key / bearer 是 1.27 及更早版本的旧值，读取、保存与版本恢复时统一归一为 auto。
+ */
+export const AI_AUTH_MODES = ['auto', 'none'];
+
+/**
+ * 归一 AI 鉴权模式：仅精确的小写 none 保留，其余旧值、空值与未知值统一为 auto。
+ * value 缺失（undefined / null）时使用 fallback，编辑场景由调用方传入当前生效值。
+ */
+export function normalizeAiAuthMode(value, fallback = 'auto') {
+  const chosen = value === undefined || value === null ? fallback : value;
+  return String(chosen ?? '').trim() === 'none' ? 'none' : 'auto';
+}
+
 // 端点数量上限：四个内置类型之外仍可追加自定义类型，避免无上限配置拖慢
 // 测试连接与故障转移。
 export const AI_ENDPOINT_MAX = 16;

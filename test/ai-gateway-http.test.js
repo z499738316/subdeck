@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -3481,4 +3482,243 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
   assert.equal(headers['x-subdeck-proxy-token'], undefined);
   assert.equal(headers['x-forwarded-for'], undefined);
   assert.equal(headers['x-api-key'], UPSTREAM_KEY);
+});
+
+test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', async () => {
+  upstreamMode = 'ok';
+  const dbPath = path.join(dataDir, 'subdeck.db');
+  const childDb = new DatabaseSync(dbPath);
+  childDb.exec('PRAGMA busy_timeout = 5000;');
+  try {
+    // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。
+    const legacyCases = ['x-api-key', 'bearer', '', 'foo'];
+    for (const legacy of legacyCases) {
+      const slug = `http-auth-${legacy.replace(/[^a-z0-9]/gi, 'x') || 'empty'}-${Date.now().toString(36)}`;
+      const created = await api('/api/resources', {
+        method: 'POST',
+        body: {
+          name: `鉴权归一 ${legacy || 'empty'}`,
+          slug,
+          kind: 'ai_model',
+          enabled: true,
+          ai: {
+            protocol: 'anthropic',
+            baseUrl: 'https://api.example.com',
+            model: 'auth-model',
+            auth: legacy,
+            allowPrivate: false,
+            apiKey: 'sk-http-legacy-auth',
+          },
+        },
+      });
+      assert.equal(created.response.status, 201, created.text);
+      assert.equal(created.json.resource.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
+      assert.equal(created.json.resource.ai.hasKey, true);
+      assert.doesNotMatch(created.text, /未知的鉴权方式/);
+    }
+
+    // 不携带 auth 的新建默认 auto。
+    const missing = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: '鉴权缺省',
+        slug: 'http-auth-missing',
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: 'https://api.example.com',
+          model: 'auth-model',
+          allowPrivate: false,
+          apiKey: 'sk-http-missing-auth',
+        },
+      },
+    });
+    assert.equal(missing.response.status, 201, missing.text);
+    assert.equal(missing.json.resource.ai.auth, 'auto');
+
+    // 新建 auto 且无 Key 仍是原有 400 文案，不因归一新增错误。
+    const noKey = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: '鉴权无 Key',
+        slug: 'http-auth-no-key',
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: 'https://api.example.com',
+          model: 'auth-model',
+          auth: 'bearer',
+          allowPrivate: false,
+        },
+      },
+    });
+    assert.equal(noKey.response.status, 400, noKey.text);
+    assert.match(noKey.text, /API Key/);
+    assert.doesNotMatch(noKey.text, /未知的鉴权方式/);
+
+    // none 保持；编辑不带 auth 仍是 none；显式空字符串变为 auto。
+    const none = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: '鉴权 none',
+        slug: 'http-auth-none',
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: 'https://api.example.com',
+          model: 'none-model',
+          auth: 'none',
+          allowPrivate: false,
+        },
+      },
+    });
+    assert.equal(none.response.status, 201, none.text);
+    assert.equal(none.json.resource.ai.auth, 'none');
+
+    const keepNone = await api(`/api/resources/${none.json.resource.id}`, {
+      method: 'PUT',
+      body: {
+        revision: none.json.resource.revision,
+        ai: { model: 'none-model-2' },
+      },
+    });
+    assert.equal(keepNone.response.status, 200, keepNone.text);
+    assert.equal(keepNone.json.resource.ai.auth, 'none');
+
+    const clearNone = await api(`/api/resources/${none.json.resource.id}`, {
+      method: 'PUT',
+      body: {
+        revision: keepNone.json.resource.revision,
+        ai: { model: 'none-model-2', auth: '', apiKey: 'sk-http-none-now-auto' },
+      },
+    });
+    assert.equal(clearNone.response.status, 200, clearNone.text);
+    assert.equal(clearNone.json.resource.ai.auth, 'auto');
+
+    // 直接写入旧值模拟旧库；读取 API 归一到 auto，且不回写数据库。
+    const readLegacy = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: '旧库鉴权读取',
+        slug: 'http-auth-read-legacy',
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}`,
+          model: 'mock-model',
+          auth: 'auto',
+          allowPrivate: true,
+          apiKey: UPSTREAM_KEY,
+        },
+      },
+    });
+    assert.equal(readLegacy.response.status, 201, readLegacy.text);
+    const readLegacyId = readLegacy.json.resource.id;
+    childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', readLegacyId);
+    const fetched = await api(`/api/resources/${readLegacyId}`);
+    assert.equal(fetched.response.status, 200, fetched.text);
+    assert.equal(fetched.json.resource.ai.auth, 'auto');
+    assert.equal(
+      childDb.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(readLegacyId).ai_auth,
+      'bearer',
+      '读取归一不应回写数据库'
+    );
+
+    // 旧行进入网关时按实际端点协议发送（Anthropic → x-api-key）。
+    const readAggregate = await api('/api/aggregates', {
+      method: 'POST',
+      body: {
+        name: '旧库鉴权聚合',
+        slug: 'http-ai-auth-legacy',
+        kind: 'ai',
+        enabled: true,
+        accessToken: TOKEN,
+        config: { modelIds: [readLegacyId], strategy: 'first', failover: false },
+      },
+    });
+    assert.equal(readAggregate.response.status, 201, readAggregate.text);
+    const legacyCall = await gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      slug: 'http-ai-auth-legacy',
+      body: {
+        model: 'client-model',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+    });
+    assert.equal(legacyCall.response.status, 200, legacyCall.text);
+    const legacyUpstream = requests.at(-1);
+    assert.equal(legacyUpstream.headers['x-api-key'], UPSTREAM_KEY);
+    assert.equal(legacyUpstream.headers.authorization, undefined);
+    // 验证完旧行行为后恢复，便于最后检查“通过 API 保存的值”集合。
+    childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('auto', readLegacyId);
+
+    // none 即使库中存在 Key 也不发送鉴权头。
+    const noneCall = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: '免鉴权有 Key',
+        slug: 'http-auth-none-with-key',
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}`,
+          model: 'mock-model',
+          auth: 'none',
+          allowPrivate: true,
+        },
+      },
+    });
+    assert.equal(noneCall.response.status, 201, noneCall.text);
+    // 直接把上一条资源的加密 Key 复制到 none 行，模拟“库里有 Key 但选择免鉴权”。
+    childDb
+      .prepare(
+        `UPDATE resources SET ai_key = (SELECT ai_key FROM resources WHERE id = ?) WHERE id = ?`
+      )
+      .run(readLegacyId, noneCall.json.resource.id);
+    const noneAggregate = await api('/api/aggregates', {
+      method: 'POST',
+      body: {
+        name: '免鉴权聚合',
+        slug: 'http-ai-auth-none',
+        kind: 'ai',
+        enabled: true,
+        accessToken: TOKEN,
+        config: { modelIds: [noneCall.json.resource.id], strategy: 'first', failover: false },
+      },
+    });
+    assert.equal(noneAggregate.response.status, 201, noneAggregate.text);
+    const noneGateway = await gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      slug: 'http-ai-auth-none',
+      body: {
+        model: 'client-model',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+    });
+    assert.equal(noneGateway.response.status, 200, noneGateway.text);
+    const noneUpstream = requests.at(-1);
+    assert.equal(noneUpstream.headers['x-api-key'], undefined);
+    assert.equal(noneUpstream.headers.authorization, undefined);
+    assert.equal(noneGateway.text.includes(UPSTREAM_KEY), false);
+
+    // 所有通过 API 保存的 AI 模型，库里只出现 auto / none。
+    const rawAuths = childDb
+      .prepare(`SELECT DISTINCT ai_auth FROM resources WHERE kind = 'ai_model'`)
+      .all()
+      .map((row) => row.ai_auth);
+    for (const value of rawAuths) {
+      assert.ok(value === 'auto' || value === 'none', `库中出现非收敛值：${value}`);
+    }
+  } finally {
+    childDb.close();
+  }
 });

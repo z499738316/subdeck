@@ -5,6 +5,7 @@ import {
   aiEndpointInfo,
   buildAiEndpointUrl,
   defaultAiEndpoints,
+  normalizeAiAuthMode,
   normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
@@ -397,6 +398,12 @@ ensureColumn('resources', 'ai_price_cache_read', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_price_request', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('resources', 'ai_multiplier', 'REAL NOT NULL DEFAULT 1');
 ensureColumn('resources', 'ai_pricing_configured', 'INTEGER NOT NULL DEFAULT 0');
+/*
+ * 三种计费方式（1.28.0）：usage / per_request / expression 互斥。
+ * 旧行由 SQLite 默认值补成按量 + 空表达式，行为与 1.27 一致；只加列不重写。
+ */
+ensureColumn('resources', 'ai_billing_mode', "TEXT NOT NULL DEFAULT 'usage'");
+ensureColumn('resources', 'ai_billing_expression', "TEXT NOT NULL DEFAULT ''");
 
 /*
  * 访问日志的 AI 消耗指标列（1.13.0，参考 new-api 消费日志设计）。
@@ -754,6 +761,14 @@ function parseAiEndpoints(value, protocol) {
   return defaultAiEndpoints(protocol);
 }
 
+/*
+ * 计费方式读取归一：非法/缺失一律按 usage（1.27 行为），
+ * modeUnknown 只用于管理端提示，不参与计费。
+ */
+function normalizeBillingMode(value) {
+  return value === 'per_request' || value === 'expression' ? value : 'usage';
+}
+
 export function rowToResource(row) {
   if (!row) return null;
   // 未执行迁移的旧测试库/旧行也按新类型读取。
@@ -765,12 +780,23 @@ export function rowToResource(row) {
         endpoints: parseAiEndpoints(row.ai_endpoints, aiProtocol),
         baseUrl: row.ai_base_url || '',
         model: row.ai_model || '',
-        auth: row.ai_auth || 'x-api-key',
+        // 旧库可能残留 x-api-key / bearer / 空值；读取视图统一归一为 auto，
+        // 不要求回写数据库，none 保持不变。
+        auth: normalizeAiAuthMode(row.ai_auth),
         allowPrivate: Boolean(row.ai_allow_private),
         thinkingPolicy: row.ai_thinking_policy || 'auto',
         hasKey: Boolean(row.ai_key),
         /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
         pricing: {
+          mode: normalizeBillingMode(row.ai_billing_mode),
+          expression: typeof row.ai_billing_expression === 'string'
+            ? row.ai_billing_expression
+            : '',
+          ...(row.ai_billing_mode !== undefined &&
+          row.ai_billing_mode !== null &&
+          !['usage', 'per_request', 'expression'].includes(row.ai_billing_mode)
+            ? { modeUnknown: true }
+            : {}),
           input: Number(row.ai_price_input) || 0,
           output: Number(row.ai_price_output) || 0,
           cacheWrite: Number(row.ai_price_cache_write) || 0,
@@ -812,7 +838,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -848,9 +874,10 @@ export function insertResource(resource) {
          ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
          ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
+         ai_billing_mode, ai_billing_expression,
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     )
     .run(
       resource.slug,
@@ -871,7 +898,7 @@ export function insertResource(resource) {
       JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
       ai.baseUrl || '',
       ai.model || '',
-      ai.auth || '',
+      resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
       resource.aiKeyCipher || '',
       ai.allowPrivate ? 1 : 0,
       ai.thinkingPolicy || 'auto',
@@ -882,6 +909,8 @@ export function insertResource(resource) {
       Number(pricing.request) || 0,
       pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
       pricing.configured ? 1 : 0,
+      normalizeBillingMode(pricing.mode),
+      typeof pricing.expression === 'string' ? pricing.expression : '',
       resource.accessToken || null,
       resource.enabled ? 1 : 0,
       now,
@@ -916,6 +945,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       ai_allow_private = ?, ai_thinking_policy = ?,
       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
+      ai_billing_mode = ?, ai_billing_expression = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -936,7 +966,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
     ai.model || '',
-    ai.auth || '',
+    resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
     aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,
     ai.thinkingPolicy || 'auto',
@@ -947,6 +977,8 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
+    normalizeBillingMode(pricing.mode),
+    typeof pricing.expression === 'string' ? pricing.expression : '',
     resource.accessToken || null,
     resource.enabled ? 1 : 0,
     now,

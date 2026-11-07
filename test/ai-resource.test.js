@@ -8,7 +8,15 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-resource-test-
 process.env.DATA_DIR = dataDir;
 
 const { normalizeAiModelConfig, normalizeResourceInput } = await import('../src/resources.js');
-const { db, insertResource, migrateAiEndpoints } = await import('../src/db.js');
+const {
+  db,
+  findResourceById,
+  insertResource,
+  migrateAiEndpoints,
+  rowToResource,
+  updateResource,
+} = await import('../src/db.js');
+const { encryptSecret } = await import('../src/crypto.js');
 
 test.after(() => {
   try {
@@ -23,7 +31,7 @@ const baseAi = {
   protocol: 'anthropic',
   baseUrl: 'https://api.anthropic.com',
   model: 'claude-sonnet-5-5',
-  auth: 'x-api-key',
+  auth: 'auto',
   allowPrivate: false,
 };
 
@@ -65,11 +73,88 @@ test('未提供鉴权方式时默认 auto，由端点协议自动选择鉴权头
   });
   assert.deepEqual(result.errors, []);
   assert.equal(result.value.auth, 'auto');
+});
 
-  // 旧资源显式保存的 x-api-key / bearer 仍保留，作为覆盖值。
-  const legacy = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
-  assert.deepEqual(legacy.errors, []);
-  assert.equal(legacy.value.auth, 'x-api-key');
+test('保存鉴权方式收敛：旧值 / 空值 / 未知值静默归一为 auto，none 保持', () => {
+  for (const legacy of ['x-api-key', 'bearer', '', '   ', 'foo', 'None', 'NONE']) {
+    const result = normalizeAiModelConfig({ ...baseAi, auth: legacy, apiKey: 'sk-test' });
+    assert.deepEqual(result.errors, [], `auth=${JSON.stringify(legacy)} 不应报错`);
+    assert.equal(result.value.auth, 'auto', `auth=${JSON.stringify(legacy)} 应归一为 auto`);
+    assert.equal(
+      result.errors.some((message) => message.includes('未知的鉴权方式')),
+      false
+    );
+  }
+
+  const none = normalizeAiModelConfig({ ...baseAi, auth: ' none ', apiKey: 'sk-test' });
+  assert.deepEqual(none.errors, []);
+  assert.equal(none.value.auth, 'none');
+
+  const missing = normalizeAiModelConfig({ ...baseAi, auth: undefined, apiKey: 'sk-test' });
+  assert.deepEqual(missing.errors, []);
+  assert.equal(missing.value.auth, 'auto');
+});
+
+test('编辑未携带 auth 继承当前生效值，显式空值归一为 auto', () => {
+  const existingNone = { ...baseAi, auth: 'none', hasKey: false };
+  const keptNone = normalizeAiModelConfig({ ...baseAi, auth: undefined }, existingNone);
+  assert.deepEqual(keptNone.errors, []);
+  assert.equal(keptNone.value.auth, 'none');
+
+  // 显式空值归一为 auto；当前没有 Key 时仍需按原有规则补 Key。
+  const clearedNoKey = normalizeAiModelConfig({ ...baseAi, auth: '' }, existingNone);
+  assert.ok(clearedNoKey.errors.some((message) => message.includes('API Key')));
+
+  const clearedNone = normalizeAiModelConfig(
+    { ...baseAi, auth: '', apiKey: 'sk-after-clear' },
+    existingNone
+  );
+  assert.deepEqual(clearedNone.errors, []);
+  assert.equal(clearedNone.value.auth, 'auto');
+  assert.equal(clearedNone.value.apiKey, 'sk-after-clear');
+
+  // 旧对象里的历史值按当前生效值 auto 继承，不会原样写回。
+  const legacyExisting = { ...baseAi, auth: 'bearer', hasKey: true };
+  const inherited = normalizeAiModelConfig({ ...baseAi, auth: undefined }, legacyExisting);
+  assert.deepEqual(inherited.errors, []);
+  assert.equal(inherited.value.auth, 'auto');
+  assert.equal(inherited.value.apiKey, undefined);
+});
+
+test('鉴权方式归一不丢 Key，none 的 Key 语义保持不变', () => {
+  const existing = { ...baseAi, auth: 'bearer', hasKey: true };
+  const normalized = normalizeAiModelConfig({ ...baseAi, auth: 'x-api-key' }, existing);
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.value.auth, 'auto');
+  assert.equal(normalized.value.apiKey, undefined);
+  assert.equal(normalized.value.clearKey, false);
+
+  const noKey = normalizeAiModelConfig({
+    ...baseAi,
+    auth: 'bearer',
+  });
+  assert.ok(noKey.errors.some((message) => message.includes('API Key')));
+
+  const noneWithKey = normalizeAiModelConfig({
+    ...baseAi,
+    auth: 'none',
+    apiKey: 'sk-unused',
+  });
+  assert.deepEqual(noneWithKey.errors, []);
+  assert.ok(noneWithKey.warnings.some((message) => message.includes('不会被使用')));
+
+  const noneClear = normalizeAiModelConfig(
+    { ...baseAi, auth: 'none', clearKey: true },
+    { ...existing, auth: 'none' }
+  );
+  assert.deepEqual(noneClear.errors, []);
+  assert.equal(noneClear.value.clearKey, true);
+
+  const autoClear = normalizeAiModelConfig(
+    { ...baseAi, auth: 'auto', clearKey: true },
+    existing
+  );
+  assert.ok(autoClear.errors.some((message) => message.includes('上游不需要鉴权')));
 });
 
 test('更新 AI 模型时留空保留密钥，清除密钥必须先选择不需要鉴权', () => {
@@ -206,7 +291,7 @@ test('端点配置自动填默认路径与方法，并按端点推导协议', ()
   });
   assert.deepEqual(openaiOnly.errors, []);
   assert.equal(openaiOnly.value.protocol, 'openai');
-  assert.equal(openaiOnly.value.auth, 'bearer');
+  assert.equal(openaiOnly.value.auth, 'auto');
 });
 
 test('未提供端点时按旧 protocol 派生默认端点', () => {
@@ -225,6 +310,7 @@ test('未提供端点时按旧 protocol 派生默认端点', () => {
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
   assert.equal(openai.value.protocol, 'openai');
+  assert.equal(openai.value.auth, 'auto');
 });
 
 test('更新时未提供 endpoints 保留已保存的端点配置', () => {
@@ -472,4 +558,126 @@ test('归一化后的端点会随资源一起写入 value.ai', () => {
     { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
+});
+
+let aiAuthSeq = 0;
+function insertAiWithAuth(auth, overrides = {}) {
+  aiAuthSeq += 1;
+  return insertResource({
+    slug: `ai-auth-${aiAuthSeq}`,
+    name: `AI 鉴权 ${aiAuthSeq}`,
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    sourceInterval: 21600,
+    enabled: true,
+    aiKeyCipher: encryptSecret('sk-legacy-key'),
+    ai: {
+      protocol: 'anthropic',
+      endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+      baseUrl: 'https://api.example.com',
+      model: 'legacy-model',
+      auth,
+      allowPrivate: true,
+      thinkingPolicy: 'never',
+      pricing: {
+        input: 1,
+        output: 2,
+        cacheWrite: 0,
+        cacheRead: 0,
+        request: 0.5,
+        multiplier: 2,
+        configured: true,
+      },
+      ...overrides,
+    },
+  });
+}
+
+function rawAiAuth(id) {
+  return db.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(id).ai_auth;
+}
+
+test('保存时数据库只落 auto / none（旧值 / 空值 / 未知值静默归一）', () => {
+  for (const legacy of ['x-api-key', 'bearer', '', '   ', 'foo', 'None', 'NONE']) {
+    const resource = insertAiWithAuth(legacy);
+    assert.equal(rawAiAuth(resource.id), 'auto', `insert auth=${JSON.stringify(legacy)}`);
+    assert.equal(resource.ai.auth, 'auto', `返回 auth=${JSON.stringify(legacy)}`);
+  }
+
+  const none = insertAiWithAuth('none');
+  assert.equal(rawAiAuth(none.id), 'none');
+  assert.equal(none.ai.auth, 'none');
+
+  const updated = updateResource(none.id, {
+    ...none,
+    ai: { ...none.ai, auth: 'bearer' },
+  });
+  assert.equal(rawAiAuth(none.id), 'auto');
+  assert.equal(updated.ai.auth, 'auto');
+
+  // 非 AI 资源仍保持空字符串，不会被归一成 auto。
+  const raw = insertResource({
+    slug: 'plain-raw-auth',
+    name: '普通文件',
+    kind: 'raw',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: 'hello',
+    enabled: true,
+  });
+  assert.equal(rawAiAuth(raw.id), '');
+});
+
+test('读取归一：库中旧值 / 空值 / NULL / 未知值返回 auto，none 保持', () => {
+  const cases = [
+    ['x-api-key', 'auto'],
+    ['bearer', 'auto'],
+    ['', 'auto'],
+    ['foo', 'auto'],
+    ['None', 'auto'],
+    ['NONE', 'auto'],
+    ['auto', 'auto'],
+    ['none', 'none'],
+    [null, 'auto'],
+    [undefined, 'auto'],
+  ];
+  for (const [stored, expected] of cases) {
+    const resource = insertAiWithAuth('auto', { model: `model-${String(stored)}` });
+    if (stored === null) {
+      // 真实 schema 为 NOT NULL；用行对象模拟旧库 / 外部导入的 NULL。
+      const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(resource.id);
+      assert.equal(rowToResource({ ...row, ai_auth: null }).ai.auth, 'auto');
+    } else if (stored === undefined) {
+      const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(resource.id);
+      const { ai_auth: omitted, ...rest } = row;
+      assert.equal(rowToResource(rest).ai.auth, 'auto');
+    } else {
+      db.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run(stored, resource.id);
+      assert.equal(findResourceById(resource.id).ai.auth, expected, `stored=${stored}`);
+    }
+  }
+
+  // 读取归一不影响其他字段，也不回写数据库。
+  const resource = insertAiWithAuth('auto');
+  db.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', resource.id);
+  const read = findResourceById(resource.id);
+  assert.equal(read.ai.auth, 'auto');
+  assert.equal(read.ai.protocol, 'anthropic');
+  assert.equal(read.ai.baseUrl, 'https://api.example.com');
+  assert.equal(read.ai.model, 'legacy-model');
+  assert.equal(read.ai.allowPrivate, true);
+  assert.equal(read.ai.thinkingPolicy, 'never');
+  assert.equal(read.ai.hasKey, true);
+  assert.equal(read.ai.pricing.request, 0.5);
+  assert.equal(read.ai.pricing.multiplier, 2);
+  assert.deepEqual(read.ai.endpoints, [
+    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
+  assert.equal(rawAiAuth(resource.id), 'bearer', '读取归一不应回写数据库');
 });

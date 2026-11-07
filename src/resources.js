@@ -1,5 +1,6 @@
 import net from 'node:net';
 import {
+  AI_AUTH_MODES,
   AI_ENDPOINT_MAX,
   AI_ENDPOINT_METHODS,
   AI_ENDPOINT_TYPES,
@@ -7,10 +8,16 @@ import {
   aiEndpointProtocol,
   aiEndpointSemantic,
   defaultAiEndpoints,
+  normalizeAiAuthMode,
   normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
+import {
+  ExpressionError,
+  isValidBillingMode,
+  validateExpression,
+} from './ai-pricing.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
   LEGADO_BOOK_SOURCE_KIND,
@@ -101,6 +108,8 @@ function aiBillingFlag(raw, fallback) {
  * 归一化 AI 模型计费配置。
  * - 计费对象可放在 ai.pricing 下，也兼容平铺在 ai 上；
  * - 未提交整个计费对象时保留旧值（普通资源更新不会清空计费）；
+ * - mode / expression 未提交时保留旧值，显式空串清空表达式；
+ * - 非空表达式无论是否启用计费、无论当前模式都会做语法与安全校验；
  * - 空白价格按 0、空白倍率按 1；
  * - enabled / configured 是显式开关，不因填写价格自动开启。
  */
@@ -112,11 +121,14 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     'inputPrice', 'outputPrice', 'cacheWritePrice', 'cacheReadPrice',
     'requestPrice', 'request', 'multiplier',
     'input', 'output', 'cacheWrite', 'cacheRead', 'enabled', 'configured',
+    'mode', 'billingMode', 'expression', 'billingExpression',
   ];
   const hasFlat = flatKeys.some((key) => raw[key] !== undefined);
   const source = nested || (hasFlat ? raw : null);
 
   const fallback = {
+    mode: isValidBillingMode(existing.mode) ? existing.mode : 'usage',
+    expression: typeof existing.expression === 'string' ? existing.expression : '',
     input: Number(existing.input) || 0,
     output: Number(existing.output) || 0,
     cacheWrite: Number(existing.cacheWrite) || 0,
@@ -126,16 +138,74 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     configured: Boolean(existing.configured),
   };
 
-  if (!source) return { errors: [], value: fallback };
-  if (!validate) return { errors: [], value: fallback };
+  if (!source) return { errors: [], errorDetails: [], warnings: [], value: fallback };
+  if (!validate) return { errors: [], errorDetails: [], warnings: [], value: fallback };
 
   const errors = [];
+  const errorDetails = [];
+  const warnings = [];
   const pick = (keys, defaultValue) => {
     for (const key of keys) {
       if (source[key] !== undefined) return source[key];
     }
     return defaultValue;
   };
+  const addError = (message, field, extra = {}) => {
+    errors.push(message);
+    errorDetails.push({ field, message, ...extra });
+  };
+
+  const rawMode = pick(['mode', 'billingMode'], undefined);
+  let mode = fallback.mode;
+  if (rawMode !== undefined) {
+    const text = typeof rawMode === 'string' ? rawMode.trim() : '';
+    if (!isValidBillingMode(text)) {
+      addError(
+        '计费方式必须是 usage / per_request / expression 之一',
+        'ai.pricing.mode'
+      );
+    } else {
+      mode = text;
+    }
+  }
+
+  const rawExpression = pick(['expression', 'billingExpression'], undefined);
+  let expression = fallback.expression;
+  if (rawExpression !== undefined) {
+    if (rawExpression === null) {
+      expression = '';
+    } else if (typeof rawExpression !== 'string') {
+      addError('计费表达式必须是字符串', 'ai.pricing.expression');
+      expression = fallback.expression;
+    } else {
+      expression = rawExpression.trim();
+    }
+  }
+  if (Array.from(expression).length > 2000) {
+    addError('表达式不能超过 2,000 个字符', 'ai.pricing.expression', {
+      index: 2000,
+      length: 1,
+    });
+  } else if (expression) {
+    try {
+      // 保存校验会跑 2026–2028 固定样例向量；这些样例只用于确认表达式可求值，
+      // 不是本次配置实际使用的年份，样例产生的节假日缺失提示不能进入保存响应。
+      validateExpression(expression);
+    } catch (error) {
+      if (error instanceof ExpressionError) {
+        addError(error.message, 'ai.pricing.expression', {
+          index: error.index,
+          length: error.length,
+        });
+      } else {
+        addError(
+          `表达式校验失败：${error instanceof Error ? error.message : '未知错误'}`,
+          'ai.pricing.expression',
+          { index: 0, length: 1 }
+        );
+      }
+    }
+  }
   const fields = [
     ['input', ['inputPrice', 'input'], '输入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
@@ -144,7 +214,7 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     ['request', ['requestPrice', 'request'], '每次请求价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['multiplier', ['multiplier'], '倍率', AI_MULTIPLIER_MAX, AI_MULTIPLIER_MAX_DECIMALS],
   ];
-  const pricing = { ...fallback };
+  const pricing = { ...fallback, mode, expression };
   for (const [key, aliases, label, max, maxDecimals] of fields) {
     const rawValue = pick(aliases, undefined);
     if (rawValue === undefined) {
@@ -165,7 +235,13 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     pick(['enabled', 'configured'], undefined),
     fallback.configured
   );
-  return { errors, value: pricing };
+  if (pricing.mode === 'expression' && pricing.configured && !pricing.expression) {
+    addError(
+      '表达式计费模式启用后必须填写表达式',
+      'ai.pricing.expression'
+    );
+  }
+  return { errors, errorDetails, warnings, value: pricing };
 }
 
 /**
@@ -249,10 +325,11 @@ export const KIND_INFO = {
 
 export const AI_PROTOCOLS = ['anthropic', 'openai'];
 /*
- * auto：按端点协议自动选择鉴权头（Anthropic → x-api-key，OpenAI → Bearer），
- * 与新前端一致；x-api-key / bearer 保留给旧资源或特殊上游做显式覆盖。
+ * 可写入的鉴权方式只有 auto / none：auto 按端点协议自动选择鉴权头
+ * （Anthropic → x-api-key，OpenAI 系 → Bearer），none 不发送鉴权头。
+ * 常量定义在 ai-protocol，供读取、保存与版本层复用。
  */
-export const AI_AUTH_MODES = ['auto', 'x-api-key', 'bearer', 'none'];
+export { AI_AUTH_MODES };
 export const AI_MAX_KEY_LENGTH = 4096;
 /*
  * 每个 AI 模型资源的 thinking 注入策略：
@@ -479,14 +556,12 @@ export function normalizeAiModelConfig(
     errors.push('模型名称不能包含换行或控制字符');
   }
 
-  // 新资源默认按端点类型自动选择鉴权头；旧资源保存的 x-api-key / bearer
-  // 仍视为显式覆盖，避免升级时改变既有上游的行为。
-  const defaultAuth = 'auto';
-  let auth = String(raw.auth ?? existingAi?.auth ?? defaultAuth).trim();
-  if (!AI_AUTH_MODES.includes(auth)) {
-    errors.push('未知的鉴权方式');
-    auth = defaultAuth;
-  }
+  /*
+   * 可写入的鉴权方式收敛为 auto / none：旧值（x-api-key / bearer）、空值与
+   * 未知值静默归一为 auto，不再报错；编辑未携带 auth 时继承当前生效值
+   * （当前为 none 则保持 none）。
+   */
+  const auth = normalizeAiAuthMode(raw.auth, existingAi?.auth);
 
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
   if (!AI_THINKING_POLICIES.includes(thinkingPolicy)) {
@@ -500,6 +575,8 @@ export function normalizeAiModelConfig(
   // 测试连接只关心上游连接，计费输错不阻止测试；保存时才执行同样校验。
   const pricingResult = normalizeAiPricing(raw, existingAi, { validate: validatePricing });
   errors.push(...pricingResult.errors);
+  warnings.push(...pricingResult.warnings);
+  const errorDetails = [...(pricingResult.errorDetails || [])];
   const existingHasKey = Boolean(existingAi?.hasKey);
   const clearKey = Boolean(raw.clearKey);
   const submittedKey = String(raw.apiKey ?? '').trim();
@@ -540,6 +617,7 @@ export function normalizeAiModelConfig(
 
   return {
     errors,
+    errorDetails,
     warnings,
     value: {
       protocol,
@@ -559,6 +637,7 @@ export function normalizeAiModelConfig(
 /** 归一化并校验用户提交的资源字段；返回 { errors, warnings, value }。 */
 export function normalizeResourceInput(input, existing = null) {
   const errors = [];
+  const errorDetails = [];
   const warnings = [];
 
   const name = String(input.name ?? existing?.name ?? '').trim();
@@ -637,6 +716,7 @@ export function normalizeResourceInput(input, existing = null) {
       requireKey: !existing?.ai?.hasKey,
     });
     errors.push(...aiResult.errors);
+    errorDetails.push(...(aiResult.errorDetails || []));
     warnings.push(...aiResult.warnings);
     ai = aiResult.value;
   }
@@ -800,6 +880,7 @@ export function normalizeResourceInput(input, existing = null) {
 
   return {
     errors,
+    errorDetails,
     warnings,
     value: {
       slug,

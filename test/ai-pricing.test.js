@@ -75,9 +75,10 @@ function aiRow({
   outputTokens = 0,
   isStream = false,
   detailExtra = {},
+  createdAt,
 } = {}) {
   recordAccessLog({
-    createdAt: new Date(NOW - 60_000 - index * 1000).toISOString(),
+    createdAt: createdAt || new Date(NOW - 60_000 - index * 1000).toISOString(),
     kind: 'ai',
     targetType: 'ai',
     targetName: '',
@@ -121,6 +122,8 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
   });
   assert.deepEqual(defaults.errors, []);
   assert.deepEqual(defaults.value.ai.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 0,
     output: 0,
     cacheWrite: 0,
@@ -146,6 +149,8 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
   });
   assert.deepEqual(valid.errors, []);
   assert.deepEqual(valid.value.ai.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 2.5,
     output: 8,
     cacheWrite: 0,
@@ -184,6 +189,8 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
   assert.deepEqual(
     { ...disabled.value.pricing, configured: true },
     {
+      mode: 'usage',
+      expression: '',
       input: 3,
       output: 4,
       cacheWrite: 5,
@@ -206,6 +213,8 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
   );
   assert.deepEqual(blank.errors, []);
   assert.deepEqual(blank.value.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 0,
     output: 0,
     cacheWrite: 0,
@@ -349,6 +358,8 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
   });
   const read = findResourceById(created.id);
   assert.deepEqual(read.ai.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 1.25,
     output: 2.5,
     cacheWrite: 0.125,
@@ -398,6 +409,8 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
   assert.deepEqual(changed.errors, []);
   const changedRow = updateResource(created.id, changed.value);
   assert.deepEqual(changedRow.ai.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 10,
     output: 20,
     cacheWrite: 30,
@@ -431,6 +444,8 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
   );
   const legacy = findResourceById(legacyId);
   assert.deepEqual(legacy.ai.pricing, {
+    mode: 'usage',
+    expression: '',
     input: 0,
     output: 0,
     cacheWrite: 0,
@@ -513,14 +528,16 @@ test('按渠道与模型回算预估费用：四项价格、倍率、缓存、co
   assert.equal(rowA.inputTokens, 1_100_000);
   assert.equal(rowA.outputTokens, 550_000);
   assert.equal(rowA.pricingConfigured, true);
-  near(rowA.estimatedCost, 4.26 + 0.4);
+  // OpenAI/chat 路径：首条 input 1,000,000 含缓存读 300,000，计费输入按 700,000；
+  // 加上第二条 100,000 = 800,000。token 费 = 0.8 + 1.1 + 0.1 + 0.03 = 2.03，×2 = 4.06。
+  near(rowA.estimatedCost, 4.06);
   assert.equal(rowB.pricingConfigured, false);
   assert.equal(rowB.estimatedCost, null);
   assert.equal(rowB.billableRequests, 1);
   assert.equal(rowC.pricingConfigured, true);
   assert.equal(rowC.estimatedCost, 0);
   assert.equal(rowC.billableRequests, 1);
-  near(ai.estimatedCost, 4.66);
+  near(ai.estimatedCost, 4.06);
 
   assert.equal(ai.unattributedRequests, 1);
   assert.ok(!ai.channels.some((item) => item.channelKey === ''));
@@ -536,8 +553,8 @@ test('按渠道与模型回算预估费用：四项价格、倍率、缓存、co
   db.prepare('UPDATE resources SET ai_price_input = 2 WHERE id = ?').run(a.id);
   const repriced = statsNow();
   const repricedA = repriced.ai.channels.find((item) => item.channel === 'A 渠道');
-  near(repricedA.estimatedCost, 6.26 + 0.6);
-  near(repriced.ai.estimatedCost, 6.86);
+  near(repricedA.estimatedCost, 5.66);
+  near(repriced.ai.estimatedCost, 5.66);
 });
 
 test('仅按请求计费：只计成功推理 POST，排除失败/499/0/流式中断/count_tokens/模型查询', () => {
@@ -767,6 +784,399 @@ test('总预估费用汇总全部已配置分组，不受前端 12 行展示截�
   assert.equal(ai.channels.length, 14);
   for (const row of ai.channels) near(row.estimatedCost, 0.01);
   near(ai.estimatedCost, 0.14);
+});
+
+test('计费方式与表达式：默认值、枚举校验、空表达式、未提交保留', () => {
+  reset();
+
+  const create = (pricing) =>
+    normalizeResourceInput(resourceInput('mode-normalize', pricing));
+  const expressionMode = create({ enabled: true, mode: 'expression', expression: ' p * 2 ' });
+  assert.deepEqual(expressionMode.errors, []);
+  assert.equal(expressionMode.value.ai.pricing.mode, 'expression');
+  assert.equal(expressionMode.value.ai.pricing.expression, 'p * 2', '表达式 trim 后保存');
+  assert.equal(expressionMode.value.ai.pricing.configured, true);
+
+  const invalidMode = create({ mode: 'foo' });
+  assert.ok(invalidMode.errors.some((message) => message.includes('usage / per_request / expression')));
+  const invalidModeDetail = invalidMode.errorDetails.find(
+    (item) => item.field === 'ai.pricing.mode'
+  );
+  assert.ok(invalidModeDetail, '非法 mode 必须带字段名');
+
+  const emptyEnabled = create({ enabled: true, mode: 'expression', expression: '   ' });
+  assert.ok(emptyEnabled.errors.some((message) => message.includes('必须填写表达式')));
+  assert.equal(
+    emptyEnabled.errorDetails.find((item) => item.field === 'ai.pricing.expression')?.field,
+    'ai.pricing.expression'
+  );
+
+  const emptyDisabled = create({ enabled: false, mode: 'expression', expression: '' });
+  assert.deepEqual(emptyDisabled.errors, []);
+  assert.equal(emptyDisabled.value.ai.pricing.mode, 'expression');
+  assert.equal(emptyDisabled.value.ai.pricing.expression, '');
+
+  const badDraft = create({
+    enabled: false,
+    mode: 'usage',
+    expression: 'p.toString()',
+  });
+  assert.ok(
+    badDraft.errors.some((message) => message.includes('属性访问')),
+    '非表达式模式、未启用计费时，非空坏表达式也必须校验'
+  );
+
+  const base = expressionMode.value;
+  const kept = normalizeResourceInput(
+    {
+      name: 'mode-normalize',
+      slug: 'mode-normalize',
+      kind: 'ai_model',
+      ai: { model: 'next-model' },
+    },
+    base
+  );
+  assert.deepEqual(kept.errors, []);
+  assert.equal(kept.value.ai.pricing.mode, 'expression', '未提交 mode 时保留');
+  assert.equal(kept.value.ai.pricing.expression, 'p * 2', '未提交 expression 时保留');
+
+  // configured=true + expression 模式不允许清空表达式。
+  const clearedEnabled = normalizeResourceInput(
+    {
+      name: 'mode-normalize',
+      slug: 'mode-normalize',
+      kind: 'ai_model',
+      ai: { pricing: { expression: '' } },
+    },
+    base
+  );
+  assert.ok(
+    clearedEnabled.errors.some((message) => message.includes('必须填写表达式')),
+    '启用表达式计费时显式清空应报错'
+  );
+
+  // 关闭计费后允许清空表达式草稿，mode 仍保留。
+  const disabledBase = normalizeResourceInput(
+    {
+      name: 'mode-normalize',
+      slug: 'mode-normalize',
+      kind: 'ai_model',
+      ai: { pricing: { enabled: false } },
+    },
+    base
+  ).value;
+  const cleared = normalizeResourceInput(
+    {
+      name: 'mode-normalize',
+      slug: 'mode-normalize',
+      kind: 'ai_model',
+      ai: { pricing: { expression: '' } },
+    },
+    disabledBase
+  );
+  assert.deepEqual(cleared.errors, []);
+  assert.equal(cleared.value.ai.pricing.expression, '', '显式空串清空表达式');
+  assert.equal(cleared.value.ai.pricing.mode, 'expression', '清空表达式不改变 mode');
+});
+
+test('按次模式：只按计费请求数 × 每次价，不乘倍率、不叠加 token 价', () => {
+  reset();
+  const resource = createAiResource('mode-per-request', '按次渠道', {
+    enabled: true,
+    mode: 'per_request',
+    inputPrice: '100',
+    outputPrice: '100',
+    cacheWritePrice: '100',
+    cacheReadPrice: '100',
+    requestPrice: '0.5',
+    multiplier: '2',
+  });
+  for (let index = 0; index < 4; index += 1) {
+    aiRow({ index, resourceId: resource.id, path: '/cc/agg/v1/messages', inputTokens: 1_000_000 });
+  }
+  aiRow({ index: 4, resourceId: resource.id, status: 500 });
+  aiRow({ index: 5, resourceId: resource.id, path: '/cc/agg/v1/messages/count_tokens' });
+
+  const ai = statsNow().ai;
+  const row = ai.channels.find((item) => item.channel === '按次渠道');
+  assert.equal(row.billingMode, 'per_request');
+  assert.equal(row.billableRequests, 4);
+  assert.equal(row.estimatedCost, 2, '4 × 0.5，不乘倍率 2、不看 token 价');
+  assert.equal(row.costStatus, 'configured');
+  assert.equal(row.costPartial, false);
+  assert.equal(row.costEvaluatedRequests, 4);
+});
+
+test('表达式模式：逐请求求和，不叠加 token/请求/倍率；缺失 usage 仍按 fixed 收费', () => {
+  reset();
+  const resource = createAiResource('mode-expression', '表达式渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: 'fixed(0.01)',
+    inputPrice: '100',
+    outputPrice: '100',
+    cacheWritePrice: '100',
+    cacheReadPrice: '100',
+    requestPrice: '50',
+    multiplier: '3',
+  });
+  aiRow({ index: 0, resourceId: resource.id, inputTokens: 2_000_000, outputTokens: 2_000_000 });
+  aiRow({ index: 1, resourceId: resource.id });
+  aiRow({ index: 2, resourceId: resource.id, status: 500 });
+  aiRow({ index: 3, resourceId: resource.id, path: '/cc/agg/v1/messages/count_tokens' });
+
+  const ai = statsNow().ai;
+  const row = ai.channels.find((item) => item.channel === '表达式渠道');
+  assert.equal(row.billingMode, 'expression');
+  assert.equal(row.billableRequests, 2);
+  assert.equal(row.costStatus, 'configured');
+  near(row.estimatedCost, 0.02, 1e-12);
+  assert.equal(row.costEvaluatedRequests, 2);
+  assert.equal(row.costTotalRequests, 2);
+  assert.equal(row.expressionErrorRequests, 0);
+  near(ai.estimatedCost, 0.02, 1e-12);
+});
+
+test('表达式模式按请求时间与用量求值：DeepSeek 峰谷、tier、缓存变量', () => {
+  reset();
+  const peak = [
+    'weekday >= 1 && weekday <= 5 && !holiday',
+    '? ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18))',
+    '? tier("peak", p * 2 + c * 8 + cr * 0.04)',
+    ': tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
+    ': tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
+  ].join(' ');
+  const resource = createAiResource('mode-peak', '峰谷渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: peak,
+    multiplier: '99',
+  });
+  // 2026-11-05 是周四：UTC 01:00 = 北京 09:00 高峰；UTC 04:00 = 北京 12:00 闲时。
+  const usage = { cache: { creation_tokens: 0, read_tokens: 200 } };
+  aiRow({
+    index: 0,
+    resourceId: resource.id,
+    path: '/cc/agg/v1/messages',
+    inputTokens: 1000,
+    outputTokens: 500,
+    detailExtra: usage,
+    createdAt: '2026-11-05T01:00:00.000Z',
+  });
+  aiRow({
+    index: 1,
+    resourceId: resource.id,
+    path: '/cc/agg/v1/messages',
+    inputTokens: 1000,
+    outputTokens: 500,
+    detailExtra: usage,
+    createdAt: '2026-11-05T04:00:00.000Z',
+  });
+
+  const row = statsNow().ai.channels.find((item) => item.channel === '峰谷渠道');
+  assert.equal(row.billingMode, 'expression');
+  // 高峰 0.006008 + 闲时 0.003004，倍率 99 不参与。
+  near(row.estimatedCost, 0.009012, 1e-12);
+  assert.equal(row.costStatus, 'configured');
+});
+
+test('表达式运行期失败：失败条不计费、部分估算/全部失败/空表达式降级', () => {
+  reset();
+  const partial = createAiResource('mode-partial', '部分失败渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: 'c == 0.000001 ? fixed(0.01) / 0 : fixed(0.02)',
+  });
+  // 保存样例没有 c=0.000001 的用量，因此能保存；真实 1 output token 请求运行期除零。
+  aiRow({ index: 0, resourceId: partial.id, outputTokens: 1 });
+  aiRow({ index: 1, resourceId: partial.id, outputTokens: 500 });
+
+  let ai = statsNow().ai;
+  let row = ai.channels.find((item) => item.channel === '部分失败渠道');
+  assert.equal(row.costStatus, 'partial');
+  assert.equal(row.costPartial, true);
+  near(row.estimatedCost, 0.02, 1e-12);
+  assert.equal(row.costEvaluatedRequests, 2);
+  assert.equal(row.costTotalRequests, 2);
+  assert.equal(row.expressionErrorRequests, 1);
+  assert.match(row.costMessage, /部分估算/);
+  assert.equal(ai.costStatus, 'partial');
+  assert.equal(ai.costPartial, true);
+
+  reset();
+  const failed = createAiResource('mode-failed', '全部失败渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: 'c == 0.000001 ? fixed(0.01) / 0 : fixed(0.02)',
+  });
+  aiRow({ index: 0, resourceId: failed.id, outputTokens: 1 });
+  aiRow({ index: 1, resourceId: failed.id, outputTokens: 1 });
+  ai = statsNow().ai;
+  row = ai.channels.find((item) => item.channel === '全部失败渠道');
+  assert.equal(row.costStatus, 'error');
+  assert.equal(row.estimatedCost, null);
+  assert.equal(row.expressionErrorRequests, 2);
+  assert.equal(ai.costStatus, 'error');
+  assert.equal(ai.estimatedCost, null);
+  assert.ok(ai.costPartial);
+
+  // DB 中表达式损坏（空）但 configured=true：全部失败，不 500、不回退按量。
+  db.prepare(
+    "UPDATE resources SET ai_billing_mode = 'expression', ai_billing_expression = '', ai_pricing_configured = 1 WHERE id = ?"
+  ).run(failed.id);
+  ai = statsNow().ai;
+  row = ai.channels.find((item) => item.channel === '全部失败渠道');
+  assert.equal(row.costStatus, 'error');
+  assert.equal(row.estimatedCost, null);
+  assert.match(row.costMessage, /表达式为空\/无效/);
+});
+
+test('表达式求值条数上限：已求值部分保留并标部分估算', () => {
+  reset();
+  const resource = createAiResource('mode-limit', '限额渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: 'fixed(0.01)',
+  });
+  for (let index = 0; index < 3; index += 1) {
+    aiRow({ index, resourceId: resource.id, outputTokens: 100 });
+  }
+  const previous = process.env.AI_EXPRESSION_MAX_REQUESTS;
+  process.env.AI_EXPRESSION_MAX_REQUESTS = '2';
+  try {
+    const ai = statsNow().ai;
+    const row = ai.channels.find((item) => item.channel === '限额渠道');
+    assert.equal(row.costStatus, 'partial');
+    assert.equal(row.costEvaluatedRequests, 2);
+    assert.equal(row.costTotalRequests, 3);
+    near(row.estimatedCost, 0.02, 1e-12);
+    assert.equal(row.costPartial, true);
+  } finally {
+    if (previous === undefined) delete process.env.AI_EXPRESSION_MAX_REQUESTS;
+    else process.env.AI_EXPRESSION_MAX_REQUESTS = previous;
+  }
+});
+
+test('未知年份：表达式 normal 降级、费用照算，并汇总缺失年份', () => {
+  reset();
+  const resource = createAiResource('mode-missing-year', '缺失年份渠道', {
+    enabled: true,
+    mode: 'expression',
+    expression: 'workday ? fixed(0.01) : fixed(0.02)',
+  });
+  aiRow({
+    index: 0,
+    resourceId: resource.id,
+    path: '/cc/agg/v1/messages',
+    createdAt: '2028-01-03T02:00:00.000Z',
+  });
+  flushAccessLogs();
+  const stats = getTrafficStats({
+    range: '24h',
+    now: Date.parse('2028-01-03T12:00:00.000Z'),
+    tzMinutes: 0,
+  });
+  const row = stats.ai.channels.find((item) => item.channel === '缺失年份渠道');
+  assert.equal(row.costStatus, 'configured');
+  near(row.estimatedCost, 0.01, 1e-12);
+  assert.deepEqual(row.missingYears, [2028]);
+  assert.deepEqual(stats.ai.holidayDataMissingYears, [2028]);
+});
+
+test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次；Anthropic 不扣减', () => {
+  reset();
+  const openai = createAiResource('cache-openai', 'OpenAI 缓存渠道', {
+    enabled: true,
+    inputPrice: '3',
+    outputPrice: '15',
+    cacheWritePrice: '3.75',
+    cacheReadPrice: '0.3',
+    requestPrice: '0.01',
+    multiplier: '1.2',
+  });
+  aiRow({
+    index: 0,
+    resourceId: openai.id,
+    path: '/cc/agg/v1/chat/completions',
+    inputTokens: 1_200_000,
+    outputTokens: 500_000,
+    detailExtra: {
+      protocol: 'openai',
+      cache: { creation_tokens: 100_000, read_tokens: 200_000 },
+    },
+  });
+  const openaiAi = statsNow().ai;
+  const openaiRow = openaiAi.channels.find((item) => item.channel === 'OpenAI 缓存渠道');
+  assert.equal(openaiRow.billableInputTokens, 1_000_000);
+  assert.equal(openaiRow.cacheReadTokens, 200_000);
+  assert.equal(openaiRow.cacheWriteTokens, 100_000);
+  // (1M×3 + 500k×15 + 200k×0.3 + 100k×3.75)/1e6 + 0.01 = 10.945；×1.2 = 13.134。
+  near(openaiRow.estimatedCost, 13.134, 1e-9);
+  assert.equal(openaiAi.tokens.input, 1_200_000, '原始输入仍保留');
+  assert.equal(openaiAi.tokens.billableInput, 1_000_000);
+
+  reset();
+  const anthropic = createAiResource('cache-anthropic', 'Anthropic 缓存渠道', {
+    enabled: true,
+    inputPrice: '3',
+    outputPrice: '15',
+    cacheWritePrice: '3.75',
+    cacheReadPrice: '0.3',
+    requestPrice: '0.01',
+    multiplier: '1.2',
+  });
+  aiRow({
+    index: 0,
+    resourceId: anthropic.id,
+    path: '/cc/agg/v1/messages',
+    inputTokens: 1_200_000,
+    outputTokens: 500_000,
+    detailExtra: {
+      protocol: 'anthropic',
+      cache: { creation_tokens: 100_000, read_tokens: 200_000 },
+    },
+  });
+  const anthropicRow = statsNow().ai.channels.find(
+    (item) => item.channel === 'Anthropic 缓存渠道'
+  );
+  assert.equal(anthropicRow.billableInputTokens, 1_200_000, 'Anthropic 不扣缓存');
+  // (1.2M×3 + 500k×15 + 200k×0.3 + 100k×3.75)/1e6 + 0.01 = 11.545；×1.2 = 13.854。
+  near(anthropicRow.estimatedCost, 13.854, 1e-9);
+
+  reset();
+  const overflow = createAiResource('cache-overflow', '缓存超输入', {
+    enabled: true,
+    inputPrice: '1000000',
+    cacheReadPrice: '1000000',
+  });
+  aiRow({
+    index: 0,
+    resourceId: overflow.id,
+    path: '/cc/agg/v1/responses',
+    inputTokens: 100,
+    detailExtra: { cache: { read_tokens: 200 } },
+  });
+  const overflowRow = statsNow().ai.channels.find((item) => item.channel === '缓存超输入');
+  assert.equal(overflowRow.billableInputTokens, 0, '缓存读 > 输入时未命中输入按 0');
+  // 200 缓存读取 tokens × ¥1,000,000 / 百万 = ¥200；未命中输入 0。
+  near(overflowRow.estimatedCost, 200, 1e-12, '缓存读取仍按上报值计一次');
+});
+
+test('未知计费方式读取按 usage 并标记 modeUnknown', () => {
+  reset();
+  const resource = createAiResource('mode-unknown', '未知模式渠道', {
+    enabled: true,
+    inputPrice: '1',
+  });
+  db.prepare("UPDATE resources SET ai_billing_mode = 'foo' WHERE id = ?").run(resource.id);
+  const read = findResourceById(resource.id);
+  assert.equal(read.ai.pricing.mode, 'usage');
+  assert.equal(read.ai.pricing.modeUnknown, true);
+
+  aiRow({ index: 0, resourceId: resource.id, inputTokens: 1_000_000 });
+  const row = statsNow().ai.channels.find((item) => item.channel === '未知模式渠道');
+  assert.equal(row.billingMode, 'usage');
+  near(row.estimatedCost, 1);
 });
 
 test('公开模型列表与网关信息不包含计费字段', async () => {

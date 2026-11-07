@@ -605,7 +605,13 @@ test('历史行（无 AI 指标）返回默认值，列表与统计不报错', (
 
   const stats = getTrafficStats({ range: '24h', now });
   assert.equal(stats.ai.requests, 1);
-  assert.deepEqual(stats.ai.tokens, { input: 0, output: 0 });
+  assert.deepEqual(stats.ai.tokens, {
+    input: 0,
+    output: 0,
+    billableInput: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  });
   assert.equal(stats.ai.avgFirstByteMs, 0);
 });
 
@@ -692,7 +698,13 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   assert.equal(ai.errors, 1);
   // count_tokens 行（input 300/output 0）不计入 tokens 口径：免费高频请求并入
   // 会虚增总量（1.13.0 协议审查 minor-2）；requests/countRequests 照常计数。
-  assert.deepEqual(ai.tokens, { input: 1500, output: 300 });
+  assert.deepEqual(ai.tokens, {
+    input: 1500,
+    output: 300,
+    billableInput: 1500,
+    cacheRead: 0,
+    cacheWrite: 0,
+  });
   assert.equal(ai.streamRequests, 1);
   assert.ok(Math.abs(ai.streamRatio - 1 / 3) < 1e-9);
   // first_byte_ms=0（未采集）不进平均值：(500+700)/2=600。

@@ -29,6 +29,14 @@ const FIELD_LABELS = {
   thinkingPolicy: 'thinking 策略',
   allowPrivate: '允许局域网',
   pricing: '计费',
+  'ai.pricing.mode': '计费方式',
+  'ai.pricing.expression': '计费表达式',
+};
+
+const BILLING_MODE_LABELS = {
+  usage: '按量',
+  per_request: '按次',
+  expression: '表达式',
 };
 
 const KIND_LABELS = {
@@ -156,10 +164,29 @@ function aiFlagsBadges(item) {
   return badges.join('');
 }
 
-function formatFieldValue(value) {
+function formatFieldValue(value, key = '') {
   if (value === null || value === undefined || value === '') return '—';
+  if (key === 'ai.pricing.mode') return h(BILLING_MODE_LABELS[value] || value);
   if (typeof value === 'object') return h(JSON.stringify(value, null, 2));
-  return h(String(value));
+  const text = String(value);
+  if (key === 'ai.pricing.expression') {
+    const chars = Array.from(text).length;
+    const pre = `<pre class="version-field-code">${h(text)}</pre>`;
+    if (chars > 600 || text.split('\n').length > 12) {
+      return `<details class="version-field-details"><summary>展开完整表达式（${chars} 字符）</summary>${pre}</details>`;
+    }
+    return pre;
+  }
+  return h(text);
+}
+
+function fieldNameHtml(field) {
+  const label = field.label || FIELD_LABELS[field.key] || field.key;
+  if (field.key === 'ai.pricing.expression') {
+    const chars = Array.from(String(field.newValue || '')).length;
+    return `${h(label)}${chars ? `<span class="version-field-count">（${chars} 字符）</span>` : ''}`;
+  }
+  return h(label);
 }
 
 function selectorLabel(item) {
@@ -875,15 +902,15 @@ export function openVersionHistory({
           ${fields
             .map(
               (field) => `
-              <div class="version-field-row">
-                <div class="version-field-name">${h(field.label || FIELD_LABELS[field.key] || field.key)}</div>
+              <div class="version-field-row${field.key === 'ai.pricing.expression' ? ' version-field-row-code' : ''}">
+                <div class="version-field-name">${fieldNameHtml(field)}</div>
                 <div class="version-field-cell">
                   <span class="version-field-label">旧值</span>
-                  <pre class="version-field-old">${formatFieldValue(field.oldValue)}</pre>
+                  <div class="version-field-old">${formatFieldValue(field.oldValue, field.key)}</div>
                 </div>
                 <div class="version-field-cell">
                   <span class="version-field-label">新值</span>
-                  <pre class="version-field-new">${formatFieldValue(field.newValue)}</pre>
+                  <div class="version-field-new">${formatFieldValue(field.newValue, field.key)}</div>
                 </div>
               </div>`
             )

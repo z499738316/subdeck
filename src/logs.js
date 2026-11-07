@@ -1,6 +1,13 @@
 import { db } from './db.js';
 import { resolveClientIp } from './client-ip.js';
 import { readLogRetentionDays } from './settings.js';
+import {
+  usageModeCost,
+  perRequestModeCost,
+  parseExpression,
+  evaluateRequestExpression,
+} from './ai-pricing.js';
+import { loadHolidayCalendar } from './ai-holidays.js';
 
 /*
  * 访问日志 / 操作日志 / 流量统计。
@@ -440,20 +447,259 @@ const AI_FAIL_EXPR = `(status >= 500 OR status = 429
  * - access_logs 不新增列，aiTotals 与 aiChannels 复用这一条表达式，避免口径漂移。
  * detail 为 TEXT NOT NULL DEFAULT '{}'，json_valid 守卫历史脏值。
  */
+const AI_BILLABLE_REQUEST_CONDITION = `(
+  method = 'POST'
+  AND status >= 200 AND status < 300
+  AND (
+       path LIKE '%/v1/messages'
+    OR path LIKE '%/v1/chat/completions'
+    OR path LIKE '%/v1/responses'
+    OR path LIKE '%/v1/responses/compact'
+  )
+  AND path NOT LIKE '%/count\\_tokens' ESCAPE '\\'
+  AND COALESCE(CASE WHEN json_valid(detail)
+                    THEN json_extract(detail, '$.stream_error') END, 0) = 0
+)`;
+
 const AI_BILLABLE_REQUESTS_EXPR = `COALESCE(SUM(CASE
-  WHEN method = 'POST'
-   AND status >= 200 AND status < 300
-   AND (
-        path LIKE '%/v1/messages'
-     OR path LIKE '%/v1/chat/completions'
-     OR path LIKE '%/v1/responses'
-     OR path LIKE '%/v1/responses/compact'
-   )
-   AND path NOT LIKE '%/count\\_tokens' ESCAPE '\\'
-   AND COALESCE(CASE WHEN json_valid(detail)
-                     THEN json_extract(detail, '$.stream_error') END, 0) = 0
-  THEN 1 ELSE 0
-END), 0)`;
+  WHEN ${AI_BILLABLE_REQUEST_CONDITION} THEN 1 ELSE 0 END), 0)`;
+
+/* count_tokens 是免费计数接口，token 口径与 1.13 保持一致，不并入消耗。 */
+const AI_TOKEN_ROW_CONDITION = `path NOT LIKE '%/count\\_tokens' ESCAPE '\\'`;
+
+/* 协议判定：detail.protocol 优先，其次按路径推断，最后按 Anthropic 不扣减。 */
+const AI_ROW_PROTOCOL_EXPR = `CASE
+  WHEN json_valid(detail)
+   AND LOWER(COALESCE(json_extract(detail, '$.protocol'), '')) IN ('openai', 'anthropic')
+    THEN LOWER(json_extract(detail, '$.protocol'))
+  WHEN path LIKE '%/v1/chat/completions' OR path LIKE '%/v1/responses%'
+    THEN 'openai'
+  ELSE 'anthropic'
+END`;
+const AI_ROW_CACHE_READ_EXPR = `CASE
+  WHEN json_valid(detail)
+    THEN COALESCE(CAST(json_extract(detail, '$.cache.read_tokens') AS INTEGER), 0)
+  ELSE 0
+END`;
+const AI_ROW_CACHE_WRITE_EXPR = `CASE
+  WHEN json_valid(detail)
+    THEN COALESCE(CAST(json_extract(detail, '$.cache.creation_tokens') AS INTEGER), 0)
+  ELSE 0
+END`;
+/*
+ * OpenAI / Responses 的 input_tokens 包含缓存命中；计费输入要扣除缓存读取，
+ * 避免缓存部分既算输入又算缓存读。Anthropic 的 input_tokens 本身不含缓存，
+ * 保持原值。缓存读取 > 输入时按 0 处理，不做二次推断。
+ */
+const AI_ROW_BILLABLE_INPUT_EXPR = `CASE
+  WHEN ${AI_ROW_PROTOCOL_EXPR} = 'openai'
+    THEN MAX(0, input_tokens - (${AI_ROW_CACHE_READ_EXPR}))
+  ELSE input_tokens
+END`;
+
+function envPositiveInt(name, fallback, max = 10_000_000) {
+  const value = Number(process.env[name]);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(Math.floor(value), max);
+}
+
+function parseDetailJson(detail) {
+  if (!detail) return {};
+  try {
+    const parsed = JSON.parse(detail);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function detailCacheTokens(detail) {
+  const cache = detail?.cache && typeof detail.cache === 'object' ? detail.cache : {};
+  return {
+    read: Math.max(0, Number(cache.read_tokens) || 0),
+    write: Math.max(0, Number(cache.creation_tokens) || 0),
+  };
+}
+
+function envPositiveIntAny(names, fallback, max = 10_000_000) {
+  for (const name of names) {
+    const value = Number(process.env[name]);
+    if (Number.isFinite(value) && value > 0) return Math.min(Math.floor(value), max);
+  }
+  return fallback;
+}
+
+const EXPRESSION_MAX_ROWS_ENV = [
+  'AI_EXPRESSION_MAX_REQUESTS',
+  'AI_STATS_EXPRESSION_MAX_ROWS',
+  'AI_BILLING_EXPRESSION_MAX_REQUESTS',
+];
+const EXPRESSION_TIME_BUDGET_ENV = [
+  'AI_EXPRESSION_TIME_BUDGET_MS',
+  'AI_STATS_EXPRESSION_TIME_BUDGET_MS',
+  'AI_BILLING_EXPRESSION_TIME_BUDGET_MS',
+];
+
+function emptyCostFields(status, estimatedCost) {
+  return {
+    costStatus: status,
+    estimatedCost,
+    costEvaluatedRequests: 0,
+    expressionErrorRequests: 0,
+    costPartial: status === 'partial' || status === 'error',
+  };
+}
+
+/*
+ * 表达式渠道逐请求求值。只处理 1.27 定义的计费请求，按 created_at 倒序取
+ * 最近 N 条；行数或时间预算到限后保留已求值部分，标 partial，不阻断统计。
+ * 失败请求不计费（不回退按量），全部失败时 estimatedCost=null。
+ */
+function expressionChannelCost({ pricing, group, since, calendar, deadline, maxRows }) {
+  const total = Math.max(0, Number(group.billableRequests) || 0);
+  if (!total) {
+    return {
+      ...emptyCostFields('configured', 0),
+      costTotalRequests: 0,
+      statusReason: '',
+    };
+  }
+  let ast;
+  try {
+    if (!String(pricing.expression || '').trim()) throw new Error('表达式为空');
+    ast = parseExpression(pricing.expression);
+  } catch {
+    return {
+      ...emptyCostFields('error', null),
+      costEvaluatedRequests: 0,
+      costTotalRequests: total,
+      expressionErrorRequests: total,
+      statusReason: '表达式为空/无效，请检查',
+    };
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT created_at, input_tokens, output_tokens, path, detail
+         FROM access_logs
+        WHERE created_at >= ? AND kind = 'ai' AND model = ?
+          AND ${AI_BILLABLE_REQUEST_CONDITION}
+          AND (
+                (json_valid(detail)
+                 AND CAST(json_extract(detail, '$.resource_id') AS INTEGER) = ?)
+             OR (json_valid(detail)
+                 AND json_extract(detail, '$.resource_slug') = ?)
+          )
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?`
+    )
+    .all(since, group.model || '', Number(group.resourceId), pricing.slug || '', maxRows);
+
+  let sum = 0;
+  let success = 0;
+  let errors = 0;
+  let processed = 0;
+  let budgetHit = false;
+  const missingYears = new Set();
+  for (const row of rows) {
+    if (Date.now() > deadline) {
+      budgetHit = true;
+      break;
+    }
+    processed += 1;
+    const detail = parseDetailJson(row.detail);
+    const cache = detailCacheTokens(detail);
+    const result = evaluateRequestExpression(
+      ast,
+      {
+        input: Number(row.input_tokens) || 0,
+        output: Number(row.output_tokens) || 0,
+        cacheRead: cache.read,
+        cacheWrite: cache.write,
+        protocol: typeof detail.protocol === 'string' ? detail.protocol : '',
+        path: row.path || '',
+      },
+      row.created_at,
+      calendar
+    );
+    if (result.ok) {
+      success += 1;
+      sum += result.cost;
+      if (result.missingYear) missingYears.add(result.missingYear);
+    } else {
+      errors += 1;
+      if (result.missingYear) missingYears.add(result.missingYear);
+    }
+  }
+  const truncated = processed < total || rows.length < total || budgetHit;
+  let costStatus = 'configured';
+  let estimatedCost = sum;
+  if (success === 0 && errors > 0) {
+    costStatus = 'error';
+    estimatedCost = null;
+  } else if (errors > 0 || truncated) {
+    costStatus = 'partial';
+  }
+  return {
+    costStatus,
+    estimatedCost,
+    costEvaluatedRequests: processed,
+    costTotalRequests: total,
+    expressionErrorRequests: errors,
+    costPartial: costStatus === 'partial' || costStatus === 'error',
+    missingYears: [...missingYears],
+    statusReason:
+      costStatus === 'error'
+        ? '全部请求求值失败，未计入总计'
+        : costStatus === 'partial'
+          ? '部分估算，实际费用可能更高'
+          : '',
+  };
+}
+
+function channelCostFields({ pricing, group, since, calendar, deadline, maxRows }) {
+  const pricingConfigured = Boolean(pricing?.configured);
+  if (!pricingConfigured) {
+    return {
+      ...emptyCostFields('unconfigured', null),
+      costTotalRequests: Math.max(0, Number(group.billableRequests) || 0),
+    };
+  }
+  if (pricing.mode === 'per_request') {
+    return {
+      costStatus: 'configured',
+      estimatedCost: perRequestModeCost(pricing, group.billableRequests),
+      costEvaluatedRequests: Math.max(0, Number(group.billableRequests) || 0),
+      costTotalRequests: Math.max(0, Number(group.billableRequests) || 0),
+      expressionErrorRequests: 0,
+      costPartial: false,
+    };
+  }
+  if (pricing.mode === 'expression') {
+    return expressionChannelCost({
+      pricing,
+      group,
+      since,
+      calendar,
+      deadline,
+      maxRows,
+    });
+  }
+  return {
+    costStatus: 'configured',
+    estimatedCost: usageModeCost(pricing, {
+      billableInputTokens: group.billableInputTokens,
+      outputTokens: group.outputTokens,
+      cacheReadTokens: group.cacheReadTokens,
+      cacheWriteTokens: group.cacheWriteTokens,
+      billableRequests: group.billableRequests,
+    }),
+    costEvaluatedRequests: Math.max(0, Number(group.billableRequests) || 0),
+    costTotalRequests: Math.max(0, Number(group.billableRequests) || 0),
+    expressionErrorRequests: 0,
+    costPartial: false,
+  };
+}
 
 export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzMinutes = 0 } = {}) {
   // 查询前先落库，保证刚完成的请求在统计里立即可见。
@@ -578,8 +824,11 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     .prepare(
       `SELECT
          COUNT(*) AS requests,
-         COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
-         COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+         COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+         COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+         COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_BILLABLE_INPUT_EXPR} ELSE 0 END), 0) AS billable_input_tokens,
+         COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_READ_EXPR} ELSE 0 END), 0) AS cache_read_tokens,
+         COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_WRITE_EXPR} ELSE 0 END), 0) AS cache_write_tokens,
          COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests,
          COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
          COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
@@ -651,16 +900,11 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
               MAX(hist_name) AS hist_name,
               MAX(hist_model_name) AS hist_model_name,
               COUNT(*) AS requests,
-              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
-              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
-              COALESCE(SUM(CASE
-                WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' AND json_valid(detail)
-                THEN COALESCE(CAST(json_extract(detail, '$.cache.creation_tokens') AS INTEGER), 0)
-                ELSE 0 END), 0) AS cache_write_tokens,
-              COALESCE(SUM(CASE
-                WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' AND json_valid(detail)
-                THEN COALESCE(CAST(json_extract(detail, '$.cache.read_tokens') AS INTEGER), 0)
-                ELSE 0 END), 0) AS cache_read_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN output_tokens ELSE 0 END), 0) AS output_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_BILLABLE_INPUT_EXPR} ELSE 0 END), 0) AS billable_input_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_WRITE_EXPR} ELSE 0 END), 0) AS cache_write_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_READ_EXPR} ELSE 0 END), 0) AS cache_read_tokens,
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
               COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
               COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
@@ -674,7 +918,8 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     .prepare(
       `SELECT id, slug, name,
               ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read,
-              ai_price_request, ai_multiplier, ai_pricing_configured
+              ai_price_request, ai_multiplier, ai_pricing_configured,
+              ai_billing_mode, ai_billing_expression
          FROM resources WHERE kind = 'ai_model'`
     )
     .all();
@@ -692,7 +937,14 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     aiResources.map((row) => [
       Number(row.id),
       {
+        slug: String(row.slug || ''),
         configured: Boolean(row.ai_pricing_configured),
+        mode: row.ai_billing_mode === 'per_request' || row.ai_billing_mode === 'expression'
+          ? row.ai_billing_mode
+          : 'usage',
+        expression: typeof row.ai_billing_expression === 'string'
+          ? row.ai_billing_expression
+          : '',
         input: Number(row.ai_price_input) || 0,
         output: Number(row.ai_price_output) || 0,
         cacheWrite: Number(row.ai_price_cache_write) || 0,
@@ -740,6 +992,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         model: row.model || '',
         requests: 0,
         inputTokens: 0,
+        billableInputTokens: 0,
         outputTokens: 0,
         cacheWriteTokens: 0,
         cacheReadTokens: 0,
@@ -753,6 +1006,7 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     }
     group.requests += Number(row.requests) || 0;
     group.inputTokens += Number(row.input_tokens) || 0;
+    group.billableInputTokens += Number(row.billable_input_tokens) || 0;
     group.outputTokens += Number(row.output_tokens) || 0;
     group.cacheWriteTokens += Number(row.cache_write_tokens) || 0;
     group.cacheReadTokens += Number(row.cache_read_tokens) || 0;
@@ -763,27 +1017,30 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     group.latencySamples += samples;
     group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
   }
+  /*
+   * 三种模式互斥，统一在这里产出渠道级 cost* 字段：
+   * - usage：计费输入修正 OpenAI 缓存重复计费，token 费 + 请求附加费再乘倍率；
+   * - per_request：计费请求数 × 每次价，不乘倍率；
+   * - expression：逐条计费请求求值后求和，不叠加其他费用或倍率。
+   */
+  const expressionMaxRows = envPositiveIntAny(EXPRESSION_MAX_ROWS_ENV, 50_000);
+  const expressionBudgetMs = envPositiveIntAny(EXPRESSION_TIME_BUDGET_ENV, 1_500, 600_000);
+  const expressionDeadline = Date.now() + expressionBudgetMs;
+  let expressionCalendar = null;
   const allAiChannelRows = [...channelGroups.values()]
     .map((group) => {
       const pricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
-      const pricingConfigured = Boolean(pricing?.configured);
-      /*
-       * 预估费用 =（token 费用 + 计费请求数 × 每次请求价格）× 倍率。
-       * token 费用 =（输入×输入价 + 输出×输出价 + 缓存写×缓存写价 +
-       * 缓存读×缓存读价）/ 1,000,000；倍率只乘一次，作用于两项合计。
-       * 服务端保留未舍入值，便于前端区分免费 ¥0.00 与小额 <¥0.01。
-       */
-      const estimatedCost = pricingConfigured
-        ? (
-            (
-              group.inputTokens * pricing.input +
-              group.outputTokens * pricing.output +
-              group.cacheWriteTokens * pricing.cacheWrite +
-              group.cacheReadTokens * pricing.cacheRead
-            ) / 1_000_000 +
-            group.billableRequests * pricing.request
-          ) * pricing.multiplier
-        : null;
+      if (pricing?.configured && pricing.mode === 'expression' && !expressionCalendar) {
+        expressionCalendar = loadHolidayCalendar();
+      }
+      const cost = channelCostFields({
+        pricing,
+        group,
+        since,
+        calendar: expressionCalendar,
+        deadline: expressionDeadline,
+        maxRows: expressionMaxRows,
+      });
       return {
         channelKey: group.channelKey,
         channel: group.channel,
@@ -791,14 +1048,20 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         requests: group.requests,
         billableRequests: group.billableRequests,
         inputTokens: group.inputTokens,
+        billableInputTokens: group.billableInputTokens,
         outputTokens: group.outputTokens,
+        cacheReadTokens: group.cacheReadTokens,
+        cacheWriteTokens: group.cacheWriteTokens,
         errors: group.errors,
         avgFirstByteMs: group.latencySamples
           ? Math.round(group.latencyTotal / group.latencySamples)
           : 0,
         streamRequests: group.streamRequests,
-        pricingConfigured,
-        estimatedCost,
+        pricingConfigured: Boolean(pricing?.configured),
+        billingConfigured: Boolean(pricing?.configured),
+        billingMode: pricing ? pricing.mode : '',
+        ...cost,
+        costMessage: cost.statusReason || '',
       };
     })
     .sort(
@@ -816,9 +1079,27 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     .filter((row) => row.channelKey === '')
     .reduce((sum, row) => sum + row.requests, 0);
   const pricedRows = aiChannelRows.filter((row) => row.pricingConfigured);
-  const aiEstimatedCost = pricedRows.length
-    ? pricedRows.reduce((sum, row) => sum + (Number(row.estimatedCost) || 0), 0)
+  const numericCostRows = pricedRows.filter(
+    (row) => row.estimatedCost !== null && Number.isFinite(Number(row.estimatedCost))
+  );
+  const aiEstimatedCost = numericCostRows.length
+    ? numericCostRows.reduce((sum, row) => sum + Number(row.estimatedCost), 0)
     : null;
+  const aiCostPartial = pricedRows.some((row) => row.costPartial);
+  const aiHasCostError = pricedRows.some((row) => row.costStatus === 'error');
+  let aiCostStatus = 'unconfigured';
+  if (pricedRows.length) {
+    if (!numericCostRows.length && aiHasCostError) aiCostStatus = 'error';
+    else if (aiCostPartial) aiCostStatus = 'partial';
+    else aiCostStatus = 'configured';
+  }
+  const holidayDataMissingYears = [
+    ...new Set(
+      pricedRows
+        .filter((row) => row.billingMode === 'expression')
+        .flatMap((row) => row.missingYears || [])
+    ),
+  ].sort((a, b) => a - b);
   const aiAccessChannelRows = allAiChannelRows.map((row) => ({
     channelKey: row.channelKey,
     channel: row.channel,
@@ -828,8 +1109,9 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
   const aiSeriesRows = db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,
-              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
-              COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN input_tokens ELSE 0 END), 0) AS input_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_BILLABLE_INPUT_EXPR} ELSE 0 END), 0) AS billable_input_tokens,
+              COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN output_tokens ELSE 0 END), 0) AS output_tokens
          FROM access_logs
         WHERE created_at >= ? AND kind = 'ai'
         GROUP BY bucket`
@@ -843,12 +1125,15 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
    */
   const aiSeries = buckets.map((bucket) => {
     const row = aiByBucket.get(bucket.key);
-    const input = Number(row?.input_tokens) || 0;
+    // 趋势输入按「计费输入」展示，缓存读取在统计说明里单列，不重复计入柱高。
+    const input = Number(row?.billable_input_tokens) || 0;
+    const rawInput = Number(row?.input_tokens) || 0;
     const output = Number(row?.output_tokens) || 0;
     return {
       bucket: bucket.key,
       label: bucket.label,
       input,
+      rawInput,
       output,
       total: input + output,
     };
@@ -863,7 +1148,10 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     errors: Number(aiTotals?.errors) || 0,
     tokens: {
       input: Number(aiTotals?.input_tokens) || 0,
+      billableInput: Number(aiTotals?.billable_input_tokens) || 0,
       output: Number(aiTotals?.output_tokens) || 0,
+      cacheRead: Number(aiTotals?.cache_read_tokens) || 0,
+      cacheWrite: Number(aiTotals?.cache_write_tokens) || 0,
     },
     streamRequests: aiStreamRequests,
     streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
@@ -873,7 +1161,10 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     /* 访问日志筛选用的未过滤渠道来源（1.26.0），仍包含「未记录渠道」。 */
     accessChannels: aiAccessChannelRows,
     unattributedRequests,
+    costStatus: aiCostStatus,
     estimatedCost: aiEstimatedCost,
+    costPartial: aiCostPartial,
+    holidayDataMissingYears,
     series: aiSeries,
   };
 

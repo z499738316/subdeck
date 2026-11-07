@@ -7,6 +7,98 @@ import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+/* ---------------------- 静态契约 ---------------------- */
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 取出所有同条件的 @media 块内容（按大括号配对，避免跨块误匹配）。 */
+function cssMediaBlocks(css, condition) {
+  const marker = `@media (${condition})`;
+  const blocks = [];
+  let index = 0;
+  while ((index = css.indexOf(marker, index)) !== -1) {
+    const open = css.indexOf('{', index);
+    if (open === -1) break;
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === '{') depth += 1;
+      else if (css[end] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    blocks.push(css.slice(open + 1, end));
+    index = end + 1;
+  }
+  return blocks;
+}
+
+test('三种计费 UI 静态契约：模式、试算、节假日入口与版本标签', () => {
+  const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+  const stats = fs.readFileSync(path.join(root, 'public/js/stats.js'), 'utf8');
+  const versions = fs.readFileSync(path.join(root, 'public/js/versions.js'), 'utf8');
+  const versionBackend = fs.readFileSync(path.join(root, 'src/versions.js'), 'utf8');
+  const api = fs.readFileSync(path.join(root, 'public/js/api.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'public/css/app.css'), 'utf8');
+
+  for (const hook of [
+    'id="ai-billing-mode"',
+    'value="usage"',
+    'value="per_request"',
+    'value="expression"',
+    'id="ai-pricing-expression"',
+    'id="ai-expression-counter"',
+    'id="ai-expression-error"',
+    'id="ai-expression-help"',
+    'id="ai-trial-run"',
+    'id="ai-trial-result"',
+    'data-billing-modes="usage per_request"',
+    'data-mode-panel="usage"',
+    'data-mode-panel="per_request"',
+    'data-mode-panel="expression"',
+    'id="holiday-json"',
+    'id="holiday-save"',
+    'id="holiday-reset"',
+    'data-ai-pricing-mode=',
+    '填写密钥、令牌或其他隐私信息',
+  ]) {
+    assert.ok(app.includes(hook), `app.js 缺少 ${hook}`);
+  }
+  for (const hook of [
+    'data-pricing-state',
+    'ai-mode-chip',
+    'ai-billable-input',
+    '表达式 · 逐条请求求值后汇总',
+    'holidayDataMissingYears',
+    'costPartial',
+  ]) {
+    assert.ok(stats.includes(hook), `stats.js 缺少 ${hook}`);
+  }
+  assert.ok(versions.includes("'ai.pricing.mode': '计费方式'"));
+  assert.ok(versions.includes("'ai.pricing.expression': '计费表达式'"));
+  assert.ok(versionBackend.includes('该版本早于表达式计费'));
+  assert.ok(api.includes('previewAiPricing'));
+  assert.ok(api.includes('aiHolidays'));
+  assert.ok(api.includes('saveAiHolidays'));
+  assert.ok(api.includes('resetAiHolidays'));
+  assert.match(css, /\.billing-group\.is-off\s*\{/);
+  assert.match(css, /\.billing-mode-option/);
+  assert.match(css, /\.billing-trial/);
+  assert.match(css, /\.holiday-json/);
+  assert.match(
+    css,
+    /@media screen and \(min-width: 721px\) and \(max-width: 900px\)[\s\S]*?\.ai-model-page \.ai-editor-actions\s*\{[^}]*width:\s*auto/,
+    '721–900px 必须在 AI 编辑器作用域内复位操作区宽度'
+  );
+  assert.ok(
+    cssMediaBlocks(css, 'max-width: 900px').some((block) =>
+      /\.billing-trial-actions \.btn\s*,\s*\.billing-example\s*\{[^}]*min-height:\s*44px/.test(block)
+    ),
+    '≤900px 试算按钮与示例 chip 必须在 max-width:900px 内设置 min-height:44px'
+  );
+});
+
 /* ---------------------- 真实 DOM 运行时（Chrome + CDP） ---------------------- */
 
 function sleep(ms) {
@@ -123,10 +215,9 @@ class CDP {
 }
 
 const chromePath = findChrome();
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test(
-  'AI 模型按请求计费真实 DOM：两组布局、五态、错误、开关、保存回显、390px 与统计口径',
+  'AI 模型三种计费真实 DOM：模式切换、表达式试算与错误、保存回显、节假日、列表与统计',
   { skip: chromePath ? false : '未找到 Chrome；设置 CHROME_BIN 后重跑', timeout: 180_000 },
   async (t) => {
     const uiDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-pricing-ui-'));
@@ -195,79 +286,68 @@ test(
         return { status: res.status, data, text };
       })()`);
 
-    const billingSnapshot = () =>
+    const snapshot = () =>
       evalJs(`(() => {
         const q = (selector) => document.querySelector(selector);
-        const request = q('#ai-price-request');
-        const requestError = q('#ai-price-request-error');
+        const modes = Array.from(document.querySelectorAll('input[name="ai-billing-mode"]')).map((input) => ({
+          value: input.value,
+          checked: input.checked,
+          label: input.closest('.billing-mode-option')?.innerText.replace(/\\s+/g, ' ').trim() || ''
+        }));
+        const panels = {};
+        for (const panel of document.querySelectorAll('[data-mode-panel]')) {
+          panels[panel.dataset.modePanel] = { hidden: panel.hidden, text: panel.innerText.replace(/\\s+/g, ' ').trim() };
+        }
         const state = q('#ai-billing-state');
-        const tokenGroup = q('.billing-token-group');
-        const requestGroup = q('.billing-request-group');
-        const suffix = q('.billing-request-field .input-suffix > span');
-        const note = q('.billing-request-note');
-        const formula = q('.billing-formula');
-        const topError = q('#ai-billing-error');
-        const rect = (el) => {
-          if (!el) return null;
-          const r = el.getBoundingClientRect();
-          return { width: r.width, height: r.height, left: r.left, right: r.right, top: r.top };
-        };
-        const values = ['#ai-price-input', '#ai-price-output', '#ai-price-cache-write', '#ai-price-cache-read']
-          .map((selector) => q(selector)?.value ?? null);
+        const expression = q('#ai-pricing-expression');
+        const expressionError = q('#ai-expression-error');
+        const trialResult = q('#ai-trial-result');
         return {
-          headings: Array.from(document.querySelectorAll('.billing-price-heading')).map((el) => el.textContent.trim()),
-          tokenHeading: q('#ai-billing-token-heading')?.textContent.trim() || '',
+          modes,
+          panels,
+          requestHidden: q('.billing-request-group')?.hidden,
           requestHeading: q('#ai-billing-request-heading')?.textContent.trim() || '',
-          tokenGroupRole: tokenGroup?.getAttribute('role') || null,
-          tokenGroupLabelledBy: tokenGroup?.getAttribute('aria-labelledby') || null,
-          requestGroupRole: requestGroup?.getAttribute('role') || null,
-          requestGroupLabelledBy: requestGroup?.getAttribute('aria-labelledby') || null,
-          tokenInputCount: document.querySelectorAll('.billing-price-grid [data-billing-field]').length,
-          requestExists: Boolean(request),
-          requestType: request?.getAttribute('type') || null,
-          requestInputMode: request?.getAttribute('inputmode') || null,
-          requestAutocomplete: request?.getAttribute('autocomplete') || null,
-          requestSpellcheck: request?.getAttribute('spellcheck') || null,
-          requestEnterKeyHint: request?.getAttribute('enterkeyhint') || null,
-          requestDescribedBy: request?.getAttribute('aria-describedby') || null,
-          requestValue: request ? request.value : null,
-          requestDisabled: request ? request.disabled : null,
-          requestAriaInvalid: request ? request.getAttribute('aria-invalid') : null,
-          requestError: requestError && !requestError.hidden ? requestError.textContent.trim() : '',
-          requestErrorHidden: requestError ? requestError.hidden : null,
-          suffixText: suffix?.textContent.trim() || '',
-          suffixWhiteSpace: suffix ? getComputedStyle(suffix).whiteSpace : null,
-          requestRect: rect(request),
-          suffixRect: rect(suffix),
-          hint: q('#ai-price-request-hint')?.textContent.trim() || '',
-          note: note ? note.textContent.replace(/\\s+/g, ' ').trim() : '',
-          formula: formula ? formula.textContent.replace(/\\s+/g, ' ').trim() : '',
+          requestLabel: q('#ai-price-request-label')?.textContent.trim() || '',
+          requestNote: q('#ai-billing-request-note')?.textContent.trim() || '',
           stateText: state?.textContent.trim() || '',
           stateClass: state?.className || '',
-          stateRole: state?.getAttribute('role') || null,
-          stateAriaLive: state?.getAttribute('aria-live') || null,
-          stateAriaAtomic: state?.getAttribute('aria-atomic') || null,
-          topErrorHidden: topError ? topError.hidden : null,
-          topError: topError && !topError.hidden ? topError.textContent.trim() : '',
-          topErrorRole: topError?.getAttribute('role') || null,
-          multiplierValue: q('#ai-multiplier') ? q('#ai-multiplier').value : null,
-          multiplierDisabled: q('#ai-multiplier') ? q('#ai-multiplier').disabled : null,
-          multiplierSuffix: q('.billing-multiplier-field .input-suffix > span')?.textContent.trim() || '',
-          allBillingDisabled: Array.from(document.querySelectorAll('[data-billing-field]')).every((el) => el.disabled),
-          enabledChecked: q('#ai-billing-enabled') ? q('#ai-billing-enabled').checked : null,
-          tokenValues: values
+          enabled: q('#ai-billing-enabled')?.checked,
+          expressionValue: expression?.value || '',
+          expressionDisabled: expression?.disabled,
+          expressionAriaInvalid: expression?.getAttribute('aria-invalid'),
+          counter: q('#ai-expression-counter')?.textContent.trim() || '',
+          counterOver: q('#ai-expression-counter')?.classList.contains('over'),
+          expressionErrorHidden: expressionError?.hidden,
+          expressionErrorText: expressionError ? expressionError.innerText.replace(/\\s+/g, ' ').trim() : '',
+          expressionErrorMarks: Array.from(expressionError?.querySelectorAll('mark') || []).map((el) => el.textContent),
+          expressionHelpTableRows: document.querySelectorAll('.billing-variable-table tbody tr').length,
+          exampleButtons: document.querySelectorAll('[data-expression-example]').length,
+          trialDisabled: q('#ai-trial-run')?.disabled,
+          trialResultHidden: trialResult?.hidden,
+          trialResultText: trialResult ? trialResult.innerText.replace(/\\s+/g, ' ').trim() : '',
+          offHintHidden: q('#ai-expression-off-hint')?.hidden,
+          groupsOff: Array.from(document.querySelectorAll('.billing-group')).map((el) => el.classList.contains('is-off')),
+          topErrorHidden: q('#ai-billing-error')?.hidden,
+          topErrorText: q('#ai-billing-error') ? q('#ai-billing-error').innerText.replace(/\\s+/g, ' ').trim() : ''
         };
       })()`);
 
-    const setBillingValue = (selector, value, { blur = false } = {}) =>
+    const setValue = (selector, value, event = 'input') =>
       evalJs(`(() => {
         const input = document.querySelector(${JSON.stringify(selector)});
         if (!input) return 'missing';
         input.value = ${JSON.stringify(value)};
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        ${blur ? "input.dispatchEvent(new Event('blur'));" : ''}
+        input.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
         return input.value;
+      })()`);
+
+    const setMode = (mode) =>
+      evalJs(`(() => {
+        const input = document.querySelector('input[name="ai-billing-mode"][value=${JSON.stringify(
+          mode
+        )}]');
+        input.click();
+        return input.checked;
       })()`);
 
     const toggleBilling = () =>
@@ -283,6 +363,21 @@ test(
         const data = await res.json();
         return data.resource.ai.pricing;
       })()`);
+
+    const waitPricing = async (id, predicate, label) => {
+      const deadline = Date.now() + 20_000;
+      let pricing = null;
+      while (Date.now() < deadline) {
+        try {
+          pricing = await readPricing(id);
+          if (predicate(pricing)) return pricing;
+        } catch {
+          /* 保存仍在进行 */
+        }
+        await sleep(150);
+      }
+      throw new Error(`保存后 API 回读失败：${label} ${JSON.stringify(pricing)}`);
+    };
 
     try {
       const port = await freePort();
@@ -387,7 +482,7 @@ test(
       const created = await pageFetch('/deck/api/resources', {
         method: 'POST',
         body: {
-          name: 'UI 请求计费模型',
+          name: 'UI 三模式模型',
           slug: `ui-pricing-model-${stamp}`,
           kind: 'ai_model',
           enabled: true,
@@ -409,220 +504,480 @@ test(
       );
       const resourceId = created.data.resource.id;
       assert.ok(resourceId > 0);
-      assert.deepEqual(
-        {
-          request: created.data.resource.ai.pricing?.request,
-          configured: created.data.resource.ai.pricing?.configured,
-        },
-        { request: 0, configured: false },
-        '新资源请求价默认 0 且计费未启用'
-      );
+      assert.equal(created.data.resource.ai.pricing?.mode, 'usage');
+      assert.equal(created.data.resource.ai.pricing?.expression, '');
+      assert.equal(created.data.resource.ai.pricing?.configured, false);
 
       await navigate(
         `${base}/deck/?t=${stamp}#/r/${resourceId}`,
-        "document.querySelector('#ai-price-request')"
+        "document.querySelector('#ai-billing-mode')"
       );
 
-      /* 1. 桌面结构：两组标题、请求字段与后缀、公式、倍率 */
-      let snap = await billingSnapshot();
-      assert.deepEqual(snap.headings, [
-        '按 token 计费（元 / 百万 tokens）',
-        '按请求计费（元 / 次）',
+      /* 1. 默认按量、未启用：三种卡片、面板显隐、表达式可编辑、试算禁用 */
+      let snap = await snapshot();
+      assert.deepEqual(snap.modes.map((item) => item.value), [
+        'usage',
+        'per_request',
+        'expression',
       ]);
-      assert.equal(snap.tokenHeading, '按 token 计费（元 / 百万 tokens）');
-      assert.equal(snap.requestHeading, '按请求计费（元 / 次）');
-      assert.equal(snap.tokenGroupRole, 'group');
-      assert.equal(snap.tokenGroupLabelledBy, 'ai-billing-token-heading');
-      assert.equal(snap.requestGroupRole, 'group');
-      assert.equal(snap.requestGroupLabelledBy, 'ai-billing-request-heading');
-      assert.equal(snap.tokenInputCount, 4);
-      assert.equal(snap.requestExists, true);
-      assert.equal(snap.requestType, 'text');
-      assert.equal(snap.requestInputMode, 'decimal');
-      assert.equal(snap.requestAutocomplete, 'off');
-      assert.equal(snap.requestSpellcheck, 'false');
-      assert.equal(snap.requestEnterKeyHint, 'next');
-      assert.equal(
-        snap.requestDescribedBy,
-        'ai-price-request-hint ai-price-request-error'
-      );
-      assert.equal(snap.suffixText, '元/次');
-      assert.equal(snap.suffixWhiteSpace, 'nowrap');
-      assert.equal(snap.hint, '只计成功完成的推理请求；留空按 0。');
-      assert.match(snap.note, /仅按请求计费时，把上方四项 token 价格设为 0/);
-      assert.equal(
-        snap.formula,
-        '预估费用 =（token 费用 + 计费请求数 × 每次请求价格）× 统一倍率。'
-      );
-      assert.equal(snap.multiplierSuffix, '×');
-      assert.notEqual(snap.requestRect?.width, 0, '请求价格输入应可见');
-      assert.equal(snap.stateRole, 'status');
-      assert.equal(snap.stateAriaLive, 'polite');
-      assert.equal(snap.stateAriaAtomic, 'true');
-      assert.equal(snap.topErrorRole, 'alert');
-
-      /* 2. 未启用态：字段禁用、值保留为 0/1 */
-      assert.equal(snap.enabledChecked, false);
-      assert.equal(snap.stateText, '未启用 · AI 消耗显示「未配置」');
+      assert.deepEqual(snap.modes.map((item) => item.checked), [true, false, false]);
+      assert.match(snap.modes[0].label, /按量/);
+      assert.match(snap.modes[1].label, /按次/);
+      assert.match(snap.modes[2].label, /表达式/);
+      assert.equal(snap.panels.usage.hidden, false);
+      assert.equal(snap.panels.per_request.hidden, true);
+      assert.equal(snap.panels.expression.hidden, true);
+      assert.equal(snap.requestHidden, false);
+      assert.equal(snap.enabled, false);
+      assert.match(snap.stateText, /未启用/);
       assert.match(snap.stateClass, /off/);
-      assert.equal(snap.requestDisabled, true);
-      assert.equal(snap.multiplierDisabled, true);
-      assert.equal(snap.allBillingDisabled, true);
-      assert.equal(snap.requestValue, '0');
-      assert.equal(snap.multiplierValue, '1');
-      assert.deepEqual(snap.tokenValues, ['0', '0', '0', '0']);
-      assert.equal(snap.requestErrorHidden, true);
+      assert.equal(snap.expressionDisabled, false, '未启用时表达式仍可编辑');
+      assert.equal(snap.trialDisabled, true);
+      assert.equal(snap.expressionHelpTableRows, 13);
+      assert.equal(snap.exampleButtons, 4);
+      assert.equal(snap.expressionErrorHidden, true);
+      assert.ok(snap.groupsOff.every(Boolean), '未启用时计费组应带 is-off 视觉态');
       assert.equal(snap.topErrorHidden, true);
 
-      /* 3. 五态：免费 / 输入有误 / 免费 / 倍率 0 / 正常估算 */
+      /* 2. 启用按量：状态、字段与保存回读 */
       assert.equal(await toggleBilling(), true);
-      snap = await billingSnapshot();
-      assert.equal(snap.requestDisabled, false);
-      assert.equal(snap.multiplierDisabled, false);
-      assert.equal(snap.allBillingDisabled, false);
-      assert.equal(snap.stateText, '已启用 · 免费（¥0.00）');
-      assert.match(snap.stateClass, /success/);
-
-      await setBillingValue('#ai-price-request', '-1', { blur: true });
-      snap = await billingSnapshot();
-      assert.equal(snap.stateText, '已启用 · 输入有误，保存前请修正');
-      assert.match(snap.stateClass, /danger/);
-      assert.equal(snap.requestError, '每次请求价格不能为负数');
-      assert.equal(snap.requestAriaInvalid, 'true');
-
-      await setBillingValue('#ai-price-request', '0');
-      snap = await billingSnapshot();
-      assert.equal(snap.stateText, '已启用 · 免费（¥0.00）');
-      assert.match(snap.stateClass, /success/);
-      assert.equal(snap.requestError, '');
-      assert.equal(snap.requestErrorHidden, true);
-
-      await setBillingValue('#ai-price-request', '0.5');
-      await setBillingValue('#ai-multiplier', '0');
-      snap = await billingSnapshot();
-      assert.equal(snap.stateText, '已启用 · 倍率为 0，预估费用恒为 ¥0.00');
-      assert.match(snap.stateClass, /muted/);
-
-      await setBillingValue('#ai-multiplier', '1');
-      snap = await billingSnapshot();
-      assert.equal(snap.stateText, '已启用 · 按当前价格估算');
-      assert.match(snap.stateClass, /success/);
-      assert.equal(snap.requestError, '');
-
-      /* 4. 请求价错误文案：均以「每次请求价格」开头 */
-      const invalidCases = [
-        ['1e3', '每次请求价格不支持科学计数法'],
-        ['1,000', '每次请求价格请输入半角数字，例如 2 或 0.5'],
-        ['0.1234567', '每次请求价格最多 6 位小数'],
-        ['1000000.1', '每次请求价格不能超过 1,000,000'],
-      ];
-      for (const [value, expected] of invalidCases) {
-        await setBillingValue('#ai-price-request', value, { blur: true });
-        snap = await billingSnapshot();
-        assert.equal(snap.requestError, expected, `输入 ${value} 的错误文案`);
-        assert.equal(snap.requestAriaInvalid, 'true', `输入 ${value} 应标记 aria-invalid`);
-        assert.equal(snap.stateText, '已启用 · 输入有误，保存前请修正');
-      }
-      await setBillingValue('#ai-price-request', '0.5', { blur: true });
-      snap = await billingSnapshot();
-      assert.equal(snap.requestError, '');
-      assert.equal(snap.requestAriaInvalid, 'false');
-      assert.equal(snap.stateText, '已启用 · 按当前价格估算');
-
-      /* 5. 开关关闭/开启：输入禁用但值不丢 */
-      assert.equal(await toggleBilling(), false);
-      snap = await billingSnapshot();
-      assert.equal(snap.stateText, '未启用 · AI 消耗显示「未配置」');
-      assert.equal(snap.requestDisabled, true);
-      assert.equal(snap.allBillingDisabled, true);
-      assert.equal(snap.requestValue, '0.5');
-      assert.equal(snap.multiplierValue, '1');
-      assert.equal(snap.requestErrorHidden, true);
-      assert.equal(snap.topErrorHidden, true);
-
-      assert.equal(await toggleBilling(), true);
-      snap = await billingSnapshot();
-      assert.equal(snap.requestDisabled, false);
-      assert.equal(snap.requestValue, '0.5');
-      assert.equal(snap.multiplierValue, '1');
-      assert.equal(snap.stateText, '已启用 · 按当前价格估算');
-
-      /* 6. 服务端 400：顶部提示、字段同步、aria-invalid 与聚焦，输入不被清空 */
-      await evalJs(`(() => {
-        window.__pricingOriginalFetch = window.fetch;
-        window.fetch = async (input, init = {}) => {
-          const url = String(input);
-          const method = String((init && init.method) || 'GET').toUpperCase();
-          if (method === 'PUT' && /\\/deck\\/api\\/resources\\/\\d+$/.test(url)) {
-            return new Response(JSON.stringify({
-              error: { message: '计费输入有误', errors: ['每次请求价格不能为负数'] }
-            }), {
-              status: 400,
-              headers: { 'Content-Type': 'application/json' }
-            });
-          }
-          return window.__pricingOriginalFetch(input, init);
-        };
-        return true;
-      })()`);
+      snap = await snapshot();
+      assert.match(snap.stateText, /按量 · 免费/);
+      assert.ok(snap.groupsOff.every((off) => off === false));
+      await setValue('#ai-price-input', '1');
+      await setValue('#ai-price-output', '2');
+      await setValue('#ai-price-request', '0.5');
+      snap = await snapshot();
+      assert.match(snap.stateText, /按量 · 预估费用按当前价格回算/);
       await evalJs("document.querySelector('#ai-save').click(); true");
-      await waitFor(
-        "document.querySelector('#ai-billing-error') && !document.querySelector('#ai-billing-error').hidden",
-        { label: '服务端计费错误' }
+      let pricing = await waitPricing(
+        resourceId,
+        (item) => item.configured === true && item.input === 1,
+        '按量启用'
       );
-      await waitFor("!document.querySelector('#ai-save').disabled", {
-        label: '保存失败后按钮恢复',
-      });
-      snap = await billingSnapshot();
-      assert.equal(snap.topError, '每次请求价格不能为负数');
-      assert.equal(snap.requestError, '每次请求价格不能为负数');
-      assert.equal(snap.requestAriaInvalid, 'true');
-      assert.equal(snap.requestValue, '0.5', '服务端错误不应清空用户输入');
-      assert.equal(
-        await evalJs('document.activeElement && document.activeElement.id'),
-        'ai-price-request',
-        '服务端计费错误应聚焦对应字段'
-      );
-      await evalJs(`(() => {
-        window.fetch = window.__pricingOriginalFetch;
-        delete window.__pricingOriginalFetch;
-        return true;
-      })()`);
+      assert.equal(pricing.mode, 'usage');
+      assert.equal(pricing.request, 0.5);
 
-      /* 7. 保存 0.5 → API 回读 → 刷新回显 */
-      assert.equal(await setBillingValue('#ai-price-request', '0.5'), '0.5');
-      assert.equal(await setBillingValue('#ai-multiplier', '1'), '1');
+      /* 3. 按次：只提交请求价，标题/提示切换，token 值保留 */
+      assert.equal(await setMode('per_request'), true);
+      snap = await snapshot();
+      assert.equal(snap.panels.usage.hidden, true);
+      assert.equal(snap.panels.per_request.hidden, false);
+      assert.equal(snap.panels.expression.hidden, true);
+      assert.equal(snap.requestHidden, false);
+      assert.equal(snap.requestHeading, '每次请求价格（元/次）');
+      assert.equal(snap.requestLabel, '每次请求价格');
+      assert.match(snap.requestNote, /不叠加/);
+      assert.match(snap.stateText, /按次/);
+      await setValue('#ai-price-request', '0.25');
+      snap = await snapshot();
+      assert.match(snap.stateText, /每次 ¥0.25/);
       await evalJs("document.querySelector('#ai-save').click(); true");
-      let pricing = null;
-      const saveDeadline = Date.now() + 20_000;
-      while (Date.now() < saveDeadline) {
-        try {
-          pricing = await readPricing(resourceId);
-          if (pricing && pricing.request === 0.5 && pricing.configured === true) break;
-        } catch {
-          /* 保存仍在进行 */
-        }
-        await sleep(150);
-      }
-      assert.ok(
-        pricing && pricing.request === 0.5 && pricing.configured === true,
-        `保存后 API 回读失败：${JSON.stringify(pricing)}`
+      pricing = await waitPricing(
+        resourceId,
+        (item) => item.mode === 'per_request' && item.request === 0.25,
+        '按次保存'
       );
-      assert.equal(pricing.input, 0);
+      assert.equal(pricing.input, 1, '按次保存不得清空未提交的 token 价');
       assert.equal(pricing.multiplier, 1);
 
+      /* 4. 表达式：面板/提示/试算禁用；关闭计费仍可编辑表达式 */
+      assert.equal(await setMode('expression'), true);
+      snap = await snapshot();
+      assert.equal(snap.panels.usage.hidden, true);
+      assert.equal(snap.panels.per_request.hidden, true);
+      assert.equal(snap.panels.expression.hidden, false);
+      assert.equal(snap.requestHidden, true);
+      assert.match(snap.stateText, /表达式 · 请先填写表达式/);
+      assert.equal(snap.expressionDisabled, false);
+      assert.equal(snap.trialDisabled, true);
+      assert.equal(snap.offHintHidden, true);
+      assert.equal(await toggleBilling(), false);
+      snap = await snapshot();
+      assert.match(snap.stateText, /未启用/);
+      assert.equal(snap.offHintHidden, false);
+      assert.equal(snap.expressionDisabled, false);
+      assert.equal(snap.trialDisabled, true);
+      assert.equal(await toggleBilling(), true);
+      snap = await snapshot();
+      assert.equal(snap.offHintHidden, true);
+      assert.match(snap.stateText, /请先填写表达式/);
+
+      /* 5. 示例 → 试算成功：费用、档位、节假日/工作日、变量与 2028 提示 */
+      await evalJs("document.querySelector('[data-expression-example=\"peak\"]').click(); true");
+      await waitFor("document.querySelector('#ai-expression-counter').textContent.trim() !== '0 / 2,000'", {
+        label: '示例填充',
+      });
+      snap = await snapshot();
+      assert.match(snap.expressionValue, /tier\("peak"/);
+      assert.match(snap.counter, /\/ 2,000/);
+      assert.equal(snap.counterOver, false);
+      assert.equal(snap.trialDisabled, false);
+      await setValue('#ai-trial-time-preset', '2026-01-05 09:00', 'change');
+      assert.equal(
+        await evalJs("document.querySelector('#ai-trial-time').value"),
+        '2026-01-05 09:00'
+      );
+      await evalJs("document.querySelector('#ai-trial-run').click(); true");
+      await waitFor(
+        "!document.querySelector('#ai-trial-result').hidden && Boolean(document.querySelector('.billing-trial-cost'))",
+        { label: '试算结果', timeout: 20_000 }
+      );
+      snap = await snapshot();
+      assert.match(snap.trialResultText, /¥0\.006 \/ 次/);
+      assert.match(snap.trialResultText, /档位 peak/);
+      assert.match(snap.trialResultText, /北京时间 2026-01-05 09:00（周一）/);
+      assert.match(snap.trialResultText, /节假日 否/);
+      assert.match(snap.trialResultText, /工作日 是/);
+      assert.match(snap.trialResultText, /p=0\.001 c=0\.0005/);
+      assert.doesNotMatch(
+        snap.trialResultText,
+        /2028 年节假日数据缺失/,
+        '2026 试算不应带出内部样例的 2028 缺失年份 warning'
+      );
+      assert.match(snap.stateText, /表达式 · 试算 ¥0\.006\/次/);
+
+      /* 只有样例时间实际使用 2028 时才显示缺失年份 warning。 */
+      await setValue('#ai-trial-time', '2028-01-03 10:00');
+      await evalJs("document.querySelector('#ai-trial-run').click(); true");
+      await waitFor(
+        "!document.querySelector('#ai-trial-result').hidden && document.querySelector('#ai-trial-result').innerText.includes('2028 年节假日数据缺失')",
+        { label: '2028 缺失年份试算', timeout: 20_000 }
+      );
+      snap = await snapshot();
+      assert.match(snap.trialResultText, /2028 年节假日数据缺失/);
+      assert.match(snap.trialResultText, /北京时间 2028-01-03 10:00（周一）/);
+
+      /* 6. 非法表达式试算：错误文案、行列、片段高亮、aria-invalid */
+      await setValue('#ai-pricing-expression', 'foo + 1');
+      await evalJs("document.querySelector('#ai-trial-run').click(); true");
+      await waitFor(
+        "!document.querySelector('#ai-expression-error').hidden",
+        { label: '表达式试算错误', timeout: 20_000 }
+      );
+      snap = await snapshot();
+      assert.match(snap.expressionErrorText, /未知变量 `foo`/);
+      assert.match(snap.expressionErrorText, /第 1 行第 1 列/);
+      assert.deepEqual(snap.expressionErrorMarks, ['foo']);
+      assert.equal(snap.expressionAriaInvalid, 'true');
+      assert.match(snap.stateText, /试算失败，请修正/);
+      assert.match(snap.topErrorText, /未知变量/);
+
+      /* 7. 节假日表达式：春节样例命中 holiday，非节假日走 normal */
+      const holidayExpression = 'holiday ? tier("holiday", fixed(1)) : tier("normal", fixed(2))';
+      await setValue('#ai-pricing-expression', holidayExpression);
+      await setValue('#ai-trial-time-preset', '2026-02-17 10:00', 'change');
+      assert.equal(await evalJs("document.querySelector('#ai-trial-time').value"), '2026-02-17 10:00');
+      await evalJs("document.querySelector('#ai-trial-run').click(); true");
+      await waitFor(
+        "document.querySelector('.billing-trial-cost') && /¥1/.test(document.querySelector('.billing-trial-cost').textContent)",
+        { label: '春节试算', timeout: 20_000 }
+      );
+      snap = await snapshot();
+      assert.match(snap.trialResultText, /节假日 是/);
+      assert.match(snap.trialResultText, /工作日 否/);
+
+      /* 8. 保存表达式模式；服务端错误定位；再保存固定价供统计使用 */
+      await evalJs("document.querySelector('#ai-save').click(); true");
+      pricing = await waitPricing(
+        resourceId,
+        (item) => item.mode === 'expression' && item.expression === holidayExpression,
+        '表达式保存'
+      );
+      assert.equal(pricing.input, 1);
+      assert.equal(pricing.request, 0.25);
+
+      await setValue('#ai-pricing-expression', 'p.toString()');
+      await evalJs("document.querySelector('#ai-save').click(); true");
+      await waitFor(
+        "window.__saveDone === true || (document.querySelector('#ai-expression-error') && !document.querySelector('#ai-expression-error').hidden && /属性访问/.test(document.querySelector('#ai-expression-error').innerText))",
+        { label: '服务端表达式错误定位', timeout: 20_000 }
+      );
+      snap = await snapshot();
+      assert.match(snap.expressionErrorText, /不支持属性访问/);
+      assert.equal(snap.expressionAriaInvalid, 'true');
+      assert.match(snap.stateText, /试算失败|请修正/);
+      assert.equal(await evalJs("document.querySelector('#ai-pricing-expression').value"), 'p.toString()');
+
+      const flatExpression = 'tier("flat", fixed(0.5))';
+      await setValue('#ai-pricing-expression', flatExpression);
+      await evalJs("document.querySelector('#ai-save').click(); true");
+      pricing = await waitPricing(
+        resourceId,
+        (item) => item.expression === flatExpression,
+        '固定价表达式保存'
+      );
+      assert.equal(pricing.mode, 'expression');
+
+      /* 保存响应不得携带保存校验内部 2028 样例产生的 warning */
+      const savedExpression = await pageFetch(`/deck/api/resources/${resourceId}`, {
+        method: 'PUT',
+        body: { ai: { pricing: { mode: 'expression', expression: flatExpression } } },
+      });
+      assert.equal(savedExpression.status, 200, savedExpression.text);
+      assert.deepEqual(
+        savedExpression.data.warnings || [],
+        [],
+        '保存表达式模型不应返回内部 2028 样例 warning'
+      );
+      t.diagnostic(
+        `保存表达式模型 warnings：${JSON.stringify(savedExpression.data.warnings || [])}`
+      );
+
+      /* 9. 刷新回显、390px 深浅色、列表徽标 */
       await navigate(
         `${base}/deck/?t=${Date.now()}-reload#/r/${resourceId}`,
-        "document.querySelector('#ai-price-request')"
+        "document.querySelector('#ai-pricing-expression')"
       );
-      snap = await billingSnapshot();
-      assert.equal(snap.requestValue, '0.5', '刷新后请求价应回显保存值');
-      assert.equal(snap.enabledChecked, true);
-      assert.equal(snap.requestDisabled, false);
-      assert.equal(snap.requestErrorHidden, true);
-      assert.equal(snap.stateText, '已启用 · 按当前价格估算');
+      snap = await snapshot();
+      assert.equal(snap.modes.find((item) => item.value === 'expression').checked, true);
+      assert.equal(snap.enabled, true);
+      assert.equal(snap.panels.expression.hidden, false);
+      assert.equal(snap.expressionValue, flatExpression);
+      assert.match(snap.stateText, /表达式/);
 
-      /* 8. 统计费用提示：写入一条可归属的成功推理日志 */
+      const mobileSnapshot = () =>
+        evalJs(`(() => {
+          const q = (selector) => document.querySelector(selector);
+          const rect = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { width: r.width, height: r.height, left: r.left, right: r.right };
+          };
+          const panel = q('.ai-pricing-panel');
+          const elements = Array.from(panel ? panel.querySelectorAll('*') : [])
+            .map((el) => el.getBoundingClientRect())
+            .filter((r) => r.width > 0 && r.height > 0);
+          const touchHeight = (selector) => {
+            const item = rect(q(selector));
+            return item ? item.height : 0;
+          };
+          return {
+            innerWidth: window.innerWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+            maxRight: elements.length ? Math.max(...elements.map((r) => r.right)) : 0,
+            textarea: rect(q('#ai-pricing-expression')),
+            modeCards: Array.from(document.querySelectorAll('.billing-mode-option')).map(rect),
+            touch: {
+              helpSummary: touchHeight('#ai-expression-help summary'),
+              trialInput: touchHeight('#ai-trial-input'),
+              trialOutput: touchHeight('#ai-trial-output'),
+              trialCacheRead: touchHeight('#ai-trial-cache-read'),
+              trialCacheWrite: touchHeight('#ai-trial-cache-write'),
+              trialTime: touchHeight('#ai-trial-time'),
+              trialPreset: touchHeight('#ai-trial-time-preset'),
+              trialRun: touchHeight('#ai-trial-run'),
+              save: touchHeight('#ai-save')
+            },
+            examples: Array.from(document.querySelectorAll('.billing-example')).map(
+              (el) => rect(el)?.height ?? 0
+            ),
+            state: q('#ai-billing-state')?.textContent.trim() || ''
+          };
+        })()`);
+      const assertTouchTargets = (view, label) => {
+        for (const [name, height] of Object.entries(view.touch)) {
+          assert.ok(height >= 44, `${label} ${name} 触控高度 ${height}px < 44px`);
+        }
+        assert.equal(view.examples.length, 4, `${label} 应有 4 个示例 chip`);
+        view.examples.forEach((height, index) => {
+          assert.ok(height >= 44, `${label} 示例 chip[${index}] 高度 ${height}px < 44px`);
+        });
+      };
+      const layoutSnapshot = () =>
+        evalJs(`(() => {
+          const q = (selector) => document.querySelector(selector);
+          const rect = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          const page = q('#page');
+          return {
+            innerWidth: window.innerWidth,
+            pageClientWidth: page ? page.clientWidth : 0,
+            pageScrollWidth: page ? page.scrollWidth : 0,
+            docScrollWidth: document.documentElement.scrollWidth,
+            save: rect(q('#ai-save')),
+            delete: rect(q('#ai-delete')),
+            title: rect(q('.ai-model-head .page-title')),
+            actions: rect(q('.ai-editor-actions'))
+          };
+        })()`);
+      const rectsOverlap = (a, b) =>
+        Boolean(
+          a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+        );
+      const assertNoHorizontalScroll = (view, label) => {
+        assert.ok(
+          view.pageScrollWidth <= view.pageClientWidth,
+          `${label} #page 横向滚动：${view.pageScrollWidth} > ${view.pageClientWidth}`
+        );
+        assert.ok(
+          view.docScrollWidth <= view.innerWidth,
+          `${label} 文档横向滚动：${view.docScrollWidth} > ${view.innerWidth}`
+        );
+      };
+      const assertPageLayout = (view, label) => {
+        assertNoHorizontalScroll(view, label);
+        for (const [name, item] of [['#ai-save', view.save], ['#ai-delete', view.delete]]) {
+          assert.ok(item, `${label} 缺少 ${name}`);
+          assert.ok(item.left >= -0.5, `${label} ${name} 左侧被裁切：left=${item.left}`);
+          assert.ok(
+            item.right <= view.innerWidth + 0.5,
+            `${label} ${name} 右侧被裁切：right=${item.right} > ${view.innerWidth}`
+          );
+        }
+        assert.ok(!rectsOverlap(view.save, view.delete), `${label} 保存/删除按钮重叠`);
+        assert.ok(
+          view.actions && view.actions.right <= view.innerWidth + 0.5,
+          `${label} 操作区超出视口`
+        );
+        if (view.title && view.actions) {
+          assert.ok(!rectsOverlap(view.title, view.actions), `${label} 标题与操作区重叠`);
+        }
+      };
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 820,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await sleep(300);
+      for (const theme of ['light', 'dark']) {
+        await evalJs(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`);
+        await sleep(150);
+        const wide = await mobileSnapshot();
+        assert.equal(wide.innerWidth, 820);
+        assert.ok(
+          wide.scrollWidth <= wide.innerWidth,
+          `${theme} 主题 820px 横向滚动：${wide.scrollWidth} > ${wide.innerWidth}`
+        );
+        assertTouchTargets(wide, `${theme} 主题 820px`);
+        t.diagnostic(`820 ${theme} 触控高度：${JSON.stringify(wide.touch)}`);
+      }
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await sleep(300);
+      let mobile = await mobileSnapshot();
+      assert.equal(mobile.innerWidth, 390);
+      assert.ok(
+        mobile.scrollWidth <= mobile.innerWidth,
+        `390px 横向滚动：${mobile.scrollWidth} > ${mobile.innerWidth}`
+      );
+      assert.ok(mobile.maxRight <= mobile.innerWidth + 1, '390px 计费面板元素超出视口');
+      assert.ok(mobile.textarea && mobile.textarea.width > 300, '390px 表达式输入不可见');
+      assert.ok(
+        mobile.modeCards.every((card) => card && card.width > 300),
+        '390px 计费方式卡片应单列'
+      );
+      assertTouchTargets(mobile, '390px');
+      for (const theme of ['light', 'dark']) {
+        await evalJs(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`);
+        await sleep(150);
+        mobile = await mobileSnapshot();
+        assert.ok(
+          mobile.scrollWidth <= mobile.innerWidth,
+          `${theme} 主题 390px 横向滚动：${mobile.scrollWidth} > ${mobile.innerWidth}`
+        );
+        assert.ok(mobile.textarea && mobile.textarea.width > 300, `${theme} 主题表达式输入不可见`);
+        assertTouchTargets(mobile, `${theme} 主题 390px`);
+        const layout = await layoutSnapshot();
+        assertPageLayout(layout, `${theme} 主题 390px`);
+        t.diagnostic(
+          `${theme} 390 触控高度：${JSON.stringify(mobile.touch)} 示例 chip：${JSON.stringify(mobile.examples)}`
+        );
+        t.diagnostic(`${theme} 390 页面布局：${JSON.stringify(layout)}`);
+      }
+
+      /* 9b. 721 / 820 / 900：AI 编辑器头部断点盲区不得横向滚动、按钮不得被裁切 */
+      for (const width of [721, 820, 900]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+          width,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: true,
+        });
+        await sleep(300);
+        for (const theme of ['light', 'dark']) {
+          await evalJs(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`);
+          await sleep(150);
+          const layout = await layoutSnapshot();
+          assert.equal(layout.innerWidth, width);
+          assertPageLayout(layout, `${theme} 主题 ${width}px`);
+          t.diagnostic(`${width} ${theme} 页面布局：${JSON.stringify(layout)}`);
+          const touch = await mobileSnapshot();
+          assertTouchTargets(touch, `${theme} 主题 ${width}px`);
+          t.diagnostic(`${width} ${theme} 触控高度：${JSON.stringify(touch.touch)} 示例 chip：${JSON.stringify(touch.examples)}`);
+        }
+      }
+
+      /* 9b-2. >900px 桌面：≤900px 触控补齐不得外溢（记录基线，不做 ≥44 断言） */
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1280,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await sleep(300);
+      for (const theme of ['light', 'dark']) {
+        await evalJs(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`);
+        await sleep(150);
+        const desktop = await mobileSnapshot();
+        assert.equal(desktop.innerWidth, 1280);
+        assert.ok(
+          desktop.scrollWidth <= desktop.innerWidth,
+          `${theme} 主题 1280px 横向滚动：${desktop.scrollWidth} > ${desktop.innerWidth}`
+        );
+        t.diagnostic(
+          `1280 ${theme} 桌面基线：试算按钮 ${desktop.touch.trialRun}px，示例 chip ${JSON.stringify(desktop.examples)}`
+        );
+      }
+
+      /* 9c. 抽查其他使用 .page-head 的页面在 820px 不受影响 */
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 820,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await sleep(300);
+      for (const [hash, selector, label] of [
+        ['#/logs', '.logs-page', '统计与日志'],
+        ['#/', '.resource-page-head', '资源配置列表'],
+        ['#/settings', '.settings-page', '设置'],
+      ]) {
+        await navigate(
+          `${base}/deck/?t=${Date.now()}-${label}#${hash.slice(1)}`,
+          `document.querySelector(${JSON.stringify(selector)})`
+        );
+        await sleep(400);
+        const layout = await layoutSnapshot();
+        assertNoHorizontalScroll(layout, `820px ${label}`);
+        t.diagnostic(`820 ${label} 页面布局：${JSON.stringify(layout)}`);
+      }
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+      await sleep(100);
+
+      await navigate(
+        `${base}/deck/?t=${Date.now()}-home#/`,
+        `document.querySelector('[data-resource-id="${resourceId}"]')`
+      );
+      const badge = await evalJs(`(() => {
+        const card = document.querySelector('[data-resource-id="${resourceId}"]');
+        return {
+          mode: card?.getAttribute('data-ai-pricing-mode') || '',
+          badge: card?.querySelector('.ai-pricing-badge')?.textContent.trim() || ''
+        };
+      })()`);
+      assert.equal(badge.mode, 'expression');
+      assert.equal(badge.badge, '表达式计费');
+
+      /* 10. 统计：表达式渠道 chip、总费用口径、计费输入/缓存小字 */
       const logsUrl = pathToFileURL(path.join(root, 'src', 'logs.js')).href;
       const dbUrl = pathToFileURL(path.join(root, 'src', 'db.js')).href;
       const logScript = `
@@ -632,7 +987,7 @@ recordAccessLog({
   kind: 'ai',
   targetType: 'aggregate',
   targetId: 1,
-  targetName: 'UI 计费聚合',
+  targetName: 'UI 表达式聚合',
   slug: 'ui-pricing',
   method: 'POST',
   path: '/cc/ui-pricing/v1/chat/completions',
@@ -642,7 +997,12 @@ recordAccessLog({
   model: 'ui-pricing-model',
   inputTokens: 100,
   outputTokens: 50,
-  detail: { resource_id: ${resourceId}, modelName: 'ui-pricing-model' },
+  detail: {
+    resource_id: ${resourceId},
+    modelName: 'ui-pricing-model',
+    protocol: 'openai',
+    cache: { read_tokens: 20, creation_tokens: 10 }
+  },
 });
 const written = flushAccessLogs();
 db.close();
@@ -678,101 +1038,66 @@ console.log(JSON.stringify({ written }));
         "document.querySelector('[data-logs-tab=\"ai\"]')"
       );
       await evalJs("document.querySelector('[data-logs-tab=\"ai\"]').click(); true");
-      await waitFor("document.querySelector('.ai-cost-card')", {
-        label: 'AI 消耗费用卡片',
+      await waitFor("document.querySelector('.ai-cost-card') && document.querySelector('.ai-groups-table tbody tr')", {
+        label: 'AI 费用卡片与明细',
         timeout: 20_000,
       });
-      await waitFor(
-        "document.querySelector('.ai-groups-table tbody tr') && document.querySelector('.ai-groups-table tbody tr td')",
-        { label: '渠道明细行', timeout: 20_000 }
-      );
       const stats = await evalJs(`(() => {
         const card = document.querySelector('.ai-cost-card');
-        const meta = document.querySelector('.ai-cost-meta');
-        const headers = Array.from(document.querySelectorAll('.ai-groups-table thead th')).map((th) => th.textContent.trim());
+        const row = document.querySelector('.ai-groups-table tbody tr');
         return {
-          pricingState: card ? card.getAttribute('data-pricing-state') : null,
-          cardText: card ? card.innerText.replace(/\\s+/g, ' ').trim() : '',
+          pricingState: card?.getAttribute('data-pricing-state') || '',
           amount: document.querySelector('.ai-cost-value')?.getAttribute('data-amount') || '',
-          metaText: meta ? meta.innerText.replace(/\\s+/g, ' ').trim() : '',
-          metaSmallCount: meta ? meta.querySelectorAll('small').length : 0,
-          headerCount: headers.length,
-          headers,
-          rowCount: document.querySelectorAll('.ai-groups-table tbody tr').length,
-          rowText: document.querySelector('.ai-groups-table tbody tr')?.innerText.replace(/\\s+/g, ' ').trim() || '',
-          costCellTitle: document.querySelector('.ai-cost-cell')?.getAttribute('title') || '',
-          costCellCount: document.querySelectorAll('.ai-cost-cell').length,
+          cardText: card ? card.innerText.replace(/\\s+/g, ' ').trim() : '',
+          metaText: document.querySelector('.ai-cost-meta')?.innerText.replace(/\\s+/g, ' ').trim() || '',
+          statusText: document.querySelector('.ai-cost-status')?.textContent.trim() || '',
+          modeChip: document.querySelector('.ai-mode-chip')?.textContent.trim() || '',
+          rowText: row ? row.innerText.replace(/\\s+/g, ' ').trim() : '',
+          inputCell: row ? row.querySelector('td[data-label="输入 tokens"]')?.innerText.replace(/\\s+/g, ' ').trim() : '',
+          costTitle: row?.querySelector('.ai-cost-cell')?.getAttribute('title') || '',
+          headers: Array.from(document.querySelectorAll('.ai-groups-table thead th')).map((th) => th.textContent.trim())
         };
       })()`);
       assert.equal(stats.pricingState, 'estimated');
-      assert.equal(stats.amount, '0.5', `预估费用应含 1 次 × 0.5，实际 ${stats.amount}`);
-      assert.ok(
-        stats.metaText.includes('按当前价格估算 · 含 token 与请求费'),
-        `费用口径缺失：${stats.metaText}`
-      );
-      assert.ok(
-        stats.metaText.includes('请求列包含失败与 Token 计数；费用只计成功推理请求。'),
-        `费用口径小字缺失：${stats.metaText}`
-      );
-      assert.ok(stats.cardText.includes('¥0.50'), `费用卡片应显示 ¥0.50：${stats.cardText}`);
-      assert.equal(stats.headerCount, 9, `明细表应保持 9 列，实际 ${stats.headers.join('|')}`);
-      assert.deepEqual(stats.headers, [
-        '渠道',
-        '模型',
-        '请求',
-        '输入 tokens',
-        '输出 tokens',
-        '预估费用',
-        '失败',
-        '平均首字',
-        '流式',
-      ]);
-      assert.ok(!stats.headers.includes('请求费'), '不应新增请求费列');
-      assert.ok(!stats.headers.includes('计费请求数'), '不应新增计费请求数列');
-      assert.equal(stats.rowCount, 1);
-      assert.ok(stats.rowText.includes('UI 请求计费模型'), `渠道归属错误：${stats.rowText}`);
-      assert.ok(stats.rowText.includes('ui-pricing-model'), `模型列错误：${stats.rowText}`);
-      assert.equal(stats.costCellCount, 1);
-      assert.equal(stats.costCellTitle, '含 token 与请求费');
+      assert.equal(stats.amount, '0.5');
+      assert.ok(stats.cardText.includes('¥0.50'), `总费用应显示 ¥0.50：${stats.cardText}`);
+      assert.equal(stats.modeChip, '表达式');
+      assert.match(stats.metaText, /表达式 · 逐条请求求值后汇总/);
+      assert.match(stats.metaText, /按当前配置估算，不代表上游账单/);
+      assert.match(stats.statusText, /表达式/);
+      assert.match(stats.inputCell, /计费 80/);
+      assert.match(stats.inputCell, /缓存读 20/);
+      assert.match(stats.inputCell, /缓存写 10/);
+      assert.equal(stats.costTitle, '表达式：逐条求值汇总');
+      assert.equal(stats.headers.length, 9);
 
-      /* 9. 390×844 与 360px：无横向滚动、字段与后缀可见、深浅色 */
+      /* 11. 设置页节假日卡片：读取、保存覆盖、非法 JSON 不覆盖、恢复内置 */
       await navigate(
-        `${base}/deck/?t=${Date.now()}-mobile#/r/${resourceId}`,
-        "document.querySelector('#ai-price-request')"
+        `${base}/deck/?t=${Date.now()}-settings#/settings`,
+        "document.querySelector('#holiday-json')"
       );
-      const mobileSnapshot = () =>
-        evalJs(`(() => {
-          const rect = (el) => {
-            if (!el) return null;
-            const r = el.getBoundingClientRect();
-            return { width: r.width, height: r.height, left: r.left, right: r.right };
-          };
-          const request = document.querySelector('#ai-price-request');
-          const suffix = document.querySelector('.billing-request-field .input-suffix > span');
-          const panel = document.querySelector('.ai-pricing-panel');
-          const rects = Array.from(panel ? panel.querySelectorAll('*') : [])
-            .map((el) => el.getBoundingClientRect())
-            .filter((r) => r.width > 0 && r.height > 0);
-          return {
-            innerWidth: window.innerWidth,
-            scrollWidth: document.documentElement.scrollWidth,
-            bodyScrollWidth: document.body.scrollWidth,
-            panelScrollWidth: panel ? panel.scrollWidth : 0,
-            panelClientWidth: panel ? panel.clientWidth : 0,
-            maxRight: rects.length ? Math.max(...rects.map((r) => r.right)) : 0,
-            request: rect(request),
-            suffix: rect(suffix),
-            suffixText: suffix ? suffix.textContent.trim() : '',
-            suffixWhiteSpace: suffix ? getComputedStyle(suffix).whiteSpace : '',
-            requestHeight: request ? request.getBoundingClientRect().height : 0,
-            requestDisabled: request ? request.disabled : null,
-            multiplier: rect(document.querySelector('#ai-multiplier')),
-            tokenWidths: Array.from(document.querySelectorAll('.billing-price-grid input')).map(
-              (el) => el.getBoundingClientRect().width
-            )
-          };
-        })()`);
+      await waitFor(
+        "document.querySelector('#holiday-json') && !document.querySelector('#holiday-json').disabled && document.querySelector('#holiday-status').textContent.trim() !== '读取中'",
+        { label: '节假日数据加载', timeout: 20_000 }
+      );
+      let holiday = await evalJs(`(() => ({
+        status: document.querySelector('#holiday-status').textContent.trim(),
+        builtinYears: document.querySelector('#holiday-builtin-years').textContent.trim(),
+        builtinVersion: document.querySelector('#holiday-builtin-version').textContent.trim(),
+        source: document.querySelector('#holiday-source').textContent.trim(),
+        overrideYears: document.querySelector('#holiday-override-years').textContent.trim(),
+        resetDisabled: document.querySelector('#holiday-reset').disabled,
+        json: document.querySelector('#holiday-json').value
+      }))()`);
+      assert.equal(holiday.status, '内置');
+      assert.equal(holiday.builtinYears, '2026–2027');
+      assert.equal(holiday.builtinVersion, 'builtin-2026-2027.1');
+      assert.equal(holiday.source, '国务院办公厅');
+      assert.equal(holiday.overrideYears, '未覆盖');
+      assert.equal(holiday.resetDisabled, true);
+      assert.equal(holiday.json, '');
 
+      /* 10b. 390px 节假日按钮触控高度 ≥44px（深浅色） */
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 390,
         height: 844,
@@ -780,67 +1105,93 @@ console.log(JSON.stringify({ written }));
         mobile: true,
       });
       await sleep(300);
-      let mobile = await mobileSnapshot();
-      assert.equal(mobile.innerWidth, 390);
-      assert.ok(
-        mobile.scrollWidth <= mobile.innerWidth,
-        `390px 页面横向滚动：${mobile.scrollWidth} > ${mobile.innerWidth}`
-      );
-      assert.ok(
-        mobile.maxRight <= mobile.innerWidth + 1,
-        `390px 计费面板元素超出视口：${mobile.maxRight} > ${mobile.innerWidth}`
-      );
-      assert.ok(mobile.request && mobile.request.width > 100, '390px 请求输入不可见');
-      assert.ok(mobile.request.right <= mobile.innerWidth + 1, '390px 请求输入超出视口');
-      assert.ok(mobile.suffix && mobile.suffix.width > 0, '390px 元/次 后缀不可见');
-      assert.equal(mobile.suffixText, '元/次');
-      assert.equal(mobile.suffixWhiteSpace, 'nowrap');
-      assert.ok(mobile.suffix.right <= mobile.innerWidth + 1, '390px 元/次 后缀超出视口');
-      assert.ok(mobile.requestHeight >= 39.5, `390px 请求输入高度不足：${mobile.requestHeight}`);
-      assert.ok(
-        Math.min(...mobile.tokenWidths) > 200,
-        `390px token 输入应单列全宽：${mobile.tokenWidths.join(',')}`
-      );
-      assert.ok(mobile.multiplier && mobile.multiplier.width > 200, '390px 倍率应取消 240px 限宽');
-
       for (const theme of ['light', 'dark']) {
-        await evalJs(
-          `document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`
-        );
+        await evalJs(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`);
         await sleep(150);
-        mobile = await mobileSnapshot();
+        const holidayTouch = await evalJs(`(() => {
+          const measure = (selector) => {
+            const rect = document.querySelector(selector).getBoundingClientRect();
+            return { width: rect.width, height: rect.height };
+          };
+          return {
+            save: measure('#holiday-save'),
+            reset: measure('#holiday-reset'),
+            innerWidth: window.innerWidth,
+            scrollWidth: document.documentElement.scrollWidth
+          };
+        })()`);
+        assert.ok(holidayTouch.save.height >= 44, `${theme} 主题节假日保存按钮 ${holidayTouch.save.height}px < 44px`);
+        assert.ok(holidayTouch.reset.height >= 44, `${theme} 主题节假日恢复按钮 ${holidayTouch.reset.height}px < 44px`);
         assert.ok(
-          mobile.scrollWidth <= mobile.innerWidth,
-          `${theme} 主题 390px 横向滚动：${mobile.scrollWidth} > ${mobile.innerWidth}`
+          holidayTouch.scrollWidth <= holidayTouch.innerWidth,
+          `${theme} 主题 390px 设置页横向滚动：${holidayTouch.scrollWidth} > ${holidayTouch.innerWidth}`
         );
-        assert.ok(mobile.suffix && mobile.suffix.width > 0, `${theme} 主题后缀不可见`);
+        t.diagnostic(`${theme} 390 节假日按钮：${JSON.stringify(holidayTouch)}`);
       }
-
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 360,
-        height: 800,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await sleep(300);
-      mobile = await mobileSnapshot();
-      assert.equal(mobile.innerWidth, 360);
-      assert.ok(
-        mobile.scrollWidth <= mobile.innerWidth,
-        `360px 页面横向滚动：${mobile.scrollWidth} > ${mobile.innerWidth}`
-      );
-      assert.ok(
-        mobile.maxRight <= mobile.innerWidth + 1,
-        `360px 计费面板元素超出视口：${mobile.maxRight} > ${mobile.innerWidth}`
-      );
-      assert.ok(mobile.request && mobile.request.width > 80, '360px 请求输入不可见');
-      assert.equal(mobile.suffixText, '元/次');
       await cdp.send('Emulation.clearDeviceMetricsOverride');
       await sleep(100);
 
+      const customJson = JSON.stringify({
+        version: 'custom-2028.1',
+        source: '国务院办公厅',
+        years: {
+          2028: {
+            holidays: ['2028-01-01', '2028-01-02'],
+            workdays: ['2028-01-03'],
+          },
+        },
+      });
+      await setValue('#holiday-json', customJson);
+      await evalJs("document.querySelector('#holiday-save').click(); true");
+      await waitFor(
+        "document.querySelector('#holiday-status').textContent.includes('已覆盖')",
+        { label: '节假日保存', timeout: 20_000 }
+      );
+      holiday = await evalJs(`(() => ({
+        status: document.querySelector('#holiday-status').textContent.trim(),
+        overrideYears: document.querySelector('#holiday-override-years').textContent.trim(),
+        resetDisabled: document.querySelector('#holiday-reset').disabled,
+        source: document.querySelector('#holiday-source').textContent.trim()
+      }))()`);
+      assert.equal(holiday.status, '已覆盖 2028');
+      assert.equal(holiday.overrideYears, '2028');
+      assert.equal(holiday.resetDisabled, false);
+      assert.match(holiday.source, /自定义/);
+
+      await setValue('#holiday-json', '{bad json');
+      await evalJs("document.querySelector('#holiday-save').click(); true");
+      await waitFor(
+        "!document.querySelector('#holiday-errors').hidden",
+        { label: '节假日非法 JSON 提示' }
+      );
+      const invalidHoliday = await evalJs(`(() => ({
+        status: document.querySelector('#holiday-status').textContent.trim(),
+        error: document.querySelector('#holiday-errors').innerText.replace(/\\s+/g, ' ').trim()
+      }))()`);
+      assert.equal(invalidHoliday.status, '已覆盖 2028');
+      assert.match(invalidHoliday.error, /JSON 格式错误/);
+
+      await evalJs("document.querySelector('#holiday-reset').click(); true");
+      await waitFor("document.querySelector('[data-confirm]')", { label: '恢复内置确认框' });
+      await evalJs("document.querySelector('[data-confirm]').click(); true");
+      await waitFor(
+        "document.querySelector('#holiday-status').textContent.trim() === '内置'",
+        { label: '恢复内置完成', timeout: 20_000 }
+      );
+      holiday = await evalJs(`(() => ({
+        status: document.querySelector('#holiday-status').textContent.trim(),
+        overrideYears: document.querySelector('#holiday-override-years').textContent.trim(),
+        resetDisabled: document.querySelector('#holiday-reset').disabled,
+        json: document.querySelector('#holiday-json').value
+      }))()`);
+      assert.equal(holiday.status, '内置');
+      assert.equal(holiday.overrideYears, '未覆盖');
+      assert.equal(holiday.resetDisabled, true);
+      assert.equal(holiday.json, '');
+
       assert.deepEqual(exceptions, [], `未捕获异常：${exceptions.join(' | ')}`);
       t.diagnostic(
-        '真实 Chrome 通过：两组布局、五态、四类错误文案、开关保留、保存/刷新回显、统计含请求费提示与 9 列、390/360px 深浅色无横向滚动'
+        '真实 Chrome 通过：三模式切换/仅提交当前字段、表达式示例/试算/错误定位、保存与服务端错误、390px 深浅色、列表徽标、统计口径、节假日保存/非法/恢复内置'
       );
       if (consoleErrors.length) {
         t.diagnostic(`console error（未断言）：${consoleErrors.join(' | ')}`);

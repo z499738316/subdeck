@@ -523,11 +523,14 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.27.0';
+let version = '1.29.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
 let substoreLoadPromise = null;
+// 编辑器返回来源：仅保存在当前页面内存，刷新/直接打开/从 AI 页进入都不带来源。
+let editorOrigin = null;
+let pendingEditorOrigin = null;
 let pendingLegacyChecksNotice = false;
 let pendingBookChecksNotice = false;
 let pendingBookChecksView = '';
@@ -862,7 +865,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.27.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.29.0' };
   }
   version = state.me.version || version;
 
@@ -905,8 +908,83 @@ async function ensureGlobals(force = false) {
   state.aggregateFormats = Array.isArray(aggregates.formats) ? aggregates.formats : [];
 }
 
-function parseRoute() {
-  const raw = location.hash.replace(/^#/, '') || '/';
+/* 资源配置列表筛选的 URL 映射（与 02-ui.md 2.2 节一致，解析/同步共用一份）。 */
+const FILTER_HASH = {
+  all: '#/',
+  rules: '#/rules',
+  'rules:proxy': '#/rules/proxy',
+  'rules:replace': '#/rules/replace',
+  'rules:toc': '#/rules/toc',
+  tvbox_json: '#/tvbox',
+  legado_book_source: '#/booksources',
+  ai_model: '#/ai-models',
+  subscriptions: '#/subscriptions',
+  raw: '#/generic',
+};
+
+const HASH_FILTER = new Map(
+  Object.entries(FILTER_HASH).map(([filter, hash]) => [hash, filter])
+);
+
+function filterToHash(filter) {
+  return FILTER_HASH[filter] || '#/';
+}
+
+function hashToFilter(hash) {
+  return HASH_FILTER.get(hash) ?? null;
+}
+
+/* 编辑器里点「返回资源列表」时的目标：有来源时后退精确回原筛选，否则按资源类型兜底。 */
+function returnFilterForResource(resource) {
+  const kind = resource && resource.kind;
+  if (kind === 'rules') {
+    const ruleType = resourceRuleType(resource);
+    return RULE_TYPE_UI[ruleType] ? `rules:${ruleType}` : 'rules:proxy';
+  }
+  if (kind === 'tvbox_json' || kind === 'legado_book_source' || kind === 'ai_model' || kind === 'raw') {
+    return kind;
+  }
+  return 'all';
+}
+
+function editorBackPlan(resource, origin) {
+  if (origin && Number(origin.editorId) === Number(resource && resource.id)) {
+    return { mode: 'back' };
+  }
+  return { mode: 'push', hash: filterToHash(returnFilterForResource(resource)) };
+}
+
+function resolveEditorBack(resource) {
+  return editorBackPlan(resource, editorOrigin);
+}
+
+/* 列表页进入编辑器：记录来源筛选，供页面内返回精确回到进入前的列表。 */
+function openEditorFromList(id) {
+  if (state.route && state.route.name === 'list') pendingEditorOrigin = state.filter;
+  go(`#/r/${id}`);
+}
+
+function backToResourceList(resource) {
+  const target = resolveEditorBack(resource);
+  if (state.leaveGuard && !state.leaveGuard()) return;
+  if (target.mode === 'back') {
+    // 来源只对「前一条历史就是筛选列表」成立；先确认，再一次性跳过 onRouteChange 守卫。
+    editorOrigin = null;
+    skipGuard = true;
+    history.back();
+    return;
+  }
+  go(target.hash, { skipLeaveGuard: true });
+}
+
+function focusActiveFilter(page) {
+  const activeRule = page.querySelector('#rule-subfilter:not([hidden]) [data-rule-filter].active');
+  const activeTab = page.querySelector('#filter-tabs .tab.active');
+  (activeRule || activeTab)?.focus({ preventScroll: true });
+}
+
+function parseRoute(hash = location.hash) {
+  const raw = String(hash || '').replace(/^#/, '') || '/';
   if (raw === '/login') return { name: 'login' };
   if (raw === '/settings') return { name: 'settings' };
   if (raw === '/aggregates') return { name: 'aggregates' };
@@ -915,25 +993,21 @@ function parseRoute() {
   if (raw === '/subscriptions/checks') {
     return { name: 'list', filter: 'subscriptions', legacyChecks: true };
   }
-  if (raw === '/subscriptions') {
-    return { name: 'list', filter: 'subscriptions' };
-  }
   if (raw === '/substore' || raw === '/collections') {
     return { name: 'list', filter: 'subscriptions', legacyAlias: true };
   }
   if (raw === '/booksources/checks') {
     return { name: 'list', filter: 'legado_book_source', legacyBookChecks: true };
   }
-  if (raw === '/booksources') {
-    return { name: 'list', filter: 'legado_book_source' };
-  }
+  const filter = hashToFilter(`#${raw}`);
+  if (filter) return { name: 'list', filter };
   const editor = raw.match(/^\/r\/(\d+)$/);
   if (editor) return { name: 'editor', id: Number(editor[1]) };
-  return { name: 'list', filter: 'all' };
+  return { name: 'list', filter: 'all', unknown: true };
 }
 
-function go(hash) {
-  if (state.leaveGuard && !state.leaveGuard()) return;
+function go(hash, { skipLeaveGuard = false } = {}) {
+  if (!skipLeaveGuard && state.leaveGuard && !state.leaveGuard()) return;
   if (location.hash === hash) {
     render();
     return;
@@ -944,6 +1018,8 @@ function go(hash) {
 
 function onRouteChange() {
   if (!skipGuard && state.leaveGuard && !state.leaveGuard()) {
+    // 浏览器后退被未保存确认取消后，前一条历史已被改写，来源不再可信。
+    editorOrigin = null;
     if (lastHash) history.replaceState(null, '', lastHash);
     return;
   }
@@ -978,23 +1054,37 @@ async function render() {
     history.replaceState(null, '', '#/');
     return render();
   }
+  const previousRoute = state.route;
   const hashChanged = location.hash !== lastHash;
   const legacyChecks = route.name === 'list' && route.legacyChecks === true;
   const legacyBookChecks = route.name === 'list' && route.legacyBookChecks === true;
-  if (
-    route.name === 'list' &&
-    (route.legacyChecks || route.legacyAlias)
-  ) {
-    history.replaceState(null, '', '#/subscriptions');
-    if (legacyChecks) pendingLegacyChecksNotice = true;
+
+  // 来源筛选只在页面内从列表进入编辑器时有效；刷新/直接打开/换到别的编辑器即失效。
+  if (route.name === 'editor') {
+    if (pendingEditorOrigin) {
+      editorOrigin = { editorId: route.id, filter: pendingEditorOrigin };
+    } else if (editorOrigin && Number(editorOrigin.editorId) !== Number(route.id)) {
+      editorOrigin = null;
+    }
+  } else {
+    editorOrigin = null;
   }
-  if (legacyBookChecks) {
-    history.replaceState(null, '', '#/booksources');
-    pendingBookChecksNotice = true;
-  }
-  if (route.name === 'list' && route.filter && hashChanged) {
+  pendingEditorOrigin = null;
+
+  if (route.name === 'list') {
+    if (route.legacyChecks || route.legacyAlias) {
+      history.replaceState(null, '', '#/subscriptions');
+      if (legacyChecks) pendingLegacyChecksNotice = true;
+    } else if (legacyBookChecks) {
+      history.replaceState(null, '', '#/booksources');
+      pendingBookChecksNotice = true;
+    } else {
+      // 空 hash、未知 hash 统一规范化为对应筛选的规范地址，不新增历史条目。
+      const canonical = filterToHash(route.filter);
+      if (location.hash !== canonical) history.replaceState(null, '', canonical);
+    }
     state.filter = route.filter;
-    state.search = '';
+    if (hashChanged) state.search = '';
   }
   state.route = route;
   lastHash = location.hash;
@@ -1025,6 +1115,10 @@ async function render() {
       state.logsFocus = '';
     } else {
       await renderList(page);
+      // 仅从编辑器回到列表时把焦点交给当前筛选控件，避免普通进入/切 tab 抢焦点。
+      if (previousRoute && previousRoute.name === 'editor' && page.isConnected) {
+        focusActiveFilter(page);
+      }
     }
   } catch (err) {
     if (err.status === 401) {
@@ -1409,20 +1503,22 @@ function bindShell(app) {
   app.querySelector('#mobile-settings')?.addEventListener('click', () => go('#/settings'));
   backdrop?.addEventListener('click', closeMenu);
 
+  // 品牌 logo 与「资源配置」统一回全部；在编辑器里交给 leaveGuard 决定是否离开。
+  const goHome = () => {
+    closeMenu();
+    if (state.route && state.route.name === 'list') {
+      state.filter = 'all';
+      state.search = '';
+    }
+    go('#/');
+  };
+
   app.querySelectorAll('[data-home]').forEach((el) =>
-    el.addEventListener('click', () => {
-      closeMenu();
-      go('#/');
-    })
+    el.addEventListener('click', goHome)
   );
 
   app.querySelectorAll('[data-resources-nav]').forEach((button) => {
-    button.addEventListener('click', () => {
-      closeMenu();
-      state.filter = 'all';
-      state.search = '';
-      go('#/');
-    });
+    button.addEventListener('click', goHome);
   });
 
   app.querySelectorAll('[data-settings-nav]').forEach((button) => {
@@ -1526,8 +1622,13 @@ function cardHtml(resource) {
     : `<span class="mini-badge source-badge ${resource.sourceUrl ? 'remote' : 'custom'}">
         ${icon(resource.sourceUrl ? 'globe' : 'edit', 11)}${resource.sourceUrl ? '第三方链接' : '自定义'}
       </span>`;
+  const pricingModeLabel = ai.pricing?.mode === 'per_request'
+    ? '按次计费'
+    : ai.pricing?.mode === 'expression'
+      ? '表达式计费'
+      : '按量计费';
   return `
-    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
+    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}" data-ai-pricing-mode="${escapeHtml(ai.pricing?.mode || 'usage')}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
       <div class="card-top">
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
         ${
@@ -1552,7 +1653,9 @@ function cardHtml(resource) {
         }
         ${
           isAi && ai.pricing?.configured
-            ? '<span class="meta-dot">·</span><span class="ai-pricing-badge">计费已启用</span>'
+            ? `<span class="meta-dot">·</span><span class="ai-pricing-badge">${escapeHtml(
+                pricingModeLabel
+              )}</span>`
             : ''
         }
       </div>
@@ -1930,7 +2033,7 @@ async function renderList(page) {
           ${tabs
             .map(
               ([key, label]) => `
-            <button type="button" class="tab ${activeTab === key ? 'active' : ''}" data-tab="${key}" role="tab">
+            <button type="button" class="tab ${activeTab === key ? 'active' : ''}" id="filter-tab-${key}" data-tab="${key}" role="tab" aria-controls="resource-grid" aria-selected="${activeTab === key}">
               ${label}<span class="tab-count">${countByFilter(key)}</span>
             </button>`
             )
@@ -1940,7 +2043,7 @@ async function renderList(page) {
           ${icon('search', 16)}
           <input id="search-input" type="search" placeholder="搜索名称" value="${escapeHtml(state.search)}" aria-label="搜索资源">
         </label>
-        <div class="rule-subfilter" id="rule-subfilter" ${ruleFilterActive ? '' : 'hidden'}>
+        <div class="rule-subfilter" id="rule-subfilter" role="group" aria-label="规则子类型" ${ruleFilterActive ? '' : 'hidden'}>
           <span class="rule-subfilter-label">规则子类型</span>
           ${ruleSubFilters
             .map(
@@ -1953,7 +2056,7 @@ async function renderList(page) {
         </div>
       </div>
 
-      <div class="grid" id="resource-grid"></div>
+      <div class="grid" id="resource-grid" role="tabpanel" aria-labelledby="filter-tab-${activeTab}"></div>
     </div>`;
 
   const grid = page.querySelector('#resource-grid');
@@ -1982,12 +2085,7 @@ async function renderList(page) {
   const isAll = () => state.filter === 'all';
 
   const syncHash = () => {
-    let hash = '#/';
-    if (isSubscriptions()) {
-      hash = '#/subscriptions';
-    } else if (isBookSources()) {
-      hash = '#/booksources';
-    }
+    const hash = filterToHash(state.filter);
     if (location.hash !== hash) {
       history.replaceState(null, '', hash);
       lastHash = hash;
@@ -2084,10 +2182,13 @@ async function renderList(page) {
   const paintTabs = () => {
     const active = state.filter.startsWith('rules:') ? 'rules' : state.filter;
     tabsEl.querySelectorAll('[data-tab]').forEach((el) => {
-      el.classList.toggle('active', el.dataset.tab === active);
+      const selected = el.dataset.tab === active;
+      el.classList.toggle('active', selected);
+      el.setAttribute('aria-selected', String(selected));
       const count = el.querySelector('.tab-count');
       if (count) count.textContent = String(countByFilter(el.dataset.tab));
     });
+    grid.setAttribute('aria-labelledby', `filter-tab-${active}`);
     const ruleActive = state.filter === 'rules' || state.filter.startsWith('rules:');
     if (ruleSubfilterEl) {
       ruleSubfilterEl.hidden = !ruleActive;
@@ -2204,7 +2305,7 @@ async function renderList(page) {
         initialView,
         onSessionExpired: handleSessionExpired,
         onOpenAggregates: () => go('#/aggregates'),
-        onEditCollection: (id) => go(`#/r/${id}`),
+        onEditCollection: (id) => openEditorFromList(id),
         onAiCreate: openAiCreate,
         onCreateBookSource: () => openCreateModal({ kind: 'legado_book_source' }),
         onCreateAggregate: (preset) => {
@@ -2344,6 +2445,7 @@ async function renderList(page) {
     state.search = '';
     searchInput.value = '';
     page.scrollTop = 0;
+    syncHash();
     paintAll();
   });
 
@@ -2431,7 +2533,7 @@ async function renderList(page) {
       return;
     }
     const card = event.target.closest('[data-resource-id]');
-    if (card) go(`#/r/${card.dataset.resourceId}`);
+    if (card) openEditorFromList(card.dataset.resourceId);
   });
 
   grid.addEventListener('keydown', (event) => {
@@ -2448,7 +2550,7 @@ async function renderList(page) {
     const card = event.target.closest('[data-resource-id]');
     if (!card) return;
     event.preventDefault();
-    go(`#/r/${card.dataset.resourceId}`);
+    openEditorFromList(card.dataset.resourceId);
   });
 
   if (!state.substoreLoaded) {
@@ -2858,7 +2960,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         modal.close();
         toast('AI 模型已创建', 'success');
         if (result.warnings && result.warnings.length) toast(result.warnings[0], 'warn', 5200);
-        go(`#/r/${result.resource.id}`);
+        openEditorFromList(result.resource.id);
       } catch (err) {
         if (err.status === 401) {
           modal.close();
@@ -2910,7 +3012,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         imported ? `已导入并创建（${formatBytes(imported.bytes)}）` : '资源已创建',
         'success'
       );
-      go(`#/r/${result.resource.id}`);
+      openEditorFromList(result.resource.id);
     } catch (err) {
       if (err.status === 401) {
         modal.close();
@@ -2998,7 +3100,7 @@ async function renderEditor(page, id) {
   page.innerHTML = `
     <div class="editor-page">
       <header class="editor-head">
-        <button type="button" class="icon-btn" id="back-btn" title="返回资源列表" aria-label="返回">${icon('chevronLeft', 18)}</button>
+        <button type="button" class="icon-btn" id="back-btn" title="返回资源列表" aria-label="返回资源列表">${icon('chevronLeft', 18)}</button>
         <div class="editor-title">
           <div class="title-row">
             <h1 id="editor-name">${escapeHtml(resource.name)}</h1>
@@ -3415,7 +3517,7 @@ async function renderEditor(page, id) {
     toast('草稿已丢弃', 'info');
   });
 
-  page.querySelector('#back-btn').addEventListener('click', () => go('#/'));
+  page.querySelector('#back-btn').addEventListener('click', () => backToResourceList(resource));
   page.querySelector('#copy-link').addEventListener('click', () => copyResourceLink(resource));
 
   page.querySelector('#open-ai').addEventListener('click', () => {
@@ -3590,9 +3692,21 @@ async function renderEditor(page, id) {
       const result = await api.duplicateResource(resource.id);
       syncResourceToState(result.resource);
       toast('副本已创建', 'success');
+      const originFilter =
+        editorOrigin && Number(editorOrigin.editorId) === Number(resource.id)
+          ? editorOrigin.filter
+          : null;
       state.leaveGuard = null;
       dirtyResetForLeave();
-      go(`#/r/${result.resource.id}`);
+      if (originFilter) {
+        // 有来源时替换当前历史条目：返回仍回原筛选，且后退不会回到旧编辑器。
+        editorOrigin = { editorId: result.resource.id, filter: originFilter };
+        history.replaceState(null, '', `#/r/${result.resource.id}`);
+        lastHash = location.hash;
+        render();
+      } else {
+        go(`#/r/${result.resource.id}`);
+      }
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
       toast(err.message, 'error');
@@ -3905,7 +4019,7 @@ async function renderAiModelEditor(page, initialResource) {
       <header class="page-head ai-model-head">
         <div class="page-title">
           <div class="title-row ai-title-row">
-            <button type="button" class="icon-btn" id="ai-back" title="返回资源列表" aria-label="返回">${icon('chevronLeft', 18)}</button>
+            <button type="button" class="icon-btn" id="ai-back" title="返回资源列表" aria-label="返回资源列表">${icon('chevronLeft', 18)}</button>
             <h1 id="ai-title">${escapeHtml(resource.name)}</h1>
             <span class="kind-chip small kind-ai">${icon('sparkles', 13)}AI 模型</span>
             <span class="status-pill ${resource.enabled ? 'on' : ''}" id="ai-status-pill">${resource.enabled ? '已启用' : '已停用'}</span>
@@ -4021,7 +4135,7 @@ async function renderAiModelEditor(page, initialResource) {
             <span class="panel-icon">${icon('chart', 18)}</span>
             <div class="panel-heading">
               <h2 id="ai-pricing-heading">计费</h2>
-              <p>预估费用，按当前价格回算，不代表上游账单。</p>
+              <p>预估费用，按当前配置回算，不代表上游账单。</p>
             </div>
           </div>
           <div class="panel-body">
@@ -4031,80 +4145,195 @@ async function renderAiModelEditor(page, initialResource) {
               <span>启用计费估算</span>
             </label>
             <p class="billing-state" id="ai-billing-state" role="status" aria-live="polite" aria-atomic="true">未启用 · AI 消耗显示「未配置」</p>
-            <p class="billing-hint" id="ai-billing-hint">关闭时 AI 消耗显示「未配置」；已填价格会保留。</p>
-            <div class="billing-fields" id="ai-billing-fields" role="group" aria-labelledby="ai-pricing-heading">
-              <div class="billing-group billing-token-group" role="group" aria-labelledby="ai-billing-token-heading">
-                <div class="billing-price-heading" id="ai-billing-token-heading">按 token 计费（元 / 百万 tokens）</div>
-                <div class="billing-price-grid">
-                  <label class="field">
-                    <span>输入价格</span>
+            <p class="billing-hint" id="ai-billing-hint">关闭时 AI 消耗显示「未配置」；已填价格与表达式会保留。</p>
+
+            <fieldset class="billing-mode" id="ai-billing-mode">
+              <legend>计费方式</legend>
+              <div class="billing-mode-grid">
+                <label class="billing-mode-option">
+                  <input type="radio" name="ai-billing-mode" value="usage" checked>
+                  <span class="billing-mode-body">
+                    <strong>按量</strong>
+                    <small>按 token 用量 + 可选每次请求附加费，最后乘统一倍率。</small>
+                  </span>
+                </label>
+                <label class="billing-mode-option">
+                  <input type="radio" name="ai-billing-mode" value="per_request">
+                  <span class="billing-mode-body">
+                    <strong>按次</strong>
+                    <small>每条成功推理请求收固定价格，不叠加 token 费与倍率。</small>
+                  </span>
+                </label>
+                <label class="billing-mode-option">
+                  <input type="radio" name="ai-billing-mode" value="expression">
+                  <span class="billing-mode-body">
+                    <strong>表达式</strong>
+                    <small>按每条请求的用量与北京时间求值，结果单位为元/次。</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+            <p class="billing-hint billing-mode-note" id="ai-billing-mode-note">切换计费方式只改变参与计算的字段，已填价格与表达式都会保留。</p>
+
+            <div class="billing-fields" id="ai-billing-fields">
+              <div class="billing-mode-panel" data-mode-panel="usage">
+                <div class="billing-group billing-token-group" role="group" aria-labelledby="ai-billing-token-heading">
+                  <div class="billing-price-heading" id="ai-billing-token-heading">按 token 计费（元 / 百万 tokens）</div>
+                  <div class="billing-price-grid">
+                    <label class="field">
+                      <span>输入价格</span>
+                      <div class="input-suffix">
+                        <input id="ai-price-input" data-billing-field="inputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-input-hint ai-price-input-error">
+                        <span>元</span>
+                      </div>
+                      <small id="ai-price-input-hint">按未命中缓存的输入 token 计费；OpenAI / Responses 已扣除缓存命中。</small>
+                      <small class="form-error billing-field-error" id="ai-price-input-error" hidden></small>
+                    </label>
+                    <label class="field">
+                      <span>输出价格</span>
+                      <div class="input-suffix">
+                        <input id="ai-price-output" data-billing-field="outputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-output-hint ai-price-output-error">
+                        <span>元</span>
+                      </div>
+                      <small id="ai-price-output-hint">0 表示该项免费，留空按 0。</small>
+                      <small class="form-error billing-field-error" id="ai-price-output-error" hidden></small>
+                    </label>
+                    <label class="field">
+                      <span>缓存写入价格</span>
+                      <div class="input-suffix">
+                        <input id="ai-price-cache-write" data-billing-field="cacheWritePrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-write-hint ai-price-cache-write-error">
+                        <span>元</span>
+                      </div>
+                      <small id="ai-price-cache-write-hint">0 表示该项免费，留空按 0。</small>
+                      <small class="form-error billing-field-error" id="ai-price-cache-write-error" hidden></small>
+                    </label>
+                    <label class="field">
+                      <span>缓存读取价格</span>
+                      <div class="input-suffix">
+                        <input id="ai-price-cache-read" data-billing-field="cacheReadPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-read-hint ai-price-cache-read-error">
+                        <span>元</span>
+                      </div>
+                      <small id="ai-price-cache-read-hint">0 表示该项免费，留空按 0。</small>
+                      <small class="form-error billing-field-error" id="ai-price-cache-read-error" hidden></small>
+                    </label>
+                  </div>
+                </div>
+                <div class="billing-group billing-multiplier-group">
+                  <label class="field billing-multiplier-field">
+                    <span>统一倍率</span>
                     <div class="input-suffix">
-                      <input id="ai-price-input" data-billing-field="inputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-input-hint ai-price-input-error">
-                      <span>元</span>
+                      <input id="ai-multiplier" data-billing-field="multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-multiplier-hint ai-multiplier-error">
+                      <span>×</span>
                     </div>
-                    <small id="ai-price-input-hint">0 表示该项免费，留空按 0。</small>
-                    <small class="form-error billing-field-error" id="ai-price-input-error" hidden></small>
-                  </label>
-                  <label class="field">
-                    <span>输出价格</span>
-                    <div class="input-suffix">
-                      <input id="ai-price-output" data-billing-field="outputPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-output-hint ai-price-output-error">
-                      <span>元</span>
-                    </div>
-                    <small id="ai-price-output-hint">0 表示该项免费，留空按 0。</small>
-                    <small class="form-error billing-field-error" id="ai-price-output-error" hidden></small>
-                  </label>
-                  <label class="field">
-                    <span>缓存写入价格</span>
-                    <div class="input-suffix">
-                      <input id="ai-price-cache-write" data-billing-field="cacheWritePrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-write-hint ai-price-cache-write-error">
-                      <span>元</span>
-                    </div>
-                    <small id="ai-price-cache-write-hint">0 表示该项免费，留空按 0。</small>
-                    <small class="form-error billing-field-error" id="ai-price-cache-write-error" hidden></small>
-                  </label>
-                  <label class="field">
-                    <span>缓存读取价格</span>
-                    <div class="input-suffix">
-                      <input id="ai-price-cache-read" data-billing-field="cacheReadPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-cache-read-hint ai-price-cache-read-error">
-                      <span>元</span>
-                    </div>
-                    <small id="ai-price-cache-read-hint">0 表示该项免费，留空按 0。</small>
-                    <small class="form-error billing-field-error" id="ai-price-cache-read-error" hidden></small>
+                    <small id="ai-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
+                    <small class="form-error billing-field-error" id="ai-multiplier-error" hidden></small>
                   </label>
                 </div>
+                <p class="billing-hint billing-formula">预估费用 =（未命中输入 × 输入价 + 输出 × 输出价 + 缓存写入 × 缓存写入价 + 缓存读取 × 缓存读取价）÷ 1,000,000 + 每次请求附加费，再 × 统一倍率。</p>
+                <p class="billing-hint">OpenAI / Responses 的输入已扣除缓存命中，缓存读取只计一次；Anthropic 按原始 input_tokens 计。旧日志没有缓存明细时按 0。</p>
               </div>
 
-              <div class="billing-group billing-request-group" role="group" aria-labelledby="ai-billing-request-heading">
-                <div class="billing-price-heading" id="ai-billing-request-heading">按请求计费（元 / 次）</div>
+              <div class="billing-group billing-request-group" data-billing-modes="usage per_request">
+                <div class="billing-price-heading" id="ai-billing-request-heading">每次请求附加费（元/次）</div>
                 <div class="billing-request-row">
                   <label class="field billing-request-field">
-                    <span>每次请求价格</span>
+                    <span id="ai-price-request-label">每次请求附加费</span>
                     <div class="input-suffix">
                       <input id="ai-price-request" data-billing-field="requestPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-price-request-hint ai-price-request-error">
                       <span>元/次</span>
                     </div>
-                    <small id="ai-price-request-hint">只计成功完成的推理请求；留空按 0。</small>
+                    <small id="ai-price-request-hint">可选；0 或留空表示不收。与 token 费相加后只乘一次倍率。</small>
                     <small class="form-error billing-field-error" id="ai-price-request-error" hidden></small>
                   </label>
-                  <p class="billing-hint billing-request-note">仅按请求计费时，把上方四项 token 价格设为 0；同时按 token 与请求计费时，两项费用相加。</p>
+                  <p class="billing-hint billing-request-note" id="ai-billing-request-note">按量模式：请求附加费与 token 费相加后只乘一次倍率。</p>
                 </div>
               </div>
 
-              <div class="billing-group billing-multiplier-group">
-                <label class="field billing-multiplier-field">
-                  <span>统一倍率</span>
-                  <div class="input-suffix">
-                    <input id="ai-multiplier" data-billing-field="multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-multiplier-hint ai-multiplier-error">
-                    <span>×</span>
-                  </div>
-                  <small id="ai-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
-                  <small class="form-error billing-field-error" id="ai-multiplier-error" hidden></small>
-                </label>
+              <div class="billing-mode-panel billing-mode-panel-request" data-mode-panel="per_request">
+                <p class="billing-hint">按次模式只收取上方每次请求价格；不乘统一倍率，也不叠加 token 费用。0 表示免费，不是未配置。</p>
               </div>
 
-              <p class="billing-hint billing-formula">预估费用 =（token 费用 + 计费请求数 × 每次请求价格）× 统一倍率。</p>
-              <p class="billing-hint">旧日志没有缓存 token 时按 0 计。</p>
+              <div class="billing-mode-panel billing-expression" data-mode-panel="expression">
+                <p class="billing-hint billing-expression-off" id="ai-expression-off-hint" hidden>未启用计费估算：表达式可继续编辑和试算，但不会参与统计。</p>
+                <div class="billing-expression-head">
+                  <label for="ai-pricing-expression">表达式（元/次）</label>
+                  <span class="billing-expression-counter" id="ai-expression-counter">0 / 2,000</span>
+                </div>
+                <textarea id="ai-pricing-expression" class="billing-expression-input" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="ai-expression-hint ai-expression-counter ai-expression-error"></textarea>
+                <p class="billing-hint" id="ai-expression-hint">结果单位：元/次；不再叠加 token 价、请求附加费与倍率。时间按北京时间（Asia/Shanghai），与服务器时区无关。</p>
+                <div class="billing-expression-error" id="ai-expression-error" hidden aria-live="off"></div>
+                <details class="billing-expression-help" id="ai-expression-help">
+                  <summary>变量、函数与示例</summary>
+                  <div class="billing-expression-help-body">
+                    <p><code>p</code> / <code>c</code> / <code>cr</code> / <code>cc</code> 已除以 1,000,000；<code>len</code> 是原始 token 整数；表达式结果单位是元/次。</p>
+                    <table class="billing-variable-table">
+                      <thead><tr><th>变量</th><th>单位</th><th>说明</th></tr></thead>
+                      <tbody>
+                        <tr><td><code>p</code></td><td>百万 token</td><td>未命中输入（Anthropic=input_tokens；OpenAI/Responses 已扣缓存）</td></tr>
+                        <tr><td><code>c</code></td><td>百万 token</td><td>输出</td></tr>
+                        <tr><td><code>cr</code></td><td>百万 token</td><td>缓存读取</td></tr>
+                        <tr><td><code>cc</code></td><td>百万 token</td><td>缓存写入</td></tr>
+                        <tr><td><code>len</code></td><td>token</td><td>完整输入（未命中 + 缓存读 + 缓存写），整数</td></tr>
+                        <tr><td><code>hour</code></td><td>时</td><td>北京时间 0–23</td></tr>
+                        <tr><td><code>minute</code></td><td>分</td><td>0–59</td></tr>
+                        <tr><td><code>weekday</code></td><td>星期</td><td>0=周日，1=周一 … 6=周六</td></tr>
+                        <tr><td><code>month</code></td><td>月</td><td>1–12</td></tr>
+                        <tr><td><code>day</code></td><td>日</td><td>1–31</td></tr>
+                        <tr><td><code>date</code></td><td>日期</td><td><code>YYYYMMDD</code></td></tr>
+                        <tr><td><code>holiday</code></td><td>布尔</td><td>中国法定节假日（放假日）</td></tr>
+                        <tr><td><code>workday</code></td><td>布尔</td><td>法定工作日（含调休补班）</td></tr>
+                      </tbody>
+                    </table>
+                    <dl class="billing-function-list">
+                      <dt><code>tier(label, value)</code></dt><dd>返回 value 并记录档位；label 为 1–32 字符字符串字面量。</dd>
+                      <dt><code>fixed(amount)</code></dt><dd>固定元/次；amount 为非负数值字面量。</dd>
+                      <dt><code>max(a,b)</code> / <code>min(a,b)</code> / <code>abs(x)</code> / <code>ceil(x)</code> / <code>floor(x)</code></dt><dd>常用数学函数，参数必须是数字。</dd>
+                    </dl>
+                    <p class="billing-hint">tier 多次调用以最后一次为准；fixed 可与 token 项相加。</p>
+                    <div class="billing-examples">
+                      <button type="button" class="btn ghost billing-example" data-expression-example="peak">DeepSeek 峰谷</button>
+                      <button type="button" class="btn ghost billing-example" data-expression-example="length">长度阶梯</button>
+                      <button type="button" class="btn ghost billing-example" data-expression-example="base">基础费 + token</button>
+                      <button type="button" class="btn ghost billing-example" data-expression-example="holiday">节假日价</button>
+                    </div>
+                    <p class="billing-hint">表达式在服务端按白名单解析求值，不会执行任意代码。请不要在表达式中填写密钥、令牌或其他隐私信息。</p>
+                    <p class="billing-hint">节假日数据覆盖年份与维护入口见「设置 → AI 计费」。</p>
+                  </div>
+                </details>
+
+                <section class="billing-trial" id="ai-trial" aria-labelledby="ai-trial-heading">
+                  <header class="billing-trial-head">
+                    <h3 id="ai-trial-heading">试算</h3>
+                    <p>使用与保存、统计相同的解析与求值逻辑；不保存、不影响统计、不写审计。</p>
+                  </header>
+                  <div class="billing-trial-samples">
+                    <label class="field"><span>未命中输入 tokens</span><input id="ai-trial-input" type="text" inputmode="numeric" value="1000" autocomplete="off"></label>
+                    <label class="field"><span>输出 tokens</span><input id="ai-trial-output" type="text" inputmode="numeric" value="500" autocomplete="off"></label>
+                    <label class="field"><span>缓存读取 tokens</span><input id="ai-trial-cache-read" type="text" inputmode="numeric" value="0" autocomplete="off"></label>
+                    <label class="field"><span>缓存写入 tokens</span><input id="ai-trial-cache-write" type="text" inputmode="numeric" value="0" autocomplete="off"></label>
+                    <div class="billing-trial-time-row">
+                      <label class="field"><span>时间（北京时间）</span><input id="ai-trial-time" type="text" value="" placeholder="2026-01-05 09:00" autocomplete="off"></label>
+                      <label class="field"><span>快速样例</span>
+                        <select id="ai-trial-time-preset">
+                          <option value="">自定义</option>
+                          <option value="2026-01-05 09:00">2026-01-05 09:00（周一高峰）</option>
+                          <option value="2026-01-05 12:00">2026-01-05 12:00（周一闲时）</option>
+                          <option value="2026-01-03 10:00">2026-01-03 10:00（周六）</option>
+                          <option value="2026-02-17 10:00">2026-02-17 10:00（春节）</option>
+                          <option value="2026-02-14 10:00">2026-02-14 10:00（调休补班）</option>
+                          <option value="2028-01-03 10:00">2028-01-03 10:00（未知年份）</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                  <p class="billing-hint">样例填原始 token 数；表达式中的 p/c/cr/cc 已除以 1,000,000。</p>
+                  <div class="billing-trial-actions">
+                    <button type="button" class="btn secondary" id="ai-trial-run">${icon('play', 14)}<span>试算</span></button>
+                    <small class="billing-hint">Ctrl/Cmd + Enter 也可试算</small>
+                  </div>
+                  <div class="billing-trial-result" id="ai-trial-result" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+                </section>
+              </div>
             </div>
           </div>
         </section>
@@ -4202,12 +4431,77 @@ async function renderAiModelEditor(page, initialResource) {
   };
   let endpoints = endpointStateOf(ai);
 
-  /* 计费字段：旧资源或缺失字段按 0 / 倍率 1 / 开关关闭回显。 */
+  /* 计费字段：三种模式互斥；切换只改显隐，不删除任何已填值。 */
+  const billingModeInputs = [...page.querySelectorAll('input[name="ai-billing-mode"]')];
+  const billingModeNoteEl = page.querySelector('#ai-billing-mode-note');
+  const billingRequestGroup = page.querySelector('[data-billing-modes]');
+  const billingRequestHeading = page.querySelector('#ai-billing-request-heading');
+  const billingRequestLabel = page.querySelector('#ai-price-request-label');
+  const billingRequestHint = page.querySelector('#ai-price-request-hint');
+  const billingRequestNote = page.querySelector('#ai-billing-request-note');
+  const expressionPanel = page.querySelector('[data-mode-panel="expression"]');
+  const expressionInput = page.querySelector('#ai-pricing-expression');
+  const expressionCounterEl = page.querySelector('#ai-expression-counter');
+  const expressionErrorEl = page.querySelector('#ai-expression-error');
+  const expressionHelpEl = page.querySelector('#ai-expression-help');
+  const expressionOffHint = page.querySelector('#ai-expression-off-hint');
+  const trialInputs = {
+    input: page.querySelector('#ai-trial-input'),
+    output: page.querySelector('#ai-trial-output'),
+    cacheRead: page.querySelector('#ai-trial-cache-read'),
+    cacheWrite: page.querySelector('#ai-trial-cache-write'),
+  };
+  const trialTimeInput = page.querySelector('#ai-trial-time');
+  const trialPresetSelect = page.querySelector('#ai-trial-time-preset');
+  const trialRunBtn = page.querySelector('#ai-trial-run');
+  const trialResultEl = page.querySelector('#ai-trial-result');
+  const BILLING_MODES = new Set(['usage', 'per_request', 'expression']);
+  const BILLING_MODE_LABELS = { usage: '按量', per_request: '按次', expression: '表达式' };
+  const EXPRESSION_MAX_CHARS = 2000;
+  const EXPRESSION_EXAMPLES = {
+    peak: 'weekday >= 1 && weekday <= 5 && !holiday && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18)) ? tier("peak", p * 2 + c * 8 + cr * 0.04) : tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
+    length: 'len <= 32000 ? tier("short", fixed(0.01)) : tier("long", fixed(0.05))',
+    base: 'fixed(0.01) + p * 2 + c * 8 + cr * 0.04 + cc * 2',
+    holiday: 'holiday ? tier("holiday", p * 1 + c * 4 + cr * 0.02) : tier("normal", p * 2 + c * 8 + cr * 0.04)',
+  };
+  let billingMode = 'usage';
+  let billingModeUnknown = false;
+  let expressionError = null;
+  let trialSeq = 0;
+  let trialResult = null;
+  let trialStale = false;
+
   const billingDisplayValue = (value, fallback) => {
     const n = Number(value);
     return Number.isFinite(n) ? String(n) : String(fallback);
   };
+  const currentBillingMode = () => {
+    const checked = billingModeInputs.find((input) => input.checked);
+    return checked ? checked.value : 'usage';
+  };
+  const billingModeLabel = (mode) => BILLING_MODE_LABELS[mode] || '按量';
+  const formatPreviewCost = (value) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    if (n === 0) return '¥0.00';
+    if (n > 0 && n < 0.000001) return '<¥0.000001';
+    return `¥${n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
+  };
+  const beijingTimeValue = () => {
+    const shifted = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(
+      shifted.getUTCDate()
+    )} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`;
+  };
+
   const applyBillingValues = (pricing = {}) => {
+    const validMode = BILLING_MODES.has(pricing.mode) ? pricing.mode : 'usage';
+    billingModeUnknown =
+      pricing.modeUnknown === true ||
+      (pricing.mode !== undefined && pricing.mode !== null && !BILLING_MODES.has(pricing.mode));
+    billingMode = validMode;
+    for (const input of billingModeInputs) input.checked = input.value === validMode;
     billingEnabledInput.checked = Boolean(pricing.configured);
     billingInputs.inputPrice.value = billingDisplayValue(pricing.input ?? 0, 0);
     billingInputs.outputPrice.value = billingDisplayValue(pricing.output ?? 0, 0);
@@ -4215,8 +4509,15 @@ async function renderAiModelEditor(page, initialResource) {
     billingInputs.cacheReadPrice.value = billingDisplayValue(pricing.cacheRead ?? 0, 0);
     billingInputs.requestPrice.value = billingDisplayValue(pricing.request ?? 0, 0);
     billingInputs.multiplier.value = billingDisplayValue(pricing.multiplier ?? 1, 1);
+    expressionInput.value = typeof pricing.expression === 'string' ? pricing.expression : '';
+    expressionError = null;
+    trialResult = null;
+    trialStale = false;
+    if (!trialTimeInput.value.trim()) trialTimeInput.value = beijingTimeValue();
+    updateExpressionCounter();
+    clearExpressionError();
+    renderTrialResult();
   };
-  applyBillingValues(ai.pricing || {});
 
   const parseBillingField = (key) => {
     const spec = billingSpecs[key];
@@ -4257,16 +4558,223 @@ async function renderAiModelEditor(page, initialResource) {
   const clearBillingErrors = () => {
     clearBillingTopError();
     for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+    clearExpressionError();
   };
   const validateBillingField = (key) => {
     const result = parseBillingField(key);
     showBillingFieldError(key, result.error || '');
     return result.error || '';
   };
+  const activeBillingKeys = (mode = currentBillingMode()) => {
+    if (mode === 'usage') return Object.keys(billingInputs);
+    if (mode === 'per_request') return ['requestPrice'];
+    return [];
+  };
+
+  const updateExpressionCounter = () => {
+    const length = Array.from(expressionInput.value).length;
+    expressionCounterEl.textContent = `${length.toLocaleString('en-US')} / ${EXPRESSION_MAX_CHARS.toLocaleString('en-US')}`;
+    expressionCounterEl.classList.toggle('over', length > EXPRESSION_MAX_CHARS);
+  };
+
+  const codePointOffsetToUtf16 = (text, index) =>
+    Array.from(text).slice(0, Math.max(0, index)).join('').length;
+
+  const clearExpressionError = () => {
+    expressionError = null;
+    expressionErrorEl.hidden = true;
+    expressionErrorEl.innerHTML = '';
+    expressionInput.setAttribute('aria-invalid', 'false');
+  };
+
+  const applyExpressionError = (error, { focus = false } = {}) => {
+    if (!error || !error.message) return clearExpressionError();
+    expressionError = {
+      message: String(error.message),
+      index: Number(error.index) || 0,
+      length: Math.max(1, Number(error.length) || 1),
+    };
+    const chars = Array.from(expressionInput.value);
+    const total = chars.length;
+    const index = Math.min(Math.max(0, expressionError.index), Math.max(0, total - 1));
+    const length = Math.max(1, Math.min(expressionError.length, Math.max(1, total - index)));
+    const beforeText = chars.slice(0, index).join('');
+    const line = (beforeText.match(/\n/g) || []).length + 1;
+    const lineStart = beforeText.lastIndexOf('\n') + 1;
+    const column = Array.from(beforeText.slice(lineStart)).length + 1;
+    const before = chars.slice(Math.max(0, index - 30), index).join('');
+    const bad = chars.slice(index, index + length).join('');
+    const after = chars.slice(index + length, index + length + 30).join('');
+    expressionErrorEl.innerHTML = `
+      <p class="billing-expression-error-head">
+        <span class="billing-expression-error-icon">${icon('alert', 14)}</span>
+        <strong>${escapeHtml(expressionError.message)}</strong>
+        <span class="billing-expression-error-loc">第 ${line} 行第 ${column} 列</span>
+      </p>
+      <pre class="billing-expression-snippet">${before ? '…' : ''}${escapeHtml(before)}<mark>${escapeHtml(
+        bad || ' '
+      )}</mark>${escapeHtml(after)}${after ? '…' : ''}</pre>`;
+    expressionErrorEl.hidden = false;
+    expressionInput.setAttribute('aria-invalid', 'true');
+    billingErrorEl.hidden = false;
+    billingErrorEl.textContent = `${expressionError.message}（第 ${line} 行第 ${column} 列）`;
+    if (focus) {
+      const offset = codePointOffsetToUtf16(expressionInput.value, index);
+      const end = codePointOffsetToUtf16(expressionInput.value, index + length);
+      expressionInput.scrollIntoView({ block: 'center' });
+      expressionInput.focus();
+      expressionInput.setSelectionRange(offset, end);
+    }
+  };
+
+  const syncBillingMode = () => {
+    billingMode = currentBillingMode();
+    for (const panel of page.querySelectorAll('[data-mode-panel]')) {
+      panel.hidden = panel.dataset.modePanel !== billingMode;
+    }
+    const requestVisible = billingMode === 'usage' || billingMode === 'per_request';
+    billingRequestGroup.hidden = !requestVisible;
+    const usageMode = billingMode === 'usage';
+    billingRequestHeading.textContent = usageMode
+      ? '每次请求附加费（元/次）'
+      : '每次请求价格（元/次）';
+    billingRequestLabel.textContent = usageMode ? '每次请求附加费' : '每次请求价格';
+    billingRequestHint.textContent = usageMode
+      ? '可选；0 或留空表示不收。与 token 费相加后只乘一次倍率。'
+      : '只对成功完成的推理请求收费；不乘统一倍率。0 表示免费，不是未配置。';
+    billingRequestNote.textContent = usageMode
+      ? '按量模式：请求附加费与 token 费相加后只乘一次倍率。'
+      : '按次模式：只收取每次请求价格，不叠加 token 费用与倍率。';
+    billingModeNoteEl.textContent = billingModeUnknown
+      ? '计费方式未知，已按按量显示；保存后会写入当前选择。'
+      : '切换计费方式只改变参与计算的字段，已填价格与表达式都会保留。';
+    expressionOffHint.hidden = billingEnabledInput.checked || billingMode !== 'expression';
+    for (const key of Object.keys(billingInputs)) {
+      billingInputs[key].disabled = !billingEnabledInput.checked;
+      const group = billingInputs[key].closest('.billing-group') || billingInputs[key].closest('.billing-mode-panel');
+      if (group) group.classList.toggle('is-off', !billingEnabledInput.checked);
+    }
+    expressionInput.disabled = false;
+    for (const input of Object.values(trialInputs)) input.disabled = false;
+    trialTimeInput.disabled = false;
+    trialPresetSelect.disabled = false;
+    trialRunBtn.disabled = !expressionInput.value.trim();
+    trialRunBtn.setAttribute('aria-disabled', expressionInput.value.trim() ? 'false' : 'true');
+    trialRunBtn.title = expressionInput.value.trim() ? '' : '请先填写表达式';
+    updateBillingState();
+  };
+
+  const updateBillingState = () => {
+    if (!billingEnabledInput.checked) {
+      billingStateEl.className = 'billing-state off';
+      billingStateEl.textContent = '未启用 · AI 消耗显示「未配置」';
+      return;
+    }
+    const mode = currentBillingMode();
+    if (mode === 'expression') {
+      if (!expressionInput.value.trim()) {
+        billingStateEl.className = 'billing-state muted';
+        billingStateEl.textContent = '已启用 · 表达式 · 请先填写表达式';
+        return;
+      }
+      if (expressionError) {
+        billingStateEl.className = 'billing-state danger';
+        billingStateEl.textContent = '已启用 · 表达式 · 试算失败，请修正';
+        return;
+      }
+      if (trialResult && !trialStale) {
+        billingStateEl.className = 'billing-state success';
+        billingStateEl.textContent = `已启用 · 表达式 · 试算 ${formatPreviewCost(trialResult.cost)}/次`;
+        return;
+      }
+      billingStateEl.className = 'billing-state muted';
+      billingStateEl.textContent = trialStale
+        ? '已启用 · 表达式 · 配置已变更，请重新试算'
+        : '已启用 · 表达式 · 请先试算确认';
+      return;
+    }
+    let hasError = false;
+    let allZero = true;
+    let multiplier = 1;
+    if (mode === 'per_request') {
+      const result = parseBillingField('requestPrice');
+      if (result.error) hasError = true;
+      if (result.value !== 0) allZero = false;
+    } else {
+      for (const key of Object.keys(billingInputs)) {
+        const result = parseBillingField(key);
+        if (result.error) {
+          hasError = true;
+          continue;
+        }
+        if (key === 'multiplier') multiplier = result.value;
+        else if (result.value !== 0) allZero = false;
+      }
+    }
+    if (hasError) {
+      billingStateEl.className = 'billing-state danger';
+      billingStateEl.textContent = '已启用 · 输入有误，保存前请修正';
+      return;
+    }
+    if (mode === 'per_request') {
+      if (allZero) {
+        billingStateEl.className = 'billing-state success';
+        billingStateEl.textContent = '已启用 · 按次 · 免费（¥0.00）';
+      } else {
+        billingStateEl.className = 'billing-state success';
+        billingStateEl.textContent = `已启用 · 按次 · 每次 ${formatPreviewCost(
+          parseBillingField('requestPrice').value
+        )}`;
+      }
+      return;
+    }
+    if (allZero) {
+      billingStateEl.className = 'billing-state success';
+      billingStateEl.textContent = '已启用 · 按量 · 免费（¥0.00）';
+    } else if (multiplier === 0) {
+      billingStateEl.className = 'billing-state muted';
+      billingStateEl.textContent = '已启用 · 按量 · 倍率为 0，预估费用恒为 ¥0.00';
+    } else {
+      billingStateEl.className = 'billing-state success';
+      billingStateEl.textContent = '已启用 · 按量 · 预估费用按当前价格回算';
+    }
+  };
+
+  const syncBillingDisabled = () => {
+    syncBillingMode();
+    updateBillingState();
+  };
+
   const validateBilling = () => {
+    for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+    clearExpressionError();
+    const mode = currentBillingMode();
+    if (mode === 'expression') {
+      const text = expressionInput.value.trim();
+      const length = Array.from(text).length;
+      if (length > EXPRESSION_MAX_CHARS) {
+        applyExpressionError({
+          message: '表达式不能超过 2,000 个字符',
+          index: EXPRESSION_MAX_CHARS,
+          length: 1,
+        }, { focus: true });
+        updateBillingState();
+        return '表达式不能超过 2,000 个字符';
+      }
+      if (billingEnabledInput.checked && !text) {
+        const message = '表达式计费模式启用后必须填写表达式';
+        billingErrorEl.hidden = false;
+        billingErrorEl.textContent = message;
+        expressionInput.scrollIntoView({ block: 'center' });
+        expressionInput.focus();
+        updateBillingState();
+        return message;
+      }
+      return '';
+    }
     let firstError = '';
     let firstKey = '';
-    for (const key of Object.keys(billingInputs)) {
+    for (const key of activeBillingKeys(mode)) {
       const message = validateBillingField(key);
       if (message && !firstError) {
         firstError = message;
@@ -4274,50 +4782,134 @@ async function renderAiModelEditor(page, initialResource) {
       }
     }
     if (firstError) {
-      billingInputs[firstKey].scrollIntoView({ block: 'center' });
-      billingInputs[firstKey].focus();
+      const input = billingInputs[firstKey];
+      if (input) {
+        input.scrollIntoView({ block: 'center' });
+        input.focus();
+      }
     }
     return firstError;
   };
-  const updateBillingState = () => {
-    if (!billingEnabledInput.checked) {
-      billingStateEl.className = 'billing-state off';
-      billingStateEl.textContent = '未启用 · AI 消耗显示「未配置」';
+
+  const formatTrialNumber = (value, digits = 6) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    return String(Number(n.toFixed(digits)));
+  };
+
+  const renderTrialResult = (data = trialResult) => {
+    if (!data) {
+      trialResultEl.hidden = true;
+      trialResultEl.innerHTML = '';
       return;
     }
-    let hasError = false;
-    let allPricesZero = true;
-    let multiplier = 1;
-    for (const key of Object.keys(billingInputs)) {
-      const result = parseBillingField(key);
+    trialResultEl.hidden = false;
+    const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const variables = data.variables || {};
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    const tierText = data.tier ? `档位 ${escapeHtml(data.tier)}` : '档位 —（表达式未调用 tier）';
+    trialResultEl.innerHTML = `
+      <div class="billing-trial-cost-row">
+        <strong class="billing-trial-cost">${escapeHtml(formatPreviewCost(data.cost))} / 次</strong>
+        <span class="billing-trial-tier">${tierText}</span>
+      </div>
+      <p class="billing-trial-meta">北京时间 ${escapeHtml(data.time || '—')}（${
+        weekdayNames[Number(data.weekday)] || '—'
+      }）</p>
+      <div class="billing-trial-chips">
+        <span class="billing-trial-chip ${data.holiday ? 'warn' : ''}">节假日 ${data.holiday ? '是' : '否'}</span>
+        <span class="billing-trial-chip">工作日 ${data.workday ? '是' : '否'}</span>
+      </div>
+      <p class="billing-trial-vars">p=${formatTrialNumber(variables.p)} c=${formatTrialNumber(
+        variables.c
+      )} cr=${formatTrialNumber(variables.cr)} cc=${formatTrialNumber(variables.cc)} len=${Number(
+        variables.len
+      ) || 0}</p>
+      ${
+        warnings.length
+          ? `<ul class="billing-trial-warnings">${warnings
+              .map((item) => `<li>${icon('alert', 13)}<span>${escapeHtml(item)}</span></li>`)
+              .join('')}</ul>`
+          : ''
+      }`;
+  };
+
+  const parseTrialToken = (key) => {
+    const text = trialInputs[key].value.trim();
+    if (!text) return { value: 0 };
+    if (!/^\d+$/.test(text)) return { error: '样例 token 请输入非负整数' };
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value > 1_000_000_000_000) {
+      return { error: '样例 token 请输入不超过 1,000,000,000,000 的非负整数' };
+    }
+    return { value };
+  };
+
+  const runPricingPreview = async () => {
+    const expression = expressionInput.value.trim();
+    if (!expression) {
+      trialRunBtn.disabled = true;
+      return;
+    }
+    const usage = {};
+    for (const [key, input] of Object.entries(trialInputs)) {
+      const result = parseTrialToken(key);
       if (result.error) {
-        hasError = true;
-        continue;
+        trialResult = null;
+        trialResultEl.hidden = false;
+        trialResultEl.innerHTML = `<p class="form-error">${escapeHtml(result.error)}</p>`;
+        input.focus();
+        return;
       }
-      if (key === 'multiplier') multiplier = result.value;
-      else if (result.value !== 0) allPricesZero = false;
+      usage[key] = result.value;
     }
-    if (hasError) {
-      billingStateEl.className = 'billing-state danger';
-      billingStateEl.textContent = '已启用 · 输入有误，保存前请修正';
-    } else if (allPricesZero) {
-      billingStateEl.className = 'billing-state success';
-      billingStateEl.textContent = '已启用 · 免费（¥0.00）';
-    } else if (multiplier === 0) {
-      billingStateEl.className = 'billing-state muted';
-      billingStateEl.textContent = '已启用 · 倍率为 0，预估费用恒为 ¥0.00';
-    } else {
-      billingStateEl.className = 'billing-state success';
-      billingStateEl.textContent = '已启用 · 按当前价格估算';
+    const seq = ++trialSeq;
+    trialRunBtn.disabled = true;
+    const label = trialRunBtn.querySelector('span');
+    if (label) label.textContent = '试算中…';
+    trialResultEl.hidden = false;
+    trialResultEl.innerHTML = '<p class="billing-trial-loading">正在试算…</p>';
+    try {
+      const data = await api.previewAiPricing({
+        expression,
+        usage,
+        time: trialTimeInput.value.trim() || undefined,
+      });
+      if (seq !== trialSeq) return;
+      trialResult = data;
+      trialStale = false;
+      clearBillingTopError();
+      clearExpressionError();
+      renderTrialResult(data);
+      updateBillingState();
+    } catch (err) {
+      if (seq !== trialSeq) return;
+      if (err.status === 401) return handleSessionExpired();
+      const payload = err.data && err.data.error ? err.data.error : null;
+      if (err.status === 400 && payload && payload.code === 'invalid_expression') {
+        applyExpressionError(payload, { focus: true });
+        trialResult = null;
+        trialResultEl.hidden = false;
+        trialResultEl.innerHTML = '<p class="form-error">试算失败，请按上方提示修正表达式。</p>';
+      } else if (err.status === 400 && payload) {
+        trialResult = null;
+        trialResultEl.hidden = false;
+        trialResultEl.innerHTML = `<p class="form-error">${escapeHtml(payload.message || '试算失败，请检查输入')}</p>`;
+      } else {
+        trialResultEl.hidden = false;
+        trialResultEl.innerHTML = '<p class="form-error">试算失败，请稍后重试</p>';
+      }
+      updateBillingState();
+    } finally {
+      if (label) label.textContent = '试算';
+      trialRunBtn.disabled = !expressionInput.value.trim();
     }
   };
-  const syncBillingDisabled = () => {
-    const enabled = billingEnabledInput.checked;
-    for (const input of Object.values(billingInputs)) input.disabled = !enabled;
-    billingFieldsEl.classList.toggle('disabled', !enabled);
-    billingFieldsEl.setAttribute('aria-disabled', enabled ? 'false' : 'true');
-    updateBillingState();
-  };
+
+  if (expressionHelpEl) {
+    expressionHelpEl.open = !window.matchMedia('(max-width: 639px)').matches;
+  }
+  applyBillingValues(ai.pricing || {});
   syncBillingDisabled();
 
   const syncBaseHint = () => {
@@ -4469,8 +5061,11 @@ async function renderAiModelEditor(page, initialResource) {
     };
   };
 
-  const collectPricing = () => ({
+  /* 本地快照包含隐藏字段，保证切换模式后仍能判断是否有未保存修改。 */
+  const collectPricingLocal = () => ({
     enabled: billingEnabledInput.checked,
+    mode: currentBillingMode(),
+    expression: expressionInput.value,
     inputPrice: billingInputs.inputPrice.value,
     outputPrice: billingInputs.outputPrice.value,
     cacheWritePrice: billingInputs.cacheWritePrice.value,
@@ -4479,13 +5074,40 @@ async function renderAiModelEditor(page, initialResource) {
     multiplier: billingInputs.multiplier.value,
   });
 
+  /* 保存只提交当前模式生效字段；隐藏字段由服务端保留旧值。 */
+  const collectPricingPayload = () => {
+    const mode = currentBillingMode();
+    const payload = {
+      enabled: billingEnabledInput.checked,
+      mode,
+      expression: expressionInput.value,
+    };
+    if (mode === 'usage') {
+      Object.assign(payload, {
+        inputPrice: billingInputs.inputPrice.value,
+        outputPrice: billingInputs.outputPrice.value,
+        cacheWritePrice: billingInputs.cacheWritePrice.value,
+        cacheReadPrice: billingInputs.cacheReadPrice.value,
+        requestPrice: billingInputs.requestPrice.value,
+        multiplier: billingInputs.multiplier.value,
+      });
+    } else if (mode === 'per_request') {
+      payload.requestPrice = billingInputs.requestPrice.value;
+    }
+    return payload;
+  };
+
   const collect = () => ({
     name: nameInput.value.trim(),
     slug: resource.slug,
     kind: 'ai_model',
     description: descriptionInput.value.trim(),
     enabled: enabledInput.checked,
-    ai: { ...collectAi(), pricing: collectPricing() },
+    ai: { ...collectAi(), pricing: collectPricingLocal() },
+  });
+  const collectSavePayload = () => ({
+    ...collect(),
+    ai: { ...collectAi(), pricing: collectPricingPayload() },
   });
 
   let savedSnapshot = JSON.stringify(collect());
@@ -4757,6 +5379,81 @@ async function renderAiModelEditor(page, initialResource) {
     });
   }
 
+  for (const input of billingModeInputs) {
+    input.addEventListener('change', () => {
+      clearBillingTopError();
+      for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+      billingModeUnknown = false;
+      syncBillingMode();
+      updateSaveUi();
+    });
+  }
+
+  const markTrialStale = () => {
+    if (trialResult) trialStale = true;
+    updateBillingState();
+  };
+
+  expressionInput.addEventListener('input', () => {
+    clearExpressionError();
+    clearBillingTopError();
+    updateExpressionCounter();
+    markTrialStale();
+    trialRunBtn.disabled = !expressionInput.value.trim();
+    trialRunBtn.setAttribute('aria-disabled', expressionInput.value.trim() ? 'false' : 'true');
+    trialRunBtn.title = expressionInput.value.trim() ? '' : '请先填写表达式';
+    updateSaveUi();
+  });
+  expressionInput.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      runPricingPreview();
+    }
+  });
+  for (const input of Object.values(trialInputs)) {
+    input.addEventListener('input', () => {
+      markTrialStale();
+      updateSaveUi();
+    });
+  }
+  trialTimeInput.addEventListener('input', () => {
+    trialPresetSelect.value = '';
+    markTrialStale();
+    updateSaveUi();
+  });
+  trialPresetSelect.addEventListener('change', () => {
+    if (trialPresetSelect.value) {
+      trialTimeInput.value = trialPresetSelect.value;
+      markTrialStale();
+      updateSaveUi();
+    }
+  });
+  trialRunBtn.addEventListener('click', () => {
+    runPricingPreview();
+  });
+
+  const fillExpressionExample = async (id) => {
+    const example = EXPRESSION_EXAMPLES[id];
+    if (!example) return;
+    if (expressionInput.value.trim() && expressionInput.value.trim() !== example) {
+      const ok = await confirmDialog({
+        title: '替换当前表达式？',
+        message: '当前表达式将被示例覆盖，未保存的修改会丢失。',
+        confirmText: '替换',
+        danger: false,
+      });
+      if (!ok) return;
+    }
+    expressionInput.value = example;
+    expressionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expressionInput.focus();
+  };
+  for (const button of page.querySelectorAll('[data-expression-example]')) {
+    button.addEventListener('click', () => {
+      fillExpressionExample(button.dataset.expressionExample);
+    });
+  }
+
   const showError = (message) => {
     errorEl.hidden = false;
     errorEl.textContent = message;
@@ -4765,7 +5462,18 @@ async function renderAiModelEditor(page, initialResource) {
     errorEl.hidden = true;
     errorEl.textContent = '';
   };
-  const billingFieldForMessage = (message) => {
+  const billingFieldForMessage = (message, field) => {
+    if (field) {
+      const byField = {
+        'ai.pricing.input': 'inputPrice',
+        'ai.pricing.output': 'outputPrice',
+        'ai.pricing.cacheWrite': 'cacheWritePrice',
+        'ai.pricing.cacheRead': 'cacheReadPrice',
+        'ai.pricing.request': 'requestPrice',
+        'ai.pricing.multiplier': 'multiplier',
+      };
+      if (byField[field]) return byField[field];
+    }
     const text = String(message || '');
     if (text.startsWith('输入价格')) return 'inputPrice';
     if (text.startsWith('输出价格')) return 'outputPrice';
@@ -4775,19 +5483,77 @@ async function renderAiModelEditor(page, initialResource) {
     if (text.startsWith('倍率')) return 'multiplier';
     return '';
   };
+  const expressionErrorFromSave = (payload) => {
+    if (!payload) return null;
+    const details = Array.isArray(payload.errorDetails) ? payload.errorDetails : [];
+    const detail = details.find((item) => item && item.field === 'ai.pricing.expression');
+    if (detail) {
+      return {
+        message: detail.message || payload.message || '表达式有误',
+        index: Number(detail.index) || 0,
+        length: Math.max(1, Number(detail.length) || 1),
+      };
+    }
+    if (payload.field === 'ai.pricing.expression') {
+      return {
+        message: payload.message || '表达式有误',
+        index: Number(payload.index) || 0,
+        length: Math.max(1, Number(payload.length) || 1),
+      };
+    }
+    if (payload.code === 'invalid_expression') {
+      return {
+        message: payload.message || '表达式有误',
+        index: Number(payload.index) || 0,
+        length: Math.max(1, Number(payload.length) || 1),
+      };
+    }
+    return null;
+  };
+  const showHiddenExpressionError = (error) => {
+    if (!error) return;
+    billingErrorEl.hidden = false;
+    billingErrorEl.innerHTML = `${icon('alert', 14)}<span>已保存的表达式草稿有误：${escapeHtml(
+      error.message
+    )}</span><button type="button" class="btn ghost billing-error-fix" id="ai-expression-fix">去修正</button>`;
+    const fixBtn = billingErrorEl.querySelector('#ai-expression-fix');
+    fixBtn?.addEventListener('click', () => {
+      const radio = billingModeInputs.find((input) => input.value === 'expression');
+      if (radio) radio.checked = true;
+      syncBillingMode();
+      if (expressionHelpEl) expressionHelpEl.open = true;
+      applyExpressionError(error, { focus: true });
+    });
+  };
   /* 计费服务端错误留在计费区块并尽量定位到字段；其他错误仍走页面底部。 */
   const showSaveError = (err) => {
-    const errors = err?.data?.error?.errors;
+    const payload = err?.data?.error || null;
+    const errors = payload?.errors;
     const messages = Array.isArray(errors) && errors.length ? errors : [err.message || '保存失败'];
-    const billingMessages = messages.filter((message) => billingFieldForMessage(message));
+    const details = Array.isArray(payload?.errorDetails) ? payload.errorDetails : [];
+    const expressionErrorFromServer = expressionErrorFromSave(payload);
+    if (expressionErrorFromServer) {
+      if (currentBillingMode() === 'expression') {
+        applyExpressionError(expressionErrorFromServer);
+      } else {
+        showHiddenExpressionError(expressionErrorFromServer);
+      }
+      updateBillingState();
+      return;
+    }
+    const billingMessages = messages.filter((message, index) =>
+      billingFieldForMessage(message, details[index]?.field)
+    );
     if (billingMessages.length) {
       billingErrorEl.hidden = false;
       billingErrorEl.textContent = billingMessages[0];
       for (const message of billingMessages) {
-        const key = billingFieldForMessage(message);
+        const detail = details.find((item) => item && item.message === message);
+        const key = billingFieldForMessage(message, detail?.field);
         if (key) showBillingFieldError(key, message);
       }
-      const firstKey = billingFieldForMessage(billingMessages[0]);
+      const firstDetail = details.find((item) => item && item.message === billingMessages[0]);
+      const firstKey = billingFieldForMessage(billingMessages[0], firstDetail?.field);
       const firstInput = firstKey ? billingInputs[firstKey] : null;
       if (firstInput) {
         firstInput.scrollIntoView({ block: 'center' });
@@ -4854,7 +5620,7 @@ async function renderAiModelEditor(page, initialResource) {
       while (true) {
         try {
           const result = await api.updateResource(resource.id, {
-            ...collect(),
+            ...collectSavePayload(),
             revision,
             force,
           });
@@ -4957,7 +5723,7 @@ async function renderAiModelEditor(page, initialResource) {
     }
   });
 
-  page.querySelector('#ai-back').addEventListener('click', () => go('#/'));
+  page.querySelector('#ai-back').addEventListener('click', () => backToResourceList(resource));
   page.querySelector('#ai-version-history').addEventListener('click', openAiHistory);
   saveBtn.addEventListener('click', save);
   page.querySelector('#ai-duplicate').addEventListener('click', async () => {
@@ -4974,7 +5740,18 @@ async function renderAiModelEditor(page, initialResource) {
       syncResourceToState(result.resource);
       state.leaveGuard = null;
       toast('副本已创建', 'success');
-      go(`#/r/${result.resource.id}`);
+      const originFilter =
+        editorOrigin && Number(editorOrigin.editorId) === Number(resource.id)
+          ? editorOrigin.filter
+          : null;
+      if (originFilter) {
+        editorOrigin = { editorId: result.resource.id, filter: originFilter };
+        history.replaceState(null, '', `#/r/${result.resource.id}`);
+        lastHash = location.hash;
+        render();
+      } else {
+        go(`#/r/${result.resource.id}`);
+      }
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
       toast(err.message || '创建副本失败', 'error');
@@ -8791,6 +9568,54 @@ async function renderSettings(page) {
 
       <div id="notification-settings-root"></div>
 
+      <section class="settings-section settings-holiday-section">
+        <div class="settings-section-head">
+          <h2>AI 计费</h2>
+          <p>表达式计费使用的中国法定节假日与调休数据。</p>
+        </div>
+        <section class="panel holiday-panel" id="holiday-panel">
+          <div class="panel-head">
+            <div class="panel-icon">${icon('clock', 18)}</div>
+            <div class="panel-heading">
+              <h2>中国法定节假日</h2>
+              <p>表达式中的 holiday / workday 按北京时间判定；覆盖表按年份替换内置表。</p>
+            </div>
+            <span class="status-pill pending" id="holiday-status">读取中</span>
+          </div>
+          <div class="panel-body">
+            <div class="holiday-facts" id="holiday-facts">
+              <div class="holiday-fact"><span>内置年份</span><strong id="holiday-builtin-years">—</strong></div>
+              <div class="holiday-fact"><span>内置版本</span><strong class="holiday-mono" id="holiday-builtin-version">—</strong></div>
+              <div class="holiday-fact"><span>覆盖年份</span><strong id="holiday-override-years">—</strong></div>
+              <div class="holiday-fact"><span>数据来源</span><strong id="holiday-source">—</strong></div>
+            </div>
+            <p class="field-hint">表达式与统计按 Asia/Shanghai（UTC+8）判定；未知年份按非节假日、周一至周五处理。</p>
+            <label class="field">
+              <span>覆盖数据（JSON）</span>
+              <textarea id="holiday-json" class="holiday-json" rows="14" spellcheck="false" autocomplete="off" disabled placeholder="${escapeHtml(`{
+  "version": "custom-2028.1",
+  "source": "国务院办公厅",
+  "years": {
+    "2028": {
+      "holidays": ["2028-01-01", "2028-01-02"],
+      "workdays": ["2028-01-03"]
+    }
+  }
+}`)}">正在读取节假日数据…</textarea>
+              <small>留空表示使用内置表；保存后按年份替换内置表。年份 2000–2100，每年最多 400 个日期，单文件 ≤64 KB。</small>
+            </label>
+            <div class="holiday-json-meta" id="holiday-json-meta">已用 0 B / 64 KB</div>
+            <div class="holiday-errors" id="holiday-errors" role="alert" hidden></div>
+            <p class="form-note" id="holiday-note" aria-live="polite"></p>
+            <div class="panel-actions">
+              <button type="button" class="btn ghost danger-text" id="holiday-reset" disabled title="当前已是内置数据">恢复内置</button>
+              <button type="button" class="btn primary" id="holiday-save" disabled>校验并保存</button>
+            </div>
+            <p class="field-hint">只影响表达式计费判定，不影响公开接口；覆盖数据仅管理员可见。</p>
+          </div>
+        </section>
+      </section>
+
       <section class="settings-section">
         <div class="settings-section-head">
           <h2>外观与安全</h2>
@@ -9169,6 +9994,259 @@ async function renderSettings(page) {
 
   page.querySelector('#settings-logout')?.addEventListener('click', () => performLogout());
 
+  const holidayJson = page.querySelector('#holiday-json');
+  const holidayStatus = page.querySelector('#holiday-status');
+  const holidayBuiltinYears = page.querySelector('#holiday-builtin-years');
+  const holidayBuiltinVersion = page.querySelector('#holiday-builtin-version');
+  const holidayOverrideYears = page.querySelector('#holiday-override-years');
+  const holidaySource = page.querySelector('#holiday-source');
+  const holidayJsonMeta = page.querySelector('#holiday-json-meta');
+  const holidayErrors = page.querySelector('#holiday-errors');
+  const holidayNote = page.querySelector('#holiday-note');
+  const holidaySave = page.querySelector('#holiday-save');
+  const holidayReset = page.querySelector('#holiday-reset');
+  const HOLIDAY_MAX_BYTES = 64 * 1024;
+  let holidayCalendar = null;
+  let holidayLoaded = false;
+  let holidaySaving = false;
+
+  const holidayByteText = (bytes) =>
+    bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+
+  function updateHolidayBytes() {
+    if (!holidayJsonMeta) return 0;
+    const bytes = new TextEncoder().encode(holidayJson.value).length;
+    holidayJsonMeta.textContent = `已用 ${holidayByteText(bytes)} / 64 KB`;
+    holidayJsonMeta.classList.toggle('over', bytes > HOLIDAY_MAX_BYTES);
+    return bytes;
+  }
+
+  function clearHolidayErrors() {
+    holidayErrors.hidden = true;
+    holidayErrors.innerHTML = '';
+  }
+
+  function showHolidayErrors(title, errors, { retry = false } = {}) {
+    holidayErrors.hidden = false;
+    holidayErrors.innerHTML = `<strong>${escapeHtml(title)}</strong>${
+      errors && errors.length
+        ? `<ul>${errors
+            .map(
+              (item, index) =>
+                `<li><button type="button" class="holiday-error-item" data-holiday-error="${index}">${escapeHtml(
+                  item.message || String(item)
+                )}</button></li>`
+            )
+            .join('')}</ul>`
+        : ''
+    }${
+      retry
+        ? '<button type="button" class="btn ghost holiday-retry" id="holiday-retry">重试</button>'
+        : ''
+    }`;
+    if (retry) {
+      holidayErrors
+        .querySelector('#holiday-retry')
+        ?.addEventListener('click', () => loadHolidayCalendar());
+    }
+    const list = Array.isArray(errors) ? errors : [];
+    for (const button of holidayErrors.querySelectorAll('[data-holiday-error]')) {
+      button.addEventListener('click', () => {
+        const item = list[Number(button.dataset.holidayError)] || {};
+        const index = Math.max(0, Number(item.index) || 0);
+        const length = Math.max(1, Number(item.length) || 1);
+        holidayJson.focus();
+        if (index > holidayJson.value.length) return;
+        holidayJson.setSelectionRange(index, Math.min(index + length, holidayJson.value.length));
+        holidayJson.scrollIntoView({ block: 'center' });
+      });
+    }
+  }
+
+  const holidayYearsText = (calendar) => {
+    if (!calendar?.overrides) return '未覆盖';
+    const years = calendar.overrides.years || [];
+    const shown = years.slice(0, 5).join('、');
+    return years.length > 5 ? `${shown} 等 ${years.length} 年` : shown || '未覆盖';
+  };
+
+  function applyHolidayCalendar(calendar) {
+    holidayCalendar = calendar;
+    holidayLoaded = true;
+    const builtin = calendar.builtin || {};
+    const overrides = calendar.overrides || null;
+    holidayBuiltinYears.textContent = builtin.yearsText || (builtin.years || []).join('–') || '—';
+    holidayBuiltinVersion.textContent = builtin.version || '—';
+    holidayBuiltinVersion.title = builtin.version || '';
+    const yearsText = holidayYearsText(calendar);
+    holidayOverrideYears.textContent = yearsText;
+    holidayOverrideYears.title = overrides ? (overrides.years || []).join('、') : '未覆盖';
+    holidaySource.textContent = overrides
+      ? `${builtin.source || '国务院办公厅'} · 自定义 · ${overrides.source || '未标注来源'}`
+      : builtin.source || '国务院办公厅';
+    if (overrides) {
+      holidayStatus.className = 'status-pill warn';
+      holidayStatus.textContent = `已覆盖 ${(overrides.years || []).slice(0, 2).join('、')}`;
+      holidayStatus.title = (overrides.years || []).join('、');
+    } else {
+      holidayStatus.className = 'status-pill on';
+      holidayStatus.textContent = '内置';
+      holidayStatus.title = '';
+    }
+    holidayJson.value = calendar.json || '';
+    holidayJson.disabled = false;
+    holidayJson.readOnly = false;
+    holidaySave.disabled = false;
+    holidayReset.disabled = !overrides;
+    holidayReset.title = overrides ? '删除自定义覆盖表并恢复内置数据' : '当前已是内置数据';
+    clearHolidayErrors();
+    holidayNote.className = 'form-note';
+    holidayNote.textContent = calendar.warnings?.length ? calendar.warnings.join('；') : '';
+    updateHolidayBytes();
+  }
+
+  async function loadHolidayCalendar() {
+    holidayStatus.className = 'status-pill pending';
+    holidayStatus.textContent = '读取中';
+    holidayJson.disabled = true;
+    holidayJson.value = '';
+    holidayJson.placeholder = '正在读取节假日数据…';
+    holidaySave.disabled = true;
+    holidayReset.disabled = true;
+    clearHolidayErrors();
+    try {
+      const data = await api.aiHolidays();
+      if (!holidayStatus.isConnected) return;
+      holidayJson.placeholder = '';
+      applyHolidayCalendar(data || {});
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      if (!holidayStatus.isConnected) return;
+      holidayLoaded = false;
+      holidayStatus.className = 'status-pill bad';
+      holidayStatus.textContent = '读取失败';
+      holidayJson.disabled = true;
+      holidayJson.placeholder = '节假日数据读取失败';
+      holidaySave.disabled = true;
+      holidayReset.disabled = true;
+      for (const el of [
+        holidayBuiltinYears,
+        holidayBuiltinVersion,
+        holidayOverrideYears,
+        holidaySource,
+      ]) {
+        el.textContent = '—';
+      }
+      showHolidayErrors('节假日数据读取失败', [], { retry: true });
+    }
+  }
+
+  function validateHolidayDraft() {
+    const text = holidayJson.value;
+    const bytes = updateHolidayBytes();
+    if (bytes > HOLIDAY_MAX_BYTES) {
+      const message = `覆盖数据不能超过 64 KB（当前 ${holidayByteText(bytes)}）`;
+      showHolidayErrors('JSON 校验失败', [{ message, index: 0, length: 1 }]);
+      return { ok: false };
+    }
+    if (!text.trim()) return { ok: true };
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      showHolidayErrors('JSON 校验失败', [
+        { message: `JSON 格式错误：${error.message}`, index: 0, length: 1 },
+      ]);
+      return { ok: false };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      showHolidayErrors('JSON 校验失败', [{ message: '顶层必须是 JSON 对象', index: 0, length: 1 }]);
+      return { ok: false };
+    }
+    return { ok: true };
+  }
+
+  function setHolidaySaving(value, mode = 'save') {
+    holidaySaving = value;
+    holidayJson.readOnly = value;
+    holidaySave.disabled = value || !holidayLoaded;
+    holidayReset.disabled = value || !holidayLoaded || !holidayCalendar?.overrides;
+    holidaySave.textContent =
+      value && mode === 'save' ? '保存中…' : mode === 'save' ? '校验并保存' : '校验并保存';
+    holidayReset.textContent =
+      value && mode === 'reset' ? '恢复中…' : '恢复内置';
+  }
+
+  holidayJson?.addEventListener('input', () => {
+    clearHolidayErrors();
+    holidayNote.className = 'form-note';
+    holidayNote.textContent = holidayLoaded ? '有未校验的修改' : '';
+    updateHolidayBytes();
+  });
+
+  holidaySave?.addEventListener('click', async () => {
+    if (holidaySaving || !holidayLoaded) return;
+    clearHolidayErrors();
+    holidayNote.className = 'form-note';
+    holidayNote.textContent = '';
+    if (!validateHolidayDraft().ok) return;
+    setHolidaySaving(true, 'save');
+    try {
+      const calendar = await api.saveAiHolidays({ json: holidayJson.value });
+      if (!holidaySave.isConnected) return;
+      applyHolidayCalendar(calendar || {});
+      const years = calendar?.overrides?.years || [];
+      toast(`节假日数据已保存${years.length ? `（覆盖年份：${years.join('、')}）` : ''}`, 'success');
+      holidayNote.className = 'form-note success-text';
+      holidayNote.textContent = `已于 ${new Date().toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })} 保存`;
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      const payload = err.data?.error || {};
+      if (Array.isArray(payload.errors) && payload.errors.length) {
+        showHolidayErrors('JSON 校验失败', payload.errors);
+      } else {
+        holidayNote.className = 'form-note error-text';
+        holidayNote.textContent = err.message || '保存失败';
+      }
+    } finally {
+      if (holidaySave?.isConnected) setHolidaySaving(false, 'save');
+    }
+  });
+
+  holidayReset?.addEventListener('click', async () => {
+    if (holidaySaving || !holidayLoaded || !holidayCalendar?.overrides) return;
+    const years = (holidayCalendar.overrides.years || []).join('、');
+    const ok = await confirmDialog({
+      title: '恢复内置节假日？',
+      message: `将删除当前自定义覆盖表（${years || '自定义年份'}），回到内置 ${
+        holidayCalendar.builtin?.yearsText || '2026–2027'
+      }。此操作不可撤销，除非重新导入 JSON。`,
+      confirmText: '恢复内置',
+      danger: true,
+    });
+    if (!ok) return;
+    setHolidaySaving(true, 'reset');
+    try {
+      const calendar = await api.resetAiHolidays();
+      if (!holidayReset.isConnected) return;
+      applyHolidayCalendar(calendar || {});
+      holidayNote.className = 'form-note success-text';
+      holidayNote.textContent = `已恢复内置节假日（${calendar?.builtin?.yearsText || '2026–2027'}）`;
+      toast(`已恢复内置节假日（${calendar?.builtin?.yearsText || '2026–2027'}）`, 'success');
+    } catch (err) {
+      if (err.status === 401) return handleSessionExpired();
+      toast('恢复失败，覆盖数据未改变', 'error');
+    } finally {
+      if (holidayReset?.isConnected) setHolidaySaving(false, 'reset');
+    }
+  });
+
+  if (holidaySave) await loadHolidayCalendar();
+
   const notifyRoot = page.querySelector('#notification-settings-root');
   if (notifyRoot) {
     registerCleanup(() => unmountNotificationSettings());
@@ -9206,4 +10284,15 @@ async function renderSettings(page) {
 
 /* ------------------------------------------------------------------ */
 
-boot();
+export {
+  FILTER_HASH,
+  HASH_FILTER,
+  filterToHash,
+  hashToFilter,
+  parseRoute,
+  returnFilterForResource,
+  resolveEditorBack,
+  editorBackPlan,
+};
+
+if (typeof window !== 'undefined') boot();

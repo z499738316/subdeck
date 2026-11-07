@@ -166,6 +166,8 @@ const FIELD_LABELS = {
   'ai.thinkingPolicy': '思考策略',
   'ai.allowPrivate': '允许内网',
   'ai.endpoints': '端点类型',
+  'ai.pricing.mode': '计费方式',
+  'ai.pricing.expression': '计费表达式',
   'ai.pricing.input': '输入价格',
   'ai.pricing.output': '输出价格',
   'ai.pricing.cacheWrite': '缓存写入价格',
@@ -313,6 +315,184 @@ function formatEstimatedCost(value, pricingConfigured) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(n)}`;
+}
+
+const BILLING_MODE_SHORT = { usage: '按量', per_request: '按次', expression: '表达式' };
+const BILLING_MODE_LABELS = {
+  usage: '按量计费',
+  per_request: '按次计费',
+  expression: '表达式计费',
+};
+const BILLING_MODE_TITLES = {
+  usage: '按量：token 费 + 请求附加费',
+  per_request: '按次：每条固定价',
+  expression: '表达式：逐条求值汇总',
+};
+
+function billingModeShort(mode) {
+  return BILLING_MODE_SHORT[mode] || '';
+}
+
+function formatCostAmount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n === 0) return '¥0.00';
+  if (Math.round(n * 100) === 0) return '<¥0.01';
+  return `¥${new Intl.NumberFormat('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n)}`;
+}
+
+function billingModesOf(channels) {
+  const modes = [];
+  for (const item of channels) {
+    if (item?.billingConfigured !== true && item?.pricingConfigured !== true) continue;
+    const mode = item.billingMode;
+    if (BILLING_MODE_SHORT[mode] && !modes.includes(mode)) modes.push(mode);
+  }
+  return modes;
+}
+
+function totalCostView(ai, channels) {
+  const priced = channels.filter(
+    (item) => item?.billingConfigured === true || item?.pricingConfigured === true
+  );
+  const costRaw = ai?.estimatedCost;
+  const hasCost = costRaw !== null && costRaw !== undefined && Number.isFinite(Number(costRaw));
+  const modes = billingModesOf(channels);
+  const modeText = modes.length === 1
+    ? BILLING_MODE_SHORT[modes[0]]
+    : modes.length > 1
+      ? '混合计费'
+      : '';
+  let state = ai?.costStatus;
+  if (!['unconfigured', 'free', 'estimated', 'partial', 'error'].includes(state)) {
+    const hasError = priced.some((item) => item.costStatus === 'error');
+    const partial = Boolean(ai?.costPartial) || priced.some((item) => item.costPartial);
+    if (!priced.length) state = 'unconfigured';
+    else if (!hasCost && hasError) state = 'error';
+    else if (partial) state = 'partial';
+    else if (Number(costRaw) === 0) state = 'free';
+    else state = hasCost ? 'estimated' : 'unconfigured';
+  }
+  if (state === 'error' && hasCost) state = 'partial';
+  if (state !== 'error' && hasCost && Number(costRaw) === 0 && state !== 'partial') state = 'free';
+  if (!priced.length) state = 'unconfigured';
+
+  const amountText =
+    state === 'unconfigured'
+      ? '未配置'
+      : state === 'error'
+        ? '求值失败'
+        : formatCostAmount(costRaw);
+  let statusText = modeText;
+  if (state === 'partial') statusText = modeText ? `${modeText} · 部分估算` : '部分估算';
+  else if (state === 'error') statusText = modeText ? `${modeText} · 求值失败` : '求值失败';
+  else if (state === 'free') statusText = modeText ? `${modeText} · 免费` : '免费';
+  else if (state === 'unconfigured') statusText = '';
+
+  const evaluated = priced.reduce(
+    (sum, item) => sum + (Number(item.costEvaluatedRequests) || 0),
+    0
+  );
+  const total = priced.reduce((sum, item) => sum + (Number(item.costTotalRequests) || 0), 0);
+  const expressionErrors = priced.reduce(
+    (sum, item) => sum + (Number(item.expressionErrorRequests) || 0),
+    0
+  );
+  const unconfigured = channels.length > priced.length;
+  const unattributed = Number(ai?.unattributedRequests) || 0;
+  const missingYears = Array.isArray(ai?.holidayDataMissingYears)
+    ? ai.holidayDataMissingYears
+    : [];
+  const meta = [];
+  if (state === 'unconfigured') {
+    meta.push('在「AI 模型 → 计费」中启用后显示预估');
+  } else if (state === 'error') {
+    meta.push(
+      expressionErrors
+        ? `有 ${formatCount(expressionErrors)} 条表达式求值失败，未计入总计`
+        : '有表达式求值失败，未计入总计'
+    );
+  } else {
+    if (modeText) {
+      const modeLine = modes.length > 1
+        ? '混合计费 · 各渠道按各自模式估算'
+        : modes[0] === 'per_request'
+          ? '按次 · 计费请求数 × 每次价，不乘倍率'
+          : modes[0] === 'expression'
+            ? '表达式 · 逐条请求求值后汇总'
+            : '按量 · 按当前价格估算（token 费 + 请求附加费）× 倍率';
+      meta.push(modeLine);
+    }
+    meta.push('按当前配置估算，不代表上游账单');
+    if (state === 'partial') {
+      meta.push(
+        `部分估算：最近 ${formatCount(evaluated)} / 共 ${formatCount(
+          total
+        )} 条已求值，实际费用可能更高；总计为下限`
+      );
+    }
+    if (expressionErrors) meta.push(`有 ${formatCount(expressionErrors)} 条表达式求值失败，未计入总计`);
+  }
+  if (missingYears.length) {
+    meta.push(
+      `${missingYears.join('、')} 年节假日数据缺失，已按非节假日/周一至周五处理`
+    );
+  }
+  if (unattributed) meta.push(`未归属渠道的 ${formatCount(unattributed)} 次请求未计入总费用`);
+  if (unconfigured) meta.push('仅含可归属且已配置计费的渠道');
+
+  const aria = `总预估费用 ${amountText}${
+    statusText ? `，${statusText.replace(/\s*·\s*/g, '，')}` : ''
+  }；按当前配置估算，不代表上游账单`;
+  return {
+    state,
+    amountText,
+    statusText,
+    metaHtml: meta.map((line) => `<small>${escapeHtml(line)}</small>`).join(''),
+    aria,
+  };
+}
+
+function channelModeChip(item) {
+  if (!item?.billingMode || !BILLING_MODE_SHORT[item.billingMode]) return '';
+  if (item.billingConfigured !== true && item.pricingConfigured !== true) return '';
+  const label = BILLING_MODE_SHORT[item.billingMode];
+  return `<span class="ai-mode-chip" title="计费方式：${escapeHtml(label)}">${escapeHtml(
+    label
+  )}</span>`;
+}
+
+function channelCostHtml(item) {
+  const status = item?.costStatus;
+  if (status === 'unconfigured') {
+    return '<span class="logs-muted">未配置</span>';
+  }
+  if (status === 'error') {
+    return `<span class="ai-cost-cell-value danger">求值失败</span><small class="ai-cost-sub">${
+      item.costMessage && item.costMessage.includes('表达式')
+        ? '请检查表达式'
+        : `${formatCount(item.expressionErrorRequests)} 条；未计入总计`
+    }</small>`;
+  }
+  const amount = formatCostAmount(item.estimatedCost);
+  if (status === 'partial') {
+    return `<span class="ai-cost-cell-value">${escapeHtml(
+      amount
+    )}</span> <span class="ai-cost-flag warn">部分估算</span><small class="ai-cost-sub">最近 ${formatCount(
+      item.costEvaluatedRequests
+    )} / 共 ${formatCount(item.costTotalRequests)} 条</small>`;
+  }
+  const free = Number(item.estimatedCost) === 0;
+  return `<span class="ai-cost-cell-value">${escapeHtml(amount)}</span>${
+    free ? ' <span class="ai-cost-flag success">免费</span>' : ''
+  }`;
+}
+
+function channelCostTitle(item) {
+  return BILLING_MODE_TITLES[item?.billingMode] || '按当前配置估算';
 }
 
 function rangeButtons(scope, current) {
@@ -570,14 +750,14 @@ function tokenChartHtml(ai) {
     .join('');
   const tableHtml = `
             <table>
-              <thead><tr><th>时间</th><th class="num">输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead>
+              <thead><tr><th>时间</th><th class="num">计费输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>`;
   return chartFigureHtml(series, 'total', {
     title: 'Token 消耗',
     format: (value) => `${formatCount(value)} tokens`,
     tip: (point) =>
-      `${point.label} · 合计 ${formatCount(point.total)}（↓${formatCount(point.input)} ↑${formatCount(point.output)}）`,
+      `${point.label} · 合计 ${formatCount(point.total)}（↓计费输入 ${formatCount(point.input)} ↑${formatCount(point.output)}）`,
     tableHtml,
   });
 }
@@ -674,7 +854,8 @@ function aiPanel(data) {
       <div class="logs-stat">
         <span class="logs-stat-label">Token 总量</span>
         <strong class="logs-stat-value">${formatCount(totalTokens)}</strong>
-        <small class="ai-tokens-split"><span class="in">↓${formatCount(ai.tokens?.input)}</span><span class="out">↑${formatCount(ai.tokens?.output)}</span></small>
+        <small class="ai-tokens-split"><span class="in">↓原始输入 ${formatCount(ai.tokens?.input)}</span><span class="out">↑输出 ${formatCount(ai.tokens?.output)}</span></small>
+        <small class="ai-tokens-cache">缓存读 ${formatCount(ai.tokens?.cacheRead)} · 写 ${formatCount(ai.tokens?.cacheWrite)}</small>
       </div>
       <div class="logs-stat">
         <span class="logs-stat-label">失败请求</span>
@@ -719,52 +900,44 @@ function aiPanel(data) {
   const shown = filtered.slice(0, 12);
   const rows = shown.length
     ? shown
-        .map(
-          (item) => `
+        .map((item) => {
+          const billableInput = Number(item.billableInputTokens) || 0;
+          const cacheRead = Number(item.cacheReadTokens) || 0;
+          const cacheWrite = Number(item.cacheWriteTokens) || 0;
+          return `
       <tr>
-        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong></td>
+        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong>${channelModeChip(item)}</td>
         <td data-label="模型"><span class="${item.model ? '' : 'logs-muted'}">${escapeHtml(item.model || '（未记录）')}</span></td>
         <td class="num" data-label="请求">${formatCount(item.requests)}</td>
-        <td class="num" data-label="输入 tokens">${formatCount(item.inputTokens)}</td>
+        <td class="num" data-label="输入 tokens" title="原始输入 ${formatCount(item.inputTokens)}；计费输入 ${formatCount(billableInput)}（已扣除缓存命中）；缓存读取 ${formatCount(cacheRead)}；缓存写入 ${formatCount(cacheWrite)}"><span>${formatCount(item.inputTokens)}</span><small class="ai-billable-input">计费 ${formatCount(billableInput)} · 缓存读 ${formatCount(cacheRead)} · 缓存写 ${formatCount(cacheWrite)}</small></td>
         <td class="num" data-label="输出 tokens">${formatCount(item.outputTokens)}</td>
-        <td class="num ai-cost-cell" data-label="预估费用" title="含 token 与请求费">${escapeHtml(formatEstimatedCost(item.estimatedCost, item.pricingConfigured))}</td>
+        <td class="num ai-cost-cell" data-label="预估费用" title="${escapeHtml(channelCostTitle(item))}">${channelCostHtml(item)}</td>
         <td class="num" data-label="失败">${item.errors ? `<span class="logs-status error">${formatCount(item.errors)}</span>` : '<span class="logs-muted">0</span>'}</td>
         <td class="num logs-nowrap" data-label="平均首字">${item.avgFirstByteMs ? formatDuration(item.avgFirstByteMs) : '—'}</td>
         <td class="num" data-label="流式">${formatPercent(item.streamRequests, item.requests)}</td>
-      </tr>`
-        )
+      </tr>`;
+        })
         .join('')
     : '<tr><td colspan="9" class="logs-table-empty">没有符合筛选的渠道与模型组合。</td></tr>';
 
-  const costRaw = ai.estimatedCost;
-  const hasCost =
-    costRaw !== null && costRaw !== undefined && Number.isFinite(Number(costRaw));
-  const estimatedCost = hasCost ? Number(costRaw) : null;
-  const pricingState = !hasCost
-    ? 'unconfigured'
-    : estimatedCost === 0
-      ? 'free'
-      : 'estimated';
   const unattributed = Number(ai.unattributedRequests) || 0;
-  const hasUnconfigured = channels.some((item) => item.pricingConfigured !== true);
-  /*
-   * 费用包含 token 费与请求费（1.27.0）：已配置时统一说明口径；
-   * 请求列仍包含失败与 count_tokens，只有费用按成功推理请求计。
-   */
-  const costMeta = hasCost
-    ? `按当前价格估算 · 含 token 与请求费<small>请求列包含失败与 Token 计数；费用只计成功推理请求。</small>${
-        hasUnconfigured || unattributed
-          ? '<small>仅含可归属且已配置计费的渠道</small>'
-          : ''
-      }`
-    : '在「AI 模型 → 计费」中启用后显示预估';
+  const cost = totalCostView(ai, channels);
+  const costAmountAttr =
+    ai.estimatedCost !== null &&
+    ai.estimatedCost !== undefined &&
+    Number.isFinite(Number(ai.estimatedCost))
+      ? Number(ai.estimatedCost)
+      : '';
   const costCard = `
-    <article class="logs-card ai-cost-card" data-pricing-state="${pricingState}">
+    <article class="logs-card ai-cost-card" data-pricing-state="${cost.state}" aria-label="${escapeHtml(
+      cost.aria
+    )}">
       <div class="ai-cost-main">
         <span class="ai-cost-label">总预估费用</span>
-        <strong class="ai-cost-value" data-amount="${hasCost ? estimatedCost : ''}">${escapeHtml(formatEstimatedCost(estimatedCost, hasCost))}</strong>
+        <strong class="ai-cost-value" data-amount="${costAmountAttr}">${escapeHtml(cost.amountText)}</strong>
+        ${cost.statusText ? `<span class="ai-cost-status">${escapeHtml(cost.statusText)}</span>` : ''}
       </div>
-      <div class="ai-cost-meta ai-cost-note">${costMeta}</div>
+      <div class="ai-cost-meta ai-cost-note">${cost.metaHtml}</div>
     </article>`;
 
   const moreHint =
@@ -807,10 +980,11 @@ function aiPanel(data) {
         tokenChart
           ? `<article class="logs-card">
               <header class="logs-card-head">
-                <div><h2>Token 消耗趋势</h2><p>每个时间桶的输入与输出 token 合计</p></div>
-                <span class="viz-total">合计 ↓${formatCount(ai.tokens?.input)} ↑${formatCount(ai.tokens?.output)}</span>
+                <div><h2>Token 消耗趋势</h2><p>每个时间桶的计费输入（已扣除缓存命中）与输出 token 合计</p></div>
+                <span class="viz-total">合计 ↓计费输入 ${formatCount(ai.tokens?.billableInput)} ↑输出 ${formatCount(ai.tokens?.output)}</span>
               </header>
               ${tokenChart}
+              <p class="logs-footnote ai-token-chart-note">缓存读取单列，不重复计入输入趋势。</p>
             </article>`
           : ''
       }
@@ -1372,8 +1546,10 @@ const AUDIT_ENUM_LABELS = {
   'config.healthFilter': { all: '全部', reachable: '仅可用' },
   'config.dns': { system: '系统', 'fake-ip': 'Fake-IP' },
   'ai.protocol': PROTOCOL_LABELS,
-  'ai.auth': { bearer: 'Bearer', 'x-api-key': 'x-api-key' },
+  // 新记录只会出现 auto / none；Bearer / x-api-key 用于展示历史审计原值。
+  'ai.auth': { auto: '自动', none: '不需要鉴权', bearer: 'Bearer', 'x-api-key': 'x-api-key' },
   'ai.thinkingPolicy': { auto: '自动', disabled: '关闭', always: '总是', never: '从不' },
+  'ai.pricing.mode': { usage: '按量', per_request: '按次', expression: '表达式' },
   aiThinkingOverride: { none: '不覆盖', always: '总是关闭思考', never: '从不关闭思考' },
   aiThinkingMode: { off: '关闭', passthrough: '透传' },
   source: { local: '手动填写', manual: '手动填写', remote: '第三方链接' },
@@ -1473,6 +1649,16 @@ function auditValueInner(entry, value) {
   }
   if (value === undefined || value === null) return auditEmptyValue();
   if (value === '') return '（空）';
+  if (entry.type === 'code') {
+    const text = String(value);
+    const chars = Array.from(text).length;
+    const lines = text.split('\n').length;
+    const pre = `<pre class="audit-code">${escapeHtml(text)}</pre>`;
+    if (chars > 600 || lines > 12) {
+      return `<details class="audit-code-details"><summary>展开完整表达式（${chars} 字符）</summary>${pre}</details>`;
+    }
+    return pre;
+  }
   return escapeHtml(auditValueText(entry, value));
 }
 

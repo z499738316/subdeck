@@ -41,6 +41,15 @@ import {
   SESSION_MAX_AGE,
 } from './src/auth.js';
 import {
+  ExpressionError,
+  previewPricingExpression,
+} from './src/ai-pricing.js';
+import {
+  describeHolidayCalendar,
+  saveHolidayOverrides,
+  resetHolidayOverrides,
+} from './src/ai-holidays.js';
+import {
   getSettingsForClient,
   updateSettings,
   readAiConfig,
@@ -214,7 +223,7 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 
-const VERSION = '1.27.0';
+const VERSION = '1.29.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -544,8 +553,16 @@ async function handleGetResource(req, res, { params }) {
 
 async function handleCreateResource(req, res) {
   const body = await readJson(req);
-  const { errors, warnings, value } = normalizeResourceInput(body);
-  if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  const { errors, errorDetails, warnings, value } = normalizeResourceInput(body);
+  if (errors.length) {
+    const first = errorDetails && errorDetails.length ? errorDetails[0] : null;
+    throw new HttpError(400, errors[0], {
+      errors,
+      warnings,
+      ...(errorDetails && errorDetails.length ? { errorDetails } : {}),
+      ...(first ? { field: first.field, index: first.index, length: first.length } : {}),
+    });
+  }
   if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
   assertResourceSlugAvailable(value.slug, value.kind, value.ruleType);
   const created = insertResource(value);
@@ -590,9 +607,17 @@ async function handleUpdateResource(req, res, { params }) {
     });
   }
 
-  const { errors, warnings, value } = normalizeResourceInput(body, existing);
+  const { errors, errorDetails, warnings, value } = normalizeResourceInput(body, existing);
   value.kind = existing.kind; // 类型创建后不可变更，避免公开路径错乱
-  if (errors.length) throw new HttpError(400, errors[0], { errors, warnings });
+  if (errors.length) {
+    const first = errorDetails && errorDetails.length ? errorDetails[0] : null;
+    throw new HttpError(400, errors[0], {
+      errors,
+      warnings,
+      ...(errorDetails && errorDetails.length ? { errorDetails } : {}),
+      ...(first ? { field: first.field, index: first.index, length: first.length } : {}),
+    });
+  }
   assertResourceSlugAvailable(value.slug, value.kind, value.ruleType, existing.id);
 
   let previousAiKeyCipher = '';
@@ -696,6 +721,62 @@ async function handleDuplicateResource(req, res, { params }) {
 
 async function handleGetSettings(req, res) {
   sendJson(res, 200, { settings: getSettingsForClient() });
+}
+
+/*
+ * 计费表达式试算：与保存/统计共用 ai-pricing 的解析与求值逻辑，
+ * 不落库、不写审计。错误统一映射成 400 + code/index/length。
+ */
+async function handlePreviewAiPricing(req, res) {
+  const body = await readJson(req);
+  try {
+    const result = previewPricingExpression({
+      expression: body.expression,
+      usage: body.usage,
+      time: body.time,
+    });
+    sendJson(res, 200, result);
+  } catch (error) {
+    if (error instanceof ExpressionError) {
+      throw new HttpError(400, error.message, {
+        code: 'invalid_expression',
+        field: 'ai.pricing.expression',
+        index: error.index,
+        length: error.length,
+      });
+    }
+    throw new HttpError(400, `试算失败：${error instanceof Error ? error.message : '未知错误'}`, {
+      code: 'invalid_preview',
+    });
+  }
+}
+
+async function handleGetAiHolidays(req, res) {
+  sendJson(res, 200, describeHolidayCalendar());
+}
+
+async function handleSaveAiHolidays(req, res) {
+  const body = await readJson(req);
+  if (body.json !== undefined && typeof body.json !== 'string') {
+    throw new HttpError(400, '节假日覆盖数据必须是字符串', {
+      code: 'invalid_holidays',
+      errors: [{ message: '节假日覆盖数据必须是字符串' }],
+    });
+  }
+  const result = saveHolidayOverrides(body.json ?? '');
+  if (!result.ok) {
+    const first = result.errors?.[0];
+    throw new HttpError(400, first?.message || '节假日覆盖数据无效', {
+      code: 'invalid_holidays',
+      errors: result.errors || [],
+    });
+  }
+  const { ok, ...calendar } = result;
+  sendJson(res, 200, calendar);
+}
+
+async function handleResetAiHolidays(req, res) {
+  sendJson(res, 200, resetHolidayOverrides());
 }
 
 /* ------------------------- D6 版本历史 API ------------------------- */
@@ -1960,6 +2041,30 @@ const apiRoutes = [
   { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
   { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
   { method: 'PUT', path: '/api/settings', auth: true, handler: handleUpdateSettings },
+  {
+    method: 'GET',
+    path: '/api/settings/ai-holidays',
+    auth: true,
+    handler: handleGetAiHolidays,
+  },
+  {
+    method: 'PUT',
+    path: '/api/settings/ai-holidays',
+    auth: true,
+    handler: handleSaveAiHolidays,
+  },
+  {
+    method: 'POST',
+    path: '/api/settings/ai-holidays/reset',
+    auth: true,
+    handler: handleResetAiHolidays,
+  },
+  {
+    method: 'POST',
+    path: '/api/ai/pricing/preview',
+    auth: true,
+    handler: handlePreviewAiPricing,
+  },
   { method: 'POST', path: '/api/settings/ai/test', auth: true, handler: handleTestAi },
   { method: 'PUT', path: '/api/settings/password', auth: true, handler: handleChangePassword },
   { method: 'POST', path: '/api/ai/chat', auth: true, handler: handleAiChat },
