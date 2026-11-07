@@ -1746,45 +1746,46 @@ test(
       assert.equal(allModal.rangeActive, '全部合集');
       await closeModal();
 
-      /* AC-1：旧地址归一化、一次性提示并聚焦汇总“体检详情”。 */
+      /* 旧地址不再兼容：按未知路由兜底到全部资源，无提示、无聚焦、无高亮。 */
       await navigate(
         `${base}/deck/?t=${Date.now()}-legacy#/booksources/checks`,
-        "document.querySelectorAll('.collection-grid .collection-card').length === 9"
+        "location.hash === '#/' && Boolean(document.querySelector('#filter-tabs'))"
       );
-      await waitFor("location.hash === '#/booksources'", { label: '旧 hash 归一化' });
-      await waitFor("Boolean(document.querySelector('.toast-text'))", {
-        label: '一次性迁移提示',
-      });
-      await waitFor("document.activeElement?.hasAttribute('data-bs-open-all') === true", {
-        label: '迁移提示聚焦体检详情',
-      });
+      await sleep(600);
       const legacy = await evalJs(`(() => ({
         hash: location.hash,
-        toast: document.querySelector('.toast-text')?.textContent.trim(),
+        activeTab: document.querySelector('#filter-tabs .tab.active')?.dataset.tab || '',
+        toasts: document.querySelectorAll('.toast-text').length,
         overlays: document.querySelectorAll('.modal-overlay').length,
+        summary: Boolean(document.querySelector('#bs-summary')),
+        openAll: Boolean(document.querySelector('[data-bs-open-all]')),
         activeAll: document.activeElement?.hasAttribute('data-bs-open-all') || false,
         attention: document.querySelector('#bs-summary')?.classList.contains('is-attention') || false
       }))()`);
-      assert.equal(legacy.hash, '#/booksources');
-      assert.equal(
-        legacy.toast,
-        '书源体检已合并到书源合集，点「体检详情」查看书源明细'
-      );
+      assert.equal(legacy.hash, '#/', '旧 hash 最终规范化为 #/');
+      assert.equal(legacy.activeTab, 'all', '旧 hash 落到“全部”筛选');
+      assert.equal(legacy.toasts, 0, '旧 hash 不应出现迁移提示');
       assert.equal(legacy.overlays, 0, '旧 hash 不应自动打开弹窗');
-      assert.equal(legacy.activeAll, true, '迁移提示后焦点应落到“体检详情”');
-      assert.equal(legacy.attention, true, '汇总条应有短暂高亮');
+      assert.equal(legacy.summary, false, '旧 hash 不应进入书源体检汇总');
+      assert.equal(legacy.openAll, false, '旧 hash 不应显示“体检详情”入口');
+      assert.equal(legacy.activeAll, false, '旧 hash 不应聚焦“体检详情”');
+      assert.equal(legacy.attention, false, '旧 hash 不应高亮汇总条');
 
-      // 再次正常进入不应重复提示。
+      // 规范地址 #/booksources 行为不变，且不再出现迁移提示。
       await navigate(
         `${base}/deck/?t=${Date.now()}-normal#/booksources`,
         "document.querySelectorAll('.collection-grid .collection-card').length === 9"
       );
+      await waitFor("location.hash === '#/booksources'");
       await sleep(400);
-      assert.equal(
-        await evalJs("[...document.querySelectorAll('.toast-text')].some((el) => el.textContent.includes('书源体检已合并'))"),
-        false,
-        '正常进入不应重复显示迁移提示'
-      );
+      const canonical = await evalJs(`(() => ({
+        hash: location.hash,
+        toasts: document.querySelectorAll('.toast-text').length,
+        summary: Boolean(document.querySelector('#bs-summary'))
+      }))()`);
+      assert.equal(canonical.hash, '#/booksources', '规范地址不被改写');
+      assert.equal(canonical.toasts, 0, '规范地址不应出现迁移提示');
+      assert.equal(canonical.summary, true, '规范地址正常展示书源体检汇总');
 
       /* AC-1：通知设置里的“书源体检设置”直达同层设置视图。 */
       await navigate(

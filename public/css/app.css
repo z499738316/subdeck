@@ -14117,11 +14117,6 @@ small.form-error {
   font-size: 11.5px;
 }
 
-.bs-summary.is-attention {
-  border-color: var(--accent-border-strong);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
 .check-chip-skeleton {
   width: 72px;
   height: 26px;

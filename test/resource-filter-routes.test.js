@@ -49,31 +49,11 @@ test('parseRoute：空 hash / # / #/ 等价于全部', () => {
   assert.equal(hashToFilter('#/unknown'), null);
 });
 
-test('parseRoute：既有路由与旧别名保持兼容', () => {
+test('parseRoute：既有规范路由保持不变', () => {
   assert.deepEqual(parseRoute('#/subscriptions'), { name: 'list', filter: 'subscriptions' });
-  assert.deepEqual(parseRoute('#/subscriptions/checks'), {
-    name: 'list',
-    filter: 'subscriptions',
-    legacyChecks: true,
-  });
-  assert.deepEqual(parseRoute('#/substore'), {
-    name: 'list',
-    filter: 'subscriptions',
-    legacyAlias: true,
-  });
-  assert.deepEqual(parseRoute('#/collections'), {
-    name: 'list',
-    filter: 'subscriptions',
-    legacyAlias: true,
-  });
   assert.deepEqual(parseRoute('#/booksources'), {
     name: 'list',
     filter: 'legado_book_source',
-  });
-  assert.deepEqual(parseRoute('#/booksources/checks'), {
-    name: 'list',
-    filter: 'legado_book_source',
-    legacyBookChecks: true,
   });
   assert.deepEqual(parseRoute('#/r/123'), { name: 'editor', id: 123 });
   assert.deepEqual(parseRoute('#/settings'), { name: 'settings' });
@@ -81,6 +61,19 @@ test('parseRoute：既有路由与旧别名保持兼容', () => {
   assert.deepEqual(parseRoute('#/ai'), { name: 'ai' });
   assert.deepEqual(parseRoute('#/logs'), { name: 'logs' });
   assert.deepEqual(parseRoute('#/stats'), { name: 'logs' });
+});
+
+test('parseRoute：四个旧 hash 地址不再兼容，按未知路由兜底', () => {
+  for (const hash of [
+    '#/subscriptions/checks',
+    '#/substore',
+    '#/collections',
+    '#/booksources/checks',
+  ]) {
+    const route = parseRoute(hash);
+    assert.deepEqual(route, { name: 'list', filter: 'all', unknown: true }, `${hash} 按未知路由`);
+    assert.equal(filterToHash(route.filter), '#/', `${hash} 最终规范化为全部资源`);
+  }
 });
 
 test('parseRoute：#/ai 与 #/ai-models 精确区分，未知值降级到全部', () => {

@@ -2657,18 +2657,6 @@ function createController(root, context) {
     moreMenuOpen = false;
   };
 
-  function focusSummary() {
-    const summary = root.querySelector('#bs-summary');
-    const target = root.querySelector('[data-bs-open-all]');
-    // 焦点同步落位；滚动/高亮放到下一帧，避免动画延迟键盘用户。
-    target?.focus({ preventScroll: true });
-    summary?.classList.add('is-attention');
-    requestAnimationFrame(() => {
-      summary?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    setTimeout(() => summary?.classList.remove('is-attention'), 2000);
-  }
-
   function openInitialView(view) {
     if (view !== 'settings' && view !== 'history') return;
     openCheckModal({ collectionId: 0, view, fromNotification: view === 'settings' });
@@ -2679,7 +2667,6 @@ function createController(root, context) {
     destroy,
     setSearch,
     setResources,
-    focusSummary,
     openInitialView,
     openCheckModal,
   };

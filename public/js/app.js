@@ -523,7 +523,7 @@ const state = {
   leaveGuard: null,
 };
 
-let version = '1.29.0';
+let version = '1.29.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -531,8 +531,6 @@ let substoreLoadPromise = null;
 // 编辑器返回来源：仅保存在当前页面内存，刷新/直接打开/从 AI 页进入都不带来源。
 let editorOrigin = null;
 let pendingEditorOrigin = null;
-let pendingLegacyChecksNotice = false;
-let pendingBookChecksNotice = false;
 let pendingBookChecksView = '';
 
 function registerCleanup(fn) {
@@ -865,7 +863,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.29.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.29.1' };
   }
   version = state.me.version || version;
 
@@ -990,15 +988,6 @@ function parseRoute(hash = location.hash) {
   if (raw === '/aggregates') return { name: 'aggregates' };
   if (raw === '/ai') return { name: 'ai' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
-  if (raw === '/subscriptions/checks') {
-    return { name: 'list', filter: 'subscriptions', legacyChecks: true };
-  }
-  if (raw === '/substore' || raw === '/collections') {
-    return { name: 'list', filter: 'subscriptions', legacyAlias: true };
-  }
-  if (raw === '/booksources/checks') {
-    return { name: 'list', filter: 'legado_book_source', legacyBookChecks: true };
-  }
   const filter = hashToFilter(`#${raw}`);
   if (filter) return { name: 'list', filter };
   const editor = raw.match(/^\/r\/(\d+)$/);
@@ -1056,8 +1045,6 @@ async function render() {
   }
   const previousRoute = state.route;
   const hashChanged = location.hash !== lastHash;
-  const legacyChecks = route.name === 'list' && route.legacyChecks === true;
-  const legacyBookChecks = route.name === 'list' && route.legacyBookChecks === true;
 
   // 来源筛选只在页面内从列表进入编辑器时有效；刷新/直接打开/换到别的编辑器即失效。
   if (route.name === 'editor') {
@@ -1072,17 +1059,9 @@ async function render() {
   pendingEditorOrigin = null;
 
   if (route.name === 'list') {
-    if (route.legacyChecks || route.legacyAlias) {
-      history.replaceState(null, '', '#/subscriptions');
-      if (legacyChecks) pendingLegacyChecksNotice = true;
-    } else if (legacyBookChecks) {
-      history.replaceState(null, '', '#/booksources');
-      pendingBookChecksNotice = true;
-    } else {
-      // 空 hash、未知 hash 统一规范化为对应筛选的规范地址，不新增历史条目。
-      const canonical = filterToHash(route.filter);
-      if (location.hash !== canonical) history.replaceState(null, '', canonical);
-    }
+    // 空 hash、未知 hash 统一规范化为对应筛选的规范地址，不新增历史条目。
+    const canonical = filterToHash(route.filter);
+    if (location.hash !== canonical) history.replaceState(null, '', canonical);
     state.filter = route.filter;
     if (hashChanged) state.search = '';
   }
@@ -2328,11 +2307,6 @@ async function renderList(page) {
           if (!page.isConnected || !isBookSources()) return;
           bookChecksController = controller;
           applyBookSourceChecksSearch(state.search);
-          if (pendingBookChecksNotice) {
-            pendingBookChecksNotice = false;
-            toast('书源体检已合并到书源合集，点「体检详情」查看书源明细', 'info', 5200);
-            controller.focusSummary();
-          }
         })
         .catch((err) => {
           if (err?.status === 401) handleSessionExpired();
@@ -2559,17 +2533,6 @@ async function renderList(page) {
     });
   }
   paintAll();
-  if (pendingLegacyChecksNotice) {
-    pendingLegacyChecksNotice = false;
-    if (isSubscriptions()) {
-      toast('体检看板已合并到代理订阅页，可在顶部查看状态并筛选', 'info', 5200);
-      requestAnimationFrame(() => {
-        grid
-          .querySelector('#sub-overview')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-  }
 }
 
 /* ------------------------------------------------------------------ */

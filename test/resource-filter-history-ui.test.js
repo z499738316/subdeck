@@ -469,17 +469,34 @@ test(
         await assertFilterUi(item, `刷新 ${item.filter}`);
       }
 
-      /* 旧链接兼容与非法值规范化 */
-      await navigateFresh('#/subscriptions/checks', "document.querySelector('#filter-tabs')");
-      await waitFor("location.hash === '#/subscriptions'");
-      await assertFilterUi(FILTER_CASES.find((item) => item.filter === 'subscriptions'), '旧链接 checks');
-      await evalJs("location.hash = '#/substore'; true");
-      await waitFor("location.hash === '#/subscriptions'");
-      await evalJs("location.hash = '#/collections'; true");
-      await waitFor("location.hash === '#/subscriptions'");
-      await evalJs("location.hash = '#/booksources/checks'; true");
-      await waitFor("location.hash === '#/booksources'");
-      await assertFilterUi(FILTER_CASES.find((item) => item.filter === 'legado_book_source'), '旧链接书源 checks');
+      /* 旧 hash 不再兼容：直接打开与站内改 hash 都按未知路由落到全部资源，无提示 */
+      for (const legacy of [
+        '#/subscriptions/checks',
+        '#/substore',
+        '#/collections',
+        '#/booksources/checks',
+      ]) {
+        await navigateFresh(legacy, "document.querySelector('#filter-tabs')");
+        await waitFor("location.hash === '#/'", { label: `旧地址直接打开 ${legacy}` });
+        const legacyState = await assertFilterUi(FILTER_CASES[0], `旧地址直接打开 ${legacy}`);
+        assert.ok(legacyState.cardCount > 0, `${legacy} 展示全部资源`);
+        assert.equal(
+          await evalJs("document.querySelectorAll('.toast-text').length"),
+          0,
+          `${legacy} 不出现提示`
+        );
+        assert.equal(
+          await evalJs("Boolean(document.querySelector('#bs-summary, [data-bs-open-all]'))"),
+          false,
+          `${legacy} 不进入书源体检汇总`
+        );
+
+        await evalJs(`location.hash = ${JSON.stringify(legacy)}; true`);
+        await waitFor("location.hash === '#/'", { label: `站内切换到旧地址 ${legacy}` });
+        await assertFilterUi(FILTER_CASES[0], `站内切换到旧地址 ${legacy}`);
+      }
+
+      /* 非法值规范化 */
       for (const invalid of ['#/rules/unknown', '#/rules/', '#/ai_model', '#/tvbox_json', '#/foo']) {
         await evalJs(`location.hash = ${JSON.stringify(invalid)}; true`);
         await waitFor("location.hash === '#/'");
