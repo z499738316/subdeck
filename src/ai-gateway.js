@@ -21,7 +21,13 @@ import {
   defaultAiEndpoints,
   defaultAnthropicVersion,
   findAiEndpoint,
+  inferAiModelType,
   normalizeAiAuthMode,
+  normalizeAiModelType,
+  normalizeAiScene,
+  aiModelTypeInfo,
+  aiSceneAcceptsModelType,
+  aiSceneInfo,
 } from './ai-protocol.js';
 import { decryptSecret } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
@@ -198,19 +204,30 @@ function enabledAiResources(aggregate) {
 export function listAiAggregateModels(aggregate) {
   // 只暴露客户端需要的信息；上游接口地址与描述不通过公开网关信息接口下发。
   // weight 是有效权重（1–100 整数，缺省 10），不是密钥，可明文展示。
-  return enabledAiResources(aggregate).map((resource) => ({
-    id: resource.id,
-    name: resource.name,
-    model: resource.ai?.model || '',
-    protocol: resource.ai?.protocol || 'anthropic',
-    endpointTypes: resourceEndpointTypes(resource.ai),
-    enabled: Boolean(resource.enabled),
-    hasKey:
-      Boolean(resource.ai?.hasKey) ||
-      (resource.kind === 'ai_model' && hasEnabledExtraKeys(resource.id)),
-    auth: normalizeAiAuthMode(resource.ai?.auth),
-    weight: modelWeightOf(aggregate, resource.id),
-  }));
+  return enabledAiResources(aggregate).map((resource) => {
+    const modelType = resource.ai?.modelType
+      ? normalizeAiModelType(resource.ai.modelType)
+      : inferAiModelType(resource.ai);
+    return {
+      id: resource.id,
+      name: resource.name,
+      model: resource.ai?.model || '',
+      protocol: resource.ai?.protocol || 'anthropic',
+      endpointTypes: resourceEndpointTypes(resource.ai),
+      modelType,
+      capabilities: Array.isArray(resource.ai?.capabilities)
+        ? resource.ai.capabilities.filter((item) => typeof item === 'string')
+        : [],
+      pricingUnit:
+        resource.ai?.pricing?.unit || aiModelTypeInfo(modelType)?.defaultPricingUnit || 'tokens',
+      enabled: Boolean(resource.enabled),
+      hasKey:
+        Boolean(resource.ai?.hasKey) ||
+        (resource.kind === 'ai_model' && hasEnabledExtraKeys(resource.id)),
+      auth: normalizeAiAuthMode(resource.ai?.auth),
+      weight: modelWeightOf(aggregate, resource.id),
+    };
+  });
 }
 
 function isAiResourceReady(resource) {
@@ -2766,8 +2783,13 @@ export async function handleCountTokensRequest({
  * 列表语义一致：客户端据它判断该模型支持哪些入站端点。
  */
 export function gatewayModelList(aggregate) {
+  const scene = normalizeAiScene(aggregate?.config?.scene);
   const models = listAiAggregateModels(aggregate).filter(
-    (item) => item.enabled && (item.hasKey || item.auth === 'none')
+    (item) =>
+      item.enabled &&
+      (item.hasKey || item.auth === 'none') &&
+      // 场景外模型不出现在 /v1/models；旧聚合默认 chat，行为与 1.32.2 一致。
+      aiSceneAcceptsModelType(scene, item.modelType)
   );
   const grouped = new Map();
   for (const item of models) {
@@ -2778,12 +2800,20 @@ export function gatewayModelList(aggregate) {
       for (const type of types) {
         if (!existing.endpointTypes.includes(type)) existing.endpointTypes.push(type);
       }
+      // 同名模型的端点合并行为不变；类型取首个，能力取并集。
+      for (const capability of item.capabilities || []) {
+        if (!existing.capabilities.includes(capability)) {
+          existing.capabilities.push(capability);
+        }
+      }
       continue;
     }
     grouped.set(item.model, {
       id: item.model,
       displayName: item.name,
       endpointTypes: [...new Set(types)],
+      modelType: item.modelType,
+      capabilities: [...new Set(item.capabilities || [])],
     });
   }
   return [...grouped.values()].map((item) => ({
@@ -2795,6 +2825,8 @@ export function gatewayModelList(aggregate) {
     created: 0,
     owned_by: 'sub-deck',
     supported_endpoint_types: item.endpointTypes,
+    model_type: item.modelType,
+    capabilities: item.capabilities,
   }));
 }
 
@@ -2834,8 +2866,29 @@ export function sendModel(res, aggregate, rawModelId) {
   res.end(JSON.stringify(model));
 }
 
+/** 网关信息入口：按场景给出可公开访问的入口键名，路径统一挂在 /cc/<slug> 下。 */
+const GATEWAY_SCENE_ENDPOINTS = {
+  chat: [
+    ['messages', '/v1/messages'],
+    ['chat_completions', '/v1/chat/completions'],
+    ['responses', '/v1/responses'],
+    ['responses_compact', '/v1/responses/compact'],
+    ['count_tokens', '/v1/messages/count_tokens'],
+  ],
+  embedding: [['embeddings', '/v1/embeddings']],
+  rerank: [['rerank', '/v1/rerank']],
+  speech: [
+    ['audio_speech', '/v1/audio/speech'],
+    ['audio_transcriptions', '/v1/audio/transcriptions'],
+  ],
+  image: [['images', '/v1/images/generations']],
+  video: [['videos', '/v1/videos']],
+  moderation: [['moderations', '/v1/moderations']],
+};
+
 export function sendGatewayInfo(res, aggregate) {
   const models = listAiAggregateModels(aggregate);
+  const scene = normalizeAiScene(aggregate?.config?.scene);
   // 对外暴露三种策略：first / normal 原样返回，其余一律视为 weighted。
   const strategy =
     aggregate?.config?.strategy === 'first'
@@ -2843,6 +2896,12 @@ export function sendGatewayInfo(res, aggregate) {
       : aggregate?.config?.strategy === 'normal'
         ? 'normal'
         : 'weighted';
+  const endpoints = {};
+  for (const [key, path] of GATEWAY_SCENE_ENDPOINTS[scene] || GATEWAY_SCENE_ENDPOINTS.chat) {
+    endpoints[key] = `/cc/${aggregate.slug}${path}`;
+  }
+  // /v1/models 对所有场景都可用，保持在入口列表最后。
+  endpoints.models = `/cc/${aggregate.slug}/v1/models`;
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
@@ -2851,18 +2910,13 @@ export function sendGatewayInfo(res, aggregate) {
     name: aggregate.name,
     slug: aggregate.slug,
     kind: 'ai',
+    scene,
     strategy,
     failover: aggregate.config?.failover !== false,
     enabled: Boolean(aggregate.enabled),
-    endpoints: {
-      messages: `/cc/${aggregate.slug}/v1/messages`,
-      chat_completions: `/cc/${aggregate.slug}/v1/chat/completions`,
-      responses: `/cc/${aggregate.slug}/v1/responses`,
-      responses_compact: `/cc/${aggregate.slug}/v1/responses/compact`,
-      count_tokens: `/cc/${aggregate.slug}/v1/messages/count_tokens`,
-      models: `/cc/${aggregate.slug}/v1/models`,
-    },
-    inbound_protocols: ['anthropic', 'openai', 'openai-responses'],
+    endpoints,
+    inbound_protocols:
+      scene === 'chat' ? ['anthropic', 'openai', 'openai-responses'] : ['openai'],
     models,
     auth: '在请求头中提供 x-api-key、Authorization: Bearer <token> 或 X-Access-Token',
   }, null, 2));

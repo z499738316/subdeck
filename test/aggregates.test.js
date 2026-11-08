@@ -438,6 +438,7 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   });
   assert.deepEqual(firstOnly.errors, []);
   assert.deepEqual(firstOnly.value.config, {
+    scene: 'chat',
     modelIds: [enabled.id, disabled.id],
     strategy: 'first',
     failover: false,

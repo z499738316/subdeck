@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { normalizeAiAuthMode } from './ai-protocol.js';
+import { normalizeAiAuthMode, normalizeAiModelType } from './ai-protocol.js';
 import {
   db,
   findResourceById,
@@ -48,6 +48,10 @@ const FIELD_LABELS = {
   format: '输出格式',
   protocol: '协议',
   endpoints: '端点',
+  modelType: '模型类型',
+  capabilities: '能力',
+  typeConfig: '类型专属配置',
+  limits: '通用限制',
   baseUrl: '接口地址',
   model: '模型',
   auth: '鉴权方式',
@@ -56,11 +60,18 @@ const FIELD_LABELS = {
   pricing: '计费',
   'pricing.mode': '计费方式',
   'pricing.expression': '计费表达式',
+  'pricing.unit': '计费单位',
+  'pricing.unitSize': '单位数量',
+  'pricing.unitPrice': '单位单价',
 };
 
 const AI_FIELD_KEYS = [
   'protocol',
   'endpoints',
+  'modelType',
+  'capabilities',
+  'typeConfig',
+  'limits',
   'baseUrl',
   'model',
   'auth',
@@ -98,8 +109,40 @@ function normalizePayloadKind(resource) {
   return resource?.kind === 'mihomo_rules' ? 'rules' : String(resource?.kind || '');
 }
 
+/** 版本 payload 里的 JSON 对象字段：只保留可序列化的普通对象，其余按空对象处理。 */
+function clonePlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  try {
+    const cloned = JSON.parse(JSON.stringify(value));
+    return cloned && typeof cloned === 'object' && !Array.isArray(cloned) ? cloned : {};
+  } catch {
+    return {};
+  }
+}
+
 function normalizeAiForPayload(ai = {}) {
   const pricing = ai.pricing || {};
+  const payloadPricing = {
+    mode: pricing.mode === 'per_request' || pricing.mode === 'expression'
+      ? pricing.mode
+      : 'usage',
+    expression: typeof pricing.expression === 'string' ? pricing.expression : '',
+    input: Number(pricing.input) || 0,
+    output: Number(pricing.output) || 0,
+    cacheWrite: Number(pricing.cacheWrite) || 0,
+    cacheRead: Number(pricing.cacheRead) || 0,
+    request: Number(pricing.request) || 0,
+    multiplier:
+      pricing.multiplier === undefined || pricing.multiplier === null
+        ? 1
+        : Number(pricing.multiplier) || 0,
+    configured: Boolean(pricing.configured),
+  };
+  // P2 的按单位计费字段（unit / unitSize / unitPrice）本段尚未落库；
+  // 若资源上已有这些值则原样写入快照，避免后续段落地后旧快照丢字段。
+  if (typeof pricing.unit === 'string' && pricing.unit) payloadPricing.unit = pricing.unit;
+  if (Number.isFinite(Number(pricing.unitSize))) payloadPricing.unitSize = Number(pricing.unitSize);
+  if (Number.isFinite(Number(pricing.unitPrice))) payloadPricing.unitPrice = Number(pricing.unitPrice);
   return {
     protocol: String(ai.protocol || 'anthropic'),
     endpoints: Array.isArray(ai.endpoints)
@@ -109,28 +152,20 @@ function normalizeAiForPayload(ai = {}) {
           method: String(item?.method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
         }))
       : [],
+    modelType: normalizeAiModelType(ai.modelType),
+    // 非法/未知能力原样保留（D-02：旧数据展示不静默过滤，保存时再拒绝）。
+    capabilities: Array.isArray(ai.capabilities)
+      ? ai.capabilities.map((item) => String(item)).filter(Boolean)
+      : [],
+    typeConfig: clonePlainObject(ai.typeConfig),
+    limits: clonePlainObject(ai.limits),
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
     // 新快照只写 auto / none；历史旧值在写入前归一，旧版本行保持原样。
     auth: normalizeAiAuthMode(ai.auth),
     thinkingPolicy: String(ai.thinkingPolicy || 'auto'),
     allowPrivate: Boolean(ai.allowPrivate),
-    pricing: {
-      mode: pricing.mode === 'per_request' || pricing.mode === 'expression'
-        ? pricing.mode
-        : 'usage',
-      expression: typeof pricing.expression === 'string' ? pricing.expression : '',
-      input: Number(pricing.input) || 0,
-      output: Number(pricing.output) || 0,
-      cacheWrite: Number(pricing.cacheWrite) || 0,
-      cacheRead: Number(pricing.cacheRead) || 0,
-      request: Number(pricing.request) || 0,
-      multiplier:
-        pricing.multiplier === undefined || pricing.multiplier === null
-          ? 1
-          : Number(pricing.multiplier) || 0,
-      configured: Boolean(pricing.configured),
-    },
+    pricing: payloadPricing,
   };
 }
 
@@ -197,6 +232,13 @@ function payloadFieldValue(payload, key) {
   if (key === 'pricing.expression') {
     return typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '';
   }
+  // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置比较，
+  // 避免与新版默认值产生无意义 diff，恢复时也沿用同样的默认值。
+  if (key === 'modelType') return normalizeAiModelType(ai.modelType);
+  if (key === 'capabilities') {
+    return Array.isArray(ai.capabilities) ? ai.capabilities.map((item) => String(item)) : [];
+  }
+  if (key === 'typeConfig' || key === 'limits') return clonePlainObject(ai[key]);
   return ai[key];
 }
 
@@ -1414,6 +1456,7 @@ function restoreAiResource(resource, payload, now) {
   db.prepare(
     `UPDATE resources SET
        ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?,
+       ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
        ai_allow_private = ?, ai_thinking_policy = ?,
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
        ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
@@ -1426,6 +1469,11 @@ function restoreAiResource(resource, payload, now) {
     String(ai.baseUrl || ''),
     String(ai.model || ''),
     normalizeAiAuthMode(ai.auth),
+    // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置恢复。
+    normalizeAiModelType(ai.modelType),
+    JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : []),
+    JSON.stringify(clonePlainObject(ai.typeConfig)),
+    JSON.stringify(clonePlainObject(ai.limits)),
     ai.allowPrivate ? 1 : 0,
     String(ai.thinkingPolicy || 'auto'),
     Number(pricing.input) || 0,

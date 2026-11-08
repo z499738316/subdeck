@@ -8,6 +8,13 @@ import { randomToken, sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
 import { budgetHasConfig, normalizeAiBudget } from './ai-budget-config.js';
 import {
+  AI_AGGREGATE_SCENES,
+  aiModelTypeInfo,
+  aiSceneAcceptsModelType,
+  aiSceneInfo,
+  normalizeAiScene,
+} from './ai-protocol.js';
+import {
   BEHAVIORS,
   FORMATS,
   isValidSlug,
@@ -409,6 +416,8 @@ export function rowToAggregate(row) {
     // 权重缺失或非法按 10 返回；这里不写库，也不触碰任何密钥字段。
     const budget = normalizeAiBudget(config.budget || {}, { strict: false }).value;
     config = {
+      // 1.33.0 新增网关场景；旧聚合缺失或未知值按 chat，行为与 1.32.2 一致。
+      scene: normalizeAiScene(config.scene),
       modelIds,
       strategy: normalizeAiStrategy(config.strategy),
       failover: config.failover !== false,
@@ -871,6 +880,34 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     }
     if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
 
+    /*
+     * 网关场景（1.33.0）：新建默认 chat，旧聚合缺失按 chat。服务端强校验，
+     * 不依赖前端过滤；语音场景同时接受 TTS 与 ASR，其余场景只接受对应类型。
+     */
+    const rawScene =
+      input.scene ??
+      sourceConfig.scene ??
+      (existing?.kind === 'ai' ? existing.config?.scene : undefined);
+    let scene = normalizeAiScene(rawScene);
+    if (rawScene !== undefined && rawScene !== null && rawScene !== '') {
+      const candidate = String(rawScene).trim().toLowerCase();
+      if (!AI_AGGREGATE_SCENES.includes(candidate)) {
+        errors.push(`网关场景必须是 ${AI_AGGREGATE_SCENES.join(' / ')} 之一`);
+      } else {
+        scene = candidate;
+      }
+    }
+    for (const id of modelIds) {
+      const resource = findResourceById(id);
+      const modelType = resource?.ai?.modelType || 'chat';
+      if (aiSceneAcceptsModelType(scene, modelType)) continue;
+      const typeLabel = aiModelTypeInfo(modelType)?.label || modelType;
+      const sceneLabel = aiSceneInfo(scene)?.label || scene;
+      errors.push(
+        `模型「${modelNames.get(id) || resource?.name || `#${id}`}」是「${typeLabel}」，不能加入${sceneLabel}`
+      );
+    }
+
     // 新写入产生 first / weighted / normal；旧 random / round_robin 升级为 weighted 并提示，
     // 未知值同样回退 weighted，但不让已有脚本直接 400。
     const rawStrategy = sourceConfig.strategy;
@@ -919,6 +956,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     rulePolicies = {};
     options = {};
     config = {
+      scene,
       modelIds,
       strategy,
       failover,

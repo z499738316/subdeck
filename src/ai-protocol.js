@@ -19,16 +19,247 @@ function trimTrailingSlash(value) {
  * - openai：OpenAI Chat Completions；
  * - openai-response：OpenAI Responses；
  * - openai-response-compact：OpenAI Responses Compact；
- * - anthropic：Anthropic Messages。
- * 一个模型资源可以同时配置多条端点，客户端调用哪种入站接口，就按对应
+ * - anthropic：Anthropic Messages；
+ * - embeddings：OpenAI Embeddings；
+ * - jina-rerank：Jina Rerank；
+ * - audio-speech：OpenAI Audio Speech（TTS）；
+ * - audio-transcription：OpenAI Audio Transcriptions（ASR）；
+ * - image-generation：OpenAI Image Generation；
+ * - openai-video：OpenAI Video（视频创建/查询/下载）；
+ * - moderation：OpenAI Moderation。
+ * 一个模型资源可以同时配置多条对话端点，客户端调用哪种入站接口，就按对应
  * 端点直通；网关只在 Chat Completions <-> Anthropic Messages 之间转换。
+ * 非对话类型只允许一条端点，统一走 OpenAI 风格 Bearer 鉴权。
  */
 export const AI_ENDPOINT_TYPES = [
   'openai',
   'openai-response',
   'openai-response-compact',
   'anthropic',
+  'embeddings',
+  'jina-rerank',
+  'audio-speech',
+  'audio-transcription',
+  'image-generation',
+  'openai-video',
+  'moderation',
 ];
+
+/*
+ * 模型任务类型：与端点协议正交。modelType 表示模型“做什么”，capabilities
+ * 表示模型“具备哪些能力”；多模态是能力组合，不是独立类型。
+ * 顺序固定，前端列表筛选与聚合场景都按这个顺序展示。
+ */
+export const AI_MODEL_TYPES = [
+  'chat',
+  'embedding',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'video',
+  'moderation',
+];
+
+/*
+ * 能力标签：输入模态、输出模态、通用能力三组。旧资源 capabilities 为空，
+ * 表示“未声明”，不推断、不影响路由。
+ */
+export const AI_MODEL_CAPABILITIES = [
+  'text',
+  'vision',
+  'audio_in',
+  'video_in',
+  'audio_out',
+  'image_out',
+  'video_out',
+  'tool_call',
+  'json',
+  'stream',
+  'reasoning',
+  'search',
+  'voice_clone',
+];
+
+export const AI_CAPABILITY_INFO = {
+  text: { label: '文本', group: 'input' },
+  vision: { label: '图像', group: 'input' },
+  audio_in: { label: '音频', group: 'input' },
+  video_in: { label: '视频', group: 'input' },
+  audio_out: { label: '音频输出', group: 'output' },
+  image_out: { label: '图像输出', group: 'output' },
+  video_out: { label: '视频输出', group: 'output' },
+  tool_call: { label: '工具调用', group: 'skill' },
+  json: { label: 'JSON 输出', group: 'skill' },
+  stream: { label: '流式', group: 'skill' },
+  reasoning: { label: '推理', group: 'skill' },
+  search: { label: '联网搜索', group: 'skill' },
+  voice_clone: { label: '音色克隆', group: 'skill' },
+};
+
+/** 「多模态」由这些输入/输出模态能力组合计算得出，不作为独立字段保存。 */
+export const AI_MULTIMODAL_CAPABILITIES = [
+  'vision',
+  'audio_in',
+  'video_in',
+  'audio_out',
+  'image_out',
+  'video_out',
+];
+
+/**
+ * 聚合网关场景：一个场景只接受一组模型类型；语音场景同时接受 TTS 与 ASR，
+ * 由入站路径决定命中哪种模型（/v1/audio/speech 只命中 TTS）。
+ */
+export const AI_AGGREGATE_SCENES = [
+  'chat',
+  'embedding',
+  'rerank',
+  'speech',
+  'image',
+  'video',
+  'moderation',
+];
+
+export const AI_SCENE_INFO = {
+  chat: {
+    label: '对话网关',
+    short: '对话',
+    modelTypes: ['chat'],
+    endpoints: ['/v1/messages', '/v1/chat/completions', '/v1/responses'],
+  },
+  embedding: {
+    label: '向量网关',
+    short: '向量',
+    modelTypes: ['embedding'],
+    endpoints: ['/v1/embeddings'],
+  },
+  rerank: {
+    label: '重排网关',
+    short: '重排',
+    modelTypes: ['rerank'],
+    endpoints: ['/v1/rerank'],
+  },
+  speech: {
+    label: '语音网关',
+    short: '语音',
+    modelTypes: ['tts', 'asr'],
+    endpoints: ['/v1/audio/speech', '/v1/audio/transcriptions'],
+  },
+  image: {
+    label: '图像网关',
+    short: '图像',
+    modelTypes: ['image'],
+    endpoints: ['/v1/images/generations'],
+  },
+  video: {
+    label: '视频网关',
+    short: '视频',
+    modelTypes: ['video'],
+    endpoints: ['/v1/videos'],
+  },
+  moderation: {
+    label: '审核网关',
+    short: '审核',
+    modelTypes: ['moderation'],
+    endpoints: ['/v1/moderations'],
+  },
+};
+
+/**
+ * 模型任务类型的元数据：默认端点、允许能力、默认计费单位与聚合场景。
+ * 非对话类型只允许一条端点；chat 保留四条对话端点并允许自定义类型。
+ */
+export const AI_MODEL_TYPE_INFO = {
+  chat: {
+    label: '对话 / LLM',
+    short: '对话',
+    description: '文本对话、工具调用、推理与结构化输出',
+    icon: 'sparkles',
+    defaultEndpointType: 'anthropic',
+    allowedEndpointTypes: ['openai', 'openai-response', 'openai-response-compact', 'anthropic'],
+    allowedCapabilities: [...AI_MODEL_CAPABILITIES],
+    defaultPricingUnit: 'tokens',
+    scene: 'chat',
+  },
+  embedding: {
+    label: '向量 / Embedding',
+    short: '向量',
+    description: '文本向量化，供 RAG、语义检索与聚类',
+    icon: 'database',
+    defaultEndpointType: 'embeddings',
+    allowedEndpointTypes: ['embeddings'],
+    allowedCapabilities: ['text'],
+    defaultPricingUnit: 'tokens',
+    scene: 'embedding',
+  },
+  rerank: {
+    label: '重排 / Rerank',
+    short: '重排',
+    description: '对召回结果二次排序，提升检索精度',
+    icon: 'list',
+    defaultEndpointType: 'jina-rerank',
+    allowedEndpointTypes: ['jina-rerank'],
+    allowedCapabilities: ['text'],
+    defaultPricingUnit: 'tokens',
+    scene: 'rerank',
+  },
+  tts: {
+    label: '语音合成 / TTS',
+    short: '语音合成',
+    description: '文本转语音，音色、格式与采样率',
+    icon: 'play',
+    defaultEndpointType: 'audio-speech',
+    allowedEndpointTypes: ['audio-speech'],
+    allowedCapabilities: ['text', 'audio_out', 'voice_clone'],
+    defaultPricingUnit: 'characters',
+    scene: 'speech',
+  },
+  asr: {
+    label: '语音识别 / ASR',
+    short: '语音识别',
+    description: '音频转文字、说话人分离与时间戳',
+    icon: 'scroll',
+    defaultEndpointType: 'audio-transcription',
+    allowedEndpointTypes: ['audio-transcription'],
+    allowedCapabilities: ['audio_in', 'text'],
+    defaultPricingUnit: 'audio_seconds',
+    scene: 'speech',
+  },
+  image: {
+    label: '图像生成',
+    short: '图像',
+    description: '文生图、图生图与图像编辑',
+    icon: 'folder',
+    defaultEndpointType: 'image-generation',
+    allowedEndpointTypes: ['image-generation'],
+    allowedCapabilities: ['text', 'image_out'],
+    defaultPricingUnit: 'images',
+    scene: 'image',
+  },
+  video: {
+    label: '视频生成',
+    short: '视频',
+    description: '文生视频、图生视频与视频编辑',
+    icon: 'tv',
+    defaultEndpointType: 'openai-video',
+    allowedEndpointTypes: ['openai-video'],
+    allowedCapabilities: ['text', 'image_out', 'video_out'],
+    defaultPricingUnit: 'video_seconds',
+    scene: 'video',
+  },
+  moderation: {
+    label: '内容审核',
+    short: '审核',
+    description: '文本安全分类与风险标签',
+    icon: 'shield',
+    defaultEndpointType: 'moderation',
+    allowedEndpointTypes: ['moderation'],
+    allowedCapabilities: ['text'],
+    defaultPricingUnit: 'tokens',
+    scene: 'moderation',
+  },
+};
 
 export const AI_ENDPOINT_METHODS = ['POST', 'GET'];
 
@@ -62,6 +293,7 @@ export const AI_ENDPOINT_INFO = {
     label: 'OpenAI Chat Completions',
     short: 'Chat',
     protocol: 'openai',
+    modelType: 'chat',
     defaultPath: '/v1/chat/completions',
     defaultMethod: 'POST',
   },
@@ -69,6 +301,7 @@ export const AI_ENDPOINT_INFO = {
     label: 'OpenAI Responses',
     short: 'Responses',
     protocol: 'openai',
+    modelType: 'chat',
     defaultPath: '/v1/responses',
     defaultMethod: 'POST',
   },
@@ -76,6 +309,7 @@ export const AI_ENDPOINT_INFO = {
     label: 'OpenAI Responses Compact',
     short: 'Responses Compact',
     protocol: 'openai',
+    modelType: 'chat',
     defaultPath: '/v1/responses/compact',
     defaultMethod: 'POST',
   },
@@ -83,17 +317,110 @@ export const AI_ENDPOINT_INFO = {
     label: 'Anthropic Messages',
     short: 'Anthropic',
     protocol: 'anthropic',
+    modelType: 'chat',
     defaultPath: '/v1/messages',
+    defaultMethod: 'POST',
+  },
+  embeddings: {
+    label: 'OpenAI Embeddings',
+    short: 'Embeddings',
+    protocol: 'openai',
+    modelType: 'embedding',
+    defaultPath: '/v1/embeddings',
+    defaultMethod: 'POST',
+  },
+  'jina-rerank': {
+    label: 'Jina Rerank',
+    short: 'Rerank',
+    protocol: 'openai',
+    modelType: 'rerank',
+    defaultPath: '/v1/rerank',
+    defaultMethod: 'POST',
+  },
+  'audio-speech': {
+    label: 'OpenAI Audio Speech',
+    short: 'Speech',
+    protocol: 'openai',
+    modelType: 'tts',
+    defaultPath: '/v1/audio/speech',
+    defaultMethod: 'POST',
+  },
+  'audio-transcription': {
+    label: 'OpenAI Audio Transcriptions',
+    short: 'Transcriptions',
+    protocol: 'openai',
+    modelType: 'asr',
+    defaultPath: '/v1/audio/transcriptions',
+    defaultMethod: 'POST',
+  },
+  'image-generation': {
+    label: 'OpenAI Image Generation',
+    short: 'Images',
+    protocol: 'openai',
+    modelType: 'image',
+    defaultPath: '/v1/images/generations',
+    defaultMethod: 'POST',
+  },
+  'openai-video': {
+    label: 'OpenAI Video',
+    short: 'Video',
+    protocol: 'openai',
+    modelType: 'video',
+    defaultPath: '/v1/videos',
+    defaultMethod: 'POST',
+  },
+  moderation: {
+    label: 'OpenAI Moderation',
+    short: 'Moderation',
+    protocol: 'openai',
+    modelType: 'moderation',
+    defaultPath: '/v1/moderations',
     defaultMethod: 'POST',
   },
 };
 
 /**
- * 取内置端点信息。只认对象自身的四个键，避免自定义类型名恰好是
+ * 取内置端点信息。只认对象自身的键，避免自定义类型名恰好是
  * constructor / __proto__ 时命中原型属性。
  */
 export function aiEndpointInfo(type) {
   return Object.hasOwn(AI_ENDPOINT_INFO, type) ? AI_ENDPOINT_INFO[type] : null;
+}
+
+/** 取模型类型元数据；未知类型返回 null。 */
+export function aiModelTypeInfo(type) {
+  const value = String(type ?? '').trim().toLowerCase();
+  return Object.hasOwn(AI_MODEL_TYPE_INFO, value) ? AI_MODEL_TYPE_INFO[value] : null;
+}
+
+/** 归一模型类型：只接受 8 个枚举值，其余回退到 fallback（默认 chat）。 */
+export function normalizeAiModelType(value, fallback = 'chat') {
+  const type = String(value ?? '').trim().toLowerCase();
+  return AI_MODEL_TYPES.includes(type) ? type : fallback;
+}
+
+/** 取能力标签信息；未知能力返回 null。 */
+export function aiCapabilityInfo(key) {
+  return Object.hasOwn(AI_CAPABILITY_INFO, key) ? AI_CAPABILITY_INFO[key] : null;
+}
+
+/** 取聚合场景元数据；未知场景返回 null。 */
+export function aiSceneInfo(scene) {
+  const value = String(scene ?? '').trim().toLowerCase();
+  return Object.hasOwn(AI_SCENE_INFO, value) ? AI_SCENE_INFO[value] : null;
+}
+
+/** 归一聚合场景：旧聚合缺失/未知场景按 chat 处理。 */
+export function normalizeAiScene(value, fallback = 'chat') {
+  const scene = String(value ?? '').trim().toLowerCase();
+  return AI_AGGREGATE_SCENES.includes(scene) ? scene : fallback;
+}
+
+/** 场景是否接受某个模型类型；语音场景同时接受 TTS 与 ASR。 */
+export function aiSceneAcceptsModelType(scene, modelType) {
+  const info = aiSceneInfo(scene);
+  if (!info) return false;
+  return info.modelTypes.includes(normalizeAiModelType(modelType));
 }
 
 /** 老资源只有 protocol 时，按协议派生一条默认端点。 */
@@ -102,6 +429,76 @@ export function defaultAiEndpoints(protocol = 'anthropic') {
   const info = aiEndpointInfo(type);
   return [{ type, path: info.defaultPath, method: info.defaultMethod }];
 }
+
+/**
+ * 按模型类型派生默认端点：chat 沿用 protocol（默认 Anthropic Messages），
+ * 非对话类型使用各自的唯一端点。返回新对象，调用方可安全修改。
+ */
+export function defaultAiEndpointsForModelType(
+  modelType,
+  protocol = 'anthropic'
+) {
+  const type = normalizeAiModelType(modelType);
+  if (type === 'chat') return defaultAiEndpoints(protocol);
+  const info = aiModelTypeInfo(type);
+  const endpointInfo = aiEndpointInfo(info.defaultEndpointType);
+  return [{
+    type: info.defaultEndpointType,
+    path: endpointInfo.defaultPath,
+    method: endpointInfo.defaultMethod,
+  }];
+}
+
+/** 端点（或端点语义）与模型类型是否兼容。 */
+export function aiEndpointCompatibleWithModelType(modelType, endpointOrSemantic) {
+  const type = normalizeAiModelType(modelType);
+  const semantic =
+    typeof endpointOrSemantic === 'string'
+      ? aiEndpointSemantic({ type: endpointOrSemantic })
+      : aiEndpointSemantic(endpointOrSemantic);
+  if (!semantic) return false;
+  const info = aiModelTypeInfo(type);
+  return Boolean(info && info.allowedEndpointTypes.includes(semantic));
+}
+
+/** chat 允许多条端点；非对话类型只允许 1 条。 */
+export function aiModelTypeAllowsMultipleEndpoints(modelType) {
+  return normalizeAiModelType(modelType) === 'chat';
+}
+
+/**
+ * 旧资源类型推断：端点语义 → 模型名关键词 → chat。
+ * 只用于迁移和读取兜底，不参与生产路由。
+ */
+export function inferAiModelType(ai = {}) {
+  const endpoints = Array.isArray(ai.endpoints) ? ai.endpoints : [];
+  for (const endpoint of endpoints) {
+    const semantic = aiEndpointSemantic(endpoint);
+    const info = semantic ? aiEndpointInfo(semantic) : null;
+    if (info && info.modelType !== 'chat') return info.modelType;
+  }
+  const model = String(ai.model ?? '').trim().toLowerCase();
+  if (model) {
+    for (const [type, pattern] of AI_MODEL_NAME_HINTS) {
+      if (pattern.test(model)) return type;
+    }
+  }
+  return 'chat';
+}
+
+/*
+ * 模型名关键词只用于旧数据推断：先判断更具体的形态（moderation / rerank），
+ * 再判断 embedding / ASR / TTS / 图像 / 视频，避免 bge-reranker 被当成向量。
+ */
+const AI_MODEL_NAME_HINTS = [
+  ['moderation', /moderation/],
+  ['rerank', /rerank|re-rank/],
+  ['embedding', /embed|bge|m3e|gte-|(^|[^a-z])e5-/],
+  ['asr', /whisper|(^|[^a-z])asr([^a-z]|$)|transcri|sensevoice|paraformer/],
+  ['tts', /tts|text-to-speech|speech|voice/],
+  ['image', /image|dall-e|midjourney|stable-diffusion|imagen|flux/],
+  ['video', /video|sora|veo|kling|runway|pika/],
+];
 
 /**
  * 归一化端点类型名。内置的四个 new-api 类型名固定为小写；自定义类型保留
@@ -138,6 +535,14 @@ export function aiEndpointSemantic(endpoint) {
   if (path.endsWith('/chat/completions')) return 'openai';
   if (path.endsWith('/messages/count_tokens')) return 'anthropic';
   if (path.endsWith('/messages')) return 'anthropic';
+  if (path.endsWith('/audio/speech')) return 'audio-speech';
+  // 只支持 transcriptions；/audio/translations 不在 Subdeck 的网关契约内。
+  if (path.endsWith('/audio/transcriptions')) return 'audio-transcription';
+  if (path.endsWith('/embeddings')) return 'embeddings';
+  if (path.endsWith('/rerank')) return 'jina-rerank';
+  if (path.endsWith('/images/generations')) return 'image-generation';
+  if (path.endsWith('/videos')) return 'openai-video';
+  if (path.endsWith('/moderations')) return 'moderation';
 
   const name = type.toLowerCase();
   if (name.includes('compact')) return 'openai-response-compact';
@@ -148,6 +553,26 @@ export function aiEndpointSemantic(endpoint) {
     name.includes('messages')
   ) {
     return 'anthropic';
+  }
+  // 非对话端点可能被写成自定义类型名；这些关键词必须排在 openai 兜底之前。
+  if (name.includes('moderation')) return 'moderation';
+  if (name.includes('rerank') || name.includes('re-rank')) return 'jina-rerank';
+  if (name.includes('embed')) return 'embeddings';
+  if (
+    name.includes('transcri') ||
+    name.includes('whisper') ||
+    name.includes('asr')
+  ) {
+    return 'audio-transcription';
+  }
+  if (name.includes('speech') || name.includes('tts')) return 'audio-speech';
+  if (name.includes('image')) return 'image-generation';
+  if (
+    name.includes('video') ||
+    name.includes('sora') ||
+    name.includes('veo')
+  ) {
+    return 'openai-video';
   }
   if (
     name.includes('openai') ||

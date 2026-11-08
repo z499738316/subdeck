@@ -5,8 +5,10 @@ import {
   aiEndpointInfo,
   buildAiEndpointUrl,
   defaultAiEndpoints,
+  inferAiModelType,
   normalizeAiAuthMode,
   normalizeAiEndpointType,
+  normalizeAiModelType,
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
@@ -867,6 +869,17 @@ ensureColumn('resources', 'ai_billing_expression', "TEXT NOT NULL DEFAULT ''");
  */
 ensureColumn('resources', 'ai_budget', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_key_strategy', "TEXT NOT NULL DEFAULT 'rotate'");
+/*
+ * 模型类型与能力（1.33.0）：四个增量列，全部带默认值，旧版本代码不读新列。
+ * - ai_model_type：8 类任务类型，空串表示尚未回填，启动时按端点语义/模型名推断；
+ * - ai_capabilities：JSON 数组，旧行默认 []，非法/未知值保留供管理端提示；
+ * - ai_type_config：JSON 对象，只保存当前类型已定义的字段；
+ * - ai_limits：JSON 对象，仅保存/回显/审计，不参与路由与限流。
+ */
+ensureColumn('resources', 'ai_model_type', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_capabilities', "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn('resources', 'ai_type_config', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('resources', 'ai_limits', "TEXT NOT NULL DEFAULT '{}'");
 
 /*
  * W2-D4 TVBox EPG / 台标模板（1.30.0）。只对 kind=tvbox_json 生效；
@@ -983,6 +996,43 @@ export function migrateAiEndpoints() {
 }
 
 migrateAiEndpoints();
+
+/*
+ * 1.33.0：旧 AI 资源没有模型类型。启动时对 kind=ai_model 且类型为空的行
+ * 执行一次回填，顺序为端点语义 → 模型名关键词 → chat；重复启动幂等，
+ * 不触碰 id / 名称 / 端点 / baseUrl / Key / 计费 / 预算 / 密钥策略。
+ * JSON 损坏按 chat 处理，迁移失败不阻塞启动。
+ */
+export function migrateAiModelTypes() {
+  let rows;
+  try {
+    rows = db
+      .prepare(
+        `SELECT id, ai_model_type, ai_endpoints, ai_model
+           FROM resources WHERE kind = 'ai_model'`
+      )
+      .all();
+  } catch (error) {
+    console.warn('[db] AI 模型类型回填跳过：', error?.message || error);
+    return;
+  }
+  const update = db.prepare('UPDATE resources SET ai_model_type = ? WHERE id = ?');
+  let migrated = 0;
+  for (const row of rows) {
+    if (String(row.ai_model_type || '').trim()) continue;
+    const modelType = inferAiModelType({
+      endpoints: parseAiEndpointList(row.ai_endpoints),
+      model: row.ai_model || '',
+    });
+    update.run(modelType, row.id);
+    migrated += 1;
+  }
+  if (migrated) {
+    console.info(`[db] 已为 ${migrated} 个 AI 模型回填默认类型`);
+  }
+}
+
+migrateAiModelTypes();
 
 /*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
@@ -1207,32 +1257,74 @@ export function deleteSetting(key) {
  * 解析 ai_endpoints 列。老数据或损坏的 JSON 都按旧 protocol 派生默认端点，
  * 保证升级后现有模型继续可用；写回时由 normalizeAiModelConfig 重新校验。
  */
-function parseAiEndpoints(value, protocol) {
-  if (value) {
-    try {
-      const list = JSON.parse(value);
-      if (Array.isArray(list) && list.length) {
-        const endpoints = list
-          .map((item) => {
-            if (!item || typeof item !== 'object') return null;
-            const typeResult = normalizeAiEndpointType(item.type);
-            if (typeResult.error) return null;
-            const path = String(item.path ?? '').trim();
-            if (!path) return null;
-            return {
-              type: typeResult.value,
-              path,
-              method: String(item.method || 'POST').toUpperCase(),
-            };
-          })
-          .filter(Boolean);
-        if (endpoints.length) return endpoints;
-      }
-    } catch {
-      /* 损坏的端点配置回落到 protocol 派生 */
-    }
+function parseAiEndpointList(value) {
+  if (!value) return [];
+  try {
+    const list = JSON.parse(value);
+    if (!Array.isArray(list) || !list.length) return [];
+    return list
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const typeResult = normalizeAiEndpointType(item.type);
+        if (typeResult.error) return null;
+        const path = String(item.path ?? '').trim();
+        if (!path) return null;
+        return {
+          type: typeResult.value,
+          path,
+          method: String(item.method || 'POST').toUpperCase(),
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    /* 损坏的端点配置回落到 protocol 派生 */
+    return [];
   }
-  return defaultAiEndpoints(protocol);
+}
+
+function parseAiEndpoints(value, protocol) {
+  const endpoints = parseAiEndpointList(value);
+  return endpoints.length ? endpoints : defaultAiEndpoints(protocol);
+}
+
+/** 读取 ai_capabilities：保留非法/未知字符串，供管理端提示与阻止保存。 */
+function parseAiCapabilities(value) {
+  if (!value) return [];
+  try {
+    const list = JSON.parse(value);
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const text = item.trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      out.push(text);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function parseAiJsonObject(value) {
+  if (!value) return {};
+  try {
+    const data = JSON.parse(value);
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 写入前归一模型类型；缺失时按 chat，保证旧调用不清空类型语义。 */
+function serializeAiModelType(value) {
+  return value ? normalizeAiModelType(value) : 'chat';
 }
 
 /*
@@ -1249,42 +1341,53 @@ export function rowToResource(row) {
   const kind = row.kind === 'mihomo_rules' ? 'rules' : row.kind;
   const aiProtocol = row.ai_protocol || 'anthropic';
   const ai = row.kind === 'ai_model'
-    ? {
-        protocol: aiProtocol,
-        endpoints: parseAiEndpoints(row.ai_endpoints, aiProtocol),
-        baseUrl: row.ai_base_url || '',
-        model: row.ai_model || '',
-        // 旧库可能残留 x-api-key / bearer / 空值；读取视图统一归一为 auto，
-        // 不要求回写数据库，none 保持不变。
-        auth: normalizeAiAuthMode(row.ai_auth),
-        allowPrivate: Boolean(row.ai_allow_private),
-        thinkingPolicy: row.ai_thinking_policy || 'auto',
-        hasKey: Boolean(row.ai_key),
-        /* D8：预算配置与上游 key 策略只返回管理端；公开网关响应不包含。 */
-        budget: parseAiBudget(row.ai_budget || ''),
-        keyStrategy: row.ai_key_strategy === 'first' ? 'first' : 'rotate',
-        /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
-        pricing: {
-          mode: normalizeBillingMode(row.ai_billing_mode),
-          expression: typeof row.ai_billing_expression === 'string'
-            ? row.ai_billing_expression
-            : '',
-          ...(row.ai_billing_mode !== undefined &&
-          row.ai_billing_mode !== null &&
-          !['usage', 'per_request', 'expression'].includes(row.ai_billing_mode)
-            ? { modeUnknown: true }
-            : {}),
-          input: Number(row.ai_price_input) || 0,
-          output: Number(row.ai_price_output) || 0,
-          cacheWrite: Number(row.ai_price_cache_write) || 0,
-          cacheRead: Number(row.ai_price_cache_read) || 0,
-          request: Number(row.ai_price_request) || 0,
-          multiplier: row.ai_multiplier === undefined || row.ai_multiplier === null
-            ? 1
-            : Number(row.ai_multiplier) || 0,
-          configured: Boolean(row.ai_pricing_configured),
-        },
-      }
+    ? (() => {
+        const endpoints = parseAiEndpoints(row.ai_endpoints, aiProtocol);
+        const storedType = String(row.ai_model_type || '').trim();
+        return {
+          protocol: aiProtocol,
+          endpoints,
+          baseUrl: row.ai_base_url || '',
+          model: row.ai_model || '',
+          // 类型为空时按端点语义 / 模型名兜底推断，不写库；迁移会在启动时回填。
+          modelType: storedType
+            ? normalizeAiModelType(storedType)
+            : inferAiModelType({ endpoints, model: row.ai_model || '' }),
+          capabilities: parseAiCapabilities(row.ai_capabilities),
+          typeConfig: parseAiJsonObject(row.ai_type_config),
+          limits: parseAiJsonObject(row.ai_limits),
+          // 旧库可能残留 x-api-key / bearer / 空值；读取视图统一归一为 auto，
+          // 不要求回写数据库，none 保持不变。
+          auth: normalizeAiAuthMode(row.ai_auth),
+          allowPrivate: Boolean(row.ai_allow_private),
+          thinkingPolicy: row.ai_thinking_policy || 'auto',
+          hasKey: Boolean(row.ai_key),
+          /* D8：预算配置与上游 key 策略只返回管理端；公开网关响应不包含。 */
+          budget: parseAiBudget(row.ai_budget || ''),
+          keyStrategy: row.ai_key_strategy === 'first' ? 'first' : 'rotate',
+          /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
+          pricing: {
+            mode: normalizeBillingMode(row.ai_billing_mode),
+            expression: typeof row.ai_billing_expression === 'string'
+              ? row.ai_billing_expression
+              : '',
+            ...(row.ai_billing_mode !== undefined &&
+            row.ai_billing_mode !== null &&
+            !['usage', 'per_request', 'expression'].includes(row.ai_billing_mode)
+              ? { modeUnknown: true }
+              : {}),
+            input: Number(row.ai_price_input) || 0,
+            output: Number(row.ai_price_output) || 0,
+            cacheWrite: Number(row.ai_price_cache_write) || 0,
+            cacheRead: Number(row.ai_price_cache_read) || 0,
+            request: Number(row.ai_price_request) || 0,
+            multiplier: row.ai_multiplier === undefined || row.ai_multiplier === null
+              ? 1
+              : Number(row.ai_multiplier) || 0,
+            configured: Boolean(row.ai_pricing_configured),
+          },
+        };
+      })()
     : null;
   /* W2-D4：TVBox 资源的 EPG / 台标模板；其他类型不返回该字段。 */
   const tvbox = row.kind === 'tvbox_json'
@@ -1323,7 +1426,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -1356,14 +1459,16 @@ export function insertResource(resource) {
       `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
-         ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_auth, ai_key, ai_allow_private,
+         ai_protocol, ai_endpoints, ai_base_url, ai_model,
+         ai_model_type, ai_capabilities, ai_type_config, ai_limits,
+         ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
          ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
          ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy,
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, '',
-               ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?,
@@ -1388,6 +1493,16 @@ export function insertResource(resource) {
       JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
       ai.baseUrl || '',
       ai.model || '',
+      resource.kind === 'ai_model' ? serializeAiModelType(ai.modelType) : '',
+      resource.kind === 'ai_model'
+        ? JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : [])
+        : '[]',
+      resource.kind === 'ai_model'
+        ? JSON.stringify(isPlainObject(ai.typeConfig) ? ai.typeConfig : {})
+        : '{}',
+      resource.kind === 'ai_model'
+        ? JSON.stringify(isPlainObject(ai.limits) ? ai.limits : {})
+        : '{}',
       resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
       resource.aiKeyCipher || '',
       ai.allowPrivate ? 1 : 0,
@@ -1440,11 +1555,62 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       : ai.keyStrategy === 'first'
         ? 'first'
         : 'rotate';
+  /*
+   * 1.33.0 的四个类型字段同样只在提交了值或显式保留时写入；toggle/旧调用
+   * 不携带 ai.modelType 时不能清空已有类型、能力、类型配置与通用限制。
+   */
+  const existingAiTypeColumns =
+    ai.modelType === undefined ||
+    ai.capabilities === undefined ||
+    ai.typeConfig === undefined ||
+    ai.limits === undefined
+      ? db
+          .prepare(
+            'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits FROM resources WHERE id = ?'
+          )
+          .get(Number(id)) || {}
+      : {};
+  const nextModelType =
+    resource.kind === 'ai_model'
+      ? ai.modelType === undefined
+        ? serializeAiModelType(existingAiTypeColumns.ai_model_type)
+        : serializeAiModelType(ai.modelType)
+      : '';
+  const nextCapabilities =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          Array.isArray(ai.capabilities)
+            ? ai.capabilities
+            : parseAiCapabilities(existingAiTypeColumns.ai_capabilities)
+        )
+      : '[]';
+  const nextTypeConfig =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          ai.typeConfig === undefined
+            ? parseAiJsonObject(existingAiTypeColumns.ai_type_config)
+            : isPlainObject(ai.typeConfig)
+              ? ai.typeConfig
+              : {}
+        )
+      : '{}';
+  const nextLimits =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          ai.limits === undefined
+            ? parseAiJsonObject(existingAiTypeColumns.ai_limits)
+            : isPlainObject(ai.limits)
+              ? ai.limits
+              : {}
+        )
+      : '{}';
   db.prepare(
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
-      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?, ai_key = ?,
+      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?,
+      ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
+      ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
@@ -1469,6 +1635,10 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
     ai.model || '',
+    nextModelType,
+    nextCapabilities,
+    nextTypeConfig,
+    nextLimits,
     resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
     aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,

@@ -1,4 +1,11 @@
 import { db } from './db.js';
+import {
+  AI_CAPABILITY_INFO,
+  aiSceneInfo,
+  normalizeAiModelType,
+  normalizeAiScene,
+  aiModelTypeInfo,
+} from './ai-protocol.js';
 
 /*
  * 操作日志字段级明细（1.27.0）。
@@ -72,6 +79,10 @@ const FIELD_LABELS = {
   'ai.protocol': '协议',
   'ai.baseUrl': '接口地址',
   'ai.model': '模型',
+  'ai.modelType': '模型类型',
+  'ai.capabilities': '能力',
+  'ai.typeConfig': '类型专属配置',
+  'ai.limits': '通用限制',
   'ai.auth': '鉴权方式',
   'ai.thinkingPolicy': '思考策略',
   'ai.allowPrivate': '允许内网',
@@ -84,6 +95,9 @@ const FIELD_LABELS = {
   'ai.pricing.cacheRead': '缓存读取价格',
   'ai.pricing.request': '每次请求价格',
   'ai.pricing.multiplier': '计费倍率',
+  'ai.pricing.unit': '计费单位',
+  'ai.pricing.unitSize': '单位数量',
+  'ai.pricing.unitPrice': '单位单价',
   'ai.pricing.configured': '启用计费',
   'ai.apiKey': 'AI 密钥',
   bookSourceHeaders: '书源请求头',
@@ -98,6 +112,7 @@ const FIELD_LABELS = {
   'config.modelIds': 'AI 模型成员',
   'config.strategy': '切换策略',
   'config.failover': '故障转移',
+  'config.scene': '网关场景',
   'config.modelWeights': '模型权重',
   'config.sources': 'TVBox 源',
   'config.customResourceIds': '自定义 TVBox 源',
@@ -751,6 +766,17 @@ function listChange(changes, { field, label, before, after, snapshot = false, si
 
 /* ----------------------------- 资源 ----------------------------- */
 
+/** 审计快照里的 JSON 对象字段：只保留普通对象并深拷贝，避免引用外部可变值。 */
+function auditPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  try {
+    const cloned = JSON.parse(JSON.stringify(value));
+    return cloned && typeof cloned === 'object' && !Array.isArray(cloned) ? cloned : {};
+  } catch {
+    return {};
+  }
+}
+
 function resourceState(resource) {
   const source = resource || {};
   const ai = source.ai && typeof source.ai === 'object' ? source.ai : null;
@@ -776,6 +802,12 @@ function resourceState(resource) {
           protocol: String(ai.protocol || ''),
           baseUrl: String(ai.baseUrl || ''),
           model: String(ai.model || ''),
+          modelType: normalizeAiModelType(ai.modelType),
+          capabilities: Array.isArray(ai.capabilities)
+            ? ai.capabilities.map((item) => String(item))
+            : [],
+          typeConfig: auditPlainObject(ai.typeConfig),
+          limits: auditPlainObject(ai.limits),
           auth: String(ai.auth || ''),
           thinkingPolicy: String(ai.thinkingPolicy || ''),
           allowPrivate: Boolean(ai.allowPrivate),
@@ -793,6 +825,9 @@ function resourceState(resource) {
             request: Number(ai.pricing?.request) || 0,
             multiplier:
               ai.pricing?.multiplier === undefined ? 1 : Number(ai.pricing?.multiplier) || 0,
+            unit: typeof ai.pricing?.unit === 'string' ? ai.pricing.unit : '',
+            unitSize: Number(ai.pricing?.unitSize) || 0,
+            unitPrice: Number(ai.pricing?.unitPrice) || 0,
             configured: Boolean(ai.pricing?.configured),
           },
           hasKey: Boolean(ai.hasKey),
@@ -859,8 +894,73 @@ const BILLING_MODE_LABELS = {
   expression: '表达式',
 };
 
+/** P2 的 6 种计量单位；本段尚未落库，仅用于审计值中文化。 */
+const AI_PRICING_UNIT_LABELS = {
+  tokens: 'tokens',
+  characters: '字符',
+  audio_seconds: '音频秒',
+  images: '张',
+  video_seconds: '视频秒',
+  requests: '请求（次）',
+};
+
 function billingModeLabel(value) {
   return BILLING_MODE_LABELS[value] || BILLING_MODE_LABELS.usage;
+}
+
+const AI_TYPE_CONFIG_KEY_LABELS = {
+  dimensions: '向量维度',
+  maxInputTokens: '最大输入 tokens',
+  maxDocuments: '最大文档数',
+  voices: '音色',
+  formats: '支持格式',
+  sampleRates: '采样率',
+  strictVoices: '严格音色',
+  languages: '支持语言',
+  diarization: '说话人分离',
+  timestamps: '时间戳',
+  sizes: '尺寸',
+  maxImages: '最大图片数',
+  durations: '时长（秒）',
+  categories: '审核分类',
+};
+
+const AI_LIMITS_KEY_LABELS = {
+  contextWindow: '上下文窗口',
+  maxOutputTokens: '最大输出 tokens',
+};
+
+/** 类型配置/通用限制在审计里用中文键值文本展示，空对象返回空串。 */
+function aiConfigDetailText(value, labels) {
+  const object = auditPlainObject(value);
+  const parts = [];
+  for (const key of Object.keys(object)) {
+    const item = object[key];
+    if (item === undefined || item === null) continue;
+    let text;
+    if (Array.isArray(item)) text = item.map((entry) => String(entry)).join(' / ');
+    else if (typeof item === 'boolean') text = item ? '是' : '否';
+    else if (typeof item === 'object') text = JSON.stringify(item);
+    else text = String(item);
+    if (!text) continue;
+    parts.push(`${labels[key] || key}：${text}`);
+  }
+  return parts.join('；');
+}
+
+function aiModelTypeLabel(value) {
+  const info = aiModelTypeInfo(value);
+  return info ? info.label : normalizeAiModelType(value);
+}
+
+function aiCapabilityLabelList(values) {
+  if (!Array.isArray(values)) return [];
+  return values.map((item) => AI_CAPABILITY_INFO[item]?.label || String(item));
+}
+
+function aiSceneLabel(value) {
+  const info = aiSceneInfo(value);
+  return info ? info.label : normalizeAiScene(value);
 }
 
 function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
@@ -870,6 +970,28 @@ function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
     changes.push({ field: 'ai.baseUrl', label: '接口地址', type: 'url', [side]: maskUrl(ai.baseUrl) });
   }
   changes.push({ field: 'ai.model', label: '模型', type: 'text', [side]: ai.model });
+  changes.push({
+    field: 'ai.modelType',
+    label: '模型类型',
+    type: 'enum',
+    [side]: aiModelTypeLabel(ai.modelType),
+  });
+  if (ai.capabilities.length) {
+    changes.push({
+      field: 'ai.capabilities',
+      label: '能力',
+      type: 'list',
+      [side]: aiCapabilityLabelList(ai.capabilities),
+    });
+  }
+  const typeConfigText = aiConfigDetailText(ai.typeConfig, AI_TYPE_CONFIG_KEY_LABELS);
+  if (typeConfigText) {
+    changes.push({ field: 'ai.typeConfig', label: '类型专属配置', type: 'text', [side]: typeConfigText });
+  }
+  const limitsText = aiConfigDetailText(ai.limits, AI_LIMITS_KEY_LABELS);
+  if (limitsText) {
+    changes.push({ field: 'ai.limits', label: '通用限制', type: 'text', [side]: limitsText });
+  }
   changes.push({ field: 'ai.auth', label: '鉴权方式', type: 'enum', [side]: ai.auth });
   changes.push({ field: 'ai.thinkingPolicy', label: '思考策略', type: 'enum', [side]: ai.thinkingPolicy });
   changes.push({ field: 'ai.allowPrivate', label: '允许内网', type: 'bool', [side]: ai.allowPrivate });
@@ -916,6 +1038,31 @@ function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
     type: 'number',
     [side]: ai.pricing.multiplier,
   });
+  // P2 按单位计费字段：本段仅透传展示，未配置时不产生审计行。
+  if (ai.pricing.unit) {
+    changes.push({
+      field: 'ai.pricing.unit',
+      label: '计费单位',
+      type: 'enum',
+      [side]: AI_PRICING_UNIT_LABELS[ai.pricing.unit] || ai.pricing.unit,
+    });
+  }
+  if (ai.pricing.unitSize) {
+    changes.push({
+      field: 'ai.pricing.unitSize',
+      label: '单位数量',
+      type: 'number',
+      [side]: ai.pricing.unitSize,
+    });
+  }
+  if (ai.pricing.unitPrice) {
+    changes.push({
+      field: 'ai.pricing.unitPrice',
+      label: '单位单价',
+      type: 'number',
+      [side]: ai.pricing.unitPrice,
+    });
+  }
   changes.push({
     field: 'ai.pricing.configured',
     label: '启用计费',
@@ -935,6 +1082,31 @@ function pushAiChanges(changes, before, after, { aiKeyStatus } = {}) {
     afterRaw: after.baseUrl,
   });
   pushValue(changes, { field: 'ai.model', label: '模型', from: before.model, to: after.model });
+  pushValue(changes, {
+    field: 'ai.modelType',
+    label: '模型类型',
+    type: 'enum',
+    from: aiModelTypeLabel(before.modelType),
+    to: aiModelTypeLabel(after.modelType),
+  });
+  listChange(changes, {
+    field: 'ai.capabilities',
+    label: '能力',
+    before: aiCapabilityLabelList(before.capabilities),
+    after: aiCapabilityLabelList(after.capabilities),
+  });
+  pushValue(changes, {
+    field: 'ai.typeConfig',
+    label: '类型专属配置',
+    from: aiConfigDetailText(before.typeConfig, AI_TYPE_CONFIG_KEY_LABELS),
+    to: aiConfigDetailText(after.typeConfig, AI_TYPE_CONFIG_KEY_LABELS),
+  });
+  pushValue(changes, {
+    field: 'ai.limits',
+    label: '通用限制',
+    from: aiConfigDetailText(before.limits, AI_LIMITS_KEY_LABELS),
+    to: aiConfigDetailText(after.limits, AI_LIMITS_KEY_LABELS),
+  });
   pushValue(changes, { field: 'ai.auth', label: '鉴权方式', type: 'enum', from: before.auth, to: after.auth });
   pushValue(changes, {
     field: 'ai.thinkingPolicy',
@@ -987,6 +1159,27 @@ function pushAiChanges(changes, before, after, { aiKeyStatus } = {}) {
       to: after.pricing[key],
     });
   }
+  pushValue(changes, {
+    field: 'ai.pricing.unit',
+    label: '计费单位',
+    type: 'enum',
+    from: AI_PRICING_UNIT_LABELS[before.pricing.unit] || before.pricing.unit || '',
+    to: AI_PRICING_UNIT_LABELS[after.pricing.unit] || after.pricing.unit || '',
+  });
+  pushValue(changes, {
+    field: 'ai.pricing.unitSize',
+    label: '单位数量',
+    type: 'number',
+    from: before.pricing.unitSize,
+    to: after.pricing.unitSize,
+  });
+  pushValue(changes, {
+    field: 'ai.pricing.unitPrice',
+    label: '单位单价',
+    type: 'number',
+    from: before.pricing.unitPrice,
+    to: after.pricing.unitPrice,
+  });
   pushValue(changes, {
     field: 'ai.pricing.configured',
     label: '启用计费',
@@ -1579,6 +1772,12 @@ function pushAggregateConfigSnapshot(changes, aggregate, side) {
     });
   } else if (kind === 'ai') {
     changes.push({
+      field: 'config.scene',
+      label: '网关场景',
+      type: 'enum',
+      [side]: aiSceneLabel(config.scene),
+    });
+    changes.push({
       field: 'config.strategy',
       label: '切换策略',
       type: 'enum',
@@ -1734,6 +1933,13 @@ export function aggregateUpdateAudit(beforeAggregate, afterAggregate) {
     });
     const beforeConfig = beforeAggregate?.config || {};
     const afterConfig = afterAggregate?.config || {};
+    pushValue(changes, {
+      field: 'config.scene',
+      label: '网关场景',
+      type: 'enum',
+      from: aiSceneLabel(beforeConfig.scene),
+      to: aiSceneLabel(afterConfig.scene),
+    });
     pushValue(changes, {
       field: 'config.strategy',
       label: '切换策略',

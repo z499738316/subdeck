@@ -280,9 +280,291 @@ const AI_ENDPOINT_UI = {
     basePlaceholder: 'https://api.anthropic.com',
     baseHint: '接口地址填服务根地址；DeepSeek 用 https://api.deepseek.com + {"path":"anthropic/v1/messages","method":"POST"}，也可填 https://api.deepseek.com/anthropic + {"path":"/v1/messages","method":"POST"}。',
   },
+  embeddings: {
+    label: 'Embeddings',
+    short: 'Embeddings',
+    defaultPath: '/v1/embeddings',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://api.siliconflow.cn',
+    baseHint: '向量模型使用 OpenAI Embeddings 协议；接口地址填服务根地址，只配置 1 个端点。',
+  },
+  'jina-rerank': {
+    label: 'Rerank',
+    short: 'Rerank',
+    defaultPath: '/v1/rerank',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://api.siliconflow.cn',
+    baseHint: '重排模型走 /v1/rerank；接口地址填服务根地址，只配置 1 个端点。',
+  },
+  'audio-speech': {
+    label: '语音合成',
+    short: 'TTS',
+    defaultPath: '/v1/audio/speech',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
+    baseHint: '语音合成走 /v1/audio/speech；只配置 1 个端点，上游返回音频二进制。',
+  },
+  'audio-transcription': {
+    label: '语音识别',
+    short: 'ASR',
+    defaultPath: '/v1/audio/transcriptions',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
+    baseHint: '语音识别走 /v1/audio/transcriptions；只配置 1 个端点，请求体按 multipart 原样转发。',
+  },
+  'image-generation': {
+    label: '图像生成',
+    short: 'Images',
+    defaultPath: '/v1/images/generations',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '图像生成走 /v1/images/generations；只配置 1 个端点。',
+  },
+  'openai-video': {
+    label: '视频生成',
+    short: 'Videos',
+    defaultPath: '/v1/videos',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '视频生成走 /v1/videos，创建任务后按返回的 ID 查询/下载；只配置 1 个端点。',
+  },
+  moderation: {
+    label: '内容审核',
+    short: 'Moderations',
+    defaultPath: '/v1/moderations',
+    defaultMethod: 'POST',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '内容审核走 /v1/moderations；只配置 1 个端点。',
+  },
 };
 
-const AI_ENDPOINT_TYPE_NAMES = Object.keys(AI_ENDPOINT_UI);
+// 对话类型可选的端点协议；非对话类型端点由模型类型固定，不进入候选。
+const AI_ENDPOINT_TYPE_NAMES = [
+  'openai',
+  'openai-response',
+  'openai-response-compact',
+  'anthropic',
+];
+const AI_CHAT_ENDPOINT_TYPES = AI_ENDPOINT_TYPE_NAMES;
+
+const AI_MODEL_TYPE_UI = {
+  chat: {
+    label: '对话 / LLM',
+    short: '对话',
+    description: '文本对话、工具调用、推理与结构化输出',
+    icon: 'sparkles',
+    endpointType: 'anthropic',
+    scene: 'chat',
+    modelPlaceholder: '例如：claude-sonnet-5',
+    basePlaceholder: 'https://api.anthropic.com',
+    allowedCapabilities: [
+      'text', 'vision', 'audio_in', 'video_in', 'audio_out', 'image_out', 'video_out',
+      'tool_call', 'json', 'stream', 'reasoning', 'search', 'voice_clone',
+    ],
+  },
+  embedding: {
+    label: '向量 / Embedding',
+    short: '向量',
+    description: '文本向量化，供 RAG、语义检索与聚类',
+    icon: 'database',
+    endpointType: 'embeddings',
+    scene: 'embedding',
+    modelPlaceholder: '例如：bge-m3',
+    basePlaceholder: 'https://api.siliconflow.cn',
+    allowedCapabilities: ['text'],
+  },
+  rerank: {
+    label: '重排 / Rerank',
+    short: '重排',
+    description: '对召回结果二次排序，提升检索精度',
+    icon: 'list',
+    endpointType: 'jina-rerank',
+    scene: 'rerank',
+    modelPlaceholder: '例如：bge-reranker-v2-m3',
+    basePlaceholder: 'https://api.siliconflow.cn',
+    allowedCapabilities: ['text'],
+  },
+  tts: {
+    label: '语音合成 / TTS',
+    short: '语音合成',
+    description: '文本转语音，音色、格式与采样率',
+    icon: 'play',
+    endpointType: 'audio-speech',
+    scene: 'speech',
+    modelPlaceholder: '例如：qwen3-tts-flash',
+    basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
+    allowedCapabilities: ['text', 'audio_out', 'voice_clone'],
+  },
+  asr: {
+    label: '语音识别 / ASR',
+    short: '语音识别',
+    description: '音频转文字、说话人分离与时间戳',
+    icon: 'scroll',
+    endpointType: 'audio-transcription',
+    scene: 'speech',
+    modelPlaceholder: '例如：fun-asr',
+    basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
+    allowedCapabilities: ['audio_in', 'text'],
+  },
+  image: {
+    label: '图像生成',
+    short: '图像',
+    description: '文生图、图生图与图像编辑',
+    icon: 'folder',
+    endpointType: 'image-generation',
+    scene: 'image',
+    modelPlaceholder: '例如：gpt-image-1',
+    basePlaceholder: 'https://api.openai.com',
+    allowedCapabilities: ['text', 'image_out'],
+  },
+  video: {
+    label: '视频生成',
+    short: '视频',
+    description: '文生视频、图生视频与视频编辑',
+    icon: 'tv',
+    endpointType: 'openai-video',
+    scene: 'video',
+    modelPlaceholder: '例如：sora-2',
+    basePlaceholder: 'https://api.openai.com',
+    allowedCapabilities: ['text', 'image_out', 'video_out'],
+  },
+  moderation: {
+    label: '内容审核',
+    short: '审核',
+    description: '文本安全分类与风险标签',
+    icon: 'shield',
+    endpointType: 'moderation',
+    scene: 'moderation',
+    modelPlaceholder: '例如：omni-moderation-latest',
+    basePlaceholder: 'https://api.openai.com',
+    allowedCapabilities: ['text'],
+  },
+};
+
+const AI_MODEL_TYPE_ORDER = [
+  'chat', 'embedding', 'rerank', 'tts', 'asr', 'image', 'video', 'moderation',
+];
+
+const AI_CAPABILITY_UI = [
+  {
+    group: '输入模态',
+    items: [
+      ['text', '文本'],
+      ['vision', '图像'],
+      ['audio_in', '音频'],
+      ['video_in', '视频'],
+    ],
+  },
+  {
+    group: '输出模态',
+    items: [
+      ['audio_out', '音频输出'],
+      ['image_out', '图像输出'],
+      ['video_out', '视频输出'],
+    ],
+  },
+  {
+    group: '模型能力',
+    items: [
+      ['tool_call', '工具调用'],
+      ['json', 'JSON 输出'],
+      ['stream', '流式'],
+      ['reasoning', '推理'],
+      ['search', '联网搜索'],
+      ['voice_clone', '音色克隆'],
+    ],
+  },
+];
+
+const AI_CAPABILITY_LABELS = Object.fromEntries(
+  AI_CAPABILITY_UI.flatMap((group) => group.items)
+);
+const AI_MULTIMODAL_CAPABILITIES = [
+  'vision', 'audio_in', 'video_in', 'audio_out', 'image_out', 'video_out',
+];
+
+const AI_SCENE_UI = {
+  chat: {
+    label: '对话网关',
+    short: '对话',
+    modelTypes: ['chat'],
+    endpoints: ['/v1/messages', '/v1/chat/completions', '/v1/responses'],
+  },
+  embedding: {
+    label: '向量网关',
+    short: '向量',
+    modelTypes: ['embedding'],
+    endpoints: ['/v1/embeddings'],
+  },
+  rerank: {
+    label: '重排网关',
+    short: '重排',
+    modelTypes: ['rerank'],
+    endpoints: ['/v1/rerank'],
+  },
+  speech: {
+    label: '语音网关',
+    short: '语音',
+    modelTypes: ['tts', 'asr'],
+    endpoints: ['/v1/audio/speech', '/v1/audio/transcriptions'],
+  },
+  image: {
+    label: '图像网关',
+    short: '图像',
+    modelTypes: ['image'],
+    endpoints: ['/v1/images/generations'],
+  },
+  video: {
+    label: '视频网关',
+    short: '视频',
+    modelTypes: ['video'],
+    endpoints: ['/v1/videos'],
+  },
+  moderation: {
+    label: '审核网关',
+    short: '审核',
+    modelTypes: ['moderation'],
+    endpoints: ['/v1/moderations'],
+  },
+};
+
+const AI_SCENE_ORDER = ['chat', 'embedding', 'rerank', 'speech', 'image', 'video', 'moderation'];
+
+function aiModelTypeInfoUi(type) {
+  return Object.hasOwn(AI_MODEL_TYPE_UI, type) ? AI_MODEL_TYPE_UI[type] : AI_MODEL_TYPE_UI.chat;
+}
+
+function normalizeAiModelTypeUi(value) {
+  const type = String(value ?? '').trim().toLowerCase();
+  return Object.hasOwn(AI_MODEL_TYPE_UI, type) ? type : 'chat';
+}
+
+function normalizeAiSceneUi(value) {
+  const scene = String(value ?? '').trim().toLowerCase();
+  return Object.hasOwn(AI_SCENE_UI, scene) ? scene : 'chat';
+}
+
+function aiSceneAcceptsModelTypeUi(scene, modelType) {
+  const info = AI_SCENE_UI[normalizeAiSceneUi(scene)];
+  return info.modelTypes.includes(normalizeAiModelTypeUi(modelType));
+}
+
+function aiModelTypeBadgeHtml(modelType, { className = 'ai-type-badge', title = '' } = {}) {
+  const type = normalizeAiModelTypeUi(modelType);
+  const info = AI_MODEL_TYPE_UI[type];
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+  return `<span class="${className}" data-ai-model-type="${type}"${titleAttr}><i aria-hidden="true"></i>${escapeHtml(info.short)}</span>`;
+}
+
+/** 「多模态」是能力组合的计算标签，不落库、不单独提交。 */
+function aiModalityBadgeHtml(capabilities) {
+  const list = Array.isArray(capabilities) ? capabilities : [];
+  const modes = list.filter((item) => AI_MULTIMODAL_CAPABILITIES.includes(item));
+  if (!modes.length) return '';
+  const labels = modes.map((key) => AI_CAPABILITY_LABELS[key] || key).join(' / ');
+  return `<span class="mini-badge ai-modality-badge" title="多模态：${escapeHtml(labels)}">多模态</span>`;
+}
+
 const AI_ENDPOINT_MAX = 16;
 const AI_ENDPOINT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
@@ -326,6 +608,13 @@ function aiEndpointSemantic(type, path) {
     : '';
   if (normalized.endsWith('/responses/compact')) return 'openai-response-compact';
   if (normalized.endsWith('/responses')) return 'openai-response';
+  if (normalized.endsWith('/audio/speech')) return 'audio-speech';
+  if (normalized.endsWith('/audio/transcriptions')) return 'audio-transcription';
+  if (normalized.endsWith('/embeddings')) return 'embeddings';
+  if (normalized.endsWith('/rerank')) return 'jina-rerank';
+  if (normalized.endsWith('/images/generations')) return 'image-generation';
+  if (normalized.endsWith('/videos')) return 'openai-video';
+  if (normalized.endsWith('/moderations')) return 'moderation';
   if (normalized.endsWith('/chat/completions')) return 'openai';
   if (normalized.endsWith('/messages/count_tokens')) return 'anthropic';
   if (normalized.endsWith('/messages')) return 'anthropic';
@@ -333,6 +622,17 @@ function aiEndpointSemantic(type, path) {
   const name = value.toLowerCase();
   if (name.includes('compact')) return 'openai-response-compact';
   if (name.includes('response')) return 'openai-response';
+  if (name.includes('moderation')) return 'moderation';
+  if (name.includes('rerank')) return 'jina-rerank';
+  if (name.includes('embed')) return 'embeddings';
+  if (name.includes('transcri') || name.includes('whisper') || name.includes('asr')) {
+    return 'audio-transcription';
+  }
+  if (name.includes('speech') || name.includes('tts')) return 'audio-speech';
+  if (name.includes('image')) return 'image-generation';
+  if (name.includes('video') || name.includes('sora') || name.includes('veo')) {
+    return 'openai-video';
+  }
   if (
     name.includes('anthropic') ||
     name.includes('claude') ||
@@ -352,7 +652,7 @@ function aiEndpointSemantic(type, path) {
 
 function aiEndpointSemanticError(type, path) {
   if (aiEndpointSemantic(type, path)) return '';
-  return `端点类型「${type}」无法判断协议；请把 path 设为 /v1/messages、/v1/chat/completions、/v1/responses 或 /v1/responses/compact 等标准端点`;
+  return `端点类型「${type}」无法判断协议；请把 path 设为 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/v1/audio/transcriptions、/v1/images/generations、/v1/videos 或 /v1/moderations 等标准端点`;
 }
 
 /** 端点配置 JSON 文本；path 可带或不带开头的 /，与 new-api 一致。 */
@@ -576,6 +876,7 @@ const state = {
   substoreLoading: false,
   substoreError: '',
   filter: 'all',
+  aiTypeFilter: 'all',
   settingsFocus: '',
   logsFocus: '',
   search: '',
@@ -1755,6 +2056,13 @@ function filteredResources() {
   const keyword = state.search.trim().toLowerCase();
   return state.resources.filter((resource) => {
     if (state.filter !== 'all' && !matchesResourceFilter(resource, state.filter)) return false;
+    if (
+      state.filter === 'ai_model' &&
+      state.aiTypeFilter !== 'all' &&
+      normalizeAiTypeFilter(resource.ai?.modelType) !== state.aiTypeFilter
+    ) {
+      return false;
+    }
     if (!keyword) return true;
     return (
       resource.name.toLowerCase().includes(keyword) ||
@@ -1762,6 +2070,40 @@ function filteredResources() {
       (resource.description || '').toLowerCase().includes(keyword)
     );
   });
+}
+
+function normalizeAiTypeFilter(value) {
+  return normalizeAiModelTypeUi(value);
+}
+
+function aiTypeCounts() {
+  const counts = { all: 0 };
+  for (const type of AI_MODEL_TYPE_ORDER) counts[type] = 0;
+  for (const resource of state.resources) {
+    if (resource.kind !== 'ai_model') continue;
+    counts.all += 1;
+    counts[normalizeAiModelTypeUi(resource.ai?.modelType)] += 1;
+  }
+  return counts;
+}
+
+function aiTypeFilterHtml() {
+  if (state.filter !== 'ai_model') return '';
+  const counts = aiTypeCounts();
+  const options = [['all', '全部']].concat(
+    AI_MODEL_TYPE_ORDER.map((type) => [type, AI_MODEL_TYPE_UI[type].short])
+  );
+  return `
+    <div class="ai-type-filter" id="ai-type-filter" role="group" aria-label="模型类型筛选">
+      ${options
+        .map(
+          ([key, label]) => `
+        <button type="button" class="ai-type-filter-chip ${state.aiTypeFilter === key ? 'active' : ''}" data-ai-type-filter="${key}" aria-pressed="${state.aiTypeFilter === key}">
+          ${label}<span>${counts[key] || 0}</span>
+        </button>`
+        )
+        .join('')}
+    </div>`;
 }
 
 function cardStat(resource) {
@@ -1823,11 +2165,13 @@ function cardHtml(resource) {
     : `<span class="mini-badge source-badge ${resource.sourceUrl ? 'remote' : 'custom'}">
         ${icon(resource.sourceUrl ? 'globe' : 'edit', 11)}${resource.sourceUrl ? '第三方链接' : '自定义'}
       </span>`;
-  const pricingModeLabel = ai.pricing?.mode === 'per_request'
-    ? '按次计费'
-    : ai.pricing?.mode === 'expression'
-      ? '表达式计费'
-      : '按量计费';
+  const pricingModeLabel = ai.pricing?.mode === 'per_unit'
+    ? '按单位计费'
+    : ai.pricing?.mode === 'per_request'
+      ? '按次计费'
+      : ai.pricing?.mode === 'expression'
+        ? '表达式计费'
+        : '按量计费';
   return `
     <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}" data-ai-pricing-mode="${escapeHtml(ai.pricing?.mode || 'usage')}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}，${escapeHtml(info.label)}">
       <div class="card-top">
@@ -1842,6 +2186,8 @@ function cardHtml(resource) {
       <div class="card-path" title="${escapeHtml(pathText || '')}">${escapeHtml(pathText || '')}</div>
       <p class="card-desc">${escapeHtml(resource.description || '暂无描述')}</p>
       <div class="card-meta">
+        ${isAi ? aiModelTypeBadgeHtml(ai.modelType, { title: `模型类型：${aiModelTypeInfoUi(ai.modelType).label}` }) : ''}
+        ${isAi ? aiModalityBadgeHtml(ai.capabilities) : ''}
         <span>${cardStat(resource)}</span>
         <span class="meta-dot">·</span>
         <span title="${escapeHtml(timeAgo(resource.updatedAt))}">${formatDateTime(resource.updatedAt)}</span>
@@ -2274,6 +2620,8 @@ async function renderList(page) {
             .join('')}
         </div>
       </div>
+
+      ${aiTypeFilterHtml()}
 
       <div id="list-load-errors" class="list-error-stack" role="status" aria-live="polite"></div>
 
@@ -2847,6 +3195,19 @@ async function renderList(page) {
     grid.className = 'grid resource-grid';
     const items = filteredResources();
     if (!items.length) {
+      if (state.filter === 'ai_model' && state.aiTypeFilter !== 'all') {
+        const typeInfo = AI_MODEL_TYPE_UI[state.aiTypeFilter];
+        grid.innerHTML = `
+          <div class="empty">
+            <div class="empty-icon">${icon('search', 26)}</div>
+            <h2>该类型下还没有模型</h2>
+            <p>切换到「全部」查看其他模型，或新建一个「${escapeHtml(typeInfo.label)}」模型。</p>
+            <div class="empty-actions">
+              <button type="button" class="btn primary" data-ai-empty-create>${icon('plus', 16)}新建 AI 模型</button>
+            </div>
+          </div>`;
+        return;
+      }
       const hasAny = state.resources.length > 0;
       grid.innerHTML = `
         <div class="empty">
@@ -2867,9 +3228,24 @@ async function renderList(page) {
     grid.innerHTML = items.map(cardHtml).join('');
   };
 
+  const paintAiTypeFilter = () => {
+    const el = page.querySelector('#ai-type-filter');
+    if (!el) return;
+    const counts = aiTypeCounts();
+    el.querySelectorAll('[data-ai-type-filter]').forEach((button) => {
+      const key = button.dataset.aiTypeFilter;
+      const selected = state.aiTypeFilter === key;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+      const count = button.querySelector('span');
+      if (count) count.textContent = String(counts[key] || 0);
+    });
+  };
+
   const paintAll = () => {
     document.title = isMcp() ? 'MCP · Sub-Deck' : 'Sub-Deck · 配置工作台';
     paintTabs();
+    paintAiTypeFilter();
     paintActions();
     paintSearch();
     renderListLoadErrors();
@@ -2897,6 +3273,13 @@ async function renderList(page) {
     searchInput.value = '';
     page.scrollTop = 0;
     syncHash();
+    paintAll();
+  });
+
+  page.querySelector('#ai-type-filter')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-ai-type-filter]');
+    if (!button || button.dataset.aiTypeFilter === state.aiTypeFilter) return;
+    state.aiTypeFilter = button.dataset.aiTypeFilter;
     paintAll();
   });
 
@@ -2970,6 +3353,14 @@ async function renderList(page) {
     const emptyAi = event.target.closest('[data-empty-ai]');
     if (emptyAi) {
       openAiCreate();
+      return;
+    }
+    const aiEmptyCreate = event.target.closest('[data-ai-empty-create]');
+    if (aiEmptyCreate) {
+      openCreateModal({
+        kind: 'ai_model',
+        modelType: state.aiTypeFilter === 'all' ? 'chat' : state.aiTypeFilter,
+      });
       return;
     }
     const toggleBtn = event.target.closest('[data-toggle-resource]');
@@ -3058,6 +3449,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
   const presetKind = preset.kind === 'mihomo_rules' ? 'rules' : preset.kind;
   let selectedKind = createKinds[presetKind] ? presetKind : 'rules';
   let selectedRuleType = RULE_TYPE_UI[preset.ruleType] ? preset.ruleType : 'proxy';
+  let selectedAiModelType = normalizeAiModelTypeUi(preset.modelType);
   const bodyHtml = `
     <div class="kind-picker-wrap">
       <div class="kind-picker resource-kinds" role="radiogroup" aria-label="资源类型" aria-describedby="kind-selected-desc">
@@ -3105,8 +3497,21 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       <small>填写后创建时拉取该链接内容，也可以留空手动编写。链接会随资源保存，之后可在编辑器顶部点击「更新来源」重新拉取。</small>
     </label>
     <div class="new-ai-fields" id="new-ai-fields" hidden>
+      <div class="ai-type-picker" id="new-ai-model-type" role="radiogroup" aria-label="模型类型">
+        <span class="ai-type-picker-label">模型类型</span>
+        <div class="ai-type-picker-grid">
+          ${AI_MODEL_TYPE_ORDER.map((type) => {
+            const info = AI_MODEL_TYPE_UI[type];
+            return `
+            <button type="button" class="ai-type-card compact ${type === selectedAiModelType ? 'on' : ''}" data-new-model-type="${type}" role="radio" aria-checked="${type === selectedAiModelType}">
+              <span class="ai-type-card-icon">${icon(info.icon, 16)}</span>
+              <span class="ai-type-card-text"><strong>${info.short}</strong><small>${info.label}</small></span>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
       <div class="form-grid">
-        <label class="field">
+        <label class="field" id="new-ai-endpoint-type-field">
           <span>端点类型</span>
           <input id="new-ai-endpoint-type" list="new-ai-endpoint-type-list" value="anthropic" maxlength="64" autocomplete="off" spellcheck="false" placeholder="anthropic">
           <datalist id="new-ai-endpoint-type-list">${aiEndpointTypeListHtml()}</datalist>
@@ -3118,7 +3523,12 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           <small>转发给上游时使用的模型 ID。</small>
         </label>
       </div>
-      <label class="field">
+      <div class="field" id="new-ai-endpoint-lock" hidden>
+        <span>端点类型</span>
+        <p class="ai-endpoint-lock" id="new-ai-endpoint-lock-text">端点类型：Embeddings · /v1/embeddings</p>
+        <small>非对话类型只使用 1 个端点；创建后可在编辑器中调整路径。</small>
+      </div>
+      <label class="field" id="new-ai-endpoint-config-field">
         <span>端点配置</span>
         <input id="new-ai-endpoint-config" class="code-input" autocomplete="off" spellcheck="false" placeholder='{"path":"/v1/messages","method":"POST"}'>
         <small>直接填 JSON，path 与方法都可以改；DeepSeek 的 Anthropic 端点填 {"path":"anthropic/v1/messages","method":"POST"}。</small>
@@ -3131,13 +3541,13 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       <label class="field">
         <span>API Key</span>
         <input id="new-ai-key" type="password" maxlength="4096" placeholder="粘贴 API Key" autocomplete="new-password" spellcheck="false">
-        <small>鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。</small>
+        <small id="new-ai-key-hint">鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。</small>
       </label>
       <label class="switch-row">
         <input type="checkbox" id="new-ai-no-auth">
         <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
       </label>
-      <label class="field">
+      <label class="field" id="new-ai-thinking-field">
         <span>thinking 策略</span>
         <select id="new-ai-thinking-policy">
           <option value="auto">跟随全局阈值</option>
@@ -3177,7 +3587,44 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const aiBaseHint = m.bodyEl.querySelector('#new-ai-base-hint');
       const aiKey = m.bodyEl.querySelector('#new-ai-key');
       const aiNoAuth = m.bodyEl.querySelector('#new-ai-no-auth');
+      const aiModel = m.bodyEl.querySelector('#new-ai-model');
+      const aiTypeRoot = m.bodyEl.querySelector('#new-ai-model-type');
+      const aiEndpointTypeField = m.bodyEl.querySelector('#new-ai-endpoint-type-field');
+      const aiEndpointConfigField = m.bodyEl.querySelector('#new-ai-endpoint-config-field');
+      const aiEndpointLock = m.bodyEl.querySelector('#new-ai-endpoint-lock');
+      const aiEndpointLockText = m.bodyEl.querySelector('#new-ai-endpoint-lock-text');
+      const aiKeyHint = m.bodyEl.querySelector('#new-ai-key-hint');
+      const aiThinkingField = m.bodyEl.querySelector('#new-ai-thinking-field');
       const createBtn = m.footerEl.querySelector('[data-create]');
+
+      const syncAiModelType = () => {
+        const typeInfo = AI_MODEL_TYPE_UI[selectedAiModelType];
+        const isChat = selectedAiModelType === 'chat';
+        const endpointInfo = aiEndpointUiInfo(typeInfo.endpointType) || AI_ENDPOINT_UI.anthropic;
+        aiEndpointTypeField.hidden = !isChat;
+        aiEndpointConfigField.hidden = !isChat;
+        aiThinkingField.hidden = !isChat;
+        aiEndpointLock.hidden = isChat;
+        aiEndpointLockText.textContent = `端点类型：${endpointInfo.label} · ${endpointInfo.defaultPath}`;
+        aiModel.placeholder = typeInfo.modelPlaceholder;
+        aiBaseUrl.placeholder = typeInfo.basePlaceholder;
+        aiBaseHint.textContent = isChat
+          ? (aiEndpointUiInfo(canonicalAiEndpointType(aiEndpointType.value))?.baseHint ||
+              '接口地址填服务根地址即可。')
+          : typeInfo.baseHint;
+        aiKeyHint.textContent = isChat
+          ? '鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。'
+          : '非对话类型统一使用 Authorization: Bearer；上游不需要鉴权时勾选下方选项。';
+        aiEndpointConfig.value = aiEndpointConfigText({
+          path: endpointInfo.defaultPath,
+          method: endpointInfo.defaultMethod || 'POST',
+        });
+        aiTypeRoot.querySelectorAll('[data-new-model-type]').forEach((el) => {
+          const active = el.dataset.modelType === selectedAiModelType;
+          el.classList.toggle('on', active);
+          el.setAttribute('aria-checked', String(active));
+        });
+      };
 
       const syncKind = () => {
         const isSubscription = selectedKind === 'subscription';
@@ -3204,6 +3651,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
             : isRules
               ? `规则子类型创建后不可变更；${RULE_TYPE_UI[selectedRuleType].label}的公开链接会按名称自动生成并保持固定。`
               : '公开链接会根据名称自动生成并保持固定。';
+        if (isAi) syncAiModelType();
       };
 
       const syncAiEndpointType = ({ resetConfig = true } = {}) => {
@@ -3235,6 +3683,13 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       );
       aiEndpointType.addEventListener('change', () => syncAiEndpointType());
       aiNoAuth.addEventListener('change', syncAiNoAuth);
+      aiTypeRoot.querySelectorAll('[data-new-model-type]').forEach((option) => {
+        option.addEventListener('click', () => {
+          if (option.dataset.modelType === selectedAiModelType) return;
+          selectedAiModelType = option.dataset.modelType;
+          syncAiModelType();
+        });
+      });
       syncAiEndpointType();
       syncAiNoAuth();
 
@@ -3326,18 +3781,29 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
     }
 
     if (selectedKind === 'ai_model') {
-      const endpointType = canonicalAiEndpointType(
-        modal.bodyEl.querySelector('#new-ai-endpoint-type').value
-      );
-      const endpointConfigText = modal.bodyEl.querySelector('#new-ai-endpoint-config').value;
+      const typeInfo = AI_MODEL_TYPE_UI[selectedAiModelType];
+      const isChatModel = selectedAiModelType === 'chat';
+      const endpointType = isChatModel
+        ? canonicalAiEndpointType(
+            modal.bodyEl.querySelector('#new-ai-endpoint-type').value
+          )
+        : typeInfo.endpointType;
+      const endpointConfigText = isChatModel
+        ? modal.bodyEl.querySelector('#new-ai-endpoint-config').value
+        : aiEndpointConfigText({
+            path: aiEndpointUiInfo(endpointType)?.defaultPath || '',
+            method: 'POST',
+          });
       const endpointConfig = parseAiEndpointConfig(endpointConfigText);
       const model = modal.bodyEl.querySelector('#new-ai-model').value.trim();
       const baseUrl = modal.bodyEl.querySelector('#new-ai-base-url').value.trim();
       const noAuth = modal.bodyEl.querySelector('#new-ai-no-auth').checked;
       const apiKey = modal.bodyEl.querySelector('#new-ai-key').value.trim();
       const allowPrivate = modal.bodyEl.querySelector('#new-ai-private').checked;
-      const thinkingPolicy = modal.bodyEl.querySelector('#new-ai-thinking-policy').value;
-      const typeError = aiEndpointTypeError(endpointType);
+      const thinkingPolicy = isChatModel
+        ? modal.bodyEl.querySelector('#new-ai-thinking-policy').value
+        : 'auto';
+      const typeError = isChatModel ? aiEndpointTypeError(endpointType) : '';
       if (typeError) {
         errorEl.hidden = false;
         errorEl.textContent = `端点类型：${typeError}`;
@@ -3398,6 +3864,10 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               description: '',
               enabled: true,
               ai: {
+                modelType: selectedAiModelType,
+                capabilities: [],
+                typeConfig: {},
+                limits: {},
                 endpoints: [{
                   type: endpointType,
                   path: endpointConfig.value.path,
@@ -4560,6 +5030,46 @@ async function renderAiModelEditor(page, initialResource) {
         </div>
       </header>
 
+      <section class="panel ai-type-panel" id="ai-type-panel" aria-labelledby="ai-type-heading">
+        <div class="panel-head">
+          <span class="panel-icon">${icon('sparkles', 18)}</span>
+          <div class="panel-heading">
+            <h2 id="ai-type-heading">模型类型与能力</h2>
+            <p>类型是“任务场景”，端点是“调用协议”。一个模型只选一个类型，能力可以多选。</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="ai-type-layout">
+            <div class="ai-type-main">
+              <div class="ai-type-grid" id="ai-type-grid" role="radiogroup" aria-label="模型类型"></div>
+              <div class="ai-type-capability-box" id="ai-type-capabilities"></div>
+              <p class="form-error" id="ai-type-cap-error" role="alert" hidden></p>
+              <p class="form-note">勾选任意输入/输出模态后显示「多模态」标签；保存时只提交类型允许的能力。</p>
+              <section class="ai-type-config" id="ai-type-config"></section>
+              <details class="ai-type-advanced" id="ai-type-advanced">
+                <summary>通用限制（可选）</summary>
+                <div class="form-grid">
+                  <label class="field">
+                    <span>上下文窗口（tokens）</span>
+                    <input id="ai-limit-context-window" inputmode="numeric" autocomplete="off" placeholder="例如：200000">
+                  </label>
+                  <label class="field">
+                    <span>最大输出（tokens）</span>
+                    <input id="ai-limit-max-output-tokens" inputmode="numeric" autocomplete="off" placeholder="例如：8192">
+                  </label>
+                </div>
+                <small class="form-note">仅保存、回显与审计展示，不参与路由、限流或请求改写。</small>
+              </details>
+              <p class="ai-type-warning" id="ai-type-warning" role="alert" hidden></p>
+            </div>
+            <details class="ai-type-summary-wrap">
+              <summary>查看类型说明</summary>
+              <aside class="ai-type-summary" id="ai-type-summary"></aside>
+            </details>
+          </div>
+        </div>
+      </section>
+
       <div class="ai-editor-grid">
         <section class="panel">
           <div class="panel-head">
@@ -4603,7 +5113,7 @@ async function renderAiModelEditor(page, initialResource) {
               <input type="checkbox" id="ai-no-auth" ${ai.auth === 'none' ? 'checked' : ''}>
               <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
             </label>
-            <label class="field">
+            <label class="field" id="ai-thinking-field">
               <span>thinking 策略</span>
               <select id="ai-thinking-policy">
                 ${[['auto', '跟随全局阈值'], ['always', '总是注入 disabled'], ['never', '从不注入']]
@@ -4958,6 +5468,455 @@ async function renderAiModelEditor(page, initialResource) {
     return [withConfig({ type, path: info.defaultPath, method: info.defaultMethod })];
   };
   let endpoints = endpointStateOf(ai);
+
+  /* ------------------------- 模型类型与能力 ------------------------- */
+  let modelType = normalizeAiModelTypeUi(ai.modelType);
+  const initialCapabilities = Array.isArray(ai.capabilities)
+    ? ai.capabilities.map((item) => String(item))
+    : [];
+  let capabilities = [...new Set(initialCapabilities)];
+  const typeConfigDrafts = {
+    [modelType]:
+      ai.typeConfig && typeof ai.typeConfig === 'object' && !Array.isArray(ai.typeConfig)
+        ? JSON.parse(JSON.stringify(ai.typeConfig))
+        : {},
+  };
+
+  const AI_TYPE_CONFIG_FIELDS = {
+    embedding: [
+      { key: 'dimensions', id: 'ai-type-dimensions', label: '向量维度', kind: 'number', min: 1, max: 65536, placeholder: '1024' },
+      { key: 'maxInputTokens', id: 'ai-type-max-input-tokens', label: '最大输入 tokens', kind: 'number', min: 1, max: 1000000, placeholder: '8192' },
+    ],
+    rerank: [
+      { key: 'maxDocuments', id: 'ai-type-max-documents', label: '最大文档数', kind: 'number', min: 1, max: 10000, placeholder: '100' },
+    ],
+    tts: [
+      { key: 'voices', id: 'ai-type-voices', label: '音色', kind: 'list', placeholder: 'serena, dylan, uncle_fu' },
+      { key: 'formats', id: 'ai-type-formats', label: '支持格式', kind: 'chips', options: ['mp3', 'opus', 'wav', 'pcm', 'flac', 'aac'] },
+      { key: 'sampleRates', id: 'ai-type-sample-rates', label: '采样率', kind: 'list', placeholder: '8000, 16000, 24000, 32000, 44100, 48000' },
+      { key: 'strictVoices', id: 'ai-type-strict-voices', label: '严格音色', kind: 'switch', hint: '开启后只允许预设音色；列表外音色返回 400，不会触达上游。' },
+    ],
+    asr: [
+      { key: 'languages', id: 'ai-type-languages', label: '支持语言', kind: 'list', placeholder: 'zh, en' },
+      { key: 'formats', id: 'ai-type-formats', label: '支持格式', kind: 'chips', options: ['mp3', 'wav', 'm4a', 'webm', 'ogg', 'flac'] },
+      { key: 'diarization', id: 'ai-type-diarization', label: '说话人分离', kind: 'switch', hint: '响应原样透传说话人分离结果，不写入日志、数据库或版本快照。' },
+      { key: 'timestamps', id: 'ai-type-timestamps', label: '时间戳', kind: 'switch' },
+    ],
+    image: [
+      { key: 'sizes', id: 'ai-type-sizes', label: '图片尺寸', kind: 'list', placeholder: '1024x1024, 512x512' },
+      { key: 'maxImages', id: 'ai-type-max-images', label: '最大图片数', kind: 'number', min: 1, max: 10, placeholder: '1' },
+    ],
+    video: [
+      { key: 'durations', id: 'ai-type-durations', label: '时长（秒）', kind: 'list', placeholder: '5, 10' },
+      { key: 'sizes', id: 'ai-type-sizes', label: '视频尺寸', kind: 'list', placeholder: '1280x720, 720x1280' },
+    ],
+    moderation: [
+      { key: 'categories', id: 'ai-type-categories', label: '审核分类', kind: 'list', placeholder: '留空表示上游默认' },
+    ],
+  };
+
+  /*
+   * Q1 / D-01：类型化连接测试在 P1 实现。P0 只有对话类型保持现有 ping，
+   * 其余类型点击测试直接提示“暂不支持”，绝不再发对话探测（否则必然误报失败）。
+   * P1 按 02-ui §3.7 恢复“短文本向量化 / 1 query + 2 docs / 短文本合成 /
+   * 0.5 秒静音 WAV / 最小尺寸 1 张 / 短文本审核”等文案。
+   */
+  const AI_TYPE_TEST_LABELS = {
+    chat: 'Chat Completions · ping',
+    embedding: '暂不支持',
+    rerank: '暂不支持',
+    tts: '暂不支持',
+    asr: '暂不支持',
+    image: '暂不支持',
+    video: '暂不支持',
+    moderation: '暂不支持',
+  };
+  const AI_TYPE_PRICING_LABELS = {
+    chat: '元 / 百万 tokens',
+    embedding: '元 / 百万 tokens',
+    rerank: '元 / 百万 tokens',
+    tts: '元 / 万字符',
+    asr: '元 / 分钟',
+    image: '元 / 张',
+    video: '元 / 秒',
+    moderation: '元 / 百万 tokens',
+  };
+
+  const splitTypeList = (value) =>
+    [...new Set(
+      String(value ?? '')
+        .split(/[,，\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )];
+
+  const typeConfigOf = (type) => {
+    if (!typeConfigDrafts[type]) typeConfigDrafts[type] = {};
+    return typeConfigDrafts[type];
+  };
+
+  const captureTypeConfig = () => {
+    const configRoot = page.querySelector('#ai-type-config');
+    if (!configRoot) return;
+    const draft = {};
+    configRoot.querySelectorAll('[data-tc-key]').forEach((input) => {
+      const key = input.dataset.tcKey;
+      const kind = input.dataset.tcKind;
+      if (!kind) return;
+      if (kind === 'switch') {
+        if (input.checked) draft[key] = true;
+        return;
+      }
+      const raw = input.value.trim();
+      if (!raw) return;
+      if (kind === 'list') {
+        const list = splitTypeList(raw);
+        if (list.length) draft[key] = list;
+      } else if (kind === 'number') {
+        draft[key] = Number(raw);
+      }
+    });
+    configRoot.querySelectorAll('[data-tc-format]').forEach((button) => {
+      if (!button.classList.contains('on')) return;
+      const key = button.dataset.tcKey;
+      if (!draft[key]) draft[key] = [];
+      draft[key].push(button.dataset.tcFormat);
+    });
+    typeConfigDrafts[modelType] = draft;
+  };
+
+  const endpointInfoForModelType = (type) => {
+    const info = AI_MODEL_TYPE_UI[type];
+    return aiEndpointUiInfo(info.endpointType) || AI_ENDPOINT_UI.anthropic;
+  };
+
+  const endpointCompatibleWithType = (type, endpoint) => {
+    if (type === 'chat') {
+      const semantic = aiEndpointSemantic(endpoint.type, endpoint.path);
+      return AI_CHAT_ENDPOINT_TYPES.includes(semantic);
+    }
+    const target = AI_MODEL_TYPE_UI[type].endpointType;
+    return canonicalAiEndpointType(endpoint.type) === target;
+  };
+
+  const defaultEndpointForType = (type) => {
+    const endpointType = type === 'chat' ? 'anthropic' : AI_MODEL_TYPE_UI[type].endpointType;
+    const info = aiEndpointUiInfo(endpointType) || AI_ENDPOINT_UI.anthropic;
+    const endpoint = { type: endpointType, path: info.defaultPath, method: 'POST' };
+    return {
+      ...endpoint,
+      configText: aiEndpointConfigText(endpoint),
+      lastAppliedType: endpointType,
+    };
+  };
+
+  const renderTypeCards = () => {
+    const grid = page.querySelector('#ai-type-grid');
+    if (!grid) return;
+    grid.innerHTML = AI_MODEL_TYPE_ORDER.map((type) => {
+      const info = AI_MODEL_TYPE_UI[type];
+      const active = type === modelType;
+      return `
+        <button type="button" class="ai-type-card ${active ? 'on' : ''}" data-model-type="${type}" role="radio" aria-checked="${active}" tabindex="${active ? '0' : '-1'}">
+          <span class="ai-type-card-icon">${icon(info.icon, 18)}</span>
+          <span class="ai-type-card-check" aria-hidden="true">${active ? '✓' : ''}</span>
+          <strong>${info.label}</strong>
+          <small>${info.description}</small>
+        </button>`;
+    }).join('');
+  };
+
+  const renderCapabilities = () => {
+    const box = page.querySelector('#ai-type-capabilities');
+    if (!box) return;
+    const allowed = AI_MODEL_TYPE_UI[modelType].allowedCapabilities;
+    const illegal = capabilities.filter((item) => !allowed.includes(item));
+    const groups = AI_CAPABILITY_UI.map((group) => {
+      const items = group.items.filter(([key]) => allowed.includes(key));
+      if (!items.length) return '';
+      return `
+        <div class="ai-type-capability-group" role="group" aria-label="${group.group}">
+          <span class="ai-type-capability-label">${group.group}</span>
+          <div class="cap-pill-row">
+            ${items
+              .map(([key, label]) => {
+                const on = capabilities.includes(key);
+                return `<button type="button" class="cap-pill ${on ? 'on' : ''}" data-capability="${key}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+              })
+              .join('')}
+          </div>
+        </div>`;
+    }).join('');
+    const illegalHtml = illegal.length
+      ? `
+        <div class="ai-type-capability-group" role="group" aria-label="不兼容能力">
+          <span class="ai-type-capability-label">不兼容</span>
+          <div class="cap-pill-row">
+            ${illegal
+              .map(
+                (key) =>
+                  `<button type="button" class="cap-pill incompatible" data-capability="${key}" aria-pressed="true" title="与当前类型不兼容，点击移除">! ${escapeHtml(AI_CAPABILITY_LABELS[key] || key)}</button>`
+              )
+              .join('')}
+          </div>
+        </div>`
+      : '';
+    box.innerHTML = groups + illegalHtml;
+    const capError = page.querySelector('#ai-type-cap-error');
+    if (capError) {
+      capError.hidden = !illegal.length;
+      capError.textContent = illegal.length
+        ? `以下能力与「${AI_MODEL_TYPE_UI[modelType].label}」不兼容：${illegal
+            .map((key) => AI_CAPABILITY_LABELS[key] || key)
+            .join('、')}。保存前请取消选择。`
+        : '';
+    }
+    const warning = page.querySelector('#ai-type-warning');
+    if (warning) {
+      const parts = [];
+      const badEndpoints = endpoints.filter((endpoint) => !endpointCompatibleWithType(modelType, endpoint));
+      if (badEndpoints.length) {
+        parts.push(
+          `当前端点与「${AI_MODEL_TYPE_UI[modelType].label}」不兼容：${badEndpoints
+            .map((endpoint) => aiEndpointUiInfo(canonicalAiEndpointType(endpoint.type))?.label || endpoint.type)
+            .join('、')}。保存前请修正。`
+        );
+      }
+      warning.hidden = !parts.length;
+      warning.innerHTML = parts.length
+        ? `${escapeHtml(parts.join(' '))}${
+            badEndpoints.length
+              ? ` <button type="button" class="btn small ghost" data-fix-endpoints>替换为推荐端点</button>`
+              : ''
+          }`
+        : '';
+    }
+  };
+
+  const renderTypeConfig = () => {
+    const root = page.querySelector('#ai-type-config');
+    if (!root) return;
+    const typeInfo = AI_MODEL_TYPE_UI[modelType];
+    if (modelType === 'chat') {
+      root.innerHTML = `
+        <h3 id="ai-type-config-title">${typeInfo.label} 专属配置</h3>
+        <p class="form-note">对话类型没有专属配置；可在预算与计费中设置 token 价格。</p>`;
+      return;
+    }
+    const draft = typeConfigOf(modelType);
+    const fields = AI_TYPE_CONFIG_FIELDS[modelType] || [];
+    root.innerHTML = `
+      <h3 id="ai-type-config-title">「${typeInfo.label}」专属配置</h3>
+      <div class="ai-type-config-grid">
+        ${fields
+          .map((field) => {
+            if (field.kind === 'number') {
+              return `
+                <label class="field">
+                  <span>${field.label}</span>
+                  <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="number" inputmode="numeric" autocomplete="off" placeholder="${field.placeholder || ''}" value="${draft[field.key] ?? ''}">
+                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
+                </label>`;
+            }
+            if (field.kind === 'list') {
+              const values = Array.isArray(draft[field.key]) ? draft[field.key] : [];
+              return `
+                <label class="field">
+                  <span>${field.label}</span>
+                  <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="list" autocomplete="off" placeholder="${field.placeholder || ''}" value="${escapeHtml(values.join(', '))}">
+                  <span class="ai-type-tag-list" data-tc-tags="${field.key}">${values
+                    .map((item) => `<span class="ai-type-tag">${escapeHtml(item)}</span>`)
+                    .join('')}</span>
+                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
+                </label>`;
+            }
+            if (field.kind === 'chips') {
+              const selected = Array.isArray(draft[field.key]) ? draft[field.key] : [];
+              return `
+                <div class="field">
+                  <span>${field.label}</span>
+                  <div class="cap-pill-row" data-tc-key="${field.key}">
+                    ${field.options
+                      .map(
+                        (option) =>
+                          `<button type="button" class="cap-pill ${selected.includes(option) ? 'on' : ''}" data-tc-format="${option}" data-tc-key="${field.key}" aria-pressed="${selected.includes(option)}">${selected.includes(option) ? '✓ ' : ''}${option}</button>`
+                      )
+                      .join('')}
+                  </div>
+                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
+                </div>`;
+            }
+            return `
+              <label class="switch-row">
+                <input type="checkbox" id="${field.id}" data-tc-key="${field.key}" data-tc-kind="switch" ${draft[field.key] ? 'checked' : ''}>
+                <span>${field.label}</span>
+                ${field.hint ? `<small class="form-note">${field.hint}</small>` : ''}
+              </label>`;
+          })
+          .join('')}
+      </div>`;
+  };
+
+  const renderTypeSummary = () => {
+    const el = page.querySelector('#ai-type-summary');
+    if (!el) return;
+    const typeInfo = AI_MODEL_TYPE_UI[modelType];
+    const sceneInfo = AI_SCENE_UI[typeInfo.scene];
+    const endpointInfo = endpointInfoForModelType(modelType);
+    const caps = capabilities.filter((item) => AI_MODEL_TYPE_UI[modelType].allowedCapabilities.includes(item));
+    const multimodal = caps.some((item) => AI_MULTIMODAL_CAPABILITIES.includes(item));
+    el.innerHTML = `
+      <div class="ai-type-summary-row"><span>聚合场景</span><strong>${sceneInfo.label}</strong></div>
+      <div class="ai-type-summary-row"><span>入站端点</span><code>${endpointInfo.defaultPath}</code></div>
+      <div class="ai-type-summary-row"><span>计费单位</span><strong>${AI_TYPE_PRICING_LABELS[modelType]}</strong></div>
+      <div class="ai-type-summary-row"><span>连接测试</span><strong>${AI_TYPE_TEST_LABELS[modelType]}</strong></div>
+      <div class="ai-type-summary-row"><span>当前能力</span><span class="summary-badge ${multimodal ? 'on' : ''}">${multimodal ? '多模态' : '单模态'}</span> <span class="ai-type-summary-caps">${caps.map((key) => AI_CAPABILITY_LABELS[key] || key).join('、') || '未选择'}</span></div>`;
+  };
+
+  const renderTypePanel = () => {
+    renderTypeCards();
+    renderCapabilities();
+    renderTypeConfig();
+    renderTypeSummary();
+    page.querySelector('#ai-thinking-field')?.toggleAttribute('hidden', modelType !== 'chat');
+  };
+
+  const applyTypeStateFromAi = () => {
+    modelType = normalizeAiModelTypeUi(ai.modelType);
+    capabilities = Array.isArray(ai.capabilities)
+      ? [...new Set(ai.capabilities.map((item) => String(item)))]
+      : [];
+    typeConfigDrafts[modelType] =
+      ai.typeConfig && typeof ai.typeConfig === 'object' && !Array.isArray(ai.typeConfig)
+        ? JSON.parse(JSON.stringify(ai.typeConfig))
+        : {};
+    const limits = ai.limits && typeof ai.limits === 'object' ? ai.limits : {};
+    const contextInput = page.querySelector('#ai-limit-context-window');
+    const outputInput = page.querySelector('#ai-limit-max-output-tokens');
+    if (contextInput) {
+      contextInput.value = Number.isFinite(Number(limits.contextWindow))
+        ? String(limits.contextWindow)
+        : '';
+    }
+    if (outputInput) {
+      outputInput.value = Number.isFinite(Number(limits.maxOutputTokens))
+        ? String(limits.maxOutputTokens)
+        : '';
+    }
+    renderTypePanel();
+  };
+
+  const toggleCapability = (key) => {
+    if (!AI_CAPABILITY_LABELS[key]) return;
+    const allowed = AI_MODEL_TYPE_UI[modelType].allowedCapabilities;
+    if (!allowed.includes(key) && capabilities.includes(key)) {
+      capabilities = capabilities.filter((item) => item !== key);
+    } else if (allowed.includes(key)) {
+      capabilities = capabilities.includes(key)
+        ? capabilities.filter((item) => item !== key)
+        : [...capabilities, key];
+    }
+    renderCapabilities();
+    renderTypeSummary();
+  };
+
+  const requestModelTypeChange = async (nextType) => {
+    if (nextType === modelType) return;
+    captureTypeConfig();
+    const nextInfo = AI_MODEL_TYPE_UI[nextType];
+    const removedCaps = capabilities.filter((item) => !nextInfo.allowedCapabilities.includes(item));
+    const badEndpoints = endpoints.filter((endpoint) => !endpointCompatibleWithType(nextType, endpoint));
+    if (removedCaps.length || badEndpoints.length) {
+      const endpointInfo = endpointInfoForModelType(nextType);
+      const parts = [];
+      if (badEndpoints.length) parts.push(`移除 ${badEndpoints.length} 个不兼容端点`);
+      if (removedCaps.length) parts.push(`移除 ${removedCaps.length} 个不兼容能力`);
+      const ok = await confirmDialog({
+        title: '切换模型类型',
+        message: `切换为「${nextInfo.label}」会${parts.join('和')}，并改用 ${endpointInfo.defaultPath}。已填写的类型配置会暂存，切回时可恢复。继续吗？`,
+        confirmText: '切换类型',
+      });
+      if (!ok) {
+        renderTypePanel();
+        return;
+      }
+    }
+    modelType = nextType;
+    capabilities = capabilities.filter((item) => nextInfo.allowedCapabilities.includes(item));
+    endpoints = [defaultEndpointForType(nextType)];
+    renderTypePanel();
+    renderEndpoints();
+    syncBaseHint();
+  };
+
+  const replaceEndpointsWithDefault = async () => {
+    const endpointInfo = endpointInfoForModelType(modelType);
+    const ok = await confirmDialog({
+      title: '替换为推荐端点',
+      message: `将移除不兼容端点，并改用 ${endpointInfo.defaultPath}（${endpointInfo.label}）。继续吗？`,
+      confirmText: '替换端点',
+    });
+    if (!ok) return;
+    endpoints = [defaultEndpointForType(modelType)];
+    renderTypePanel();
+    renderEndpoints();
+    syncBaseHint();
+  };
+
+  page.querySelector('#ai-type-panel')?.addEventListener('click', (event) => {
+    const typeCard = event.target.closest('[data-model-type]');
+    if (typeCard) {
+      void requestModelTypeChange(typeCard.dataset.modelType);
+      return;
+    }
+    if (event.target.closest('[data-fix-endpoints]')) {
+      void replaceEndpointsWithDefault();
+      return;
+    }
+    const capPill = event.target.closest('[data-capability]');
+    if (capPill) {
+      toggleCapability(capPill.dataset.capability);
+      return;
+    }
+    const formatChip = event.target.closest('[data-tc-format]');
+    if (formatChip) {
+      const key = formatChip.dataset.tcKey;
+      const value = formatChip.dataset.tcFormat;
+      const draft = typeConfigOf(modelType);
+      const list = Array.isArray(draft[key]) ? [...draft[key]] : [];
+      const index = list.indexOf(value);
+      if (index >= 0) list.splice(index, 1);
+      else list.push(value);
+      draft[key] = list;
+      formatChip.classList.toggle('on', index < 0);
+      formatChip.setAttribute('aria-pressed', String(index < 0));
+      formatChip.textContent = `${index < 0 ? '✓ ' : ''}${value}`;
+    }
+  });
+
+  page.querySelector('#ai-type-panel')?.addEventListener('keydown', (event) => {
+    const grid = page.querySelector('#ai-type-grid');
+    if (!grid || !event.target.closest('[data-model-type]')) return;
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const index = AI_MODEL_TYPE_ORDER.indexOf(modelType);
+    const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+    const next = AI_MODEL_TYPE_ORDER[(index + delta + AI_MODEL_TYPE_ORDER.length) % AI_MODEL_TYPE_ORDER.length];
+    void requestModelTypeChange(next);
+  });
+
+  page.querySelector('#ai-type-config')?.addEventListener('input', (event) => {
+    const input = event.target.closest('[data-tc-key]');
+    if (!input || input.dataset.tcKind !== 'list') return;
+    const tags = page.querySelector(`[data-tc-tags="${input.dataset.tcKey}"]`);
+    if (!tags) return;
+    tags.innerHTML = splitTypeList(input.value)
+      .map((item) => `<span class="ai-type-tag">${escapeHtml(item)}</span>`)
+      .join('');
+  });
+  page.querySelector('#ai-type-config')?.addEventListener('change', (event) => {
+    if (event.target.closest('[data-tc-kind="switch"]')) captureTypeConfig();
+  });
 
   /* 计费字段：三种模式互斥；切换只改显隐，不删除任何已填值。 */
   const billingModeInputs = [...page.querySelectorAll('input[name="ai-billing-mode"]')];
@@ -5551,6 +6510,15 @@ async function renderAiModelEditor(page, initialResource) {
     if (!typeError && duplicateEndpointType(index, type)) {
       typeError = '该端点类型已存在';
     }
+    if (!typeError && modelType !== 'chat') {
+      const expected = AI_MODEL_TYPE_UI[modelType].endpointType;
+      if (index > 0) {
+        typeError = '该类型只能配置 1 个端点';
+      } else if (type !== expected) {
+        const info = aiEndpointUiInfo(expected);
+        typeError = `该类型只允许 ${info ? info.label : expected} 端点`;
+      }
+    }
     setEndpointTypeError(row, typeError);
 
     const parsed = parseAiEndpointConfig(endpoint.configText);
@@ -5592,31 +6560,63 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const renderEndpoints = () => {
+    const locked = modelType !== 'chat';
+    const lockedInfo = aiEndpointUiInfo(AI_MODEL_TYPE_UI[modelType].endpointType);
     endpointListEl.innerHTML = endpoints
-      .map(
-        (endpoint, index) => `
-        <div class="ai-endpoint-row" data-endpoint-index="${index}">
-          <input class="code-input" data-endpoint-type list="ai-endpoint-type-list" value="${escapeHtml(
-            endpoint.type || ''
-          )}" maxlength="64" placeholder="anthropic" autocomplete="off" spellcheck="false" aria-label="端点类型">
+      .map((endpoint, index) => {
+        const typeField = locked && index === 0
+          ? `<span class="ai-endpoint-locked" data-endpoint-type-locked data-endpoint-type="${escapeHtml(endpoint.type || '')}">${escapeHtml(
+              lockedInfo?.label || endpoint.type || ''
+            )} · ${escapeHtml(lockedInfo?.defaultPath || '')}</span>`
+          : `<input class="code-input" data-endpoint-type list="ai-endpoint-type-list" value="${escapeHtml(
+              endpoint.type || ''
+            )}" maxlength="64" placeholder="anthropic" autocomplete="off" spellcheck="false" aria-label="端点类型">`;
+        const removeDisabled = locked ? index === 0 : endpoints.length <= 1;
+        return `
+        <div class="ai-endpoint-row ${locked && index > 0 ? 'invalid' : ''}" data-endpoint-index="${index}">
+          ${typeField}
           <input class="code-input" data-endpoint-config value="${escapeHtml(
             endpoint.configText || aiEndpointConfigText(endpoint)
           )}" placeholder='{"path":"/v1/messages","method":"POST"}' autocomplete="off" spellcheck="false" aria-label="端点配置 JSON">
           <button type="button" class="icon-btn ai-endpoint-remove" data-endpoint-remove title="删除端点" aria-label="删除端点" ${
-            endpoints.length <= 1 ? 'disabled' : ''
+            removeDisabled ? 'disabled' : ''
           }>${icon('trash', 14)}</button>
           <div class="ai-endpoint-errors" data-endpoint-errors hidden>
             <small data-endpoint-type-error hidden></small>
             <small data-endpoint-config-error hidden></small>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
     const full = endpoints.length >= AI_ENDPOINT_MAX;
+    endpointAddBtn.hidden = locked;
     endpointAddSummary.setAttribute('aria-disabled', full ? 'true' : 'false');
     endpointAddBtn.classList.toggle('is-full', full);
+    if (locked) {
+      const lockedHint = page.querySelector('#ai-endpoint-locked-hint');
+      if (lockedHint) lockedHint.textContent = '该类型只能配置 1 个端点。';
+    }
     syncBaseHint();
     refreshAllEndpointErrors();
+    renderEndpointsLockNote();
+  };
+
+  /** 非对话类型在端点区下方显示锁定提示；对话类型保持原有长说明不变。 */
+  const renderEndpointsLockNote = () => {
+    let note = page.querySelector('#ai-endpoint-locked-hint');
+    const field = page.querySelector('.ai-endpoints-field');
+    if (!field) return;
+    if (modelType === 'chat') {
+      note?.remove();
+      return;
+    }
+    if (!note) {
+      note = document.createElement('small');
+      note.id = 'ai-endpoint-locked-hint';
+      note.className = 'form-note ai-endpoint-locked-hint';
+      field.appendChild(note);
+    }
+    note.textContent = '该类型只能配置 1 个端点。';
   };
 
   const collectAi = () => {
@@ -5627,24 +6627,35 @@ async function renderAiModelEditor(page, initialResource) {
       page.querySelector('input[name="ai-key-strategy"]:checked')?.value === 'first'
         ? 'first'
         : 'rotate';
+    captureTypeConfig();
+    const limits = {};
+    const contextWindow = page.querySelector('#ai-limit-context-window')?.value.trim();
+    const maxOutputTokens = page.querySelector('#ai-limit-max-output-tokens')?.value.trim();
+    if (contextWindow) limits.contextWindow = Number(contextWindow);
+    if (maxOutputTokens) limits.maxOutputTokens = Number(maxOutputTokens);
+    const endpointPayload = endpoints.map((endpoint) => {
+      const type = canonicalAiEndpointType(endpoint.type);
+      const parsed = parseAiEndpointConfig(endpoint.configText);
+      return parsed.value
+        ? { type, path: parsed.value.path, method: parsed.value.method }
+        : {
+            type,
+            path: String(endpoint.path || '').trim(),
+            method: endpoint.method || 'POST',
+          };
+    });
     return {
-      endpoints: endpoints.map((endpoint) => {
-        const type = canonicalAiEndpointType(endpoint.type);
-        const parsed = parseAiEndpointConfig(endpoint.configText);
-        return parsed.value
-          ? { type, path: parsed.value.path, method: parsed.value.method }
-          : {
-              type,
-              path: String(endpoint.path || '').trim(),
-              method: endpoint.method || 'POST',
-            };
-      }),
+      modelType,
+      capabilities: [...capabilities],
+      typeConfig: JSON.parse(JSON.stringify(typeConfigOf(modelType))),
+      limits,
+      endpoints: modelType === 'chat' ? endpointPayload : endpointPayload.slice(0, 1),
       baseUrl: baseUrlInput.value.trim(),
       model: modelInput.value.trim(),
       auth: noAuth ? 'none' : 'auto',
       apiKey: keyValue && keyValue !== revealedSavedKey ? keyValue : undefined,
       allowPrivate: allowPrivateInput.checked,
-      thinkingPolicy: thinkingPolicySelect.value,
+      thinkingPolicy: modelType === 'chat' ? thinkingPolicySelect.value : 'auto',
       clearKey: Boolean(clearKeyInput.checked && !clearKeyInput.disabled && noAuth),
       budget: budgetFields.budget,
       keyStrategy,
@@ -5723,6 +6734,7 @@ async function renderAiModelEditor(page, initialResource) {
     enabledInput.checked = resource.enabled !== false;
     modelInput.value = ai.model || '';
     baseUrlInput.value = ai.baseUrl || '';
+    applyTypeStateFromAi();
     noAuthInput.checked = ai.auth === 'none';
     allowPrivateInput.checked = Boolean(ai.allowPrivate);
     thinkingPolicySelect.value = ['auto', 'always', 'never'].includes(ai.thinkingPolicy)
@@ -6164,7 +7176,69 @@ async function renderAiModelEditor(page, initialResource) {
     updateSaveUi();
   };
 
+  const validateTypePanel = () => {
+    const typeInfo = AI_MODEL_TYPE_UI[modelType];
+    const illegal = capabilities.filter((item) => !typeInfo.allowedCapabilities.includes(item));
+    if (illegal.length) {
+      return `以下能力与「${typeInfo.label}」不兼容：${illegal
+        .map((key) => AI_CAPABILITY_LABELS[key] || key)
+        .join('、')}。保存前请取消选择`;
+    }
+    if (modelType !== 'chat') {
+      if (endpoints.length > 1) return `模型类型「${typeInfo.label}」只允许 1 个端点，请删除多余端点`;
+      const expected = typeInfo.endpointType;
+      const actual = canonicalAiEndpointType(endpoints[0]?.type);
+      if (actual !== expected) {
+        const info = aiEndpointUiInfo(expected);
+        return `当前端点与「${typeInfo.label}」不兼容：请使用 ${info ? info.label : expected} 端点`;
+      }
+    }
+    captureTypeConfig();
+    const draft = typeConfigOf(modelType);
+    for (const field of AI_TYPE_CONFIG_FIELDS[modelType] || []) {
+      const value = draft[field.key];
+      if (field.kind === 'number' && value !== undefined) {
+        if (!Number.isInteger(value) || value < field.min || value > field.max) {
+          return `${field.label}必须是 ${field.min}–${field.max} 的整数`;
+        }
+      }
+      if (field.kind === 'list' && Array.isArray(value)) {
+        const maxItems = field.key === 'voices' ? 100 : field.key === 'languages' ? 50 : 20;
+        if (value.length > maxItems) return `${field.label}最多 ${maxItems} 项`;
+        if (value.some((item) => String(item).length > 64)) {
+          return `${field.label}每一项不能超过 64 个字符`;
+        }
+        if (field.key === 'durations') {
+          const bad = value.find((item) => {
+            const seconds = Number(item);
+            return !Number.isInteger(seconds) || seconds < 1 || seconds > 60;
+          });
+          if (bad !== undefined) return '时长必须是 1–60 秒的整数';
+        }
+        if (field.key === 'sampleRates') {
+          const bad = value.find((item) => {
+            const rate = Number(item);
+            return !Number.isInteger(rate) || rate < 8000 || rate > 48000;
+          });
+          if (bad !== undefined) return '采样率必须是 8000–48000 的整数';
+        }
+      }
+    }
+    const contextWindow = page.querySelector('#ai-limit-context-window')?.value.trim();
+    const maxOutputTokens = page.querySelector('#ai-limit-max-output-tokens')?.value.trim();
+    for (const [label, raw] of [
+      ['上下文窗口', contextWindow],
+      ['最大输出', maxOutputTokens],
+    ]) {
+      if (raw === undefined || raw === '') continue;
+      if (!/^\d+$/.test(raw)) return `${label}必须是非负整数`;
+    }
+    return '';
+  };
+
   const validate = () => {
+    const typeMessage = validateTypePanel();
+    if (typeMessage) return typeMessage;
     if (!nameInput.value.trim()) return '名称不能为空';
     if (!modelInput.value.trim()) return '模型名称不能为空';
     if (!endpoints.length) return '请至少添加一个端点';
@@ -6226,6 +7300,7 @@ async function renderAiModelEditor(page, initialResource) {
           resource = result.resource;
           revision = resource.revision;
           ai = resource.ai || {};
+          applyTypeStateFromAi();
           applyBillingValues(ai.pricing || {});
           syncBillingDisabled();
           budgetPanel.apply(ai);
@@ -6278,6 +7353,20 @@ async function renderAiModelEditor(page, initialResource) {
   testBtn.addEventListener('click', async () => {
     clearError();
     testResult.hidden = true;
+    /*
+     * 非对话类型不发对话探测（Q1 / D-01：类型化连接测试在 P1 实现）。
+     * 直接给出可读提示，避免把 /v1/embeddings 等端点按 chat 探测后误报失败。
+     */
+    if (modelType !== 'chat') {
+      testResult.className = 'ai-test-result';
+      testResult.hidden = false;
+      testResult.innerHTML = `<span>${
+        modelType === 'video'
+          ? '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证。'
+          : '该类型暂不支持连接测试'
+      }</span>`;
+      return;
+    }
     const message = validate();
     if (message) {
       showError(message);
@@ -6400,6 +7489,7 @@ async function renderAiModelEditor(page, initialResource) {
     state.leaveGuard = null;
   });
 
+  applyTypeStateFromAi();
   renderEndpoints();
   syncNoAuthUi();
   updateSaveUi();
@@ -6758,8 +7848,15 @@ function openAiGatewayInfo(aggregate) {
         : 'weighted';
   const failover = aggregate.config?.failover !== false;
   const firstMode = failover ? '首个生效 + 故障转移' : '首个生效';
-  const subtitle =
-    strategy === 'first'
+  const scene = normalizeAiSceneUi(aggregate.config?.scene);
+  const sceneInfo = AI_SCENE_UI[scene];
+  const isChatScene = scene === 'chat';
+  const sceneTypeLabels = sceneInfo.modelTypes
+    .map((type) => aiModelTypeInfoUi(type).label)
+    .join(' / ');
+  const subtitle = !isChatScene
+    ? `当前是${sceneInfo.label}，只接受「${sceneTypeLabels}」模型；客户端使用 OpenAI 兼容请求，由 Sub-Deck 转发到参与切换的上游。`
+    : strategy === 'first'
       ? `Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入；当前「${firstMode}」，${
           failover
             ? '请求从顺序中的第 1 个可用模型开始，失败时按顺序切换到下一个。'
@@ -6819,20 +7916,158 @@ function openAiGatewayInfo(aggregate) {
   ].join('\n');
   const modelRows = models.length
     ? models
-        .map(
-          (item) => `
+        .map((item) => {
+          const capLabels = (Array.isArray(item.ai?.capabilities) ? item.ai.capabilities : [])
+            .map((key) => AI_CAPABILITY_LABELS[key] || key)
+            .slice(0, 4);
+          return `
         <div class="ai-gateway-model">
           <span class="ai-gateway-model-main"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(
             aiEndpointShortList(item.ai)
           )} · ${escapeHtml(item.ai?.model || '')}</small></span>
+          ${aiModelTypeBadgeHtml(item.ai?.modelType)}
+          ${capLabels.length ? `<span class="mini-badge">${escapeHtml(capLabels.join(' / '))}</span>` : ''}
           <span class="mini-badge ${item.enabled ? '' : 'warn-badge'}">${item.enabled ? '已启用' : '已停用'}</span>
           <span class="mini-badge ${item.ai?.hasKey || item.ai?.auth === 'none' ? '' : 'warn-badge'}">${
             item.ai?.hasKey || item.ai?.auth === 'none' ? '可用' : '缺少密钥'
           }</span>
-        </div>`
-        )
+        </div>`;
+        })
         .join('')
     : '<p class="pick-empty">聚合还没有可用的 AI 模型。</p>';
+
+  const gatewayCurl = (method, path, body) => {
+    if (!body) {
+      return [
+        `curl -X ${method} ${gatewayUrl}${path} \\`,
+        '  -H "authorization: Bearer $SUBDECK_KEY"',
+      ].join('\n');
+    }
+    if (body.__form) {
+      return [
+        `curl -X ${method} ${gatewayUrl}${path} \\`,
+        '  -H "authorization: Bearer $SUBDECK_KEY" \\',
+        '  -F "file=@/path/to/audio.mp3" \\',
+        `  -F "model=${defaultModel}"`,
+      ].join('\n');
+    }
+    return [
+      `curl -X ${method} ${gatewayUrl}${path} \\`,
+      '  -H "authorization: Bearer $SUBDECK_KEY" \\',
+      '  -H "content-type: application/json" \\',
+      `  -d '${JSON.stringify(body)}'`,
+    ].join('\n');
+  };
+  const sceneEntries =
+    scene === 'embedding'
+      ? [
+          { method: 'POST', path: '/v1/embeddings', desc: '创建向量', body: { model: defaultModel, input: 'hello' } },
+        ]
+      : scene === 'rerank'
+        ? [
+            {
+              method: 'POST',
+              path: '/v1/rerank',
+              desc: '重排文档',
+              body: { model: defaultModel, query: 'hello', documents: ['第一段', '第二段'] },
+            },
+          ]
+        : scene === 'speech'
+          ? [
+              {
+                method: 'POST',
+                path: '/v1/audio/speech',
+                desc: '语音合成（TTS）',
+                body: { model: defaultModel, input: '你好' },
+              },
+              {
+                method: 'POST',
+                path: '/v1/audio/transcriptions',
+                desc: '语音识别（ASR）',
+                body: { __form: true },
+              },
+            ]
+          : scene === 'image'
+            ? [
+                {
+                  method: 'POST',
+                  path: '/v1/images/generations',
+                  desc: '生成图片',
+                  body: { model: defaultModel, prompt: '一只橘猫' },
+                },
+              ]
+            : scene === 'video'
+              ? [
+                  {
+                    method: 'POST',
+                    path: '/v1/videos',
+                    desc: '创建任务',
+                    body: { model: defaultModel, prompt: '海边日落' },
+                  },
+                  { method: 'GET', path: '/v1/videos/{id}', desc: '查询任务' },
+                  { method: 'GET', path: '/v1/videos/{id}/content', desc: '下载视频' },
+                ]
+              : scene === 'moderation'
+                ? [
+                    {
+                      method: 'POST',
+                      path: '/v1/moderations',
+                      desc: '审核文本',
+                      body: { model: defaultModel, input: '要审核的文本' },
+                    },
+                  ]
+                : [];
+  const sceneEndpointsHtml = isChatScene
+    ? ''
+    : `<div class="ai-gateway-config ai-gateway-endpoints">
+        <div class="ai-gateway-config-head"><strong>网关入口</strong><span class="mini-badge">${escapeHtml(
+          sceneInfo.label
+        )}</span></div>
+        ${sceneEntries
+          .map(
+            (entry) => `<div class="ai-gateway-endpoint-row">
+              <span class="method-badge">${entry.method}</span>
+              <code>${escapeHtml(gatewayUrl + entry.path)}</code>
+              <small>${escapeHtml(entry.desc)}</small>
+            </div>`
+          )
+          .join('')}
+        <div class="ai-gateway-endpoint-row">
+          <span class="method-badge">GET</span>
+          <code>${escapeHtml(gatewayUrl)}/v1/models</code>
+          <small>模型列表</small>
+        </div>
+        ${sceneEntries
+          .filter((entry) => entry.body)
+          .map(
+            (entry) =>
+              `<pre class="code-block">${escapeHtml(
+                gatewayCurl(entry.method, entry.path, entry.body)
+              )}</pre>`
+          )
+          .join('')}
+      </div>`;
+
+  const videoNote =
+    scene === 'video'
+      ? `<div class="ai-gateway-config ai-gateway-video-note">
+          <div class="ai-gateway-config-head"><strong>视频任务说明</strong></div>
+          <ul class="ai-gateway-video-list">
+            <li><code>{id}</code> 由 Subdeck 返回，客户端原样保存并回传，不要解析或拼接。</li>
+            <li>跨聚合、被篡改、格式错误、资源已移除或上游过期一律返回 404。</li>
+            <li>Subdeck 会把创建/查询响应中的 <code>id</code> 和 <code>url</code> 改写为 Subdeck 地址，客户端不需要直连上游。</li>
+            <li>内容下载仅支持 <code>GET</code>，单次上限 512MB；不支持 <code>HEAD</code>/<code>Range</code>。</li>
+            <li>创建成功时计费一次；查询与下载不计费；后续失败不退款。</li>
+            <li>查询与下载示例中的 <code>$VIDEO_ID</code> 请原样使用 Subdeck 返回值，不要拼接。</li>
+          </ul>
+        </div>`
+      : '';
+  const nonChatNote =
+    scene === 'speech'
+      ? '<p class="modal-note">语音场景同时接受语音合成与语音识别模型：<code>/v1/audio/speech</code> 只命中 TTS 模型，<code>/v1/audio/transcriptions</code> 只命中 ASR 模型。示例用 <code>$SUBDECK_KEY</code> 占位，请替换为聚合访问密钥。</p>'
+      : scene === 'video'
+        ? '<p class="modal-note">视频 ID 由 Subdeck 返回，客户端原样回传；跨聚合一律 404。示例用 <code>$SUBDECK_KEY</code> 占位，请替换为聚合访问密钥。</p>'
+        : '<p class="modal-note">示例中的 <code>$SUBDECK_KEY</code> 请替换为聚合访问密钥，页面不会回显真实密钥。</p>';
 
   const modal = mountModal({
     title: 'AI 网关接入信息',
@@ -6853,6 +8088,7 @@ function openAiGatewayInfo(aggregate) {
                 ? '不会切换'
                 : '故障转移已关闭'
         }</span>
+        <span class="mini-badge" data-gateway-scene>场景：${escapeHtml(sceneInfo.label)}</span>
         <span class="mini-badge">${models.length} 个模型</span>
       </div>
       ${
@@ -6860,7 +8096,9 @@ function openAiGatewayInfo(aggregate) {
           ? ''
           : '<p class="modal-note warn-note">聚合当前已停用，网关地址会返回 404。启用后才能接入。</p>'
       }
-      <p class="modal-note">网关同时兼容多种入站协议：Anthropic Messages（<code>/v1/messages</code>）、OpenAI Chat Completions（<code>/v1/chat/completions</code>）、OpenAI Responses（<code>/v1/responses</code>）与 Responses Compact（<code>/v1/responses/compact</code>）。Chat Completions 与 Anthropic Messages 互为上游时由服务端自动转换；Responses 只直通同类型端点。</p>
+      ${
+        isChatScene
+          ? `<p class="modal-note">网关同时兼容多种入站协议：Anthropic Messages（<code>/v1/messages</code>）、OpenAI Chat Completions（<code>/v1/chat/completions</code>）、OpenAI Responses（<code>/v1/responses</code>）与 Responses Compact（<code>/v1/responses/compact</code>）。Chat Completions 与 Anthropic Messages 互为上游时由服务端自动转换；Responses 只直通同类型端点。</p>
       ${
         strategy === 'normal'
           ? '<p class="modal-note">请求聚合外的 model 会按协议返回 404（OpenAI 客户端 code=model_not_found）；同名模型存在但当前不可用返回 503。网关不会改用其他模型。</p>'
@@ -6900,40 +8138,58 @@ function openAiGatewayInfo(aggregate) {
           <button type="button" class="btn small ghost" data-copy-openai-curl>${icon('copy', 14)}复制命令</button>
         </div>
         <pre class="code-block">${escapeHtml(openaiCurl)}</pre>
-      </div>
+      </div>`
+          : `${nonChatNote}${sceneEndpointsHtml}${videoNote}`
+      }
       <div class="ai-gateway-models">
         <div class="ai-gateway-config-head"><strong>${modelTitle}</strong></div>
         ${modelRows}
       </div>
-      <p class="modal-note">Anthropic 客户端（Claude Code / CC Switch）：Base URL 填 <code>${escapeHtml(
-        gatewayUrl
-      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>
+      ${
+        isChatScene
+          ? `<p class="modal-note">Anthropic 客户端（Claude Code / CC Switch）：Base URL 填 <code>${escapeHtml(
+              gatewayUrl
+            )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>
       <p class="modal-note">OpenAI 客户端（OpenAI SDK、Cherry Studio、LobeChat 等）：Base URL 填 <code>${escapeHtml(
         openaiBase
-      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>
+      )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>`
+          : `<p class="modal-note">OpenAI 客户端（OpenAI SDK、Cherry Studio 等）：Base URL 填 <code>${escapeHtml(
+              openaiBase
+            )}</code>，API Key 填聚合访问密钥，模型填 <code>${escapeHtml(defaultModel)}</code>。</p>`
+      }
       <p class="modal-note">访问密钥等同于调用额度，请当作密码保管。公开链接不要带 <code>?token=</code> 直接分享。</p>`,
-    footerHtml: `<span class="modal-foot-actions"><button type="button" class="btn ghost" data-copy-anthropic-url>${icon('copy', 15)}复制 Anthropic 地址</button><button type="button" class="btn ghost" data-copy-openai-url>${icon('copy', 15)}复制 OpenAI 地址</button></span><span class="foot-spacer"></span><button type="button" class="btn primary" data-close>关闭</button>`,
+    footerHtml: isChatScene
+      ? `<span class="modal-foot-actions"><button type="button" class="btn ghost" data-copy-anthropic-url>${icon('copy', 15)}复制 Anthropic 地址</button><button type="button" class="btn ghost" data-copy-openai-url>${icon('copy', 15)}复制 OpenAI 地址</button></span><span class="foot-spacer"></span><button type="button" class="btn primary" data-close>关闭</button>`
+      : `<span class="modal-foot-actions"><button type="button" class="btn ghost" data-copy-gateway-url>${icon('copy', 15)}复制网关地址</button></span><span class="foot-spacer"></span><button type="button" class="btn primary" data-close>关闭</button>`,
   });
 
   const copy = async (text, label) => {
     const ok = await copyText(text);
     toast(ok ? `${label}已复制` : '复制失败，请手动选择', ok ? 'success' : 'error');
   };
-  modal.bodyEl.querySelector('[data-copy-env]').addEventListener('click', () => copy(envJson, '环境变量'));
-  modal.bodyEl.querySelector('[data-copy-shell]').addEventListener('click', () => copy(envShell, 'Shell 命令'));
-  modal.bodyEl.querySelector('[data-copy-curl]').addEventListener('click', () => copy(curlExample, 'curl 命令'));
-  modal.bodyEl
-    .querySelector('[data-copy-openai-env]')
-    .addEventListener('click', () => copy(openaiEnvJson, 'OpenAI 环境变量'));
-  modal.bodyEl
-    .querySelector('[data-copy-openai-curl]')
-    .addEventListener('click', () => copy(openaiCurl, 'OpenAI curl 命令'));
-  modal.footerEl
-    .querySelector('[data-copy-anthropic-url]')
-    .addEventListener('click', () => copy(gatewayUrl, 'Anthropic Base URL'));
-  modal.footerEl
-    .querySelector('[data-copy-openai-url]')
-    .addEventListener('click', () => copy(openaiBase, 'OpenAI Base URL'));
+  if (isChatScene) {
+    modal.bodyEl.querySelector('[data-copy-env]').addEventListener('click', () => copy(envJson, '环境变量'));
+    modal.bodyEl.querySelector('[data-copy-shell]').addEventListener('click', () => copy(envShell, 'Shell 命令'));
+    modal.bodyEl.querySelector('[data-copy-curl]').addEventListener('click', () => copy(curlExample, 'curl 命令'));
+    modal.bodyEl
+      .querySelector('[data-copy-openai-env]')
+      .addEventListener('click', () => copy(openaiEnvJson, 'OpenAI 环境变量'));
+    modal.bodyEl
+      .querySelector('[data-copy-openai-curl]')
+      .addEventListener('click', () => copy(openaiCurl, 'OpenAI curl 命令'));
+  } else {
+    modal.footerEl
+      .querySelector('[data-copy-gateway-url]')
+      .addEventListener('click', () => copy(gatewayUrl, '网关地址'));
+  }
+  if (isChatScene) {
+    modal.footerEl
+      .querySelector('[data-copy-anthropic-url]')
+      .addEventListener('click', () => copy(gatewayUrl, 'Anthropic Base URL'));
+    modal.footerEl
+      .querySelector('[data-copy-openai-url]')
+      .addEventListener('click', () => copy(openaiBase, 'OpenAI Base URL'));
+  }
   modal.footerEl.querySelector('[data-close]').addEventListener('click', () => modal.close());
   registerCleanup(() => modal.close());
 }
@@ -6971,6 +8227,7 @@ function aggregateMetaHtml(aggregate) {
     }
   } else if (aggregate.kind === 'ai') {
     items.push([icon('sparkles', 13), `${stats.readyModels || 0}/${stats.models || 0} 个模型可用`]);
+    items.push([icon('code', 13), AI_SCENE_UI[normalizeAiSceneUi(aggregate.config?.scene)].label]);
     items.push([icon('refresh', 13), aiStrategyLabel(stats.strategy)]);
     if (stats.failover) {
       items.push([icon('shield', 13), '故障转移']);
@@ -7937,6 +9194,8 @@ function openAggregateModal(existing, overview, options = {}) {
       ? existing.config.modelWeights
       : {};
   let aiConfig = {
+    // 旧聚合没有 config.scene：按对话网关处理，不弹提示。
+    scene: existing?.kind === 'ai' ? normalizeAiSceneUi(existing.config?.scene) : 'chat',
     modelIds: new Set(initialAiIds),
     // 编辑器识别 first / weighted / normal；旧 random / round_robin / 未知值 / 缺失按权重展示。
     strategy:
@@ -8635,6 +9894,15 @@ function openAggregateModal(existing, overview, options = {}) {
     }
 
     const selectedIds = () => [...aiConfig.modelIds].filter((id) => resourceById.has(id));
+    const sceneAccepts = (item) =>
+      Boolean(item) && aiSceneAcceptsModelTypeUi(aiConfig.scene, item.ai?.modelType);
+    const isIncompatible = (id) => {
+      const item = resourceById.get(id);
+      return Boolean(item) && !sceneAccepts(item);
+    };
+    const incompatibleSelected = () => selectedIds().filter(isIncompatible);
+    const compatibleUnselected = () => unselected().filter(sceneAccepts);
+    const sceneInfo = AI_SCENE_UI[normalizeAiSceneUi(aiConfig.scene)];
     const isReady = (item) => Boolean(item.ai?.hasKey || item.ai?.auth === 'none');
     const statusOf = (item) => {
       if (!item.enabled) return { text: '已停用', className: 'off' };
@@ -8656,6 +9924,7 @@ function openAggregateModal(existing, overview, options = {}) {
     const rowHtml = (id, index, ids) => {
       const item = resourceById.get(id);
       const status = statusOf(item);
+      const incompatible = !sceneAccepts(item);
       const protocol = aiEndpointShortList(item.ai) || '未配置端点';
       const model = item.ai?.model || '未填写模型';
       const meta = `${protocol} · ${model}`;
@@ -8663,13 +9932,15 @@ function openAggregateModal(existing, overview, options = {}) {
       const inputId = `agg-ai-weight-${id}`;
       const errorId = `agg-ai-weight-error-${id}`;
       const describedBy = error ? `agg-ai-weight-help ${errorId}` : 'agg-ai-weight-help';
-      return `<li class="agg-ai-model-row ${item.enabled ? '' : 'is-off'}" data-ai-model-id="${id}">
+      const typeBadge = aiModelTypeBadgeHtml(item.ai?.modelType);
+      return `<li class="agg-ai-model-row ${item.enabled ? '' : 'is-off'} ${incompatible ? 'is-incompat' : ''}" data-ai-model-id="${id}">
         <span class="agg-ai-index" aria-hidden="true">${index + 1}</span>
         <span class="agg-ai-main">
           <span class="agg-ai-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
-          <span class="agg-ai-meta" title="${escapeHtml(meta)}">${escapeHtml(meta)}</span>
+          <span class="agg-ai-meta" title="${escapeHtml(meta)}">${typeBadge} ${escapeHtml(meta)}</span>
+          ${incompatible ? `<span class="agg-ai-incompat-reason">该模型是「${escapeHtml(AI_MODEL_TYPE_UI[normalizeAiModelTypeUi(item.ai?.modelType)].label)}」，不能加入${escapeHtml(sceneInfo.label)}。</span>` : ''}
         </span>
-        <span class="agg-ai-status agg-rule-state ${status.className}">${status.text}</span>
+        <span class="agg-ai-status agg-rule-state ${incompatible ? 'warn' : status.className}">${incompatible ? '不兼容' : status.text}</span>
         <span class="agg-ai-weight">
           <label class="agg-ai-weight-label" for="${inputId}">权重</label>
           <input type="number" class="agg-ai-weight-input" id="${inputId}" data-ai-weight="${id}" min="1" max="100" step="1" inputmode="numeric" autocomplete="off" value="${escapeHtml(weightRaw(id))}" aria-label="${escapeHtml(`「${item.name}」的权重`)}" aria-describedby="${describedBy}" ${error ? 'aria-invalid="true"' : ''}>
@@ -8696,17 +9967,39 @@ function openAggregateModal(existing, overview, options = {}) {
 
     const addRowHtml = () => {
       const options = unselected();
+      const compatible = compatibleUnselected();
       const allSelected = options.length === 0;
-      const canAddAll = enabledUnselected().length > 0;
-      const optionHtml = allSelected
-        ? '<option value="" selected disabled>已添加全部模型</option>'
-        : `<option value="" selected disabled>选择要添加的模型…</option>${options
-            .map((item) => {
-              const suffix = !item.enabled ? '（已停用）' : isReady(item) ? '' : '（缺少密钥）';
-              return `<option value="${item.id}">${escapeHtml(`${item.name}${suffix}`)}</option>`;
-            })
-            .join('')}`;
-      return `<select class="agg-ai-add-select" id="agg-ai-add-select" aria-label="选择要添加的模型" ${allSelected ? 'disabled' : ''}>${optionHtml}</select>
+      const noCompatible = !allSelected && compatible.length === 0;
+      const canAddAll = enabledUnselected().some(sceneAccepts);
+      const incompatibleOptions = options.filter((item) => !sceneAccepts(item));
+      if (!aiConfig.modelIds.size && compatible.length === 0) {
+        const typeShort = sceneInfo.modelTypes
+          .map((type) => AI_MODEL_TYPE_UI[type].short)
+          .join(' / ');
+        return `<div class="agg-ai-add-row agg-ai-add-empty">
+          <p class="agg-empty-note">该聚合还没有${escapeHtml(typeShort)}模型。请先在「资源配置 → AI 模型」创建，或把已有模型改为「${escapeHtml(typeShort)}」类型。</p>
+          <button type="button" class="btn small" data-ai-action="create-model">${icon('plus', 14)}新建 AI 模型</button>
+        </div>`;
+      }
+      let optionHtml;
+      if (allSelected) {
+        optionHtml = '<option value="" selected disabled>已添加全部模型</option>';
+      } else if (noCompatible) {
+        optionHtml = '<option value="" selected disabled>没有兼容的可添加模型</option>';
+      } else {
+        optionHtml = `<option value="" selected disabled>选择要添加的模型…</option>${compatible
+          .map((item) => {
+            const suffix = !item.enabled ? '（已停用）' : isReady(item) ? '' : '（缺少密钥）';
+            return `<option value="${item.id}">${escapeHtml(`${item.name}${suffix}`)}</option>`;
+          })
+          .join('')}${incompatibleOptions
+          .map((item) => {
+            const short = AI_MODEL_TYPE_UI[normalizeAiModelTypeUi(item.ai?.modelType)].short;
+            return `<option value="" disabled>${escapeHtml(`${item.name}（不兼容：${short}）`)}</option>`;
+          })
+          .join('')}`;
+      }
+      return `<select class="agg-ai-add-select" id="agg-ai-add-select" aria-label="选择要添加的模型" ${allSelected || noCompatible ? 'disabled' : ''}>${optionHtml}</select>
         <button type="button" class="btn small agg-ai-add-btn" id="agg-ai-add-btn" data-ai-action="add" disabled>${icon('plus', 14)}添加</button>
         <button type="button" class="btn small ghost agg-ai-add-all" id="agg-ai-add-all" data-ai-action="add-all" ${canAddAll ? '' : 'disabled'}${canAddAll ? '' : ' title="没有未添加的已启用模型"'}>添加全部已启用</button>`;
     };
@@ -8753,6 +10046,27 @@ function openAggregateModal(existing, overview, options = {}) {
               ? '，网关会拒绝请求；请启用模型或补充 API Key。常规策略下请求会返回 503。'
               : '，网关会拒绝请求；请启用模型或补充 API Key。';
         }
+      }
+      // 场景不兼容使用独立警告条，不改写 #agg-ai-warning 的锁定文案。
+      const sceneWarningEl = kindBody.querySelector('#agg-ai-scene-warning');
+      if (sceneWarningEl) {
+        const incompatIds = incompatibleSelected();
+        sceneWarningEl.hidden = !incompatIds.length;
+        sceneWarningEl.textContent = incompatIds.length
+          ? `有 ${incompatIds.length} 个模型与当前场景不兼容，请移除后再保存。`
+          : '';
+      }
+      const sceneHint = kindBody.querySelector('#agg-ai-scene-hint');
+      if (sceneHint) {
+        const typeLabels = sceneInfo.modelTypes
+          .map((type) => AI_MODEL_TYPE_UI[type].label)
+          .join(' / ');
+        sceneHint.textContent = `当前场景：${sceneInfo.label} · 接受「${typeLabels}」模型 · 入站 ${sceneInfo.endpoints.join('、')}${
+          aiConfig.scene === 'speech'
+            ? '；/v1/audio/speech 只命中语音合成，/v1/audio/transcriptions 只命中语音识别。'
+            : ''
+        }`;
+        sceneHint.className = 'agg-ai-scene-hint';
       }
       // 常规策略只在“故障转移开启但没有同名组”时提示，不阻塞保存。
       const failoverNote = kindBody.querySelector('#agg-ai-failover-note');
@@ -8996,6 +10310,17 @@ function openAggregateModal(existing, overview, options = {}) {
     const normal = strategy === 'normal';
     kindBody.innerHTML = `
       <div class="agg-ai-section">
+        <div class="agg-rules-box agg-ai-scene-box" id="agg-ai-scene">
+          <div class="agg-ai-scene-head"><strong>网关场景</strong></div>
+          <div class="agg-ai-scene-grid" role="radiogroup" aria-label="网关场景">
+            ${AI_SCENE_ORDER.map((scene) => {
+              const info = AI_SCENE_UI[scene];
+              const checked = aiConfig.scene === scene;
+              return `<button type="button" class="agg-ai-scene-option ${checked ? 'active' : ''}" data-ai-scene="${scene}" role="radio" aria-checked="${checked}"><strong>${info.label}</strong><small>${info.modelTypes.map((type) => AI_MODEL_TYPE_UI[type].short).join(' / ')}</small></button>`;
+            }).join('')}
+          </div>
+          <p class="agg-ai-scene-hint" id="agg-ai-scene-hint"></p>
+        </div>
         <div class="agg-rules-box agg-ai-strategy-box">
           <div class="agg-ai-strategy-grid">
             <label class="field agg-ai-strategy-field">
@@ -9028,6 +10353,7 @@ function openAggregateModal(existing, overview, options = {}) {
             resources.length
               ? `<div class="agg-ai-add-row" id="agg-ai-add-row"></div>
             <ol class="agg-ai-list${first ? ' is-first' : normal ? ' is-normal' : ''}" id="agg-ai-list" aria-labelledby="agg-ai-models-title"></ol>
+            <div class="agg-warning-box agg-ai-scene-warning" id="agg-ai-scene-warning" role="alert" hidden></div>
             <div class="agg-warning-box agg-ai-warning" id="agg-ai-warning" hidden><strong>当前没有可用模型</strong><span>，网关会拒绝请求；请启用模型或补充 API Key。</span></div>
             <div class="agg-ai-summary" id="agg-ai-summary" hidden></div>
             <div class="agg-ai-overflow" id="agg-ai-overflow" hidden></div>
@@ -9171,9 +10497,19 @@ function openAggregateModal(existing, overview, options = {}) {
       }
     });
     sectionEl.addEventListener('click', (event) => {
+      const sceneButton = event.target.closest('[data-ai-scene]');
+      if (!sceneButton || sceneButton.dataset.aggAiScene === aiConfig.scene) return;
+      aiConfig.scene = sceneButton.dataset.aggAiScene;
+      renderKindBody();
+    });
+    sectionEl.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-ai-action]');
       if (!button || button.disabled) return;
       const action = button.dataset.aiAction;
+      if (action === 'create-model') {
+        openCreateModal({ kind: 'ai_model', modelType: sceneInfo.modelTypes[0] });
+        return;
+      }
       if (action === 'add') {
         addSelected();
         return;

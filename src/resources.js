@@ -1,13 +1,21 @@
 import net from 'node:net';
 import {
   AI_AUTH_MODES,
+  AI_CAPABILITY_INFO,
   AI_ENDPOINT_MAX,
   AI_ENDPOINT_METHODS,
   AI_ENDPOINT_TYPES,
+  AI_MODEL_CAPABILITIES,
+  AI_MODEL_TYPES,
+  aiCapabilityInfo,
+  aiEndpointCompatibleWithModelType,
   aiEndpointInfo,
   aiEndpointProtocol,
   aiEndpointSemantic,
+  aiModelTypeAllowsMultipleEndpoints,
+  aiModelTypeInfo,
   defaultAiEndpoints,
+  defaultAiEndpointsForModelType,
   normalizeAiAuthMode,
   normalizeAiEndpointType,
 } from './ai-protocol.js';
@@ -455,7 +463,7 @@ function normalizeAiEndpointPath(value) {
  * 类型名支持 new-api 的四个内置类型，也允许自定义类型；自定义类型的
  * 协议由端点路径（或类型名关键词）推导，无法推导时拒绝保存。
  */
-function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
+function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol, modelType) {
   const errors = [];
   let list;
   if (rawEndpoints === undefined) {
@@ -473,9 +481,10 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
     const protocol = String(legacyProtocol ?? existingAi?.protocol ?? 'anthropic').trim();
     if (!AI_PROTOCOLS.includes(protocol)) {
       errors.push('未知的上游协议');
-      list = defaultAiEndpoints('anthropic');
+      list = defaultAiEndpointsForModelType(modelType, 'anthropic');
     } else {
-      list = defaultAiEndpoints(protocol);
+      // chat 沿用 protocol（anthropic / openai）；非对话类型使用类型默认端点。
+      list = defaultAiEndpointsForModelType(modelType, protocol);
     }
   } else if (!list.length) {
     errors.push('请至少添加一个端点');
@@ -526,13 +535,282 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol) {
     };
     if (!aiEndpointSemantic(endpoint)) {
       errors.push(
-        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/responses/compact 结尾`
+        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/v1/audio/transcriptions、/v1/images/generations、/v1/videos、/v1/moderations 等标准端点结尾`
       );
     }
     endpoints.push(endpoint);
   }
 
   return { errors, endpoints };
+}
+
+/*
+ * 类型专属配置（typeConfig）的字段白名单与范围（见 01-requirements §F-P0-03）。
+ * 只保存已定义字段，未知字段忽略；范围外的值拒绝保存并指向具体字段。
+ */
+const AI_TYPE_CONFIG_SPECS = {
+  embedding: {
+    dimensions: { kind: 'int', min: 1, max: 65536, label: '向量维度' },
+    maxInputTokens: { kind: 'int', min: 1, max: 1000000, label: '最大输入 tokens' },
+  },
+  rerank: {
+    maxDocuments: { kind: 'int', min: 1, max: 10000, label: '最大文档数' },
+  },
+  tts: {
+    voices: { kind: 'stringList', maxItems: 100, maxLength: 64, label: '音色列表' },
+    formats: {
+      kind: 'enumList',
+      values: ['mp3', 'opus', 'wav', 'pcm', 'flac', 'aac'],
+      label: '音频格式',
+    },
+    sampleRates: { kind: 'intList', min: 8000, max: 48000, label: '采样率' },
+    strictVoices: { kind: 'bool', label: '严格音色' },
+  },
+  asr: {
+    languages: { kind: 'stringList', maxItems: 50, maxLength: 64, label: '语言列表' },
+    formats: {
+      kind: 'enumList',
+      values: ['mp3', 'wav', 'm4a', 'webm', 'ogg', 'flac'],
+      label: '音频格式',
+    },
+    diarization: { kind: 'bool', label: '说话人分离' },
+    timestamps: { kind: 'bool', label: '时间戳' },
+  },
+  image: {
+    sizes: { kind: 'stringList', maxItems: 20, maxLength: 64, label: '图像尺寸' },
+    maxImages: { kind: 'int', min: 1, max: 10, label: '最大图片数' },
+  },
+  video: {
+    durations: {
+      kind: 'intList',
+      min: 1,
+      max: 60,
+      maxItems: 20,
+      label: '视频时长',
+    },
+    sizes: { kind: 'stringList', maxItems: 20, maxLength: 64, label: '视频尺寸' },
+  },
+  moderation: {
+    categories: { kind: 'stringList', maxItems: 20, maxLength: 64, label: '审核分类' },
+  },
+};
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addError) {
+  const field = 'ai.typeConfig';
+  let source;
+  if (rawTypeConfig === undefined) {
+    source = existingAi?.typeConfig;
+  } else {
+    source = rawTypeConfig;
+  }
+  if (source === undefined || source === null) return {};
+  if (!isPlainObject(source)) {
+    addError('类型专属配置必须是 JSON 对象', field);
+    return {};
+  }
+  const spec = Object.hasOwn(AI_TYPE_CONFIG_SPECS, modelType)
+    ? AI_TYPE_CONFIG_SPECS[modelType]
+    : {};
+  const out = {};
+  for (const [key, rule] of Object.entries(spec)) {
+    const value = source[key];
+    const itemField = `${field}.${key}`;
+    if (value === undefined || value === null || value === '') {
+      // 布尔开关缺省为关闭；数值/列表留空表示不声明。
+      if (rule.kind === 'bool') out[key] = false;
+      continue;
+    }
+    if (rule.kind === 'bool') {
+      if (typeof value !== 'boolean') {
+        addError(`${rule.label}必须是布尔值`, itemField);
+        continue;
+      }
+      out[key] = value;
+      continue;
+    }
+    if (rule.kind === 'int') {
+      const number = typeof value === 'number' ? value : Number(String(value).trim());
+      if (!Number.isInteger(number)) {
+        addError(`${rule.label}必须是整数`, itemField);
+        continue;
+      }
+      if (number < rule.min || number > rule.max) {
+        addError(`${rule.label}必须在 ${rule.min}–${rule.max} 之间`, itemField);
+        continue;
+      }
+      out[key] = number;
+      continue;
+    }
+    if (!Array.isArray(value)) {
+      addError(`${rule.label}必须是数组`, itemField);
+      continue;
+    }
+    if (rule.kind === 'stringList') {
+      const list = [];
+      const seen = new Set();
+      for (const item of value) {
+        if (typeof item !== 'string') {
+          addError(`${rule.label}只能包含字符串`, itemField);
+          continue;
+        }
+        const text = item.trim();
+        if (!text) continue;
+        if (Array.from(text).length > rule.maxLength) {
+          addError(
+            `${rule.label}的每一项不能超过 ${rule.maxLength} 个字符`,
+            itemField
+          );
+          continue;
+        }
+        if (seen.has(text)) continue;
+        seen.add(text);
+        list.push(text);
+      }
+      if (rule.maxItems && list.length > rule.maxItems) {
+        addError(`${rule.label}最多 ${rule.maxItems} 项`, itemField);
+      }
+      out[key] = list;
+      continue;
+    }
+    if (rule.kind === 'enumList') {
+      const list = [];
+      const seen = new Set();
+      for (const item of value) {
+        const text = String(item ?? '').trim().toLowerCase();
+        if (!rule.values.includes(text)) {
+          addError(
+            `${rule.label}「${text || '空值'}」不支持；可选：${rule.values.join(' / ')}`,
+            itemField
+          );
+          continue;
+        }
+        if (seen.has(text)) continue;
+        seen.add(text);
+        list.push(text);
+      }
+      out[key] = list;
+      continue;
+    }
+    if (rule.kind === 'intList') {
+      const list = [];
+      const seen = new Set();
+      for (const item of value) {
+        const number =
+          typeof item === 'number' ? item : Number(String(item).trim());
+        if (!Number.isInteger(number) || number < rule.min || number > rule.max) {
+          addError(
+            `${rule.label}「${item}」必须是 ${rule.min}–${rule.max} 的整数`,
+            itemField
+          );
+          continue;
+        }
+        if (seen.has(number)) continue;
+        seen.add(number);
+        list.push(number);
+      }
+      if (rule.maxItems && list.length > rule.maxItems) {
+        addError(`${rule.label}最多 ${rule.maxItems} 项`, itemField);
+      }
+      out[key] = list;
+    }
+  }
+  return out;
+}
+
+function normalizeAiLimits(rawLimits, existingAi, addError) {
+  const field = 'ai.limits';
+  const source = rawLimits === undefined ? existingAi?.limits : rawLimits;
+  if (source === undefined || source === null) return {};
+  if (!isPlainObject(source)) {
+    addError('通用限制必须是 JSON 对象', field);
+    return {};
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) {
+      addError(`通用限制的字段名「${key}」不合法`, field);
+      continue;
+    }
+    if (value === null || value === undefined || value === '') continue;
+    const number = typeof value === 'number' ? value : Number(String(value).trim());
+    if (!Number.isInteger(number) || number < 0) {
+      addError(`通用限制「${key}」必须是非负整数`, `${field}.${key}`);
+      continue;
+    }
+    out[key] = number;
+  }
+  return out;
+}
+
+function normalizeAiCapabilities(rawCapabilities, existingAi, modelType, addError) {
+  const field = 'ai.capabilities';
+  const source =
+    rawCapabilities === undefined ? existingAi?.capabilities : rawCapabilities;
+  if (source === undefined || source === null) return [];
+  if (!Array.isArray(source)) {
+    addError('模型能力必须是数组', field);
+    return [];
+  }
+  const list = [];
+  const seen = new Set();
+  for (const item of source) {
+    const value = typeof item === 'string' ? item.trim() : '';
+    if (!AI_MODEL_CAPABILITIES.includes(value)) {
+      addError(`未知的模型能力「${value || String(item)}」`, field);
+      continue;
+    }
+    if (seen.has(value)) continue;
+    seen.add(value);
+    list.push(value);
+  }
+  const info = aiModelTypeInfo(modelType);
+  const allowed = new Set(info?.allowedCapabilities || AI_MODEL_CAPABILITIES);
+  const invalid = list.filter((item) => !allowed.has(item));
+  if (invalid.length) {
+    // Q2：非法能力拒绝保存，不做静默过滤；旧数据保留展示，保存前要求取消。
+    const labels = invalid.map((item) => aiCapabilityInfo(item)?.label || item);
+    addError(
+      `模型类型「${info?.label || modelType}」不支持能力：${labels.join('、')}；请取消选择后再保存`,
+      field
+    );
+  }
+  return list;
+}
+
+/** 端点与模型类型的兼容校验：非对话类型只允许 1 条且语义必须匹配。 */
+function validateAiModelTypeEndpoints(modelType, endpoints, addError) {
+  const info = aiModelTypeInfo(modelType);
+  const label = info?.label || modelType;
+  if (!aiModelTypeAllowsMultipleEndpoints(modelType) && endpoints.length > 1) {
+    addError(
+      `模型类型「${label}」只允许 1 个端点，请删除多余端点`,
+      'ai.endpoints'
+    );
+  }
+  const expected = (info?.allowedEndpointTypes || [])
+    .map((type) => {
+      const endpointInfo = aiEndpointInfo(type);
+      return endpointInfo
+        ? `${endpointInfo.label}（${endpointInfo.defaultPath}）`
+        : type;
+    })
+    .join('、');
+  endpoints.forEach((endpoint, index) => {
+    if (aiEndpointCompatibleWithModelType(modelType, endpoint)) return;
+    const semantic = aiEndpointSemantic(endpoint);
+    const endpointLabel =
+      aiEndpointInfo(semantic)?.label || endpoint.type || '未知端点';
+    addError(
+      `模型类型「${label}」不允许端点「${endpointLabel}」${
+        expected ? `；请使用 ${expected}` : ''
+      }`,
+      `ai.endpoints.${index}`
+    );
+  });
 }
 
 /**
@@ -547,17 +825,57 @@ export function normalizeAiModelConfig(
   const errors = [];
   const warnings = [];
   const raw = input && typeof input === 'object' ? input : {};
+  const errorDetails = [];
+  const typeErrors = [];
+  const addTypeError = (message, field) => {
+    typeErrors.push(message);
+    errorDetails.push({ field, message });
+  };
+
+  /*
+   * 模型类型先于端点归一：端点留空时的默认值、兼容矩阵与能力白名单都依赖
+   * 它。未提交时保留旧类型；新建/旧客户端未提交时默认 chat，保证 1.32.2
+   * 的保存行为不变。
+   */
+  const rawModelType = raw.modelType ?? existingAi?.modelType;
+  let modelType = 'chat';
+  if (rawModelType !== undefined && rawModelType !== null && rawModelType !== '') {
+    const candidate = String(rawModelType).trim().toLowerCase();
+    if (!AI_MODEL_TYPES.includes(candidate)) {
+      addTypeError(
+        `模型类型必须是 ${AI_MODEL_TYPES.join(' / ')} 之一`,
+        'ai.modelType'
+      );
+    } else {
+      modelType = candidate;
+    }
+  }
 
   const endpointResult = normalizeAiEndpoints(
     raw.endpoints,
     existingAi,
-    raw.protocol ?? existingAi?.protocol
+    raw.protocol ?? existingAi?.protocol,
+    modelType
   );
   errors.push(...endpointResult.errors);
   const endpoints = endpointResult.endpoints.length
     ? endpointResult.endpoints
-    : defaultAiEndpoints('anthropic');
+    : defaultAiEndpointsForModelType(modelType, existingAi?.protocol);
+  validateAiModelTypeEndpoints(modelType, endpoints, addTypeError);
   const protocol = aiEndpointProtocol(endpoints, existingAi?.protocol);
+  const capabilities = normalizeAiCapabilities(
+    raw.capabilities,
+    existingAi,
+    modelType,
+    addTypeError
+  );
+  const typeConfig = normalizeAiTypeConfig(
+    raw.typeConfig,
+    existingAi,
+    modelType,
+    addTypeError
+  );
+  const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
 
   const baseResult = normalizeAiBaseUrl(raw.baseUrl ?? existingAi?.baseUrl ?? '');
   if (baseResult.error) {
@@ -593,7 +911,9 @@ export function normalizeAiModelConfig(
   const pricingResult = normalizeAiPricing(raw, existingAi, { validate: validatePricing });
   errors.push(...pricingResult.errors);
   warnings.push(...pricingResult.warnings);
-  const errorDetails = [...(pricingResult.errorDetails || [])];
+  errorDetails.push(...(pricingResult.errorDetails || []));
+  // 类型/能力/端点/typeConfig/limits 的错误统一并回 errors，保持原有顺序。
+  errors.push(...typeErrors);
   const existingHasKey = Boolean(existingAi?.hasKey);
   const clearKey = Boolean(raw.clearKey);
   const submittedKey = String(raw.apiKey ?? '').trim();
@@ -668,6 +988,10 @@ export function normalizeAiModelConfig(
       endpoints,
       baseUrl: baseResult.value || '',
       model,
+      modelType,
+      capabilities,
+      typeConfig,
+      limits,
       auth,
       thinkingPolicy,
       allowPrivate,
