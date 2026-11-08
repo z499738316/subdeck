@@ -4064,6 +4064,48 @@ html.ai-open body {
   padding: 6vh 18px;
 }
 
+/*
+ * AI 助手页 721–900px 头部：与统计日志页同型的断点盲区。
+ * 全局 @media (max-width:900px) 把 .page-actions 设为 width:100%、按钮设为
+ * flex:1 1 auto，而纵向头部只在 ≤720px 生效；该区间头部仍是横排，操作区被
+ * 撑成整行后把 .page-title 压到中文 min-content（标题与说明逐字竖排），
+ * 头部横向溢出并挤压聊天工作区。这里只在本页作用域内复位：标题保底 320px
+ * 且结构上单行，按钮组按自然宽度右对齐，空间不足时按钮组整体换行。
+ * 选择器统一带 .ai-page-head 前缀，避免与后置的全局 .page-actions 同权重。
+ * 媒体条件带 screen 前缀，与 .ai-model-page 同型规则一致，也不与日志页
+ * 的 721–900 覆盖块混在同一个 @media 标记里。
+ */
+@media screen and (min-width: 721px) and (max-width: 900px) {
+  .ai-page-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .ai-page-head .page-title {
+    flex: 1 1 360px;
+    min-width: 320px;
+  }
+
+  /* 结构上杜绝中文标题被挤成单字竖排。 */
+  .ai-page-head .page-title h1 {
+    white-space: nowrap;
+  }
+
+  .ai-page-head .ai-page-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    width: auto;
+    margin-left: auto;
+  }
+
+  /* 按钮保持自然宽度，不拉伸、不均分整行。 */
+  .ai-page-head .ai-page-actions .btn {
+    flex: 0 0 auto;
+    width: auto;
+  }
+}
+
 /* ============================================================
    差异视图
    ============================================================ */
