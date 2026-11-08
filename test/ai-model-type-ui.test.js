@@ -190,14 +190,14 @@ test('网关信息：场景 pill、按场景入口与 $SUBDECK_KEY 占位', () =
   expectIncludes(appJs, 'OpenAI curl 测试');
 });
 
-test('非对话类型连接测试：P0 只提示暂不支持，不发对话探测', () => {
-  expectIncludes(appJs, '该类型暂不支持连接测试');
+test('连接测试：视频提示暂不支持，其他类型走类型化探测', () => {
   expectIncludes(appJs, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证。');
-  const guard = appJs.indexOf("if (modelType !== 'chat') {\n      testResult.className = 'ai-test-result';");
+  assert.ok(!appJs.includes('该类型暂不支持连接测试'), 'P1 不应再拦截全部非对话类型');
+  const guard = appJs.indexOf("if (modelType === 'video') {\n      testResult.className = 'ai-test-result';");
   const probe = appJs.indexOf('api.testAiModel({ resourceId: resource.id, ai: collectAi() })');
-  assert.ok(guard > -1, '缺少非对话类型测试守卫');
-  assert.ok(probe > -1, '缺少对话类型探测调用');
-  assert.ok(guard < probe, '非对话守卫必须在调用探测之前');
+  assert.ok(guard > -1, '缺少视频类型测试守卫');
+  assert.ok(probe > -1, '缺少类型化探测调用');
+  assert.ok(guard < probe, '视频守卫必须在调用探测之前');
 });
 
 test('类型相关 CSS 使用变量、具备 2 列/滚动断点，不硬编码 mockup 色', () => {

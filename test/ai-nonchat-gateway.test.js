@@ -1,0 +1,431 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-nonchat-'));
+process.env.DATA_DIR = dataDir;
+
+const {
+  AiUpstreamError,
+  handleEmbeddingsRequest,
+  handleImageGenerationRequest,
+  handleModerationRequest,
+  handleRerankRequest,
+  resetAiGatewayState,
+  resolveNonChatCandidates,
+  signVideoId,
+  decodeVideoId,
+  verifyVideoId,
+} = await import('../src/ai-gateway.js');
+const { db, insertResource } = await import('../src/db.js');
+const { encryptSecret } = await import('../src/crypto.js');
+const { HttpError } = await import('../src/errors.js');
+
+const originalFetch = globalThis.fetch;
+test.after(() => {
+  globalThis.fetch = originalFetch;
+  try {
+    db.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+test.beforeEach(() => {
+  resetAiGatewayState();
+  globalThis.fetch = originalFetch;
+});
+
+let counter = 0;
+function addResource({ modelType, model, endpoints, key = 'test-upstream-key', auth = 'auto' }) {
+  counter += 1;
+  return insertResource({
+    slug: `nonchat-${counter}`,
+    name: `非对话 ${counter}`,
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    accessToken: '',
+    enabled: true,
+    aiKeyCipher: key ? encryptSecret(key) : '',
+    ai: {
+      protocol: 'openai',
+      modelType,
+      endpoints,
+      baseUrl: 'https://1.1.1.1',
+      model,
+      auth: auth === 'none' ? 'none' : 'auto',
+      allowPrivate: false,
+      capabilities: ['text'],
+      typeConfig: {},
+      limits: {},
+    },
+  });
+}
+
+function aggregate(resources, config = {}) {
+  return {
+    id: 900 + counter,
+    name: '非对话聚合',
+    slug: 'nonchat-gw',
+    kind: 'ai',
+    enabled: true,
+    config: {
+      modelIds: resources.map((item) => item.id),
+      strategy: 'normal',
+      failover: true,
+      ...config,
+    },
+  };
+}
+
+function fakeRes() {
+  return {
+    status: 0,
+    headers: null,
+    chunks: [],
+    writeHead(status, headers) {
+      this.status = status;
+      this.headers = headers;
+    },
+    end(chunk = '') {
+      if (chunk) this.chunks.push(Buffer.from(chunk));
+      this.ended = true;
+    },
+    write(chunk) {
+      this.chunks.push(Buffer.from(chunk));
+      return true;
+    },
+    on() {},
+    once() {},
+    destroy() {},
+    writableEnded: false,
+  };
+}
+
+function resText(res) {
+  return Buffer.concat(res.chunks).toString('utf8');
+}
+
+function jsonResponse(value, status = 200) {
+  const text = JSON.stringify(value);
+  return new Response(text, {
+    status,
+    headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) },
+  });
+}
+
+function stubFetch(handler) {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return handler({ url: String(url), init });
+  };
+  return calls;
+}
+
+const embeddings = (resource) => [
+  { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+];
+
+test('embeddings：请求体与响应原样直通，Bearer Key 到达上游，prompt_tokens 入账', async () => {
+  const resource = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  const agg = aggregate([resource]);
+  const usage = [];
+  const calls = stubFetch(() =>
+    jsonResponse({
+      object: 'list',
+      data: [{ object: 'embedding', index: 0, embedding: [0.25, -1.5] }],
+      model: 'bge-m3',
+      usage: { prompt_tokens: 3, total_tokens: 3 },
+    })
+  );
+  const res = fakeRes();
+  await handleEmbeddingsRequest({
+    res,
+    aggregate: agg,
+    body: { model: 'bge-m3', input: ['甲', '乙'] },
+    clientHeaders: {},
+    signal: undefined,
+    onUsage: (value) => usage.push(value),
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://1.1.1.1/v1/embeddings');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer test-upstream-key');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    model: 'bge-m3',
+    input: ['甲', '乙'],
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(resText(res)), {
+    object: 'list',
+    data: [{ object: 'embedding', index: 0, embedding: [0.25, -1.5] }],
+    model: 'bge-m3',
+    usage: { prompt_tokens: 3, total_tokens: 3 },
+  });
+  assert.equal(usage[0].inputTokens, 3);
+});
+
+test('rerank：上游只返回 results 时不因缺 model/object 报错，tokens 入账', async () => {
+  const resource = addResource({
+    modelType: 'rerank',
+    model: 'bge-reranker-v2-m3',
+    endpoints: [{ type: 'jina-rerank', path: '/v1/rerank', method: 'POST' }],
+  });
+  const agg = aggregate([resource]);
+  const usage = [];
+  const calls = stubFetch(() =>
+    jsonResponse({
+      results: [
+        { index: 0, relevance_score: 0.9 },
+        { index: 1, relevance_score: 0.1 },
+      ],
+      usage: { prompt_tokens: 12 },
+    })
+  );
+  const res = fakeRes();
+  await handleRerankRequest({
+    res,
+    aggregate: agg,
+    body: { model: 'bge-reranker-v2-m3', query: '甲', documents: ['甲', '乙'] },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.deepEqual(JSON.parse(calls[0].init.body).documents, ['甲', '乙']);
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(resText(res)).results.length, 2);
+  assert.equal(usage[0].inputTokens, 12);
+});
+
+test('image：张数优先响应 data.length，缺失时回退请求 n', async () => {
+  const resource = addResource({
+    modelType: 'image',
+    model: 'flux',
+    endpoints: [{ type: 'image-generation', path: '/v1/images/generations', method: 'POST' }],
+  });
+  const agg = aggregate([resource]);
+  const usage = [];
+  stubFetch(() => jsonResponse({ created: 1, data: [{ url: 'https://img/1' }] }));
+  const res = fakeRes();
+  await handleImageGenerationRequest({
+    res,
+    aggregate: agg,
+    body: { model: 'flux', prompt: '猫', n: 2 },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(usage[0].detail.units.images, 1);
+  assert.equal(usage[0].record, false);
+
+  stubFetch(() => jsonResponse({ created: 1, data: [{ url: 'a' }, { url: 'b' }] }));
+  const res2 = fakeRes();
+  await handleImageGenerationRequest({
+    res: res2,
+    aggregate: agg,
+    body: { model: 'flux', prompt: '猫', n: 2 },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(usage[1].detail.units.images, 2);
+});
+
+test('moderation：有 usage 记 token，无 usage 记 1 次并标估算', async () => {
+  const resource = addResource({
+    modelType: 'moderation',
+    model: 'omni-moderation',
+    endpoints: [{ type: 'moderation', path: '/v1/moderations', method: 'POST' }],
+  });
+  const agg = aggregate([resource]);
+  const usage = [];
+  stubFetch(() => jsonResponse({ results: [{ flagged: false }], usage: { prompt_tokens: 7 } }));
+  await handleModerationRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    body: { model: 'omni-moderation', input: 'hello' },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(usage[0].inputTokens, 7);
+
+  stubFetch(() => jsonResponse({ results: [{ flagged: false }] }));
+  await handleModerationRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    body: { model: 'omni-moderation', input: 'hello' },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(usage[1].detail.units.requests, 1);
+  assert.equal(usage[1].detail.usage_estimated, true);
+  assert.equal(usage[1].record, false);
+});
+
+test('模型解析：normal 缺 model 400、类型不匹配 400、不在聚合 404', () => {
+  const chat = addResource({
+    modelType: 'chat',
+    model: 'chat-model',
+    endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  });
+  const embedding = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  const agg = aggregate([chat, embedding]);
+  const args = {
+    modelTypes: ['embedding'],
+    endpointType: 'embeddings',
+    entryLabel: '向量',
+  };
+
+  assert.throws(
+    () => resolveNonChatCandidates(agg, { ...args, model: '' }),
+    (err) => err instanceof HttpError && err.status === 400
+  );
+  assert.throws(
+    () => resolveNonChatCandidates(agg, { ...args, model: 'chat-model' }),
+    (err) => err instanceof HttpError && err.status === 400 && /不是向量模型/.test(err.message)
+  );
+  assert.throws(
+    () => resolveNonChatCandidates(agg, { ...args, model: 'not-in-pool' }),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+  const list = resolveNonChatCandidates(agg, { ...args, model: 'bge-m3' });
+  assert.deepEqual(list.map((item) => item.id), [embedding.id]);
+});
+
+test('模型解析：first/weighted 忽略 model，无兼容模型 404', () => {
+  const embedding = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  const chat = addResource({
+    modelType: 'chat',
+    model: 'chat-model',
+    endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  });
+  const first = aggregate([embedding], { strategy: 'first' });
+  const list = resolveNonChatCandidates(first, {
+    model: '任意值',
+    modelTypes: ['embedding'],
+    endpointType: 'embeddings',
+    entryLabel: '向量',
+  });
+  assert.deepEqual(list.map((item) => item.id), [embedding.id]);
+
+  const noCompatible = aggregate([chat], { strategy: 'first' });
+  assert.throws(
+    () =>
+      resolveNonChatCandidates(noCompatible, {
+        model: '',
+        modelTypes: ['embedding'],
+        endpointType: 'embeddings',
+        entryLabel: '向量',
+      }),
+    (err) => err instanceof HttpError && err.status === 404 && /未配置向量模型/.test(err.message)
+  );
+});
+
+test('上游错误：保留 4xx 状态码与脱敏错误体，5xx 统一 502', async () => {
+  const resource = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  const agg = aggregate([resource]);
+
+  stubFetch(() =>
+    new Response(JSON.stringify({ error: { message: 'bad input test-upstream-key' } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  await assert.rejects(
+    handleEmbeddingsRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'bge-m3', input: 'x' },
+      clientHeaders: {},
+    }),
+    (err) => {
+      assert.ok(err instanceof AiUpstreamError);
+      assert.equal(err.status, 404);
+      assert.equal(err.upstreamStatus, 404);
+      assert.ok(!err.detail.includes('test-upstream-key'));
+      return true;
+    }
+  );
+
+  stubFetch(() =>
+    new Response(JSON.stringify({ error: { message: 'boom' } }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  await assert.rejects(
+    handleEmbeddingsRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'bge-m3', input: 'x' },
+      clientHeaders: {},
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 502 && err.upstreamStatus === 500
+  );
+
+  stubFetch(() =>
+    new Response(JSON.stringify({ error: { message: 'rate' } }), {
+      status: 429,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  await assert.rejects(
+    handleEmbeddingsRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'bge-m3', input: 'x' },
+      clientHeaders: {},
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 429
+  );
+});
+
+test('视频签名 ID：可解码、篡改与跨聚合/停用/旧前缀均无效', () => {
+  const video = addResource({
+    modelType: 'video',
+    model: 'sora',
+    endpoints: [{ type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+  });
+  const agg = aggregate([video], { scene: 'video' });
+  const token = signVideoId(video.id, 'upstream-video-1', 1_700_000_000_000);
+  assert.match(token, /^sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/);
+  const decoded = decodeVideoId(token);
+  assert.deepEqual(Object.keys(decoded).sort(), ['r', 't', 'u']);
+  assert.equal(decoded.r, video.id);
+  assert.equal(decoded.u, 'upstream-video-1');
+
+  const [prefix, payload, sig] = token.split('.');
+  const tamperedPayload = `${payload.slice(0, -1)}${payload.endsWith('A') ? 'B' : 'A'}`;
+  assert.equal(decodeVideoId(`${prefix}.${tamperedPayload}.${sig}`), null);
+  const tamperedSig = `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
+  assert.equal(decodeVideoId(`${prefix}.${payload}.${tamperedSig}`), null);
+  assert.equal(decodeVideoId(''), null);
+  assert.equal(decodeVideoId('sdv1-1-2'), null);
+  assert.equal(decodeVideoId('sdv1'), null);
+
+  assert.ok(verifyVideoId(token, agg));
+  assert.equal(verifyVideoId(token, { ...agg, config: { ...agg.config, modelIds: [] } }), null);
+
+  db.prepare('UPDATE resources SET enabled = 0 WHERE id = ?').run(video.id);
+  assert.equal(verifyVideoId(token, agg), null);
+});

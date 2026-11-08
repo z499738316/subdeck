@@ -7354,17 +7354,13 @@ async function renderAiModelEditor(page, initialResource) {
     clearError();
     testResult.hidden = true;
     /*
-     * 非对话类型不发对话探测（Q1 / D-01：类型化连接测试在 P1 实现）。
-     * 直接给出可读提示，避免把 /v1/embeddings 等端点按 chat 探测后误报失败。
+     * 视频类型没有稳定的同步探测接口：直接给出可读提示，不发请求。
+     * 其他非对话类型由 P1 类型化连接测试处理（embedding/rerank/tts/asr/image/moderation）。
      */
-    if (modelType !== 'chat') {
+    if (modelType === 'video') {
       testResult.className = 'ai-test-result';
       testResult.hidden = false;
-      testResult.innerHTML = `<span>${
-        modelType === 'video'
-          ? '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证。'
-          : '该类型暂不支持连接测试'
-      }</span>`;
+      testResult.innerHTML = `<span>视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证。</span>`;
       return;
     }
     const message = validate();

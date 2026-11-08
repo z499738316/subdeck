@@ -12,12 +12,16 @@ export async function startFakeServer(handler) {
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const body = Buffer.concat(chunks).toString('utf8');
+    const rawBody = Buffer.concat(chunks);
+    const body = rawBody.toString('utf8');
     const entry = {
       method: req.method,
       url: req.url,
       headers: { ...req.headers },
+      rawHeaders: req.rawHeaders,
       body,
+      // 二进制 / multipart 断言必须用原始字节，UTF-8 字符串会破坏音频与文件内容。
+      rawBody,
     };
     requests.push(entry);
     try {

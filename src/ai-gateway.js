@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   aiEndpointInfo,
   aiEndpointSemantic,
@@ -29,7 +29,7 @@ import {
   aiSceneAcceptsModelType,
   aiSceneInfo,
 } from './ai-protocol.js';
-import { decryptSecret } from './crypto.js';
+import { decryptSecret, getSecretKey } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
 import { HttpError } from './errors.js';
 import { readAiThinkingMode, readAiThinkingMinMaxTokens, readAiThinkingOverride } from './settings.js';
@@ -55,6 +55,31 @@ const COUNT_TOKENS_NEGATIVE_TTL_MS = 10 * 60_000;
 // 错误响应体只用于脱敏后的管理端排障，读取超时不应拖住故障转移。
 const ERROR_BODY_TIMEOUT_MS = 5_000;
 const GATEWAY_USER_AGENT = 'Sub-Deck-AI-Gateway';
+
+/* ------------------------------------------------------------------ */
+/* 非对话网关常量                                                       */
+/* ------------------------------------------------------------------ */
+
+/** 非对话入口按类型区分上游超时（毫秒）。 */
+const NONCHAT_TIMEOUTS = {
+  embeddings: 60_000,
+  rerank: 60_000,
+  moderation: 60_000,
+  tts: 120_000,
+  asr: 300_000,
+  image: 300_000,
+  video: 600_000,
+};
+const VIDEO_QUERY_TIMEOUT_MS = 120_000;
+/** 视频内容下载单次上限（512MB），与 JSON 入口的 32MB 上限分开。 */
+export const MAX_VIDEO_CONTENT_BYTES = 512 * 1024 * 1024;
+/** ASR multipart 请求体上限（25MB）。 */
+export const MAX_ASR_BODY_BYTES = 25 * 1024 * 1024;
+const VIDEO_ID_PREFIX = 'sdv1';
+const VIDEO_ID_SIGNING_LABEL = 'subdeck:video-id:v1';
+const VIDEO_ID_SIGNATURE_BYTES = 16;
+const VIDEO_ID_MAX_PAYLOAD_BYTES = 4096;
+const VIDEO_ID_MAX_UPSTREAM_LENGTH = 512;
 
 const cooldowns = new Map();
 const countTokensUnsupportedUntil = new Map();
@@ -1111,6 +1136,154 @@ export async function fetchAiUpstream({
 }
 
 /**
+ * 非对话上游统一使用 OpenAI 风格 Bearer 鉴权；auth=none 时不发送任何鉴权头。
+ * 与 requestHeaders 分开，避免影响既有对话链路（accept / content-type 语义不同）。
+ */
+function rawRequestHeaders(ai, apiKey, {
+  contentType = '',
+  accept = 'application/json',
+} = {}) {
+  const headers = {
+    accept,
+    'user-agent': GATEWAY_USER_AGENT,
+  };
+  if (apiKey && normalizeAiAuthMode(ai?.auth) !== 'none') {
+    headers.authorization = `Bearer ${apiKey}`;
+  }
+  if (contentType) headers['content-type'] = contentType;
+  return headers;
+}
+
+/**
+ * 非对话入口保留上游 4xx 状态码，5xx 统一 502；超时类状态转 504。
+ * 与对话链路的 mapUpstreamFailure 分开，满足 v3「保留上游状态码和错误体」。
+ */
+function nonChatUpstreamStatus(status) {
+  const code = Number(status) || 0;
+  if (code === 408 || code === 504) return 504;
+  if (code >= 400 && code < 500) return code;
+  return 502;
+}
+
+function nonChatRetryable(status) {
+  const code = Number(status) || 0;
+  return (
+    code === 401 ||
+    code === 403 ||
+    code === 408 ||
+    code === 429 ||
+    code === 504 ||
+    code >= 500
+  );
+}
+
+/**
+ * 非对话上游转发：支持原始字节与 multipart，不序列化 JSON。
+ * 与 fetchAiUpstream 共用 SSRF / 禁止重定向 / 脱敏策略；不改动对话链路。
+ */
+export async function fetchAiUpstreamRaw({
+  ai,
+  apiKey,
+  body = null,
+  contentType = '',
+  clientHeaders = {},
+  signal,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
+  endpointPath = '',
+  method = 'POST',
+  maxResponseBytes = MAX_UPSTREAM_BYTES,
+  accept = 'application/json',
+}) {
+  void clientHeaders;
+  const url = endpointPath
+    ? buildAiEndpointUrl(ai.baseUrl, endpointPath)
+    : buildAiEndpoint(ai.baseUrl, ai.protocol, 'messages');
+  const redactValues = upstreamRedactValues(ai, url);
+  await assertSafeUrl(url, { allowPrivate: Boolean(ai.allowPrivate) });
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1000, Number(timeoutMs) || UPSTREAM_TIMEOUT_MS));
+  if (typeof timer.unref === 'function') timer.unref();
+
+  const signals = [controller.signal];
+  if (signal) signals.push(signal);
+  const combined = signals.length > 1 && typeof AbortSignal.any === 'function'
+    ? AbortSignal.any(signals)
+    : controller.signal;
+
+  const httpMethod = String(method || 'POST').toUpperCase();
+  const hasBody = body != null && httpMethod !== 'GET' && httpMethod !== 'HEAD';
+  const headers = rawRequestHeaders(ai, apiKey, {
+    contentType: hasBody ? contentType || 'application/octet-stream' : '',
+    accept,
+  });
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method: httpMethod,
+      headers,
+      body: hasBody ? body : undefined,
+      redirect: 'manual',
+      signal: combined,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (timedOut) {
+      throw new AiUpstreamError('上游接口响应超时', {
+        status: 504,
+        retryable: true,
+      });
+    }
+    throw new AiUpstreamError('无法连接上游接口，请检查地址与网络', {
+      status: 502,
+      retryable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (response.status >= 300 && response.status < 400) {
+    await readLimitedText(response, 1024, { timeoutMs: ERROR_BODY_TIMEOUT_MS }).catch(() => '');
+    throw new AiUpstreamError('上游返回重定向，请直接填写最终接口地址', {
+      status: 502,
+      upstreamStatus: response.status,
+      retryable: true,
+    });
+  }
+
+  if (!response.ok) {
+    const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
+      timeoutMs: ERROR_BODY_TIMEOUT_MS,
+    }).catch(() => '');
+    const detail = sanitizeUpstreamError(text, apiKey ? [apiKey] : [], redactValues);
+    throw new AiUpstreamError(`AI 上游返回错误（HTTP ${response.status}）`, {
+      status: nonChatUpstreamStatus(response.status),
+      upstreamStatus: response.status,
+      retryable: nonChatRetryable(response.status),
+      detail,
+    });
+  }
+
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > maxResponseBytes) {
+    await response.body?.cancel().catch(() => {});
+    const limitMb = Math.round(maxResponseBytes / (1024 * 1024));
+    throw new AiUpstreamError(`上游响应超过 ${limitMb} MB 限制`, {
+      status: 502,
+      upstreamStatus: response.status,
+      retryable: true,
+    });
+  }
+
+  return response;
+}
+
+/**
  * 判断上游 400 是否由网关补的 thinking.disabled 引起。
  * Claude 5.x（Fable 5.1 / Opus 5.5 / Sonnet 5.5 等）会拒绝 disabled，
  * 此时去掉网关补的字段重试一次，避免默认兼容策略把正常请求变成 400。
@@ -1363,6 +1536,302 @@ export async function requestWithFailover(aggregate, {
 }
 
 /* ------------------------------------------------------------------ */
+/* 非对话网关：模型解析与故障转移                                        */
+/* ------------------------------------------------------------------ */
+
+function resourceModelType(resource) {
+  const ai = resource?.ai || {};
+  return ai.modelType ? normalizeAiModelType(ai.modelType) : inferAiModelType(ai);
+}
+
+const NONCHAT_ENTRIES = {
+  embeddings: { modelTypes: ['embedding'], endpointType: 'embeddings', label: '向量' },
+  rerank: { modelTypes: ['rerank'], endpointType: 'jina-rerank', label: '重排' },
+  tts: { modelTypes: ['tts'], endpointType: 'audio-speech', label: 'TTS' },
+  asr: { modelTypes: ['asr'], endpointType: 'audio-transcription', label: 'ASR' },
+  image: { modelTypes: ['image'], endpointType: 'image-generation', label: '图像' },
+  video: { modelTypes: ['video'], endpointType: 'openai-video', label: '视频' },
+  moderation: { modelTypes: ['moderation'], endpointType: 'moderation', label: '审核' },
+};
+
+function nonChatTypeLabel(entry) {
+  return entry.modelTypes
+    .map((type) => aiModelTypeInfo(type)?.short || type)
+    .join('/');
+}
+
+/**
+ * 非对话模型解析：normal 严格按客户端 model 匹配；first / weighted 忽略 model，
+ * 只在聚合 modelIds 内按类型与端点兼容性选择。停用、无 Key、冷却语义与对话一致。
+ */
+export function resolveNonChatCandidates(aggregate, {
+  model,
+  modelTypes,
+  endpointType,
+  entryLabel = '该入口',
+} = {}) {
+  const entry = { modelTypes, endpointType, label: entryLabel };
+  const pool = orderByModelIds(aggregate, enabledAiResources(aggregate));
+  const typeMatches = (resource) => modelTypes.includes(resourceModelType(resource));
+  const endpointMatches = (resource) =>
+    Boolean(findAiEndpoint(resource.ai, endpointType));
+  const compatible = pool.filter(
+    (resource) => resource.enabled && typeMatches(resource) && endpointMatches(resource)
+  );
+  if (!compatible.length) {
+    throw new HttpError(404, `该聚合未配置${entryLabel}模型`);
+  }
+
+  if (isNormalStrategy(aggregate)) {
+    const requested = normalizeClientModel(model);
+    if (!requested) {
+      throw new HttpError(400, 'model 必须是非空字符串', { error: { param: 'model' } });
+    }
+    const named = pool.filter(
+      (resource) => String(resource?.ai?.model || '').trim() === requested
+    );
+    if (!named.length) {
+      throw new HttpError(
+        404,
+        `模型「${clientModelLabel(requested)}」不在该聚合的模型池中`,
+        { error: { code: 'model_not_found' } }
+      );
+    }
+    const typed = named.filter(typeMatches);
+    if (!typed.length) {
+      throw new HttpError(
+        400,
+        `模型「${clientModelLabel(requested)}」不是${entryLabel}模型，该入口只接受 ${nonChatTypeLabel(entry)} 类型`
+      );
+    }
+    const endpointReady = typed.filter(endpointMatches);
+    if (!endpointReady.length) {
+      throw new HttpError(
+        400,
+        `模型「${clientModelLabel(requested)}」未配置${entryLabel}端点（${endpointType}）`
+      );
+    }
+    const eligible = endpointReady.filter(
+      (resource) => resource.enabled && isAiResourceReady(resource)
+    );
+    if (!eligible.length) {
+      throw new HttpError(503, `模型「${clientModelLabel(requested)}」当前没有可用上游`);
+    }
+    const now = Date.now();
+    return [
+      ...eligible.filter((resource) => (cooldowns.get(resource.id) || 0) <= now),
+      ...eligible.filter((resource) => (cooldowns.get(resource.id) || 0) > now),
+    ];
+  }
+
+  const ready = compatible.filter(isAiResourceReady);
+  if (!ready.length) {
+    throw new HttpError(503, '所选 AI 模型均未配置 API Key');
+  }
+  if (aggregate?.config?.strategy === 'first') return ready;
+  const now = Date.now();
+  return [
+    ...weightedOrder(
+      ready.filter((resource) => (cooldowns.get(resource.id) || 0) <= now),
+      aggregate
+    ),
+    ...weightedOrder(
+      ready.filter((resource) => (cooldowns.get(resource.id) || 0) > now),
+      aggregate
+    ),
+  ];
+}
+
+function resourceKeyEntries(resource) {
+  const ai = resource.ai;
+  const useMultiKey =
+    normalizeAiAuthMode(ai?.auth) !== 'none' && hasEnabledExtraKeys(resource.id);
+  if (!useMultiKey) {
+    return {
+      useMultiKey: false,
+      keyEntries: [{ id: 'default', key: resourceKey(resource), isDefault: true }],
+    };
+  }
+  const keyEntries = selectUpstreamKeys(resource);
+  if (!keyEntries.length) {
+    throw new AiUpstreamError(
+      `AI 模型「${resource.name}」的所有上游密钥均在冷却中`,
+      { status: 503, retryable: true }
+    );
+  }
+  return { useMultiKey: true, keyEntries };
+}
+
+/**
+ * 非对话请求的故障转移：复用聚合/模型预算、多 Key、冷却与 failover 语义；
+ * 请求体按 JSON 或原始字节转发，不经过 JSON.stringify。
+ */
+export async function requestNonChatWithFailover(aggregate, {
+  model,
+  modelTypes,
+  endpointType,
+  entryLabel,
+  body = null,
+  rawBody = null,
+  contentType = '',
+  method = 'POST',
+  endpointPath = '',
+  signal,
+  clientHeaders = {},
+  timeoutMs,
+  onUpstream,
+  validateResource,
+  fixedResource = null,
+  checkBudget = true,
+} = {}) {
+  let budgetBlock = null;
+  if (checkBudget) {
+    const aggregateBlock = checkBudgetScope({
+      scopeType: 'aggregate',
+      scopeId: aggregate?.id || 0,
+      name: aggregate?.name || '',
+      budget: aggregate?.config?.budget,
+    });
+    if (aggregateBlock) throw budgetHttpError(aggregateBlock);
+  }
+
+  let list = fixedResource
+    ? [fixedResource]
+    : resolveNonChatCandidates(aggregate, {
+        model,
+        modelTypes,
+        endpointType,
+        entryLabel,
+      });
+  if (!fixedResource && aggregate?.config?.failover === false) {
+    list = list.slice(0, 1);
+  }
+
+  let lastError = null;
+  let attemptedUpstream = false;
+  for (const resource of list) {
+    if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+    const ai = resource.ai;
+    const endpoint = findAiEndpoint(ai, endpointType);
+    if (!endpoint) continue;
+
+    if (checkBudget) {
+      const modelBlock = checkBudgetScope({
+        scopeType: 'model',
+        scopeId: resource.id,
+        name: resource.name,
+        budget: ai.budget,
+      });
+      if (modelBlock) {
+        budgetBlock = budgetBlock || modelBlock;
+        continue;
+      }
+    }
+
+    if (typeof validateResource === 'function') {
+      validateResource(resource);
+    }
+
+    let keyInfo;
+    try {
+      keyInfo = resourceKeyEntries(resource);
+    } catch (err) {
+      lastError = err;
+      continue;
+    }
+
+    let modelFailed = false;
+    let stopAll = false;
+    for (const keyEntry of keyInfo.keyEntries) {
+      const apiKey = keyEntry.key;
+      const upstreamBody = rawBody != null
+        ? rawBody
+        : body && typeof body === 'object'
+          ? JSON.stringify({ ...body, model: ai.model })
+          : body;
+      attemptedUpstream = true;
+      try {
+        const response = await fetchAiUpstreamRaw({
+          ai,
+          apiKey,
+          body: upstreamBody,
+          contentType: rawBody != null ? contentType : 'application/json',
+          clientHeaders,
+          signal,
+          timeoutMs: timeoutMs || UPSTREAM_TIMEOUT_MS,
+          maxResponseBytes: MAX_UPSTREAM_BYTES,
+          endpointPath: endpointPath || endpoint.path,
+          method: method || endpoint.method || 'POST',
+        });
+        clearCooldown(resource.id);
+        if (keyInfo.useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
+        if (typeof onUpstream === 'function') {
+          try {
+            onUpstream({
+              resource,
+              model: ai.model,
+              protocol: 'openai',
+              endpointType: endpoint.type,
+            });
+          } catch {
+            /* 访问日志失败不能影响网关响应 */
+          }
+        }
+        return { response, resource, apiKey, endpoint, upstreamBody };
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        modelFailed = true;
+        if (err instanceof HttpError) {
+          lastError = new AiUpstreamError(
+            sanitizeUpstreamError(err.message, [], upstreamRedactValues(ai)),
+            { status: 502, retryable: true }
+          );
+          break;
+        }
+        if (err instanceof AiUpstreamError) {
+          lastError = err;
+          if (err.retryable === false) {
+            stopAll = true;
+            break;
+          }
+          if (keyInfo.useMultiKey) {
+            markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
+          }
+          continue;
+        }
+        lastError = err;
+        if (keyInfo.useMultiKey) markUpstreamKeyFailure(resource.id, keyEntry, 0);
+      }
+    }
+    if (stopAll) break;
+    if (modelFailed) {
+      const status = lastError instanceof AiUpstreamError ? lastError.upstreamStatus : 0;
+      markCooldown(resource.id, status);
+    }
+  }
+
+  if (budgetBlock && !(lastError instanceof AiUpstreamError)) {
+    throw budgetHttpError(budgetBlock);
+  }
+  if (lastError instanceof AiUpstreamError) {
+    const message = list.length > 1 && lastError.retryable !== false
+      ? `所有 AI 模型上游均失败：${lastError.message}`
+      : lastError.message;
+    throw new AiUpstreamError(message, {
+      status: lastError.status,
+      upstreamStatus: lastError.upstreamStatus,
+      retryable: lastError.retryable,
+      detail: lastError.detail,
+    });
+  }
+  if (!attemptedUpstream) {
+    throw new HttpError(404, `该聚合未配置${entryLabel}模型`);
+  }
+  if (budgetBlock) throw budgetHttpError(budgetBlock);
+  throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP 响应                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -1439,6 +1908,7 @@ export function openAiErrorType(status) {
     case 404:
     case 405:
     case 413:
+    case 415:
     case 422:
       return 'invalid_request_error';
     case 401:
@@ -1476,7 +1946,7 @@ export function sendOpenAiError(res, status, message, headers = {}, errorExtra =
     }
     return;
   }
-  const code = [400, 401, 403, 404, 405, 413, 422, 429, 500, 502, 503, 504, 529].includes(
+  const code = [400, 401, 403, 404, 405, 413, 415, 422, 429, 500, 502, 503, 504, 529].includes(
     Number(status)
   )
     ? Number(status)
@@ -2923,6 +3393,711 @@ export function sendGatewayInfo(res, aggregate) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 非对话网关：响应透传、计费辅助与 handler                              */
+/* ------------------------------------------------------------------ */
+
+function sendJsonText(res, status, text, contentType = 'application/json; charset=utf-8') {
+  res.writeHead(status, {
+    'content-type': contentType || 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(text);
+}
+
+function parseJsonObject(text) {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 非对话用量只记录非敏感指标；P1 阶段非 token 类型不写计数行。 */
+function reportNonChatUsage({
+  onUsage,
+  requestType,
+  resource,
+  model,
+  payload,
+  units = null,
+  estimated = false,
+  costUnknown = false,
+  record = true,
+}) {
+  if (typeof onUsage !== 'function') return;
+  const upstreamUsage = payload?.usage;
+  const inputTokens = Math.max(
+    0,
+    Number(upstreamUsage?.prompt_tokens ?? upstreamUsage?.input_tokens) || 0
+  );
+  const detail = { request_type: requestType };
+  if (units && typeof units === 'object') detail.units = units;
+  if (estimated) detail.usage_estimated = true;
+  if (costUnknown) detail.cost_unknown = true;
+  try {
+    onUsage({
+      model,
+      upstreamModel: typeof payload?.model === 'string'
+        ? payload.model.slice(0, 120)
+        : String(resource?.ai?.model || '').slice(0, 120),
+      inputTokens,
+      outputTokens: 0,
+      isStream: false,
+      firstByteMs: 0,
+      detail,
+      record,
+    });
+  } catch {
+    /* 访问日志失败不能影响网关响应 */
+  }
+}
+
+function upstreamJsonContentType(response) {
+  return String(response.headers.get('content-type') || 'application/json; charset=utf-8');
+}
+
+/** 把上游二进制响应流式转发；沿用 32MB（TTS）或 512MB（视频内容）上限。 */
+async function streamUpstreamBinary(response, res, {
+  maxBytes,
+  fallbackContentType = 'application/octet-stream',
+} = {}) {
+  const headers = { 'cache-control': 'no-store' };
+  const contentType = response.headers.get('content-type');
+  headers['content-type'] = contentType || fallbackContentType;
+  const contentLength = response.headers.get('content-length');
+  if (contentLength) headers['content-length'] = contentLength;
+  res.writeHead(response.status || 200, headers);
+
+  let total = 0;
+  const cancel = () => {
+    try {
+      response.body?.cancel?.().catch(() => {});
+    } catch {
+      /* 已结束 */
+    }
+  };
+  res.once('close', cancel);
+  try {
+    for await (const chunk of response.body) {
+      const buffer = Buffer.from(chunk);
+      total += buffer.length;
+      if (total > maxBytes) {
+        cancel();
+        res.destroy();
+        return;
+      }
+      if (!res.write(buffer)) {
+        await new Promise((resolve) => res.once('drain', resolve));
+      }
+    }
+    res.end();
+  } catch {
+    cancel();
+    if (!res.writableEnded) res.destroy();
+  }
+}
+
+async function readJsonUpstream(response) {
+  const text = await readResponseText(response);
+  return { text, payload: parseJsonObject(text) };
+}
+
+export async function handleEmbeddingsRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.embeddings.modelTypes,
+    endpointType: NONCHAT_ENTRIES.embeddings.endpointType,
+    entryLabel: NONCHAT_ENTRIES.embeddings.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.embeddings,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'embeddings',
+    resource,
+    model: body?.model,
+    payload,
+  });
+  sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+export async function handleRerankRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.rerank.modelTypes,
+    endpointType: NONCHAT_ENTRIES.rerank.endpointType,
+    entryLabel: NONCHAT_ENTRIES.rerank.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.rerank,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'rerank',
+    resource,
+    model: body?.model,
+    payload,
+  });
+  sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+function countUnicodeCodePoints(value) {
+  return [...String(value ?? '')].length;
+}
+
+function strictVoiceError(resource, input) {
+  const config = resource?.ai?.typeConfig;
+  if (config?.strictVoices !== true) return null;
+  const voice = typeof input?.voice === 'string' ? input.voice.trim() : '';
+  if (!voice) return null;
+  const voices = Array.isArray(config.voices)
+    ? config.voices.filter((item) => typeof item === 'string')
+    : [];
+  if (voices.includes(voice)) return null;
+  return new HttpError(
+    400,
+    `音色「${voice.slice(0, 64)}」不在该模型的预设音色列表中（已开启严格音色校验）`
+  );
+}
+
+export async function handleAudioSpeechRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.tts.modelTypes,
+    endpointType: NONCHAT_ENTRIES.tts.endpointType,
+    entryLabel: NONCHAT_ENTRIES.tts.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.tts,
+    signal,
+    clientHeaders,
+    onUpstream,
+    validateResource: (candidate) => {
+      const error = strictVoiceError(candidate, body);
+      if (error) throw error;
+    },
+  });
+
+  const characters = countUnicodeCodePoints(body?.input);
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'audio_speech',
+    resource,
+    model: body?.model,
+    units: { characters },
+    record: false,
+  });
+
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    // 上游 200 但返回 JSON（多为错误体）时按 JSON 透传，不当音频处理。
+    const text = await readResponseText(response);
+    sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+    return;
+  }
+  await streamUpstreamBinary(response, res, {
+    maxBytes: MAX_UPSTREAM_BYTES,
+    fallbackContentType: 'audio/mpeg',
+  });
+}
+
+/** 从 Content-Type 中提取 multipart boundary；没有则返回空字符串。 */
+export function multipartBoundary(contentType) {
+  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(String(contentType || ''));
+  const boundary = (match?.[1] || match?.[2] || '').trim();
+  return boundary.length <= 200 ? boundary : '';
+}
+
+/**
+ * 只解析 multipart 的文本字段用于路由；文件部分不读取、不重建。
+ * 返回值只包含需要的小字段，音频字节不进入日志或数据库。
+ */
+export function extractMultipartFields(buffer, boundary, names = ['model']) {
+  const fields = {};
+  if (!Buffer.isBuffer(buffer) || !boundary) return fields;
+  const delimiter = Buffer.from(`--${boundary}`);
+  const wanted = new Set(names);
+  let index = buffer.indexOf(delimiter);
+  while (index >= 0) {
+    const after = index + delimiter.length;
+    if (buffer[after] === 45 && buffer[after + 1] === 45) break; // 结束标记 --boundary--
+    let partStart = after;
+    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
+    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
+    if (headerEnd < 0) break;
+    const next = buffer.indexOf(delimiter, headerEnd + 4);
+    if (next < 0) break;
+    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
+    const nameMatch = /name="([^"]+)"/i.exec(headers);
+    const hasFilename = /filename="([^"]*)"/i.test(headers);
+    const valueEnd = next >= 2 ? next - 2 : next;
+    if (
+      nameMatch &&
+      !hasFilename &&
+      wanted.has(nameMatch[1]) &&
+      valueEnd >= headerEnd + 4 &&
+      valueEnd - (headerEnd + 4) <= 8192
+    ) {
+      fields[nameMatch[1]] = buffer.subarray(headerEnd + 4, valueEnd).toString('utf8');
+    }
+    index = next;
+  }
+  return fields;
+}
+
+/**
+ * 取 multipart 中第一个文件部分的字节视图，仅用于本地读取媒体头（如 WAV 时长）。
+ * 不复制、不落盘、不记录；调用方不得把返回值写入日志或数据库。
+ */
+export function extractMultipartFileBuffer(buffer, boundary) {
+  if (!Buffer.isBuffer(buffer) || !boundary) return null;
+  const delimiter = Buffer.from(`--${boundary}`);
+  let index = buffer.indexOf(delimiter);
+  while (index >= 0) {
+    const after = index + delimiter.length;
+    if (buffer[after] === 45 && buffer[after + 1] === 45) break;
+    let partStart = after;
+    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
+    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
+    if (headerEnd < 0) break;
+    const next = buffer.indexOf(delimiter, headerEnd + 4);
+    if (next < 0) break;
+    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
+    if (/filename="([^"]*)"/i.test(headers)) {
+      const valueEnd = next >= 2 ? next - 2 : next;
+      return valueEnd >= headerEnd + 4
+        ? buffer.subarray(headerEnd + 4, valueEnd)
+        : Buffer.alloc(0);
+    }
+    index = next;
+  }
+  return null;
+}
+
+/** 读取 WAV 头得到精确时长；非法或不支持的 WAV 返回 0。 */
+export function estimateWavSeconds(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 44) return 0;
+  if (buffer.toString('ascii', 0, 4) !== 'RIFF') return 0;
+  if (buffer.toString('ascii', 8, 12) !== 'WAVE') return 0;
+  let offset = 12;
+  let byteRate = 0;
+  let dataSize = 0;
+  while (offset + 8 <= buffer.length) {
+    const id = buffer.toString('ascii', offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    if (id === 'fmt ' && size >= 16 && body + 16 <= buffer.length) {
+      byteRate = buffer.readUInt32LE(body + 8);
+    } else if (id === 'data') {
+      dataSize = Math.min(size, Math.max(0, buffer.length - body));
+    }
+    offset = body + size + (size % 2);
+    if (size <= 0) break;
+  }
+  if (!byteRate || !dataSize) return 0;
+  return dataSize / byteRate;
+}
+
+export async function handleAudioTranscriptionRequest({
+  res,
+  aggregate,
+  rawBody,
+  contentType,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const boundary = multipartBoundary(contentType);
+  if (!/^multipart\/form-data/i.test(String(contentType || '')) || !boundary) {
+    throw new HttpError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
+  }
+  const fields = extractMultipartFields(rawBody, boundary, ['model']);
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: fields.model,
+    modelTypes: NONCHAT_ENTRIES.asr.modelTypes,
+    endpointType: NONCHAT_ENTRIES.asr.endpointType,
+    entryLabel: NONCHAT_ENTRIES.asr.label,
+    rawBody,
+    contentType,
+    timeoutMs: NONCHAT_TIMEOUTS.asr,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  const usageSeconds = Number(
+    payload?.usage?.seconds ?? payload?.usage?.duration
+  );
+  let audioSeconds = Number.isFinite(usageSeconds) && usageSeconds > 0
+    ? usageSeconds
+    : 0;
+  let estimated = false;
+  if (!audioSeconds) {
+    // 只读取上传文件自己的 WAV 头；multipart 外壳不能直接当 WAV 解析。
+    const audioFile = extractMultipartFileBuffer(rawBody, boundary);
+    const wavSeconds = estimateWavSeconds(audioFile);
+    if (wavSeconds > 0) {
+      audioSeconds = wavSeconds;
+    } else {
+      estimated = true;
+    }
+  }
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'audio_transcription',
+    resource,
+    model: fields.model,
+    payload,
+    units: audioSeconds > 0 ? { audio_seconds: audioSeconds } : { requests: 1 },
+    estimated,
+    costUnknown: audioSeconds <= 0,
+    record: false,
+  });
+  sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+export async function handleImageGenerationRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.image.modelTypes,
+    endpointType: NONCHAT_ENTRIES.image.endpointType,
+    entryLabel: NONCHAT_ENTRIES.image.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.image,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  const responseCount = Array.isArray(payload?.data) ? payload.data.length : null;
+  const requested = Number(body?.n);
+  const requestedCount = Number.isInteger(requested) && requested > 0 ? requested : 0;
+  const images = responseCount != null ? responseCount : requestedCount;
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'images',
+    resource,
+    model: body?.model,
+    payload,
+    units: { images },
+    estimated: responseCount == null && images > 0,
+    costUnknown: images === 0,
+    record: false,
+  });
+  sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+export async function handleModerationRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.moderation.modelTypes,
+    endpointType: NONCHAT_ENTRIES.moderation.endpointType,
+    entryLabel: NONCHAT_ENTRIES.moderation.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.moderation,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  const hasTokens = Number(payload?.usage?.prompt_tokens) > 0;
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'moderations',
+    resource,
+    model: body?.model,
+    payload,
+    units: hasTokens ? null : { requests: 1 },
+    estimated: !hasTokens,
+    record: hasTokens,
+  });
+  sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+/* ------------------------------------------------------------------ */
+/* 视频 HMAC 签名 ID                                                    */
+/* ------------------------------------------------------------------ */
+
+function videoSigningKey() {
+  return createHmac('sha256', getSecretKey())
+    .update(VIDEO_ID_SIGNING_LABEL)
+    .digest()
+    .subarray(0, VIDEO_ID_SIGNATURE_BYTES);
+}
+
+function videoSignature(payloadSegment) {
+  return createHmac('sha256', videoSigningKey())
+    .update(`${VIDEO_ID_PREFIX}:${payloadSegment}`)
+    .digest()
+    .subarray(0, VIDEO_ID_SIGNATURE_BYTES)
+    .toString('base64url');
+}
+
+/** 生成 `sdv1.<payload>.<sig>` 不透明 ID；payload 只含 r/u/t。 */
+export function signVideoId(resourceId, upstreamId, issuedAt = Date.now()) {
+  const r = Number(resourceId);
+  const u = String(upstreamId ?? '').slice(0, VIDEO_ID_MAX_UPSTREAM_LENGTH);
+  if (!Number.isInteger(r) || r <= 0 || !u) {
+    throw new Error('视频 ID 参数不合法');
+  }
+  const t = Number(issuedAt);
+  const payloadSegment = Buffer.from(
+    JSON.stringify({ r, u, t: Number.isFinite(t) && t > 0 ? t : Date.now() })
+  ).toString('base64url');
+  return `${VIDEO_ID_PREFIX}.${payloadSegment}.${videoSignature(payloadSegment)}`;
+}
+
+/** 验签并解析 payload；任何格式/签名/payload 异常都返回 null。 */
+export function decodeVideoId(token) {
+  const text = String(token || '');
+  if (!text.startsWith(`${VIDEO_ID_PREFIX}.`)) return null;
+  const parts = text.split('.');
+  if (parts.length !== 3) return null;
+  const payloadSegment = parts[1];
+  const sigSegment = parts[2];
+  if (
+    !payloadSegment ||
+    payloadSegment.length > VIDEO_ID_MAX_PAYLOAD_BYTES ||
+    !/^[A-Za-z0-9_-]+$/.test(payloadSegment)
+  ) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9_-]{22}$/.test(sigSegment)) return null;
+  const expected = videoSignature(payloadSegment);
+  const actualBuffer = Buffer.from(sigSegment);
+  const expectedBuffer = Buffer.from(expected);
+  if (
+    actualBuffer.length !== expectedBuffer.length ||
+    !timingSafeEqual(actualBuffer, expectedBuffer)
+  ) {
+    return null;
+  }
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const r = Number(payload.r);
+  const u = String(payload.u ?? '');
+  const t = Number(payload.t);
+  if (!Number.isInteger(r) || r <= 0) return null;
+  if (!u || u.length > VIDEO_ID_MAX_UPSTREAM_LENGTH) return null;
+  if (!Number.isFinite(t) || t <= 0) return null;
+  return { r, u, t };
+}
+
+/**
+ * 验签后校验归属：资源存在、启用、属于当前聚合、类型为 video 且配置视频端点。
+ * 任一失败返回 null；调用方统一 404，不触达上游、不泄露其他聚合信息。
+ */
+export function verifyVideoId(token, aggregate) {
+  const parsed = decodeVideoId(token);
+  if (!parsed) return null;
+  const resource = findResourceById(parsed.r);
+  if (!resource || resource.kind !== 'ai_model' || !resource.enabled) return null;
+  const ids = Array.isArray(aggregate?.config?.modelIds)
+    ? aggregate.config.modelIds.map((id) => Number(id))
+    : [];
+  if (!ids.includes(resource.id)) return null;
+  if (resourceModelType(resource) !== 'video') return null;
+  if (!findAiEndpoint(resource.ai, 'openai-video')) return null;
+  return { resource, upstreamId: parsed.u, issuedAt: parsed.t };
+}
+
+function videoEndpointPath(endpoint, upstreamId, content = false) {
+  const base = String(endpoint?.path || '/v1/videos').replace(/\/+$/, '');
+  return `${base}/${encodeURIComponent(String(upstreamId))}${content ? '/content' : ''}`;
+}
+
+function rewriteVideoPayload(payload, slug, signedId) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const out = { ...payload };
+  const contentUrl = `/cc/${slug}/v1/videos/${signedId}/content`;
+  out.id = signedId;
+  for (const key of ['url', 'content_url', 'video_url']) {
+    if (typeof out[key] === 'string') out[key] = contentUrl;
+  }
+  return out;
+}
+
+function videoSecondsFrom(payload, body) {
+  const candidates = [
+    payload?.seconds,
+    payload?.duration,
+    payload?.duration_seconds,
+    payload?.data?.seconds,
+    body?.seconds,
+    body?.duration,
+  ];
+  for (const value of candidates) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+  }
+  return 0;
+}
+
+export async function handleVideoCreateRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders,
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+    model: body?.model,
+    modelTypes: NONCHAT_ENTRIES.video.modelTypes,
+    endpointType: NONCHAT_ENTRIES.video.endpointType,
+    entryLabel: NONCHAT_ENTRIES.video.label,
+    body,
+    contentType: 'application/json',
+    timeoutMs: NONCHAT_TIMEOUTS.video,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  let output = text;
+  if (payload && payload.id != null) {
+    const upstreamId = String(payload.id);
+    const signedId = signVideoId(resource.id, upstreamId);
+    output = JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId));
+  }
+  const seconds = videoSecondsFrom(payload, body);
+  reportNonChatUsage({
+    onUsage,
+    requestType: 'videos_create',
+    resource,
+    model: body?.model,
+    payload,
+    units: seconds > 0 ? { video_seconds: seconds } : { requests: 1 },
+    estimated: seconds <= 0,
+    costUnknown: seconds <= 0,
+    record: false,
+  });
+  sendJsonText(res, response.status, output, 'application/json; charset=utf-8');
+}
+
+export async function handleVideoQueryRequest({
+  res,
+  aggregate,
+  token,
+  clientHeaders,
+  signal,
+  onUpstream,
+}) {
+  const verified = verifyVideoId(token, aggregate);
+  if (!verified) throw new HttpError(404, '视频任务不存在');
+  const { resource, upstreamId } = verified;
+  const endpoint = findAiEndpoint(resource.ai, 'openai-video');
+  const { response } = await requestNonChatWithFailover(aggregate, {
+    model: resource.ai.model,
+    modelTypes: NONCHAT_ENTRIES.video.modelTypes,
+    endpointType: NONCHAT_ENTRIES.video.endpointType,
+    entryLabel: NONCHAT_ENTRIES.video.label,
+    method: 'GET',
+    endpointPath: videoEndpointPath(endpoint, upstreamId, false),
+    fixedResource: resource,
+    checkBudget: false,
+    timeoutMs: VIDEO_QUERY_TIMEOUT_MS,
+    signal,
+    clientHeaders,
+    onUpstream,
+  });
+  const { text, payload } = await readJsonUpstream(response);
+  const signedId = String(token);
+  const output = payload ? JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId)) : text;
+  sendJsonText(res, response.status, output, 'application/json; charset=utf-8');
+}
+
+export async function handleVideoContentRequest({
+  res,
+  aggregate,
+  token,
+  clientHeaders,
+  signal,
+}) {
+  const verified = verifyVideoId(token, aggregate);
+  if (!verified) throw new HttpError(404, '视频任务不存在');
+  const { resource, upstreamId } = verified;
+  const endpoint = findAiEndpoint(resource.ai, 'openai-video');
+  const { response } = await requestNonChatWithFailover(aggregate, {
+    model: resource.ai.model,
+    modelTypes: NONCHAT_ENTRIES.video.modelTypes,
+    endpointType: NONCHAT_ENTRIES.video.endpointType,
+    entryLabel: NONCHAT_ENTRIES.video.label,
+    method: 'GET',
+    endpointPath: videoEndpointPath(endpoint, upstreamId, true),
+    fixedResource: resource,
+    checkBudget: false,
+    timeoutMs: VIDEO_QUERY_TIMEOUT_MS,
+    signal,
+    clientHeaders,
+    onUpstream: null,
+  });
+  await streamUpstreamBinary(response, res, {
+    maxBytes: MAX_VIDEO_CONTENT_BYTES,
+    fallbackContentType: 'application/octet-stream',
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 测试连接                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -2996,6 +4171,145 @@ function validateTestResponse(semantic, contentType, text) {
   // compact 端点没有稳定的公开响应形状：HTTP 200 且不是错误体即视为通过。
 }
 
+/** 内置 0.5 秒静音 WAV，供 ASR 类型化连接测试使用；不落盘、不写日志。 */
+export function buildSilentWav(seconds = 0.5, sampleRate = 8000) {
+  const safeSeconds = Math.max(0.1, Math.min(600, Number(seconds) || 0.5));
+  const samples = Math.max(1, Math.round(safeSeconds * sampleRate));
+  const dataSize = samples * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataSize, 40);
+  return buffer;
+}
+
+const TEST_MULTIPART_BOUNDARY = '----subdeck-connection-test';
+
+function buildTranscriptionProbe(model) {
+  const safeModel = String(model || '').replace(/[\r\n]/g, '');
+  const wav = buildSilentWav(0.5);
+  return {
+    contentType: `multipart/form-data; boundary=${TEST_MULTIPART_BOUNDARY}`,
+    body: Buffer.concat([
+      Buffer.from(
+        `--${TEST_MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${safeModel}\r\n` +
+          `--${TEST_MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="probe.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+      ),
+      wav,
+      Buffer.from(`\r\n--${TEST_MULTIPART_BOUNDARY}--\r\n`),
+    ]),
+  };
+}
+
+function typedProbe(semantic, model, typeConfig) {
+  switch (semantic) {
+    case 'embeddings':
+      return { body: JSON.stringify({ model, input: 'ping' }), contentType: 'application/json' };
+    case 'jina-rerank':
+      return {
+        body: JSON.stringify({ model, query: 'ping', documents: ['ping', 'pong'] }),
+        contentType: 'application/json',
+      };
+    case 'audio-speech': {
+      const voices = Array.isArray(typeConfig?.voices)
+        ? typeConfig.voices.filter((item) => typeof item === 'string' && item)
+        : [];
+      return {
+        body: JSON.stringify({
+          model,
+          input: '你好',
+          voice: voices[0] || 'alloy',
+          response_format: 'mp3',
+        }),
+        contentType: 'application/json',
+      };
+    }
+    case 'image-generation':
+      return {
+        body: JSON.stringify({ model, prompt: 'ping', n: 1, size: '256x256' }),
+        contentType: 'application/json',
+      };
+    case 'moderation':
+      return { body: JSON.stringify({ model, input: 'ping' }), contentType: 'application/json' };
+    case 'audio-transcription':
+      return buildTranscriptionProbe(model);
+    default:
+      return null;
+  }
+}
+
+function validateTypedProbe(semantic, text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new AiUpstreamError('上游返回了无法解析的响应', {
+      status: 502,
+      retryable: false,
+    });
+  }
+  if (isNonStreamErrorPayload(data)) {
+    throw new AiUpstreamError('AI 上游返回错误响应', {
+      status: 502,
+      retryable: false,
+    });
+  }
+  if (!data || typeof data !== 'object') {
+    throw new AiUpstreamError('上游响应格式不符合预期', {
+      status: 502,
+      retryable: false,
+    });
+  }
+  if (semantic === 'embeddings') {
+    if (!Array.isArray(data.data) && !Array.isArray(data.embeddings)) {
+      throw new AiUpstreamError('上游响应缺少向量数组，可能不是 Embeddings 接口', {
+        status: 502,
+        retryable: false,
+      });
+    }
+    return;
+  }
+  if (semantic === 'jina-rerank') {
+    if (!Array.isArray(data.results)) {
+      throw new AiUpstreamError('上游响应缺少 results，可能不是 Rerank 接口', {
+        status: 502,
+        retryable: false,
+      });
+    }
+    return;
+  }
+  if (semantic === 'moderation') {
+    if (!Array.isArray(data.results)) {
+      throw new AiUpstreamError('上游响应缺少 results，可能不是 Moderation 接口', {
+        status: 502,
+        retryable: false,
+      });
+    }
+    return;
+  }
+  // audio-transcription / image-generation 没有跨供应商的稳定响应形状：
+  // HTTP 200 且不是错误体即视为连通。测试结果不展示转写文本或图片内容。
+}
+
+const NONCHAT_TEST_TIMEOUTS = {
+  embeddings: NONCHAT_TIMEOUTS.embeddings,
+  'jina-rerank': NONCHAT_TIMEOUTS.rerank,
+  moderation: NONCHAT_TIMEOUTS.moderation,
+  'audio-speech': NONCHAT_TIMEOUTS.tts,
+  'audio-transcription': NONCHAT_TIMEOUTS.asr,
+  'image-generation': NONCHAT_TIMEOUTS.image,
+};
+
 export async function testAiUpstream({ resource, ai, apiKey, signal }) {
   const config = ai || resource?.ai;
   if (!config?.baseUrl || !config?.model) {
@@ -3013,6 +4327,13 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     }
   }
 
+  const modelType = config.modelType
+    ? normalizeAiModelType(config.modelType)
+    : inferAiModelType(config);
+  if (modelType === 'video') {
+    throw new HttpError(400, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证');
+  }
+
   const endpoints = Array.isArray(config.endpoints) && config.endpoints.length
     ? config.endpoints
     : defaultAiEndpoints(config.protocol);
@@ -3028,22 +4349,74 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
           `端点「${label}」无法判断协议，请检查端点类型或路径`
         );
       }
-      const response = await fetchAiUpstream({
-        ai: config,
-        apiKey: key,
-        // 测试连接保持纯中继，不注入 thinking；否则只支持 thinking 的模型会被误判为不可用。
-        body: testEndpointBody(semantic, config.model),
-        stream: false,
-        clientHeaders: {},
-        signal,
-        timeoutMs: TEST_TIMEOUT_MS,
-        endpointPath: endpoint.path,
-        method: endpoint.method,
-        wire: endpointWire(endpoint),
-      });
-      const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-      const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
-      validateTestResponse(semantic, contentType, text);
+      const chatSemantic = [
+        'openai',
+        'anthropic',
+        'openai-response',
+        'openai-response-compact',
+      ].includes(semantic);
+      if (modelType !== 'chat' && chatSemantic) {
+        throw new HttpError(
+          400,
+          `端点「${label}」是对话端点，与模型类型「${aiModelTypeInfo(modelType)?.label || modelType}」不匹配`
+        );
+      }
+      if (modelType === 'chat' && !chatSemantic) {
+        throw new HttpError(
+          400,
+          `端点「${label}」不是对话端点，与模型类型「对话」不匹配`
+        );
+      }
+
+      if (semantic === 'openai-video') {
+        throw new HttpError(400, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证');
+      }
+
+      let response;
+      let contentType;
+      let text = '';
+      if (chatSemantic) {
+        response = await fetchAiUpstream({
+          ai: config,
+          apiKey: key,
+          body: testEndpointBody(semantic, config.model),
+          stream: false,
+          clientHeaders: {},
+          signal,
+          timeoutMs: TEST_TIMEOUT_MS,
+          endpointPath: endpoint.path,
+          method: endpoint.method,
+          wire: endpointWire(endpoint),
+        });
+        contentType = String(response.headers.get('content-type') || '').toLowerCase();
+        text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
+        validateTestResponse(semantic, contentType, text);
+      } else {
+        const probe = typedProbe(semantic, config.model, config.typeConfig);
+        if (!probe) {
+          throw new HttpError(400, `端点「${label}」暂不支持类型化连接测试`);
+        }
+        const timeoutMs = NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS;
+        response = await fetchAiUpstreamRaw({
+          ai: config,
+          apiKey: key,
+          body: probe.body,
+          contentType: probe.contentType,
+          signal,
+          timeoutMs,
+          endpointPath: endpoint.path,
+          method: endpoint.method || 'POST',
+          accept: semantic === 'audio-speech' ? '*/*' : 'application/json',
+        });
+        contentType = String(response.headers.get('content-type') || '').toLowerCase();
+        if (semantic === 'audio-speech' && !contentType.includes('application/json')) {
+          // 二进制音频探测：拿到 2xx 响应头即视为连通；立即取消，避免把音频读进内存。
+          await response.body?.cancel().catch(() => {});
+        } else {
+          text = await readResponseText(response, undefined, { timeoutMs });
+          validateTypedProbe(semantic, text);
+        }
+      }
       results.push({
         type: endpoint.type,
         ok: true,

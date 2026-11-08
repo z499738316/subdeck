@@ -237,11 +237,21 @@ import {
 import { runAiChat, testAiConnection } from './src/ai.js';
 import {
   AiUpstreamError,
+  MAX_ASR_BODY_BYTES,
   collectGatewayTokens,
+  handleAudioSpeechRequest,
+  handleAudioTranscriptionRequest,
   handleChatCompletionsRequest,
   handleCountTokensRequest,
+  handleEmbeddingsRequest,
+  handleImageGenerationRequest,
   handleMessagesRequest,
+  handleModerationRequest,
+  handleRerankRequest,
   handleResponsesRequest,
+  handleVideoContentRequest,
+  handleVideoCreateRequest,
+  handleVideoQueryRequest,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -549,6 +559,23 @@ async function readJson(req, limit = BODY_LIMIT) {
   } catch {
     throw new HttpError(400, '请求体不是合法 JSON');
   }
+}
+
+/**
+ * 原始请求体缓冲：ASR multipart 需要原样转发，不能经过 JSON 解析或文本解码。
+ * 超过上限立即 413，不落临时文件。
+ */
+async function readRawBody(req, limit) {
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared > limit) throw new HttpError(413, '请求体过大');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, '请求体过大');
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
 }
 
 function serializeResource(resource, { includeContent = true } = {}) {
@@ -4627,6 +4654,8 @@ function applyAiUsage(res, usage) {
  */
 function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
   if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
+  // P1 的非 token 入口只上报日志指标；计量列在 P2 才写入，避免先记零费用行。
+  if (usage?.record === false) return;
   try {
     recordAiUsage({
       aggregate,
@@ -4742,7 +4771,20 @@ async function handleAiGateway(req, res, pathname, query) {
   const openAiInbound =
     rest === '/v1/chat/completions' ||
     rest === '/v1/responses' ||
-    rest === '/v1/responses/compact';
+    rest === '/v1/responses/compact' ||
+    rest === '/v1/embeddings' ||
+    rest === '/v1/rerank' ||
+    rest === '/v1/audio/speech' ||
+    rest === '/v1/audio/transcriptions' ||
+    rest === '/v1/images/generations' ||
+    rest === '/v1/moderations' ||
+    rest === '/v1/videos' ||
+    rest.startsWith('/v1/videos/');
+  const nonChatInbound =
+    openAiInbound &&
+    rest !== '/v1/chat/completions' &&
+    rest !== '/v1/responses' &&
+    rest !== '/v1/responses/compact';
   const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
     if (openAiInbound) sendOpenAiError(res, status, message, headers, errorExtra);
     else sendAnthropicError(res, status, message, headers, errorExtra);
@@ -4752,9 +4794,15 @@ async function handleAiGateway(req, res, pathname, query) {
     if (err instanceof AiUpstreamError || err instanceof HttpError) {
       const budgetHeaders = err?.extra?.headers || {};
       const errorExtra = err?.extra?.error || null;
+      // 非对话入口按 v3 要求让客户端读到脱敏后的上游错误体；上限 2KB。
+      const message = nonChatInbound &&
+        err instanceof AiUpstreamError &&
+        err.detail
+        ? `${err.message}：${String(err.detail).slice(0, 2048)}`
+        : err.message;
       sendGatewayError(
         err.status,
-        err.message,
+        message,
         { ...AI_CORS_HEADERS, ...budgetHeaders },
         errorExtra
       );
@@ -4830,6 +4878,210 @@ async function handleAiGateway(req, res, pathname, query) {
       return true;
     }
     sendModel(res, aggregate, rest.slice('/v1/models/'.length));
+    return true;
+  }
+
+  /*
+   * 非对话入口：OpenAI 风格错误体、POST/GET 方法约束、上游 status 保留。
+   * 所有入口复用前面的 slug / accessToken / CORS / 预算检查。
+   */
+  const runNonChat = async (handler, options = {}) => {
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    let upstreamInfo = null;
+    const notifyFailure = createAiGatewayFailureReporter({
+      aggregate,
+      body: options.body || null,
+      requestId,
+      res,
+    });
+    try {
+      await handler({
+        res,
+        aggregate,
+        clientHeaders: req.headers,
+        signal: controller.signal,
+        onUpstream: (upstream) => {
+          upstreamInfo = upstream;
+          setAccessContext(res, {
+            detail: {
+              model: upstream.model,
+              modelName: upstream.resource?.name || '',
+              upstream_resource: upstream.resource?.name || '',
+              resource_id: upstream.resource?.id || null,
+              resource_slug: upstream.resource?.slug || '',
+              protocol: upstream.protocol,
+              endpoint_type: upstream.endpointType || '',
+            },
+          });
+        },
+        onUsage: (usage) => {
+          applyAiUsage(res, usage);
+          recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+        },
+        ...options,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      recordGatewayError(res, err);
+      sendGatewayFailure(err);
+      // 纯客户端/路由错误（未触达上游）不进入 AI 报错通知。
+      if (upstreamInfo || err instanceof AiUpstreamError) {
+        notifyFailure(gatewayFailureFields(err));
+      }
+    }
+  };
+
+  const methodNotAllowed = (allow) => {
+    sendOpenAiError(res, 405, 'Method Not Allowed', {
+      ...AI_CORS_HEADERS,
+      Allow: allow,
+    });
+  };
+
+  const readJsonOrFail = async () => {
+    try {
+      const body = await readJson(req, AI_BODY_LIMIT);
+      recordGatewayRequestBody(res, body);
+      return { body };
+    } catch (err) {
+      sendOpenAiError(
+        res,
+        err instanceof HttpError ? err.status : 400,
+        err.message || '请求体不合法',
+        AI_CORS_HEADERS
+      );
+      return null;
+    }
+  };
+
+  if (rest === '/v1/embeddings') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleEmbeddingsRequest, { body: parsed.body });
+    return true;
+  }
+
+  if (rest === '/v1/rerank') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleRerankRequest, { body: parsed.body });
+    return true;
+  }
+
+  if (rest === '/v1/audio/speech') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleAudioSpeechRequest, { body: parsed.body });
+    return true;
+  }
+
+  if (rest === '/v1/audio/transcriptions') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const contentType = String(req.headers['content-type'] || '');
+    if (!/^multipart\/form-data/i.test(contentType) || !/boundary=/i.test(contentType)) {
+      req.resume();
+      sendOpenAiError(
+        res,
+        415,
+        'ASR 上传必须使用 multipart/form-data 并携带 boundary',
+        AI_CORS_HEADERS
+      );
+      return true;
+    }
+    let rawBody;
+    try {
+      rawBody = await readRawBody(req, MAX_ASR_BODY_BYTES);
+    } catch (err) {
+      sendOpenAiError(
+        res,
+        err instanceof HttpError ? err.status : 400,
+        err.message || '请求体不合法',
+        AI_CORS_HEADERS
+      );
+      return true;
+    }
+    await runNonChat(handleAudioTranscriptionRequest, { rawBody, contentType });
+    return true;
+  }
+
+  if (rest === '/v1/images/generations') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleImageGenerationRequest, { body: parsed.body });
+    return true;
+  }
+
+  if (rest === '/v1/moderations') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleModerationRequest, { body: parsed.body });
+    return true;
+  }
+
+  const videoContentMatch = rest.match(/^\/v1\/videos\/([^/]+)\/content$/);
+  if (videoContentMatch) {
+    if (req.method !== 'GET') {
+      methodNotAllowed('GET, OPTIONS');
+      return true;
+    }
+    let token;
+    try {
+      token = decodeURIComponent(videoContentMatch[1]);
+    } catch {
+      token = '';
+    }
+    await runNonChat(handleVideoContentRequest, { token });
+    return true;
+  }
+
+  const videoQueryMatch = rest.match(/^\/v1\/videos\/([^/]+)$/);
+  if (videoQueryMatch) {
+    if (req.method !== 'GET') {
+      methodNotAllowed('GET, OPTIONS');
+      return true;
+    }
+    let token;
+    try {
+      token = decodeURIComponent(videoQueryMatch[1]);
+    } catch {
+      token = '';
+    }
+    await runNonChat(handleVideoQueryRequest, { token });
+    return true;
+  }
+
+  if (rest === '/v1/videos') {
+    if (req.method !== 'POST') {
+      methodNotAllowed('POST, OPTIONS');
+      return true;
+    }
+    const parsed = await readJsonOrFail();
+    if (!parsed) return true;
+    await runNonChat(handleVideoCreateRequest, { body: parsed.body });
     return true;
   }
 
@@ -5052,7 +5304,7 @@ async function handleAiGateway(req, res, pathname, query) {
     return true;
   }
 
-  sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+  sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
   return true;
 }
 
