@@ -23,6 +23,7 @@ const {
   handleAudioTranscriptionRequest,
   multipartBoundary,
   multipartFieldValues,
+  parseMultipartContentType,
   resetAiGatewayState,
 } = await import('../src/ai-gateway.js');
 const { db, insertResource } = await import('../src/db.js');
@@ -778,6 +779,196 @@ test('ASR：Content-Disposition 大小写与参数顺序不影响严格解析', 
   assert.equal(calls.length, 1);
   assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
   assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+});
+
+test('ASR：Content-Type 严格解析 boundary，拒绝歧义参数并重建 canonical 头', () => {
+  const cases = [
+    ['multipart/form-data; boundary=abc', 200, 'abc', 'multipart/form-data; boundary=abc'],
+    ['Multipart/Form-Data; Boundary="a=b"', 200, 'a=b', 'multipart/form-data; boundary="a=b"'],
+    ['multipart/form-data; boundary="a b"', 200, 'a b', 'multipart/form-data; boundary="a b"'],
+    [
+      'multipart/form-data; charset=utf-8; boundary=abc',
+      200,
+      'abc',
+      'multipart/form-data; boundary=abc',
+    ],
+    ['multipart/form-data; xboundary=EVIL; boundary=REAL', 400],
+    ['multipart/form-data; note="boundary=EVIL"; boundary=REAL', 400],
+    ['multipart/form-data; boundary=REAL; boundary=EVIL', 400],
+    ['multipart/form-data; boundary="REAL"; boundary=EVIL', 400],
+    ['multipart/form-data; boundary = REAL', 400],
+    ['multipart/form-data;  boundary=REAL', 400],
+    ['multipart/form-data;\tboundary=REAL', 400],
+    ['multipart/form-data; boundary=REAL;', 400],
+    ['multipart/form-data; boundary=REAL extra', 400],
+    ['multipart/form-data; boundary="REAL', 400],
+    ['multipart/form-data; boundary=""', 400],
+    ['multipart/form-data; boundary=RE"AL', 400],
+    [`multipart/form-data; boundary=${'a'.repeat(71)}`, 400],
+    ['multipart/form-datax; boundary=REAL', 415],
+    ['multipart/form-data', 415],
+    ['application/json', 415],
+    ['', 415],
+  ];
+  for (const [value, status, boundary, canonical] of cases) {
+    const parsed = parseMultipartContentType(value);
+    assert.equal(parsed.status, status, value);
+    assert.equal(parsed.ok, status === 200, value);
+    if (status === 200) {
+      assert.equal(parsed.boundary, boundary, value);
+      assert.equal(parsed.contentType, canonical, value);
+      assert.equal(multipartBoundary(value), boundary, value);
+    } else {
+      assert.equal(parsed.boundary, '', value);
+      assert.equal(multipartBoundary(value), '', value);
+    }
+  }
+});
+
+test('ASR：Content-Type 歧义 400/415 且不触达上游，合法变体转发 canonical 头', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-content-type';
+  const wav = buildSilentWav(1, 8000);
+  const rawBody = buildMultipartRawParts({
+    boundary,
+    parts: [
+      { headers: ['Content-Disposition: form-data; name="model"'], body: 'client-model' },
+      {
+        headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+        body: wav,
+      },
+    ],
+  });
+  const badTypes = [
+    [`multipart/form-data; xboundary=EVIL; boundary=${boundary}`, 400],
+    [`multipart/form-data; note="boundary=EVIL"; boundary=${boundary}`, 400],
+    [`multipart/form-data; boundary=${boundary}; boundary=EVIL`, 400],
+    [`multipart/form-data; boundary="${boundary}"; boundary=EVIL`, 400],
+    [`multipart/form-data; boundary = ${boundary}`, 400],
+    [`multipart/form-data;  boundary=${boundary}`, 400],
+    [`multipart/form-datax; boundary=${boundary}`, 415],
+  ];
+  for (const [contentType, status] of badTypes) {
+    const calls = stubFetch(() => {
+      throw new Error(`Content-Type 歧义不应触达上游：${contentType}`);
+    });
+    await assert.rejects(
+      handleAudioTranscriptionRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        rawBody,
+        contentType,
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === status,
+      contentType
+    );
+    assert.equal(calls.length, 0, contentType);
+  }
+
+  let upstreamContentType = '';
+  let upstreamRaw = null;
+  const calls = stubFetch(({ init }) => {
+    upstreamContentType = init.headers['content-type'];
+    upstreamRaw = Buffer.from(init.body);
+    return new Response(JSON.stringify({ text: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody,
+    contentType: `Multipart/Form-Data; Boundary="${boundary}"; charset=utf-8`,
+    clientHeaders: {},
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(upstreamContentType, `multipart/form-data; boundary=${boundary}`);
+  assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
+  assert.ok(!upstreamRaw.includes(Buffer.from('client-model')));
+  assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+});
+
+test('ASR：body 与 boundary 不匹配、缺结束标记、preamble/epilogue 一律 400', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-body-boundary';
+  const other = '----subdeck-evil-boundary';
+  const wav = buildSilentWav(1, 8000);
+  const parts = [
+    { headers: ['Content-Disposition: form-data; name="model"'], body: 'client-model' },
+    {
+      headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+      body: wav,
+    },
+  ];
+  const bodyFor = (value) => buildMultipartRawParts({ boundary: value, parts });
+  const withoutClose = Buffer.from(bodyFor(boundary).toString('latin1').replace(/\r\n--[^\r\n]+--\r\n$/, ''));
+  const cases = [
+    ['body 使用另一 boundary', `multipart/form-data; boundary=${boundary}`, bodyFor(other)],
+    ['缺结束 boundary', `multipart/form-data; boundary=${boundary}`, withoutClose],
+    ['preamble', `multipart/form-data; boundary=${boundary}`, Buffer.concat([Buffer.from('preamble\r\n'), bodyFor(boundary)])],
+    ['epilogue', `multipart/form-data; boundary=${boundary}`, Buffer.concat([bodyFor(boundary), Buffer.from('junk')])],
+    ['LF-only', `multipart/form-data; boundary=${boundary}`, Buffer.from(bodyFor(boundary).toString('latin1').replace(/\r\n/g, '\n'), 'latin1')],
+  ];
+  for (const [label, contentType, rawBody] of cases) {
+    const calls = stubFetch(() => {
+      throw new Error(`${label} 不应触达上游`);
+    });
+    await assert.rejects(
+      handleAudioTranscriptionRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        rawBody,
+        contentType,
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === 400,
+      label
+    );
+    assert.equal(calls.length, 0, label);
+  }
+});
+
+test('ASR：model 字段名大小写/空白/编码变体与 filename* 一律 400', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-model-name-variants';
+  const wav = buildSilentWav(1, 8000);
+  const headers = [
+    ['Content-Disposition: form-data; name="Model"'],
+    ['Content-Disposition: form-data; name="model "'],
+    ['Content-Disposition: form-data; name=" model"'],
+    ['Content-Disposition: form-data; name="%6dodel"'],
+    ['Content-Disposition: form-data; name="model"; filename*=UTF-8\'\'x'],
+    ['Content-Disposition: form-data;  name="model"'],
+  ];
+  for (const partHeaders of headers) {
+    const calls = stubFetch(() => {
+      throw new Error(`model 字段名变体不应触达上游：${partHeaders.join('|')}`);
+    });
+    const rawBody = buildMultipartRawParts({
+      boundary,
+      parts: [
+        { headers: partHeaders, body: 'evil-model' },
+        {
+          headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+          body: wav,
+        },
+      ],
+    });
+    await assert.rejects(
+      handleAudioTranscriptionRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        rawBody,
+        contentType: `multipart/form-data; boundary=${boundary}`,
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === 400,
+      partHeaders.join('|')
+    );
+    assert.equal(calls.length, 0, partHeaders.join('|'));
+  }
 });
 
 test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退本地或标记未知', async () => {

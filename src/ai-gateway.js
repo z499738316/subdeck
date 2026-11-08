@@ -3744,11 +3744,128 @@ export async function handleAudioSpeechRequest({
   });
 }
 
-/** 从 Content-Type 中提取 multipart boundary；没有则返回空字符串。 */
+const MULTIPART_BOUNDARY_MAX = 70;
+const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// RFC 2046 bchars：boundary 只允许这些字符，空格只能出现在中间。
+const MULTIPART_BOUNDARY_RE = /^[0-9A-Za-z'()+_,\-./:=? ]+$/;
+
+function multipartTypeError(status, message) {
+  return { ok: false, status, message, boundary: '', contentType: '' };
+}
+
+/**
+ * 严格解析 ASR 的 Content-Type。
+ * 只接受顶层 `multipart/form-data`；boundary 必须恰好一个、非空且符合 RFC 2046 字符集；
+ * 只允许 boundary/charset 两个参数，未知参数、重复参数、空白变体、引号转义、
+ * 参数值内嵌 `boundary=` 等歧义一律拒绝。返回值里的 contentType 是重建后的
+ * canonical 头，转发上游时必须使用它，不能使用客户端原始头。
+ * 缺 boundary 返回 415（保持既有契约）；有 boundary 但存在歧义返回 400。
+ */
+export function parseMultipartContentType(contentType) {
+  const text = String(contentType ?? '').trim();
+  if (!text) {
+    return multipartTypeError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
+  }
+  const semicolon = text.indexOf(';');
+  const mediaType = (semicolon < 0 ? text : text.slice(0, semicolon)).trim().toLowerCase();
+  if (mediaType !== 'multipart/form-data') {
+    return multipartTypeError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
+  }
+  let rest = semicolon < 0 ? '' : text.slice(semicolon);
+  let boundary = null;
+  let charset = null;
+  while (rest) {
+    if (rest[0] !== ';') {
+      return multipartTypeError(400, 'multipart Content-Type 参数格式不合法');
+    }
+    rest = rest.slice(1);
+    if (rest.startsWith(' ')) rest = rest.slice(1);
+    if (!rest) {
+      return multipartTypeError(400, 'multipart Content-Type 存在空参数');
+    }
+    const eq = rest.indexOf('=');
+    if (eq <= 0) {
+      return multipartTypeError(400, 'multipart Content-Type 参数缺少等号');
+    }
+    const key = rest.slice(0, eq);
+    if (!HTTP_TOKEN_RE.test(key)) {
+      return multipartTypeError(400, 'multipart Content-Type 参数名不合法');
+    }
+    const lowerKey = key.toLowerCase();
+    rest = rest.slice(eq + 1);
+    let value;
+    if (rest.startsWith('"')) {
+      let end = -1;
+      for (let i = 1; i < rest.length; i += 1) {
+        const ch = rest[i];
+        if (ch === '\\') {
+          return multipartTypeError(400, 'multipart Content-Type 参数不允许转义');
+        }
+        if (ch === '"') {
+          end = i;
+          break;
+        }
+        if (/[\u0000-\u001f\u007f]/.test(ch)) {
+          return multipartTypeError(400, 'multipart Content-Type 参数包含控制字符');
+        }
+      }
+      if (end < 0) {
+        return multipartTypeError(400, 'multipart Content-Type 参数引号未闭合');
+      }
+      value = rest.slice(1, end);
+      rest = rest.slice(end + 1);
+      if (rest && rest[0] !== ';') {
+        return multipartTypeError(400, 'multipart Content-Type 参数引号后存在多余内容');
+      }
+    } else {
+      const end = rest.indexOf(';');
+      value = end < 0 ? rest : rest.slice(0, end);
+      rest = end < 0 ? '' : rest.slice(end);
+      if (!value || !HTTP_TOKEN_RE.test(value)) {
+        return multipartTypeError(400, 'multipart Content-Type 参数值不合法');
+      }
+    }
+    if (lowerKey === 'boundary') {
+      if (boundary !== null) {
+        return multipartTypeError(400, 'multipart Content-Type 中出现重复 boundary');
+      }
+      boundary = value;
+    } else if (lowerKey === 'charset') {
+      if (charset !== null) {
+        return multipartTypeError(400, 'multipart Content-Type 中出现重复 charset');
+      }
+      if (!/^[A-Za-z0-9._-]+$/.test(value)) {
+        return multipartTypeError(400, 'multipart Content-Type 的 charset 不合法');
+      }
+      charset = value;
+    } else {
+      return multipartTypeError(400, `multipart Content-Type 存在不支持的参数：${key}`);
+    }
+  }
+  if (boundary === null) {
+    return multipartTypeError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
+  }
+  if (
+    boundary.length > MULTIPART_BOUNDARY_MAX ||
+    !MULTIPART_BOUNDARY_RE.test(boundary) ||
+    /^ | $/.test(boundary)
+  ) {
+    return multipartTypeError(400, 'multipart boundary 长度或字符集不合法');
+  }
+  const headerBoundary = HTTP_TOKEN_RE.test(boundary) ? boundary : `"${boundary}"`;
+  return {
+    ok: true,
+    status: 200,
+    message: '',
+    boundary,
+    contentType: `multipart/form-data; boundary=${headerBoundary}`,
+  };
+}
+
+/** 从 Content-Type 中提取 multipart boundary；没有或存在歧义则返回空字符串。 */
 export function multipartBoundary(contentType) {
-  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(String(contentType || ''));
-  const boundary = (match?.[1] || match?.[2] || '').trim();
-  return boundary.length <= 200 ? boundary : '';
+  const parsed = parseMultipartContentType(contentType);
+  return parsed.ok ? parsed.boundary : '';
 }
 
 const MULTIPART_HEADER_LIMIT = 16 * 1024;
@@ -3862,12 +3979,33 @@ function scanMultipartParts(buffer, boundary) {
 }
 
 /**
+ * 判断字段名是否是 `model` 的大小写/空白/百分号编码变体。
+ * 标准 multipart 不归一字段名，但不同上游可能 trim/小写/解码；为避免再次出现
+ * “本地一个 model、上游另一个 model”，这类变体一律拒绝，而不是当作普通字段。
+ */
+function isAmbiguousModelFieldName(name) {
+  if (name === 'model') return false;
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {
+    /* 非法编码按原文比较 */
+  }
+  return decoded.trim().toLowerCase() === 'model';
+}
+
+/**
  * ASR 入口专用：严格解析并拒绝一切歧义；返回全部 part 与 model 字段列表。
  * 重复 model（含 file-like/普通混合）由调用方统一返回 400。
  */
 export function analyzeAsrMultipart(buffer, boundary) {
   const scanned = scanMultipartParts(buffer, boundary);
   if (!scanned.ok) throw new HttpError(400, `multipart 请求体不合法：${scanned.error}`);
+  for (const part of scanned.parts) {
+    if (isAmbiguousModelFieldName(part.name)) {
+      throw new HttpError(400, 'multipart 中存在 model 字段的大小写/空白/编码变体，无法确定路由模型');
+    }
+  }
   const modelParts = scanned.parts.filter((part) => part.name === 'model');
   return { ...scanned, modelParts };
 }
@@ -4125,10 +4263,13 @@ export async function handleAudioTranscriptionRequest({
   onUpstream,
   onUsage,
 }) {
-  const boundary = multipartBoundary(contentType);
-  if (!/^multipart\/form-data/i.test(String(contentType || '')) || !boundary) {
-    throw new HttpError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
+  // 严格解析 Content-Type，并只把重建后的 canonical 头转发上游：
+  // 客户端原始头（xboundary/重复 boundary/引号内嵌值等）不再有任何机会影响上游解析。
+  const parsedContentType = parseMultipartContentType(contentType);
+  if (!parsedContentType.ok) {
+    throw new HttpError(parsedContentType.status, parsedContentType.message);
   }
+  const boundary = parsedContentType.boundary;
   const multipart = analyzeAsrMultipart(rawBody, boundary);
   if (multipart.modelParts.length > 1) {
     throw new HttpError(400, 'multipart 中 model 字段重复，无法确定路由模型');
@@ -4149,7 +4290,7 @@ export async function handleAudioTranscriptionRequest({
     endpointType: NONCHAT_ENTRIES.asr.endpointType,
     entryLabel: NONCHAT_ENTRIES.asr.label,
     rawBody,
-    contentType,
+    contentType: parsedContentType.contentType,
     /*
      * first/weighted 路由不校验客户端 model；必须把 multipart 里的 model
      * 原位改写为选中资源的上游模型，否则客户端可以指定任意（更贵的）模型，

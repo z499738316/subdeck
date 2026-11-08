@@ -618,6 +618,102 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   assert.equal(mock.requests.length, beforeBad, '歧义头不得触达上游');
 });
 
+test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合法变体转发 canonical 头', async () => {
+  const wav = buildWav(1);
+  const rawWith = (boundary, { close = true, preamble = '', epilogue = '' } = {}) =>
+    Buffer.concat([
+      Buffer.from(preamble),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nattacker-supplied-model\r\n`
+      ),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+      ),
+      wav,
+      Buffer.from(close ? `\r\n--${boundary}--\r\n` : '\r\n'),
+      Buffer.from(epilogue),
+    ]);
+
+  const badCases = [
+    [
+      'xboundary 误导',
+      `multipart/form-data; xboundary=EVIL; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY),
+      400,
+    ],
+    [
+      '引号内嵌 boundary',
+      `multipart/form-data; note="boundary=EVIL"; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY),
+      400,
+    ],
+    [
+      '重复 boundary',
+      `multipart/form-data; boundary=${BOUNDARY}; boundary=EVIL`,
+      rawWith(BOUNDARY),
+      400,
+    ],
+    [
+      '媒体类型前缀',
+      `multipart/form-datax; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY),
+      415,
+    ],
+    [
+      'body boundary 不一致',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith('----subdeck-evil-boundary'),
+      400,
+    ],
+    [
+      '缺结束 boundary',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY, { close: false }),
+      400,
+    ],
+    [
+      'preamble',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY, { preamble: 'preamble\r\n' }),
+      400,
+    ],
+    [
+      'epilogue',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY, { epilogue: 'junk' }),
+      400,
+    ],
+  ];
+  for (const [label, contentType, rawBody, status] of badCases) {
+    const baseline = mock.requests.length;
+    const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+      headers: auth,
+      rawBody,
+      contentType,
+    });
+    assert.equal(result.response.status, status, `${label}: ${result.text}`);
+    assert.equal(mock.requests.length, baseline, `${label} 不得触达上游`);
+  }
+
+  const baseline = mock.requests.length;
+  const ok = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: rawWith(BOUNDARY),
+    contentType: `Multipart/Form-Data; Boundary="${BOUNDARY}"; charset=utf-8`,
+  });
+  assert.equal(ok.response.status, 200, ok.text);
+  assert.equal(mock.requests.length, baseline + 1);
+  const upstream = mock.requests.at(-1);
+  assert.equal(
+    upstream.headers['content-type'],
+    `multipart/form-data; boundary=${BOUNDARY}`,
+    '上游必须收到重建后的 canonical Content-Type'
+  );
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
+  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
+});
+
 test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变', async () => {
   const baseline = mock.requests.length;
   const wav = buildWav(800, 16000);

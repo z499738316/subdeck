@@ -290,8 +290,10 @@ function sanitizeAccessPath(url) {
     /* 非法编码保持原样；路由本身也会拒绝 */
   }
   pathname = pathname.replace(/\/+$/, '') || '/';
+  // 解码可能引入控制字符（%0A/%0D/%00），先剥离再脱敏，避免日志伪造。
+  pathname = pathname.replace(/[\u0000-\u001f\u007f]/g, '');
   return pathname.replace(
-    /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content$|$)/g,
+    /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content(?:\/|$)|$)/g,
     '/v1/videos/[signed]'
   );
 }

@@ -254,6 +254,7 @@ import {
   handleVideoContentRequest,
   handleVideoCreateRequest,
   handleVideoQueryRequest,
+  parseMultipartContentType,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -5024,14 +5025,11 @@ async function handleAiGateway(req, res, pathname, query) {
       return true;
     }
     const contentType = String(req.headers['content-type'] || '');
-    if (!/^multipart\/form-data/i.test(contentType) || !/boundary=/i.test(contentType)) {
+    // 与 handler 复用同一严格解析器；缺 boundary 415，参数歧义 400，均在读 body 前拒绝。
+    const parsedContentType = parseMultipartContentType(contentType);
+    if (!parsedContentType.ok) {
       req.resume();
-      sendOpenAiError(
-        res,
-        415,
-        'ASR 上传必须使用 multipart/form-data 并携带 boundary',
-        AI_CORS_HEADERS
-      );
+      sendOpenAiError(res, parsedContentType.status, parsedContentType.message, AI_CORS_HEADERS);
       return true;
     }
     /*
@@ -5074,7 +5072,10 @@ async function handleAiGateway(req, res, pathname, query) {
         );
         return true;
       }
-      await runNonChat(handleAudioTranscriptionRequest, { rawBody, contentType });
+      await runNonChat(handleAudioTranscriptionRequest, {
+        rawBody,
+        contentType: parsedContentType.contentType,
+      });
       return true;
     } finally {
       if (releaseAsr) releaseAsr();
