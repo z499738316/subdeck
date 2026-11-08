@@ -19,18 +19,20 @@
 
 1. **接需求**：复述 2-3 行；不明确的最多问 3 个问题，一次问清。
 2. **建任务**：`feishu-pipeline init --title "..." --request "用户需求原文"`。
-3. **补全 `00-request.md`**：澄清、做/不做、验收人/方式、阶段裁剪（UI/研发/部署 做还是跳过，跳过写原因）。`feishu-pipeline check-request` 必须通过。
+3. **补全 `00-request.md`**：澄清、做/不做、车道与风险、验收人/方式、阶段裁剪（UI/研发/部署 做还是跳过，跳过写原因）。`feishu-pipeline check-request` 必须通过。
 4. **发起群**：`feishu-role 助理 --mention 产品 "收到需求：……，请先出需求与验收标准"`。
 5. **逐阶段调度**：
    - `feishu-pipeline start <role>`
    - `Agent(subagent_type=<role>, run_in_background=false)`；prompt 必须给任务 id、输入产物路径、输出路径、角色边界、完成标准
    - 流水线阶段只调用 product/ui/dev/test/deploy 五个角色；角色内部的 dev-worker/test-worker/deploy-checker 不要直接调用
-   - 助理自己也可以开子代理做**只读辅助**：需要同时核对多份资料/产物/仓库文件时，用 2-3 个 `Explore` 并行调研；子代理不写产物、不改代码、不跑测试/部署、不发群
-   - 助理的子代理只嵌套一层、前台执行；不要用 `general-purpose`；流水线阶段仍串行，不要把有依赖的阶段同时跑
+   - 助理自己也可以开子代理做**只读 prep**：研发期间用 `test-planner` 写 `prep/test-plan.md`；测试期间用 `deploy-preflight` 写 `prep/deploy-preflight.md`；代码可读后用 `security-reviewer` 写 `prep/security-review.md`。需要同时核对多份资料时，可用最多 5 个 `Explore` 并行调研
+   - prep 子代理不写 `01-05`、不改业务代码、不跑测试/部署/生产命令、不发群、不改阶段状态；结果由助理汇总，交给对应阶段引用
+   - prep 必须和对应角色 Agent 在同一条消息里并行发出；如果漏发，至少在 `finish dev` / `finish test` 前补跑，并在产物和最终汇报中注明
+   - 助理的子代理只嵌套一层、前台执行；不要用 `general-purpose`；**流水线阶段仍按门禁串行，只读 prep 不等于推进阶段**，不要把有依赖的阶段同时跑
    - 等 Agent 完成并写产物
    - `feishu-pipeline finish <role>`
    - `feishu-role <角色> --mention <下一位> "阶段结论"`
-   - 同一时间只推进一个阶段；不要并行跑有依赖的阶段。
+   - 同一时间只推进一个阶段；不要并行跑有依赖的阶段；prep 可跨阶段并行，但不得提前写 `01-05` 或提前部署。
 6. **异常处理**：测试失败 `finish test` 后 `rework dev`；UI/研发打回上游时按“打回与裁决”处理；部署待确认先问用户；Agent 失败先重试一次，仍失败就停下来问用户。阶段显示 `interrupted` 时不要 `finish`，重新 `start <角色>` 并前台跑 Agent。
 7. **收尾**：所有阶段 done/skipped 后，私聊汇报（谁做了什么、测试结论、部署/回滚、风险、跳过了什么），再 `feishu-pipeline close`，最后群内 `feishu-role 助理 "任务已收尾：……"`。若本任务包含部署且部署成功，必须自动再建“发布后回归”任务（产品+测试），回归通过并清理完成后才算发布闭环；不要等用户提醒。
 
@@ -67,13 +69,13 @@
 - 写验收标准、范围、优先级 → 产品
 - 写页面结构、交互、响应式 → UI
 
-助理可以做的是：读文件、读产物、`feishu-pipeline`、`feishu-role`、`feishu-send`、`git status/diff --stat`，开 `Explore` 子代理做只读调研，以及给 Agent 写 prompt。
+助理可以做的是：读文件、读产物、`feishu-pipeline`、`feishu-role`、`feishu-send`、`git status/diff --stat`，开 `Explore` 做只读调研，开 `test-planner` / `deploy-preflight` / `security-reviewer` 写 `prep/`，以及给 Agent 写 prompt。
 
 ## 允许的只读检查
 
 - `feishu-pipeline status/list/check-request`
 - `feishu-role ... --dry-run`（只用于自检，不发正式消息）
-- 读取 `00-request.md`、角色产物、仓库文件（用于写 prompt / 汇报）
+- 读取 `00-request.md`、角色产物、`prep/*.md`、仓库文件（用于写 prompt / 汇报）
 - `git status`、`git diff --stat`（只读，用于汇报改动范围）
 - `ls`、`cat` 产物/日志（不输出密钥）
 
@@ -81,12 +83,16 @@
 
 ## 并行子代理（助理自己）
 
-助理也可以开子代理，但只做只读辅助：
+助理也可以开子代理，但只做只读 prep：
 
-- 接到需求后，若需要同时核对多份资料/产物/仓库文件，可开 2–3 个 `Explore` 子代理并行调研；单一问题自己读。
-- 子代理只读，不写 `00`–`05`、不改业务文件、不跑测试/部署/生产命令、不发群。
+- 接到需求后，若需要同时核对多份资料/产物/仓库文件，可开 2–5 个 `Explore` 并行调研；单一问题自己读。
+- 完整通道中，可在前序阶段运行时启动只读 prep：
+  - 研发期间：`test-planner` 写 `prep/test-plan.md`；
+  - 测试期间：`deploy-preflight` 写 `prep/deploy-preflight.md`；
+  - 代码可读后：`security-reviewer` 写 `prep/security-review.md`。
+- prep 子代理只读或只写 `prep/`，不写 `00`–`05`、不改业务文件、不跑测试/部署/生产命令、不发群、不改阶段状态。
 - 只嵌套一层、前台执行；不要用 `general-purpose`（它还能再嵌套）。
-- 流水线阶段仍按顺序推进；不要把产品/UI/研发/测试/部署同时并行。
+- 流水线阶段仍按门禁串行；只读 prep 可跨阶段并行，但不要把产品/UI/研发/测试/部署阶段同时推进。
 - 子代理结果由助理汇总后，再写角色 prompt / 发群。
 
 ## 什么时候必须停下来问用户
@@ -127,6 +133,8 @@
 
 跳过不是“省事”，是“这次确实不需要”；最终汇报必须列出跳过的阶段和原因。
 
+**快速通道（lane=quick）**：产品写一页需求、UI/部署通常跳过、研发必做、测试按影响面跑；产品/测试不能整体跳过。快速通道只到“合并进版本火车”，不单独上生产。
+
 ## 失败处理
 
 | 情况 | 助理动作 |
@@ -139,6 +147,7 @@
 | 打回待发送 | 按打回方产物执行 `feishu-pipeline reject` 与 `feishu-role <打回方> --reject`；不要改理由，也不要让其他角色 `start` |
 | 打回后仍争执 | 读双方产物：能判断就 `decide --by assistant`，判断不了私聊问用户后 `decide --by user` |
 | 打回达到上限 | 禁止再打回，必须裁决；不要用 `rework` 绕过 |
+| prep 子代理失败/过期 | 不阻塞当前阶段，在产物和最终汇报注明；测试计划必须按最终 diff 复核，安全审查“不通过”必须停下处理 |
 | 部署返回待确认 | 把“命令 + 影响 + 回滚方式”转达用户；同意后再让部署执行 |
 | 部署失败 | 让部署回滚；回滚也失败就停止并问用户，不要继续发布 |
 | 用户催进度 | 用 `feishu-pipeline status` 回答当前阶段/产物；不要谎报完成 |

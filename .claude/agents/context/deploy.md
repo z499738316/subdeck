@@ -45,6 +45,7 @@ set +a
 
 ### 0. 前置条件
 
+- 部署前先读 `prep/deploy-preflight.md`（测试期间由 `deploy-preflight` 写）；预检结论必须绑定最终 commit，commit 变了就重新核实。
 - 测试角色明确给出“通过、可部署”，并记录版本号 `VERSION`（`package.json`）。
 - **代码必须先提交并推送**：`git status --short` 为空；`git fetch origin main` 后 `git rev-parse HEAD` 与 `git rev-parse origin/main` 一致。未提交、未推送、落后或分叉时停止，不得构建或发布。
 - 用户已确认本次要发布到生产；未确认前只做只读检查。

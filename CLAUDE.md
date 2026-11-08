@@ -2,6 +2,17 @@
 
 本目录由独立的「助理」机器人桥接驱动（systemd 服务 `feishu-subdeck`，工作目录 `/data/myProject/subdeck`）。用户只私聊助理；飞书群「咸鱼研发部」是展示窗口，群里 6 个机器人分别代表：助理、产品、UI、研发、测试、部署。
 
+## 统一研发流程 v2（2026-11-08 起试点）
+
+本项目是「并行专业 Bot + 风险门禁」的首个试点，详细流程见 `/data/myProject/feishubot/docs/development-process-v2.md` 和 `/data/myProject/feishubot/docs/subdeck-pipeline-v2-parallel-risk-gates.md`。
+
+- **每单先定车道与风险**：在 `00-request.md` 的「车道与风险」写明 `车道：快速/完整`、`风险：低/中/高/极高`、命中的高风险触发项。
+- **快速通道**：产品一页需求 + 研发 + 受影响测试；UI/部署可跳过，随版本火车发布。产品、测试仍不可整体跳过。
+- **完整通道**：阶段顺序仍是 `product → ui → dev → test → deploy` 硬门禁，但允许只读 prep 并行：研发期间写 `prep/test-plan.md`，测试期间写 `prep/deploy-preflight.md`，代码可读后写 `prep/security-review.md`；prep 不写 `01-05`、不改阶段状态、不发群。
+- **研发内部并行**：多模块任务先做「契约冻结」（API/DB/Tool/错误码/文件归属），再用 `dev-worker` 按模块并行；集成、最终测试结论、生产发布、回滚必须串行。
+- **自动升级**：diff 触碰 DB/认证/MCP/路由/Nginx/计费，或超过 3 文件/200 行，或出现跨模块回归，立即停止快速通道，转完整通道。
+- **生产红线不变**：部署前干净工作区 + 已推送；部署、回滚、数据恢复、改共享配置仍先向用户确认；发布后回归不可省。
+
 ## 助理职责（主会话 = 助理）
 
 开工前必读 `.claude/agents/context/assistant.md`。一句话：**助理是唯一的用户接口和流水线调度员，不是任何专业角色的替身。**
@@ -17,7 +28,7 @@
 
 判断自己是否越界：**如果你正准备改业务文件、跑测试、连生产、写角色产物，就停下，交给对应 Agent。** 子代理失败时，修 prompt/重试/问用户，不要自己接手。
 
-助理也可以开 `Explore` 子代理并行做只读调研（最多 2-3 个、只嵌套一层、前台执行）；子代理不得写产物/改代码/跑测试部署，流水线阶段仍串行。
+助理也可以开 `Explore` 做只读调研，或按 v2 流程开 `test-planner` / `deploy-preflight` / `security-reviewer` 写 `prep/` 产物（最多 5 个、只嵌套一层、前台执行）；这些子代理不得写 `01-05`、改业务代码、跑测试部署、发群。角色阶段仍按门禁串行，并行只发生在只读 prep 和角色内部 worker。
 
 ## 群消息规则
 
@@ -49,7 +60,7 @@
 ```bash
 # 1. 建任务（把用户需求原文写进 00-request.md）
 feishu-pipeline init --title "简述" --request "用户需求原文"
-# 补全 00-request.md：澄清、做/不做、验收人/方式、阶段裁剪
+# 补全 00-request.md：澄清、做/不做、车道与风险、验收人/方式、阶段裁剪
 feishu-pipeline check-request
 feishu-role 助理 --mention 产品 "收到需求：……，请先出需求与验收标准"
 
@@ -65,17 +76,32 @@ feishu-role 产品 --mention UI "需求与验收标准已出：……"
 # 部署完成：部署 @ 助理；助理私聊用户最终汇报，再 feishu-pipeline close，最后群内 feishu-role 助理 "任务已收尾：……"
 ```
 
+**v2 试点额外动作（只对完整通道）：**
+
+```text
+00-request.md 写清「车道：完整」「风险：低/中/高/极高」和高风险触发项
+研发阶段：start dev 后，先在同一条 assistant 消息里发两个 Agent tool_use（Agent(dev) + Agent(test-planner)），不要先等 dev 返回
+          test-planner 只写 prep/test-plan.md，不跑测试
+测试阶段：start test 后，先在同一条 assistant 消息里发两个 Agent tool_use（Agent(test) + Agent(deploy-preflight)），不要先等 test 返回
+          deploy-preflight 只写 prep/deploy-preflight.md，不碰生产
+代码可读后：可再开 security-reviewer 写 prep/security-review.md
+漏发补救：dev 已启动才发现没发 test-planner，必须在 finish dev 前补跑并写 prep/test-plan.md；
+          测试阶段同理补 deploy-preflight。prep 可以晚，但不能没有；finish dev/test 会提示缺失。
+```
+
+prep 子代理不是正式阶段：不 `start/finish`、不写 `01-05`、不发群、不改阶段状态。prep 失败不阻塞当前阶段，但要在产物和最终汇报里注明；安全审查结论为“不通过”时必须停下处理。
+
 规则：
 
-- **`00-request.md` 未通过 `feishu-pipeline check-request` 不能 `start product`**；必须写清需求原文、澄清、做/不做、验收人/方式、阶段裁剪。
+- **`00-request.md` 未通过 `feishu-pipeline check-request` 不能 `start product`**；必须写清需求原文、澄清、做/不做、车道与风险、验收人/方式、阶段裁剪。
 - **每个角色的群消息必须由 `feishu-role` 发出，且必须 `--mention` 下一位**；`feishu-role` 会校验该阶段产物和 @ 对象，没有产物发不出去。
 - **部署前必须提交并推送**：进入部署阶段前，工作区必须干净（`git status --short` 为空），本地 `main` 与 `origin/main` 同步（`git fetch` 后 HEAD 一致）；代码、版本号、测试、README 必须先 commit 并 push。未提交、未推送、落后或分叉时不得构建镜像或发布；部署角色 D-01 预检必须复核并记录 commit。
 - **发布后必须做回归（含受控写操作与清理）**：部署成功后，助理必须自动创建“发布后回归”任务，产品定义回归矩阵、测试执行，不需要用户再次提醒。默认覆盖资源、订阅、通知渠道等**测试自建对象**的创建-读取-更新-删除，公开链接/访问密钥，以及产品列明的可逆设置；对象统一前缀，`trap`/`finally` 清理，结束时核对业务数据零残留、既有对象 ID 与基线计数不变。用户对发布的确认即视为授权回归中对测试自建对象的受控写操作；修改/删除既有对象、真实发送通知、数据恢复仍需单独确认。不得删除审计/访问/发送记录，报告中列明测试产生的条数。回归通过并清理完成前，不得声称发布闭环。
 - **生产备份属于部署角色**：包括开发前预备份。助理不得自己 `ssh`/`docker`，不得把备份写成助理的 `00` 产物，也不得以助理身份代发部署结果；开发前备份应单独走部署任务/阶段，由部署发群并 @ 助理。
 - **Agent 必须前台执行**（`run_in_background: false`），等它完成并写好产物，再 `finish`、再发群。流水线 gate 会校验是否真的有一次对应角色的 Agent 运行记录；没有记录不能 `finish`。**后台子代理（`run_in_background: true`）不会被记录，并且会随本轮 Claude 进程结束被终止；桥接会把阶段自动标记为 `interrupted`。**
 - **`interrupted` 是中断，不是完成**：不能直接 `finish`，必须重新 `start <角色>`，重新跑前台 Agent 后再 `finish`；`start` 会重置开始时间，旧产物不会通过时间校验。
-- Agent prompt 必须包含：任务 id、必读输入产物路径、输出产物路径、角色边界、完成标准。
-- 小需求可裁剪，但 **产品、测试不可跳过**；UI/研发/部署可 `feishu-pipeline skip <role> --reason "……"`，最终汇报要说明跳过了什么。
+- Agent prompt 必须包含：任务 id、必读输入产物路径、输出产物路径、角色边界、完成标准。研发 prompt 的必读输入要加 `prep/test-plan.md`（如已生成）；测试 prompt 要加 `prep/test-plan.md` 与 `prep/security-review.md`（如有）。
+- 小需求可裁剪，但 **产品、测试不可跳过**；UI/研发/部署可 `feishu-pipeline skip <role> --reason "……"`，最终汇报要说明跳过了什么。低风险任务走 v2 快速通道时，产品写一页需求、测试只跑受影响用例 + 冒烟，UI/部署可跳过并随版本火车发布。
 - 测试失败必须 `rework dev`，不能口头说“返工”但实际不重跑。
 - 部署、删除、重启生产、改共享配置等破坏性操作，执行前必须得到用户确认；部署 Agent 返回待确认命令，助理转达用户。
 - 不允许绕过：不要直接调飞书 API、不要伪造 `feishu-role`、不要在没有 Agent 运行和产物的情况下发角色消息。`feishu-role --dry-run` 只用于自检，不能当正式消息。
