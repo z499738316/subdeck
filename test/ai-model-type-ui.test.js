@@ -85,6 +85,12 @@ test('新建 AI 弹窗：类型选择、非对话锁定端点与 Bearer 提示',
   expectIncludes(appJs, 'data-new-model-type="${type}" role="radio"');
   expectIncludes(appJs, 'id="new-ai-endpoint-lock"');
   expectIncludes(appJs, 'id="new-ai-endpoint-lock-text"');
+  // 对话类型复用编辑器的端点列表与添加菜单。
+  expectIncludes(appJs, 'id="new-ai-endpoint-list"');
+  expectIncludes(appJs, 'id="new-ai-endpoint-add"');
+  expectIncludes(appJs, 'id="new-ai-endpoint-add-menu"');
+  expectIncludes(appJs, 'function aiEndpointRowErrors(');
+  expectIncludes(appJs, 'function aiEndpointAddMenuHtml(');
   expectIncludes(appJs, '端点类型：');
   expectIncludes(appJs, '非对话类型只使用 1 个端点；创建后可在编辑器中调整路径。');
   expectIncludes(appJs, '非对话类型统一使用 Authorization: Bearer');

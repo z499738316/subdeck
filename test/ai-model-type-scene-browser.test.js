@@ -246,7 +246,8 @@ test(
         const cards = [...modal.querySelectorAll('[data-new-model-type]')];
         const lock = modal.querySelector('#new-ai-endpoint-lock');
         const chatField = modal.querySelector('#new-ai-endpoint-type-field');
-        const config = modal.querySelector('#new-ai-endpoint-config');
+        const rows = [...modal.querySelectorAll('#new-ai-endpoint-list [data-endpoint-index]')]
+          .filter((row) => row.getClientRects().length > 0);
         return {
           count: cards.length,
           checked: cards
@@ -255,7 +256,8 @@ test(
           lockHidden: Boolean(lock?.hidden),
           lockText: modal.querySelector('#new-ai-endpoint-lock-text')?.textContent || '',
           chatFieldHidden: Boolean(chatField?.hidden),
-          configValue: config ? config.value : '',
+          endpointRows: rows.length,
+          configValue: rows[0]?.querySelector('[data-endpoint-config]')?.value || '',
           modelPlaceholder: modal.querySelector('#new-ai-model')?.placeholder || '',
         };
       })()`);
@@ -465,16 +467,18 @@ test(
           TYPE_UI[type].placeholder,
           `${type} 的模型 placeholder 未同步`
         );
-        assert.ok(
-          snap.configValue.includes(TYPE_UI[type].path),
-          `${type} 的端点配置应包含 ${TYPE_UI[type].path}，实际 ${snap.configValue}`
-        );
         if (type === 'chat') {
           assert.equal(snap.lockHidden, true, '对话类型不应显示端点锁定说明');
-          assert.equal(snap.chatFieldHidden, false, '对话类型应显示端点类型输入框');
+          assert.equal(snap.chatFieldHidden, false, '对话类型应显示端点列表');
+          assert.equal(snap.endpointRows, 1, '对话类型默认应有 1 行端点');
+          assert.ok(
+            snap.configValue.includes(TYPE_UI[type].path),
+            `${type} 的端点配置应包含 ${TYPE_UI[type].path}，实际 ${snap.configValue}`
+          );
         } else {
           assert.equal(snap.lockHidden, false, `${type} 应显示端点锁定说明`);
-          assert.equal(snap.chatFieldHidden, true, `${type} 应隐藏对话端点输入框`);
+          assert.equal(snap.chatFieldHidden, true, `${type} 应隐藏对话端点列表`);
+          assert.equal(snap.endpointRows, 0, `${type} 不应渲染对话端点行`);
           assert.ok(
             snap.lockText.includes(TYPE_UI[type].path),
             `${type} 端点锁定文案应包含 ${TYPE_UI[type].path}`
@@ -633,7 +637,308 @@ test(
       assert.deepEqual(snap.rowIds, [models.image.id], '重新打开应回显图像模型');
 
       assert.deepEqual(exceptions, [], `聚合场景操作出现页面异常：${exceptions.join(' | ')}`);
+
+      /* -------- 3. 新建对话模型：多端点添加/删除/校验/创建/回显 -------- */
+      const endpointSnapshot = () =>
+        evalJs(`(() => {
+          const modal = document.querySelector('.modal-overlay');
+          const rows = [...modal.querySelectorAll('#new-ai-endpoint-list [data-endpoint-index]')];
+          return {
+            rowCount: rows.length,
+            types: rows.map((row) => row.querySelector('[data-endpoint-type]')?.value || ''),
+            configs: rows.map((row) => row.querySelector('[data-endpoint-config]')?.value || ''),
+            typeErrors: rows.map(
+              (row) => row.querySelector('[data-endpoint-type-error]')?.textContent || ''
+            ),
+            configErrors: rows.map(
+              (row) => row.querySelector('[data-endpoint-config-error]')?.textContent || ''
+            ),
+            invalidRows: rows.map((row) => row.classList.contains('invalid')),
+            removeDisabled: rows.map((row) =>
+              Boolean(row.querySelector('[data-endpoint-remove]')?.disabled)
+            ),
+            createError: modal.querySelector('#new-error')?.hidden
+              ? ''
+              : modal.querySelector('#new-error')?.textContent || '',
+          };
+        })()`);
+      const addEndpoint = async (type) => {
+        await evalJs(
+          "document.querySelector('.modal-overlay #new-ai-endpoint-add summary').click(); true"
+        );
+        await evalJs(
+          `document.querySelector('.modal-overlay [data-add-endpoint-type="${type}"]').click(); true`
+        );
+        await sleep(100);
+      };
+      const setEndpointType = async (index, value) => {
+        await evalJs(`(() => {
+          const input = document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index="${index}"] [data-endpoint-type]');
+          input.value = ${JSON.stringify(value)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`);
+        await sleep(100);
+      };
+      const setEndpointConfig = async (index, value) => {
+        await evalJs(`(() => {
+          const input = document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index="${index}"] [data-endpoint-config]');
+          input.value = ${JSON.stringify(value)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await sleep(100);
+      };
+
+      await navigate(
+        `${base}/deck/?t=${Date.now()}#/ai-models`,
+        "document.querySelector('#create-btn')"
+      );
+      await evalJs("document.querySelector('#create-btn').click(); true");
+      await waitFor("document.querySelector('.modal-overlay [data-kind=\"ai_model\"]')", {
+        label: '新建资源弹窗（多端点）',
+      });
+      await evalJs("document.querySelector('.modal-overlay [data-kind=\"ai_model\"]').click(); true");
+      await waitFor(
+        "document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index=\"0\"]')",
+        { label: '对话端点列表' }
+      );
+      await sleep(150);
+      // 先填名称，后续点击「创建」才能走到端点校验分支。
+      await evalJs(`(() => {
+        const el = document.querySelector('.modal-overlay #new-name');
+        el.value = 'UI 多端点对话模型';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+
+      let eps = await endpointSnapshot();
+      assert.equal(eps.rowCount, 1, '对话类型默认应有 1 个端点');
+      assert.deepEqual(eps.types, ['anthropic'], '默认端点类型应为 anthropic');
+      assert.ok(eps.configs[0].includes('/v1/messages'), '默认端点路径应为 /v1/messages');
+      assert.deepEqual(eps.removeDisabled, [true], '仅剩 1 行时删除按钮必须禁用');
+
+      await addEndpoint('openai');
+      await addEndpoint('openai-response');
+      eps = await endpointSnapshot();
+      assert.equal(eps.rowCount, 3, '应能添加 3 个端点');
+      assert.deepEqual(eps.types, ['anthropic', 'openai', 'openai-response']);
+      assert.ok(eps.configs[2].includes('/v1/responses'), 'openai-response 默认路径应同步');
+
+      // 删除中间一行，只提交剩余 2 个端点。
+      await evalJs(
+        "document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index=\"1\"] [data-endpoint-remove]').click(); true"
+      );
+      await sleep(100);
+      eps = await endpointSnapshot();
+      assert.equal(eps.rowCount, 2, '删除中间端点后应剩 2 行');
+      assert.deepEqual(eps.types, ['anthropic', 'openai-response']);
+
+      // 第二行改回 openai，配置应回到该类型默认路径。
+      await setEndpointType(1, 'openai');
+      eps = await endpointSnapshot();
+      assert.deepEqual(eps.types, ['anthropic', 'openai']);
+      assert.ok(eps.configs[1].includes('/v1/chat/completions'));
+
+      // 重复类型阻止提交。
+      await setEndpointType(1, 'anthropic');
+      eps = await endpointSnapshot();
+      assert.ok(eps.typeErrors[1].includes('已存在'), `重复类型应提示，实际 ${eps.typeErrors[1]}`);
+      assert.equal(eps.invalidRows[1], true, '重复类型行应标记 invalid');
+      await evalJs("document.querySelector('.modal-overlay [data-create]').click(); true");
+      await sleep(200);
+      eps = await endpointSnapshot();
+      assert.match(eps.createError, /端点 2 类型：该端点类型已存在/);
+      assert.equal(
+        (await pageFetch('/deck/api/resources')).data.items.filter(
+          (item) => item.name === 'UI 多端点对话模型'
+        ).length,
+        0,
+        '重复端点不应创建资源'
+      );
+
+      // 非法 JSON 阻止提交。
+      await setEndpointType(1, 'openai');
+      await setEndpointConfig(1, '{');
+      eps = await endpointSnapshot();
+      assert.ok(eps.configErrors[1].includes('合法 JSON'), `非法 JSON 应提示，实际 ${eps.configErrors[1]}`);
+      await evalJs("document.querySelector('.modal-overlay [data-create]').click(); true");
+      await sleep(200);
+      eps = await endpointSnapshot();
+      assert.match(eps.createError, /端点 2 配置：端点配置必须是合法 JSON/);
+
+      // 深/浅主题下端点输入与错误文字都应可读。
+      const themeReadability = await evalJs(`(() => {
+        const root = document.documentElement;
+        const read = () => {
+          const input = document.querySelector('#new-ai-endpoint-list [data-endpoint-config]');
+          const error = document.querySelector('.modal-overlay #new-error');
+          const modal = document.querySelector('.modal-overlay .modal');
+          return {
+            inputColor: getComputedStyle(input).color,
+            inputBg: getComputedStyle(input).backgroundColor,
+            errorColor: getComputedStyle(error).color,
+            errorBg: getComputedStyle(modal).backgroundColor,
+          };
+        };
+        const light = read();
+        root.setAttribute('data-theme', 'dark');
+        const dark = read();
+        root.removeAttribute('data-theme');
+        return { light, dark };
+      })()`);
+      for (const [mode, themeSnap] of Object.entries(themeReadability)) {
+        assert.notEqual(
+          themeSnap.inputColor,
+          themeSnap.inputBg,
+          `${mode} 主题端点输入文字与背景应有区分`
+        );
+        assert.notEqual(
+          themeSnap.errorColor,
+          'rgba(0, 0, 0, 0)',
+          `${mode} 主题错误文字应可见`
+        );
+        assert.notEqual(
+          themeSnap.errorColor,
+          themeSnap.errorBg,
+          `${mode} 主题错误文字与弹窗背景应有区分`
+        );
+      }
+
+      // path 带协议同样阻止提交。
+      await setEndpointConfig(
+        1,
+        '{"path":"https://evil.example/v1/chat/completions","method":"POST"}'
+      );
+      eps = await endpointSnapshot();
+      assert.ok(
+        eps.configErrors[1].includes('不能包含协议'),
+        `path 带协议应提示，实际 ${eps.configErrors[1]}`
+      );
+
+      // 缺 path 与非法类型字符也要定位到第二行。
+      await setEndpointConfig(1, '{"method":"POST"}');
+      eps = await endpointSnapshot();
+      assert.ok(
+        eps.configErrors[1].includes('缺少 path'),
+        `缺 path 应提示，实际 ${eps.configErrors[1]}`
+      );
+      await setEndpointType(1, 'openai bad');
+      eps = await endpointSnapshot();
+      assert.ok(
+        eps.typeErrors[1].includes('只能包含字母'),
+        `非法类型字符应提示，实际 ${eps.typeErrors[1]}`
+      );
+      await setEndpointType(1, 'openai');
+
+      // 修正后错误消失，填写其余字段并创建。
+      await setEndpointConfig(1, '{"path":"/v1/chat/completions","method":"POST"}');
+      eps = await endpointSnapshot();
+      assert.equal(eps.typeErrors[1], '');
+      assert.equal(eps.configErrors[1], '');
+
+      // 390px 移动端：端点行、添加菜单与删除按钮可用，且页面无横向滚动。
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await sleep(150);
+      await evalJs(
+        "document.querySelector('.modal-overlay #new-ai-endpoint-add summary').click(); true"
+      );
+      await sleep(100);
+      const mobileSnap = await evalJs(`(() => {
+        const root = document.documentElement;
+        return {
+          overflow: root.scrollWidth - root.clientWidth,
+          customOptionVisible: Boolean(
+            document.querySelector('.modal-overlay [data-add-endpoint-custom]')?.getClientRects().length
+          ),
+          removeVisible: Boolean(
+            document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index="0"] [data-endpoint-remove]')?.getClientRects().length
+          ),
+          rowVisible: Boolean(
+            document.querySelector('.modal-overlay #new-ai-endpoint-list [data-endpoint-index="1"] [data-endpoint-config]')?.getClientRects().length
+          ),
+        };
+      })()`);
+      await evalJs(
+        "document.querySelector('.modal-overlay #new-ai-endpoint-add summary').click(); true"
+      );
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+      await sleep(100);
+      assert.ok(mobileSnap.overflow <= 1, `390px 不应出现横向滚动，实际溢出 ${mobileSnap.overflow}px`);
+      assert.equal(mobileSnap.customOptionVisible, true, '390px 下「自定义类型」菜单项应可见');
+      assert.equal(mobileSnap.removeVisible, true, '390px 下删除按钮应可见');
+      assert.equal(mobileSnap.rowVisible, true, '390px 下第二行端点配置应可见');
+      await evalJs(`(() => {
+        const set = (selector, value) => {
+          const el = document.querySelector(selector);
+          el.value = value;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        set('.modal-overlay #new-name', 'UI 多端点对话模型');
+        set('.modal-overlay #new-ai-model', 'ui-multi-model');
+        set('.modal-overlay #new-ai-base-url', 'https://api.example.com');
+        set('.modal-overlay #new-ai-key', 'ui-fake-key-created-multi');
+        return true;
+      })()`);
+      await evalJs("document.querySelector('.modal-overlay [data-create]').click(); true");
+      let multi = null;
+      for (let i = 0; i < 100; i += 1) {
+        const list = await pageFetch('/deck/api/resources');
+        multi = (list.data?.items || []).find((item) => item.name === 'UI 多端点对话模型');
+        if (multi) break;
+        await sleep(150);
+      }
+      assert.ok(multi, 'UI 多端点创建失败：资源列表中没有该模型');
+      assert.deepEqual(
+        multi.ai.endpoints,
+        [
+          { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+          { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+        ],
+        '创建请求应携带两个端点'
+      );
+
+      // 创建后编辑器完整回显，刷新后仍一致。
+      const editorEndpoints = () =>
+        evalJs(`(() => {
+          const rows = [...document.querySelectorAll('#ai-endpoint-list [data-endpoint-index]')];
+          return rows.map((row) => ({
+            type: row.querySelector('[data-endpoint-type]')?.value || '',
+            config: row.querySelector('[data-endpoint-config]')?.value || '',
+          }));
+        })()`);
+      await waitFor(
+        'document.querySelectorAll("#ai-endpoint-list [data-endpoint-index]").length === 2',
+        { label: '编辑页回显两个端点' }
+      );
+      await sleep(150);
+      let echoed = await editorEndpoints();
+      assert.deepEqual(echoed.map((item) => item.type), ['anthropic', 'openai']);
+      assert.ok(echoed[0].config.includes('/v1/messages'));
+      assert.ok(echoed[1].config.includes('/v1/chat/completions'));
+
+      await navigate(
+        `${base}/deck/?t=${Date.now()}#/r/${multi.id}`,
+        'document.querySelectorAll("#ai-endpoint-list [data-endpoint-index]").length === 2'
+      );
+      await sleep(150);
+      echoed = await editorEndpoints();
+      assert.deepEqual(echoed.map((item) => item.type), ['anthropic', 'openai'], '刷新后端点回显应一致');
+
+      assert.deepEqual(
+        exceptions,
+        [],
+        `多端点创建/回显出现页面异常：${exceptions.join(' | ')}`
+      );
       t.diagnostic('真实 Chrome 通过：8 类新建弹窗点击、UI 创建 embedding、7 场景切换/过滤/保存回显');
+      t.diagnostic('真实 Chrome 通过：新建对话模型添加/删除/校验端点、创建并回显两个端点');
     } finally {
       if (cdp) cdp.close();
       if (chrome) {
