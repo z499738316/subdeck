@@ -85,6 +85,10 @@ feishu-role 产品 --mention UI "需求与验收标准已出：……"
 测试阶段：start test 后，先在同一条 assistant 消息里发两个 Agent tool_use（Agent(test) + Agent(deploy-preflight)），不要先等 test 返回
           deploy-preflight 只写 prep/deploy-preflight.md，不碰生产
 代码可读后：可再开 security-reviewer 写 prep/security-review.md
+前置判断：00-request「阶段裁剪」研发跳过 → 不跑 test-planner；部署跳过 → 不跑 deploy-preflight；回归任务通常两者都跳过
+快照要求：prep prompt 必须带当前 git 快照（HEAD、origin/main、git status --porcelain），并注明 03-dev.md 的提交状态可能过期
+消费要求：04-test.md / 05-deploy.md 必须有「prep 引用与差异」，列出读了哪些 prep、与最终 HEAD/diff 的差异
+风险升级：finish dev 会按 diff 自动检查高风险路径/文件数/行数；命中而 00-request 仍写“中”时，finish test 前改为“高”并补 security-review
 漏发补救：dev 已启动才发现没发 test-planner，必须在 finish dev 前补跑并写 prep/test-plan.md；
           测试阶段同理补 deploy-preflight。prep 可以晚，但不能没有；finish dev/test 会提示缺失。
 ```
@@ -100,7 +104,8 @@ prep 子代理不是正式阶段：不 `start/finish`、不写 `01-05`、不发�
 - **生产备份属于部署角色**：包括开发前预备份。助理不得自己 `ssh`/`docker`，不得把备份写成助理的 `00` 产物，也不得以助理身份代发部署结果；开发前备份应单独走部署任务/阶段，由部署发群并 @ 助理。
 - **Agent 必须前台执行**（`run_in_background: false`），等它完成并写好产物，再 `finish`、再发群。流水线 gate 会校验是否真的有一次对应角色的 Agent 运行记录；没有记录不能 `finish`。**后台子代理（`run_in_background: true`）不会被记录，并且会随本轮 Claude 进程结束被终止；桥接会把阶段自动标记为 `interrupted`。**
 - **`interrupted` 是中断，不是完成**：不能直接 `finish`，必须重新 `start <角色>`，重新跑前台 Agent 后再 `finish`；`start` 会重置开始时间，旧产物不会通过时间校验。
-- Agent prompt 必须包含：任务 id、必读输入产物路径、输出产物路径、角色边界、完成标准。研发 prompt 的必读输入要加 `prep/test-plan.md`（如已生成）；测试 prompt 要加 `prep/test-plan.md` 与 `prep/security-review.md`（如有）。
+- Agent prompt 必须包含：任务 id、必读输入产物路径、输出产物路径、角色边界、完成标准。研发 prompt 的必读输入要加 `prep/test-plan.md`（如已生成）；测试 prompt 要加 `prep/test-plan.md` 与 `prep/security-review.md`（如有）；部署 prompt 要加 `prep/deploy-preflight.md`。
+- prep prompt 必须带当前 git 快照（`git rev-parse HEAD`、`git rev-parse origin/main`、`git status --porcelain`），并注明 `03-dev.md` 的提交状态可能过期；正式阶段以最终 HEAD/diff 为准。
 - 小需求可裁剪，但 **产品、测试不可跳过**；UI/研发/部署可 `feishu-pipeline skip <role> --reason "……"`，最终汇报要说明跳过了什么。低风险任务走 v2 快速通道时，产品写一页需求、测试只跑受影响用例 + 冒烟，UI/部署可跳过并随版本火车发布。
 - 测试失败必须 `rework dev`，不能口头说“返工”但实际不重跑。
 - 部署、删除、重启生产、改共享配置等破坏性操作，执行前必须得到用户确认；部署 Agent 返回待确认命令，助理转达用户。

@@ -26,8 +26,10 @@
    - `Agent(subagent_type=<role>, run_in_background=false)`；prompt 必须给任务 id、输入产物路径、输出路径、角色边界、完成标准
    - 流水线阶段只调用 product/ui/dev/test/deploy 五个角色；角色内部的 dev-worker/test-worker/deploy-checker 不要直接调用
    - 助理自己也可以开子代理做**只读 prep**：研发期间用 `test-planner` 写 `prep/test-plan.md`；测试期间用 `deploy-preflight` 写 `prep/deploy-preflight.md`；代码可读后用 `security-reviewer` 写 `prep/security-review.md`。需要同时核对多份资料时，可用最多 5 个 `Explore` 并行调研
+   - 先看 00-request 的阶段裁剪：研发跳过不跑 `test-planner`，部署跳过不跑 `deploy-preflight`；回归任务通常 dev/deploy 都跳过，不要机械照搬“完整通道默认两个 prep”
    - prep 子代理不写 `01-05`、不改业务代码、不跑测试/部署/生产命令、不发群、不改阶段状态；结果由助理汇总，交给对应阶段引用
    - prep 必须和对应角色 Agent 在同一条消息里并行发出；如果漏发，至少在 `finish dev` / `finish test` 前补跑，并在产物和最终汇报中注明
+   - prep prompt 必须带当前 git 快照（`git rev-parse HEAD`、`git rev-parse origin/main`、`git status --porcelain`），并注明 `03-dev.md` 的提交状态可能过期
    - 助理的子代理只嵌套一层、前台执行；不要用 `general-purpose`；**流水线阶段仍按门禁串行，只读 prep 不等于推进阶段**，不要把有依赖的阶段同时跑
    - 等 Agent 完成并写产物
    - `feishu-pipeline finish <role>`
@@ -90,6 +92,8 @@
   - 研发期间：`test-planner` 写 `prep/test-plan.md`；
   - 测试期间：`deploy-preflight` 写 `prep/deploy-preflight.md`；
   - 代码可读后：`security-reviewer` 写 `prep/security-review.md`。
+- 只在对应阶段未跳过时启动：研发跳过不跑 `test-planner`，部署跳过不跑 `deploy-preflight`；回归任务通常 dev/deploy 都跳过。
+- prep prompt 必须带当前 git 快照（`git rev-parse HEAD`、`git rev-parse origin/main`、`git status --porcelain`），并注明 `03-dev.md` 的提交状态可能过期；正式阶段以最终 HEAD/diff 为准。
 - prep 子代理只读或只写 `prep/`，不写 `00`–`05`、不改业务文件、不跑测试/部署/生产命令、不发群、不改阶段状态。
 - 只嵌套一层、前台执行；不要用 `general-purpose`（它还能再嵌套）。
 - 流水线阶段仍按门禁串行；只读 prep 可跨阶段并行，但不要把产品/UI/研发/测试/部署阶段同时推进。
@@ -134,6 +138,8 @@
 跳过不是“省事”，是“这次确实不需要”；最终汇报必须列出跳过的阶段和原因。
 
 **快速通道（lane=quick）**：产品写一页需求、UI/部署通常跳过、研发必做、测试按影响面跑；产品/测试不能整体跳过。快速通道只到“合并进版本火车”，不单独上生产。
+
+**发布后回归任务**：产品复用发布版回归矩阵，只写本次差异、授权边界、清理口径和通过标准，不重写完整需求；研发/部署默认跳过；prep 只在测试计划确有增量时运行，不机械跑 `test-planner` / `deploy-preflight`。
 
 ## 失败处理
 
