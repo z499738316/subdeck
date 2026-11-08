@@ -31,6 +31,7 @@ import {
 } from './health.js';
 import {
   applyBookSourceChecksSearch,
+  bookSourceSkeletonHtml,
   mountBookSourceChecks,
   unmountBookSourceChecks,
 } from './book-source-checks.js';
@@ -58,6 +59,13 @@ import {
 import { openClientGuide } from './client-guide.js';
 import { renderProfileEditor } from './profile-editor.js';
 import { errorBannerHtml, errorMessageFor } from './error-state.js';
+import { cardSkeletonRow } from './card-shell.js';
+import {
+  aggregateSubscriptionSelection,
+  publishBadgeHtml,
+  subscriptionEnabledState,
+  subscriptionPublishState,
+} from './subscription-state.js';
 import {
   aiBudgetPanelHtml,
   budgetFieldsHtml,
@@ -586,6 +594,9 @@ let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
 let substoreLoadPromise = null;
+// 列表页重绘入口：冷启动先渲染骨架，全局数据到位后只重绘当前列表页，
+// 避免整页 re-render 导致 MCP/订阅控制器卸载重建（重复请求、丢状态）。
+let repaintList = null;
 // 编辑器返回来源：仅保存在当前页面内存，刷新/直接打开/从 AI 页进入都不带来源。
 let editorOrigin = null;
 let pendingEditorOrigin = null;
@@ -933,7 +944,28 @@ async function boot() {
   }
   version = state.me.version || version;
 
+  window.addEventListener('hashchange', onRouteChange);
+  bindCardSpotlight();
+
   if (state.me.authenticated) {
+    const route = parseRoute();
+    if (route.name === 'list') {
+      // 列表页先渲染外壳与骨架，再异步填充资源/设置/聚合；
+      // 慢接口不再阻塞首屏，数据到位后只重绘当前列表页。
+      const globals = ensureGlobals(true).catch((err) => {
+        if (err?.status === 401) {
+          state.me.authenticated = false;
+          handleSessionExpired();
+        }
+      });
+      void render();
+      void globals.then(() => {
+        if (!state.me.authenticated) return;
+        repaintList?.();
+      });
+      return;
+    }
+    // 编辑器/设置等深链依赖全局数据，保持原有阻塞加载，避免半成品表单。
     try {
       await ensureGlobals(true);
     } catch (err) {
@@ -941,9 +973,11 @@ async function boot() {
     }
   }
 
-  window.addEventListener('hashchange', onRouteChange);
+  render();
+}
 
-  // 卡片聚光灯：跟随指针的柔光只写入 CSS 变量，动画全部交给合成层。
+/* 卡片聚光灯：跟随指针的柔光只写入 CSS 变量，动画全部交给合成层。 */
+function bindCardSpotlight() {
   document.addEventListener(
     'pointermove',
     (event) => {
@@ -955,8 +989,6 @@ async function boot() {
     },
     { passive: true }
   );
-
-  render();
 }
 
 async function loadGlobalPart(part) {
@@ -1797,7 +1829,7 @@ function cardHtml(resource) {
       ? '表达式计费'
       : '按量计费';
   return `
-    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}" data-ai-pricing-mode="${escapeHtml(ai.pricing?.mode || 'usage')}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}">
+    <article class="resource-card ${isAi ? 'ai-resource-card' : ''}" data-resource-id="${resource.id}" ${isAi ? `data-ai-pricing="${ai.pricing?.configured ? 'configured' : 'off'}" data-ai-pricing-mode="${escapeHtml(ai.pricing?.mode || 'usage')}"` : ''} tabindex="0" role="link" aria-label="${escapeHtml(resource.name)}，${escapeHtml(info.label)}">
       <div class="card-top">
         <span class="kind-chip kind-${info.theme}">${icon(info.icon, 14)}${info.label}</span>
         ${
@@ -1807,7 +1839,7 @@ function cardHtml(resource) {
         }
       </div>
       <h3 class="card-title">${escapeHtml(resource.name)}</h3>
-      <div class="card-path">${escapeHtml(pathText || '')}</div>
+      <div class="card-path" title="${escapeHtml(pathText || '')}">${escapeHtml(pathText || '')}</div>
       <p class="card-desc">${escapeHtml(resource.description || '暂无描述')}</p>
       <div class="card-meta">
         <span>${cardStat(resource)}</span>
@@ -1830,25 +1862,29 @@ function cardHtml(resource) {
       </div>
       <div class="card-foot">
         <span class="card-foot-left">
-          <button type="button" class="status-btn ${resource.enabled ? '' : 'off'}" data-toggle-resource="${resource.id}" title="${isAi ? (resource.enabled ? '点击停用，停用后不参与 AI 聚合' : '点击启用，供 AI 聚合使用') : resource.enabled ? '点击停用，停用后不参与任何聚合' : '点击启用'}">
+          <button type="button" class="status-btn ${resource.enabled ? '' : 'off'}" data-toggle-resource="${resource.id}" aria-pressed="${resource.enabled ? 'true' : 'false'}" title="${isAi ? (resource.enabled ? '点击停用，停用后不参与 AI 聚合' : '点击启用，供 AI 聚合使用') : resource.enabled ? '点击停用，停用后不参与任何聚合' : '点击启用'}">
             <i></i>${isAi ? (resource.enabled ? '已启用' : '已停用') : resource.enabled ? '已发布' : '已停用'}
           </button>
-          ${
-            isAi
-              ? `<button type="button" class="avail-open-btn" data-availability="${resource.id}" title="查看当前可用率、延迟与历史趋势">${icon('chart', 13)}可用性</button>`
-              : ''
-          }
-          ${
-            resource.kind === 'raw'
-              ? ''
-              : `<button type="button" class="avail-open-btn card-guide-btn" data-guide-resource="${resource.id}" title="打开客户端接入向导">${icon('link', 13)}接入</button>`
-          }
         </span>
-        <span class="card-badges">
-          ${sourceBadge}
-          ${!isAi && resource.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
+        <div class="card-foot-right">
+          <span class="card-ops">
+            ${
+              isAi
+                ? `<button type="button" class="avail-open-btn" data-availability="${resource.id}" title="查看当前可用率、延迟与历史趋势">${icon('chart', 13)}可用性</button>`
+                : ''
+            }
+            ${
+              resource.kind === 'raw'
+                ? ''
+                : `<button type="button" class="avail-open-btn card-guide-btn" data-guide-resource="${resource.id}" title="打开客户端接入向导">${icon('link', 13)}接入</button>`
+            }
+          </span>
+          <span class="card-badges">
+            ${sourceBadge}
+            ${!isAi && resource.accessToken ? `<span class="mini-badge">${icon('lock', 11)}受保护</span>` : ''}
+          </span>
           <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
-        </span>
+        </div>
       </div>
     </article>`;
 }
@@ -2291,7 +2327,7 @@ async function renderList(page) {
     if (mcpHostEl) mcpHostEl.remove();
     mcpHostEl = null;
     // 只还原 MCP 自己设置的网格类，避免覆盖书源页等常驻宿主的类名。
-    if (grid.classList.contains('mcp-resource-grid')) grid.className = 'grid';
+    if (grid.classList.contains('mcp-resource-grid')) grid.className = 'grid resource-grid';
   };
 
   const ensureMcpGrid = () => {
@@ -2473,12 +2509,7 @@ async function renderList(page) {
     }
   };
 
-  const loadingHtml = (label) => `
-    <div class="empty">
-      <div class="empty-icon">${icon('refresh', 26)}</div>
-      <h2>正在读取${label}…</h2>
-      <p>首次进入时会从内置转换核心读取，通常只需要几秒。</p>
-    </div>`;
+  const loadingHtml = () => cardSkeletonRow(6);
 
   const LOAD_ERROR_TITLES = {
     resources: '资源列表加载失败',
@@ -2564,13 +2595,17 @@ async function renderList(page) {
     const status = subscriptionStatusHtml();
 
     if (!state.loaded.resources) {
-      // 资源分区加载失败时不渲染「还没有任何内容」；已成功读取的订阅卡片保留。
-      grid.innerHTML = subscriptions.map(subscriptionCardHtml).join('');
+      // 资源分区加载失败时不渲染“还没有任何内容”；已成功读取的订阅卡片保留。
+      const resourceSkeletons = state.loadErrors.resources ? '' : cardSkeletonRow(6);
+      const subSkeletons =
+        !state.substoreLoaded && !state.substoreError ? cardSkeletonRow(2) : '';
+      grid.innerHTML =
+        resourceSkeletons + subscriptions.map(subscriptionCardHtml).join('') + subSkeletons;
       return;
     }
 
     if (!cards.length && !hasKeyword && !state.substoreLoaded && !state.substoreError) {
-      grid.innerHTML = loadingHtml('全部内容');
+      grid.innerHTML = loadingHtml();
       return;
     }
 
@@ -2595,7 +2630,9 @@ async function renderList(page) {
       return;
     }
 
-    grid.innerHTML = cards.join('') + status;
+    const subscriptionSkeletons =
+      !state.substoreLoaded && !state.substoreError ? cardSkeletonRow(2) : '';
+    grid.innerHTML = cards.join('') + status + subscriptionSkeletons;
   };
 
   const renderGrid = () => {
@@ -2615,7 +2652,7 @@ async function renderList(page) {
         unmountTvboxCheckPanel();
       }
       tvboxCheckRoot.hidden = true;
-      grid.className = 'grid mcp-resource-grid';
+      grid.className = 'grid resource-grid mcp-resource-grid';
       if (!mcpHostEl || !mcpHostEl.isConnected) {
         grid.innerHTML = '';
         ensureMcpGrid();
@@ -2628,8 +2665,20 @@ async function renderList(page) {
 
     destroyMcpGrid();
 
+    if (!state.loaded.resources && isAll()) {
+      // 「全部」由 renderAllGrid 统一处理骨架 + 已加载的订阅卡 + 错误态。
+      grid.className = 'grid resource-grid';
+      renderAllGrid();
+      return;
+    }
+
     if (!state.loaded.resources && !isSubscriptions()) {
-      grid.innerHTML = '';
+      grid.className = isBookSources() ? 'bs-page-host' : 'grid resource-grid';
+      grid.innerHTML = isBookSources()
+        ? state.loadErrors.resources
+          ? ''
+          : bookSourceSkeletonHtml()
+        : cardSkeletonRow(6);
       return;
     }
     if (isTvbox()) {
@@ -2641,7 +2690,7 @@ async function renderList(page) {
         bookChecksMounted = false;
         bookChecksController = null;
         unmountBookSourceChecks();
-        grid.className = 'grid';
+        grid.className = 'grid resource-grid';
       }
       const hasTvbox = state.resources.some(
         (resource) => resource.kind === 'tvbox_json'
@@ -2741,10 +2790,10 @@ async function renderList(page) {
       bookChecksMounted = false;
       bookChecksController = null;
       unmountBookSourceChecks();
-      grid.className = 'grid';
+      grid.className = 'grid resource-grid';
     }
     if (isSubscriptions()) {
-      grid.className = 'grid sub-grid';
+      grid.className = 'grid sub-grid resource-grid';
       if (!subscriptionPageMounted) {
         subscriptionPageMounted = true;
         grid.innerHTML = '';
@@ -2755,6 +2804,10 @@ async function renderList(page) {
           search: state.search,
           onSessionExpired: handleSessionExpired,
           onEdit: editSubscription,
+          publishState: (entry) => {
+            const item = state.subscriptions.find((sub) => sub.name === entry.name);
+            return item ? subscriptionPublishState(item, state.aggregates) : null;
+          },
           onCreate: createSubscription,
           onRefresh: refreshSubstore,
           onCopyLink: (name) => {
@@ -2782,14 +2835,16 @@ async function renderList(page) {
     if (subscriptionPageMounted) {
       subscriptionPageMounted = false;
       unmountSubscriptionPage();
-      grid.className = 'grid';
+      grid.className = 'grid resource-grid';
     }
 
     if (isAll()) {
+      grid.className = 'grid resource-grid';
       renderAllGrid();
       return;
     }
 
+    grid.className = 'grid resource-grid';
     const items = filteredResources();
     if (!items.length) {
       const hasAny = state.resources.length > 0;
@@ -2824,6 +2879,14 @@ async function renderList(page) {
       navCount.textContent = String(countByFilter('all'));
     }
   };
+
+  // 全局数据加载完成后由 boot() 调用：当前列表页仍在屏幕上才重绘。
+  repaintList = () => {
+    if (page.isConnected) paintAll();
+  };
+  registerCleanup(() => {
+    repaintList = null;
+  });
 
   tabsEl.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-tab]');
@@ -7816,16 +7879,6 @@ function readTvboxSpecConfig(aggregate) {
   };
 }
 
-function aggregateSubscriptionSelection(aggregate) {
-  const direct = Array.isArray(aggregate?.subscriptions)
-    ? aggregate.subscriptions.map(String).filter(Boolean)
-    : [];
-  if (direct.length) return direct;
-  return Array.isArray(aggregate?.config?.subscriptions)
-    ? aggregate.config.subscriptions.map(String).filter(Boolean)
-    : [];
-}
-
 function openAggregateModal(existing, overview, options = {}) {
   const isEdit = Boolean(existing);
   const preset = options.preset || options || {};
@@ -9606,49 +9659,10 @@ function openAggregateModal(existing, overview, options = {}) {
 /* 代理订阅                                                               */
 /* ------------------------------------------------------------------ */
 
-function subscriptionAggregates(name) {
-  return state.aggregates.filter(
-    (aggregate) =>
-      aggregate.kind === 'substore' &&
-      aggregateSubscriptionSelection(aggregate).includes(name)
-  );
-}
-
-function subscriptionPublishState(item) {
-  if (item.enabled === false) {
-    return {
-      on: false,
-      label: '已停用',
-      title: '代理订阅已停用，不参与任何聚合；点击启用',
-    };
-  }
-  const linked = subscriptionAggregates(item.name);
-  const link = item.link || null;
-  if (!linked.length && !link) {
-    return {
-      on: false,
-      label: '未发布',
-      title: '尚未被任何订阅聚合引用，点击卡片右上角的链接按钮可创建公开链接',
-    };
-  }
-  const active = linked.filter((aggregate) => aggregate.enabled).length + (link?.enabled ? 1 : 0);
-  if (active) {
-    return {
-      on: true,
-      label: '已发布',
-      title: `共有 ${active} 个可用的发布链接${link ? '（含该代理订阅的独立链接）' : ''}；点击停用后不参与任何聚合`,
-    };
-  }
-  return {
-    on: false,
-    label: '未发布',
-    title: '引用该代理订阅的链接均已停用；点击停用后不参与任何聚合',
-  };
-}
-
 function subscriptionCardHtml(item) {
   const title = item.displayName || item.name;
-  const publish = subscriptionPublishState(item);
+  const enabledState = subscriptionEnabledState(item);
+  const publish = subscriptionPublishState(item, state.aggregates);
   const details = [];
   if (item.host) details.push(item.host);
   if (item.processCount) details.push(`${item.processCount} 个处理器`);
@@ -9658,17 +9672,14 @@ function subscriptionCardHtml(item) {
     item.source === 'local'
       ? `<span class="mini-badge source-badge custom">${icon('edit', 11)}本地内容</span>`
       : `<span class="mini-badge source-badge remote">${icon('globe', 11)}远程订阅</span>`;
+  // 「全部」只拿到订阅列表的已知字段，没有体检结果；不渲染扩展区，也不伪造健康/流量状态。
   return `
-    <article class="resource-card subscription-card" data-subscription-name="${escapeHtml(item.name)}" tabindex="0" role="link" aria-label="${escapeHtml(title)}">
+    <article class="resource-card subscription-card" data-subscription-name="${escapeHtml(item.name)}" tabindex="0" role="link" aria-label="编辑代理订阅：${escapeHtml(title)}">
       <div class="card-top">
         <span class="kind-chip kind-mihomo">${icon('globe', 14)}代理订阅</span>
-        <div class="card-actions">
-          <button type="button" class="icon-btn card-copy" data-sub-link="${escapeHtml(item.name)}" title="复制订阅链接" aria-label="复制订阅链接">${icon('link', 15)}</button>
-          <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除代理订阅" aria-label="删除代理订阅">${icon('trash', 15)}</button>
-        </div>
       </div>
       <h3 class="card-title">${escapeHtml(title)}</h3>
-      <div class="card-path">${escapeHtml(item.name)}</div>
+      <div class="card-path" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
       <p class="card-desc">${escapeHtml(item.remark || (item.source === 'local' ? '本地维护的节点内容' : '远程订阅地址'))}</p>
       <div class="card-meta">
         ${
@@ -9678,14 +9689,23 @@ function subscriptionCardHtml(item) {
         }
       </div>
       <div class="card-foot">
-        <button type="button" class="status-btn ${publish.on ? '' : 'off'}" data-toggle-subscription="${escapeHtml(item.name)}" title="${escapeHtml(publish.title)}">
-          <i></i>${publish.label}
-        </button>
-        <span class="card-badges">
-          ${sourceBadge}
-          ${item.tag.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`).join('')}
-          <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
+        <span class="card-foot-left">
+          <button type="button" class="status-btn ${enabledState.enabled ? '' : 'off'}" data-toggle-subscription="${escapeHtml(item.name)}" aria-pressed="${enabledState.enabled}" title="${escapeHtml(enabledState.title)}">
+            <i></i>${enabledState.label}
+          </button>
         </span>
+        <div class="card-foot-right">
+          <span class="card-ops">
+            <button type="button" class="icon-btn card-copy" data-sub-link="${escapeHtml(item.name)}" title="复制订阅链接" aria-label="复制代理订阅「${escapeHtml(title)}」的订阅链接">${icon('link', 15)}</button>
+            <button type="button" class="icon-btn card-delete" data-delete-subscription="${escapeHtml(item.name)}" title="删除代理订阅" aria-label="删除代理订阅「${escapeHtml(title)}」">${icon('trash', 15)}</button>
+          </span>
+          <span class="card-badges">
+            ${publishBadgeHtml(publish)}
+            ${sourceBadge}
+            ${item.tag.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`).join('')}
+          </span>
+          <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
+        </div>
       </div>
     </article>`;
 }

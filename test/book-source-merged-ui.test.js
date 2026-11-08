@@ -1184,37 +1184,55 @@ test(
       assert.equal(summaryBar.settings, true);
       assert.equal(summaryBar.more, true);
 
-      /* AC-2：1440 / 1024 / 390 的 3 / 2 / 1 列与首屏 6 卡。 */
+      /* AC-2：1440 / 1024 / 390 的 3 / 2 / 1 列；卡片自适应高度、footer 对齐。 */
       const collectionLayout = () =>
         evalJs(`(() => {
           const cards = [...document.querySelectorAll('.collection-grid .collection-card')];
-          const tops = cards.map((card) => Math.round(card.getBoundingClientRect().top));
-          const minTop = Math.min(...tops);
-          const firstRow = cards.filter((card) => Math.abs(card.getBoundingClientRect().top - minTop) <= 2);
-          const normalNames = ${JSON.stringify(normals.slice(1).map((resource) => resource.name))};
-          const normal = cards.filter((card) => normalNames.includes(card.querySelector('.card-title')?.textContent.trim()));
+          const rects = cards.map((card) => card.getBoundingClientRect());
+          const foots = cards.map((card) => card.querySelector('.card-foot')?.getBoundingClientRect());
+          const rowKey = (rect) => Math.round(rect.top);
+          const rows = new Map();
+          rects.forEach((rect) => {
+            const key = rowKey(rect);
+            if (!rows.has(key)) rows.set(key, []);
+            rows.get(key).push(rect);
+          });
+          const firstRow = [...rows.values()][0] || [];
           return {
             firstRow: firstRow.length,
-            heights: cards.map((card) => card.getBoundingClientRect().height),
-            maxRight: Math.max(...cards.map((card) => card.getBoundingClientRect().right)),
-            sixthBottom: normal.length >= 6 ? normal[5].getBoundingClientRect().bottom : null,
+            heights: rects.map((rect) => rect.height),
+            rowFootSpread: [...rows.entries()].map(([top, row]) => {
+              const bottoms = foots
+                .filter((_, index) => rowKey(rects[index]) === top)
+                .map((rect) => rect.bottom);
+              return bottoms.length ? Math.max(...bottoms) - Math.min(...bottoms) : 0;
+            }),
+            maxRight: Math.max(...rects.map((rect) => rect.right)),
             innerHeight: window.innerHeight,
             innerWidth: window.innerWidth,
             docScrollWidth: document.documentElement.scrollWidth,
             gridScrollWidth: document.querySelector('.collection-grid').scrollWidth,
             gridClientWidth: document.querySelector('.collection-grid').clientWidth,
-            widths: cards.map((card) => card.getBoundingClientRect().width)
+            widths: rects.map((rect) => rect.width)
           };
         })()`);
 
       const at1440 = await collectionLayout();
       assert.equal(at1440.firstRow, 3, '1440px 首行应 3 列');
-      assert.ok(Math.max(...at1440.heights) <= 240, `1440px 合集卡高度应 ≤240：${at1440.heights.join(',')}`);
-      assert.ok(at1440.sixthBottom !== null && at1440.sixthBottom <= 900, `首屏应完整放下 6 张正常卡：${at1440.sixthBottom}`);
+      assert.ok(
+        at1440.rowFootSpread.every((spread) => spread <= 1.5),
+        `同排卡片 footer 应底部对齐：${at1440.rowFootSpread.join(',')}`
+      );
+      assert.ok(
+        at1440.widths.every((width) => width >= 289),
+        `统一栅格卡片宽度不得低于 290：${at1440.widths.join(',')}`
+      );
+      assert.ok(at1440.docScrollWidth <= at1440.innerWidth + 1, '1440px 不应横向滚动');
 
       await setViewport(1024, 900);
       const at1024 = await collectionLayout();
       assert.equal(at1024.firstRow, 2, '1024px 首行应 2 列');
+      assert.ok(at1024.docScrollWidth <= at1024.innerWidth + 1, '1024px 不应横向滚动');
 
       await setViewport(390, 844);
       const at390 = await collectionLayout();
@@ -1831,9 +1849,16 @@ test(
         evalJs(`(() => {
           const grid = document.querySelector('.grid.sub-grid');
           const cards = [...grid.querySelectorAll('.sub-card.sub-card-compact')];
-          const tops = cards.map((card) => Math.round(card.getBoundingClientRect().top));
-          const minTop = Math.min(...tops);
-          const firstRow = cards.filter((card) => Math.abs(card.getBoundingClientRect().top - minTop) <= 2);
+          const rects = cards.map((card) => card.getBoundingClientRect());
+          const foots = cards.map((card) => card.querySelector('.sub-card-foot')?.getBoundingClientRect());
+          const rowKey = (rect) => Math.round(rect.top);
+          const rows = new Map();
+          rects.forEach((rect) => {
+            const key = rowKey(rect);
+            if (!rows.has(key)) rows.set(key, []);
+            rows.get(key).push(rect);
+          });
+          const firstRow = [...rows.values()][0] || [];
           const normalNames = ${JSON.stringify(normalItems.map((item) => `ui-sub-0${item.name.slice(-1)}`))};
           const normalCards = cards.filter((card) => normalNames.includes(card.dataset.subCardName));
           const failed = cards.find((card) => card.dataset.subCardName === ${JSON.stringify(failedMeta.name)});
@@ -1845,7 +1870,12 @@ test(
             failedHeight: failed?.getBoundingClientRect().height,
             failedBottom: failed?.getBoundingClientRect().bottom,
             failedFootBottom: foot?.bottom,
-            sixthBottom: normalCards.length >= 6 ? normalCards[5].getBoundingClientRect().bottom : null,
+            rowFootSpread: [...rows.entries()].map(([top, row]) => {
+              const bottoms = foots
+                .filter((_, index) => rowKey(rects[index]) === top)
+                .map((rect) => rect.bottom);
+              return bottoms.length ? Math.max(...bottoms) - Math.min(...bottoms) : 0;
+            }),
             innerHeight: window.innerHeight,
             innerWidth: window.innerWidth,
             docScrollWidth: document.documentElement.scrollWidth,
@@ -1882,17 +1912,21 @@ test(
       assert.equal(subsBase1440.firstRow, 3, '1440px 订阅首行应 3 列');
       assert.equal(subsBase1440.cardCount, 7, '正常态应有 6 张正常卡 + 1 张本地卡');
       assert.ok(
-        subsBase1440.normalHeights.every((height) => height <= 215.5),
-        `正常卡应 ≤215：${subsBase1440.normalHeights}`
+        subsBase1440.normalHeights.every((height) => height > 0),
+        `正常卡高度应自适应内容：${subsBase1440.normalHeights}`
       );
       assert.ok(
-        subsBase1440.sixthBottom !== null && subsBase1440.sixthBottom <= 900,
-        `首屏应完整放下 6 张正常订阅卡：${subsBase1440.sixthBottom} :: ${JSON.stringify(subsBase1440.geometry)}`
+        subsBase1440.rowFootSpread.every((spread) => spread <= 1.5),
+        `同排订阅卡 footer 应底部对齐：${subsBase1440.rowFootSpread.join(',')}`
+      );
+      assert.ok(
+        subsBase1440.docScrollWidth <= subsBase1440.innerWidth + 1,
+        '1440px 订阅页不应横向滚动'
       );
       assert.equal(subsBase1440.cardList, false, '不应再使用单列 sub-card-list');
       assert.equal(subsBase1440.viewSwitch, false, '不应再使用订阅列表/体检视图切换');
 
-      // 切换到含失败卡的数据，再验证失败卡高度/完整操作区。
+      // 切换到含失败卡的数据，再验证失败卡 footer 完整可见。
       await navigate(
         `${base}/deck/?t=${Date.now()}-subs-failed&fixture=failed#/subscriptions`,
         "document.querySelectorAll('.sub-grid .sub-card.sub-card-compact').length === 8"
@@ -1903,7 +1937,10 @@ test(
       });
       const subs1440 = await subLayout();
       assert.equal(subs1440.firstRow, 3, '失败态 1440px 订阅首行仍应 3 列');
-      assert.ok(subs1440.failedHeight <= 255.5, `失败卡应 ≤255：${subs1440.failedHeight}`);
+      assert.ok(
+        subs1440.rowFootSpread.every((spread) => spread <= 1.5),
+        `失败态同排订阅卡 footer 应底部对齐：${subs1440.rowFootSpread.join(',')}`
+      );
       assert.ok(
         subs1440.failedFootBottom <= subs1440.failedBottom + 1,
         '失败卡操作区应完整可见'
@@ -1919,6 +1956,9 @@ test(
           tabindex: card.getAttribute('tabindex'),
           aria: card.getAttribute('aria-label'),
           normalFootVisible: card.querySelector('.sub-card-foot').getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom + 1,
+          publish: card.querySelector('.publish-badge')?.textContent.trim() || '',
+          enabledPressed: card.querySelector('[data-toggle-subscription]')?.getAttribute('aria-pressed'),
+          edit: Boolean(card.querySelector('.card-edit')),
           failedText: failed.innerText,
           detail: Boolean(failed.querySelector('[data-check-detail]')),
           run: Boolean(failed.querySelector('[data-check-run]')),
@@ -1941,6 +1981,9 @@ test(
       assert.equal(subCard.tabindex, '0');
       assert.equal(subCard.aria, '编辑代理订阅：UI 订阅 01');
       assert.equal(subCard.normalFootVisible, true);
+      assert.ok(['已发布', '未发布'].includes(subCard.publish), `发布徽标异常：${subCard.publish}`);
+      assert.equal(subCard.enabledPressed, 'true');
+      assert.equal(subCard.edit, true, '类型页卡片应保留编辑入口');
       assert.ok(subCard.failedText.includes('连接被拒绝'), subCard.failedText);
       assert.ok(subCard.failedText.includes('端口未放行'), subCard.failedText);
       assert.ok(subCard.failedText.includes('（旧）'), subCard.failedText);
@@ -2081,16 +2124,25 @@ test(
         `390px 页面不应横向滚动：${subs390.docScrollWidth} > ${subs390.innerWidth}`
       );
       const mobileTargets = await evalJs(`(() => {
-        const buttons = [...document.querySelectorAll('.sub-card .sub-foot-actions .btn, .sub-card .sub-head-actions .status-btn, .sub-card .sub-head-actions .icon-btn')];
+        const buttons = [...document.querySelectorAll('.sub-card .sub-foot-actions .btn, .sub-card .sub-card-foot .status-btn, .sub-card .sub-head-actions .icon-btn, .sub-card .card-edit')];
+        const card = document.querySelector('.sub-card.sub-card-compact');
+        const foot = card.querySelector('.sub-card-foot');
+        const left = foot.querySelector('.card-foot-left')?.getBoundingClientRect();
+        const right = foot.querySelector('.card-foot-right')?.getBoundingClientRect();
+        const edit = card.querySelector('.card-edit')?.getBoundingClientRect();
         return {
           minHeight: Math.min(...buttons.map((button) => button.getBoundingClientRect().height)),
           runHeight: document.querySelector('.sub-card [data-check-run]').getBoundingClientRect().height,
-          cardsFit: [...document.querySelectorAll('.sub-card')].every((card) => card.getBoundingClientRect().right <= window.innerWidth + 1)
+          cardsFit: [...document.querySelectorAll('.sub-card')].every((card) => card.getBoundingClientRect().right <= window.innerWidth + 1),
+          footerStacked: Boolean(left && right && left.bottom <= right.top + 1),
+          editVisible: Boolean(edit && edit.bottom <= card.getBoundingClientRect().bottom + 1 && edit.width > 0)
         };
       })()`);
       assert.ok(mobileTargets.runHeight >= 43.5, `390px 体检按钮应 ≥44：${mobileTargets.runHeight}`);
       assert.ok(mobileTargets.minHeight >= 39.5, `390px 其他按钮应 ≥40：${mobileTargets.minHeight}`);
       assert.equal(mobileTargets.cardsFit, true);
+      assert.equal(mobileTargets.footerStacked, true, '390px footer 应纵向分行');
+      assert.equal(mobileTargets.editVisible, true, '390px 编辑入口应完整可见');
 
       await evalJs("document.documentElement.dataset.theme = 'dark'; true");
       await sleep(150);

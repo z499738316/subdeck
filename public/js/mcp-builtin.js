@@ -293,28 +293,38 @@ export function normalizeBuiltin(raw) {
 /* ------------------------------------------------------------------ */
 
 function skeletonCardHtml() {
-  return `<article class="mcp-builtin-card mcp-builtin-skeleton" data-mcp-builtin aria-busy="true" aria-label="正在读取内置 MCP">
-    <span class="mcp-builtin-skeleton-line mcp-builtin-skeleton-title" aria-hidden="true"></span>
-    <span class="mcp-builtin-skeleton-line" aria-hidden="true"></span>
-    <span class="mcp-builtin-skeleton-line mcp-builtin-skeleton-short" aria-hidden="true"></span>
+  return `<article class="resource-card card-skeleton mcp-builtin-card mcp-builtin-skeleton" data-mcp-builtin aria-busy="true" aria-label="正在读取内置 MCP">
+    <div class="card-top"><span class="sk-chip"></span></div>
+    <div class="card-title sk-title"></div>
+    <div class="card-path sk-path"></div>
+    <div class="card-desc sk-desc"></div>
+    <div class="card-meta"><span class="sk-meta"></span></div>
+    <div class="card-extension"><span class="sk-meta"></span></div>
+    <div class="card-foot"><span class="sk-foot"></span></div>
   </article>`;
 }
 
 function missingCardHtml(error) {
-  return `<article class="mcp-builtin-card mcp-builtin-missing" data-mcp-builtin>
-    <div class="mcp-builtin-head">
-      <strong class="mcp-name">未读取到内置 MCP</strong>
+  return `<article class="resource-card mcp-builtin-card mcp-builtin-missing" data-mcp-builtin>
+    <div class="card-top">
+      <span class="kind-chip kind-mcp">MCP 内置</span>
     </div>
-    <p class="mcp-builtin-note">${
+    <h3 class="card-title"><strong class="mcp-name">未读取到内置 MCP</strong></h3>
+    <p class="card-desc mcp-builtin-note">${
       error
         ? `加载失败：${escapeHtml(error)}`
         : '内置 MCP 状态随服务器列表一起加载；加载失败后重试即可。'
     }</p>
-    <div class="mcp-builtin-actions">
-      <button type="button" class="btn small ghost" data-mcp-builtin-retry>${icon(
-        'refresh',
-        14
-      )}重试</button>
+    <div class="card-foot">
+      <span class="card-foot-left"></span>
+      <div class="card-foot-right">
+        <span class="card-ops mcp-builtin-actions">
+          <button type="button" class="btn small ghost" data-mcp-builtin-retry>${icon(
+            'refresh',
+            14
+          )}重试</button>
+        </span>
+      </div>
     </div>
   </article>`;
 }
@@ -342,83 +352,90 @@ export function builtinCardHtml(builtin, { loading = false, missing = false, err
   const note = builtin.enabled
     ? '直连固定开启；只读工具默认开启，写/提案工具不会通过端点暴露。'
     : '已停用：/mcp 与 /mcp/s/subdeck 返回 403（server_disabled）；Token 保留，重新启用后恢复。';
-  return `<article class="mcp-builtin-card" data-mcp-builtin>
-    <div class="mcp-builtin-head">
-      <div class="mcp-builtin-title">
-        <strong class="mcp-name">subdeck</strong>
+  return `<article class="resource-card mcp-builtin-card" data-mcp-builtin>
+    <div class="card-top">
+      <span class="kind-chip kind-mcp">MCP 内置</span>
+      <div class="card-top-actions mcp-builtin-head-actions">
         <span class="mcp-lock-badge" data-mcp-lock title="内置项不可删除、改名、改 slug 或改传输方式">${icon(
           'lock',
           14
         )}锁定</span>
-        <span class="mini-badge">内置</span>
         <span class="mini-badge mcp-transport-badge">${escapeHtml(
           String(builtin.transport || 'http').toUpperCase()
         )}</span>
-        <span class="status-pill ${builtin.enabled ? 'on' : 'warn'}">${
-          builtin.enabled ? '已启用' : '已停用'
-        }</span>
+        ${helpButtonHtml('mcp-builtin', '连接排查')}
       </div>
-      <div class="mcp-builtin-side">
+    </div>
+    <h3 class="card-title"><strong class="mcp-name">subdeck</strong></h3>
+    <div class="card-path">内置 · 只读资源</div>
+    <p class="card-desc mcp-builtin-note">${escapeHtml(note)}</p>
+    <div class="card-meta mcp-builtin-meta">
+      <span class="mcp-builtin-health">健康 <span class="status-pill ${health.className}">${health.label}</span></span>
+      <span class="meta-dot">·</span>
+      <span>${builtin.enabled ? '已启用' : '已停用'}</span>
+      <span class="meta-dot">·</span>
+      <span>直连固定开启</span>
+    </div>
+    <div class="card-extension mcp-builtin-extension">
+      <div class="mcp-builtin-url">
+        <span class="mcp-builtin-url-label">直连地址</span>
+        <code class="mcp-builtin-url-value" data-mcp-url>${escapeHtml(directUrl)}</code>
+        <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
+          builtin.directPath
+        )}" data-copy-success="已复制直连地址" aria-label="复制 subdeck 的直连地址">${icon(
+          'copy',
+          14
+        )}复制地址</button>
+      </div>
+      <div class="mcp-builtin-url">
+        <span class="mcp-builtin-url-label">别名</span>
+        <code class="mcp-builtin-url-value" data-mcp-url>${escapeHtml(aliasUrl)}</code>
+        <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
+          builtin.aliasPath
+        )}" data-copy-success="已复制直连地址" aria-label="复制 subdeck 的别名地址">${icon(
+          'copy',
+          14
+        )}复制地址</button>
+      </div>
+      <div class="mcp-builtin-stats">
+        <div class="mcp-builtin-stat-line">
+          ${builtinStatHtml('total', '工具总数', builtin.totalToolCount)}
+          <span class="mcp-builtin-stat-sep">·</span>
+          ${builtinStatHtml('exposed', '可暴露', builtin.exposedToolCount)}
+          <span class="mcp-builtin-stat-sep">·</span>
+          ${builtinStatHtml('readonly', '只读', builtin.readonlyToolCount)}
+          <span class="mcp-builtin-stat-sep">·</span>
+          ${builtinStatHtml('available', '当前可用', builtin.availableToolCount)}
+          ${helpButtonHtml('mcp-builtin-count', '工具数口径')}
+        </div>
+        <div class="mcp-builtin-stat-line">
+          <span class="mcp-builtin-stat">${escapeHtml(builtinTokenSummary(builtin))}</span>
+        </div>
+      </div>
+    </div>
+    <div class="card-foot mcp-builtin-foot">
+      <div class="card-foot-left">
         <label class="switch-row mcp-builtin-toggle-row">
           <input type="checkbox" data-mcp-builtin-toggle${builtin.enabled ? ' checked' : ''} aria-label="启用 subdeck">
           <span>${builtin.enabled ? '已启用' : '已停用'}</span>
         </label>
-        ${helpButtonHtml('mcp-builtin', '连接排查')}
       </div>
-    </div>
-    <div class="mcp-builtin-url">
-      <span class="mcp-builtin-url-label">直连地址</span>
-      <code class="mcp-builtin-url-value" data-mcp-url>${escapeHtml(directUrl)}</code>
-      <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
-        builtin.directPath
-      )}" data-copy-success="已复制直连地址" aria-label="复制 subdeck 的直连地址">${icon(
-        'copy',
-        14
-      )}复制地址</button>
-    </div>
-    <div class="mcp-builtin-url">
-      <span class="mcp-builtin-url-label">别名</span>
-      <code class="mcp-builtin-url-value" data-mcp-url>${escapeHtml(aliasUrl)}</code>
-      <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
-        builtin.aliasPath
-      )}" data-copy-success="已复制直连地址" aria-label="复制 subdeck 的别名地址">${icon(
-        'copy',
-        14
-      )}复制地址</button>
-    </div>
-    <div class="mcp-builtin-stats">
-      <div class="mcp-builtin-stat-line">
-        ${builtinStatHtml('total', '工具总数', builtin.totalToolCount)}
-        <span class="mcp-builtin-stat-sep">·</span>
-        ${builtinStatHtml('exposed', '可暴露', builtin.exposedToolCount)}
-        <span class="mcp-builtin-stat-sep">·</span>
-        ${builtinStatHtml('readonly', '只读', builtin.readonlyToolCount)}
-        <span class="mcp-builtin-stat-sep">·</span>
-        ${builtinStatHtml('available', '当前可用', builtin.availableToolCount)}
-        ${helpButtonHtml('mcp-builtin-count', '工具数口径')}
+      <div class="card-foot-right">
+        <span class="card-ops mcp-builtin-actions">
+          <button type="button" class="btn small ghost" data-mcp-builtin-tools>${icon(
+            'settings',
+            14
+          )}配置工具</button>
+          <button type="button" class="btn small ghost" data-mcp-builtin-tokens>${icon(
+            'key',
+            14
+          )}Token 管理</button>
+          <button type="button" class="btn small ghost" data-mcp-builtin-export>${icon(
+            'download',
+            14
+          )}导出配置</button>
+        </span>
       </div>
-      <div class="mcp-builtin-stat-line">
-        <span class="mcp-builtin-stat">${escapeHtml(builtinTokenSummary(builtin))}</span>
-        <span class="mcp-builtin-stat-sep">·</span>
-        <span class="mcp-builtin-stat">健康 <span class="status-pill ${health.className}">${health.label}</span></span>
-        <span class="mcp-builtin-stat-sep">·</span>
-        <span class="mcp-builtin-stat">直连固定开启</span>
-      </div>
-    </div>
-    <p class="mcp-builtin-note">${escapeHtml(note)}</p>
-    <div class="mcp-builtin-actions">
-      <button type="button" class="btn small ghost" data-mcp-builtin-tools>${icon(
-        'settings',
-        14
-      )}配置工具</button>
-      <button type="button" class="btn small ghost" data-mcp-builtin-tokens>${icon(
-        'key',
-        14
-      )}Token 管理</button>
-      <button type="button" class="btn small ghost" data-mcp-builtin-export>${icon(
-        'download',
-        14
-      )}导出配置</button>
     </div>
   </article>`;
 }

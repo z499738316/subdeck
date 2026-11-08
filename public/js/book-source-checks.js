@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { cardSkeletonRow } from './card-shell.js';
 import { downloadResponse, errorMessageFor } from './error-state.js';
 import {
   confirmDialog,
@@ -52,8 +53,42 @@ export function unmountBookSourceChecks() {
   active = null;
 }
 
+/*
+ * 冷启动骨架：全局资源尚未到达时先用同尺寸卡片占位，
+ * 避免书源页在慢接口下空白；结构与真实页面一致（汇总条 + 卡片网格）。
+ */
+export function bookSourceSkeletonHtml() {
+  return `<div class="bs-page">
+    ${summaryLoadingHtml()}
+    <div class="grid resource-grid collection-grid" id="collection-grid">${cardSkeletonRow(3)}</div>
+  </div>`;
+}
+
 export function applyBookSourceChecksSearch(keyword) {
   active?.setSearch(keyword || '');
+}
+
+function summaryLoadingHtml() {
+  return `
+    <section class="panel bs-summary" id="bs-summary" aria-label="书源体检汇总">
+      <div class="bs-summary-head">
+        <div class="bs-summary-title"><span class="bs-summary-icon">${icon('book', 17)}</span><h2>体检汇总</h2></div>
+        <span class="status-pill">${icon('clock', 13)}自动体检 —</span>
+        <div class="bs-summary-actions">
+          <button type="button" class="btn primary" disabled>${icon('shield', 14)}<span>全部体检</span></button>
+          <button type="button" class="btn ghost" data-bs-open-all>${icon('list', 14)}<span>体检详情</span></button>
+          <button type="button" class="btn ghost" data-bs-open-history>${icon('clock', 14)}<span>体检历史</span></button>
+          <button type="button" class="btn ghost" data-bs-open-settings>${icon('settings', 14)}<span>体检设置</span></button>
+        </div>
+      </div>
+      <div class="bs-summary-chips" aria-hidden="true">
+        <span class="check-chip check-chip-skeleton"></span>
+        <span class="check-chip check-chip-skeleton"></span>
+        <span class="check-chip check-chip-skeleton"></span>
+        <span class="check-chip check-chip-skeleton"></span>
+      </div>
+      <div class="bs-summary-meta">正在读取体检汇总…</div>
+    </section>`;
 }
 
 export async function mountBookSourceChecks(root, context = {}) {
@@ -381,6 +416,7 @@ function createController(root, context) {
       running ? activeRun : null,
       limited
     );
+    const publicPath = collection.publicPath || '';
     return `
       <article class="resource-card collection-card ${parts.classes} ${running ? 'is-checking' : ''}"
         data-resource-id="${collection.id}"
@@ -392,55 +428,42 @@ function createController(root, context) {
           <button type="button" class="icon-btn card-copy" data-copy-link="${collection.id}"
             title="复制公开链接" aria-label="复制书源合集「${escapeHtml(collection.name)}」的公开链接">${icon('link', 15)}</button>
         </div>
-        <div class="collection-title-row">
-          <h3 class="card-title" title="${escapeHtml(collection.name)}">${escapeHtml(collection.name)}</h3>
-          <span data-collection-status>${status}</span>
-        </div>
-        <div class="collection-meta">
+        <h3 class="card-title" title="${escapeHtml(collection.name)}">${escapeHtml(collection.name)}</h3>
+        <div class="card-path" title="${escapeHtml(publicPath)}">${escapeHtml(publicPath || '公开路径未生成')}</div>
+        <p class="card-desc">${escapeHtml(collection.description || '暂无描述')}</p>
+        <div class="card-meta collection-meta">
           <span>${Number(collection.stats?.bookSources) || 0} 个书源</span>
           <span class="meta-dot">·</span>
           <span class="check-time" data-collection-last title="${escapeHtml(parts.lastTitle || '尚未体检')}">${escapeHtml(parts.last)}</span>
         </div>
-        <p class="collection-state-line" data-collection-state title="${escapeHtml(stateLine || '')}">${escapeHtml(stateLine || '')}</p>
-        <div class="collection-health-slot ${parts.refreshing ? 'is-refreshing' : ''}" data-collection-health>
-          ${parts.health}
-          ${staleMark}
+        <div class="card-extension">
+          <div class="collection-state-line">
+            <span data-collection-status>${status}</span>
+            <span class="collection-state-text" data-collection-state title="${escapeHtml(stateLine || '')}">${escapeHtml(stateLine || '')}</span>
+          </div>
+          <div class="collection-health-slot ${parts.refreshing ? 'is-refreshing' : ''}" data-collection-health>
+            ${parts.health}
+            ${staleMark}
+          </div>
         </div>
         <div class="card-foot collection-foot">
-          <button type="button" class="status-btn ${collection.enabled === false ? 'off' : ''}"
-            data-toggle-resource="${collection.id}"
-            title="${collection.enabled === false ? '点击启用' : '点击停用，停用后不参与全部体检'}">
-            <i></i>${collection.enabled === false ? '已停用' : '已发布'}
-          </button>
-          <div class="collection-actions">
-            ${checkButton}
-            <button type="button" class="btn small" data-bs-open-check="${collection.id}">体检详情</button>
+          <span class="card-foot-left">
+            <button type="button" class="status-btn ${collection.enabled === false ? 'off' : ''}"
+              data-toggle-resource="${collection.id}"
+              aria-pressed="${collection.enabled === false ? 'false' : 'true'}"
+              title="${collection.enabled === false ? '点击启用' : '点击停用，停用后不参与全部体检'}">
+              <i></i>${collection.enabled === false ? '已停用' : '已发布'}
+            </button>
+          </span>
+          <div class="card-foot-right">
+            <span class="card-ops collection-actions">
+              ${checkButton}
+              <button type="button" class="btn small" data-bs-open-check="${collection.id}">体检详情</button>
+            </span>
+            <span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>
           </div>
         </div>
       </article>`;
-  }
-
-  function summaryLoadingHtml() {
-    return `
-      <section class="panel bs-summary" id="bs-summary" aria-label="书源体检汇总">
-        <div class="bs-summary-head">
-          <div class="bs-summary-title"><span class="bs-summary-icon">${icon('book', 17)}</span><h2>体检汇总</h2></div>
-          <span class="status-pill">${icon('clock', 13)}自动体检 —</span>
-          <div class="bs-summary-actions">
-            <button type="button" class="btn primary" disabled>${icon('shield', 14)}<span>全部体检</span></button>
-            <button type="button" class="btn ghost" data-bs-open-all>${icon('list', 14)}<span>体检详情</span></button>
-            <button type="button" class="btn ghost" data-bs-open-history>${icon('clock', 14)}<span>体检历史</span></button>
-            <button type="button" class="btn ghost" data-bs-open-settings>${icon('settings', 14)}<span>体检设置</span></button>
-          </div>
-        </div>
-        <div class="bs-summary-chips" aria-hidden="true">
-          <span class="check-chip check-chip-skeleton"></span>
-          <span class="check-chip check-chip-skeleton"></span>
-          <span class="check-chip check-chip-skeleton"></span>
-          <span class="check-chip check-chip-skeleton"></span>
-        </div>
-        <div class="bs-summary-meta">正在读取体检汇总…</div>
-      </section>`;
   }
 
   function summaryErrorHtml() {
@@ -603,7 +626,7 @@ function createController(root, context) {
     if (destroyed || !root.isConnected) return;
     root.innerHTML = `<div class="bs-page">
       ${summaryHtml()}
-      <div class="grid collection-grid" id="collection-grid">${gridHtml()}</div>
+      <div class="grid resource-grid collection-grid" id="collection-grid">${gridHtml()}</div>
     </div>`;
     paintRunButtons();
     paintCountdowns();

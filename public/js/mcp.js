@@ -20,6 +20,7 @@ import {
   toggleBuiltinEnabled,
 } from './mcp-builtin.js';
 import { errorBannerHtml } from './error-state.js';
+import { cardSkeletonRow } from './card-shell.js';
 
 /*
  * 1.32.0 MCP 服务页（资源层）与共享编辑器。
@@ -905,6 +906,8 @@ export function mountMcpResourceGrid(
       : '<span class="mcp-check-time">最近检查 —</span>';
     const lastError = String(item.lastError || '').trim();
     const errorText = lastError ? truncateText(lastError, 200) : '';
+    const errorId = `mcp-error-${item.id}`;
+    const pathText = item.directPath || `/mcp/s/${item.slug || ''}`;
     return `<article class="resource-card mcp-resource-card${
       item.enabled ? '' : ' is-disabled'
     }" data-mcp-card="${item.id}" tabindex="0" role="link" aria-label="打开 MCP ${escapeHtml(
@@ -912,30 +915,25 @@ export function mountMcpResourceGrid(
     )}">
       <div class="card-top">
         <span class="kind-chip kind-mcp">MCP</span>
-        <span class="mini-badge mcp-transport-badge mcp-transport-${escapeHtml(
-          item.transport
-        )}" data-mcp-transport="${escapeHtml(item.transport)}">${escapeHtml(
-          item.transport.toUpperCase()
-        )}</span>
-        <button type="button" class="icon-btn card-copy" data-mcp-copy-url data-copy-path="${escapeHtml(
-          item.directPath
-        )}" aria-label="复制 ${escapeHtml(item.name)} 的直连地址">${icon('copy', 16)}</button>
+        <div class="card-top-actions mcp-card-head-actions">
+          <span class="mini-badge mcp-transport-badge mcp-transport-${escapeHtml(
+            item.transport
+          )}" data-mcp-transport="${escapeHtml(item.transport)}">${escapeHtml(
+            item.transport.toUpperCase()
+          )}</span>
+          <button type="button" class="icon-btn card-copy" data-mcp-copy-url data-copy-path="${escapeHtml(
+            item.directPath
+          )}" title="复制直连地址" aria-label="复制 ${escapeHtml(item.name)} 的直连地址">${icon('copy', 16)}</button>
+        </div>
       </div>
       <h3 class="card-title">${escapeHtml(item.name)}</h3>
-      <div class="card-path mcp-card-url"><code data-mcp-url>${escapeHtml(
-        url
+      <div class="card-path mcp-card-path" title="${escapeHtml(pathText)}"><code>${escapeHtml(
+        pathText
       )}</code></div>
+      <p class="card-desc mcp-card-endpoint" data-mcp-endpoint-url>${escapeHtml(
+        url || '尚未生成直连地址'
+      )}</p>
       <div class="card-meta mcp-card-meta">
-        <span class="mcp-tool-count">工具 ${item.toolCount}
-          <button type="button" class="link-btn" data-mcp-tools-open="${
-            item.id
-          }" aria-label="配置 ${escapeHtml(item.name)} 的工具">配置</button>
-        </span>
-        <span class="mcp-token-count">Token ${item.tokenCount}
-          <button type="button" class="link-btn" data-mcp-tokens-open="${
-            item.id
-          }" aria-label="管理 ${escapeHtml(item.name)} 的 Token">管理</button>
-        </span>
         <span class="status-pill mcp-endpoint-state ${endpoint.className}" data-mcp-endpoint-state="${escapeHtml(
           item.enabled ? (item.directEnabled ? 'ready' : 'direct_off') : 'disabled'
         )}">${endpoint.label}</span>
@@ -945,20 +943,35 @@ export function mountMcpResourceGrid(
         ${lastCheck}
         ${
           errorText
-            ? `<button type="button" class="link-btn mcp-error-toggle" data-mcp-error-toggle="${item.id}" aria-expanded="false">查看原因</button>`
+            ? `<button type="button" class="link-btn mcp-error-toggle" data-mcp-error-toggle="${item.id}" aria-controls="${errorId}" aria-expanded="false">查看原因</button>`
             : ''
         }
       </div>
-      ${unavailableHint}
-      ${
-        errorText
-          ? `<p class="mcp-error-text" data-mcp-error-detail="${item.id}" hidden>${escapeHtml(
-              errorText
-            )}</p>`
-          : ''
-      }
+      <div class="card-extension mcp-card-extension">
+        <div class="mcp-card-stats">
+          <span class="mcp-tool-count">工具 ${item.toolCount}
+            <button type="button" class="link-btn" data-mcp-tools-open="${
+              item.id
+            }" aria-label="配置 ${escapeHtml(item.name)} 的工具">配置</button>
+          </span>
+          <span class="meta-dot">·</span>
+          <span class="mcp-token-count">Token ${item.tokenCount}
+            <button type="button" class="link-btn" data-mcp-tokens-open="${
+              item.id
+            }" aria-label="管理 ${escapeHtml(item.name)} 的 Token">管理</button>
+          </span>
+        </div>
+        ${unavailableHint}
+        ${
+          errorText
+            ? `<p class="mcp-error-text" id="${errorId}" data-mcp-error-detail="${item.id}" hidden>${escapeHtml(
+                errorText
+              )}</p>`
+            : ''
+        }
+      </div>
       <div class="card-foot mcp-card-foot">
-        <div class="mcp-card-switches">
+        <div class="card-foot-left mcp-card-switches">
           <label class="switch-row mcp-toggle-row">
             <input type="checkbox" data-mcp-toggle="${item.id}"${
               item.enabled ? ' checked' : ''
@@ -972,22 +985,24 @@ export function mountMcpResourceGrid(
             <span>直连</span>
           </label>
         </div>
-        <button type="button" class="card-edit" data-mcp-edit="${
-          item.id
-        }" aria-label="编辑 ${escapeHtml(item.name)}">编辑 ${icon('arrowRight', 13)}</button>
-      </div>
-      <div class="mcp-card-actions">
-        <button type="button" class="btn small ghost mcp-check-btn" data-mcp-check="${
-          item.id
-        }"${checking ? ' disabled aria-busy="true"' : ''} aria-label="检查 ${escapeHtml(
-          item.name
-        )}">${checking ? '检查中…' : '检查'}</button>
-        <button type="button" class="btn small ghost" data-mcp-export-row="${
-          item.id
-        }" aria-label="导出 ${escapeHtml(item.name)} 的配置">导出配置</button>
-        <button type="button" class="btn small ghost mcp-danger" data-mcp-delete="${
-          item.id
-        }" aria-label="删除 ${escapeHtml(item.name)}">删除</button>
+        <div class="card-foot-right">
+          <span class="card-ops mcp-card-actions">
+            <button type="button" class="btn small ghost mcp-check-btn" data-mcp-check="${
+              item.id
+            }"${checking ? ' disabled aria-busy="true"' : ''} aria-label="检查 ${escapeHtml(
+              item.name
+            )}">${checking ? '检查中…' : '检查'}</button>
+            <button type="button" class="btn small ghost" data-mcp-export-row="${
+              item.id
+            }" aria-label="导出 ${escapeHtml(item.name)} 的配置">导出配置</button>
+            <button type="button" class="btn small ghost mcp-danger" data-mcp-delete="${
+              item.id
+            }" aria-label="删除 ${escapeHtml(item.name)}">删除</button>
+          </span>
+          <button type="button" class="card-edit" data-mcp-edit="${
+            item.id
+          }" aria-label="编辑 ${escapeHtml(item.name)}">编辑 ${icon('arrowRight', 13)}</button>
+        </div>
       </div>
     </article>`;
   }
@@ -1006,10 +1021,7 @@ export function mountMcpResourceGrid(
     const items = filteredItems();
     let externalHtml = '';
     if (state.loading) {
-      externalHtml = `<div class="grid-note mcp-resource-loading" role="status" aria-busy="true">
-        <span class="grid-note-icon spin">${icon('refresh', 17)}</span>
-        <span class="grid-note-text"><strong>正在读取 MCP 服务…</strong><small>内置 subdeck 与外部 MCP 会显示在这里。</small></span>
-      </div>`;
+      externalHtml = cardSkeletonRow(4, 'mcp-card-skeleton');
     } else if (state.error) {
       externalHtml = errorBannerHtml({
         part: 'mcpResource',

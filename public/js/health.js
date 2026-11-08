@@ -9,6 +9,8 @@ import {
   timeAgo,
   toast,
 } from './ui.js';
+import { cardSkeletonRow } from './card-shell.js';
+import { publishBadgeHtml } from './subscription-state.js';
 
 /*
  * 1.25.0 代理订阅合并页
@@ -655,12 +657,20 @@ function createController(grid, context) {
         `<span class="sub-host" title="${escapeHtml(entry.host)}">${escapeHtml(entry.host)}</span>`
       );
     }
-    metaBits.push(`<span>${local ? '本地' : '远程'}</span>`);
-    if (entry.multiAddress) metaBits.push('<span class="mini-badge">多地址</span>');
-    metaBits.push(
+    if (entry.processCount) metaBits.push(`<span>${entry.processCount} 个处理器</span>`);
+    if (entry.noCache) metaBits.push('<span>不缓存</span>');
+    if (entry.noFlow) metaBits.push('<span>不查询流量</span>');
+    if (!metaBits.length) metaBits.push(`<span>${local ? '本地内容' : '远程订阅'}</span>`);
+
+    const badgeBits = [
+      local
+        ? `<span class="mini-badge source-badge custom">${icon('edit', 11)}本地</span>`
+        : `<span class="mini-badge source-badge remote">${icon('globe', 11)}远程</span>`,
       ...tags.map((tag) => `<span class="mini-badge">${escapeHtml(tag)}</span>`),
-      moreTags > 0 ? `<span class="mini-badge" title="${escapeHtml(entry.tag.join('、'))}">+${moreTags}</span>` : ''
-    );
+      moreTags > 0
+        ? `<span class="mini-badge" title="${escapeHtml(entry.tag.join('、'))}">+${moreTags}</span>`
+        : '',
+    ];
 
     const lastText = latest?.checkedAt
       ? `${timeAgo(latest.checkedAt)}${staleMark}`
@@ -677,18 +687,14 @@ function createController(grid, context) {
 
     const flags = attentionHtml(item);
 
-    const toggle =
-      manage
-        ? `<button type="button" class="status-btn ${entry.enabled ? '' : 'off'}" data-toggle-subscription="${nameAttr}"
-            title="${entry.enabled ? '点击停用；停用后不参与聚合，但仍可手动体检' : '点击启用'}"><i></i>${entry.enabled ? '已启用' : '已停用'}</button>`
-        : '';
+    const toggle = manage
+      ? `<button type="button" class="status-btn ${entry.enabled ? '' : 'off'}" data-toggle-subscription="${nameAttr}"
+          aria-pressed="${entry.enabled ? 'true' : 'false'}"
+          title="${entry.enabled ? '点击停用；停用后不参与聚合，但仍可手动体检' : '点击启用'}"><i></i>${entry.enabled ? '已启用' : '已停用'}</button>`
+      : '';
     const linkButton = entry.hasMeta
       ? `<button type="button" class="icon-btn" data-sub-link="${nameAttr}" title="订阅链接" aria-label="打开订阅「${escapeHtml(displayName)}」的订阅链接">${icon('link', 15)}</button>`
       : '';
-    const headActions =
-      toggle || linkButton
-        ? `<div class="sub-head-actions">${toggle}${linkButton}</div>`
-        : '';
 
     const noticeBits = [];
     if (item?.configChanged) noticeBits.push('配置已变更 · 旧值仅参考');
@@ -698,38 +704,53 @@ function createController(grid, context) {
     if (entry.multiAddress) noticeBits.push('多地址 · 仅检测首个地址');
 
     const footActions = `${runButtonHtml(entry)}${detailButtonHtml(entry)}${healthRetryHtml(entry)}`;
+    const publish = typeof context.publishState === 'function' ? context.publishState(entry) : null;
+    const errorId = `sub-error-${encodeURIComponent(entry.name)}`;
 
     return `
       <article class="resource-card sub-card sub-card-compact ${failed ? 'is-failed' : ''} ${item?.configChanged ? 'is-stale' : ''} ${local ? 'is-local' : ''} ${entry.enabled === false ? 'is-disabled' : ''} ${busy ? 'is-running' : ''} ${manage ? '' : 'is-readonly'}"
         data-sub-card-name="${nameAttr}" data-sub-card-editable="${manage ? '1' : '0'}"
         ${manage ? `role="link" tabindex="0" aria-label="编辑代理订阅：${escapeHtml(displayName)}"` : ''} ${busy ? 'aria-busy="true"' : ''}>
-        <div class="sub-head">
-          <div class="sub-identity">
-            <h3 class="card-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
-            <div class="sub-meta-line">${metaBits.join('<span class="meta-dot">·</span>')}</div>
+        <div class="card-top">
+          <span class="kind-chip kind-mihomo">${icon('globe', 14)}代理订阅</span>
+          ${linkButton ? `<div class="card-top-actions sub-head-actions">${linkButton}</div>` : ''}
+        </div>
+        <h3 class="card-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
+        <div class="card-path" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</div>
+        <p class="card-desc">${escapeHtml(entry.remark || (local ? '本地维护的节点内容' : '远程订阅地址'))}</p>
+        <div class="card-meta sub-meta-line">${metaBits.join('<span class="meta-dot">·</span>')}</div>
+        <div class="card-extension">
+          <div class="sub-health-line">
+            ${healthPill(item, entry)}
+            <span class="check-time" title="${escapeHtml(lastTitle)}">${escapeHtml(lastText)}</span>
           </div>
-          ${headActions}
+          <div class="sub-flag-line">${flags}</div>
+          <div class="check-stats sub-stats">
+            ${compactTrafficHtml(entry, item, latest, staleMark, staleTitle)}
+            ${compactExpireHtml(entry, item, staleMark, staleTitle)}
+            ${compactResponseHtml(item, latest, staleMark, staleTitle)}
+          </div>
+          ${
+            failed
+              ? `<p class="sub-error-line" title="${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}">
+                  <strong>${icon('alert', 13)}${escapeHtml(err?.label || '请求失败')}</strong> · ${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}
+                </p>
+                <button type="button" class="link-btn sub-error-toggle" data-sub-error-toggle="${nameAttr}" aria-controls="${errorId}" aria-expanded="false">查看原因</button>
+                <p class="sub-error-detail" id="${errorId}" data-sub-error-detail="${nameAttr}" hidden>${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}</p>`
+              : ''
+          }
+          ${noticeBits.length ? `<p class="sub-notice-line">${escapeHtml(noticeBits.join(' · '))}</p>` : ''}
         </div>
-        <div class="sub-health-line">
-          ${healthPill(item, entry)}
-          <span class="check-time" title="${escapeHtml(lastTitle)}">${escapeHtml(lastText)}</span>
-        </div>
-        <div class="sub-flag-line">${flags}</div>
-        <div class="check-stats sub-stats">
-          ${compactTrafficHtml(entry, item, latest, staleMark, staleTitle)}
-          ${compactExpireHtml(entry, item, staleMark, staleTitle)}
-          ${compactResponseHtml(item, latest, staleMark, staleTitle)}
-        </div>
-        ${
-          failed
-            ? `<p class="sub-error-line" title="${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}">
-                <strong>${icon('alert', 13)}${escapeHtml(err?.label || '请求失败')}</strong> · ${escapeHtml(err?.advice || '体检请求失败；打开详情查看最近记录，或稍后重试。')}
-              </p>`
-            : ''
-        }
-        ${noticeBits.length ? `<p class="sub-notice-line">${escapeHtml(noticeBits.join(' · '))}</p>` : ''}
-        <div class="sub-card-foot">
-          <div class="sub-foot-actions">${footActions}</div>
+        <div class="card-foot sub-card-foot">
+          <span class="card-foot-left">${toggle}</span>
+          <div class="card-foot-right">
+            <span class="card-ops sub-foot-actions">${footActions}</span>
+            <span class="card-badges">
+              ${publishBadgeHtml(publish)}
+              ${badgeBits.join('')}
+            </span>
+            ${manage ? `<span class="card-edit">编辑 ${icon('arrowRight', 13)}</span>` : ''}
+          </div>
         </div>
       </article>`;
   };
@@ -906,9 +927,7 @@ function createController(grid, context) {
 
   const skeletonHtml = () => `
     <section class="panel sub-overview"><div class="check-skeleton"></div></section>
-    <div class="sub-card-skeleton check-skeleton-row"></div>
-    <div class="sub-card-skeleton check-skeleton-row"></div>
-    <div class="sub-card-skeleton check-skeleton-row"></div>`;
+    ${cardSkeletonRow(3, 'sub-card-skeleton')}`;
 
   const errorEmptyHtml = () => `
     <div class="empty">
@@ -933,6 +952,13 @@ function createController(grid, context) {
     }
     if (!data && checksError && !subscriptions.length) {
       grid.innerHTML = errorEmptyHtml();
+      return;
+    }
+    // 订阅元信息未就绪时不渲染「只有体检结果」的半成品卡片：
+    // 该中间态缺少启停/编辑/链接，等元信息到达会整体重绘，造成闪烁与误读。
+    // 订阅列表读取失败时仍回退展示历史体检结果（顶部已有错误提示）。
+    if (!substoreLoaded && !substoreError && !subscriptions.length) {
+      grid.innerHTML = skeletonHtml();
       return;
     }
     grid.innerHTML = pageHtml();
@@ -1913,6 +1939,17 @@ function createController(grid, context) {
         grid.querySelector('[data-sub-chip="failed"]')?.focus({ preventScroll: true });
         revealCardListIfNeeded();
       });
+      return;
+    }
+    const errorToggle = event.target.closest('[data-sub-error-toggle]');
+    if (errorToggle) {
+      event.preventDefault();
+      const card = errorToggle.closest('[data-sub-card-name]');
+      const detail = card?.querySelector('[data-sub-error-detail]');
+      const expanded = errorToggle.getAttribute('aria-expanded') === 'true';
+      errorToggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      errorToggle.textContent = expanded ? '查看原因' : '收起原因';
+      if (detail) detail.hidden = expanded;
       return;
     }
     const detailBtn = event.target.closest('[data-check-detail]');
