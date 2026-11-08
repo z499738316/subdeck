@@ -3701,7 +3701,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           method: endpointInfo.defaultMethod || 'POST',
         });
         aiTypeRoot.querySelectorAll('[data-new-model-type]').forEach((el) => {
-          const active = el.dataset.modelType === selectedAiModelType;
+          const active = el.dataset.newModelType === selectedAiModelType;
           el.classList.toggle('on', active);
           el.setAttribute('aria-checked', String(active));
         });
@@ -3766,8 +3766,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       aiNoAuth.addEventListener('change', syncAiNoAuth);
       aiTypeRoot.querySelectorAll('[data-new-model-type]').forEach((option) => {
         option.addEventListener('click', () => {
-          if (option.dataset.modelType === selectedAiModelType) return;
-          selectedAiModelType = option.dataset.modelType;
+          if (option.dataset.newModelType === selectedAiModelType) return;
+          selectedAiModelType = option.dataset.newModelType;
           syncAiModelType();
         });
       });
@@ -10962,8 +10962,8 @@ function openAggregateModal(existing, overview, options = {}) {
     });
     sectionEl.addEventListener('click', (event) => {
       const sceneButton = event.target.closest('[data-ai-scene]');
-      if (!sceneButton || sceneButton.dataset.aggAiScene === aiConfig.scene) return;
-      aiConfig.scene = sceneButton.dataset.aggAiScene;
+      if (!sceneButton || sceneButton.dataset.aiScene === aiConfig.scene) return;
+      aiConfig.scene = sceneButton.dataset.aiScene;
       renderKindBody();
     });
     sectionEl.addEventListener('click', (event) => {
@@ -11242,6 +11242,7 @@ function openAggregateModal(existing, overview, options = {}) {
       }
       payload.config = {
         modelIds: [...aiConfig.modelIds],
+        scene: aiConfig.scene,
         strategy:
           aiConfig.strategy === 'first'
             ? 'first'

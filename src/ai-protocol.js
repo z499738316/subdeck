@@ -575,14 +575,23 @@ export function aiModelTypeAllowsMultipleEndpoints(modelType) {
 /**
  * 旧资源类型推断：端点语义 → 模型名关键词 → chat。
  * 只用于迁移和读取兜底，不参与生产路由。
+ *
+ * 1.32.2 旧资源只有对话端点，模型名可能恰好带有 embedding 关键词
+ * （典型：openai /v1/chat/completions + bge-m3）。因此对话端点的语义
+ * 必须优先于模型名关键词；否则迁移后会被推断成 embedding，与保留的
+ * 对话端点冲突而无法保存。只有完全没有对话端点时，模型名关键词才会生效。
  */
 export function inferAiModelType(ai = {}) {
   const endpoints = Array.isArray(ai.endpoints) ? ai.endpoints : [];
+  let nonChatType = '';
   for (const endpoint of endpoints) {
     const semantic = aiEndpointSemantic(endpoint);
     const info = semantic ? aiEndpointInfo(semantic) : null;
-    if (info && info.modelType !== 'chat') return info.modelType;
+    if (!info) continue;
+    if (info.modelType === 'chat') return 'chat';
+    if (!nonChatType) nonChatType = info.modelType;
   }
+  if (nonChatType) return nonChatType;
   const model = String(ai.model ?? '').trim().toLowerCase();
   if (model) {
     for (const [type, pattern] of AI_MODEL_NAME_HINTS) {

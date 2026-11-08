@@ -181,6 +181,31 @@ test('旧资源类型推断：端点语义优先，其次模型名关键词，�
     }),
     'rerank'
   );
+  // 1.32.2 旧资源常见形态：对话端点 + 带 embedding 关键词的模型名。
+  // 对话端点语义必须优先，不能被 bge-m3 推断成 embedding（AC-08）。
+  assert.equal(
+    inferAiModelType({
+      endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+      model: 'bge-m3',
+    }),
+    'chat'
+  );
+  assert.equal(
+    inferAiModelType({
+      endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+      model: 'whisper-large-v3',
+    }),
+    'chat'
+  );
+  assert.equal(
+    inferAiModelType({
+      endpoints: [
+        { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+        { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+      ],
+    }),
+    'chat'
+  );
   assert.equal(inferAiModelType({ endpoints: [], model: 'bge-reranker-v2-m3' }), 'rerank');
   assert.equal(inferAiModelType({ endpoints: [], model: 'bge-m3' }), 'embedding');
   assert.equal(inferAiModelType({ endpoints: [], model: 'whisper-large-v3' }), 'asr');
