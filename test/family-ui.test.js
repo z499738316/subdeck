@@ -100,8 +100,6 @@ test('D11 接入与状态包含家庭服务 tab，路由与侧栏可直达', () 
   for (const marker of [
     "raw === '/services' || raw === '/services/family'",
     "raw === '/services/clients'",
-    "path === '/services/mcp'",
-    "path === '/services/mcp-aggregations'",
     "go('#/services/family')",
     "section: route.section || 'family'",
   ]) {

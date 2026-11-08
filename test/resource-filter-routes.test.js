@@ -6,7 +6,6 @@ import {
   editorBackPlan,
   filterToHash,
   hashToFilter,
-  legacyRouteRedirect,
   parseRoute,
   resolveEditorBack,
   returnFilterForResource,
@@ -96,27 +95,6 @@ test('aggregateRouteHash：详情 > 类型筛选 > 全部', () => {
     aggregateRouteHash({ name: 'aggregates', kind: 'mcp', mcpId: 9 }),
     '#/aggregates/mcp/9'
   );
-});
-
-test('legacyRouteRedirect：旧 MCP 服务/聚合地址映射到新 IA', () => {
-  assert.deepEqual(legacyRouteRedirect('#/services/mcp'), { hash: '#/mcp' });
-  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations'), {
-    hash: '#/aggregates?kind=mcp',
-  });
-  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/7'), {
-    hash: '#/aggregates/mcp/7',
-  });
-  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/not-a-number'), {
-    hash: '#/aggregates?kind=mcp',
-    notice: 'MCP 聚合不存在或已删除',
-  });
-  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/0'), {
-    hash: '#/aggregates?kind=mcp',
-    notice: 'MCP 聚合不存在或已删除',
-  });
-  for (const hash of ['#/mcp', '#/services/family', '#/services/clients', '#/aggregates']) {
-    assert.equal(legacyRouteRedirect(hash), null, `${hash} 不应再触发旧路由跳转`);
-  }
 });
 
 test('parseRoute：四个旧 hash 地址不再兼容，按未知路由兜底', () => {

@@ -21,7 +21,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **Token 与安全**：Token 绑定端点，使用 SHA-256 哈希、12 位前缀、明文仅创建/轮换时返回一次，支持过期、撤销、轮换；四维限流（IP 120/分钟、端点 300/分钟、Token 默认 60 可配 1–600、网络工具 30/分钟），超限返回 429 + `Retry-After`。工具开关按端点生效；审计记录端点/Token/MCP/工具/参数摘要/结果/耗时，不写 Token、哈希、env/header 值或完整参数。
 - **公开地址**：新增 `src/public-url.js`，按「手动配置 → 受信代理 `X-Forwarded-Proto/Host/Prefix` → 请求 Host/TLS → 相对路径」推导；严格校验 Host（含 IPv6 方括号），伪造 `X-Forwarded-Host` 在非受信代理下无效。API 返回 `baseUrl` / `urlSource` / `publicUrlAvailable` / `warning`，数据库不写入绝对地址；设置页标签改为「对外地址（可选）」，未配置不再报 `public_base_url_missing`。
 - **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
-- **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合成为「聚合配置」第 7 种类型，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。`#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 旧地址静默 `replaceState` 到新位置，不新增历史；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
+- **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合成为「聚合配置」第 7 种类型，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。旧 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不做兼容，按未知路由落到资源配置「全部」；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
 - **1.31.1 修复合并**：`validate_resource` 未知 kind 返回 `unsupported_kind`；统一 `tool_disabled`；内置工具统计为只读 12 / 可暴露 22 / 当前可用 21。
 - **已知限制**：Token 工具范围（P1）未开放；WebSocket 与 stdio 上游兼容性受第三方实现影响；SSE 长连接需生产 Nginx 关闭缓冲并放宽读超时；聚合/资源复制、OPML/raw/CMS 增强仍在 backlog。
 
@@ -947,7 +947,7 @@ GET /api/resources/validation
 - **家庭服务**（`#/services/family`）：维护 NAS、路由、PVE 等服务入口并做只读 HTTP 探测。URL 使用 AES-256-GCM 加密，列表与接口只返回 host；默认阻断本机 / 内网 / link-local / CGNAT，云元数据地址始终阻断，只有逐项开启「允许内网」才放行。探测固定 GET、5 秒截止、无 Cookie / Authorization / 自定义头、不自动跟随重定向（最多 3 跳且逐跳复检）、响应体最多 64 KB；每服务可设 60–3600 秒间隔（默认 300 秒），历史保留 100 条 / 30 天。公开状态页默认关闭，开启后强制 token，`/status/<slug>` 只显示名称、分组、状态、最近检查与耗时，不显示 URL / host / IP / HTTP 状态码，并带 CSP 与 `noindex`。
 - **客户端接入**（`#/services/clients`）：只读既有访问日志，按 UA 家族汇总 7 / 30 天的请求数、最近访问与最近状态，不显示 IP、完整 UA 或 target 名称；可编辑显示名（最多 20 条），清空恢复默认。资源与聚合卡片的「接入」按钮打开接入向导，按类型展示 mihomo / sing-box / TVBox / Legado / Claude Code / OPML 的步骤、公开路径与掩码片段；复制完整链接 / token / 片段走一次性接口，值不进入页面 DOM、`data-*`、前端存储或 console。
 
-MCP 服务与 MCP 聚合已分别移入「资源配置 → MCP」和「聚合配置 → MCP 聚合」。旧地址 `#/services/mcp`、`#/services/mcp-aggregations`、`#/services/mcp-aggregations/<id>` 会静默改写到 `#/mcp`、`#/aggregates?kind=mcp`、`#/aggregates/mcp/<id>`，不新增历史条目；不存在或非法 id 回到 MCP 聚合列表并显示内联提示。
+MCP 服务与 MCP 聚合已分别移入「资源配置 → MCP」和「聚合配置 → MCP 聚合」。旧地址 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不再维护、不做重定向，按未知路由落到资源配置「全部」（`#/`）；请使用 `#/mcp`、`#/aggregates?kind=mcp`、`#/aggregates/mcp/<id>`。MCP 聚合详情不存在时回到列表并显示内联提示。
 
 回滚 1.29.1 后这些页面与 `/status/*` 返回 404，数据保留；家庭服务与客户端标签不会影响既有公开链接。MCP 数据结构回滚需使用升级前数据库备份（1.32.0 重建 MCP 表且不迁移旧配置）。
 

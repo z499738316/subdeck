@@ -18,14 +18,11 @@ import {
  *
  * 1.32.0 把资源层 MCP 移到「资源配置」(#/mcp)，把 MCP 聚合移到「聚合配置」
  * (#/aggregates?kind=mcp，详情 #/aggregates/mcp/<id>)；「接入与状态」只保留
- * 家庭服务与客户端接入。旧地址必须静默改写：
- *   #/services/mcp                    -> #/mcp
- *   #/services/mcp-aggregations       -> #/aggregates?kind=mcp
- *   #/services/mcp-aggregations/<id>  -> #/aggregates/mcp/<id>
- *   非法 id                            -> #/aggregates?kind=mcp + 提示
+ * 家庭服务与客户端接入。旧 `#/services/mcp*` 地址不做兼容，按通用未知路由
+ * 落到资源配置「全部」并规范化为 `#/`，因此不在这里写兼容用例。
  *
  * 第一条用例按 app.js 的真实调用形态直接执行渲染器；第二条在真实 Chromium
- * 里覆盖 tab 切换、旧地址跳转、新建入口与四条主路由 × 390/820/1440 × 深浅色。
+ * 里覆盖 tab 切换、新建入口、MCP 详情/404 与四条主路由 × 390/820/1440 × 深浅色。
  */
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -265,7 +262,7 @@ const VIEWPORTS = [
 ];
 
 test(
-  'A51/A52/A53/T36/T37 新 IA 路由真实 DOM：MCP 资源、MCP 聚合、旧地址跳转与两标签接入页',
+  'A51/A52/A53/T36/T37 新 IA 路由真实 DOM：MCP 资源、MCP 聚合、MCP 详情与两标签接入页',
   { skip: chromePath ? false : '未找到 Chrome；设置 CHROME_BIN 后重跑', timeout: 240_000 },
   async (t) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-services-routes-'));
@@ -574,34 +571,9 @@ test(
         'clients'
       );
 
-      /* 旧地址 #/services/mcp -> #/mcp。 */
+      /* MCP 聚合详情 canonical 地址 #/aggregates/mcp/<id>。 */
       await navigate(
-        freshUrl('legacy-resource', '#/services/mcp'),
-        "document.querySelector('#filter-tabs [data-tab=\"mcp\"][aria-selected=\"true\"]') && document.querySelector('[data-mcp-card]') && !document.querySelector('.mcp-resource-loading')"
-      );
-      assert.equal(await evalJs('location.hash'), '#/mcp');
-      pageInfo = await readPage();
-      assert.equal(pageInfo.title, 'MCP · Sub-Deck');
-      assert.equal(pageInfo.resourceTabs, 9);
-      assert.equal(pageInfo.resourceActive, 'mcp');
-      assert.equal(pageInfo.mcpTabCount, '2');
-      assert.equal(pageInfo.mcpBuiltin, true);
-      assert.equal(pageInfo.mcpCards, 1);
-
-      /* 旧地址 #/services/mcp-aggregations -> #/aggregates?kind=mcp。 */
-      await navigate(
-        freshUrl('legacy-aggregates', '#/services/mcp-aggregations'),
-        "document.querySelector('[data-agg-filter=\"mcp\"][aria-pressed=\"true\"]') && document.querySelector('[data-mcp-agg-card]') && !document.querySelector('.mcp-agg-loading')"
-      );
-      assert.equal(await evalJs('location.hash'), '#/aggregates?kind=mcp');
-      pageInfo = await readPage();
-      assert.equal(pageInfo.title, 'MCP 聚合 · Sub-Deck');
-      assert.deepEqual(pageInfo.aggPressed, ['mcp']);
-      assert.equal(pageInfo.mcpAggCards, 1);
-
-      /* 旧详情地址 #/services/mcp-aggregations/<id> -> #/aggregates/mcp/<id>。 */
-      await navigate(
-        freshUrl('legacy-detail', `#/services/mcp-aggregations/${aggregationId}`),
+        freshUrl('mcp-detail', `#/aggregates/mcp/${aggregationId}`),
         "document.querySelector('[data-mcp-agg-detail] [data-mcp-agg-summary]')"
       );
       assert.equal(await evalJs('location.hash'), `#/aggregates/mcp/${aggregationId}`);
@@ -622,20 +594,9 @@ test(
       assert.equal(detail.hasKind, true);
       assert.equal(detail.hasEndpoints, true);
 
-      /* 非法 id：直接回列表并给出提示。 */
-      await navigate(
-        freshUrl('legacy-invalid', '#/services/mcp-aggregations/not-a-number'),
-        "location.hash === '#/aggregates?kind=mcp' && document.querySelector('[data-testid=\"mcp-agg-notice\"]')"
-      );
-      assert.equal(await evalJs('location.hash'), '#/aggregates?kind=mcp');
-      assert.match(
-        await evalJs("document.querySelector('[data-testid=\"mcp-agg-notice\"]').innerText"),
-        /MCP 聚合不存在或已删除/
-      );
-
       /* 数值但不存在：先进入详情，404 后再回列表并提示。 */
       await navigate(
-        freshUrl('legacy-missing', '#/services/mcp-aggregations/999999'),
+        freshUrl('mcp-missing', '#/aggregates/mcp/999999'),
         "location.hash === '#/aggregates?kind=mcp' && document.querySelector('[data-testid=\"mcp-agg-notice\"]')"
       );
       assert.equal(await evalJs('location.hash'), '#/aggregates?kind=mcp');
@@ -702,7 +663,7 @@ test(
       assert.deepEqual(consoleErrors, [], `console error：${consoleErrors.join(' | ')}`);
       assert.deepEqual(exceptions, [], `未捕获异常：${exceptions.join(' | ')}`);
       t.diagnostic(
-        `新 IA 路由真实 DOM 通过：${matrix.length} 个组合（${ROUTES.length} 路由 × 3 视口 × 深浅色），旧地址跳转/非法 id/专用编辑器均已覆盖，无横向滚动、无 console error`
+        `新 IA 路由真实 DOM 通过：${matrix.length} 个组合（${ROUTES.length} 路由 × 3 视口 × 深浅色），MCP 详情/404/专用编辑器均已覆盖，无横向滚动、无 console error`
       );
     } finally {
       if (cdp) cdp.close();

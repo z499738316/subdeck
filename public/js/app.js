@@ -587,7 +587,7 @@ let substoreLoadPromise = null;
 let editorOrigin = null;
 let pendingEditorOrigin = null;
 let pendingBookChecksView = '';
-// MCP 聚合详情 404 / 旧路由非法 id 回到列表时，在列表上方展示的内联错误条。
+// MCP 聚合详情 404 / 非法 id 回到列表时，在列表上方展示的内联错误条。
 let pendingAggregatesNotice = '';
 
 function registerCleanup(fn) {
@@ -1106,24 +1106,6 @@ function aggregateRouteHash(route) {
   return '#/aggregates';
 }
 
-/*
- * 1.31.0 旧 MCP 路由 → 1.32.0 新 IA。
- * 返回 null 表示不是旧路由；invalidId 时带 notice，调用方在聚合列表
- * 上方展示内联错误条，不产生重定向循环。
- */
-function legacyRouteRedirect(hash) {
-  const { path } = splitHashQuery(String(hash || '').replace(/^#/, ''));
-  if (path === '/services/mcp') return { hash: '#/mcp' };
-  if (path === '/services/mcp-aggregations') return { hash: MCP_AGGREGATES_HASH };
-  const match = path.match(/^\/services\/mcp-aggregations\/([^/]+)$/);
-  if (!match) return null;
-  const id = Number(match[1]);
-  if (/^\d+$/.test(match[1]) && Number.isSafeInteger(id) && id > 0) {
-    return { hash: `#/aggregates/mcp/${id}` };
-  }
-  return { hash: MCP_AGGREGATES_HASH, notice: 'MCP 聚合不存在或已删除' };
-}
-
 function parseRoute(hash = location.hash) {
   const { path: raw, params } = splitHashQuery(
     String(hash || '').replace(/^#/, '') || '/'
@@ -1201,15 +1183,6 @@ async function render() {
         return;
       }
     }
-  }
-
-  // 旧 MCP 页面在首次渲染前静默改写地址，避免空白/404 闪烁，也不新增历史条目。
-  const legacy = legacyRouteRedirect(location.hash);
-  if (legacy) {
-    history.replaceState(null, '', legacy.hash);
-    lastHash = legacy.hash;
-    if (legacy.notice) pendingAggregatesNotice = legacy.notice;
-    if (legacy.hash === '#/mcp') state.search = '';
   }
 
   const route = parseRoute();
@@ -11992,7 +11965,6 @@ export {
   parseRoute,
   splitHashQuery,
   aggregateRouteHash,
-  legacyRouteRedirect,
   returnFilterForResource,
   resolveEditorBack,
   editorBackPlan,
