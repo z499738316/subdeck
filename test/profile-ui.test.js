@@ -23,7 +23,7 @@ test('整包配置聚合类型、路由与卡片入口', () => {
   assert.match(appSource, /const onAggregates = route\.name === 'aggregates' \|\| route\.name === 'profile'/);
   assert.match(appSource, /aggregate\.kind === 'profile'[\s\S]{0,160}go\(`#\/profile\/\$\{aggregate\.id\}`\)/);
   assert.match(appSource, /需要访问密钥/);
-  assert.match(appSource, /聚合配置有六种类型[\s\S]*?整包配置/);
+  assert.match(appSource, /聚合配置有七种类型[\s\S]*?整包配置和 MCP 聚合/);
 });
 
 test('整包创建弹窗强制访问密钥并跳转独立编辑器', () => {

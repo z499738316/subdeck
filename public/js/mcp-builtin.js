@@ -241,7 +241,7 @@ export function copyEndpointFromButton(button, { successMessage } = {}) {
   if (!path) return Promise.resolve(false);
   const container =
     button.closest('.mcp-url-line, .mcp-builtin-url, .mcp-agg-url') ||
-    button.closest('[data-mcp-builtin], [data-mcp-row], [data-mcp-agg-card], [data-mcp-agg-detail]') ||
+    button.closest('[data-mcp-card], [data-mcp-builtin], [data-mcp-row], [data-mcp-agg-card], [data-mcp-agg-detail]') ||
     button.parentElement;
   return copyEndpointUrl({
     path,

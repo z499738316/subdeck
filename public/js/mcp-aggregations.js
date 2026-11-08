@@ -21,9 +21,10 @@ import {
   mcpStatusInfo,
   openMcpEditorDialog,
 } from './mcp.js';
+import { errorBannerHtml } from './error-state.js';
 
 /*
- * 1.32.0 MCP 聚合页：列表 + 详情。
+ * 1.32.0 MCP 聚合：聚合配置页第 7 种类型 + 详情。
  *
  * 聚合与资源层完全隔离，成员只能在此新建/编辑；成员没有直连地址。
  * 列表与详情共用 section 上的事件委托，重绘不会丢监听。
@@ -34,7 +35,7 @@ const MAX_SLUG = 40;
 const MAX_DESCRIPTION = 500;
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const RESERVED_SLUG = 'subdeck';
-const LIST_HASH = '#/services/mcp-aggregations';
+export const MCP_AGGREGATES_HASH = '#/aggregates?kind=mcp';
 
 let pendingFocusAggregation = 0;
 
@@ -44,7 +45,7 @@ function num(value) {
 }
 
 function aggregationHash(id) {
-  return `${LIST_HASH}/${Number(id)}`;
+  return `#/aggregates/mcp/${Number(id)}`;
 }
 
 function navigateToAggregation(id) {
@@ -54,8 +55,8 @@ function navigateToAggregation(id) {
 }
 
 function navigateToList() {
-  if (window.location.hash === LIST_HASH) return;
-  window.location.hash = LIST_HASH;
+  if (window.location.hash === MCP_AGGREGATES_HASH) return;
+  window.location.hash = MCP_AGGREGATES_HASH;
 }
 
 function errorPayload(err) {
@@ -213,117 +214,134 @@ function aggCardHtml(item) {
   const health = aggregationHealth(item);
   const description =
     item.description || (item.serverCount === 0 ? '空聚合，暂无 MCP' : '');
+  const emptyBadge =
+    item.serverCount === 0
+      ? '<span class="mini-badge mcp-agg-empty-badge">空聚合</span>'
+      : '';
   const disabledHint = item.enabled
     ? ''
     : `<p class="mcp-agg-endpoint-hint">聚合已停用，/mcp/g/${escapeHtml(
         item.slug
       )} 返回 403；Token 保留。</p>`;
-  return `<article class="resource-card mcp-agg-card${
+  const healthTitle =
+    item.enabledServerCount === 0 ? ' title="无启用成员"' : '';
+  return `<article class="aggregate-card mcp-agg-card${
     item.enabled ? '' : ' is-disabled'
-  }" data-mcp-agg-card="${item.id}" tabindex="0" aria-label="打开聚合 ${escapeHtml(
+  }" data-mcp-agg-card="${item.id}" tabindex="0" role="link" aria-label="打开 MCP 聚合 ${escapeHtml(
     item.name
   )}">
     <div class="card-top">
-      <div class="card-title">
-        <strong class="mcp-name">${escapeHtml(item.name)}</strong>
-        <span class="status-pill ${item.enabled ? 'on' : 'bad'}">${
-          item.enabled ? '已启用' : '已停用'
-        }</span>
+      <span class="kind-chip kind-mcp">MCP 聚合</span>
+      <div class="card-actions mcp-agg-card-actions">
+        <button type="button" class="icon-btn card-copy" data-mcp-agg-copy-url data-copy-path="${escapeHtml(
+          item.directPath
+        )}" aria-label="复制 ${escapeHtml(item.name)} 的聚合地址">${icon('copy', 16)}</button>
+        <button type="button" class="icon-btn" data-mcp-agg-edit="${
+          item.id
+        }" aria-label="编辑聚合 ${escapeHtml(item.name)}">${icon('pencil', 16)}</button>
+        <button type="button" class="icon-btn mcp-danger" data-mcp-agg-delete="${
+          item.id
+        }" aria-label="删除聚合 ${escapeHtml(item.name)}">${icon('trash', 16)}</button>
       </div>
-      <button type="button" class="icon-btn card-copy" data-mcp-agg-copy-url data-copy-path="${escapeHtml(
-        item.directPath
-      )}" aria-label="复制 ${escapeHtml(item.name)} 的聚合地址">${icon('copy', 16)}</button>
     </div>
-    <div class="card-path"><code data-mcp-agg-url>${escapeHtml(
-      item.directPath
+    <h3 class="card-title">${escapeHtml(item.name)}</h3>
+    <div class="card-path mcp-agg-url"><code data-mcp-agg-url>${escapeHtml(
+      buildEndpointUrl(item.directPath)
     )}</code></div>
-    ${
-      description
-        ? `<p class="card-desc mcp-agg-desc">${escapeHtml(description)}</p>`
-        : '<p class="card-desc mcp-agg-desc is-empty">暂无描述</p>'
-    }
+    <p class="card-desc mcp-agg-desc${
+      description ? '' : ' is-empty'
+    }">${escapeHtml(description || '暂无描述')}</p>
     ${disabledHint}
     <div class="card-meta mcp-agg-meta">
       <span data-mcp-agg-count>MCP ${item.serverCount}（启用 ${item.enabledServerCount}）</span>
       <span>工具 ${item.toolCount}</span>
-      <span>Token ${item.tokenCount}</span>
-      <span class="mcp-health ${health.className}" data-mcp-agg-health="${escapeHtml(
+      <span class="status-pill mcp-health ${health.className}" data-mcp-agg-health="${escapeHtml(
         item.healthStatus || 'unknown'
-      )}">健康 ${health.label}</span>
+      )}"${healthTitle}>健康 ${health.label}</span>
     </div>
     <div class="card-foot mcp-agg-foot">
-      <button type="button" class="btn small ghost" data-mcp-agg-tokens-open="${
+      <button type="button" class="status-btn ${
+        item.enabled ? 'on' : 'off'
+      }" data-mcp-agg-toggle="${item.id}" aria-pressed="${
+        item.enabled
+      }" aria-label="${item.enabled ? '停用' : '启用'}聚合 ${escapeHtml(item.name)}">${
+        item.enabled ? '已启用' : '已停用'
+      }</button>
+      ${emptyBadge}
+      <button type="button" class="link-btn mcp-agg-token-link" data-mcp-agg-tokens-open="${
         item.id
-      }" aria-label="管理聚合 ${escapeHtml(item.name)} 的 Token">Token 管理</button>
-      <button type="button" class="btn small ghost" data-mcp-agg-open="${
+      }" aria-label="管理聚合 ${escapeHtml(item.name)} 的 Token">Token ${item.tokenCount} 管理</button>
+      <button type="button" class="card-edit" data-mcp-agg-open="${
         item.id
-      }" aria-label="打开聚合 ${escapeHtml(item.name)}">打开</button>
-      <label class="switch-row mcp-agg-toggle">
-        <input type="checkbox" data-mcp-agg-toggle="${item.id}"${
-          item.enabled ? ' checked' : ''
-        } aria-label="启用聚合 ${escapeHtml(item.name)}">
-        <span>${item.enabled ? '已启用' : '已停用'}</span>
-      </label>
+      }" aria-label="打开聚合 ${escapeHtml(item.name)}">打开 ${icon(
+        'arrowRight',
+        13
+      )}</button>
     </div>
   </article>`;
 }
 
-function mountAggregationList(section, { onSessionExpired }) {
-  const state = { items: [], loading: true, error: '' };
-  section.innerHTML = `<div class="mcp-toolbar">
-    <div class="mcp-toolbar-title">
-      <h2>MCP 聚合</h2>
-      <p>聚合独立管理内部 MCP，不引用资源层。可先创建 0 个 MCP 的聚合。</p>
-    </div>
-    <div class="mcp-toolbar-actions">
-      <button type="button" class="btn primary" data-mcp-agg-create>${icon(
-        'plus',
-        15
-      )}新建聚合</button>
-    </div>
-  </div>
-  <div class="mcp-agg-list" data-mcp-agg-list aria-live="polite"></div>`;
+/*
+ * 聚合配置页内嵌的 MCP 聚合网格。
+ * host 是 .aggregates-grid 里的 display:contents 容器，卡片直接参与网格。
+ * mode='all' 时与通用聚合并列；mode='mcp' 时仅显示 MCP 聚合。
+ */
+export function mountMcpAggregationGrid(
+  host,
+  { onSessionExpired, onCreate, onOpen, onCountChange } = {}
+) {
+  if (!host) {
+    return { refresh: async () => {}, setMode: () => {}, destroy: () => {} };
+  }
+  const state = { items: [], loading: true, error: '', mode: 'all' };
+  let destroyed = false;
 
-  const listEl = section.querySelector('[data-mcp-agg-list]');
-  if (!listEl) return { refresh: async () => {}, destroy: () => {} };
+  function notifyCount() {
+    if (destroyed) return;
+    onCountChange?.({
+      total: state.items.length,
+      loaded: !state.loading && !state.error,
+      error: state.error,
+    });
+  }
+
+  function emptyHtml() {
+    return `<div class="empty mcp-agg-empty" data-mcp-agg-empty>
+      <div class="empty-icon">${icon('layers', 26)}</div>
+      <h2>还没有 MCP 聚合</h2>
+      <p>聚合可以包含 0 个 MCP，先建地址、后加成员。</p>
+      <div class="empty-actions">
+        <button type="button" class="btn primary" data-mcp-agg-create>${icon(
+          'plus',
+          15
+        )}新建 MCP 聚合</button>
+      </div>
+    </div>`;
+  }
 
   function render() {
-    if (!listEl.isConnected) return;
+    if (destroyed || !host.isConnected) return;
+    let html = '';
     if (state.loading) {
-      listEl.innerHTML = `<div class="mcp-loading" role="status" aria-busy="true">
-        <span class="mcp-spinner" aria-hidden="true"></span>
-        <span>正在读取 MCP 聚合…</span>
+      html = `<div class="grid-note mcp-agg-loading" role="status" aria-busy="true">
+        <span class="grid-note-icon spin">${icon('refresh', 17)}</span>
+        <span class="grid-note-text"><strong>正在读取 MCP 聚合…</strong><small>与通用聚合分开加载，互不影响。</small></span>
       </div>`;
-      return;
+    } else if (state.error) {
+      html = errorBannerHtml({
+        part: 'mcpAggregations',
+        title: 'MCP 聚合加载失败',
+        message: state.error,
+        detail: '只影响 MCP 聚合；其他聚合仍可正常使用。',
+        testId: 'mcp-agg-error',
+      });
+    } else if (!state.items.length) {
+      html = state.mode === 'mcp' ? emptyHtml() : '';
+    } else {
+      html = state.items.map((item) => aggCardHtml(item)).join('');
     }
-    if (state.error) {
-      listEl.innerHTML = `<div class="empty mcp-empty mcp-error" role="alert">
-        <div class="empty-icon">${icon('alert', 26)}</div>
-        <h2>MCP 聚合加载失败</h2>
-        <p>${escapeHtml(state.error)}</p>
-        <div class="empty-actions">
-          <button type="button" class="btn ghost" data-mcp-agg-retry>重试</button>
-        </div>
-      </div>`;
-      return;
-    }
-    if (!state.items.length) {
-      listEl.innerHTML = `<div class="empty mcp-empty mcp-agg-empty">
-        <div class="empty-icon">${icon('layers', 26)}</div>
-        <h2>还没有 MCP 聚合</h2>
-        <p>聚合可以包含 0 个 MCP，先建地址、后加成员。</p>
-        <div class="empty-actions">
-          <button type="button" class="btn primary" data-mcp-agg-create>${icon(
-            'plus',
-            15
-          )}新建聚合</button>
-        </div>
-      </div>`;
-      return;
-    }
-    listEl.innerHTML = `<div class="grid mcp-agg-grid">${state.items
-      .map((item) => aggCardHtml(item))
-      .join('')}</div>`;
+    host.innerHTML = html;
+    notifyCount();
   }
 
   async function load() {
@@ -332,13 +350,13 @@ function mountAggregationList(section, { onSessionExpired }) {
     render();
     try {
       const data = await api.mcpAggregations();
-      if (!listEl.isConnected) return;
+      if (destroyed || !host.isConnected) return;
       const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
       state.items = items.map(normalizeAggregation).filter((item) => item.id > 0);
       state.loading = false;
       render();
     } catch (err) {
-      if (!listEl.isConnected) return;
+      if (destroyed || !host.isConnected) return;
       state.items = [];
       state.loading = false;
       if (err && err.status === 401) {
@@ -368,23 +386,36 @@ function mountAggregationList(section, { onSessionExpired }) {
     });
   }
 
-  async function toggleAggregation(item, input) {
-    if (!input) return;
-    const previous = item.enabled;
-    const next = Boolean(input.checked);
-    if (next === previous) return;
-    input.disabled = true;
-    input.setAttribute('aria-busy', 'true');
+  function openEditor(item) {
+    openMcpAggregationEditor({
+      aggregation: item,
+      onSessionExpired,
+      onSaved: () => void load(),
+    });
+  }
+
+  async function toggleAggregation(item) {
+    if (!item) return;
+    const next = !item.enabled;
+    const button = host.querySelector(`[data-mcp-agg-toggle="${item.id}"]`);
+    if (button) {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+    }
     try {
       const data = await api.updateMcpAggregation(item.id, { enabled: next });
-      const saved = data?.aggregation ? normalizeAggregation(data.aggregation) : { ...item, enabled: next };
+      if (destroyed || !host.isConnected) return;
+      const saved = data?.aggregation
+        ? normalizeAggregation(data.aggregation)
+        : { ...item, enabled: next };
       state.items = state.items.map((entry) => (entry.id === saved.id ? saved : entry));
       render();
       toast(next ? `已启用聚合「${saved.name}」` : `已停用聚合「${saved.name}」`, 'success');
     } catch (err) {
-      input.checked = previous;
-      input.disabled = false;
-      input.removeAttribute('aria-busy');
+      if (button?.isConnected) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
       if (err && err.status === 401) {
         onSessionExpired?.();
         return;
@@ -393,26 +424,38 @@ function mountAggregationList(section, { onSessionExpired }) {
     }
   }
 
-  function openCreate() {
-    openAggregationEditor({
-      aggregation: null,
-      onSessionExpired,
-      onSaved: (aggregation) => {
-        if (!aggregation || !aggregation.id) return;
-        pendingFocusAggregation = aggregation.id;
-        navigateToAggregation(aggregation.id);
-      },
+  async function removeAggregation(item) {
+    if (!item) return;
+    const confirmed = await confirmDialog({
+      title: `删除聚合「${item.name}」？`,
+      message: `将同时删除 ${item.serverCount} 个内部 MCP、${item.tokenCount} 个 Token 与全部工具开关；/mcp/g/${item.slug} 立即返回 404。此操作不可撤销。`,
+      confirmText: '删除聚合',
+      danger: true,
     });
+    if (!confirmed) return;
+    try {
+      await api.deleteMcpAggregation(item.id);
+      if (destroyed || !host.isConnected) return;
+      state.items = state.items.filter((entry) => entry.id !== item.id);
+      render();
+      toast(`已删除聚合「${item.name}」`, 'success');
+    } catch (err) {
+      if (err && err.status === 401) {
+        onSessionExpired?.();
+        return;
+      }
+      toast(safeErrorMessage(err, '删除失败，请稍后重试'), 'error');
+    }
   }
 
   function onClick(event) {
     const button = event.target?.closest?.('button');
-    if (button && section.contains(button) && !button.disabled) {
+    if (button && host.contains(button) && !button.disabled) {
       if (button.matches('[data-mcp-agg-create]')) {
-        openCreate();
+        onCreate?.();
         return;
       }
-      if (button.matches('[data-mcp-agg-retry]')) {
+      if (button.matches('[data-mcp-agg-retry], [data-retry-part="mcpAggregations"]')) {
         void load();
         return;
       }
@@ -426,16 +469,36 @@ function mountAggregationList(section, { onSessionExpired }) {
         if (item) openTokens(item);
         return;
       }
+      const toggleId = Number(button.dataset.mcpAggToggle || 0);
+      if (toggleId) {
+        const item = findItem(toggleId);
+        if (item) void toggleAggregation(item);
+        return;
+      }
+      const editId = Number(button.dataset.mcpAggEdit || 0);
+      if (editId) {
+        const item = findItem(editId);
+        if (item) openEditor(item);
+        return;
+      }
+      const deleteId = Number(button.dataset.mcpAggDelete || 0);
+      if (deleteId) {
+        const item = findItem(deleteId);
+        if (item) void removeAggregation(item);
+        return;
+      }
       const openId = Number(button.dataset.mcpAggOpen || 0);
       if (openId) {
-        navigateToAggregation(openId);
+        onOpen?.(openId);
         return;
       }
       return;
     }
     if (event.target?.closest?.('label, input, a')) return;
     const card = event.target?.closest?.('[data-mcp-agg-card]');
-    if (card) navigateToAggregation(Number(card.dataset.mcpAggCard || 0));
+    if (!card) return;
+    const item = findItem(card.dataset.mcpAggCard);
+    if (item) onOpen?.(item.id);
   }
 
   function onKeydown(event) {
@@ -443,31 +506,28 @@ function mountAggregationList(section, { onSessionExpired }) {
     const card = event.target?.closest?.('[data-mcp-agg-card]');
     if (!card || event.target !== card) return;
     event.preventDefault();
-    navigateToAggregation(Number(card.dataset.mcpAggCard || 0));
+    const item = findItem(card.dataset.mcpAggCard);
+    if (item) onOpen?.(item.id);
   }
 
-  function onChange(event) {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    const id = Number(target.dataset.mcpAggToggle || 0);
-    if (!id) return;
-    const item = findItem(id);
-    if (item) void toggleAggregation(item, target);
-  }
-
-  section.addEventListener('click', onClick);
-  section.addEventListener('keydown', onKeydown);
-  section.addEventListener('change', onChange);
+  host.addEventListener('click', onClick);
+  host.addEventListener('keydown', onKeydown);
   render();
   void load();
 
   return {
     refresh: () => load(),
+    setMode: (mode) => {
+      const next = mode === 'mcp' ? 'mcp' : 'all';
+      if (state.mode === next) return;
+      state.mode = next;
+      render();
+    },
     destroy: () => {
-      section.removeEventListener('click', onClick);
-      section.removeEventListener('keydown', onKeydown);
-      section.removeEventListener('change', onChange);
-      section.innerHTML = '';
+      destroyed = true;
+      host.removeEventListener('click', onClick);
+      host.removeEventListener('keydown', onKeydown);
+      host.innerHTML = '';
     },
   };
 }
@@ -500,6 +560,12 @@ function aggregationEditorHtml(aggregation) {
         isEdit ? aggregation.description : ''
       )}</textarea>
       <small>可选，≤${MAX_DESCRIPTION} 字；仅用于自己识别，不影响服务。</small>
+    </label>
+    <label class="switch-row mcp-agg-enabled-field">
+      <input type="checkbox" data-mcp-agg-field="enabled" ${
+        !isEdit || aggregation.enabled ? 'checked' : ''
+      }>
+      <span>启用聚合</span>
     </label>
     <p class="mcp-note">可以先创建 0 个 MCP 的聚合；成员在详情页添加。</p>
     <p class="form-error mcp-form-error" data-mcp-agg-form-error role="alert" hidden></p>
@@ -541,7 +607,7 @@ function showAggregationFormError(form, message) {
   formError.hidden = false;
 }
 
-function openAggregationEditor({ aggregation = null, onSaved, onSessionExpired } = {}) {
+export function openMcpAggregationEditor({ aggregation = null, onSaved, onSessionExpired } = {}) {
   const isEdit = Boolean(aggregation && aggregation.id > 0);
   const originalSlug = isEdit ? aggregation.slug : '';
   const modal = mountModal({
@@ -558,6 +624,7 @@ function openAggregationEditor({ aggregation = null, onSaved, onSessionExpired }
   const nameInput = form.querySelector('[data-mcp-agg-field="name"]');
   const slugInput = form.querySelector('[data-mcp-agg-field="slug"]');
   const descriptionInput = form.querySelector('[data-mcp-agg-field="description"]');
+  const enabledInput = form.querySelector('[data-mcp-agg-field="enabled"]');
   const slugPreview = form.querySelector('[data-mcp-agg-slug-preview]');
   const slugWarning = form.querySelector('[data-mcp-agg-slug-warning]');
   const saveBtn = modal.footerEl?.querySelector('[data-mcp-agg-save]');
@@ -605,6 +672,7 @@ function openAggregationEditor({ aggregation = null, onSaved, onSessionExpired }
     const payload = {
       name: nameInput ? nameInput.value.trim() : '',
       description: descriptionInput ? descriptionInput.value.trim() : '',
+      enabled: enabledInput ? Boolean(enabledInput.checked) : true,
     };
     const slug = String(slugInput?.value || '').trim();
     if (slug) payload.slug = slug;
@@ -689,7 +757,7 @@ function openAggregationEditor({ aggregation = null, onSaved, onSessionExpired }
     if (!validate(payload)) return;
     if (isEdit && payload.slug && payload.slug !== originalSlug) {
       const confirmed = await confirmDialog({
-        title: '修改直连地址？',
+        title: '修改聚合地址？',
         message: `保存后旧地址 /mcp/g/${originalSlug} 立即返回 404；已有 Token 仍可用，但所有外部客户端都必须改成新地址。`,
         confirmText: '保存并更换地址',
         danger: true,
@@ -709,7 +777,7 @@ function openAggregationEditor({ aggregation = null, onSaved, onSessionExpired }
       submitting = false;
       modal.close();
       toast(
-        isEdit ? `已保存聚合「${saved.name || payload.name}」` : `已创建聚合「${saved.name || payload.name}」`,
+        isEdit ? `已保存「${saved.name || payload.name}」` : `已创建聚合「${saved.name || payload.name}」`,
         'success'
       );
       onSaved?.(saved, { created: !isEdit });
@@ -840,13 +908,13 @@ function detailHtml(aggregation, checking = new Set()) {
           )}添加第一个 MCP</button>
         </div>
       </div>`;
-  return `<a class="mcp-back-link" href="${LIST_HASH}">${icon(
+  return `<a class="mcp-back-link" href="${MCP_AGGREGATES_HASH}">${icon(
     'chevronLeft',
     16
-  )}返回 MCP 聚合</a>
+  )}返回聚合配置</a>
   <header class="page-head mcp-agg-head">
     <div class="page-title">
-      <h1>${escapeHtml(aggregation.name)} <span class="status-pill ${
+      <h1><span class="kind-chip kind-mcp">MCP 聚合</span> ${escapeHtml(aggregation.name)} <span class="status-pill ${
         aggregation.enabled ? 'on' : 'bad'
       }">${aggregation.enabled ? '已启用' : '已停用'}</span></h1>
       <p><code data-mcp-agg-url>${escapeHtml(
@@ -919,21 +987,21 @@ function detailHtml(aggregation, checking = new Set()) {
 }
 
 function notFoundHtml() {
-  return `<a class="mcp-back-link" href="${LIST_HASH}">${icon(
+  return `<a class="mcp-back-link" href="${MCP_AGGREGATES_HASH}">${icon(
     'chevronLeft',
     16
-  )}返回 MCP 聚合</a>
+  )}返回聚合配置</a>
   <div class="empty mcp-empty mcp-agg-notfound" role="alert">
     <div class="empty-icon">${icon('alert', 26)}</div>
     <h2>聚合不存在或已删除</h2>
     <p>该 MCP 聚合可能已被删除，返回列表确认。</p>
     <div class="empty-actions">
-      <a class="btn ghost" href="${LIST_HASH}" data-mcp-agg-back>返回列表</a>
+      <a class="btn ghost" href="${MCP_AGGREGATES_HASH}" data-mcp-agg-back>返回聚合配置</a>
     </div>
   </div>`;
 }
 
-function mountAggregationDetail(section, { id, onSessionExpired }) {
+function mountAggregationDetail(section, { id, onSessionExpired, onNotFound }) {
   const state = {
     aggregation: null,
     loading: true,
@@ -946,10 +1014,10 @@ function mountAggregationDetail(section, { id, onSessionExpired }) {
   function render() {
     if (!section.isConnected) return;
     if (state.loading) {
-      section.innerHTML = `<a class="mcp-back-link" href="${LIST_HASH}">${icon(
+      section.innerHTML = `<a class="mcp-back-link" href="${MCP_AGGREGATES_HASH}">${icon(
         'chevronLeft',
         16
-      )}返回 MCP 聚合</a>
+      )}返回聚合配置</a>
       <div class="mcp-loading" role="status" aria-busy="true">
         <span class="mcp-spinner" aria-hidden="true"></span>
         <span>正在读取 MCP 聚合…</span>
@@ -961,10 +1029,10 @@ function mountAggregationDetail(section, { id, onSessionExpired }) {
       return;
     }
     if (state.error || !state.aggregation) {
-      section.innerHTML = `<a class="mcp-back-link" href="${LIST_HASH}">${icon(
+      section.innerHTML = `<a class="mcp-back-link" href="${MCP_AGGREGATES_HASH}">${icon(
         'chevronLeft',
         16
-      )}返回 MCP 聚合</a>
+      )}返回聚合配置</a>
       <div class="empty mcp-empty mcp-error" role="alert">
         <div class="empty-icon">${icon('alert', 26)}</div>
         <h2>MCP 聚合加载失败</h2>
@@ -1020,6 +1088,7 @@ function mountAggregationDetail(section, { id, onSessionExpired }) {
         state.aggregation = null;
         document.title = 'MCP 聚合 · Sub-Deck';
         render();
+        onNotFound?.();
         return;
       }
       state.error = safeErrorMessage(err, '加载失败，请稍后重试。');
@@ -1098,7 +1167,7 @@ function mountAggregationDetail(section, { id, onSessionExpired }) {
   function openEditAggregation() {
     const aggregation = state.aggregation;
     if (!aggregation) return;
-    openAggregationEditor({
+    openMcpAggregationEditor({
       aggregation,
       onSessionExpired,
       onSaved: () => void load({ silent: true }),
@@ -1393,34 +1462,23 @@ function mountAggregationDetail(section, { id, onSessionExpired }) {
 /* 入口                                                                */
 /* ------------------------------------------------------------------ */
 
-export function mountMcpAggregationSection(stage, { id, onSessionExpired } = {}) {
-  const host =
-    stage && typeof stage.querySelector === 'function'
-      ? stage.matches?.('[data-services-stage]')
-        ? stage
-        : stage.querySelector('[data-services-stage]') || stage
-      : null;
+export function mountMcpAggregationDetailSection(
+  host,
+  { id, onSessionExpired, onNotFound } = {}
+) {
   if (!host) return { refresh: async () => {}, destroy: () => {} };
-
   const aggregationId = Number(id);
-  const showDetail = Number.isSafeInteger(aggregationId) && aggregationId > 0;
   const section = document.createElement('section');
-  section.className = showDetail ? 'mcp-agg-detail' : 'mcp-agg-section';
-  section.setAttribute('aria-label', showDetail ? 'MCP 聚合详情' : 'MCP 聚合');
-  if (showDetail) {
-    section.dataset.mcpAggDetail = String(aggregationId);
-  } else {
-    section.dataset.mcpAggSection = '';
-    document.title = 'MCP 聚合 · Sub-Deck';
-  }
+  section.className = 'mcp-agg-detail';
+  section.dataset.mcpAggDetail = String(aggregationId);
+  section.setAttribute('aria-label', 'MCP 聚合详情');
+  host.appendChild(section);
 
-  const previous = host.querySelector('[data-mcp-agg-section], [data-mcp-agg-detail]');
-  if (previous) previous.replaceWith(section);
-  else host.appendChild(section);
-
-  const instance = showDetail
-    ? mountAggregationDetail(section, { id: aggregationId, onSessionExpired })
-    : mountAggregationList(section, { onSessionExpired });
+  const instance = mountAggregationDetail(section, {
+    id: aggregationId,
+    onSessionExpired,
+    onNotFound,
+  });
 
   return {
     refresh: () => instance.refresh?.(),

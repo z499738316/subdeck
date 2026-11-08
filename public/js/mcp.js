@@ -19,6 +19,7 @@ import {
   openMcpToolsDialog,
   toggleBuiltinEnabled,
 } from './mcp-builtin.js';
+import { errorBannerHtml } from './error-state.js';
 
 /*
  * 1.32.0 MCP 服务页（资源层）与共享编辑器。
@@ -834,6 +835,610 @@ export function mountMcpSection(page, { onSessionExpired } = {}) {
       section.removeEventListener('click', onClick);
       section.removeEventListener('change', onChange);
       section.remove();
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 资源配置页 · MCP 卡片网格                                            */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 资源层 MCP 在「资源配置」中以卡片展示：内置 subdeck 固定首张并跨整行，
+ * 外部 MCP 与资源卡同网格。数据独立于 state.resources，计数由回调交给页面。
+ */
+export function mountMcpResourceGrid(
+  host,
+  { search = '', onSessionExpired, onCountChange } = {}
+) {
+  if (!host) {
+    return {
+      refresh: async () => {},
+      setSearch: () => {},
+      openCreate: () => {},
+      destroy: () => {},
+    };
+  }
+
+  const state = {
+    items: [],
+    builtin: null,
+    loading: true,
+    error: '',
+    checking: new Set(),
+    keyword: String(search || '').trim().toLowerCase(),
+  };
+  let destroyed = false;
+
+  function notifyCount() {
+    if (destroyed) return;
+    onCountChange?.({
+      total: state.loading || state.error ? 0 : 1 + state.items.length,
+      external: state.items.length,
+      loaded: !state.loading && !state.error,
+      error: state.error,
+    });
+  }
+
+  function filteredItems() {
+    if (!state.keyword) return state.items;
+    return state.items.filter((item) =>
+      `${item.name} ${item.slug}`.toLowerCase().includes(state.keyword)
+    );
+  }
+
+  function cardHtml(item) {
+    const endpoint = endpointState(item);
+    const health = mcpStatusInfo(item.lastCheckStatus);
+    const checking = state.checking.has(item.id);
+    const url = buildEndpointUrl(item.directPath);
+    const unavailableHint =
+      !item.enabled || !item.directEnabled
+        ? '<p class="mcp-endpoint-hint">地址当前不可用；Token 保留，重新开启后恢复。</p>'
+        : '';
+    const lastCheck = item.lastCheckAt
+      ? `<span class="mcp-check-time" title="${escapeHtml(
+          formatDateTime(item.lastCheckAt) || ''
+        )}">最近检查 ${escapeHtml(
+          timeAgo(item.lastCheckAt) || formatDateTime(item.lastCheckAt)
+        )}</span>`
+      : '<span class="mcp-check-time">最近检查 —</span>';
+    const lastError = String(item.lastError || '').trim();
+    const errorText = lastError ? truncateText(lastError, 200) : '';
+    return `<article class="resource-card mcp-resource-card${
+      item.enabled ? '' : ' is-disabled'
+    }" data-mcp-card="${item.id}" tabindex="0" role="link" aria-label="打开 MCP ${escapeHtml(
+      item.name
+    )}">
+      <div class="card-top">
+        <span class="kind-chip kind-mcp">MCP</span>
+        <span class="mini-badge mcp-transport-badge mcp-transport-${escapeHtml(
+          item.transport
+        )}" data-mcp-transport="${escapeHtml(item.transport)}">${escapeHtml(
+          item.transport.toUpperCase()
+        )}</span>
+        <button type="button" class="icon-btn card-copy" data-mcp-copy-url data-copy-path="${escapeHtml(
+          item.directPath
+        )}" aria-label="复制 ${escapeHtml(item.name)} 的直连地址">${icon('copy', 16)}</button>
+      </div>
+      <h3 class="card-title">${escapeHtml(item.name)}</h3>
+      <div class="card-path mcp-card-url"><code data-mcp-url>${escapeHtml(
+        url
+      )}</code></div>
+      <div class="card-meta mcp-card-meta">
+        <span class="mcp-tool-count">工具 ${item.toolCount}
+          <button type="button" class="link-btn" data-mcp-tools-open="${
+            item.id
+          }" aria-label="配置 ${escapeHtml(item.name)} 的工具">配置</button>
+        </span>
+        <span class="mcp-token-count">Token ${item.tokenCount}
+          <button type="button" class="link-btn" data-mcp-tokens-open="${
+            item.id
+          }" aria-label="管理 ${escapeHtml(item.name)} 的 Token">管理</button>
+        </span>
+        <span class="status-pill mcp-endpoint-state ${endpoint.className}" data-mcp-endpoint-state="${escapeHtml(
+          item.enabled ? (item.directEnabled ? 'ready' : 'direct_off') : 'disabled'
+        )}">${endpoint.label}</span>
+        <span class="status-pill mcp-health ${health.className}" data-mcp-health="${escapeHtml(
+          item.lastCheckStatus || 'unknown'
+        )}">${health.label}</span>
+        ${lastCheck}
+        ${
+          errorText
+            ? `<button type="button" class="link-btn mcp-error-toggle" data-mcp-error-toggle="${item.id}" aria-expanded="false">查看原因</button>`
+            : ''
+        }
+      </div>
+      ${unavailableHint}
+      ${
+        errorText
+          ? `<p class="mcp-error-text" data-mcp-error-detail="${item.id}" hidden>${escapeHtml(
+              errorText
+            )}</p>`
+          : ''
+      }
+      <div class="card-foot mcp-card-foot">
+        <div class="mcp-card-switches">
+          <label class="switch-row mcp-toggle-row">
+            <input type="checkbox" data-mcp-toggle="${item.id}"${
+              item.enabled ? ' checked' : ''
+            } aria-label="启用 ${escapeHtml(item.name)}">
+            <span>${item.enabled ? '已启用' : '已停用'}</span>
+          </label>
+          <label class="switch-row mcp-toggle-row">
+            <input type="checkbox" data-mcp-direct-toggle="${item.id}"${
+              item.directEnabled ? ' checked' : ''
+            } aria-label="开启 ${escapeHtml(item.name)} 直连">
+            <span>直连</span>
+          </label>
+        </div>
+        <button type="button" class="card-edit" data-mcp-edit="${
+          item.id
+        }" aria-label="编辑 ${escapeHtml(item.name)}">编辑 ${icon('arrowRight', 13)}</button>
+      </div>
+      <div class="mcp-card-actions">
+        <button type="button" class="btn small ghost mcp-check-btn" data-mcp-check="${
+          item.id
+        }"${checking ? ' disabled aria-busy="true"' : ''} aria-label="检查 ${escapeHtml(
+          item.name
+        )}">${checking ? '检查中…' : '检查'}</button>
+        <button type="button" class="btn small ghost" data-mcp-export-row="${
+          item.id
+        }" aria-label="导出 ${escapeHtml(item.name)} 的配置">导出配置</button>
+        <button type="button" class="btn small ghost mcp-danger" data-mcp-delete="${
+          item.id
+        }" aria-label="删除 ${escapeHtml(item.name)}">删除</button>
+      </div>
+    </article>`;
+  }
+
+  function builtinHtml() {
+    if (state.loading) return builtinCardHtml(null, { loading: true });
+    if (state.builtin) return builtinCardHtml(state.builtin);
+    return builtinCardHtml(null, {
+      missing: true,
+      error: state.error ? truncateText(state.error) : '',
+    });
+  }
+
+  function render() {
+    if (destroyed || !host.isConnected) return;
+    const items = filteredItems();
+    let externalHtml = '';
+    if (state.loading) {
+      externalHtml = `<div class="grid-note mcp-resource-loading" role="status" aria-busy="true">
+        <span class="grid-note-icon spin">${icon('refresh', 17)}</span>
+        <span class="grid-note-text"><strong>正在读取 MCP 服务…</strong><small>内置 subdeck 与外部 MCP 会显示在这里。</small></span>
+      </div>`;
+    } else if (state.error) {
+      externalHtml = errorBannerHtml({
+        part: 'mcpResource',
+        title: 'MCP 服务加载失败',
+        message: state.error,
+        detail: '只影响 MCP 页签，其他资源配置不受影响。',
+        testId: 'mcp-resource-error',
+      });
+    } else if (state.keyword && !items.length && state.items.length) {
+      externalHtml = `<div class="grid-note mcp-search-empty" role="status">
+        <span class="grid-note-icon">${icon('search', 17)}</span>
+        <span class="grid-note-text"><strong>没有匹配的 MCP</strong><small>换个关键词试试；内置 subdeck 不受搜索影响。</small></span>
+      </div>`;
+    } else if (!state.items.length) {
+      externalHtml = `<div class="empty mcp-empty mcp-external-empty">
+        <div class="empty-icon">${icon('code', 26)}</div>
+        <h2>还没有外部 MCP</h2>
+        <p>新建后即可生成 <code>/mcp/s/&lt;slug&gt;</code> 直连地址；内置 subdeck 已在上方提供。</p>
+        <div class="empty-actions">
+          <button type="button" class="btn primary" data-mcp-create>${icon(
+            'plus',
+            15
+          )}新建 MCP</button>
+        </div>
+      </div>`;
+    } else {
+      externalHtml = items.map((item) => cardHtml(item)).join('');
+    }
+    host.innerHTML = `${builtinHtml()}${externalHtml}`;
+    notifyCount();
+  }
+
+  async function load() {
+    state.loading = true;
+    state.error = '';
+    render();
+    try {
+      const data = await api.mcpServers();
+      if (destroyed || !host.isConnected) return;
+      const rawItems = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+      const rawBuiltin =
+        data?.builtin && typeof data.builtin === 'object'
+          ? data.builtin
+          : rawItems.find((item) => isBuiltinItem(item)) || null;
+      state.builtin = rawBuiltin ? normalizeBuiltin(rawBuiltin) : null;
+      state.items = rawItems
+        .filter((item) => !isBuiltinItem(item))
+        .map(normalizeItem)
+        .filter((item) => item.id > 0);
+      state.loading = false;
+      render();
+    } catch (err) {
+      if (destroyed || !host.isConnected) return;
+      state.items = [];
+      state.builtin = null;
+      state.loading = false;
+      if (err && err.status === 401) {
+        state.error = '';
+        render();
+        onSessionExpired?.();
+        return;
+      }
+      state.error = safeErrorMessage(err, '加载失败，请稍后重试');
+      render();
+    }
+  }
+
+  function findItem(id) {
+    return state.items.find((item) => item.id === Number(id)) || null;
+  }
+
+  function openToolsFor(item) {
+    openMcpToolsDialog({
+      endpointType: 'resource',
+      endpointId: item.id,
+      name: item.name,
+      slug: item.slug,
+      builtin: false,
+      onSessionExpired,
+      onSaved: () => void load(),
+    });
+  }
+
+  function openTokensFor(item) {
+    openMcpTokensDialog({
+      endpointType: 'resource',
+      endpointId: item.id,
+      name: item.name,
+      slug: item.slug,
+      builtin: false,
+      onSessionExpired,
+      onChanged: () => void load(),
+      onOpenTools: () => openToolsFor(item),
+    });
+  }
+
+  function exportFor(item) {
+    openMcpExportDialog({
+      target: 'resource',
+      id: item.id,
+      name: item.name,
+      slug: item.slug,
+      enabled: item.enabled,
+      directEnabled: item.directEnabled,
+      onSessionExpired,
+    });
+  }
+
+  function openResourceEditor(item) {
+    openMcpEditorDialog({
+      scope: 'resource',
+      server: item,
+      onSessionExpired,
+      onSaved: () => void load(),
+    });
+  }
+
+  function openBuiltinTools() {
+    if (!state.builtin) return;
+    openMcpToolsDialog({
+      endpointType: 'resource',
+      endpointId: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      builtin: true,
+      onSessionExpired,
+      onSaved: () => void load(),
+    });
+  }
+
+  function openBuiltinTokens() {
+    if (!state.builtin) return;
+    openMcpTokensDialog({
+      endpointType: 'resource',
+      endpointId: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      builtin: state.builtin,
+      onSessionExpired,
+      onChanged: () => void load(),
+      onOpenTools: openBuiltinTools,
+    });
+  }
+
+  function openBuiltinExport() {
+    if (!state.builtin) return;
+    openMcpExportDialog({
+      target: 'resource',
+      id: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      enabled: state.builtin.enabled,
+      directEnabled: true,
+      onSessionExpired,
+    });
+  }
+
+  async function handleBuiltinToggle(input) {
+    if (!state.builtin) return;
+    const saved = await toggleBuiltinEnabled({
+      builtin: state.builtin,
+      input,
+      onSessionExpired,
+    });
+    if (saved) {
+      state.builtin = normalizeBuiltin(saved);
+      render();
+    }
+  }
+
+  async function toggleEndpoint(item, input, { direct = false } = {}) {
+    if (!input || !item) return;
+    const field = direct ? 'directEnabled' : 'enabled';
+    const next = Boolean(input.checked);
+    const previous = Boolean(item[field]);
+    if (next === previous) return;
+    input.disabled = true;
+    input.setAttribute('aria-busy', 'true');
+    try {
+      const data = await api.updateMcpServer(item.id, { [field]: next });
+      if (destroyed || !host.isConnected) return;
+      const saved = data?.server ? normalizeItem(data.server) : { ...item, [field]: next };
+      state.items = state.items.map((entry) => (entry.id === saved.id ? saved : entry));
+      render();
+      toast(
+        direct
+          ? next
+            ? `已开启「${saved.name}」直连`
+            : `已关闭「${saved.name}」直连`
+          : next
+            ? `已启用「${saved.name}」`
+            : `已停用「${saved.name}」`,
+        'success'
+      );
+    } catch (err) {
+      if (input.isConnected) {
+        input.checked = previous;
+        input.disabled = false;
+        input.removeAttribute('aria-busy');
+      }
+      if (err && err.status === 401) {
+        onSessionExpired?.();
+        return;
+      }
+      toast(safeErrorMessage(err, '状态更新失败，请稍后重试'), 'error');
+    }
+  }
+
+  function announceCheckResult(server, result) {
+    const name = server && server.name ? server.name : '该 MCP';
+    const httpStatus = Number(result?.httpStatus) || 0;
+    const status = String(result?.status || server?.lastCheckStatus || '');
+    if (status === 'on') {
+      toast(`「${name}」正常${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'success');
+      return;
+    }
+    if (status === 'warn') {
+      toast(`「${name}」检查通过但有警告${httpStatus ? `（HTTP ${httpStatus}）` : ''}`, 'warn');
+      return;
+    }
+    const reason =
+      mcpCheckFailureText(result?.errorCode) ||
+      (typeof result?.error === 'string' ? result.error : '');
+    toast(`「${name}」检查失败${reason ? `：${reason}` : ''}`, 'error');
+  }
+
+  async function checkServer(id, trigger) {
+    const item = findItem(id);
+    if (!item || state.checking.has(item.id)) return;
+    const hadFocus = document.activeElement === trigger;
+    state.checking.add(item.id);
+    render();
+    try {
+      const data = await api.checkMcpServer(item.id);
+      const result = data && data.result ? data.result : {};
+      const saved = data?.server
+        ? normalizeItem(data.server)
+        : {
+            ...item,
+            lastCheckStatus: result.status || item.lastCheckStatus,
+            lastCheckAt: result.checkedAt || item.lastCheckAt,
+            lastError: result.error || item.lastError,
+          };
+      state.items = state.items.map((entry) => (entry.id === item.id ? saved : entry));
+      state.checking.delete(item.id);
+      render();
+      if (hadFocus) {
+        const next = host.querySelector(`[data-mcp-check="${item.id}"]`);
+        if (next && !next.disabled) focusElement(next);
+      }
+      announceCheckResult(saved, result);
+    } catch (err) {
+      state.checking.delete(item.id);
+      render();
+      if (hadFocus) {
+        const next = host.querySelector(`[data-mcp-check="${item.id}"]`);
+        if (next) focusElement(next);
+      }
+      if (err && err.status === 401) {
+        onSessionExpired?.();
+        return;
+      }
+      toast(safeErrorMessage(err, '检查失败，请稍后重试'), 'error');
+    }
+  }
+
+  async function removeServer(item) {
+    const confirmed = await confirmDialog({
+      title: `删除 MCP「${item.name}」？`,
+      message: `直连地址 /mcp/s/${item.slug} 将立即返回 404；该资源的 ${item.tokenCount} 个 Token 全部失效，工具开关与缓存会被清除。不会影响任何 MCP 聚合。`,
+      confirmText: '删除 MCP',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteMcpServer(item.id);
+      if (destroyed) return;
+      state.items = state.items.filter((entry) => entry.id !== item.id);
+      state.checking.delete(item.id);
+      render();
+      toast(`已删除「${item.name}」`, 'success');
+    } catch (err) {
+      if (err && err.status === 401) {
+        onSessionExpired?.();
+        return;
+      }
+      toast(safeErrorMessage(err, '删除失败，请稍后重试'), 'error');
+    }
+  }
+
+  function onClick(event) {
+    const button = event.target?.closest?.('button, [data-help-scope]');
+    if (button && host.contains(button) && !button.disabled) {
+      if (button.matches('[data-help-scope]')) {
+        const scope = String(button.dataset.helpScope || '');
+        if (scope.startsWith('mcp-builtin')) openBuiltinHelp(button);
+        return;
+      }
+      if (button.matches('[data-mcp-builtin-retry]')) {
+        void load();
+        return;
+      }
+      if (button.matches('[data-mcp-builtin-tools]')) {
+        openBuiltinTools();
+        return;
+      }
+      if (button.matches('[data-mcp-builtin-tokens]')) {
+        openBuiltinTokens();
+        return;
+      }
+      if (button.matches('[data-mcp-builtin-export]')) {
+        openBuiltinExport();
+        return;
+      }
+      if (button.matches('[data-mcp-copy-url]')) {
+        void copyEndpointFromButton(button);
+        return;
+      }
+      if (button.matches('[data-mcp-create]')) {
+        openResourceEditor(null);
+        return;
+      }
+      if (button.matches('[data-mcp-resource-retry], [data-retry-part="mcpResource"]')) {
+        void load();
+        return;
+      }
+      const toolsId = Number(button.dataset.mcpToolsOpen || 0);
+      if (toolsId) {
+        const item = findItem(toolsId);
+        if (item) openToolsFor(item);
+        return;
+      }
+      const tokensId = Number(button.dataset.mcpTokensOpen || 0);
+      if (tokensId) {
+        const item = findItem(tokensId);
+        if (item) openTokensFor(item);
+        return;
+      }
+      const errorId = Number(button.dataset.mcpErrorToggle || 0);
+      if (errorId) {
+        const detail = host.querySelector(`[data-mcp-error-detail="${errorId}"]`);
+        if (!detail) return;
+        const expanded = button.getAttribute('aria-expanded') === 'true';
+        button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        button.textContent = expanded ? '查看原因' : '收起原因';
+        detail.hidden = expanded;
+        return;
+      }
+      const checkId = Number(button.dataset.mcpCheck || 0);
+      if (checkId) {
+        void checkServer(checkId, button);
+        return;
+      }
+      const editId = Number(button.dataset.mcpEdit || 0);
+      if (editId) {
+        const item = findItem(editId);
+        if (item) openResourceEditor(item);
+        return;
+      }
+      const exportId = Number(button.dataset.mcpExportRow || 0);
+      if (exportId) {
+        const item = findItem(exportId);
+        if (item) exportFor(item);
+        return;
+      }
+      const deleteId = Number(button.dataset.mcpDelete || 0);
+      if (deleteId) {
+        const item = findItem(deleteId);
+        if (item) void removeServer(item);
+        return;
+      }
+      return;
+    }
+    if (event.target?.closest?.('label, input, a')) return;
+    const card = event.target?.closest?.('[data-mcp-card]');
+    if (card) {
+      const item = findItem(card.dataset.mcpCard);
+      if (item) openResourceEditor(item);
+    }
+  }
+
+  function onChange(event) {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.matches('[data-mcp-builtin-toggle]')) {
+      void handleBuiltinToggle(target);
+      return;
+    }
+    const directId = Number(target.dataset.mcpDirectToggle || 0);
+    if (directId) {
+      const item = findItem(directId);
+      if (item) void toggleEndpoint(item, target, { direct: true });
+      return;
+    }
+    const id = Number(target.dataset.mcpToggle || 0);
+    if (id) {
+      const item = findItem(id);
+      if (item) void toggleEndpoint(item, target, { direct: false });
+    }
+  }
+
+  function onKeydown(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const card = event.target?.closest?.('[data-mcp-card]');
+    if (!card || event.target !== card) return;
+    event.preventDefault();
+    const item = findItem(card.dataset.mcpCard);
+    if (item) openResourceEditor(item);
+  }
+
+  host.addEventListener('click', onClick);
+  host.addEventListener('change', onChange);
+  host.addEventListener('keydown', onKeydown);
+  render();
+  void load();
+
+  return {
+    refresh: () => load(),
+    setSearch: (value) => {
+      state.keyword = String(value || '').trim().toLowerCase();
+      render();
+    },
+    openCreate: () => openResourceEditor(null),
+    destroy: () => {
+      destroyed = true;
+      host.removeEventListener('click', onClick);
+      host.removeEventListener('change', onChange);
+      host.removeEventListener('keydown', onKeydown);
+      host.innerHTML = '';
     },
   };
 }

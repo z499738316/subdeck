@@ -180,8 +180,8 @@ test('D9：MCP transport 与状态/失败/导出文件名纯函数', () => {
 test('D9：页面、API、审计标签与关键交互接线', () => {
   assert.match(appSource, /import \{ renderServicesPage \} from '\.\/services-page\.js'/);
   assert.match(appSource, /raw === '\/services' \|\| raw === '\/services\/family'/);
-  assert.match(appSource, /raw === '\/services\/mcp'/);
-  assert.match(appSource, /raw === '\/services\/mcp-aggregations'/);
+  assert.match(appSource, /path === '\/services\/mcp'/);
+  assert.match(appSource, /path === '\/services\/mcp-aggregations'/);
   assert.match(appSource, /raw === '\/services\/clients'/);
   assert.match(
     appSource,
@@ -189,11 +189,11 @@ test('D9：页面、API、审计标签与关键交互接线', () => {
   );
   assert.match(appSource, /data-services-nav/);
   assert.match(appSource, /go\('#\/services\/family'\)/);
-  assert.match(appSource, /家庭服务 · MCP · 客户端接入/);
+  assert.match(appSource, /家庭服务 · 客户端接入/);
 
   assert.match(servicesPageSource, /export async function renderServicesPage/);
-  assert.match(servicesPageSource, /mountMcpSection/);
-  assert.match(servicesPageSource, /mountMcpAggregationSection/);
+  assert.equal(servicesPageSource.includes('mountMcpSection'), false);
+  assert.equal(servicesPageSource.includes('mountMcpAggregationSection'), false);
 
   for (const marker of [
     "mcpServers: () => request('/api/mcp/servers')",

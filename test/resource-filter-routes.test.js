@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FILTER_HASH,
+  aggregateRouteHash,
   editorBackPlan,
   filterToHash,
   hashToFilter,
+  legacyRouteRedirect,
   parseRoute,
   resolveEditorBack,
   returnFilterForResource,
@@ -22,10 +24,11 @@ const EXPECTED = [
   ['ai_model', '#/ai-models'],
   ['subscriptions', '#/subscriptions'],
   ['raw', '#/generic'],
+  ['mcp', '#/mcp'],
 ];
 
-test('筛选映射：11 个状态 hash 两两不同且可双向解析', () => {
-  assert.equal(EXPECTED.length, 11);
+test('筛选映射：12 个状态 hash 两两不同且可双向解析', () => {
+  assert.equal(EXPECTED.length, 12);
   assert.deepEqual(Object.keys(FILTER_HASH).sort(), EXPECTED.map(([filter]) => filter).sort());
   const hashes = new Set();
   for (const [filter, hash] of EXPECTED) {
@@ -33,10 +36,10 @@ test('筛选映射：11 个状态 hash 两两不同且可双向解析', () => {
     assert.equal(hashToFilter(hash), filter, `${hash} 反解为 ${filter}`);
     hashes.add(hash);
   }
-  assert.equal(hashes.size, 11, '11 个筛选 URL 必须两两不同');
+  assert.equal(hashes.size, 12, '12 个筛选 URL 必须两两不同');
 });
 
-test('parseRoute：11 个规范筛选 URL 解析为列表筛选', () => {
+test('parseRoute：12 个规范筛选 URL 解析为列表筛选', () => {
   for (const [filter, hash] of EXPECTED) {
     assert.deepEqual(parseRoute(hash), { name: 'list', filter }, `${hash} → ${filter}`);
   }
@@ -58,10 +61,62 @@ test('parseRoute：既有规范路由保持不变', () => {
   });
   assert.deepEqual(parseRoute('#/r/123'), { name: 'editor', id: 123 });
   assert.deepEqual(parseRoute('#/settings'), { name: 'settings' });
-  assert.deepEqual(parseRoute('#/aggregates'), { name: 'aggregates' });
+  assert.deepEqual(parseRoute('#/aggregates'), { name: 'aggregates', kind: '' });
   assert.deepEqual(parseRoute('#/ai'), { name: 'ai' });
   assert.deepEqual(parseRoute('#/logs'), { name: 'logs' });
   assert.deepEqual(parseRoute('#/stats'), { name: 'logs' });
+});
+
+test('parseRoute：聚合类型筛选与 MCP 深链', () => {
+  assert.deepEqual(parseRoute('#/aggregates?kind=mcp'), { name: 'aggregates', kind: 'mcp' });
+  assert.deepEqual(parseRoute('#/aggregates?kind=rules'), { name: 'aggregates', kind: 'rules' });
+  assert.deepEqual(parseRoute('#/aggregates?kind=bogus'), { name: 'aggregates', kind: '' });
+  assert.deepEqual(parseRoute('#/aggregates?kind=all'), { name: 'aggregates', kind: '' });
+  assert.deepEqual(parseRoute('#/aggregates/mcp'), { name: 'aggregates', kind: 'mcp' });
+  assert.deepEqual(parseRoute('#/aggregates/mcp/12'), {
+    name: 'aggregates',
+    kind: 'mcp',
+    mcpId: 12,
+  });
+  assert.deepEqual(parseRoute('#/aggregates/mcp/0'), { name: 'aggregates', kind: 'mcp' });
+  assert.deepEqual(parseRoute('#/aggregates/mcp/not-a-number'), {
+    name: 'aggregates',
+    kind: 'mcp',
+  });
+});
+
+test('aggregateRouteHash：详情 > 类型筛选 > 全部', () => {
+  assert.equal(aggregateRouteHash({ name: 'aggregates', kind: '' }), '#/aggregates');
+  assert.equal(aggregateRouteHash({ name: 'aggregates', kind: 'all' }), '#/aggregates');
+  assert.equal(
+    aggregateRouteHash({ name: 'aggregates', kind: 'mcp' }),
+    '#/aggregates?kind=mcp'
+  );
+  assert.equal(
+    aggregateRouteHash({ name: 'aggregates', kind: 'mcp', mcpId: 9 }),
+    '#/aggregates/mcp/9'
+  );
+});
+
+test('legacyRouteRedirect：旧 MCP 服务/聚合地址映射到新 IA', () => {
+  assert.deepEqual(legacyRouteRedirect('#/services/mcp'), { hash: '#/mcp' });
+  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations'), {
+    hash: '#/aggregates?kind=mcp',
+  });
+  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/7'), {
+    hash: '#/aggregates/mcp/7',
+  });
+  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/not-a-number'), {
+    hash: '#/aggregates?kind=mcp',
+    notice: 'MCP 聚合不存在或已删除',
+  });
+  assert.deepEqual(legacyRouteRedirect('#/services/mcp-aggregations/0'), {
+    hash: '#/aggregates?kind=mcp',
+    notice: 'MCP 聚合不存在或已删除',
+  });
+  for (const hash of ['#/mcp', '#/services/family', '#/services/clients', '#/aggregates']) {
+    assert.equal(legacyRouteRedirect(hash), null, `${hash} 不应再触发旧路由跳转`);
+  }
 });
 
 test('parseRoute：四个旧 hash 地址不再兼容，按未知路由兜底', () => {

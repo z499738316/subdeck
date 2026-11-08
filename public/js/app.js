@@ -49,6 +49,12 @@ import { notifyResourceSaved, openVersionHistory } from './versions.js';
 import { openRuleFormats } from './rule-formats.js';
 import { renderOpmlEditor } from './opml-editor.js';
 import { renderServicesPage } from './services-page.js';
+import { mountMcpResourceGrid } from './mcp.js';
+import {
+  mountMcpAggregationGrid,
+  mountMcpAggregationDetailSection,
+  openMcpAggregationEditor,
+} from './mcp-aggregations.js';
 import { openClientGuide } from './client-guide.js';
 import { renderProfileEditor } from './profile-editor.js';
 import { errorBannerHtml, errorMessageFor } from './error-state.js';
@@ -564,6 +570,9 @@ const state = {
   search: '',
   route: null,
   leaveGuard: null,
+  mcpLoaded: false,
+  mcpTotal: 0,
+  mcpError: '',
   loadErrors: { resources: '', settings: '', aggregates: '' },
   loaded: { resources: false, settings: false, aggregates: false },
   globalsAttempted: false,
@@ -578,6 +587,8 @@ let substoreLoadPromise = null;
 let editorOrigin = null;
 let pendingEditorOrigin = null;
 let pendingBookChecksView = '';
+// MCP 聚合详情 404 / 旧路由非法 id 回到列表时，在列表上方展示的内联错误条。
+let pendingAggregatesNotice = '';
 
 function registerCleanup(fn) {
   cleanups.push(fn);
@@ -608,6 +619,9 @@ function resetWorkspaceState() {
   state.settingsFocus = '';
   state.logsFocus = '';
   state.search = '';
+  state.mcpLoaded = false;
+  state.mcpTotal = 0;
+  state.mcpError = '';
   state.loadErrors = { resources: '', settings: '', aggregates: '' };
   state.loaded = { resources: false, settings: false, aggregates: false };
   state.globalsAttempted = false;
@@ -1000,6 +1014,7 @@ const FILTER_HASH = {
   ai_model: '#/ai-models',
   subscriptions: '#/subscriptions',
   raw: '#/generic',
+  mcp: '#/mcp',
 };
 
 const HASH_FILTER = new Map(
@@ -1063,24 +1078,76 @@ function focusActiveFilter(page) {
   (activeRule || activeTab)?.focus({ preventScroll: true });
 }
 
+const AGGREGATE_KIND_KEYS = new Set([
+  'substore',
+  'rules',
+  'tvbox',
+  'book_source',
+  'ai',
+  'profile',
+  'mcp',
+]);
+const MCP_AGGREGATES_HASH = '#/aggregates?kind=mcp';
+
+function splitHashQuery(raw) {
+  const text = String(raw || '');
+  const index = text.indexOf('?');
+  if (index < 0) return { path: text, params: new URLSearchParams() };
+  return {
+    path: text.slice(0, index),
+    params: new URLSearchParams(text.slice(index + 1)),
+  };
+}
+
+/* 聚合页 canonical 地址：详情 > 类型筛选 > 全部。 */
+function aggregateRouteHash(route) {
+  if (route && route.mcpId) return `#/aggregates/mcp/${route.mcpId}`;
+  if (route && route.kind && route.kind !== 'all') return `#/aggregates?kind=${route.kind}`;
+  return '#/aggregates';
+}
+
+/*
+ * 1.31.0 旧 MCP 路由 → 1.32.0 新 IA。
+ * 返回 null 表示不是旧路由；invalidId 时带 notice，调用方在聚合列表
+ * 上方展示内联错误条，不产生重定向循环。
+ */
+function legacyRouteRedirect(hash) {
+  const { path } = splitHashQuery(String(hash || '').replace(/^#/, ''));
+  if (path === '/services/mcp') return { hash: '#/mcp' };
+  if (path === '/services/mcp-aggregations') return { hash: MCP_AGGREGATES_HASH };
+  const match = path.match(/^\/services\/mcp-aggregations\/([^/]+)$/);
+  if (!match) return null;
+  const id = Number(match[1]);
+  if (/^\d+$/.test(match[1]) && Number.isSafeInteger(id) && id > 0) {
+    return { hash: `#/aggregates/mcp/${id}` };
+  }
+  return { hash: MCP_AGGREGATES_HASH, notice: 'MCP 聚合不存在或已删除' };
+}
+
 function parseRoute(hash = location.hash) {
-  const raw = String(hash || '').replace(/^#/, '') || '/';
+  const { path: raw, params } = splitHashQuery(
+    String(hash || '').replace(/^#/, '') || '/'
+  );
   if (raw === '/login') return { name: 'login' };
   if (raw === '/settings') return { name: 'settings' };
-  if (raw === '/aggregates') return { name: 'aggregates' };
+  if (raw === '/aggregates') {
+    const requested = String(params.get('kind') || '').trim();
+    return {
+      name: 'aggregates',
+      kind: AGGREGATE_KIND_KEYS.has(requested) ? requested : '',
+    };
+  }
+  if (raw === '/aggregates/mcp' || raw.startsWith('/aggregates/mcp/')) {
+    const match = raw.match(/^\/aggregates\/mcp\/(\d+)$/);
+    const id = match ? Number(match[1]) : 0;
+    if (Number.isSafeInteger(id) && id > 0) {
+      return { name: 'aggregates', kind: 'mcp', mcpId: id };
+    }
+    return { name: 'aggregates', kind: 'mcp' };
+  }
   if (raw === '/ai') return { name: 'ai' };
   if (raw === '/services' || raw === '/services/family') {
     return { name: 'services', section: 'family' };
-  }
-  if (raw === '/services/mcp') return { name: 'services', section: 'mcp' };
-  if (raw === '/services/mcp-aggregations' || raw.startsWith('/services/mcp-aggregations/')) {
-    const match = raw.match(/^\/services\/mcp-aggregations\/(\d+)$/);
-    const id = match ? Number(match[1]) : 0;
-    // 非法/非数字 id 回到聚合列表；unknown 标记对渲染无影响。
-    if (Number.isSafeInteger(id) && id > 0) {
-      return { name: 'services', section: 'mcp-aggregations', id };
-    }
-    return { name: 'services', section: 'mcp-aggregations' };
   }
   if (raw === '/services/clients') return { name: 'services', section: 'clients' };
   if (raw === '/logs' || raw === '/stats') return { name: 'logs' };
@@ -1136,6 +1203,15 @@ async function render() {
     }
   }
 
+  // 旧 MCP 页面在首次渲染前静默改写地址，避免空白/404 闪烁，也不新增历史条目。
+  const legacy = legacyRouteRedirect(location.hash);
+  if (legacy) {
+    history.replaceState(null, '', legacy.hash);
+    lastHash = legacy.hash;
+    if (legacy.notice) pendingAggregatesNotice = legacy.notice;
+    if (legacy.hash === '#/mcp') state.search = '';
+  }
+
   const route = parseRoute();
   if (route.name === 'login') {
     history.replaceState(null, '', '#/');
@@ -1162,6 +1238,9 @@ async function render() {
     if (location.hash !== canonical) history.replaceState(null, '', canonical);
     state.filter = route.filter;
     if (hashChanged) state.search = '';
+  } else if (route.name === 'aggregates') {
+    const canonical = aggregateRouteHash(route);
+    if (location.hash !== canonical) history.replaceState(null, '', canonical);
   }
   state.route = route;
   lastHash = location.hash;
@@ -1191,20 +1270,15 @@ async function render() {
     } else if (route.name === 'settings') {
       await renderSettings(page);
     } else if (route.name === 'aggregates') {
-      await renderAggregates(page);
+      if (route.mcpId) await renderMcpAggregationDetail(page, route);
+      else await renderAggregates(page, route);
     } else if (route.name === 'ai') {
       await renderAiPage(page);
     } else if (route.name === 'services') {
       await renderServicesPage(page, {
         section: route.section || 'family',
-        id: route.id,
         onSessionExpired: handleSessionExpired,
       });
-      // 列表标题由路由兜底；聚合详情标题由 services-page.js 按聚合名称设置。
-      if (route.section === 'mcp') document.title = 'MCP 服务 · Sub-Deck';
-      else if (route.section === 'mcp-aggregations' && !route.id) {
-        document.title = 'MCP 聚合 · Sub-Deck';
-      }
     } else if (route.name === 'logs') {
       await renderLogsPage(page, {
         onSessionExpired: handleSessionExpired,
@@ -1424,6 +1498,7 @@ function matchesResourceFilter(resource, filter) {
 }
 
 function countByFilter(key) {
+  if (key === 'mcp') return state.mcpLoaded ? state.mcpTotal : '—';
   if (key === 'all') return state.resources.length + state.subscriptions.length;
   if (key === 'subscriptions') return state.subscriptions.length;
   return state.resources.filter((r) => matchesResourceFilter(r, key)).length;
@@ -1548,12 +1623,12 @@ function shellHtml(route) {
         <nav class="nav" aria-label="主导航">
           <button type="button" class="nav-item ${onResources ? 'active' : ''}" data-resources-nav>
             <span class="nav-icon">${icon('layers', 20)}</span>
-            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 书源 · 订阅</small></span>
+            <span class="nav-text"><strong>资源配置</strong><small>规则 · TVBox · 书源 · 订阅 · MCP</small></span>
             <em id="nav-resource-count">${resourceCount}</em>
           </button>
           <button type="button" class="nav-item ${onAggregates ? 'active' : ''}" data-aggregates-nav>
             <span class="nav-icon">${icon('globe', 20)}</span>
-            <span class="nav-text"><strong>聚合配置</strong><small>发布固定链接</small></span>
+            <span class="nav-text"><strong>聚合配置</strong><small>发布固定链接 · MCP 聚合</small></span>
             <em>${state.aggregates.length}</em>
           </button>
           <button type="button" class="nav-item ${onAi ? 'active' : ''}" data-ai-nav>
@@ -1562,7 +1637,7 @@ function shellHtml(route) {
           </button>
           <button type="button" class="nav-item ${onServices ? 'active' : ''}" data-services-nav>
             <span class="nav-icon">${icon('filing', 20)}</span>
-            <span class="nav-text"><strong>接入与状态</strong><small>家庭服务 · MCP · 客户端接入</small></span>
+            <span class="nav-text"><strong>接入与状态</strong><small>家庭服务 · 客户端接入</small></span>
           </button>
           <button type="button" class="nav-item ${onLogs ? 'active' : ''}" data-logs-nav>
             <span class="nav-icon">${icon('chart', 20)}</span>
@@ -2118,7 +2193,7 @@ function openAvailabilityModal(resource) {
 }
 
 async function renderList(page) {
-  document.title = 'Sub-Deck · 配置工作台';
+  document.title = state.filter === 'mcp' ? 'MCP · Sub-Deck' : 'Sub-Deck · 配置工作台';
   const tabs = [
     ['all', '全部'],
     ['rules', '规则'],
@@ -2128,6 +2203,7 @@ async function renderList(page) {
     ['ai_model', 'AI 模型'],
     ['subscriptions', '代理订阅'],
     ['raw', '通用'],
+    ['mcp', 'MCP'],
   ];
   const activeTab = state.filter.startsWith('rules:') ? 'rules' : state.filter;
   if (!tabs.some(([key]) => key === activeTab)) state.filter = 'all';
@@ -2147,7 +2223,7 @@ async function renderList(page) {
             <h1>资源配置</h1>
             <button type="button" class="page-desc-toggle" id="page-desc-toggle" aria-expanded="false" aria-controls="list-page-desc">说明</button>
           </div>
-          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、订阅清单、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型、设置权重后可在聚合配置中发布按权重或首个生效切换的网关。</p>
+          <p class="page-desc" id="list-page-desc">集中管理规则、TVBox 源、书源合集、订阅清单、AI 模型、通用配置和代理订阅。「规则」下分代理规则、书源净化规则与书源目录规则；AI 模型不直接公开，勾选多个模型、设置权重后可在聚合配置中发布按权重或首个生效切换的网关。MCP 服务在「MCP」页签管理直连地址、工具与 Token。</p>
         </div>
         <div class="page-actions" id="list-actions"></div>
       </header>
@@ -2155,12 +2231,19 @@ async function renderList(page) {
       <div class="list-toolbar">
         <div class="tabs" id="filter-tabs" role="tablist">
           ${tabs
-            .map(
-              ([key, label]) => `
+            .map(([key, label]) => {
+              const count = countByFilter(key);
+              const countTitle =
+                key === 'mcp' && !state.mcpLoaded
+                  ? state.mcpError
+                    ? 'MCP 列表加载失败'
+                    : 'MCP 列表尚未加载'
+                  : '';
+              return `
             <button type="button" class="tab ${activeTab === key ? 'active' : ''}" id="filter-tab-${key}" data-tab="${key}" role="tab" aria-controls="resource-grid" aria-selected="${activeTab === key}">
-              ${label}<span class="tab-count">${countByFilter(key)}</span>
-            </button>`
-            )
+              ${label}<span class="tab-count"${countTitle ? ` title="${countTitle}"` : ''}>${count}</span>
+            </button>`;
+            })
             .join('')}
         </div>
         <label class="search">
@@ -2208,15 +2291,51 @@ async function renderList(page) {
   let bookChecksController = null;
   let tvboxChecksMounted = false;
   let tvboxChecksController = null;
+  let mcpHostEl = null;
+  let mcpController = null;
 
   registerCleanup(() => unmountSubscriptionPage());
   registerCleanup(() => unmountBookSourceChecks());
   registerCleanup(() => unmountTvboxCheckPanel());
+  registerCleanup(() => {
+    if (mcpController) mcpController.destroy();
+    mcpController = null;
+    mcpHostEl = null;
+  });
 
   const isSubscriptions = () => state.filter === 'subscriptions';
   const isBookSources = () => state.filter === 'legado_book_source';
   const isTvbox = () => state.filter === 'tvbox_json';
   const isAll = () => state.filter === 'all';
+  const isMcp = () => state.filter === 'mcp';
+
+  const destroyMcpGrid = () => {
+    if (mcpController) mcpController.destroy();
+    mcpController = null;
+    if (mcpHostEl) mcpHostEl.remove();
+    mcpHostEl = null;
+    // 只还原 MCP 自己设置的网格类，避免覆盖书源页等常驻宿主的类名。
+    if (grid.classList.contains('mcp-resource-grid')) grid.className = 'grid';
+  };
+
+  const ensureMcpGrid = () => {
+    if (mcpController && mcpHostEl && mcpHostEl.isConnected) return mcpController;
+    mcpHostEl = document.createElement('div');
+    mcpHostEl.className = 'mcp-resource-host';
+    mcpHostEl.dataset.mcpResourceHost = '';
+    grid.appendChild(mcpHostEl);
+    mcpController = mountMcpResourceGrid(mcpHostEl, {
+      search: state.search,
+      onSessionExpired: handleSessionExpired,
+      onCountChange: ({ total = 0, loaded = false, error = '' } = {}) => {
+        state.mcpLoaded = Boolean(loaded);
+        state.mcpTotal = Number(total) || 0;
+        state.mcpError = error || '';
+        if (page.isConnected) paintTabs();
+      },
+    });
+    return mcpController;
+  };
 
   const syncHash = () => {
     const hash = filterToHash(state.filter);
@@ -2279,6 +2398,16 @@ async function renderList(page) {
   };
 
   const paintActions = () => {
+    if (isMcp()) {
+      actionsEl.innerHTML = `<button type="button" class="btn primary" id="mcp-create-btn">${icon(
+        'plus',
+        16
+      )}<span>新建 MCP</span></button>`;
+      actionsEl.querySelector('#mcp-create-btn').addEventListener('click', () => {
+        ensureMcpGrid().openCreate();
+      });
+      return;
+    }
     if (isBookSources()) {
       actionsEl.innerHTML = `
         <button type="button" class="btn ghost" id="ai-new-btn">${icon('sparkles', 16)}<span>AI 生成</span></button>
@@ -2320,7 +2449,17 @@ async function renderList(page) {
       el.classList.toggle('active', selected);
       el.setAttribute('aria-selected', String(selected));
       const count = el.querySelector('.tab-count');
-      if (count) count.textContent = String(countByFilter(el.dataset.tab));
+      if (count) {
+        count.textContent = String(countByFilter(el.dataset.tab));
+        const title =
+          el.dataset.tab === 'mcp' && !state.mcpLoaded
+            ? state.mcpError
+              ? 'MCP 列表加载失败'
+              : 'MCP 列表尚未加载'
+            : '';
+        if (title) count.title = title;
+        else count.removeAttribute('title');
+      }
     });
     grid.setAttribute('aria-labelledby', `filter-tab-${active}`);
     const ruleActive = state.filter === 'rules' || state.filter.startsWith('rules:');
@@ -2337,7 +2476,10 @@ async function renderList(page) {
   };
 
   const paintSearch = () => {
-    if (isBookSources()) {
+    if (isMcp()) {
+      searchInput.placeholder = '搜索 MCP 名称或 slug';
+      searchInput.setAttribute('aria-label', '搜索 MCP 名称或 slug');
+    } else if (isBookSources()) {
       searchInput.placeholder = '搜索书源合集名称';
       searchInput.setAttribute('aria-label', '搜索书源合集');
     } else if (isSubscriptions()) {
@@ -2481,6 +2623,35 @@ async function renderList(page) {
   };
 
   const renderGrid = () => {
+    if (isMcp()) {
+      if (subscriptionPageMounted) {
+        subscriptionPageMounted = false;
+        unmountSubscriptionPage();
+      }
+      if (bookChecksMounted) {
+        bookChecksMounted = false;
+        bookChecksController = null;
+        unmountBookSourceChecks();
+      }
+      if (tvboxChecksMounted) {
+        tvboxChecksMounted = false;
+        tvboxChecksController = null;
+        unmountTvboxCheckPanel();
+      }
+      tvboxCheckRoot.hidden = true;
+      grid.className = 'grid mcp-resource-grid';
+      if (!mcpHostEl || !mcpHostEl.isConnected) {
+        grid.innerHTML = '';
+        ensureMcpGrid();
+      } else {
+        grid.appendChild(mcpHostEl);
+      }
+      mcpController?.setSearch(state.search);
+      return;
+    }
+
+    destroyMcpGrid();
+
     if (!state.loaded.resources && !isSubscriptions()) {
       grid.innerHTML = '';
       return;
@@ -2666,6 +2837,7 @@ async function renderList(page) {
   };
 
   const paintAll = () => {
+    document.title = isMcp() ? 'MCP · Sub-Deck' : 'Sub-Deck · 配置工作台';
     paintTabs();
     paintActions();
     paintSearch();
@@ -2702,13 +2874,15 @@ async function renderList(page) {
 
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
-    if (isSubscriptions()) applySubscriptionPageSearch(state.search);
+    if (isMcp()) mcpController?.setSearch(state.search);
+    else if (isSubscriptions()) applySubscriptionPageSearch(state.search);
     else if (isBookSources()) applyBookSourceChecksSearch(state.search);
     else if (isTvbox()) applyTvboxCheckSearch(state.search);
     else renderGrid();
   });
 
   grid.addEventListener('click', (event) => {
+    if (isMcp()) return;
     const deleteBtn = event.target.closest('[data-delete-subscription]');
     if (deleteBtn) {
       event.stopPropagation();
@@ -2800,6 +2974,7 @@ async function renderList(page) {
 
   grid.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (isMcp()) return;
     if (event.target.closest('button')) return;
     const subCard = event.target.closest('[data-subscription-name]');
     if (subCard) {
@@ -7192,80 +7367,234 @@ async function renderAiPage(page) {
   });
 }
 
-async function renderAggregates(page) {
-  document.title = '聚合配置 · Sub-Deck';
-  let overview = null;
+const AGGREGATE_FILTERS = [
+  ['all', '全部'],
+  ['substore', '订阅'],
+  ['rules', '规则'],
+  ['tvbox', 'TVBox'],
+  ['book_source', '书源'],
+  ['ai', 'AI'],
+  ['profile', '整包'],
+  ['mcp', 'MCP 聚合'],
+];
 
-  if (!state.loaded.aggregates) {
-    page.innerHTML = `
-      <div class="page-inner aggregates-page">
-        <header class="page-head">
-          <div class="page-title">
-            <h1>聚合配置</h1>
-            <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源、AI 网关或整包配置。</p>
-          </div>
-        </header>
-        <div id="aggregates-load-errors" class="list-error-stack">
-          ${errorBannerHtml({
-            part: 'aggregates',
-            title: '聚合数据加载失败',
-            message: state.loadErrors.aggregates || '加载失败，请稍后重试',
-            detail: '聚合列表暂不可用；资源与设置分区不受影响。',
-            testId: 'aggregates-load-error',
-          })}
-        </div>
-      </div>`;
-    page.querySelector('[data-retry-part="aggregates"]')?.addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.textContent = '重试中…';
-      button.setAttribute('aria-busy', 'true');
-      try {
-        await loadGlobalPart('aggregates');
-      } catch (err) {
-        if (err.status === 401) {
-          handleSessionExpired();
-          return;
-        }
-        state.loadErrors.aggregates = errorMessageFor(err);
-      }
-      await render();
-    });
-    return;
-  }
+function aggregateMatchesKind(aggregate, kind) {
+  if (!kind || kind === 'all') return true;
+  if (kind === 'book_source') return aggregate.kind === 'book_source';
+  return aggregate.kind === kind;
+}
+
+async function renderAggregates(page, route = {}) {
+  let activeKind = AGGREGATE_KIND_KEYS.has(route.kind) ? route.kind : '';
+  document.title = activeKind === 'mcp' ? 'MCP 聚合 · Sub-Deck' : '聚合配置 · Sub-Deck';
+  let overview = null;
+  let mcpLoaded = false;
+  let mcpTotal = 0;
+  let mcpError = '';
+  let mcpController = null;
 
   page.innerHTML = `
     <div class="page-inner aggregates-page">
       <header class="page-head">
         <div class="page-title">
           <h1>聚合配置</h1>
-          <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源、AI 网关或整包配置。资源列表里停用的资源、聚合里停用的源都不会参与生成。</p>
+          <p>用固定链接发布订阅聚合、规则、TVBox 配置、书源、AI 网关、整包配置和 MCP 聚合。资源列表里停用的资源、聚合里停用的源都不会参与生成；MCP 聚合的工具名始终带成员前缀。</p>
         </div>
         <div class="page-actions">
-          <button type="button" class="btn ghost" id="agg-refresh" disabled>${icon('refresh', 16)}<span>刷新</span></button>
+          <button type="button" class="btn ghost" id="agg-refresh">${icon('refresh', 16)}<span>刷新</span></button>
           <button type="button" class="btn primary" id="agg-create">${icon('plus', 16)}<span>新建聚合</span></button>
         </div>
       </header>
-      <div class="grid aggregates-grid" id="aggregate-grid"></div>
+      <div class="agg-kind-filter" id="agg-kind-filter" role="group" aria-label="聚合类型">
+        ${AGGREGATE_FILTERS.map(([key, label]) => {
+          const value = key === 'all' ? '' : key;
+          const selected = activeKind === value;
+          return `<button type="button" class="agg-filter-chip${
+            selected ? ' active' : ''
+          }" data-agg-filter="${key}" aria-pressed="${selected}">${label}</button>`;
+        }).join('')}
+      </div>
+      <div id="aggregates-notice" class="list-error-stack" role="status" aria-live="polite"></div>
+      <div id="aggregates-load-errors" class="list-error-stack"></div>
+      <div class="grid aggregates-grid" id="aggregate-grid">
+        <div class="agg-generic-host" data-agg-generic-host></div>
+        <div class="agg-mcp-host" data-agg-mcp-host></div>
+      </div>
     </div>`;
 
   const grid = page.querySelector('#aggregate-grid');
+  const genericHost = page.querySelector('[data-agg-generic-host]');
+  const mcpHost = page.querySelector('[data-agg-mcp-host]');
+  const kindFilterEl = page.querySelector('#agg-kind-filter');
+  const errorsEl = page.querySelector('#aggregates-load-errors');
+  const noticeEl = page.querySelector('#aggregates-notice');
   const createBtn = page.querySelector('#agg-create');
   const refreshBtn = page.querySelector('#agg-refresh');
 
-  const paintGrid = () => {
-    if (!state.aggregates.length) {
-      grid.innerHTML = `
+  const paintChips = () => {
+    kindFilterEl?.querySelectorAll('[data-agg-filter]').forEach((el) => {
+      const value = el.dataset.aggFilter === 'all' ? '' : el.dataset.aggFilter;
+      const selected = activeKind === value;
+      el.classList.toggle('active', selected);
+      el.setAttribute('aria-pressed', String(selected));
+    });
+  };
+
+  const paintGeneric = () => {
+    if (!genericHost) return;
+    genericHost.hidden = activeKind === 'mcp';
+    if (activeKind === 'mcp') return;
+    if (!state.loaded.aggregates) {
+      genericHost.innerHTML = '';
+      return;
+    }
+    const items = state.aggregates.filter((aggregate) =>
+      aggregateMatchesKind(aggregate, activeKind)
+    );
+    if (items.length) {
+      genericHost.innerHTML = items.map(aggregateCardHtml).join('');
+      return;
+    }
+    if (activeKind) {
+      genericHost.innerHTML = `
         <div class="empty">
-          <div class="empty-icon">${icon('layers', 26)}</div>
-          <h2>还没有聚合配置</h2>
-          <p>聚合配置有六种类型：订阅聚合、规则、TVBox、书源、AI 模型和整包配置，其中规则聚合按代理规则、书源净化规则、书源目录规则分别合并。保存后获得固定公开链接，之后可以随时更换来源。</p>
-          <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
+          <div class="empty-icon">${icon('search', 26)}</div>
+          <h2>没有匹配的聚合</h2>
+          <p>换个类型筛选试试。</p>
         </div>`;
       return;
     }
-    grid.innerHTML = state.aggregates.map(aggregateCardHtml).join('');
+    // 全部视图：MCP 尚未加载或已有 MCP 聚合时，不显示“还没有聚合配置”，
+    // 避免否定下方仍在加载/已经展示的 MCP 卡片。
+    if (!mcpLoaded || mcpTotal > 0) {
+      genericHost.innerHTML = '';
+      return;
+    }
+    genericHost.innerHTML = `
+      <div class="empty">
+        <div class="empty-icon">${icon('layers', 26)}</div>
+        <h2>还没有聚合配置</h2>
+        <p>聚合配置有七种类型：订阅聚合、规则、TVBox、书源、AI 模型、整包配置和 MCP 聚合，其中规则聚合按代理规则、书源净化规则、书源目录规则分别合并。保存后获得固定公开链接，之后可以随时更换来源。</p>
+        <div class="empty-actions"><button type="button" class="btn primary" data-agg-empty-create>${icon('plus', 16)}新建聚合</button></div>
+      </div>`;
   };
+
+  const paintMcpVisibility = () => {
+    if (mcpHost) {
+      mcpHost.hidden = Boolean(activeKind && activeKind !== 'mcp');
+    }
+    mcpController?.setMode(activeKind === 'mcp' ? 'mcp' : 'all');
+  };
+
+  const renderErrors = () => {
+    if (!errorsEl) return;
+    if (activeKind === 'mcp' || state.loaded.aggregates || !state.loadErrors.aggregates) {
+      errorsEl.hidden = true;
+      errorsEl.innerHTML = '';
+      return;
+    }
+    errorsEl.hidden = false;
+    errorsEl.innerHTML = errorBannerHtml({
+      part: 'aggregates',
+      title: '聚合数据加载失败',
+      message: state.loadErrors.aggregates || '加载失败，请稍后重试',
+      detail: '通用聚合列表暂不可用；MCP 聚合可独立加载。',
+      testId: 'aggregates-load-error',
+    });
+  };
+
+  const renderNotice = () => {
+    if (!noticeEl) return;
+    const message = pendingAggregatesNotice;
+    pendingAggregatesNotice = '';
+    if (!message) {
+      noticeEl.hidden = true;
+      noticeEl.innerHTML = '';
+      return;
+    }
+    noticeEl.hidden = false;
+    noticeEl.innerHTML = errorBannerHtml({
+      part: 'mcpAggNotice',
+      title: message,
+      message: '已返回 MCP 聚合列表。',
+      detail: '刷新列表可确认该聚合是否仍然存在。',
+      testId: 'mcp-agg-notice',
+    });
+  };
+
+  const openMcpCreate = () => {
+    openMcpAggregationEditor({
+      aggregation: null,
+      onSessionExpired: handleSessionExpired,
+      onSaved: (saved) => {
+        if (saved && saved.id) go(`#/aggregates/mcp/${saved.id}`);
+      },
+    });
+  };
+
+  mcpController = mountMcpAggregationGrid(mcpHost, {
+    onSessionExpired: handleSessionExpired,
+    onCreate: openMcpCreate,
+    onOpen: (id) => go(`#/aggregates/mcp/${id}`),
+    onCountChange: ({ total = 0, loaded = false, error = '' } = {}) => {
+      mcpTotal = Number(total) || 0;
+      mcpLoaded = Boolean(loaded);
+      mcpError = error || '';
+      if (page.isConnected) paintGeneric();
+    },
+  });
+
+  const setKind = (nextKind) => {
+    const normalized =
+      nextKind && nextKind !== 'all' && AGGREGATE_KIND_KEYS.has(nextKind) ? nextKind : '';
+    if (activeKind === normalized) return;
+    activeKind = normalized;
+    const hash = normalized ? `#/aggregates?kind=${normalized}` : '#/aggregates';
+    if (location.hash !== hash) {
+      history.replaceState(null, '', hash);
+      lastHash = hash;
+    }
+    state.route = { ...(state.route || {}), name: 'aggregates', kind: normalized, mcpId: 0 };
+    document.title = normalized === 'mcp' ? 'MCP 聚合 · Sub-Deck' : '聚合配置 · Sub-Deck';
+    paintChips();
+    renderErrors();
+    paintGeneric();
+    paintMcpVisibility();
+  };
+
+  kindFilterEl?.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-agg-filter]');
+    if (!chip) return;
+    setKind(chip.dataset.aggFilter);
+  });
+
+  errorsEl?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-retry-part="aggregates"]');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    button.textContent = '重试中…';
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await loadGlobalPart('aggregates');
+    } catch (err) {
+      if (err.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      state.loadErrors.aggregates = errorMessageFor(err);
+    }
+    if (!page.isConnected) return;
+    renderErrors();
+    paintGeneric();
+  });
+
+  noticeEl?.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-retry-part="mcpAggNotice"]')) return;
+    pendingAggregatesNotice = '';
+    noticeEl.hidden = true;
+    noticeEl.innerHTML = '';
+    void mcpController?.refresh();
+  });
 
   let overviewPromise = null;
   let openingModal = false;
@@ -7322,7 +7651,10 @@ async function renderAggregates(page) {
       } catch {
         /* 保留当前列表 */
       }
-      paintGrid();
+      await mcpController?.refresh();
+      if (!page.isConnected) return;
+      renderErrors();
+      paintGeneric();
       toast('已刷新', 'success');
     } finally {
       refreshBtn.disabled = false;
@@ -7330,7 +7662,11 @@ async function renderAggregates(page) {
     }
   };
 
-  paintGrid();
+  paintChips();
+  renderNotice();
+  renderErrors();
+  paintGeneric();
+  paintMcpVisibility();
 
   refreshBtn.addEventListener('click', refreshAll);
   createBtn.addEventListener('click', openCreate);
@@ -7421,10 +7757,30 @@ async function renderAggregates(page) {
     }
   });
 
-  await ensureOverview();
-  if (!page.isConnected) return;
-  paintGrid();
-  refreshBtn.disabled = false;
+  void ensureOverview();
+}
+
+async function renderMcpAggregationDetail(page, route) {
+  document.title = 'MCP 聚合 · Sub-Deck';
+  page.innerHTML = `<div class="page-inner mcp-agg-page"><div class="mcp-agg-detail-host" data-mcp-agg-detail-host></div></div>`;
+  const host = page.querySelector('[data-mcp-agg-detail-host]');
+  if (!host) return;
+  let redirected = false;
+  const instance = mountMcpAggregationDetailSection(host, {
+    id: route.mcpId,
+    onSessionExpired: handleSessionExpired,
+    onNotFound: () => {
+      if (redirected) return;
+      redirected = true;
+      pendingAggregatesNotice = 'MCP 聚合不存在或已删除';
+      const hash = MCP_AGGREGATES_HASH;
+      history.replaceState(null, '', hash);
+      lastHash = hash;
+      state.route = { name: 'aggregates', kind: 'mcp' };
+      void render();
+    },
+  });
+  registerCleanup(() => instance.destroy());
 }
 
 function readTvboxSpecConfig(aggregate) {
@@ -7571,7 +7927,12 @@ function openAggregateModal(existing, overview, options = {}) {
           <span class="kind-check">${icon('check', 15)}</span>
         </button>`;
       })
-      .join('');
+      .join('') +
+    `<button type="button" class="kind-option" data-agg-kind="mcp" data-agg-health="" role="radio" aria-checked="false">
+      <span class="kind-option-icon kind-mcp">${icon('link', 19)}</span>
+      <span class="kind-option-text"><strong>MCP 聚合</strong><small>聚合多个 MCP；工具名带成员前缀，可先建 0 个成员。</small></span>
+      <span class="kind-check">${icon('check', 15)}</span>
+    </button>`;
 
   const fixedKindHtml = () => {
     const info = reachableKindActive() ? AGGREGATE_KIND_UI.book_source_reachable : AGGREGATE_KIND_UI[kind];
@@ -8853,6 +9214,17 @@ function openAggregateModal(existing, overview, options = {}) {
   modal.bodyEl.querySelector('#agg-kind-picker')?.addEventListener('click', (event) => {
     const option = event.target.closest('[data-agg-kind]');
     if (!option || option.disabled) return;
+    if (option.dataset.aggKind === 'mcp') {
+      modal.close();
+      openMcpAggregationEditor({
+        aggregation: null,
+        onSessionExpired: handleSessionExpired,
+        onSaved: (saved) => {
+          if (saved && saved.id) go(`#/aggregates/mcp/${saved.id}`);
+        },
+      });
+      return;
+    }
     kind = option.dataset.aggKind;
     if (option.dataset.aggHealth === 'reachable') bookSourceHealthFilter = 'reachable';
     else if (option.dataset.aggHealth === 'all') bookSourceHealthFilter = 'all';
@@ -11618,6 +11990,9 @@ export {
   filterToHash,
   hashToFilter,
   parseRoute,
+  splitHashQuery,
+  aggregateRouteHash,
+  legacyRouteRedirect,
   returnFilterForResource,
   resolveEditorBack,
   editorBackPlan,

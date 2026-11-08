@@ -84,7 +84,6 @@ test('D11 状态、耗时、间隔与主机掩码文案', () => {
 test('D11 接入与状态包含家庭服务 tab，路由与侧栏可直达', () => {
   for (const marker of [
     "id: 'family'",
-    "id: 'mcp'",
     "id: 'clients'",
     "data-services-tab",
     'services-stage',
@@ -93,12 +92,18 @@ test('D11 接入与状态包含家庭服务 tab，路由与侧栏可直达', () 
   ]) {
     assert.ok(servicesSource.includes(marker), `缺少 services-page 接线：${marker}`);
   }
+  assert.ok(!servicesSource.includes("id: 'mcp'"), '接入与状态不应再包含 MCP 标签');
+  assert.ok(
+    !servicesSource.includes('mcp-aggregations'),
+    '接入与状态不应再包含 MCP 聚合标签'
+  );
   for (const marker of [
     "raw === '/services' || raw === '/services/family'",
-    "raw === '/services/mcp'",
     "raw === '/services/clients'",
+    "path === '/services/mcp'",
+    "path === '/services/mcp-aggregations'",
     "go('#/services/family')",
-    'section: route.section || \'family\'',
+    "section: route.section || 'family'",
   ]) {
     assert.ok(appSource.includes(marker), `缺少 app.js 路由：${marker}`);
   }

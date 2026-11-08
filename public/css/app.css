@@ -21721,3 +21721,299 @@ small.form-error {
     min-height: 44px;
   }
 }
+
+/* ---------- 1.32.0 MCP IA：资源配置卡片 / 聚合配置第 7 种 ---------- */
+
+.mcp-resource-host,
+.agg-generic-host,
+.agg-mcp-host {
+  display: contents;
+}
+
+.mcp-resource-grid .card-copy {
+  opacity: 0.75;
+}
+
+.mcp-resource-grid .mcp-builtin-card {
+  grid-column: 1 / -1;
+}
+
+.mcp-resource-card {
+  min-width: 0;
+}
+
+.mcp-resource-card .card-path {
+  width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mcp-resource-card .card-path code {
+  font-family: var(--mono);
+}
+
+.mcp-resource-card .mcp-card-meta {
+  gap: 6px 10px;
+}
+
+.mcp-resource-card .mcp-endpoint-state {
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.mcp-resource-card .mcp-endpoint-state.on {
+  border-color: rgba(61, 220, 151, 0.24);
+  background: rgba(61, 220, 151, 0.08);
+  color: var(--success);
+}
+
+.mcp-resource-card .mcp-endpoint-state.bad,
+.mcp-resource-card .mcp-endpoint-state.off {
+  border-color: rgba(255, 107, 129, 0.2);
+  background: rgba(255, 107, 129, 0.06);
+  color: var(--danger);
+}
+
+.mcp-resource-card .mcp-card-url {
+  margin-top: 2px;
+}
+
+.mcp-resource-card .mcp-card-switches {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mcp-resource-card .mcp-toggle-row {
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mcp-resource-card .card-edit {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mcp-resource-card .mcp-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-resource-card .mcp-error-toggle {
+  margin-left: auto;
+}
+
+.mcp-resource-card .mcp-error-text {
+  overflow-wrap: anywhere;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.mcp-resource-card .kind-mcp,
+.kind-mcp {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+}
+
+.mcp-resource-empty-host {
+  grid-column: 1 / -1;
+}
+
+.mcp-resource-grid .grid-note,
+.mcp-resource-grid .empty {
+  grid-column: 1 / -1;
+}
+
+/* 聚合配置：类型 chip 与两个 display:contents 数据区 */
+.agg-kind-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 2px;
+}
+
+.agg-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.agg-filter-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.agg-filter-chip.active {
+  border-color: var(--accent-border-strong, var(--accent-border));
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+  font-weight: 600;
+}
+
+.aggregates-grid .grid-note,
+.aggregates-grid > .agg-mcp-host > .empty,
+.aggregates-grid > .agg-generic-host > .empty {
+  grid-column: 1 / -1;
+}
+
+.mcp-agg-card .kind-chip {
+  align-self: flex-start;
+}
+
+.mcp-agg-card .mcp-agg-card-actions {
+  margin-left: auto;
+}
+
+.mcp-agg-card .mcp-agg-url {
+  width: 100%;
+}
+
+.mcp-agg-card .card-title {
+  margin: 0;
+}
+
+.mcp-agg-card .card-foot {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-agg-card .card-foot .status-btn {
+  margin-left: 0;
+}
+
+.mcp-agg-card .mcp-agg-token-link {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.mcp-agg-card .card-foot .card-edit {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mcp-agg-card .mcp-agg-empty-badge {
+  color: var(--muted);
+  border-color: var(--border);
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.mcp-agg-card .card-actions .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.mcp-agg-card .card-actions .icon-btn.mcp-danger {
+  color: var(--danger);
+}
+
+.aggregates-page .agg-filter-chip[data-agg-filter="mcp"] {
+  border-color: var(--accent-border);
+}
+
+@media (max-width: 900px) {
+  #filter-tabs {
+    flex-wrap: wrap;
+  }
+
+  .agg-kind-filter {
+    flex-wrap: wrap;
+  }
+}
+
+/* 桌面端第 9 个 MCP 页签需要略收紧内边距，避免工具栏把搜索框挤到第二行。 */
+#filter-tabs .tab {
+  padding: 0 9px;
+}
+
+@media (max-width: 720px) {
+  .mcp-resource-card .mcp-card-actions .btn,
+  .mcp-resource-card .card-edit {
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .mcp-resource-card .mcp-card-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mcp-resource-card .card-edit {
+    padding: 0 8px;
+  }
+
+  .mcp-agg-card .card-actions .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mcp-agg-card .card-foot .status-btn,
+  .mcp-agg-card .card-foot .mcp-agg-token-link,
+  .mcp-agg-card .card-foot .card-edit {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .mcp-agg-card .card-foot .mcp-agg-token-link {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .agg-filter-chip {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+
+  .mcp-resource-card .mcp-card-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcp-agg-card .card-actions .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 390px) {
+  .mcp-agg-card .card-foot {
+    align-items: stretch;
+  }
+
+  .mcp-agg-card .card-foot .status-btn,
+  .mcp-agg-card .card-foot .mcp-agg-token-link,
+  .mcp-agg-card .card-foot .card-edit {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .mcp-agg-card .card-path {
+    font-size: 10.5px;
+  }
+}

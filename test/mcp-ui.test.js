@@ -343,7 +343,6 @@ test('导出弹窗：按资源/聚合、占位符默认、明文确认与 403/�
 
 test('聚合页：列表/详情/成员/空聚合/删除确认，工具栏无跨层入口', () => {
   for (const marker of [
-    'data-mcp-agg-section',
     'data-mcp-agg-card',
     'data-mcp-agg-copy-url',
     'data-mcp-agg-count',
@@ -374,10 +373,12 @@ test('聚合页：列表/详情/成员/空聚合/删除确认，工具栏无跨�
   assert.equal(aggregations.includes('data-mcp-agg-copy='), false);
   assert.equal(aggregations.includes('从资源选择'), false);
   assert.equal(aggregations.includes('加入聚合'), false);
-  assert.ok(services.includes("id: 'mcp-aggregations'"));
-  assert.ok(services.includes("'mcp-aggregations': 'MCP 聚合 · Sub-Deck'"));
-  assert.ok(app.includes("section: 'mcp-aggregations'"));
-  assert.ok(app.includes('/services/mcp-aggregations'));
+  assert.ok(!services.includes("id: 'mcp-aggregations'"));
+  assert.ok(!services.includes('mountMcpAggregationSection'));
+  assert.ok(app.includes('#/aggregates?kind=mcp'));
+  assert.ok(aggregations.includes('/mcp/g/'));
+  assert.ok(app.includes('mountMcpAggregationGrid'));
+  assert.ok(app.includes('mountMcpAggregationDetailSection'));
 });
 
 test('聚合成员编辑：normalizeMember 保留 allowPrivate 与表单回填字段（A44/D-03）', () => {
