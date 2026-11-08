@@ -60,6 +60,7 @@ curl -fsS http://127.0.0.1:8788/health
 硬性规则：
 
 - 最多 5 个子代理，只嵌套一层；子代理必须前台执行（`run_in_background: false`），等全部返回后再继续。
+- **不要用 `SendMessage` 让角色子代理"继续干活"**：`SendMessage` 是异步唤醒，调用后立即返回；父会话一旦结束本轮，Claude Code 最多再等 10 分钟就会强制中断它（子代理记录为 `[Request interrupted by user]`），飞书却仍显示"Claude Code 完成"。需要同一角色继续时，重新发一个**前台 `Agent`** 调用并等它返回；确需 `SendMessage`，必须留在本轮等完成通知，不能先收尾。
 - 子代理类型：只读调研用 `Explore`；研发实现用 `dev-worker`；测试执行用 `test-worker`；部署文件预检用 `deploy-checker`（只有 Read/Grep/Glob）。助理跨阶段 prep 用 `test-planner` / `deploy-preflight` / `security-reviewer`，只能写 `prep/*.md`。不要用角色名（product/ui/dev/test/deploy）做子代理类型，也不要用 `general-purpose`（它还能再开子代理）。
 - 如果指定 worker 类型不可用（不存在/启动失败），不要改用 `general-purpose` 兜底；改回单线程，或把情况报告给父角色/助理。
 - 每个子代理的 prompt 写清：只负责的页面/功能/文件范围、禁止触碰的范围、返回格式。
