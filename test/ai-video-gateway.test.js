@@ -161,7 +161,7 @@ test('视频创建：id 改为 sdv1 签名串，url/content_url/video_url 全部
     assert.equal(payload[key], `/cc/video-gw/v1/videos/${payload.id}/content`);
   }
   assert.equal(usage[0].detail.units.video_seconds, 5);
-  assert.equal(usage[0].record, false);
+  assert.equal(usage[0].record, true);
 });
 
 test('视频查询：GET 上游 /v1/videos/{id}，返回同一个签名 id 并再次改写 URL', async () => {

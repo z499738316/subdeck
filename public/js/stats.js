@@ -336,6 +336,9 @@ const view = {
   comboOptionsKey: '',
   aiCombo: '',
   aiComboLabel: '',
+  // 按单位用量的独立筛选：只作用于单位卡、估算摘要与单位明细表。
+  aiUnitCombo: '',
+  aiUnitComboLabel: '',
   loading: false,
   error: '',
   seq: 0,
@@ -378,15 +381,17 @@ function formatEstimatedCost(value, pricingConfigured) {
   }).format(n)}`;
 }
 
-const BILLING_MODE_SHORT = { usage: '按量', per_request: '按次', expression: '表达式' };
+const BILLING_MODE_SHORT = { usage: '按量', per_request: '按次', per_unit: '按单位', expression: '表达式' };
 const BILLING_MODE_LABELS = {
   usage: '按量计费',
   per_request: '按次计费',
+  per_unit: '按单位计费',
   expression: '表达式计费',
 };
 const BILLING_MODE_TITLES = {
   usage: '按量：token 费 + 请求附加费',
   per_request: '按次：每条固定价',
+  per_unit: '按单位：用量单位 × 单价 × 倍率',
   expression: '表达式：逐条求值汇总',
 };
 
@@ -504,9 +509,11 @@ function totalCostView(ai, channels) {
         ? '混合计费 · 各渠道按各自模式估算'
         : modes[0] === 'per_request'
           ? '按次 · 计费请求数 × 每次价，不乘倍率'
-          : modes[0] === 'expression'
-            ? '表达式 · 逐条请求求值后汇总'
-            : '按量 · 按当前价格估算（token 费 + 请求附加费）× 倍率';
+          : modes[0] === 'per_unit'
+            ? '按单位 · 用量单位 × 单价 × 倍率（未知费用不计入总计）'
+            : modes[0] === 'expression'
+              ? '表达式 · 逐条请求求值后汇总'
+              : '按量 · 按当前价格估算（token 费 + 请求附加费）× 倍率';
       meta.push(modeLine);
     }
     meta.push('按当前配置估算，不代表上游账单');
@@ -550,10 +557,28 @@ function channelModeChip(item) {
 
 function channelCostHtml(item) {
   const status = item?.costStatus;
+  const unknown = Math.max(0, Number(item?.costUnknownRequests) || 0);
+  const estimated = Math.max(
+    0,
+    Number(item?.units?.estimatedRequests ?? item?.estimatedRequests) || 0
+  );
+  const unknownFlag = unknown
+    ? `<span class="ai-cost-flag danger" title="无法取得用量，不计入费用预算">未知 ${formatCount(
+        unknown
+      )}</span>`
+    : '';
+  const estimatedFlag = estimated
+    ? `<span class="ai-cost-flag warn" title="上游未返回精确用量，按估算值计入预算">估算 ${formatCount(
+        estimated
+      )}</span>`
+    : '';
   if (status === 'unconfigured') {
     return '<span class="logs-muted">未配置</span>';
   }
   if (status === 'error') {
+    if (unknown > 0 && item?.estimatedCost === null) {
+      return `<span class="ai-cost-cell-value danger">未知</span>${unknownFlag}<small class="ai-cost-sub">未知费用不计入预算</small>`;
+    }
     return `<span class="ai-cost-cell-value danger">求值失败</span><small class="ai-cost-sub">${
       item.costMessage && item.costMessage.includes('表达式')
         ? '请检查表达式'
@@ -564,14 +589,14 @@ function channelCostHtml(item) {
   if (status === 'partial') {
     return `<span class="ai-cost-cell-value">${escapeHtml(
       amount
-    )}</span> <span class="ai-cost-flag warn">部分估算</span><small class="ai-cost-sub">最近 ${formatCount(
+    )}</span> ${unknownFlag}${estimatedFlag}<small class="ai-cost-sub">最近 ${formatCount(
       item.costEvaluatedRequests
     )} / 共 ${formatCount(item.costTotalRequests)} 条</small>`;
   }
   const free = Number(item.estimatedCost) === 0;
   return `<span class="ai-cost-cell-value">${escapeHtml(amount)}</span>${
     free ? ' <span class="ai-cost-flag success">免费</span>' : ''
-  }`;
+  }${estimatedFlag ? ` ${estimatedFlag}` : ''}${unknownFlag ? ` ${unknownFlag}` : ''}`;
 }
 
 function channelCostTitle(item) {
@@ -1128,6 +1153,205 @@ function aiGroupsFootnotesHtml(ai, selectedCombo) {
   return html;
 }
 
+/* ------------------------------------------------------------------ */
+/* 按单位用量（非对话模型，P2）                                        */
+/* ------------------------------------------------------------------ */
+
+const AI_UNIT_METRICS = [
+  ['characters', '字符', '字符'],
+  ['audioSeconds', '音频秒', '秒'],
+  ['images', '图片', '张'],
+  ['videoSeconds', '视频秒', '秒'],
+];
+const AI_TYPE_SHORT = {
+  chat: '对话',
+  embedding: '向量',
+  rerank: '重排',
+  tts: '语音合成',
+  asr: '语音识别',
+  image: '图像',
+  video: '视频',
+  moderation: '审核',
+};
+
+function aiTypeBadgeHtml(modelType) {
+  const type = String(modelType || 'chat');
+  return `<span class="ai-type-badge" data-ai-model-type="${escapeHtml(type)}"><i aria-hidden="true"></i>${escapeHtml(
+    AI_TYPE_SHORT[type] || type
+  )}</span>`;
+}
+
+function channelHasNonChatUsage(item) {
+  const type = String(item?.modelType || '');
+  return Boolean(type) && type !== 'chat';
+}
+
+function aiUnitSelection(ai) {
+  const channels = Array.isArray(ai?.channels) ? ai.channels : [];
+  const candidates = channels.filter(channelHasNonChatUsage);
+  let selectedCombo = parseCombo(view.aiUnitCombo);
+  if (
+    selectedCombo &&
+    !candidates.some((item) => comboValue(item.channelKey, item.model) === view.aiUnitCombo)
+  ) {
+    view.aiUnitCombo = '';
+    view.aiUnitComboLabel = '';
+    selectedCombo = null;
+  }
+  const filtered = selectedCombo
+    ? candidates.filter(
+        (item) =>
+          (item.channelKey || '') === selectedCombo.channelKey &&
+          (item.model || '') === selectedCombo.model
+      )
+    : candidates;
+  return { candidates, selectedCombo, filtered, shown: filtered.slice(0, 12) };
+}
+
+function aiUnitTotals(ai, selection) {
+  const totals = {
+    characters: 0,
+    audioSeconds: 0,
+    images: 0,
+    videoSeconds: 0,
+    requests: 0,
+    estimatedRequests: 0,
+    costUnknownRequests: 0,
+  };
+  if (!selection.selectedCombo) {
+    const units = ai?.units || {};
+    for (const [key] of AI_UNIT_METRICS) {
+      totals[key] = Math.max(0, Number(units[key]) || 0);
+    }
+    totals.estimatedRequests = Math.max(0, Number(units.estimatedRequests) || 0);
+    totals.costUnknownRequests = Math.max(0, Number(units.costUnknownRequests) || 0);
+  } else {
+    for (const item of selection.filtered) {
+      for (const [key] of AI_UNIT_METRICS) {
+        totals[key] += Math.max(0, Number(item.units?.[key]) || 0);
+      }
+      totals.estimatedRequests += Math.max(0, Number(item.units?.estimatedRequests) || 0);
+      totals.costUnknownRequests += Math.max(0, Number(item.units?.costUnknownRequests) || 0);
+    }
+  }
+  totals.requests = selection.filtered.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.units?.requests) || 0),
+    0
+  );
+  return totals;
+}
+
+function aiUnitCardsHtml(totals) {
+  return AI_UNIT_METRICS.map(
+    ([key, label, unit]) => `<div class="logs-stat ai-unit-stat" data-unit="${key}" data-value="${totals[key]}">
+      <span class="logs-stat-label">${label}</span>
+      <strong class="logs-stat-value">${formatCount(totals[key])}</strong>
+      <small>${unit}</small>
+    </div>`
+  ).join('');
+}
+
+function aiUnitMetaText(totals) {
+  if (!totals.estimatedRequests && !totals.costUnknownRequests) {
+    return '本窗口没有估算或未知用量';
+  }
+  return `估算 ${formatCount(totals.estimatedRequests)} 次 · 费用未知 ${formatCount(
+    totals.costUnknownRequests
+  )} 次（未知费用不计入预算）`;
+}
+
+function aiUnitFlagsHtml(item) {
+  const estimated = Math.max(0, Number(item?.units?.estimatedRequests) || 0);
+  const unknown = Math.max(0, Number(item?.units?.costUnknownRequests) || 0);
+  const parts = [];
+  if (estimated) {
+    parts.push(
+      `<span class="ai-cost-flag warn" title="上游未返回精确用量，按估算值计入预算">估算 ${formatCount(
+        estimated
+      )}</span>`
+    );
+  }
+  if (unknown) {
+    parts.push(
+      `<span class="ai-cost-flag danger" title="无法取得用量，不计入费用预算">未知 ${formatCount(
+        unknown
+      )}</span>`
+    );
+  }
+  return parts.length ? parts.join(' ') : '<span class="logs-muted">—</span>';
+}
+
+function aiUnitRowsHtml(shown) {
+  if (!shown.length) {
+    return '<tr><td colspan="10" class="logs-table-empty">当前时间范围没有非对话模型请求；字符、音频秒、图片、视频秒均为 0。</td></tr>';
+  }
+  return shown
+    .map((item) => {
+      const units = item.units || {};
+      return `
+      <tr data-channel-key="${escapeHtml(item.channelKey || '')}" data-model="${escapeHtml(item.model || '')}">
+        <td data-label="渠道"><strong class="ai-channel ${item.channel ? '' : 'ai-channel-missing'}">${escapeHtml(item.channel || '—')}</strong>${channelModeChip(item)}</td>
+        <td data-label="模型"><span class="${item.model ? '' : 'logs-muted'}">${escapeHtml(item.model || '（未记录）')}</span></td>
+        <td data-label="类型">${aiTypeBadgeHtml(item.modelType)}</td>
+        <td class="num" data-label="字符">${formatCount(units.characters)}</td>
+        <td class="num" data-label="音频秒">${formatCount(units.audioSeconds)}</td>
+        <td class="num" data-label="图片">${formatCount(units.images)}</td>
+        <td class="num" data-label="视频秒">${formatCount(units.videoSeconds)}</td>
+        <td class="num" data-label="请求">${formatCount(units.requests)}</td>
+        <td data-label="估算·未知">${aiUnitFlagsHtml(item)}</td>
+        <td class="num ai-cost-cell" data-label="预估费用" title="${escapeHtml(channelCostTitle(item))}">${channelCostHtml(item)}</td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function aiUnitCountText({ candidates, selectedCombo, filtered }) {
+  return selectedCombo
+    ? `筛选后 ${formatCount(filtered.length)} / ${formatCount(candidates.length)} 组`
+    : `${formatCount(candidates.length)} 组`;
+}
+
+function aiUnitFiltersHtml({ candidates, selectedCombo }) {
+  const options = [['', '全部渠道 · 全部模型']];
+  const seen = new Set();
+  for (const item of candidates) {
+    if (!item.channel) continue;
+    const value = comboValue(item.channelKey, item.model);
+    if (seen.has(value)) continue;
+    seen.add(value);
+    options.push([value, comboText(item)]);
+  }
+  return `<div class="logs-filters ai-unit-filters">
+      ${selectFilter('ai-unit-combo', options, selectedCombo ? view.aiUnitCombo : '', '渠道 · 模型')}
+    </div>`;
+}
+
+function aiUnitPanelHtml(ai) {
+  const selection = aiUnitSelection(ai);
+  const totals = aiUnitTotals(ai, selection);
+  return `
+    <article class="logs-card ai-unit-card" data-testid="ai-unit-card">
+      <header class="logs-card-head">
+        <div>
+          <h2>按单位用量（非对话模型）</h2>
+          <p>字符 / 音频秒 / 图片 / 视频秒；按当前时间范围与筛选合计，与 Token 明细分开统计。</p>
+        </div>
+        <span class="viz-total" data-ai-unit-count>${aiUnitCountText(selection)}</span>
+      </header>
+      <div class="logs-stats ai-unit-grid" data-testid="ai-unit-cards">${aiUnitCardsHtml(totals)}</div>
+      <p class="logs-hint ai-unit-meta" data-testid="ai-unit-meta">${escapeHtml(
+        aiUnitMetaText(totals)
+      )}</p>
+      ${aiUnitFiltersHtml(selection)}
+      <div class="logs-table-wrap">
+        <table class="logs-table ai-unit-table mobile-cards" data-testid="ai-unit-table">
+          <thead><tr><th>渠道</th><th>模型</th><th>类型</th><th class="num">字符</th><th class="num">音频秒</th><th class="num">图片</th><th class="num">视频秒</th><th class="num">请求</th><th>估算·未知</th><th class="num">预估费用</th></tr></thead>
+          <tbody>${aiUnitRowsHtml(selection.shown)}</tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
 /**
  * 「AI 消耗」标签（1.26.0，1.30.0 第 16 组调整）：Token 五卡 + 公式 / 口径
  * 说明、调用指标四卡、Token 趋势（柱高 = 四项之和）与渠道 · 模型明细。
@@ -1298,6 +1522,7 @@ function aiPanel(data) {
       ${tokenSection}
       ${opsSection}
       ${trendBlock}
+      ${aiUnitPanelHtml(ai)}
       <article class="logs-card ai-groups-card">
         <header class="logs-card-head">
           <div><h2>渠道与模型明细</h2><p>按渠道路径（资源 ID → slug → 历史名称）与模型分组，各自独立汇总；输入为非缓存输入，缓存读取 / 写入单列，不重复计入输入。</p></div>
@@ -2585,6 +2810,23 @@ export async function renderLogsPage(
     if (select && select.value !== view.aiCombo) select.value = view.aiCombo;
   }
 
+  function updateAiUnitOnly() {
+    if (!panel || !view.ai || view.tab !== 'ai') return;
+    const ai = view.ai.ai || {};
+    const selection = aiUnitSelection(ai);
+    const totals = aiUnitTotals(ai, selection);
+    const cards = panel.querySelector('[data-testid="ai-unit-cards"]');
+    if (cards) cards.innerHTML = aiUnitCardsHtml(totals);
+    const meta = panel.querySelector('[data-testid="ai-unit-meta"]');
+    if (meta) meta.textContent = aiUnitMetaText(totals);
+    const tbody = panel.querySelector('[data-testid="ai-unit-table"] tbody');
+    if (tbody) tbody.innerHTML = aiUnitRowsHtml(selection.shown);
+    const count = panel.querySelector('[data-ai-unit-count]');
+    if (count) count.textContent = aiUnitCountText(selection);
+    const select = panel.querySelector('[data-filter="ai-unit-combo"]');
+    if (select && select.value !== view.aiUnitCombo) select.value = view.aiUnitCombo;
+  }
+
   async function load(force = false) {
     const tab = view.tab;
     const key = currentKey();
@@ -2880,6 +3122,12 @@ export async function renderLogsPage(
       view.aiCombo = select.value;
       view.aiComboLabel = select.selectedOptions?.[0]?.textContent || '';
       updateAiGroupsOnly();
+      return;
+    } else if (filter === 'ai-unit-combo') {
+      // 单位用量筛选同时更新四张单位卡、估算摘要与单位明细，不影响 Token 区。
+      view.aiUnitCombo = select.value;
+      view.aiUnitComboLabel = select.selectedOptions?.[0]?.textContent || '';
+      updateAiUnitOnly();
       return;
     } else if (filter === 'audit-range') {
       view.auditRange = select.value;

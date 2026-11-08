@@ -4,9 +4,15 @@ import { readLogRetentionDays } from './settings.js';
 import {
   usageModeCost,
   perRequestModeCost,
+  perUnitModeCost,
   parseExpression,
   evaluateRequestExpression,
 } from './ai-pricing.js';
+import {
+  aiBillingUnitCompatible,
+  aiDefaultBillingUnit,
+  aiDefaultBillingUnitSize,
+} from './ai-protocol.js';
 import { loadHolidayCalendar, describeHolidayCalendar } from './ai-holidays.js';
 
 /*
@@ -440,8 +446,23 @@ const AI_FAIL_EXPR = `(status >= 500 OR status = 429
       OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
 
 /*
- * 按请求计费的「计费请求数」口径（1.27.0）：只计成功完成的推理 POST 请求。
- * - 必须是 POST，2xx，路径为四个推理端点之一；
+ * 非对话推理入口（1.33.0 P1）。只用于日志口径：POST + 2xx 的视频只算创建，
+ * 查询/下载是 GET，自然被排除。
+ */
+const AI_NONCHAT_INFERENCE_PATHS = `(
+     path LIKE '%/v1/embeddings'
+  OR path LIKE '%/v1/rerank'
+  OR path LIKE '%/v1/audio/speech'
+  OR path LIKE '%/v1/audio/transcriptions'
+  OR path LIKE '%/v1/images/generations'
+  OR path LIKE '%/v1/videos'
+  OR path LIKE '%/v1/moderations'
+)`;
+
+/*
+ * 按请求计费的「计费请求数」口径（1.27.0，1.33.0 扩展非对话）：
+ * 只计成功完成的推理 POST 请求。
+ * - 必须是 POST，2xx，路径为对话或非对话推理端点之一；
  * - 排除 count_tokens（免费计数接口）；
  * - 排除 detail.stream_error=1 的流式中途错误（状态码仍是 2xx）；
  * - 4xx/5xx、499、status=0、GET 信息/模型接口、OPTIONS/HEAD 自然被排除；
@@ -456,14 +477,42 @@ const AI_BILLABLE_REQUEST_CONDITION = `(
     OR path LIKE '%/v1/chat/completions'
     OR path LIKE '%/v1/responses'
     OR path LIKE '%/v1/responses/compact'
+    OR ${AI_NONCHAT_INFERENCE_PATHS}
   )
   AND path NOT LIKE '%/count\\_tokens' ESCAPE '\\'
   AND COALESCE(CASE WHEN json_valid(detail)
                     THEN json_extract(detail, '$.stream_error') END, 0) = 0
 )`;
 
+/* 单位用量只统计非对话推理 POST；与计费请求同一 2xx/stream_error 口径。 */
+const AI_UNIT_ROW_CONDITION = `(
+  method = 'POST'
+  AND status >= 200 AND status < 300
+  AND ${AI_NONCHAT_INFERENCE_PATHS}
+  AND COALESCE(CASE WHEN json_valid(detail)
+                    THEN json_extract(detail, '$.stream_error') END, 0) = 0
+)`;
+
 const AI_BILLABLE_REQUESTS_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_BILLABLE_REQUEST_CONDITION} THEN 1 ELSE 0 END), 0)`;
+
+const AI_ROW_UNIT_EXPR = (key) => `CASE
+  WHEN json_valid(detail)
+    THEN COALESCE(CAST(json_extract(detail, '$.units.${key}') AS REAL), 0)
+  ELSE 0
+END`;
+const AI_UNIT_SUM_EXPR = (key) => `COALESCE(SUM(CASE
+  WHEN ${AI_UNIT_ROW_CONDITION} THEN ${AI_ROW_UNIT_EXPR(key)} ELSE 0 END), 0)`;
+const AI_UNIT_REQUESTS_EXPR = `COALESCE(SUM(CASE
+  WHEN ${AI_UNIT_ROW_CONDITION} THEN 1 ELSE 0 END), 0)`;
+const AI_UNIT_ESTIMATED_EXPR = `COALESCE(SUM(CASE
+  WHEN ${AI_UNIT_ROW_CONDITION} AND json_valid(detail)
+   AND COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1
+  THEN 1 ELSE 0 END), 0)`;
+const AI_UNIT_COST_UNKNOWN_EXPR = `COALESCE(SUM(CASE
+  WHEN ${AI_UNIT_ROW_CONDITION} AND json_valid(detail)
+   AND COALESCE(json_extract(detail, '$.cost_unknown'), 0) = 1
+  THEN 1 ELSE 0 END), 0)`;
 
 /* count_tokens 是免费计数接口，token 口径与 1.13 保持一致，不并入消耗。 */
 const AI_TOKEN_ROW_CONDITION = `path NOT LIKE '%/count\\_tokens' ESCAPE '\\'`;
@@ -599,6 +648,7 @@ function expressionChannelCost({ pricing, group, since, calendar, deadline, maxR
   let sum = 0;
   let success = 0;
   let errors = 0;
+  let unknown = 0;
   let processed = 0;
   let budgetHit = false;
   const missingYears = new Set();
@@ -610,6 +660,11 @@ function expressionChannelCost({ pricing, group, since, calendar, deadline, maxR
     processed += 1;
     const detail = parseDetailJson(row.detail);
     const cache = detailCacheTokens(detail);
+    if (detail.cost_unknown === true) {
+      // 完全无法取得用量：不能按 0 参与表达式，只标记未知。
+      unknown += 1;
+      continue;
+    }
     const result = evaluateRequestExpression(
       ast,
       {
@@ -619,6 +674,8 @@ function expressionChannelCost({ pricing, group, since, calendar, deadline, maxR
         cacheWrite: cache.write,
         protocol: typeof detail.protocol === 'string' ? detail.protocol : '',
         path: row.path || '',
+        units: detail.units && typeof detail.units === 'object' ? detail.units : {},
+        billingUnit: pricing.unit || '',
       },
       row.created_at,
       calendar
@@ -635,10 +692,10 @@ function expressionChannelCost({ pricing, group, since, calendar, deadline, maxR
   const truncated = processed < total || rows.length < total || budgetHit;
   let costStatus = 'configured';
   let estimatedCost = sum;
-  if (success === 0 && errors > 0) {
+  if (success === 0 && (errors > 0 || unknown > 0)) {
     costStatus = 'error';
     estimatedCost = null;
-  } else if (errors > 0 || truncated) {
+  } else if (errors > 0 || unknown > 0 || truncated) {
     costStatus = 'partial';
   }
   return {
@@ -647,13 +704,18 @@ function expressionChannelCost({ pricing, group, since, calendar, deadline, maxR
     costEvaluatedRequests: processed,
     costTotalRequests: total,
     expressionErrorRequests: errors,
+    costUnknownRequests: unknown,
     costPartial: costStatus === 'partial' || costStatus === 'error',
     missingYears: [...missingYears],
     statusReason:
       costStatus === 'error'
-        ? '全部请求求值失败，未计入总计'
+        ? unknown > 0
+          ? '存在费用未知的请求，未计入总计'
+          : '全部请求求值失败，未计入总计'
         : costStatus === 'partial'
-          ? '部分估算，实际费用可能更高'
+          ? unknown > 0
+            ? '部分请求费用未知或估算，实际费用可能更高'
+            : '部分估算，实际费用可能更高'
           : '',
   };
 }
@@ -674,6 +736,40 @@ function channelCostFields({ pricing, group, since, calendar, deadline, maxRows 
       costTotalRequests: Math.max(0, Number(group.billableRequests) || 0),
       expressionErrorRequests: 0,
       costPartial: false,
+    };
+  }
+  if (pricing.mode === 'per_unit') {
+    const total = Math.max(0, Number(group.unitRequests) || 0);
+    const unit = aiBillingUnitCompatible(pricing.modelType, pricing.unit)
+      ? pricing.unit
+      : aiDefaultBillingUnit(pricing.modelType);
+    const unknown = Math.max(0, Number(group.costUnknownRequests) || 0);
+    let quantity = 0;
+    if (unit === 'requests') quantity = total;
+    else if (unit === 'tokens') quantity = Math.max(0, Number(group.unitTokens) || 0);
+    else quantity = Math.max(0, Number(group.units?.[unit]) || 0);
+    if (unit !== 'requests' && !(quantity > 0) && (total > 0 || unknown > 0)) {
+      return {
+        costStatus: 'error',
+        estimatedCost: null,
+        costEvaluatedRequests: 0,
+        costTotalRequests: total,
+        expressionErrorRequests: 0,
+        costUnknownRequests: unknown,
+        costPartial: true,
+        statusReason: '用量未知，费用未计入总计',
+      };
+    }
+    const cost = perUnitModeCost(pricing, quantity);
+    return {
+      costStatus: unknown > 0 ? 'partial' : 'configured',
+      estimatedCost: cost,
+      costEvaluatedRequests: Math.max(0, total - unknown),
+      costTotalRequests: total,
+      expressionErrorRequests: 0,
+      costUnknownRequests: unknown,
+      costPartial: unknown > 0,
+      statusReason: unknown > 0 ? '部分请求费用未知，实际费用可能更高' : '',
     };
   }
   if (pricing.mode === 'expression') {
@@ -834,6 +930,14 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
          COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
          COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
          COALESCE(SUM(CASE WHEN path LIKE '%/count\\_tokens' ESCAPE '\\' THEN 1 ELSE 0 END), 0) AS count_requests,
+         ${AI_UNIT_SUM_EXPR('characters')} AS unit_characters,
+         ${AI_UNIT_SUM_EXPR('audio_seconds')} AS unit_audio_seconds,
+         ${AI_UNIT_SUM_EXPR('images')} AS unit_images,
+         ${AI_UNIT_SUM_EXPR('video_seconds')} AS unit_video_seconds,
+         ${AI_UNIT_SUM_EXPR('tokens')} AS unit_tokens,
+         ${AI_UNIT_REQUESTS_EXPR} AS unit_requests,
+         ${AI_UNIT_ESTIMATED_EXPR} AS unit_estimated_requests,
+         ${AI_UNIT_COST_UNKNOWN_EXPR} AS unit_cost_unknown_requests,
          ${AI_BILLABLE_REQUESTS_EXPR} AS billable_requests
        FROM access_logs
        WHERE created_at >= ? AND kind = 'ai'`
@@ -910,6 +1014,14 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
               COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
               COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
               COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests,
+              ${AI_UNIT_SUM_EXPR('characters')} AS unit_characters,
+              ${AI_UNIT_SUM_EXPR('audio_seconds')} AS unit_audio_seconds,
+              ${AI_UNIT_SUM_EXPR('images')} AS unit_images,
+              ${AI_UNIT_SUM_EXPR('video_seconds')} AS unit_video_seconds,
+              ${AI_UNIT_SUM_EXPR('tokens')} AS unit_tokens,
+              ${AI_UNIT_REQUESTS_EXPR} AS unit_requests,
+              ${AI_UNIT_ESTIMATED_EXPR} AS unit_estimated_requests,
+              ${AI_UNIT_COST_UNKNOWN_EXPR} AS unit_cost_unknown_requests,
               ${AI_BILLABLE_REQUESTS_EXPR} AS billable_requests
          FROM ai
         GROUP BY channel_key, model`
@@ -918,9 +1030,11 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
   const aiResources = db
     .prepare(
       `SELECT id, slug, name,
+              ai_model_type,
               ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read,
               ai_price_request, ai_multiplier, ai_pricing_configured,
-              ai_billing_mode, ai_billing_expression
+              ai_billing_mode, ai_billing_expression,
+              ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price
          FROM resources WHERE kind = 'ai_model'`
     )
     .all();
@@ -940,9 +1054,12 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
       {
         slug: String(row.slug || ''),
         configured: Boolean(row.ai_pricing_configured),
-        mode: row.ai_billing_mode === 'per_request' || row.ai_billing_mode === 'expression'
-          ? row.ai_billing_mode
-          : 'usage',
+        mode:
+          row.ai_billing_mode === 'per_request' ||
+          row.ai_billing_mode === 'per_unit' ||
+          row.ai_billing_mode === 'expression'
+            ? row.ai_billing_mode
+            : 'usage',
         expression: typeof row.ai_billing_expression === 'string'
           ? row.ai_billing_expression
           : '',
@@ -952,6 +1069,17 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         cacheRead: Number(row.ai_price_cache_read) || 0,
         request: Number(row.ai_price_request) || 0,
         multiplier: Number(row.ai_multiplier) || 0,
+        modelType: String(row.ai_model_type || 'chat'),
+        unit: String(row.ai_billing_unit || ''),
+        unitSize:
+          Number.isSafeInteger(Number(row.ai_billing_unit_size)) &&
+          Number(row.ai_billing_unit_size) > 0
+            ? Number(row.ai_billing_unit_size)
+            : aiDefaultBillingUnitSize(
+                String(row.ai_model_type || 'chat'),
+                String(row.ai_billing_unit || '')
+              ),
+        unitPrice: Number(row.ai_billing_unit_price) || 0,
       },
     ])
   );
@@ -1002,6 +1130,11 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         billableRequests: 0,
         latencySamples: 0,
         latencyTotal: 0,
+        units: { characters: 0, audio_seconds: 0, images: 0, video_seconds: 0 },
+        unitTokens: 0,
+        unitRequests: 0,
+        estimatedRequests: 0,
+        costUnknownRequests: 0,
       };
       channelGroups.set(groupKey, group);
     }
@@ -1014,6 +1147,14 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     group.errors += Number(row.errors) || 0;
     group.streamRequests += Number(row.stream_requests) || 0;
     group.billableRequests += Number(row.billable_requests) || 0;
+    group.units.characters += Number(row.unit_characters) || 0;
+    group.units.audio_seconds += Number(row.unit_audio_seconds) || 0;
+    group.units.images += Number(row.unit_images) || 0;
+    group.units.video_seconds += Number(row.unit_video_seconds) || 0;
+    group.unitTokens += Number(row.unit_tokens) || 0;
+    group.unitRequests += Number(row.unit_requests) || 0;
+    group.estimatedRequests += Number(row.unit_estimated_requests) || 0;
+    group.costUnknownRequests += Number(row.unit_cost_unknown_requests) || 0;
     const samples = Number(row.latency_samples) || 0;
     group.latencySamples += samples;
     group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
@@ -1046,8 +1187,20 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
         channelKey: group.channelKey,
         channel: group.channel,
         model: group.model,
+        modelType: pricing?.modelType || '',
         requests: group.requests,
         billableRequests: group.billableRequests,
+        units: {
+          characters: group.units.characters,
+          audioSeconds: group.units.audio_seconds,
+          images: group.units.images,
+          videoSeconds: group.units.video_seconds,
+          requests: group.unitRequests,
+          estimatedRequests: group.estimatedRequests,
+          costUnknownRequests: group.costUnknownRequests,
+        },
+        estimatedRequests: group.estimatedRequests,
+        costUnknownRequests: group.costUnknownRequests,
         inputTokens: group.inputTokens,
         billableInputTokens: group.billableInputTokens,
         outputTokens: group.outputTokens,
@@ -1182,6 +1335,16 @@ export function getTrafficStats({ range: rawRange = '24h', now = Date.now(), tzM
     },
     streamRequests: aiStreamRequests,
     streamRatio: aiRequests ? aiStreamRequests / aiRequests : 0,
+    /* 非对话单位用量（1.33.0 P2）：字符 / 音频秒 / 图片 / 视频秒与估算/未知计数。 */
+    units: {
+      characters: nonNegInt(aiTotals?.unit_characters),
+      audioSeconds: Math.max(0, Number(aiTotals?.unit_audio_seconds) || 0),
+      images: nonNegInt(aiTotals?.unit_images),
+      videoSeconds: Math.max(0, Number(aiTotals?.unit_video_seconds) || 0),
+      requests: nonNegInt(aiTotals?.unit_requests),
+      estimatedRequests: nonNegInt(aiTotals?.unit_estimated_requests),
+      costUnknownRequests: nonNegInt(aiTotals?.unit_cost_unknown_requests),
+    },
     avgFirstByteMs: Math.round(Number(aiTotals?.avg_first_byte_ms) || 0),
     models: aiModels,
     channels: aiChannelRows,

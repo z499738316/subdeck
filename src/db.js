@@ -2,11 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  aiBillingUnitCompatible,
+  aiDefaultBillingUnit,
+  aiDefaultBillingUnitSize,
   aiEndpointInfo,
   buildAiEndpointUrl,
   defaultAiEndpoints,
   inferAiModelType,
   normalizeAiAuthMode,
+  normalizeAiBillingUnit,
   normalizeAiEndpointType,
   normalizeAiModelType,
 } from './ai-protocol.js';
@@ -180,6 +184,11 @@ db.exec(`
     billable_requests INTEGER NOT NULL DEFAULT 0,
     cost              REAL NOT NULL DEFAULT 0,
     cost_unknown      INTEGER NOT NULL DEFAULT 0,
+    characters        INTEGER NOT NULL DEFAULT 0,
+    audio_seconds     REAL NOT NULL DEFAULT 0,
+    images            INTEGER NOT NULL DEFAULT 0,
+    video_seconds     REAL NOT NULL DEFAULT 0,
+    estimated_requests INTEGER NOT NULL DEFAULT 0,
     soft_alert_at     TEXT,
     hard_alert_at     TEXT,
     updated_at        TEXT NOT NULL,
@@ -863,6 +872,13 @@ ensureColumn('resources', 'ai_pricing_configured', 'INTEGER NOT NULL DEFAULT 0')
 ensureColumn('resources', 'ai_billing_mode', "TEXT NOT NULL DEFAULT 'usage'");
 ensureColumn('resources', 'ai_billing_expression', "TEXT NOT NULL DEFAULT ''");
 /*
+ * 按单位计费（1.33.0 P2）：unit 为空时按模型类型默认单位读取；
+ * unit_size=0 表示未设置，读取时回落到该类型的推荐单位数量。
+ */
+ensureColumn('resources', 'ai_billing_unit', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('resources', 'ai_billing_unit_size', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('resources', 'ai_billing_unit_price', 'REAL NOT NULL DEFAULT 0');
+/*
  * D8 预算与上游 key 策略（1.30.0）：ai_budget 存规范化 JSON，空串=未配置；
  * ai_key_strategy 只允许 rotate / first，旧行默认 rotate，行为与 1.29.1 一致。
  * 聚合预算存在 aggregates.config.budget，不新增列。
@@ -880,6 +896,16 @@ ensureColumn('resources', 'ai_model_type', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('resources', 'ai_capabilities', "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('resources', 'ai_type_config', "TEXT NOT NULL DEFAULT '{}'");
 ensureColumn('resources', 'ai_limits', "TEXT NOT NULL DEFAULT '{}'");
+
+/*
+ * 非对话计量（1.33.0 P2）：五个纯增量计数列，旧库补 0，旧汇总不变。
+ * audio_seconds / video_seconds 允许小数（WAV/MP3 时长估算），其余为整数。
+ */
+ensureColumn('ai_usage_counters', 'characters', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('ai_usage_counters', 'audio_seconds', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('ai_usage_counters', 'images', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('ai_usage_counters', 'video_seconds', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('ai_usage_counters', 'estimated_requests', 'INTEGER NOT NULL DEFAULT 0');
 
 /*
  * W2-D4 TVBox EPG / 台标模板（1.30.0）。只对 kind=tvbox_json 生效；
@@ -1332,7 +1358,24 @@ function serializeAiModelType(value) {
  * modeUnknown 只用于管理端提示，不参与计费。
  */
 function normalizeBillingMode(value) {
-  return value === 'per_request' || value === 'expression' ? value : 'usage';
+  return value === 'per_request' || value === 'per_unit' || value === 'expression'
+    ? value
+    : 'usage';
+}
+
+/** 持久化计费单位：不兼容/缺失时回落到模型类型的默认单位。 */
+function serializeAiBillingUnit(pricing, modelType) {
+  const fallback = aiDefaultBillingUnit(modelType);
+  const unit = normalizeAiBillingUnit(pricing?.unit, fallback);
+  return aiBillingUnitCompatible(modelType, unit) ? unit : fallback;
+}
+
+/** 持久化单位数量：只接受正整数；0/缺失按该单位的推荐值保存。 */
+function serializeAiBillingUnitSize(pricing, modelType, unit) {
+  const size = Number(pricing?.unitSize);
+  return Number.isSafeInteger(size) && size > 0
+    ? size
+    : aiDefaultBillingUnitSize(modelType, unit);
 }
 
 export function rowToResource(row) {
@@ -1344,15 +1387,25 @@ export function rowToResource(row) {
     ? (() => {
         const endpoints = parseAiEndpoints(row.ai_endpoints, aiProtocol);
         const storedType = String(row.ai_model_type || '').trim();
+        // 类型为空时按端点语义 / 模型名兜底推断，不写库；迁移会在启动时回填。
+        const modelType = storedType
+          ? normalizeAiModelType(storedType)
+          : inferAiModelType({ endpoints, model: row.ai_model || '' });
+        const storedUnit = String(row.ai_billing_unit || '').trim();
+        const defaultUnit = aiDefaultBillingUnit(modelType);
+        const unit =
+          aiBillingUnitCompatible(modelType, storedUnit) ? storedUnit : defaultUnit;
+        const storedUnitSize = Number(row.ai_billing_unit_size);
+        const unitSize =
+          Number.isSafeInteger(storedUnitSize) && storedUnitSize > 0
+            ? storedUnitSize
+            : aiDefaultBillingUnitSize(modelType, unit);
         return {
           protocol: aiProtocol,
           endpoints,
           baseUrl: row.ai_base_url || '',
           model: row.ai_model || '',
-          // 类型为空时按端点语义 / 模型名兜底推断，不写库；迁移会在启动时回填。
-          modelType: storedType
-            ? normalizeAiModelType(storedType)
-            : inferAiModelType({ endpoints, model: row.ai_model || '' }),
+          modelType,
           capabilities: parseAiCapabilities(row.ai_capabilities),
           typeConfig: parseAiJsonObject(row.ai_type_config),
           limits: parseAiJsonObject(row.ai_limits),
@@ -1373,7 +1426,7 @@ export function rowToResource(row) {
               : '',
             ...(row.ai_billing_mode !== undefined &&
             row.ai_billing_mode !== null &&
-            !['usage', 'per_request', 'expression'].includes(row.ai_billing_mode)
+            !['usage', 'per_request', 'per_unit', 'expression'].includes(row.ai_billing_mode)
               ? { modeUnknown: true }
               : {}),
             input: Number(row.ai_price_input) || 0,
@@ -1384,6 +1437,18 @@ export function rowToResource(row) {
             multiplier: row.ai_multiplier === undefined || row.ai_multiplier === null
               ? 1
               : Number(row.ai_multiplier) || 0,
+            /*
+             * 旧 chat 资源的计费返回形状必须与 1.32.2 完全一致（9 键），
+             * 避免旧客户端/测试对 deepEqual 敏感；非对话类型与按单位模式
+             * 才带上单位字段。
+             */
+            ...(modelType !== 'chat' || normalizeBillingMode(row.ai_billing_mode) === 'per_unit'
+              ? {
+                  unit,
+                  unitSize,
+                  unitPrice: Number(row.ai_billing_unit_price) || 0,
+                }
+              : {}),
             configured: Boolean(row.ai_pricing_configured),
           },
         };
@@ -1426,7 +1491,7 @@ export function rowToResource(row) {
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
   return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
 }
 
@@ -1454,6 +1519,9 @@ export function insertResource(resource) {
   const sourceUrl = resource.sourceUrl || '';
   const ai = resource.ai || {};
   const pricing = ai.pricing || {};
+  const aiModelType = resource.kind === 'ai_model' ? serializeAiModelType(ai.modelType) : '';
+  const billingUnit = serializeAiBillingUnit(pricing, aiModelType || 'chat');
+  const billingUnitSize = serializeAiBillingUnitSize(pricing, aiModelType || 'chat', billingUnit);
   const result = db
     .prepare(
       `INSERT INTO resources
@@ -1464,14 +1532,15 @@ export function insertResource(resource) {
          ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
          ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
-         ai_billing_mode, ai_billing_expression, ai_budget, ai_key_strategy,
+         ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size,
+         ai_billing_unit_price, ai_budget, ai_key_strategy,
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, '',
                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?,
-               ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?,
                ?, ?, 1, ?, ?)`
     )
     .run(
@@ -1493,7 +1562,7 @@ export function insertResource(resource) {
       JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
       ai.baseUrl || '',
       ai.model || '',
-      resource.kind === 'ai_model' ? serializeAiModelType(ai.modelType) : '',
+      aiModelType,
       resource.kind === 'ai_model'
         ? JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : [])
         : '[]',
@@ -1516,6 +1585,9 @@ export function insertResource(resource) {
       pricing.configured ? 1 : 0,
       normalizeBillingMode(pricing.mode),
       typeof pricing.expression === 'string' ? pricing.expression : '',
+      billingUnit,
+      billingUnitSize,
+      Number(pricing.unitPrice) || 0,
       resource.kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
       ai.keyStrategy === 'first' ? 'first' : 'rotate',
       resource.accessToken || null,
@@ -1604,6 +1676,12 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
               : {}
         )
       : '{}';
+  const nextBillingUnit = serializeAiBillingUnit(pricing, nextModelType || 'chat');
+  const nextBillingUnitSize = serializeAiBillingUnitSize(
+    pricing,
+    nextModelType || 'chat',
+    nextBillingUnit
+  );
   db.prepare(
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
@@ -1614,7 +1692,8 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       ai_allow_private = ?, ai_thinking_policy = ?,
       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
-      ai_billing_mode = ?, ai_billing_expression = ?, ai_budget = ?, ai_key_strategy = ?,
+      ai_billing_mode = ?, ai_billing_expression = ?, ai_billing_unit = ?,
+      ai_billing_unit_size = ?, ai_billing_unit_price = ?, ai_budget = ?, ai_key_strategy = ?,
       access_token = ?, enabled = ?,
       revision = revision + 1, updated_at = ?
      WHERE id = ?`
@@ -1652,6 +1731,9 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     pricing.configured ? 1 : 0,
     normalizeBillingMode(pricing.mode),
     typeof pricing.expression === 'string' ? pricing.expression : '',
+    nextBillingUnit,
+    nextBillingUnitSize,
+    Number(pricing.unitPrice) || 0,
     existingAiBudget,
     existingKeyStrategy,
     resource.accessToken || null,

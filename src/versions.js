@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
-import { normalizeAiAuthMode, normalizeAiModelType } from './ai-protocol.js';
+import {
+  aiBillingUnitCompatible,
+  aiDefaultBillingUnit,
+  aiDefaultBillingUnitSize,
+  normalizeAiAuthMode,
+  normalizeAiBillingUnit,
+  normalizeAiModelType,
+} from './ai-protocol.js';
 import {
   db,
   findResourceById,
@@ -123,9 +130,12 @@ function clonePlainObject(value) {
 function normalizeAiForPayload(ai = {}) {
   const pricing = ai.pricing || {};
   const payloadPricing = {
-    mode: pricing.mode === 'per_request' || pricing.mode === 'expression'
-      ? pricing.mode
-      : 'usage',
+    mode:
+      pricing.mode === 'per_request' ||
+      pricing.mode === 'per_unit' ||
+      pricing.mode === 'expression'
+        ? pricing.mode
+        : 'usage',
     expression: typeof pricing.expression === 'string' ? pricing.expression : '',
     input: Number(pricing.input) || 0,
     output: Number(pricing.output) || 0,
@@ -138,8 +148,8 @@ function normalizeAiForPayload(ai = {}) {
         : Number(pricing.multiplier) || 0,
     configured: Boolean(pricing.configured),
   };
-  // P2 的按单位计费字段（unit / unitSize / unitPrice）本段尚未落库；
-  // 若资源上已有这些值则原样写入快照，避免后续段落地后旧快照丢字段。
+  // P2 的按单位计费字段（unit / unitSize / unitPrice）：旧快照没有时按缺省处理，
+  // 新快照只在资源实际带值时才写，避免给旧资源制造无意义 diff。
   if (typeof pricing.unit === 'string' && pricing.unit) payloadPricing.unit = pricing.unit;
   if (Number.isFinite(Number(pricing.unitSize))) payloadPricing.unitSize = Number(pricing.unitSize);
   if (Number.isFinite(Number(pricing.unitPrice))) payloadPricing.unitPrice = Number(pricing.unitPrice);
@@ -225,7 +235,9 @@ function payloadFieldValue(payload, key) {
   const ai = payload.ai || {};
   if (key === 'pricing') return pricingRemainder(ai.pricing);
   if (key === 'pricing.mode') {
-    return ai.pricing?.mode === 'per_request' || ai.pricing?.mode === 'expression'
+    return ai.pricing?.mode === 'per_request' ||
+      ai.pricing?.mode === 'per_unit' ||
+      ai.pricing?.mode === 'expression'
       ? ai.pricing.mode
       : 'usage';
   }
@@ -1453,6 +1465,17 @@ function normalizeRestorePayload(payload) {
 function restoreAiResource(resource, payload, now) {
   const ai = payload.ai || {};
   const pricing = ai.pricing || {};
+  const modelType = normalizeAiModelType(ai.modelType);
+  const defaultUnit = aiDefaultBillingUnit(modelType);
+  const restoredUnit = normalizeAiBillingUnit(pricing.unit, defaultUnit);
+  const billingUnit = aiBillingUnitCompatible(modelType, restoredUnit)
+    ? restoredUnit
+    : defaultUnit;
+  const restoredSize = Number(pricing.unitSize);
+  const billingUnitSize =
+    Number.isSafeInteger(restoredSize) && restoredSize > 0
+      ? restoredSize
+      : aiDefaultBillingUnitSize(modelType, billingUnit);
   db.prepare(
     `UPDATE resources SET
        ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?,
@@ -1461,6 +1484,7 @@ function restoreAiResource(resource, payload, now) {
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
        ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
        ai_billing_mode = ?, ai_billing_expression = ?,
+       ai_billing_unit = ?, ai_billing_unit_size = ?, ai_billing_unit_price = ?,
        revision = revision + 1, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -1470,7 +1494,7 @@ function restoreAiResource(resource, payload, now) {
     String(ai.model || ''),
     normalizeAiAuthMode(ai.auth),
     // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置恢复。
-    normalizeAiModelType(ai.modelType),
+    modelType,
     JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : []),
     JSON.stringify(clonePlainObject(ai.typeConfig)),
     JSON.stringify(clonePlainObject(ai.limits)),
@@ -1483,11 +1507,16 @@ function restoreAiResource(resource, payload, now) {
     Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
-    // 1.27 及更早快照没有这两个字段：按量 + 空表达式，行为与旧版一致。
-    pricing.mode === 'per_request' || pricing.mode === 'expression'
+    // 1.27 / 1.33.0 之前的快照没有这些字段：按量 + 空表达式 + 默认单位。
+    pricing.mode === 'per_request' ||
+    pricing.mode === 'per_unit' ||
+    pricing.mode === 'expression'
       ? pricing.mode
       : 'usage',
     typeof pricing.expression === 'string' ? pricing.expression : '',
+    billingUnit,
+    billingUnitSize,
+    Number(pricing.unitPrice) || 0,
     now,
     resource.id
   );

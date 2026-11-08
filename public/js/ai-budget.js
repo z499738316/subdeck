@@ -57,17 +57,70 @@ export function budgetHasConfigUi(budget) {
     );
 }
 
+/*
+ * 非对话计量的 token 预算适用性（P2）：
+ * - 模型级：chat 恒适用；非对话按「当前生效单位」判断，未启用计费时按类型默认单位。
+ * - 聚合级：按场景判断，chat/embedding/rerank/moderation 适用。
+ * 不适用的层级仍然保留已保存的 token 限额（只隐藏、不删除、不参与拦截）。
+ */
+const MODEL_TYPE_DEFAULT_BUDGET_UNIT = {
+  chat: 'tokens',
+  embedding: 'tokens',
+  rerank: 'tokens',
+  tts: 'characters',
+  asr: 'audio_seconds',
+  image: 'images',
+  video: 'video_seconds',
+  moderation: 'tokens',
+};
+const BUDGET_TOKEN_SCENES = new Set(['chat', 'embedding', 'rerank', 'moderation']);
+const BUDGET_UNIT_LABELS = {
+  tokens: 'tokens',
+  characters: '字符',
+  audio_seconds: '音频秒',
+  images: '图片（张）',
+  video_seconds: '视频秒',
+  requests: '请求（次）',
+};
+
+export function budgetUnitLabel(unit) {
+  return BUDGET_UNIT_LABELS[unit] || '非 token 单位';
+}
+
+export function tokenBudgetAppliesToModel(modelType, pricing = null) {
+  const type = MODEL_TYPE_DEFAULT_BUDGET_UNIT[modelType] ? modelType : 'chat';
+  if (type === 'chat') return true;
+  const configured = pricing?.configured === true;
+  const unit =
+    configured && pricing?.mode === 'per_unit' && pricing?.unit
+      ? pricing.unit
+      : MODEL_TYPE_DEFAULT_BUDGET_UNIT[type];
+  return unit === 'tokens';
+}
+
+export function tokenBudgetAppliesToScene(scene) {
+  return BUDGET_TOKEN_SCENES.has(scene || 'chat');
+}
+
+function tokenBudgetNoteHtml(prefix, tokenBudget, unitLabel) {
+  return `<p class="budget-hint budget-token-note" id="${prefix}-token-note" data-testid="ai-budget-token-note" ${
+    tokenBudget ? 'hidden' : ''
+  }>当前计费单位为「${escapeHtml(unitLabel || '非 token 单位')}」，不适用 token 预算。已保存的 token 限额会保留，但不参与拦截。</p>`;
+}
+
 /**
  * 预算表单。prefix 用于同页多个表单（模型编辑器 / 聚合弹窗）避免 ID 冲突。
  * 空值 = 不限制；0 = 零额度，保存前由调用方二次确认。
+ * options.tokenBudget=false 时隐藏 token 输入（保留 DOM 与值），用于非 token 计量类型。
  */
-export function budgetFieldsHtml(prefix, budget = null) {
+export function budgetFieldsHtml(prefix, budget = null, options = {}) {
   const value = budget || {};
+  const { tokenBudget = true, unitLabel = '' } = options || {};
   const limits = [
-    ['dailyTokens', '日 token 上限', '例如 2000000；留空不限'],
-    ['monthlyTokens', '月 token 上限', '例如 30000000；留空不限'],
-    ['dailyCost', '日费用上限（元）', '例如 20；留空不限'],
-    ['monthlyCost', '月费用上限（元）', '例如 300；留空不限'],
+    ['dailyTokens', '日 token 上限', '例如 2000000；留空不限', true],
+    ['monthlyTokens', '月 token 上限', '例如 30000000；留空不限', true],
+    ['dailyCost', '日费用上限（元）', '例如 20；留空不限', false],
+    ['monthlyCost', '月费用上限（元）', '例如 300；留空不限', false],
   ];
   return `
     <div class="budget-fields" data-budget-fields="${prefix}">
@@ -79,15 +132,16 @@ export function budgetFieldsHtml(prefix, budget = null) {
       <div class="budget-limit-grid">
         ${limits
           .map(
-            ([field, label, hint]) => `
-          <label class="field">
+            ([field, label, hint, tokenField]) => `
+          <label class="field"${tokenField ? ` data-budget-token-field="${field}"${tokenBudget ? '' : ' hidden'}` : ''}>
             <span>${escapeHtml(label)}</span>
-            <input data-budget-field="${field}" type="text" inputmode="${field.includes('Tokens') ? 'numeric' : 'decimal'}" value="${escapeHtml(inputValue(value[field]))}" placeholder="留空不限" autocomplete="off" spellcheck="false">
+            <input data-budget-field="${field}" type="text" inputmode="${tokenField ? 'numeric' : 'decimal'}" value="${escapeHtml(inputValue(value[field]))}" placeholder="留空不限" autocomplete="off" spellcheck="false">
             <small>${escapeHtml(hint)}</small>
           </label>`
           )
           .join('')}
       </div>
+      ${tokenBudgetNoteHtml(prefix, tokenBudget, unitLabel)}
       <div class="budget-rule-grid">
         <label class="field">
           <span>软阈值（%）</span>
@@ -313,6 +367,8 @@ function readKeyForm(bodyEl, { requireKey }) {
 export function aiBudgetPanelHtml(ai = {}) {
   const count = Number(ai.upstreamKeyCount) || 0;
   const configured = budgetHasConfigUi(ai.budget) || count > 0;
+  const tokenBudget = tokenBudgetAppliesToModel(ai.modelType, ai.pricing);
+  const unit = ai.pricing?.unit || MODEL_TYPE_DEFAULT_BUDGET_UNIT[ai.modelType] || 'tokens';
   return `
     <section class="panel ai-budget-panel" id="ai-budget-panel" aria-labelledby="ai-budget-heading">
       <div class="panel-head">
@@ -329,7 +385,10 @@ export function aiBudgetPanelHtml(ai = {}) {
           <button type="button" class="range-btn" role="tab" aria-selected="false" data-budget-tab="keys">上游密钥 <span data-key-count>${count}</span></button>
         </div>
         <div data-budget-section="budget">
-          ${budgetFieldsHtml('ai-budget', ai.budget)}
+          ${budgetFieldsHtml('ai-budget', ai.budget, {
+            tokenBudget,
+            unitLabel: budgetUnitLabel(unit),
+          })}
           <div class="budget-preview-box" data-budget-preview>
             <span class="budget-preview-empty">当前周期用量加载中…</span>
           </div>
@@ -605,6 +664,19 @@ export function mountAiBudgetPanel(root, { resource, ai = {}, onChange, onSessio
     refresh() {
       loadPreview();
       loadKeys();
+    },
+    /** 类型/单位切换后更新 token 预算可见性；只隐藏，不清空已保存值。 */
+    setTokenBudget(tokenBudget, unitLabel = '') {
+      for (const field of root.querySelectorAll('[data-budget-token-field]')) {
+        field.hidden = !tokenBudget;
+      }
+      const note = root.querySelector('[data-budget-token-note]');
+      if (note) {
+        note.hidden = Boolean(tokenBudget);
+        if (!tokenBudget) {
+          note.textContent = `当前计费单位为「${unitLabel || '非 token 单位'}」，不适用 token 预算。已保存的 token 限额会保留，但不参与拦截。`;
+        }
+      }
     },
     apply(nextAi = {}) {
       appliedBudget = nextAi.budget || null;

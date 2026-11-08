@@ -813,9 +813,12 @@ function resourceState(resource) {
           allowPrivate: Boolean(ai.allowPrivate),
           endpoints: Array.isArray(ai.endpoints) ? ai.endpoints.map((item) => String(item)) : [],
           pricing: {
-            mode: ai.pricing?.mode === 'per_request' || ai.pricing?.mode === 'expression'
-              ? ai.pricing.mode
-              : 'usage',
+            mode:
+              ai.pricing?.mode === 'per_request' ||
+              ai.pricing?.mode === 'per_unit' ||
+              ai.pricing?.mode === 'expression'
+                ? ai.pricing.mode
+                : 'usage',
             expression:
               typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '',
             input: Number(ai.pricing?.input) || 0,
@@ -891,10 +894,11 @@ function pushResourceCommonSnapshot(changes, state, side, { includeDescription =
 const BILLING_MODE_LABELS = {
   usage: '按量',
   per_request: '按次',
+  per_unit: '按单位',
   expression: '表达式',
 };
 
-/** P2 的 6 种计量单位；本段尚未落库，仅用于审计值中文化。 */
+/** P2 的 6 种计量单位；用于审计值中文化。 */
 const AI_PRICING_UNIT_LABELS = {
   tokens: 'tokens',
   characters: '字符',

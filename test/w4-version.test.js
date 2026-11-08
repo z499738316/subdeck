@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXPECTED_VERSION = '1.32.2';
+const EXPECTED_VERSION = '1.33.0';
 
 function read(...parts) {
   return fs.readFileSync(path.join(root, ...parts), 'utf8');
@@ -53,11 +53,18 @@ test('版本号在 package.json / server.js / app.js 两处 / README 中一致',
   );
 
   const readme = read('README.md');
-  assert.match(readme, /当前版本：\*\*1\.32\.2\*\*/, 'README 当前版本不正确');
-  assert.match(readme, /### 1\.32\.2（2026-11-08）/, 'README 缺少 1.32.2 小节');
+  assert.match(readme, /当前版本：\*\*1\.33\.0\*\*/, 'README 当前版本不正确');
+  assert.match(readme, /### 1\.33\.0（2026-11-08）/, 'README 缺少 1.33.0 小节');
+  assert.match(readme, /### 1\.32\.2（2026-11-08）/, 'README 缺少 1.32.2 历史小节');
   assert.match(readme, /### 1\.32\.1（2026-11-08）/, 'README 缺少 1.32.1 历史小节');
   assert.match(readme, /### 1\.32\.0（2026-11-08）/, 'README 缺少 1.32.0 历史小节');
   assert.match(readme, /### 1\.30\.1（2026-11-07）/, 'README 缺少 1.30.1 历史小节');
+
+  // mcp-server 的兜底版本与文档必须同步，避免 MCP initialize 返回旧版本。
+  const mcpServer = read('src', 'mcp-server.js');
+  assert.match(mcpServer, /packageInfo\.version \|\| '1\.33\.0'/, 'mcp-server 兜底版本不正确');
+  const doc = read('docs', 'ai-model-types.md');
+  assert.match(doc, /# AI 模型类型与全类型网关（1\.33\.0）/, '缺少 1.33.0 类型文档');
 });
 
 test('本地启动后 /health 与登录页、前端入口可加载', async () => {
@@ -123,7 +130,7 @@ test('本地启动后 /health 与登录页、前端入口可加载', async () =>
 
     const app = await fetch(`${base}/js/app.js`);
     assert.equal(app.status, 200);
-    assert.match(await app.text(), /let version = '1\.32\.2'/);
+    assert.match(await app.text(), /let version = '1\.33\.0'/);
 
     const css = await fetch(`${base}/css/app.css`);
     assert.equal(css.status, 200);

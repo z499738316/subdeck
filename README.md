@@ -8,9 +8,20 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.32.2**。
+当前版本：**1.33.0**。
 
 ## 版本更新
+
+### 1.33.0（2026-11-08）
+
+本版本把 AI 网关从「只支持对话模型」扩展为 **8 类模型、7 个网关场景、7 个新入口、6 种计费单位**，并交付按单位计量、预算与报表。**只增列、不回填业务数据、幂等迁移**；旧资源、旧聚合、旧对话入口、旧计费与旧快照保持兼容，旧 chat 资源的计费返回形状不变。
+
+- **模型类型与能力（P0）**：新增 `chat` / `embedding` / `rerank` / `tts` / `asr` / `image` / `video` / `moderation` 与 13 项能力；类型决定端点、默认端点、类型专属配置、计费单位与可加入的聚合场景。资源表增量列 `ai_model_type`、`ai_capabilities`、`ai_type_config`、`ai_limits`，启动时幂等回填 1.32.2 旧资源为 chat / 空能力，失败不阻塞启动。`/v1/models` 与网关信息新增 `model_type`、`capabilities`；聚合新增 `scene`（对话 / 向量 / 重排 / 语音 / 图像 / 视频 / 审核），旧聚合默认 chat。
+- **全类型网关（P1）**：新增 `/v1/embeddings`、`/v1/rerank`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/images/generations`、`/v1/videos`、`/v1/moderations`。非对话入口统一 `POST` + `Authorization: Bearer`，直通上游并保留状态码与响应体；ASR 透传 multipart 原始字节与 boundary，上限 25MB（413 / 415 前置拒绝且不触达上游）；TTS 原样返回二进制与 `content-type` / `content-length`。视频采用三段式：创建成功返回不透明 HMAC ID `sdv1.<payload>.<sig>`，查询与内容下载只接受该 ID，`GET` only（`HEAD` 405 + `Allow: GET, OPTIONS`），单次下载上限 512MB，不建任务表、不落盘媒体；创建成功计费一次，查询/下载不计费，后续失败不退款。跨聚合、被篡改、格式错误、资源移除或停用一律 404。复用既有 401/404/429、SSRF、Key 策略与预算检查；日志、审计、快照不记录媒体字节、声纹或上游 Key。
+- **按单位计量与计费（P2）**：新增 `per_unit` 模式（仅非对话），单位 `tokens` / `characters` / `audio_seconds` / `images` / `video_seconds` / `requests`；费用 =（用量 ÷ `unitSize`）× `unitPrice` × 倍率，统一 6 位小数。资源表增量列 `ai_billing_unit` / `ai_billing_unit_size` / `ai_billing_unit_price`，计数表增量列 `characters` / `audio_seconds` / `images` / `video_seconds` / `estimated_requests`。WAV 精确读时长、CBR MP3 按码率估算并标记 `estimated`；无法取得用量时标记 `costUnknown`，未知费用显示「未知」、不计入费用预算，绝不按 0 或猜测值入账；`requests` 单位永远可算。token 预算只对 tokens 计费语义生效，非 token 类型在预算编辑器中隐藏 token 输入但保留已保存限额。表达式新增 `chars`、`audioSeconds`、`images`、`videoSeconds`、`units`、`requests`，旧变量与历史结果不变。统计页新增独立「按单位用量（非对话模型）」四卡与 10 列明细表，原有 Token 表保持 10 列不变。
+- **UI**：新建/编辑器支持类型单选、能力多选、类型专属表单、兼容端点过滤与切换确认；非对话计费增加「按单位」面板（单位选择、单位数量、单价、倍率、示例、字段级错误），chat 仍严格保留按量 / 按次 / 表达式三种模式；类型切换时端点、能力、单位随之变化，不兼容项显式提示。资源卡片显示类型徽标，列表支持按类型筛选；聚合按场景过滤模型。覆盖 1440 / 1024 / 721 / 390，721–900 头部规则未改。
+- **迁移与回滚**：所有 schema 变更为 `ensureColumn` 增量列，幂等；不修改既有列、不重建表、不迁移业务数据。回滚到 1.32.2 镜像时新列保留但不读取，旧对话网关、计费与公开链接继续可用；非对话入口与按单位计费在旧版本不可用。
+- **版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.0，`/health` 返回 `{"status":"ok","version":"1.33.0"}`。详细契约见 `docs/ai-model-types.md`。无新增运行时依赖。
 
 ### 1.32.2（2026-11-08）
 

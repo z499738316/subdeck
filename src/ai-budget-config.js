@@ -268,14 +268,19 @@ function percentOf(used, limit) {
 export function evaluateBudgetUsage(
   budget,
   usage = {},
-  { enforcement = true } = {}
+  { enforcement = true, tokenBudget = true } = {}
 ) {
   const value = budget && typeof budget === 'object' ? budget : DEFAULT_AI_BUDGET;
   const tokens = Math.max(0, Number(usage.tokens) || 0);
   const cost = Math.max(0, Number(usage.cost) || 0);
   const softPercent = Number(value.softPercent) || AI_BUDGET_DEFAULT_SOFT_PERCENT;
   const periodType = usage.periodType === 'month' ? 'month' : 'day';
-  const tokenLimit = periodType === 'month' ? value.monthlyTokens : value.dailyTokens;
+  // 非 token 计费类型：已保存的 token 限额保留在配置里，但不参与拦截/告警。
+  const tokenLimit = tokenBudget
+    ? periodType === 'month'
+      ? value.monthlyTokens
+      : value.dailyTokens
+    : null;
   const costLimit = periodType === 'month' ? value.monthlyCost : value.dailyCost;
   const metrics = {
     tokens: {
@@ -320,9 +325,13 @@ export function evaluateBudgetUsage(
  * 告警决策：返回 soft / hard（含最差指标）或 null。
  * 全局执行关闭时不告警。每个周期每类告警由计数表时间戳去重。
  */
-export function budgetAlertLevel(budget, usage, { enforcement = true } = {}) {
+export function budgetAlertLevel(
+  budget,
+  usage,
+  { enforcement = true, tokenBudget = true } = {}
+) {
   if (!enforcement) return null;
-  const evaluated = evaluateBudgetUsage(budget, usage, { enforcement });
+  const evaluated = evaluateBudgetUsage(budget, usage, { enforcement, tokenBudget });
   if (!evaluated.active || !evaluated.worst) return null;
   if (evaluated.exhausted) return { level: 'hard', ...evaluated.worst };
   const soft = Number(budget?.softPercent) || AI_BUDGET_DEFAULT_SOFT_PERCENT;

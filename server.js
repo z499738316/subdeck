@@ -375,7 +375,7 @@ import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
 
-const VERSION = '1.32.2';
+const VERSION = '1.33.0';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -4654,8 +4654,7 @@ function applyAiUsage(res, usage) {
  */
 function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
   if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
-  // P1 的非 token 入口只上报日志指标；计量列在 P2 才写入，避免先记零费用行。
-  if (usage?.record === false) return;
+  const detail = usage?.detail && typeof usage.detail === 'object' ? usage.detail : {};
   try {
     recordAiUsage({
       aggregate,
@@ -4663,8 +4662,11 @@ function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
       usage: {
         inputTokens: usage?.inputTokens || 0,
         outputTokens: usage?.outputTokens || 0,
-        cacheReadTokens: Number(usage?.detail?.cache?.read_tokens) || 0,
-        cacheWriteTokens: Number(usage?.detail?.cache?.creation_tokens) || 0,
+        cacheReadTokens: Number(detail.cache?.read_tokens) || 0,
+        cacheWriteTokens: Number(detail.cache?.creation_tokens) || 0,
+        units: detail.units && typeof detail.units === 'object' ? detail.units : {},
+        estimated: Boolean(detail.usage_estimated),
+        costUnknown: Boolean(detail.cost_unknown),
       },
       protocol: upstreamInfo.protocol,
       path,

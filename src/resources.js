@@ -8,6 +8,9 @@ import {
   AI_MODEL_CAPABILITIES,
   AI_MODEL_TYPES,
   aiCapabilityInfo,
+  aiBillingUnitCompatible,
+  aiDefaultBillingUnit,
+  aiDefaultBillingUnitSize,
   aiEndpointCompatibleWithModelType,
   aiEndpointInfo,
   aiEndpointProtocol,
@@ -17,6 +20,7 @@ import {
   defaultAiEndpoints,
   defaultAiEndpointsForModelType,
   normalizeAiAuthMode,
+  normalizeAiBillingUnit,
   normalizeAiEndpointType,
 } from './ai-protocol.js';
 import { findResourceBySlug } from './db.js';
@@ -85,6 +89,8 @@ const AI_PRICE_MAX = 1_000_000;
 const AI_PRICE_MAX_DECIMALS = 6;
 const AI_MULTIPLIER_MAX = 100;
 const AI_MULTIPLIER_MAX_DECIMALS = 4;
+const AI_UNIT_SIZE_MAX = 1_000_000_000;
+const AI_UNIT_SIZE_MAX_DECIMALS = 0;
 
 /** 校验单个计费数字；空白返回 fallback，非法返回可读错误。 */
 function normalizeAiBillingNumber(raw, { label, max, maxDecimals, fallback }) {
@@ -131,19 +137,25 @@ function aiBillingFlag(raw, fallback) {
  * - 空白价格按 0、空白倍率按 1；
  * - enabled / configured 是显式开关，不因填写价格自动开启。
  */
-function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
+function normalizeAiPricing(rawAi, existingAi, { validate = true, modelType = 'chat' } = {}) {
   const existing = existingAi?.pricing || {};
   const raw = rawAi && typeof rawAi === 'object' ? rawAi : {};
   const nested = raw.pricing && typeof raw.pricing === 'object' ? raw.pricing : null;
   const flatKeys = [
     'inputPrice', 'outputPrice', 'cacheWritePrice', 'cacheReadPrice',
     'requestPrice', 'request', 'multiplier',
+    'unit', 'billingUnit', 'unitSize', 'billingUnitSize', 'unitPrice', 'billingUnitPrice',
     'input', 'output', 'cacheWrite', 'cacheRead', 'enabled', 'configured',
     'mode', 'billingMode', 'expression', 'billingExpression',
   ];
   const hasFlat = flatKeys.some((key) => raw[key] !== undefined);
   const source = nested || (hasFlat ? raw : null);
 
+  const defaultUnit = aiDefaultBillingUnit(modelType);
+  const existingUnit = normalizeAiBillingUnit(existing.unit, defaultUnit);
+  const compatibleExistingUnit = aiBillingUnitCompatible(modelType, existingUnit)
+    ? existingUnit
+    : defaultUnit;
   const fallback = {
     mode: isValidBillingMode(existing.mode) ? existing.mode : 'usage',
     expression: typeof existing.expression === 'string' ? existing.expression : '',
@@ -153,8 +165,16 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     cacheRead: Number(existing.cacheRead) || 0,
     request: Number(existing.request) || 0,
     multiplier: existing.multiplier === undefined ? 1 : Number(existing.multiplier) || 0,
+    unit: compatibleExistingUnit,
+    unitSize:
+      Number.isSafeInteger(Number(existing.unitSize)) && Number(existing.unitSize) > 0
+        ? Number(existing.unitSize)
+        : aiDefaultBillingUnitSize(modelType, compatibleExistingUnit),
+    unitPrice: Number(existing.unitPrice) || 0,
     configured: Boolean(existing.configured),
   };
+  // chat 不开放按单位：旧值异常时回退按量，避免非法模式继续传播。
+  if (modelType === 'chat' && fallback.mode === 'per_unit') fallback.mode = 'usage';
 
   if (!source) return { errors: [], errorDetails: [], warnings: [], value: fallback };
   if (!validate) return { errors: [], errorDetails: [], warnings: [], value: fallback };
@@ -179,9 +199,11 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
     const text = typeof rawMode === 'string' ? rawMode.trim() : '';
     if (!isValidBillingMode(text)) {
       addError(
-        '计费方式必须是 usage / per_request / expression 之一',
+        '计费方式必须是 usage / per_request / per_unit / expression 之一',
         'ai.pricing.mode'
       );
+    } else if (modelType === 'chat' && text === 'per_unit') {
+      addError('对话模型不支持按单位计费，请使用按量、按次或表达式', 'ai.pricing.mode');
     } else {
       mode = text;
     }
@@ -224,15 +246,59 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
       }
     }
   }
+
+  // 单位与模型类型必须兼容；只有按单位模式才强制校验并展示字段级错误。
+  const rawUnit = pick(['unit', 'billingUnit'], undefined);
+  let unit = fallback.unit;
+  if (rawUnit !== undefined && rawUnit !== null && String(rawUnit).trim() !== '') {
+    const text = String(rawUnit).trim();
+    if (mode === 'per_unit' && !aiBillingUnitCompatible(modelType, text)) {
+      addError('计费单位与模型类型不兼容', 'ai.pricing.unit');
+      unit = defaultUnit;
+    } else if (aiBillingUnitCompatible(modelType, text)) {
+      unit = text;
+    } else if (mode === 'per_unit') {
+      addError('计费单位与模型类型不兼容', 'ai.pricing.unit');
+      unit = defaultUnit;
+    }
+  } else if (mode === 'per_unit' && !aiBillingUnitCompatible(modelType, unit)) {
+    addError('计费单位与模型类型不兼容', 'ai.pricing.unit');
+    unit = defaultUnit;
+  }
+
+  const rawUnitSize = pick(['unitSize', 'billingUnitSize'], undefined);
+  let unitSize = fallback.unitSize;
+  // 切换单位且未提交单位数量时，填入新单位的推荐值（与 UI 行为一致）。
+  const unitChanged = rawUnit !== undefined && unit !== fallback.unit;
+  if (rawUnitSize === undefined && unitChanged) {
+    unitSize = aiDefaultBillingUnitSize(modelType, unit);
+  }
+  if (rawUnitSize !== undefined) {
+    const sizeResult = normalizeAiBillingNumber(rawUnitSize, {
+      label: '单位数量',
+      max: AI_UNIT_SIZE_MAX,
+      maxDecimals: AI_UNIT_SIZE_MAX_DECIMALS,
+      fallback: aiDefaultBillingUnitSize(modelType, unit),
+    });
+    if (sizeResult.error) {
+      addError(sizeResult.error, 'ai.pricing.unitSize');
+    } else if (!Number.isSafeInteger(sizeResult.value) || sizeResult.value < 1) {
+      addError('单位数量必须是大于 0 的整数', 'ai.pricing.unitSize');
+    } else {
+      unitSize = sizeResult.value;
+    }
+  }
+
   const fields = [
     ['input', ['inputPrice', 'input'], '输入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['cacheWrite', ['cacheWritePrice', 'cacheWrite'], '缓存写入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['cacheRead', ['cacheReadPrice', 'cacheRead'], '缓存读取价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['request', ['requestPrice', 'request'], '每次请求价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
+    ['unitPrice', ['unitPrice', 'billingUnitPrice'], '单位价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['multiplier', ['multiplier'], '倍率', AI_MULTIPLIER_MAX, AI_MULTIPLIER_MAX_DECIMALS],
   ];
-  const pricing = { ...fallback, mode, expression };
+  const pricing = { ...fallback, mode, expression, unit, unitSize };
   for (const [key, aliases, label, max, maxDecimals] of fields) {
     const rawValue = pick(aliases, undefined);
     if (rawValue === undefined) {
@@ -246,8 +312,12 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
       maxDecimals,
       fallback: key === 'multiplier' ? 1 : 0,
     });
-    if (result.error) errors.push(result.error);
-    else pricing[key] = result.value;
+    if (result.error) {
+      if (key === 'unitPrice') addError(result.error, 'ai.pricing.unitPrice');
+      else errors.push(result.error);
+    } else {
+      pricing[key] = result.value;
+    }
   }
   pricing.configured = aiBillingFlag(
     pick(['enabled', 'configured'], undefined),
@@ -258,6 +328,9 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true } = {}) {
       '表达式计费模式启用后必须填写表达式',
       'ai.pricing.expression'
     );
+  }
+  if (pricing.mode === 'per_unit' && pricing.configured && pricing.unitPrice === 0) {
+    warnings.push('按单位计费已启用，但单位价格为 0，费用将始终为 0');
   }
   return { errors, errorDetails, warnings, value: pricing };
 }
@@ -908,7 +981,10 @@ export function normalizeAiModelConfig(
     ? Boolean(existingAi?.allowPrivate)
     : Boolean(raw.allowPrivate);
   // 测试连接只关心上游连接，计费输错不阻止测试；保存时才执行同样校验。
-  const pricingResult = normalizeAiPricing(raw, existingAi, { validate: validatePricing });
+  const pricingResult = normalizeAiPricing(raw, existingAi, {
+    validate: validatePricing,
+    modelType,
+  });
   errors.push(...pricingResult.errors);
   warnings.push(...pricingResult.warnings);
   errorDetails.push(...(pricingResult.errorDetails || []));

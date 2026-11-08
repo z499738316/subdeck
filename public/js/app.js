@@ -69,10 +69,13 @@ import {
 import {
   aiBudgetPanelHtml,
   budgetFieldsHtml,
+  budgetUnitLabel,
   budgetUsagePreviewHtml,
   confirmZeroQuota,
   mountAiBudgetPanel,
   readBudgetFields,
+  tokenBudgetAppliesToModel,
+  tokenBudgetAppliesToScene,
   zeroQuotaChanges,
 } from './ai-budget.js';
 
@@ -530,6 +533,84 @@ const AI_SCENE_UI = {
 
 const AI_SCENE_ORDER = ['chat', 'embedding', 'rerank', 'speech', 'image', 'video', 'moderation'];
 
+const AI_SCENE_BUDGET_UNIT_LABELS = {
+  chat: 'tokens',
+  embedding: 'tokens',
+  rerank: 'tokens',
+  speech: '字符 / 音频秒',
+  image: '图片（张）',
+  video: '视频秒',
+  moderation: 'tokens',
+};
+
+/*
+ * 非对话计量单位（P2，02-ui §3.0.4）：单位与模型类型强校验，
+ * requests 是所有非对话类型的兜底单位；chat 不开放按单位计费。
+ */
+const AI_UNIT_UI = {
+  tokens: { label: 'tokens', short: 'Token', defaultSize: 1_000_000, types: ['embedding', 'rerank', 'moderation'] },
+  characters: { label: '字符', short: '字符', defaultSize: 10_000, types: ['tts'] },
+  audio_seconds: { label: '音频秒', short: '秒', defaultSize: 60, types: ['asr'] },
+  images: { label: '图片（张）', short: '张', defaultSize: 1, types: ['image'] },
+  video_seconds: { label: '视频秒', short: '秒', defaultSize: 1, types: ['video'] },
+  requests: { label: '请求（次）', short: '次', defaultSize: 1, types: ['embedding', 'rerank', 'tts', 'asr', 'image', 'video', 'moderation'] },
+};
+const AI_UNIT_ORDER = ['tokens', 'characters', 'audio_seconds', 'images', 'video_seconds', 'requests'];
+const AI_MODEL_TYPE_DEFAULT_UNIT = {
+  chat: 'tokens',
+  embedding: 'tokens',
+  rerank: 'tokens',
+  tts: 'characters',
+  asr: 'audio_seconds',
+  image: 'images',
+  video: 'video_seconds',
+  moderation: 'tokens',
+};
+
+function aiUnitInfo(unit) {
+  return Object.hasOwn(AI_UNIT_UI, unit) ? AI_UNIT_UI[unit] : null;
+}
+
+function aiUnitsForModelTypeUi(modelType) {
+  const type = normalizeAiModelTypeUi(modelType);
+  if (type === 'chat') return [];
+  return AI_UNIT_ORDER.filter((unit) => aiUnitInfo(unit).types.includes(type));
+}
+
+function aiBillingUnitCompatibleUi(modelType, unit) {
+  return aiUnitsForModelTypeUi(modelType).includes(unit);
+}
+
+function aiDefaultUnitForModelTypeUi(modelType) {
+  const type = normalizeAiModelTypeUi(modelType);
+  return AI_MODEL_TYPE_DEFAULT_UNIT[type] || (type === 'chat' ? 'tokens' : 'requests');
+}
+
+/** 单位分母展示：万字符 / 百万 tokens / 分钟 / 张 / 秒 / 次。 */
+function formatBillingUnitLabel(unitSize, unit) {
+  const n = Number(unitSize);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (unit === 'tokens' && n === 1_000_000) return '百万 tokens';
+  if (unit === 'characters' && n === 10_000) return '万字符';
+  if (unit === 'audio_seconds' && n === 60) return '分钟';
+  if (unit === 'images' && n === 1) return '张';
+  if (unit === 'video_seconds' && n === 1) return '秒';
+  if (unit === 'requests' && n === 1) return '次';
+  const names = { tokens: 'tokens', characters: '字符', audio_seconds: '秒', images: '张', video_seconds: '秒', requests: '次' };
+  return `${n.toLocaleString('zh-CN')} ${names[unit] || aiUnitInfo(unit)?.label || ''}`.trim();
+}
+
+function aiUnitOptionsHtml(modelType, selectedUnit = '') {
+  const units = aiUnitsForModelTypeUi(modelType);
+  const current = units.includes(selectedUnit) ? selectedUnit : units[0];
+  return units
+    .map(
+      (unit) =>
+        `<option value="${unit}" ${unit === current ? 'selected' : ''}>${escapeHtml(aiUnitInfo(unit).label)}</option>`
+    )
+    .join('');
+}
+
 function aiModelTypeInfoUi(type) {
   return Object.hasOwn(AI_MODEL_TYPE_UI, type) ? AI_MODEL_TYPE_UI[type] : AI_MODEL_TYPE_UI.chat;
 }
@@ -890,7 +971,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.32.2';
+let version = '1.33.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -1241,7 +1322,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.32.2' };
+    state.me = { authenticated: false, initialized: true, version: '1.33.0' };
   }
   version = state.me.version || version;
 
@@ -5009,6 +5090,17 @@ async function renderAiModelEditor(page, initialResource) {
   let revision = resource.revision;
   let saving = false;
 
+  // 按单位只对非对话类型开放；chat 严格保留现有三模式（测试锁定）。
+  const initialModelType = normalizeAiModelTypeUi(ai.modelType);
+  const perUnitModeOptionMarkup = `<label class="billing-mode-option">
+                  <input type="radio" name="ai-billing-mode" value="per_unit">
+                  <span class="billing-mode-body">
+                    <strong>按单位</strong>
+                    <small>按实际用量单位计价，例如万字符、分钟、张、秒。</small>
+                  </span>
+                </label>`;
+  const perUnitModeOptionHtml = initialModelType === 'chat' ? '' : perUnitModeOptionMarkup;
+
   page.innerHTML = `
     <div class="page-inner ai-model-page">
       <header class="page-head ai-model-head">
@@ -5185,6 +5277,7 @@ async function renderAiModelEditor(page, initialResource) {
             <fieldset class="billing-mode" id="ai-billing-mode">
               <legend>计费方式</legend>
               <div class="billing-mode-grid">
+                ${perUnitModeOptionHtml}
                 <label class="billing-mode-option">
                   <input type="radio" name="ai-billing-mode" value="usage" checked>
                   <span class="billing-mode-body">
@@ -5268,6 +5361,51 @@ async function renderAiModelEditor(page, initialResource) {
                 <p class="billing-hint">OpenAI / Responses 的输入已扣除缓存命中，缓存读取只计一次；Anthropic 按原始 input_tokens 计。旧日志没有缓存明细时按 0。</p>
               </div>
 
+              <div class="billing-mode-panel billing-unit-panel" data-mode-panel="per_unit">
+                <div class="billing-unit-grid">
+                  <label class="field">
+                    <span>计费单位</span>
+                    <select id="ai-billing-unit" aria-describedby="ai-billing-unit-hint ai-billing-unit-error">
+                      ${aiUnitOptionsHtml(initialModelType, ai.pricing?.unit)}
+                    </select>
+                    <small id="ai-billing-unit-hint">按模型类型过滤；请求（次）是所有非对话类型的兜底单位。</small>
+                    <small class="form-error billing-field-error" id="ai-billing-unit-error" role="alert" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>单位数量</span>
+                    <div class="input-suffix">
+                      <input id="ai-billing-unit-size" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-billing-unit-size-hint ai-billing-unit-size-error">
+                      <span id="ai-billing-unit-size-suffix">${escapeHtml(aiUnitInfo(ai.pricing?.unit)?.short || '字符')}</span>
+                    </div>
+                    <small id="ai-billing-unit-size-hint">必须是正整数；例如 10000 表示每万字符计价。</small>
+                    <small class="form-error billing-field-error" id="ai-billing-unit-size-error" role="alert" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>单价（元）</span>
+                    <div class="input-suffix">
+                      <input id="ai-billing-unit-price" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="ai-billing-unit-price-hint ai-billing-unit-price-error">
+                      <span>元</span>
+                    </div>
+                    <small id="ai-billing-unit-price-hint">按单位数量计价；0 表示免费。</small>
+                    <small class="form-error billing-field-error" id="ai-billing-unit-price-error" role="alert" hidden></small>
+                  </label>
+                  <label class="field">
+                    <span>统一倍率</span>
+                    <div class="input-suffix">
+                      <input id="ai-billing-unit-multiplier" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="ai-billing-unit-multiplier-hint ai-billing-unit-multiplier-error">
+                      <span>×</span>
+                    </div>
+                    <small id="ai-billing-unit-multiplier-hint">留空按 1；0 表示预估费用恒为 0。</small>
+                    <small class="form-error billing-field-error" id="ai-billing-unit-multiplier-error" role="alert" hidden></small>
+                  </label>
+                </div>
+                <p class="billing-hint billing-unit-example" id="ai-billing-unit-example" role="status" aria-live="polite" aria-atomic="true">填写单位数量与单价后显示示例</p>
+                <p class="billing-hint" id="ai-billing-unit-types"></p>
+                <p class="billing-hint">仅对成功响应（2xx）计量；4xx/5xx 不计入用量与费用。上游无精确用量时标「估算」；无法取得时显示「未知」，不计入费用预算。</p>
+                <p class="billing-hint" id="ai-billing-unit-video-hint" hidden>视频只在创建任务成功时计费一次；查询与下载不计费，后续失败不退款。</p>
+                <p class="billing-hint" id="ai-billing-unit-request-hint" hidden>仅对成功响应（2xx）计 1 次；4xx/5xx 不计入用量与费用。</p>
+              </div>
+
               <div class="billing-group billing-request-group" data-billing-modes="usage per_request">
                 <div class="billing-price-heading" id="ai-billing-request-heading">每次请求附加费（元/次）</div>
                 <div class="billing-request-row">
@@ -5320,6 +5458,21 @@ async function renderAiModelEditor(page, initialResource) {
                         <tr><td><code>workday</code></td><td>布尔</td><td>法定工作日（含调休补班）</td></tr>
                       </tbody>
                     </table>
+                    <div class="billing-unit-vars" data-testid="ai-billing-unit-vars">
+                      <p class="billing-unit-vars-title">非对话单位变量（按单位计费的模型）</p>
+                      <table class="billing-unit-variable-table">
+                        <thead><tr><th>变量</th><th>单位</th><th>说明</th></tr></thead>
+                        <tbody>
+                          <tr><td><code>chars</code></td><td>字符</td><td>输入文本字符数（语音合成等）</td></tr>
+                          <tr><td><code>audioSeconds</code></td><td>秒</td><td>音频时长（语音识别等）</td></tr>
+                          <tr><td><code>images</code></td><td>张</td><td>图片张数（图像生成等）</td></tr>
+                          <tr><td><code>videoSeconds</code></td><td>秒</td><td>视频时长（视频生成等）</td></tr>
+                          <tr><td><code>units</code></td><td>计费单位</td><td>本次计费单位用量（按当前单位换算前）</td></tr>
+                          <tr><td><code>requests</code></td><td>次</td><td>成功请求次数，通常为 1</td></tr>
+                        </tbody>
+                      </table>
+                      <p class="billing-hint">对话模型这些变量为 0；未知用量按 0 参与表达式，不虚增费用。</p>
+                    </div>
                     <dl class="billing-function-list">
                       <dt><code>tier(label, value)</code></dt><dd>返回 value 并记录档位；label 为 1–32 字符字符串字面量。</dd>
                       <dt><code>fixed(amount)</code></dt><dd>固定元/次；amount 为非负数值字面量。</dd>
@@ -5847,6 +6000,7 @@ async function renderAiModelEditor(page, initialResource) {
     renderTypePanel();
     renderEndpoints();
     syncBaseHint();
+    syncBillingForModelType();
   };
 
   const replaceEndpointsWithDefault = async () => {
@@ -5918,8 +6072,9 @@ async function renderAiModelEditor(page, initialResource) {
     if (event.target.closest('[data-tc-kind="switch"]')) captureTypeConfig();
   });
 
-  /* 计费字段：三种模式互斥；切换只改显隐，不删除任何已填值。 */
+  /* 计费字段：模式互斥；切换只改显隐，不删除任何已填值。 */
   const billingModeInputs = [...page.querySelectorAll('input[name="ai-billing-mode"]')];
+  const billingModeGrid = page.querySelector('.billing-mode-grid');
   const billingModeNoteEl = page.querySelector('#ai-billing-mode-note');
   const billingRequestGroup = page.querySelector('[data-billing-modes]');
   const billingRequestHeading = page.querySelector('#ai-billing-request-heading');
@@ -5933,6 +6088,31 @@ async function renderAiModelEditor(page, initialResource) {
   const expressionHelpEl = page.querySelector('#ai-expression-help');
   const expressionOffHint = page.querySelector('#ai-expression-off-hint');
   const holidayExpressionHint = page.querySelector('#ai-expression-holiday-hint');
+  const perUnitPanel = page.querySelector('[data-mode-panel="per_unit"]');
+  const billingUnitSelect = page.querySelector('#ai-billing-unit');
+  const billingUnitSizeSuffix = page.querySelector('#ai-billing-unit-size-suffix');
+  const billingUnitExampleEl = page.querySelector('#ai-billing-unit-example');
+  const billingUnitTypesEl = page.querySelector('#ai-billing-unit-types');
+  const billingUnitVideoHint = page.querySelector('#ai-billing-unit-video-hint');
+  const billingUnitRequestHint = page.querySelector('#ai-billing-unit-request-hint');
+  const billingUnitInputs = {
+    unitSize: page.querySelector('#ai-billing-unit-size'),
+    unitPrice: page.querySelector('#ai-billing-unit-price'),
+    unitMultiplier: page.querySelector('#ai-billing-unit-multiplier'),
+  };
+  const billingUnitErrors = {
+    unit: page.querySelector('#ai-billing-unit-error'),
+    unitSize: page.querySelector('#ai-billing-unit-size-error'),
+    unitPrice: page.querySelector('#ai-billing-unit-price-error'),
+    unitMultiplier: page.querySelector('#ai-billing-unit-multiplier-error'),
+  };
+  const billingUnitSpecs = {
+    unitSize: { label: '单位数量', noun: '单位数量', max: 1_000_000_000, decimals: 0, fallback: null, integer: true },
+    unitPrice: { label: '单价', noun: '单价', max: 1_000_000, decimals: 6, fallback: 0 },
+    unitMultiplier: { label: '统一倍率', noun: '倍率', max: 100, decimals: 4, fallback: 1 },
+  };
+  const unitFieldInput = (key) => (key === 'unit' ? billingUnitSelect : billingUnitInputs[key]);
+  const unitFieldError = (key) => billingUnitErrors[key];
   const trialInputs = {
     input: page.querySelector('#ai-trial-input'),
     output: page.querySelector('#ai-trial-output'),
@@ -5943,9 +6123,10 @@ async function renderAiModelEditor(page, initialResource) {
   const trialPresetSelect = page.querySelector('#ai-trial-time-preset');
   const trialRunBtn = page.querySelector('#ai-trial-run');
   const trialResultEl = page.querySelector('#ai-trial-result');
-  const BILLING_MODES = new Set(['usage', 'per_request', 'expression']);
-  const BILLING_MODE_LABELS = { usage: '按量', per_request: '按次', expression: '表达式' };
+  const BILLING_MODES = new Set(['usage', 'per_request', 'per_unit', 'expression']);
+  const BILLING_MODE_LABELS = { usage: '按量', per_request: '按次', per_unit: '按单位', expression: '表达式' };
   const EXPRESSION_MAX_CHARS = 2000;
+  let billingUnitSizeTouched = false;
 
   async function loadHolidayExpressionHint() {
     if (!holidayExpressionHint) return;
@@ -6015,6 +6196,55 @@ async function renderAiModelEditor(page, initialResource) {
     return checked ? checked.value : 'usage';
   };
   const billingModeLabel = (mode) => BILLING_MODE_LABELS[mode] || '按量';
+  const currentBillingUnit = () =>
+    billingUnitSelect?.value || aiDefaultUnitForModelTypeUi(modelType);
+  const unitDefaultSize = (unit = currentBillingUnit()) => aiUnitInfo(unit)?.defaultSize || 1;
+  const formatUnitPriceText = (value) => {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '0.00';
+    return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  };
+  const syncUnitOptions = (type = modelType) => {
+    if (!billingUnitSelect) return;
+    const units = aiUnitsForModelTypeUi(type);
+    if (!units.length) {
+      billingUnitSelect.innerHTML = '';
+      return;
+    }
+    const previous = billingUnitSelect.value;
+    const next = units.includes(previous) ? previous : units[0];
+    billingUnitSelect.innerHTML = aiUnitOptionsHtml(type, next);
+    billingUnitSelect.value = next;
+    const info = aiUnitInfo(next);
+    if (billingUnitSizeSuffix) billingUnitSizeSuffix.textContent = info?.short || '';
+    if (billingUnitTypesEl) {
+      billingUnitTypesEl.textContent = `该类型可用单位：${units
+        .map((unit) => aiUnitInfo(unit).label)
+        .join('、')}。`;
+    }
+    if (billingUnitVideoHint) billingUnitVideoHint.hidden = type !== 'video';
+    if (billingUnitRequestHint) billingUnitRequestHint.hidden = next !== 'requests';
+  };
+  const updateUnitExample = () => {
+    if (!billingUnitExampleEl) return;
+    const unit = currentBillingUnit();
+    const sizeText = billingUnitInputs.unitSize?.value.trim() || '';
+    const priceText = billingUnitInputs.unitPrice?.value.trim() || '';
+    const size = sizeText ? Number(sizeText) : unitDefaultSize(unit);
+    const price = priceText ? Number(priceText) : 0;
+    const label = formatBillingUnitLabel(size, unit);
+    if (!label) {
+      billingUnitExampleEl.textContent = '填写单位数量与单价后显示示例';
+      return;
+    }
+    billingUnitExampleEl.textContent = `¥${formatUnitPriceText(price)} / ${label}${
+      Number(price) === 0 ? '（免费）' : ''
+    }`;
+  };
+  const updateBillingUnitPanel = () => {
+    syncUnitOptions(modelType);
+    updateUnitExample();
+  };
   const formatPreviewCost = (value) => {
     const n = Number(value);
     if (!Number.isFinite(n)) return '—';
@@ -6031,10 +6261,21 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const applyBillingValues = (pricing = {}) => {
-    const validMode = BILLING_MODES.has(pricing.mode) ? pricing.mode : 'usage';
+    const perUnitAvailable = modelType !== 'chat';
+    let validMode = BILLING_MODES.has(pricing.mode) ? pricing.mode : 'usage';
     billingModeUnknown =
       pricing.modeUnknown === true ||
       (pricing.mode !== undefined && pricing.mode !== null && !BILLING_MODES.has(pricing.mode));
+    if (!perUnitAvailable && validMode === 'per_unit') validMode = 'usage';
+    // 非对话模型新建 / 未启用计费时默认按单位；已配置的其他模式保持原样。
+    if (
+      perUnitAvailable &&
+      pricing.configured !== true &&
+      !billingModeUnknown &&
+      validMode === 'usage'
+    ) {
+      validMode = 'per_unit';
+    }
     billingMode = validMode;
     for (const input of billingModeInputs) input.checked = input.value === validMode;
     billingEnabledInput.checked = Boolean(pricing.configured);
@@ -6044,6 +6285,18 @@ async function renderAiModelEditor(page, initialResource) {
     billingInputs.cacheReadPrice.value = billingDisplayValue(pricing.cacheRead ?? 0, 0);
     billingInputs.requestPrice.value = billingDisplayValue(pricing.request ?? 0, 0);
     billingInputs.multiplier.value = billingDisplayValue(pricing.multiplier ?? 1, 1);
+    const units = aiUnitsForModelTypeUi(modelType);
+    const unit = units.includes(pricing.unit) ? pricing.unit : units[0] || '';
+    if (billingUnitSelect) {
+      billingUnitSelect.innerHTML = aiUnitOptionsHtml(modelType, unit);
+      billingUnitSelect.value = unit;
+    }
+    const unitSize = Number(pricing.unitSize);
+    billingUnitInputs.unitSize.value =
+      Number.isSafeInteger(unitSize) && unitSize > 0 ? String(unitSize) : String(unitDefaultSize(unit));
+    billingUnitInputs.unitPrice.value = billingDisplayValue(pricing.unitPrice ?? 0, 0);
+    billingUnitInputs.unitMultiplier.value = billingDisplayValue(pricing.multiplier ?? 1, 1);
+    billingUnitSizeTouched = false;
     expressionInput.value = typeof pricing.expression === 'string' ? pricing.expression : '';
     expressionError = null;
     trialResult = null;
@@ -6051,16 +6304,27 @@ async function renderAiModelEditor(page, initialResource) {
     if (!trialTimeInput.value.trim()) trialTimeInput.value = beijingTimeValue();
     updateExpressionCounter();
     clearExpressionError();
+    updateBillingUnitPanel();
     renderTrialResult();
   };
 
-  const parseBillingField = (key) => {
-    const spec = billingSpecs[key];
-    const text = billingInputs[key].value.trim();
+  const parseBillingValue = (input, spec) => {
+    const text = input.value.trim();
     if (!text) return { value: spec.fallback };
     if (/[eE]/.test(text)) return { error: `${spec.noun}不支持科学计数法` };
     const noun = spec.noun;
     if (/^-/.test(text)) return { error: `${noun}不能为负数` };
+    if (spec.integer) {
+      if (!/^\d+$/.test(text)) return { error: `${noun}请输入非负整数` };
+      const value = Number(text);
+      if (!Number.isSafeInteger(value) || value < 1) {
+        return { error: `${noun}必须是大于 0 的整数` };
+      }
+      if (value > spec.max) {
+        return { error: `${noun}不能超过 ${spec.max.toLocaleString('en-US')}` };
+      }
+      return { value };
+    }
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
       return { error: `${noun}请输入半角数字，例如 2 或 0.5` };
     }
@@ -6078,14 +6342,23 @@ async function renderAiModelEditor(page, initialResource) {
     return { value };
   };
 
-  const showBillingFieldError = (key, message) => {
-    const input = billingInputs[key];
-    const errorEl = billingErrors[key];
+  const parseBillingField = (key) => parseBillingValue(billingInputs[key], billingSpecs[key]);
+  const parseUnitField = (key) => {
+    if (key === 'unitSize' && !billingUnitInputs.unitSize.value.trim()) {
+      return { value: unitDefaultSize() };
+    }
+    return parseBillingValue(billingUnitInputs[key], billingUnitSpecs[key]);
+  };
+
+  const showFieldError = (key, message) => {
+    const input = billingInputs[key] || unitFieldInput(key);
+    const errorEl = billingErrors[key] || unitFieldError(key);
     if (!input || !errorEl) return;
     errorEl.hidden = !message;
     errorEl.textContent = message || '';
     input.setAttribute('aria-invalid', message ? 'true' : 'false');
   };
+  const showBillingFieldError = (key, message) => showFieldError(key, message);
   const clearBillingTopError = () => {
     billingErrorEl.hidden = true;
     billingErrorEl.textContent = '';
@@ -6093,10 +6366,23 @@ async function renderAiModelEditor(page, initialResource) {
   const clearBillingErrors = () => {
     clearBillingTopError();
     for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+    for (const key of Object.keys(billingUnitErrors)) showBillingFieldError(key, '');
     clearExpressionError();
   };
   const validateBillingField = (key) => {
     const result = parseBillingField(key);
+    showBillingFieldError(key, result.error || '');
+    return result.error || '';
+  };
+  const validateUnitField = (key) => {
+    if (key === 'unit') {
+      const message = aiBillingUnitCompatibleUi(modelType, billingUnitSelect?.value)
+        ? ''
+        : '计费单位与模型类型不兼容';
+      showBillingFieldError('unit', message);
+      return message;
+    }
+    const result = parseUnitField(key);
     showBillingFieldError(key, result.error || '');
     return result.error || '';
   };
@@ -6182,13 +6468,21 @@ async function renderAiModelEditor(page, initialResource) {
       : '按次模式：只收取每次请求价格，不叠加 token 费用与倍率。';
     billingModeNoteEl.textContent = billingModeUnknown
       ? '计费方式未知，已按按量显示；保存后会写入当前选择。'
-      : '切换计费方式只改变参与计算的字段，已填价格与表达式都会保留。';
+      : billingMode === 'per_unit'
+        ? '按单位只对成功响应（2xx）计量；4xx/5xx 不计入用量与费用。'
+        : '切换计费方式只改变参与计算的字段，已填价格与表达式都会保留。';
     expressionOffHint.hidden = billingEnabledInput.checked || billingMode !== 'expression';
     for (const key of Object.keys(billingInputs)) {
       billingInputs[key].disabled = !billingEnabledInput.checked;
       const group = billingInputs[key].closest('.billing-group') || billingInputs[key].closest('.billing-mode-panel');
       if (group) group.classList.toggle('is-off', !billingEnabledInput.checked);
     }
+    if (billingUnitSelect) billingUnitSelect.disabled = !billingEnabledInput.checked;
+    for (const input of Object.values(billingUnitInputs)) {
+      input.disabled = !billingEnabledInput.checked;
+    }
+    perUnitPanel?.classList.toggle('is-off', !billingEnabledInput.checked);
+    updateBillingUnitPanel();
     expressionInput.disabled = false;
     for (const input of Object.values(trialInputs)) input.disabled = false;
     trialTimeInput.disabled = false;
@@ -6206,6 +6500,36 @@ async function renderAiModelEditor(page, initialResource) {
       return;
     }
     const mode = currentBillingMode();
+    if (mode === 'per_unit') {
+      const unit = currentBillingUnit();
+      const sizeResult = parseUnitField('unitSize');
+      const priceResult = parseUnitField('unitPrice');
+      const multiplierResult = parseUnitField('unitMultiplier');
+      let errorText = '';
+      if (!aiBillingUnitCompatibleUi(modelType, unit)) errorText = '请先选择兼容的计费单位';
+      else if (sizeResult.error) errorText = '请先修正单位数量';
+      else if (priceResult.error) errorText = '请先修正单价';
+      else if (multiplierResult.error) errorText = '请先修正统一倍率';
+      if (errorText) {
+        billingStateEl.className = 'billing-state danger';
+        billingStateEl.textContent = `已启用 · 按单位 · ${errorText}`;
+        return;
+      }
+      const label = formatBillingUnitLabel(sizeResult.value, unit);
+      if (Number(priceResult.value) === 0) {
+        billingStateEl.className = 'billing-state success';
+        billingStateEl.textContent = `已启用 · 按单位 · ¥0.00 / ${label}（免费）`;
+      } else if (Number(multiplierResult.value) === 0) {
+        billingStateEl.className = 'billing-state muted';
+        billingStateEl.textContent = '已启用 · 按单位 · 倍率为 0，预估费用恒为 ¥0.00';
+      } else {
+        billingStateEl.className = 'billing-state success';
+        billingStateEl.textContent = `已启用 · 按单位 · ¥${formatUnitPriceText(
+          priceResult.value
+        )} / ${label}`;
+      }
+      return;
+    }
     if (mode === 'expression') {
       if (!expressionInput.value.trim()) {
         billingStateEl.className = 'billing-state muted';
@@ -6282,8 +6606,31 @@ async function renderAiModelEditor(page, initialResource) {
 
   const validateBilling = () => {
     for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+    for (const key of Object.keys(billingUnitErrors)) showBillingFieldError(key, '');
     clearExpressionError();
     const mode = currentBillingMode();
+    if (mode === 'per_unit') {
+      let firstError = '';
+      let firstKey = '';
+      for (const key of ['unit', 'unitSize', 'unitPrice', 'unitMultiplier']) {
+        const message = validateUnitField(key);
+        if (message && !firstError) {
+          firstError = message;
+          firstKey = key;
+        }
+      }
+      if (firstError) {
+        const input = unitFieldInput(firstKey);
+        if (input) {
+          input.scrollIntoView({ block: 'center' });
+          input.focus();
+        }
+        billingErrorEl.hidden = false;
+        billingErrorEl.textContent = firstError;
+        updateBillingState();
+      }
+      return firstError;
+    }
     if (mode === 'expression') {
       const text = expressionInput.value.trim();
       const length = Array.from(text).length;
@@ -6453,6 +6800,61 @@ async function renderAiModelEditor(page, initialResource) {
     onChange: () => updateSaveUi(),
     onSessionExpired: () => handleSessionExpired(),
   });
+
+  /* token 预算只对 token 语义生效；非 token 单位隐藏输入但保留已保存值。 */
+  const syncBudgetTokenVisibility = () => {
+    const effectiveUnit =
+      currentBillingMode() === 'per_unit'
+        ? currentBillingUnit()
+        : aiDefaultUnitForModelTypeUi(modelType);
+    const tokenBudget = tokenBudgetAppliesToModel(modelType, {
+      configured: billingEnabledInput.checked,
+      mode: currentBillingMode(),
+      unit: effectiveUnit,
+    });
+    budgetPanel.setTokenBudget(tokenBudget, budgetUnitLabel(effectiveUnit));
+  };
+  syncBudgetTokenVisibility();
+
+  /* 类型切换：按单位模式只对非对话开放；切回 chat 时回退按量并提示。 */
+  const syncBillingForModelType = () => {
+    if (!billingModeGrid) return;
+    let perUnitInput = page.querySelector('input[name="ai-billing-mode"][value="per_unit"]');
+    if (modelType === 'chat') {
+      if (perUnitInput) {
+        perUnitInput.closest('.billing-mode-option')?.remove();
+        const index = billingModeInputs.indexOf(perUnitInput);
+        if (index >= 0) billingModeInputs.splice(index, 1);
+        perUnitInput = null;
+      }
+      if (currentBillingMode() === 'per_unit') {
+        const usage = billingModeInputs.find((input) => input.value === 'usage');
+        if (usage) usage.checked = true;
+        billingMode = 'usage';
+        billingModeNoteEl.textContent =
+          '按单位计费与对话类型不兼容，已切回按量；单位价格保留但不生效。';
+      }
+    } else {
+      if (!perUnitInput) {
+        billingModeGrid.insertAdjacentHTML('afterbegin', perUnitModeOptionMarkup);
+        perUnitInput = page.querySelector('input[name="ai-billing-mode"][value="per_unit"]');
+        if (perUnitInput) {
+          billingModeInputs.push(perUnitInput);
+          perUnitInput.addEventListener('change', handleBillingModeChange);
+        }
+      }
+      if (!billingEnabledInput.checked && !billingModeUnknown && currentBillingMode() === 'usage') {
+        if (perUnitInput) perUnitInput.checked = true;
+      }
+    }
+    const priorUnit = billingUnitSelect?.value;
+    syncUnitOptions(modelType);
+    if (billingUnitSelect?.value !== priorUnit && !billingUnitSizeTouched) {
+      billingUnitInputs.unitSize.value = String(unitDefaultSize());
+    }
+    syncBillingDisabled();
+    syncBudgetTokenVisibility();
+  };
 
   const syncBaseHint = () => {
     const type = canonicalAiEndpointType(endpoints[0]?.type || '');
@@ -6673,6 +7075,10 @@ async function renderAiModelEditor(page, initialResource) {
     cacheReadPrice: billingInputs.cacheReadPrice.value,
     requestPrice: billingInputs.requestPrice.value,
     multiplier: billingInputs.multiplier.value,
+    unit: billingUnitSelect?.value || '',
+    unitSize: billingUnitInputs.unitSize.value,
+    unitPrice: billingUnitInputs.unitPrice.value,
+    unitMultiplier: billingUnitInputs.unitMultiplier.value,
   });
 
   /* 保存只提交当前模式生效字段；隐藏字段由服务端保留旧值。 */
@@ -6694,6 +7100,13 @@ async function renderAiModelEditor(page, initialResource) {
       });
     } else if (mode === 'per_request') {
       payload.requestPrice = billingInputs.requestPrice.value;
+    } else if (mode === 'per_unit') {
+      Object.assign(payload, {
+        unit: billingUnitSelect?.value || '',
+        unitSize: billingUnitInputs.unitSize.value,
+        unitPrice: billingUnitInputs.unitPrice.value,
+        multiplier: billingUnitInputs.unitMultiplier.value,
+      });
     }
     return payload;
   };
@@ -6744,6 +7157,7 @@ async function renderAiModelEditor(page, initialResource) {
     renderEndpoints();
     applyBillingValues(ai.pricing || {});
     syncBillingDisabled();
+    syncBillingForModelType();
     budgetPanel.apply(ai);
     clearBillingErrors();
     keyRevealVersion += 1;
@@ -6966,6 +7380,7 @@ async function renderAiModelEditor(page, initialResource) {
     /* 关闭时禁用字段，避免红字残留在禁用输入下方；已填数值一律保留。 */
     clearBillingErrors();
     syncBillingDisabled();
+    syncBudgetTokenVisibility();
     updateSaveUi();
   });
   for (const [key, input] of Object.entries(billingInputs)) {
@@ -6982,13 +7397,53 @@ async function renderAiModelEditor(page, initialResource) {
     });
   }
 
+  function handleBillingModeChange() {
+    clearBillingTopError();
+    for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
+    for (const key of Object.keys(billingUnitErrors)) showBillingFieldError(key, '');
+    billingModeUnknown = false;
+    syncBillingMode();
+    syncBudgetTokenVisibility();
+    updateSaveUi();
+  }
+
   for (const input of billingModeInputs) {
-    input.addEventListener('change', () => {
+    input.addEventListener('change', handleBillingModeChange);
+  }
+
+  billingUnitSelect?.addEventListener('change', () => {
+    if (!billingUnitSizeTouched) {
+      billingUnitInputs.unitSize.value = String(unitDefaultSize());
+    }
+    showBillingFieldError('unit', '');
+    updateBillingUnitPanel();
+    updateBillingState();
+    syncBudgetTokenVisibility();
+    updateSaveUi();
+  });
+  billingUnitInputs.unitSize.addEventListener('input', () => {
+    billingUnitSizeTouched = true;
+    clearBillingTopError();
+    updateUnitExample();
+    updateBillingState();
+    if (!billingUnitErrors.unitSize.hidden) validateUnitField('unitSize');
+    updateSaveUi();
+  });
+  for (const [key, input] of [
+    ['unitPrice', billingUnitInputs.unitPrice],
+    ['unitMultiplier', billingUnitInputs.unitMultiplier],
+  ]) {
+    input.addEventListener('input', () => {
       clearBillingTopError();
-      for (const key of Object.keys(billingInputs)) showBillingFieldError(key, '');
-      billingModeUnknown = false;
-      syncBillingMode();
+      updateUnitExample();
+      updateBillingState();
+      if (!billingUnitErrors[key].hidden) validateUnitField(key);
       updateSaveUi();
+    });
+    input.addEventListener('blur', () => {
+      if (input.disabled) return;
+      validateUnitField(key);
+      updateBillingState();
     });
   }
 
@@ -7074,6 +7529,9 @@ async function renderAiModelEditor(page, initialResource) {
         'ai.pricing.cacheRead': 'cacheReadPrice',
         'ai.pricing.request': 'requestPrice',
         'ai.pricing.multiplier': 'multiplier',
+        'ai.pricing.unit': 'unit',
+        'ai.pricing.unitSize': 'unitSize',
+        'ai.pricing.unitPrice': 'unitPrice',
       };
       if (byField[field]) return byField[field];
     }
@@ -7083,7 +7541,12 @@ async function renderAiModelEditor(page, initialResource) {
     if (text.startsWith('缓存写入价格')) return 'cacheWritePrice';
     if (text.startsWith('缓存读取价格')) return 'cacheReadPrice';
     if (text.startsWith('每次请求价格')) return 'requestPrice';
-    if (text.startsWith('倍率')) return 'multiplier';
+    if (text.startsWith('计费单位')) return 'unit';
+    if (text.startsWith('单位数量')) return 'unitSize';
+    if (text.startsWith('单位价格') || text.startsWith('单价')) return 'unitPrice';
+    if (text.startsWith('倍率')) {
+      return currentBillingMode() === 'per_unit' ? 'unitMultiplier' : 'multiplier';
+    }
     return '';
   };
   const expressionErrorFromSave = (payload) => {
@@ -7157,7 +7620,7 @@ async function renderAiModelEditor(page, initialResource) {
       }
       const firstDetail = details.find((item) => item && item.message === billingMessages[0]);
       const firstKey = billingFieldForMessage(billingMessages[0], firstDetail?.field);
-      const firstInput = firstKey ? billingInputs[firstKey] : null;
+      const firstInput = firstKey ? billingInputs[firstKey] || unitFieldInput(firstKey) : null;
       if (firstInput) {
         firstInput.scrollIntoView({ block: 'center' });
         firstInput.focus();
@@ -7303,6 +7766,7 @@ async function renderAiModelEditor(page, initialResource) {
           applyTypeStateFromAi();
           applyBillingValues(ai.pricing || {});
           syncBillingDisabled();
+          syncBillingForModelType();
           budgetPanel.apply(ai);
           clearBillingErrors();
           endpoints = endpointStateOf(ai);
@@ -10360,7 +10824,11 @@ function openAggregateModal(existing, overview, options = {}) {
         </div>
         <details class="agg-advanced agg-ai-budget" id="agg-ai-budget">
           <summary>预算与限额</summary>
-          ${budgetFieldsHtml('agg-ai-budget', aiConfig.budget)}
+          ${budgetFieldsHtml('agg-ai-budget', aiConfig.budget, {
+            tokenBudget: tokenBudgetAppliesToScene(aiConfig.scene),
+            unitLabel:
+              AI_SCENE_BUDGET_UNIT_LABELS[normalizeAiSceneUi(aiConfig.scene)] || '非 token 单位',
+          })}
           <div class="budget-preview-box" data-agg-budget-preview>
             <span class="budget-preview-empty">${existing?.kind === 'ai' ? '当前周期用量加载中…' : '保存后可查看当前周期用量。'}</span>
           </div>

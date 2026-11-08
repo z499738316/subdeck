@@ -10,6 +10,7 @@ process.env.DATA_DIR = dataDir;
 const {
   AiUpstreamError,
   buildSilentWav,
+  estimateMp3Seconds,
   estimateWavSeconds,
   extractMultipartFields,
   handleAudioSpeechRequest,
@@ -154,7 +155,7 @@ test('TTS：二进制字节、content-type 与 content-length 原样返回', asy
   assert.equal(res.headers['content-length'], '1024');
   assert.deepEqual(Buffer.concat(res.chunks), audio);
   assert.equal(usage[0].detail.units.characters, 6);
-  assert.equal(usage[0].record, false);
+  assert.equal(usage[0].record, true);
 });
 
 test('TTS：上游 4xx JSON 按 JSON 错误处理，不写音频响应', async () => {
@@ -317,6 +318,96 @@ test('ASR：WAV 头可精确读时长，上游 usage.seconds 优先', () => {
   const wav = buildSilentWav(0.5, 16000);
   assert.equal(estimateWavSeconds(wav), 0.5);
   assert.equal(estimateWavSeconds(Buffer.from('not a wav')), 0);
+});
+
+function buildCbrMp3Frames(frameCount = 2) {
+  // MPEG1 Layer III，128kbps，44100Hz，stereo：帧长 417 字节。
+  const frame = Buffer.alloc(417);
+  frame[0] = 0xff;
+  frame[1] = 0xfb;
+  frame[2] = 0x90;
+  frame[3] = 0x00;
+  return Buffer.concat(Array.from({ length: frameCount }, () => frame));
+}
+
+test('ASR：MP3 CBR 可估算时长，VBR/损坏返回 0，不按猜测计费', () => {
+  const cbr = buildCbrMp3Frames(2);
+  const seconds = estimateMp3Seconds(cbr);
+  assert.ok(seconds > 0, 'CBR MP3 应能估算时长');
+  assert.ok(
+    Math.abs(seconds - (cbr.length * 8) / 128000) < 0.0001,
+    'CBR 时长应按字节数 / 码率计算'
+  );
+
+  const vbr = Buffer.from(cbr);
+  vbr.write('Xing', 4 + 32, 'ascii');
+  assert.equal(estimateMp3Seconds(vbr), 0, 'Xing/VBR 不估算');
+
+  assert.equal(estimateMp3Seconds(Buffer.from('not an mp3')), 0);
+  assert.equal(estimateMp3Seconds(Buffer.alloc(0)), 0);
+  assert.equal(estimateMp3Seconds(null), 0);
+
+  // ID3v2 头在前的 CBR 帧同样可识别。
+  const id3 = Buffer.concat([
+    Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0, 0, 0, 10]),
+    Buffer.alloc(10),
+    cbr,
+  ]);
+  assert.ok(estimateMp3Seconds(id3) > 0);
+});
+
+test('ASR：MP3 上传按估算时长入账；无法识别时标记估算/未知且 requests=1', async () => {
+  const resource = addResource({
+    modelType: 'asr',
+    model: 'fun-asr',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+  const agg = aggregate([resource]);
+  stubFetch(() =>
+    new Response(JSON.stringify({ text: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  const usage = [];
+  const boundary = '----subdeck-mp3-boundary';
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartAudio({
+      model: 'fun-asr',
+      wav: buildCbrMp3Frames(2),
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.ok(usage[0].detail.units.audio_seconds > 0);
+  assert.equal(usage[0].detail.usage_estimated, true);
+  assert.equal(usage[0].detail.units.requests, 1);
+  assert.equal(usage[0].record, true);
+
+  // 完全无法识别时：不写 audio_seconds，但 requests 仍计 1，并标记未知。
+  const unknownUsage = [];
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartAudio({
+      model: 'fun-asr',
+      wav: Buffer.from('unrecognized-audio-bytes'),
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => unknownUsage.push(value),
+  });
+  assert.equal(unknownUsage[0].detail.units.audio_seconds, undefined);
+  assert.equal(unknownUsage[0].detail.units.requests, 1);
+  assert.equal(unknownUsage[0].detail.usage_estimated, true);
+  assert.equal(unknownUsage[0].detail.cost_unknown, true);
 });
 
 test('ASR：非 multipart 415，上游 0 次', async () => {

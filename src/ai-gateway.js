@@ -28,13 +28,19 @@ import {
   aiModelTypeInfo,
   aiSceneAcceptsModelType,
   aiSceneInfo,
+  aiDefaultBillingUnit,
 } from './ai-protocol.js';
 import { decryptSecret, getSecretKey } from './crypto.js';
 import { findResourceById, findResourceRowById } from './db.js';
 import { HttpError } from './errors.js';
 import { readAiThinkingMode, readAiThinkingMinMaxTokens, readAiThinkingOverride } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
-import { budgetHttpError, checkBudgetScope } from './ai-budget.js';
+import {
+  budgetHttpError,
+  checkBudgetScope,
+  tokenBudgetAppliesToAggregate,
+  tokenBudgetAppliesToModel,
+} from './ai-budget.js';
 import {
   hasEnabledExtraKeys,
   markUpstreamKeyFailure,
@@ -1317,6 +1323,7 @@ export async function requestWithFailover(aggregate, {
     scopeId: aggregate?.id || 0,
     name: aggregate?.name || '',
     budget: aggregate?.config?.budget,
+    tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
   });
   if (aggregateBlock) throw budgetHttpError(aggregateBlock);
 
@@ -1365,6 +1372,7 @@ export async function requestWithFailover(aggregate, {
       scopeId: resource.id,
       name: resource.name,
       budget: ai.budget,
+      tokenBudget: tokenBudgetAppliesToModel(resource),
     });
     if (modelBlock) {
       budgetBlock = budgetBlock || modelBlock;
@@ -1691,6 +1699,7 @@ export async function requestNonChatWithFailover(aggregate, {
       scopeId: aggregate?.id || 0,
       name: aggregate?.name || '',
       budget: aggregate?.config?.budget,
+      tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
     });
     if (aggregateBlock) throw budgetHttpError(aggregateBlock);
   }
@@ -1721,6 +1730,7 @@ export async function requestNonChatWithFailover(aggregate, {
         scopeId: resource.id,
         name: resource.name,
         budget: ai.budget,
+        tokenBudget: tokenBudgetAppliesToModel(resource),
       });
       if (modelBlock) {
         budgetBlock = budgetBlock || modelBlock;
@@ -3413,7 +3423,25 @@ function parseJsonObject(text) {
   }
 }
 
-/** 非对话用量只记录非敏感指标；P1 阶段非 token 类型不写计数行。 */
+/**
+ * 只有成功响应才会调用；单位用量与用量估算标记都写入访问日志 detail。
+ * 非对话请求一律进入计数：即使无法取得精确用量，也记录 requests/未知费用，
+ * 不能静默丢弃（否则报表与预算会低估调用量）。
+ */
+function nonChatCostUnknown(resource, unit, quantity) {
+  const pricing = resource?.ai?.pricing;
+  if (pricing?.configured) {
+    if (pricing.mode === 'per_request') return false;
+    if (pricing.mode === 'per_unit') {
+      const billingUnit = pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
+      // 按次兜底时永远可算，不产生未知费用。
+      if (billingUnit === 'requests') return false;
+      if (billingUnit !== unit) return true;
+    }
+  }
+  return !(Number(quantity) > 0);
+}
+
 function reportNonChatUsage({
   onUsage,
   requestType,
@@ -3423,7 +3451,6 @@ function reportNonChatUsage({
   units = null,
   estimated = false,
   costUnknown = false,
-  record = true,
 }) {
   if (typeof onUsage !== 'function') return;
   const upstreamUsage = payload?.usage;
@@ -3431,8 +3458,15 @@ function reportNonChatUsage({
     0,
     Number(upstreamUsage?.prompt_tokens ?? upstreamUsage?.input_tokens) || 0
   );
-  const detail = { request_type: requestType };
-  if (units && typeof units === 'object') detail.units = units;
+  const unitDetail = {
+    ...(units && typeof units === 'object' ? units : {}),
+    requests: 1,
+  };
+  // 非对话 token 类型（embedding/rerank/moderation）的 prompt_tokens 也进入单位用量。
+  if (inputTokens > 0 && !(Number(unitDetail.tokens) > 0)) {
+    unitDetail.tokens = inputTokens;
+  }
+  const detail = { request_type: requestType, units: unitDetail };
   if (estimated) detail.usage_estimated = true;
   if (costUnknown) detail.cost_unknown = true;
   try {
@@ -3446,7 +3480,7 @@ function reportNonChatUsage({
       isStream: false,
       firstByteMs: 0,
       detail,
-      record,
+      record: true,
     });
   } catch {
     /* 访问日志失败不能影响网关响应 */
@@ -3525,12 +3559,15 @@ export async function handleEmbeddingsRequest({
     onUpstream,
   });
   const { text, payload } = await readJsonUpstream(response);
+  const promptTokens = Math.max(0, Number(payload?.usage?.prompt_tokens) || 0);
   reportNonChatUsage({
     onUsage,
     requestType: 'embeddings',
     resource,
     model: body?.model,
     payload,
+    units: promptTokens > 0 ? { tokens: promptTokens } : null,
+    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -3557,12 +3594,15 @@ export async function handleRerankRequest({
     onUpstream,
   });
   const { text, payload } = await readJsonUpstream(response);
+  const promptTokens = Math.max(0, Number(payload?.usage?.prompt_tokens) || 0);
   reportNonChatUsage({
     onUsage,
     requestType: 'rerank',
     resource,
     model: body?.model,
     payload,
+    units: promptTokens > 0 ? { tokens: promptTokens } : null,
+    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -3619,7 +3659,7 @@ export async function handleAudioSpeechRequest({
     resource,
     model: body?.model,
     units: { characters },
-    record: false,
+    costUnknown: nonChatCostUnknown(resource, 'characters', characters),
   });
 
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
@@ -3732,6 +3772,66 @@ export function estimateWavSeconds(buffer) {
   return dataSize / byteRate;
 }
 
+/*
+ * MP3 CBR 时长估算：只解析首帧头与帧边界；VBR/Xing、损坏或非 Layer III
+ * 一律返回 0，由调用方标记估算/未知，绝不按猜测值计费。
+ */
+export function estimateMp3Seconds(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return 0;
+  let offset = 0;
+  if (buffer.length >= 10 && buffer.toString('ascii', 0, 3) === 'ID3') {
+    const size =
+      ((buffer[6] & 0x7f) << 21) |
+      ((buffer[7] & 0x7f) << 14) |
+      ((buffer[8] & 0x7f) << 7) |
+      (buffer[9] & 0x7f);
+    offset = 10 + size;
+  }
+  // 允许少量 ID3v1/APE 前置字节；最多扫描 64KB 找帧同步。
+  const searchEnd = Math.min(buffer.length - 4, offset + 65536);
+  for (; offset <= searchEnd; offset += 1) {
+    if (buffer[offset] !== 0xff || (buffer[offset + 1] & 0xe0) !== 0xe0) continue;
+    const versionBits = (buffer[offset + 1] >> 3) & 0x03;
+    const layerBits = (buffer[offset + 1] >> 1) & 0x03;
+    if (versionBits === 1 || layerBits !== 1) continue; // 保留版本 / 非 Layer III
+    const bitrateIndex = (buffer[offset + 2] >> 4) & 0x0f;
+    const sampleIndex = (buffer[offset + 2] >> 2) & 0x03;
+    if (bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) continue;
+    const padding = (buffer[offset + 2] >> 1) & 0x01;
+    const mpeg1 = versionBits === 3;
+    const bitrateTable = mpeg1
+      ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+      : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    const sampleTable = mpeg1
+      ? [44100, 48000, 32000]
+      : versionBits === 2
+        ? [22050, 24000, 16000]
+        : [11025, 12000, 8000];
+    const bitrate = bitrateTable[bitrateIndex] * 1000;
+    const sampleRate = sampleTable[sampleIndex];
+    const frameLength = Math.floor(((mpeg1 ? 144 : 72) * bitrate) / sampleRate) + padding;
+    if (frameLength <= 4 || offset + frameLength + 4 > buffer.length) continue;
+    if (
+      buffer[offset + frameLength] !== 0xff ||
+      (buffer[offset + frameLength + 1] & 0xe0) !== 0xe0
+    ) {
+      continue;
+    }
+    // Xing 头表示 VBR；Info 是 CBR 标记，可以继续按 CBR 计算。
+    const mono = (buffer[offset + 3] & 0xc0) === 0xc0;
+    const sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+    const tagOffset = offset + 4 + sideInfo;
+    if (
+      tagOffset + 4 <= buffer.length &&
+      buffer.toString('ascii', tagOffset, tagOffset + 4) === 'Xing'
+    ) {
+      return 0;
+    }
+    return ((buffer.length - offset) * 8) / bitrate;
+  }
+  return 0;
+}
+
 export async function handleAudioTranscriptionRequest({
   res,
   aggregate,
@@ -3768,13 +3868,19 @@ export async function handleAudioTranscriptionRequest({
     : 0;
   let estimated = false;
   if (!audioSeconds) {
-    // 只读取上传文件自己的 WAV 头；multipart 外壳不能直接当 WAV 解析。
+    // 只读取上传文件自己的媒体头；multipart 外壳不能直接当音频解析。
     const audioFile = extractMultipartFileBuffer(rawBody, boundary);
     const wavSeconds = estimateWavSeconds(audioFile);
     if (wavSeconds > 0) {
       audioSeconds = wavSeconds;
     } else {
-      estimated = true;
+      const mp3Seconds = estimateMp3Seconds(audioFile);
+      if (mp3Seconds > 0) {
+        audioSeconds = mp3Seconds;
+        estimated = true;
+      } else {
+        estimated = true;
+      }
     }
   }
   reportNonChatUsage({
@@ -3783,10 +3889,9 @@ export async function handleAudioTranscriptionRequest({
     resource,
     model: fields.model,
     payload,
-    units: audioSeconds > 0 ? { audio_seconds: audioSeconds } : { requests: 1 },
+    units: audioSeconds > 0 ? { audio_seconds: audioSeconds } : null,
     estimated,
-    costUnknown: audioSeconds <= 0,
-    record: false,
+    costUnknown: nonChatCostUnknown(resource, 'audio_seconds', audioSeconds),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -3825,8 +3930,7 @@ export async function handleImageGenerationRequest({
     payload,
     units: { images },
     estimated: responseCount == null && images > 0,
-    costUnknown: images === 0,
-    record: false,
+    costUnknown: nonChatCostUnknown(resource, 'images', images),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -3853,16 +3957,17 @@ export async function handleModerationRequest({
     onUpstream,
   });
   const { text, payload } = await readJsonUpstream(response);
-  const hasTokens = Number(payload?.usage?.prompt_tokens) > 0;
+  const promptTokens = Math.max(0, Number(payload?.usage?.prompt_tokens) || 0);
+  const hasTokens = promptTokens > 0;
   reportNonChatUsage({
     onUsage,
     requestType: 'moderations',
     resource,
     model: body?.model,
     payload,
-    units: hasTokens ? null : { requests: 1 },
+    units: hasTokens ? { tokens: promptTokens } : null,
     estimated: !hasTokens,
-    record: hasTokens,
+    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -4026,10 +4131,9 @@ export async function handleVideoCreateRequest({
     resource,
     model: body?.model,
     payload,
-    units: seconds > 0 ? { video_seconds: seconds } : { requests: 1 },
+    units: seconds > 0 ? { video_seconds: seconds } : null,
     estimated: seconds <= 0,
-    costUnknown: seconds <= 0,
-    record: false,
+    costUnknown: nonChatCostUnknown(resource, 'video_seconds', seconds),
   });
   sendJsonText(res, response.status, output, 'application/json; charset=utf-8');
 }

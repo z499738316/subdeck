@@ -25,8 +25,10 @@ import {
   evaluateRequestExpression,
   parseExpression,
   perRequestModeCost,
+  perUnitModeCost,
   usageModeCost,
 } from './ai-pricing.js';
+import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from './ai-protocol.js';
 
 /*
  * D8 预算计数、检查与告警（1.30.0）。
@@ -81,10 +83,47 @@ function usageFromRow(row) {
     billableRequests: Math.max(0, Number(row?.billable_requests) || 0),
     cost: Math.max(0, Number(row?.cost) || 0),
     costUnknown: Math.max(0, Number(row?.cost_unknown) || 0),
+    characters: Math.max(0, Number(row?.characters) || 0),
+    audioSeconds: Math.max(0, Number(row?.audio_seconds) || 0),
+    images: Math.max(0, Number(row?.images) || 0),
+    videoSeconds: Math.max(0, Number(row?.video_seconds) || 0),
+    estimatedRequests: Math.max(0, Number(row?.estimated_requests) || 0),
     softAlertAt: row?.soft_alert_at || '',
     hardAlertAt: row?.hard_alert_at || '',
     updatedAt: row?.updated_at || '',
   };
+}
+
+const TOKEN_SCENE_TYPES = new Set(['chat', 'embedding', 'rerank', 'moderation']);
+const NON_CHAT_SCENES = new Set(['embedding', 'rerank', 'speech', 'image', 'video', 'moderation']);
+
+/**
+ * token 预算只对 token 计费语义生效：
+ * - chat 始终保留旧行为；
+ * - 非对话按模型类型的默认单位判断（embedding/rerank/moderation 为 tokens）；
+ * - 配置了 per_unit 时以实际单位为准；per_request / expression 不参与 token 拦截。
+ */
+export function tokenBudgetAppliesToModel(resource) {
+  const ai = resource?.ai || {};
+  const modelType = ai.modelType || 'chat';
+  if (modelType === 'chat') return true;
+  const pricing = ai.pricing;
+  if (pricing?.configured) {
+    if (pricing.mode === 'per_request' || pricing.mode === 'expression') return false;
+    if (pricing.mode === 'per_unit') {
+      return (pricing.unit || aiDefaultBillingUnit(modelType)) === 'tokens';
+    }
+  }
+  return aiDefaultBillingUnit(modelType) === 'tokens';
+}
+
+/** 聚合按场景判断：只有对话/向量/重排/审核场景沿用 token 预算。 */
+export function tokenBudgetAppliesToAggregate(aggregate) {
+  const scene = aggregate?.config?.scene || 'chat';
+  if (scene === 'chat') return true;
+  if (!NON_CHAT_SCENES.has(scene)) return true;
+  if (scene === 'speech' || scene === 'image' || scene === 'video') return false;
+  return TOKEN_SCENE_TYPES.has(scene);
 }
 
 export function getBudgetUsage(scopeType, scopeId, periodType, now = Date.now()) {
@@ -109,6 +148,7 @@ export function checkBudgetScope({
   budget,
   now = Date.now(),
   enforcement = null,
+  tokenBudget = true,
 } = {}) {
   if (!budgetIsActive(budget)) return null;
   const enabled = enforcement === null ? readAiBudgetEnforcement() : Boolean(enforcement);
@@ -121,7 +161,7 @@ export function checkBudgetScope({
     const evaluated = evaluateBudgetUsage(
       budget,
       { ...usage, periodType },
-      { enforcement: enabled }
+      { enforcement: enabled, tokenBudget }
     );
     if (!evaluated.active || !evaluated.exhausted) continue;
     if (budget.hardAction === 'warn') {
@@ -136,6 +176,7 @@ export function checkBudgetScope({
         usage,
         now,
         enforcement: enabled,
+        tokenBudget,
       });
       continue;
     }
@@ -172,6 +213,7 @@ export function checkBudgetScope({
       usage,
       now,
       enforcement: enabled,
+      tokenBudget,
     });
   }
   return worstBlock;
@@ -222,9 +264,41 @@ export function budgetHttpError(block) {
 }
 
 /**
+ * 归一非对话单位用量。网关传 snake_case（detail 原样），
+ * 其他调用方可能传 camelCase；tokens 允许缺省。
+ */
+function unitUsageOf(usage = {}) {
+  const source =
+    usage.units && typeof usage.units === 'object' && !Array.isArray(usage.units)
+      ? usage.units
+      : {};
+  const number = (value) => Math.max(0, Number(value) || 0);
+  return {
+    tokens: number(source.tokens),
+    characters: number(source.characters),
+    audio_seconds: number(
+      source.audio_seconds === undefined ? source.audioSeconds : source.audio_seconds
+    ),
+    images: number(source.images),
+    video_seconds: number(
+      source.video_seconds === undefined ? source.videoSeconds : source.video_seconds
+    ),
+    requests: number(source.requests),
+  };
+}
+
+function unitQuantityOf(unit, units, billableInput, output) {
+  if (unit === 'requests') return units.requests > 0 ? units.requests : 1;
+  if (unit === 'tokens') {
+    return units.tokens > 0 ? units.tokens : billableInput + output;
+  }
+  return units[unit] || 0;
+}
+
+/**
  * 估算单次请求费用。返回 { cost, billable, costUnknown }：
  * - 未配置计费 => cost=null、billable=false、costUnknown=true；
- * - 表达式求值失败 => cost=null、billable=true（计费请求）、costUnknown=true；
+ * - 表达式求值失败 / 缺少必要用量 => cost=null、billable=true、costUnknown=true；
  * - 其他模式 => 数字费用。
  */
 export function estimateRequestCost({ resource, usage = {}, createdAt, protocol, path } = {}) {
@@ -237,6 +311,9 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
   const cacheRead = Math.max(0, Number(usage.cacheReadTokens) || 0);
   const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens) || 0);
   const billableInput = billableInputTokens({ input, cacheRead, protocol, path });
+  const units = unitUsageOf(usage);
+  const estimated = Boolean(usage.estimated);
+  const forcedUnknown = Boolean(usage.costUnknown);
   try {
     if (pricing.mode === 'per_request') {
       return {
@@ -245,20 +322,64 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
         costUnknown: false,
       };
     }
+    if (pricing.mode === 'per_unit') {
+      const unit = pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
+      if (!Object.hasOwn(AI_BILLING_UNIT_INFO, unit)) {
+        return { cost: null, billable: true, costUnknown: true };
+      }
+      const quantity = unitQuantityOf(unit, units, billableInput, output);
+      // requests 是兜底单位，即使上游没有返回用量也至少按 1 次可算。
+      if (unit !== 'requests' && !(quantity > 0)) {
+        return { cost: null, billable: true, costUnknown: true };
+      }
+      return {
+        cost: perUnitModeCost(pricing, quantity),
+        billable: true,
+        costUnknown: false,
+        estimated,
+        unit,
+        unitsQuantity: quantity,
+      };
+    }
     if (pricing.mode === 'expression') {
       if (!pricing.expression) {
+        return { cost: null, billable: true, costUnknown: true };
+      }
+      if (forcedUnknown) {
         return { cost: null, billable: true, costUnknown: true };
       }
       const ast = parseExpression(pricing.expression);
       const result = evaluateRequestExpression(
         ast,
-        { input, output, cacheRead, cacheWrite, protocol, path },
+        {
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          protocol,
+          path,
+          units: {
+            ...units,
+            audioSeconds: units.audio_seconds,
+            videoSeconds: units.video_seconds,
+          },
+          requests: units.requests,
+        },
         createdAt
       );
       if (!result.ok) {
         return { cost: null, billable: true, costUnknown: true };
       }
-      return { cost: Math.max(0, Number(result.cost) || 0), billable: true, costUnknown: false };
+      return {
+        cost: Math.max(0, Number(result.cost) || 0),
+        billable: true,
+        costUnknown: false,
+        estimated,
+      };
+    }
+    // 按量模式：缺少 token 用量时不能把费用当成 0。
+    if (forcedUnknown && billableInput + output + cacheRead + cacheWrite === 0) {
+      return { cost: null, billable: true, costUnknown: true };
     }
     return {
       cost: usageModeCost(pricing, {
@@ -270,6 +391,7 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
       }),
       billable: true,
       costUnknown: false,
+      estimated,
     };
   } catch {
     return { cost: null, billable: true, costUnknown: true };
@@ -287,13 +409,19 @@ function upsertCounter({
   billableRequests,
   cost,
   costUnknown,
+  characters,
+  audioSeconds,
+  images,
+  videoSeconds,
+  estimatedRequests,
   nowIso,
 }) {
   db.prepare(
     `INSERT INTO ai_usage_counters
        (scope_type, scope_id, period_type, period_key, tokens_in, tokens_out,
-        requests, billable_requests, cost, cost_unknown, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        requests, billable_requests, cost, cost_unknown, characters, audio_seconds,
+        images, video_seconds, estimated_requests, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(scope_type, scope_id, period_type, period_key) DO UPDATE SET
        tokens_in = tokens_in + excluded.tokens_in,
        tokens_out = tokens_out + excluded.tokens_out,
@@ -301,6 +429,11 @@ function upsertCounter({
        billable_requests = billable_requests + excluded.billable_requests,
        cost = cost + excluded.cost,
        cost_unknown = cost_unknown + excluded.cost_unknown,
+       characters = characters + excluded.characters,
+       audio_seconds = audio_seconds + excluded.audio_seconds,
+       images = images + excluded.images,
+       video_seconds = video_seconds + excluded.video_seconds,
+       estimated_requests = estimated_requests + excluded.estimated_requests,
        updated_at = excluded.updated_at`
   ).run(
     String(scopeType),
@@ -313,6 +446,11 @@ function upsertCounter({
     Math.max(0, Number(billableRequests) || 0),
     Math.max(0, Number(cost) || 0),
     Math.max(0, Number(costUnknown) || 0),
+    Math.max(0, Number(characters) || 0),
+    Math.max(0, Number(audioSeconds) || 0),
+    Math.max(0, Number(images) || 0),
+    Math.max(0, Number(videoSeconds) || 0),
+    Math.max(0, Number(estimatedRequests) || 0),
     String(nowIso)
   );
 }
@@ -377,9 +515,14 @@ function maybeDispatchAlert({
   usage,
   now,
   enforcement,
+  tokenBudget = true,
 }) {
   if (!enforcement) return;
-  const alert = budgetAlertLevel(budget, { ...usage, periodType }, { enforcement });
+  const alert = budgetAlertLevel(
+    budget,
+    { ...usage, periodType },
+    { enforcement, tokenBudget }
+  );
   if (!alert) return;
   const range = budgetPeriodRange(periodType, now);
   const column = alert.level === 'hard' ? 'hard_alert_at' : 'soft_alert_at';
@@ -450,6 +593,7 @@ export function recordAiUsage({
   });
   const tokensIn = Math.max(0, Number(usage.inputTokens) || 0);
   const tokensOut = Math.max(0, Number(usage.outputTokens) || 0);
+  const units = unitUsageOf(usage);
   const scopes = [];
   if (aggregate?.id) {
     scopes.push({
@@ -457,6 +601,7 @@ export function recordAiUsage({
       scopeId: aggregate.id,
       name: aggregate.name,
       budget: normalizeAiBudget(aggregate.config?.budget || {}, { strict: false }).value,
+      tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
     });
   }
   if (resource?.id) {
@@ -465,6 +610,7 @@ export function recordAiUsage({
       scopeId: resource.id,
       name: resource.name,
       budget: resource.ai?.budget || null,
+      tokenBudget: tokenBudgetAppliesToModel(resource),
     });
   }
   const enforcement = readAiBudgetEnforcement();
@@ -482,6 +628,11 @@ export function recordAiUsage({
         billableRequests: costInfo.billable ? 1 : 0,
         cost: costInfo.cost ?? 0,
         costUnknown: costInfo.costUnknown ? 1 : 0,
+        characters: units.characters,
+        audioSeconds: units.audio_seconds,
+        images: units.images,
+        videoSeconds: units.video_seconds,
+        estimatedRequests: usage.estimated ? 1 : 0,
         nowIso: createdAt,
       });
       if (budgetIsActive(scope.budget)) {
@@ -496,6 +647,7 @@ export function recordAiUsage({
           usage: usageFromRow(row),
           now,
           enforcement,
+          tokenBudget: scope.tokenBudget,
         });
       }
     }
@@ -530,7 +682,13 @@ function configuredAggregateBudgets() {
     }
     const budget = normalizeAiBudget(config.budget || {}, { strict: false }).value;
     if (budgetHasConfig(budget)) {
-      list.push({ scopeType: 'aggregate', scopeId: Number(row.id), name: row.name, budget });
+      list.push({
+        scopeType: 'aggregate',
+        scopeId: Number(row.id),
+        name: row.name,
+        budget,
+        tokenBudget: tokenBudgetAppliesToAggregate({ config }),
+      });
     }
   }
   return list;
@@ -544,6 +702,7 @@ function configuredModelBudgets() {
       scopeId: resource.id,
       name: resource.name,
       budget: resource.ai.budget,
+      tokenBudget: tokenBudgetAppliesToModel(resource),
     }));
 }
 
@@ -563,12 +722,18 @@ export function getAiUsageReport({ scope = 'aggregate', period = 'day', now = Da
     const evaluated = evaluateBudgetUsage(
       item.budget,
       { ...usage, periodType },
-      { enforcement }
+      { enforcement, tokenBudget: item.tokenBudget }
     );
     const limit =
       periodType === 'month'
-        ? { tokens: item.budget.monthlyTokens, cost: item.budget.monthlyCost }
-        : { tokens: item.budget.dailyTokens, cost: item.budget.dailyCost };
+        ? {
+            tokens: item.tokenBudget ? item.budget.monthlyTokens : null,
+            cost: item.budget.monthlyCost,
+          }
+        : {
+            tokens: item.tokenBudget ? item.budget.dailyTokens : null,
+            cost: item.budget.dailyCost,
+          };
     const lastAlertAt = [usage.softAlertAt, usage.hardAlertAt].filter(Boolean).sort().pop() || '';
     return {
       scope: item.scopeType,
@@ -582,11 +747,17 @@ export function getAiUsageReport({ scope = 'aggregate', period = 'day', now = Da
       hardAction: item.budget.hardAction,
       softPercent: item.budget.softPercent,
       limits: limit,
+      tokenBudgetApplicable: Boolean(item.tokenBudget),
       tokensIn: usage.tokensIn,
       tokensOut: usage.tokensOut,
       tokens: usage.tokens,
       requests: usage.requests,
       billableRequests: usage.billableRequests,
+      characters: usage.characters,
+      audioSeconds: usage.audioSeconds,
+      images: usage.images,
+      videoSeconds: usage.videoSeconds,
+      estimatedRequests: usage.estimatedRequests,
       cost: usage.cost,
       costUnknown: usage.costUnknown,
       percent: evaluated.percent,

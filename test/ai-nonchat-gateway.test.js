@@ -225,7 +225,7 @@ test('image：张数优先响应 data.length，缺失时回退请求 n', async (
     onUsage: (value) => usage.push(value),
   });
   assert.equal(usage[0].detail.units.images, 1);
-  assert.equal(usage[0].record, false);
+  assert.equal(usage[0].record, true);
 
   stubFetch(() => jsonResponse({ created: 1, data: [{ url: 'a' }, { url: 'b' }] }));
   const res2 = fakeRes();
@@ -267,7 +267,7 @@ test('moderation：有 usage 记 token，无 usage 记 1 次并标估算', async
   });
   assert.equal(usage[1].detail.units.requests, 1);
   assert.equal(usage[1].detail.usage_estimated, true);
-  assert.equal(usage[1].record, false);
+  assert.equal(usage[1].record, true);
 });
 
 test('模型解析：normal 缺 model 400、类型不匹配 400、不在聚合 404', () => {

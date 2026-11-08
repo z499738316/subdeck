@@ -8238,6 +8238,41 @@ html.ai-open body {
   margin-top: 6px;
 }
 
+/* 按单位用量（非对话模型，P2）：四卡 + 估算摘要 + 独立筛选 + 明细表 */
+.ai-unit-card {
+  margin: 0;
+}
+
+.ai-unit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.ai-unit-stat {
+  min-width: 0;
+}
+
+.ai-unit-meta {
+  margin: 10px 0 0;
+}
+
+.ai-unit-filters {
+  margin: 10px 0 0;
+}
+
+.ai-unit-table .ai-type-badge {
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .ai-unit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
 @media (max-width: 720px) {
   .ai-token-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -13069,6 +13104,44 @@ small.form-error {
   padding-top: 2px;
 }
 
+.billing-mode-grid:has(.billing-mode-option:nth-child(4)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.billing-unit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.billing-unit-example {
+  margin-top: 10px;
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.billing-unit-vars {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-2, rgba(148, 163, 184, 0.04));
+}
+
+.billing-unit-vars-title {
+  margin: 0 0 6px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .billing-unit-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .billing-expression {
   display: flex;
   flex-direction: column;
@@ -13211,7 +13284,8 @@ small.form-error {
   line-height: 1.55;
 }
 
-.billing-variable-table {
+.billing-variable-table,
+.billing-unit-variable-table {
   width: 100%;
   min-width: 0;
   border-collapse: collapse;
@@ -13219,24 +13293,33 @@ small.form-error {
 }
 
 .billing-variable-table th,
-.billing-variable-table td {
+.billing-variable-table td,
+.billing-unit-variable-table th,
+.billing-unit-variable-table td {
   padding: 5px 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
 
-.billing-variable-table th {
+.billing-variable-table th,
+.billing-unit-variable-table th {
   color: var(--muted);
   font-weight: 550;
   white-space: nowrap;
 }
 
-.billing-variable-table td {
+.billing-variable-table td,
+.billing-unit-variable-table td {
   color: var(--text);
 }
 
+.billing-unit-variable-table {
+  margin-top: 6px;
+}
+
 .billing-variable-table code,
+.billing-unit-variable-table code,
 .billing-function-list code,
 .billing-hint code {
   padding: 1px 4px;

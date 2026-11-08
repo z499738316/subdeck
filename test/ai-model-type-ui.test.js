@@ -242,8 +242,9 @@ test('类型相关 CSS 使用变量、具备 2 列/滚动断点，不硬编码 m
 });
 
 test('锁定的既有契约未被本段改动', () => {
-  // chat 计费模式严格 3 项。
-  assert.equal((appJs.match(/type="radio" name="ai-billing-mode"/g) || []).length, 3);
+  // 非对话类型额外渲染「按单位」；chat 运行时仍严格 3 项（见 ai-pricing-ui）。
+  assert.equal((appJs.match(/type="radio" name="ai-billing-mode"/g) || []).length, 4);
+  assert.ok(appJs.includes("initialModelType === 'chat' ? '' : perUnitModeOptionMarkup"));
   // 聚合警告锁定文案。
   expectIncludes(appJs, '，网关会拒绝请求；请启用模型或补充 API Key。');
   // 对话端点列表只在 chat 类型渲染，非对话锁定。

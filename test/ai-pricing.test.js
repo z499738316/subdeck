@@ -130,6 +130,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
     cacheRead: 0,
     request: 0,
     multiplier: 1,
+    unit: 'tokens',
+    unitSize: 1_000_000,
+    unitPrice: 0,
     configured: false,
   });
 
@@ -157,6 +160,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
     cacheRead: 0.000001,
     request: 0.5,
     multiplier: 1.2,
+    unit: 'tokens',
+    unitSize: 1_000_000,
+    unitPrice: 0,
     configured: true,
   });
 
@@ -197,6 +203,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
       cacheRead: 6,
       request: 0,
       multiplier: 7,
+      unit: 'tokens',
+      unitSize: 1_000_000,
+      unitPrice: 0,
       configured: true,
     }
   );
@@ -221,6 +230,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
     cacheRead: 0,
     request: 0,
     multiplier: 1,
+    unit: 'tokens',
+    unitSize: 1_000_000,
+    unitPrice: 0,
     configured: true,
   });
 });
@@ -597,15 +609,15 @@ test('仅按请求计费：只计成功推理 POST，排除失败/499/0/流式�
 
   const ai = statsNow().ai;
   assert.equal(ai.requests, 17, '请求列仍包含全部 AI 请求');
-  assert.equal(ai.billableRequests, 4);
+  assert.equal(ai.billableRequests, 5, '非对话成功 POST（embeddings）也计入计费请求');
   assert.equal(ai.countRequests, 1, 'count_tokens 仍计入请求列');
   assert.equal(ai.channels.length, 1);
   const row = ai.channels[0];
   assert.equal(row.requests, 17);
-  assert.equal(row.billableRequests, 4, '渠道行与总量复用同一口径');
+  assert.equal(row.billableRequests, 5, '渠道行与总量复用同一口径');
   assert.equal(row.pricingConfigured, true);
-  near(row.estimatedCost, 4 * 0.5 * 2);
-  near(ai.estimatedCost, 4);
+  near(row.estimatedCost, 5 * 0.5 * 2);
+  near(ai.estimatedCost, 5);
 });
 
 test('token 费用与请求费用叠加后再乘倍率，失败/流式中断只可能产生 token 费', () => {
@@ -798,7 +810,11 @@ test('计费方式与表达式：默认值、枚举校验、空表达式、未�
   assert.equal(expressionMode.value.ai.pricing.configured, true);
 
   const invalidMode = create({ mode: 'foo' });
-  assert.ok(invalidMode.errors.some((message) => message.includes('usage / per_request / expression')));
+  assert.ok(
+    invalidMode.errors.some((message) =>
+      message.includes('usage / per_request / per_unit / expression')
+    )
+  );
   const invalidModeDetail = invalidMode.errorDetails.find(
     (item) => item.field === 'ai.pricing.mode'
   );

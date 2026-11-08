@@ -6,11 +6,13 @@
  * 保存、试算、统计共用这里的解析与求值逻辑，避免多套语法漂移。
  */
 import { loadHolidayCalendar, resolveHolidayDay, parseBeijingTime, formatBeijingMinute } from './ai-holidays.js';
+import { AI_BILLING_UNIT_INFO } from './ai-protocol.js';
 
-export const BILLING_MODES = ['usage', 'per_request', 'expression'];
+export const BILLING_MODES = ['usage', 'per_request', 'per_unit', 'expression'];
 export const BILLING_MODE_LABELS = {
   usage: '按量',
   per_request: '按次',
+  per_unit: '按单位',
   expression: '表达式',
 };
 
@@ -27,6 +29,12 @@ const VARIABLES = {
   cr: 'number',
   cc: 'number',
   len: 'number',
+  chars: 'number',
+  audioSeconds: 'number',
+  images: 'number',
+  videoSeconds: 'number',
+  units: 'number',
+  requests: 'number',
   hour: 'number',
   minute: 'number',
   weekday: 'number',
@@ -711,6 +719,46 @@ export function billableInputTokens({ input, cacheRead, protocol, path } = {}) {
     : inputTokens;
 }
 
+function unitQuantity(value, { integer = false } = {}) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return integer ? Math.floor(number) : number;
+}
+
+/**
+ * 单位用量既可能来自 `usage.units`（网关 detail），也可能直接平铺在 usage 上
+ * （日志按行重建表达式变量时）。tokens 单位沿用计费输入 token 口径。
+ */
+function unitUsageOf(usage = {}, billableInput = 0, output = 0) {
+  const source =
+    usage.units && typeof usage.units === 'object' && !Array.isArray(usage.units)
+      ? usage.units
+      : usage;
+  const characters = unitQuantity(source.characters, { integer: true });
+  const audioSeconds = unitQuantity(
+    source.audio_seconds === undefined ? source.audioSeconds : source.audio_seconds
+  );
+  const images = unitQuantity(source.images, { integer: true });
+  const videoSeconds = unitQuantity(
+    source.video_seconds === undefined ? source.videoSeconds : source.video_seconds
+  );
+  const requests = unitQuantity(source.requests, { integer: true });
+  const billingUnit = String(usage.billingUnit || usage.unit || '').trim();
+  const info = Object.hasOwn(AI_BILLING_UNIT_INFO, billingUnit)
+    ? AI_BILLING_UNIT_INFO[billingUnit]
+    : null;
+  let units = 0;
+  if (usage.billingUnits !== undefined && usage.billingUnits !== null) {
+    units = unitQuantity(usage.billingUnits);
+  } else if (info) {
+    units =
+      info.metric === 'tokens'
+        ? billableInput + output
+        : unitQuantity(source[info.counter] ?? source[info.metric]);
+  }
+  return { characters, audioSeconds, images, videoSeconds, requests, units };
+}
+
 /**
  * 构造单请求表达式变量。createdAt 是访问日志 created_at（ISO UTC）；
  * 所有时间字段固定按 Asia/Shanghai 解释。
@@ -731,6 +779,7 @@ export function buildRequestVariables(
     protocol,
     path: usage.path,
   });
+  const unitUsage = unitUsageOf(usage, billableInput, output);
   const parts = parseBeijingTime(createdAt);
   const day = resolveHolidayDay(calendar, parts);
   const variables = {
@@ -740,6 +789,12 @@ export function buildRequestVariables(
     cc: cacheWrite / 1_000_000,
     // len 是完整输入（未命中 + 缓存读 + 缓存写），OpenAI 的缓存命中只算一次。
     len: billableInput + cacheRead + cacheWrite,
+    chars: unitUsage.characters,
+    audioSeconds: unitUsage.audioSeconds,
+    images: unitUsage.images,
+    videoSeconds: unitUsage.videoSeconds,
+    units: unitUsage.units,
+    requests: unitUsage.requests,
     hour: parts.hour,
     minute: parts.minute,
     weekday: parts.weekday,
@@ -995,6 +1050,32 @@ function normalizePreviewUsage(usage) {
     }
     output[key] = value;
   }
+  // 非对话单位变量：字符/张数/次数为整数，音频秒/视频秒/计费单位允许小数。
+  for (const [key, integer, label] of [
+    ['characters', true, '字符'],
+    ['audioSeconds', false, '音频秒'],
+    ['images', true, '图片张数'],
+    ['videoSeconds', false, '视频秒'],
+    ['units', false, '计费单位用量'],
+    ['requests', true, '请求次数'],
+  ]) {
+    const raw = source[key] === undefined || source[key] === '' ? 0 : source[key];
+    const value = Number(raw);
+    if (
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 1_000_000_000_000 ||
+      (integer && !Number.isSafeInteger(value))
+    ) {
+      throw new ExpressionError(
+        `样例${label}必须是${integer ? '非负整数' : '非负数字'}（不超过 1,000,000,000,000）`,
+        0,
+        1
+      );
+    }
+    output[key] = value;
+  }
+  output.billingUnits = output.units;
   output.protocol = source.protocol === 'openai' ? 'openai' : 'anthropic';
   return output;
 }
@@ -1007,6 +1088,17 @@ export function previewPricingExpression({
 } = {}) {
   const validated = validateExpression(expression, calendar);
   const normalizedUsage = normalizePreviewUsage(usage);
+  // 兼容 1.32.2 的试算响应：未提交单位样例时，variables 保持原有 11 个键，
+  // 避免旧客户端/测试因新增键产生差异；传入任一单位样例后再展开 6 个新变量。
+  const rawPreviewUsage = usage && typeof usage === 'object' ? usage : {};
+  const includesUnitSample = [
+    'characters',
+    'audioSeconds',
+    'images',
+    'videoSeconds',
+    'units',
+    'requests',
+  ].some((key) => rawPreviewUsage[key] !== undefined);
   let createdAt = time;
   if (!createdAt) createdAt = new Date();
   let built;
@@ -1048,6 +1140,16 @@ export function previewPricingExpression({
       cr: built.variables.cr,
       cc: built.variables.cc,
       len: built.variables.len,
+      ...(includesUnitSample
+        ? {
+            chars: built.variables.chars,
+            audioSeconds: built.variables.audioSeconds,
+            images: built.variables.images,
+            videoSeconds: built.variables.videoSeconds,
+            units: built.variables.units,
+            requests: built.variables.requests,
+          }
+        : {}),
       hour: built.variables.hour,
       minute: built.variables.minute,
       weekday: built.variables.weekday,
@@ -1061,6 +1163,12 @@ export function previewPricingExpression({
       output: normalizedUsage.output,
       cacheRead: normalizedUsage.cacheRead,
       cacheWrite: normalizedUsage.cacheWrite,
+      characters: normalizedUsage.characters,
+      audioSeconds: normalizedUsage.audioSeconds,
+      images: normalizedUsage.images,
+      videoSeconds: normalizedUsage.videoSeconds,
+      units: normalizedUsage.units,
+      requests: normalizedUsage.requests,
       protocol: built.protocol,
       billableInput: built.billableInput,
     },
@@ -1104,4 +1212,21 @@ export function usageModeCost(pricing, totals = {}) {
 
 export function perRequestModeCost(pricing, billableRequests) {
   return Math.max(0, Number(billableRequests) || 0) * (Number(pricing?.request) || 0);
+}
+
+/**
+ * 按单位模式费用 =（实际单位用量 / 单位数量）× 单位单价 × 倍率。
+ * 统一保留 6 位小数，避免浮点尾差进入预算与报表。
+ */
+export function perUnitModeCost(pricing, units) {
+  const unitSize = Number(pricing?.unitSize);
+  const size = Number.isFinite(unitSize) && unitSize > 0 ? unitSize : 1;
+  const unitPrice = Math.max(0, Number(pricing?.unitPrice) || 0);
+  const quantity = Math.max(0, Number(units) || 0);
+  const multiplier =
+    pricing?.multiplier === undefined || pricing?.multiplier === null
+      ? 1
+      : Number(pricing.multiplier) || 0;
+  const cost = ((quantity / size) * unitPrice * multiplier);
+  return Math.round(cost * 1_000_000) / 1_000_000;
 }
