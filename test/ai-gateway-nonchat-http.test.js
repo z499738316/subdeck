@@ -61,6 +61,79 @@ function buildMultipartAudio(wav, model = 'asr-model') {
   ]);
 }
 
+function buildMultipartWithModels(models, wav) {
+  const parts = [];
+  for (const model of models) {
+    parts.push(
+      Buffer.from(
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`
+      )
+    );
+  }
+  parts.push(
+    Buffer.from(
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+    )
+  );
+  parts.push(wav);
+  parts.push(Buffer.from(`\r\n--${BOUNDARY}--\r\n`));
+  return Buffer.concat(parts);
+}
+
+/** 打开一个只发送了部分 body 的 ASR 上传，返回 finish/abort 控制器。 */
+function openSlowAsr(rawBody, splitAt, slug = 'nonchat-speech') {
+  const port = new URL(base).port;
+  let req;
+  const response = new Promise((resolve, reject) => {
+    req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: `/cc/${slug}/v1/audio/transcriptions`,
+        method: 'POST',
+        // 每个慢速上传独占连接，避免全局 keep-alive agent 复用半关闭 socket 造成挂起。
+        agent: false,
+        headers: {
+          ...auth,
+          'content-type': `multipart/form-data; boundary=${BOUNDARY}`,
+          'content-length': String(rawBody.length),
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode,
+            text: Buffer.concat(chunks).toString('utf8'),
+          })
+        );
+      }
+    );
+    req.setTimeout(10_000, () => req.destroy(new Error('slow ASR request timeout')));
+    req.on('error', reject);
+    req.write(rawBody.subarray(0, splitAt));
+    req.flushHeaders();
+  });
+  return {
+    finish: () => {
+      req.end(rawBody.subarray(splitAt));
+      return response;
+    },
+    wait: (timeoutMs = 5_000) =>
+      Promise.race([
+        response,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('等待响应超时')), timeoutMs).unref()
+        ),
+      ]),
+    abort: () => {
+      req.destroy();
+      return response.catch(() => null);
+    },
+  };
+}
+
 let mock = null;
 let child = null;
 let base = '';
@@ -443,6 +516,96 @@ test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传
   assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
 });
 
+test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 model 400', async () => {
+  const baseline = mock.requests.length;
+  const wav = buildWav(1);
+  const rewritten = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: buildMultipartAudio(wav, 'attacker-supplied-model'),
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(rewritten.response.status, 200, rewritten.text);
+  assert.equal(mock.requests.length, baseline + 1);
+  const upstream = mock.requests.at(-1);
+  assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  const modelPart = upstream.rawBody.indexOf(Buffer.from('name="model"'));
+  assert.ok(modelPart > 0);
+  const valueStart = upstream.rawBody.indexOf('\r\n\r\n', modelPart) + 4;
+  const valueEnd = upstream.rawBody.indexOf('\r\n', valueStart);
+  assert.equal(upstream.rawBody.toString('utf8', valueStart, valueEnd), 'asr-model');
+
+  const duplicateBaseline = mock.requests.length;
+  const duplicate = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: buildMultipartWithModels(['asr-model', 'other-model'], wav),
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(duplicate.response.status, 400, duplicate.text);
+  assert.match(duplicate.json.error.message, /model 字段重复/);
+  assert.equal(mock.requests.length, duplicateBaseline, '重复 model 不得触达上游');
+});
+
+test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变', async () => {
+  const baseline = mock.requests.length;
+  const wav = buildWav(800, 16000);
+  const rawBody = buildMultipartAudio(wav, 'asr-model');
+  assert.ok(rawBody.length <= 25 * 1024 * 1024, `请求体应不超过 25MB：${rawBody.length}`);
+  const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody,
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(mock.requests.length, baseline + 1);
+  const upstream = mock.requests.at(-1);
+  assert.equal(upstream.rawBody.length, rawBody.length);
+  assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+});
+
+test('ASR：并发准入满时第三个上传可读 503，释放后恢复', async () => {
+  const rawBody = buildMultipartAudio(buildWav(1), 'asr-model');
+  const slowA = openSlowAsr(rawBody, 128);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const slowB = openSlowAsr(rawBody, 128);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  try {
+    let rejected = null;
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const probe = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+        headers: auth,
+        rawBody: buildMultipartAudio(buildWav(0.2), 'asr-model'),
+        contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+      });
+      if (probe.response.status === 503) {
+        rejected = probe;
+        break;
+      }
+      assert.equal(probe.response.status, 200, probe.text);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(rejected, '两个慢速上传占满名额后第三个请求应被拒绝');
+    assert.equal(rejected.json.error.code, 'asr_capacity_exceeded');
+    assert.equal(rejected.response.headers.get('retry-after'), '2');
+
+    const [finishedA, finishedB] = await Promise.all([slowA.finish(), slowB.finish()]);
+    assert.equal(finishedA.status, 200, finishedA.text);
+    assert.equal(finishedB.status, 200, finishedB.text);
+
+    const recovered = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+      headers: auth,
+      rawBody: buildMultipartAudio(buildWav(0.2), 'asr-model'),
+      contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+    });
+    assert.equal(recovered.response.status, 200, recovered.text);
+  } finally {
+    // 断言失败时也要关闭慢速连接，避免残留 socket / 未处理的超时拒绝。
+    slowA.abort();
+    slowB.abort();
+  }
+});
+
 test('ASR：非 multipart 415、超限 413，均不触达上游', async () => {
   const baseline = mock.requests.length;
   const wrongType = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
@@ -461,6 +624,7 @@ test('ASR：非 multipart 415、超限 413，均不触达上游', async () => {
         port,
         path: '/cc/nonchat-speech/v1/audio/transcriptions',
         method: 'POST',
+        agent: false,
         headers: {
           ...auth,
           'content-type': `multipart/form-data; boundary=${BOUNDARY}`,
@@ -633,6 +797,19 @@ test('预算：对话与非对话共用聚合预算，超额 429 且不再请求
   assert.equal(second.response.status, 429, second.text);
   assert.equal(mock.requests.length, baseline);
   assert.equal(second.json.error.code, 'ai_budget_exceeded');
+});
+
+test('ASR：预算准入在读取 body 之前，超预算大文件上传直接 429 且不占内存', async () => {
+  // 只发送 64 字节，声明 20MB；若预算检查发生在读取 body 之后，这里会一直等待。
+  const declared = 20 * 1024 * 1024;
+  const slow = openSlowAsr(Buffer.alloc(declared), 64, 'nonchat-budget');
+  try {
+    const result = await slow.wait(3_000);
+    assert.equal(result.status, 429, result.text);
+    assert.match(result.text, /ai_budget_exceeded/);
+  } finally {
+    await slow.abort();
+  }
 });
 
 test('旧对话入口回归：/v1/chat/completions 与 /v1/messages 仍可用', async () => {

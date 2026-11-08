@@ -238,6 +238,8 @@ import { runAiChat, testAiConnection } from './src/ai.js';
 import {
   AiUpstreamError,
   MAX_ASR_BODY_BYTES,
+  acquireAsrCapacity,
+  assertNonChatAggregateBudget,
   collectGatewayTokens,
   handleAudioSpeechRequest,
   handleAudioTranscriptionRequest,
@@ -380,6 +382,8 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;
 const AI_BODY_LIMIT = 32 * 1024 * 1024;
+// ASR 上传读取超时：避免慢速上传长期占用准入名额。
+const ASR_BODY_READ_TIMEOUT_MS = 60_000;
 const COOKIE_DOMAIN = String(process.env.COOKIE_DOMAIN || '').trim();
 // 可选的 Unix socket：仅用于反向代理。TCP 端口仍用于直连和健康检查。
 const PROXY_SOCKET = String(process.env.PROXY_SOCKET || '').trim();
@@ -564,18 +568,42 @@ async function readJson(req, limit = BODY_LIMIT) {
 /**
  * 原始请求体缓冲：ASR multipart 需要原样转发，不能经过 JSON 解析或文本解码。
  * 超过上限立即 413，不落临时文件。
+ * 带 Content-Length 时预分配单块缓冲，避免 chunks + concat 的双份拷贝；
+ * timeoutMs > 0 时限制整个读取阶段，防止慢速上传长期占用 ASR 准入名额。
  */
-async function readRawBody(req, limit) {
+async function readRawBody(req, limit, { timeoutMs = 0 } = {}) {
   const declared = Number(req.headers['content-length'] || 0);
   if (declared > limit) throw new HttpError(413, '请求体过大');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, '请求体过大');
-    chunks.push(Buffer.from(chunk));
+  let timer = null;
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      const error = new HttpError(408, '上传超时');
+      req.destroy(error);
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
   }
-  return Buffer.concat(chunks);
+  try {
+    if (Number.isInteger(declared) && declared > 0) {
+      const buffer = Buffer.allocUnsafe(declared);
+      let offset = 0;
+      for await (const chunk of req) {
+        if (offset + chunk.length > limit) throw new HttpError(413, '请求体过大');
+        chunk.copy(buffer, offset);
+        offset += chunk.length;
+      }
+      return offset === declared ? buffer : buffer.subarray(0, offset);
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > limit) throw new HttpError(413, '请求体过大');
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function serializeResource(resource, { includeContent = true } = {}) {
@@ -5006,20 +5034,51 @@ async function handleAiGateway(req, res, pathname, query) {
       );
       return true;
     }
-    let rawBody;
+    /*
+     * 准入必须在读取 25MB body 之前完成：
+     * 1) 聚合预算先查，超预算直接 429，不占内存、不占并发名额；
+     * 2) 全局并发/在途字节上限，超限返回可读 503 + Retry-After。
+     */
+    let releaseAsr = null;
     try {
-      rawBody = await readRawBody(req, MAX_ASR_BODY_BYTES);
-    } catch (err) {
-      sendOpenAiError(
-        res,
-        err instanceof HttpError ? err.status : 400,
-        err.message || '请求体不合法',
-        AI_CORS_HEADERS
-      );
+      try {
+        assertNonChatAggregateBudget(aggregate);
+      } catch (err) {
+        req.resume();
+        sendGatewayFailure(err);
+        return true;
+      }
+      releaseAsr = acquireAsrCapacity(Number(req.headers['content-length'] || 0));
+      if (!releaseAsr) {
+        req.resume();
+        sendOpenAiError(
+          res,
+          503,
+          'ASR 并发已满，请稍后重试',
+          { ...AI_CORS_HEADERS, 'Retry-After': '2' },
+          { code: 'asr_capacity_exceeded' }
+        );
+        return true;
+      }
+      let rawBody;
+      try {
+        rawBody = await readRawBody(req, MAX_ASR_BODY_BYTES, {
+          timeoutMs: ASR_BODY_READ_TIMEOUT_MS,
+        });
+      } catch (err) {
+        sendOpenAiError(
+          res,
+          err instanceof HttpError ? err.status : 400,
+          err.message || '请求体不合法',
+          AI_CORS_HEADERS
+        );
+        return true;
+      }
+      await runNonChat(handleAudioTranscriptionRequest, { rawBody, contentType });
       return true;
+    } finally {
+      if (releaseAsr) releaseAsr();
     }
-    await runNonChat(handleAudioTranscriptionRequest, { rawBody, contentType });
-    return true;
   }
 
   if (rest === '/v1/images/generations') {

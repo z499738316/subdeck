@@ -9,13 +9,20 @@ process.env.DATA_DIR = dataDir;
 
 const {
   AiUpstreamError,
+  MAX_ASR_BODY_BYTES,
+  MAX_ASR_CONCURRENT,
+  MAX_ASR_INFLIGHT_BYTES,
+  acquireAsrCapacity,
+  asrCapacityState,
   buildSilentWav,
   estimateMp3Seconds,
   estimateWavSeconds,
   extractMultipartFields,
+  extractMultipartFileBuffer,
   handleAudioSpeechRequest,
   handleAudioTranscriptionRequest,
   multipartBoundary,
+  multipartFieldValues,
   resetAiGatewayState,
 } = await import('../src/ai-gateway.js');
 const { db, insertResource } = await import('../src/db.js');
@@ -430,4 +437,242 @@ test('ASR：非 multipart 415，上游 0 次', async () => {
     (err) => err instanceof HttpError && err.status === 415
   );
   assert.equal(calls.length, 0);
+});
+
+function buildMultipartWithModelFields({ models, wav, boundary, extraFields = {} }) {
+  const parts = [];
+  for (const model of models) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`
+      )
+    );
+  }
+  for (const [name, value] of Object.entries(extraFields)) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+      )
+    );
+  }
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="voice.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+    )
+  );
+  parts.push(wav);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  return Buffer.concat(parts);
+}
+
+test('ASR：first 策略把 multipart model 改写为选中资源的上游模型，文件字节与 boundary 不变', async () => {
+  const first = addResource({
+    modelType: 'asr',
+    model: 'fun-asr-a',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+  const second = addResource({
+    modelType: 'asr',
+    model: 'fun-asr-b',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+  const agg = aggregate([first, second]);
+  assert.equal(agg.config.strategy, 'first');
+  const boundary = '----subdeck-model-rewrite';
+  const wav = buildSilentWav(2, 8000);
+  const rawBody = buildMultipartWithModelFields({
+    models: ['client-claimed-model'],
+    wav,
+    boundary,
+    extraFields: { language: 'zh' },
+  });
+  let upstreamRaw = null;
+  let upstreamContentType = '';
+  const calls = stubFetch(({ init }) => {
+    upstreamRaw = Buffer.from(init.body);
+    upstreamContentType = init.headers['content-type'];
+    return new Response(JSON.stringify({ text: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody,
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(upstreamContentType, `multipart/form-data; boundary=${boundary}`);
+  assert.equal(multipartBoundary(upstreamContentType), boundary);
+  const fields = extractMultipartFields(upstreamRaw, boundary, ['model', 'language']);
+  assert.equal(fields.model, 'fun-asr-a');
+  assert.equal(fields.language, 'zh');
+  assert.ok(!upstreamRaw.includes(Buffer.from('client-claimed-model')));
+  assert.deepEqual(
+    extractMultipartFileBuffer(upstreamRaw, boundary),
+    extractMultipartFileBuffer(rawBody, boundary),
+    '音频文件字节必须原样保留'
+  );
+});
+
+test('ASR：重复 model 字段 400，不触达上游', async () => {
+  const resource = addResource({
+    modelType: 'asr',
+    model: 'fun-asr',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+  const calls = stubFetch(() => {
+    throw new Error('重复 model 不应触达上游');
+  });
+  const boundary = '----subdeck-duplicate-model';
+  const rawBody = buildMultipartWithModelFields({
+    models: ['fun-asr', 'other-model'],
+    wav: buildSilentWav(1, 8000),
+    boundary,
+  });
+  assert.equal(multipartFieldValues(rawBody, boundary, 'model').length, 2);
+  await assert.rejects(
+    handleAudioTranscriptionRequest({
+      res: fakeRes(),
+      aggregate: aggregate([resource]),
+      rawBody,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+      clientHeaders: {},
+    }),
+    (err) => err instanceof HttpError && err.status === 400 && /model 字段重复/.test(err.message)
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退本地或标记未知', async () => {
+  const resource = addResource({
+    modelType: 'asr',
+    model: 'fun-asr',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+  const agg = aggregate([resource]);
+  const boundary = '----subdeck-forged-wav';
+
+  const forgedByteRate = buildSilentWav(2, 8000);
+  forgedByteRate.writeUInt32LE(1, 28); // byteRate=1，与 sampleRate/blockAlign 不一致
+  assert.equal(estimateWavSeconds(forgedByteRate), 0);
+
+  const forgedChannels = buildSilentWav(2, 8000);
+  forgedChannels.writeUInt16LE(0, 22); // channels=0
+  assert.equal(estimateWavSeconds(forgedChannels), 0);
+
+  const largeDataSize = buildSilentWav(2, 8000);
+  largeDataSize.writeUInt32LE(25 * 1024 * 1024, 40); // data 声明远大于实际字节
+  assert.equal(estimateWavSeconds(largeDataSize), 2, 'data 时长不能超过实际字节');
+
+  // 头部伪造 + 上游返回 1e300：不得计任何 audio_seconds，只记 requests 并标未知。
+  stubFetch(() =>
+    new Response(JSON.stringify({ text: 'ok', usage: { seconds: 1e300 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  const forgedUsage = [];
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartWithModelFields({
+      models: ['fun-asr'],
+      wav: forgedByteRate,
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => forgedUsage.push(value),
+  });
+  assert.equal(forgedUsage[0].detail.units.audio_seconds, undefined);
+  assert.equal(forgedUsage[0].detail.units.requests, 1);
+  assert.equal(forgedUsage[0].detail.usage_estimated, true);
+  assert.equal(forgedUsage[0].detail.cost_unknown, true);
+
+  // 合法 WAV 2 秒 + 上游 1e300：回退本地精确值 2 秒。
+  stubFetch(() =>
+    new Response(JSON.stringify({ text: 'ok', usage: { seconds: 1e300 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  const fallbackUsage = [];
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartWithModelFields({
+      models: ['fun-asr'],
+      wav: buildSilentWav(2, 8000),
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => fallbackUsage.push(value),
+  });
+  assert.equal(fallbackUsage[0].detail.units.audio_seconds, 2);
+  assert.equal(fallbackUsage[0].detail.usage_estimated, undefined);
+  assert.equal(fallbackUsage[0].detail.cost_unknown, undefined);
+
+  // 上游 1.5 秒在本地 2 秒的容差内，优先采用上游值。
+  stubFetch(() =>
+    new Response(JSON.stringify({ text: 'ok', usage: { seconds: 1.5 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  const trustedUsage = [];
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartWithModelFields({
+      models: ['fun-asr'],
+      wav: buildSilentWav(2, 8000),
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => trustedUsage.push(value),
+  });
+  assert.equal(trustedUsage[0].detail.units.audio_seconds, 1.5);
+});
+
+test('ASR 准入：并发与在途字节上限，release 可幂等释放', () => {
+  resetAiGatewayState();
+  assert.equal(MAX_ASR_CONCURRENT, 2);
+  assert.ok(MAX_ASR_INFLIGHT_BYTES >= MAX_ASR_BODY_BYTES * MAX_ASR_CONCURRENT);
+  const first = acquireAsrCapacity(MAX_ASR_BODY_BYTES);
+  const second = acquireAsrCapacity(MAX_ASR_BODY_BYTES);
+  assert.ok(first);
+  assert.ok(second);
+  assert.equal(acquireAsrCapacity(MAX_ASR_BODY_BYTES), null);
+  assert.deepEqual(asrCapacityState(), {
+    requests: 2,
+    bytes: MAX_ASR_BODY_BYTES * 2,
+  });
+
+  first();
+  first();
+  const third = acquireAsrCapacity(MAX_ASR_BODY_BYTES);
+  assert.ok(third, '释放后必须能重新准入');
+  second();
+  third();
+  assert.deepEqual(asrCapacityState(), { requests: 0, bytes: 0 });
+
+  // chunked（无 Content-Length）按最大请求体预留，仍有上界。
+  const chunked = acquireAsrCapacity(0);
+  assert.ok(chunked);
+  assert.deepEqual(asrCapacityState(), { requests: 1, bytes: MAX_ASR_BODY_BYTES });
+  chunked();
+  assert.deepEqual(asrCapacityState(), { requests: 0, bytes: 0 });
 });

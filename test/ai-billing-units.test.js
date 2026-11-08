@@ -692,3 +692,58 @@ test('版本快照包含单位字段，恢复写回单位/数量/单价；旧 ch
   assert.equal(restored.ai.pricing.unitPrice, 0.015);
   assert.equal(restored.ai.pricing.multiplier, 2);
 });
+
+test('per_unit 费用与计数拒绝 NaN/Infinity/负数/超上限，预算计数保持有限值', () => {
+  const pricingValue = { unitSize: 10_000, unitPrice: 0.015, multiplier: 1 };
+  assert.equal(perUnitModeCost(pricingValue, Number.NaN), null);
+  assert.equal(perUnitModeCost(pricingValue, Number.POSITIVE_INFINITY), null);
+  assert.equal(perUnitModeCost(pricingValue, -1), null);
+  assert.equal(
+    perUnitModeCost({ unitSize: 1, unitPrice: 1_000_000, multiplier: 100 }, 1_000_000_000),
+    null,
+    '超过单次可信费用上限必须降级为未知'
+  );
+
+  const tts = addModel({ pricing: pricing({ unitPrice: 0.015 }) });
+  for (const value of [Number.NaN, Number.POSITIVE_INFINITY, -5]) {
+    assert.deepEqual(
+      estimateRequestCost({
+        resource: tts,
+        usage: { units: { characters: value } },
+        createdAt: new Date(NOW).toISOString(),
+      }),
+      { cost: null, billable: true, costUnknown: true }
+    );
+  }
+
+  const capped = addModel({
+    pricing: pricing({ unitSize: 1, unitPrice: 1_000_000, multiplier: 100 }),
+  });
+  const cappedCost = estimateRequestCost({
+    resource: capped,
+    usage: { units: { characters: 1_000_000_000 } },
+    createdAt: new Date(NOW).toISOString(),
+  });
+  assert.equal(cappedCost.cost, null);
+  assert.equal(cappedCost.costUnknown, true);
+
+  recordAiUsage({
+    resource: tts,
+    usage: {
+      units: {
+        characters: Number.POSITIVE_INFINITY,
+        audio_seconds: -1,
+        images: Number.NaN,
+        video_seconds: Number.POSITIVE_INFINITY,
+      },
+    },
+    now: NOW,
+  });
+  const usage = getBudgetUsage('model', tts.id, 'day', NOW);
+  for (const key of ['characters', 'audioSeconds', 'images', 'videoSeconds', 'cost']) {
+    assert.ok(Number.isFinite(usage[key]), `${key} 必须是有限值`);
+    assert.equal(usage[key], 0, `${key} 的非法值必须归零`);
+  }
+  assert.equal(usage.requests, 1);
+  assert.equal(usage.costUnknown, 1);
+});

@@ -1215,18 +1215,29 @@ export function perRequestModeCost(pricing, billableRequests) {
 }
 
 /**
+ * 单次请求可信费用上限（元）。超过视为异常用量/坏配置，降级为未知费用，
+ * 避免把预算计数写坏或产生 Infinity。
+ */
+export const MAX_BILLING_COST = 1_000_000_000_000;
+
+/**
  * 按单位模式费用 =（实际单位用量 / 单位数量）× 单位单价 × 倍率。
  * 统一保留 6 位小数，避免浮点尾差进入预算与报表。
+ * 非 finite/负数用量或超上限费用返回 null，由调用方标记 costUnknown。
  */
 export function perUnitModeCost(pricing, units) {
+  const quantity = Number(units);
+  if (!Number.isFinite(quantity) || quantity < 0) return null;
   const unitSize = Number(pricing?.unitSize);
   const size = Number.isFinite(unitSize) && unitSize > 0 ? unitSize : 1;
-  const unitPrice = Math.max(0, Number(pricing?.unitPrice) || 0);
-  const quantity = Math.max(0, Number(units) || 0);
-  const multiplier =
+  const rawPrice = Number(pricing?.unitPrice);
+  const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+  const rawMultiplier =
     pricing?.multiplier === undefined || pricing?.multiplier === null
       ? 1
-      : Number(pricing.multiplier) || 0;
-  const cost = ((quantity / size) * unitPrice * multiplier);
+      : Number(pricing.multiplier);
+  const multiplier = Number.isFinite(rawMultiplier) && rawMultiplier >= 0 ? rawMultiplier : 0;
+  const cost = (quantity / size) * unitPrice * multiplier;
+  if (!Number.isFinite(cost) || cost < 0 || cost > MAX_BILLING_COST) return null;
   return Math.round(cost * 1_000_000) / 1_000_000;
 }

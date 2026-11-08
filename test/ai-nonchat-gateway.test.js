@@ -39,7 +39,14 @@ test.beforeEach(() => {
 });
 
 let counter = 0;
-function addResource({ modelType, model, endpoints, key = 'test-upstream-key', auth = 'auto' }) {
+function addResource({
+  modelType,
+  model,
+  endpoints,
+  key = 'test-upstream-key',
+  auth = 'auto',
+  typeConfig = {},
+}) {
   counter += 1;
   return insertResource({
     slug: `nonchat-${counter}`,
@@ -62,7 +69,7 @@ function addResource({ modelType, model, endpoints, key = 'test-upstream-key', a
       auth: auth === 'none' ? 'none' : 'auto',
       allowPrivate: false,
       capabilities: ['text'],
-      typeConfig: {},
+      typeConfig,
       limits: {},
     },
   });
@@ -428,4 +435,106 @@ test('视频签名 ID：可解码、篡改与跨聚合/停用/旧前缀均无效
 
   db.prepare('UPDATE resources SET enabled = 0 WHERE id = ?').run(video.id);
   assert.equal(verifyVideoId(token, agg), null);
+});
+
+test('image：n 非法/超硬上限 400 且不触达上游；响应张数超上限按 10 计并标估算', async () => {
+  const resource = addResource({
+    modelType: 'image',
+    model: 'flux',
+    endpoints: [{ type: 'image-generation', path: '/v1/images/generations', method: 'POST' }],
+  });
+  const agg = aggregate([resource]);
+  const badCalls = stubFetch(() => {
+    throw new Error('非法 n 不应触达上游');
+  });
+  for (const n of [0, -1, 1.5, 11, 1e300, Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(
+      handleImageGenerationRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        body: { model: 'flux', prompt: '猫', n },
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === 400
+    );
+  }
+  assert.equal(badCalls.length, 0);
+
+  // 响应 data 数组超过硬上限：只按 10 张计费并标记估算。
+  stubFetch(() =>
+    jsonResponse({
+      created: 1,
+      data: Array.from({ length: 20 }, (_, index) => ({ url: `https://img/${index}` })),
+    })
+  );
+  const usage = [];
+  await handleImageGenerationRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    body: { model: 'flux', prompt: '猫', n: 1 },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(usage[0].detail.units.images, 10);
+  assert.equal(usage[0].detail.usage_estimated, true);
+});
+
+test('image：类型配置 maxImages 是单次请求上限，超过 400 且不触达上游', async () => {
+  const resource = addResource({
+    modelType: 'image',
+    model: 'flux',
+    endpoints: [{ type: 'image-generation', path: '/v1/images/generations', method: 'POST' }],
+    typeConfig: { maxImages: 2 },
+  });
+  const calls = stubFetch(() => {
+    throw new Error('超过 maxImages 不应触达上游');
+  });
+  await assert.rejects(
+    handleImageGenerationRequest({
+      res: fakeRes(),
+      aggregate: aggregate([resource]),
+      body: { model: 'flux', prompt: '猫', n: 3 },
+      clientHeaders: {},
+    }),
+    (err) => err instanceof HttpError && err.status === 400 && /最多生成 2 张/.test(err.message)
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('embedding/rerank：上游无 usage 时标记 estimated_requests', async () => {
+  const embedding = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  stubFetch(() =>
+    jsonResponse({ object: 'list', data: [{ object: 'embedding', index: 0, embedding: [0.1] }] })
+  );
+  const embeddingUsage = [];
+  await handleEmbeddingsRequest({
+    res: fakeRes(),
+    aggregate: aggregate([embedding], { strategy: 'first' }),
+    body: { model: 'bge-m3', input: '你好' },
+    clientHeaders: {},
+    onUsage: (value) => embeddingUsage.push(value),
+  });
+  assert.equal(embeddingUsage[0].detail.units.requests, 1);
+  assert.equal(embeddingUsage[0].detail.usage_estimated, true);
+
+  const rerank = addResource({
+    modelType: 'rerank',
+    model: 'bge-reranker-v2-m3',
+    endpoints: [{ type: 'jina-rerank', path: '/v1/rerank', method: 'POST' }],
+  });
+  stubFetch(() => jsonResponse({ results: [{ index: 0, relevance_score: 0.9 }] }));
+  const rerankUsage = [];
+  await handleRerankRequest({
+    res: fakeRes(),
+    aggregate: aggregate([rerank], { strategy: 'first' }),
+    body: { model: 'bge-reranker-v2-m3', query: '甲', documents: ['甲'] },
+    clientHeaders: {},
+    onUsage: (value) => rerankUsage.push(value),
+  });
+  assert.equal(rerankUsage[0].detail.units.requests, 1);
+  assert.equal(rerankUsage[0].detail.usage_estimated, true);
 });

@@ -81,6 +81,19 @@ const VIDEO_QUERY_TIMEOUT_MS = 120_000;
 export const MAX_VIDEO_CONTENT_BYTES = 512 * 1024 * 1024;
 /** ASR multipart 请求体上限（25MB）。 */
 export const MAX_ASR_BODY_BYTES = 25 * 1024 * 1024;
+/**
+ * ASR 准入：全局并发与在途缓冲上限。
+ * 单请求最多 25MB，读取期间还会产生一次 Buffer.concat 拷贝；没有准入时
+ * 持有网关 accessToken 的客户端可以并发大量上传把进程打到 OOM。
+ */
+export const MAX_ASR_CONCURRENT = 2;
+export const MAX_ASR_INFLIGHT_BYTES = 64 * 1024 * 1024;
+/** 单个音频可信时长上限（6 小时）；超过按未知处理，避免伪造头部放大计费。 */
+export const MAX_AUDIO_SECONDS = 6 * 60 * 60;
+/** 图像单次张数硬上限，与 typeConfig.maxImages 的校验范围一致。 */
+export const MAX_IMAGE_COUNT = 10;
+/** 视频单次时长硬上限（秒）；资源配置 durations 时取更小的配置上限。 */
+export const MAX_VIDEO_SECONDS = 3600;
 const VIDEO_ID_PREFIX = 'sdv1';
 const VIDEO_ID_SIGNING_LABEL = 'subdeck:video-id:v1';
 const VIDEO_ID_SIGNATURE_BYTES = 16;
@@ -89,6 +102,54 @@ const VIDEO_ID_MAX_UPSTREAM_LENGTH = 512;
 
 const cooldowns = new Map();
 const countTokensUnsupportedUntil = new Map();
+let asrInflightRequests = 0;
+let asrInflightBytes = 0;
+
+/**
+ * ASR 准入：成功返回 release 函数，容量不足返回 null。
+ * 未带 Content-Length 的 chunked 上传按最大请求体预留，保证最坏情况也有上界。
+ */
+export function acquireAsrCapacity(declaredBytes = 0) {
+  const declared = Number(declaredBytes);
+  const reservation = Number.isFinite(declared) && declared > 0
+    ? Math.min(Math.ceil(declared), MAX_ASR_BODY_BYTES)
+    : MAX_ASR_BODY_BYTES;
+  if (
+    asrInflightRequests >= MAX_ASR_CONCURRENT ||
+    asrInflightBytes + reservation > MAX_ASR_INFLIGHT_BYTES
+  ) {
+    return null;
+  }
+  asrInflightRequests += 1;
+  asrInflightBytes += reservation;
+  let released = false;
+  return function releaseAsrCapacity() {
+    if (released) return;
+    released = true;
+    asrInflightRequests = Math.max(0, asrInflightRequests - 1);
+    asrInflightBytes = Math.max(0, asrInflightBytes - reservation);
+  };
+}
+
+/** 只读快照，供测试与排障使用。 */
+export function asrCapacityState() {
+  return { requests: asrInflightRequests, bytes: asrInflightBytes };
+}
+
+/**
+ * 非对话聚合预算前置检查：ASR 需要在读取 25MB body 之前就拒绝。
+ * 与 requestNonChatWithFailover 的聚合预算语义完全一致。
+ */
+export function assertNonChatAggregateBudget(aggregate) {
+  const block = checkBudgetScope({
+    scopeType: 'aggregate',
+    scopeId: aggregate?.id || 0,
+    name: aggregate?.name || '',
+    budget: aggregate?.config?.budget,
+    tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
+  });
+  if (block) throw budgetHttpError(block);
+}
 
 const DEFAULT_MODEL_WEIGHT = 10;
 const MIN_MODEL_WEIGHT = 1;
@@ -456,6 +517,8 @@ export function resetAiGatewayState() {
   cooldowns.clear();
   countTokensUnsupportedUntil.clear();
   randomSource = Math.random;
+  asrInflightRequests = 0;
+  asrInflightBytes = 0;
 }
 
 /*
@@ -1681,12 +1744,14 @@ export async function requestNonChatWithFailover(aggregate, {
   entryLabel,
   body = null,
   rawBody = null,
+  prepareRawBody = null,
   contentType = '',
   method = 'POST',
   endpointPath = '',
   signal,
   clientHeaders = {},
   timeoutMs,
+  maxResponseBytes = MAX_UPSTREAM_BYTES,
   onUpstream,
   validateResource,
   fixedResource = null,
@@ -1694,14 +1759,7 @@ export async function requestNonChatWithFailover(aggregate, {
 } = {}) {
   let budgetBlock = null;
   if (checkBudget) {
-    const aggregateBlock = checkBudgetScope({
-      scopeType: 'aggregate',
-      scopeId: aggregate?.id || 0,
-      name: aggregate?.name || '',
-      budget: aggregate?.config?.budget,
-      tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
-    });
-    if (aggregateBlock) throw budgetHttpError(aggregateBlock);
+    assertNonChatAggregateBudget(aggregate);
   }
 
   let list = fixedResource
@@ -1750,26 +1808,35 @@ export async function requestNonChatWithFailover(aggregate, {
       continue;
     }
 
+    /*
+     * 原始字节入口（ASR multipart）按选中资源准备请求体：
+     * first/weighted 下客户端 model 可能只是任意字符串，不能原样透传给上游；
+     * JSON 入口则统一覆盖 model 为所选资源的 ai.model。
+     */
+    const resolvedRawBody = typeof prepareRawBody === 'function'
+      ? prepareRawBody(resource)
+      : rawBody;
+    const upstreamBody = resolvedRawBody != null
+      ? resolvedRawBody
+      : body && typeof body === 'object'
+        ? JSON.stringify({ ...body, model: ai.model })
+        : body;
+
     let modelFailed = false;
     let stopAll = false;
     for (const keyEntry of keyInfo.keyEntries) {
       const apiKey = keyEntry.key;
-      const upstreamBody = rawBody != null
-        ? rawBody
-        : body && typeof body === 'object'
-          ? JSON.stringify({ ...body, model: ai.model })
-          : body;
       attemptedUpstream = true;
       try {
         const response = await fetchAiUpstreamRaw({
           ai,
           apiKey,
           body: upstreamBody,
-          contentType: rawBody != null ? contentType : 'application/json',
+          contentType: resolvedRawBody != null ? contentType : 'application/json',
           clientHeaders,
           signal,
           timeoutMs: timeoutMs || UPSTREAM_TIMEOUT_MS,
-          maxResponseBytes: MAX_UPSTREAM_BYTES,
+          maxResponseBytes,
           endpointPath: endpointPath || endpoint.path,
           method: method || endpoint.method || 'POST',
         });
@@ -3454,10 +3521,10 @@ function reportNonChatUsage({
 }) {
   if (typeof onUsage !== 'function') return;
   const upstreamUsage = payload?.usage;
-  const inputTokens = Math.max(
-    0,
-    Number(upstreamUsage?.prompt_tokens ?? upstreamUsage?.input_tokens) || 0
-  );
+  const rawInputTokens = Number(upstreamUsage?.prompt_tokens ?? upstreamUsage?.input_tokens);
+  const inputTokens = Number.isFinite(rawInputTokens) && rawInputTokens > 0
+    ? Math.floor(rawInputTokens)
+    : 0;
   const unitDetail = {
     ...(units && typeof units === 'object' ? units : {}),
     requests: 1,
@@ -3567,6 +3634,7 @@ export async function handleEmbeddingsRequest({
     model: body?.model,
     payload,
     units: promptTokens > 0 ? { tokens: promptTokens } : null,
+    estimated: promptTokens <= 0,
     costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
@@ -3602,6 +3670,7 @@ export async function handleRerankRequest({
     model: body?.model,
     payload,
     units: promptTokens > 0 ? { tokens: promptTokens } : null,
+    estimated: promptTokens <= 0,
     costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
@@ -3720,6 +3789,80 @@ export function extractMultipartFields(buffer, boundary, names = ['model']) {
 }
 
 /**
+ * 取 multipart 文本字段的字节范围；文件部分不匹配（带 filename）。
+ * 只用于定位 model 字段，便于原位改写，其余字节保持完全不变。
+ */
+function multipartTextFieldRanges(buffer, boundary, name) {
+  const ranges = [];
+  if (!Buffer.isBuffer(buffer) || !boundary || !name) return ranges;
+  const delimiter = Buffer.from(`--${boundary}`);
+  let index = buffer.indexOf(delimiter);
+  while (index >= 0) {
+    const after = index + delimiter.length;
+    if (buffer[after] === 45 && buffer[after + 1] === 45) break;
+    let partStart = after;
+    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
+    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
+    if (headerEnd < 0) break;
+    const next = buffer.indexOf(delimiter, headerEnd + 4);
+    if (next < 0) break;
+    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
+    const nameMatch = /name="([^"]+)"/i.exec(headers);
+    const hasFilename = /filename="([^"]*)"/i.test(headers);
+    const valueStart = headerEnd + 4;
+    const valueEnd = next >= 2 ? next - 2 : next;
+    if (nameMatch && !hasFilename && nameMatch[1] === name && valueEnd >= valueStart) {
+      ranges.push({ valueStart, valueEnd });
+    }
+    index = next;
+  }
+  return ranges;
+}
+
+/**
+ * 返回同名文本字段的全部值（含重复项）。路由前用它拒绝重复 model，
+ * 避免“网关取一个、上游取另一个”的解析歧义。
+ */
+export function multipartFieldValues(buffer, boundary, name = 'model') {
+  return multipartTextFieldRanges(buffer, boundary, name).map(({ valueStart, valueEnd }) =>
+    buffer.toString('utf8', valueStart, Math.min(valueEnd, valueStart + 8192))
+  );
+}
+
+/**
+ * 原位改写 multipart 文本字段：只替换该字段的值，boundary、文件字节和
+ * 其他字段保持原样。重复字段不做改写，由调用方拒绝。
+ */
+export function rewriteMultipartField(buffer, boundary, name, value) {
+  const ranges = multipartTextFieldRanges(buffer, boundary, name);
+  if (!ranges.length) return { body: buffer, changed: false, duplicates: 0 };
+  if (ranges.length > 1) {
+    return { body: buffer, changed: false, duplicates: ranges.length };
+  }
+  const text = String(value ?? '');
+  if (!text || /[\u0000-\u001f\u007f]/.test(text)) {
+    return { body: buffer, changed: false, duplicates: 1 };
+  }
+  const [{ valueStart, valueEnd }] = ranges;
+  const replacement = Buffer.from(text, 'utf8');
+  if (
+    replacement.length === valueEnd - valueStart &&
+    buffer.compare(replacement, 0, replacement.length, valueStart, valueEnd) === 0
+  ) {
+    return { body: buffer, changed: false, duplicates: 1 };
+  }
+  return {
+    body: Buffer.concat([
+      buffer.subarray(0, valueStart),
+      replacement,
+      buffer.subarray(valueEnd),
+    ]),
+    changed: true,
+    duplicates: 1,
+  };
+}
+
+/**
  * 取 multipart 中第一个文件部分的字节视图，仅用于本地读取媒体头（如 WAV 时长）。
  * 不复制、不落盘、不记录；调用方不得把返回值写入日志或数据库。
  */
@@ -3748,28 +3891,52 @@ export function extractMultipartFileBuffer(buffer, boundary) {
   return null;
 }
 
-/** 读取 WAV 头得到精确时长；非法或不支持的 WAV 返回 0。 */
+/** 读取 WAV 头得到精确时长；非法、头字段不自洽或超出可信范围返回 0。 */
 export function estimateWavSeconds(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 44) return 0;
   if (buffer.toString('ascii', 0, 4) !== 'RIFF') return 0;
   if (buffer.toString('ascii', 8, 12) !== 'WAVE') return 0;
   let offset = 12;
-  let byteRate = 0;
+  let fmt = null;
   let dataSize = 0;
   while (offset + 8 <= buffer.length) {
     const id = buffer.toString('ascii', offset, offset + 4);
     const size = buffer.readUInt32LE(offset + 4);
     const body = offset + 8;
     if (id === 'fmt ' && size >= 16 && body + 16 <= buffer.length) {
-      byteRate = buffer.readUInt32LE(body + 8);
+      fmt = {
+        audioFormat: buffer.readUInt16LE(body),
+        channels: buffer.readUInt16LE(body + 2),
+        sampleRate: buffer.readUInt32LE(body + 4),
+        byteRate: buffer.readUInt32LE(body + 8),
+        blockAlign: buffer.readUInt16LE(body + 12),
+        bitsPerSample: buffer.readUInt16LE(body + 14),
+      };
     } else if (id === 'data') {
       dataSize = Math.min(size, Math.max(0, buffer.length - body));
     }
     offset = body + size + (size % 2);
     if (size <= 0) break;
   }
-  if (!byteRate || !dataSize) return 0;
-  return dataSize / byteRate;
+  if (!fmt || !dataSize) return 0;
+  /*
+   * 只信任自洽的 PCM/A-law/µ-law/IEEE float 头：
+   * byteRate 必须等于 sampleRate × blockAlign，blockAlign 必须等于
+   * channels × bitsPerSample / 8。否则客户端可以伪造 byteRate=1
+   * 把 25MB 音频算成数千万秒，直接放大费用并锁死预算。
+   */
+  const { audioFormat, channels, sampleRate, byteRate, blockAlign, bitsPerSample } = fmt;
+  const pcmLike = [1, 3, 6, 7, 0xfffe].includes(audioFormat);
+  if (!pcmLike) return 0;
+  if (!Number.isInteger(channels) || channels < 1 || channels > 8) return 0;
+  if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000) return 0;
+  if (!Number.isInteger(bitsPerSample) || bitsPerSample < 8 || bitsPerSample > 64) return 0;
+  const expectedBlockAlign = Math.ceil((channels * bitsPerSample) / 8);
+  if (blockAlign !== expectedBlockAlign) return 0;
+  if (byteRate !== sampleRate * blockAlign) return 0;
+  const seconds = dataSize / byteRate;
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_AUDIO_SECONDS) return 0;
+  return seconds;
 }
 
 /*
@@ -3827,9 +3994,27 @@ export function estimateMp3Seconds(buffer) {
     ) {
       return 0;
     }
-    return ((buffer.length - offset) * 8) / bitrate;
+    const seconds = ((buffer.length - offset) * 8) / bitrate;
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_AUDIO_SECONDS) return 0;
+    return seconds;
   }
   return 0;
+}
+
+/** 上游 usage 秒数只接受 finite、正数、可信上限内的值。 */
+function trustedAudioSeconds(value) {
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_AUDIO_SECONDS ? seconds : 0;
+}
+
+/** 只读取上传文件自己的媒体头估算时长；WAV 精确，MP3 为 CBR 估算。 */
+function estimateUploadedAudio(rawBody, boundary) {
+  const audioFile = extractMultipartFileBuffer(rawBody, boundary);
+  const wavSeconds = estimateWavSeconds(audioFile);
+  if (wavSeconds > 0) return { seconds: wavSeconds, exact: true };
+  const mp3Seconds = estimateMp3Seconds(audioFile);
+  if (mp3Seconds > 0) return { seconds: mp3Seconds, exact: false };
+  return { seconds: 0, exact: false };
 }
 
 export async function handleAudioTranscriptionRequest({
@@ -3846,54 +4031,79 @@ export async function handleAudioTranscriptionRequest({
   if (!/^multipart\/form-data/i.test(String(contentType || '')) || !boundary) {
     throw new HttpError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
   }
-  const fields = extractMultipartFields(rawBody, boundary, ['model']);
+  const modelFields = multipartFieldValues(rawBody, boundary, 'model');
+  if (modelFields.length > 1) {
+    throw new HttpError(400, 'multipart 中 model 字段重复，无法确定路由模型');
+  }
+  const clientModel = modelFields.length ? modelFields[0].trim() : '';
   const { response, resource } = await requestNonChatWithFailover(aggregate, {
-    model: fields.model,
+    model: clientModel,
     modelTypes: NONCHAT_ENTRIES.asr.modelTypes,
     endpointType: NONCHAT_ENTRIES.asr.endpointType,
     entryLabel: NONCHAT_ENTRIES.asr.label,
     rawBody,
     contentType,
+    /*
+     * first/weighted 路由不校验客户端 model；必须把 multipart 里的 model
+     * 原位改写为选中资源的上游模型，否则客户端可以指定任意（更贵的）模型，
+     * 而计费仍按被选中资源的单价。文件字节、boundary 与其他字段保持不变。
+     */
+    prepareRawBody: (resolved) => {
+      const upstreamModel = String(resolved?.ai?.model || '').trim();
+      if (!upstreamModel) return rawBody;
+      const rewritten = rewriteMultipartField(rawBody, boundary, 'model', upstreamModel);
+      return rewritten.duplicates > 1 ? rawBody : rewritten.body;
+    },
     timeoutMs: NONCHAT_TIMEOUTS.asr,
     signal,
     clientHeaders,
     onUpstream,
   });
   const { text, payload } = await readJsonUpstream(response);
-  const usageSeconds = Number(
+  const upstreamSeconds = trustedAudioSeconds(
     payload?.usage?.seconds ?? payload?.usage?.duration
   );
-  let audioSeconds = Number.isFinite(usageSeconds) && usageSeconds > 0
-    ? usageSeconds
-    : 0;
+  const local = estimateUploadedAudio(rawBody, boundary);
+  let audioSeconds = 0;
   let estimated = false;
-  if (!audioSeconds) {
-    // 只读取上传文件自己的媒体头；multipart 外壳不能直接当音频解析。
-    const audioFile = extractMultipartFileBuffer(rawBody, boundary);
-    const wavSeconds = estimateWavSeconds(audioFile);
-    if (wavSeconds > 0) {
-      audioSeconds = wavSeconds;
-    } else {
-      const mp3Seconds = estimateMp3Seconds(audioFile);
-      if (mp3Seconds > 0) {
-        audioSeconds = mp3Seconds;
-        estimated = true;
-      } else {
-        estimated = true;
-      }
-    }
+  if (upstreamSeconds > 0 && (!local.seconds || upstreamSeconds <= local.seconds + 5)) {
+    audioSeconds = upstreamSeconds;
+  } else if (local.seconds > 0) {
+    // 上游缺失/不可信时用本地媒体头；WAV 头自洽即为精确值。
+    audioSeconds = local.seconds;
+    estimated = !local.exact;
+  } else {
+    estimated = true;
   }
   reportNonChatUsage({
     onUsage,
     requestType: 'audio_transcription',
     resource,
-    model: fields.model,
+    model: clientModel || resource?.ai?.model,
     payload,
     units: audioSeconds > 0 ? { audio_seconds: audioSeconds } : null,
     estimated,
     costUnknown: nonChatCostUnknown(resource, 'audio_seconds', audioSeconds),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
+}
+
+/** 客户端 n 只接受 1–10 的整数；缺失返回 0，非法直接 400，避免上游被放大调用。 */
+function normalizeRequestedImageCount(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_IMAGE_COUNT) {
+    throw new HttpError(400, `n 必须是 1–${MAX_IMAGE_COUNT} 之间的整数`);
+  }
+  return count;
+}
+
+/** 资源配置的 maxImages 优先，未配置或越界时用硬上限 10。 */
+function resourceMaxImages(resource) {
+  const configured = Number(resource?.ai?.typeConfig?.maxImages);
+  return Number.isInteger(configured) && configured >= 1 && configured <= MAX_IMAGE_COUNT
+    ? configured
+    : MAX_IMAGE_COUNT;
 }
 
 export async function handleImageGenerationRequest({
@@ -3905,6 +4115,7 @@ export async function handleImageGenerationRequest({
   onUpstream,
   onUsage,
 }) {
+  const requestedCount = normalizeRequestedImageCount(body?.n);
   const { response, resource } = await requestNonChatWithFailover(aggregate, {
     model: body?.model,
     modelTypes: NONCHAT_ENTRIES.image.modelTypes,
@@ -3916,12 +4127,20 @@ export async function handleImageGenerationRequest({
     signal,
     clientHeaders,
     onUpstream,
+    validateResource: (resolved) => {
+      const maxImages = resourceMaxImages(resolved);
+      if (requestedCount > maxImages) {
+        throw new HttpError(400, `该图像模型单次最多生成 ${maxImages} 张`);
+      }
+    },
   });
   const { text, payload } = await readJsonUpstream(response);
+  const maxImages = resourceMaxImages(resource);
   const responseCount = Array.isArray(payload?.data) ? payload.data.length : null;
-  const requested = Number(body?.n);
-  const requestedCount = Number.isInteger(requested) && requested > 0 ? requested : 0;
-  const images = responseCount != null ? responseCount : requestedCount;
+  // 上游返回的张数也必须有上界；异常大数组只按可信上限计费并标记估算。
+  const images = responseCount != null
+    ? Math.min(responseCount, maxImages)
+    : requestedCount;
   reportNonChatUsage({
     onUsage,
     requestType: 'images',
@@ -3929,7 +4148,7 @@ export async function handleImageGenerationRequest({
     model: body?.model,
     payload,
     units: { images },
-    estimated: responseCount == null && images > 0,
+    estimated: responseCount == null || responseCount > maxImages,
     costUnknown: nonChatCostUnknown(resource, 'images', images),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
@@ -4069,31 +4288,86 @@ function videoEndpointPath(endpoint, upstreamId, content = false) {
   return `${base}/${encodeURIComponent(String(upstreamId))}${content ? '/content' : ''}`;
 }
 
-function rewriteVideoPayload(payload, slug, signedId) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
-  const out = { ...payload };
-  const contentUrl = `/cc/${slug}/v1/videos/${signedId}/content`;
-  out.id = signedId;
-  for (const key of ['url', 'content_url', 'video_url']) {
-    if (typeof out[key] === 'string') out[key] = contentUrl;
+const VIDEO_URL_KEYS = new Set(['url', 'content_url', 'video_url']);
+
+/**
+ * 递归改写视频响应里的 URL 字段（最多 4 层），覆盖 data[]/result 等嵌套结构；
+ * 只改写上述固定键名，避免把供应商的其他绝对 URL 误改。
+ */
+function rewriteVideoUrls(value, contentUrl, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 4) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => rewriteVideoUrls(item, contentUrl, depth + 1));
+  }
+  const out = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (VIDEO_URL_KEYS.has(key) && typeof child === 'string') {
+      out[key] = contentUrl;
+      continue;
+    }
+    out[key] = rewriteVideoUrls(child, contentUrl, depth + 1);
   }
   return out;
 }
 
-function videoSecondsFrom(payload, body) {
-  const candidates = [
+function rewriteVideoPayload(payload, slug, signedId) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const contentUrl = `/cc/${slug}/v1/videos/${signedId}/content`;
+  const out = rewriteVideoUrls(payload, contentUrl);
+  out.id = signedId;
+  return out;
+}
+
+/** 客户端请求时长只接受 finite、正数、硬上限内；缺失返回 0。 */
+function validateRequestedVideoSeconds(body) {
+  const candidates = [body?.seconds, body?.duration];
+  let requested = 0;
+  for (const value of candidates) {
+    if (value === undefined || value === null || value === '') continue;
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_VIDEO_SECONDS) {
+      throw new HttpError(400, `视频时长必须是 0–${MAX_VIDEO_SECONDS} 秒之间的数字`);
+    }
+    if (!requested) requested = seconds;
+  }
+  return requested;
+}
+
+/** 资源配置 durations 的合法最大值；未配置时用硬上限。 */
+function videoMaxSeconds(resource) {
+  const durations = resource?.ai?.typeConfig?.durations;
+  if (Array.isArray(durations)) {
+    const values = durations
+      .map((item) => Number(item))
+      .filter((item) => Number.isFinite(item) && item > 0 && item <= MAX_VIDEO_SECONDS);
+    if (values.length) return Math.max(...values);
+  }
+  return MAX_VIDEO_SECONDS;
+}
+
+/**
+ * 视频秒数：上游返回的 finite 值优先（仍受硬上限约束）；上游缺失或不可信时
+ * 才回退到已通过上限校验的客户端请求值，并标记 estimated。
+ */
+function resolveVideoSeconds(payload, body) {
+  for (const value of [
     payload?.seconds,
     payload?.duration,
     payload?.duration_seconds,
     payload?.data?.seconds,
-    body?.seconds,
-    body?.duration,
-  ];
-  for (const value of candidates) {
+  ]) {
     const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+    if (Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_VIDEO_SECONDS) {
+      return { seconds, estimated: false };
+    }
   }
-  return 0;
+  for (const value of [body?.seconds, body?.duration]) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_VIDEO_SECONDS) {
+      return { seconds, estimated: true };
+    }
+  }
+  return { seconds: 0, estimated: true };
 }
 
 export async function handleVideoCreateRequest({
@@ -4105,6 +4379,7 @@ export async function handleVideoCreateRequest({
   onUpstream,
   onUsage,
 }) {
+  const requestedSeconds = validateRequestedVideoSeconds(body);
   const { response, resource } = await requestNonChatWithFailover(aggregate, {
     model: body?.model,
     modelTypes: NONCHAT_ENTRIES.video.modelTypes,
@@ -4116,6 +4391,12 @@ export async function handleVideoCreateRequest({
     signal,
     clientHeaders,
     onUpstream,
+    validateResource: (resolved) => {
+      const maxSeconds = videoMaxSeconds(resolved);
+      if (requestedSeconds > maxSeconds) {
+        throw new HttpError(400, `该视频模型单次时长最多 ${maxSeconds} 秒`);
+      }
+    },
   });
   const { text, payload } = await readJsonUpstream(response);
   let output = text;
@@ -4124,7 +4405,7 @@ export async function handleVideoCreateRequest({
     const signedId = signVideoId(resource.id, upstreamId);
     output = JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId));
   }
-  const seconds = videoSecondsFrom(payload, body);
+  const { seconds, estimated } = resolveVideoSeconds(payload, body);
   reportNonChatUsage({
     onUsage,
     requestType: 'videos_create',
@@ -4132,7 +4413,7 @@ export async function handleVideoCreateRequest({
     model: body?.model,
     payload,
     units: seconds > 0 ? { video_seconds: seconds } : null,
-    estimated: seconds <= 0,
+    estimated,
     costUnknown: nonChatCostUnknown(resource, 'video_seconds', seconds),
   });
   sendJsonText(res, response.status, output, 'application/json; charset=utf-8');
@@ -4190,6 +4471,8 @@ export async function handleVideoContentRequest({
     endpointPath: videoEndpointPath(endpoint, upstreamId, true),
     fixedResource: resource,
     checkBudget: false,
+    // 视频内容单独放开到 512MB；JSON 入口仍保持 32MB 默认上限。
+    maxResponseBytes: MAX_VIDEO_CONTENT_BYTES,
     timeoutMs: VIDEO_QUERY_TIMEOUT_MS,
     signal,
     clientHeaders,

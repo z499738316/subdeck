@@ -38,7 +38,7 @@ test.beforeEach(() => {
 });
 
 let counter = 0;
-function addVideoResource() {
+function addVideoResource(typeConfig = {}) {
   counter += 1;
   return insertResource({
     slug: `video-${counter}`,
@@ -61,7 +61,7 @@ function addVideoResource() {
       auth: 'auto',
       allowPrivate: false,
       capabilities: ['text', 'video_out'],
-      typeConfig: {},
+      typeConfig,
       limits: {},
     },
   });
@@ -294,4 +294,173 @@ test('视频上游过期：上游 404 返回 404；内容 512MB 上限在流式�
     handleVideoContentRequest({ res: fakeRes(), aggregate: agg, token, clientHeaders: {} }),
     (err) => err instanceof AiUpstreamError && err.status === 502
   );
+});
+
+function countingRes() {
+  return {
+    status: 0,
+    headers: null,
+    total: 0,
+    writableEnded: false,
+    writeHead(status, headers) {
+      this.status = status;
+      this.headers = headers;
+    },
+    write(chunk) {
+      this.total += chunk.length;
+      return true;
+    },
+    end() {
+      this.ended = true;
+    },
+    on() {},
+    once() {},
+    destroy() {
+      this.destroyed = true;
+    },
+  };
+}
+
+function byteStream(totalBytes, chunkSize = 4 * 1024 * 1024) {
+  let sent = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (sent >= totalBytes) {
+        controller.close();
+        return;
+      }
+      const size = Math.min(chunkSize, totalBytes - sent);
+      controller.enqueue(new Uint8Array(size));
+      sent += size;
+    },
+  });
+}
+
+test('视频内容：32MB–512MB 可达，100MB 声明长度流式转发且只受 512MB 限制', async () => {
+  const resource = addVideoResource();
+  const agg = aggregate([resource], 'video-large-content');
+  const token = signVideoId(resource.id, 'upstream-video-large');
+  const totalBytes = 100 * 1024 * 1024;
+  const calls = stubFetch(
+    () =>
+      new Response(byteStream(totalBytes), {
+        status: 200,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(totalBytes),
+        },
+      })
+  );
+  const res = countingRes();
+  await handleVideoContentRequest({ res, aggregate: agg, token, clientHeaders: {} });
+  assert.equal(calls.length, 1);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers['content-length'], String(totalBytes));
+  assert.equal(res.total, totalBytes);
+  assert.equal(res.ended, true);
+});
+
+test('视频创建：客户端 seconds 必须是有限正数，且不超过类型配置/硬上限', async () => {
+  const resource = addVideoResource();
+  const agg = aggregate([resource], 'video-seconds-bound');
+  const calls = stubFetch(() => {
+    throw new Error('非法 seconds 不应触达上游');
+  });
+  for (const seconds of [Infinity, -1, 0, 3601, 1e300, Number.NaN]) {
+    await assert.rejects(
+      handleVideoCreateRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        body: { model: 'sora', prompt: '海边', seconds },
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === 400
+    );
+  }
+  assert.equal(calls.length, 0);
+
+  const limited = addVideoResource({ durations: [5, 10] });
+  const limitedCalls = stubFetch(() => {
+    throw new Error('超过类型配置时长不应触达上游');
+  });
+  await assert.rejects(
+    handleVideoCreateRequest({
+      res: fakeRes(),
+      aggregate: aggregate([limited], 'video-seconds-config'),
+      body: { model: 'sora', prompt: '海边', seconds: 11 },
+      clientHeaders: {},
+    }),
+    (err) => err instanceof HttpError && err.status === 400 && /最多 10 秒/.test(err.message)
+  );
+  assert.equal(limitedCalls.length, 0);
+
+  // 上游无时长时回退客户端请求值，并标记 estimated；上游超范围时同样回退。
+  stubFetch(() =>
+    jsonResponse({ id: 'upstream-seconds-1', status: 'queued' })
+  );
+  const fallbackUsage = [];
+  await handleVideoCreateRequest({
+    res: fakeRes(),
+    aggregate: aggregate([limited], 'video-seconds-fallback'),
+    body: { model: 'sora', prompt: '海边', seconds: 7 },
+    clientHeaders: {},
+    onUsage: (value) => fallbackUsage.push(value),
+  });
+  assert.equal(fallbackUsage[0].detail.units.video_seconds, 7);
+  assert.equal(fallbackUsage[0].detail.usage_estimated, true);
+
+  stubFetch(() =>
+    jsonResponse({ id: 'upstream-seconds-2', status: 'queued', seconds: 1e300 })
+  );
+  const overflowUsage = [];
+  await handleVideoCreateRequest({
+    res: fakeRes(),
+    aggregate: aggregate([limited], 'video-seconds-overflow'),
+    body: { model: 'sora', prompt: '海边', seconds: 7 },
+    clientHeaders: {},
+    onUsage: (value) => overflowUsage.push(value),
+  });
+  assert.equal(overflowUsage[0].detail.units.video_seconds, 7);
+  assert.equal(overflowUsage[0].detail.usage_estimated, true);
+
+  stubFetch(() => jsonResponse({ id: 'upstream-seconds-3', status: 'queued', seconds: 5 }));
+  const upstreamUsage = [];
+  await handleVideoCreateRequest({
+    res: fakeRes(),
+    aggregate: aggregate([limited], 'video-seconds-upstream'),
+    body: { model: 'sora', prompt: '海边', seconds: 7 },
+    clientHeaders: {},
+    onUsage: (value) => upstreamUsage.push(value),
+  });
+  assert.equal(upstreamUsage[0].detail.units.video_seconds, 5);
+  assert.equal(upstreamUsage[0].detail.usage_estimated, undefined);
+});
+
+test('视频创建：嵌套 data/result 中的 URL 也改写为签名内容地址', async () => {
+  const resource = addVideoResource();
+  const agg = aggregate([resource], 'video-nested-url');
+  stubFetch(() =>
+    jsonResponse({
+      id: 'upstream-nested',
+      status: 'completed',
+      data: {
+        url: 'https://upstream.example/1.mp4',
+        items: [{ content_url: 'https://upstream.example/2' }],
+      },
+      result: { video_url: 'https://upstream.example/3' },
+    })
+  );
+  const res = fakeRes();
+  await handleVideoCreateRequest({
+    res,
+    aggregate: agg,
+    body: { model: 'sora', prompt: '海边', seconds: 2 },
+    clientHeaders: {},
+  });
+  const payload = JSON.parse(Buffer.concat(res.chunks).toString('utf8'));
+  const contentUrl = `/cc/video-nested-url/v1/videos/${payload.id}/content`;
+  assert.equal(payload.data.url, contentUrl);
+  assert.equal(payload.data.items[0].content_url, contentUrl);
+  assert.equal(payload.result.video_url, contentUrl);
+  assert.ok(!JSON.stringify(payload).includes('https://upstream.example'));
 });

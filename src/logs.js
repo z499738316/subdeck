@@ -277,6 +277,20 @@ function accessIp(req) {
   return resolveClientIp(req);
 }
 
+/**
+ * 访问日志路径脱敏：去掉 query，并把视频签名 ID 替换为占位符。
+ * 签名 ID 的 payload 可被 base64url 解码出 resourceId/upstreamId，
+ * 不应当出现在应用日志或下游 Nginx 日志里。
+ */
+function sanitizeAccessPath(url) {
+  return String(url || '')
+    .split('?')[0]
+    .replace(
+      /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content\/?$|\/?$)/g,
+      '/v1/videos/[signed]'
+    );
+}
+
 /** 在公开内容路由入口调用，给本次响应挂上访问日志上下文。 */
 export function trackAccess(req, res) {
   if (res._accessTrack) return res._accessTrack;
@@ -300,7 +314,7 @@ export function trackAccess(req, res) {
       ...context,
       createdAt,
       method: req.method || '',
-      path: String(req.url || '').split('?')[0],
+      path: sanitizeAccessPath(req.url),
       status,
       bytes,
       durationMs,
@@ -761,6 +775,18 @@ function channelCostFields({ pricing, group, since, calendar, deadline, maxRows 
       };
     }
     const cost = perUnitModeCost(pricing, quantity);
+    if (cost == null) {
+      return {
+        costStatus: 'error',
+        estimatedCost: null,
+        costEvaluatedRequests: 0,
+        costTotalRequests: total,
+        expressionErrorRequests: 0,
+        costUnknownRequests: Math.max(unknown, total),
+        costPartial: true,
+        statusReason: '计费用量或价格不可信，费用未计入总计',
+      };
+    }
     return {
       costStatus: unknown > 0 ? 'partial' : 'configured',
       estimatedCost: cost,

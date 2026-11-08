@@ -9,14 +9,26 @@ let cachedSecret = null;
 /** 获取或生成用于加密敏感设置（AI Key）的本地密钥。 */
 export function getSecretKey() {
   if (cachedSecret) return cachedSecret;
+  let existing = null;
   try {
-    const buf = fs.readFileSync(SECRET_FILE);
-    if (buf.length === 32) {
-      cachedSecret = buf;
-      return buf;
+    existing = fs.readFileSync(SECRET_FILE);
+  } catch (err) {
+    // 只有“文件不存在”才生成新密钥；权限/IO 错误必须暴露。
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  if (existing) {
+    if (existing.length === 32) {
+      cachedSecret = existing;
+      return existing;
     }
-  } catch {
-    /* 首次运行，下面生成 */
+    /*
+     * 文件存在但长度异常时不能静默覆盖：新密钥会让已保存的 AI Key
+     * 无法解密，并使所有 sdv1 视频签名同时失效。直接报错，要求人工恢复。
+     */
+    throw new Error(
+      `本地密钥文件 ${SECRET_FILE} 长度异常（${existing.length} 字节，应为 32 字节）；` +
+        '为避免覆盖后导致已保存的 AI Key 与视频链接失效，服务已停止初始化，请恢复备份或人工处理'
+    );
   }
   const key = crypto.randomBytes(32);
   fs.writeFileSync(SECRET_FILE, key, { mode: 0o600 });

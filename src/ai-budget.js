@@ -21,6 +21,7 @@ import {
   parseAiBudget,
 } from './ai-budget-config.js';
 import {
+  MAX_BILLING_COST,
   billableInputTokens,
   evaluateRequestExpression,
   parseExpression,
@@ -29,6 +30,12 @@ import {
   usageModeCost,
 } from './ai-pricing.js';
 import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from './ai-protocol.js';
+
+/** 计数与报表只接受有限非负数；NaN/Infinity/负数一律归零。 */
+function finiteNonNegative(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
 
 /*
  * D8 预算计数、检查与告警（1.30.0）。
@@ -73,21 +80,21 @@ function counterRow(scopeType, scopeId, periodType, periodKey) {
 }
 
 function usageFromRow(row) {
-  const tokensIn = Math.max(0, Number(row?.tokens_in) || 0);
-  const tokensOut = Math.max(0, Number(row?.tokens_out) || 0);
+  const tokensIn = finiteNonNegative(row?.tokens_in);
+  const tokensOut = finiteNonNegative(row?.tokens_out);
   return {
     tokensIn,
     tokensOut,
     tokens: tokensIn + tokensOut,
-    requests: Math.max(0, Number(row?.requests) || 0),
-    billableRequests: Math.max(0, Number(row?.billable_requests) || 0),
-    cost: Math.max(0, Number(row?.cost) || 0),
-    costUnknown: Math.max(0, Number(row?.cost_unknown) || 0),
-    characters: Math.max(0, Number(row?.characters) || 0),
-    audioSeconds: Math.max(0, Number(row?.audio_seconds) || 0),
-    images: Math.max(0, Number(row?.images) || 0),
-    videoSeconds: Math.max(0, Number(row?.video_seconds) || 0),
-    estimatedRequests: Math.max(0, Number(row?.estimated_requests) || 0),
+    requests: finiteNonNegative(row?.requests),
+    billableRequests: finiteNonNegative(row?.billable_requests),
+    cost: finiteNonNegative(row?.cost),
+    costUnknown: finiteNonNegative(row?.cost_unknown),
+    characters: finiteNonNegative(row?.characters),
+    audioSeconds: finiteNonNegative(row?.audio_seconds),
+    images: finiteNonNegative(row?.images),
+    videoSeconds: finiteNonNegative(row?.video_seconds),
+    estimatedRequests: finiteNonNegative(row?.estimated_requests),
     softAlertAt: row?.soft_alert_at || '',
     hardAlertAt: row?.hard_alert_at || '',
     updatedAt: row?.updated_at || '',
@@ -272,18 +279,17 @@ function unitUsageOf(usage = {}) {
     usage.units && typeof usage.units === 'object' && !Array.isArray(usage.units)
       ? usage.units
       : {};
-  const number = (value) => Math.max(0, Number(value) || 0);
   return {
-    tokens: number(source.tokens),
-    characters: number(source.characters),
-    audio_seconds: number(
+    tokens: finiteNonNegative(source.tokens),
+    characters: finiteNonNegative(source.characters),
+    audio_seconds: finiteNonNegative(
       source.audio_seconds === undefined ? source.audioSeconds : source.audio_seconds
     ),
-    images: number(source.images),
-    video_seconds: number(
+    images: finiteNonNegative(source.images),
+    video_seconds: finiteNonNegative(
       source.video_seconds === undefined ? source.videoSeconds : source.video_seconds
     ),
-    requests: number(source.requests),
+    requests: finiteNonNegative(source.requests),
   };
 }
 
@@ -332,8 +338,20 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
       if (unit !== 'requests' && !(quantity > 0)) {
         return { cost: null, billable: true, costUnknown: true };
       }
+      const cost = perUnitModeCost(pricing, quantity);
+      if (cost == null) {
+        // 非 finite/超上限的用量或费用：按未知处理，绝不能写坏预算。
+        return {
+          cost: null,
+          billable: true,
+          costUnknown: true,
+          estimated,
+          unit,
+          unitsQuantity: quantity,
+        };
+      }
       return {
-        cost: perUnitModeCost(pricing, quantity),
+        cost,
         billable: true,
         costUnknown: false,
         estimated,
@@ -370,8 +388,12 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
       if (!result.ok) {
         return { cost: null, billable: true, costUnknown: true };
       }
+      const cost = Number(result.cost);
+      if (!Number.isFinite(cost) || cost < 0 || cost > MAX_BILLING_COST) {
+        return { cost: null, billable: true, costUnknown: true };
+      }
       return {
-        cost: Math.max(0, Number(result.cost) || 0),
+        cost: Math.round(cost * 1_000_000) / 1_000_000,
         billable: true,
         costUnknown: false,
         estimated,
@@ -440,17 +462,17 @@ function upsertCounter({
     Number(scopeId),
     String(periodType),
     String(periodKey),
-    Math.max(0, Number(tokensIn) || 0),
-    Math.max(0, Number(tokensOut) || 0),
-    Math.max(0, Number(requests) || 0),
-    Math.max(0, Number(billableRequests) || 0),
-    Math.max(0, Number(cost) || 0),
-    Math.max(0, Number(costUnknown) || 0),
-    Math.max(0, Number(characters) || 0),
-    Math.max(0, Number(audioSeconds) || 0),
-    Math.max(0, Number(images) || 0),
-    Math.max(0, Number(videoSeconds) || 0),
-    Math.max(0, Number(estimatedRequests) || 0),
+    finiteNonNegative(tokensIn),
+    finiteNonNegative(tokensOut),
+    finiteNonNegative(requests),
+    finiteNonNegative(billableRequests),
+    finiteNonNegative(cost),
+    finiteNonNegative(costUnknown),
+    finiteNonNegative(characters),
+    finiteNonNegative(audioSeconds),
+    finiteNonNegative(images),
+    finiteNonNegative(videoSeconds),
+    finiteNonNegative(estimatedRequests),
     String(nowIso)
   );
 }
@@ -591,8 +613,8 @@ export function recordAiUsage({
     protocol,
     path,
   });
-  const tokensIn = Math.max(0, Number(usage.inputTokens) || 0);
-  const tokensOut = Math.max(0, Number(usage.outputTokens) || 0);
+  const tokensIn = finiteNonNegative(usage.inputTokens);
+  const tokensOut = finiteNonNegative(usage.outputTokens);
   const units = unitUsageOf(usage);
   const scopes = [];
   if (aggregate?.id) {
@@ -626,7 +648,7 @@ export function recordAiUsage({
         tokensOut,
         requests: 1,
         billableRequests: costInfo.billable ? 1 : 0,
-        cost: costInfo.cost ?? 0,
+        cost: finiteNonNegative(costInfo.cost),
         costUnknown: costInfo.costUnknown ? 1 : 0,
         characters: units.characters,
         audioSeconds: units.audio_seconds,
