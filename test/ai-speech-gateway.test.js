@@ -552,6 +552,230 @@ test('ASR：重复 model 字段 400，不触达上游', async () => {
   assert.equal(calls.length, 0);
 });
 
+function buildMultipartRawParts({ boundary, parts }) {
+  const chunks = [];
+  for (const part of parts) {
+    const body = Buffer.isBuffer(part.body) ? part.body : Buffer.from(String(part.body));
+    chunks.push(Buffer.from(`--${boundary}\r\n${part.headers.join('\r\n')}\r\n\r\n`));
+    chunks.push(body);
+    chunks.push(Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return Buffer.concat(chunks);
+}
+
+function asrResource(model = 'fun-asr') {
+  return addResource({
+    modelType: 'asr',
+    model,
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+  });
+}
+
+test('ASR：头块里的 X-Note filename 不影响 model 识别，仍改写为选中上游模型', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-header-ambiguity';
+  const wav = buildSilentWav(1, 8000);
+  const variants = [
+    ['Content-Disposition: form-data; name="model"', 'X-Note: filename="evil"'],
+    ['Content-Disposition: form-data; name="model"', 'X-Note: xfilename="evil"'],
+  ];
+  for (const headers of variants) {
+    const rawBody = buildMultipartRawParts({
+      boundary,
+      parts: [
+        { headers, body: 'client-claimed-model' },
+        {
+          headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+          body: wav,
+        },
+      ],
+    });
+    let upstreamRaw = null;
+    const calls = stubFetch(({ init }) => {
+      upstreamRaw = Buffer.from(init.body);
+      return new Response(JSON.stringify({ text: 'ok' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    await handleAudioTranscriptionRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      rawBody,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+      clientHeaders: {},
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
+    assert.ok(!upstreamRaw.includes(Buffer.from('client-claimed-model')));
+    assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+  }
+});
+
+test('ASR：model 字段的空白变体/伪装文件/重复头/未知参数一律 400 且不触达上游', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-strict-disposition';
+  const wav = buildSilentWav(1, 8000);
+  const cases = [
+    ['空白变体', ['Content-Disposition: form-data; name = "model"']],
+    ['伪装文件', ['Content-Disposition: form-data; name="model"; filename="x"']],
+    [
+      '重复 Content-Disposition',
+      ['Content-Disposition: form-data; name="model"', 'Content-Disposition: form-data; name="model"'],
+    ],
+    ['未知参数', ['Content-Disposition: form-data; name="model"; foo="bar"']],
+    ['未加引号', ['Content-Disposition: form-data; name=model']],
+  ];
+  for (const [label, headers] of cases) {
+    const calls = stubFetch(() => {
+      throw new Error(`${label} 不应触达上游`);
+    });
+    const rawBody = buildMultipartRawParts({
+      boundary,
+      parts: [
+        { headers, body: 'fun-asr' },
+        {
+          headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+          body: wav,
+        },
+      ],
+    });
+    await assert.rejects(
+      handleAudioTranscriptionRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        rawBody,
+        contentType: `multipart/form-data; boundary=${boundary}`,
+        clientHeaders: {},
+      }),
+      (err) => err instanceof HttpError && err.status === 400,
+      label
+    );
+    assert.equal(calls.length, 0, label);
+  }
+});
+
+test('ASR：文本与 file-like 混合的重复 model 字段 400，不触达上游', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-mixed-duplicate';
+  const rawBody = buildMultipartRawParts({
+    boundary,
+    parts: [
+      { headers: ['Content-Disposition: form-data; name="model"'], body: 'fun-asr' },
+      {
+        headers: [
+          'Content-Disposition: form-data; name="model"',
+          'X-Note: filename="x"',
+        ],
+        body: 'other-model',
+      },
+      {
+        headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+        body: buildSilentWav(1, 8000),
+      },
+    ],
+  });
+  assert.equal(multipartFieldValues(rawBody, boundary, 'model').length, 2);
+  const calls = stubFetch(() => {
+    throw new Error('混合重复 model 不应触达上游');
+  });
+  await assert.rejects(
+    handleAudioTranscriptionRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      rawBody,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+      clientHeaders: {},
+    }),
+    (err) => err instanceof HttpError && err.status === 400 && /model 字段重复/.test(err.message)
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('ASR：没有 model 字段时注入选中资源的上游模型，文件字节不变', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-inject-model';
+  const wav = buildSilentWav(1, 8000);
+  const rawBody = buildMultipartRawParts({
+    boundary,
+    parts: [
+      {
+        headers: ['Content-Disposition: form-data; name="language"'],
+        body: 'zh',
+      },
+      {
+        headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+        body: wav,
+      },
+    ],
+  });
+  assert.equal(multipartFieldValues(rawBody, boundary, 'model').length, 0);
+  let upstreamRaw = null;
+  const calls = stubFetch(({ init }) => {
+    upstreamRaw = Buffer.from(init.body);
+    return new Response(JSON.stringify({ text: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody,
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(multipartFieldValues(upstreamRaw, boundary, 'model').length, 1);
+  assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
+  assert.equal(extractMultipartFields(upstreamRaw, boundary, ['language']).language, 'zh');
+  assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+  assert.equal(multipartBoundary(`multipart/form-data; boundary=${boundary}`), boundary);
+});
+
+test('ASR：Content-Disposition 大小写与参数顺序不影响严格解析', async () => {
+  const agg = aggregate([asrResource()]);
+  const boundary = '----subdeck-disposition-order';
+  const wav = buildSilentWav(1, 8000);
+  const rawBody = buildMultipartRawParts({
+    boundary,
+    parts: [
+      {
+        headers: ['Content-Disposition: FORM-DATA; NAME="model"'],
+        body: 'client-claimed-model',
+      },
+      {
+        headers: [
+          'content-disposition: form-data; filename="voice.wav"; name="file"',
+          'Content-Type: audio/wav',
+        ],
+        body: wav,
+      },
+    ],
+  });
+  let upstreamRaw = null;
+  const calls = stubFetch(({ init }) => {
+    upstreamRaw = Buffer.from(init.body);
+    return new Response(JSON.stringify({ text: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody,
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
+  assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+});
+
 test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退本地或标记未知', async () => {
   const resource = addResource({
     modelType: 'asr',
@@ -574,6 +798,33 @@ test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退
   const largeDataSize = buildSilentWav(2, 8000);
   largeDataSize.writeUInt32LE(25 * 1024 * 1024, 40); // data 声明远大于实际字节
   assert.equal(estimateWavSeconds(largeDataSize), 2, 'data 时长不能超过实际字节');
+
+  const underclaimedDataSize = buildSilentWav(2, 8000);
+  underclaimedDataSize.writeUInt32LE(1, 40); // data 只声明 1 字节，实际仍带 2 秒音频
+  assert.equal(estimateWavSeconds(underclaimedDataSize), 0, 'dataSize 小于实际字节时按未知处理');
+
+  // 小 dataSize 不能让本地时长变精确；上游返回 2 秒时仍按 2 秒计费。
+  stubFetch(() =>
+    new Response(JSON.stringify({ text: 'ok', usage: { seconds: 2 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  const underclaimUsage = [];
+  await handleAudioTranscriptionRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    rawBody: buildMultipartWithModelFields({
+      models: ['fun-asr'],
+      wav: underclaimedDataSize,
+      boundary,
+    }),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    clientHeaders: {},
+    onUsage: (value) => underclaimUsage.push(value),
+  });
+  assert.equal(underclaimUsage[0].detail.units.audio_seconds, 2);
+  assert.equal(underclaimUsage[0].detail.usage_estimated, undefined);
 
   // 头部伪造 + 上游返回 1e300：不得计任何 audio_seconds，只记 requests 并标未知。
   stubFetch(() =>

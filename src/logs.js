@@ -278,17 +278,22 @@ function accessIp(req) {
 }
 
 /**
- * 访问日志路径脱敏：去掉 query，并把视频签名 ID 替换为占位符。
- * 签名 ID 的 payload 可被 base64url 解码出 resourceId/upstreamId，
- * 不应当出现在应用日志或下游 Nginx 日志里。
+ * 访问日志路径脱敏：去掉 query、解码百分号编码、去掉尾斜杠，并把视频签名 ID
+ * 替换为占位符。签名 ID 的 payload 可被 base64url 解码出 resourceId/upstreamId，
+ * 不应当出现在应用日志里；解码后再匹配可覆盖 `%2E` 编码绕过。
  */
 function sanitizeAccessPath(url) {
-  return String(url || '')
-    .split('?')[0]
-    .replace(
-      /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content\/?$|\/?$)/g,
-      '/v1/videos/[signed]'
-    );
+  let pathname = String(url || '').split('?')[0];
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    /* 非法编码保持原样；路由本身也会拒绝 */
+  }
+  pathname = pathname.replace(/\/+$/, '') || '/';
+  return pathname.replace(
+    /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content$|$)/g,
+    '/v1/videos/[signed]'
+  );
 }
 
 /** 在公开内容路由入口调用，给本次响应挂上访问日志上下文。 */

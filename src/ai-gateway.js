@@ -3751,94 +3751,172 @@ export function multipartBoundary(contentType) {
   return boundary.length <= 200 ? boundary : '';
 }
 
+const MULTIPART_HEADER_LIMIT = 16 * 1024;
+const MULTIPART_FIELD_VALUE_LIMIT = 8192;
+
+/**
+ * 严格解析单个 part 的 Content-Disposition。
+ * 只认 `form-data` 与 `name`/`filename` 两个参数：参数名精确匹配（大小写不敏感），
+ * 拒绝 `name = "model"`、未加引号、未知参数、重复参数等歧义写法。
+ * 返回 null 表示该 part 头不可信，调用方必须整体拒绝请求。
+ */
+function parseMultipartDisposition(value) {
+  const text = String(value);
+  const shape = /^form-data((?:;[ ]?[A-Za-z0-9_*.-]+="[^"]*")*)$/i.exec(text);
+  if (!shape) return null;
+  const params = new Map();
+  const paramRe = /;[ ]?([A-Za-z0-9_*.-]+)="([^"]*)"/g;
+  let match;
+  while ((match = paramRe.exec(text.slice('form-data'.length)))) {
+    const key = match[1].toLowerCase();
+    if (key !== 'name' && key !== 'filename') return null;
+    if (params.has(key)) return null;
+    if (/[\u0000-\u001f\u007f]/.test(match[2])) return null;
+    params.set(key, match[2]);
+  }
+  const name = params.get('name');
+  if (!name) return null;
+  return {
+    name,
+    filename: params.has('filename') ? params.get('filename') : null,
+    fileLike: params.has('filename'),
+  };
+}
+
+/** 严格解析 part 头块；只读取 Content-Disposition，其他头忽略但格式必须合法。 */
+function parseMultipartHeaderBlock(block) {
+  const lines = block.split('\r\n');
+  let disposition = null;
+  for (const line of lines) {
+    if (!line) return null;
+    const colon = line.indexOf(':');
+    if (colon <= 0) return null;
+    const field = line.slice(0, colon);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(field)) return null;
+    let value = line.slice(colon + 1);
+    if (/^[ \t]/.test(value)) value = value.replace(/^[ \t]+/, '');
+    if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(value)) return null;
+    if (field.toLowerCase() === 'content-disposition') {
+      if (disposition !== null) return null;
+      disposition = value.replace(/[ \t]+$/, '');
+    }
+  }
+  if (disposition === null) return null;
+  return parseMultipartDisposition(disposition);
+}
+
+/**
+ * 严格扫描 multipart：要求标准 CRLF 分隔、每个 part 的 Content-Disposition 可解析。
+ * 任何歧义（重复头、空白变体、未知参数、非标准 boundary）都返回 ok:false，
+ * 由 ASR 入口返回 400，避免“网关与上游解析结果不一致”导致 model 绕过。
+ */
+function scanMultipartParts(buffer, boundary) {
+  const fail = (error) => ({ ok: false, error, parts: [], boundary, closingStart: -1 });
+  if (!Buffer.isBuffer(buffer) || !boundary) return fail('multipart 请求体为空或缺少 boundary');
+  const delimiter = Buffer.from(`--${boundary}`);
+  const marker = Buffer.from(`\r\n--${boundary}`);
+  if (
+    buffer.length < delimiter.length ||
+    buffer.compare(delimiter, 0, delimiter.length, 0, delimiter.length) !== 0
+  ) {
+    return fail('multipart 请求体缺少起始 boundary');
+  }
+  const parts = [];
+  let index = 0;
+  while (index < buffer.length) {
+    if (buffer.compare(delimiter, 0, delimiter.length, index, index + delimiter.length) !== 0) {
+      return fail('multipart boundary 不连续');
+    }
+    const after = index + delimiter.length;
+    if (buffer[after] === 45 && buffer[after + 1] === 45) {
+      if (!parts.length) return fail('multipart 请求体没有任何 part');
+      const tail = buffer.subarray(after + 2);
+      if (tail.length && !/^\r\n[ \t\r\n]*$/.test(tail.toString('latin1'))) {
+        return fail('multipart 结束标记后存在无法识别的数据');
+      }
+      return { ok: true, error: '', parts, boundary, closingStart: index };
+    }
+    if (buffer[after] !== 13 || buffer[after + 1] !== 10) {
+      return fail('multipart boundary 后缺少 CRLF');
+    }
+    const partStart = after + 2;
+    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
+    if (headerEnd < 0 || headerEnd - partStart > MULTIPART_HEADER_LIMIT) {
+      return fail('multipart part 头缺失或过长');
+    }
+    const parsed = parseMultipartHeaderBlock(buffer.toString('utf8', partStart, headerEnd));
+    if (!parsed) return fail('multipart part 头不合法或存在歧义');
+    let next = buffer.indexOf(marker, headerEnd + 4);
+    while (next >= 0) {
+      const follow = next + marker.length;
+      const isPartEnd = buffer[follow] === 13 && buffer[follow + 1] === 10;
+      const isClose = buffer[follow] === 45 && buffer[follow + 1] === 45;
+      if (isPartEnd || isClose) break;
+      next = buffer.indexOf(marker, next + 1);
+    }
+    if (next < 0) return fail('multipart 请求体缺少结束 boundary');
+    parts.push({ ...parsed, valueStart: headerEnd + 4, valueEnd: next });
+    index = next + 2;
+  }
+  return fail('multipart 请求体缺少结束 boundary');
+}
+
+/**
+ * ASR 入口专用：严格解析并拒绝一切歧义；返回全部 part 与 model 字段列表。
+ * 重复 model（含 file-like/普通混合）由调用方统一返回 400。
+ */
+export function analyzeAsrMultipart(buffer, boundary) {
+  const scanned = scanMultipartParts(buffer, boundary);
+  if (!scanned.ok) throw new HttpError(400, `multipart 请求体不合法：${scanned.error}`);
+  const modelParts = scanned.parts.filter((part) => part.name === 'model');
+  return { ...scanned, modelParts };
+}
+
 /**
  * 只解析 multipart 的文本字段用于路由；文件部分不读取、不重建。
  * 返回值只包含需要的小字段，音频字节不进入日志或数据库。
  */
 export function extractMultipartFields(buffer, boundary, names = ['model']) {
-  const fields = {};
-  if (!Buffer.isBuffer(buffer) || !boundary) return fields;
-  const delimiter = Buffer.from(`--${boundary}`);
+  const scanned = scanMultipartParts(buffer, boundary);
+  if (!scanned.ok) return {};
   const wanted = new Set(names);
-  let index = buffer.indexOf(delimiter);
-  while (index >= 0) {
-    const after = index + delimiter.length;
-    if (buffer[after] === 45 && buffer[after + 1] === 45) break; // 结束标记 --boundary--
-    let partStart = after;
-    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
-    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
-    if (headerEnd < 0) break;
-    const next = buffer.indexOf(delimiter, headerEnd + 4);
-    if (next < 0) break;
-    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
-    const nameMatch = /name="([^"]+)"/i.exec(headers);
-    const hasFilename = /filename="([^"]*)"/i.test(headers);
-    const valueEnd = next >= 2 ? next - 2 : next;
-    if (
-      nameMatch &&
-      !hasFilename &&
-      wanted.has(nameMatch[1]) &&
-      valueEnd >= headerEnd + 4 &&
-      valueEnd - (headerEnd + 4) <= 8192
-    ) {
-      fields[nameMatch[1]] = buffer.subarray(headerEnd + 4, valueEnd).toString('utf8');
-    }
-    index = next;
+  const fields = {};
+  for (const part of scanned.parts) {
+    if (part.fileLike || !wanted.has(part.name)) continue;
+    if (part.valueEnd - part.valueStart > MULTIPART_FIELD_VALUE_LIMIT) continue;
+    fields[part.name] = buffer.toString('utf8', part.valueStart, part.valueEnd);
   }
   return fields;
 }
 
 /**
- * 取 multipart 文本字段的字节范围；文件部分不匹配（带 filename）。
- * 只用于定位 model 字段，便于原位改写，其余字节保持完全不变。
- */
-function multipartTextFieldRanges(buffer, boundary, name) {
-  const ranges = [];
-  if (!Buffer.isBuffer(buffer) || !boundary || !name) return ranges;
-  const delimiter = Buffer.from(`--${boundary}`);
-  let index = buffer.indexOf(delimiter);
-  while (index >= 0) {
-    const after = index + delimiter.length;
-    if (buffer[after] === 45 && buffer[after + 1] === 45) break;
-    let partStart = after;
-    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
-    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
-    if (headerEnd < 0) break;
-    const next = buffer.indexOf(delimiter, headerEnd + 4);
-    if (next < 0) break;
-    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
-    const nameMatch = /name="([^"]+)"/i.exec(headers);
-    const hasFilename = /filename="([^"]*)"/i.test(headers);
-    const valueStart = headerEnd + 4;
-    const valueEnd = next >= 2 ? next - 2 : next;
-    if (nameMatch && !hasFilename && nameMatch[1] === name && valueEnd >= valueStart) {
-      ranges.push({ valueStart, valueEnd });
-    }
-    index = next;
-  }
-  return ranges;
-}
-
-/**
- * 返回同名文本字段的全部值（含重复项）。路由前用它拒绝重复 model，
- * 避免“网关取一个、上游取另一个”的解析歧义。
+ * 返回同名字段的全部值（含重复项与 file-like 混合项）。路由前用它拒绝重复 model，
+ * 避免“网关只统计文本字段、上游却看到更多 model”的解析差异。
  */
 export function multipartFieldValues(buffer, boundary, name = 'model') {
-  return multipartTextFieldRanges(buffer, boundary, name).map(({ valueStart, valueEnd }) =>
-    buffer.toString('utf8', valueStart, Math.min(valueEnd, valueStart + 8192))
-  );
+  const scanned = scanMultipartParts(buffer, boundary);
+  if (!scanned.ok) return [];
+  return scanned.parts
+    .filter((part) => part.name === name)
+    .map((part) =>
+      buffer.toString(
+        'utf8',
+        part.valueStart,
+        Math.min(part.valueEnd, part.valueStart + MULTIPART_FIELD_VALUE_LIMIT)
+      )
+    );
 }
 
 /**
  * 原位改写 multipart 文本字段：只替换该字段的值，boundary、文件字节和
- * 其他字段保持原样。重复字段不做改写，由调用方拒绝。
+ * 其他字段保持原样。重复字段或 file-like 字段不改写，由调用方拒绝。
  */
 export function rewriteMultipartField(buffer, boundary, name, value) {
-  const ranges = multipartTextFieldRanges(buffer, boundary, name);
+  const scanned = scanMultipartParts(buffer, boundary);
+  if (!scanned.ok) return { body: buffer, changed: false, duplicates: 0 };
+  const ranges = scanned.parts.filter((part) => part.name === name && !part.fileLike);
   if (!ranges.length) return { body: buffer, changed: false, duplicates: 0 };
-  if (ranges.length > 1) {
-    return { body: buffer, changed: false, duplicates: ranges.length };
-  }
+  if (ranges.length > 1) return { body: buffer, changed: false, duplicates: ranges.length };
   const text = String(value ?? '');
   if (!text || /[\u0000-\u001f\u007f]/.test(text)) {
     return { body: buffer, changed: false, duplicates: 1 };
@@ -3863,32 +3941,46 @@ export function rewriteMultipartField(buffer, boundary, name, value) {
 }
 
 /**
+ * ASR 转发前的 model 处理：有 model 字段就原位改写，没有就在结束 boundary 前
+ * 注入新的 model part；文件字节与 boundary 不变。上游模型名必须非空且不含控制字符。
+ */
+function applyAsrModelField(buffer, multipart, upstreamModel) {
+  const value = String(upstreamModel ?? '').trim();
+  if (!value || /[\u0000-\u001f\u007f]/.test(value)) return buffer;
+  if (multipart.modelParts.length === 1) {
+    const [{ valueStart, valueEnd }] = multipart.modelParts;
+    const replacement = Buffer.from(value, 'utf8');
+    if (
+      replacement.length === valueEnd - valueStart &&
+      buffer.compare(replacement, 0, replacement.length, valueStart, valueEnd) === 0
+    ) {
+      return buffer;
+    }
+    return Buffer.concat([
+      buffer.subarray(0, valueStart),
+      replacement,
+      buffer.subarray(valueEnd),
+    ]);
+  }
+  if (multipart.modelParts.length !== 0) return buffer;
+  // closingStart 前是两个字节 CRLF；在此处插入新 part，保留原结束 boundary。
+  const insertAt = multipart.closingStart - 2;
+  if (insertAt < 0) return buffer;
+  const insert = Buffer.from(
+    `\r\n--${multipart.boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${value}`
+  );
+  return Buffer.concat([buffer.subarray(0, insertAt), insert, buffer.subarray(insertAt)]);
+}
+
+/**
  * 取 multipart 中第一个文件部分的字节视图，仅用于本地读取媒体头（如 WAV 时长）。
  * 不复制、不落盘、不记录；调用方不得把返回值写入日志或数据库。
  */
 export function extractMultipartFileBuffer(buffer, boundary) {
-  if (!Buffer.isBuffer(buffer) || !boundary) return null;
-  const delimiter = Buffer.from(`--${boundary}`);
-  let index = buffer.indexOf(delimiter);
-  while (index >= 0) {
-    const after = index + delimiter.length;
-    if (buffer[after] === 45 && buffer[after + 1] === 45) break;
-    let partStart = after;
-    if (buffer[partStart] === 13 && buffer[partStart + 1] === 10) partStart += 2;
-    const headerEnd = buffer.indexOf('\r\n\r\n', partStart);
-    if (headerEnd < 0) break;
-    const next = buffer.indexOf(delimiter, headerEnd + 4);
-    if (next < 0) break;
-    const headers = buffer.subarray(partStart, headerEnd).toString('utf8');
-    if (/filename="([^"]*)"/i.test(headers)) {
-      const valueEnd = next >= 2 ? next - 2 : next;
-      return valueEnd >= headerEnd + 4
-        ? buffer.subarray(headerEnd + 4, valueEnd)
-        : Buffer.alloc(0);
-    }
-    index = next;
-  }
-  return null;
+  const scanned = scanMultipartParts(buffer, boundary);
+  if (!scanned.ok) return null;
+  const file = scanned.parts.find((part) => part.fileLike);
+  return file ? buffer.subarray(file.valueStart, file.valueEnd) : null;
 }
 
 /** 读取 WAV 头得到精确时长；非法、头字段不自洽或超出可信范围返回 0。 */
@@ -3913,7 +4005,13 @@ export function estimateWavSeconds(buffer) {
         bitsPerSample: buffer.readUInt16LE(body + 14),
       };
     } else if (id === 'data') {
-      dataSize = Math.min(size, Math.max(0, buffer.length - body));
+      /*
+       * 声明 dataSize 小于实际剩余字节时，可能是在尾部夹带音频或伪造小头少计费：
+       * 一律按未知处理，不做精确计费。声明大于实际（上传截断）才按实际字节计。
+       */
+      const actual = buffer.length - body;
+      if (size < actual) return 0;
+      dataSize = actual;
     }
     offset = body + size + (size % 2);
     if (size <= 0) break;
@@ -4031,11 +4129,20 @@ export async function handleAudioTranscriptionRequest({
   if (!/^multipart\/form-data/i.test(String(contentType || '')) || !boundary) {
     throw new HttpError(415, 'ASR 上传必须使用 multipart/form-data 并携带 boundary');
   }
-  const modelFields = multipartFieldValues(rawBody, boundary, 'model');
-  if (modelFields.length > 1) {
+  const multipart = analyzeAsrMultipart(rawBody, boundary);
+  if (multipart.modelParts.length > 1) {
     throw new HttpError(400, 'multipart 中 model 字段重复，无法确定路由模型');
   }
-  const clientModel = modelFields.length ? modelFields[0].trim() : '';
+  const modelPart = multipart.modelParts[0] || null;
+  if (modelPart?.fileLike) {
+    throw new HttpError(400, 'multipart 中 model 字段不能是文件');
+  }
+  if (modelPart && modelPart.valueEnd - modelPart.valueStart > MULTIPART_FIELD_VALUE_LIMIT) {
+    throw new HttpError(400, 'multipart 中 model 字段过长');
+  }
+  const clientModel = modelPart
+    ? rawBody.toString('utf8', modelPart.valueStart, modelPart.valueEnd).trim()
+    : '';
   const { response, resource } = await requestNonChatWithFailover(aggregate, {
     model: clientModel,
     modelTypes: NONCHAT_ENTRIES.asr.modelTypes,
@@ -4046,14 +4153,10 @@ export async function handleAudioTranscriptionRequest({
     /*
      * first/weighted 路由不校验客户端 model；必须把 multipart 里的 model
      * 原位改写为选中资源的上游模型，否则客户端可以指定任意（更贵的）模型，
-     * 而计费仍按被选中资源的单价。文件字节、boundary 与其他字段保持不变。
+     * 而计费仍按被选中资源的单价。客户端省略 model 时注入同一个字段，
+     * 不能把上游默认模型留给计费资源。文件字节、boundary 与其他字段保持不变。
      */
-    prepareRawBody: (resolved) => {
-      const upstreamModel = String(resolved?.ai?.model || '').trim();
-      if (!upstreamModel) return rawBody;
-      const rewritten = rewriteMultipartField(rawBody, boundary, 'model', upstreamModel);
-      return rewritten.duplicates > 1 ? rawBody : rewritten.body;
-    },
+    prepareRawBody: (resolved) => applyAsrModelField(rawBody, multipart, resolved?.ai?.model),
     timeoutMs: NONCHAT_TIMEOUTS.asr,
     signal,
     clientHeaders,
@@ -4328,7 +4431,14 @@ function validateRequestedVideoSeconds(body) {
     if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_VIDEO_SECONDS) {
       throw new HttpError(400, `视频时长必须是 0–${MAX_VIDEO_SECONDS} 秒之间的数字`);
     }
-    if (!requested) requested = seconds;
+    /*
+     * seconds 与 duration 都会原样转发上游；两者不一致时无法确定
+     * 上游实际执行哪个值，计费会与执行结果脱钩，直接 400。
+     */
+    if (requested && seconds !== requested) {
+      throw new HttpError(400, 'seconds 与 duration 冲突，请只提交一个视频时长');
+    }
+    requested = seconds;
   }
   return requested;
 }

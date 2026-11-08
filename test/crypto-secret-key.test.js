@@ -80,3 +80,27 @@ test('secret.key 已有 32 字节时复用，不重新生成', () => {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('secret.key 长度异常时服务启动即失败，而不是首次加密时才报错', () => {
+  const dataDir = tempDir();
+  try {
+    fs.writeFileSync(path.join(dataDir, 'secret.key'), Buffer.alloc(16, 0x7a));
+    const result = spawnSync(process.execPath, ['--no-warnings', 'server.js'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        DATA_DIR: dataDir,
+        PORT: '0',
+        HOST: '127.0.0.1',
+        ADMIN_PASSWORD: '',
+        SUBSTORE_EMBEDDED: 'false',
+      },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(`${result.stdout}${result.stderr}`, /本地密钥校验失败/);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

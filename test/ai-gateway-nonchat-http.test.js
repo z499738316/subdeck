@@ -80,6 +80,25 @@ function buildMultipartWithModels(models, wav) {
   return Buffer.concat(parts);
 }
 
+function buildRawMultipart(parts) {
+  const chunks = [];
+  for (const part of parts) {
+    chunks.push(Buffer.from(`--${BOUNDARY}\r\n${part.headers.join('\r\n')}\r\n\r\n`));
+    chunks.push(Buffer.isBuffer(part.body) ? part.body : Buffer.from(String(part.body)));
+    chunks.push(Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from(`--${BOUNDARY}--\r\n`));
+  return Buffer.concat(chunks);
+}
+
+/** 取上游 multipart 中 model 文本字段的值。 */
+function upstreamModelValue(rawBody) {
+  const part = rawBody.indexOf(Buffer.from('name="model"'));
+  if (part < 0) return null;
+  const start = rawBody.indexOf('\r\n\r\n', part) + 4;
+  return rawBody.toString('utf8', start, rawBody.indexOf('\r\n', start));
+}
+
 /** 打开一个只发送了部分 body 的 ASR 上传，返回 finish/abort 控制器。 */
 function openSlowAsr(rawBody, splitAt, slug = 'nonchat-speech') {
   const port = new URL(base).port;
@@ -544,6 +563,59 @@ test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 
   assert.equal(duplicate.response.status, 400, duplicate.text);
   assert.match(duplicate.json.error.message, /model 字段重复/);
   assert.equal(mock.requests.length, duplicateBaseline, '重复 model 不得触达上游');
+});
+
+test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由网关注入', async () => {
+  const wav = buildWav(1);
+  const filePart = {
+    headers: ['Content-Disposition: form-data; name="file"; filename="sample.wav"', 'Content-Type: audio/wav'],
+    body: wav,
+  };
+
+  const baseline = mock.requests.length;
+  const attacked = buildRawMultipart([
+    {
+      headers: ['Content-Disposition: form-data; name="model"', 'X-Note: filename="evil"'],
+      body: 'attacker-supplied-model',
+    },
+    filePart,
+  ]);
+  const rewritten = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: attacked,
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(rewritten.response.status, 200, rewritten.text);
+  assert.equal(mock.requests.length, baseline + 1);
+  const upstream = mock.requests.at(-1);
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
+  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
+
+  const injected = buildRawMultipart([
+    { headers: ['Content-Disposition: form-data; name="language"'], body: 'zh' },
+    filePart,
+  ]);
+  const injectedResult = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: injected,
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(injectedResult.response.status, 200, injectedResult.text);
+  assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model');
+
+  const beforeBad = mock.requests.length;
+  const bad = buildRawMultipart([
+    { headers: ['Content-Disposition: form-data; name = "model"'], body: 'asr-model' },
+    filePart,
+  ]);
+  const badResult = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+    headers: auth,
+    rawBody: bad,
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  });
+  assert.equal(badResult.response.status, 400, badResult.text);
+  assert.equal(mock.requests.length, beforeBad, '歧义头不得触达上游');
 });
 
 test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变', async () => {

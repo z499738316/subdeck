@@ -379,6 +379,28 @@ test('视频创建：客户端 seconds 必须是有限正数，且不超过类�
   }
   assert.equal(calls.length, 0);
 
+  const conflictCalls = stubFetch(() => {
+    throw new Error('seconds/duration 冲突不应触达上游');
+  });
+  await assert.rejects(
+    handleVideoCreateRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'sora', prompt: '海边', seconds: 5, duration: 10 },
+      clientHeaders: {},
+    }),
+    (err) => err instanceof HttpError && err.status === 400 && /冲突/.test(err.message)
+  );
+  assert.equal(conflictCalls.length, 0);
+  // 两个字段一致时不算冲突，允许上游按同一时长执行。
+  stubFetch(() => jsonResponse({ id: 'upstream-equal-duration', status: 'queued', seconds: 5 }));
+  await handleVideoCreateRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    body: { model: 'sora', prompt: '海边', seconds: 5, duration: '5' },
+    clientHeaders: {},
+  });
+
   const limited = addVideoResource({ durations: [5, 10] });
   const limitedCalls = stubFetch(() => {
     throw new Error('超过类型配置时长不应触达上游');

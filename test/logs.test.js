@@ -426,6 +426,53 @@ test('trackAccess 不记录查询串，并可用 bytesWritten 估算流量', () 
   assert.ok(!JSON.stringify(afterAbort.items[0]).includes('secret'));
 });
 
+test('访问日志脱敏：视频签名 ID 的编码写法与尾斜杠也不得泄漏 payload', () => {
+  resetLogs();
+  process.env.TRUST_PROXY = '127.0.0.1';
+  const signature = 'B'.repeat(22);
+  const token = `sdv1.eyJyIjoxLCJ1IjoidXBsb2FkIn0.${signature}`;
+  const encodedToken = token.replaceAll('.', '%2E');
+  const paths = [
+    `/cc/demo/v1/videos/${token}/content`,
+    `/cc/demo/v1/videos/${encodedToken}/content`,
+    `/cc/demo/v1/videos/${token}/content/`,
+    `/cc/demo/v1/videos/${encodedToken}`,
+  ];
+  for (const url of paths) {
+    const req = {
+      method: 'GET',
+      url,
+      headers: {},
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.writableFinished = true;
+    res.socket = { bytesWritten: 0 };
+    trackAccess(req, res);
+    setAccessContext(res, { kind: 'ai', targetType: 'aggregate', slug: 'demo' });
+    res.emit('finish');
+  }
+  const logged = listAccessLogs({ now: Date.now() });
+  assert.equal(logged.total, paths.length);
+  for (const item of logged.items) {
+    assert.ok(!item.path.includes('sdv1.'), `日志泄漏签名 ID：${item.path}`);
+    assert.ok(!item.path.includes('eyJyIjox'), `日志泄漏 payload：${item.path}`);
+  }
+  const expected = paths.map((url) =>
+    url.endsWith('/content/')
+      ? '/cc/demo/v1/videos/[signed]/content'
+      : url.endsWith('/content')
+        ? '/cc/demo/v1/videos/[signed]/content'
+        : '/cc/demo/v1/videos/[signed]'
+  );
+  assert.deepEqual(
+    logged.items.map((item) => item.path).sort(),
+    expected.sort()
+  );
+  delete process.env.TRUST_PROXY;
+});
+
 test('缺少 kind 或 action 时不写入日志', () => {
   resetLogs();
   recordAccessLog({ targetType: 'aggregate' });

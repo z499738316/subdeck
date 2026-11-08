@@ -374,7 +374,7 @@ import {
   trackAccess,
 } from './src/logs.js';
 import { HttpError } from './src/errors.js';
-import { decryptSecret, encryptSecret, safeEqual, sha1 } from './src/crypto.js';
+import { decryptSecret, encryptSecret, getSecretKey, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
 
 const VERSION = '1.33.0';
@@ -5823,6 +5823,14 @@ async function main() {
   await ensureAdminPassword((line) => console.log(line));
   // 1.31.0：幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
   ensureMcpProfiles();
+
+  // 本地密钥异常（长度非 32 字节）时启动即失败，避免首次加密/视频签名时才报错。
+  try {
+    getSecretKey();
+  } catch (err) {
+    console.error(`[server] 本地密钥校验失败：${err.message}`);
+    process.exit(1);
+  }
 
   // 解析 TRUST_PROXY 中的主机名（如 iStoreOS.lan），并定期刷新以跟随地址变化。
   // 解析失败不会中断启动，只是暂不信任该主机名指向的地址。
