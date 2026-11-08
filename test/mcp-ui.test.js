@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildEndpointUrl,
   builtinCardHtml,
+  copyEndpointUrl,
   currentMountPrefix,
   normalizeBuiltin,
 } from '../public/js/mcp-builtin.js';
@@ -57,6 +58,36 @@ function withLocation(location, fn) {
   }
 }
 
+/** 临时替换 window / navigator / document，用于复制与降级路径。 */
+async function withBrowser({ location, secure = true, clipboard = null, documentShim = null }, fn) {
+  const saved = {
+    window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+    navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
+    document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+  };
+  globalThis.window = {
+    location,
+    isSecureContext: secure,
+    setTimeout: (callback) => {
+      callback();
+      return 0;
+    },
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    value: clipboard ? { clipboard } : {},
+    configurable: true,
+  });
+  if (documentShim) globalThis.document = documentShim;
+  try {
+    return await fn();
+  } finally {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+}
+
 test('内置卡片：锁定、双地址、四项统计、Token/健康与操作入口，无编辑删除', () => {
   const html = withLocation(
     { origin: 'https://deck.example.com', protocol: 'https:', pathname: '/admin/index.html' },
@@ -67,8 +98,9 @@ test('内置卡片：锁定、双地址、四项统计、Token/健康与操作�
   assert.match(html, /内置项不可删除、改名、改 slug 或改传输方式/);
   assert.match(html, /<strong class="mcp-name">subdeck<\/strong>/);
   assert.match(html, /已启用/);
-  assert.match(html, /https:\/\/deck\.example\.com\/admin\/mcp\/s\/subdeck/);
-  assert.match(html, /https:\/\/deck\.example\.com\/admin\/mcp/);
+  assert.match(html, /https:\/\/deck\.example\.com\/mcp\/s\/subdeck/);
+  assert.match(html, /https:\/\/deck\.example\.com\/mcp</);
+  assert.equal(html.includes('/admin/mcp'), false);
   const copies = html.match(/data-mcp-copy-url/g) || [];
   assert.equal(copies.length, 2);
   assert.match(html, /data-copy-path="\/mcp\/s\/subdeck"/);
@@ -171,24 +203,181 @@ test('normalizeBuiltin：固定 id/内置/锁定/直连，字段缺省安全且�
   assert.equal(normalized.healthStatus, 'warn');
 });
 
-test('buildEndpointUrl：origin + 挂载前缀，无 origin 时退回相对路径', () => {
-  withLocation(
-    { origin: 'https://deck.example.com', protocol: 'https:', pathname: '/admin/' },
-    () => {
-      assert.equal(currentMountPrefix(), '/admin');
-      assert.equal(buildEndpointUrl('/mcp/s/demo'), 'https://deck.example.com/admin/mcp/s/demo');
-      assert.equal(buildEndpointUrl('mcp'), 'https://deck.example.com/admin/mcp');
-    }
-  );
-  withLocation({ origin: 'https://deck.example.com', protocol: 'https:', pathname: '/' }, () => {
-    assert.equal(buildEndpointUrl('/mcp'), 'https://deck.example.com/mcp');
+test('buildEndpointUrl：公开端点为 origin + 公开路径，管理页挂载前缀不参与', () => {
+  const mounts = [
+    ['/deck/', '/deck'],
+    ['/deck/index.html', '/deck'],
+    ['/deck', '/deck'],
+    ['/', ''],
+    ['/index.html', ''],
+  ];
+  for (const [pathname, prefix] of mounts) {
+    withLocation({ origin: 'https://subdeck.gow.cc', protocol: 'https:', pathname }, () => {
+      assert.equal(currentMountPrefix(), prefix, `挂载前缀识别错误：${pathname}`);
+      assert.equal(
+        buildEndpointUrl('/mcp/s/subdeck'),
+        'https://subdeck.gow.cc/mcp/s/subdeck',
+        `直连地址不应包含挂载前缀：${pathname}`
+      );
+      assert.equal(buildEndpointUrl('/mcp'), 'https://subdeck.gow.cc/mcp');
+      assert.equal(buildEndpointUrl('/mcp/g/demo'), 'https://subdeck.gow.cc/mcp/g/demo');
+    });
+  }
+
+  // origin 含端口时保留端口。
+  withLocation({ origin: 'http://127.0.0.1:8788', protocol: 'http:', pathname: '/deck/' }, () => {
+    assert.equal(buildEndpointUrl('/mcp/s/demo'), 'http://127.0.0.1:8788/mcp/s/demo');
   });
+
+  // 服务端已返回绝对地址时原样使用，不二次拼装。
+  withLocation({ origin: 'https://subdeck.gow.cc', protocol: 'https:', pathname: '/deck/' }, () => {
+    assert.equal(
+      buildEndpointUrl('https://cdn.example.com/mcp/s/demo'),
+      'https://cdn.example.com/mcp/s/demo'
+    );
+    assert.equal(buildEndpointUrl('http://127.0.0.1:9000/mcp'), 'http://127.0.0.1:9000/mcp');
+  });
+
+  // 无 origin / 非 http(s) 时退回相对路径，不产生 //mcp。
   withLocation({ origin: 'null', protocol: 'file:', pathname: '/tmp/index.html' }, () => {
     assert.equal(buildEndpointUrl('/mcp/s/demo'), '/mcp/s/demo');
+    assert.equal(buildEndpointUrl('mcp'), '/mcp');
   });
+  withLocation({ origin: 'https://subdeck.gow.cc', protocol: 'https:', pathname: '/deck/' }, () => {
+    assert.equal(buildEndpointUrl('//mcp'), 'https://subdeck.gow.cc/mcp');
+  });
+
   assert.ok(builtin.includes('data-mcp-url-fallback'));
   assert.ok(builtin.includes('复制失败，请手动选择并复制'));
   assert.ok(builtin.includes('无法获取当前访问地址，已复制相对路径'));
+});
+
+test('内置卡：/deck/ 与 / 两种挂载的展示、复制路径、aria 与成功反馈一致', () => {
+  for (const pathname of ['/deck/', '/']) {
+    const html = withLocation(
+      { origin: 'https://subdeck.gow.cc', protocol: 'https:', pathname },
+      () => builtinCardHtml(normalizeBuiltin(builtinFixture))
+    );
+    assert.match(html, /data-mcp-url>https:\/\/subdeck\.gow\.cc\/mcp\/s\/subdeck</);
+    assert.match(html, /data-mcp-url>https:\/\/subdeck\.gow\.cc\/mcp</);
+    assert.equal(html.includes('/deck/mcp'), false, `${pathname} 下不应出现 /deck/mcp`);
+    assert.equal(html.includes('subdeck.gow.cc/deck'), false);
+    assert.match(html, /data-copy-path="\/mcp\/s\/subdeck"/);
+    assert.match(html, /data-copy-path="\/mcp"/);
+    assert.match(html, /data-copy-success="已复制直连地址"/);
+    assert.match(html, /data-copy-success="已复制别名地址"/);
+    assert.match(html, /aria-label="复制 subdeck 的直连地址"/);
+    assert.match(html, /aria-label="复制 subdeck 的别名地址"/);
+  }
+});
+
+test('外部资源卡/聚合卡/详情/导出/编辑器预览统一走 buildEndpointUrl，不拼挂载前缀', () => {
+  assert.match(mcp, /const url = buildEndpointUrl\(item\.directPath\);/);
+  assert.match(aggregations, /buildEndpointUrl\(item\.directPath\)/);
+  assert.match(aggregations, /buildEndpointUrl\(aggregation\.directPath\)/);
+  assert.match(mcp, /buildEndpointUrl\(`\/mcp\/s\/\$\{value\}`\)/);
+  assert.match(aggregations, /buildEndpointUrl\(`\/mcp\/g\/\$\{value\}`\)/);
+  assert.match(builtin, /buildEndpointUrl\(path\)/);
+  assert.match(builtin, /`\/mcp\/g\/\$\{slug \|\| '<slug>'\}`/);
+  assert.match(builtin, /`\/mcp\/s\/\$\{slug \|\| '<slug>'\}`/);
+  const builderBody = builtin.slice(
+    builtin.indexOf('export function buildEndpointUrl'),
+    builtin.indexOf('export async function copyEndpointUrl')
+  );
+  assert.equal(builderBody.includes('currentMountPrefix'), false);
+  assert.equal(builderBody.includes('/deck'), false);
+});
+
+test('复制按钮：剪贴板值/展示值/成功反馈一致，失败降级只读输入框', async () => {
+  const location = { origin: 'https://subdeck.gow.cc', protocol: 'https:', pathname: '/deck/' };
+  const copied = [];
+  const button = { innerHTML: '<svg></svg>', textContent: '' };
+  const ok = await withBrowser(
+    {
+      location,
+      clipboard: {
+        writeText: async (text) => {
+          copied.push(text);
+        },
+      },
+      documentShim: { getElementById: () => null },
+    },
+    () => copyEndpointUrl({ path: '/mcp/s/subdeck', button })
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(copied, ['https://subdeck.gow.cc/mcp/s/subdeck']);
+  assert.equal(button.textContent, '已复制');
+
+  // 服务端绝对地址原样复制，不在前面再拼 origin/挂载前缀。
+  const absoluteCopied = [];
+  const absoluteButton = { innerHTML: '', textContent: '' };
+  const absoluteOk = await withBrowser(
+    {
+      location,
+      clipboard: {
+        writeText: async (text) => {
+          absoluteCopied.push(text);
+        },
+      },
+      documentShim: { getElementById: () => null },
+    },
+    () => copyEndpointUrl({ path: 'https://cdn.example.com/mcp/s/demo', button: absoluteButton })
+  );
+  assert.equal(absoluteOk, true);
+  assert.deepEqual(absoluteCopied, ['https://cdn.example.com/mcp/s/demo']);
+
+  // 复制失败：只读输入框内容与展示地址逐字符一致。
+  const nodes = [];
+  const container = {
+    querySelector: () => null,
+    appendChild: (element) => {
+      nodes.push(element);
+      return element;
+    },
+  };
+  const createElement = (tag) => ({
+    tagName: String(tag).toUpperCase(),
+    dataset: {},
+    style: {},
+    value: '',
+    readOnly: false,
+    className: '',
+    type: '',
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    select() {},
+    focus() {},
+    remove() {},
+  });
+  const failed = await withBrowser(
+    {
+      location,
+      secure: false,
+      documentShim: {
+        getElementById: () => null,
+        createElement,
+        body: { appendChild() {} },
+        execCommand: () => false,
+      },
+    },
+    () => copyEndpointUrl({ path: '/mcp/s/subdeck', container })
+  );
+  assert.equal(failed, false);
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].value, 'https://subdeck.gow.cc/mcp/s/subdeck');
+  assert.equal(nodes[0]['aria-label'], 'MCP 地址（复制失败，请手动复制）');
+});
+
+test('非 MCP 公开链接生成逻辑不变，不引入管理页挂载前缀', () => {
+  assert.match(app, /function resourceUrl\(resource\)[\s\S]{0,200}location\.origin/);
+  assert.match(app, /function aggregateUrl\(aggregate\)[\s\S]{0,200}location\.origin/);
+  assert.match(app, /\$\{base\}\$\{publicPathFor\(resource\)\}\$\{token\}/);
+  assert.match(app, /const publicLinkPreview = `\$\{publicPreviewBase\}\/sub\/example\.yaml`/);
+  assert.equal(app.includes('currentMountPrefix'), false);
+  for (const source of [app, css, ai, stats, api, services]) {
+    assert.equal(source.includes('buildEndpointUrl'), false);
+  }
 });
 
 test('资源层卡片与共享编辑器：状态、开关、复制、确认与错误定位', () => {

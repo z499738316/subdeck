@@ -15,7 +15,8 @@ import {
 
 /*
  * 1.32.0 MCP 共享前端能力：
- * - buildEndpointUrl：用当前入口 + 管理页挂载前缀拼地址，复制失败时给出只读输入框；
+ * - buildEndpointUrl：公开端点固定为站点根路径 + /mcp 路径，管理页挂载前缀（如 /deck）
+ *   只影响管理页自身，不参与公开地址；复制失败时给出只读输入框；
  * - 内置 subdeck 卡片（id=0，只能启停）；
  * - 按端点参数化的工具开关、Token、导出弹窗。
  *
@@ -137,7 +138,7 @@ function selectElementText(el) {
 /* 地址拼装与复制                                                      */
 /* ------------------------------------------------------------------ */
 
-/** 当前管理页挂载前缀：去掉末尾 / 与 index.html。 */
+/** 当前管理页挂载前缀：去掉末尾 / 与 index.html。仅描述管理页自身，不参与公开端点。 */
 export function currentMountPrefix() {
   let pathname = '';
   try {
@@ -149,33 +150,26 @@ export function currentMountPrefix() {
   return pathname === '/' ? '' : pathname;
 }
 
-/** location.origin + 当前管理页挂载前缀 + path；无法生成绝对地址时返回相对路径。 */
+/**
+ * 公开端点地址：location.origin + 公开路径。
+ * 管理页挂载前缀（如 /deck）不得拼入；传入已是 http(s) 绝对地址时原样返回，
+ * 避免把服务端给出的端点二次拼装。无 origin 时返回相对路径，不产生 //mcp。
+ */
 export function buildEndpointUrl(path) {
   const value = String(path || '');
-  const suffix = value.startsWith('/') ? value : `/${value}`;
+  if (/^https?:\/\//i.test(value)) return value;
+  const suffix = `/${value.replace(/^\/+/, '')}`;
   let origin = '';
   let protocol = '';
   try {
-    origin = String(window.location.origin || '');
+    origin = String(window.location.origin || '').replace(/\/+$/, '');
     protocol = String(window.location.protocol || '');
   } catch {
     origin = '';
     protocol = '';
   }
   if (!origin || origin === 'null' || !/^https?:$/.test(protocol)) return suffix;
-  return `${origin}${currentMountPrefix()}${suffix}`;
-}
-
-function hasAbsoluteEndpoint() {
-  try {
-    return (
-      Boolean(window.location.origin) &&
-      window.location.origin !== 'null' &&
-      /^https?:$/.test(String(window.location.protocol || ''))
-    );
-  } catch {
-    return false;
-  }
+  return `${origin}${suffix}`;
 }
 
 function fallbackInput(container, url) {
@@ -225,7 +219,7 @@ export async function copyEndpointUrl({
         if (button.isConnected) button.innerHTML = original;
       }, 1500);
     }
-    if (hasAbsoluteEndpoint()) toast(successMessage, 'success');
+    if (/^https?:\/\//i.test(url)) toast(successMessage, 'success');
     else toast('无法获取当前访问地址，已复制相对路径', 'warn');
     return true;
   }
@@ -392,7 +386,7 @@ export function builtinCardHtml(builtin, { loading = false, missing = false, err
         <code class="mcp-builtin-url-value" data-mcp-url>${escapeHtml(aliasUrl)}</code>
         <button type="button" class="btn small ghost" data-mcp-copy-url data-copy-path="${escapeHtml(
           builtin.aliasPath
-        )}" data-copy-success="已复制直连地址" aria-label="复制 subdeck 的别名地址">${icon(
+        )}" data-copy-success="已复制别名地址" aria-label="复制 subdeck 的别名地址">${icon(
           'copy',
           14
         )}复制地址</button>
@@ -445,7 +439,7 @@ function builtinConnectHelpHtml() {
     <p><strong>403 server_disabled</strong>：内置 MCP 已停用。打开卡片开关后，同一 Token 会自动恢复。</p>
     <p><strong>429 rate_limited</strong>：超过限流。按响应中的 <code>Retry-After</code> 重试；操作日志可查 <code>mcp.rate_limited</code>。</p>
     <p><strong>404 / 5xx</strong>：检查当前访问地址、反向代理与 <code>/mcp</code> 路径。</p>
-    <p>地址由当前管理页入口拼接，不再依赖公开地址配置。</p>`;
+    <p>公开地址为站点根路径 + <code>/mcp...</code>，不含管理页挂载前缀，也不依赖公开地址配置。</p>`;
 }
 
 function builtinCountHelpHtml(trigger) {
