@@ -2,7 +2,7 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、Legado / 阅读的书源净化规则与目录规则、TVBox 源、书源合集和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为六种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源订阅** 自动合并全部启用中的书源合集（也可改为手动选择），发布为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可按权重或首个生效切换、并支持故障转移的 Anthropic / OpenAI 多协议网关，**整包配置**把代理订阅、规则集与策略组组合成完整 mihomo / Nikki YAML。六种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变；整包配置强制访问密钥。TVBox 源与书源合集本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。资源配置还支持「订阅清单」（OPML），用于发布 RSS / 播客订阅。
+聚合配置分为六种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源订阅** 自动合并全部启用中的书源合集（也可改为手动选择），发布为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可按权重、首个生效或常规策略切换、并支持故障转移的 Anthropic / OpenAI 多协议网关，**整包配置**把代理订阅、规则集与策略组组合成完整 mihomo / Nikki YAML。六种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变；整包配置强制访问密钥。TVBox 源与书源合集本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。资源配置还支持「订阅清单」（OPML），用于发布 RSS / 播客订阅。
 
 AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages、OpenAI Chat Completions 与 OpenAI Responses（含 Responses Compact），上游按模型配置的端点列表直通；Anthropic Messages 与 OpenAI Chat Completions 之间会自动双向转换、SSE 流式输出与工具调用映射，Responses 只做同端点直通。
 
@@ -23,6 +23,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
 - **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合成为「聚合配置」第 7 种类型，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。旧 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不做兼容，按未知路由落到资源配置「全部」；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
 - **1.31.1 修复合并**：`validate_resource` 未知 kind 返回 `unsupported_kind`；统一 `tool_disabled`；内置工具统计为只读 12 / 可暴露 22 / 当前可用 21。
+- **AI 聚合常规策略**：新增 `normal` 切换策略，按客户端请求的 `model` 在聚合内精确匹配同名模型资源（去首尾空白、区分大小写），不跨模型回退；未命中返回协议对应的 404，同名模型存在但当前不可用返回 503，`model` 缺失返回 400。故障转移只在同名模型资源之间进行，`failover=false` 只尝试第一个可用同名资源；`count_tokens` 无可用同名上游时仍返回 200 本地估算。常规策略忽略权重但保留配置，旧编辑器缓存保存会把 `normal` 写回 `weighted`，升级后请强制刷新页面。无数据库迁移；回滚 1.31.x 时未知策略按 `weighted` 运行，配置中的 `normal` 保留。
 - **已知限制**：Token 工具范围（P1）未开放；WebSocket 与 stdio 上游兼容性受第三方实现影响；SSE 长连接需生产 Nginx 关闭缓冲并放宽读超时；聚合/资源复制、OPML/raw/CMS 增强仍在 backlog。
 
 ### 1.31.0（2026-11-08）
@@ -669,7 +670,7 @@ AI 模型聚合把本机多个「AI 模型」资源组合成一个兼容 Anthrop
 https://subdeck.example.com/cc/<slug>
 ```
 
-它适合让 Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端直接连接：客户端可按模型实际提供的端点选择 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 或 Responses Compact 接口，具体请求由 Sub-Deck 按「权重」或「首个生效」策略选择上游；某个上游失败且仍有候选时自动切换（关闭故障转移时除外）。Anthropic Messages 与 OpenAI Chat Completions 之间自动转换；Responses / Responses Compact 只同端点直通，不做协议转换。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
+它适合让 Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端直接连接：客户端可按模型实际提供的端点选择 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 或 Responses Compact 接口，具体请求由 Sub-Deck 按「权重」「首个生效」或「常规」策略选择上游；某个上游失败且仍有候选时自动切换（关闭故障转移时除外）。常规策略使用客户端请求的 `model` 在聚合所选模型内精确匹配同名资源，不会改用其他模型；未命中时按协议返回 404，同名模型存在但当前不可用返回 503。Anthropic Messages 与 OpenAI Chat Completions 之间自动转换；Responses / Responses Compact 只同端点直通，不做协议转换。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
 
 **1. 准备模型资源**
 
@@ -717,22 +718,23 @@ https://subdeck.example.com/cc/<slug>
 
 新建聚合时选择「AI 模型」，然后：
 
-- 从下拉框选择模型并「添加」，至少选择一个；新模型追加到已选列表末尾，默认权重 10。已选列表的上移 / 下移决定展示顺序和「首个生效」的起点。
-- 选择切换策略：**权重**按每个模型的权重随机选择，权重为 1–100 的整数，默认 10，不必合计 100；每次请求独立、按候选池总和归一化后不放回抽样。**首个生效**始终按列表顺序从第 1 个可用模型开始，忽略权重。旧的「随机切换」「轮询」已合并为「权重」。
-- 决定是否开启**故障转移**：开启时按本次候选顺序尝试下一个上游（权重策略下由加权抽样决定，不是列表顺序），关闭时只尝试一个，失败直接返回错误。两种策略都可以开启故障转移；「首个生效」开启后，正常从第 1 个开始，失败时按列表顺序切换下一个。
+- 从下拉框选择模型并「添加」，至少选择一个；新模型追加到已选列表末尾，默认权重 10。已选列表的上移 / 下移决定展示顺序、「首个生效」的起点，以及常规策略下同名模型资源的切换优先级。
+- 选择切换策略：**权重**按每个模型的权重随机选择，权重为 1–100 的整数，默认 10，不必合计 100；每次请求独立、按候选池总和归一化后不放回抽样。**首个生效**始终按列表顺序从第 1 个可用模型开始，忽略权重。**常规**使用客户端请求的 `model` 在聚合所选模型内匹配「模型名称」完全一致（去首尾空白、区分大小写）的资源，只路由到同名资源，不会改用其他模型；列表顺序决定同名资源的尝试顺序。旧的「随机切换」「轮询」已合并为「权重」。
+- 决定是否开启**故障转移**：开启时按本次候选顺序尝试下一个上游（权重策略下由加权抽样决定，不是列表顺序；常规策略下只在同名模型资源之间切换），关闭时只尝试一个，失败直接返回错误。三种策略都可以开启故障转移；「首个生效」开启后，正常从第 1 个开始，失败时按列表顺序切换下一个；「常规」关闭时只尝试第一个可用的同名资源。
 - 网关同时提供 Anthropic Messages（`/v1/messages`）、OpenAI Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）与 Responses Compact（`/v1/responses/compact`）入站；模型没有配置对应端点时，该请求会跳过这个模型，全部模型都不支持时返回 400 并说明缺少哪种端点。
 - 端点选择规则：`/v1/messages` 优先直通 Anthropic 协议端点，没有时用 OpenAI Chat 端点转换；`/v1/chat/completions` 优先直通 OpenAI Chat 端点，没有时用 Anthropic 协议端点转换；`/v1/responses` 与 `/v1/responses/compact` 只直通同协议端点，不做 Responses ↔ Chat 转换。自定义类型按上述语义（路径优先、类型名兜底）参与匹配，例如 `deepseek` + `anthropic/v1/messages` 可服务 `/v1/messages`。
 - 访问密钥强制启用，创建时自动生成；它只用于客户端连接 Sub-Deck，与各上游的 API Key 相互独立。
 
-请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。`/v1/models` 会列出所有启用资源中不重复的模型名，同名模型的端点类型会合并；每个模型带 `supported_endpoint_types`，内容为该资源配置的端点类型（包括四个内置类型 `openai`、`openai-response`、`openai-response-compact`、`anthropic` 与自定义类型），客户端可据此判断该模型支持哪些入站接口。`/v1/models` 是能力清单，不是路由承诺：请求某个模型名不会把请求固定到该模型，实际后端仍由聚合选中的资源决定；`/v1/models/<id>` 返回单个模型详情。
+在「权重」或「首个生效」策略下，请求中的 `model` 字段会被所选资源的「模型名称」覆盖，因此客户端模型名只影响展示，实际调用哪个模型由资源决定。在「常规」策略下，`model` 是唯一路由依据，不会被覆盖：网关在聚合 `modelIds` 内按资源「模型名称」做 `trim` 后区分大小写的精确匹配，只使用同名资源；聚合内没有该模型时按入站协议返回 404（OpenAI 系入站 `error.code=model_not_found`），同名模型存在但全部停用、缺少 API Key 或 Key 全部冷却时返回 503，`model` 缺失或为空返回 400。`/v1/models` 会列出所有启用资源中不重复的模型名，同名模型的端点类型会合并；每个模型带 `supported_endpoint_types`，内容为该资源配置的端点类型（包括四个内置类型 `openai`、`openai-response`、`openai-response-compact`、`anthropic` 与自定义类型），客户端可据此判断该模型支持哪些入站接口。`/v1/models` 在「权重」「首个生效」下是能力清单，不是路由承诺：请求某个模型名不会把请求固定到该模型；在「常规」下它是路由契约，请求列表内的模型名只会使用该模型。`/v1/models/<id>` 返回单个模型详情。
 
 **3. 切换与故障转移**
 
 - 停用的模型不会进入候选；未配置 API Key 的模型不会被选中。
 - 权重策略在每次请求时按候选池权重做不放回抽样，同一请求内不会重复尝试同一个模型；可用池耗尽后才按权重使用冷却池，没有跨请求游标，重启进程不会改变分布。列表顺序只影响展示和「首个生效」的起点，不改变权重策略下每个模型的抽样概率。
+- 常规策略的候选池只包含聚合 `modelIds` 中与客户端 `model` 同名的资源：按列表顺序排列，冷却中的同名资源排在可用资源之后；不会把其他模型加入候选，也不会跨模型回退。同名模型存在但全部停用 / 缺少 Key / Key 冷却时返回 503，聚合内没有同名模型时返回 404。上游 400/422 仍直接返回 400 并停止切换，其他错误按下方映射处理。常规策略忽略权重，但权重配置会保留，切回「权重」后继续使用。
 - 可重试的上游错误或网络超时后，该模型会在短时间内冷却（429 为 30 秒，其他错误 10–15 秒），冷却中的模型排到候选末尾；本轮仍有其他可用上游时优先使用其他上游。例外：「首个生效」始终从第 1 个可用模型开始，冷却时也不会把其他模型提到它前面；上游 400/422 属于请求参数问题，直接返回 400，不冷却也不切换模型。
 - 故障转移发生在收到上游响应头之前。流式响应一旦开始向客户端输出，后续中断只会发送 SSE `error` 事件，无法再切换到其他上游。
-- 错误映射：上游 400/422 返回 400 `invalid_request_error` 并停止故障转移；上游 401/403/404 属于网关侧配置问题，对客户端返回 502 并继续尝试下一个模型；429 保留为限流错误；408/504 返回 504；其余上游错误与网络错误返回 502；上游 HTTP 200 但响应体是错误对象（`type:"error"`、`object:"error"`、真实的 `error` 字段（包括 `error.message` 为非空对象或数组的兼容形状），或 `error:null` + 顶层 `message` 且没有 `choices` 的兼容形状）同样按 502 处理，真实错误优先于成功 `type` 豁免，但带成功 `type`（`message`/`completion`/`chat.completion`）且没有真实错误的正常响应不会被这个兼容形状误判；没有任何可用模型时返回 503。Anthropic 客户端收到 Anthropic 错误格式，OpenAI 客户端收到 `{"error":{...}}`。
+- 错误映射：上游 400/422 返回 400 `invalid_request_error` 并停止故障转移；上游 401/403/404 属于网关侧配置问题，对客户端返回 502 并继续尝试下一个模型；429 保留为限流错误；408/504 返回 504；其余上游错误与网络错误返回 502；上游 HTTP 200 但响应体是错误对象（`type:"error"`、`object:"error"`、真实的 `error` 字段（包括 `error.message` 为非空对象或数组的兼容形状），或 `error:null` + 顶层 `message` 且没有 `choices` 的兼容形状）同样按 502 处理，真实错误优先于成功 `type` 豁免，但带成功 `type`（`message`/`completion`/`chat.completion`）且没有真实错误的正常响应不会被这个兼容形状误判；没有任何可用模型时返回 503。常规策略在请求上游前还会返回本地错误：`model` 缺失 / 空返回 400；聚合内没有同名模型返回 404（Anthropic `not_found_error`，OpenAI 系 `invalid_request_error` + `code=model_not_found`）；同名模型存在但当前不可用返回 503（Anthropic `overloaded_error`，OpenAI 系 `server_error`）。Anthropic 客户端收到 Anthropic 错误格式，OpenAI 客户端收到 `{"error":{...}}`。
 - 上游错误详情不会原样返回给网关客户端：非流式错误只返回通用文案；流式 SSE `error` 事件（包括只有 `event: error` 行、data 里没有 `error`/`type` 字段的兼容上游，只有 data `{"error":{...}}`、没有 `event` 行和 `type` 字段的上游，以及非 JSON 或空 data 的 `event: error` 帧，或 `event: error` + `data: [DONE]` 的矛盾帧）会先清理 API Key、Bearer token 和上游地址再转发。SSE 行终止符兼容 LF、CRLF 和 CR，CR-only 的错误帧同样会脱敏。没有合法 `data:` 行的块只透传注释与 `event`/`id`/`retry` 字段并脱敏，未知文本（代理错误页、误标 `text/event-stream` 的 JSON 错误体等）降级为通用错误；正常事件里夹带的注释、`id`/`retry` 行也会脱敏，未知行直接丢弃。错误对象按 `type`/`code`/`message` 白名单重建，未知字段（例如 `token`、`upstream`）和数组结构会被丢弃；无 `event` 行且不是合法 Anthropic 事件（对象且带字符串 `type`）的 data 在 Anthropic 透传和 Anthropic→OpenAI 转换两条路径降级为通用错误，但纯文本心跳（`ping`、`pong`、`keep-alive`、`keepalive`、`heartbeat`、`noop`，大小写不敏感）除外：它们与注释心跳等价，不会被当成错误或截断正常流，`event: error` 下的同名 data 仍按错误处理；OpenAI 透传路径对无 `event` 行的 JSON data-only 帧保持纯中继（见已知决策 F-02），但具名事件下的数组、标量或非 JSON data 一律降级为通用错误（同样排除纯文本心跳）。`event:` 行只接受裸事件名；非裸 `event:` 行会被丢弃并按错误文本脱敏，若块内仍有合法 data 行则保留该 data（降级为 data-only），否则整块降级为通用错误。上游把 JSON 错误体误标为 `text/event-stream` 且整条流没有任何事件行时，OpenAI 三条流式路径也会补发通用错误，不会静默成空成功；只有 `[DONE]` 结束标记或纯文本心跳的正常空流仍按正常结束处理。任何非 `error` 事件名下的 `[DONE]`（包括具名事件、尾部事件缺少结尾空行的情况）在 Anthropic 原始透传、Anthropic→OpenAI 转换、OpenAI 上游→Anthropic 客户端转换和 OpenAI 透传四条流式路径都按正常结束处理；只有 `event: error` + `[DONE]` 的矛盾帧按错误处理。正常的 `error:null`/`false`/`0`/`""` 以及 `{}`/`[]`/`{code:0}`/`{code:"0"}` 占位字段（包括未知字段全为 `0`/`false`/`null`/空容器的占位对象）不会被误判为错误，不会中断正常流；但占位 `error` 同时带顶层 `message` 且没有 `choices` 时，与非流式 200 一样按错误脱敏。非标准但含义明确的 `error:true` 会被当作真实错误并脱敏。客户端可能看到经过脱敏的错误文本。管理端「测试连接」会显示脱敏后的详情，便于定位认证、地址或参数问题。
 - 上游的重定向不会被自动跟随，避免 API Key 被带到其他地址。
 
@@ -766,7 +768,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 | 路径 | 方法 | 内容 |
 | --- | --- | --- |
 | `/health` | GET | 无需鉴权的探活接口，返回 `{"status":"ok","version":"..."}` |
-| `/cc/<slug>` | GET | 网关信息：策略、故障转移、模型列表与端点（需要访问密钥） |
+| `/cc/<slug>` | GET | 网关信息：策略（`first` / `weighted` / `normal`）、故障转移、模型列表与端点（需要访问密钥） |
 | `/cc/<slug>/v1/messages` | POST | Anthropic Messages，支持流式与非流式、工具调用、图片 |
 | `/cc/<slug>/v1/chat/completions` | POST | OpenAI Chat Completions，支持流式与非流式、工具调用、图片 |
 | `/cc/<slug>/v1/responses` | POST | OpenAI Responses 直通，支持流式与非流式；仅使用配置了 `openai-response` 端点的模型 |
@@ -793,7 +795,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
   - 若上游因网关补的该字段返回 400（例如 Claude 5.x 不接受 `disabled`），网关会去掉这个由自己补的字段重试一次。管理端「测试连接」保持纯中继，不注入 thinking，避免只支持 thinking 的模型被误判。
 - OpenAI 入站不强制 `max_tokens`；转换为 Anthropic 上游时缺失会补 4096（Anthropic Messages 要求该字段）。
 - 不支持转换的内容会被忽略，例如 Anthropic 的 `thinking` / `redacted_thinking` 内容块、没有 `input_schema` 的服务端工具，以及 `document` / `search_result` 内容块。
-- `count_tokens` 对 Anthropic 上游优先调用官方 `POST /v1/messages/count_tokens`（响应头 10 秒超时，响应体读取另设 10 秒上限），转发前去掉 `max_tokens`、`stream`、`temperature`、`top_p`、`top_k` 等生成参数；若网关补的 `thinking:{type:"disabled"}` 被上游 400 拒绝，会去掉该字段重试一次。并短暂记住返回 404/405/501/超时或响应不可解析的上游；OpenAI 上游或上游失败时回退本地字符估算，回退响应的 `x-subdeck-token-estimate: 1` 头可用于区分估算值与上游精确计数。count_tokens 每次独立按权重抽样，不推进任何共享游标；`failover=false` 时只按本次 count_tokens 自己的候选顺序取第一个，不跳到后续 Anthropic 模型；权重策略不保证 count_tokens 与消息请求命中同一上游。本地估算不是精确 tokenizer，需要精确计费时请以服务商返回的 usage 为准。
+- `count_tokens` 对 Anthropic 上游优先调用官方 `POST /v1/messages/count_tokens`（响应头 10 秒超时，响应体读取另设 10 秒上限），转发前去掉 `max_tokens`、`stream`、`temperature`、`top_p`、`top_k` 等生成参数；若网关补的 `thinking:{type:"disabled"}` 被上游 400 拒绝，会去掉该字段重试一次。并短暂记住返回 404/405/501/超时或响应不可解析的上游；OpenAI 上游或上游失败时回退本地字符估算，回退响应的 `x-subdeck-token-estimate: 1` 头可用于区分估算值与上游精确计数。常规策略下只使用与请求 `model` 同名的 Anthropic 端点资源；没有同名资源、同名资源全部不可用或没有 Anthropic 端点时直接返回 200 本地估算（同样带 `x-subdeck-token-estimate: 1`），不会返回 404/503。权重与首个生效策略下 count_tokens 每次独立按权重抽样，不推进任何共享游标；`failover=false` 时只按本次 count_tokens 自己的候选顺序取第一个，不跳到后续 Anthropic 模型；权重策略不保证 count_tokens 与消息请求命中同一上游。本地估算不是精确 tokenizer，需要精确计费时请以服务商返回的 usage 为准。
 
 > 上游 API Key 只用于服务端访问模型，不会返回给客户端；网关访问密钥泄漏时，任何人都能消耗所勾选模型的上游额度，请像对待订阅 token 一样保管，并定期在聚合中更换。
 
@@ -1242,8 +1244,8 @@ docker compose up -d
 | `/cc/<slug>/v1/chat/completions` | AI 网关的 OpenAI Chat Completions 接口，支持 SSE 流式 |
 | `/cc/<slug>/v1/responses` | AI 网关的 OpenAI Responses 直通接口，支持 SSE 流式 |
 | `/cc/<slug>/v1/responses/compact` | AI 网关的 OpenAI Responses Compact 直通接口 |
-| `/cc/<slug>/v1/messages/count_tokens` | AI 网关的 token 计数：Anthropic 上游优先转发，失败时本地估算 |
-| `/cc/<slug>/v1/models` | AI 网关当前启用的模型列表（Anthropic / OpenAI 混合格式） |
+| `/cc/<slug>/v1/messages/count_tokens` | AI 网关的 token 计数：Anthropic 上游优先转发，失败时本地估算；常规策略无可用同名上游时直接本地估算 |
+| `/cc/<slug>/v1/models` | AI 网关当前启用的模型列表（Anthropic / OpenAI 混合格式）；常规策略下为可路由模型清单 |
 | `/cc/<slug>/v1/models/<id>` | AI 网关单个模型详情 |
 
 仅当资源 / 聚合开启「发布」时可访问；资源或聚合停用时返回 404。开启访问密钥后需提供 `?token=` 或 `X-Access-Token` 请求头。整包配置与公开状态页强制访问密钥，缺失 / 错误一律 404；订阅清单的访问密钥可选。AI 网关额外接受 `x-api-key` 与 `Authorization: Bearer`，且所有 `/cc/` 端点都必须提供聚合访问密钥；多个认证头同时存在时任意一个匹配即可。

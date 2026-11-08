@@ -877,6 +877,63 @@ test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏�
   );
 });
 
+test('AI 聚合常规策略：保存/读取/统计/预览保留 normal，权重问题不提示', async () => {
+  const first = addAiResource({ name: '同名模型甲' });
+  const second = addAiResource({ name: '同名模型乙', ai: { model: 'claude-sonnet-4-5' } });
+  const input = {
+    name: '常规聚合',
+    slug: 'ai-normal',
+    kind: 'ai',
+    accessToken: 'normal-token-123456',
+    config: {
+      modelIds: [first.id, second.id],
+      strategy: 'normal',
+      failover: true,
+      // 非法权重仍按既有规则保存为 10，但常规策略不产生权重提示。
+      modelWeights: { [String(first.id)]: 20, [String(second.id)]: 0 },
+    },
+  };
+  const normalized = normalizeAggregateInput(input);
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.value.config.strategy, 'normal');
+  assert.deepEqual(normalized.value.config.modelWeights, {
+    [String(first.id)]: 20,
+    [String(second.id)]: 10,
+  });
+  assert.ok(
+    !normalized.warnings.some((warning) => /权重/.test(warning)),
+    '常规策略下权重问题既不阻塞也不提示'
+  );
+
+  const inserted = insertAggregate(normalized.value);
+  const raw = JSON.parse(db.prepare('SELECT config FROM aggregates WHERE id = ?').get(inserted.id).config);
+  assert.equal(raw.strategy, 'normal');
+  const read = serializeAggregate(findAggregateById(inserted.id));
+  assert.equal(read.config.strategy, 'normal');
+  assert.deepEqual(read.config.modelWeights, normalized.value.config.modelWeights);
+  assert.equal(read.stats.strategy, 'normal');
+  assert.equal(read.stats.failover, true);
+
+  const preview = await previewAggregateConfig(input, 'https://deck.example');
+  assert.equal(preview.kind, 'ai');
+  assert.equal(preview.stats.strategy, 'normal');
+  const content = JSON.parse(preview.content);
+  assert.equal(content.strategy, 'normal');
+  assert.deepEqual(
+    content.models.map((model) => model.weight),
+    [20, 10],
+    '常规策略不参与路由，但权重仍完整保留在预览/读接口'
+  );
+
+  const legacyStillWeighted = normalizeAggregateInput({
+    name: '旧策略仍为权重',
+    slug: 'ai-normal-legacy',
+    kind: 'ai',
+    config: { modelIds: [first.id], strategy: 'round_robin' },
+  });
+  assert.equal(legacyStillWeighted.value.config.strategy, 'weighted');
+});
+
 test('AI 权重不新增数据库列，config 仍是 JSON', () => {
   const columns = db
     .prepare('PRAGMA table_info(aggregates)')

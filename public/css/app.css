@@ -4485,6 +4485,16 @@ html.ai-open body {
   display: none;
 }
 
+/* 常规策略与首个生效一样不使用权重：只隐藏，不删除输入与 Map。 */
+.agg-ai-list.is-normal .agg-ai-model-row {
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+}
+
+.agg-ai-list.is-normal .agg-ai-weight,
+.agg-ai-list.is-normal .agg-ai-weight-error {
+  display: none;
+}
+
 .agg-ai-warning {
   margin: 10px 12px 0;
 }
@@ -4550,7 +4560,8 @@ html.ai-open body {
 
 @media (max-width: 720px) {
   .agg-ai-model-row,
-  .agg-ai-list.is-first .agg-ai-model-row {
+  .agg-ai-list.is-first .agg-ai-model-row,
+  .agg-ai-list.is-normal .agg-ai-model-row {
     grid-template-columns: 22px minmax(0, 1fr) auto;
     grid-template-areas:
       "index main status"
@@ -4560,7 +4571,8 @@ html.ai-open body {
     padding: 10px 12px;
   }
 
-  .agg-ai-list.is-first .agg-ai-model-row {
+  .agg-ai-list.is-first .agg-ai-model-row,
+  .agg-ai-list.is-normal .agg-ai-model-row {
     grid-template-areas:
       "index main status"
       ". actions actions";

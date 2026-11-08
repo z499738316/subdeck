@@ -277,6 +277,7 @@ function weightedOrder(pool, aggregate) {
  * - 停用或未配置 API Key 的模型直接排除；
  * - first：严格按已选顺序返回全部可用模型，冷却不改变起点，权重运行时忽略；
  *   是否真的切换下一个由 failover 决定（见 requestWithFailover）；
+ * - normal：权重不参与路由，必须按客户端 model 选择同名资源，见 normalCandidates；
  * - 其余所有策略（weighted、旧 random/round_robin、未知/缺失）都按权重不放回抽样：
  *   每次请求独立、无跨请求游标；先非冷却池，再冷却池，各自按权重重新归一化。
  */
@@ -297,9 +298,101 @@ export function orderCandidates(aggregate, resources, now = Date.now(), { advanc
     return ready;
   }
 
+  if (aggregate?.config?.strategy === 'normal') {
+    // 常规策略必须带客户端 model；调用方应改用 normalCandidates。
+    // 显式报错，避免把它静默当成权重抽样。
+    throw new HttpError(400, '常规策略需要客户端 model 才能选择上游');
+  }
+
   const available = ready.filter((resource) => (cooldowns.get(resource.id) || 0) <= now);
   const cooling = ready.filter((resource) => (cooldowns.get(resource.id) || 0) > now);
   return [...weightedOrder(available, aggregate), ...weightedOrder(cooling, aggregate)];
+}
+
+/* ------------------------------------------------------------------ */
+/* 常规策略（normal）                                                    */
+/* ------------------------------------------------------------------ */
+
+const CLIENT_MODEL_MAX_LENGTH = 120;
+
+/** 客户端请求模型名：只接受字符串并去掉首尾空白；常规策略按它精确匹配。 */
+export function normalizeClientModel(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function isNormalStrategy(aggregate) {
+  return aggregate?.config?.strategy === 'normal';
+}
+
+function clientModelLabel(model) {
+  return model.length > CLIENT_MODEL_MAX_LENGTH ? model.slice(0, CLIENT_MODEL_MAX_LENGTH) : model;
+}
+
+/**
+ * 常规策略的本地错误体。Anthropic SDK 只看状态 + error.type；
+ * OpenAI / Responses 还需要 code=model_not_found，但绝不能出现在 Anthropic 响应里。
+ */
+function normalModelNotFoundError(model, inbound) {
+  const message = `模型「${clientModelLabel(model)}」不在该聚合的模型池中`;
+  const extra =
+    inbound === 'openai' || inbound === 'responses' || inbound === 'responses-compact'
+      ? { error: { code: 'model_not_found' } }
+      : {};
+  return new HttpError(404, message, extra);
+}
+
+function normalModelUnavailableError(model) {
+  return new HttpError(503, `模型「${clientModelLabel(model)}」当前没有可用上游`);
+}
+
+function normalMissingModelError(inbound) {
+  const extra =
+    inbound === 'openai' || inbound === 'responses' || inbound === 'responses-compact'
+      ? { error: { param: 'model' } }
+      : {};
+  return new HttpError(400, 'model 必须是非空字符串', extra);
+}
+
+/**
+ * 常规策略候选：只使用聚合 modelIds 内、ai.model 与客户端 model 精确同名
+ * （去首尾空白、区分大小写）的资源。
+ * - 池内没有同名资源 → 404（模型不存在），不请求任何上游；
+ * - 同名资源全部停用 / 无 Key → 503（存在但当前不可用）；
+ * - 返回顺序：modelIds 顺序；非冷却在前、冷却在后，分区内仍保持 modelIds 顺序。
+ * 端点能力由调用方按当前入站过滤（failover=false 取第一个能服务该入站的资源）。
+ */
+export function normalCandidates(aggregate, resources, clientModel, now = Date.now(), {
+  inbound = 'anthropic',
+} = {}) {
+  const model = normalizeClientModel(clientModel);
+  if (!model) throw normalMissingModelError(inbound);
+  const ids = Array.isArray(aggregate?.config?.modelIds) ? aggregate.config.modelIds : [];
+  const positions = new Map();
+  for (const rawId of ids) {
+    const id = Number(rawId);
+    if (Number.isInteger(id) && id > 0 && !positions.has(id)) {
+      positions.set(id, positions.size);
+    }
+  }
+  const seen = new Set();
+  const named = [];
+  for (const resource of Array.isArray(resources) ? resources : []) {
+    const id = Number(resource?.id);
+    // 模型池严格限定为聚合 modelIds；聚合外的同名资源永远不参与。
+    if (!positions.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    if (String(resource?.ai?.model || '').trim() !== model) continue;
+    named.push({ resource, position: positions.get(id) });
+  }
+  if (!named.length) throw normalModelNotFoundError(model, inbound);
+  named.sort((a, b) => a.position - b.position);
+  const eligible = named
+    .map((item) => item.resource)
+    .filter((resource) => resource.enabled && isAiResourceReady(resource));
+  if (!eligible.length) throw normalModelUnavailableError(model);
+  const available = eligible.filter((resource) => (cooldowns.get(resource.id) || 0) <= now);
+  const cooling = eligible.filter((resource) => (cooldowns.get(resource.id) || 0) > now);
+  return [...available, ...cooling];
 }
 
 function markCooldown(resourceId, status) {
@@ -1037,13 +1130,34 @@ export async function requestWithFailover(aggregate, {
   });
   if (aggregateBlock) throw budgetHttpError(aggregateBlock);
 
-  const candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
+  /*
+   * 常规策略（normal）：候选严格限定为客户端 model 在聚合 modelIds 内精确同名的资源；
+   * 不可用（停用 / 无 Key）直接 503、池内无同名直接 404，均在发起上游前返回。
+   * failover=false 时先按当前入站过滤，再取第一个能服务该入站的同名资源。
+   */
+  const normal = isNormalStrategy(aggregate);
   const failover = aggregate?.config?.failover !== false;
-  const list = failover ? candidates : candidates.slice(0, 1);
+  let list;
+  if (normal) {
+    const candidates = normalCandidates(
+      aggregate,
+      enabledAiResources(aggregate),
+      body?.model,
+      Date.now(),
+      { inbound }
+    );
+    const capable = candidates.filter((resource) => selectUpstreamEndpoint(resource.ai, inbound));
+    if (!capable.length) throw new HttpError(400, missingEndpointMessage(inbound));
+    list = failover ? capable : capable.slice(0, 1);
+  } else {
+    const candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
+    list = failover ? candidates : candidates.slice(0, 1);
+  }
 
   let lastError = null;
   let budgetBlock = null;
   let sawSupported = false;
+  let attemptedUpstream = false;
   for (const resource of list) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
     const ai = resource.ai;
@@ -1127,6 +1241,7 @@ export async function requestWithFailover(aggregate, {
     let stopAll = false;
     for (const keyEntry of keyEntries) {
       const apiKey = keyEntry.key;
+      attemptedUpstream = true;
       const fetchUpstream = (requestBody) =>
         fetchAiUpstream({
           ai,
@@ -1205,6 +1320,12 @@ export async function requestWithFailover(aggregate, {
 
   if (!sawSupported && list.length) {
     throw new HttpError(400, missingEndpointMessage(inbound));
+  }
+  if (normal && !attemptedUpstream) {
+    // 全部同名资源都没能真正发出请求（例如所有上游 Key 都在冷却、Key 读取失败）：
+    // 统一按“存在但当前不可用”返回 503，不暴露其他模型名。
+    if (budgetBlock) throw budgetHttpError(budgetBlock);
+    throw normalModelUnavailableError(normalizeClientModel(body?.model));
   }
   if (budgetBlock && !(lastError instanceof AiUpstreamError)) {
     throw budgetHttpError(budgetBlock);
@@ -2226,6 +2347,11 @@ export async function handleChatCompletionsRequest({
     sendOpenAiError(res, 400, '请求体必须包含非空的 messages 数组');
     return;
   }
+  // 常规策略必须靠客户端 model 选上游；first / weighted 仍忽略客户端 model。
+  if (isNormalStrategy(aggregate) && !normalizeClientModel(body.model)) {
+    sendOpenAiError(res, 400, 'model 必须是非空字符串', {}, { param: 'model' });
+    return;
+  }
   const stream = body.stream === true;
   const requestedModel = typeof body.model === 'string' ? body.model : '';
   // request_type 用 'chat_completions' 标识 OpenAI 入站（路径尾段 completions 单独看有歧义）。
@@ -2417,6 +2543,11 @@ export async function handleResponsesRequest({
     sendOpenAiError(res, 400, '请求体必须包含 input 字段');
     return;
   }
+  // 常规策略必须靠客户端 model 选上游；first / weighted 仍忽略客户端 model。
+  if (isNormalStrategy(aggregate) && !normalizeClientModel(body.model)) {
+    sendOpenAiError(res, 400, 'model 必须是非空字符串', {}, { param: 'model' });
+    return;
+  }
   const inbound = compact ? 'responses-compact' : 'responses';
   const stream = body.stream === true;
   const metrics = createUsageMetrics({
@@ -2506,19 +2637,42 @@ export async function handleCountTokensRequest({
   const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
 
   let candidates = [];
-  try {
-    // 每次独立抽样，不共享游标；与消息请求不保证命中同一模型。
-    candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
-  } catch {
-    // 聚合暂时没有可用模型时仍返回本地估算；count_tokens 不应阻断客户端。
-    candidates = [];
+  const normal = isNormalStrategy(aggregate);
+  if (normal) {
+    try {
+      // 常规策略只统计同名模型；无同名 / 全部不可用时仍回退本地估算（不返回 404）。
+      candidates = normalCandidates(
+        aggregate,
+        enabledAiResources(aggregate),
+        body.model,
+        Date.now(),
+        { inbound: 'anthropic' }
+      );
+    } catch {
+      candidates = [];
+    }
+  } else {
+    try {
+      // 每次独立抽样，不共享游标；与消息请求不保证命中同一模型。
+      candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
+    } catch {
+      // 聚合暂时没有可用模型时仍返回本地估算；count_tokens 不应阻断客户端。
+      candidates = [];
+    }
   }
   const failover = aggregate?.config?.failover !== false;
   const anthropicEndpointOf = (resource) =>
     findAiEndpoint(resource.ai, 'anthropic');
-  const list = failover
-    ? candidates.filter((resource) => anthropicEndpointOf(resource))
-    : (candidates[0] && anthropicEndpointOf(candidates[0]) ? [candidates[0]] : []);
+  let list;
+  if (normal) {
+    // failover=false 取第一个能服务 count_tokens（Anthropic 端点）的同名资源。
+    const capable = candidates.filter((resource) => anthropicEndpointOf(resource));
+    list = failover ? capable : capable.slice(0, 1);
+  } else {
+    list = failover
+      ? candidates.filter((resource) => anthropicEndpointOf(resource))
+      : (candidates[0] && anthropicEndpointOf(candidates[0]) ? [candidates[0]] : []);
+  }
 
   for (const resource of list) {
     if (signal?.aborted) return;
@@ -2682,8 +2836,13 @@ export function sendModel(res, aggregate, rawModelId) {
 
 export function sendGatewayInfo(res, aggregate) {
   const models = listAiAggregateModels(aggregate);
-  // 只对外暴露归一化后的两种策略：first 保持，其余一律视为 weighted。
-  const strategy = aggregate?.config?.strategy === 'first' ? 'first' : 'weighted';
+  // 对外暴露三种策略：first / normal 原样返回，其余一律视为 weighted。
+  const strategy =
+    aggregate?.config?.strategy === 'first'
+      ? 'first'
+      : aggregate?.config?.strategy === 'normal'
+        ? 'normal'
+        : 'weighted';
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',

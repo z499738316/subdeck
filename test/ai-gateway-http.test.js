@@ -22,6 +22,8 @@ let cookie = '';
 let serverLog = '';
 const requests = [];
 let upstreamMode = 'ok';
+// 常规策略（normal）专用资源/聚合金句：避免与既有测试的 slug、路径互相影响。
+const normal = { resources: {}, aggregates: {} };
 
 function sendJson(res, status, value) {
   const text = JSON.stringify(value);
@@ -118,6 +120,77 @@ test.before(async () => {
         body = raw;
       }
       requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+
+      // 常规策略测试专用：按 baseUrl 路径段区分同名资源，避免改动既有 mock 分支。
+      if (req.url.startsWith('/normal/')) {
+        const rest = req.url.slice('/normal/'.length);
+        const [tag] = rest.split('/');
+        if (rest.endsWith('/v1/messages/count_tokens')) {
+          sendJson(res, 200, { input_tokens: 231 });
+          return;
+        }
+        if (tag === 'a' || tag === 'f') {
+          sendJson(res, 500, { error: { message: 'normal upstream boom' } });
+          return;
+        }
+        if (tag === 'bad') {
+          sendJson(res, 400, { error: { message: 'normal upstream bad params' } });
+          return;
+        }
+        if (tag === 'oa') {
+          sendJson(res, 200, {
+            id: 'chatcmpl-normal',
+            object: 'chat.completion',
+            model: 'normal-model',
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: 'pong' },
+                finish_reason: 'stop',
+              },
+            ],
+            usage: { prompt_tokens: 5, completion_tokens: 1 },
+          });
+          return;
+        }
+        if (tag === 'resp') {
+          if (rest.endsWith('/v1/responses/compact')) {
+            sendJson(res, 200, {
+              id: 'normal-compact',
+              object: 'response.compaction',
+              status: 'completed',
+              model: 'normal-model',
+              output: [],
+            });
+            return;
+          }
+          sendJson(res, 200, {
+            id: 'normal-response',
+            object: 'response',
+            status: 'completed',
+            model: 'normal-model',
+            output: [
+              {
+                type: 'message',
+                role: 'assistant',
+                content: [{ type: 'output_text', text: 'pong' }],
+              },
+            ],
+            usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          id: 'msg_normal',
+          type: 'message',
+          role: 'assistant',
+          model: 'normal-model',
+          content: [{ type: 'text', text: 'pong' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 5, output_tokens: 1 },
+        });
+        return;
+      }
 
       if (req.url === '/v1/messages/count_tokens') {
         if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
@@ -1013,6 +1086,86 @@ test.before(async () => {
     },
   });
   assert.equal(responsesAggregate.response.status, 201, responsesAggregate.text);
+
+  // 常规策略（normal）资源：按 /normal/<tag> 路径区分同名资源的行为。
+  const createNormalResource = async (key, { ai: aiOverrides = {}, ...rest } = {}) => {
+    const created = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: `Normal ${key}`,
+        slug: `normal-${key}`,
+        kind: 'ai_model',
+        enabled: true,
+        ...rest,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}/normal/${key}`,
+          model: 'normal-model',
+          auth: 'x-api-key',
+          allowPrivate: true,
+          apiKey: UPSTREAM_KEY,
+          ...aiOverrides,
+        },
+      },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    normal.resources[key] = created.json.resource;
+  };
+  await createNormalResource('a');
+  await createNormalResource('b');
+  await createNormalResource('c');
+  await createNormalResource('f');
+  await createNormalResource('bad');
+  await createNormalResource('other', { ai: { model: 'other-model' } });
+  await createNormalResource('down', { enabled: false });
+  await createNormalResource('oa', {
+    ai: {
+      protocol: 'openai',
+      auth: 'bearer',
+      endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+    },
+  });
+  await createNormalResource('resp', {
+    ai: {
+      protocol: 'openai',
+      auth: 'bearer',
+      endpoints: [
+        { type: 'openai-response', path: '/v1/responses', method: 'POST' },
+        { type: 'openai-response-compact', path: '/v1/responses/compact', method: 'POST' },
+      ],
+    },
+  });
+
+  const createNormalAggregate = async (key, config) => {
+    const id = (name) => normal.resources[name].id;
+    const specs = {
+      main: { modelIds: [id('a'), id('b'), id('other')], failover: true },
+      solo: { modelIds: [id('b'), id('c')], failover: false },
+      nofail: { modelIds: [id('f'), id('b')], failover: false },
+      count: { modelIds: [id('c')], failover: true },
+      bad: { modelIds: [id('bad'), id('b')], failover: true },
+      down: { modelIds: [id('down')], failover: true },
+      oa: { modelIds: [id('oa')], failover: true },
+      resp: { modelIds: [id('resp')], failover: true },
+      endpoint: { modelIds: [id('resp'), id('b')], failover: false },
+    };
+    const created = await api('/api/aggregates', {
+      method: 'POST',
+      body: {
+        name: `Normal ${key}`,
+        slug: `http-ai-normal-${key}`,
+        kind: 'ai',
+        enabled: true,
+        accessToken: TOKEN,
+        config: { ...specs[key], strategy: 'normal', ...config },
+      },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    normal.aggregates[key] = created.json.aggregate;
+  };
+  for (const key of ['main', 'solo', 'nofail', 'count', 'bad', 'down', 'oa', 'resp', 'endpoint']) {
+    await createNormalAggregate(key);
+  }
 });
 
 test.after(async () => {
@@ -3721,4 +3874,319 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
   } finally {
     childDb.close();
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* 常规策略（normal）                                                    */
+/* ------------------------------------------------------------------ */
+
+const normalHeaders = { 'x-api-key': TOKEN };
+const normalOpenAiHeaders = { authorization: `Bearer ${TOKEN}` };
+const normalAnthropicBody = (model = 'normal-model') => ({
+  model,
+  max_tokens: 32,
+  messages: [{ role: 'user', content: 'hello' }],
+});
+const normalUpstreamUrls = () =>
+  requests.filter((entry) => entry.url.startsWith('/normal/')).map((entry) => entry.url);
+
+test('HTTP 常规策略：网关信息返回 normal，/v1/models 字段不变', async () => {
+  const info = await gateway('', { slug: 'http-ai-normal-main', headers: normalHeaders });
+  assert.equal(info.response.status, 200, info.text);
+  assert.equal(info.json.strategy, 'normal');
+  assert.equal(info.json.failover, true);
+  assert.equal(info.json.kind, 'ai');
+
+  const models = await gateway('/v1/models', {
+    slug: 'http-ai-normal-main',
+    headers: normalHeaders,
+  });
+  assert.equal(models.response.status, 200, models.text);
+  assert.deepEqual(
+    models.json.data.map((item) => item.id).sort(),
+    ['normal-model', 'other-model']
+  );
+  for (const model of models.json.data) {
+    assert.equal(Object.hasOwn(model, 'weight'), false, '/v1/models 不新增 weight 字段');
+    assert.equal(Object.hasOwn(model, 'apiKey'), false);
+  }
+
+  const soloInfo = await gateway('', { slug: 'http-ai-normal-solo', headers: normalHeaders });
+  assert.equal(soloInfo.json.strategy, 'normal');
+  assert.equal(soloInfo.json.failover, false);
+});
+
+test('HTTP 常规策略：同名资源间故障转移，不跨模型名', async () => {
+  const result = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.type, 'message');
+  assert.deepEqual(normalUpstreamUrls(), [
+    '/normal/a/v1/messages',
+    '/normal/b/v1/messages',
+  ]);
+  assert.ok(
+    !normalUpstreamUrls().some((url) => url.includes('/normal/other/')),
+    '不得跨模型名回退到 other-model'
+  );
+});
+
+test('HTTP 常规策略：failover=false 只尝试第一个可服务的同名资源', async () => {
+  requests.length = 0;
+  const solo = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-solo',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(solo.response.status, 200, solo.text);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/b/v1/messages']);
+
+  requests.length = 0;
+  const nofail = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-nofail',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(nofail.response.status, 502, nofail.text);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/f/v1/messages'], '失败后不尝试同名 B');
+});
+
+test('HTTP 常规策略：failover=false 先过滤入站端点，再取第一个同名资源', async () => {
+  requests.length = 0;
+  const converted = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-endpoint',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(converted.response.status, 200, converted.text);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/b/v1/messages'], '跳过只支持 Responses 的同名资源');
+
+  const anthropicMissing = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-resp',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(anthropicMissing.response.status, 400, anthropicMissing.text);
+  assert.equal(anthropicMissing.json.error.type, 'invalid_request_error');
+  assert.match(anthropicMissing.json.error.message, /Anthropic Messages 端点/);
+
+  const openaiMissing = await gateway('/v1/chat/completions', {
+    slug: 'http-ai-normal-resp',
+    method: 'POST',
+    headers: normalOpenAiHeaders,
+    body: { model: 'normal-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(openaiMissing.response.status, 400, openaiMissing.text);
+  assert.equal(openaiMissing.json.error.type, 'invalid_request_error');
+  assert.match(openaiMissing.json.error.message, /OpenAI Chat Completions 端点/);
+});
+
+test('HTTP 常规策略：无同名模型按三种入站协议返回 404，且不请求上游', async () => {
+  requests.length = 0;
+  const anthropic = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody('ghost-model'),
+  });
+  assert.equal(anthropic.response.status, 404, anthropic.text);
+  assert.equal(anthropic.json.type, 'error');
+  assert.equal(anthropic.json.error.type, 'not_found_error');
+  assert.match(anthropic.json.error.message, /ghost-model/);
+  assert.equal(Object.hasOwn(anthropic.json.error, 'code'), false, 'Anthropic 404 不带 code');
+
+  for (const [pathname, body] of [
+    ['/v1/chat/completions', { model: 'ghost-model', messages: [{ role: 'user', content: 'hi' }] }],
+    ['/v1/responses', { model: 'ghost-model', input: 'hi' }],
+    ['/v1/responses/compact', { model: 'ghost-model', input: 'hi' }],
+  ]) {
+    const result = await gateway(pathname, {
+      slug: 'http-ai-normal-main',
+      method: 'POST',
+      headers: normalOpenAiHeaders,
+      body,
+    });
+    assert.equal(result.response.status, 404, result.text);
+    assert.equal(result.json.error.type, 'invalid_request_error');
+    assert.equal(result.json.error.code, 'model_not_found');
+    assert.equal(result.json.error.param, null);
+    assert.match(result.json.error.message, /ghost-model/);
+  }
+  assert.deepEqual(normalUpstreamUrls(), [], '404 路径不得产生上游请求');
+});
+
+test('HTTP 常规策略：缺失 model 三种入站均 400', async () => {
+  const anthropic = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: { max_tokens: 32, messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(anthropic.response.status, 400, anthropic.text);
+  assert.equal(anthropic.json.error.type, 'invalid_request_error');
+  assert.equal(anthropic.json.error.message, 'model 必须是非空字符串');
+
+  for (const [pathname, body] of [
+    ['/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }] }],
+    ['/v1/responses', { input: 'hi' }],
+    ['/v1/responses/compact', { input: 'hi' }],
+  ]) {
+    const result = await gateway(pathname, {
+      slug: 'http-ai-normal-main',
+      method: 'POST',
+      headers: normalOpenAiHeaders,
+      body,
+    });
+    assert.equal(result.response.status, 400, result.text);
+    assert.equal(result.json.error.message, 'model 必须是非空字符串');
+    assert.equal(result.json.error.param, 'model');
+    assert.equal(result.json.error.code, null);
+  }
+  assert.deepEqual(normalUpstreamUrls(), []);
+});
+
+test('HTTP 常规策略：同名资源全部停用返回 503，不跨模型名', async () => {
+  requests.length = 0;
+  const anthropic = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-down',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(anthropic.response.status, 503, anthropic.text);
+  assert.equal(anthropic.json.error.type, 'overloaded_error');
+  assert.equal(anthropic.json.error.message, '模型「normal-model」当前没有可用上游');
+
+  for (const [pathname, body] of [
+    ['/v1/chat/completions', { model: 'normal-model', messages: [{ role: 'user', content: 'hi' }] }],
+    ['/v1/responses', { model: 'normal-model', input: 'hi' }],
+    ['/v1/responses/compact', { model: 'normal-model', input: 'hi' }],
+  ]) {
+    const result = await gateway(pathname, {
+      slug: 'http-ai-normal-down',
+      method: 'POST',
+      headers: normalOpenAiHeaders,
+      body,
+    });
+    assert.equal(result.response.status, 503, result.text);
+    assert.equal(result.json.error.type, 'server_error');
+    assert.equal(result.json.error.code, null);
+  }
+  assert.deepEqual(normalUpstreamUrls(), [], '503 路径不得请求上游');
+});
+
+test('HTTP 常规策略：上游 400 直接返回，不切换同名资源', async () => {
+  requests.length = 0;
+  const result = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-bad',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(result.response.status, 400, result.text);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/bad/v1/messages'], '400 后不再尝试 B');
+});
+
+test('HTTP 常规策略：count_tokens 命中同名资源；无同名时返回本地估算', async () => {
+  requests.length = 0;
+  const counted = await gateway('/v1/messages/count_tokens', {
+    slug: 'http-ai-normal-count',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(counted.response.status, 200, counted.text);
+  assert.equal(counted.json.input_tokens, 231);
+  assert.equal(counted.response.headers.get('x-subdeck-token-estimate'), null);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/c/v1/messages/count_tokens']);
+
+  requests.length = 0;
+  const estimated = await gateway('/v1/messages/count_tokens', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody('ghost-model'),
+  });
+  assert.equal(estimated.response.status, 200, estimated.text);
+  assert.equal(estimated.response.headers.get('x-subdeck-token-estimate'), '1');
+  assert.equal(typeof estimated.json.input_tokens, 'number');
+  assert.deepEqual(normalUpstreamUrls(), [], 'count_tokens 不因 404 阻断、也不请求上游');
+});
+
+test('HTTP 常规策略：OpenAI Chat 与 Responses 入站正常路由', async () => {
+  requests.length = 0;
+  const chat = await gateway('/v1/chat/completions', {
+    slug: 'http-ai-normal-oa',
+    method: 'POST',
+    headers: normalOpenAiHeaders,
+    body: { model: 'normal-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(chat.response.status, 200, chat.text);
+  assert.equal(chat.json.object, 'chat.completion');
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/oa/v1/chat/completions']);
+
+  requests.length = 0;
+  const responses = await gateway('/v1/responses', {
+    slug: 'http-ai-normal-resp',
+    method: 'POST',
+    headers: normalOpenAiHeaders,
+    body: { model: 'normal-model', input: 'hello' },
+  });
+  assert.equal(responses.response.status, 200, responses.text);
+  assert.equal(responses.json.object, 'response');
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/resp/v1/responses']);
+
+  requests.length = 0;
+  const compact = await gateway('/v1/responses/compact', {
+    slug: 'http-ai-normal-resp',
+    method: 'POST',
+    headers: normalOpenAiHeaders,
+    body: { model: 'normal-model', input: 'hello' },
+  });
+  assert.equal(compact.response.status, 200, compact.text);
+  assert.equal(compact.json.object, 'response.compaction');
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/resp/v1/responses/compact']);
+});
+
+test('HTTP 常规策略：访问日志记录 client_model，404 不写 upstream_model', async () => {
+  const path = '/cc/http-ai-normal-main/v1/messages';
+  const missing = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody('ghost-log-model'),
+  });
+  assert.equal(missing.response.status, 404, missing.text);
+  const missingRow = await findAccessRow(
+    path,
+    (entry) =>
+      entry.status === 404 && entry.detail?.client_model === 'ghost-log-model'
+  );
+  assert.ok(missingRow, '404 路径应写入访问日志');
+  assert.ok(!missingRow.upstreamModel, '404 不写 upstream_model');
+  assertNoSecrets(missingRow);
+
+  const success = await gateway('/v1/messages', {
+    slug: 'http-ai-normal-main',
+    method: 'POST',
+    headers: normalHeaders,
+    body: normalAnthropicBody(),
+  });
+  assert.equal(success.response.status, 200, success.text);
+  const successRow = await findAccessRow(
+    path,
+    (entry) => entry.status === 200 && entry.detail?.client_model === 'normal-model'
+  );
+  assert.ok(successRow, '成功路径应写入访问日志');
+  assert.equal(successRow.model, 'normal-model');
+  assert.equal(successRow.upstreamModel, 'normal-model');
+  assertNoSecrets(successRow);
 });

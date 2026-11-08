@@ -1852,6 +1852,7 @@ const AUDIT_ENUM_LABELS = {
     round_robin: '轮询',
     first: '首个生效',
     weighted: '权重',
+    normal: '常规',
     fallback: '故障转移',
   },
   'config.mode': { all: '全部', selected: '手动选择' },

@@ -17,7 +17,10 @@ const {
   handleChatCompletionsRequest,
   handleMessagesRequest,
   isSseKeepAliveFrame,
+  isNormalStrategy,
   listAiAggregateModels,
+  normalCandidates,
+  normalizeClientModel,
   orderCandidates,
   readResponseText,
   requestWithFailover,
@@ -37,6 +40,14 @@ const {
 } = await import('../src/ai-gateway.js');
 const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/ai-protocol.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
+const { normalizeAiBudget } = await import('../src/ai-budget-config.js');
+const { recordAiUsage } = await import('../src/ai-budget.js');
+const {
+  createUpstreamKey,
+  markUpstreamKeyFailure,
+  resetUpstreamKeyState,
+  selectUpstreamKeys,
+} = await import('../src/ai-upstream-keys.js');
 const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');
@@ -80,6 +91,7 @@ function addAiResource({
   thinkingPolicy = 'auto',
   endpoints,
   model,
+  budget,
 } = {}) {
   counter += 1;
   return insertResource({
@@ -102,6 +114,7 @@ function addAiResource({
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
       allowPrivate,
       thinkingPolicy,
+      ...(budget ? { budget } : {}),
     },
   });
 }
@@ -2417,6 +2430,10 @@ test('sendGatewayInfo 归一化策略并为 models[] 增加有效权重且不泄
   const firstRes = mockResponse();
   sendGatewayInfo(firstRes, { ...base, config: { ...base.config, strategy: 'first' } });
   assert.equal(JSON.parse(firstRes.body).strategy, 'first');
+
+  const normalRes = mockResponse();
+  sendGatewayInfo(normalRes, { ...base, config: { ...base.config, strategy: 'normal' } });
+  assert.equal(JSON.parse(normalRes.body).strategy, 'normal');
 });
 
 test('sendModels 的 /v1/models 输出保持现状，不新增 weight 字段', () => {
@@ -2992,4 +3009,334 @@ test('hasMeaningfulUpstreamError 识别非字符串 message，忽略空占位字
   assert.equal(hasMeaningfulUpstreamError({ code: 0, detail: 1 }), true);
   assert.equal(hasMeaningfulUpstreamError({ code: 0, detail: true }), true);
   assert.equal(hasMeaningfulUpstreamError({ code: 0, detail: [] }), false);
+});
+
+/* ------------------------------------------------------------------ */
+/* 常规策略（normal）                                                    */
+/* ------------------------------------------------------------------ */
+
+test('normalizeClientModel 与 normalCandidates：严格模型池、trim、区分大小写', () => {
+  assert.equal(normalizeClientModel('  gpt-normal  '), 'gpt-normal');
+  assert.equal(normalizeClientModel(''), '');
+  assert.equal(normalizeClientModel('   '), '');
+  assert.equal(normalizeClientModel(null), '');
+  assert.equal(normalizeClientModel(42), '');
+
+  const a = addAiResource({ model: 'gpt-normal' });
+  const b = addAiResource({ model: 'gpt-normal' });
+  const outside = addAiResource({ model: 'gpt-normal' });
+  const caseDiff = addAiResource({ model: 'GPT-NORMAL' });
+  const blank = addAiResource({ model: '' });
+  const disabled = addAiResource({ model: 'gpt-normal', enabled: false });
+  const noKey = addAiResource({ model: 'gpt-normal', key: '' });
+  const aggregate = aiAggregateConfig(
+    [b.id, a.id, caseDiff.id, blank.id],
+    { strategy: 'normal', failover: true }
+  );
+  const resources = [a, b, outside, caseDiff, blank, disabled, noKey];
+  assert.equal(isNormalStrategy(aggregate), true);
+  assert.equal(isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'weighted' })), false);
+
+  assert.deepEqual(
+    normalCandidates(aggregate, resources, 'gpt-normal').map((item) => item.id),
+    [b.id, a.id],
+    '顺序按 modelIds，聚合外的同名资源不参与'
+  );
+  assert.deepEqual(
+    normalCandidates(aggregate, resources, '  gpt-normal  ').map((item) => item.id),
+    [b.id, a.id],
+    '客户端模型名去首尾空白'
+  );
+  assert.deepEqual(
+    normalCandidates(aggregate, resources, 'GPT-NORMAL').map((item) => item.id),
+    [caseDiff.id],
+    '大小写完全一致才匹配'
+  );
+  assert.ok(
+    !normalCandidates(aggregate, resources, 'gpt-normal').some((item) => item.id === outside.id),
+    '聚合 modelIds 外的资源永远不参与'
+  );
+
+  for (const inbound of ['anthropic', 'openai', 'responses', 'responses-compact']) {
+    assert.throws(
+      () => normalCandidates(aggregate, resources, '   ', Date.now(), { inbound }),
+      (err) =>
+        err instanceof HttpError &&
+        err.status === 400 &&
+        err.message === 'model 必须是非空字符串' &&
+        (inbound === 'anthropic'
+          ? !err.extra?.error
+          : err.extra?.error?.param === 'model')
+    );
+  }
+
+  assert.throws(
+    () => normalCandidates(aggregate, resources, 'missing-model'),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 404 &&
+      /模型「missing-model」不在该聚合的模型池中/.test(err.message) &&
+      !Object.hasOwn(err.extra || {}, 'error')
+  );
+  assert.throws(
+    () => normalCandidates(aggregate, resources, 'missing-model', Date.now(), { inbound: 'openai' }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 404 &&
+      err.extra?.error?.code === 'model_not_found'
+  );
+
+  // 空 modelIds / 只有空模型资源：都按无匹配返回 404。
+  assert.throws(
+    () => normalCandidates(aiAggregateConfig([], { strategy: 'normal' }), [a], 'gpt-normal'),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+  assert.throws(
+    () => normalCandidates(aiAggregateConfig([blank.id], { strategy: 'normal' }), [blank], 'gpt-normal'),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+
+  // 同名资源存在但全部停用 / 无 Key：503，而不是 404。
+  const downAggregate = aiAggregateConfig([disabled.id, noKey.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  assert.throws(
+    () => normalCandidates(downAggregate, [disabled, noKey], 'gpt-normal'),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 503 &&
+      err.message === '模型「gpt-normal」当前没有可用上游'
+  );
+});
+
+test('normal：冷却资源排到同名候选末尾但仍会被尝试', async () => {
+  const a = addAiResource({ model: 'cool-model', baseUrl: 'https://a.example.com' });
+  const b = addAiResource({ model: 'cool-model', baseUrl: 'https://b.example.com' });
+  const aggregate = aiAggregateConfig([a.id, b.id], { strategy: 'normal', failover: true });
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('a.example.com')) {
+      return jsonResponse({ error: { message: 'upstream boom' } }, 500);
+    }
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const { resource } = await requestWithFailover(aggregate, {
+    body: { model: 'cool-model', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(resource.id, b.id);
+  assert.equal(calls.length, 2, 'A 失败后切到同名 B');
+
+  // A 已进入冷却：仍在候选里，但排在未冷却的 B 之后。
+  const ordered = normalCandidates(aggregate, [a, b], 'cool-model').map((item) => item.id);
+  assert.deepEqual(ordered, [b.id, a.id]);
+});
+
+test('normal：只调用同名资源，failover=false 只尝试第一个，400 不切换', async () => {
+  const a = addAiResource({ model: 'same-model', baseUrl: 'https://a.example.com' });
+  const b = addAiResource({ model: 'same-model', baseUrl: 'https://b.example.com' });
+  const other = addAiResource({ model: 'other-model', baseUrl: 'https://other.example.com' });
+  const body = { model: 'same-model', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] };
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+
+  const noFailover = aiAggregateConfig([a.id, b.id, other.id], {
+    strategy: 'normal',
+    failover: false,
+  });
+  const ok = await requestWithFailover(noFailover, { body, stream: false });
+  assert.equal(ok.resource.id, a.id);
+  assert.deepEqual(calls, ['https://a.example.com/v1/messages'], '成功后不再尝试下一个同名资源');
+
+  calls.length = 0;
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ error: { message: 'upstream boom' } }, 500);
+  };
+  await assert.rejects(
+    requestWithFailover(noFailover, { body, stream: false }),
+    (err) => err instanceof AiUpstreamError && err.status === 502
+  );
+  assert.deepEqual(calls, ['https://a.example.com/v1/messages'], 'failover=false 只尝试第一个');
+
+  calls.length = 0;
+  resetAiGatewayState();
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('a.example.com')) {
+      return jsonResponse({ error: { message: 'upstream boom' } }, 500);
+    }
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const failoverAggregate = aiAggregateConfig([a.id, b.id, other.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  const switched = await requestWithFailover(failoverAggregate, { body, stream: false });
+  assert.equal(switched.resource.id, b.id);
+  assert.equal(calls.length, 2);
+  assert.ok(
+    calls.every((url) => !url.includes('other.example.com')),
+    '不会跨模型名回退'
+  );
+
+  calls.length = 0;
+  resetAiGatewayState();
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ error: { message: 'bad params' } }, 400);
+  };
+  await assert.rejects(
+    requestWithFailover(failoverAggregate, { body, stream: false }),
+    (err) =>
+      err instanceof AiUpstreamError &&
+      err.status === 400 &&
+      err.retryable === false
+  );
+  assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
+});
+
+test('normal：failover=false 先按入站过滤端点，再取第一个同名资源', async () => {
+  const responsesOnly = addAiResource({
+    model: 'endpoint-model',
+    baseUrl: 'https://responses.example.com',
+    endpoints: [{ type: 'openai-response', path: '/v1/responses', method: 'POST' }],
+  });
+  const anthropicOnly = addAiResource({
+    model: 'endpoint-model',
+    baseUrl: 'https://anthropic.example.com',
+  });
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const aggregate = aiAggregateConfig([responsesOnly.id, anthropicOnly.id], {
+    strategy: 'normal',
+    failover: false,
+  });
+  const { resource } = await requestWithFailover(aggregate, {
+    body: { model: 'endpoint-model', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+    inbound: 'anthropic',
+  });
+  assert.equal(resource.id, anthropicOnly.id);
+  assert.deepEqual(calls, ['https://anthropic.example.com/v1/messages']);
+
+  const unsupported = aiAggregateConfig([responsesOnly.id], {
+    strategy: 'normal',
+    failover: false,
+  });
+  await assert.rejects(
+    requestWithFailover(unsupported, {
+      body: { model: 'endpoint-model', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+      inbound: 'anthropic',
+    }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 400 &&
+      /Anthropic Messages 端点/.test(err.message)
+  );
+  assert.equal(calls.length, 1, '没有可用端点时不请求上游');
+});
+
+test('normal：聚合预算先于候选返回 429，全部模型预算阻断返回 429', async () => {
+  setSetting('ai_budget_enforcement', '1');
+  const budget = normalizeAiBudget({ enabled: true, dailyTokens: 10 }).value;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return jsonResponse({ type: 'message', content: [] });
+  };
+
+  const a = addAiResource({ model: 'budget-normal' });
+  const b = addAiResource({ model: 'budget-normal' });
+  const aggregate = aiAggregateConfig([a.id, b.id], {
+    strategy: 'normal',
+    failover: true,
+    budget,
+  });
+  recordAiUsage({
+    aggregate,
+    resource: a,
+    usage: { inputTokens: 10, outputTokens: 0 },
+  });
+  await assert.rejects(
+    requestWithFailover(aggregate, {
+      body: { model: 'budget-normal' },
+      stream: false,
+    }),
+    (err) => err instanceof HttpError && err.status === 429
+  );
+  assert.equal(calls, 0, '聚合预算阻断时不请求上游');
+
+  const c = addAiResource({ model: 'budget-model-normal', budget });
+  const d = addAiResource({ model: 'budget-model-normal', budget });
+  const modelAggregate = aiAggregateConfig([c.id, d.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  for (const resource of [c, d]) {
+    recordAiUsage({
+      aggregate: modelAggregate,
+      resource,
+      usage: { inputTokens: 10, outputTokens: 0 },
+    });
+  }
+  await assert.rejects(
+    requestWithFailover(modelAggregate, {
+      body: { model: 'budget-model-normal' },
+      stream: false,
+    }),
+    (err) => err instanceof HttpError && err.status === 429
+  );
+  assert.equal(calls, 0, '同名资源全部被模型预算阻断时不跨模型');
+});
+
+test('normal：同名资源所有上游 Key 冷却时返回 503', async () => {
+  resetUpstreamKeyState();
+  const a = addAiResource({ model: 'key-cool-model', key: '' });
+  const other = addAiResource({ model: 'other-key-model' });
+  createUpstreamKey(a.id, { name: '备用', key: 'sk-extra-normal-0001', weight: 10 });
+  const keys = selectUpstreamKeys(findResourceById(a.id));
+  assert.equal(keys.length, 1);
+  markUpstreamKeyFailure(a.id, keys[0], 500);
+  const aggregate = aiAggregateConfig([a.id, other.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  try {
+    await assert.rejects(
+      requestWithFailover(aggregate, {
+        body: { model: 'key-cool-model' },
+        stream: false,
+      }),
+      (err) =>
+        err instanceof HttpError &&
+        err.status === 503 &&
+        err.message === '模型「key-cool-model」当前没有可用上游'
+    );
+    assert.equal(calls, 0);
+  } finally {
+    resetUpstreamKeyState();
+  }
+});
+
+test('orderCandidates 在 normal 下显式报错，避免静默按权重抽样', () => {
+  const a = addAiResource();
+  assert.throws(
+    () => orderCandidates(aiAggregateConfig([a.id], { strategy: 'normal' }), [a]),
+    (err) => err instanceof HttpError && err.status === 400
+  );
 });

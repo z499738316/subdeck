@@ -57,9 +57,10 @@ import {
 
 export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile'];
 
-// 切换策略只保留「首个生效」和「权重」两个值；random / round_robin 仅用于
+// 切换策略保留「首个生效」「权重」「常规」三个值；random / round_robin 仅用于
 // 兼容旧数据，读取和写入都会归一化为 weighted。
-const AI_STRATEGIES = new Set(['first', 'weighted']);
+// normal（常规）按客户端请求的 model 在聚合内精确匹配同名资源，权重不参与路由。
+const AI_STRATEGIES = new Set(['first', 'weighted', 'normal']);
 const LEGACY_AI_STRATEGIES = new Set(['random', 'round_robin']);
 const LEGACY_AI_STRATEGY_LABELS = {
   random: '随机切换',
@@ -870,7 +871,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     }
     if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
 
-    // 新写入只产生 first / weighted；旧 random / round_robin 升级为 weighted 并提示，
+    // 新写入产生 first / weighted / normal；旧 random / round_robin 升级为 weighted 并提示，
     // 未知值同样回退 weighted，但不让已有脚本直接 400。
     const rawStrategy = sourceConfig.strategy;
     let strategy = 'weighted';
@@ -888,7 +889,9 @@ export function normalizeAggregateInput(input = {}, existing = null) {
       sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
     const modelWeights = normalizeAiModelWeights(modelIds, sourceConfig.modelWeights, {
       modelNames,
-      warn: (message) => warnings.push(message),
+      // 常规策略不使用权重：权重错误既不阻塞保存也不提示；值仍按 modelIds
+      // 归一化后原样保存，切回「权重」后继续使用。
+      warn: strategy === 'normal' ? null : (message) => warnings.push(message),
     });
 
     // D8：预算未提交时保留已有配置；提交空对象视为清空。

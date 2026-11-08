@@ -213,12 +213,17 @@ test(
           strategyValue: strategy ? strategy.value : '',
           strategyDescribedBy: strategy ? strategy.getAttribute('aria-describedby') : null,
           strategyHint: modal?.querySelector('#agg-ai-strategy-hint')?.textContent || '',
+          strategyNote: modal?.querySelector('#agg-ai-strategy-note')?.textContent || '',
+          strategyNoteHidden: Boolean(modal?.querySelector('#agg-ai-strategy-note')?.hidden),
           failoverChecked: Boolean(modal?.querySelector('#agg-ai-failover')?.checked),
           failoverDescribedBy: modal?.querySelector('#agg-ai-failover')?.getAttribute('aria-describedby') || null,
           failoverHint: modal?.querySelector('#agg-ai-failover-hint')?.textContent || '',
+          failoverNote: modal?.querySelector('#agg-ai-failover-note')?.textContent || '',
+          failoverNoteHidden: Boolean(modal?.querySelector('#agg-ai-failover-note')?.hidden),
           orderHint: modal?.querySelector('#agg-ai-order-hint')?.textContent || '',
           listTag: list ? list.tagName : '',
           listFirst: Boolean(list?.classList.contains('is-first')),
+          listNormal: Boolean(list?.classList.contains('is-normal')),
           listLabelledBy: list ? list.getAttribute('aria-labelledby') : null,
           rows: rows.map((row) => {
             const weightInput = row.querySelector('[data-ai-weight]');
@@ -256,6 +261,7 @@ test(
           summaryHidden: Boolean(modal?.querySelector('#agg-ai-summary')?.hidden),
           summary: modal?.querySelector('#agg-ai-summary')?.innerText || '',
           warningHidden: Boolean(modal?.querySelector('#agg-ai-warning')?.hidden),
+          warningText: modal?.querySelector('#agg-ai-warning span')?.textContent || '',
           legacyHidden: Boolean(modal?.querySelector('#agg-ai-legacy-note')?.hidden),
           overflowHidden: Boolean(modal?.querySelector('#agg-ai-overflow')?.hidden),
           liveText: modal?.querySelector('#agg-ai-live')?.textContent || '',
@@ -501,6 +507,16 @@ test(
         model: 'claude-haiku-ui-d',
         apiKey: 'sk-ant-ui-test-d',
       });
+      // 与 A 同名但停用，用于验证常规策略「同名组存在时轻提示消失」与 503 警告。
+      const modelE = await createAiModel('e', {
+        name: '同名停用模型 E',
+        enabled: false,
+        protocol: 'anthropic',
+        endpoint: 'anthropic',
+        endpointPath: '/v1/messages',
+        model: 'claude-sonnet-ui-a',
+        apiKey: 'sk-ant-ui-test-e',
+      });
 
       const nowIso = new Date().toISOString();
       const fixture = {
@@ -566,7 +582,13 @@ test(
               revision: (fixture.revision || 1) + 1,
               updatedAt: new Date().toISOString()
             });
-            aggregate.stats = fixture.stats;
+            aggregate.stats = Object.assign({}, fixture.stats, {
+              models: Array.isArray(body?.config?.modelIds)
+                ? body.config.modelIds.length
+                : fixture.stats.models,
+              strategy: body?.config?.strategy || fixture.stats.strategy,
+              failover: body?.config?.failover !== false
+            });
             return new Response(JSON.stringify({ aggregate }), {
               status: 200,
               headers: { 'Content-Type': 'application/json' }
@@ -601,8 +623,8 @@ test(
       let snap = await aiSnapshot();
       assert.equal(snap.modalCount, 1);
       assert.equal(snap.hasSection, true);
-      assert.deepEqual(snap.optionValues, ['first', 'weighted']);
-      assert.deepEqual(snap.optionTexts, ['首个生效', '权重']);
+      assert.deepEqual(snap.optionValues, ['first', 'weighted', 'normal']);
+      assert.deepEqual(snap.optionTexts, ['首个生效', '权重', '常规']);
       assert.equal(snap.strategyValue, 'weighted');
       assert.equal(snap.failoverChecked, true);
       assert.equal(snap.hasOrderList, false, '旧 #agg-ai-order 应删除');
@@ -626,8 +648,11 @@ test(
       assert.equal(snap.legacyHidden, false, '权重策略应显示旧策略合并提示');
       assert.equal(snap.warningHidden, true);
       assert.equal(snap.overflowHidden, true);
-      assert.equal(snap.strategyDescribedBy, 'agg-ai-strategy-hint');
-      assert.equal(snap.failoverDescribedBy, 'agg-ai-failover-hint');
+      assert.equal(snap.strategyDescribedBy, 'agg-ai-strategy-hint agg-ai-strategy-note');
+      assert.equal(snap.failoverDescribedBy, 'agg-ai-failover-hint agg-ai-failover-note');
+      assert.equal(snap.strategyNoteHidden, true, '非常规策略不应显示补充说明');
+      assert.equal(snap.failoverNoteHidden, true, '非常规策略不应显示无同名模型提示');
+      assert.equal(snap.listNormal, false);
       assert.equal(snap.liveRole, 'status');
       assert.equal(snap.liveAriaLive, 'polite');
       assert.equal(snap.errorRole, 'alert');
@@ -641,12 +666,14 @@ test(
       /* 2. 下拉框只包含未选模型；选择后启用添加；添加得到权重 10 */
       assert.deepEqual(
         snap.addOptions.map((option) => option.value).filter(Boolean).sort(),
-        [modelC.id, modelD.id].map(String).sort()
+        [modelC.id, modelD.id, modelE.id].map(String).sort()
       );
       const optionC = snap.addOptions.find((option) => option.value === String(modelC.id));
       const optionD = snap.addOptions.find((option) => option.value === String(modelD.id));
+      const optionE = snap.addOptions.find((option) => option.value === String(modelE.id));
       assert.equal(optionC.text, '免鉴权模型 C');
       assert.equal(optionD.text, '停用模型 D（已停用）');
+      assert.equal(optionE.text, '同名停用模型 E（已停用）');
       assert.equal(snap.addOptions[0].text, '选择要添加的模型…');
       assert.equal(snap.addOptions[0].disabled, true);
       assert.equal(snap.addBtnDisabled, true, '未选择模型时添加按钮应禁用');
@@ -671,8 +698,8 @@ test(
       assert.equal(snap.addAllDisabled, true);
       assert.equal(snap.addAllTitle, '没有未添加的已启用模型');
       assert.deepEqual(
-        snap.addOptions.map((option) => option.value).filter(Boolean),
-        [String(modelD.id)]
+        snap.addOptions.map((option) => option.value).filter(Boolean).sort(),
+        [modelD.id, modelE.id].map(String).sort()
       );
       assert.equal(snap.summary.includes('权重合计 25'), true, snap.summary);
 
@@ -758,6 +785,48 @@ test(
       assert.equal(snap.legacyHidden, false);
       assert.ok(snap.summary.includes('权重合计 25'), snap.summary);
       assert.ok(snap.liveText.includes('已切换到权重策略，权重列已显示'), snap.liveText);
+
+      /* 6b. 常规同样隐藏权重列但保留值；说明/无同名提示/汇总切换，切回权重恢复 */
+      await setStrategy('normal');
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'normal');
+      assert.equal(snap.listNormal, true);
+      assert.equal(snap.listFirst, false);
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'), '常规应隐藏权重列');
+      assert.deepEqual(snap.rows.map((row) => row.weight), ['5', '10', '10']);
+      assert.equal(snap.legacyHidden, true, '常规不应显示旧策略合并提示');
+      assert.equal(snap.strategyNoteHidden, false);
+      assert.equal(
+        snap.strategyNote,
+        '匹配区分大小写；聚合内没有该模型时按协议返回 404，同名模型存在但当前不可用会返回 503。'
+      );
+      assert.equal(
+        snap.strategyHint,
+        '按客户端请求的 model 精确匹配聚合内的同名模型资源；不会改用其他模型。'
+      );
+      assert.equal(snap.failoverHint, '失败时按顺序切换到下一个同名模型资源。');
+      assert.equal(snap.orderHint, '顺序决定同名模型资源的故障切换优先级。');
+      assert.equal(snap.failoverNoteHidden, false, '没有同名模型时应显示轻提示');
+      assert.equal(snap.failoverNote, '当前没有同名模型，故障转移不会生效。');
+      assert.ok(
+        snap.summary.includes('常规策略按客户端 model 匹配同名模型；权重设置已保留'),
+        snap.summary
+      );
+      assert.ok(
+        snap.liveText.includes('已切换到常规策略，权重输入已隐藏，已保存的权重设置已保留'),
+        snap.liveText
+      );
+
+      await setStrategy('weighted');
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'weighted');
+      assert.equal(snap.listNormal, false);
+      assert.equal(snap.listFirst, false);
+      assert.ok(snap.rows.every((row) => row.weightDisplay !== 'none'));
+      assert.deepEqual(snap.rows.map((row) => row.weight), ['5', '10', '10']);
+      assert.equal(snap.strategyNoteHidden, true);
+      assert.equal(snap.failoverNoteHidden, true);
+      assert.equal(snap.legacyHidden, false);
 
       /* 7. 非法权重：0 / -1 / 1.5 / 101 / abc 行内错误，阻止保存并聚焦首个错误 */
       for (const invalid of ['0', '-1', '1.5', '101']) {
@@ -991,9 +1060,248 @@ test(
       );
       assert.equal(focusIsAddSelect, true, '移除最后一行后焦点应落到添加下拉框');
 
+      /* 14. 常规策略：操作可用、权重隐藏保留、无同名提示、503 警告、跳过权重校验保存 */
+      await evalJs("document.querySelector('#agg-ai-add-all').click(); true");
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 3",
+        { label: '常规策略前重新添加全部已启用模型' }
+      );
+      assert.equal(await setWeight(modelA.id, '20'), '20');
+      assert.equal(await setWeight(modelB.id, '30'), '30');
+      assert.equal(await setWeight(modelC.id, '80'), '80');
+      const weightById = (snapshot) =>
+        Object.fromEntries(snapshot.rows.map((row) => [row.id, row.weight]));
+      const expectedWeights = {
+        [modelA.id]: '20',
+        [modelB.id]: '30',
+        [modelC.id]: '80',
+      };
+      snap = await aiSnapshot();
+      assert.deepEqual(weightById(snap), expectedWeights);
+
+      await setStrategy('normal');
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'normal');
+      assert.equal(snap.listNormal, true);
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'));
+      assert.deepEqual(weightById(snap), expectedWeights);
+      assert.equal(snap.strategyNoteHidden, false);
+      assert.equal(snap.failoverNoteHidden, false);
+      assert.ok(snap.summary.includes('已选 3 个'), snap.summary);
+      assert.ok(snap.summary.includes('可用 3 个'), snap.summary);
+
+      // 常规下排序按钮仍可用：下移首行后再上移恢复原顺序。
+      const firstId = snap.rows[0].id;
+      const secondId = snap.rows[1].id;
+      assert.equal(await clickAction(firstId, 'down'), true);
+      await waitFor(
+        `Number(document.querySelectorAll('#agg-ai-list [data-ai-model-id]')[1].dataset.aiModelId) === ${firstId}`,
+        { label: '常规策略下首行下移' }
+      );
+      snap = await aiSnapshot();
+      assert.deepEqual(snap.rows.slice(0, 2).map((row) => row.id), [secondId, firstId]);
+      assert.equal(await clickAction(firstId, 'up'), true);
+      await waitFor(
+        `Number(document.querySelectorAll('#agg-ai-list [data-ai-model-id]')[0].dataset.aiModelId) === ${firstId}`,
+        { label: '常规策略下移回首行' }
+      );
+
+      // 选中与 A 同名但停用的 E：同名组存在时轻提示消失，并追加 503 警告。
+      const pickedE = await pickAdd(modelE.id);
+      assert.equal(pickedE.value, String(modelE.id));
+      await evalJs("document.querySelector('#agg-ai-add-btn').click(); true");
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 4",
+        { label: '常规策略下添加同名停用模型 E' }
+      );
+      snap = await aiSnapshot();
+      assert.equal(snap.failoverNoteHidden, true, '存在同名组时轻提示应消失');
+      assert.equal(snap.warningHidden, true, '仍有可用模型时不应显示警告');
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'));
+
+      assert.equal(await clickAction(modelE.id, 'remove'), true);
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 3",
+        { label: '常规策略下移除模型 E' }
+      );
+      snap = await aiSnapshot();
+      assert.equal(snap.failoverNoteHidden, false);
+      assert.equal(snap.warningHidden, true);
+
+      // 全部选中模型不可用：现有警告追加 503 文案，但允许保存。
+      await pickAdd(modelE.id);
+      await evalJs("document.querySelector('#agg-ai-add-btn').click(); true");
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 4",
+        { label: '常规策略下重新添加停用模型 E' }
+      );
+      for (const id of [modelA.id, modelB.id, modelC.id]) {
+        assert.equal(await clickAction(id, 'remove'), true);
+      }
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 1",
+        { label: '常规策略下只保留停用模型 E' }
+      );
+      snap = await aiSnapshot();
+      assert.equal(snap.warningHidden, false, '全部不可用时必须显示警告');
+      assert.equal(snap.warningText, '，网关会拒绝请求；请启用模型或补充 API Key。常规策略下请求会返回 503。');
+      assert.ok(snap.summary.includes('可用 0 个'), snap.summary);
+      assert.equal(snap.addAllDisabled, false);
+
+      assert.equal(await clickAction(modelE.id, 'remove'), true);
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 0",
+        { label: '常规策略下移除模型 E 清空列表' }
+      );
+      await evalJs("document.querySelector('#agg-ai-add-all').click(); true");
+      await waitFor(
+        "document.querySelectorAll('#agg-ai-list [data-ai-model-id]').length === 3",
+        { label: '警告检查后重新添加全部已启用模型' }
+      );
+      assert.equal(await setWeight(modelA.id, '20'), '20');
+      assert.equal(await setWeight(modelB.id, '30'), '30');
+      assert.equal(await setWeight(modelC.id, '80'), '80');
+      snap = await aiSnapshot();
+      assert.deepEqual(weightById(snap), expectedWeights);
+
+      // 故障转移开关在常规下仍生效；无同名提示只在开启时显示。
+      await evalJs("document.querySelector('#agg-ai-failover').click(); true");
+      snap = await aiSnapshot();
+      assert.equal(snap.failoverChecked, false);
+      assert.equal(snap.failoverNoteHidden, true);
+      assert.equal(snap.failoverHint, '只使用第一个可用的同名模型资源，失败直接返回。');
+      assert.ok(snap.liveText.includes('故障转移已关闭'), snap.liveText);
+      await evalJs("document.querySelector('#agg-ai-failover').click(); true");
+      snap = await aiSnapshot();
+      assert.equal(snap.failoverChecked, true);
+      assert.equal(snap.failoverNoteHidden, false);
+
+      // 切回权重验证 20 / 30 / 80 未丢失，再切回常规保存。
+      await setStrategy('weighted');
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'weighted');
+      assert.equal(snap.listNormal, false);
+      assert.deepEqual(weightById(snap), expectedWeights);
+      assert.ok(snap.rows.every((row) => row.error === ''));
+      await setStrategy('normal');
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'normal');
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'));
+
+      await evalJs("document.querySelector('[data-save]').click(); true");
+      await waitFor(
+        `document.querySelectorAll('.modal-overlay').length === 0 &&
+         window.__aggStub.puts.length === 3`,
+        { label: '常规策略保存成功并关闭弹窗' }
+      );
+      const normalSaved = await evalJs('window.__aggStub.puts[2]');
+      assert.equal(normalSaved.body.config.strategy, 'normal');
+      assert.equal(normalSaved.body.config.failover, true);
+      assert.deepEqual(
+        [...normalSaved.body.config.modelIds].sort((a, b) => a - b),
+        [modelA.id, modelB.id, modelC.id].sort((a, b) => a - b)
+      );
+      assert.deepEqual(normalSaved.body.config.modelWeights, {
+        [String(modelA.id)]: 20,
+        [String(modelB.id)]: 30,
+        [String(modelC.id)]: 80,
+      });
+
+      // 列表卡片与网关信息弹窗展示常规策略。
+      await waitFor(`document.querySelector('[data-agg-id="${fixture.id}"]')`, {
+        label: '常规保存后聚合卡片重新渲染',
+      });
+      const normalCardMeta = await evalJs(
+        `document.querySelector('[data-agg-id="${fixture.id}"] .agg-card-meta').innerText`
+      );
+      assert.ok(normalCardMeta.includes('常规'), normalCardMeta);
+      assert.ok(normalCardMeta.includes('故障转移'), normalCardMeta);
+
+      await evalJs(`document.querySelector('[data-agg-copy="${fixture.id}"]').click(); true`);
+      await waitFor(
+        "document.querySelector('.modal-overlay') && document.querySelector('.modal-overlay').innerText.includes('AI 网关接入信息')",
+        { label: '常规策略网关信息弹窗' }
+      );
+      const gatewayText = await evalJs(
+        "document.querySelector('.modal-overlay').innerText.replace(/\\s+/g, ' ')"
+      );
+      assert.ok(gatewayText.includes('常规'), gatewayText);
+      assert.ok(gatewayText.includes('同名模型间切换'), gatewayText);
+      assert.ok(gatewayText.includes('可路由的模型'), gatewayText);
+      assert.ok(
+        gatewayText.includes('客户端请求的 model 决定使用哪个模型；失败时只在同名模型资源之间切换。'),
+        gatewayText
+      );
+      assert.ok(gatewayText.includes('请求聚合外的 model 会按协议返回 404'), gatewayText);
+      await evalJs("document.querySelector('.modal-overlay [data-close]').click(); true");
+      await waitFor("document.querySelectorAll('.modal-overlay').length === 0", {
+        label: '关闭网关信息弹窗',
+      });
+
+      // 重新打开编辑器仍为常规，权重隐藏且为保存后的值。
+      await evalJs(`document.querySelector('[data-agg-id="${fixture.id}"]').click(); true`);
+      await waitFor("document.querySelector('.modal-overlay #agg-ai-strategy')", {
+        label: '重新打开常规聚合编辑器',
+      });
+      await sleep(150);
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'normal');
+      assert.equal(snap.listNormal, true);
+      assert.deepEqual(weightById(snap), expectedWeights);
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'));
+      assert.ok(snap.summary.includes('常规策略按客户端 model 匹配同名模型'), snap.summary);
+
+      // 切回权重确认保存值可继续编辑；常规下隐藏的非法权重不显示、不阻塞、不进入汇总。
+      await setStrategy('weighted');
+      snap = await aiSnapshot();
+      assert.deepEqual(weightById(snap), expectedWeights);
+      assert.equal(await setWeight(modelA.id, '0'), '0');
+      await setStrategy('normal');
+      snap = await aiSnapshot();
+      const rowA = snap.rows.find((row) => row.id === modelA.id);
+      assert.equal(rowA.error, '权重需为 1–100 的整数。');
+      assert.equal(rowA.errorDisplay, 'none', '常规下权重错误应被隐藏');
+      assert.ok(snap.summary.includes('常规策略按客户端 model 匹配同名模型'), snap.summary);
+      assert.ok(!snap.summary.includes('待修正'), snap.summary);
+
+      await evalJs("document.querySelector('[data-save]').click(); true");
+      await waitFor(
+        `document.querySelectorAll('.modal-overlay').length === 0 &&
+         window.__aggStub.puts.length === 4`,
+        { label: '隐藏非法权重下常规策略仍保存成功' }
+      );
+      const fallbackSaved = await evalJs('window.__aggStub.puts[3]');
+      assert.equal(fallbackSaved.body.config.strategy, 'normal');
+      assert.deepEqual(fallbackSaved.body.config.modelWeights, {
+        [String(modelA.id)]: 10,
+        [String(modelB.id)]: 30,
+        [String(modelC.id)]: 80,
+      });
+
+      await waitFor(`document.querySelector('[data-agg-id="${fixture.id}"]')`, {
+        label: '隐藏非法权重保存后卡片渲染',
+      });
+      await evalJs(`document.querySelector('[data-agg-id="${fixture.id}"]').click(); true`);
+      await waitFor("document.querySelector('.modal-overlay #agg-ai-strategy')", {
+        label: '再次打开常规编辑器验证 fallback 权重',
+      });
+      await sleep(150);
+      snap = await aiSnapshot();
+      assert.equal(snap.strategyValue, 'normal');
+      assert.deepEqual(weightById(snap), {
+        [modelA.id]: '10',
+        [modelB.id]: '30',
+        [modelC.id]: '80',
+      });
+      assert.ok(snap.rows.every((row) => row.weightDisplay === 'none'));
+      await evalJs("document.querySelector('.modal-overlay [data-cancel]').click(); true");
+      await waitFor("document.querySelectorAll('.modal-overlay').length === 0", {
+        label: '关闭常规聚合编辑器',
+      });
+
       assert.deepEqual(exceptions, [], `未捕获异常：${exceptions.join(' | ')}`);
       t.diagnostic(
-        `真实 Chrome 通过：旧 random 归一化、下拉添加/全部添加、排序、权重显隐、非法权重、保存失败重试、390px 无横向滚动`
+        `真实 Chrome 通过：旧 random 归一化、下拉添加/全部添加、排序、权重显隐、非法权重、保存失败重试、390px 无横向滚动、常规三态/同名提示/跳过权重校验保存`
       );
       if (consoleErrors.length) {
         t.diagnostic(`console error（未断言）：${consoleErrors.join(' | ')}`);

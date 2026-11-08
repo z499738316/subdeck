@@ -218,7 +218,7 @@ const AGGREGATE_KIND_UI = {
   ai: {
     label: 'AI 模型',
     short: 'AI 模型',
-    desc: '勾选多个 AI 模型并设置权重，发布按权重或首个生效切换的 Anthropic 网关',
+    desc: '勾选多个 AI 模型并设置权重，发布按权重、首个生效或常规切换的 Anthropic 网关',
     icon: 'sparkles',
     theme: 'ai',
     path: (slug) => `/cc/${slug}`,
@@ -417,15 +417,18 @@ const AI_STRATEGY_UI = {
   round_robin: '轮询',
   first: '首个生效',
   weighted: '权重',
+  normal: '常规',
 };
 
 /**
- * 聚合当前策略的展示名。编辑器只写 first / weighted；旧枚举（random、
+ * 聚合当前策略的展示名。编辑器写 first / weighted / normal；旧枚举（random、
  * round_robin）和未知值在列表/网关信息里一律按「权重」展示，历史审计文案
  * 仍由 AI_STRATEGY_UI 保留。
  */
 function aiStrategyLabel(value) {
-  return value === 'first' ? AI_STRATEGY_UI.first : AI_STRATEGY_UI.weighted;
+  if (value === 'first') return AI_STRATEGY_UI.first;
+  if (value === 'normal') return AI_STRATEGY_UI.normal;
+  return AI_STRATEGY_UI.weighted;
 }
 
 const PUBLIC_PATH = {
@@ -6684,7 +6687,12 @@ function openAiGatewayInfo(aggregate) {
     .filter((item) => item && item.kind === 'ai_model');
   const firstEnabled = models.find((item) => item.enabled);
   const defaultModel = firstEnabled?.ai?.model || models[0]?.ai?.model || 'claude-sonnet-5';
-  const strategy = aggregate.config?.strategy === 'first' ? 'first' : 'weighted';
+  const strategy =
+    aggregate.config?.strategy === 'first'
+      ? 'first'
+      : aggregate.config?.strategy === 'normal'
+        ? 'normal'
+        : 'weighted';
   const failover = aggregate.config?.failover !== false;
   const firstMode = failover ? '首个生效 + 故障转移' : '首个生效';
   const subtitle =
@@ -6694,13 +6702,17 @@ function openAiGatewayInfo(aggregate) {
             ? '请求从顺序中的第 1 个可用模型开始，失败时按顺序切换到下一个。'
             : '请求只发送给顺序中的第 1 个可用模型。'
         }`
-      : 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入，由 Sub-Deck 负责切换上游。';
+      : strategy === 'normal'
+        ? '客户端请求的 model 决定使用哪个模型；失败时只在同名模型资源之间切换。'
+        : 'Claude Code、CC Switch、OpenAI SDK 或其他兼容客户端都可以接入，由 Sub-Deck 负责切换上游。';
   const modelTitle =
     strategy === 'first'
       ? failover
         ? '模型顺序（第 1 个优先）'
         : '模型顺序（只使用第 1 个）'
-      : '参与切换的模型';
+      : strategy === 'normal'
+        ? '可路由的模型'
+        : '参与切换的模型';
   const envJson = JSON.stringify(
     {
       env: {
@@ -6768,7 +6780,15 @@ function openAiGatewayInfo(aggregate) {
         <span class="status-pill ${aggregate.enabled ? 'on' : 'warn'}">${aggregate.enabled ? '网关已发布' : '网关已停用'}</span>
         <span class="mini-badge">${icon('refresh', 12)}${AI_STRATEGY_UI[strategy]}</span>
         <span class="mini-badge">${icon('shield', 12)}${
-          failover ? '故障转移已开启' : strategy === 'first' ? '不会切换' : '故障转移已关闭'
+          failover
+            ? strategy === 'normal'
+              ? '同名模型间切换'
+              : '故障转移已开启'
+            : strategy === 'normal'
+              ? '不会跨模型切换'
+              : strategy === 'first'
+                ? '不会切换'
+                : '故障转移已关闭'
         }</span>
         <span class="mini-badge">${models.length} 个模型</span>
       </div>
@@ -6778,6 +6798,11 @@ function openAiGatewayInfo(aggregate) {
           : '<p class="modal-note warn-note">聚合当前已停用，网关地址会返回 404。启用后才能接入。</p>'
       }
       <p class="modal-note">网关同时兼容多种入站协议：Anthropic Messages（<code>/v1/messages</code>）、OpenAI Chat Completions（<code>/v1/chat/completions</code>）、OpenAI Responses（<code>/v1/responses</code>）与 Responses Compact（<code>/v1/responses/compact</code>）。Chat Completions 与 Anthropic Messages 互为上游时由服务端自动转换；Responses 只直通同类型端点。</p>
+      ${
+        strategy === 'normal'
+          ? '<p class="modal-note">请求聚合外的 model 会按协议返回 404（OpenAI 客户端 code=model_not_found）；同名模型存在但当前不可用返回 503。网关不会改用其他模型。</p>'
+          : ''
+      }
       <div class="ai-gateway-config">
         <div class="ai-gateway-config-head">
           <strong>Claude Code 环境变量</strong>
@@ -6888,6 +6913,8 @@ function aggregateMetaHtml(aggregate) {
       items.push([icon('shield', 13), '故障转移']);
     } else if (stats.strategy === 'first') {
       items.push([icon('shield', 13), '不会切换']);
+    } else if (stats.strategy === 'normal') {
+      items.push([icon('shield', 13), '不会跨模型切换']);
     }
   } else if (aggregate.kind === 'tvbox') {
     items.push([
@@ -7858,8 +7885,13 @@ function openAggregateModal(existing, overview, options = {}) {
       : {};
   let aiConfig = {
     modelIds: new Set(initialAiIds),
-    // 编辑器只识别 first；旧 random / round_robin / 未知值 / 缺失一律按权重展示。
-    strategy: existing?.kind === 'ai' && existing.config?.strategy === 'first' ? 'first' : 'weighted',
+    // 编辑器识别 first / weighted / normal；旧 random / round_robin / 未知值 / 缺失按权重展示。
+    strategy:
+      existing?.kind === 'ai' && existing.config?.strategy === 'first'
+        ? 'first'
+        : existing?.kind === 'ai' && existing.config?.strategy === 'normal'
+          ? 'normal'
+          : 'weighted',
     failover: existing?.kind === 'ai' ? existing.config?.failover !== false : true,
     // 编辑态保留输入原文（字符串），提交时才转成 1–100 整数。
     weights: new Map(),
@@ -8643,6 +8675,9 @@ function openAggregateModal(existing, overview, options = {}) {
         if (aiConfig.strategy === 'first') {
           summaryEl.classList.remove('is-error');
           summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 当前策略不使用权重（设置已保留）。`;
+        } else if (aiConfig.strategy === 'normal') {
+          summaryEl.classList.remove('is-error');
+          summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 常规策略按客户端 model 匹配同名模型；权重设置已保留。`;
         } else if (aiWeightErrors.size) {
           summaryEl.classList.add('is-error');
           summaryEl.innerHTML = `已选 <strong>${ids.length}</strong> 个 · 可用 <strong>${available}</strong> 个 · 权重合计 —；有 <strong>${aiWeightErrors.size}</strong> 个权重待修正。`;
@@ -8658,6 +8693,30 @@ function openAggregateModal(existing, overview, options = {}) {
       const warningEl = kindBody.querySelector('#agg-ai-warning');
       if (warningEl) {
         warningEl.hidden = !ids.length || available > 0;
+        const warningText = warningEl.querySelector('span');
+        if (warningText) {
+          warningText.textContent =
+            aiConfig.strategy === 'normal'
+              ? '，网关会拒绝请求；请启用模型或补充 API Key。常规策略下请求会返回 503。'
+              : '，网关会拒绝请求；请启用模型或补充 API Key。';
+        }
+      }
+      // 常规策略只在“故障转移开启但没有同名组”时提示，不阻塞保存。
+      const failoverNote = kindBody.querySelector('#agg-ai-failover-note');
+      if (failoverNote) {
+        const modelCounts = new Map();
+        for (const id of ids) {
+          const model = String(resourceById.get(id)?.ai?.model || '').trim();
+          if (!model) continue;
+          modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
+        }
+        const hasSameName = [...modelCounts.values()].some((count) => count > 1);
+        failoverNote.hidden = !(
+          aiConfig.strategy === 'normal' &&
+          aiConfig.failover &&
+          ids.length > 0 &&
+          !hasSameName
+        );
       }
       const overflowEl = kindBody.querySelector('#agg-ai-overflow');
       if (overflowEl) {
@@ -8734,30 +8793,51 @@ function openAggregateModal(existing, overview, options = {}) {
     };
 
     const applyStrategyView = () => {
-      const weighted = aiConfig.strategy !== 'first';
+      const strategy = aiConfig.strategy;
+      const weighted = strategy === 'weighted';
+      const first = strategy === 'first';
+      const normal = strategy === 'normal';
       const listEl = kindBody.querySelector('#agg-ai-list');
-      if (listEl) listEl.classList.toggle('is-first', !weighted);
+      if (listEl) {
+        listEl.classList.toggle('is-first', first);
+        listEl.classList.toggle('is-normal', normal);
+      }
       const strategyHint = kindBody.querySelector('#agg-ai-strategy-hint');
       if (strategyHint) {
-        strategyHint.textContent = weighted
-          ? '按权重随机选择首个模型。'
-          : '按已选顺序从第 1 个可用模型开始。';
+        strategyHint.textContent = first
+          ? '按已选顺序从第 1 个可用模型开始。'
+          : normal
+            ? '按客户端请求的 model 精确匹配聚合内的同名模型资源；不会改用其他模型。'
+            : '按权重随机选择首个模型。';
+      }
+      const strategyNote = kindBody.querySelector('#agg-ai-strategy-note');
+      if (strategyNote) {
+        strategyNote.hidden = !normal;
+        strategyNote.textContent = normal
+          ? '匹配区分大小写；聚合内没有该模型时按协议返回 404，同名模型存在但当前不可用会返回 503。'
+          : '';
       }
       const failoverHint = kindBody.querySelector('#agg-ai-failover-hint');
       if (failoverHint) {
-        failoverHint.textContent = weighted
+        failoverHint.textContent = first
           ? aiConfig.failover
-            ? '失败时在未尝试的模型中按剩余权重继续。'
-            : '关闭后只尝试抽中的 1 个模型，失败直接返回。'
-          : aiConfig.failover
             ? '失败时按顺序尝试下一个模型。'
-            : '关闭后只使用第 1 个模型，失败直接返回。';
+            : '关闭后只使用第 1 个模型，失败直接返回。'
+          : normal
+            ? aiConfig.failover
+              ? '失败时按顺序切换到下一个同名模型资源。'
+              : '只使用第一个可用的同名模型资源，失败直接返回。'
+            : aiConfig.failover
+              ? '失败时在未尝试的模型中按剩余权重继续。'
+              : '关闭后只尝试抽中的 1 个模型，失败直接返回。';
       }
       const orderHint = kindBody.querySelector('#agg-ai-order-hint');
       if (orderHint) {
-        orderHint.textContent = weighted
-          ? '顺序决定列表展示和「首个生效」的起点；权重按概率抽样，顺序不改变概率。'
-          : '按此顺序从第 1 个可用模型开始；权重设置会保留，切回「权重」后继续使用。';
+        orderHint.textContent = first
+          ? '按此顺序从第 1 个可用模型开始；权重设置会保留，切回「权重」后继续使用。'
+          : normal
+            ? '顺序决定同名模型资源的故障切换优先级。'
+            : '顺序决定列表展示和「首个生效」的起点；权重按概率抽样，顺序不改变概率。';
       }
       const legacyNote = kindBody.querySelector('#agg-ai-legacy-note');
       if (legacyNote) legacyNote.hidden = !weighted || resources.length === 0;
@@ -8857,26 +8937,32 @@ function openAggregateModal(existing, overview, options = {}) {
       }
     };
 
-    const weighted = aiConfig.strategy !== 'first';
+    const strategy = aiConfig.strategy;
+    const weighted = strategy === 'weighted';
+    const first = strategy === 'first';
+    const normal = strategy === 'normal';
     kindBody.innerHTML = `
       <div class="agg-ai-section">
         <div class="agg-rules-box agg-ai-strategy-box">
           <div class="agg-ai-strategy-grid">
             <label class="field agg-ai-strategy-field">
               <span>切换策略</span>
-              <select id="agg-ai-strategy" aria-describedby="agg-ai-strategy-hint">
-                <option value="first" ${weighted ? '' : 'selected'}>首个生效</option>
+              <select id="agg-ai-strategy" aria-describedby="agg-ai-strategy-hint agg-ai-strategy-note">
+                <option value="first" ${first ? 'selected' : ''}>首个生效</option>
                 <option value="weighted" ${weighted ? 'selected' : ''}>权重</option>
+                <option value="normal" ${normal ? 'selected' : ''}>常规</option>
               </select>
               <small class="agg-ai-hint" id="agg-ai-strategy-hint"></small>
+              <small class="agg-ai-hint" id="agg-ai-strategy-note" ${normal ? '' : 'hidden'}></small>
             </label>
             <div class="agg-ai-failover">
               <span class="agg-ai-failover-label">故障转移</span>
               <label class="switch-row">
-                <input type="checkbox" id="agg-ai-failover" aria-describedby="agg-ai-failover-hint" ${aiConfig.failover ? 'checked' : ''}>
+                <input type="checkbox" id="agg-ai-failover" aria-describedby="agg-ai-failover-hint agg-ai-failover-note" ${aiConfig.failover ? 'checked' : ''}>
                 <span>上游失败时自动切换下一个模型</span>
               </label>
               <small class="agg-ai-hint" id="agg-ai-failover-hint"></small>
+              <small class="agg-ai-hint" id="agg-ai-failover-note" hidden>当前没有同名模型，故障转移不会生效。</small>
             </div>
           </div>
           <p class="agg-ai-legacy-note" id="agg-ai-legacy-note" ${weighted && resources.length ? '' : 'hidden'}>${icon('info', 13)}<span>「随机切换 / 轮询」已合并为「权重」；旧聚合按等权处理，保存后完成升级。</span></p>
@@ -8888,7 +8974,7 @@ function openAggregateModal(existing, overview, options = {}) {
           ${
             resources.length
               ? `<div class="agg-ai-add-row" id="agg-ai-add-row"></div>
-            <ol class="agg-ai-list${weighted ? '' : ' is-first'}" id="agg-ai-list" aria-labelledby="agg-ai-models-title"></ol>
+            <ol class="agg-ai-list${first ? ' is-first' : normal ? ' is-normal' : ''}" id="agg-ai-list" aria-labelledby="agg-ai-models-title"></ol>
             <div class="agg-warning-box agg-ai-warning" id="agg-ai-warning" hidden><strong>当前没有可用模型</strong><span>，网关会拒绝请求；请启用模型或补充 API Key。</span></div>
             <div class="agg-ai-summary" id="agg-ai-summary" hidden></div>
             <div class="agg-ai-overflow" id="agg-ai-overflow" hidden></div>
@@ -8925,10 +9011,13 @@ function openAggregateModal(existing, overview, options = {}) {
         return false;
       }
       let valid = true;
-      for (const input of kindBody.querySelectorAll('[data-ai-weight]')) {
-        const id = Number(input.dataset.aiWeight);
-        if (!aiConfig.modelIds.has(id)) continue;
-        if (!commitWeight(id, input)) valid = false;
+      // 仅常规策略不参与权重校验；first / weighted 保持原有校验与提示路径。
+      if (aiConfig.strategy !== 'normal') {
+        for (const input of kindBody.querySelectorAll('[data-ai-weight]')) {
+          const id = Number(input.dataset.aiWeight);
+          if (!aiConfig.modelIds.has(id)) continue;
+          if (!commitWeight(id, input)) valid = false;
+        }
       }
       for (const id of aiConfig.modelIds) {
         if (!aiConfig.weights.has(id)) aiConfig.weights.set(id, '10');
@@ -8973,14 +9062,21 @@ function openAggregateModal(existing, overview, options = {}) {
     sectionEl.addEventListener('change', (event) => {
       const target = event.target;
       if (target.matches('#agg-ai-strategy')) {
-        const next = target.value === 'first' ? 'first' : 'weighted';
+        const next =
+          target.value === 'first'
+            ? 'first'
+            : target.value === 'normal'
+              ? 'normal'
+              : 'weighted';
         if (next !== aiConfig.strategy) {
           aiConfig.strategy = next;
           applyStrategyView();
           announce(
             next === 'weighted'
               ? '已切换到权重策略，权重列已显示。'
-              : '已切换到首个生效策略，权重设置已保留。'
+              : next === 'normal'
+                ? '已切换到常规策略，权重输入已隐藏，已保存的权重设置已保留。'
+                : '已切换到首个生效策略，权重设置已保留。'
           );
         }
         return;
@@ -9293,7 +9389,12 @@ function openAggregateModal(existing, overview, options = {}) {
       }
       payload.config = {
         modelIds: [...aiConfig.modelIds],
-        strategy: aiConfig.strategy === 'first' ? 'first' : 'weighted',
+        strategy:
+          aiConfig.strategy === 'first'
+            ? 'first'
+            : aiConfig.strategy === 'normal'
+              ? 'normal'
+              : 'weighted',
         failover: aiConfig.failover,
         modelWeights,
         budget: readBudgetFields(kindBody.querySelector('#agg-ai-budget')).budget,
