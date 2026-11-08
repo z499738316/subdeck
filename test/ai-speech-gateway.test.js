@@ -661,38 +661,42 @@ test('ASR：model 字段的空白变体/伪装文件/重复头/未知参数一�
 test('ASR：文本与 file-like 混合的重复 model 字段 400，不触达上游', async () => {
   const agg = aggregate([asrResource()]);
   const boundary = '----subdeck-mixed-duplicate';
-  const rawBody = buildMultipartRawParts({
-    boundary,
-    parts: [
-      { headers: ['Content-Disposition: form-data; name="model"'], body: 'fun-asr' },
-      {
-        headers: [
-          'Content-Disposition: form-data; name="model"',
-          'X-Note: filename="x"',
-        ],
-        body: 'other-model',
-      },
-      {
-        headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
-        body: buildSilentWav(1, 8000),
-      },
+  const secondPartVariants = [
+    [
+      'Content-Disposition: form-data; name="model"',
+      'X-Note: filename="x"',
     ],
-  });
-  assert.equal(multipartFieldValues(rawBody, boundary, 'model').length, 2);
-  const calls = stubFetch(() => {
-    throw new Error('混合重复 model 不应触达上游');
-  });
-  await assert.rejects(
-    handleAudioTranscriptionRequest({
-      res: fakeRes(),
-      aggregate: agg,
-      rawBody,
-      contentType: `multipart/form-data; boundary=${boundary}`,
-      clientHeaders: {},
-    }),
-    (err) => err instanceof HttpError && err.status === 400 && /model 字段重复/.test(err.message)
-  );
-  assert.equal(calls.length, 0);
+    ['Content-Disposition: form-data; name="model"; filename="x"'],
+  ];
+  for (const secondHeaders of secondPartVariants) {
+    const rawBody = buildMultipartRawParts({
+      boundary,
+      parts: [
+        { headers: ['Content-Disposition: form-data; name="model"'], body: 'fun-asr' },
+        { headers: secondHeaders, body: 'other-model' },
+        {
+          headers: ['Content-Disposition: form-data; name="file"; filename="voice.wav"'],
+          body: buildSilentWav(1, 8000),
+        },
+      ],
+    });
+    assert.equal(multipartFieldValues(rawBody, boundary, 'model').length, 2);
+    const calls = stubFetch(() => {
+      throw new Error('混合重复 model 不应触达上游');
+    });
+    await assert.rejects(
+      handleAudioTranscriptionRequest({
+        res: fakeRes(),
+        aggregate: agg,
+        rawBody,
+        contentType: `multipart/form-data; boundary=${boundary}`,
+        clientHeaders: {},
+      }),
+      (err) =>
+        err instanceof HttpError && err.status === 400 && /model 字段重复/.test(err.message)
+    );
+    assert.equal(calls.length, 0);
+  }
 });
 
 test('ASR：没有 model 字段时注入选中资源的上游模型，文件字节不变', async () => {
