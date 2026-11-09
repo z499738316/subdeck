@@ -81,12 +81,28 @@ export function mapIp(raw, seed) {
   return text;
 }
 
-const PUBLIC_MODEL_PREFIX_RE =
-  /^(gpt-|chatgpt-|claude-|gemini-|o[13]|deepseek-|qwen|glm-|llama|mistral|text-embedding|whisper|tts-|dall-e|grok-|command-|moonshot-|doubao-|ernie-|hunyuan-|spark-|sensechat-|baichuan-|minimax-|abab)/i;
+// RP-12b：公开模型名精确白名单。只收录产品文档/界面明确展示、Sub-Deck
+// 实际支持的上游模型名；匹配只做 trim + 小写归一，不做前缀、provider/
+// 或版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀一律
+// 按私有名称脱敏；脱敏、C1 审计与等值检查共用本判定。
+export const PUBLIC_MODEL_NAMES = Object.freeze([
+  'claude-sonnet-5', // public/js/app.js 模型占位符与默认模型
+  'claude-sonnet-5-5', // README 模型名称示例
+  'deepseek-chat', // README 常见配置 + AI 设置占位符
+  'gpt-4.1', // README 模型名称示例
+  'gpt-4o', // 产品 AI 模型测试与夹具使用的公开模型名
+  'gpt-image-1', // public/js/app.js 图像模型占位符
+  'moonshot-v1-8k', // README 常见配置
+  'qwen3-tts-flash', // public/js/app.js TTS 模型占位符
+]);
+const PUBLIC_MODEL_NAME_SET = new Set(PUBLIC_MODEL_NAMES);
 
-/** 公开模型名（有明确公共前缀）可保留；其余按私有模型名映射。 */
+/** 公开模型名：trim + 小写归一后与精确白名单完全相等才保留。 */
 export function isPublicModelName(value) {
-  return PUBLIC_MODEL_PREFIX_RE.test(String(value ?? '').trim());
+  const text = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  return text.length > 0 && PUBLIC_MODEL_NAME_SET.has(text);
 }
 
 export function mapModelName(value, seed) {

@@ -9,9 +9,11 @@ import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { decryptWithKey, sha1Hex, sha256Hex, stableStringify } from '../tools/fixture/crypto.mjs';
 import {
+  MASKING_RULES_VERSION,
   SCAN_PATTERNS_VERSION,
   SENSITIVE_COLUMN_ACTIONS,
   TABLE_NAMES,
+  TOOL_VERSION,
 } from '../tools/fixture/constants.mjs';
 import {
   collectRowCounts,
@@ -391,6 +393,8 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     assert.equal(scan.uuid, 0);
     assert.equal(scan.comment_body, 0);
     assert.ok(scan.v1_total > 0);
+    assert.equal(generated.manifest.tool.version, TOOL_VERSION);
+    assert.equal(generated.manifest.tool.masking_rules_version, MASKING_RULES_VERSION);
     assert.equal(generated.manifest.scan.patterns_version, SCAN_PATTERNS_VERSION);
     assert.equal(generated.manifest.scan.sensitive_equality_hits, 0);
     assert.equal(generated.manifest.masking.sensitive_equality_hits, 0);

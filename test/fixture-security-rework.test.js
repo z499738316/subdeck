@@ -181,7 +181,7 @@ test('R2/T3 自定义模型名不进入输出，公开模型名保留', () => {
   const source = copySource('r2-model-name');
   const db = open(source);
   db.prepare('UPDATE resources SET ai_type_config = ? WHERE id = 1').run(
-    JSON.stringify({ model: 'private-model-name', nested: { model: 'claude-3-5-sonnet' } }),
+    JSON.stringify({ model: 'private-model-name', nested: { model: 'gpt-4.1' } }),
   );
   db.close();
   const out = path.join(ctx.root, 'r2-model-name-out');
@@ -192,7 +192,7 @@ test('R2/T3 自定义模型名不进入输出，公开模型名保留', () => {
       output.prepare('SELECT ai_type_config FROM resources WHERE id = 1').get().ai_type_config,
     );
     assert.match(config.model, /^Fixture-[0-9a-f]{8}/);
-    assert.equal(config.nested.model, 'claude-3-5-sonnet');
+    assert.equal(config.nested.model, 'gpt-4.1');
     assert.ok(!JSON.stringify(config).includes('private-model-name'));
   } finally {
     output.close();
