@@ -1,5 +1,43 @@
-// 跨表一致性映射：所有映射只由行号/主键/规则版本派生，不把真实值作为哈希输入。
-import { mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.mjs';
+// 跨表一致性映射：除 MCP 工具名外，所有映射只由行号/主键/规则版本派生，不把真实值作为哈希输入。
+import { digest, mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.mjs';
+
+const TOOL_NAME_PREFIX = 'mcp-tool-name';
+const TOOL_NAME_BASE_LENGTH = 10;
+const TOOL_NAME_SUFFIX_LENGTH = 12;
+const TOOL_NAME_COLLISION_LIMIT = 1000;
+
+/**
+ * MCP 工具名映射（R6）：同一原始工具名跨 profile/prefs/aggregation/tool_scope/缓存
+ * 始终得到同一哨兵；不同原始名按自身 SHA-256 派生 `tool-<10hex>`，10 位碰撞时
+ * 追加由原始名派生的确定性后缀，保证 (profile_key, tool_name) 等唯一约束不冲突。
+ */
+export function createToolNameMapper({ digestFn = digest } = {}) {
+  const byOriginal = new Map();
+  const byMasked = new Map();
+  function claim(text, masked) {
+    byOriginal.set(text, masked);
+    byMasked.set(masked, text);
+    return masked;
+  }
+  return function mcpToolName(value) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    const cached = byOriginal.get(text);
+    if (cached) return cached;
+    const hex = String(digestFn(`${TOOL_NAME_PREFIX}:${text}`));
+    const base = `tool-${hex.slice(0, TOOL_NAME_BASE_LENGTH)}`;
+    if (!byMasked.has(base)) return claim(text, base);
+    for (let round = 1; round <= TOOL_NAME_COLLISION_LIMIT; round += 1) {
+      const suffix = String(digestFn(`${TOOL_NAME_PREFIX}:${text}:collision:${round}`)).slice(
+        0,
+        TOOL_NAME_SUFFIX_LENGTH,
+      );
+      const candidate = `${base}-${suffix}`;
+      if (!byMasked.has(candidate)) return claim(text, candidate);
+    }
+    throw new Error('MCP 工具名脱敏映射失败：碰撞后缀耗尽');
+  };
+}
 
 function parseSubscriptions(configText) {
   try {
@@ -153,7 +191,6 @@ export function buildConsistency(db) {
     subscriptionSet: new Set(),
     subscriptionNames: new Map(),
     tokenPrefixes: new Map(),
-    toolNames: new Map(),
     genericNames: new Map(),
     bookRunIds: new Map(),
     tvRunIds: new Map(),
@@ -305,14 +342,7 @@ function makeMcpApi(state) {
   }
 
   // 工具名跨 profile/prefs/aggregation/tool_scope 使用同一映射（R6）。
-  function mcpToolName(value, seed) {
-    const text = String(value ?? '');
-    if (!text) return text;
-    if (!state.toolNames.has(text)) {
-      state.toolNames.set(text, mapSlug(seed || `mcp-tool-name:${text}`, 'tool'));
-    }
-    return state.toolNames.get(text);
-  }
+  const mcpToolName = createToolNameMapper();
 
   return {
     mcpServerSlug,

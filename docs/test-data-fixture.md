@@ -52,7 +52,7 @@ node tools/fixture-snapshot.mjs \
 
 ## 3. 脱敏与扫描口径
 
-- 哨兵只由表名、主键/稳定行号、列名、规则版本派生，不把真实值作为哈希输入；只读取长度/空值/格式。
+- 哨兵只由表名、主键/稳定行号、列名、规则版本派生，不把真实值作为哈希输入；只读取长度/空值/格式。唯一例外是 MCP 工具名：为保证同一原始工具名跨 `profile/prefs/aggregation/tool_scope/缓存` 映射一致、且同一 profile 内不同工具名不碰撞，工具名哨兵由原始工具名的 SHA-256 单向派生（`tool-<10hex>`）；10 位 hash 碰撞时再按原始工具名追加确定性 12 位后缀（`tool-<10hex>-<12hex>`），不保留、不输出明文。
 - 允许出现的网络标识：`*.example.test`、TEST-NET-1/2/3（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`2001:db8::/32`、`127.0.0.1`/`::1`。
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。
 - 逐表规则见 `01-requirements.md` 第 5 节；实现入口是 `tools/fixture/masker.mjs` 的 `MASKERS`，缺任何一张表会直接报错。
@@ -200,6 +200,10 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 | `--manifest` 可在任意路径（含仓库外） | 必须是 `--out` 内直接文件，且不能覆盖源库/DB/key |
 | `--force` 仅检查目录存在 | 还校验本工具 manifest/marker/rules 版本，混合用户文件拒绝且不删除 |
 | 未声明列/未知 kind/损坏 JSON 可能保留原文 | 一律 fail-closed 清空或最小化，并记 `allowed_clears` |
+| `mcp_profile_tools`/`mcp_tool_prefs`/`mcp_aggregation_tools` 的工具名按 profile/server seed 生成，同组多工具会映射成同一哨兵并触发 UNIQUE 冲突 | 工具名按原始名自身派生，同组多工具各自唯一；同名跨表仍一致 |
+| `mcp_tokens.tool_scope` 中不带 `__` 的裸工具名按 token 行 seed 映射，与工具表不一致 | 裸工具名也走同一工具名映射（R6 跨表一致） |
+| 10 位工具名哨兵 hash 碰撞无兜底 | 按原始名追加确定性 12 位后缀，保持哨兵形状且不依赖随机 |
+| `MASKING_RULES_VERSION=2026-11-10.1` | `MASKING_RULES_VERSION=2026-11-10.2`（工具名规则变化，旧夹具需重新生成） |
 | 保留列/已知非敏感键只做键名判定 | 增加值级审计：自由文本、非白名单 URL/IP/UA/邮箱/短 token 计违规并 exit 2 |
 | manifest 仅作为可选证据，不校验实际文件 | manifest 必须存在并与 DB SHA/bytes、key SHA/bytes/权限/路径绑定；不一致或缺失 exit 2，且不得跳过 v1 解密 |
 | `--manifest` 可在任意路径（审计时） | 默认必须与 DB 同目录；仅 `--allow-manifest-outside` 显式放行，部署门禁不得使用 |

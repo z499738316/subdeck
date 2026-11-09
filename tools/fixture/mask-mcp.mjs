@@ -7,11 +7,12 @@ import { isStrictSentinel } from './sentinel.mjs';
 const TOOL_PASSTHROUGH = new Set(['name', 'originalName']);
 
 // R6：只保留严格哨兵形状，含 fixture 子串的普通工具名同样要映射。
-function mapToolName(value, seed, consistency) {
+// 工具名由原始名自身派生（而非 profile/server seed），同组多工具不会映射成同一哨兵。
+function mapToolName(value, consistency) {
   const text = String(value ?? '');
   if (!text || isStrictSentinel(text)) return text;
-  if (consistency) return consistency.mcpToolName(text, seed);
-  return mapSlug(seed, 'tool');
+  if (consistency) return consistency.mcpToolName(text);
+  return mapSlug(`mcp-tool-name:${text}`, 'tool');
 }
 
 function syntheticMcpConfig(transport) {
@@ -86,25 +87,13 @@ export function maskMcpProfile() {
 
 export function maskMcpProfileTool(row, ctx) {
   const out = newOutput();
-  setColumn(
-    row,
-    out,
-    'tool_name',
-    mapToolName(row.tool_name, `mcp-profile-tool:${row.profile_key}`, ctx.consistency),
-    'M',
-  );
+  setColumn(row, out, 'tool_name', mapToolName(row.tool_name, ctx.consistency), 'M');
   return out;
 }
 
 export function maskMcpToolPref(row, ctx) {
   const out = newOutput();
-  setColumn(
-    row,
-    out,
-    'tool_name',
-    mapToolName(row.tool_name, `mcp-tool-pref:${row.server_id}`, ctx.consistency),
-    'M',
-  );
+  setColumn(row, out, 'tool_name', mapToolName(row.tool_name, ctx.consistency), 'M');
   return out;
 }
 
@@ -119,19 +108,15 @@ function mapToolScope(raw, row, ctx) {
     names.map((name, index) => {
       const text = String(name ?? '');
       const sep = text.indexOf('__');
-      if (sep <= 0) return mapToolName(text, `tool-scope:${row.id}:${index}`);
+      if (sep <= 0) return mapToolName(text, ctx.consistency);
       const prefix = text.slice(0, sep);
       const rest = text.slice(sep + 2);
       const mapped =
         row.endpoint_type === 'aggregation'
           ? ctx.consistency.mcpMemberSlug(row.endpoint_id, prefix) ||
             mapSlug(`tool-scope:${row.id}:${index}`, 'mcp')
-          : mapToolName(prefix, `tool-scope:${row.id}:${index}:prefix`, ctx.consistency);
-      return `${mapped}__${mapToolName(
-        rest,
-        `tool-scope:${row.id}:${index}:rest`,
-        ctx.consistency,
-      )}`;
+          : mapToolName(prefix, ctx.consistency);
+      return `${mapped}__${mapToolName(rest, ctx.consistency)}`;
     }),
   );
 }
@@ -179,17 +164,7 @@ export function maskMcpAggregationServer(row, ctx) {
 
 export function maskMcpAggregationTool(row, ctx) {
   const out = newOutput();
-  setColumn(
-    row,
-    out,
-    'tool_name',
-    mapToolName(
-      row.tool_name,
-      `mcp-agg-tool:${row.aggregation_id}:${row.server_id}`,
-      ctx.consistency,
-    ),
-    'M',
-  );
+  setColumn(row, out, 'tool_name', mapToolName(row.tool_name, ctx.consistency), 'M');
   return out;
 }
 
@@ -198,7 +173,7 @@ function sanitizeTool(tool, index, seed, consistency) {
   const out = {};
   for (const key of TOOL_PASSTHROUGH) {
     if (typeof tool[key] === 'string') {
-      out[key] = mapToolName(tool[key], `${seed}:${key}:${index}`, consistency);
+      out[key] = mapToolName(tool[key], consistency);
     }
   }
   if (

@@ -11,7 +11,8 @@ const STRICT_PATTERNS = [
   /^sdk_[0-9a-f]{8}(?:_|$)/, // MCP token 前缀（token_prefix 无尾下划线）
   /^SubDeckFixture\//, // mapUserAgent
   /^status-fixture$/, // settings.family_status_page_slug 兜底
-  /^(?:fx|res|agg|mcp|mcpagg|tool)-[0-9a-f]{10}$/, // mapSlug 各前缀
+  /^(?:fx|res|agg|mcp|mcpagg)-[0-9a-f]{10}$/, // mapSlug 各前缀
+  /^tool-[0-9a-f]{10}(?:-[0-9a-f]{12})?$/, // MCP 工具名；碰撞时带确定性后缀
   /^(?:run|brun|trun)-[0-9a-f]{12}$/, // mapRunId 各前缀
   /^req-[0-9a-f]{10}$/, // request_id
   /^p[0-9a-f]{8}(?:\.[a-z0-9]+)?$/i, // URL 路径段

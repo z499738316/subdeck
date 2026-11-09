@@ -4,7 +4,7 @@
 export const TOOL_NAME = 'fixture-snapshot';
 export const TOOL_VERSION = '1.3.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-11-10.1';
+export const MASKING_RULES_VERSION = '2026-11-10.2';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.1';
 
 // 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
