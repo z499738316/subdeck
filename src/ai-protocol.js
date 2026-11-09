@@ -108,11 +108,17 @@ export function ttsResaveReasons(ai, { rawTypeConfig = null, rawEndpoints = null
   }
   if (!validTypeConfig || rawInvalidConfig) reasons.push('invalid_type_config');
   const config = validTypeConfig ? typeConfig : {};
-  const provider = typeof config.provider === 'string'
-    ? config.provider.trim().toLowerCase()
-    : '';
-  if (!provider) reasons.push('missing_provider');
-  else if (!AI_TTS_PROVIDER_SET.has(provider)) reasons.push('invalid_provider');
+  const rawProvider = config.provider;
+  // C-3：只有缺失或空字符串才是“缺少 provider”；数字/对象/数组等非字符串
+  // 和未知字符串都必须保持原值并标记为非法，不能静默当成缺失再回填 openai。
+  const providerMissing =
+    rawProvider === undefined ||
+    rawProvider === null ||
+    (typeof rawProvider === 'string' && !rawProvider.trim());
+  const provider =
+    typeof rawProvider === 'string' ? rawProvider.trim().toLowerCase() : '';
+  if (providerMissing) reasons.push('missing_provider');
+  else if (!provider || !AI_TTS_PROVIDER_SET.has(provider)) reasons.push('invalid_provider');
   if (!String(ai?.baseUrl ?? '').trim()) reasons.push('missing_base_url');
   if (normalizeAiAuthMode(ai?.auth) !== 'none' && !ai?.hasKey) {
     reasons.push('missing_key');

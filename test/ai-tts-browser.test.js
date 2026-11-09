@@ -149,6 +149,50 @@ test(
     let base = '';
 
     try {
+      /*
+       * 先种一个迁移失败资源：缺 provider、旧 voices/formats/strictVoices、无 Key。
+       * 服务启动迁移会保留原值并标记 ttsResave，浏览器里验证打开不报错、补全后
+       * 能通过编辑器保存并清除重存标记。
+       */
+      process.env.DATA_DIR = uiDataDir;
+      const { db: seedDb, insertResource: seedInsertResource } = await import('../src/db.js');
+      let failedResourceId = null;
+      try {
+        const seeded = seedInsertResource({
+          slug: 'legacy-failed-tts',
+          name: '迁移失败TTS模型',
+          kind: 'ai_model',
+          behavior: 'classical',
+          format: 'text',
+          interval: 86400,
+          description: '',
+          content: '',
+          accessToken: '',
+          enabled: true,
+          aiKeyCipher: '',
+          ai: {
+            protocol: 'openai',
+            modelType: 'tts',
+            endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+            baseUrl: 'https://tts-resave.example.com',
+            model: 'legacy-tts-model',
+            auth: 'auto',
+            allowPrivate: false,
+            capabilities: ['text'],
+            typeConfig: {
+              voices: ['legacy-voice'],
+              formats: ['mp3'],
+              strictVoices: true,
+            },
+            limits: {},
+          },
+        });
+        failedResourceId = seeded.id;
+      } finally {
+        seedDb.close();
+      }
+      assert.ok(failedResourceId, '种子资源应创建成功');
+
       const port = await freePort();
       base = `http://127.0.0.1:${port}`;
       server = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -665,6 +709,89 @@ test(
         assert.ok(layout.voiceColor && layout.voiceColor !== 'rgba(0, 0, 0, 0)');
         assert.ok(layout.bodyBg && layout.bodyBg !== 'rgba(0, 0, 0, 0)');
       }
+
+      /* ---------------- 4. 迁移失败资源：打开不报错、补全后保存恢复 ---------------- */
+      await navigate(
+        `${base}/deck/?t=${Date.now()}#/r/${failedResourceId}`,
+        "document.querySelector('#ai-tts-provider')"
+      );
+      await waitFor("document.querySelector('#ai-tts-resave')", { label: '重存提示' });
+
+      const resaveSnapshot = () =>
+        evalJs(`(() => {
+          const page = document.querySelector('#resource-editor') || document;
+          return {
+            banner: Boolean(page.querySelector('#ai-tts-resave')),
+            bannerText: page.querySelector('#ai-tts-resave')?.textContent || '',
+            provider: page.querySelector('#ai-tts-provider')?.value ?? null,
+            base: page.querySelector('#ai-base-url')?.value ?? '',
+            model: page.querySelector('#ai-model')?.value ?? '',
+            key: page.querySelector('#ai-key')?.value ?? '',
+            fieldsProvider: page.querySelector('#ai-tts-provider-fields')?.dataset.ttsProviderFields || '',
+          };
+        })()`);
+
+      snap = await resaveSnapshot();
+      assert.equal(snap.banner, true, '迁移失败资源必须显示重存提示');
+      assert.match(snap.bannerText, /需要重新保存/);
+      assert.equal(snap.provider, '', '缺 provider 时应显示占位而不是抛异常');
+      assert.equal(snap.base, 'https://tts-resave.example.com', '必须保留原接口地址');
+      assert.equal(snap.model, 'legacy-tts-model');
+      assert.equal(snap.fieldsProvider, '', 'provider 缺失时不渲染专属字段');
+
+      // 补全 provider 与 Key 后保存；旧 voices/formats/strictVoices 不得再提交。
+      await setValue('#ai-tts-provider', 'openai');
+      await waitFor("document.querySelector('#ai-type-tts-format')", {
+        label: '选择 provider 后出现专属字段',
+      });
+      await setValue('#ai-key', 'ui-resave-key-123');
+      await evalJs("document.querySelector('#ai-save').click(); true");
+
+      let resaved = null;
+      for (let i = 0; i < 160; i += 1) {
+        const current = await pageFetch('/deck/api/resources');
+        resaved = (current.data?.items || []).find((item) => item.id === failedResourceId);
+        if (resaved?.ai?.ttsResave?.needed === false) break;
+        await sleep(150);
+      }
+      if (!resaved || resaved.ai?.ttsResave?.needed !== false) {
+        const debug = await evalJs(`(() => {
+          const page = document.querySelector('#resource-editor') || document;
+          return {
+            error: page.querySelector('#ai-form-error')?.textContent || '',
+            errorHidden: Boolean(page.querySelector('#ai-form-error')?.hidden),
+            provider: page.querySelector('#ai-tts-provider')?.value || '',
+            base: page.querySelector('#ai-base-url')?.value || '',
+            hasKeyInput: Boolean(page.querySelector('#ai-key')?.value),
+            saveState: page.querySelector('#ai-save-state')?.textContent || '',
+            exceptions: ${JSON.stringify(exceptions)},
+          };
+        })()`);
+        assert.fail(
+          `迁移失败资源保存后仍未恢复：${JSON.stringify(debug)}；资源 ${JSON.stringify(resaved)}`
+        );
+      }
+      assert.equal(resaved.ai.typeConfig.provider, 'openai');
+      assert.equal(resaved.ai.typeConfig.voices, undefined, '不得再提交旧 voices');
+      assert.equal(resaved.ai.typeConfig.formats, undefined, '不得再提交旧 formats');
+      assert.equal(resaved.ai.typeConfig.strictVoices, undefined, '不得再提交 strictVoices');
+      assert.equal(resaved.ai.typeConfig.speaker, undefined);
+      assert.deepEqual(resaved.ai.endpoints, [
+        { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
+      ]);
+      assert.equal(resaved.ai.hasKey, true, '补全后 Key 应保存成功');
+      assert.equal(resaved.ai.ttsResave?.needed, false);
+
+      // 重新打开确认重存提示消失、provider 回显、Key 不回显。
+      await navigate(
+        `${base}/deck/?t=${Date.now()}#/r/${failedResourceId}`,
+        "document.querySelector('#ai-tts-provider')"
+      );
+      snap = await resaveSnapshot();
+      assert.equal(snap.banner, false, '保存后重存提示必须消失');
+      assert.equal(snap.provider, 'openai');
+      assert.equal(snap.fieldsProvider, 'openai');
+      assert.equal(snap.key, '', 'Key 输入框不得回显明文');
 
       assert.deepEqual(exceptions, [], `页面异常：${exceptions.join(' | ')}`);
     } finally {

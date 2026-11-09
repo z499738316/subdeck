@@ -1859,6 +1859,46 @@ export function resolveNonChatCandidates(aggregate, {
   ];
 }
 
+/**
+ * TTS 迁移未完成/不可迁移的前置判定（AC-12/AC-14）：
+ * 必须在通用 Key 校验与端点过滤之前执行，否则缺 Key 的失败资源会被报成
+ * 503、只有旧 volc-tts 或缺少 audio-speech 端点的失败资源会被报成 404。
+ * - 只看聚合 modelIds 内启用中的 TTS 资源；
+ * - normal 策略按客户端 model 精确取作用域，不命中时保持原有 400/404 语义；
+ * - 作用域内还有健康候选时交给正常路由，由 failover 跳过失败资源；
+ * - 否则统一 502 + tts_resource_needs_resave，0 次上游、0 计费。
+ */
+export function assertTtsResavePreflight(aggregate, model) {
+  const pool = orderByModelIds(aggregate, enabledAiResources(aggregate)).filter(
+    (resource) => resource.enabled && resourceModelType(resource) === 'tts'
+  );
+  if (!pool.length) return;
+  let scoped = pool;
+  if (isNormalStrategy(aggregate)) {
+    const requested = normalizeClientModel(model);
+    if (!requested) return;
+    scoped = pool.filter(
+      (resource) => String(resource?.ai?.model || '').trim() === requested
+    );
+    if (!scoped.length) return;
+  }
+  const failed = scoped.filter((resource) => resource?.ai?.ttsResave?.needed === true);
+  if (!failed.length) return;
+  const healthy = scoped.some(
+    (resource) =>
+      resource?.ai?.ttsResave?.needed !== true &&
+      Boolean(findEndpointByTypes(resource.ai, NONCHAT_ENTRIES.tts.endpointTypes)) &&
+      isAiResourceReady(resource)
+  );
+  if (healthy) return;
+  const reasons = [
+    ...new Set(failed.flatMap((resource) => resource.ai.ttsResave.reasons || [])),
+  ];
+  throw ttsResaveError(
+    reasons.map((code) => AI_TTS_RESAVE_REASON_TEXT[code] || code).join('、')
+  );
+}
+
 function resourceKeyEntries(resource) {
   const ai = resource.ai;
   const useMultiKey =
@@ -1903,6 +1943,7 @@ export async function requestNonChatWithFailover(aggregate, {
   maxResponseBytes = MAX_UPSTREAM_BYTES,
   onUpstream,
   validateResource,
+  preflightCandidates = null,
   fixedResource = null,
   checkBudget = true,
 } = {}) {
@@ -1914,6 +1955,9 @@ export async function requestNonChatWithFailover(aggregate, {
   if (checkBudget) {
     assertNonChatAggregateBudget(aggregate);
   }
+  // 迁移未完成的前置判定放在预算之后、Key/端点过滤之前：预算 429 仍然优先，
+  // 失败资源不会先被解析成 503/404。
+  if (typeof preflightCandidates === 'function') preflightCandidates();
 
   let list = fixedResource
     ? [fixedResource]
@@ -4909,6 +4953,7 @@ export async function handleAudioSpeechRequest({
       signal,
       clientHeaders,
       onUpstream,
+      preflightCandidates: () => assertTtsResavePreflight(aggregate, body?.model),
       validateResource: (candidate) => {
         // 迁移未完成/配置不完整：502 + tts_resource_needs_resave，0 次上游、0 计费。
         const reasons = ttsResaveReasons(candidate.ai);

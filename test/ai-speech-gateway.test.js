@@ -26,7 +26,7 @@ const {
   parseMultipartContentType,
   resetAiGatewayState,
 } = await import('../src/ai-gateway.js');
-const { db, insertResource } = await import('../src/db.js');
+const { db, findResourceById, insertResource } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 
@@ -46,7 +46,16 @@ test.beforeEach(() => {
 });
 
 let counter = 0;
-function addResource({ modelType, model, endpoints, typeConfig = {} }) {
+function addResource({
+  modelType,
+  model,
+  endpoints,
+  typeConfig = {},
+  key = 'speech-upstream-key',
+  auth = 'auto',
+  baseUrl = 'https://1.1.1.1',
+  enabled = true,
+}) {
   counter += 1;
   return insertResource({
     slug: `speech-${counter}`,
@@ -58,15 +67,15 @@ function addResource({ modelType, model, endpoints, typeConfig = {} }) {
     description: '',
     content: '',
     accessToken: '',
-    enabled: true,
-    aiKeyCipher: encryptSecret('speech-upstream-key'),
+    enabled,
+    aiKeyCipher: key ? encryptSecret(key) : '',
     ai: {
       protocol: 'openai',
       modelType,
       endpoints,
-      baseUrl: 'https://1.1.1.1',
+      baseUrl,
       model,
-      auth: 'auto',
+      auth,
       allowPrivate: false,
       capabilities: ['text'],
       typeConfig,
@@ -225,6 +234,202 @@ test('TTS：缺少 provider 的旧资源 502 + tts_resource_needs_resave，上�
   );
   assert.equal(calls.length, 0);
   assert.equal(usage.length, 0);
+});
+
+/** 迁移失败资源：必须 502 + tts_resource_needs_resave，且 0 次上游、0 计费。 */
+async function expectTtsResaveError(resource, config = {}) {
+  const calls = stubFetch(() => {
+    throw new Error('迁移未完成不应触达上游');
+  });
+  const usage = [];
+  const res = fakeRes();
+  await assert.rejects(
+    handleAudioSpeechRequest({
+      res,
+      aggregate: aggregate([resource], config),
+      body: { model: resource.ai.model, input: 'hi', voice: 'alloy' },
+      clientHeaders: {},
+      onUsage: (value) => usage.push(value),
+    }),
+    (err) => {
+      assert.ok(err instanceof HttpError, `${err.constructor.name}: ${err.message}`);
+      assert.equal(err.status, 502, err.message);
+      assert.equal(err.extra?.error?.code, 'tts_resource_needs_resave', err.message);
+      assert.match(err.message, /需要重新保存配置/);
+      return true;
+    }
+  );
+  assert.equal(calls.length, 0, '失败资源不得触达上游');
+  assert.equal(usage.length, 0, '失败资源不得计费');
+  assert.equal(res.status, 0, '不得写出音频响应');
+}
+
+test('TTS：缺 Key 的失败资源 502 重存，而不是 503 无可用 Key', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-no-key',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai' },
+    key: '',
+  });
+  await expectTtsResaveError(resource);
+});
+
+test('TTS：只有旧 volc-tts 端点的失败资源 502 重存，而不是 404 未配置模型', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-volc-legacy',
+    endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
+    typeConfig: { provider: 'volcengine-v3', resourceId: 'seed-tts-2.0' },
+  });
+  await expectTtsResaveError(resource);
+});
+
+test('TTS：缺少 audio-speech 端点的失败资源 502 重存，而不是 404 未配置模型', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-no-endpoint',
+    endpoints: [
+      { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+    typeConfig: { provider: 'openai' },
+  });
+  await expectTtsResaveError(resource);
+});
+
+test('TTS：同聚合存在健康候选时，失败资源不阻塞正常调用', async () => {
+  const failed = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-broken',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai' },
+    key: '',
+  });
+  const healthy = ttsResource();
+  const audio = Buffer.from([1, 2, 3, 4]);
+  const calls = stubFetch(
+    () =>
+      new Response(audio, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg', 'content-length': String(audio.length) },
+      })
+  );
+  const usage = [];
+  const res = fakeRes();
+  await handleAudioSpeechRequest({
+    res,
+    aggregate: aggregate([failed, healthy]),
+    body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'alloy' },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(calls.length, 1, '健康候选应被调用');
+  assert.equal(calls[0].url, 'https://1.1.1.1/v1/audio/speech');
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.concat(res.chunks), audio);
+  assert.equal(usage.length, 1, '健康候选成功产出音频后计费一次');
+});
+
+test('TTS：normal 策略只对同名失败模型 502，健康模型仍可调用', async () => {
+  const failed = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-broken',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai' },
+    key: '',
+  });
+  const healthy = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-ok',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai' },
+  });
+  const agg = aggregate([failed, healthy], { strategy: 'normal' });
+
+  const noCalls = stubFetch(() => {
+    throw new Error('失败模型不应触达上游');
+  });
+  const usage = [];
+  await assert.rejects(
+    handleAudioSpeechRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'qwen3-tts-broken', input: 'hi', voice: 'alloy' },
+      clientHeaders: {},
+      onUsage: (value) => usage.push(value),
+    }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 502 &&
+      err.extra?.error?.code === 'tts_resource_needs_resave'
+  );
+  assert.equal(noCalls.length, 0);
+  assert.equal(usage.length, 0);
+
+  const audio = Buffer.from([9, 8, 7]);
+  const calls = stubFetch(
+    () =>
+      new Response(audio, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg', 'content-length': String(audio.length) },
+      })
+  );
+  const res = fakeRes();
+  await handleAudioSpeechRequest({
+    res,
+    aggregate: agg,
+    body: { model: 'qwen3-tts-ok', input: 'hi', voice: 'alloy' },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.concat(res.chunks), audio);
+});
+
+test('TTS：补全并保存后同一资源恢复 200 并计费，不再 502', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-recover',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai', voices: ['legacy-voice'] },
+    key: '',
+  });
+  await expectTtsResaveError(resource);
+
+  // 模拟编辑器 PUT 保存：提交白名单 typeConfig 并补 Key/地址。
+  db.prepare(
+    'UPDATE resources SET ai_type_config = ?, ai_key = ?, ai_base_url = ? WHERE id = ?'
+  ).run(
+    JSON.stringify({ provider: 'openai', format: 'mp3' }),
+    encryptSecret('recovered-key'),
+    'https://1.1.1.1',
+    resource.id
+  );
+  const updated = findResourceById(resource.id);
+  assert.equal(updated.ai.ttsResave.needed, false, '保存后重存标记必须清零');
+
+  const audio = Buffer.from([5, 5, 5, 5]);
+  const calls = stubFetch(
+    () =>
+      new Response(audio, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg', 'content-length': String(audio.length) },
+      })
+  );
+  const usage = [];
+  const res = fakeRes();
+  await handleAudioSpeechRequest({
+    res,
+    aggregate: aggregate([updated]),
+    body: { model: 'qwen3-tts-recover', input: '你好', voice: 'alloy' },
+    clientHeaders: {},
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(calls.length, 1, '补全后应正常调用上游');
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.concat(res.chunks), audio);
+  assert.equal(usage.length, 1, '完整音频后计费一次');
 });
 
 function buildMultipartAudio({ model, wav, boundary, extraFields = {} }) {

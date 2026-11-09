@@ -1213,9 +1213,18 @@ export function migrateTtsResources() {
       continue;
     }
     const config = parsed.value;
-    const provider = typeof config.provider === 'string'
-      ? config.provider.trim().toLowerCase()
-      : '';
+    const rawProvider = config.provider;
+    // C-3：只有缺失/null/空字符串才回填 openai；数字、对象、数组等非字符串
+    // 和未知字符串保留原值并标记失败，等待用户在编辑器里重新选择。
+    if (
+      rawProvider !== undefined &&
+      rawProvider !== null &&
+      typeof rawProvider !== 'string'
+    ) {
+      counts.failed += 1;
+      continue;
+    }
+    const provider = typeof rawProvider === 'string' ? rawProvider.trim().toLowerCase() : '';
     if (provider && !TTS_MIGRATION_PROVIDERS.has(provider)) {
       counts.failed += 1;
       continue;
@@ -1259,7 +1268,7 @@ export function migrateTtsResources() {
       counts.skipped += 1;
       continue;
     }
-    updates.push({ id: row.id, value: next });
+    updates.push({ id: row.id, raw: row.ai_type_config, value: next });
   }
 
   if (!updates.length) {
@@ -1278,16 +1287,22 @@ export function migrateTtsResources() {
     return counts;
   }
 
+  /*
+   * C-2：SELECT 与 UPDATE 之间可能被其他连接并发修改，用 CAS（比对读取时的
+   * ai_type_config 原文）保证不覆盖他人写入；CAS 失配按 skipped 处理，下次
+   * 启动会基于新值重新判断。备份失败仍在写入前中止，保证零写入。
+   */
   const update = db.prepare(
-    'UPDATE resources SET ai_type_config = ? WHERE id = ?'
+    'UPDATE resources SET ai_type_config = ? WHERE id = ? AND ai_type_config IS ?'
   );
   try {
     db.exec('BEGIN IMMEDIATE');
     for (const item of updates) {
-      update.run(JSON.stringify(item.value), item.id);
+      const result = update.run(JSON.stringify(item.value), item.id, item.raw);
+      if (Number(result.changes) === 1) counts.migrated += 1;
+      else counts.skipped += 1;
     }
     db.exec('COMMIT');
-    counts.migrated = updates.length;
   } catch (error) {
     try {
       db.exec('ROLLBACK');
@@ -1295,6 +1310,7 @@ export function migrateTtsResources() {
       /* 事务已回滚 */
     }
     console.error('[db] TTS 资源迁移写入失败，已回滚：', error?.message || error);
+    counts.migrated = 0;
     counts.failed += updates.length;
     counts.aborted = true;
     return counts;

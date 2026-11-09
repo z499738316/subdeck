@@ -507,9 +507,9 @@ function ttsVoiceHint(provider) {
 }
 
 function ttsProviderDisplayPath(provider) {
-  return provider === 'azure'
-    ? '/openai/deployments/{model}/audio/speech?api-version=...'
-    : AI_TTS_PROVIDER_UI[provider].path;
+  if (provider === 'azure') return '/openai/deployments/{model}/audio/speech?api-version=...';
+  const info = AI_TTS_PROVIDER_UI[provider];
+  return info ? info.path : AI_ENDPOINT_UI['audio-speech'].defaultPath;
 }
 
 function ttsProviderDefaultValue(provider, key, draft = {}) {
@@ -4440,8 +4440,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           return;
         }
         const provider = currentTtsProvider();
-        const info = AI_TTS_PROVIDER_UI[provider];
-        if (!info.baseUrl) {
+        const info = AI_TTS_PROVIDER_UI[provider] || null;
+        if (!info?.baseUrl) {
           aiTtsHostWarning.hidden = true;
           return;
         }
@@ -4458,9 +4458,11 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
 
       const syncNewBaseHint = () => {
         if (selectedAiModelType === 'tts') {
-          const info = AI_TTS_PROVIDER_UI[currentTtsProvider()];
-          aiBaseUrl.placeholder = info.baseUrl || 'https://my-resource.openai.azure.com';
-          aiBaseHint.textContent = info.baseHint;
+          const info = AI_TTS_PROVIDER_UI[currentTtsProvider()] || null;
+          // provider 缺失/非法时不能读 info.baseUrl；提示用户先补全供应商。
+          aiBaseUrl.placeholder = info?.baseUrl || 'https://my-resource.openai.azure.com';
+          aiBaseHint.textContent =
+            info?.baseHint || '请选择上游供应商后填写接口地址。';
           syncNewHostWarning();
           return;
         }
@@ -4487,16 +4489,16 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const syncNewTtsUi = () => {
         if (!aiTtsProvider) return;
         const provider = currentTtsProvider();
-        const info = AI_TTS_PROVIDER_UI[provider];
+        const info = AI_TTS_PROVIDER_UI[provider] || null;
         const { draft } = readTtsProviderForm(aiTtsFields, provider);
-        aiTtsProviderHint.textContent = info.hint;
-        aiModelHint.textContent = info.modelHint;
+        aiTtsProviderHint.textContent =
+          info?.hint || '请选择上游供应商后填写默认音色、格式与高级参数。';
+        aiModelHint.textContent = info?.modelHint || '选择上游供应商后填写对应的模型名称。';
         aiKeyHint.textContent = ttsKeyHintForProvider(provider, draft);
-        aiTtsNoAuthHint.hidden = info.noAuth;
-        aiTtsNoAuthHint.textContent = info.noAuth
-          ? ''
-          : '火山引擎必须填写 API Key，已关闭「不需要鉴权」';
-        if (!info.noAuth && aiNoAuth.checked) {
+        aiTtsNoAuthHint.hidden = !info || info.noAuth;
+        aiTtsNoAuthHint.textContent =
+          info && !info.noAuth ? '火山引擎必须填写 API Key，已关闭「不需要鉴权」' : '';
+        if (info && !info.noAuth && aiNoAuth.checked) {
           aiNoAuth.checked = false;
           syncAiNoAuth();
         }
@@ -4748,7 +4750,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
             const info = aiEndpointUiInfo(endpointType);
             const path =
               selectedAiModelType === 'tts'
-                ? AI_TTS_PROVIDER_UI[currentTtsProvider()].path
+                ? AI_TTS_PROVIDER_UI[currentTtsProvider()]?.path ||
+                  AI_ENDPOINT_UI['audio-speech'].defaultPath
                 : info?.defaultPath || '';
             return {
               error: '',
@@ -8125,9 +8128,11 @@ async function renderAiModelEditor(page, initialResource) {
 
   const syncBaseHint = () => {
     if (modelType === 'tts') {
-      const info = AI_TTS_PROVIDER_UI[currentTtsProvider()];
-      baseUrlInput.placeholder = info.baseUrl || 'https://my-resource.openai.azure.com';
-      baseHint.textContent = info.baseHint;
+      const info = AI_TTS_PROVIDER_UI[currentTtsProvider()] || null;
+      // 迁移失败资源可能没有 provider：读取 info 前必须判空，页面不能抛
+      // TypeError 导致用户无法补全并保存。
+      baseUrlInput.placeholder = info?.baseUrl || 'https://my-resource.openai.azure.com';
+      baseHint.textContent = info?.baseHint || '请选择上游供应商后填写接口地址。';
       syncTtsHostWarning();
       return;
     }
@@ -8228,6 +8233,20 @@ async function renderAiModelEditor(page, initialResource) {
         ? 'first'
         : 'rotate';
     captureTypeConfig();
+    /*
+     * AC-12/AC-14：TTS 只提交当前 provider 的白名单字段。旧资源草稿里可能残留
+     * voices/formats/sampleRates/strictVoices/speaker，直接克隆会让 PUT 400，
+     * 用户永远无法通过编辑器修复迁移失败资源。
+     */
+    const typeConfig =
+      modelType === 'tts'
+        ? ttsTypeConfigFromForm(
+            page.querySelector('#ai-tts-provider')?.value ??
+              typeConfigOf('tts')?.provider ??
+              '',
+            typeConfigOf('tts')
+          )
+        : JSON.parse(JSON.stringify(typeConfigOf(modelType)));
     const limits = {};
     const contextWindow = page.querySelector('#ai-limit-context-window')?.value.trim();
     const maxOutputTokens = page.querySelector('#ai-limit-max-output-tokens')?.value.trim();
@@ -8254,7 +8273,7 @@ async function renderAiModelEditor(page, initialResource) {
     return {
       modelType,
       capabilities: [...capabilities],
-      typeConfig: JSON.parse(JSON.stringify(typeConfigOf(modelType))),
+      typeConfig,
       limits,
       endpoints: modelType === 'chat' ? endpointPayload : endpointPayload.slice(0, 1),
       baseUrl: baseUrlInput.value.trim(),

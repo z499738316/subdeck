@@ -209,3 +209,82 @@ test('迁移：不可迁移资源保留原值并暴露固定 ttsResave 原因', 
   assert.equal(broken.ai.ttsResave.needed, true);
   assert.ok(broken.ai.ttsResave.reasons.includes('missing_provider'));
 });
+
+test('迁移：非字符串 provider 保留原值，标记 invalid_provider 而不是回填 openai', () => {
+  const id = insertTts({
+    typeConfig: { provider: 123, defaultVoice: 'serena' },
+    slugPrefix: 'mig-numeric-provider',
+  });
+
+  const counts = migrateTtsResources();
+  assert.equal(counts.migrated, 0, '非字符串 provider 不得被静默迁移');
+  assert.deepEqual(JSON.parse(rawTypeConfig(id)), {
+    provider: 123,
+    defaultVoice: 'serena',
+  });
+  const info = findResourceById(id).ai.ttsResave;
+  assert.equal(info.needed, true);
+  assert.ok(info.reasons.includes('invalid_provider'), info.reasons.join(','));
+  assert.ok(!info.reasons.includes('missing_provider'), info.reasons.join(','));
+});
+
+test('迁移：SELECT 与 UPDATE 之间被并发修改时 CAS 跳过，不覆盖用户写入', () => {
+  const id = insertTts({
+    typeConfig: { provider: 'openai', voices: ['serena'] },
+    slugPrefix: 'mig-race',
+  });
+  const userConfig = JSON.stringify({ provider: 'azure', defaultVoice: 'alloy' });
+  const originalPrepare = db.prepare.bind(db);
+  let injected = false;
+  db.prepare = (sql) => {
+    const stmt = originalPrepare(sql);
+    if (
+      !injected &&
+      String(sql).includes(
+        'UPDATE resources SET ai_type_config = ? WHERE id = ? AND ai_type_config IS ?'
+      )
+    ) {
+      injected = true;
+      // 模拟另一个连接在 SELECT 之后、迁移 UPDATE 之前保存了用户修改。
+      originalPrepare('UPDATE resources SET ai_type_config = ? WHERE id = ?').run(
+        userConfig,
+        id
+      );
+    }
+    return stmt;
+  };
+  let counts;
+  try {
+    counts = migrateTtsResources();
+  } finally {
+    db.prepare = originalPrepare;
+  }
+  assert.equal(injected, true, '测试应触发并发写入注入');
+  assert.equal(rawTypeConfig(id), userConfig, '并发写入不得被迁移覆盖');
+  assert.equal(counts.migrated, 0);
+  assert.equal(findResourceById(id).ai.ttsResave.needed, false);
+});
+
+test('迁移：备份失败时零写入并标记 aborted', () => {
+  const id = insertTts({
+    typeConfig: { provider: 'openai', voices: ['serena'] },
+    slugPrefix: 'mig-backup-fail',
+  });
+  const before = rawTypeConfig(id);
+  const backupsBefore = backupFiles().length;
+  const originalPrepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    if (String(sql).includes('VACUUM INTO')) throw new Error('模拟备份失败');
+    return originalPrepare(sql);
+  };
+  let counts;
+  try {
+    counts = migrateTtsResources();
+  } finally {
+    db.prepare = originalPrepare;
+  }
+  assert.equal(counts.aborted, true);
+  assert.equal(counts.migrated, 0);
+  assert.equal(rawTypeConfig(id), before, '备份失败不得写入任何数据');
+  assert.equal(backupFiles().length, backupsBefore, '备份失败不得留下半成品备份');
+});
