@@ -419,6 +419,13 @@ function abortOutcome({ cancelled, incomplete, sourceTimedOut, runTimedOut, hopT
   return { kind: 'suspect', reasonCode: 'connect_error', httpStatus: 0 };
 }
 
+// 单请求定时器可能先于单条/批次预算定时器 1–2ms 触发；由“谁先到期”决定分类会漂移，
+// 因此预算受限的 hop 超时一律按预算中止记录，只有真正的 requestTimeout 才是 connect_timeout。
+function hopAbortOutcome(url, redirects, budgetBound) {
+  const abort = budgetBound ? { incomplete: true } : { hopTimedOut: true };
+  return { ...abortOutcome(abort), redirects, host: safeHost(url), attempts: 1 };
+}
+
 async function fetchWithRedirects(url, options) {
   const {
     userAgent,
@@ -491,6 +498,8 @@ async function fetchWithRedirects(url, options) {
     const controller = new AbortController();
     let hopTimedOut = false;
     const timeoutMs = Math.max(1, Math.min(timing.requestTimeoutMs, remaining));
+    // 定时器被预算截短时，到期原因只能是预算，而不是单请求超时。
+    const budgetBound = remaining <= timing.requestTimeoutMs;
     const timer = setTimeout(() => {
       hopTimedOut = true;
       markRunDeadline();
@@ -511,14 +520,7 @@ async function fetchWithRedirects(url, options) {
     } catch (err) {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      if (hopTimedOut) {
-        return {
-          ...abortOutcome({ hopTimedOut: true }),
-          redirects,
-          host: safeHost(current),
-          attempts: 1,
-        };
-      }
+      if (hopTimedOut) return hopAbortOutcome(current, redirects, budgetBound);
       const outcome = abortOutcome({
         cancelled: isCancelled(),
         incomplete: isRunTimedOut() || isSourceTimedOut(),
@@ -663,14 +665,7 @@ async function fetchWithRedirects(url, options) {
         attempts: 1,
       };
     } catch (err) {
-      if (hopTimedOut) {
-        return {
-          ...abortOutcome({ hopTimedOut: true }),
-          redirects,
-          host: safeHost(current),
-          attempts: 1,
-        };
-      }
+      if (hopTimedOut) return hopAbortOutcome(current, redirects, budgetBound);
       const outcome = abortOutcome({
         cancelled: isCancelled(),
         incomplete: isRunTimedOut() || isSourceTimedOut(),

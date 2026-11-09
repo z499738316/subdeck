@@ -1405,3 +1405,128 @@ test('迁移幂等：重复启动保留既有数据且新表存在', () => {
     fs.rmSync(migrationDir, { recursive: true, force: true });
   }
 });
+
+/*
+ * P1 计时竞态回归：单请求 hop 定时器与单条/批次预算定时器可能相差 1–2ms 到期。
+ * 结果必须由“哪个预算在约束”决定，而不是“哪个定时器先触发”。
+ */
+
+test('source 先到期：单书源预算固定 unknown/incomplete，不随定时器漂移', async () => {
+  setBookSourceCheckTimingForTest({
+    runBudgetMs: 5000,
+    sourceBudgetMs: 80,
+    requestTimeoutMs: 1000,
+  });
+  probeHandler = async (url, options) => {
+    await delay(300, options.signal);
+    return textResponse('ok');
+  };
+
+  for (let round = 0; round < 3; round += 1) {
+    const collection = addCollection([
+      bookSource(`https://11.11.11.70/source-first-${round}`, {
+        bookSourceName: `预算优先 ${round}`,
+      }),
+    ]);
+    const started = await startBookSourceCheckRun({
+      scope: { mode: 'selected', resourceIds: [collection.id] },
+    });
+    const run = await waitRun(started.runId);
+    assert.equal(run.timedOut, false);
+    assert.equal(run.checked, 1);
+    assert.equal(run.unknown, 1);
+    const rows = db
+      .prepare('SELECT status, reason_code FROM book_source_checks WHERE run_id = ?')
+      .all(started.runId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'unknown');
+    assert.equal(rows[0].reason_code, 'incomplete');
+  }
+});
+
+test('hop 先到期：单请求超时固定 suspect/connect_timeout 并重试一次', async () => {
+  setBookSourceCheckTimingForTest({
+    requestTimeoutMs: 30,
+    sourceBudgetMs: 1000,
+    runBudgetMs: 5000,
+    retryDelayMs: 5,
+  });
+  probeHandler = async (url, options) => {
+    await delay(100, options.signal);
+    return textResponse('ok');
+  };
+
+  for (let round = 0; round < 3; round += 1) {
+    fetchLog = [];
+    const result = await probeBookSourceUrl(`https://11.11.11.71/hop-first-${round}`);
+    assert.equal(result.kind, 'suspect');
+    assert.equal(result.reasonCode, 'connect_timeout');
+    assert.equal(result.attempts, 2);
+    assert.equal(fetchLog.length, 2);
+  }
+});
+
+test('run 预算先到期：在飞记录固定 unknown/incomplete 且批次 timedOut', async () => {
+  setBookSourceCheckTimingForTest({
+    runBudgetMs: 70,
+    sourceBudgetMs: 2000,
+    requestTimeoutMs: 1000,
+  });
+  probeHandler = async (url, options) => {
+    await delay(300, options.signal);
+    return textResponse('ok');
+  };
+  const collection = addCollection(
+    Array.from({ length: 6 }, (_, index) =>
+      bookSource(`https://11.11.11.72/run-first-${index}`, {
+        bookSourceName: `批次预算 ${index}`,
+      })
+    )
+  );
+  const started = await startBookSourceCheckRun({
+    scope: { mode: 'selected', resourceIds: [collection.id] },
+  });
+  const run = await waitRun(started.runId);
+  assert.equal(run.timedOut, true);
+  assert.ok(run.checked < 6);
+  assert.equal(run.checked + run.notStarted, 6);
+  const rows = db
+    .prepare('SELECT status, reason_code FROM book_source_checks WHERE run_id = ?')
+    .all(started.runId);
+  assert.ok(rows.length > 0);
+  for (const row of rows) {
+    assert.equal(row.status, 'unknown');
+    assert.equal(row.reason_code, 'incomplete');
+  }
+});
+
+test('同毫秒平局：单书源预算优先，重复运行结果一致', async () => {
+  setBookSourceCheckTimingForTest({
+    runBudgetMs: 5000,
+    sourceBudgetMs: 80,
+    requestTimeoutMs: 80,
+  });
+  probeHandler = async (url, options) => {
+    await delay(300, options.signal);
+    return textResponse('ok');
+  };
+
+  for (let round = 0; round < 3; round += 1) {
+    const collection = addCollection([
+      bookSource(`https://11.11.11.73/tie-${round}`, { bookSourceName: `平局 ${round}` }),
+    ]);
+    const started = await startBookSourceCheckRun({
+      scope: { mode: 'selected', resourceIds: [collection.id] },
+    });
+    const run = await waitRun(started.runId);
+    assert.equal(run.timedOut, false);
+    assert.equal(run.checked, 1);
+    assert.equal(run.unknown, 1);
+    const rows = db
+      .prepare('SELECT status, reason_code FROM book_source_checks WHERE run_id = ?')
+      .all(started.runId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'unknown');
+    assert.equal(rows[0].reason_code, 'incomplete');
+  }
+});

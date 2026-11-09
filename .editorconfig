@@ -1,0 +1,10 @@
+# 与 .prettierrc.json 保持一致：2 空格缩进、LF、UTF-8、文件末尾保留一个换行。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 2
+trim_trailing_whitespace = true
