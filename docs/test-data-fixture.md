@@ -53,17 +53,24 @@ node tools/fixture-snapshot.mjs \
 ## 3. 脱敏与扫描口径
 
 - 哨兵只由表名、主键/稳定行号、列名、规则版本派生，不把真实值作为哈希输入；只读取长度/空值/格式。唯一例外是 MCP 工具名：为保证同一原始工具名跨 `profile/prefs/aggregation/tool_scope/缓存` 映射一致、且同一 profile 内不同工具名不碰撞，工具名哨兵由原始工具名的 SHA-256 单向派生（`tool-<10hex>`）；10 位 hash 碰撞时再按原始工具名追加确定性 12 位后缀（`tool-<10hex>-<12hex>`），不保留、不输出明文。
-- 允许出现的网络标识：`*.example.test`、TEST-NET-1/2/3（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`2001:db8::/32`、`127.0.0.1`/`::1`。
+- 允许出现的网络标识：RFC 2606 保留的 `example.test` 本身及其子域 `*.example.test`、TEST-NET-1/2/3（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`2001:db8::/32`、`127.0.0.1`/`::1`。URL 解析失败时兜底为 `https://example.test/fx-<8hex>`；扫描器只放行该形状（以及 `p<8hex>`/`q<8hex>` 等既有路径段），其他裸域名仍按真实 URL 计数。URL 识别（扫描与文本脱敏）大小写不敏感，`HTTP://`/`Https://`/`hTtP://` 与 `https://` 同等处理。
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。
 - 逐表规则见 `01-requirements.md` 第 5 节；实现入口是 `tools/fixture/masker.mjs` 的 `MASKERS`，缺任何一张表会直接报错。
+- `access_logs.variant` 按 `S` 处理：命中 UA 签名替换为 `SubDeckFixture/...`；URL/邮箱/token 等敏感文本走 `sanitizeText`；JSON 走 `sanitizeJsonText`（失败按形状兜底并记 `allowed_clears`）；`SAFE_ENUM_VALUES` 中的公开枚举与严格哨兵保留；其余自由文本映射为名称哨兵。`holiday_cache.papers_json` 按 `S` 处理，逐叶脱敏 URL/名称，解析失败按 `[]`/`{}` 兜底。
 - `resources.content` 按 kind 做节点感知清洗：JSON 逐字段、OPML 的 `title/text/xmlUrl/htmlUrl`、YAML/规则/代理 URI（ss/ssr/vmess/vless/trojan/hysteria2/tuic）按 key 处理 host/port/password/uuid/obfs/sni/ws-path/userinfo；多行 UA 逐行替换。`#` 行注释/行内注释与 OPML `<!-- -->` 注释体一律替换为 `# fixture-comment` / `<!-- fixture-comment -->` 哨兵并计入 `resources.content.comment`；未闭合的 OPML 注释直接 fail-closed。无法可靠解析时 fail-closed（raw 清空、OPML 写最小空目录），并经 `scanFragmentHits` 复核，同时在 manifest `allowed_clears` 计数。
-- `resources.content`/`aggregates.config`/`aggregate_versions.config_json`/`mcp_tool_cache.tools_json`/`book_source_check_runs.scope_names`/`resources.ai_limits`/`access_logs.detail`/`audit_logs.detail` 等 JSON 列解析失败时统一替换为最小结构（`{}`/`[]`/0）并记 `allowed_clears`，不保留原文。
-- 通用 JSON 键策略：键名按 `lower + 去 -/_/空白` 归一化后判定敏感键（集合与 `src/versions.js` 的 `SENSITIVE_JSON_KEYS`/`SENSITIVE_URL_PARAMS` 同步，另含 `key`/`auth`/`session`/`header*`/`*token*`/`*secret*` 等变体），命中即替换为凭据哨兵；未命中且不在显式保留键/固定枚举白名单里的字符串值一律 fail-closed 映射为名称哨兵，并计入 `json.unknown_key` + `allowed_clears['json.unknown_key']`。数值、布尔、`null` 原样保留。
+- `resources.content`/`aggregates.config`/`aggregate_versions.config_json`/`mcp_tool_cache.tools_json`/`book_source_check_runs.scope_names`/`resources.ai_limits`/`holiday_cache.papers_json`/`access_logs.detail`/`audit_logs.detail` 等 JSON 列解析失败时统一替换为最小结构（`{}`/`[]`/0）并记 `allowed_clears`，不保留原文；`holiday_cache.papers_json` 按原值形状选择 `[]` 或 `{}` 兜底。
+- 通用 JSON 键策略：键名按 `lower + 去 -/_/空白` 归一化后判定敏感键（集合与 `src/versions.js` 的 `SENSITIVE_JSON_KEYS`/`SENSITIVE_URL_PARAMS` 同步，另含 `key`/`auth`/`session`/`header*`/`*token*`/`*secret*` 等变体），命中即替换为凭据哨兵；未命中且不在显式保留键/固定枚举白名单里的字符串值一律 fail-closed 映射为名称哨兵，并计入 `json.unknown_key` + `allowed_clears['json.unknown_key']`。数值、布尔、`null` 原样保留。`header`/`headers` 文本按 `Name: value` 逐行处理：Cookie/Authorization/X-Api-Key 等敏感头、UA 与其它头值都替换为固定哨兵（`fixture-header-<16hex>` 或 `SubDeckFixture/...`），只保留头名；裸 Cookie 串（`a=b; c=d`）整串替换；`header`/`headers` 对象继续逐值递归映射。
 - `resources.ai_endpoints` 按业务形状白名单重建为 `{type,path,method}`：`type` 仅允许短枚举形状（否则名称哨兵），`method` 统一大写（非法值回落 `POST`），`path` 继续按 URL 路径脱敏；headers/key/authorization 等额外字段与非法项直接丢弃，记 `allowed_clears['resources.ai_endpoints']` 及 `endpoint_extra_field`/`endpoint_dropped` 计数；整个值不是数组时写 `[]`。
 - manifest/自检会统计 `v1_total`、`v1_undecryptable_with_fixture_key`、`v1_decrypted_non_sentinel`、`scrypt`、`bearer`、`token`、`uuid`、`comment_body`、`url_outside_allowlist`、`ip_outside_allowlist`、`ipv6_outside_allowlist`、`real_user_agent`、`production_domain`、`email`、`phone`、`proxy_uri_unsanitized`、`structured_secret`、`structured_private_name`、`hits`；`hits` 必须为 0。带连字符 UUID 与非哨兵注释体都会使 `hits` 增大。
-- 精确残留检查覆盖源库敏感列 + 敏感 `settings` key 的全部文本值，并扫描输出库**所有文本列**（不只是命中正则的列），按 `{table, column, count}` 报告命中；token 抽取覆盖短凭据、带连字符 UUID、注释体与私名上下文。命中数同时写入 `manifest.scan.sensitive_equality_hits` 与 `manifest.masking.sensitive_equality_hits`；非 0 时生成失败（退出码 3），错误信息只含表/列/计数，不打印原值。测试输入里的 `*.example.test`、TEST-NET、`2001:db8::/32` 是合成标记，不是真实主机。
+- 精确残留检查覆盖源库敏感列 + 敏感 `settings` key 的文本值（JSON 值只遍历叶值，不把键名/结构片段当源敏感值），并扫描输出库文本列，按 `{table, column, count}` 报告命中；token 抽取覆盖短凭据、带连字符 UUID、注释体与私名上下文。等值检查口径（`sensitive-equality.mjs` 与 `output-scan.mjs` 共用）：
+  - 输出侧只比较**叶子值**：JSON 解析后只取字符串/数字叶子，不扫描键名与结构；OPML 只取属性值与文本节点；解析失败或非结构化列退回整值（fail-closed）。
+  - 公开枚举列（`settings.key`、`resources.kind`、`aggregates.kind`、`notification_channels.events`、`subscription_checks.content_type`、`book_source_checks.reason_code`、`tvbox_checks.reason_code`、`audit_logs.action`/`target_type`、`access_logs.kind`/`target_type`）不参与等值比较；原始敏感扫描仍照常执行。
+  - `E`（密文）与 `R`（重算哈希/签名）动作列（`*_cipher`、`*_encrypted`、`*_hash`、`*_signature`、`key_prefix` 等）不参与等值比较；v1 密文可解性检查独立保留。
+  - 非纯字母子串 token 最短 4 字符；整值精确命中仍保留 3 字符下限。JSON 键名不再进入 token 集合。
+  - 节假日抓取的固定公开 host（`cdn.jsdelivr.net` 等）视为公开值，不进入等值 token；私有 host 仍由 `sanitizeHost` 映射。
+  - 命中数同时写入 `manifest.scan.sensitive_equality_hits` 与 `manifest.masking.sensitive_equality_hits`；非 0 时生成失败（退出码 3），错误信息只含表/列/计数，不打印原值。测试输入里的 `example.test`/`*.example.test`、TEST-NET、`2001:db8::/32` 是合成标记，不是真实主机。
 - `mcp_tokens.token_prefix` 只保留 `sdk_<8hex>` 掩码形式；这是允许的，因为扫描只把完整 `sdk_<8hex>_<16+hex>` 视为明文 token。`holiday_cache.etag`、`mcp_tokens.token_prefix` 不走 32+ hex 判定，其余 hash 列按 `HASH_COLUMNS` 豁免。
-- 真值精确相等检查按源敏感列 hash 集合比对；`settings` 按 key 处理，节假日抓取失败 host 的固定公开白名单（`cdn.jsdelivr.net` 等）允许保留。
+- 真值精确相等检查按源敏感 token 集合比对；`settings` 按 key 处理，节假日抓取失败 host 的固定公开白名单（`cdn.jsdelivr.net` 等）允许保留且不作为源 token。
 - 大版本 payload 超过 2 MiB 时无法等长构造，按 `C` 清空并在 manifest `allowed_clears` 计数；这是唯一允许的清理类别之一，行数永远不删。
 
 同源两次生成到不同目录，行数、脱敏统计、解密后哨兵应完全一致；DB 文件 SHA256 可因 AES-GCM 随机 IV 不同而不同，manifest 的 `notes` 已注明。
@@ -204,6 +211,15 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 | `mcp_tokens.tool_scope` 中不带 `__` 的裸工具名按 token 行 seed 映射，与工具表不一致 | 裸工具名也走同一工具名映射（R6 跨表一致） |
 | 10 位工具名哨兵 hash 碰撞无兜底 | 按原始名追加确定性 12 位后缀，保持哨兵形状且不依赖随机 |
 | `MASKING_RULES_VERSION=2026-11-10.1` | `MASKING_RULES_VERSION=2026-11-10.2`（工具名规则变化，旧夹具需重新生成） |
+| `TOOL_VERSION=1.3.0`、规则版本 `2026-11-10.2` | `TOOL_VERSION=1.4.0`、`MASKING_RULES_VERSION=SCAN_PATTERNS_VERSION=2026-11-10.3`；旧夹具必须重新生成 |
+| `access_logs.variant` 原样保留 | 纳入敏感列 `S`：UA/URL/JSON/自由文本脱敏，公开枚举保留 |
+| `holiday_cache.papers_json` 原样保留 | 纳入敏感列 `S`：逐叶脱敏，解析失败兜底 `[]`/`{}` |
+| 文本 `header` 只做通用文本替换，`Cookie: a=b` 等可能原样留下 | 按行解析头名并替换敏感头/UA/其他头值；裸 Cookie 串整串替换 |
+| 扫描/脱敏 URL 识别大小写敏感 | `HTTP://`/`Https://`/`hTtP://` 与 `https://` 一致处理 |
+| 扫描允许主机仅 `*.example.test` | 额外允许 RFC 2606 保留的 `example.test` 本身，以及 `fx-<8hex>` 兜底路径段 |
+| 敏感键 + 短数字/布尔/对象值（`tokenId: 3`、`header: {}`）计 `structured_secret` | 敏感键的计数/布尔/公开枚举/对象值不再计凭据；真实长 token 仍命中 |
+| 等值检查按整列原值扫描、短 token 3 字符起 | 只扫结构化叶子、跳过公开枚举与 E/R 列、非纯字母子串最短 4 字符；整值 3 字符仍命中 |
+| JSON 源值按原始串额外抽取键名/结构 token | JSON 源值只走 `walkJson` 叶值抽取，键名不进入 token 集合 |
 | 保留列/已知非敏感键只做键名判定 | 增加值级审计：自由文本、非白名单 URL/IP/UA/邮箱/短 token 计违规并 exit 2 |
 | manifest 仅作为可选证据，不校验实际文件 | manifest 必须存在并与 DB SHA/bytes、key SHA/bytes/权限/路径绑定；不一致或缺失 exit 2，且不得跳过 v1 解密 |
 | `--manifest` 可在任意路径（审计时） | 默认必须与 DB 同目录；仅 `--allow-manifest-outside` 显式放行，部署门禁不得使用 |

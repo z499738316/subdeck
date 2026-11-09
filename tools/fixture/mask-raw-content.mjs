@@ -363,7 +363,7 @@ const RESIDUAL_HOST_RE = /^(?:[A-Za-z0-9-]+\.)*example\.test$/i;
 const ASCII_WORD_RE = /[A-Za-z][A-Za-z0-9_./-]*/g;
 const PROXY_URI_STRIP_RE =
   /\b(?:ss|ssr|vmess|vless|trojan|hysteria2|hysteria|tuic):\/\/[^\s"'<>`]+/gi;
-const URL_STRIP_RE = /https?:\/\/[^\s"'<>`]+/g;
+const URL_STRIP_RE = /https?:\/\/[^\s"'<>`]+/gi;
 
 function bump(ctx, name) {
   if (typeof ctx?.bumpClass === 'function') ctx.bumpClass(name);

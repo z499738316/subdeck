@@ -345,6 +345,19 @@ function sanitizeKnownName(value, seed, ctx) {
   return ctx.consistency.mapKnownName(text, seed);
 }
 
+// 头文本按 `Name: value` 逐行脱敏：敏感头/UA/其他头都替换成固定哨兵，
+// 只保留头名；裸 Cookie 串（a=b; c=d）整体替换；非头行也 fail-closed。
+const COOKIE_PAIR_RE = /^[^:\n]+=[^;\n]*(?:;\s*[^:\n=]+=[^;\n]*)*$/;
+const HEADER_LINE_RE = /^(\s*)([^:\s][^:]*?)(\s*:\s*)(.*)$/;
+
+function sanitizeHeaderValue(name, value, seed) {
+  const text = String(value ?? '').trim();
+  if (!text || isStrictSentinel(text)) return text;
+  if (/^user-agent$/i.test(name)) return mapUserAgent(`${seed}:${name}`, text);
+  // Cookie/Authorization/X-Api-Key 等敏感头与其它头都替换为 header 哨兵，只保留头名。
+  return mapSecret(`${seed}:${name}`, 'header');
+}
+
 function sanitizeHeader(value, seed, ctx) {
   const text = String(value ?? '');
   const trimmed = text.trim();
@@ -353,10 +366,30 @@ function sanitizeHeader(value, seed, ctx) {
       const parsed = JSON.parse(trimmed);
       return JSON.stringify(sanitizeJsonValue(parsed, `${seed}:header`, ctx, 'headers'));
     } catch {
-      /* 非 JSON 头文本走通用脱敏 */
+      /* 非 JSON 头文本继续按行解析 */
     }
   }
-  return sanitizeText(text, seed);
+  if (!trimmed) return text;
+  if (!trimmed.includes(':') && COOKIE_PAIR_RE.test(trimmed)) {
+    return mapSecret(`${seed}:cookie`, 'header');
+  }
+  const lines = text.split(/\r?\n/);
+  let headerLike = 0;
+  const mapped = lines.map((line) => {
+    if (!line.trim()) return line;
+    const match = line.match(HEADER_LINE_RE);
+    if (!match) {
+      ctx?.bumpClass?.('header_unknown_line');
+      return `${(line.match(/^\s*/) || [''])[0]}${mapSecret(`${seed}:line`, 'header')}`;
+    }
+    headerLike += 1;
+    const [, indent, name, separator, rawValue] = match;
+    return `${indent}${name}${separator}${sanitizeHeaderValue(name, rawValue, seed)}`;
+  });
+  if (!headerLike) {
+    return `${(text.match(/^\s*/) || [''])[0]}${mapSecret(`${seed}:line`, 'header')}`;
+  }
+  return mapped.join('\n');
 }
 
 function sanitizePathWithQuery(value, seed) {
@@ -550,6 +583,12 @@ export function sanitizeJsonValue(value, seed, ctx, parentKey = '') {
         continue;
       }
       const nextKey = sanitizeObjectKey(key, parentKey, seed);
+      // header 对象逐值映射为 header 哨兵；header 字符串仍交给 sanitizeHeader
+      // 解析 `Name: value` 文本，不能直接整串替换。
+      if (HEADER_KEY_RE.test(key) && item && typeof item === 'object') {
+        out[nextKey] = sanitizeJsonValue(item, `${seed}:${key}`, ctx, 'headers');
+        continue;
+      }
       const nextParent = parentKey === 'hosts' ? 'hosts' : key;
       out[nextKey] = sanitizeJsonValue(item, `${seed}:${key}`, ctx, nextParent);
     }

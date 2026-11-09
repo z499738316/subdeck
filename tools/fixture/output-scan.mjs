@@ -14,7 +14,7 @@ import {
   scanTextValues,
   tableColumnInfos,
 } from './scan.mjs';
-import { forEachSensitiveHit } from './sensitive-equality.mjs';
+import { forEachEqualityValue, forEachSensitiveHit } from './sensitive-equality.mjs';
 
 const PROGRESS_ROWS = 20000;
 
@@ -50,9 +50,13 @@ function scanRow({ row, rowInfo }) {
     });
     if (looksLikeV1Value(value))
       applyCiphertextKind(scan, classifyV1Value(rowInfo.key, value, cache));
-    forEachSensitiveHit(value, matchers, (token) =>
-      recordHit(rowInfo.locations, table, info.name, token),
-    );
+    // 等值检查只看结构化值的叶子，且跳过 E/R 密文/哈希列与公开枚举列；
+    // 扫描器（scanTextValues）仍对整列执行，不共享这些豁免。
+    forEachEqualityValue(table, info.name, value, (leaf) => {
+      forEachSensitiveHit(leaf, matchers, (token) =>
+        recordHit(rowInfo.locations, table, info.name, token),
+      );
+    });
   }
 }
 

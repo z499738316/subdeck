@@ -1,16 +1,25 @@
 // notification_channels / deliveries / event_state 与 access_logs / audit_logs 的脱敏。
+import { UA_SIGNATURES } from './constants.mjs';
 import {
+  containsSensitiveText,
   mapHash,
   mapIp,
   mapModelName,
   mapName,
   mapUserAgent,
   sanitizeHost,
+  sanitizeText,
   sanitizeUrl,
 } from './deterministic.mjs';
-import { isQueryObjectKey, sanitizeQueryObject } from './json-sanitize.mjs';
+import {
+  SAFE_ENUM_VALUES,
+  isQueryObjectKey,
+  sanitizeJsonText,
+  sanitizeQueryObject,
+} from './json-sanitize.mjs';
 import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
 import { normalizeKey } from './key-policy.mjs';
+import { isStrictSentinel } from './sentinel.mjs';
 
 const ROUTE_SEGMENTS = new Set([
   'api',
@@ -237,6 +246,24 @@ function sanitizeDetail(raw, seed, ctx, table) {
   }
 }
 
+// variant 允许少量固定枚举，也可能混入 UA/URL/JSON；只保留公开枚举与哨兵，
+// 其他自由文本一律映射，避免客户端版本/实验分组泄露。
+function sanitizeVariant(raw, seed, ctx) {
+  const text = String(raw ?? '');
+  if (!text) return { value: text, parsed: true };
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return sanitizeJsonText(text, seed, ctx, trimmed.startsWith('{') ? '{}' : '[]');
+  }
+  if (isStrictSentinel(trimmed)) return { value: trimmed, parsed: true };
+  if (UA_SIGNATURES.some((signature) => text.includes(signature))) {
+    return { value: mapUserAgent(seed, text), parsed: true };
+  }
+  if (containsSensitiveText(text)) return { value: sanitizeText(text, seed), parsed: true };
+  if (SAFE_ENUM_VALUES.has(trimmed.toLowerCase())) return { value: trimmed, parsed: true };
+  return { value: mapName(seed, text.length), parsed: true };
+}
+
 export function maskAccessLog(row, ctx) {
   const out = newOutput();
   mapKnownNameColumn(row, out, 'target_name', `access-target:${row.id}`, ctx);
@@ -257,6 +284,14 @@ export function maskAccessLog(row, ctx) {
   if (row.user_agent) {
     ctx.bumpClass('user_agent');
     setColumn(row, out, 'user_agent', mapUserAgent(`access-ua:${row.id}`, row.user_agent), 'A');
+  }
+  if (row.variant) {
+    const variant = sanitizeVariant(row.variant, `access-variant:${row.id}`, ctx);
+    setColumn(row, out, 'variant', variant.value, variant.parsed ? 'S' : 'C');
+    if (!variant.parsed) {
+      ctx.note('access_logs', 'variant 解析失败，已替换为空结构');
+      ctx.allowedClear('access_logs.variant');
+    }
   }
   if (row.model)
     setColumn(row, out, 'model', mapModelName(row.model, `access-model:${row.id}`), 'M');

@@ -298,11 +298,10 @@ export const PRESERVE_COLUMNS = {
       'last_modified',
       'entries',
       'payload_bytes',
-      'papers_json',
       'status',
       'warnings_json',
     ],
-    reason: '公开节假日数据与 HTTP 缓存元数据；source 为固定枚举，不含用户隐私',
+    reason: '公开节假日数据与 HTTP 缓存元数据；source 为固定枚举，papers_json 已按 S 脱敏',
   },
   holiday_fetch_state: {
     columns: [
@@ -341,7 +340,6 @@ export const PRESERVE_COLUMNS = {
       'kind',
       'target_type',
       'target_id',
-      'variant',
       'method',
       'status',
       'bytes',
@@ -351,7 +349,7 @@ export const PRESERVE_COLUMNS = {
       'is_stream',
       'first_byte_ms',
     ],
-    reason: '访问日志公共指标/内部 ID；目标名/slug/路径/IP/UA/detail/模型名已脱敏',
+    reason: '访问日志公共指标/内部 ID；目标名/slug/路径/IP/UA/detail/模型名/variant 已脱敏',
   },
   audit_logs: {
     columns: ['id', 'created_at', 'action', 'target_type', 'target_id'],

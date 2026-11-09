@@ -8,11 +8,14 @@ import {
   UA_SIGNATURES,
 } from './constants.mjs';
 import { decryptWithKey, looksLikeV1Ciphertext } from './crypto.mjs';
-import { isSensitiveKey } from './key-policy.mjs';
+import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
+import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 
 export const LONG_HEX_EXEMPT = new Set(['holiday_cache.etag', 'mcp_tokens.token_prefix']);
 const V1_DECRYPT_CACHE_LIMIT = 50000;
+// RFC 2606 保留的二级域名本身 + 其子域。
+const ALLOWED_HOST = 'example.test';
 const ALLOWED_SUFFIX = '.example.test';
 const TEST_NET_V4 = [/^192\.0\.2\./, /^198\.51\.100\./, /^203\.0\.113\./, /^127\.0\.0\.1$/];
 const SAFE_PATH_SEGMENTS = new Set(SAFE_URL_PATH_SEGMENTS);
@@ -113,7 +116,7 @@ export function isAllowedHost(hostname) {
     .toLowerCase();
   if (!host) return false;
   if (host === '127.0.0.1' || host === '::1') return true;
-  if (host.endsWith(ALLOWED_SUFFIX)) return true;
+  if (host === ALLOWED_HOST || host.endsWith(ALLOWED_SUFFIX)) return true;
   if (TEST_NET_V4.some((re) => re.test(host))) return true;
   if (host.startsWith('2001:db8:')) return true;
   return false;
@@ -129,7 +132,7 @@ export function isAllowedIp(text) {
 export function isSentinelPlaintext(plain) {
   if (!plain) return false;
   if (isStrictSentinel(plain)) return true;
-  if (/^https?:\/\/[^/]*\.example\.test(?::\d+)?(\/|$)/i.test(plain)) return true;
+  if (/^https?:\/\/(?:[^/]*\.)?example\.test(?::\d+)?(\/|$)/i.test(plain)) return true;
   // v1 payload 是结构化 JSON，只认本工具写入的 fixture:true 标记，不做 fixture 子串豁免。
   if (String(plain).startsWith('{')) {
     try {
@@ -162,6 +165,8 @@ export function pathValueSafe(value) {
     const segment = decodeURIComponent(raw);
     if (SAFE_PATH_SEGMENTS.has(segment)) continue;
     if (/^p[0-9a-f]{8}(\.[a-z0-9]+)?$/i.test(segment)) continue;
+    // sanitizeUrl 解析失败/非 http(s) 时的兜底路径段。
+    if (/^fx-[0-9a-f]{8}$/i.test(segment)) continue;
     return false;
   }
   if (!search) return true;
@@ -299,6 +304,36 @@ function scanComments(value, scan) {
   }
 }
 
+// 敏感键名但值是对象/数组/计数/布尔/公开枚举时，不是凭据残留：
+// 例如 tokenId: 3、headerCount: 1、header: {}、tokenEnabled: true。
+// 精确凭据键（token/secret/password/...）不受计数豁免，长 token 仍然命中。
+const EXACT_CREDENTIAL_KEYS = new Set([
+  'token',
+  'secret',
+  'password',
+  'authorization',
+  'cookie',
+  'key',
+  'auth',
+  'pass',
+  'pwd',
+  'uuid',
+  'psk',
+]);
+const NOISE_VALUE_KEY_RE = /(?:id|count|index|length|size|num|at|enabled|type|name|status)$/i;
+
+function isNonSecretPairValue(key, raw) {
+  const text = raw.trim();
+  if (!text) return true;
+  if (text.startsWith('{') || text.startsWith('[')) return true;
+  const normalized = normalizeKey(key);
+  if (EXACT_CREDENTIAL_KEYS.has(normalized)) return false;
+  if (!NOISE_VALUE_KEY_RE.test(normalized)) return false;
+  if (/^\d{1,3}$/.test(text)) return true;
+  if (/^(?:true|false)$/i.test(text)) return true;
+  return SAFE_ENUM_VALUES.has(text.toLowerCase());
+}
+
 function scanStructuredPairs(value, scan) {
   if (!value.includes(':')) return;
   PAIR_RE.lastIndex = 0;
@@ -308,7 +343,11 @@ function scanStructuredPairs(value, scan) {
     const raw = match[5] ?? match[6] ?? match[7] ?? '';
     if (raw) {
       if (isSensitiveKey(key)) {
-        if (!isSentinelish(raw) && !SAFE_SECRET_VALUES.has(raw.toLowerCase())) {
+        if (
+          !isNonSecretPairValue(key, raw) &&
+          !isSentinelish(raw) &&
+          !SAFE_SECRET_VALUES.has(raw.toLowerCase())
+        ) {
           scan.structured_secret += 1;
         }
       } else if (HOST_KEY_RE.test(key)) {
@@ -388,8 +427,8 @@ export function scanTextValues(text, scan, { skipLongHex = false, structured = t
   // 域名检查大小写不敏感，等价于旧的双正则 some()；不做大小写敏感前置判断。
   if (PRODUCTION_DOMAIN_RE.test(value)) scan.production_domain += 1;
   scanUserAgents(value, scan);
-  if (value.includes('http')) {
-    for (const match of value.match(/https?:\/\/[^\s"'<>`]+/g) || []) {
+  if (/https?:\/\//i.test(value)) {
+    for (const match of value.match(/https?:\/\/[^\s"'<>`]+/gi) || []) {
       try {
         if (!isAllowedHost(new URL(stripUrlTail(match)).hostname)) scan.url_outside_allowlist += 1;
       } catch {

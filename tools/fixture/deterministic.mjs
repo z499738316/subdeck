@@ -460,7 +460,7 @@ export function sanitizeText(raw, seed) {
       return `${sanitizeProxyUri(url, `${seed}:proxy:${url.length}`) || url}${tail}`;
     },
   );
-  text = text.replace(/https?:\/\/[^\s"'<>`]+/g, (match) => sanitizeUrlInText(match, seed));
+  text = text.replace(/https?:\/\/[^\s"'<>`]+/gi, (match) => sanitizeUrlInText(match, seed));
   text = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (match) => {
     // R6：只有“严格哨兵 local part + 允许域名”才保留（代理 URI 的 userinfo），
     // 不再用 `fixture-` 子串豁免真实邮箱。

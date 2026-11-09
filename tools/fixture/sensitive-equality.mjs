@@ -1,6 +1,11 @@
 // 源库敏感值残留检查：从敏感列/结构化文本抽取 token，扫描输出库全部文本列。
 // 只返回表名/列名/计数，不返回任何原始值。
-import { SAFE_URL_PATH_SEGMENTS, SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from './constants.mjs';
+import {
+  PUBLIC_ENUM_COLUMNS,
+  SAFE_URL_PATH_SEGMENTS,
+  SENSITIVE_COLUMN_ACTIONS,
+  TABLE_NAMES,
+} from './constants.mjs';
 import { isPublicModelName } from './deterministic.mjs';
 import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
 import { isSensitiveKey } from './key-policy.mjs';
@@ -199,6 +204,12 @@ const EXTRA_GENERIC_WORDS = new Set(
     'example',
     // 公共 URL 路径段（脱敏后允许保留）与常见状态词，避免把公开 API 路径误报为残留。
     ...SAFE_URL_PATH_SEGMENTS,
+    // 节假日抓取允许保留的公开上游 host：保留列本身就是这些固定值，
+    // 不作为源敏感 token 参与等值比较（私有 host 仍由 sanitizeHost 映射）。
+    'cdn.jsdelivr.net',
+    'fastly.jsdelivr.net',
+    'raw.githubusercontent.com',
+    'timor.tech',
     'slug',
     'fail',
     'failed',
@@ -229,6 +240,72 @@ const SECRET_HINT_RE =
 const CJK_HINT_RE = /[一-龥]/;
 const COMMENT_HINT_RE = /#|<!--/;
 const PAIR_HINT_RE = /[:=]/;
+const OPML_TEXT_RE = /<(?:opml|outline)[\s>]/i;
+const OPML_ATTR_RE = /\b[^\s=/>]+\s*=\s*("([^"]*)"|'([^']*)')/g;
+const OPML_NODE_TEXT_RE = />([^<]+)</g;
+// E 动作（密文）与 R 动作（重算哈希/签名）的列不参与等值比较：
+// 两侧都是随机/重算结果，比较只会产生碰撞噪声；v1 解密检查仍独立执行。
+const EQUALITY_EXCLUDED_COLUMN_RE = /(?:cipher|encrypted|(?:^|_)hash$|signature$|key_prefix$)/i;
+
+export function isEqualityExcludedColumn(table, column) {
+  const action = SENSITIVE_COLUMN_ACTIONS[table]?.[column];
+  if (action === 'E' || action === 'R') return true;
+  return EQUALITY_EXCLUDED_COLUMN_RE.test(column);
+}
+
+export function isPublicEnumColumn(table, column) {
+  return PUBLIC_ENUM_COLUMNS.has(`${table}.${column}`);
+}
+
+export function shouldScanEqualityColumn(table, column) {
+  return !isPublicEnumColumn(table, column) && !isEqualityExcludedColumn(table, column);
+}
+
+// 输出等值扫描只看“叶子值”：字符串/数字标量。JSON 键名与结构不算；
+// OPML 只看属性值与文本节点；解析失败时退回整值扫描（fail-closed）。
+function forEachJsonLeaf(value, callback, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return;
+  if (Array.isArray(value)) {
+    for (const item of value) forEachJsonLeaf(item, callback, depth + 1);
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const item of Object.values(value)) forEachJsonLeaf(item, callback, depth + 1);
+    return;
+  }
+  if (typeof value === 'string' || typeof value === 'number') callback(String(value));
+}
+
+function forEachOpmlLeaf(text, callback) {
+  for (const match of text.matchAll(OPML_ATTR_RE)) callback(match[2] ?? match[3] ?? '');
+  for (const match of text.matchAll(OPML_NODE_TEXT_RE)) {
+    const nodeText = match[1].trim();
+    if (nodeText) callback(nodeText);
+  }
+}
+
+export function forEachEqualityValue(table, column, value, callback) {
+  if (!shouldScanEqualityColumn(table, column)) return;
+  const text = String(value ?? '');
+  if (!text) return;
+  const jsonLike = looksLikeJsonText(text);
+  const opmlLike = OPML_TEXT_RE.test(text);
+  if (jsonLike) {
+    const parsed = tryJson(text);
+    if (parsed !== null && typeof parsed === 'object') {
+      forEachJsonLeaf(parsed, callback);
+      return;
+    }
+    callback(text);
+    return;
+  }
+  if (opmlLike) {
+    forEachOpmlLeaf(text, callback);
+    return;
+  }
+  // 非 JSON/OPML 的普通列与结构化列都退回整值（fail-closed）。
+  callback(text);
+}
 
 function newTokenSet() {
   return { exact: new Set(), sub: new Set(), public: new Set() };
@@ -275,8 +352,11 @@ function addSub(tokens, value, { allowShortAlpha = false } = {}) {
   if (!text) return;
   // 纯字母短词默认只在 ≥6 时收录；私名/敏感上下文允许更短的词边界匹配。
   // 3 位全小写词的误报率偏高（可能与哨兵 hex 片段重合），仍要求 ≥4。
+  // 非纯字母 token 同样要求 ≥4，避免 3 位随机片段在哈希/短 ID 中碰撞；
+  // 整值 3 字符的残留仍由 addExact/usableToken 的 3 字符下限负责。
   if (!allowShortAlpha && /^[A-Za-z]+$/.test(text) && text.length < 6) return;
   if (allowShortAlpha && /^[a-z]+$/.test(text) && text.length < 4) return;
+  if (!/^[A-Za-z]+$/.test(text) && text.length < 4) return;
   tokens.sub.add(text);
 }
 
@@ -574,9 +654,23 @@ const HOLIDAY_ALLOWED_HOSTS = new Set([
   'timor.tech',
 ]);
 
+function addSourceValue(tokens, value, nameContext) {
+  // JSON 值只走 walkJson：键名/结构片段不是源敏感值；解析失败退回整值（fail-closed）。
+  if (looksLikeJsonText(value)) {
+    const parsed = tryJson(value);
+    if (parsed !== null && typeof parsed === 'object') {
+      walkJson(tokens, parsed, false, 0);
+      return;
+    }
+  }
+  addExact(tokens, value);
+  addExtracted(tokens, value, { nameContext });
+}
+
 export function collectSensitiveSourceTokens(sourceDb) {
   const tokens = collectPublicTokens(sourceDb);
   for (const { table, column } of sensitiveColumns()) {
+    if (!shouldScanEqualityColumn(table, column)) continue;
     const nameContext = /name|title|desc|remark|tag|label|slug|username/i.test(column);
     for (const value of columnValues(sourceDb, table, column)) {
       if (
@@ -586,14 +680,13 @@ export function collectSensitiveSourceTokens(sourceDb) {
       ) {
         continue;
       }
-      addExact(tokens, value);
-      addExtracted(tokens, value, { nameContext });
+      addSourceValue(tokens, value, nameContext);
     }
   }
   for (const row of sourceDb.prepare('SELECT key, value FROM settings').all()) {
-    if (!SETTINGS_SENSITIVE_KEYS.has(String(row.key))) continue;
-    addExact(tokens, row.value);
-    addExtracted(tokens, row.value);
+    const key = String(row.key);
+    if (!SETTINGS_SENSITIVE_KEYS.has(key) || !shouldScanEqualityColumn('settings', key)) continue;
+    addSourceValue(tokens, row.value, false);
   }
   return { exact: tokens.exact, sub: tokens.sub };
 }
@@ -633,13 +726,16 @@ function scanOutputColumns(outputDb, matchers) {
   const locations = new Map();
   for (const table of TABLE_NAMES) {
     for (const column of tableColumns(outputDb, table)) {
-      for (const value of columnValues(outputDb, table, column)) {
-        const hits = matchTokens(String(value), matchers);
-        if (!hits.size) continue;
-        const key = `${table}.${column}`;
-        if (!locations.has(key)) locations.set(key, new Set());
-        const set = locations.get(key);
-        for (const hit of hits) set.add(hit);
+      if (!shouldScanEqualityColumn(table, column)) continue;
+      const key = `${table}.${column}`;
+      for (const raw of columnValues(outputDb, table, column)) {
+        forEachEqualityValue(table, column, raw, (leaf) => {
+          const hits = matchTokens(leaf, matchers);
+          if (!hits.size) return;
+          if (!locations.has(key)) locations.set(key, new Set());
+          const set = locations.get(key);
+          for (const hit of hits) set.add(hit);
+        });
       }
     }
   }

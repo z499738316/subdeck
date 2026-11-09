@@ -1,6 +1,7 @@
 // tvbox_cache / 订阅 / 体检 / 节假日相关表的脱敏。
 import { sha1Hex } from './crypto.mjs';
 import { mapHash, sanitizeHost } from './deterministic.mjs';
+import { sanitizeJsonText } from './json-sanitize.mjs';
 import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
 import { sanitizeTvboxJson, tvboxSignature } from './mask-content.mjs';
 
@@ -208,8 +209,20 @@ export function maskTvboxLiveChannel(row, ctx) {
   return out;
 }
 
-export function maskHolidayCache() {
-  return newOutput();
+export function maskHolidayCache(row, ctx) {
+  const out = newOutput();
+  const raw = String(row.papers_json ?? '');
+  if (raw.trim()) {
+    // papers_json 结构以数组为主，失败兜底保持原结构形状，避免下游按数组解析报错。
+    const fallback = raw.trim().startsWith('{') ? '{}' : '[]';
+    const result = sanitizeJsonText(raw, `holiday-papers:${row.year}`, ctx, fallback);
+    setColumn(row, out, 'papers_json', result.value, result.parsed ? 'S' : 'C');
+    if (!result.parsed) {
+      ctx.note('holiday_cache', 'papers_json 解析失败，已替换为空结构');
+      ctx.allowedClear('holiday_cache.papers_json');
+    }
+  }
+  return out;
 }
 
 export function maskHolidayFetchState(row, ctx) {

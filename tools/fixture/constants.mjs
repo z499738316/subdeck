@@ -2,10 +2,10 @@
 // 只允许出现表名/列名/计数，不得出现任何真实值。
 
 export const TOOL_NAME = 'fixture-snapshot';
-export const TOOL_VERSION = '1.3.0';
+export const TOOL_VERSION = '1.4.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-11-10.2';
-export const SCAN_PATTERNS_VERSION = '2026-11-10.2';
+export const MASKING_RULES_VERSION = '2026-11-10.3';
+export const SCAN_PATTERNS_VERSION = '2026-11-10.3';
 
 // 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
@@ -173,7 +173,9 @@ export const SENSITIVE_COLUMN_ACTIONS = {
     event_key: 'M',
     object_name: 'M',
   },
-  holiday_cache: {},
+  holiday_cache: {
+    papers_json: 'S',
+  },
   holiday_fetch_state: {
     last_error_host: 'M',
   },
@@ -191,6 +193,7 @@ export const SENSITIVE_COLUMN_ACTIONS = {
     ip: 'A',
     user_agent: 'A',
     detail: 'S',
+    variant: 'S',
     model: 'M',
     upstream_model: 'M',
   },
@@ -270,8 +273,26 @@ export const STRUCTURED_COLUMNS = new Set([
   'tvbox_check_runs.scope_names',
   'mcp_tokens.tool_scope',
   'mcp_tool_cache.tools_json',
+  'holiday_cache.papers_json',
   'access_logs.detail',
   'audit_logs.detail',
+]);
+
+// 整列都是公开枚举（状态/动作/类型）的列：等值扫描只做整值比对意义不大，
+// 且这些值会出现在错误报告/日志里造成大量噪声；仅豁免等值检查，
+// 原始敏感扫描（scan.mjs）仍然照常执行。
+export const PUBLIC_ENUM_COLUMNS = new Set([
+  'settings.key',
+  'resources.kind',
+  'aggregates.kind',
+  'notification_channels.events',
+  'subscription_checks.content_type',
+  'book_source_checks.reason_code',
+  'tvbox_checks.reason_code',
+  'audit_logs.action',
+  'audit_logs.target_type',
+  'access_logs.kind',
+  'access_logs.target_type',
 ]);
 
 // URL 路径中允许保留的公共段；其余段一律映射为 p<8hex>。
