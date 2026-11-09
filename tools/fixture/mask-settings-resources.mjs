@@ -1,0 +1,344 @@
+// settings / resources / resource_versions / ai_upstream_keys 的逐表脱敏。
+import { MAX_VERSION_PAYLOAD_BYTES } from './constants.mjs';
+import { sha256Hex, stableStringify } from './crypto.mjs';
+import { looksLikeV1Ciphertext } from './crypto.mjs';
+import {
+  containsSensitiveText,
+  isPublicModelName,
+  mapName,
+  mapSecret,
+  mapToken,
+  sanitizeApiPath,
+  sanitizeText,
+  sanitizeUrl,
+  sanitizeUrlTemplate,
+} from './deterministic.mjs';
+import { isSensitiveKey } from './key-policy.mjs';
+import { sanitizeJsonText } from './json-sanitize.mjs';
+import { mapNameColumn, newOutput, parseJson, setColumn, setEncrypted } from './mask-helpers.mjs';
+import { sanitizeRawContent } from './mask-raw-content.mjs';
+
+const SECRET_SETTING_KEY_RE = /(cipher)/i;
+const URL_SETTING_KEY_RE = /(^|_)(url|endpoint|host)$/i;
+const ENDPOINT_FIELDS = new Set(['type', 'path', 'method']);
+const ENDPOINT_TYPE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const ENDPOINT_METHOD_RE = /^[A-Z]{1,10}$/;
+
+function maskSettingValue(key, value, row, out, ctx) {
+  if (!value) return;
+  if (key === 'ai_holiday_overrides') {
+    const parsed = parseJson(value);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.source) {
+      const source = mapSecret(`setting:${key}:source:${String(parsed.source).length}`, 'source');
+      setColumn(row, out, 'value', JSON.stringify({ ...parsed, source }), 'M');
+    }
+    return;
+  }
+  if (looksLikeV1Ciphertext(value)) {
+    setEncrypted(row, out, ctx, 'value', 'setting', `setting:${key}`);
+    return;
+  }
+  if (isSensitiveKey(key) || SECRET_SETTING_KEY_RE.test(key)) {
+    setColumn(row, out, 'value', '', 'C');
+    ctx.bumpClass('plaintext_token');
+    return;
+  }
+  if (URL_SETTING_KEY_RE.test(key)) {
+    ctx.bumpClass('url');
+    setColumn(row, out, 'value', sanitizeUrl(value, `setting:${key}:${value.length}`), 'S');
+    return;
+  }
+  if (containsSensitiveText(value)) {
+    setColumn(row, out, 'value', sanitizeText(value, `setting:${key}:${value.length}`), 'S');
+  }
+}
+
+function maskSettingRow(row, out, ctx) {
+  const key = String(row.key || '');
+  const value = String(row.value ?? '');
+  if (key === 'password_hash') {
+    if (value) ctx.bumpClass('password_hash');
+    setColumn(row, out, 'value', '', 'C');
+    return;
+  }
+  if (key === 'admin_username') {
+    setColumn(row, out, 'value', 'admin', 'M');
+    return;
+  }
+  if (key === 'ai_api_key' || key === 'family_status_page_token_cipher') {
+    setEncrypted(
+      row,
+      out,
+      ctx,
+      'value',
+      key === 'ai_api_key' ? 'ai-key' : 'status-token',
+      `setting:${key}`,
+    );
+    return;
+  }
+  if (key === 'family_status_page_slug') {
+    if (value) {
+      ctx.bumpClass('name');
+      const mapped = ctx.consistency.familySlug();
+      setColumn(row, out, 'value', mapped || 'status-fixture', 'M');
+    }
+    return;
+  }
+  if (key === 'public_base_url') {
+    if (value) {
+      ctx.bumpClass('url');
+      setColumn(row, out, 'value', 'https://subdeck.example.test', 'S');
+    }
+    return;
+  }
+  if (key === 'ai_base_url') {
+    if (value) {
+      ctx.bumpClass('url');
+      setColumn(row, out, 'value', 'https://ai.example.test', 'S');
+    }
+    return;
+  }
+  if (key === 'web_search_endpoint') {
+    if (value) {
+      ctx.bumpClass('url');
+      setColumn(row, out, 'value', 'https://search.example.test', 'S');
+    }
+    return;
+  }
+  if (key === 'icp_number') {
+    if (value) setColumn(row, out, 'value', '京ICP备00000000号-1', 'S');
+    return;
+  }
+  if (key === 'police_number') {
+    if (value) setColumn(row, out, 'value', '京公网安备11000000000000号', 'S');
+    return;
+  }
+  maskSettingValue(key, value, row, out, ctx);
+}
+
+export function maskSettings(row, ctx) {
+  const out = newOutput();
+  maskSettingRow(row, out, ctx);
+  return out;
+}
+
+function fallbackContent(kind) {
+  if (kind === 'legado_book_source') return '[]';
+  if (kind === 'tvbox_json') return '{"sites":[],"lives":[],"urls":[]}';
+  return '';
+}
+
+function maskContent(row, out, ctx) {
+  const kind = String(row.kind || '');
+  const text = String(row.content ?? '');
+  if (!text) return;
+  const seed = `resource-content:${row.id}`;
+  const jsonKind = kind === 'tvbox_json' || kind === 'legado_book_source' || kind === 'ai_model';
+  if (jsonKind) {
+    const result = sanitizeJsonText(text, seed, ctx, fallbackContent(kind));
+    setColumn(row, out, 'content', result.value, result.parsed ? 'M/S' : 'C');
+    if (!result.parsed) {
+      ctx.note('resources', 'content 解析失败，已替换为最小结构');
+      ctx.allowedClear('resources.content');
+    }
+    return;
+  }
+  const result = sanitizeRawContent({ kind, text, seed, ctx });
+  setColumn(row, out, 'content', result.value, result.failClosed ? 'C' : 'M/S');
+  if (result.failClosed) {
+    ctx.note('resources', 'content 无法可靠解析，已按 fail-closed 清空');
+    ctx.allowedClear('resources.content');
+  }
+}
+
+function maskAiModel(row, out, ctx) {
+  const value = String(row.ai_model ?? '');
+  if (!value) return;
+  if (isPublicModelName(value)) return;
+  ctx.bumpClass('name');
+  setColumn(row, out, 'ai_model', mapName(`resource-ai-model:${row.id}`, value.length), 'M');
+}
+
+function maskAiEndpoints(row, out, ctx) {
+  const value = String(row.ai_endpoints ?? '');
+  if (!value) return;
+  const parsed = parseJson(value);
+  if (!Array.isArray(parsed)) {
+    setColumn(row, out, 'ai_endpoints', '[]', 'C');
+    ctx.note('resources', 'ai_endpoints 解析失败，已清空');
+    ctx.allowedClear('resources.ai_endpoints');
+    return;
+  }
+  let dropped = 0;
+  let extras = 0;
+  const sanitized = [];
+  parsed.forEach((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      dropped += 1;
+      return;
+    }
+    const type = typeof item.type === 'string' ? item.type.trim() : '';
+    const path = typeof item.path === 'string' ? item.path.trim() : '';
+    if (!type || !path) {
+      dropped += 1;
+      return;
+    }
+    const method = typeof item.method === 'string' ? item.method.trim().toUpperCase() : '';
+    const safeType = ENDPOINT_TYPE_RE.test(type)
+      ? type
+      : mapName(`resource-endpoint:${row.id}:${index}:type`, type.length);
+    if (safeType !== type) ctx.bumpClass('endpoint_type');
+    if (!ENDPOINT_METHOD_RE.test(method)) ctx.bumpClass('endpoint_method');
+    const extraFields = Object.keys(item).filter((field) => !ENDPOINT_FIELDS.has(field));
+    if (extraFields.length) {
+      extras += extraFields.length;
+      ctx.bumpClass('endpoint_extra_field', extraFields.length);
+    }
+    sanitized.push({
+      type: safeType,
+      path: sanitizeApiPath(path, `resource-endpoint:${row.id}:${index}`),
+      method: ENDPOINT_METHOD_RE.test(method) ? method : 'POST',
+    });
+  });
+  if (dropped || extras) {
+    ctx.allowedClear('resources.ai_endpoints');
+    ctx.bumpClass('endpoint_dropped', dropped);
+    ctx.note('resources', 'ai_endpoints 仅保留 type/path/method，其余字段与非法项已丢弃');
+  }
+  setColumn(row, out, 'ai_endpoints', JSON.stringify(sanitized), 'S');
+}
+
+function maskJsonColumn(row, out, column, ctx) {
+  const value = String(row[column] ?? '');
+  if (!value) return;
+  const result = sanitizeJsonText(value, `resource:${row.id}:${column}`, ctx, '{}');
+  if (!result.parsed) {
+    ctx.note('resources', `${column} 解析失败，已替换为 {}`);
+    ctx.allowedClear(`resources.${column}`);
+  }
+  setColumn(row, out, column, result.value, result.parsed ? 'S' : 'C');
+}
+
+function maskResourceContentColumns(row, out, ctx) {
+  if (row.source_url) {
+    ctx.bumpClass('url');
+    setColumn(
+      row,
+      out,
+      'source_url',
+      sanitizeUrl(row.source_url, `resource-source:${row.id}`),
+      'S',
+    );
+  }
+  if (row.access_token) {
+    ctx.bumpClass('plaintext_token');
+    setColumn(row, out, 'access_token', mapToken(`resource-token:${row.id}`), 'S');
+  }
+  if (row.ai_key) setEncrypted(row, out, ctx, 'ai_key', 'ai-key', `resource-ai-key:${row.id}`);
+  if (row.ai_base_url) {
+    ctx.bumpClass('url');
+    setColumn(row, out, 'ai_base_url', sanitizeUrl(row.ai_base_url, `resource-ai:${row.id}`), 'S');
+  }
+  maskAiEndpoints(row, out, ctx);
+  maskJsonColumn(row, out, 'ai_type_config', ctx);
+  maskJsonColumn(row, out, 'ai_limits', ctx);
+  if (row.tvbox_epg_template) {
+    ctx.bumpClass('url');
+    setColumn(
+      row,
+      out,
+      'tvbox_epg_template',
+      sanitizeUrlTemplate(row.tvbox_epg_template, `resource-epg:${row.id}`),
+      'S',
+    );
+  }
+  if (row.tvbox_logo_template) {
+    ctx.bumpClass('url');
+    setColumn(
+      row,
+      out,
+      'tvbox_logo_template',
+      sanitizeUrlTemplate(row.tvbox_logo_template, `resource-logo:${row.id}`),
+      'S',
+    );
+  }
+  if (row.source_error) {
+    setColumn(row, out, 'source_error', '', 'C');
+    ctx.allowedClear('resources.source_error');
+  }
+}
+
+export function maskResources(row, ctx) {
+  const out = newOutput();
+  setColumn(
+    row,
+    out,
+    'slug',
+    ctx.consistency.mapKnownSlug(row.slug, `resource-slug:${row.id}`),
+    'M',
+  );
+  mapNameColumn(row, out, 'name', `resource-name:${row.id}`, ctx);
+  mapNameColumn(row, out, 'description', `resource-description:${row.id}`, ctx);
+  maskAiModel(row, out, ctx);
+  maskContent(row, out, ctx);
+  maskResourceContentColumns(row, out, ctx);
+  return out;
+}
+
+function buildVersionPayload(row, meta) {
+  const target = Math.max(0, Number(row.content_bytes) || 0);
+  if (target > MAX_VERSION_PAYLOAD_BYTES) return { payload: null, truncated: true };
+  const kind = meta?.kind || 'raw';
+  if (kind === 'ai_model') {
+    const ai = { allowPrivate: false, auth: 'none', pad: '' };
+    const baseLength = Buffer.byteLength(stableStringify(ai), 'utf8');
+    const padLength = target - baseLength;
+    if (padLength < 0) return { payload: null, truncated: true };
+    ai.pad = 'x'.repeat(padLength);
+    return { payload: { v: 1, kind, fixture: true, ai }, truncated: false };
+  }
+  const payload = { v: 1, kind, fixture: true };
+  if (kind === 'rules') {
+    payload.ruleType = meta.ruleType || 'proxy';
+    payload.behavior = meta.behavior || 'classical';
+    payload.format = meta.format || 'text';
+  }
+  payload.content = 'x'.repeat(target);
+  return { payload, truncated: false };
+}
+
+export function maskResourceVersions(row, ctx) {
+  const out = newOutput();
+  const meta = ctx.consistency.resourceMeta(row.resource_id);
+  const built = buildVersionPayload(row, meta);
+  let hashSource;
+  if (!built.payload) {
+    ctx.note('resource_versions', 'payload 无法等长构造，已清空并计数');
+    ctx.allowedClear('resource_versions.payload_encrypted');
+    setColumn(row, out, 'payload_encrypted', '', 'C');
+    hashSource = stableStringify({ v: 1, kind: meta?.kind || 'raw', fixture: true, cleared: true });
+  } else {
+    ctx.bumpClass('v1_ciphertext');
+    hashSource = stableStringify(built.payload);
+    setColumn(row, out, 'payload_encrypted', ctx.encrypt(JSON.stringify(built.payload)), 'E');
+  }
+  ctx.bumpClass('hash');
+  setColumn(row, out, 'content_hash', sha256Hex(hashSource), 'R');
+  if (row.actor) setColumn(row, out, 'actor', mapSecret(`resource-actor:${row.id}`, 'actor'), 'M');
+  return out;
+}
+
+export function maskAiUpstreamKeys(row, ctx) {
+  const out = newOutput();
+  mapNameColumn(row, out, 'name', `ai-key-name:${row.id}`, ctx);
+  setEncrypted(row, out, ctx, 'key_cipher', 'upstream-key', `ai-key:${row.id}`);
+  const synthetic = mapToken(`ai-key-plain:${row.id}`);
+  if (row.key_prefix) {
+    setColumn(row, out, 'key_prefix', `${synthetic.slice(0, 4)}…${synthetic.slice(-4)}`, 'R');
+  }
+  return out;
+}
+
+export function maskAiUsageCounters() {
+  return newOutput();
+}

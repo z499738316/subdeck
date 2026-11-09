@@ -1,0 +1,573 @@
+// JSON/自由文本的递归脱敏：保留键与结构，按 key 语义替换敏感值。
+import {
+  containsSensitiveText,
+  digest,
+  mapEmail,
+  mapModelName,
+  mapName,
+  mapPhone,
+  mapSecret,
+  mapUserAgent,
+  sanitizeApiPath,
+  sanitizeHost,
+  sanitizeProxyUri,
+  sanitizeText,
+  sanitizeUrl,
+  sanitizeUrlTemplate,
+} from './deterministic.mjs';
+import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+import { isStrictSentinel } from './sentinel.mjs';
+
+// 旧版按 `value|cwd|command` 判密；保留为显式集合，避免误伤同名字段。
+const LEGACY_SECRET_KEYS = new Set(['value', 'cwd', 'command']);
+const URL_KEY_RE =
+  /(url|uri|endpoint|baseurl|base_url|webhook|website|homepage|host|testurl|^api$|^ext$|^jar$|^logo$|^epg$|^playurl$|^spider$|^icon$|^poster$)/i;
+const HEADER_KEY_RE = /^header$/i;
+const HOST_KEY_RE = /^(host|hostname|server|sni|servername|server_name|add|address)$/i;
+const PROXY_PATH_KEY_RE = /^(path|ws-path|ws_path|grpc-service-name|service-name|servicename)$/i;
+const NAME_KEY_RE =
+  /^(name|title|description|desc|remark|label|group|groupname|group_name|tag|displayname|display_name|sourcename|source_name|resourcename|resource_name|channelname|channel_name|objectname|object_name|slug)$/i;
+// 显式保留键白名单：只允许短枚举形状的值，其他值仍按未知键 fail-closed。
+// R5 移除过宽项及理由：
+// - provider/voice/clusters/resourceids：可能是自定义服务商、音色、集群或资源 ID；
+// - dns：可含解析器主机/DoH 地址（虽然 URL 分支会先脱敏，仍不保留自由字符串）；
+// - budget/limitusd：额度数值可能暴露账户套餐，按未知数字清零；
+// - scene：可能是自定义场景名，按未知键映射。
+// id/ids 不在此处按普通枚举放行：仅允许数字/数字数组或严格哨兵，见 sanitizeIdValue。
+export const PRESERVE_KEYS = new Set(
+  [
+    'type',
+    'mode',
+    'protocol',
+    'format',
+    'behavior',
+    'method',
+    'level',
+    'status',
+    'priority',
+    'interval',
+    'unit',
+    'period',
+    'scope',
+    'action',
+    'kind',
+    'collection',
+    'transport',
+    'profile',
+    'scopes',
+    'events',
+    'category',
+    'sound',
+    'final',
+    'weight',
+    'enabled',
+    'readonly',
+    'version',
+    'timeout',
+    'allowprivate',
+    'allowlan',
+    'ipv6',
+    'mixedport',
+    'unifieddelay',
+    'tcpconcurrent',
+    'count',
+    'bytes',
+    'ms',
+    'revision',
+    'expires',
+    'checked',
+    'created',
+    'updated',
+    'strategy',
+    'failover',
+    'healthfilter',
+    'ruletype',
+    'authmode',
+    'authtype',
+    'apiversion',
+    'builtin',
+    'port',
+    'samplerate',
+    'languages',
+    'formats',
+    'sizes',
+    'durations',
+    'categories',
+    'enum',
+    'required',
+    'properties',
+    'items',
+    'additionalproperties',
+    'nullable',
+    'deprecated',
+  ].map(normalizeKey),
+);
+const ID_KEYS = new Set(['id', 'ids']);
+const MODEL_IDS_RE = /^modelids?$/i;
+const MODEL_WEIGHTS_KEY = 'modelweights';
+const QUERY_KEY_RE = /^(query|queryparams|searchparams)$/;
+// 固定枚举值白名单：未知键/保留键的共同放行口径，可审计。
+// 等值检查复用同一份白名单，避免把通用枚举误报为敏感值。
+export const SAFE_ENUM_VALUES = new Set(
+  [
+    'true',
+    'false',
+    'null',
+    'none',
+    'auto',
+    'direct',
+    'proxy',
+    'reject',
+    'reject-drop',
+    'select',
+    'url-test',
+    'load-balance',
+    'fallback',
+    'match',
+    'global',
+    'rule',
+    'pass',
+    'compatible',
+    'set',
+    'updated',
+    'cleared',
+    'ok',
+    'error',
+    'success',
+    'failed',
+    'pending',
+    'enabled',
+    'disabled',
+    'active',
+    'inactive',
+    'admin',
+    'get',
+    'post',
+    'put',
+    'delete',
+    'patch',
+    'head',
+    'options',
+    'openai',
+    'anthropic',
+    'azure',
+    'minimax',
+    'volcengine-v1',
+    'volcengine-v3',
+    'whisper',
+    'tts',
+    'asr',
+    'image',
+    'video',
+    'moderation',
+    'chat',
+    'embedding',
+    'rerank',
+    'json',
+    'text',
+    'yaml',
+    'stream',
+    'sse',
+    'bearer',
+    'basic',
+    'oauth',
+    'http',
+    'https',
+    'stdio',
+    'ws',
+    'grpc',
+    'h2',
+    'quic',
+    'reality',
+    'tls',
+    'object',
+    'string',
+    'number',
+    'integer',
+    'boolean',
+    'array',
+    'list',
+    'grid',
+    'all',
+    'selected',
+    'reachable',
+    'private',
+    'public',
+    'login',
+    'register',
+    'm3u8',
+    'mp3',
+    'opus',
+    'aac',
+    'flac',
+    'wav',
+    'pcm',
+    'fake-ip',
+    'redir-host',
+    'classical',
+    'ipcidr',
+    'legacy',
+    'manual',
+    'cron',
+    'day',
+    'week',
+    'month',
+    'year',
+    'second',
+    'minute',
+    'hour',
+    // P1：src 中实际使用的固定枚举（资源类型/版本摘要/Profile/计费/通知/体检状态）。
+    'rules',
+    'raw',
+    'opml',
+    'ai_model',
+    'tvbox_json',
+    'legado_book_source',
+    'replace',
+    'toc',
+    'initial',
+    'fields',
+    'lines',
+    'mixed',
+    'items',
+    'readonly',
+    'builder',
+    'full',
+    'rotate',
+    'usage',
+    'per_request',
+    'per_unit',
+    'expression',
+    'feishu',
+    'pushplus',
+    'webhook',
+    'ntfy',
+    'bark',
+    'gotify',
+    'source_sync_failed',
+    'subscription_threshold',
+    'book_source_check_failed',
+    'ai_gateway_error_burst',
+    'tvbox_check_failed',
+    'ai_budget_alert',
+    'holiday-cn',
+    'fresh',
+    'stale',
+    'pass',
+    'fail',
+    'suspect',
+    'untested',
+    'site',
+    'channel',
+    'server',
+    'subscription',
+    'aggregate',
+    'resource',
+    'profile',
+    'substore',
+    'builtin',
+    'settings',
+    'read',
+    'write',
+    // AI 协议/能力/计费单位的固定枚举（src/ai-protocol.js、src/resources.js）。
+    'always',
+    'never',
+    'passthrough',
+    'vision',
+    'audio_in',
+    'video_in',
+    'audio_out',
+    'image_out',
+    'video_out',
+    'tool_call',
+    'reasoning',
+    'search',
+    'voice_clone',
+    'tokens',
+    'characters',
+    'audio_seconds',
+    'video_seconds',
+    'requests',
+    'embeddings',
+    'jina-rerank',
+    'audio-speech',
+    'audio-transcription',
+    'image-generation',
+    'openai-video',
+    'openai-response',
+    'openai-response-compact',
+  ].map((value) => value.toLowerCase()),
+);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MODEL_KEY_RE = /(model|upstream_model|upstreammodel)/i;
+const IDENTIFIER_KEY_RE =
+  /(resourceid|resource_id|cluster|tenant|accountid|account_id|projectid|project_id|workspace)/i;
+const UA_VALUE_RE =
+  /(Mozilla\/|curl\/|Wget\/|python-requests|okhttp\/|Go-http-client|Clash|sing-box|Surge|Quantumult|Shadowrocket|v2rayN|Stash|Hiddify|Mihomo)/;
+
+// P1：保留键不再接受“任意短 ASCII 词”。只允许显式安全枚举、数字、固定日期/时间；
+// 其余自由文本（英文/拼音词、URL、UA、邮箱、短 token）一律 fail-closed 映射。
+const FIXED_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+const ISO_DATE_TIME_RE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+export function isFixedPreservedScalar(value) {
+  const text = String(value ?? '');
+  if (!text) return true;
+  if (SAFE_ENUM_VALUES.has(text.toLowerCase())) return true;
+  if (text.length > 64) return false;
+  if (FIXED_DECIMAL_RE.test(text)) return true;
+  return ISO_DATE_TIME_RE.test(text);
+}
+
+function isPreservedValue(key, value) {
+  if (SAFE_ENUM_VALUES.has(String(value).toLowerCase())) return true;
+  if (!PRESERVE_KEYS.has(normalizeKey(key))) return false;
+  return isFixedPreservedScalar(value);
+}
+
+function failClosedUnknown(value, key, seed, ctx) {
+  ctx?.bumpClass?.('json_unknown_key');
+  ctx?.allowedClear?.('json.unknown_key');
+  return mapName(`${seed}:unknown:${normalizeKey(key)}`, String(value).length);
+}
+
+function sanitizeArgument(value, seed) {
+  const text = String(value ?? '');
+  if (!text) return text;
+  if (/https?:\/\//i.test(text)) return sanitizeUrl(text, seed);
+  return mapSecret(`${seed}:arg`, 'arg');
+}
+
+function sanitizeKnownName(value, seed, ctx) {
+  const text = String(value ?? '');
+  if (!text) return text;
+  return ctx.consistency.mapKnownName(text, seed);
+}
+
+function sanitizeHeader(value, seed, ctx) {
+  const text = String(value ?? '');
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return JSON.stringify(sanitizeJsonValue(parsed, `${seed}:header`, ctx, 'headers'));
+    } catch {
+      /* 非 JSON 头文本走通用脱敏 */
+    }
+  }
+  return sanitizeText(text, seed);
+}
+
+function sanitizePathWithQuery(value, seed) {
+  const text = String(value || '');
+  const index = text.indexOf('?');
+  if (index < 0) return sanitizeApiPath(text, seed);
+  const params = new URLSearchParams(text.slice(index + 1));
+  const pairs = [];
+  let position = 0;
+  for (const [key] of params) {
+    pairs.push(`${encodeURIComponent(key)}=q${digest(`${seed}:${key}:${position}`).slice(0, 8)}`);
+    position += 1;
+  }
+  return `${sanitizeApiPath(text.slice(0, index), seed)}?${pairs.join('&')}`;
+}
+
+function sanitizeString(value, key, seed, ctx, parentKey) {
+  if (!value) return value;
+  const normalized = normalizeKey(key);
+  if (parentKey === 'hosts') return sanitizeHost(value, `${seed}:hosts`);
+  if (QUERY_KEY_RE.test(normalizeKey(parentKey)) || QUERY_KEY_RE.test(normalized)) return '';
+  if (parentKey === 'headers') return mapSecret(`${seed}:header`, 'header');
+  if (parentKey === 'args') return sanitizeArgument(value, `${seed}:arg`);
+  if (HEADER_KEY_RE.test(key)) return sanitizeHeader(value, `${seed}:header`, ctx);
+  if (key === 'secret') return ['set', 'updated', 'cleared'].includes(value) ? value : 'updated';
+  if (/request_id$/i.test(key)) return `req-${mapSecret(seed, 'request').slice(-10)}`;
+  if (isSensitiveKey(key) || LEGACY_SECRET_KEYS.has(normalized)) {
+    const kind = /uuid|shortid/.test(normalized)
+      ? 'uuid'
+      : /token/.test(normalized)
+        ? 'token'
+        : 'secret';
+    return mapSecret(`${seed}:${normalized}`, kind);
+  }
+  if (HOST_KEY_RE.test(key)) return sanitizeHost(value, `${seed}:${key}`);
+  if (PROXY_PATH_KEY_RE.test(key)) return sanitizePathWithQuery(value, `${seed}:${key}`);
+  const proxy = sanitizeProxyUri(value, `${seed}:${key}`);
+  if (proxy) return proxy;
+  if (URL_KEY_RE.test(key)) return sanitizeUrlTemplate(value, `${seed}:${key}`);
+  if (NAME_KEY_RE.test(key)) return sanitizeKnownName(value, `${seed}:${key}`, ctx);
+  if (MODEL_KEY_RE.test(key)) return mapModelName(value, `${seed}:${key}`);
+  if (IDENTIFIER_KEY_RE.test(key)) return mapName(`${seed}:${key}`, String(value).length);
+  if (/^https?:\/\//i.test(value)) return sanitizeUrl(value, `${seed}:${key}`);
+  if (UA_VALUE_RE.test(value)) return mapUserAgent(`${seed}:${key}`, value);
+  if (containsSensitiveText(value)) return sanitizeText(value, `${seed}:${key}`);
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(value)) return mapEmail(seed);
+  if (/\b1[3-9]\d{9}\b/.test(value)) return mapPhone();
+  if (isPreservedValue(key, value)) return value;
+  return failClosedUnknown(value, key, seed, ctx);
+}
+
+function sanitizeObjectKey(key, parentKey, seed) {
+  if (parentKey === 'hosts') return sanitizeHost(key, `${seed}:hostkey`);
+  if (/[一-鿿]/.test(key) || /^https?:\/\//i.test(key)) {
+    return mapName(`${seed}:key`, key.length);
+  }
+  if (key.includes('.') && !/^\d+(\.\d+)+$/.test(key)) {
+    return mapName(`${seed}:key`, key.length);
+  }
+  if (UUID_RE.test(key) || /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(key)) {
+    return mapName(`${seed}:key`, key.length);
+  }
+  return key;
+}
+
+/** R3：query/queryParams/searchParams 键统一判定，供其他 JSON 列复用。 */
+export function isQueryObjectKey(key) {
+  return QUERY_KEY_RE.test(normalizeKey(key));
+}
+
+// R3：query 统一 fail-closed 为 `{}`。键名本身也可能是自定义字段，值一律不保留。
+export function sanitizeQueryObject(value, seed, ctx) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    ctx?.bumpClass?.('json_query_non_object');
+    ctx?.allowedClear?.('json.query');
+    ctx?.note?.('json', 'query 非对象/数组，已替换为 {}');
+  }
+  return {};
+}
+
+// R5：id/ids 只允许数字、数字数组或严格哨兵；其他形状映射/清零并计数。
+function sanitizeIdValue(value, key, seed, ctx) {
+  const name = normalizeKey(key);
+  const reject = (length, index = '') => {
+    ctx?.bumpClass?.('json_id_non_numeric');
+    ctx?.allowedClear?.(`json.${name}`);
+    return mapName(`${seed}:${name}${index}`, length);
+  };
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'boolean' || value === null) return value;
+  if (typeof value === 'string') {
+    return isStrictSentinel(value) ? value : reject(value.length);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, index) => {
+      if (typeof item === 'number') return Number.isFinite(item) ? item : 0;
+      if (typeof item === 'boolean' || item === null) return item;
+      return reject(String(item).length, `:${index}`);
+    });
+  }
+  return 0;
+}
+
+function sanitizeModelIds(value, seed, ctx) {
+  if (!Array.isArray(value)) {
+    ctx?.bumpClass?.('json_model_ids_invalid');
+    ctx?.allowedClear?.('json.modelIds');
+    return [];
+  }
+  return value.map((item, index) => {
+    if (typeof item === 'number' && Number.isFinite(item)) return item;
+    ctx?.bumpClass?.('json_model_ids_invalid');
+    ctx?.allowedClear?.('json.modelIds');
+    return mapName(`${seed}:model-id:${index}`, String(item).length);
+  });
+}
+
+function sanitizeModelWeights(value, seed, ctx) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    ctx?.bumpClass?.('json_unknown_key');
+    ctx?.allowedClear?.('json.modelWeights');
+    return {};
+  }
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!/^\d+$/.test(key)) {
+      ctx?.bumpClass?.('json_unknown_key');
+      ctx?.allowedClear?.('json.unknown_key');
+      out[mapName(`${seed}:weight-key`, key.length)] = 0;
+      continue;
+    }
+    if (typeof item === 'number' && Number.isFinite(item)) out[key] = item;
+    else if (typeof item === 'boolean' || item === null) out[key] = item;
+    else {
+      ctx?.bumpClass?.('json_unknown_number');
+      ctx?.allowedClear?.('json.modelWeights');
+      out[key] = 0;
+    }
+  }
+  return out;
+}
+
+// R4：未知键数字不原样保留；布尔/null 仍可保留（由调用方提前返回）。
+function sanitizeNumber(value, key, seed, ctx) {
+  const name = normalizeKey(key);
+  if (!Number.isFinite(value)) {
+    ctx?.bumpClass?.('json_unknown_number');
+    ctx?.allowedClear?.('json.unknown_number');
+    return 0;
+  }
+  if (ID_KEYS.has(name) || PRESERVE_KEYS.has(name)) return value;
+  ctx?.bumpClass?.('json_unknown_number');
+  ctx?.allowedClear?.('json.unknown_number');
+  return 0;
+}
+
+export function sanitizeJsonValue(value, seed, ctx, parentKey = '') {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return sanitizeNumber(value, parentKey, seed, ctx);
+  if (Array.isArray(value)) {
+    return value.map((item, index) => sanitizeJsonValue(item, `${seed}:${index}`, ctx, parentKey));
+  }
+  if (typeof value === 'object') {
+    if (parentKey === 'headers') {
+      return Object.fromEntries(
+        Object.keys(value).map((key) => [key, mapSecret(`${seed}:${key}`, 'header')]),
+      );
+    }
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      const normalized = normalizeKey(key);
+      if (QUERY_KEY_RE.test(normalized)) {
+        out[key] = sanitizeQueryObject(item, `${seed}:${key}`, ctx);
+        continue;
+      }
+      if (MODEL_IDS_RE.test(key)) {
+        out[key] = sanitizeModelIds(item, `${seed}:${key}`, ctx);
+        continue;
+      }
+      if (normalized === MODEL_WEIGHTS_KEY) {
+        out[key] = sanitizeModelWeights(item, `${seed}:${key}`, ctx);
+        continue;
+      }
+      if (ID_KEYS.has(normalized)) {
+        out[key] = sanitizeIdValue(item, key, `${seed}:${key}`, ctx);
+        continue;
+      }
+      if (HOST_KEY_RE.test(key) && typeof item === 'string') {
+        out[sanitizeObjectKey(key, parentKey, seed)] = sanitizeHost(item, `${seed}:${key}`);
+        continue;
+      }
+      const nextKey = sanitizeObjectKey(key, parentKey, seed);
+      const nextParent = parentKey === 'hosts' ? 'hosts' : key;
+      out[nextKey] = sanitizeJsonValue(item, `${seed}:${key}`, ctx, nextParent);
+    }
+    return out;
+  }
+  if (typeof value === 'string') {
+    return sanitizeString(value, parentKey, seed, ctx, '');
+  }
+  return value;
+}
+
+export function sanitizeJsonText(raw, seed, ctx, fallback = '{}') {
+  const text = String(raw ?? '');
+  if (!text.trim()) return { value: text, parsed: true };
+  try {
+    const parsed = JSON.parse(text);
+    return { value: JSON.stringify(sanitizeJsonValue(parsed, seed, ctx)), parsed: true };
+  } catch {
+    return { value: fallback, parsed: false };
+  }
+}

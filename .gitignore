@@ -11,3 +11,7 @@ substore-data/
 substore/sub-store.bundle.cjs
 substore/sub-store.bundle.js
 .deploy-tmp/
+.testdata/
+.testdata/**/*.key
+.testdata.tmp-*
+.testdata.old-*

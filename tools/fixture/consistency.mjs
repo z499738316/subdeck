@@ -1,0 +1,341 @@
+// 跨表一致性映射：所有映射只由行号/主键/规则版本派生，不把真实值作为哈希输入。
+import { mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.mjs';
+
+function parseSubscriptions(configText) {
+  try {
+    const parsed = JSON.parse(configText || '{}');
+    return Array.isArray(parsed?.subscriptions)
+      ? parsed.subscriptions.map((item) => String(item || '')).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadResources(db, state) {
+  const rows = db
+    .prepare('SELECT id, slug, name, kind, rule_type, behavior, format FROM resources ORDER BY id')
+    .all();
+  for (const row of rows) {
+    const id = Number(row.id);
+    state.resourceSlugs.set(String(row.slug || ''), mapSlug(`resource-slug:${id}`, 'res'));
+    state.resourceNames.set(
+      String(row.name || ''),
+      mapName(`resource-name:${id}`, String(row.name || '').length),
+    );
+    const kind = String(row.kind || '') === 'mihomo_rules' ? 'rules' : String(row.kind || '');
+    state.resourceMeta.set(id, {
+      kind,
+      ruleType: String(row.rule_type || 'proxy'),
+      behavior: String(row.behavior || 'classical'),
+      format: String(row.format || 'text'),
+    });
+  }
+}
+
+function loadAggregates(db, state) {
+  const rows = db
+    .prepare('SELECT id, slug, name, kind, hidden, config FROM aggregates ORDER BY id')
+    .all();
+  for (const row of rows) {
+    const id = Number(row.id);
+    state.aggregateSlugs.set(String(row.slug || ''), mapSlug(`aggregate-slug:${id}`, 'agg'));
+    state.aggregateNames.set(
+      String(row.name || ''),
+      mapName(`aggregate-name:${id}`, String(row.name || '').length),
+    );
+    state.aggregateConfig.set(id, String(row.config || '{}'));
+    state.aggregateKinds.set(id, String(row.kind || 'substore'));
+    if (Number(row.hidden) === 1) {
+      for (const name of parseSubscriptions(row.config)) state.subscriptionSet.add(name);
+    }
+  }
+}
+
+function loadMcp(db, state) {
+  for (const row of db.prepare('SELECT id, token_prefix FROM mcp_tokens ORDER BY id').all()) {
+    const id = Number(row.id);
+    const prefix = String(row.token_prefix || '');
+    if (prefix) state.tokenPrefixes.set(prefix, `sdk_${mapHash(`mcp-token:${id}:prefix`, 8)}`);
+  }
+  for (const row of db.prepare('SELECT id, slug, name FROM mcp_servers ORDER BY id').all()) {
+    const id = Number(row.id);
+    state.mcpServerSlugs.set(String(row.slug || ''), mapSlug(`mcp-server-slug:${id}`, 'mcp'));
+    state.mcpServerNames.set(
+      String(row.name || ''),
+      mapName(`mcp-server-name:${id}`, String(row.name || '').length),
+    );
+  }
+  for (const row of db.prepare('SELECT id, slug, name FROM mcp_aggregations ORDER BY id').all()) {
+    const id = Number(row.id);
+    state.mcpAggSlugs.set(String(row.slug || ''), mapSlug(`mcp-agg-slug:${id}`, 'mcpagg'));
+    state.mcpAggNames.set(
+      String(row.name || ''),
+      mapName(`mcp-agg-name:${id}`, String(row.name || '').length),
+    );
+  }
+  const members = db
+    .prepare('SELECT id, aggregation_id, slug, name FROM mcp_aggregation_servers ORDER BY id')
+    .all();
+  for (const row of members) {
+    const mapped = mapSlug(`mcp-member-slug:${row.id}`, 'mcp');
+    const key = `${Number(row.aggregation_id)}:${String(row.slug || '')}`;
+    state.mcpMemberSlugs.set(key, mapped);
+    if (!state.mcpMemberSlugBySlug.has(String(row.slug || ''))) {
+      state.mcpMemberSlugBySlug.set(String(row.slug || ''), mapped);
+    }
+    state.mcpMemberNames.set(
+      String(row.name || ''),
+      mapName(`mcp-member-name:${row.id}`, String(row.name || '').length),
+    );
+  }
+}
+
+function loadNames(db, state) {
+  for (const row of db.prepare('SELECT id, name FROM notification_channels ORDER BY id').all()) {
+    state.channelNames.set(
+      String(row.name || ''),
+      mapName(`channel-name:${row.id}`, String(row.name || '').length),
+    );
+  }
+  for (const row of db.prepare('SELECT name FROM subscription_states ORDER BY rowid').all()) {
+    state.subscriptionSet.add(String(row.name || ''));
+  }
+  for (const row of db
+    .prepare('SELECT name FROM subscription_access_tokens ORDER BY rowid')
+    .all()) {
+    state.subscriptionSet.add(String(row.name || ''));
+  }
+  for (const row of db
+    .prepare('SELECT subscription_name FROM subscription_checks ORDER BY id')
+    .all()) {
+    state.subscriptionSet.add(String(row.subscription_name || ''));
+  }
+}
+
+function loadRuns(db, state) {
+  for (const row of db.prepare('SELECT run_id FROM book_source_check_runs ORDER BY rowid').all()) {
+    const key = String(row.run_id || '');
+    if (key) state.bookRunIds.set(key, mapRunId(`book-run:${state.bookRunCounter++}`, 'brun'));
+  }
+  for (const row of db.prepare('SELECT run_id FROM tvbox_check_runs ORDER BY rowid').all()) {
+    const key = String(row.run_id || '');
+    if (key) state.tvRunIds.set(key, mapRunId(`tv-run:${state.tvRunCounter++}`, 'trun'));
+  }
+}
+
+function loadFamilySlug(db, state) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'family_status_page_slug'").get();
+  const slug = String(row?.value || '');
+  if (slug) {
+    state.familySlugOriginal = slug;
+    state.familySlug = `status-${mapHash(`family-slug:${slug.length}`, 8)}`;
+  }
+}
+
+export function buildConsistency(db) {
+  const state = {
+    resourceNames: new Map(),
+    resourceSlugs: new Map(),
+    resourceMeta: new Map(),
+    aggregateNames: new Map(),
+    aggregateSlugs: new Map(),
+    aggregateConfig: new Map(),
+    aggregateKinds: new Map(),
+    mcpServerNames: new Map(),
+    mcpServerSlugs: new Map(),
+    mcpAggNames: new Map(),
+    mcpAggSlugs: new Map(),
+    mcpMemberNames: new Map(),
+    mcpMemberSlugs: new Map(),
+    mcpMemberSlugBySlug: new Map(),
+    channelNames: new Map(),
+    subscriptionSet: new Set(),
+    subscriptionNames: new Map(),
+    tokenPrefixes: new Map(),
+    toolNames: new Map(),
+    genericNames: new Map(),
+    bookRunIds: new Map(),
+    tvRunIds: new Map(),
+    targetHashes: new Map(),
+    bookRunCounter: 0,
+    tvRunCounter: 0,
+    genericCounter: 0,
+    targetCounter: 0,
+    familySlug: '',
+    familySlugOriginal: '',
+  };
+  loadResources(db, state);
+  loadAggregates(db, state);
+  loadMcp(db, state);
+  loadNames(db, state);
+  loadRuns(db, state);
+  loadFamilySlug(db, state);
+  let index = 0;
+  for (const name of state.subscriptionSet) {
+    if (!state.subscriptionNames.has(name)) {
+      state.subscriptionNames.set(name, {
+        index,
+        mapped: mapName(`subscription-name:${index}`, name.length),
+        token: mapToken(`subscription-token:${index}`),
+      });
+      index += 1;
+    }
+  }
+  return makeApi(state);
+}
+
+function makeGenericName(state) {
+  return (value) => {
+    if (!value) return value;
+    if (!state.genericNames.has(value)) {
+      const index = state.genericCounter++;
+      state.genericNames.set(value, mapName(`generic-name:${index}`, value.length));
+    }
+    return state.genericNames.get(value);
+  };
+}
+
+function makeKnownName(state, genericName) {
+  return (value) => {
+    const text = String(value ?? '');
+    if (!text) return text;
+    const found =
+      state.resourceNames.get(text) ||
+      state.aggregateNames.get(text) ||
+      state.mcpServerNames.get(text) ||
+      state.mcpAggNames.get(text) ||
+      state.mcpMemberNames.get(text) ||
+      state.subscriptionNames.get(text)?.mapped ||
+      state.channelNames.get(text);
+    return found || genericName(text);
+  };
+}
+
+function makeKnownSlug(state) {
+  return (value, seed) => {
+    const text = String(value ?? '');
+    if (!text) return text;
+    const found =
+      state.resourceSlugs.get(text) ||
+      state.aggregateSlugs.get(text) ||
+      state.mcpServerSlugs.get(text) ||
+      state.mcpAggSlugs.get(text) ||
+      state.mcpMemberSlugBySlug.get(text) ||
+      (state.familySlugOriginal && text === state.familySlugOriginal ? state.familySlug : '');
+    return found || mapSlug(seed, 'fx');
+  };
+}
+
+function makeNameApi(state, genericName) {
+  function channelName(value) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    return state.channelNames.get(text) || genericName(text);
+  }
+  return { channelName };
+}
+
+function makeSubscriptionApi(state) {
+  function subscriptionToken(name) {
+    const text = String(name ?? '');
+    if (!text) return '';
+    if (!state.subscriptionNames.has(text)) {
+      const index = state.subscriptionNames.size;
+      state.subscriptionNames.set(text, {
+        index,
+        mapped: mapName(`subscription-name:${index}`, text.length),
+        token: mapToken(`subscription-token:${index}`),
+      });
+    }
+    return state.subscriptionNames.get(text).token;
+  }
+
+  function subscriptionName(name) {
+    subscriptionToken(name);
+    return state.subscriptionNames.get(String(name ?? ''))?.mapped || '';
+  }
+
+  function aggregateToken(row) {
+    const names = parseSubscriptions(row.config);
+    if (Number(row.hidden) === 1 && names.length === 1) return subscriptionToken(names[0]);
+    return mapToken(`aggregate-token:${row.id}`);
+  }
+
+  return { subscriptionName, subscriptionToken, aggregateToken };
+}
+
+function makeRunApi(state) {
+  function targetHash(resourceId, originalHash) {
+    const original = String(originalHash ?? '');
+    if (!original) return original;
+    const key = `${Number(resourceId)}:${original}`;
+    if (!state.targetHashes.has(key)) {
+      state.targetHashes.set(key, mapHash(`target-hash:${state.targetCounter++}`));
+    }
+    return state.targetHashes.get(key);
+  }
+
+  function bookRunId(value) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    if (!state.bookRunIds.has(text)) {
+      state.bookRunIds.set(text, mapRunId(`book-run:${state.bookRunCounter++}`, 'brun'));
+    }
+    return state.bookRunIds.get(text);
+  }
+
+  function tvRunId(value) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    if (!state.tvRunIds.has(text)) {
+      state.tvRunIds.set(text, mapRunId(`tv-run:${state.tvRunCounter++}`, 'trun'));
+    }
+    return state.tvRunIds.get(text);
+  }
+
+  return { targetHash, bookRunId, tvRunId };
+}
+
+function makeMcpApi(state) {
+  function mcpServerSlug(value, seed) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    return state.mcpServerSlugs.get(text) || mapSlug(seed, 'mcp');
+  }
+
+  // 工具名跨 profile/prefs/aggregation/tool_scope 使用同一映射（R6）。
+  function mcpToolName(value, seed) {
+    const text = String(value ?? '');
+    if (!text) return text;
+    if (!state.toolNames.has(text)) {
+      state.toolNames.set(text, mapSlug(seed || `mcp-tool-name:${text}`, 'tool'));
+    }
+    return state.toolNames.get(text);
+  }
+
+  return {
+    mcpServerSlug,
+    mcpTokenPrefix: (original) => state.tokenPrefixes.get(String(original ?? '')) || '',
+    mcpMemberSlug: (aggregationId, slug) =>
+      state.mcpMemberSlugs.get(`${Number(aggregationId)}:${String(slug ?? '')}`) || '',
+    mcpMemberName: (name) => state.mcpMemberNames.get(String(name ?? '')) || '',
+    mcpToolName,
+  };
+}
+
+function makeApi(state) {
+  const genericName = makeGenericName(state);
+  return {
+    mapKnownName: makeKnownName(state, genericName),
+    mapKnownSlug: makeKnownSlug(state),
+    ...makeSubscriptionApi(state),
+    hasSubscription: (name) => state.subscriptionSet.has(String(name ?? '')),
+    aggregateKind: (id) => state.aggregateKinds.get(Number(id)) || '',
+    resourceMeta: (id) => state.resourceMeta.get(Number(id)) || null,
+    ...makeRunApi(state),
+    ...makeMcpApi(state),
+    ...makeNameApi(state, genericName),
+    familySlug: () => state.familySlug,
+  };
+}

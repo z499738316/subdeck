@@ -1,0 +1,315 @@
+// 夹具生成工具的固定清单与逐表脱敏矩阵声明。
+// 只允许出现表名/列名/计数，不得出现任何真实值。
+
+export const TOOL_NAME = 'fixture-snapshot';
+export const TOOL_VERSION = '1.3.0';
+export const TOOL_MARKER = 'subdeck-fixture-snapshot';
+export const MASKING_RULES_VERSION = '2026-11-10.1';
+export const SCAN_PATTERNS_VERSION = '2026-11-10.1';
+
+// 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
+export const TABLE_NAMES = [
+  'settings',
+  'resources',
+  'resource_versions',
+  'aggregates',
+  'aggregate_versions',
+  'ai_upstream_keys',
+  'ai_usage_counters',
+  'tvbox_cache',
+  'aggregate_tvbox_cache',
+  'subscription_states',
+  'subscription_access_tokens',
+  'subscription_checks',
+  'book_source_checks',
+  'book_source_check_runs',
+  'tvbox_checks',
+  'tvbox_check_runs',
+  'tvbox_live_channels',
+  'notification_channels',
+  'notification_deliveries',
+  'notification_event_state',
+  'holiday_cache',
+  'holiday_fetch_state',
+  'family_services',
+  'family_service_checks',
+  'access_logs',
+  'audit_logs',
+  'mcp_servers',
+  'mcp_profiles',
+  'mcp_profile_tools',
+  'mcp_tool_prefs',
+  'mcp_tokens',
+  'mcp_aggregations',
+  'mcp_aggregation_servers',
+  'mcp_aggregation_tools',
+  'mcp_tool_cache',
+];
+
+// 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
+// settings 的键是行而不是列，测试与文档按 key 单独处理。
+export const SENSITIVE_COLUMN_ACTIONS = {
+  settings: {
+    password_hash: 'C',
+    admin_username: 'M',
+    ai_api_key: 'E',
+    family_status_page_token_cipher: 'E',
+    family_status_page_slug: 'M',
+    public_base_url: 'S',
+    ai_base_url: 'S',
+    web_search_endpoint: 'S',
+    icp_number: 'S',
+    police_number: 'S',
+  },
+  resources: {
+    slug: 'M',
+    name: 'M',
+    description: 'M',
+    content: 'S',
+    source_url: 'S',
+    access_token: 'S',
+    ai_key: 'E',
+    ai_base_url: 'S',
+    ai_model: 'M',
+    ai_endpoints: 'S',
+    ai_type_config: 'S',
+    ai_limits: 'S',
+    tvbox_epg_template: 'S',
+    tvbox_logo_template: 'S',
+    source_error: 'C',
+  },
+  resource_versions: {
+    payload_encrypted: 'E',
+    content_hash: 'R',
+    actor: 'M',
+  },
+  aggregates: {
+    slug: 'M',
+    name: 'M',
+    collection: 'M',
+    access_token: 'S',
+    config: 'S',
+    rule_policies: 'S',
+    options: 'S',
+    cached_content: 'C',
+    cached_at: 'C',
+  },
+  aggregate_versions: {
+    config_json: 'S',
+    content_bytes: 'R',
+    content_hash: 'R',
+    actor: 'M',
+  },
+  ai_upstream_keys: {
+    name: 'M',
+    key_cipher: 'E',
+    key_prefix: 'R',
+  },
+  ai_usage_counters: {},
+  tvbox_cache: {
+    content: 'S',
+    signature: 'R',
+    last_error: 'C',
+  },
+  aggregate_tvbox_cache: {
+    content: 'S',
+    signature: 'R',
+    last_error: 'C',
+  },
+  subscription_states: {
+    name: 'M',
+  },
+  subscription_access_tokens: {
+    name: 'M',
+    secret_encrypted: 'E',
+  },
+  subscription_checks: {
+    subscription_name: 'M',
+    display_name: 'M',
+    host: 'M',
+    config_signature: 'R',
+  },
+  book_source_checks: {
+    run_id: 'M',
+    source_hash: 'R',
+    source_name: 'M',
+    source_group: 'M',
+    host: 'M',
+    l2_host: 'M',
+  },
+  book_source_check_runs: {
+    run_id: 'M',
+    scope_names: 'M',
+    skipped_resources: 'M',
+  },
+  tvbox_checks: {
+    run_id: 'M',
+    resource_name: 'M',
+    target_name: 'M',
+    target_hash: 'R',
+    host: 'M',
+  },
+  tvbox_check_runs: {
+    run_id: 'M',
+    scope_names: 'M',
+  },
+  tvbox_live_channels: {
+    target_hash: 'R',
+    run_id: 'M',
+    channel_name: 'M',
+    group_name: 'M',
+    tvg_id: 'M',
+    host: 'M',
+  },
+  notification_channels: {
+    name: 'M',
+    config_encrypted: 'E',
+  },
+  notification_deliveries: {
+    object_name: 'M',
+    channel_name: 'M',
+  },
+  notification_event_state: {
+    event_key: 'M',
+    object_name: 'M',
+  },
+  holiday_cache: {},
+  holiday_fetch_state: {
+    last_error_host: 'M',
+  },
+  family_services: {
+    name: 'M',
+    group_name: 'M',
+    url_cipher: 'E',
+    url_host: 'M',
+  },
+  family_service_checks: {},
+  access_logs: {
+    target_name: 'M',
+    slug: 'M',
+    path: 'M',
+    ip: 'A',
+    user_agent: 'A',
+    detail: 'S',
+    model: 'M',
+    upstream_model: 'M',
+  },
+  audit_logs: {
+    target_name: 'M',
+    detail: 'S',
+    username: 'M',
+    ip: 'A',
+    user_agent: 'A',
+  },
+  mcp_servers: {
+    name: 'M',
+    slug: 'M',
+    config_cipher: 'E',
+    host: 'M',
+    last_error: 'C',
+  },
+  mcp_profiles: {},
+  mcp_profile_tools: {
+    tool_name: 'M',
+  },
+  mcp_tool_prefs: {
+    tool_name: 'M',
+  },
+  mcp_tokens: {
+    name: 'M',
+    token_hash: 'R',
+    token_prefix: 'R',
+    tool_scope: 'M',
+  },
+  mcp_aggregations: {
+    name: 'M',
+    description: 'M',
+    slug: 'M',
+  },
+  mcp_aggregation_servers: {
+    name: 'M',
+    slug: 'M',
+    config_cipher: 'E',
+    host: 'M',
+    last_error: 'C',
+  },
+  mcp_aggregation_tools: {
+    tool_name: 'M',
+  },
+  mcp_tool_cache: {
+    tools_json: 'S',
+    tool_count: 'R',
+    last_error: 'C',
+  },
+};
+
+// URL 路径中允许保留的公共段；其余段一律映射为 p<8hex>。
+export const SAFE_URL_PATH_SEGMENTS = [
+  'v1',
+  'v1beta',
+  'messages',
+  'chat',
+  'completions',
+  'responses',
+  'embeddings',
+  'images',
+  'generations',
+  'audio',
+  'speech',
+  'models',
+  'rerank',
+  'moderations',
+  'files',
+  'batches',
+  'assistants',
+  'threads',
+  'runs',
+  'status',
+  'sub',
+  'rules',
+  'tvbox',
+  'booksource',
+  'cc',
+  'mcp',
+  's',
+  'g',
+];
+
+// 这些列本身存的是脱敏后重算的哈希/签名，扫描 token 模式时按列豁免。
+export const HASH_COLUMNS = new Set([
+  'content_hash',
+  'source_hash',
+  'target_hash',
+  'config_signature',
+  'signature',
+  'token_hash',
+]);
+
+// 允许出现在夹具里的网络标识范围。
+export const ALLOWED_HOST_SUFFIXES = ['.example.test'];
+export const ALLOWED_IPV4_CIDRS = ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24'];
+export const ALLOWED_IPV6_PREFIX = '2001:db8:';
+export const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]']);
+
+// 真实 content_bytes 超过该值时不再构造等长 payload，按 C 清空并计数。
+export const MAX_VERSION_PAYLOAD_BYTES = 2 * 1024 * 1024;
+
+export const PRODUCTION_DOMAIN_PATTERNS = [/subdeck\.gow\.cc/i, /(^|[^a-z0-9-])gow\.cc/i];
+
+export const UA_SIGNATURES = [
+  'Mozilla/',
+  'curl/',
+  'Wget/',
+  'python-requests',
+  'okhttp/',
+  'Go-http-client',
+  'Clash',
+  'sing-box',
+  'Surge',
+  'Quantumult',
+  'Shadowrocket',
+  'v2rayN',
+  'Stash',
+  'Hiddify',
+  'Mihomo',
+];

@@ -1,0 +1,229 @@
+// tvbox_cache / 订阅 / 体检 / 节假日相关表的脱敏。
+import { sha1Hex } from './crypto.mjs';
+import { mapHash, sanitizeHost } from './deterministic.mjs';
+import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
+import { sanitizeTvboxJson, tvboxSignature } from './mask-content.mjs';
+
+const HOLIDAY_ALLOWED_HOSTS = new Set([
+  'cdn.jsdelivr.net',
+  'fastly.jsdelivr.net',
+  'raw.githubusercontent.com',
+  'timor.tech',
+]);
+
+export function maskTvboxCache(row, ctx) {
+  const out = newOutput();
+  const raw = String(row.content ?? '');
+  const result = sanitizeTvboxJson(raw, `tvbox-cache:${row.resource_id}`, ctx);
+  setColumn(row, out, 'content', result.value, result.parsed ? 'M/S' : 'C');
+  if (!result.parsed) {
+    ctx.note('tvbox_cache', 'content 解析失败，已替换为最小 JSON');
+    ctx.allowedClear('tvbox_cache.content');
+  }
+  setColumn(row, out, 'signature', tvboxSignature(result.value), 'R');
+  if (row.last_error) {
+    setColumn(row, out, 'last_error', '', 'C');
+    ctx.allowedClear('tvbox_cache.last_error');
+  }
+  return out;
+}
+
+export function maskSubscriptionState(row, ctx) {
+  const out = newOutput();
+  const original = String(row.name ?? '');
+  setColumn(row, out, 'name', ctx.consistency.subscriptionName(original), 'M');
+  return out;
+}
+
+export function maskSubscriptionAccessToken(row, ctx) {
+  const out = newOutput();
+  const original = String(row.name ?? '');
+  setColumn(row, out, 'name', ctx.consistency.subscriptionName(original), 'M');
+  if (row.secret_encrypted) {
+    // 与隐藏聚合 access_token 使用同一份明文 token，保证公开链接一致。
+    const token = ctx.consistency.subscriptionToken(original);
+    ctx.bumpClass('v1_ciphertext');
+    setColumn(row, out, 'secret_encrypted', ctx.encrypt(token), 'E');
+  }
+  return out;
+}
+
+export function maskSubscriptionCheck(row, ctx) {
+  const out = newOutput();
+  const name = String(row.subscription_name ?? '');
+  setColumn(row, out, 'subscription_name', ctx.consistency.subscriptionName(name), 'M');
+  mapNameColumn(row, out, 'display_name', `subscription-display:${row.id}`, ctx);
+  if (row.host) {
+    ctx.bumpClass('host');
+    setColumn(row, out, 'host', sanitizeHost(row.host, `subscription-check:${row.id}`), 'M');
+  }
+  if (row.config_signature)
+    setColumn(row, out, 'config_signature', sha1Hex(`subscription:${row.id}`), 'R');
+  return out;
+}
+
+export function maskBookSourceCheck(row, ctx) {
+  const out = newOutput();
+  if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.bookRunId(row.run_id), 'M');
+  if (row.source_hash) {
+    ctx.bumpClass('hash');
+    setColumn(
+      row,
+      out,
+      'source_hash',
+      mapHash(`book-source:${row.id}`, row.source_hash.length),
+      'R',
+    );
+  }
+  mapKnownNameColumn(row, out, 'source_name', `book-source-name:${row.id}`, ctx);
+  mapKnownNameColumn(row, out, 'source_group', `book-source-group:${row.id}`, ctx);
+  if (row.host) {
+    ctx.bumpClass('host');
+    setColumn(row, out, 'host', sanitizeHost(row.host, `book-source-host:${row.id}`), 'M');
+  }
+  if (row.l2_host) {
+    ctx.bumpClass('host');
+    setColumn(row, out, 'l2_host', sanitizeHost(row.l2_host, `book-source-l2:${row.id}`), 'M');
+  }
+  return out;
+}
+
+export function maskBookSourceCheckRun(row, ctx) {
+  const out = newOutput();
+  if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.bookRunId(row.run_id), 'M');
+  setColumn(
+    row,
+    out,
+    'scope_names',
+    mapJsonNames(
+      row.scope_names,
+      `book-run-scope:${row.run_id}`,
+      ctx,
+      'book_source_check_runs.scope_names',
+    ),
+    'M',
+  );
+  setColumn(
+    row,
+    out,
+    'skipped_resources',
+    mapJsonNames(
+      row.skipped_resources,
+      `book-run-skip:${row.run_id}`,
+      ctx,
+      'book_source_check_runs.skipped_resources',
+    ),
+    'M',
+  );
+  return out;
+}
+
+function mapJsonNames(raw, seed, ctx, columnKey) {
+  const text = String(raw ?? '');
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  if (!Array.isArray(parsed)) {
+    ctx.note(columnKey.split('.')[0], `${columnKey.split('.')[1]} 解析失败，已清空并计数`);
+    ctx.allowedClear(columnKey);
+    return '[]';
+  }
+  return JSON.stringify(
+    parsed.map((item, index) => {
+      if (typeof item === 'string') return ctx.consistency.mapKnownName(item, `${seed}:${index}`);
+      if (item && typeof item === 'object' && typeof item.name === 'string') {
+        return { ...item, name: ctx.consistency.mapKnownName(item.name, `${seed}:${index}`) };
+      }
+      return item;
+    }),
+  );
+}
+
+export function maskTvboxCheck(row, ctx) {
+  const out = newOutput();
+  if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
+  mapKnownNameColumn(row, out, 'resource_name', `tvbox-resource-name:${row.id}`, ctx);
+  if (row.target_hash) {
+    ctx.bumpClass('hash');
+    setColumn(
+      row,
+      out,
+      'target_hash',
+      ctx.consistency.targetHash(row.resource_id, row.target_hash),
+      'R',
+    );
+  }
+  mapKnownNameColumn(row, out, 'target_name', `tvbox-target-name:${row.id}`, ctx);
+  if (row.host) {
+    ctx.bumpClass('host');
+    setColumn(row, out, 'host', sanitizeHost(row.host, `tvbox-check-host:${row.id}`), 'M');
+  }
+  return out;
+}
+
+export function maskTvboxCheckRun(row, ctx) {
+  const out = newOutput();
+  if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
+  setColumn(
+    row,
+    out,
+    'scope_names',
+    mapJsonNames(
+      row.scope_names,
+      `tvbox-run-scope:${row.run_id}`,
+      ctx,
+      'tvbox_check_runs.scope_names',
+    ),
+    'M',
+  );
+  return out;
+}
+
+export function maskTvboxLiveChannel(row, ctx) {
+  const out = newOutput();
+  if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
+  if (row.target_hash) {
+    ctx.bumpClass('hash');
+    setColumn(
+      row,
+      out,
+      'target_hash',
+      ctx.consistency.targetHash(row.resource_id, row.target_hash),
+      'R',
+    );
+  }
+  mapKnownNameColumn(row, out, 'channel_name', `tvbox-channel-name:${row.id}`, ctx);
+  mapKnownNameColumn(row, out, 'group_name', `tvbox-group-name:${row.id}`, ctx);
+  if (row.tvg_id) {
+    ctx.bumpClass('name');
+    setColumn(row, out, 'tvg_id', `tvg-${mapHash(`tvbox-tvg:${row.id}`, 8)}`, 'M');
+  }
+  if (row.host) {
+    ctx.bumpClass('host');
+    setColumn(row, out, 'host', sanitizeHost(row.host, `tvbox-channel-host:${row.id}`), 'M');
+  }
+  return out;
+}
+
+export function maskHolidayCache() {
+  return newOutput();
+}
+
+export function maskHolidayFetchState(row, ctx) {
+  const out = newOutput();
+  const host = String(row.last_error_host ?? '');
+  if (host && !HOLIDAY_ALLOWED_HOSTS.has(host.toLowerCase())) {
+    ctx.bumpClass('host');
+    setColumn(
+      row,
+      out,
+      'last_error_host',
+      sanitizeHost(host, `holiday-fetch:${row.source}:${row.year}`),
+      'M',
+    );
+  }
+  return out;
+}
