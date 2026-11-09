@@ -22859,30 +22859,37 @@ small.form-error {
   font-size: 12px;
 }
 
-.ai-tts-protocol-warning {
-  margin-top: 6px;
-  color: var(--warn);
+/* TTS 迁移态：需重新保存的警示与徽标。 */
+.tts-resave-banner {
+  display: block;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.tts-resave-banner strong {
+  display: block;
+  font-size: 13px;
+}
+
+.tts-resave-banner ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.tts-resave-banner p {
+  margin: 8px 0 0;
   font-size: 11.5px;
 }
 
-.ai-tts-voice-id {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ai-tts-voice-id code {
-  color: var(--text-soft);
-  font-size: 11px;
-}
-
-.ai-tts-reset-speaker {
-  align-self: flex-start;
-  margin-top: 2px;
+.tts-resave-badge {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 /* TTS 上游供应商动态表单。 */

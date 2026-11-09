@@ -132,10 +132,15 @@ test('编辑器：模型类型与能力面板、类型配置、摘要与通用�
   ]) {
     expectIncludes(appJs, `id: '${id}'`, id);
   }
-  // TTS 的旧 OpenAI 兼容字段仍在，只是仅在 provider=openai 时显示。
+  // TTS 旧 OpenAI 兼容字段已删除，改为五 provider 动态表单与重存提示。
   for (const id of ['ai-type-voices', 'ai-type-sample-rates', 'ai-type-strict-voices']) {
-    expectIncludes(appJs, `id="${id}"`, id);
+    assert.equal(appJs.includes(`id="${id}"`), false, `旧字段仍在：${id}`);
   }
+  expectIncludes(appJs, "ttsProviderSelectHtml('ai-tts-provider'");
+  expectIncludes(appJs, 'id="ai-tts-provider-fields"');
+  expectIncludes(appJs, 'id="ai-tts-resave"');
+  expectIncludes(appJs, 'id="${prefix}default-voice"');
+  expectIncludes(appJs, 'id="${prefix}format"');
   expectIncludes(appJs, '切换模型类型');
   expectIncludes(appJs, '不兼容');
   expectIncludes(appJs, '该类型只能配置 1 个端点。');

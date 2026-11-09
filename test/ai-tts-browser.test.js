@@ -370,19 +370,32 @@ test(
       let snap = await newSnapshot();
       assert.equal(snap.fieldHidden, false, 'TTS 应显示 provider 下拉');
       assert.deepEqual(snap.options, [
+        '',
         'openai',
         'azure',
         'volcengine-v1',
         'volcengine-v3',
         'minimax',
       ]);
-      assert.equal(snap.provider, 'openai', 'TTS 默认 OpenAI');
+      assert.equal(snap.provider, 'openai', '新建弹窗默认 OpenAI，可显式切换');
+      assert.equal(snap.fieldsProvider, 'openai');
+      assert.equal(snap.format, 'mp3');
+      assert.equal(snap.sampleRate, null);
+      assert.equal(snap.warningHidden, true);
+      assert.equal(snap.noAuthChecked, false);
+
+      // 选择 OpenAI：渲染格式字段，不渲染采样率。
+      await selectProvider('.modal-overlay', 'openai');
+      await waitFor("document.querySelector('#new-ai-tts-format')");
+      snap = await newSnapshot();
+      assert.equal(snap.provider, 'openai');
       assert.ok(snap.lockText.includes('/v1/audio/speech'), snap.lockText);
       assert.equal(snap.voice, '', 'OpenAI 默认音色留空');
-      assert.equal(snap.format, null, 'OpenAI 不渲染 provider 格式字段');
+      assert.equal(snap.format, 'mp3');
       assert.equal(snap.sampleRate, null, 'OpenAI 不渲染采样率字段');
       assert.equal(snap.warningHidden, true, 'OpenAI 空地址不显示域名警告');
       assert.equal(snap.noAuthChecked, false);
+      await setValue('.modal-overlay #new-ai-base-url', '');
 
       // 选择火山 v3：自动填地址、默认小何 2.0、高级区默认折叠。
       await selectProvider('.modal-overlay', 'volcengine-v3');
@@ -527,6 +540,7 @@ test(
       snap = await editorSnapshot();
       assert.equal(snap.provider, 'volcengine-v3');
       assert.deepEqual(snap.options, [
+        '',
         'openai',
         'azure',
         'volcengine-v1',
@@ -546,14 +560,14 @@ test(
       assert.equal(snap.keyBadge, '已配置');
       assert.equal(snap.keyValue, '', 'Key 输入框不得回显明文');
 
-      // 切 OpenAI：显示旧 voices/formats，隐藏 provider 格式/采样率。
+      // 切 OpenAI：统一 provider 表单，旧 voices/formats chips 不再存在。
       await selectProvider('html', 'openai');
-      await waitFor("document.querySelector('#ai-type-voices')");
+      await waitFor("document.querySelector('#ai-type-tts-format')");
       snap = await editorSnapshot();
       assert.equal(snap.provider, 'openai');
-      assert.equal(snap.legacyVoicesVisible, true, 'OpenAI 应显示旧音色列表');
-      assert.equal(snap.legacyFormatsVisible, true, 'OpenAI 应显示旧格式 chips');
-      assert.equal(snap.format, null, 'OpenAI 不显示 provider 格式字段');
+      assert.equal(snap.legacyVoicesVisible, false, '旧音色列表不得出现');
+      assert.equal(snap.legacyFormatsVisible, false, '旧格式 chips 不得出现');
+      assert.equal(snap.format, 'mp3', 'OpenAI 也使用统一 format 字段');
       assert.equal(snap.sampleRate, null, 'OpenAI 不显示采样率字段');
       assert.equal(snap.keyToggleHidden, true, '切换后 Key 小眼睛仍隐藏');
       assert.equal(snap.keyValue, '');

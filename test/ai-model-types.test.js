@@ -361,7 +361,7 @@ test('能力白名单：非法能力拒绝保存并返回字段级错误，重�
   assert.deepEqual(bad.value.capabilities, ['text', 'tool_call', 'json'], 'Q2：不得静默过滤');
 });
 
-test('TTS 端点契约：统一 audio-speech，旧 volc-tts 只读归一', () => {
+test('TTS 端点契约：统一 audio-speech，旧 volc-tts 不再归一而是拒绝', () => {
   assert.equal(AI_ENDPOINT_TYPES.length, 11);
   assert.ok(!AI_ENDPOINT_TYPES.includes('volc-tts'), '不得再新增 TTS 专用端点类型');
   assert.deepEqual(AI_ENDPOINT_INFO['audio-speech'], {
@@ -377,20 +377,20 @@ test('TTS 端点契约：统一 audio-speech，旧 volc-tts 只读归一', () =>
     { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
   ]);
 
-  // 工作区旧单厂商端点只在读取时归一，不再作为合法端点类型写入。
-  assert.equal(normalizeAiEndpointType('volc-tts').value, 'audio-speech');
-  assert.equal(aiEndpointSemantic({ type: 'volc-tts' }), 'audio-speech');
+  // 1.34.0 起旧 volc-tts 端点不做读取归一，保存/读取都直接拒绝。
+  assert.match(normalizeAiEndpointType('volc-tts').error, /已停用/);
+  assert.equal(aiEndpointSemantic({ type: 'volc-tts' }), null);
   assert.equal(
     aiEndpointSemantic({ type: 'my-router', path: '/api/v3/tts/unidirectional' }),
-    'audio-speech',
-    '旧火山路径归一到 audio-speech'
+    null,
+    '火山 v3 路径必须配合 audio-speech 端点，不能再按路径猜语义'
   );
   assert.equal(aiEndpointSemantic({ type: 'my-router', path: '/proxy' }), null);
   assert.equal(aiEndpointSemantic({ type: 'custom', path: '/v1/audio/speech' }), 'audio-speech');
 
   assert.equal(
     aiEndpointCompatibleWithModelType('tts', { type: 'volc-tts', path: '/api/v3/tts/unidirectional' }),
-    true
+    false
   );
   assert.equal(
     aiEndpointCompatibleWithModelType('tts', { type: 'audio-speech', path: '/v1/audio/speech' }),
@@ -407,31 +407,33 @@ test('TTS 端点契约：统一 audio-speech，旧 volc-tts 只读归一', () =>
     inferAiModelType({
       endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
     }),
-    'tts'
+    'chat'
   );
 });
 
-test('typeConfig 范围校验、去重与未知字段忽略', () => {
-  const ok = normalizeAiModelConfig({
+test('typeConfig 范围校验、去重与旧 TTS 字段拒绝', () => {
+  // 旧 TTS 字段不再静默丢弃：保存请求必须字段级 400，避免“保存成功但没生效”。
+  const legacy = normalizeAiModelConfig({
     modelType: 'tts',
     baseUrl: 'https://api.example.com',
     model: 'qwen3-tts-flash',
     apiKey: 'sk-test',
     typeConfig: {
-      voices: [' serena ', 'serena', 'dylan'],
-      formats: ['mp3', 'MP3', 'wav'],
-      sampleRates: [16000, 16000, 24000],
+      provider: 'openai',
+      voices: ['serena'],
+      formats: ['mp3'],
+      sampleRates: [16000],
       strictVoices: true,
-      unknownField: 'ignored',
+      speaker: 'zh_male_custom_bigtts',
     },
   });
-  assert.deepEqual(ok.errors, []);
-  assert.deepEqual(ok.value.typeConfig, {
-    voices: ['serena', 'dylan'],
-    formats: ['mp3', 'wav'],
-    sampleRates: [16000, 24000],
-    strictVoices: true,
-  });
+  assert.ok(legacy.errors.length >= 5);
+  for (const key of ['voices', 'formats', 'sampleRates', 'strictVoices', 'speaker']) {
+    assert.ok(
+      legacy.errorDetails.some((item) => item.field === `ai.typeConfig.${key}`),
+      `缺少旧字段错误 ${key}`
+    );
+  }
 
   const bad = normalizeAiModelConfig({
     modelType: 'embedding',
@@ -453,18 +455,18 @@ test('typeConfig 范围校验、去重与未知字段忽略', () => {
   });
   assert.ok(asr.errors.some((message) => message.includes('音频格式「exe」不支持')));
 
-  const defaults = normalizeAiModelConfig({
+  // provider 是唯一事实来源：缺省不再默认 openai，必须显式选择。
+  const missingProvider = normalizeAiModelConfig({
     modelType: 'tts',
     baseUrl: 'https://api.example.com',
     model: 'qwen3-tts-flash',
     apiKey: 'sk-test',
     typeConfig: {},
   });
-  assert.deepEqual(defaults.errors, []);
-  assert.deepEqual(defaults.value.typeConfig, { strictVoices: false });
+  assert.ok(missingProvider.errors.some((message) => message.includes('请选择上游供应商')));
 });
 
-test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归一', () => {
+test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒绝', () => {
   const speechEndpoints = [
     { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
   ];
@@ -478,24 +480,21 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归�
       typeConfig,
     });
 
-  // 每个 provider 只补自己的默认值；旧 OpenAI 资源（无 provider）保持原样。
+  // 每个 provider 只补自己的默认值；不再注入 strictVoices。
   const expectedDefaults = {
-    openai: { strictVoices: false },
+    openai: { provider: 'openai', format: 'mp3' },
     azure: {
-      strictVoices: false,
       provider: 'azure',
       format: 'mp3',
       apiVersion: '2024-02-15-preview',
     },
     'volcengine-v1': {
-      strictVoices: false,
       provider: 'volcengine-v1',
       format: 'mp3',
       sampleRate: 24000,
       cluster: 'volcano_tts',
     },
     'volcengine-v3': {
-      strictVoices: false,
       provider: 'volcengine-v3',
       defaultVoice: 'zh_female_xiaohe_uranus_bigtts',
       format: 'mp3',
@@ -505,14 +504,13 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归�
       protocol: 'http-chunked',
     },
     minimax: {
-      strictVoices: false,
       provider: 'minimax',
       format: 'mp3',
       sampleRate: 24000,
     },
   };
   for (const [provider, expected] of Object.entries(expectedDefaults)) {
-    const result = normalizeTts(provider === 'openai' ? {} : { provider });
+    const result = normalizeTts({ provider });
     assert.deepEqual(result.errors, [], `${provider} 不应有校验错误`);
     assert.deepEqual(result.value.typeConfig, expected, `${provider} 默认值不正确`);
   }
@@ -529,7 +527,6 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归�
   });
   assert.deepEqual(custom.errors, []);
   assert.deepEqual(custom.value.typeConfig, {
-    strictVoices: false,
     provider: 'volcengine-v3',
     defaultVoice: 'zh_male_custom_bigtts',
     format: 'ogg_opus',
@@ -561,9 +558,10 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归�
 
   const unknown = normalizeTts({ provider: 'unknown-vendor' });
   assert.ok(unknown.errors.some((message) => message.includes('不受支持')));
-  assert.deepEqual(unknown.value.typeConfig, { strictVoices: false });
+  assert.deepEqual(unknown.value.typeConfig, {});
 
-  // 工作区旧单厂商结构：读入时归一为 provider=volcengine-v3 并迁移 speaker。
+  // 旧单厂商 volc-tts/speaker 资源不做保存归一：必须由启动迁移处理，
+  // 未迁移时保存请求同时报旧字段 + 旧端点错误，不能悄悄转成 v3。
   const legacy = normalizeTts(
     {
       speaker: 'zh_male_custom_bigtts',
@@ -573,18 +571,9 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源归�
     },
     [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }]
   );
-  assert.deepEqual(legacy.errors, []);
-  assert.deepEqual(legacy.value.endpoints, speechEndpoints);
-  assert.deepEqual(legacy.value.typeConfig, {
-    strictVoices: false,
-    provider: 'volcengine-v3',
-    defaultVoice: 'zh_male_custom_bigtts',
-    format: 'ogg_opus',
-    sampleRate: 16000,
-    authMode: 'new-console',
-    resourceId: 'seed-tts-custom',
-    protocol: 'http-chunked',
-  });
+  assert.ok(legacy.errors.some((message) => message.includes('已停用')));
+  assert.ok(legacy.errors.some((message) => message.includes('已废弃')));
+  assert.ok(!legacy.value.typeConfig.provider);
 });
 
 test('limits 只接受非负整数并返回字段级错误', () => {

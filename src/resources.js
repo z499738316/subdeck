@@ -587,14 +587,7 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol, modelTyp
     }
     seen.add(seenKey);
 
-    // 旧单厂商 volc-tts 端点只做读取归一：类型与路径都回到 audio-speech 契约。
-    const legacyVolcEndpoint =
-      String(item.type || '').trim().toLowerCase() === 'volc-tts';
-    const pathResult = normalizeAiEndpointPath(
-      legacyVolcEndpoint
-        ? info?.defaultPath || '/v1/audio/speech'
-        : item.path ?? info?.defaultPath ?? ''
-    );
+    const pathResult = normalizeAiEndpointPath(item.path ?? info?.defaultPath ?? '');
     if (pathResult.error) errors.push(`${label}：${pathResult.error}`);
     const method = String(item.method ?? info?.defaultMethod ?? 'POST')
       .trim()
@@ -613,7 +606,7 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol, modelTyp
     };
     if (!aiEndpointSemantic(endpoint)) {
       errors.push(
-        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/api/v3/tts/unidirectional、/v1/audio/transcriptions、/v1/images/generations、/v1/videos、/v1/moderations 等标准端点结尾`
+        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/v1/audio/transcriptions、/v1/images/generations、/v1/videos、/v1/moderations 等标准端点结尾`
       );
     }
     endpoints.push(endpoint);
@@ -635,15 +628,8 @@ const AI_TYPE_CONFIG_SPECS = {
     maxDocuments: { kind: 'int', min: 1, max: 10000, label: '最大文档数' },
   },
   tts: {
-    voices: { kind: 'stringList', maxItems: 100, maxLength: 64, label: '音色列表' },
-    formats: {
-      kind: 'enumList',
-      values: ['mp3', 'opus', 'wav', 'pcm', 'flac', 'aac'],
-      label: '音频格式',
-    },
-    sampleRates: { kind: 'intList', min: 8000, max: 48000, label: '采样率' },
-    strictVoices: { kind: 'bool', label: '严格音色' },
-    // 多 provider TTS 渠道配置；默认值按 provider 单独注入，旧 OpenAI 资源不补写。
+    // 多 provider TTS 渠道配置。旧 voices/formats/sampleRates/strictVoices/speaker
+    // 已删除，不再读取、渲染或写回。
     provider: {
       kind: 'select',
       values: ['openai', 'azure', 'volcengine-v1', 'volcengine-v3', 'minimax'],
@@ -726,16 +712,16 @@ function isPlainObject(value) {
 }
 
 const TTS_PROVIDER_FORMATS = {
-  openai: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm', 'ogg_opus'],
+  openai: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
   azure: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
   'volcengine-v1': ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
   'volcengine-v3': ['mp3', 'pcm', 'opus', 'ogg_opus'],
   minimax: ['mp3', 'pcm', 'flac', 'wav'],
 };
 
-/** 只有明确选择新 provider 时才补默认值，旧 OpenAI TTS 资源保持原样。 */
+/** provider 明确后补齐该 provider 的默认值；字段已有值时保留用户值。 */
 const TTS_PROVIDER_DEFAULTS = {
-  openai: {},
+  openai: { format: 'mp3' },
   azure: { format: 'mp3', apiVersion: '2024-02-15-preview' },
   'volcengine-v1': { format: 'mp3', sampleRate: 24000, cluster: 'volcano_tts' },
   'volcengine-v3': {
@@ -749,13 +735,27 @@ const TTS_PROVIDER_DEFAULTS = {
   minimax: { format: 'mp3', sampleRate: 24000 },
 };
 
-function ttsTypeConfigDefaults(source, legacyVolcTts) {
+/** 各 provider 的默认接口地址；azure 无默认，必须由用户填写资源域名。 */
+const TTS_PROVIDER_BASE_URLS = {
+  openai: 'https://api.openai.com',
+  azure: '',
+  'volcengine-v1': 'https://openspeech.bytedance.com',
+  'volcengine-v3': 'https://openspeech.bytedance.com',
+  minimax: 'https://api.minimax.chat',
+};
+
+export const TTS_LEGACY_TYPE_CONFIG_KEYS = [
+  'voices',
+  'formats',
+  'sampleRates',
+  'strictVoices',
+  'speaker',
+];
+
+function ttsTypeConfigDefaults(source) {
   const provider = typeof source.provider === 'string'
     ? source.provider.trim().toLowerCase()
     : '';
-  if (!provider) {
-    return legacyVolcTts ? { ...TTS_PROVIDER_DEFAULTS['volcengine-v3'] } : {};
-  }
   return Object.hasOwn(TTS_PROVIDER_DEFAULTS, provider)
     ? { ...TTS_PROVIDER_DEFAULTS[provider] }
     : {};
@@ -765,8 +765,7 @@ function normalizeAiTypeConfig(
   rawTypeConfig,
   existingAi,
   modelType,
-  addError,
-  { legacyVolcTts = false } = {}
+  addError
 ) {
   const field = 'ai.typeConfig';
   let source;
@@ -780,28 +779,23 @@ function normalizeAiTypeConfig(
     addError('类型专属配置必须是 JSON 对象', field);
     return {};
   }
-  let effectiveSource = source;
-  if (modelType === 'tts') {
-    effectiveSource = { ...source };
-    const legacySpeaker =
-      typeof source.speaker === 'string' ? source.speaker.trim() : '';
-    if (legacyVolcTts && !effectiveSource.provider) {
-      // 只存在于未发布工作区的单厂商结构：读入时归一为 provider=volcengine-v3。
-      effectiveSource.provider = 'volcengine-v3';
-    }
-    if (
-      legacyVolcTts &&
-      legacySpeaker &&
-      !effectiveSource.defaultVoice
-    ) {
-      effectiveSource.defaultVoice = legacySpeaker;
+  const effectiveSource = source;
+  if (modelType === 'tts' && isPlainObject(rawTypeConfig)) {
+    // 携带旧字段的保存请求明确 400，不静默忽略后报告成功。
+    for (const legacyKey of TTS_LEGACY_TYPE_CONFIG_KEYS) {
+      if (Object.hasOwn(rawTypeConfig, legacyKey)) {
+        addError(
+          `字段「${legacyKey}」已废弃；请改用 defaultVoice / format / sampleRate`,
+          `${field}.${legacyKey}`
+        );
+      }
     }
   }
   const spec = Object.hasOwn(AI_TYPE_CONFIG_SPECS, modelType)
     ? AI_TYPE_CONFIG_SPECS[modelType]
     : {};
   const defaults = modelType === 'tts'
-    ? ttsTypeConfigDefaults(effectiveSource, legacyVolcTts)
+    ? ttsTypeConfigDefaults(effectiveSource)
     : {};
   const out = {};
   for (const [key, rule] of Object.entries(spec)) {
@@ -809,7 +803,7 @@ function normalizeAiTypeConfig(
     const itemField = `${field}.${key}`;
     if (value === undefined || value === null || value === '') {
       // 布尔开关缺省为关闭；其余字段只有明确选择 provider 后才补默认值，
-      // 避免改写 1.33.1 的纯 OpenAI TTS 资源。
+      // 未选择 provider 时由下方 TTS 必填校验拒绝保存。
       if (rule.kind === 'bool') out[key] = false;
       else if (defaults[key] !== undefined) out[key] = defaults[key];
       continue;
@@ -945,6 +939,9 @@ function normalizeAiTypeConfig(
       }
       out[key] = list;
     }
+  }
+  if (modelType === 'tts' && !out.provider) {
+    addError('请选择上游供应商（provider）', `${field}.provider`);
   }
   if (
     modelType === 'tts' &&
@@ -1110,26 +1107,23 @@ export function normalizeAiModelConfig(
     modelType,
     addTypeError
   );
-  const rawEndpointList = raw.endpoints === undefined
-    ? existingAi?.endpoints
-    : raw.endpoints;
-  const legacyVolcTts =
-    Array.isArray(rawEndpointList) &&
-    rawEndpointList.some(
-      (item) =>
-        String(item?.type || '').toLowerCase() === 'volc-tts' ||
-        /\/api\/v3\/tts\/unidirectional\/?$/i.test(String(item?.path || ''))
-    );
   const typeConfig = normalizeAiTypeConfig(
     raw.typeConfig,
     existingAi,
     modelType,
-    addTypeError,
-    { legacyVolcTts }
+    addTypeError
   );
   const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
 
-  const baseResult = normalizeAiBaseUrl(raw.baseUrl ?? existingAi?.baseUrl ?? '');
+  // TTS 的 baseUrl 可按 provider 取默认值；azure 没有默认，必须填写资源域名。
+  let baseUrlInput = raw.baseUrl ?? existingAi?.baseUrl ?? '';
+  if (modelType === 'tts') {
+    const provider = typeof typeConfig.provider === 'string' ? typeConfig.provider : '';
+    if (!String(baseUrlInput ?? '').trim() && TTS_PROVIDER_BASE_URLS[provider]) {
+      baseUrlInput = TTS_PROVIDER_BASE_URLS[provider];
+    }
+  }
+  const baseResult = normalizeAiBaseUrl(baseUrlInput);
   if (baseResult.error) {
     errors.push(baseResult.error);
   }

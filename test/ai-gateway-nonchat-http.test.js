@@ -441,9 +441,13 @@ test.before(async () => {
   await createResource('rerank', 'rerank', 'rerank-model', [
     { type: 'jina-rerank', path: '/v1/rerank', method: 'POST' },
   ]);
-  await createResource('tts', 'tts', 'tts-model', [
-    { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
-  ]);
+  await createResource(
+    'tts',
+    'tts',
+    'tts-model',
+    [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    { typeConfig: { provider: 'openai', defaultVoice: 'alloy' } }
+  );
   await createResource('asr', 'asr', 'asr-model', [
     { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
   ]);
@@ -1178,7 +1182,8 @@ test('AC-10/H-1：公开 TTS 入口不泄露组合 Key 的 token 与 appid', asy
   assert.equal(result.response.status, 502, result.text);
   assert.equal(result.json?.error?.message?.includes('token-test'), false, result.text);
   assert.equal(result.json?.error?.message?.includes('appid-test'), false, result.text);
-  assert.match(result.json.error.message, /\[redacted\]/);
+  // 公开网关统一错误体不带 detail，因此也不再出现脱敏占位符。
+  assert.equal(result.json?.error?.detail, undefined);
   assert.equal(result.text.includes('token-test'), false);
   assert.equal(result.text.includes('appid-test'), false);
 });

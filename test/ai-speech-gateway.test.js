@@ -131,11 +131,11 @@ function ttsResource(typeConfig = {}) {
     modelType: 'tts',
     model: 'qwen3-tts-flash',
     endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-    typeConfig,
+    typeConfig: { provider: 'openai', ...typeConfig },
   });
 }
 
-test('TTS：二进制字节、content-type 与 content-length 原样返回', async () => {
+test('TTS：成功只返回二进制音频，统一 content-type 与 content-length', async () => {
   const resource = ttsResource();
   const agg = aggregate([resource]);
   const audio = Buffer.alloc(1024);
@@ -161,12 +161,13 @@ test('TTS：二进制字节、content-type 与 content-length 原样返回', asy
   assert.equal(res.status, 200);
   assert.equal(res.headers['content-type'], 'audio/mpeg');
   assert.equal(res.headers['content-length'], '1024');
+  assert.equal(res.headers.location, undefined, '不得返回 302/Location');
   assert.deepEqual(Buffer.concat(res.chunks), audio);
   assert.equal(usage[0].detail.units.characters, 6);
   assert.equal(usage[0].record, true);
 });
 
-test('TTS：上游 4xx JSON 按 JSON 错误处理，不写音频响应', async () => {
+test('TTS：上游 4xx 保持状态码但响应体统一为网关 OpenAI JSON，不写音频响应', async () => {
   const resource = ttsResource();
   const agg = aggregate([resource]);
   stubFetch(() =>
@@ -180,13 +181,15 @@ test('TTS：上游 4xx JSON 按 JSON 错误处理，不写音频响应', async (
     handleAudioSpeechRequest({
       res,
       aggregate: agg,
-      body: { model: 'qwen3-tts-flash', input: 'hi' },
+      body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'alloy' },
       clientHeaders: {},
     }),
     (err) => {
-      assert.ok(err instanceof AiUpstreamError);
+      assert.ok(err instanceof AiUpstreamError, `${err.constructor.name}: ${err.message}`);
       assert.equal(err.status, 400);
-      assert.ok(!err.detail.includes('speech-upstream-key'));
+      // 不透传上游原文/主机/Key，也不把 detail 交给客户端。
+      assert.ok(!String(err.detail || '').includes('speech-upstream-key'));
+      assert.equal(err.extra?.error, undefined, '普通上游 4xx 不额外透传错误体');
       return true;
     }
   );
@@ -194,51 +197,34 @@ test('TTS：上游 4xx JSON 按 JSON 错误处理，不写音频响应', async (
   assert.equal(res.chunks.length, 0);
 });
 
-test('TTS strictVoices：默认放行列表外音色，开启后 400 且上游 0 次', async () => {
-  const permissive = ttsResource();
-  const calls = stubFetch(() =>
-    new Response(Buffer.from('mp3'), {
-      status: 200,
-      headers: { 'content-type': 'audio/mpeg' },
-    })
-  );
-  await handleAudioSpeechRequest({
-    res: fakeRes(),
-    aggregate: aggregate([permissive]),
-    body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'custom-voice' },
-    clientHeaders: {},
+test('TTS：缺少 provider 的旧资源 502 + tts_resource_needs_resave，上游 0 次、0 计费', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-flash',
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { defaultVoice: 'serena' },
   });
-  assert.equal(calls.length, 1);
-  assert.equal(JSON.parse(calls[0].init.body).voice, 'custom-voice');
-
-  const strict = ttsResource({ voices: ['serena'], strictVoices: true });
-  const strictCalls = stubFetch(() => {
-    throw new Error('不应触达上游');
+  const calls = stubFetch(() => {
+    throw new Error('迁移未完成不应触达上游');
   });
+  const usage = [];
   await assert.rejects(
     handleAudioSpeechRequest({
       res: fakeRes(),
-      aggregate: aggregate([strict]),
-      body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'custom-voice' },
+      aggregate: aggregate([resource]),
+      body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'serena' },
       clientHeaders: {},
+      onUsage: (value) => usage.push(value),
     }),
-    (err) => err instanceof HttpError && err.status === 400 && /不在该模型的预设音色/.test(err.message)
+    (err) => {
+      assert.ok(err instanceof HttpError);
+      assert.equal(err.status, 502);
+      assert.equal(err.extra?.error?.code, 'tts_resource_needs_resave');
+      return true;
+    }
   );
-  assert.equal(strictCalls.length, 0);
-
-  const validCalls = stubFetch(() =>
-    new Response(Buffer.from('mp3'), {
-      status: 200,
-      headers: { 'content-type': 'audio/mpeg' },
-    })
-  );
-  await handleAudioSpeechRequest({
-    res: fakeRes(),
-    aggregate: aggregate([strict]),
-    body: { model: 'qwen3-tts-flash', input: 'hi', voice: 'serena' },
-    clientHeaders: {},
-  });
-  assert.equal(validCalls.length, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(usage.length, 0);
 });
 
 function buildMultipartAudio({ model, wav, boundary, extraFields = {} }) {

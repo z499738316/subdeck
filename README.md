@@ -14,21 +14,23 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 ### 1.34.0（2026-11-09）
 
-本版本把 TTS 资源升级为 **按 New API 模式组织的多 provider 适配层**：一个 TTS 资源在 `typeConfig.provider` 中选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`，客户端仍使用 OpenAI 兼容的 `POST /cc/<slug>/v1/audio/speech`。**不新增数据库列、不改公开链接、不新增运行时依赖**；无 `provider` 或 `provider=openai` 的旧 TTS 资源保持原样透传。
+本版本把 TTS 资源升级为 **按 New API 模式组织的多 provider 适配层**：一个 TTS 资源在 `typeConfig.provider` 中选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`，客户端仍使用 OpenAI 兼容的 `POST /cc/<slug>/v1/audio/speech`。**不新增数据库列、不改公开链接、不新增运行时依赖**。1.34.0 起五 provider 全部走同一条适配链路，不再保留旧 OpenAI 透传、4096 上限、302 音频 URL、旧字段读取或 `volc-tts` 归一分支。
 
-- **统一端点**：TTS 端点类型始终为 `audio-speech`，路径随 provider 固定；客户端入口不变。旧 `volc-tts` 端点类型只做读取兼容，读取时归一为 `audio-speech` + `provider=volcengine-v3`。
+- **统一端点**：TTS 端点类型始终为 `audio-speech`；provider 决定上游路径，客户端入口不变。旧 `volc-tts` 端点类型已停用：保存返回字段级错误，未迁移资源读取时标记「需重新保存」，公开请求返回 502 `tts_resource_needs_resave`，不再归一为 v3。
 - **provider 映射**：
-  - `openai`：`POST {baseUrl}/v1/audio/speech`，`Authorization: Bearer`，请求体原样透传。
-  - `azure`：`POST {baseUrl}/openai/deployments/{model}/audio/speech?api-version=...`，`api-key` 头（不发 `Authorization`），请求体去掉 `model`。
-  - `volcengine-v1`：`POST /api/v1/tts`，Key 为 `appid|access_token`，发送 `Authorization: Bearer;{access_token}`；`input`→`req_params.text`、`voice`→`req_params.speaker`、`response_format`→`audio_params.format`，`speed`→`speech_rate`。未知格式回落到 `mp3`，`aac`/`flac` 映射为 `mp3`，`opus` 映射为 `ogg_opus`。
-  - `volcengine-v3`：`POST /api/v3/tts/unidirectional`。`new-console` 发送 `X-Api-Key`（组合 Key 取第二段）；`legacy` 发送 `X-Api-App-Id` + `X-Api-Access-Key`。另发 `X-Api-Resource-Id`（默认 `seed-tts-2.0`）与每次尝试新生成的 `X-Api-Request-Id`。NDJSON 逐行 base64 解码并按序拼成完整音频，出现结束码 `20000000` 且音频非空才返回。
-  - `minimax`：`POST /v1/t2a_v2`，`Authorization: Bearer`，`voice`/`defaultVoice`→`voice_setting.voice_id`，格式/采样率→`audio_setting.format` / `sample_rate`；响应 `data.audio` 为 hex 时解码为二进制，为 http(s) URL 时返回 `302`（唯一的非二进制例外）。
+  - `openai`：`POST {baseUrl}/v1/audio/speech`，`Authorization: Bearer`；请求体保留客户端字段并补齐 `model`、`voice`、`response_format`。响应必须为音频字节，200 JSON 不再透传。
+  - `azure`：`POST {baseUrl}/openai/deployments/{model}/audio/speech?api-version=...`，`api-key` 头（不发 `Authorization`），请求体去掉 `model`；响应同样只接受音频字节。
+  - `volcengine-v1`：`POST /api/v1/tts`，Key 为 `appid|access_token`，发送 `Authorization: Bearer;{access_token}`；请求体为 `app` / `user` / `audio{voice_type,encoding,rate}` / `request{text,operation,reqid}`，`opus` 映射 `ogg_opus`，`aac`/`flac` 上游回落 `mp3`。
+  - `volcengine-v3`：`POST /api/v3/tts/unidirectional`。`new-console` 只接受单个 Key 并发送 `X-Api-Key`（两段 Key 会 502 配置错误，必须显式切 `legacy`）；`legacy` 发送 `X-Api-App-Id` + `X-Api-Access-Key`。另发 `X-Api-Resource-Id`（默认 `seed-tts-2.0`）与每次请求新生成的 `X-Api-Request-Id`。NDJSON 逐行 base64 解码并按序拼成完整音频，出现结束码 `20000000` 且音频非空才成功。
+  - `minimax`：`POST /v1/t2a_v2`，`Authorization: Bearer`，`voice`/`defaultVoice`→`voice_setting.voice_id`，格式/采样率→`audio_setting.format` / `sample_rate`；响应 `data.audio` 只接受 hex 并解码为二进制，返回 http(s) URL 时统一 502（不再 302），且 0 计费。
 - **格式矩阵**：openai 支持 `mp3/opus/aac/flac/wav/pcm`；azure 同 openai；火山 v1 支持 `mp3/opus/wav/pcm/aac/flac`（未知回落 mp3）；火山 v3 接受 `mp3/pcm/opus`（`opus` 上游转 `ogg_opus`，`wav/flac/aac` 返回 400）；MiniMax 支持 `mp3/pcm/flac/wav`（`opus/aac` 返回 400）。
 - **音色与资源字段**：请求 `voice` 优先，空白时回退 `typeConfig.defaultVoice`；不拉取音色列表、未知音色透传。v3 默认音色为小何 2.0 `zh_female_xiaohe_uranus_bigtts`；2.0 资源下六个 OpenAI 别名回落到默认音色，默认音色明显属于 1.0 时返回 502 且 0 次上游。`sampleRate` 默认 24000，`resourceId` / `authMode` / `protocol` / `cluster` / `apiVersion` 放在高级参数。
-- **限额与错误**：新 provider（azure/volcengine-v1/volcengine-v3/minimax）输入最多 300 个 Unicode 码点；旧 OpenAI 兼容资源（无 `provider` 或 `provider=openai`）不施加 300，301–4096 码点原样转发，超过 4096 返回 400。空/纯空白输入统一 400，均不触达上游。上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；不返回半截音频。未知 provider、provider 专属字段错误、上游 401/403/404/405/415 均显式 4xx/502，不静默降级。错误响应不包含 Key、`Authorization` 或上游完整地址。
-- **计费**：五 provider 均按输入 Unicode 码点计入 `characters`；MiniMax 优先使用 `extra_info.usage_characters`（异常放大按 300 夹取）。azure/volcengine-v1/volcengine-v3/minimax 仅在完整音频成功产出后计费，失败、超时、空音频、解析失败、客户端提前断开均不计费；旧 OpenAI 兼容资源保留 1.33.1 的计费时点（上游成功响应后、流式写出前），客户端中途断开可能已返回 200/首块并已计费，属兼容例外。预算硬限额仍返回 429。
+- **限额与错误**：所有 provider 统一最多 300 个 Unicode 码点；空/纯空白或 301 码点以上返回 400，且 0 次上游调用。上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；任何失败都不返回半截音频。失败响应统一为网关 OpenAI 风格 JSON；openai/azure 的 4xx 保留状态码但响应体由网关生成，适配型 provider 的 401/403/404/405/415 映射 502、413/422 映射 400。错误响应不包含 Key、`Authorization`、上游原文或完整地址。
+- **计费**：五 provider 均按 `characters` 计费，且只在完整音频成功产出后计费一次；openai/azure 也必须完整缓冲后才计费。失败、超时、空音频、解析失败、配置错误、迁移未完成、客户端提前断开均 0 计费。MiniMax 优先使用 `extra_info.usage_characters`（异常放大按 300 夹取）。预算硬限额仍返回 429。
+- **启动迁移**：进程启动时对旧 TTS 资源做一次性、幂等迁移：缺失 `provider` 回填 `openai`；`voices[0]` 非空时写入 `defaultVoice`；删除 `voices/formats/sampleRates/strictVoices/speaker`。迁移只改 `typeConfig`，不新增列；写前用 `VACUUM INTO` 备份 `subdeck.db` 并复制 `secret.key`，备份或完整性校验失败则零写入中止。缺少 Key/地址、`provider` 非法、类型配置损坏、旧 `volc-tts` 端点或含 `speaker` 的资源保留原值并计入 failed，编辑页提示「需重新保存」，公开请求 502 `tts_resource_needs_resave`；非 TTS 资源不受影响。
 - **连接测试**：TTS 使用短文本「你好」和资源默认参数（未保存的表单值也会使用），成功结果显示 HTTP 状态、耗时与音频字节数，不播放、不保存音频。
-- **UI**：新建与编辑 TTS 资源显示 provider 五选一、动态字段、默认值与高级折叠；切换 provider 保留手填值，仅替换自动默认值；Key 输入框不回显已保存值且隐藏小眼睛；旧 OpenAI 的 `voices/formats/sampleRates/strictVoices` 只在 `openai` 下显示并保留。
+- **UI**：新建与编辑 TTS 资源显示 provider 五选一、动态字段、默认值与高级折叠；切换 provider 保留手填值，仅替换自动默认值；Key 输入框不回显已保存值且隐藏小眼睛。旧 OpenAI 专用控件（`voices/formats/sampleRates/strictVoices/speaker`、兼容开关）已删除；需重存资源显示固定原因列表与徽标，原值仍可编辑。
+- **不兼容变更（旧 → 新）**：无 provider 的旧资源不再按 OpenAI 透传，而是迁移回填 `openai`；OpenAI 301–4096 码点不再放行，统一 300；openai 的 200 JSON 不再透传，非音频一律 502；MiniMax 音频 URL 不再 302，改为 502；客户端断开不再先计费；`volc-tts` 端点不再读取归一；`speaker` 不再作为音色来源；`strictVoices` 与旧音色/格式列表不再读取。
 - **配置示例（不含真实 Key）**：
   ```bash
   curl https://<站点>/cc/<slug>/v1/audio/speech \
@@ -37,7 +39,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
     -d '{"model":"seed-tts-2.0","input":"你好","voice":"zh_female_xiaohe_uranus_bigtts","response_format":"mp3"}'
   ```
   火山 v3 资源侧填写接口地址 `https://openspeech.bytedance.com`、API Key、默认音色与高级参数；Key 只加密保存在数据库中，页面仅显示是否已配置。
-- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。回滚到 1.33.1 镜像即可：`typeConfig` 新键是增量数据，旧代码不读取；无数据库迁移。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
+- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。升级会执行一次幂等 TTS `typeConfig` 迁移；迁移前自动生成 `subdeck.db.bak-tts-*` 与对应 `secret.key` 备份。回滚到 1.33.1 镜像时，如需恢复旧字段应使用该备份；仅回滚镜像不保证旧 UI 能继续编辑已迁移资源。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
 
 ### 1.33.1（2026-11-09）
 

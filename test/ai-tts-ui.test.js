@@ -124,20 +124,20 @@ test('新建弹窗：各 provider 默认值/可见字段/高级折叠', () => {
   expectIncludes(appJs, '火山引擎必须填写 API Key，已关闭「不需要鉴权」');
 });
 
-test('编辑器：provider 切换、旧 OpenAI 字段保留、摘要与 Key 掩码', () => {
-  expectIncludes(appJs, "ttsProviderSelectHtml('ai-tts-provider', provider, { dataTc: true })");
+test('编辑器：provider 表单、迁移重存提示与 Key 掩码', () => {
+  expectIncludes(appJs, 'ttsProviderSelectHtml(');
+  expectIncludes(appJs, "'ai-tts-provider', draft.provider, { dataTc: true }");
   expectIncludes(appJs, 'id="ai-tts-provider-fields"');
   expectIncludes(appJs, "advancedId: 'ai-tts-advanced'");
-  expectIncludes(appJs, 'const renderLegacyOpenAiTtsFields = (draft) =>');
-  expectIncludes(appJs, 'id="ai-type-voices"');
-  expectIncludes(appJs, 'id="ai-type-sample-rates"');
-  expectIncludes(appJs, "provider === 'openai'");
-  expectIncludes(appJs, '旧 OpenAI 字段（voices/formats/sampleRates/strictVoices）已隐藏并保留');
-  expectIncludes(appJs, 'let ttsProviderExplicit = Boolean(');
-  expectIncludes(appJs, "if (key === 'provider' && !ttsProviderExplicit) return;");
-  expectIncludes(appJs, '<span>上游供应商</span>');
-  expectIncludes(appJs, 'AI_TTS_PROVIDER_UI[provider].short');
+  // 旧 OpenAI 专用字段与兼容开关已整体删除。
+  assert.equal(appJs.includes('renderLegacyOpenAiTtsFields'), false);
+  assert.equal(appJs.includes('ttsProviderExplicit'), false);
+  assert.equal(appJs.includes('ai-type-voices'), false);
+  assert.equal(appJs.includes('ai-type-sample-rates'), false);
+  expectIncludes(appJs, 'id="ai-tts-resave"');
+  expectIncludes(appJs, 'data-tts-resave-reason');
   expectIncludes(appJs, 'function aiTtsProviderBadgeHtml');
+  expectIncludes(appJs, 'data-tts-resave-badge');
   expectIncludes(appJs, 'tts-provider-badge');
   // TTS 隐藏 Key 小眼睛，避免页面回显已保存 Key。
   expectIncludes(appJs, 'TTS 资源隐藏小眼睛，避免通过“查看”把 Key 回显到页面。');
@@ -156,20 +156,22 @@ test('编辑器：字段校验、错误定位与高级折叠自动展开', () =>
   expectIncludes(appJs, '语音合成只允许「语音合成」端点');
 });
 
-test('聚合信息：provider 短名、默认音色与五 provider 说明', () => {
+test('聚合信息：provider 短名、默认音色与五 provider 统一说明', () => {
   expectIncludes(appJs, 'const ttsModel = models.find(');
   expectIncludes(appJs, 'ttsModel.ai?.typeConfig?.defaultVoice');
   expectIncludes(appJs, 'ttsModel.ai?.typeConfig?.format');
-  expectIncludes(appJs, 'AI_TTS_PROVIDER_UI[aiTtsProviderOf(ttsModel.ai)].short');
+  expectIncludes(appJs, "AI_TTS_PROVIDER_UI[provider].short");
   expectIncludes(appJs, '当前 TTS：');
-  expectIncludes(appJs, '新 provider 最多 300 个 Unicode 码点');
-  expectIncludes(appJs, '旧 OpenAI 兼容资源最多 4096');
+  expectIncludes(appJs, '最多 300 个 Unicode 码点（所有 provider）');
+  expectIncludes(appJs, 'MiniMax 返回音频 URL 时返回 502，不返回 302');
   expectIncludes(appJs, '超时 120s；音频 32MB / 原始响应 48MB / 单行 8MB');
-  expectIncludes(appJs, 'MiniMax 可能返回 302 音频 URL（唯一非二进制例外）');
   expectIncludes(appJs, '计费按 <code>characters</code>');
-  expectIncludes(appJs, 'azure 与新 provider 在完整音频成功后计费');
-  expectIncludes(appJs, '旧 OpenAI 兼容资源保持 1.33.1');
-  expectIncludes(appJs, 'v3(2.0) 的别名回落到默认音色（小何 2.0）');
+  expectIncludes(appJs, '完整音频成功产出后计费一次');
+  expectIncludes(appJs, '包含需重新保存的 TTS 模型');
+  // 旧的 4096 / 302 / 兼容例外文案必须彻底消失。
+  assert.equal(appJs.includes('最多 4096'), false);
+  assert.equal(appJs.includes('旧 OpenAI 兼容资源保持 1.33.1'), false);
+  assert.equal(appJs.includes('唯一非二进制例外'), false);
 });
 
 test('CSS：provider 表单样式、响应式与深浅主题变量', () => {

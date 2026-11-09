@@ -62,6 +62,103 @@ export const AI_MODEL_TYPES = [
 ];
 
 /*
+ * TTS 上游供应商（1.34.0）。provider 是 TTS 资源的唯一事实来源，定义在协议层，
+ * 供网关适配、保存校验、启动迁移和只读迁移态字段共同使用，避免多处枚举漂移。
+ */
+export const AI_TTS_PROVIDERS = [
+  'openai',
+  'azure',
+  'volcengine-v1',
+  'volcengine-v3',
+  'minimax',
+];
+const AI_TTS_PROVIDER_SET = new Set(AI_TTS_PROVIDERS);
+
+/** TTS 资源“需重新保存”的固定原因码与文案（只读响应、不落库）。 */
+export const AI_TTS_RESAVE_REASON_TEXT = {
+  missing_provider: '缺少上游供应商（provider）',
+  invalid_provider: '上游供应商不是受支持的五种之一',
+  missing_base_url: '缺少接口地址',
+  missing_key: '需要鉴权但未保存 API Key',
+  invalid_type_config: '类型配置不是有效 JSON 对象',
+  missing_audio_speech_endpoint: '缺少 audio-speech 端点',
+  legacy_single_provider: '含未发布的单厂商 volc-tts/speaker 结构',
+};
+export const AI_TTS_RESAVE_MESSAGE = '该 TTS 资源需要重新保存配置';
+
+/**
+ * 计算 TTS 资源的迁移/重存状态。只读取入参，不写库。
+ * rawTypeConfig / rawEndpoints 用于识别启动迁移未清理的旧单厂商结构；
+ * 运行时校验省略这两个参数，仍能通过 provider/baseUrl/Key/端点判断。
+ */
+export function ttsResaveReasons(ai, { rawTypeConfig = null, rawEndpoints = null } = {}) {
+  const reasons = [];
+  const typeConfig = ai?.typeConfig;
+  const validTypeConfig =
+    Boolean(typeConfig) && typeof typeConfig === 'object' && !Array.isArray(typeConfig);
+  let rawInvalidConfig = false;
+  if (typeof rawTypeConfig === 'string' && rawTypeConfig.trim()) {
+    try {
+      const parsedRaw = JSON.parse(rawTypeConfig);
+      rawInvalidConfig =
+        !parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw);
+    } catch {
+      rawInvalidConfig = true;
+    }
+  }
+  if (!validTypeConfig || rawInvalidConfig) reasons.push('invalid_type_config');
+  const config = validTypeConfig ? typeConfig : {};
+  const provider = typeof config.provider === 'string'
+    ? config.provider.trim().toLowerCase()
+    : '';
+  if (!provider) reasons.push('missing_provider');
+  else if (!AI_TTS_PROVIDER_SET.has(provider)) reasons.push('invalid_provider');
+  if (!String(ai?.baseUrl ?? '').trim()) reasons.push('missing_base_url');
+  if (normalizeAiAuthMode(ai?.auth) !== 'none' && !ai?.hasKey) {
+    reasons.push('missing_key');
+  }
+  const endpoints = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
+  if (!endpoints.some((endpoint) => aiEndpointSemantic(endpoint) === 'audio-speech')) {
+    reasons.push('missing_audio_speech_endpoint');
+  }
+  const speaker = typeof config.speaker === 'string' ? config.speaker.trim() : '';
+  let legacyRawConfig = false;
+  if (typeof rawTypeConfig === 'string' && rawTypeConfig.trim()) {
+    try {
+      const parsed = JSON.parse(rawTypeConfig);
+      legacyRawConfig =
+        Boolean(parsed) &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        typeof parsed.speaker === 'string' &&
+        Boolean(parsed.speaker.trim());
+    } catch {
+      /* JSON 损坏已由 invalid_type_config 覆盖 */
+    }
+  }
+  // 只把未发布的 volc-tts 端点类型视为旧单厂商结构；audio-speech +
+  // /api/v3/tts/unidirectional 是新版 v3 资源的正常路径，不能误判。
+  let legacyEndpoint = false;
+  if (typeof rawEndpoints === 'string' && rawEndpoints.trim()) {
+    try {
+      const parsed = JSON.parse(rawEndpoints);
+      if (Array.isArray(parsed)) {
+        legacyEndpoint = parsed.some(
+          (item) =>
+            String(item?.type || '').trim().toLowerCase() === 'volc-tts'
+        );
+      }
+    } catch {
+      legacyEndpoint = /volc-tts/i.test(rawEndpoints);
+    }
+  }
+  if (speaker || legacyRawConfig || legacyEndpoint) {
+    reasons.push('legacy_single_provider');
+  }
+  return [...new Set(reasons)];
+}
+
+/*
  * 能力标签：输入模态、输出模态、通用能力三组。旧资源 capabilities 为空，
  * 表示“未声明”，不推断、不影响路由。
  */
@@ -628,8 +725,10 @@ export function normalizeAiEndpointType(value) {
   }
   const lower = type.toLowerCase();
   // 1.34.0 起 TTS 端点统一为 audio-speech，供应商由 typeConfig.provider 决定。
-  // 工作区未发布过的 volc-tts 端点读取时归一，避免旧单厂商结构继续扩散。
-  if (lower === 'volc-tts') return { value: 'audio-speech' };
+  // 旧 volc-tts 端点属于未发布的单厂商结构，不做读取归一，直接拒绝。
+  if (lower === 'volc-tts') {
+    return { error: '端点类型 volc-tts 已停用；TTS 统一使用 audio-speech，并由 typeConfig.provider 选择供应商' };
+  }
   return { value: AI_ENDPOINT_TYPES.includes(lower) ? lower : type };
 }
 
@@ -648,14 +747,14 @@ export function aiEndpointSemantic(endpoint) {
   const path = rawPath
     ? `/${rawPath.replace(/^\/+/, '').replace(/\/+$/, '')}`.toLowerCase()
     : '';
+  // 旧单厂商端点不做语义归一：否则 type 里的 “tts” 会被关键词兜底成
+  // audio-speech，绕过“保存拒绝 + 重存提示”的契约。
+  if (type.toLowerCase() === 'volc-tts') return null;
   if (path.endsWith('/responses/compact')) return 'openai-response-compact';
   if (path.endsWith('/responses')) return 'openai-response';
   if (path.endsWith('/chat/completions')) return 'openai';
   if (path.endsWith('/messages/count_tokens')) return 'anthropic';
   if (path.endsWith('/messages')) return 'anthropic';
-  // 旧单厂商 volc-tts 端点仅做只读兼容：对外语义仍是 audio-speech，
-  // provider=volcengine-v3 由 typeConfig 单独解析。
-  if (path.endsWith('/api/v3/tts/unidirectional')) return 'audio-speech';
   if (path.endsWith('/audio/speech')) return 'audio-speech';
   // 只支持 transcriptions；/audio/translations 不在 Subdeck 的网关契约内。
   if (path.endsWith('/audio/transcriptions')) return 'audio-transcription';

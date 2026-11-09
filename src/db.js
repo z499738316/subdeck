@@ -6,6 +6,7 @@ import {
   aiDefaultBillingUnit,
   aiDefaultBillingUnitSize,
   aiEndpointInfo,
+  aiEndpointSemantic,
   buildAiEndpointUrl,
   defaultAiEndpoints,
   inferAiModelType,
@@ -13,6 +14,9 @@ import {
   normalizeAiBillingUnit,
   normalizeAiEndpointType,
   normalizeAiModelType,
+  AI_TTS_PROVIDERS,
+  AI_TTS_RESAVE_MESSAGE,
+  ttsResaveReasons,
 } from './ai-protocol.js';
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
@@ -944,7 +948,7 @@ db.exec(
 export function migrateAiEndpoints() {
   const rows = db
     .prepare(
-      `SELECT id, ai_protocol, ai_endpoints, ai_base_url
+      `SELECT id, ai_protocol, ai_endpoints, ai_base_url, ai_model_type
          FROM resources WHERE kind = 'ai_model'`
     )
     .all();
@@ -954,6 +958,13 @@ export function migrateAiEndpoints() {
   let migrated = 0;
 
   for (const row of rows) {
+    const isTts = String(row.ai_model_type || '').trim() === 'tts';
+    const rawEndpointsText = String(row.ai_endpoints || '');
+    // TTS 由 migrateTtsResources 负责；未发布的单厂商 volc-tts/speaker 结构
+    // 不能在这里被改写成默认对话端点，否则会丢失“需重新保存”的证据。
+    if (isTts && (rawEndpointsText === '' || /volc-tts/i.test(rawEndpointsText))) {
+      continue;
+    }
     let endpoints = [];
     let derived = false;
     if (row.ai_endpoints) {
@@ -985,6 +996,8 @@ export function migrateAiEndpoints() {
       }
     }
     if (!endpoints.length) {
+      // TTS 端点缺失属于不可迁移结构，保留原值交给 migrateTtsResources 标记。
+      if (isTts) continue;
       endpoints = defaultAiEndpoints(row.ai_protocol || 'anthropic');
       derived = true;
     }
@@ -1059,6 +1072,240 @@ export function migrateAiModelTypes() {
 }
 
 migrateAiModelTypes();
+
+/* ------------------------------------------------------------------ */
+/* 1.34.0 TTS 资源一次性迁移（01-requirements §4）                     */
+/* ------------------------------------------------------------------ */
+
+const TTS_MIGRATION_PROVIDERS = new Set(AI_TTS_PROVIDERS);
+const TTS_MIGRATION_LEGACY_KEYS = [
+  'voices',
+  'formats',
+  'sampleRates',
+  'strictVoices',
+  'speaker',
+];
+
+/** 解析 TTS typeConfig 原文；返回是否可迁移的 JSON 对象。 */
+function parseTtsTypeConfigRaw(value) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return { ok: true, value: {} };
+  }
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, value: {} };
+    }
+    return { ok: true, value: parsed };
+  } catch {
+    return { ok: false, value: {} };
+  }
+}
+
+/** 原始 ai_endpoints：判断 audio-speech 端点与未发布的 volc-tts 结构。 */
+function ttsRawEndpointState(value) {
+  if (!value) return { hasAudioSpeech: false, legacy: false };
+  const text = String(value);
+  const legacyByText = /volc-tts/i.test(text);
+  let list;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return { hasAudioSpeech: false, legacy: legacyByText };
+  }
+  if (!Array.isArray(list)) return { hasAudioSpeech: false, legacy: legacyByText };
+  let hasAudioSpeech = false;
+  let legacy = false;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const type = String(item.type || '').trim();
+    const endpointPath = String(item.path || '').trim();
+    if (!type || !endpointPath) continue;
+    // 未发布的单厂商结构只认 volc-tts 端点类型；audio-speech +
+    // /api/v3/tts/unidirectional 是 1.34.0 的正式 v3 端点。
+    if (type.toLowerCase() === 'volc-tts') {
+      legacy = true;
+      continue;
+    }
+    const normalized = normalizeAiEndpointType(type);
+    if (normalized.error) continue;
+    if (
+      aiEndpointSemantic({ type: normalized.value, path: endpointPath }) ===
+      'audio-speech'
+    ) {
+      hasAudioSpeech = true;
+    }
+  }
+  return { hasAudioSpeech, legacy };
+}
+
+/**
+ * 迁移前备份 subdeck.db（VACUUM INTO 生成一致快照）与 secret.key。
+ * 备份失败返回 null，调用方必须零写入中止迁移。
+ */
+function backupBeforeTtsMigration() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = path.join(DATA_DIR, `subdeck.db.bak-tts-${stamp}`);
+  let secretBackup = '';
+  try {
+    db.exec('PRAGMA wal_checkpoint(FULL)');
+    db.prepare('VACUUM INTO ?').run(backupPath);
+    const copy = new DatabaseSync(backupPath);
+    let integrity = '';
+    try {
+      const row = copy.prepare('PRAGMA integrity_check').get();
+      integrity = String(row?.integrity_check ?? Object.values(row || {})[0] ?? '');
+    } finally {
+      copy.close();
+    }
+    if (integrity.toLowerCase() !== 'ok') {
+      throw new Error('备份完整性校验未通过');
+    }
+    fs.chmodSync(backupPath, 0o600);
+    const secretPath = path.join(DATA_DIR, 'secret.key');
+    if (fs.existsSync(secretPath)) {
+      secretBackup = `${backupPath}.secret.key`;
+      fs.copyFileSync(secretPath, secretBackup);
+      fs.chmodSync(secretBackup, 0o600);
+    }
+    return { backupPath, secretBackup };
+  } catch (error) {
+    try {
+      fs.rmSync(backupPath, { force: true });
+      if (secretBackup) fs.rmSync(secretBackup, { force: true });
+    } catch {
+      /* 清理失败不影响中止结论 */
+    }
+    console.error(
+      '[db] TTS 迁移前备份失败，已中止迁移（未写入任何数据）：',
+      error?.message || error
+    );
+    return null;
+  }
+}
+
+/**
+ * 旧 TTS 资源一次性迁移：provider 回填 openai、voices[0]→defaultVoice、
+ * 删除 voices/formats/sampleRates/strictVoices/speaker。幂等、非破坏性，
+ * 只改 ai_type_config；不可迁移资源保留原值并计入 failed（请求时 502）。
+ */
+export function migrateTtsResources() {
+  const counts = { total: 0, migrated: 0, skipped: 0, failed: 0 };
+  let rows;
+  try {
+    rows = db
+      .prepare(
+        `SELECT id, ai_model_type, ai_endpoints, ai_type_config, ai_base_url, ai_key, ai_auth
+           FROM resources WHERE kind = 'ai_model' AND ai_model_type = 'tts'`
+      )
+      .all();
+  } catch (error) {
+    console.warn('[db] TTS 资源迁移跳过：', error?.message || error);
+    return counts;
+  }
+  counts.total = rows.length;
+  const updates = [];
+
+  for (const row of rows) {
+    const parsed = parseTtsTypeConfigRaw(row.ai_type_config);
+    if (!parsed.ok) {
+      counts.failed += 1;
+      continue;
+    }
+    const config = parsed.value;
+    const provider = typeof config.provider === 'string'
+      ? config.provider.trim().toLowerCase()
+      : '';
+    if (provider && !TTS_MIGRATION_PROVIDERS.has(provider)) {
+      counts.failed += 1;
+      continue;
+    }
+    if (!String(row.ai_base_url || '').trim()) {
+      counts.failed += 1;
+      continue;
+    }
+    if (normalizeAiAuthMode(row.ai_auth) !== 'none' && !row.ai_key) {
+      counts.failed += 1;
+      continue;
+    }
+    const endpoints = ttsRawEndpointState(row.ai_endpoints);
+    if (!endpoints.hasAudioSpeech || endpoints.legacy) {
+      counts.failed += 1;
+      continue;
+    }
+    const legacySpeaker = typeof config.speaker === 'string'
+      ? config.speaker.trim()
+      : '';
+    if (legacySpeaker) {
+      counts.failed += 1;
+      continue;
+    }
+
+    const next = { ...config };
+    if (!provider) next.provider = 'openai';
+    if (
+      !String(next.defaultVoice ?? '').trim() &&
+      Array.isArray(config.voices)
+    ) {
+      const first = config.voices.find(
+        (item) => typeof item === 'string' && item.trim()
+      );
+      if (first) next.defaultVoice = first.trim();
+    }
+    for (const key of TTS_MIGRATION_LEGACY_KEYS) delete next[key];
+
+    // 幂等：结构未变化时计入 skipped，不产生任何写入/备份。
+    if (JSON.stringify(config) === JSON.stringify(next)) {
+      counts.skipped += 1;
+      continue;
+    }
+    updates.push({ id: row.id, value: next });
+  }
+
+  if (!updates.length) {
+    if (counts.failed) {
+      console.warn(
+        `[db] TTS 资源迁移：migrated 0，skipped ${counts.skipped}，failed ${counts.failed}`
+      );
+    }
+    return counts;
+  }
+
+  const backup = backupBeforeTtsMigration();
+  if (!backup) {
+    counts.failed += updates.length;
+    counts.aborted = true;
+    return counts;
+  }
+
+  const update = db.prepare(
+    'UPDATE resources SET ai_type_config = ? WHERE id = ?'
+  );
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    for (const item of updates) {
+      update.run(JSON.stringify(item.value), item.id);
+    }
+    db.exec('COMMIT');
+    counts.migrated = updates.length;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务已回滚 */
+    }
+    console.error('[db] TTS 资源迁移写入失败，已回滚：', error?.message || error);
+    counts.failed += updates.length;
+    counts.aborted = true;
+    return counts;
+  }
+  console.info(
+    `[db] TTS 资源迁移：migrated ${counts.migrated}，skipped ${counts.skipped}，failed ${counts.failed}`
+  );
+  return counts;
+}
+
+migrateTtsResources();
 
 /*
  * 1.7.x 把影视仓聚合保存成 resources.kind='tvbox_aggregate'。
@@ -1454,6 +1701,20 @@ export function rowToResource(row) {
         };
       })()
     : null;
+  /*
+   * 1.34.0：TTS 资源迁移状态只读计算——不可迁移（缺 provider/地址/Key、
+   * 结构非法、未发布的 volc-tts/speaker、无 audio-speech 端点）时前端据此
+   * 显示“需要重新保存”，公开请求返回 502 tts_resource_needs_resave。
+   */
+  if (ai && ai.modelType === 'tts') {
+    const reasons = ttsResaveReasons(ai, {
+      rawTypeConfig: row.ai_type_config,
+      rawEndpoints: row.ai_endpoints,
+    });
+    ai.ttsResave = reasons.length
+      ? { needed: true, reasons, message: AI_TTS_RESAVE_MESSAGE }
+      : { needed: false, reasons: [], message: '' };
+  }
   /* W2-D4：TVBox 资源的 EPG / 台标模板；其他类型不返回该字段。 */
   const tvbox = row.kind === 'tvbox_json'
     ? {

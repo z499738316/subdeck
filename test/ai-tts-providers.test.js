@@ -18,10 +18,9 @@ const {
   TTS_MAX_AUDIO_BYTES,
   TTS_MAX_INPUT_CODEPOINTS,
   TTS_MAX_LINE_BYTES,
-  TTS_MAX_OPENAI_INPUT_CODEPOINTS,
   TTS_MAX_RESPONSE_BYTES,
   TTS_PROVIDERS,
-  collectTtsAzureResponse,
+  collectTtsProviderResponse,
   collectVolcTtsAudio,
   handleAudioSpeechRequest,
   resetAiGatewayState,
@@ -112,7 +111,11 @@ function providerResource(provider, typeConfig = {}, options = {}) {
       ? typeConfig
       : { provider, ...typeConfig },
     key: options.key === undefined
-      ? (provider === 'volcengine-v1' || provider === 'volcengine-v3' ? VOLC_KEY : UPSTREAM_KEY)
+      ? (provider === 'volcengine-v1'
+        ? VOLC_KEY
+        : provider === 'volcengine-v3'
+          ? 'token-test'
+          : UPSTREAM_KEY)
       : options.key,
     auth: options.auth || 'auto',
   });
@@ -252,9 +255,9 @@ function usageOf(values) {
   return values[0];
 }
 
-test('openai provider：旧资源无 provider 时请求体原样透传、二进制响应与码点计费', async () => {
+test('openai provider：请求体字段透传、二进制响应与码点计费', async () => {
   const resource = addResource({
-    legacyOpenAi: true,
+    typeConfig: { provider: 'openai' },
     endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
   });
   const agg = aggregate([resource]);
@@ -552,7 +555,7 @@ test('volcengine-v3 new-console：X-Api-Key、请求体纯净与 NDJSON 字节�
 });
 
 test('volcengine-v3：legacy 双头、组合 Key 取第二段、opus 映射与请求体无 OpenAI 字段', async () => {
-  const legacy = providerResource('volcengine-v3', { authMode: 'legacy' });
+  const legacy = providerResource('volcengine-v3', { authMode: 'legacy' }, { key: VOLC_KEY });
   let calls = stubFetch(() => ndjson([ndjsonLine(AUDIO), V3_END]));
   const res = await speechRequest({
     agg: aggregate([legacy]),
@@ -567,12 +570,30 @@ test('volcengine-v3：legacy 双头、组合 Key 取第二段、opus 映射与�
   assert.equal(res.headers['content-type'], 'audio/ogg');
   assert.ok(!('model' in jsonBody(calls[0].init).req_params));
 
-  const composite = providerResource('volcengine-v3', {}, { key: 'appid-test|token-test' });
+  // 新版控制台只接受单个 X-Api-Key：两段 Key 必须显式切到 legacy，不能静默取第二段。
+  const composite = providerResource('volcengine-v3', {}, { key: VOLC_KEY });
+  const compositeCalls = stubFetch(() => {
+    throw new Error('两段 Key + new-console 不应触达上游');
+  });
+  await assert.rejects(
+    speechRequest({ agg: aggregate([composite]), body: { input: 'hi', voice: 'zh_male_other_bigtts' } }),
+    (err) => err instanceof AiUpstreamError && err.status === 502
+  );
+  assert.equal(compositeCalls.length, 0);
+
+  const compositeLegacy = providerResource(
+    'volcengine-v3',
+    { authMode: 'legacy' },
+    { key: VOLC_KEY }
+  );
   calls = stubFetch(() => ndjson([ndjsonLine(AUDIO), V3_END]));
-  await speechRequest({ agg: aggregate([composite]), body: { input: 'hi' } });
+  await speechRequest({
+    agg: aggregate([compositeLegacy]),
+    body: { input: 'hi', voice: 'zh_male_other_bigtts' },
+  });
   headers = calls[0].init.headers;
-  assert.equal(headers['x-api-key'], 'token-test');
-  assert.equal(headers.authorization, undefined);
+  assert.equal(headers['x-api-app-id'], 'appid-test');
+  assert.equal(headers['x-api-access-key'], 'token-test');
   assert.match(
     headers['x-api-request-id'],
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -671,13 +692,8 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
     );
   }
 
-  // openai 允许缺省 voice；azure/v1/v3/minimax 没有默认音色时 400。
-  assert.equal(
-    resolve({ provider: 'openai' }, { input: 'hi' }).voice,
-    ''
-  );
-  for (const provider of ['azure', 'volcengine-v1', 'volcengine-v3', 'minimax']) {
-    if (provider === 'volcengine-v3') continue;
+  // openai/azure/v1/minimax 必须显式给 voice 或 defaultVoice；v3 回退 2.0 默认音色。
+  for (const provider of ['openai', 'azure', 'volcengine-v1', 'minimax']) {
     assert.throws(
       () =>
         resolveTtsRequest(
@@ -688,6 +704,10 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
       provider
     );
   }
+  assert.equal(
+    resolve({ provider: 'volcengine-v3' }, { input: 'hi' }).voice,
+    TTS_DEFAULT_VOICE
+  );
 });
 
 test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', async () => {
@@ -774,30 +794,30 @@ test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', 
   assert.equal(missingCalls.length, 0);
 });
 
-test('minimax：URL 返回 302、base_resp 错误映射与非法 hex', async () => {
+test('minimax：URL 返回 502、base_resp 错误映射与非法 hex', async () => {
   const resource = providerResource('minimax', { defaultVoice: 'female-shaonv' });
   const audioUrl = 'https://cdn.example.com/audio/1.mp3?sig=abc';
   stubFetch(() => textResponse({ data: { audio: audioUrl } }));
   const usage = [];
-  const res = await speechRequest({
-    agg: aggregate([resource]),
-    body: { input: 'hi' },
-    onUsage: (value) => usage.push(value),
-  });
-  assert.equal(res.status, 302);
-  assert.equal(res.headers.location, audioUrl);
-  assert.equal(res.headers['content-length'], '0');
-  assert.equal(Buffer.concat(res.chunks).length, 0);
-  assert.equal(usageOf(usage).detail.units.characters, 2);
-
-  // http 地址允许，带 userinfo 的 302 地址拒绝（避免开放重定向被用于钓鱼）。
-  const plainHttp = 'http://cdn.example.com/audio/2.mp3';
-  stubFetch(() => textResponse({ data: { audio: plainHttp } }));
-  const httpRes = await speechRequest({ agg: aggregate([resource]), body: { input: 'hi' } });
-  assert.equal(httpRes.status, 302);
-  assert.equal(httpRes.headers.location, plainHttp);
+  const res = fakeRes();
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([resource]),
+      body: { input: 'hi' },
+      onUsage: (value) => usage.push(value),
+      res,
+    }),
+    (err) =>
+      err instanceof AiUpstreamError &&
+      err.status === 502 &&
+      /URL/.test(err.message)
+  );
+  assert.equal(res.status, 0, 'URL 响应不得写 302/200');
+  assert.equal(res.headers, null);
+  assert.equal(usage.length, 0, 'URL 响应不得计费');
 
   for (const badUrl of [
+    'http://cdn.example.com/audio/2.mp3',
     'https://user:secret@cdn.example.com/audio/3.mp3',
     'ftp://cdn.example.com/audio/4.mp3',
     'https://cdn.example.com/\nset-cookie: x=1',
@@ -921,7 +941,9 @@ test('AC-10/H-1：组合 Key 的 token、Bearer; 与 x-api-access-key 回显必�
   const resources = {
     'volcengine-v1': providerResource('volcengine-v1', { defaultVoice: 'zh_male_custom_bigtts' }),
     'volcengine-v3-new': providerResource('volcengine-v3'),
-    'volcengine-v3-legacy': providerResource('volcengine-v3', { authMode: 'legacy' }),
+    'volcengine-v3-legacy': providerResource('volcengine-v3', { authMode: 'legacy' }, {
+      key: VOLC_KEY,
+    }),
   };
 
   for (const [name, resource] of Object.entries(resources)) {
@@ -939,7 +961,8 @@ test('AC-10/H-1：组合 Key 的 token、Bearer; 与 x-api-access-key 回显必�
           assert.equal(err.status, 502, `${name} ${label}`);
           assert.equal(publicMessage.includes('token-test'), false, `${name} ${label}：响应仍含 token`);
           assert.equal(publicMessage.includes('appid-test'), false, `${name} ${label}：响应仍含 appid`);
-          assert.match(String(err.detail || ''), /\[redacted\]/, `${name} ${label}：未标记脱敏`);
+          // 公开网关不再回传 detail，上游错误原文只在管理端连接测试里脱敏展示。
+          assert.equal(err.detail, '', `${name} ${label}：公开响应不得带上游 detail`);
           return true;
         },
         `${name} ${label}`
@@ -963,7 +986,7 @@ test('连接测试：上游错误体回显组合 Key 的 token 时必须脱敏',
   ];
   const resources = [
     providerResource('volcengine-v1', { defaultVoice: 'zh_male_custom_bigtts' }),
-    providerResource('volcengine-v3', { authMode: 'legacy' }),
+    providerResource('volcengine-v3', { authMode: 'legacy' }, { key: VOLC_KEY }),
     providerResource('volcengine-v3'),
   ];
   for (const resource of resources) {
@@ -1049,51 +1072,32 @@ test('统一上限：300 码点、空输入、音频/原始/单行上限与超�
   assert.ok(Date.now() - started < 2000);
 });
 
-test('旧 OpenAI 上限：301–4096 原样转发，4097/空/空白 400 且 0 次上游', async () => {
-  const resource = addResource({
-    legacyOpenAi: true,
-    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-  });
+test('统一 300 码点：openai 300 放行，301/空/空白 400 且 0 次上游', async () => {
+  const resource = providerResource('openai');
   const agg = aggregate([resource]);
   const calls = stubFetch(() => binaryResponse());
-  for (const length of [300, 301, 4096]) {
-    const input = 'a'.repeat(length);
-    const before = calls.length;
-    const usage = [];
-    const res = await speechRequest({
-      agg,
-      body: { input, voice: 'alloy' },
-      onUsage: (value) => usage.push(value),
-    });
-    assert.equal(res.status, 200, `openai ${length} 应原样转发`);
-    assert.equal(calls.length, before + 1, `openai ${length} 必须调用上游 1 次`);
-    assert.equal(jsonBody(calls.at(-1).init).input, input);
-    assert.equal(usageOf(usage).detail.units.characters, length);
-  }
-  for (const input of ['a'.repeat(4097), '', '   ']) {
+  const usage = [];
+  await speechRequest({
+    agg,
+    body: { input: 'a'.repeat(300), voice: 'alloy' },
+    onUsage: (value) => usage.push(value),
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(jsonBody(calls[0].init).input, 'a'.repeat(300));
+  assert.equal(usageOf(usage).detail.units.characters, 300);
+
+  for (const input of ['a'.repeat(301), '', '   ']) {
     const before = calls.length;
     await assert.rejects(
       speechRequest({ agg, body: { input, voice: 'alloy' } }),
       (err) => err instanceof HttpError && err.status === 400,
       JSON.stringify(input).slice(0, 40)
     );
-    assert.equal(calls.length, before, '超出旧 OpenAI 上界/空输入不得触达上游');
+    assert.equal(calls.length, before, '超限/空输入不得触达上游');
   }
-
-  // 新 provider 仍是 300 码点；301 → 400 且 0 次上游。
-  const azure = providerResource('azure');
-  const azureCalls = stubFetch(() => binaryResponse());
-  await assert.rejects(
-    speechRequest({
-      agg: aggregate([azure]),
-      body: { input: 'a'.repeat(301), voice: 'alloy' },
-    }),
-    (err) => err instanceof HttpError && err.status === 400
-  );
-  assert.equal(azureCalls.length, 0);
 });
 
-test('azure：客户端断开 0 计费/不写响应，200 JSON 透传 0 计费，截断与音频上限 502', async () => {
+test('azure：客户端断开 0 计费/不写响应，200 JSON 视为 502 且 0 计费，截断与音频上限 502', async () => {
   const resource = providerResource('azure');
   const controller = new AbortController();
   stubFetch(() => {
@@ -1115,21 +1119,23 @@ test('azure：客户端断开 0 计费/不写响应，200 JSON 透传 0 计费�
   assert.equal(res.status, 0, '断开时不得写出半截音频');
   assert.equal(usage.length, 0, 'azure 断开不得计费');
 
-  // 200 JSON 保持旧 audio-speech 的透传形态，但不计费。
+  // 200 JSON 不再透传：openai/azure 只接受二进制音频，非音频 502 且不计费。
   const jsonResource = providerResource('azure', {}, { model: 'azure-json' });
   const jsonCalls = stubFetch(() => textResponse({ error: { message: 'upstream says hi' } }));
   const jsonUsage = [];
-  const jsonRes = await speechRequest({
-    agg: aggregate([jsonResource]),
-    body: { input: 'hi', voice: 'alloy' },
-    onUsage: (value) => jsonUsage.push(value),
-  });
+  const jsonRes = fakeRes();
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([jsonResource]),
+      body: { input: 'hi', voice: 'alloy' },
+      onUsage: (value) => jsonUsage.push(value),
+      res: jsonRes,
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 502 && /非音频/.test(err.message)
+  );
   assert.equal(jsonCalls.length, 1);
-  assert.equal(jsonRes.status, 200);
-  assert.equal(jsonRes.headers['content-type'], 'application/json');
-  assert.deepEqual(JSON.parse(Buffer.concat(jsonRes.chunks).toString('utf8')), {
-    error: { message: 'upstream says hi' },
-  });
+  assert.equal(jsonRes.status, 0, '200 JSON 不得透传给客户端');
+  assert.equal(jsonRes.chunks.length, 0);
   assert.equal(jsonUsage.length, 0, 'azure 200 JSON 不得计费');
 
   // 4xx 保留上游状态码（裁决-06），失败不计费。
@@ -1177,46 +1183,14 @@ test('azure：客户端断开 0 计费/不写响应，200 JSON 透传 0 计费�
     headers: { 'content-type': 'audio/mpeg', 'content-length': '8' },
   });
   await assert.rejects(
-    collectTtsAzureResponse({ response: truncated, resolved }),
+    collectTtsProviderResponse({ provider: 'azure', response: truncated, resolved }),
     (err) => err instanceof AiUpstreamError && err.status === 502 && /不完整/.test(err.message)
   );
 
   await assert.rejects(
-    collectTtsAzureResponse({
-      response: binaryResponse(Buffer.alloc(16)),
-      resolved,
-      maxAudioBytes: 8,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 502 && /限制/.test(err.message)
-  );
-
-  await assert.rejects(
-    collectTtsAzureResponse({ response: binaryResponse(Buffer.alloc(0)), resolved }),
+    collectTtsProviderResponse({ provider: 'azure', response: binaryResponse(Buffer.alloc(0)), resolved }),
     (err) => err instanceof AiUpstreamError && err.status === 502 && /未返回音频数据/.test(err.message)
   );
-});
-
-test('旧 OpenAI 兼容例外：客户端断开仍先计费并可能已写 200/首块（裁决-01）', async () => {
-  const resource = addResource({
-    legacyOpenAi: true,
-    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-  });
-  const controller = new AbortController();
-  stubFetch(() => {
-    controller.abort();
-    return binaryResponse();
-  });
-  const usage = [];
-  const res = await speechRequest({
-    agg: aggregate([resource]),
-    body: { input: '你好', voice: 'alloy' },
-    signal: controller.signal,
-    onUsage: (value) => usage.push(value),
-  });
-  // 1.33.1 的旧链路在上游 2xx 后、流式写出前计费；断开不作为失败。
-  assert.equal(res.status, 200);
-  assert.deepEqual(Buffer.concat(res.chunks), AUDIO);
-  assert.equal(usageOf(usage).detail.units.characters, 2);
 });
 
 test('统一上限：客户端中断返回 499 且不计费、不写响应', async () => {
@@ -1231,7 +1205,7 @@ test('统一上限：客户端中断返回 499 且不计费、不写响应', asy
   await assert.rejects(
     speechRequest({
       agg,
-      body: { input: 'hi' },
+      body: { input: 'hi', voice: 'zh_male_other_bigtts' },
       signal: controller.signal,
       res,
       onUsage: (value) => usage.push(value),
@@ -1351,21 +1325,34 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
   );
 });
 
-test('resolveTtsProvider：旧资源按 openai、旧 volc-tts 端点归一、未知 provider 502', () => {
-  assert.equal(resolveTtsProvider({ typeConfig: {} }), 'openai');
+test('resolveTtsProvider：provider 唯一来源，缺失/未知/旧 volc-tts 均 502 重存', () => {
   assert.equal(resolveTtsProvider({ typeConfig: { provider: 'minimax' } }), 'minimax');
-  assert.equal(
-    resolveTtsProvider({
-      typeConfig: {},
-      endpoints: [
-        { type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' },
-      ],
-    }),
-    'volcengine-v3'
+  assert.throws(
+    () => resolveTtsProvider({ typeConfig: {} }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 502 &&
+      err.extra?.error?.code === 'tts_resource_needs_resave'
+  );
+  assert.throws(
+    () =>
+      resolveTtsProvider({
+        typeConfig: {},
+        endpoints: [
+          { type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' },
+        ],
+      }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 502 &&
+      err.extra?.error?.code === 'tts_resource_needs_resave'
   );
   assert.throws(
     () => resolveTtsProvider({ typeConfig: { provider: 'unknown-vendor' } }),
-    (err) => err instanceof HttpError && err.status === 502
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 502 &&
+      err.extra?.error?.code === 'tts_resource_needs_resave'
   );
 });
 
