@@ -34,6 +34,12 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 - 不自行 `git commit` / `git push`，由助理/用户决定。
 - 输出给群里的消息要精简：改了什么、测试结果、风险/待办。不要贴大段 diff 或日志；需要时用 `feishu-send` 把文件发到私聊。
 
+## 真实 key 与真实接口（2026-11-09）
+
+- 自测优先用真实 key 调真实接口，至少跑通一次真实链路（鉴权 + 主路径），不要用 mock 或占位符冒充完成。
+- key 从 `/opt/feishu-claude/task-secrets/<task>.env`、`/root/.config/subdeck/deploy.env`（600）或助理指定的凭据文件读取；缺 key 时在 `03-dev.md` 列出变量名和用途，由助理向用户申请。
+- 真实调用控制次数和成本；只对测试自建数据做写操作并清理；不打印、不提交 key。详见 `context/shared.md` 的「真实 key、真实接口与生产配置」。
+
 ## 并行子代理（每单先评估）
 
 接到任务后先列出涉及的页面/功能/文件，判断能否拆成 2–5 个互不影响的部分：能拆就优先开 `dev-worker` 并行实现（最多 5 个）；不能拆或有接口/数据依赖时，自己单线程完成。拆分规则：

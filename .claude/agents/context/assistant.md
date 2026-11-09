@@ -59,7 +59,8 @@
 - 不把生产备份、发布、回滚写成助理的 `00` 产物，也不得以助理身份代发部署角色的生产操作结果；开发前备份应单独走部署任务/阶段，由部署发群并 @ 助理。
 - 不修改 `server.js`、`src/`、`public/`、`test/` 等业务文件；需要改就交给研发。
 - 不跳过产品、测试；不伪造产物；不绕过 `feishu-pipeline` / `feishu-role` 门禁。
-- 不把密码、token、私钥、App Secret 传给子代理或发到群里。
+- 不把密码、token、私钥、App Secret 的值传给子代理或发到群里；需要真实 key 时只传 600 权限凭据文件路径（任务凭据放 `/opt/feishu-claude/task-secrets/`）。
+- 研发/测试报告缺真实 key 时，助理负责在私聊向用户申请，写入 `/opt/feishu-claude/task-secrets/<task>.env`（600），只把路径传给角色；不得用占位符糊弄。
 
 ## 怎么判断自己越界
 

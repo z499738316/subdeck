@@ -25,7 +25,7 @@ curl -fsS http://127.0.0.1:8788/health
 # 预期 {"status":"ok","version":"..."}
 ```
 
-## 生产回归账号（仅发布后回归，只读）
+## 生产回归账号（只读；测试阶段可用，写操作需授权）
 
 - 凭据从 `/root/.config/subdeck/deploy.env` 读取：`SUBDECK_REGRESSION_URL`、`SUBDECK_REGRESSION_USER`、`SUBDECK_REGRESSION_PASSWORD`。
 - 默认只读；仅当任务 `00-request.md` 明确授权“发布后写操作回归”时，才允许对**测试自建对象**执行创建、更新、删除（资源、订阅、通知渠道等）。禁止修改或删除任何既有对象，禁止改管理员密码，禁止真实通知发送/测试通知、全量体检、自动体检。
@@ -47,6 +47,11 @@ curl -fsS http://127.0.0.1:8788/health
 - prep 失败或过期不阻塞测试，但要在 `04-test.md` 里注明；安全审查“不通过”时必须先处理。
 - `04-test.md` 必须有「prep 引用与差异」小节：列出读了哪些 prep、写于测试开始前还是后、与最终 HEAD/diff 的差异；prep 是测试开始后才写完或实际未采用时，明确注明，不假装已采用。
 - 部署阶段跳过时不需要 `prep/deploy-preflight.md`；回归任务通常研发/部署都跳过，不跑无用的 prep。
+
+## 真实 key 与生产配置（2026-11-09）
+
+- 允许用生产配置（endpoint/key/账号/模型/参数）做只读验证和真实调用；生产回归账号规则不变（只读、测试自建对象、强制清理）。
+- key 只从 `/root/.config/subdeck/deploy.env`（600）或任务凭据文件读取；报告只写“真实调用 N 次，覆盖 XX”，不写值；缺 key/网络不通如实记为环境阻塞。
 
 ## 验收检查清单
 

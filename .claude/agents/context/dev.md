@@ -45,6 +45,11 @@ npm run dev
 node --check server.js
 ```
 
+## 真实 key 与真实接口（2026-11-09）
+
+- 允许从 `/root/.config/subdeck/deploy.env`（600）或任务凭据文件 `/opt/feishu-claude/task-secrets/<task>.env` 读取真实 key，至少跑通一次真实链路（鉴权 + 主路径）；不要用 mock/占位符冒充完成。
+- key 不打印、不入库、不提交；真实调用优先只读、幂等、最小次数。
+
 ## 上游审查与打回
 
 开工先读 `00-request.md`、`01-requirements.md`、`02-ui.md`，核对：需求是否可实现、验收标准是否可测、UI 方案是否覆盖空/加载/错误/移动端状态、是否与现有契约冲突。

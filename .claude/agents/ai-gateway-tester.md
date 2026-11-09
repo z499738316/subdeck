@@ -35,7 +35,7 @@ tools: Bash, Read, Grep, Glob
 
 - API Key 在 `.tmp-ai-test/key`（或调用方指定的 `AI_TEST_KEY_FILE`），临时管理员密码在 `.tmp-ai-test/admin-password`（或 `AI_TEST_ADMIN_FILE`）。绝不打印、回显、写入仓库或提交它们；测试输出中的 token 也要脱敏。
 - 只允许在 `.tmp-ai-test/` 下创建临时测试脚本和临时数据；不要修改 `src/`、`public/`、`test/`、`README.md`、版本号，不要提交或推送。
-- 不连接生产环境 `subdeck.gow.cc`；不修改生产配置。
+- 默认不连接生产环境 `subdeck.gow.cc`；任务明确要求真实链路验证时，可对生产做**只读**调用（记录调用次数，不得写数据、改配置或用生产管理员密码做破坏性操作）。
 - 临时实例使用 127.0.0.1、独立端口、独立 DATA_DIR。测试结束确保端口进程已结束。
 
 ## 输出
