@@ -25,8 +25,8 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
   - `minimax`：`POST /v1/t2a_v2`，`Authorization: Bearer`，`voice`/`defaultVoice`→`voice_setting.voice_id`，格式/采样率→`audio_setting.format` / `sample_rate`；响应 `data.audio` 为 hex 时解码为二进制，为 http(s) URL 时返回 `302`（唯一的非二进制例外）。
 - **格式矩阵**：openai 支持 `mp3/opus/aac/flac/wav/pcm`；azure 同 openai；火山 v1 支持 `mp3/opus/wav/pcm/aac/flac`（未知回落 mp3）；火山 v3 接受 `mp3/pcm/opus`（`opus` 上游转 `ogg_opus`，`wav/flac/aac` 返回 400）；MiniMax 支持 `mp3/pcm/flac/wav`（`opus/aac` 返回 400）。
 - **音色与资源字段**：请求 `voice` 优先，空白时回退 `typeConfig.defaultVoice`；不拉取音色列表、未知音色透传。v3 默认音色为小何 2.0 `zh_female_xiaohe_uranus_bigtts`；2.0 资源下六个 OpenAI 别名回落到默认音色，默认音色明显属于 1.0 时返回 502 且 0 次上游。`sampleRate` 默认 24000，`resourceId` / `authMode` / `protocol` / `cluster` / `apiVersion` 放在高级参数。
-- **限额与错误**：输入最多 300 个 Unicode 码点（400）；上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；不返回半截音频。未知 provider、provider 专属字段错误、上游 401/403/404/405/415 均显式 4xx/502，不静默降级。错误响应不包含 Key、`Authorization` 或上游完整地址。
-- **计费**：五 provider 均按输入 Unicode 码点计入 `characters`；MiniMax 优先使用 `extra_info.usage_characters`。仅在完整音频成功后计费，失败、超时、空音频、解析失败、客户端提前断开均不计费；预算硬限额仍返回 429。
+- **限额与错误**：新 provider（azure/volcengine-v1/volcengine-v3/minimax）输入最多 300 个 Unicode 码点；旧 OpenAI 兼容资源（无 `provider` 或 `provider=openai`）不施加 300，301–4096 码点原样转发，超过 4096 返回 400。空/纯空白输入统一 400，均不触达上游。上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；不返回半截音频。未知 provider、provider 专属字段错误、上游 401/403/404/405/415 均显式 4xx/502，不静默降级。错误响应不包含 Key、`Authorization` 或上游完整地址。
+- **计费**：五 provider 均按输入 Unicode 码点计入 `characters`；MiniMax 优先使用 `extra_info.usage_characters`（异常放大按 300 夹取）。azure/volcengine-v1/volcengine-v3/minimax 仅在完整音频成功产出后计费，失败、超时、空音频、解析失败、客户端提前断开均不计费；旧 OpenAI 兼容资源保留 1.33.1 的计费时点（上游成功响应后、流式写出前），客户端中途断开可能已返回 200/首块并已计费，属兼容例外。预算硬限额仍返回 429。
 - **连接测试**：TTS 使用短文本「你好」和资源默认参数（未保存的表单值也会使用），成功结果显示 HTTP 状态、耗时与音频字节数，不播放、不保存音频。
 - **UI**：新建与编辑 TTS 资源显示 provider 五选一、动态字段、默认值与高级折叠；切换 provider 保留手填值，仅替换自动默认值；Key 输入框不回显已保存值且隐藏小眼睛；旧 OpenAI 的 `voices/formats/sampleRates/strictVoices` 只在 `openai` 下显示并保留。
 - **配置示例（不含真实 Key）**：

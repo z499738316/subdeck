@@ -81,8 +81,9 @@
 - ASR：只接受 `multipart/form-data`（否则 415）；请求体上限 25MB，超限 413；两种情况都不触达上游。原始字节、boundary 与字段值原样转发。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
 - TTS：端点类型固定 `audio-speech`，由 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。`openai` 保持旧行为：请求 JSON 原样转发、响应二进制按字节透传并保留 `content-type` 与 `content-length`。适配型 provider 由网关完成路径、鉴权、字段和响应归一化；完整音频产出后才返回，不返回半截音频、不落盘、不转码。
 - TTS provider 摘要：Azure 用 `api-key` 与 deployment URL；火山 v1 用 `appid|access_token` 与 `/api/v1/tts`；火山 v3 用 `X-Api-Key` 或 `AppID+AccessKey`、`X-Api-Resource-Id` 与 NDJSON 结束码 `20000000`；MiniMax 用 `voice_setting` / `audio_setting`，响应 hex 音频解码，http(s) URL 返回 `302`（唯一非二进制例外）。
-- TTS 限额：输入 ≤300 个 Unicode 码点（400）、超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。未知 provider 或 provider 专属字段非法时显式 4xx，不静默降级。
-- TTS 计费：按输入 Unicode 码点计入 `characters`；MiniMax 优先 `extra_info.usage_characters`。仅在完整音频成功后计费，失败请求不计费。
+- TTS 限额：新 provider（azure/volcengine-v1/volcengine-v3/minimax）输入 ≤300 个 Unicode 码点（400）；旧 OpenAI 兼容资源（无 `provider` 或 `provider=openai`）不施加 300，301–4096 码点原样转发，>4096 返回 400；空/纯空白统一 400，且不触达上游。超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。未知 provider 或 provider 专属字段非法时显式 4xx，不静默降级。
+- TTS 计费：按输入 Unicode 码点计入 `characters`；MiniMax 优先 `extra_info.usage_characters`（异常放大按 300 夹取）。azure/volcengine-v1/volcengine-v3/minimax 仅在完整音频成功后计费，失败、空音频、超时、解析失败与客户端断开不计费；旧 OpenAI 兼容资源保持 1.33.1 的计费时点（上游成功响应后、流式写出前），断开可能已计费，属兼容例外。
+- Azure 虽沿用旧 OpenAI 的 4xx 状态码与 200 JSON 透传形态，但音频会在网关完整缓冲（32MB 上限）后才返回并计费；断开、截断与超限都不返回半截音频。
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
 - 旧 `volc-tts` 端点类型只做读取兼容：归一为 `audio-speech` + `provider=volcengine-v3`；无 `provider` 或 `provider=openai` 的旧 TTS 资源行为不变。`strictVoices=true` 时列表外音色返回 400 且不触达上游（仅 OpenAI 兼容字段）。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。

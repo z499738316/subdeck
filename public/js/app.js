@@ -9775,10 +9775,10 @@ function openAiGatewayInfo(aggregate) {
             }
             <li><code>voice</code> 优先；缺失时用资源默认音色，未配置则 400。资源不保存音色列表，不会自动拉取。</li>
             <li>火山 v1 / v3(1.0) 支持 alloy/echo/fable/onyx/nova/shimmer 六个别名；v3(2.0) 的别名回落到默认音色（小何 2.0）。</li>
-            <li>单次 <code>input</code> 最多 300 个 Unicode 码点（约 60 秒音频）；超出返回 400，请分段合成。</li>
+            <li>单次 <code>input</code>：新 provider 最多 300 个 Unicode 码点（约 60 秒音频）；旧 OpenAI 兼容资源最多 4096。超出返回 400，请分段合成。</li>
             <li>支持格式随 provider 不同；请求 <code>response_format</code> 优先。火山 v3 支持 mp3/pcm/ogg_opus。</li>
             <li>超时 120s；音频 32MB / 原始响应 48MB / 单行 8MB。MiniMax 可能返回 302 音频 URL（唯一非二进制例外）。</li>
-            <li>计费按 <code>characters</code>；失败、空音频、超时、断开不计费。</li>
+            <li>计费按 <code>characters</code>：azure 与新 provider 在完整音频成功后计费，失败、空音频、超时、断开不计费；旧 OpenAI 兼容资源保持 1.33.1 的“上游成功后先计费再流式”，中途断开可能已计费。</li>
           </ul>
         </div>`
       : '';

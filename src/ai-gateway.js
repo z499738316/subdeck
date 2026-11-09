@@ -103,6 +103,12 @@ export const TTS_PROVIDERS = [
   'minimax',
 ];
 export const TTS_MAX_INPUT_CODEPOINTS = 300;
+/**
+ * 旧 OpenAI 兼容入口的入站上限。
+ * 1.33.1 的旧 audio-speech 没有 300 码点限制；1.34.0 不能把新 provider 的上限
+ * 强加给既有客户端，因此保留 4096（与 OpenAI 官方 input 上限一致）作为安全上界。
+ */
+export const TTS_MAX_OPENAI_INPUT_CODEPOINTS = 4096;
 export const TTS_MAX_AUDIO_BYTES = 32 * 1024 * 1024;
 export const TTS_MAX_RESPONSE_BYTES = 48 * 1024 * 1024;
 export const TTS_MAX_LINE_BYTES = 8 * 1024 * 1024;
@@ -4069,10 +4075,14 @@ export function resolveTtsRequest(resource, body) {
     throw new HttpError(400, 'input 必须是非空字符串');
   }
   const characters = countUnicodeCodePoints(rawInput);
-  if (characters > TTS_MAX_INPUT_CODEPOINTS) {
+  // 旧 OpenAI 兼容资源对齐 1.33.1（无 300 限制），只保留 4096 安全上界；
+  // 新 provider 仍按 300 码点限制。空/纯空白对所有 provider 都是 400。
+  const maxInputCodepoints =
+    provider === 'openai' ? TTS_MAX_OPENAI_INPUT_CODEPOINTS : TTS_MAX_INPUT_CODEPOINTS;
+  if (characters > maxInputCodepoints) {
     throw new HttpError(
       400,
-      `输入文本不能超过 ${TTS_MAX_INPUT_CODEPOINTS} 个 Unicode 码点，请分段后再试`
+      `输入文本不能超过 ${maxInputCodepoints} 个 Unicode 码点，请分段后再试`
     );
   }
 
@@ -4758,6 +4768,119 @@ export async function collectTtsProviderResponse({
   throw ttsConfigError(`provider「${provider}」没有二进制响应适配器`);
 }
 
+/**
+ * Azure TTS：保留旧 audio-speech 的 4xx 与 200 JSON 形态（裁决-02/06），
+ * 但音频改为完整缓冲后再返回并计费。客户端断开、上游截断、空音频、
+ * 超过 32MB 都返回错误且不写半截音频、不计费。
+ */
+export async function collectTtsAzureResponse({
+  response,
+  resolved,
+  signal,
+  timeoutMs = NONCHAT_TIMEOUTS.tts,
+  maxAudioBytes = TTS_MAX_AUDIO_BYTES,
+} = {}) {
+  if (!response?.body) {
+    throw new AiUpstreamError('Azure TTS 未返回响应内容', { status: 502, retryable: true });
+  }
+  const contentTypeHeader = String(response.headers.get('content-type') || '');
+  if (contentTypeHeader.toLowerCase().includes('application/json')) {
+    const text = await readResponseText(response, TTS_MAX_RESPONSE_BYTES, { timeoutMs });
+    return {
+      kind: 'json',
+      status: response.status || 200,
+      text,
+      contentType: upstreamJsonContentType(response),
+    };
+  }
+  const reader = typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+  const iterator = reader ? null : response.body[Symbol.asyncIterator]?.();
+  if (!reader && !iterator) {
+    throw new AiUpstreamError('Azure TTS 未返回可读响应内容', { status: 502, retryable: true });
+  }
+  const cancelBody = async () => {
+    try {
+      if (reader) await reader.cancel();
+      else await iterator.return?.();
+    } catch {
+      /* 已结束或已被取消 */
+    }
+  };
+  const timeoutLimit = Number(timeoutMs) > 0 ? Number(timeoutMs) : 0;
+  let timer = null;
+  let timedOut = false;
+  const timeoutError = () =>
+    new AiUpstreamError('Azure TTS 上游响应超时', { status: 504, retryable: true });
+  const timeoutPromise = timeoutLimit
+    ? new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          // 响应体读取超时后主动取消底层流，避免连接和上游请求悬挂。
+          void cancelBody();
+          reject(timeoutError());
+        }, timeoutLimit);
+      })
+    : null;
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+      const next = reader ? reader.read() : iterator.next();
+      const step = timeoutPromise ? await Promise.race([next, timeoutPromise]) : await next;
+      // reader.cancel() 可能让挂起的 read 先以 done=true 落地；超时标记优先。
+      if (timedOut) throw timeoutError();
+      if (step.done) break;
+      const buffer = Buffer.isBuffer(step.value) ? step.value : Buffer.from(step.value);
+      total += buffer.length;
+      if (total > maxAudioBytes) {
+        void cancelBody();
+        throw new AiUpstreamError(
+          `Azure TTS 音频超过 ${Math.round(maxAudioBytes / (1024 * 1024))} MB 限制`,
+          { status: 502, retryable: true }
+        );
+      }
+      chunks.push(buffer);
+    }
+  } catch (err) {
+    if (timedOut && !(err instanceof AiUpstreamError)) throw timeoutError();
+    if (err instanceof HttpError || err instanceof AiUpstreamError) throw err;
+    if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+    throw new AiUpstreamError('Azure TTS 响应读取失败', { status: 502, retryable: true });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (reader) {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* reader 已被取消或释放 */
+      }
+    }
+  }
+
+  if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+  if (total === 0) {
+    throw new AiUpstreamError('Azure TTS 未返回音频数据', { status: 502, retryable: true });
+  }
+  // 上游声明了长度却未按量发送时视为截断，不能把半截音频当成功并计费。
+  const declared = Number(response.headers.get('content-length') || 0);
+  const encoded = Boolean(response.headers.get('content-encoding'));
+  if (declared > 0 && !encoded && total !== declared) {
+    throw new AiUpstreamError('Azure TTS 响应不完整（content-length 不一致）', {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return {
+    kind: 'audio',
+    audio: Buffer.concat(chunks, total),
+    bytes: total,
+    // 与旧 audio-speech 一致：优先透传上游 content-type，缺失时按请求格式兜底。
+    contentType: contentTypeHeader || ttsContentType(resolved?.format),
+    characters: resolved?.characters ?? 0,
+  };
+}
+
 export async function handleAudioSpeechRequest({
   res,
   aggregate,
@@ -4809,9 +4932,19 @@ export async function handleAudioSpeechRequest({
       timeoutMs: bodyTimeoutMs,
     }) => {
       const provider = resolveTtsProvider(candidate.ai);
-      // openai/azure 保持旧 audio-speech 的二进制/JSON 分流。
-      if (provider === 'openai' || provider === 'azure') return undefined;
+      // openai 保留 1.33.1 的旧 audio-speech 流式透传（含先计费后流式，见裁决-01）。
+      if (provider === 'openai') return undefined;
       const resolved = resolveTtsRequest(candidate, body);
+      // azure 虽然沿用旧 audio-speech 的出站形态，但音频必须完整缓冲后
+      // 才能计费；客户端断开、截断与超限都不得返回半截音频（裁决-02）。
+      if (provider === 'azure') {
+        return collectTtsAzureResponse({
+          response: upstream,
+          resolved,
+          signal: abortSignal,
+          timeoutMs: bodyTimeoutMs,
+        });
+      }
       return collectTtsProviderResponse({
         provider,
         response: upstream,
@@ -4822,7 +4955,15 @@ export async function handleAudioSpeechRequest({
     },
   });
 
+  if (result?.kind === 'json') {
+    // Azure 上游 200 但返回 JSON（多为错误体）时按旧行为透传，不计费。
+    sendJsonText(res, result.status, result.text, result.contentType);
+    return;
+  }
+
   if (result?.kind === 'audio' || result?.kind === 'redirect') {
+    // 客户端在音频完整产出前断开：不写响应、不计费。
+    if (signal?.aborted) throw new HttpError(499, '客户端已断开');
     // 只有完整音频成功产出（或 MiniMax 返回音频 URL）后才计费。
     reportNonChatUsage({
       onUsage,
@@ -4850,7 +4991,9 @@ export async function handleAudioSpeechRequest({
     return;
   }
 
-  // openai/azure：与 1.33.1 一致，在开始流式输出前按输入码点计费。
+  // 旧 OpenAI：与 1.33.1 一致，在上游 2xx 后、开始流式输出前按输入码点计费。
+  // 客户端中途断开可能已返回 200/首块并已计费，属兼容例外（裁决-01）；
+  // azure 不走此路径，必须等完整音频后才计费（裁决-02）。
   const characters = countUnicodeCodePoints(body?.input);
   reportNonChatUsage({
     onUsage,
@@ -4861,7 +5004,6 @@ export async function handleAudioSpeechRequest({
     costUnknown: nonChatCostUnknown(resource, 'characters', characters),
   });
 
-  const provider = resolveTtsProvider(resource.ai);
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('application/json')) {
     // 上游 200 但返回 JSON（多为错误体）时按 JSON 透传，不当音频处理。
@@ -4869,13 +5011,9 @@ export async function handleAudioSpeechRequest({
     sendJsonText(res, response.status, text, upstreamJsonContentType(response));
     return;
   }
-  const fallbackContentType =
-    provider === 'azure'
-      ? ttsContentType(resolveTtsRequest(resource, body).format)
-      : 'audio/mpeg';
   await streamUpstreamBinary(response, res, {
     maxBytes: MAX_UPSTREAM_BYTES,
-    fallbackContentType,
+    fallbackContentType: 'audio/mpeg',
   });
 }
 

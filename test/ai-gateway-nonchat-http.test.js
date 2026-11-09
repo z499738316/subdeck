@@ -160,6 +160,8 @@ let cookie = '';
 let serverLog = '';
 const ids = {};
 let videoToken = '';
+// 慢 Azure 上游连接关闭时 resolve：用于确认客户端断开后网关确实取消了上游。
+let slowAzureUpstreamClosedResolve = null;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -248,6 +250,44 @@ test.before(async () => {
         'content-length': String(AUDIO_BYTES.length),
       });
       res.end(AUDIO_BYTES);
+      return;
+    }
+    // Azure 走 deployment URL；快路径直接返回完整音频，慢路径分块发送用于验证断开取消。
+    if (req.url.startsWith('/openai/deployments/azure-deploy/audio/speech?')) {
+      res.writeHead(200, {
+        'content-type': 'audio/mpeg',
+        'content-length': String(AUDIO_BYTES.length),
+      });
+      res.end(AUDIO_BYTES);
+      return;
+    }
+    if (req.url.startsWith('/openai/deployments/azure-slow/audio/speech?')) {
+      let timer = null;
+      let sent = 0;
+      const finish = () => {
+        if (timer) clearInterval(timer);
+        timer = null;
+        slowAzureUpstreamClosedResolve?.();
+        slowAzureUpstreamClosedResolve = null;
+      };
+      res.writeHead(200, {
+        'content-type': 'audio/mpeg',
+        'content-length': String(AUDIO_BYTES.length * 4),
+      });
+      res.on('close', finish);
+      res.on('error', finish);
+      timer = setInterval(() => {
+        if (res.destroyed || res.writableEnded) {
+          finish();
+          return;
+        }
+        res.write(AUDIO_BYTES);
+        sent += 1;
+        if (sent >= 4) {
+          finish();
+          res.end();
+        }
+      }, 40);
       return;
     }
     if (req.url === '/v1/audio/transcriptions' && req.method === 'POST') {
@@ -369,7 +409,7 @@ test.before(async () => {
     .join('; ');
   assert.ok(cookie);
 
-  const createResource = async (key, modelType, model, endpoints) => {
+  const createResource = async (key, modelType, model, endpoints, extraAi = {}) => {
     const created = await api('/api/resources', {
       method: 'POST',
       body: {
@@ -386,6 +426,7 @@ test.before(async () => {
           allowPrivate: true,
           apiKey: UPSTREAM_KEY,
           endpoints,
+          ...extraAi,
         },
       },
     });
@@ -418,6 +459,20 @@ test.before(async () => {
   await createResource('chat', 'chat', 'chat-model', [
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
+  await createResource(
+    'azure',
+    'tts',
+    'azure-deploy',
+    [{ type: 'audio-speech', path: '/openai/deployments/azure-deploy/audio/speech', method: 'POST' }],
+    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
+  );
+  await createResource(
+    'azureSlow',
+    'tts',
+    'azure-slow',
+    [{ type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' }],
+    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
+  );
 
   // 火山 v1 组合 Key：对外契约是 appid|access_token，公开错误体只能出现脱敏后的内容。
   const volcTts = await api('/api/resources', {
@@ -473,6 +528,20 @@ test.before(async () => {
   await createAggregate('nonchat-moderation', [ids.moderation], { scene: 'moderation' });
   await createAggregate('nonchat-video', [ids.video], { scene: 'video' });
   await createAggregate('nonchat-chat', [ids.chat]);
+  // Azure 成功/断开用例：配置预算后聚合才会出现在用量报表里，便于核对 characters 计费。
+  const azureAgg = await createAggregate('nonchat-azure-speech', [ids.azure], { scene: 'speech' });
+  const azureSlowAgg = await createAggregate('nonchat-azure-slow-speech', [ids.azureSlow], {
+    scene: 'speech',
+  });
+  ids.azureAgg = azureAgg.id;
+  ids.azureSlowAgg = azureSlowAgg.id;
+  for (const agg of [azureAgg, azureSlowAgg]) {
+    const saved = await api(`/api/aggregates/${agg.id}/ai-budget`, {
+      method: 'PUT',
+      body: { budget: { enabled: true, dailyTokens: 1 } },
+    });
+    assert.equal(saved.response.status, 200, saved.text);
+  }
   await createAggregate('nonchat-disabled', [ids.embedding], {
     enabled: false,
     scene: 'embedding',
@@ -555,6 +624,61 @@ test('非对话入口：向量/重排/图像/审核/语音全部走真实 HTTP �
   assert.ok(seen.includes('POST /v1/audio/speech'));
   const upstream = mock.requests.find((entry) => entry.url === '/v1/embeddings');
   assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
+});
+
+test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费且取消上游', async () => {
+  const ok = await gateway('nonchat-azure-speech', '/v1/audio/speech', {
+    headers: auth,
+    body: { model: 'azure-deploy', input: '你好', voice: 'alloy' },
+  });
+  assert.equal(ok.response.status, 200, ok.text);
+  assert.equal(ok.response.headers.get('content-type'), 'audio/mpeg');
+  assert.equal(ok.response.headers.get('content-length'), String(AUDIO_BYTES.length));
+  assert.equal(ok.response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(ok.buffer, AUDIO_BYTES);
+
+  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
+  assert.equal(usage.response.status, 200, usage.text);
+  const billing = usage.json.items.find((item) => item.scopeId === ids.azureAgg);
+  assert.ok(billing, 'azure 聚合应出现在用量报表');
+  assert.equal(billing.characters, 2);
+  assert.equal(billing.requests, 1);
+
+  // 客户端断开：先等网关取消慢上游，再核对断开请求产生 0 计费。
+  const closed = new Promise((resolve) => {
+    slowAzureUpstreamClosedResolve = resolve;
+  });
+  const port = new URL(base).port;
+  await new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/cc/nonchat-azure-slow-speech/v1/audio/speech',
+        method: 'POST',
+        agent: false,
+        headers: { ...auth, 'content-type': 'application/json' },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      }
+    );
+    req.on('error', () => resolve());
+    req.end(JSON.stringify({ model: 'azure-slow', input: '你好', voice: 'alloy' }));
+    setTimeout(() => req.destroy(), 80);
+  });
+  await Promise.race([
+    closed,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('客户端断开后上游连接未取消')), 3000)
+    ),
+  ]);
+  const after = await api('/api/ai/usage?scope=aggregate&period=day');
+  const slowBilling = after.json.items.find((item) => item.scopeId === ids.azureSlowAgg);
+  assert.ok(slowBilling, '慢 azure 聚合应出现在用量报表');
+  assert.equal(slowBilling.characters, 0);
+  assert.equal(slowBilling.requests, 0);
 });
 
 test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传', async () => {

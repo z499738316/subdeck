@@ -162,10 +162,13 @@ test('聚合信息：provider 短名、默认音色与五 provider 说明', () =
   expectIncludes(appJs, 'ttsModel.ai?.typeConfig?.format');
   expectIncludes(appJs, 'AI_TTS_PROVIDER_UI[aiTtsProviderOf(ttsModel.ai)].short');
   expectIncludes(appJs, '当前 TTS：');
-  expectIncludes(appJs, '单次 <code>input</code> 最多 300 个 Unicode 码点');
+  expectIncludes(appJs, '新 provider 最多 300 个 Unicode 码点');
+  expectIncludes(appJs, '旧 OpenAI 兼容资源最多 4096');
   expectIncludes(appJs, '超时 120s；音频 32MB / 原始响应 48MB / 单行 8MB');
   expectIncludes(appJs, 'MiniMax 可能返回 302 音频 URL（唯一非二进制例外）');
   expectIncludes(appJs, '计费按 <code>characters</code>');
+  expectIncludes(appJs, 'azure 与新 provider 在完整音频成功后计费');
+  expectIncludes(appJs, '旧 OpenAI 兼容资源保持 1.33.1');
   expectIncludes(appJs, 'v3(2.0) 的别名回落到默认音色（小何 2.0）');
 });
 

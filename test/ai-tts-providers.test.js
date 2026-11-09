@@ -18,8 +18,10 @@ const {
   TTS_MAX_AUDIO_BYTES,
   TTS_MAX_INPUT_CODEPOINTS,
   TTS_MAX_LINE_BYTES,
+  TTS_MAX_OPENAI_INPUT_CODEPOINTS,
   TTS_MAX_RESPONSE_BYTES,
   TTS_PROVIDERS,
+  collectTtsAzureResponse,
   collectVolcTtsAudio,
   handleAudioSpeechRequest,
   resetAiGatewayState,
@@ -313,9 +315,11 @@ test('azure provider：deployment URL、api-key、去 model 与默认 apiVersion
   const calls = stubFetch(() =>
     binaryResponse(AUDIO, { 'content-type': 'audio/wav' })
   );
+  const usage = [];
   const res = await speechRequest({
     agg: aggregate([resource]),
     body: { model: 'client-model', input: 'hi', voice: 'alloy', extra: 1 },
+    onUsage: (value) => usage.push(value),
   });
 
   assert.equal(calls.length, 1);
@@ -333,7 +337,13 @@ test('azure provider：deployment URL、api-key、去 model 与默认 apiVersion
   });
   assert.equal(res.status, 200);
   assert.equal(res.headers['content-type'], 'audio/wav');
+  assert.equal(res.headers['content-length'], String(AUDIO.length));
+  assert.equal(res.headers['cache-control'], 'no-store');
   assert.deepEqual(Buffer.concat(res.chunks), AUDIO);
+  // 裁决-02：azure 只有完整音频成功产出后才计费一次，按输入码点。
+  const billed = usageOf(usage);
+  assert.equal(billed.detail.units.characters, 2);
+  assert.equal(billed.detail.units.requests, 1);
 
   const custom = providerResource('azure', { apiVersion: '2025-01-01-preview' }, {
     model: 'dep/loy',
@@ -1037,6 +1047,176 @@ test('统一上限：300 码点、空输入、音频/原始/单行上限与超�
     (err) => err instanceof AiUpstreamError && err.status === 504 && /超时/.test(err.message)
   );
   assert.ok(Date.now() - started < 2000);
+});
+
+test('旧 OpenAI 上限：301–4096 原样转发，4097/空/空白 400 且 0 次上游', async () => {
+  const resource = addResource({
+    legacyOpenAi: true,
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+  });
+  const agg = aggregate([resource]);
+  const calls = stubFetch(() => binaryResponse());
+  for (const length of [300, 301, 4096]) {
+    const input = 'a'.repeat(length);
+    const before = calls.length;
+    const usage = [];
+    const res = await speechRequest({
+      agg,
+      body: { input, voice: 'alloy' },
+      onUsage: (value) => usage.push(value),
+    });
+    assert.equal(res.status, 200, `openai ${length} 应原样转发`);
+    assert.equal(calls.length, before + 1, `openai ${length} 必须调用上游 1 次`);
+    assert.equal(jsonBody(calls.at(-1).init).input, input);
+    assert.equal(usageOf(usage).detail.units.characters, length);
+  }
+  for (const input of ['a'.repeat(4097), '', '   ']) {
+    const before = calls.length;
+    await assert.rejects(
+      speechRequest({ agg, body: { input, voice: 'alloy' } }),
+      (err) => err instanceof HttpError && err.status === 400,
+      JSON.stringify(input).slice(0, 40)
+    );
+    assert.equal(calls.length, before, '超出旧 OpenAI 上界/空输入不得触达上游');
+  }
+
+  // 新 provider 仍是 300 码点；301 → 400 且 0 次上游。
+  const azure = providerResource('azure');
+  const azureCalls = stubFetch(() => binaryResponse());
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([azure]),
+      body: { input: 'a'.repeat(301), voice: 'alloy' },
+    }),
+    (err) => err instanceof HttpError && err.status === 400
+  );
+  assert.equal(azureCalls.length, 0);
+});
+
+test('azure：客户端断开 0 计费/不写响应，200 JSON 透传 0 计费，截断与音频上限 502', async () => {
+  const resource = providerResource('azure');
+  const controller = new AbortController();
+  stubFetch(() => {
+    controller.abort();
+    return binaryResponse();
+  });
+  const usage = [];
+  const res = fakeRes();
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([resource]),
+      body: { input: 'hi', voice: 'alloy' },
+      signal: controller.signal,
+      res,
+      onUsage: (value) => usage.push(value),
+    }),
+    (err) => err instanceof HttpError && err.status === 499
+  );
+  assert.equal(res.status, 0, '断开时不得写出半截音频');
+  assert.equal(usage.length, 0, 'azure 断开不得计费');
+
+  // 200 JSON 保持旧 audio-speech 的透传形态，但不计费。
+  const jsonResource = providerResource('azure', {}, { model: 'azure-json' });
+  const jsonCalls = stubFetch(() => textResponse({ error: { message: 'upstream says hi' } }));
+  const jsonUsage = [];
+  const jsonRes = await speechRequest({
+    agg: aggregate([jsonResource]),
+    body: { input: 'hi', voice: 'alloy' },
+    onUsage: (value) => jsonUsage.push(value),
+  });
+  assert.equal(jsonCalls.length, 1);
+  assert.equal(jsonRes.status, 200);
+  assert.equal(jsonRes.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(Buffer.concat(jsonRes.chunks).toString('utf8')), {
+    error: { message: 'upstream says hi' },
+  });
+  assert.equal(jsonUsage.length, 0, 'azure 200 JSON 不得计费');
+
+  // 4xx 保留上游状态码（裁决-06），失败不计费。
+  const errorResource = providerResource('azure', {}, { model: 'azure-error' });
+  const errorCalls = stubFetch(() => textResponse({ error: 'invalid key' }, 401));
+  const errorUsage = [];
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([errorResource]),
+      body: { input: 'hi', voice: 'alloy' },
+      onUsage: (value) => errorUsage.push(value),
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 401
+  );
+  assert.equal(errorCalls.length, 1, '4xx 只调用上游 1 次');
+  assert.equal(errorUsage.length, 0, 'azure 4xx 不得计费');
+
+  // 上游截断：不写响应、不返回半截音频、不计费。
+  const truncResource = providerResource('azure', {}, { model: 'azure-trunc' });
+  stubFetch(
+    () =>
+      new Response(byteStream(Buffer.from('abcd')), {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg', 'content-length': '8' },
+      })
+  );
+  const truncUsage = [];
+  const truncRes = fakeRes();
+  await assert.rejects(
+    speechRequest({
+      agg: aggregate([truncResource]),
+      body: { input: 'hi', voice: 'alloy' },
+      onUsage: (value) => truncUsage.push(value),
+      res: truncRes,
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 502
+  );
+  assert.equal(truncRes.status, 0, '截断时不得写出 200');
+  assert.equal(truncRes.chunks.length, 0, '截断时不得返回半截音频');
+  assert.equal(truncUsage.length, 0, '截断不得计费');
+
+  const resolved = { format: 'mp3', characters: 2 };
+  const truncated = new Response(byteStream(Buffer.from('abcd')), {
+    status: 200,
+    headers: { 'content-type': 'audio/mpeg', 'content-length': '8' },
+  });
+  await assert.rejects(
+    collectTtsAzureResponse({ response: truncated, resolved }),
+    (err) => err instanceof AiUpstreamError && err.status === 502 && /不完整/.test(err.message)
+  );
+
+  await assert.rejects(
+    collectTtsAzureResponse({
+      response: binaryResponse(Buffer.alloc(16)),
+      resolved,
+      maxAudioBytes: 8,
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 502 && /限制/.test(err.message)
+  );
+
+  await assert.rejects(
+    collectTtsAzureResponse({ response: binaryResponse(Buffer.alloc(0)), resolved }),
+    (err) => err instanceof AiUpstreamError && err.status === 502 && /未返回音频数据/.test(err.message)
+  );
+});
+
+test('旧 OpenAI 兼容例外：客户端断开仍先计费并可能已写 200/首块（裁决-01）', async () => {
+  const resource = addResource({
+    legacyOpenAi: true,
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+  });
+  const controller = new AbortController();
+  stubFetch(() => {
+    controller.abort();
+    return binaryResponse();
+  });
+  const usage = [];
+  const res = await speechRequest({
+    agg: aggregate([resource]),
+    body: { input: '你好', voice: 'alloy' },
+    signal: controller.signal,
+    onUsage: (value) => usage.push(value),
+  });
+  // 1.33.1 的旧链路在上游 2xx 后、流式写出前计费；断开不作为失败。
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.concat(res.chunks), AUDIO);
+  assert.equal(usageOf(usage).detail.units.characters, 2);
 });
 
 test('统一上限：客户端中断返回 499 且不计费、不写响应', async () => {
