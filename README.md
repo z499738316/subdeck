@@ -1297,6 +1297,29 @@ docker compose up -d
 └── docker-entrypoint.sh
 ```
 
+## 开发与质量门禁
+
+开发规范见 [`docs/coding-standards.md`](docs/coding-standards.md)（v2.0，2026-11-09）。[`docs/refactor-plan.md`](docs/refactor-plan.md) 仅为背景资料，不构成重构执行授权。
+
+质量工具只用于开发期，全部是 devDependencies，不进入运行镜像：
+
+```bash
+npm ci                # 按 package-lock.json 安装 pinned 开发依赖
+npm run lint          # ESLint：变更集；新文件 0 error，存量按基线
+npm run format:check  # Prettier：变更集；新文件必须 clean
+npm run check:size    # 文件/函数规模：新文件严判，存量不得恶化
+npm run gate:dev      # git diff --check HEAD + 上面三项（研发阶段门禁）
+npm run gate:test     # gate:dev + npm test（测试阶段门禁）
+```
+
+只读便利命令：`npm run lint:all`、`npm run check:size:all`；基线维护：`npm run lint:baseline`、`npm run format:baseline`（必须 review 后提交，门禁内不会自动更新）。
+
+- 变更集以任务 base 为基准（`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`），未跟踪新文件计入，删除文件不计。
+- 存量 lint 违规按“文件 + 规则”计数记录在 `.quality/lint-baseline.json`；门禁**只读 base 提交里的基线**，忽略工作区改动。base 尚无基线时，仅当本次变更新增了该文件才自动进入 bootstrap（输出醒目审计提示），并核对存量变更文件的基线不得高于 base 实际违规；也可显式设置 `LINT_BASELINE_BOOTSTRAP=1`。存量脏格式文件记录在 `.quality/format-exempt.json`，v1 不检查其新增行格式。空白错误仍由 `git diff --check` 覆盖。
+- 规模门禁：后端新文件 ≤400 行；前端页面 ≤600、组件 ≤400、CSS ≤800；`tools/**` 工具类单独按新文件 ≤1600 行、函数 ≤90 行；单函数 ≤60、`render*` ≤80；存量 >1000 行文件不得增长，阈值跨越失败。`.quality/size-exempt.json` 只对 base 已存在的文件生效，**新增文件不得豁免**，登记了也会继续检查并阻断。
+- 路径排除只认仓库根相对前缀（`data/`、`substore/`、`substore-data/`、`node_modules/`、`.claude/pipeline/`），`src/data/foo.js` 等嵌套同名目录仍受检查。`npm run format` 拒绝 symlink / 非普通文件，避免写穿仓库。
+- `.claude/pipeline-gates.json` 是流水线门禁开关：`feishu-pipeline finish dev/test` 会在原有校验后执行对应命令，失败则阶段保持 `running`、state 记录尝试明细与脱敏日志；无配置的项目行为完全不变。门禁没有 `--skip-gates` 或环境变量绕过，修复后重新 `finish` 即可。
+
 ## 公开端点
 
 | 路径 | 内容 |

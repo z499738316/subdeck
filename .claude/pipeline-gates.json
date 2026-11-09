@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "gates": {
+    "dev": { "command": "npm run gate:dev", "timeout_seconds": 600 },
+    "test": { "command": "npm run gate:test", "timeout_seconds": 2400 }
+  }
+}

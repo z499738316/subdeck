@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "base": "9dbb35a8001a",
+  "generated_at": "2026-11-09T10:09:21.089Z",
+  "files": {
+    "public/js/ai-budget.js": {
+      "no-control-regex": 1
+    },
+    "public/js/ai.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "public/js/api.js": {
+      "no-useless-assignment": 1
+    },
+    "public/js/app.js": {
+      "no-unused-vars": 7,
+      "no-control-regex": 3,
+      "no-useless-assignment": 13
+    },
+    "public/js/book-source-checks.js": {
+      "no-unused-vars": 5,
+      "no-useless-assignment": 1
+    },
+    "public/js/client-guide.js": {
+      "no-useless-assignment": 2
+    },
+    "public/js/error-state.js": {
+      "no-control-regex": 1
+    },
+    "public/js/family.js": {
+      "no-useless-assignment": 6
+    },
+    "public/js/health.js": {
+      "no-unused-vars": 4
+    },
+    "public/js/mcp-aggregations.js": {
+      "no-unused-vars": 1,
+      "no-useless-assignment": 1
+    },
+    "public/js/mcp-builtin.js": {
+      "no-useless-assignment": 4,
+      "no-unused-vars": 2
+    },
+    "public/js/mcp.js": {
+      "no-useless-assignment": 4
+    },
+    "public/js/notifications.js": {
+      "no-control-regex": 4
+    },
+    "public/js/opml-editor.js": {
+      "no-unused-vars": 1
+    },
+    "public/js/profile-editor.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "public/js/rule-formats.js": {
+      "no-control-regex": 2
+    },
+    "public/js/stats.js": {
+      "no-unused-vars": 5
+    },
+    "public/js/theme.js": {
+      "no-unused-vars": 3
+    },
+    "public/js/tvbox-checks.js": {
+      "no-unused-vars": 1,
+      "no-useless-assignment": 1
+    },
+    "public/js/ui.js": {
+      "no-useless-assignment": 1
+    },
+    "server.js": {
+      "no-unused-vars": 5,
+      "no-useless-assignment": 6
+    },
+    "src/aggregate-versions.js": {
+      "no-unused-vars": 2
+    },
+    "src/ai-budget.js": {
+      "no-control-regex": 1,
+      "no-useless-assignment": 2
+    },
+    "src/ai-gateway-alerts.js": {
+      "no-control-regex": 1
+    },
+    "src/ai-gateway.js": {
+      "no-unused-vars": 5,
+      "no-control-regex": 6,
+      "no-useless-assignment": 4
+    },
+    "src/ai-holidays.js": {
+      "no-unused-vars": 1
+    },
+    "src/ai-pricing.js": {
+      "no-control-regex": 2
+    },
+    "src/ai-tools.js": {
+      "no-unused-vars": 4,
+      "no-useless-assignment": 4
+    },
+    "src/ai-upstream-keys.js": {
+      "no-control-regex": 1
+    },
+    "src/audit-detail.js": {
+      "no-unused-vars": 1,
+      "no-control-regex": 1,
+      "no-useless-assignment": 1
+    },
+    "src/auth.js": {
+      "no-control-regex": 1
+    },
+    "src/book-source-checks.js": {
+      "no-control-regex": 5,
+      "no-unused-vars": 4,
+      "no-useless-assignment": 1
+    },
+    "src/family.js": {
+      "no-unused-vars": 1,
+      "no-useless-assignment": 2
+    },
+    "src/holiday-fetch.js": {
+      "no-unused-vars": 3
+    },
+    "src/legado-rules.js": {
+      "no-irregular-whitespace": 1
+    },
+    "src/legado.js": {
+      "no-irregular-whitespace": 1,
+      "no-control-regex": 1
+    },
+    "src/logs.js": {
+      "no-control-regex": 1,
+      "no-unused-vars": 1,
+      "no-useless-assignment": 1
+    },
+    "src/mcp-gateway.js": {
+      "no-unused-vars": 1
+    },
+    "src/mcp-upstream.js": {
+      "no-unused-vars": 1,
+      "no-useless-assignment": 1
+    },
+    "src/mcp.js": {
+      "no-unused-vars": 1,
+      "no-control-regex": 1,
+      "no-useless-assignment": 6
+    },
+    "src/notifications.js": {
+      "no-control-regex": 3
+    },
+    "src/opml.js": {
+      "no-useless-assignment": 2,
+      "no-control-regex": 1
+    },
+    "src/profile.js": {
+      "no-control-regex": 2,
+      "no-useless-assignment": 1
+    },
+    "src/proxy-rules.js": {
+      "no-irregular-whitespace": 2
+    },
+    "src/public-url.js": {
+      "no-control-regex": 1
+    },
+    "src/resource-import.js": {
+      "no-irregular-whitespace": 1
+    },
+    "src/resources.js": {
+      "no-unused-vars": 1,
+      "no-control-regex": 3
+    },
+    "src/rule-formats.js": {
+      "no-control-regex": 1
+    },
+    "src/subscription-checks.js": {
+      "no-useless-assignment": 2,
+      "no-unused-vars": 3
+    },
+    "src/substore.js": {
+      "no-dupe-else-if": 1
+    },
+    "src/tvbox-checks.js": {
+      "no-unused-vars": 3,
+      "no-control-regex": 3,
+      "no-irregular-whitespace": 3,
+      "no-useless-assignment": 4
+    },
+    "src/tvbox.js": {
+      "no-irregular-whitespace": 4,
+      "no-useless-assignment": 2
+    },
+    "src/versions.js": {
+      "no-unused-vars": 2,
+      "no-useless-assignment": 6
+    },
+    "test/aggregates.test.js": {
+      "no-regex-spaces": 1
+    },
+    "test/ai-aggregate-ui.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/ai-budget-e2e.test.js": {
+      "no-useless-assignment": 3
+    },
+    "test/ai-budget.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-endpoints-multi-http.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/ai-expression.test.js": {
+      "no-unused-vars": 3
+    },
+    "test/ai-gateway-alerts-e2e.test.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "test/ai-gateway-alerts.test.js": {
+      "no-control-regex": 1
+    },
+    "test/ai-gateway-http.test.js": {
+      "no-useless-assignment": 4
+    },
+    "test/ai-gateway-nonchat-http.test.js": {
+      "no-useless-assignment": 2
+    },
+    "test/ai-gateway.test.js": {
+      "no-unused-vars": 3
+    },
+    "test/ai-legacy-migration-http.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/ai-model-type-scene-browser.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/ai-nonchat-gateway.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-page-head-layout.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-pricing-api.test.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "test/ai-pricing-ui.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/ai-resource.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-token-ui.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-tools.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/ai-tts-browser.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/audit-detail-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/book-source-checks-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/book-source-checks.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/book-source-merged-ui.test.js": {
+      "no-useless-assignment": 1,
+      "preserve-caught-error": 1
+    },
+    "test/client-guide-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/conditional-request.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/family-api.test.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "test/family-status-page-clear.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/fixtures/mcp-mock-http.mjs": {
+      "no-undef": 10
+    },
+    "test/fixtures/mcp-mock-stdio.mjs": {
+      "no-undef": 9
+    },
+    "test/fixtures/mcp-mock-ws.mjs": {
+      "no-undef": 10
+    },
+    "test/helpers/db-schema-probe.mjs": {
+      "no-undef": 1
+    },
+    "test/holiday-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/legado.test.js": {
+      "no-unused-vars": 2
+    },
+    "test/logs.test.js": {
+      "no-control-regex": 1
+    },
+    "test/mcp-endpoints.test.js": {
+      "no-useless-assignment": 2
+    },
+    "test/notifications-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/notifications.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/profile-api.test.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 1
+    },
+    "test/profile.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/public-rules-path.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/settings-migration-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/subscription-access-token-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/tvbox-checks-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/tvbox-checks.test.js": {
+      "no-unused-vars": 1
+    },
+    "test/versions-api.test.js": {
+      "no-useless-assignment": 1
+    },
+    "test/versions.test.js": {
+      "no-unused-vars": 2,
+      "no-useless-assignment": 1
+    },
+    "test/w2-remaining-api.test.js": {
+      "no-useless-assignment": 1,
+      "no-unused-vars": 2
+    },
+    "test/w2-remaining-ui.test.js": {
+      "no-unused-vars": 1
+    }
+  }
+}

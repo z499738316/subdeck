@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-size.js');
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+function fillLines(count, makeLine) {
+  const lines = [];
+  for (let i = 0; i < count; i += 1) lines.push(makeLine(i));
+  return `${lines.join('\n')}\n`;
+}
+
+function codeLines(count) {
+  return fillLines(count, (i) => `const value${i} = ${i};`);
+}
+
+function cssLines(count) {
+  return fillLines(count, (i) => `.c${i} { color: #000; }`);
+}
+
+function functionSource(name, bodyLines) {
+  return `export function ${name}() {\n${codeLines(bodyLines)}}\n`;
+}
+
+function write(dir, rel, content) {
+  const file = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function setupRepo(files = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-size-'));
+  git(dir, ['init', '-q']);
+  git(dir, ['config', 'user.email', 'size@test.invalid']);
+  git(dir, ['config', 'user.name', 'size']);
+  for (const [rel, content] of Object.entries(files)) write(dir, rel, content);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '--allow-empty', '-m', 'base']);
+  const base = git(dir, ['rev-parse', 'HEAD']).trim();
+  return { dir, base };
+}
+
+function cleanup(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+function runSize(dir, base, args = []) {
+  const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, GATE_BASE_REF: base },
+  });
+  return {
+    status: result.status,
+    output: `${result.stdout || ''}${result.stderr || ''}`,
+  };
+}
+
+function expectSize(dir, base, status, needle) {
+  const result = runSize(dir, base);
+  assert.equal(result.status, status, result.output);
+  if (needle) assert.ok(result.output.includes(needle), `缺少输出：${needle}\n${result.output}`);
+  return result;
+}
+
+test('新后端文件 400 行通过、401 行失败', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'src/new-module.js', codeLines(400));
+  expectSize(dir, base, 0);
+  write(dir, 'src/new-module.js', codeLines(401));
+  expectSize(dir, base, 1, 'file-lines 401 > 400');
+});
+
+test('新前端页面/组件/CSS 超限失败', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  const cases = [
+    { rel: 'public/js/big-page.js', cap: 600, type: codeLines },
+    { rel: 'public/js/components/big-card.js', cap: 400, type: codeLines },
+    { rel: 'public/css/big.css', cap: 800, type: cssLines },
+  ];
+  for (const item of cases) {
+    write(dir, item.rel, item.type(item.cap));
+    expectSize(dir, base, 0);
+    write(dir, item.rel, item.type(item.cap + 1));
+    expectSize(dir, base, 1, `> ${item.cap}`);
+    fs.rmSync(path.join(dir, item.rel));
+  }
+});
+
+test('新函数 60/61 行与 render 80/81 行', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'src/functions.js', functionSource('smallFn', 58));
+  expectSize(dir, base, 0);
+  write(dir, 'src/functions.js', functionSource('smallFn', 59));
+  expectSize(dir, base, 1, 'smallFn 61 > 60');
+  write(dir, 'src/functions.js', functionSource('renderPanel', 78));
+  expectSize(dir, base, 0);
+  write(dir, 'src/functions.js', functionSource('renderPanel', 79));
+  expectSize(dir, base, 1, 'renderPanel 81 > 80');
+});
+
+test('存量已超限函数可以修短、不得变长', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy-fn.js': functionSource('legacyFn', 68) });
+  t.after(() => cleanup(dir));
+  const edited = functionSource('legacyFn', 68).replace('const value0 = 0;', 'const value0 = 7;');
+  write(dir, 'src/legacy-fn.js', edited);
+  expectSize(dir, base, 0);
+  write(dir, 'src/legacy-fn.js', functionSource('legacyFn', 69));
+  expectSize(dir, base, 1, 'legacyFn 71 > 60');
+});
+
+test('存量 >1000 行文件只得变短或等长', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(1001) });
+  t.after(() => cleanup(dir));
+  const edited = codeLines(1001).replace('const value0 = 0;', 'const value0 = 999;');
+  write(dir, 'src/legacy.js', edited);
+  expectSize(dir, base, 0);
+  write(dir, 'src/legacy.js', codeLines(1002));
+  expectSize(dir, base, 1, '>1000 行存量文件不得增长');
+});
+
+test('存量 500 行后端文件增长到 600 通过、601 失败', (t) => {
+  const { dir, base } = setupRepo({ 'src/medium.js': codeLines(500) });
+  t.after(() => cleanup(dir));
+  write(dir, 'src/medium.js', codeLines(600));
+  expectSize(dir, base, 0);
+  write(dir, 'src/medium.js', codeLines(601));
+  expectSize(dir, base, 1, '阈值跨越');
+});
+
+test('测试文件行数不设上限', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'test/huge.test.js', codeLines(1200));
+  expectSize(dir, base, 0);
+});
+
+test('生成目录不参与规模检查，但非根目录同名路径不再按路径段排除', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'data/generated.js', codeLines(1200));
+  write(dir, 'substore/vendor.js', codeLines(1200));
+  write(dir, 'public/js/app.min.js', codeLines(1200));
+  expectSize(dir, base, 0, '规模检查：0 个文件');
+  write(dir, 'src/data/generated.js', codeLines(401));
+  expectSize(dir, base, 1, 'src/data/generated.js:1 file-lines 401 > 400');
+});
+
+test('新增文件写进 size-exempt 仍必须被检查并阻断', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(
+    dir,
+    '.quality/size-exempt.json',
+    `${JSON.stringify({ version: 1, files: { 'src/legacy-tool.js': { skip: true, reason: 'test' } } }, null, 2)}\n`,
+  );
+  write(dir, 'src/legacy-tool.js', codeLines(800));
+  const result = expectSize(dir, base, 1, 'file-lines 800 > 400');
+  assert.ok(
+    result.output.includes('忽略豁免（新增文件不得豁免）：src/legacy-tool.js'),
+    result.output,
+  );
+});
+
+test('存量文件可以显式豁免，移除豁免后恢复判定', (t) => {
+  const { dir, base } = setupRepo({ 'src/medium.js': codeLines(500) });
+  t.after(() => cleanup(dir));
+  write(
+    dir,
+    '.quality/size-exempt.json',
+    `${JSON.stringify({ version: 1, files: { 'src/medium.js': { skip: true, reason: 'test' } } }, null, 2)}\n`,
+  );
+  write(dir, 'src/medium.js', codeLines(601));
+  expectSize(dir, base, 0);
+  fs.rmSync(path.join(dir, '.quality/size-exempt.json'));
+  expectSize(dir, base, 1, '阈值跨越');
+});
+
+test('tooling 分类使用独立的新文件与函数上限', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'tools/feishu-pipeline.mjs', codeLines(1600));
+  expectSize(dir, base, 0);
+  write(dir, 'tools/feishu-pipeline.mjs', codeLines(1601));
+  expectSize(dir, base, 1, 'file-lines 1601 > 1600');
+  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 88));
+  expectSize(dir, base, 0);
+  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 89));
+  expectSize(dir, base, 1, 'validateRequest 91 > 90');
+});
+
+test('无变更文件与非法 base 的退出码', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  expectSize(dir, base, 0, '无变更文件');
+  const invalid = runSize(dir, 'deadbeef');
+  assert.equal(invalid.status, 2, invalid.output);
+});
+
+test('check:size:all 只读报告不阻断', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'src/too-big.js', codeLines(401));
+  expectSize(dir, base, 1, 'file-lines 401 > 400');
+  const all = runSize(dir, base, ['--all']);
+  assert.equal(all.status, 0, all.output);
+  assert.ok(all.output.includes('file-lines 401 > 400'), all.output);
+});

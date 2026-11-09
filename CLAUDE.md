@@ -161,6 +161,15 @@ feishu-pipeline start product --task <id>
 - 裁决必须落到 `06-decision-NN.md` 并 `--rework` 重跑；不能口头裁决后直接跳过。
 - 打回会重置目标及之后的全部阶段（包括之前的 `skipped` 标记）；阶段裁剪需要助理重新 `skip`。
 
+## 质量门禁纪律
+
+- 研发开工前读 `docs/coding-standards.md`（当前 v2.0）；`docs/refactor-plan.md` 仅为背景，不构成执行授权，任何重构必须单独立项。
+- 质量工具全部是 devDependencies：首次使用 `npm ci`；`npm run gate:dev`（空白 + lint + format + 规模）是研发阶段门禁，`npm run gate:test`（再加全量 `npm test`）是测试阶段门禁。
+- 门禁只判定变更集：新文件严判，存量按 `.quality/lint-baseline.json` / `.quality/format-exempt.json` / `.quality/size-exempt.json` 管理；**不得**为了让门禁通过而批量格式化、批量修历史违规或往豁免清单里塞新增文件。lint 基线以 base 提交为准，工作区抬高计数不生效；size 豁免只对 base 已存在的文件生效。
+- `npm run lint:baseline`、`npm run format:baseline` 只在显式维护基线时运行，必须 review 后提交；门禁内不会自动更新基线。
+- `.claude/pipeline-gates.json` 是项目级开关：`feishu-pipeline finish dev/test` 失败时阶段保持 `running`，修复后重新 `finish`；没有跳过开关，改配置等同改代码，需要评审。
+- 全局 `feishu-pipeline` 的版本化源文件是 `tools/feishu-pipeline.mjs`；部署阶段从该文件安装到 `/opt/feishu-claude/feishu-pipeline.mjs`，先备份、可回滚，不改 `/usr/local/bin` 符号链接。
+
 ## 角色上下文
 
 - 助理开工前先读 `.claude/agents/context/assistant.md`；其他角色先读 `context/shared.md` 和自己的角色上下文（`context/product|ui|dev|test|deploy.md`）。子代理不继承主会话记忆，不要假设它们已经知道环境信息。

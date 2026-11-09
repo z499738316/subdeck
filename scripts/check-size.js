@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// 变更集文件/函数规模门禁。
+// 用法：
+//   node scripts/check-size.js         # 变更集，失败退出 1
+//   node scripts/check-size.js --all   # 全仓只读报告，不阻断
+// base：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD。
+import path from 'node:path';
+import {
+  countLines,
+  isExcludedPath,
+  listBaseFiles,
+  listChangedFiles,
+  readBaseFile,
+  readFileSafe,
+  readJsonSafe,
+  resolveBase,
+  runGit,
+} from './lib/gate-common.js';
+import { overlaps, parseAddedRanges, parseFunctions } from './lib/function-size.js';
+
+const ROOT = process.cwd();
+const FUNCTION_MAX = 60;
+const RENDER_MAX = 80;
+// 新文件与存量文件使用不同阈值：规范允许存量 600 行后端文件存在，但不能越线。
+const LIMITS = {
+  backend: { newCap: 400, existingCap: 600 },
+  'frontend-page': { newCap: 600, existingCap: 600 },
+  'frontend-component': { newCap: 400, existingCap: 400 },
+  css: { newCap: 800, existingCap: 800 },
+  // tooling 是独立的全局流水线工具（部署时安装到 /opt），不属于应用后端；
+  // 单独给出 1600 行上限，避免把工具类文件塞进 size-exempt 绕过新增文件严判。
+  tooling: { newCap: 1600, existingCap: 1600 },
+  test: { newCap: Infinity, existingCap: Infinity },
+};
+// 函数上限按分类覆盖；tooling 的请求校验函数较长，允许 90 行但仍受增长限制。
+const FUNCTION_CAPS = {
+  tooling: { functionCap: 90, renderCap: 90 },
+};
+
+function limitsFor(category) {
+  return FUNCTION_CAPS[category] || { functionCap: FUNCTION_MAX, renderCap: RENDER_MAX };
+}
+
+export function classifyFile(rel) {
+  if (isExcludedPath(rel)) return null;
+  if (rel === 'package-lock.json' || rel.endsWith('.min.js')) return null;
+  if (/^test\/.*\.js$/.test(rel)) return 'test';
+  if (/^public\/css\/.*\.css$/.test(rel)) return 'css';
+  if (/^public\/js\/[^/]+\.js$/.test(rel)) return 'frontend-page';
+  if (/^public\/js\/pages\/.*\.js$/.test(rel)) return 'frontend-page';
+  if (/^public\/js\/.*\.js$/.test(rel)) return 'frontend-component';
+  if (rel === 'server.js') return 'backend';
+  if (/^src\/.*\.js$/.test(rel)) return 'backend';
+  if (/^scripts\/.*\.js$/.test(rel)) return 'backend';
+  if (/^\.claude\/hooks\/.*\.mjs$/.test(rel)) return 'backend';
+  if (/^[^/]+\.mjs$/.test(rel)) return 'backend';
+  if (/^tools\/.*\.(mjs|js)$/.test(rel)) return 'tooling';
+  if (/\.(js|mjs|cjs)$/.test(rel)) return 'backend';
+  return null;
+}
+
+function loadExemptions() {
+  const data = readJsonSafe(path.join(ROOT, '.quality/size-exempt.json'), {
+    version: 1,
+    files: {},
+  });
+  return data.files && typeof data.files === 'object' ? data.files : {};
+}
+
+function checkFileSize({ rel, category, lines, baseLines, isNew, failures, warnings }) {
+  const rule = LIMITS[category];
+  if (!rule || !Number.isFinite(rule.existingCap)) return;
+  if (isNew || baseLines === null) {
+    if (lines > rule.newCap) {
+      failures.push(`${rel}:1 file-lines ${lines} > ${rule.newCap}（新文件上限）`);
+    }
+    return;
+  }
+  if (lines > 1000 && lines > baseLines) {
+    failures.push(`${rel}:1 file-lines ${lines} > ${baseLines}（>1000 行存量文件不得增长）`);
+    return;
+  }
+  if (baseLines > rule.existingCap) {
+    if (lines > baseLines) {
+      const note = `存量已超 ${rule.existingCap}，增长仅告警`;
+      warnings.push(`${rel}:1 file-lines ${lines} > ${baseLines}（${note}）`);
+    }
+    return;
+  }
+  if (lines > rule.existingCap) {
+    failures.push(`${rel}:1 file-lines ${lines} > ${rule.existingCap}（阈值跨越）`);
+  }
+}
+
+function checkFunctions({ rel, category, source, baseSource, isNew, changedRanges, failures }) {
+  if (!/\.(js|mjs|cjs)$/.test(rel)) return;
+  const parsed = parseFunctions(source, rel);
+  if (!parsed.ok) {
+    failures.push(`${rel}:1 function-lines 无法解析函数结构（${parsed.error}）`);
+    return;
+  }
+  let baseLengths = new Map();
+  if (!isNew && baseSource !== null) {
+    const parsedBase = parseFunctions(baseSource, rel);
+    if (parsedBase.ok) {
+      baseLengths = new Map(parsedBase.functions.map((fn) => [fn.key, fn.length]));
+    }
+  }
+  const caps = limitsFor(category);
+  for (const fn of parsed.functions) {
+    if (!isNew && !overlaps(changedRanges, fn.startLine, fn.endLine)) continue;
+    const limit = fn.name.startsWith('render') ? caps.renderCap : caps.functionCap;
+    if (fn.length <= limit) continue;
+    if (isNew) {
+      const note = '新文件函数上限';
+      failures.push(
+        `${rel}:${fn.startLine} function-lines ${fn.name} ${fn.length} > ${limit}（${note}）`,
+      );
+      continue;
+    }
+    const baseLength = baseLengths.get(fn.key);
+    if (baseLength === undefined || fn.length > baseLength) {
+      const note = baseLength === undefined ? '新增函数' : `存量 ${baseLength} 行`;
+      failures.push(
+        `${rel}:${fn.startLine} function-lines ${fn.name} ${fn.length} > ${limit}（${note}）`,
+      );
+    }
+  }
+}
+
+function addedRanges(rel, base) {
+  const diff = runGit(ROOT, ['diff', '-U0', '--no-color', base, '--', rel]);
+  return diff.ok ? parseAddedRanges(diff.stdout) : [];
+}
+
+function listAllFiles() {
+  const tracked = runGit(ROOT, ['ls-files']);
+  const untracked = runGit(ROOT, ['ls-files', '--others', '--exclude-standard']);
+  if (!tracked.ok || !untracked.ok) {
+    return { ok: false, error: (tracked.stderr || untracked.stderr || 'git ls-files 失败').trim() };
+  }
+  const files = [...tracked.stdout.split('\n'), ...untracked.stdout.split('\n')].filter(Boolean);
+  return { ok: true, files: [...new Set(files)].sort() };
+}
+
+function loadContext(allMode) {
+  const baseResult = resolveBase(ROOT);
+  if (!baseResult.ok) return { error: `规模检查无法确定 base：${baseResult.error}` };
+  const baseFilesResult = listBaseFiles(ROOT, baseResult.base);
+  if (!baseFilesResult.ok) {
+    return { error: `规模检查无法读取 base 文件列表：${baseFilesResult.error}` };
+  }
+  const filesResult = allMode ? listAllFiles() : listChangedFiles(ROOT, baseResult.base);
+  if (!filesResult.ok) return { error: `规模检查无法读取变更集：${filesResult.error}` };
+  return {
+    base: baseResult.base,
+    source: baseResult.source,
+    baseFiles: baseFilesResult.files,
+    files: filesResult.files,
+  };
+}
+
+function inspectFile(rel, context, failures, warnings) {
+  const category = classifyFile(rel);
+  if (!category) return false;
+  const source = readFileSafe(path.join(ROOT, rel));
+  if (source === null) return false;
+  const isNew = !context.baseFiles.has(rel);
+  const baseSource = isNew ? null : readBaseFile(ROOT, context.base, rel);
+  checkFileSize({
+    rel,
+    category,
+    lines: countLines(source),
+    baseLines: baseSource === null ? null : countLines(baseSource),
+    isNew,
+    failures,
+    warnings,
+  });
+  checkFunctions({
+    rel,
+    category,
+    source,
+    baseSource,
+    isNew,
+    changedRanges: isNew ? [] : addedRanges(rel, context.base),
+    failures,
+  });
+  return true;
+}
+
+function main() {
+  const allMode = process.argv.includes('--all');
+  const context = loadContext(allMode);
+  if (context.error) {
+    console.error(context.error);
+    process.exit(2);
+  }
+  if (!context.files.length) {
+    const base = context.base.slice(0, 12);
+    console.log(`无变更文件（base ${base}，来源 ${context.source}）`);
+    process.exit(0);
+  }
+  const exemptions = loadExemptions();
+  const failures = [];
+  const warnings = [];
+  let checked = 0;
+  for (const rel of context.files) {
+    const exemption = exemptions[rel];
+    if (exemption && exemption.skip) {
+      // 豁免只对 base 已存在的文件生效；新增文件必须接受新文件严判。
+      if (!context.baseFiles.has(rel)) {
+        console.log(`忽略豁免（新增文件不得豁免）：${rel}`);
+      } else {
+        if (allMode) {
+          console.log(
+            `跳过（豁免）：${rel}（${exemption.reason || '见 .quality/size-exempt.json'}）`,
+          );
+        }
+        continue;
+      }
+    }
+    if (inspectFile(rel, context, failures, warnings)) checked += 1;
+  }
+  for (const failure of failures) console.log(failure);
+  for (const warning of warnings) console.log(`告警：${warning}`);
+  console.log(`规模检查：${checked} 个文件，${failures.length} 个失败，${warnings.length} 个告警`);
+  if (allMode) {
+    console.log('check:size:all 为只读报告，不阻断。');
+    process.exit(0);
+  }
+  process.exit(failures.length ? 1 : 0);
+}
+
+main();

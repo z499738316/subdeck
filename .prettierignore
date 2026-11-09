@@ -1,0 +1,14 @@
+# 生成物、运行数据与第三方内容不参与格式化
+node_modules/
+substore/
+substore-data/
+data/
+.claude/pipeline/
+eval/
+docs/
+package-lock.json
+*.min.js
+
+# 本轮不纳入格式门禁的文件类型
+*.md
+*.html
