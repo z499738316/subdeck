@@ -509,7 +509,9 @@ function addExtracted(tokens, value, { nameContext = false } = {}) {
   if (SECRET_HINT_RE.test(text)) {
     for (const pattern of SECRET_PATTERNS) addPattern(tokens, text, pattern);
   }
-  if (text.includes('http')) {
+  // URL_RE 是 /gi，前置门也必须大小写不敏感，否则 HTTP:// / hTtP:// 的
+  // path/query/username/password/hash 不再进入等值 token 集合（相对旧实现收窄）。
+  if (/https?:\/\//i.test(text)) {
     for (const match of text.match(URL_RE) || []) addUrlComponents(tokens, match);
   }
   if (text.includes('://')) addProxyComponents(tokens, text);
