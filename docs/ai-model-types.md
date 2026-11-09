@@ -1,6 +1,6 @@
-# AI 模型类型与全类型网关（1.34.0）
+# AI 模型类型与全类型网关（1.34.1）
 
-本文档描述 Sub-Deck 1.34.0 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
+本文档描述 Sub-Deck 1.34.1 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
 
 适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。旧对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、旧计费、旧预算和旧公开链接不变。
 

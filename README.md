@@ -8,9 +8,17 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.34.0**。
+当前版本：**1.34.1**。
 
 ## 版本更新
+
+### 1.34.1（2026-11-09）
+
+本版本修复**非对话模型编辑器打开即报 `draft is not defined`** 的前端运行时缺陷：`public/js/app.js` 的 `renderTypeConfig()` 原先只在 `modelType === 'tts'` 分支内声明 `const draft`，ASR（含生产 `fun-asr`）、embedding、rerank、image、video、moderation 走到函数末尾 `draft[field.key]` 时变量未声明，抛 `ReferenceError`，类型配置区为空、编辑器不可用。1.34.1 只在 chat 早退后按当前 `modelType` 声明一次 `draft`，TTS 分支复用同一变量。**纯前端作用域修复：无 API / 数据库 / 计费 / 迁移 / 公开链接变化，无新增运行时依赖**；TTS 与对话编辑器行为不变。
+
+- **影响范围**：ASR、embedding、rerank、image、video、moderation 六类非对话编辑器；chat 与 TTS 不受影响。
+- **回归**：新增真实 Chrome 用例 `test/ai-editor-draft.test.js`（ASR 四字段回显/保存回读/连接测试、其余非对话类型打开与字段渲染、embedding 保存回读与 390px 深浅色、TTS/chat 不回归），并补 `renderTypeConfig` 单一声明静态契约。
+- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.1，`/health` 返回 `{"status":"ok","version":"1.34.1"}`。本版本无数据库 schema/数据变更，回滚只需镜像回 1.34.0。
 
 ### 1.34.0（2026-11-09）
 

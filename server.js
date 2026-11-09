@@ -379,7 +379,7 @@ import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, getSecretKey, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
 
-const VERSION = '1.34.0';
+const VERSION = '1.34.1';
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 8 * 1024 * 1024;

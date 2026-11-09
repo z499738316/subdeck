@@ -1697,7 +1697,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.34.0';
+let version = '1.34.1';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -2048,7 +2048,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.34.0' };
+    state.me = { authenticated: false, initialized: true, version: '1.34.1' };
   }
   version = state.me.version || version;
 
@@ -7313,8 +7313,12 @@ async function renderAiModelEditor(page, initialResource) {
       return;
     }
 
+    // 1.34.1：chat 以外的类型统一按当前 modelType 声明一次 draft，
+    // TTS 与 ASR/embedding/rerank/image/video/moderation 共用，避免非 TTS 分支
+    // 在末尾 draft[field.key] 处引用未声明变量（生产 fun-asr 报 draft is not defined）。
+    const draft = typeConfigOf(modelType);
+
     if (modelType === 'tts') {
-      const draft = typeConfigOf('tts');
       const provider = normalizeTtsProviderUi(draft.provider);
       const info = AI_TTS_PROVIDER_UI[provider] || null;
       root.innerHTML = `
