@@ -148,7 +148,6 @@ export const PRESERVE_COLUMNS = {
       'ttfb_ms',
       'error_kind',
       'error_code',
-      'content_type',
       'upload',
       'download',
       'total',
@@ -158,7 +157,8 @@ export const PRESERVE_COLUMNS = {
       'checked_at',
       'created_at',
     ],
-    reason: '体检状态/流量/时间戳等公共指标；名称/host/签名已脱敏',
+    reason:
+      '体检状态/流量/时间戳等公共指标；名称/host/签名已脱敏，content_type 按 MIME 归一化并作为敏感列处理',
   },
   book_source_checks: {
     columns: [

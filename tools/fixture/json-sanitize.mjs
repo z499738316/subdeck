@@ -320,6 +320,19 @@ export function isFixedPreservedScalar(value) {
   return ISO_DATE_TIME_RE.test(text);
 }
 
+// 根/空键字符串没有语义键可依：只保留严格哨兵、纯 URL、纯 UA 与固定安全标量；
+// 其余（含 `Title https://...`、`Name user@...`）整值映射，禁止片段替换残留自由文本。
+function sanitizeRootString(value, seed) {
+  const text = String(value ?? '');
+  if (!text) return text;
+  const trimmed = text.trim();
+  if (isStrictSentinel(trimmed)) return trimmed;
+  if (/^https?:\/\/\S+$/i.test(trimmed)) return sanitizeUrl(trimmed, seed);
+  if (UA_VALUE_RE.test(trimmed)) return mapUserAgent(`${seed}:ua`, trimmed);
+  if (isFixedPreservedScalar(trimmed)) return trimmed;
+  return mapName(`${seed}:root`, text.length);
+}
+
 function isPreservedValue(key, value) {
   if (SAFE_ENUM_VALUES.has(String(value).toLowerCase())) return true;
   if (!PRESERVE_KEYS.has(normalizeKey(key))) return false;
@@ -346,9 +359,11 @@ function sanitizeKnownName(value, seed, ctx) {
 }
 
 // 头文本按 `Name: value` 逐行脱敏：敏感头/UA/其他头都替换成固定哨兵，
-// 只保留头名；裸 Cookie 串（a=b; c=d）整体替换；非头行也 fail-closed。
+// 只保留 RFC 7230 token 形状的头名；裸 Cookie 串（a=b; c=d，含冒号值）整体替换；
+// 非法头名/非头行也 fail-closed。
 const COOKIE_PAIR_RE = /^[^:\n]+=[^;\n]*(?:;\s*[^:\n=]+=[^;\n]*)*$/;
-const HEADER_LINE_RE = /^(\s*)([^:\s][^:]*?)(\s*:\s*)(.*)$/;
+const HEADER_NAME_TOKEN = "[!#$%&'*+\\-.^_`|~0-9A-Za-z]+";
+const HEADER_LINE_RE = new RegExp(`^(\\s*)(${HEADER_NAME_TOKEN})(\\s*:\\s*)(.*)$`);
 
 function sanitizeHeaderValue(name, value, seed) {
   const text = String(value ?? '').trim();
@@ -370,20 +385,24 @@ function sanitizeHeader(value, seed, ctx) {
     }
   }
   if (!trimmed) return text;
-  if (!trimmed.includes(':') && COOKIE_PAIR_RE.test(trimmed)) {
-    return mapSecret(`${seed}:cookie`, 'header');
-  }
   const lines = text.split(/\r?\n/);
   let headerLike = 0;
   const mapped = lines.map((line) => {
     if (!line.trim()) return line;
+    const indent = (line.match(/^\s*/) || [''])[0];
+    // 裸 Cookie 含冒号（如 `session=abc:def`）时冒号前不是合法头名，
+    // 必须先按 Cookie 串整行替换，避免把 `session=abc` 保留成头名。
+    if (COOKIE_PAIR_RE.test(line.trim())) {
+      ctx?.bumpClass?.('header_cookie');
+      return `${indent}${mapSecret(`${seed}:cookie`, 'header')}`;
+    }
     const match = line.match(HEADER_LINE_RE);
     if (!match) {
       ctx?.bumpClass?.('header_unknown_line');
-      return `${(line.match(/^\s*/) || [''])[0]}${mapSecret(`${seed}:line`, 'header')}`;
+      return `${indent}${mapSecret(`${seed}:line`, 'header')}`;
     }
     headerLike += 1;
-    const [, indent, name, separator, rawValue] = match;
+    const [, , name, separator, rawValue] = match;
     return `${indent}${name}${separator}${sanitizeHeaderValue(name, rawValue, seed)}`;
   });
   if (!headerLike) {
@@ -409,6 +428,8 @@ function sanitizePathWithQuery(value, seed) {
 function sanitizeString(value, key, seed, ctx, parentKey) {
   if (!value) return value;
   const normalized = normalizeKey(key);
+  // 根/空键字符串没有语义键：整值映射，不再对自由文本做 URL/UA/邮箱片段替换。
+  if (!normalized) return sanitizeRootString(value, `${seed}:root`);
   if (parentKey === 'hosts') return sanitizeHost(value, `${seed}:hosts`);
   if (QUERY_KEY_RE.test(normalizeKey(parentKey)) || QUERY_KEY_RE.test(normalized)) return '';
   if (parentKey === 'headers') return mapSecret(`${seed}:header`, 'header');

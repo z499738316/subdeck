@@ -321,17 +321,145 @@ const EXACT_CREDENTIAL_KEYS = new Set([
   'psk',
 ]);
 const NOISE_VALUE_KEY_RE = /(?:id|count|index|length|size|num|at|enabled|type|name|status)$/i;
+const JSON_START_RE = /^\s*[{[]/;
+const SAFE_STRUCTURED_NUMBER_RE = /^-?\d{1,3}$/;
 
 function isNonSecretPairValue(key, raw) {
   const text = raw.trim();
   if (!text) return true;
-  if (text.startsWith('{') || text.startsWith('[')) return true;
+  // 对象/数组容器本身不判非秘密：交给递归叶值扫描；无法解析时由调用方 fail-closed 计数。
+  if (text.startsWith('{') || text.startsWith('[')) return false;
   const normalized = normalizeKey(key);
   if (EXACT_CREDENTIAL_KEYS.has(normalized)) return false;
   if (!NOISE_VALUE_KEY_RE.test(normalized)) return false;
   if (/^\d{1,3}$/.test(text)) return true;
   if (/^(?:true|false)$/i.test(text)) return true;
   return SAFE_ENUM_VALUES.has(text.toLowerCase());
+}
+
+// JSON 叶值豁免：严格哨兵/公开枚举/安全短数字布尔；精确凭据键不做数字豁免。
+function isSafeSensitiveScalar(key, value) {
+  if (value === null || typeof value === 'boolean') return true;
+  const text = String(value ?? '');
+  if (!text) return true;
+  if (isStrictSentinel(text)) return true;
+  if (SAFE_ENUM_VALUES.has(text.toLowerCase())) return true;
+  if (SAFE_SECRET_VALUES.has(text.toLowerCase())) return true;
+  const normalized = normalizeKey(key);
+  if (EXACT_CREDENTIAL_KEYS.has(normalized)) return false;
+  if (!NOISE_VALUE_KEY_RE.test(normalized)) return false;
+  return SAFE_STRUCTURED_NUMBER_RE.test(text);
+}
+
+function scanJsonLeaf(key, sensitive, value, scan) {
+  if (sensitive) {
+    if (!isSafeSensitiveScalar(key, value)) scan.structured_secret += 1;
+    return;
+  }
+  if (HOST_KEY_RE.test(key)) {
+    const text = String(value ?? '');
+    if (!isSentinelish(text) && !hostPartAllowed(text)) scan.structured_secret += 1;
+    return;
+  }
+  if (PATH_KEY_RE.test(key)) {
+    const text = String(value ?? '');
+    if (!isSentinelish(text) && !pathValueSafe(text)) scan.structured_secret += 1;
+    return;
+  }
+  if (NAME_KEY_RE.test(key)) {
+    const text = String(value ?? '');
+    if (text && !isSentinelish(text) && !SAFE_NAME_VALUES.has(text.toUpperCase())) {
+      scan.structured_private_name += 1;
+    }
+  }
+}
+
+function scanParsedJson(parsed, scan, rootKey = '', rootSensitive = false) {
+  const stack = [{ value: parsed, key: rootKey, sensitive: rootSensitive }];
+  while (stack.length) {
+    const node = stack.pop();
+    if (Array.isArray(node.value)) {
+      for (let index = node.value.length - 1; index >= 0; index -= 1) {
+        stack.push({ value: node.value[index], key: node.key, sensitive: node.sensitive });
+      }
+      continue;
+    }
+    if (node.value && typeof node.value === 'object') {
+      const entries = Object.entries(node.value);
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const [childKey, child] = entries[index];
+        stack.push({
+          value: child,
+          key: childKey,
+          sensitive: node.sensitive || isSensitiveKey(childKey),
+        });
+      }
+      continue;
+    }
+    scanJsonLeaf(node.key, node.sensitive, node.value, scan);
+  }
+}
+
+// JSON 结构递归扫描：敏感键/敏感父级下的叶值计入 structured_secret；
+// name/title 等私有名称计入 structured_private_name；容器/空结构本身不计数。
+// 解析成功即完全替代逐对正则，避免 `token: {"v":"..."}` 这类对象包秘密漏计。
+function scanJsonStructured(value, scan) {
+  if (!JSON_START_RE.test(value)) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== 'object') return false;
+  scanParsedJson(parsed, scan);
+  return true;
+}
+
+function findJsonSpanEnd(text, start) {
+  const opener = text[start];
+  const closer = opener === '{' ? '}' : ']';
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+      continue;
+    }
+    if (char === opener) depth += 1;
+    else if (char === closer) {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+    }
+  }
+  return -1;
+}
+
+// 混合文本中的对象/数组值（如 `token: {"v":"..."}`）：截取平衡 JSON 片段递归扫叶值。
+// 解析失败返回 false，由逐对扫描按 fail-closed 计为敏感残留。
+function scanEmbeddedJson(value, raw, match, scan) {
+  const trimmed = raw.trimStart();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  const start = match.index + match[0].indexOf(raw);
+  const end = findJsonSpanEnd(value, start);
+  const candidate = end > start ? value.slice(start, end) : raw;
+  let parsed;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== 'object') return false;
+  scanParsedJson(parsed, scan, match[3], isSensitiveKey(match[3]));
+  return true;
 }
 
 function scanStructuredPairs(value, scan) {
@@ -342,6 +470,10 @@ function scanStructuredPairs(value, scan) {
     const key = match[3];
     const raw = match[5] ?? match[6] ?? match[7] ?? '';
     if (raw) {
+      if (scanEmbeddedJson(value, raw, match, scan)) {
+        match = PAIR_RE.exec(value);
+        continue;
+      }
       if (isSensitiveKey(key)) {
         if (
           !isNonSecretPairValue(key, raw) &&
@@ -444,7 +576,9 @@ export function scanTextValues(text, scan, { skipLongHex = false, structured = t
   if (value.includes(':')) scanIpv6Tokens(value, scan);
   if (value.includes('://')) scanProxyUris(value, scan);
   if (structured) {
-    scanStructuredPairs(value, scan);
+    // JSON 解析成功时按叶值递归扫描并跳过逐对正则，避免容器内秘密漏计与双计；
+    // 解析失败（非法 JSON/普通文本/OPML）仍回退原有逐对扫描（fail-closed）。
+    if (!scanJsonStructured(value, scan)) scanStructuredPairs(value, scan);
     scanOpmlNames(value, scan);
   }
   if (value.includes('@')) {

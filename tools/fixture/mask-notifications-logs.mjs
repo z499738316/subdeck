@@ -1,14 +1,12 @@
 // notification_channels / deliveries / event_state 与 access_logs / audit_logs 的脱敏。
 import { UA_SIGNATURES } from './constants.mjs';
 import {
-  containsSensitiveText,
   mapHash,
   mapIp,
   mapModelName,
   mapName,
   mapUserAgent,
   sanitizeHost,
-  sanitizeText,
   sanitizeUrl,
 } from './deterministic.mjs';
 import {
@@ -246,8 +244,9 @@ function sanitizeDetail(raw, seed, ctx, table) {
   }
 }
 
-// variant 允许少量固定枚举，也可能混入 UA/URL/JSON；只保留公开枚举与哨兵，
-// 其他自由文本一律映射，避免客户端版本/实验分组泄露。
+// variant 允许少量固定枚举，也可能混入 UA/URL/JSON；只保留公开枚举、严格哨兵与
+// JSON/UA 的整值处理，其他自由文本一律整串映射。不得再对自由文本做片段替换，
+// 否则 `Name https://...` / `Name user@...` 会保留英文/拼音姓名。
 function sanitizeVariant(raw, seed, ctx) {
   const text = String(raw ?? '');
   if (!text) return { value: text, parsed: true };
@@ -259,7 +258,6 @@ function sanitizeVariant(raw, seed, ctx) {
   if (UA_SIGNATURES.some((signature) => text.includes(signature))) {
     return { value: mapUserAgent(seed, text), parsed: true };
   }
-  if (containsSensitiveText(text)) return { value: sanitizeText(text, seed), parsed: true };
   if (SAFE_ENUM_VALUES.has(trimmed.toLowerCase())) return { value: trimmed, parsed: true };
   return { value: mapName(seed, text.length), parsed: true };
 }

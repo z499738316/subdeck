@@ -4,6 +4,7 @@ import { mapHash, sanitizeHost } from './deterministic.mjs';
 import { sanitizeJsonText } from './json-sanitize.mjs';
 import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
 import { sanitizeTvboxJson, tvboxSignature } from './mask-content.mjs';
+import { normalizeContentType } from './content-type.mjs';
 
 const HOLIDAY_ALLOWED_HOSTS = new Set([
   'cdn.jsdelivr.net',
@@ -60,6 +61,9 @@ export function maskSubscriptionCheck(row, ctx) {
   }
   if (row.config_signature)
     setColumn(row, out, 'config_signature', sha1Hex(`subscription:${row.id}`), 'R');
+  if (row.content_type !== undefined && row.content_type !== null) {
+    setColumn(row, out, 'content_type', normalizeContentType(row.content_type), 'S');
+  }
   return out;
 }
 

@@ -387,7 +387,7 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     assert.equal(scan.uuid, 0);
     assert.equal(scan.comment_body, 0);
     assert.ok(scan.v1_total > 0);
-    assert.equal(generated.manifest.scan.patterns_version, '2026-11-10.3');
+    assert.equal(generated.manifest.scan.patterns_version, '2026-11-10.4');
     assert.equal(generated.manifest.scan.sensitive_equality_hits, 0);
     assert.equal(generated.manifest.masking.sensitive_equality_hits, 0);
     assert.ok(generated.manifest.notes.some((note) => note.includes('GCM')));

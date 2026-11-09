@@ -2,10 +2,10 @@
 // 只允许出现表名/列名/计数，不得出现任何真实值。
 
 export const TOOL_NAME = 'fixture-snapshot';
-export const TOOL_VERSION = '1.4.0';
+export const TOOL_VERSION = '1.4.1';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-11-10.3';
-export const SCAN_PATTERNS_VERSION = '2026-11-10.3';
+export const MASKING_RULES_VERSION = '2026-11-10.4';
+export const SCAN_PATTERNS_VERSION = '2026-11-10.4';
 
 // 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
@@ -127,6 +127,7 @@ export const SENSITIVE_COLUMN_ACTIONS = {
     subscription_name: 'M',
     display_name: 'M',
     host: 'M',
+    content_type: 'S',
     config_signature: 'R',
   },
   book_source_checks: {
@@ -286,7 +287,6 @@ export const PUBLIC_ENUM_COLUMNS = new Set([
   'resources.kind',
   'aggregates.kind',
   'notification_channels.events',
-  'subscription_checks.content_type',
   'book_source_checks.reason_code',
   'tvbox_checks.reason_code',
   'audit_logs.action',

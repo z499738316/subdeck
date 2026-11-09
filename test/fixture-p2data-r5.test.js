@@ -85,7 +85,9 @@ test('R5-2 敏感键计数/对象/布尔值不再计凭据，真实 token 仍命
   assert.equal(scanOf('apiKeyName: 3').structured_secret, 0);
   assert.equal(scanOf('tokenEnabled: true').structured_secret, 0);
   assert.equal(scanOf('header: {}').structured_secret, 0);
-  assert.equal(scanOf('header: {"User-Agent":"x"}').structured_secret, 0);
+  // R6：对象容器本身不计数，但对象内叶值递归检查；`User-Agent` 值 `x` 不是哨兵/枚举，
+  // 按敏感头对象叶值计 1（旧期望 0 已按安全复审收紧）。
+  assert.equal(scanOf('header: {"User-Agent":"x"}').structured_secret, 1);
   assert.equal(scanOf('token: REALTOKEN1234567890').structured_secret, 1);
   assert.equal(scanOf('tokenId: abcdefghijklmnop').structured_secret, 1);
 });

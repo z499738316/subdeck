@@ -1,7 +1,7 @@
 // C1：递归审计 S 标记 JSON 列。只产出表/列/id/键名/计数/长度，不产出任何原值。
 import crypto from 'node:crypto';
 import { isPublicModelName } from './deterministic.mjs';
-import { isQueryObjectKey, SAFE_ENUM_VALUES } from './json-sanitize.mjs';
+import { isQueryObjectKey, isFixedPreservedScalar, SAFE_ENUM_VALUES } from './json-sanitize.mjs';
 import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
 import { SENSITIVE_KEY_RE } from './sensitive-equality.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
@@ -66,6 +66,17 @@ function createAuditor(meta) {
 
 function checkString(value, key, parentKey, auditor) {
   const length = value.length;
+  // 根/空键字符串没有语义键可依：只允许严格哨兵、公开枚举、允许的 host/路径/
+  // fixture URL 与固定安全标量；其余自由文本（含英文/拼音成语）记违规。
+  if (
+    !key &&
+    !isStrictSentinel(value) &&
+    !SAFE_ENUM_VALUES.has(value.toLowerCase()) &&
+    !isSafeAuditValue(value, key) &&
+    !isFixedPreservedScalar(value)
+  ) {
+    auditor.add('json_root_string', key, { length });
+  }
   const sensitive = isSensitiveKey(key) || SENSITIVE_KEY_RE.test(String(key));
   if (sensitive && !isSafeAuditValue(value, key)) {
     auditor.add('json_sensitive_value', key, { length });

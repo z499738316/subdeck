@@ -211,13 +211,16 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 | `mcp_tokens.tool_scope` 中不带 `__` 的裸工具名按 token 行 seed 映射，与工具表不一致 | 裸工具名也走同一工具名映射（R6 跨表一致） |
 | 10 位工具名哨兵 hash 碰撞无兜底 | 按原始名追加确定性 12 位后缀，保持哨兵形状且不依赖随机 |
 | `MASKING_RULES_VERSION=2026-11-10.1` | `MASKING_RULES_VERSION=2026-11-10.2`（工具名规则变化，旧夹具需重新生成） |
-| `TOOL_VERSION=1.3.0`、规则版本 `2026-11-10.2` | `TOOL_VERSION=1.4.0`、`MASKING_RULES_VERSION=SCAN_PATTERNS_VERSION=2026-11-10.3`；旧夹具必须重新生成 |
-| `access_logs.variant` 原样保留 | 纳入敏感列 `S`：UA/URL/JSON/自由文本脱敏，公开枚举保留 |
-| `holiday_cache.papers_json` 原样保留 | 纳入敏感列 `S`：逐叶脱敏，解析失败兜底 `[]`/`{}` |
-| 文本 `header` 只做通用文本替换，`Cookie: a=b` 等可能原样留下 | 按行解析头名并替换敏感头/UA/其他头值；裸 Cookie 串整串替换 |
+| `TOOL_VERSION=1.4.0`、规则版本 `2026-11-10.3` | `TOOL_VERSION=1.4.1`、`MASKING_RULES_VERSION=SCAN_PATTERNS_VERSION=2026-11-10.4`；旧夹具必须重新生成 |
+| `access_logs.variant` 混合文本（`Name https://...`/`Name user@...`）只做片段替换，保留英文/拼音姓名 | 除 JSON/UA/严格哨兵/`SAFE_ENUM_VALUES` 外整串 `mapName`；`v2`/`regular`/`model-tier-a`/数字串不再逐字保留（需重新生成夹具） |
+| `holiday_cache.papers_json` 根数组/空键字符串只做片段替换 | 根/空键字符串整值映射；纯 URL 走 URL 脱敏，严格哨兵/公开枚举/固定日期数字保留；自由文本标题不再逐字保留 |
+| `subscription_checks.content_type` 属公开枚举且原样保留 | 移出公开枚举与保留列，按 S 敏感列处理：保留合法 MIME 媒体类型与安全 charset，其余参数/自由文本丢弃，非法/超长值归一到 `application/octet-stream`；规范化后与源值相同的 MIME 不再作为等值整值 token，但其中的长 token/URL/密钥片段仍抽取比较 |
+| 敏感键 + 对象值（`token: {"v":"..."}`）跳过 `structured_secret` | JSON/对象容器本身不计数，递归检查叶值；嵌套秘密、`header` 头对象叶值、解析失败对象均 fail-closed 计残留 |
+| 文本 header 头名按冒号前片段保留（`session=abc:def` 可能保留 `session=abc`） | 头名必须是 RFC 7230 token；裸 Cookie（含冒号）整串替换，非 ASCII/非法头名/无冒号折叠行整行或整段替换 |
+| C1 根/空键字符串不检查（根数组裸字符串、`{"": "..."}`） | 新增 `json_root_string` 违规；根 URL/严格哨兵/公开枚举/固定安全标量/空串仍放行 |
 | 扫描/脱敏 URL 识别大小写敏感 | `HTTP://`/`Https://`/`hTtP://` 与 `https://` 一致处理 |
 | 扫描允许主机仅 `*.example.test` | 额外允许 RFC 2606 保留的 `example.test` 本身，以及 `fx-<8hex>` 兜底路径段 |
-| 敏感键 + 短数字/布尔/对象值（`tokenId: 3`、`header: {}`）计 `structured_secret` | 敏感键的计数/布尔/公开枚举/对象值不再计凭据；真实长 token 仍命中 |
+| 敏感键 + 短数字/布尔/对象值（`tokenId: 3`、`header: {}`）计 `structured_secret` | 敏感键的计数/布尔/公开枚举/空容器值不再计凭据；对象叶值与真实长 token 仍命中 |
 | 等值检查按整列原值扫描、短 token 3 字符起 | 只扫结构化叶子、跳过公开枚举与 E/R 列、非纯字母子串最短 4 字符；整值 3 字符仍命中 |
 | JSON 源值按原始串额外抽取键名/结构 token | JSON 源值只走 `walkJson` 叶值抽取，键名不进入 token 集合 |
 | 保留列/已知非敏感键只做键名判定 | 增加值级审计：自由文本、非白名单 URL/IP/UA/邮箱/短 token 计违规并 exit 2 |

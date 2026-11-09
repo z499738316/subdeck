@@ -6,6 +6,7 @@ import {
   SENSITIVE_COLUMN_ACTIONS,
   TABLE_NAMES,
 } from './constants.mjs';
+import { isCanonicalContentType } from './content-type.mjs';
 import { isPublicModelName } from './deterministic.mjs';
 import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
 import { isSensitiveKey } from './key-policy.mjs';
@@ -654,7 +655,7 @@ const HOLIDAY_ALLOWED_HOSTS = new Set([
   'timor.tech',
 ]);
 
-function addSourceValue(tokens, value, nameContext) {
+function addSourceValue(tokens, value, { nameContext = false, skipExact = false } = {}) {
   // JSON 值只走 walkJson：键名/结构片段不是源敏感值；解析失败退回整值（fail-closed）。
   if (looksLikeJsonText(value)) {
     const parsed = tryJson(value);
@@ -663,7 +664,9 @@ function addSourceValue(tokens, value, nameContext) {
       return;
     }
   }
-  addExact(tokens, value);
+  // content_type 中已规范化的公开 MIME 会被脱敏器原样保留，整值不构成残留；
+  // 仍保留 addExtracted，继续抽取并比较其中的长 token/URL/密钥等敏感片段。
+  if (!skipExact) addExact(tokens, value);
   addExtracted(tokens, value, { nameContext });
 }
 
@@ -680,13 +683,17 @@ export function collectSensitiveSourceTokens(sourceDb) {
       ) {
         continue;
       }
-      addSourceValue(tokens, value, nameContext);
+      const skipExact =
+        table === 'subscription_checks' &&
+        column === 'content_type' &&
+        isCanonicalContentType(value);
+      addSourceValue(tokens, value, { nameContext, skipExact });
     }
   }
   for (const row of sourceDb.prepare('SELECT key, value FROM settings').all()) {
     const key = String(row.key);
     if (!SETTINGS_SENSITIVE_KEYS.has(key) || !shouldScanEqualityColumn('settings', key)) continue;
-    addSourceValue(tokens, row.value, false);
+    addSourceValue(tokens, row.value);
   }
   return { exact: tokens.exact, sub: tokens.sub };
 }
