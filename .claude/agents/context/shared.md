@@ -4,7 +4,7 @@
 
 ## 产品是什么
 
-Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理规则、Legado 书源规则、TVBox 源、书源合集、代理订阅和 AI 模型，保存后发布为固定公开链接；内置 Sub-Store 订阅转换和 Anthropic / OpenAI 多协议 AI 网关。当前版本以 `package.json` 为准（2026-11-08 为 **1.32.0**）。
+Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理规则、Legado 书源规则、TVBox 源、书源合集、代理订阅和 AI 模型，保存后发布为公开链接；内置 Sub-Store 订阅转换和 Anthropic / OpenAI 多协议 AI 网关。当前版本以 `package.json` 为准（2026-11-08 为 **1.32.0**）。
 
 - 生产站点：`https://subdeck.gow.cc/`
 - 部署形态：单 Docker 镜像、单容器、端口 `8787`
@@ -31,12 +31,23 @@ curl -fsS http://127.0.0.1:8788/health
 
 ## 不能破坏的约束
 
-- **公开链接稳定**：`/rules/proxy/<slug>.list`、`/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`、`/cc/<slug>/...`。已有客户端可能长期引用，不能随意改路径或响应格式。
-- **数据兼容**：schema 变更必须幂等、保留旧数据；升级前必须可备份/回滚；`secret.key` 必须和 `subdeck.db` 一起备份，否则已保存的 Key 无法解密。
+- **公开链接可以变，但必须告知**：`/rules/proxy/<slug>.list`、`/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`、`/cc/<slug>/...` 不再承诺永久稳定。按新设计直接改路径/格式/字段，但必须在产物和最终汇报里列「旧 → 新」对照，写清客户端要改哪里。
+- **数据结构只支持新格式**：不保留旧 schema 的兼容分支；schema 变更仍要幂等（`CREATE TABLE IF NOT EXISTS`、先查 `PRAGMA table_info`），升级前必须可备份/回滚；破坏性迁移（删列/删表/改语义）发布前必须说明影响并获得用户确认；`secret.key` 必须和 `subdeck.db` 一起备份，否则已保存的 Key 无法解密。
 - **零运行时依赖**：不要引入 npm 运行时依赖或前端框架，除非用户明确同意。
 - **界面**：中文、深/浅色主题、移动端 390px 优先；新增样式优先复用 `public/css/app.css` 的 CSS 变量和 `public/js/ui.js` 的组件。
 - **安全**：不在群消息、仓库、日志、命令行回显中输出任何密码、token、私钥、App Secret。生产凭据（`/root/.config/subdeck/deploy.env`，600）研发/测试可用于真实只读验证，部署用于发布；任何角色都不得复制进仓库或提交。
 - **变更纪律**：研发不自行部署、不自行 `git commit/push`；部署的任何写操作先向助理/用户确认。
+
+## 兼容性策略（2026-11-09 起）
+
+本项目**不做旧版兼容**。用户明确要求：新功能替代旧功能时直接采用新方式，不保留兼容层。
+
+- 不保留旧路由、旧字段、旧参数、旧配置名、旧响应格式、旧行为分支；不写“兼容开关”“双读双写”“旧版回退”。
+- 公开链接、API、配置项、数据结构都可以按新设计直接改；唯一的硬要求是**把改动讲清楚**：`00-request.md`、`01-requirements.md`、`03-dev.md`、`04-test.md`、`05-deploy.md` 和最终汇报都要有「不兼容变更（旧 → 新）」清单。
+- 最终汇报必须单独列链接变化（旧链接 → 新链接），不要让用户自己去找。
+- 旧测试按新行为更新，不为旧版保留断言；测试只验证新方式。
+- 数据安全红线不变：破坏性迁移/删除仍要备份、可回滚，并在生产发布前获得用户确认。
+- 只有用户在 `00-request.md` 明确写“本次要兼容旧版”时，才允许保留兼容分支。
 
 ## 真实 key、真实接口与生产配置（2026-11-09）
 

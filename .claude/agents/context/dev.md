@@ -11,7 +11,7 @@
 ## 代码地图
 
 - `server.js`：请求分发、鉴权、静态文件、公开资源/聚合响应、API handler。
-- `src/db.js`：建表与 schema 迁移（`CREATE TABLE IF NOT EXISTS` / 兼容旧库）、资源与聚合 CRUD。
+- `src/db.js`：建表与 schema 迁移（`CREATE TABLE IF NOT EXISTS` / 历史旧库迁移）、资源与聚合 CRUD。
 - `src/auth.js`：登录、会话/Cookie、密码校验。
 - `src/resources.js`、`src/aggregates.js`：资源/聚合模型与序列化。
 - `src/proxy-rules.js`、`src/legado*.js`、`src/tvbox*.js`、`src/substore*.js`：各类型内容解析/转换。
@@ -23,14 +23,15 @@
 
 - `DATA_DIR` 默认 `./data`（`src/paths.js`）；数据库 `subdeck.db`，密钥 `secret.key`，旧库 `configdeck.db` 会自动迁移。
 - 不要用仓库里的 `data/` 做测试；测试必须用 `fs.mkdtempSync` 临时目录（现有测试都这么做）。
-- schema 变更要幂等：新表 `CREATE TABLE IF NOT EXISTS`；加列前先查 `PRAGMA table_info`，避免重复 `ALTER`。
-- 公开链接是契约：`/rules/proxy/<slug>.list`、`/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`、`/cc/<slug>/...`。改路径/格式必须做兼容或迁移说明。
+- schema 变更要幂等：新表 `CREATE TABLE IF NOT EXISTS`；加列前先查 `PRAGMA table_info`，避免重复 `ALTER`。不保留旧 schema 兼容分支；破坏性迁移要备份/可回滚，并在产物里说明。
+- 公开链接不承诺稳定：`/rules/proxy/<slug>.list`、`/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`、`/cc/<slug>/...` 可以按新设计改路径/格式/字段，但必须在 `03-dev.md` 列「旧 → 新」对照；不写旧版兼容分支、旧字段回退或双读双写。
 
 ## 编码约定
 
 - 2 空格缩进、单引号、分号、ESM import。
 - 先读相邻实现和测试，沿用现有 handler/序列化/错误处理风格；错误用 `HttpError`（`src/errors.js`）。
 - 最小改动；不要顺手重构无关代码，不要引入依赖，不要改共享网络/生产配置。
+- 新功能直接替换旧实现，不写兼容开关；只有 `00-request.md` 明确要求兼容旧版时才保留兼容层。
 - 新增/修改行为要补测试；至少覆盖主路径、边界、错误路径。
 - 完成后运行 `npm test`；只跑相关文件时也要在最后跑全量，避免回归。
 - 不自行 `git commit` / `git push`；由助理/用户决定。
@@ -74,4 +75,4 @@ node --check server.js
 
 ## 交付给测试的摘要
 
-只写：改了什么文件/行为、如何自测、测试命令与结果、已知风险/未覆盖点。不要贴大段 diff 或日志；详细内容用文件发私聊。
+只写：改了什么文件/行为、如何自测、测试命令与结果、不兼容变更（旧→新）、已知风险/未覆盖点。不要贴大段 diff 或日志；详细内容用文件发私聊。

@@ -50,6 +50,7 @@ set +a
 - 测试角色明确给出“通过、可部署”，并记录版本号 `VERSION`（`package.json`）。
 - **代码必须先提交并推送**：`git status --short` 为空；`git fetch origin main` 后 `git rev-parse HEAD` 与 `git rev-parse origin/main` 一致。未提交、未推送、落后或分叉时停止，不得构建或发布。
 - 用户已确认本次要发布到生产；未确认前只做只读检查。
+- 本项目不做旧版兼容：发布时不保留旧路由/旧配置双跑、不加兼容层；`05-deploy.md` 和发布记录必须列「不兼容变更（旧 → 新）」，尤其是公开链接，并提醒用户更新客户端。
 
 ### 1. 只读预检
 
@@ -167,5 +168,6 @@ ssh -o BatchMode=yes gow-deploy 'cd /data/docker-compose/subdeck && docker compo
 备份：/data/docker-compose/subdeck/backup-<时间戳>
 发布：<命令分支 A/B/C>，时间 ...
 冒烟：/health version=...，首页 200，容器 healthy
+不兼容变更：<链接/接口/配置，旧 → 新；没有就写“无”>
 回滚版本：<上一个 tag>
 ```
