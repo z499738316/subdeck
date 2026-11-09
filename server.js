@@ -255,6 +255,7 @@ import {
   handleVideoCreateRequest,
   handleVideoQueryRequest,
   parseMultipartContentType,
+  sanitizeUpstreamError,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -4826,11 +4827,11 @@ async function handleAiGateway(req, res, pathname, query) {
       const budgetHeaders = err?.extra?.headers || {};
       const errorExtra = err?.extra?.error || null;
       // 非对话入口按 v3 要求让客户端读到脱敏后的上游错误体；上限 2KB。
-      const message = nonChatInbound &&
-        err instanceof AiUpstreamError &&
-        err.detail
-        ? `${err.message}：${String(err.detail).slice(0, 2048)}`
-        : err.message;
+      // 这里再做一次模式脱敏兜底：不依赖各上游适配器是否正确传入 secrets。
+      const detail = nonChatInbound && err instanceof AiUpstreamError && err.detail
+        ? sanitizeUpstreamError(String(err.detail), [], [], 2048)
+        : '';
+      const message = detail ? `${err.message}：${detail}` : err.message;
       sendGatewayError(
         err.status,
         message,

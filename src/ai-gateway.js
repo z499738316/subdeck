@@ -1088,6 +1088,22 @@ function escapeRegExp(value) {
 }
 
 /**
+ * 派生必须从上下游文本中抹掉的密钥候选。
+ * 火山 v1/v3 的 Key 是 `appid|access_token`：上游回显时经常只带第二段 token，
+ * 因此两段都要单独参与脱敏，不能只登记完整组合串。
+ */
+export function upstreamSecretCandidates(apiKey) {
+  const key = String(apiKey || '');
+  if (!key) return [];
+  const secrets = new Set([key]);
+  for (const part of key.split('|')) {
+    const value = part.trim();
+    if (value) secrets.add(value);
+  }
+  return [...secrets];
+}
+
+/**
  * 大小写不敏感地替换单个上游地址候选。
  * 主机类候选（不含 :// 与 /）按主机名标签边界匹配，避免极短主机名
  * 误伤 failure、main、chain 等普通单词；完整 URL 候选直接字面量替换。
@@ -1100,8 +1116,11 @@ function replaceRedactValue(text, candidate) {
   return text.replace(new RegExp(pattern, 'gi'), '[redacted-upstream]');
 }
 
-/** 清理上游错误文本：移除已知密钥、常见密钥格式、上游地址并截断。 */
-export function sanitizeUpstreamError(text, secrets = [], redactValues = []) {
+/**
+ * 清理上游错误文本：移除已知密钥、常见密钥格式、上游地址并截断。
+ * `maxLength` 仅供服务端回包层二次脱敏时保留既有长度口径，默认仍为 300。
+ */
+export function sanitizeUpstreamError(text, secrets = [], redactValues = [], maxLength = 300) {
   let value = String(text || '');
   // 密钥替换保持区分大小写，避免改动既有 [redacted] 行为。
   for (const secret of secrets) {
@@ -1114,12 +1133,20 @@ export function sanitizeUpstreamError(text, secrets = [], redactValues = []) {
     value = replaceRedactValue(value, item);
   }
   value = value
+    // 火山 v1 用 `Authorization: Bearer;token`（分号，不是空格）；两种形式都覆盖。
+    .replace(/Bearer\s*;\s*[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    // 只剩 `Bearer;` 没有值：避免把鉴权方案本身回显成可疑内容。
+    .replace(/Bearer\s*;\s*(?=[\s"',}]|$)/gi, 'Bearer [redacted]')
     .replace(/sk-[A-Za-z0-9_-]{6,}/g, '[redacted]')
+    .replace(/((?:x-api-access-key|x-api-app-id)\s*["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, '$1[redacted]')
     .replace(/(api[_-]?key\s*["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, '$1[redacted]')
+    // app.token / token / access_token 字段：JSON 与 `key: value` 文本两种形态。
+    .replace(/((?:app\.)?token\s*["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, '$1[redacted]')
     .replace(/\s+/g, ' ')
     .trim();
-  if (value.length > 300) value = `${value.slice(0, 300)}…`;
+  const limit = Number(maxLength) > 0 ? Number(maxLength) : 300;
+  if (value.length > limit) value = `${value.slice(0, limit)}…`;
   return value || '上游请求失败';
 }
 
@@ -1247,7 +1274,7 @@ export async function fetchAiUpstream({
     const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
       timeoutMs: ERROR_BODY_TIMEOUT_MS,
     }).catch(() => '');
-    const detail = sanitizeUpstreamError(text, apiKey ? [apiKey] : [], redactValues);
+    const detail = sanitizeUpstreamError(text, upstreamSecretCandidates(apiKey), redactValues);
     const mapped = mapUpstreamFailure(response.status);
     throw new AiUpstreamError(mapped.message, {
       status: mapped.status,
@@ -1409,7 +1436,7 @@ export async function fetchAiUpstreamRaw({
     const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
       timeoutMs: ERROR_BODY_TIMEOUT_MS,
     }).catch(() => '');
-    const detail = sanitizeUpstreamError(text, apiKey ? [apiKey] : [], redactValues);
+    const detail = sanitizeUpstreamError(text, upstreamSecretCandidates(apiKey), redactValues);
     const authFailure = response.status === 401 || response.status === 403;
     const hint = authFailure && authFailureHint ? `；${authFailureHint}` : '';
     const forceBadGateway =
@@ -4079,7 +4106,8 @@ export function resolveTtsRequest(resource, body) {
   let apiVersion = '';
 
   if (provider === 'volcengine-v1') {
-    voice = TTS_OPENAI_VOICE_MAP[voice] || voice;
+    // 原型链查找会让 constructor/__proto__ 等音色取到非字符串；只认自有键。
+    voice = Object.hasOwn(TTS_OPENAI_VOICE_MAP, voice) ? TTS_OPENAI_VOICE_MAP[voice] : voice;
     cluster = ttsVolcCluster(config);
   } else if (provider === 'volcengine-v3') {
     resourceId = ttsResourceId(config);
@@ -4630,7 +4658,12 @@ function ttsRedirectLocation(value, label) {
       retryable: true,
     });
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+  // 302 由客户端跟随，只在协议与形态上收紧：仅 http/https、无 userinfo、长度受控。
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.username ||
+    url.password
+  ) {
     throw new AiUpstreamError(`${label} 返回了非法的音频地址`, {
       status: 502,
       retryable: true,
@@ -4698,8 +4731,10 @@ export async function collectTtsProviderResponse({
       });
     }
     const usage = Number(payload.extra_info?.usage_characters);
+    // 正常口径仍优先上游 usage_characters；但入站文本上限是 300 码点，
+    // 上游异常放大时按该上限夹取，避免单次异常响应无限计费。
     const characters = Number.isInteger(usage) && usage > 0
-      ? usage
+      ? Math.min(usage, TTS_MAX_INPUT_CODEPOINTS)
       : resolved.characters;
     if (/^https?:\/\//i.test(audioValue.trim())) {
       return {
@@ -6267,9 +6302,14 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
       if (err instanceof HttpError) throw err;
       const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
       const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
+      // 组合 Key 的两段都要脱敏；连接测试同样不能把上游地址/主机带进管理端文案。
       throw new HttpError(
         status,
-        `端点「${label}」测试失败：${sanitizeUpstreamError(detail, key ? [key] : [])}`
+        `端点「${label}」测试失败：${sanitizeUpstreamError(
+          detail,
+          upstreamSecretCandidates(key),
+          upstreamRedactValues(config)
+        )}`
       );
     }
   }

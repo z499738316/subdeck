@@ -308,6 +308,15 @@ test.before(async () => {
       });
       return;
     }
+    // 火山 v1 错误体回显组合 Key 的第二段 token 与鉴权头形态，用于公开入口脱敏回归。
+    if (req.url === '/api/v1/tts' && req.method === 'POST') {
+      sendJson(res, 401, {
+        error: 'invalid token: token-test',
+        echo: 'Authorization: Bearer;token-test x-api-access-key: token-test app.token: token-test',
+        hint: 'appid-test',
+      });
+      return;
+    }
     if (req.url === '/v1/messages' && req.method === 'POST') {
       sendJson(res, 200, {
         id: 'msg_nonchat_e2e',
@@ -410,6 +419,36 @@ test.before(async () => {
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
 
+  // 火山 v1 组合 Key：对外契约是 appid|access_token，公开错误体只能出现脱敏后的内容。
+  const volcTts = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '非对话 volc 脱敏',
+      slug: 'nonchat-volc-redact',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'openai',
+        modelType: 'tts',
+        baseUrl: mock.url,
+        model: 'volc-v1-model',
+        auth: 'bearer',
+        allowPrivate: true,
+        apiKey: 'appid-test|token-test',
+        endpoints: [{ type: 'audio-speech', path: '/api/v1/tts', method: 'POST' }],
+        typeConfig: {
+          provider: 'volcengine-v1',
+          defaultVoice: 'zh_male_custom_bigtts',
+          format: 'mp3',
+          sampleRate: 24000,
+          cluster: 'volcano_tts',
+        },
+      },
+    },
+  });
+  assert.equal(volcTts.response.status, 201, volcTts.text);
+  ids.volcTts = volcTts.json.resource.id;
+
   const createAggregate = async (slug, modelIds, { enabled = true, scene = 'chat' } = {}) => {
     const created = await api('/api/aggregates', {
       method: 'POST',
@@ -429,6 +468,7 @@ test.before(async () => {
   await createAggregate('nonchat-embedding', [ids.embedding], { scene: 'embedding' });
   await createAggregate('nonchat-rerank', [ids.rerank], { scene: 'rerank' });
   await createAggregate('nonchat-speech', [ids.tts, ids.asr], { scene: 'speech' });
+  await createAggregate('nonchat-volc-speech', [ids.volcTts], { scene: 'speech' });
   await createAggregate('nonchat-image', [ids.image], { scene: 'image' });
   await createAggregate('nonchat-moderation', [ids.moderation], { scene: 'moderation' });
   await createAggregate('nonchat-video', [ids.video], { scene: 'video' });
@@ -1006,6 +1046,19 @@ test('旧对话入口回归：/v1/chat/completions 与 /v1/messages 仍可用', 
   assert.equal(payload.type, 'message');
 });
 
+test('AC-10/H-1：公开 TTS 入口不泄露组合 Key 的 token 与 appid', async () => {
+  const result = await gateway('nonchat-volc-speech', '/v1/audio/speech', {
+    headers: auth,
+    body: { model: 'volc-v1-model', input: 'hi', response_format: 'mp3' },
+  });
+  assert.equal(result.response.status, 502, result.text);
+  assert.equal(result.json?.error?.message?.includes('token-test'), false, result.text);
+  assert.equal(result.json?.error?.message?.includes('appid-test'), false, result.text);
+  assert.match(result.json.error.message, /\[redacted\]/);
+  assert.equal(result.text.includes('token-test'), false);
+  assert.equal(result.text.includes('appid-test'), false);
+});
+
 test('隐私：日志与数据库不落上游 Key、音频/视频字节、转写与声纹', async () => {
   const logs = await api('/api/logs/access?kind=ai&range=24h&pageSize=100');
   assert.equal(logs.response.status, 200, logs.text);
@@ -1016,6 +1069,8 @@ test('隐私：日志与数据库不落上游 Key、音频/视频字节、转写
     VIDEO_MARKER,
     TRANSCRIPT_MARKER,
     SPEAKER_MARKER,
+    'token-test',
+    'appid-test',
   ]) {
     assert.ok(!serialized.includes(secret), `访问日志泄漏 ${secret}`);
     assert.ok(!serverLog.includes(secret), `服务日志泄漏 ${secret}`);
@@ -1031,6 +1086,8 @@ test('隐私：日志与数据库不落上游 Key、音频/视频字节、转写
       VIDEO_MARKER,
       TRANSCRIPT_MARKER,
       SPEAKER_MARKER,
+      'token-test',
+      'appid-test',
     ]) {
       assert.ok(!bytes.includes(Buffer.from(secret)), `${name} 泄漏 ${secret}`);
     }

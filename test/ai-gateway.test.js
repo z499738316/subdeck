@@ -36,6 +36,7 @@ const {
   setAiGatewayRandomSource,
   setGatewayRequestId,
   testAiUpstream,
+  upstreamSecretCandidates,
   validateAnthropicMessagesBody,
 } = await import('../src/ai-gateway.js');
 const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/ai-protocol.js');
@@ -2245,6 +2246,41 @@ test('sanitizeUpstreamError 移除密钥与 Bearer token', () => {
   assert.doesNotMatch(text, /sk-abcdef123456/);
   assert.doesNotMatch(text, /sk-ant-api03-secret/);
   assert.match(text, /\[redacted\]/);
+});
+
+test('sanitizeUpstreamError 覆盖 Bearer; / x-api-access-key / app.token / token 字段', () => {
+  const text = sanitizeUpstreamError(
+    'Authorization: Bearer;tok.abc x-api-access-key: access-secret x-api-app-id: app-123 ' +
+      'app.token: app-tok-token {"token":"json-tok-123"} {"access_token":"access-tok-456"} ' +
+      'Bearer; lone'
+  );
+  for (const leaked of [
+    'tok.abc',
+    'access-secret',
+    'app-123',
+    'app-tok-token',
+    'json-tok-123',
+    'access-tok-456',
+  ]) {
+    assert.equal(text.includes(leaked), false, leaked);
+  }
+  assert.match(text, /Bearer \[redacted\]/);
+  assert.match(text, /x-api-access-key: \[redacted\]/);
+  assert.match(text, /x-api-app-id: \[redacted\]/);
+  assert.match(text, /app\.token: \[redacted\]/);
+  assert.match(text, /"token":"\[redacted\]"/);
+});
+
+test('sanitizeUpstreamError 组合 Key 的 appid 与 token 片段全部脱敏', () => {
+  const text = sanitizeUpstreamError(
+    'invalid token: token-test appid=appid-test full=appid-test|token-test',
+    upstreamSecretCandidates('appid-test|token-test')
+  );
+  assert.equal(text.includes('token-test'), false);
+  assert.equal(text.includes('appid-test'), false);
+  assert.equal(text.includes('[redacted]'), true);
+  assert.deepEqual(upstreamSecretCandidates('plain-key'), ['plain-key']);
+  assert.deepEqual(upstreamSecretCandidates(''), []);
 });
 
 test('sanitizeUpstreamError 按长度优先移除上游地址、host 与端口', () => {

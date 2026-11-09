@@ -652,6 +652,14 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
     resolve({ provider: 'volcengine-v1' }, { input: 'hi', voice: 'zh_male_custom_bigtts' }).voice,
     'zh_male_custom_bigtts'
   );
+  // 原型链上的键不能当音色映射取出（constructor/__proto__ 必须原样透传为字符串）。
+  for (const voice of ['constructor', '__proto__', 'toString']) {
+    assert.equal(
+      resolve({ provider: 'volcengine-v1' }, { input: 'hi', voice }).voice,
+      voice,
+      voice
+    );
+  }
 
   // openai 允许缺省 voice；azure/v1/v3/minimax 没有默认音色时 400。
   assert.equal(
@@ -714,6 +722,22 @@ test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', 
   assertAudioResponse(res, AUDIO);
   assert.equal(usageOf(usage).detail.units.characters, 15);
 
+  // 上游异常放大 usage_characters 时按入站 300 码点上限夹取，正常值不变。
+  const inflated = providerResource('minimax', { defaultVoice: 'female-shaonv' });
+  stubFetch(() =>
+    textResponse({
+      data: { audio: AUDIO.toString('hex') },
+      extra_info: { usage_characters: 1000000 },
+    })
+  );
+  const inflatedUsage = [];
+  await speechRequest({
+    agg: aggregate([inflated]),
+    body: { input: 'hi' },
+    onUsage: (value) => inflatedUsage.push(value),
+  });
+  assert.equal(usageOf(inflatedUsage).detail.units.characters, TTS_MAX_INPUT_CODEPOINTS);
+
   // usage_characters 缺失/非正数回退输入码点；format=pcm 时 content-type 跟随。
   const fallback = providerResource('minimax', { defaultVoice: 'female-shaonv', format: 'pcm' });
   const fallbackCalls = stubFetch(() =>
@@ -755,6 +779,26 @@ test('minimax：URL 返回 302、base_resp 错误映射与非法 hex', async () 
   assert.equal(res.headers['content-length'], '0');
   assert.equal(Buffer.concat(res.chunks).length, 0);
   assert.equal(usageOf(usage).detail.units.characters, 2);
+
+  // http 地址允许，带 userinfo 的 302 地址拒绝（避免开放重定向被用于钓鱼）。
+  const plainHttp = 'http://cdn.example.com/audio/2.mp3';
+  stubFetch(() => textResponse({ data: { audio: plainHttp } }));
+  const httpRes = await speechRequest({ agg: aggregate([resource]), body: { input: 'hi' } });
+  assert.equal(httpRes.status, 302);
+  assert.equal(httpRes.headers.location, plainHttp);
+
+  for (const badUrl of [
+    'https://user:secret@cdn.example.com/audio/3.mp3',
+    'ftp://cdn.example.com/audio/4.mp3',
+    'https://cdn.example.com/\nset-cookie: x=1',
+  ]) {
+    stubFetch(() => textResponse({ data: { audio: badUrl } }));
+    await assert.rejects(
+      speechRequest({ agg: aggregate([resource]), body: { input: 'hi' } }),
+      (err) => err instanceof AiUpstreamError && err.status === 502,
+      JSON.stringify(badUrl)
+    );
+  }
 
   const cases = [
     [{ base_resp: { status_code: 1004, status_msg: 'invalid api key' } }, 502],
@@ -828,6 +872,106 @@ test('volcengine-v3：NDJSON 失败、错误码与 HTTP 错误均不返回半截
         !String(err.detail || '').includes('token-test'),
       `HTTP ${upstreamStatus}`
     );
+  }
+});
+
+/** 扫描临时 DATA_DIR（数据库/日志/审计/快照）确认没有明文 token 落盘。 */
+function assertNoSecretInDataDir(secret) {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files.push(full);
+    }
+  };
+  walk(dataDir);
+  for (const file of files) {
+    const content = fs.readFileSync(file);
+    assert.equal(
+      content.includes(secret),
+      false,
+      `日志/审计/数据文件中出现明文 token：${path.relative(dataDir, file)}`
+    );
+  }
+}
+
+test('AC-10/H-1：组合 Key 的 token、Bearer; 与 x-api-access-key 回显必须脱敏', async () => {
+  // 上游分别只回显 token、完整 Authorization 头、火山 v1/v3 的鉴权头形态与 JSON token 字段。
+  const leaks = [
+    ['token-only', '{"error":"invalid token: token-test"}'],
+    ['完整 Authorization', '{"message":"Authorization: Bearer;token-test"}'],
+    ['Bearer; 形式', '{"message":"Bearer;token-test"}'],
+    ['x-api-access-key', '{"message":"x-api-access-key: token-test"}'],
+    ['x-api-app-id', '{"message":"x-api-app-id: appid-test"}'],
+    ['app.token 字段', '{"app":{"token":"token-test"}}'],
+    ['扁平 token 字段', '{"token":"token-test"}'],
+    ['完整组合 Key', `{"message":"${VOLC_KEY}"}`],
+  ];
+  const resources = {
+    'volcengine-v1': providerResource('volcengine-v1', { defaultVoice: 'zh_male_custom_bigtts' }),
+    'volcengine-v3-new': providerResource('volcengine-v3'),
+    'volcengine-v3-legacy': providerResource('volcengine-v3', { authMode: 'legacy' }),
+  };
+
+  for (const [name, resource] of Object.entries(resources)) {
+    const agg = aggregate([resource]);
+    for (const [label, upstreamBody] of leaks) {
+      stubFetch(() => textResponse(upstreamBody, 401));
+      const usage = [];
+      const res = fakeRes();
+      await assert.rejects(
+        speechRequest({ agg, body: { input: 'hi' }, onUsage: (value) => usage.push(value), res }),
+        (err) => {
+          // server.js 把 message 与 detail 拼接后回给公开客户端，这里按同一口径断言。
+          const publicMessage = `${err.message}：${String(err.detail || '')}`;
+          assert.equal(err instanceof AiUpstreamError, true, `${name} ${label}`);
+          assert.equal(err.status, 502, `${name} ${label}`);
+          assert.equal(publicMessage.includes('token-test'), false, `${name} ${label}：响应仍含 token`);
+          assert.equal(publicMessage.includes('appid-test'), false, `${name} ${label}：响应仍含 appid`);
+          assert.match(String(err.detail || ''), /\[redacted\]/, `${name} ${label}：未标记脱敏`);
+          return true;
+        },
+        `${name} ${label}`
+      );
+      assert.equal(res.status, 0, `${name} ${label}：失败不得先写响应`);
+      assert.equal(usage.length, 0, `${name} ${label}：失败不得计费`);
+    }
+  }
+
+  // 响应之外，日志/审计/数据库/快照也不得出现明文 token。
+  assertNoSecretInDataDir('token-test');
+});
+
+test('连接测试：上游错误体回显组合 Key 的 token 时必须脱敏', async () => {
+  const leaks = [
+    '{"error":"invalid token: token-test"}',
+    '{"message":"Authorization: Bearer;token-test"}',
+    '{"message":"x-api-access-key: token-test"}',
+    '{"message":"x-api-app-id: appid-test"}',
+    '{"app":{"token":"token-test"}}',
+  ];
+  const resources = [
+    providerResource('volcengine-v1', { defaultVoice: 'zh_male_custom_bigtts' }),
+    providerResource('volcengine-v3', { authMode: 'legacy' }),
+    providerResource('volcengine-v3'),
+  ];
+  for (const resource of resources) {
+    for (const body of leaks) {
+      stubFetch(() => textResponse(body, 401));
+      await assert.rejects(
+        () => testAiUpstream({ resource, ai: resource.ai }),
+        (err) => {
+          assert.equal(err instanceof HttpError, true);
+          assert.equal(err.status, 502);
+          assert.equal(err.message.includes('token-test'), false, err.message);
+          assert.equal(err.message.includes('appid-test'), false, err.message);
+          assert.match(err.message, /\[redacted\]/);
+          return true;
+        },
+        `${resource.ai.typeConfig.provider} ${body}`
+      );
+    }
   }
 });
 
