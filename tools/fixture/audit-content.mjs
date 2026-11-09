@@ -7,6 +7,7 @@ import {
 import { normalizeKey } from './key-policy.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 import { auditJsonValue, hashPrefix } from './audit-json.mjs';
+import { isPublicModelName } from './deterministic.mjs';
 import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from './constants.mjs';
 
 const RESOURCE_JSON_KINDS = new Set(['tvbox_json', 'legado_book_source', 'ai_model']);
@@ -121,6 +122,111 @@ export function auditJsonContent(db) {
     const audit = auditOneJson(row.value, 'settings', 'value', row.id);
     result.violations.push(...audit.violations);
     result.keys.push(...audit.keys);
+  }
+  return result;
+}
+
+const CLIENT_LABEL_FAMILIES = new Set([
+  'mihomo',
+  'singbox',
+  'tvbox',
+  'legado',
+  'claude',
+  'browser',
+  'unknown',
+]);
+const CLIENT_LABEL_FIELDS = new Set(['family', 'label', 'confirmed']);
+
+function addSettingValueViolation(result, id, key, length, category) {
+  result.violations.push({
+    table: 'settings',
+    column: 'value',
+    id,
+    key,
+    length,
+    category,
+  });
+}
+
+// R7：settings 里至少审计 client_labels / ai_model 的值形状。
+// 只输出 key/长度/类别，绝不输出值本身。
+export function auditSettingsValues(db) {
+  const result = { values_checked: 0, violations: [] };
+  const statement = db.prepare(
+    "SELECT rowid AS id, key AS key, value AS value FROM settings WHERE key IN ('client_labels','ai_model')",
+  );
+  for (const row of statement.iterate()) {
+    const key = String(row.key || '');
+    const value = typeof row.value === 'string' ? row.value : String(row.value ?? '');
+    if (!value) continue;
+    result.values_checked += 1;
+    if (key === 'ai_model') {
+      if (!isStrictSentinel(value) && !isPublicModelName(value)) {
+        addSettingValueViolation(result, row.id, 'ai_model', value.length, 'setting_model_name');
+      }
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      addSettingValueViolation(
+        result,
+        row.id,
+        'client_labels',
+        value.length,
+        'setting_labels_invalid',
+      );
+      continue;
+    }
+    parsed.forEach((item, index) => {
+      const prefix = `client_labels[${index}]`;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        addSettingValueViolation(result, row.id, prefix, 0, 'setting_labels_invalid');
+        return;
+      }
+      for (const field of Object.keys(item)) {
+        if (!CLIENT_LABEL_FIELDS.has(field)) {
+          addSettingValueViolation(
+            result,
+            row.id,
+            `${prefix}.${field}`,
+            field.length,
+            'setting_labels_field',
+          );
+        }
+      }
+      if (!CLIENT_LABEL_FAMILIES.has(String(item.family ?? ''))) {
+        addSettingValueViolation(
+          result,
+          row.id,
+          `${prefix}.family`,
+          String(item.family ?? '').length,
+          'setting_labels_family',
+        );
+      }
+      if (!isStrictSentinel(String(item.label ?? ''))) {
+        addSettingValueViolation(
+          result,
+          row.id,
+          `${prefix}.label`,
+          String(item.label ?? '').length,
+          'setting_labels_label',
+        );
+      }
+      if (typeof item.confirmed !== 'boolean') {
+        addSettingValueViolation(
+          result,
+          row.id,
+          `${prefix}.confirmed`,
+          0,
+          'setting_labels_confirmed',
+        );
+      }
+    });
   }
   return result;
 }

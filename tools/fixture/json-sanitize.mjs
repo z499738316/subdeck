@@ -1,17 +1,13 @@
 // JSON/自由文本的递归脱敏：保留键与结构，按 key 语义替换敏感值。
 import {
-  containsSensitiveText,
   digest,
-  mapEmail,
   mapModelName,
   mapName,
-  mapPhone,
   mapSecret,
   mapUserAgent,
   sanitizeApiPath,
   sanitizeHost,
   sanitizeProxyUri,
-  sanitizeText,
   sanitizeUrl,
   sanitizeUrlTemplate,
 } from './deterministic.mjs';
@@ -453,12 +449,15 @@ function sanitizeString(value, key, seed, ctx, parentKey) {
   if (NAME_KEY_RE.test(key)) return sanitizeKnownName(value, `${seed}:${key}`, ctx);
   if (MODEL_KEY_RE.test(key)) return mapModelName(value, `${seed}:${key}`);
   if (IDENTIFIER_KEY_RE.test(key)) return mapName(`${seed}:${key}`, String(value).length);
-  if (/^https?:\/\//i.test(value)) return sanitizeUrl(value, `${seed}:${key}`);
+  // R7：普通/未知键的自由文本不再做 URL/UA/邮箱片段替换——片段替换会把
+  // `Name https://...`、`Name user@...` 周边的英文/拼音姓名原样留下。
+  // 只允许纯 URL、纯 UA、严格哨兵、公开枚举与固定安全标量；其余整值映射，
+  // JSON 结构、键名与数组长度保持不变。
+  if (/^https?:\/\/\S+$/i.test(value)) return sanitizeUrl(value, `${seed}:${key}`);
   if (UA_VALUE_RE.test(value)) return mapUserAgent(`${seed}:${key}`, value);
-  if (containsSensitiveText(value)) return sanitizeText(value, `${seed}:${key}`);
-  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(value)) return mapEmail(seed);
-  if (/\b1[3-9]\d{9}\b/.test(value)) return mapPhone();
+  if (isStrictSentinel(value)) return value;
   if (isPreservedValue(key, value)) return value;
+  if (isFixedPreservedScalar(value)) return value;
   return failClosedUnknown(value, key, seed, ctx);
 }
 

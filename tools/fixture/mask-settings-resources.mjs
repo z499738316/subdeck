@@ -3,18 +3,17 @@ import { MAX_VERSION_PAYLOAD_BYTES } from './constants.mjs';
 import { sha256Hex, stableStringify } from './crypto.mjs';
 import { looksLikeV1Ciphertext } from './crypto.mjs';
 import {
-  containsSensitiveText,
   isPublicModelName,
   mapName,
   mapSecret,
   mapToken,
   sanitizeApiPath,
-  sanitizeText,
   sanitizeUrl,
   sanitizeUrlTemplate,
 } from './deterministic.mjs';
 import { isSensitiveKey } from './key-policy.mjs';
-import { sanitizeJsonText } from './json-sanitize.mjs';
+import { SAFE_ENUM_VALUES, isFixedPreservedScalar, sanitizeJsonText } from './json-sanitize.mjs';
+import { isStrictSentinel } from './sentinel.mjs';
 import { mapNameColumn, newOutput, parseJson, setColumn, setEncrypted } from './mask-helpers.mjs';
 import { sanitizeRawContent } from './mask-raw-content.mjs';
 
@@ -23,6 +22,77 @@ const URL_SETTING_KEY_RE = /(^|_)(url|endpoint|host)$/i;
 const ENDPOINT_FIELDS = new Set(['type', 'path', 'method']);
 const ENDPOINT_TYPE_RE = /^[A-Za-z0-9._-]{1,32}$/;
 const ENDPOINT_METHOD_RE = /^[A-Z]{1,10}$/;
+// src/client-guide.js 的固定客户端家族；标签是用户自定义显示名，必须映射。
+const CLIENT_LABEL_FAMILIES = new Set([
+  'mihomo',
+  'singbox',
+  'tvbox',
+  'legado',
+  'claude',
+  'browser',
+  'unknown',
+]);
+const CLIENT_LABEL_FIELDS = new Set(['family', 'label', 'confirmed']);
+
+// client_labels 是 [{ family, label, confirmed }]：家族/布尔形状可保留，
+// label 一律走跨表名称映射；非数组/畸形条目/混合文本整值 fail-closed。
+function sanitizeClientLabels(value, seed, ctx) {
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const labels = [];
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const family = String(item.family ?? '');
+    const label = typeof item.label === 'string' ? item.label : '';
+    if (!CLIENT_LABEL_FAMILIES.has(family) || !label) return null;
+    const extra = Object.keys(item).filter((field) => !CLIENT_LABEL_FIELDS.has(field));
+    if (extra.length) {
+      ctx.bumpClass('setting_label_extra_field', extra.length);
+      ctx.allowedClear('settings.client_labels');
+    }
+    if (typeof item.confirmed !== 'boolean') {
+      ctx.bumpClass('setting_label_confirmed');
+      ctx.allowedClear('settings.client_labels');
+    }
+    labels.push({
+      family,
+      label: isStrictSentinel(label)
+        ? label
+        : ctx.consistency.mapKnownName(label, `${seed}:${index}`),
+      confirmed: typeof item.confirmed === 'boolean' ? item.confirmed : false,
+    });
+  }
+  return labels;
+}
+
+function maskClientLabels(value, row, out, ctx) {
+  const labels = sanitizeClientLabels(value, `setting:client_labels:${value.length}`, ctx);
+  if (!labels) {
+    ctx.bumpClass('setting_free_text');
+    ctx.allowedClear('settings.client_labels');
+    setColumn(
+      row,
+      out,
+      'value',
+      mapName(`setting:client_labels:${value.length}`, value.length),
+      'M',
+    );
+    return;
+  }
+  setColumn(row, out, 'value', JSON.stringify(labels), 'M');
+}
+
+function maskAiModelSetting(value, row, out, ctx) {
+  if (isStrictSentinel(value) || isPublicModelName(value)) return;
+  ctx.bumpClass('name');
+  setColumn(row, out, 'value', mapName(`setting:ai_model:${value.length}`, value.length), 'M');
+}
 
 function maskSettingValue(key, value, row, out, ctx) {
   if (!value) return;
@@ -32,6 +102,14 @@ function maskSettingValue(key, value, row, out, ctx) {
       const source = mapSecret(`setting:${key}:source:${String(parsed.source).length}`, 'source');
       setColumn(row, out, 'value', JSON.stringify({ ...parsed, source }), 'M');
     }
+    return;
+  }
+  if (key === 'client_labels') {
+    maskClientLabels(value, row, out, ctx);
+    return;
+  }
+  if (key === 'ai_model') {
+    maskAiModelSetting(value, row, out, ctx);
     return;
   }
   if (looksLikeV1Ciphertext(value)) {
@@ -48,9 +126,19 @@ function maskSettingValue(key, value, row, out, ctx) {
     setColumn(row, out, 'value', sanitizeUrl(value, `setting:${key}:${value.length}`), 'S');
     return;
   }
-  if (containsSensitiveText(value)) {
-    setColumn(row, out, 'value', sanitizeText(value, `setting:${key}:${value.length}`), 'S');
+  if (isStrictSentinel(value)) return;
+  if (SAFE_ENUM_VALUES.has(value.toLowerCase())) return;
+  if (isFixedPreservedScalar(value)) return;
+  if (/^https?:\/\/\S+$/i.test(value)) {
+    ctx.bumpClass('url');
+    setColumn(row, out, 'value', sanitizeUrl(value, `setting:${key}:${value.length}`), 'S');
+    return;
   }
+  // R7：未知 settings 自由文本不再原样复制；整值映射，避免用户自定义
+  // 标签、模型名、设备名等进入夹具。
+  ctx.bumpClass('setting_free_text');
+  ctx.allowedClear(`settings.${key}`);
+  setColumn(row, out, 'value', mapName(`setting:${key}:${value.length}`, value.length), 'M');
 }
 
 function maskSettingRow(row, out, ctx) {

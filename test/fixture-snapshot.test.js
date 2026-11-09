@@ -8,7 +8,11 @@ import { MARKERS } from './helpers/fixture-synthetic.js';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { decryptWithKey, sha1Hex, sha256Hex, stableStringify } from '../tools/fixture/crypto.mjs';
-import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from '../tools/fixture/constants.mjs';
+import {
+  SCAN_PATTERNS_VERSION,
+  SENSITIVE_COLUMN_ACTIONS,
+  TABLE_NAMES,
+} from '../tools/fixture/constants.mjs';
 import {
   collectRowCounts,
   collectSchemaObjects,
@@ -387,7 +391,7 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     assert.equal(scan.uuid, 0);
     assert.equal(scan.comment_body, 0);
     assert.ok(scan.v1_total > 0);
-    assert.equal(generated.manifest.scan.patterns_version, '2026-11-10.4');
+    assert.equal(generated.manifest.scan.patterns_version, SCAN_PATTERNS_VERSION);
     assert.equal(generated.manifest.scan.sensitive_equality_hits, 0);
     assert.equal(generated.manifest.masking.sensitive_equality_hits, 0);
     assert.ok(generated.manifest.notes.some((note) => note.includes('GCM')));

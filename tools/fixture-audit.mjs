@@ -24,6 +24,7 @@ import {
   auditFixtureShapes,
   auditJsonContent,
   auditRawContent,
+  auditSettingsValues,
 } from './fixture/audit-content.mjs';
 import { auditPreservedColumns } from './fixture/audit-preserve.mjs';
 import { listToolTmpDirs } from './fixture/tmp-dirs.mjs';
@@ -202,9 +203,11 @@ function buildChecks(db, context) {
   const endpoints = auditAiEndpoints(db);
   const shapes = auditFixtureShapes(db);
   const preserved = auditPreservedColumns(db);
+  const settingsValues = auditSettingsValues(db);
   const rawViolations = aggregateViolations(raw.violations);
   const jsonViolations = aggregateViolations(json.violations);
   const preservedViolations = aggregateViolations(preserved.violations);
+  const settingsValueViolations = aggregateViolations(settingsValues.violations);
   const unknownKeys = aggregateKeys([...raw.keys, ...json.keys]);
   const checks = {
     structure: recordStructure(structure),
@@ -227,6 +230,11 @@ function buildChecks(db, context) {
       ok: preservedViolations.length === 0,
       values_checked: preserved.values_checked,
       violations: preservedViolations,
+    },
+    settings_values: {
+      ok: settingsValueViolations.length === 0,
+      values_checked: settingsValues.values_checked,
+      violations: settingsValueViolations,
     },
     ai_endpoints: {
       ok: endpoints.violations.length === 0,
@@ -336,6 +344,10 @@ function summarizeChecks(checks) {
   if (!checks.preserved_columns.ok)
     add('preserved_columns', 'values', {
       count: checks.preserved_columns.violations.length,
+    });
+  if (!checks.settings_values.ok)
+    add('settings_values', 'values', {
+      count: checks.settings_values.violations.length,
     });
   if (!checks.ai_endpoints.ok)
     add('ai_endpoints', 'keys', { count: checks.ai_endpoints.violations.length });

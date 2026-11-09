@@ -1,8 +1,21 @@
 // subscription_checks.content_type 来自远端响应头，是自由文本而非产品枚举。
-// 只保留合法 MIME 媒体类型与常见安全 charset 参数，其余参数/自由文本一律丢弃；
-// 非法或超长值退化为固定兜底 MIME，保证列始终是可解析的 content-type 形状。
+// R7：媒体类型改为精确公开白名单（含本产品订阅输出格式），不再只做语法校验；
+// 语法合法但未列入白名单的 MIME（如 `Alice/PrivateName`、`application/x-secretword`、
+// 厂商点号子类型）一律退化为固定兜底 MIME。只保留白名单内的安全 charset 参数。
 export const FALLBACK_CONTENT_TYPE = 'application/octet-stream';
 export const MAX_CONTENT_TYPE_INPUT = 256;
+
+export const PUBLIC_MIME_TYPES = new Set([
+  'text/plain',
+  'text/html',
+  'text/yaml',
+  'text/xml',
+  'application/json',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/octet-stream',
+]);
 
 const MIME_TOKEN_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 const SAFE_MIME_CHARSETS = new Set([
@@ -25,7 +38,9 @@ export function normalizeContentType(value) {
   if (!raw || raw.length > MAX_CONTENT_TYPE_INPUT) return FALLBACK_CONTENT_TYPE;
   const parts = raw.split(';');
   const media = parts[0].trim().toLowerCase();
-  if (!MIME_TOKEN_RE.test(media)) return FALLBACK_CONTENT_TYPE;
+  if (!MIME_TOKEN_RE.test(media) || !PUBLIC_MIME_TYPES.has(media)) {
+    return FALLBACK_CONTENT_TYPE;
+  }
   let charset = '';
   for (const part of parts.slice(1)) {
     const separator = part.indexOf('=');

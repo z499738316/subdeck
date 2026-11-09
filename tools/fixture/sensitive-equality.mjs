@@ -664,10 +664,31 @@ function addSourceValue(tokens, value, { nameContext = false, skipExact = false 
       return;
     }
   }
-  // content_type 中已规范化的公开 MIME 会被脱敏器原样保留，整值不构成残留；
-  // 仍保留 addExtracted，继续抽取并比较其中的长 token/URL/密钥等敏感片段。
-  if (!skipExact) addExact(tokens, value);
+  // content_type 中已规范化的公开 MIME 会被脱敏器原样保留，整值和片段都不构成
+  // 残留：公开 MIME 由固定白名单 + 安全 charset 组成，不含需比较的自由文本。
+  // 非规范值（含被丢弃参数/长 token）仍走完整抽取，保持 R6-B 的检出能力。
+  if (skipExact) return;
+  addExact(tokens, value);
   addExtracted(tokens, value, { nameContext });
+}
+
+/** client_labels 的用户自由文本在 label 字段；逐条按 nameContext 收录。 */
+function addClientLabelTokens(tokens, value) {
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    parsed = null;
+  }
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      if (typeof item.label !== 'string' || !item.label) continue;
+      addSourceValue(tokens, item.label, { nameContext: true });
+    }
+    return;
+  }
+  addSourceValue(tokens, value);
 }
 
 export function collectSensitiveSourceTokens(sourceDb) {
@@ -693,6 +714,10 @@ export function collectSensitiveSourceTokens(sourceDb) {
   for (const row of sourceDb.prepare('SELECT key, value FROM settings').all()) {
     const key = String(row.key);
     if (!SETTINGS_SENSITIVE_KEYS.has(key) || !shouldScanEqualityColumn('settings', key)) continue;
+    if (key === 'client_labels') {
+      addClientLabelTokens(tokens, row.value);
+      continue;
+    }
     addSourceValue(tokens, row.value);
   }
   return { exact: tokens.exact, sub: tokens.sub };

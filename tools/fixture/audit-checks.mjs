@@ -1,7 +1,15 @@
 // C1 审计的结构/证据检查：表、行数、FK、未声明列、manifest、权限、gitignore、临时目录。
 import fs from 'node:fs';
 import path from 'node:path';
-import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES, TOOL_MARKER, TOOL_NAME } from './constants.mjs';
+import {
+  MASKING_RULES_VERSION,
+  SCAN_PATTERNS_VERSION,
+  SENSITIVE_COLUMN_ACTIONS,
+  TABLE_NAMES,
+  TOOL_MARKER,
+  TOOL_NAME,
+  TOOL_VERSION,
+} from './constants.mjs';
 import { clearValueForColumn, expectedColumnSet } from './column-policy.mjs';
 import { fileDigest } from './manifest.mjs';
 import { scanCiphertexts } from './scan.mjs';
@@ -111,9 +119,9 @@ export function checkManifestFields(manifest, dbPath) {
   const fields = {
     tool_name: tool.name === TOOL_NAME,
     tool_marker: tool.marker === TOOL_MARKER,
-    tool_version: Boolean(tool.version),
-    masking_rules_version: Boolean(tool.masking_rules_version),
-    patterns_version: Boolean(scan.patterns_version),
+    tool_version: tool.version === TOOL_VERSION,
+    masking_rules_version: tool.masking_rules_version === MASKING_RULES_VERSION,
+    patterns_version: scan.patterns_version === SCAN_PATTERNS_VERSION,
     generated_at: isValidIsoDate(manifest?.generated_at),
     scan_hits: Number(scan.hits) === 0,
     masking_equality_hits: Number(masking.sensitive_equality_hits) === 0,
