@@ -84,11 +84,7 @@ import {
   RULE_TYPE_PROXY,
   normalizeRuleType,
 } from './src/legado-rules.js';
-import {
-  buildTvboxAggregateBody,
-  buildTvboxMergedBody,
-  previewTvboxAggregate,
-} from './src/tvbox-aggregates.js';
+import { buildTvboxAggregateBody, buildTvboxMergedBody } from './src/tvbox-aggregates.js';
 import {
   listAggregates,
   findAggregateById,
@@ -201,13 +197,6 @@ import {
   updateFamilyStatusPage,
 } from './src/family.js';
 import {
-  buildClientGuide,
-  copyClientGuideValue,
-  getClientLabels,
-  getClientStatus,
-  saveClientLabels,
-} from './src/client-guide.js';
-import {
   getSubStoreOverview,
   isSubStoreConfigured,
   setSubStoreApiUrl,
@@ -295,37 +284,16 @@ import {
   startVersionRetention,
 } from './src/versions.js';
 import {
-  getSubscriptionCheckDetail,
-  getSubscriptionCheckOverview,
-  getRun,
   purgeSubscriptionCheckData,
   renameSubscriptionCheckData,
-  runSubscriptionCheck,
-  startRunAll,
   startSubscriptionChecks,
 } from './src/subscription-checks.js';
-import {
-  createChannel,
-  deleteChannel,
-  getChannel,
-  listChannels,
-  listDeliveries,
-  setChannelEnabled,
-  testDraftChannel,
-  testSavedChannel,
-  updateChannel,
-  channelAuditState,
-} from './src/notifications.js';
 import {
   aggregateCreateAudit,
   aggregateDeleteAudit,
   aggregateToggleAudit,
   aggregateUpdateAudit,
   credentialsUpdateAudit,
-  notificationCreateAudit,
-  notificationDeleteAudit,
-  notificationToggleAudit,
-  notificationUpdateAudit,
   resourceCreateAudit,
   resourceDeleteAudit,
   resourceDuplicateAudit,
@@ -341,35 +309,18 @@ import {
   subscriptionUpdateAudit,
 } from './src/audit-detail.js';
 import {
-  cancelBookSourceCheckRun,
-  estimateBookSourceCheckScope,
-  exportBookSourceCheckCsv,
-  getBookSourceCheckDetail,
-  getBookSourceCheckOverview,
-  getBookSourceCheckRun,
-  listBookSourceCheckRuns,
   previewBookSourceHealthAggregate,
-  runSingleBookSourceCheck,
-  startBookSourceCheckRun,
   startBookSourceChecks,
 } from './src/book-source-checks.js';
 import {
-  cancelTvboxCheckRun,
-  getTvboxCheckDetail,
-  getTvboxCheckSummary,
   invalidateTvboxLiveChannels,
-  listTvboxCheckRuns,
   previewTvboxTemplates,
-  startTvboxCheckRun,
   startTvboxChecks,
 } from './src/tvbox-checks.js';
 import { normalizeTvboxTemplates } from './src/tvbox-templates.js';
 import {
   flushAccessLogs,
   getResourceAvailability,
-  getTrafficStats,
-  listAccessLogs,
-  listAuditLogs,
   recordAuditLog,
   setAccessContext,
   startLogRetention,
@@ -378,6 +329,12 @@ import {
 import { HttpError } from './src/errors.js';
 import { decryptSecret, encryptSecret, getSecretKey, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
+import { createLogsHandlers } from './src/modules/logs/handlers.js';
+import { createNotificationsHandlers } from './src/modules/notifications/handlers.js';
+import { createSubscriptionChecksHandlers } from './src/modules/subscription-checks/handlers.js';
+import { createBookSourceChecksHandlers } from './src/modules/book-source-checks/handlers.js';
+import { createTvboxChecksHandlers } from './src/modules/tvbox-checks/handlers.js';
+import { createClientsHandlers } from './src/modules/clients/handlers.js';
 
 const VERSION = '1.34.1';
 const PORT = Number(process.env.PORT || 8787);
@@ -1459,15 +1416,6 @@ async function handleAiChat(req, res) {
   sendJson(res, 200, result);
 }
 
-async function handlePreviewTvbox(req, res) {
-  const body = await readJson(req);
-  const preview = previewTvboxAggregate(
-    body.config ?? body.content ?? {},
-    publicBaseFor(req)
-  );
-  sendJson(res, 200, { preview });
-}
-
 /* ------------------------------------------------------------------ */
 /* 订阅聚合                                                            */
 /* ------------------------------------------------------------------ */
@@ -2130,172 +2078,6 @@ async function handlePreviewSubStoreSubscription(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
-/* D2 订阅体检                                                         */
-/* ------------------------------------------------------------------ */
-
-async function handleSubscriptionCheckOverview(req, res) {
-  sendJson(res, 200, await getSubscriptionCheckOverview());
-}
-
-async function handleSubscriptionCheckDetail(req, res, { params }) {
-  sendJson(
-    res,
-    200,
-    await getSubscriptionCheckDetail(decodeName(params[0]))
-  );
-}
-
-async function handleRunSubscriptionCheck(req, res, { params }) {
-  const name = decodeName(params[0]);
-  const result = await runSubscriptionCheck(name, { trigger: 'manual' });
-  audit(req, 'subscription.check', {
-    targetType: 'subscription',
-    targetName: name,
-    detail: { status: result.check?.status || 'unknown' },
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleRunAllSubscriptionChecks(req, res) {
-  const run = await startRunAll();
-  audit(req, 'subscription.check_all', {
-    targetType: 'subscription',
-    targetName: '全部订阅',
-    detail: { total: run.total, skippedRecent: run.skippedRecent },
-  });
-  sendJson(res, 202, { run });
-}
-
-async function handleGetSubscriptionCheckRun(req, res, { params }) {
-  sendJson(res, 200, { run: getRun(decodeName(params[0])) });
-}
-
-/* ------------------------------------------------------------------ */
-/* D3 书源可达性体检                                                   */
-/* ------------------------------------------------------------------ */
-
-function parseIdList(value) {
-  if (Array.isArray(value)) return value.flatMap((item) => parseIdList(item));
-  return String(value || '')
-    .split(',')
-    .map((item) => Number(item.trim()))
-    .filter((item) => Number.isInteger(item) && item > 0);
-}
-
-function readBookSourceScope(query) {
-  const mode = String(query.get('mode') || 'all') === 'selected' ? 'selected' : 'all';
-  return { mode, resourceIds: parseIdList(query.get('resourceIds')) };
-}
-
-async function handleBookSourceCheckOverview(req, res, { query }) {
-  const collectionId = Number(query.get('collectionId') || 0) || 0;
-  sendJson(
-    res,
-    200,
-    getBookSourceCheckOverview({
-      status: query.get('status') || 'all',
-      collectionId,
-      q: query.get('q') || '',
-      page: Number(query.get('page') || 1) || 1,
-      pageSize: Number(query.get('pageSize') || 50) || 50,
-    })
-  );
-}
-
-async function handleEstimateBookSourceCheck(req, res, { query }) {
-  sendJson(res, 200, estimateBookSourceCheckScope(readBookSourceScope(query)));
-}
-
-async function handlePreviewBookSourceHealthAggregate(req, res, { query }) {
-  const scope = readBookSourceScope(query);
-  sendJson(
-    res,
-    200,
-    previewBookSourceHealthAggregate({
-      mode: scope.mode,
-      resourceIds: scope.resourceIds,
-      healthFilter: String(query.get('healthFilter') || 'all'),
-    })
-  );
-}
-
-async function handleListBookSourceCheckRuns(req, res, { query }) {
-  sendJson(res, 200, {
-    items: listBookSourceCheckRuns(Number(query.get('limit') || 10) || 10),
-  });
-}
-
-async function handleStartBookSourceCheckRun(req, res) {
-  const body = await readJson(req);
-  const run = await startBookSourceCheckRun({
-    scope: body.scope || body,
-    trigger: 'manual',
-  });
-  audit(req, 'book_source.check_run', {
-    targetType: 'book_source',
-    targetName: '书源体检',
-    detail: { runId: run.runId, total: run.total, remaining: run.remaining },
-  });
-  sendJson(res, 202, { run });
-}
-
-async function handleGetBookSourceCheckRun(req, res, { params }) {
-  sendJson(res, 200, { run: getBookSourceCheckRun(params[0]) });
-}
-
-async function handleCancelBookSourceCheckRun(req, res, { params }) {
-  const result = cancelBookSourceCheckRun(params[0]);
-  audit(req, 'book_source.check_cancel', {
-    targetType: 'book_source',
-    targetName: '书源体检',
-    detail: { runId: result.runId },
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleRecheckBookSource(req, res, { params }) {
-  const result = await runSingleBookSourceCheck(params[0]);
-  audit(req, 'book_source.check_single', {
-    targetType: 'book_source',
-    targetName: result.check?.name || '书源',
-    detail: { status: result.check?.status || 'unknown' },
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleBookSourceCheckDetail(req, res, { params }) {
-  sendJson(res, 200, getBookSourceCheckDetail(params[0]));
-}
-
-async function handleExportBookSourceCheckRun(req, res, { params, query }) {
-  const result = exportBookSourceCheckCsv({
-    runId: params[0],
-    status: query.get('status') || 'all',
-    collectionId: Number(query.get('collectionId') || 0) || 0,
-    q: query.get('q') || '',
-  });
-  // 审计只记录批次、行数与筛选指纹，不写 CSV 内容。
-  audit(req, 'book_source.export', {
-    targetType: 'book_source',
-    targetName: '书源体检导出',
-    detail: {
-      runId: result.runId,
-      rows: result.rowCount,
-      filterHash: result.filterHash,
-    },
-  });
-  res.writeHead(200, {
-    'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Length': Buffer.byteLength(result.csv),
-    'Content-Disposition': `attachment; filename="${result.filename}"`,
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Export-Rows': String(result.rowCount),
-  });
-  res.end(result.csv);
-}
-
-/* ------------------------------------------------------------------ */
 /* W2-D4 TVBox / 直播源体检                                            */
 /* ------------------------------------------------------------------ */
 
@@ -2322,49 +2104,6 @@ function tvboxTemplateAudit(templates = {}) {
     epgLength: String(templates.epgTemplate || '').length,
     logoLength: String(templates.logoTemplate || '').length,
   };
-}
-
-async function handleTvboxCheckSummary(req, res) {
-  sendJson(res, 200, { summary: getTvboxCheckSummary() });
-}
-
-async function handleListTvboxCheckRuns(req, res, { query }) {
-  sendJson(res, 200, {
-    items: listTvboxCheckRuns(Number(query.get('limit') || 50) || 50),
-  });
-}
-
-async function handleStartTvboxCheckRun(req, res) {
-  const body = await readJson(req);
-  const run = await startTvboxCheckRun({
-    scope: body.scope || body,
-    sampleChannels: Boolean(body.sampleChannels),
-  });
-  audit(req, 'tvbox.check_run', {
-    targetType: 'tvbox',
-    targetName: 'TVBox 体检',
-    detail: {
-      runId: run.runId,
-      total: run.total,
-      resources: run.resources,
-      sampleChannels: Boolean(body.sampleChannels),
-    },
-  });
-  sendJson(res, 202, { run });
-}
-
-async function handleGetTvboxCheckDetail(req, res, { params }) {
-  sendJson(res, 200, getTvboxCheckDetail(params[0]));
-}
-
-async function handleCancelTvboxCheckRun(req, res, { params }) {
-  const result = cancelTvboxCheckRun(params[0]);
-  audit(req, 'tvbox.check_cancel', {
-    targetType: 'tvbox',
-    targetName: 'TVBox 体检',
-    detail: { runId: result.runId },
-  });
-  sendJson(res, 200, result);
 }
 
 async function handleUpdateTvboxTemplates(req, res, { params }) {
@@ -2413,118 +2152,8 @@ async function handlePreviewTvboxTemplates(req, res, { params }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* D5 通知渠道                                                         */
-/* ------------------------------------------------------------------ */
-
-async function handleListNotificationChannels(req, res) {
-  sendJson(res, 200, { items: listChannels() });
-}
-
-async function handleCreateNotificationChannel(req, res) {
-  const body = await readJson(req);
-  const channel = createChannel(body);
-  audit(req, 'notification.create', {
-    targetType: 'notification_channel',
-    targetId: channel.id,
-    targetName: channel.name,
-    detail: notificationCreateAudit(channelAuditState(channel.id)),
-  });
-  sendJson(res, 201, { channel });
-}
-
-async function handleUpdateNotificationChannel(req, res, { params }) {
-  const id = Number(params[0]);
-  const before = channelAuditState(id);
-  const channel = updateChannel(id, await readJson(req));
-  audit(req, 'notification.update', {
-    targetType: 'notification_channel',
-    targetId: channel.id,
-    targetName: channel.name,
-    detail: notificationUpdateAudit(before, channelAuditState(channel.id)),
-  });
-  sendJson(res, 200, { channel });
-}
-
-async function handleDeleteNotificationChannel(req, res, { params }) {
-  const id = Number(params[0]);
-  const before = channelAuditState(id);
-  const channel = getChannel(id);
-  deleteChannel(id);
-  audit(req, 'notification.delete', {
-    targetType: 'notification_channel',
-    targetId: id,
-    targetName: channel?.name || String(id),
-    detail: notificationDeleteAudit(before),
-  });
-  sendJson(res, 200, { ok: true });
-}
-
-async function handleSetNotificationChannelEnabled(req, res, { params }) {
-  const id = Number(params[0]);
-  const body = await readJson(req);
-  if (typeof body.enabled !== 'boolean') {
-    throw new HttpError(400, '启用状态必须是布尔值');
-  }
-  const before = channelAuditState(id);
-  const channel = setChannelEnabled(id, body.enabled);
-  audit(req, body.enabled ? 'notification.enable' : 'notification.disable', {
-    targetType: 'notification_channel',
-    targetId: channel.id,
-    targetName: channel.name,
-    detail: notificationToggleAudit(before, channelAuditState(channel.id)),
-  });
-  sendJson(res, 200, { channel });
-}
-
-async function handleTestNotificationChannel(req, res, { params }) {
-  const id = Number(params[0]);
-  const channel = getChannel(id);
-  const result = await testSavedChannel(id);
-  audit(req, 'notification.test', {
-    targetType: 'notification_channel',
-    targetId: id,
-    targetName: channel?.name || String(id),
-    detail: { ok: result.ok, errorKind: result.errorKind || '' },
-  });
-  sendJson(res, 200, { result });
-}
-
-async function handleTestNotificationDraft(req, res) {
-  const body = await readJson(req);
-  const result = await testDraftChannel(body);
-  audit(req, 'notification.test', {
-    targetType: 'notification_channel',
-    targetId: body.id === undefined || body.id === null || body.id === '' ? null : Number(body.id),
-    targetName: String(body.name || '未保存渠道').slice(0, 100),
-    detail: { ok: result.ok, errorKind: result.errorKind || '', unsaved: true },
-  });
-  sendJson(res, 200, { result });
-}
-
-async function handleListNotificationDeliveries(req, res, { query }) {
-  sendJson(
-    res,
-    200,
-    listDeliveries({ limit: query?.get('limit') || 100 })
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* 流量统计与日志                                                      */
 /* ------------------------------------------------------------------ */
-
-async function handleTrafficStats(req, res, { query }) {
-  // tz：客户端上报的时区偏移（分钟，东八区 = 480），图表按它分桶；
-  // 缺省/非法回落 0（UTC），老客户端不受影响。校验在 logs.js 内统一做。
-  sendJson(
-    res,
-    200,
-    getTrafficStats({
-      range: query?.get('range') || '24h',
-      tzMinutes: query?.get('tz'),
-    })
-  );
-}
 
 async function handleResourceAvailability(req, res, { params, query }) {
   const resource = findResourceById(params[0]);
@@ -2561,42 +2190,6 @@ async function handleAiUsage(req, res, { query }) {
     getAiUsageReport({
       scope: query?.get('scope') || 'aggregate',
       period: query?.get('period') || 'day',
-    })
-  );
-}
-
-async function handleAccessLogs(req, res, { query }) {
-  sendJson(
-    res,
-    200,
-    listAccessLogs({
-      page: query?.get('page'),
-      pageSize: query?.get('pageSize'),
-      range: query?.get('range') || '7d',
-      kind: query?.get('kind') || '',
-      status: query?.get('status') || 'all',
-      q: query?.get('q') || '',
-      // 模型精确过滤（只对 kind=ai 有意义，其余类型 model='' 天然不命中）。
-      model: query?.get('model') || '',
-      // 「只看流式」开关（'1' 生效）。
-      stream: query?.get('stream') || '',
-      // 渠道过滤（1.26.0）：resource_id > resource_slug > 历史名称，三者只生效一个。
-      resourceId: query?.get('resource_id') || '',
-      resourceSlug: query?.get('resource_slug') || '',
-      channel: query?.get('channel') || '',
-    })
-  );
-}
-
-async function handleAuditLogs(req, res, { query }) {
-  sendJson(
-    res,
-    200,
-    listAuditLogs({
-      page: query?.get('page'),
-      pageSize: query?.get('pageSize'),
-      range: query?.get('range') || '30d',
-      q: query?.get('q') || '',
     })
   );
 }
@@ -3484,75 +3077,6 @@ async function handleFamilyStatusPageClear(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
-/* D7 设备接入向导与客户端状态 API                                     */
-/* ------------------------------------------------------------------ */
-
-function parseGuideTarget(query) {
-  const type = String(query?.get('type') || '');
-  const id = Number(query?.get('id'));
-  if (type !== 'resource' && type !== 'aggregate') {
-    throw new HttpError(400, 'type 只支持 resource 或 aggregate', { field: 'type' });
-  }
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new HttpError(400, 'id 无效', { field: 'id' });
-  }
-  return { type, id };
-}
-
-async function handleClientGuide(req, res, { query }) {
-  const { type, id } = parseGuideTarget(query);
-  sendJson(res, 200, {
-    guide: buildClientGuide({ type, id, baseUrl: publicBaseFor(req) }),
-  });
-}
-
-async function handleCopyClientGuide(req, res) {
-  const body = await readJson(req);
-  const type = String(body?.type || '');
-  const id = Number(body?.id);
-  if (type !== 'resource' && type !== 'aggregate') {
-    throw new HttpError(400, 'type 只支持 resource 或 aggregate', { field: 'type' });
-  }
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new HttpError(400, 'id 无效', { field: 'id' });
-  }
-  const result = copyClientGuideValue({
-    type,
-    id,
-    kind: body?.kind || 'link',
-    baseUrl: publicBaseFor(req),
-  });
-  // 审计只记录对象与复制类别，绝不记录完整链接或 token。
-  audit(req, 'client.guide_copy', {
-    targetType: type,
-    targetId: id,
-    detail: { kind: result.kind },
-  });
-  sendJson(res, 200, result, { Pragma: 'no-cache', Expires: '0' });
-}
-
-async function handleClientStatus(req, res, { query }) {
-  sendJson(res, 200, getClientStatus({ days: query?.get('days') || 7 }));
-}
-
-async function handleClientLabels(req, res) {
-  sendJson(res, 200, { labels: getClientLabels() });
-}
-
-async function handleUpdateClientLabels(req, res) {
-  const body = await readJson(req);
-  const labels = saveClientLabels(body);
-  audit(req, 'client.labels.update', {
-    targetType: 'client',
-    detail: {
-      families: labels.filter((item) => item.customized).map((item) => item.family),
-      count: labels.filter((item) => item.customized).length,
-    },
-  });
-  sendJson(res, 200, { labels });
-}
-
-/* ------------------------------------------------------------------ */
 /* D12 规则格式预览 API                                                */
 /* ------------------------------------------------------------------ */
 
@@ -3677,6 +3201,26 @@ async function handlePreviewRuleFormat(req, res, { query }) {
 /* ------------------------------------------------------------------ */
 /* 路由表                                                              */
 /* ------------------------------------------------------------------ */
+
+/*
+ * handler 模块装配：模块只依赖这里注入的既有能力，禁止反向 import server.js。
+ * decodeName 同时服务本波范围外的 Sub-Store 订阅 handler，因此保留单一实现。
+ */
+const handlerDeps = {
+  sendJson,
+  sendError,
+  readJson,
+  audit,
+  publicBaseFor,
+  decodeName,
+};
+
+const logsHandlers = createLogsHandlers(handlerDeps);
+const notificationHandlers = createNotificationsHandlers(handlerDeps);
+const subscriptionCheckHandlers = createSubscriptionChecksHandlers(handlerDeps);
+const bookSourceCheckHandlers = createBookSourceChecksHandlers(handlerDeps);
+const tvboxCheckHandlers = createTvboxChecksHandlers(handlerDeps);
+const clientHandlers = createClientsHandlers(handlerDeps);
 
 const apiRoutes = [
   { method: 'POST', path: '/api/auth/setup', auth: false, handler: handleSetup },
@@ -3873,11 +3417,11 @@ const apiRoutes = [
     auth: true,
     handler: handleDeleteFamilyService,
   },
-  { method: 'GET', path: '/api/clients/status', auth: true, handler: handleClientStatus },
-  { method: 'GET', path: '/api/clients/labels', auth: true, handler: handleClientLabels },
-  { method: 'PUT', path: '/api/clients/labels', auth: true, handler: handleUpdateClientLabels },
-  { method: 'GET', path: '/api/clients/guide', auth: true, handler: handleClientGuide },
-  { method: 'POST', path: '/api/clients/guide/copy', auth: true, handler: handleCopyClientGuide },
+  { method: 'GET', path: '/api/clients/status', auth: true, handler: clientHandlers.handleClientStatus },
+  { method: 'GET', path: '/api/clients/labels', auth: true, handler: clientHandlers.handleClientLabels },
+  { method: 'PUT', path: '/api/clients/labels', auth: true, handler: clientHandlers.handleUpdateClientLabels },
+  { method: 'GET', path: '/api/clients/guide', auth: true, handler: clientHandlers.handleClientGuide },
+  { method: 'POST', path: '/api/clients/guide/copy', auth: true, handler: clientHandlers.handleCopyClientGuide },
   { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions\/diff$/, auth: true, handler: handleDiffResourceVersions },
   { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions$/, auth: true, handler: handleListResourceVersions },
   { method: 'POST', path: /^\/api\/resources\/([^/]+)\/versions\/([^/]+)\/restore$/, auth: true, handler: handleRestoreResourceVersion },
@@ -3924,7 +3468,7 @@ const apiRoutes = [
   { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
   { method: 'POST', path: /^\/api\/resources\/(\d+)\/duplicate$/, auth: true, handler: handleDuplicateResource },
   { method: 'GET', path: /^\/api\/resources\/(\d+)\/availability$/, auth: true, handler: handleResourceAvailability },
-  { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: handlePreviewTvbox },
+  { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: tvboxCheckHandlers.handlePreviewTvbox },
   { method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel },
   { method: 'GET', path: '/api/ai/usage', auth: true, handler: handleAiUsage },
   { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
@@ -4034,121 +3578,121 @@ const apiRoutes = [
     method: 'GET',
     path: '/api/subscription-checks',
     auth: true,
-    handler: handleSubscriptionCheckOverview,
+    handler: subscriptionCheckHandlers.handleSubscriptionCheckOverview,
   },
   {
     method: 'POST',
     path: '/api/subscription-checks/run-all',
     auth: true,
-    handler: handleRunAllSubscriptionChecks,
+    handler: subscriptionCheckHandlers.handleRunAllSubscriptionChecks,
   },
   {
     method: 'GET',
     path: /^\/api\/subscription-checks\/run\/([^/]+)$/,
     auth: true,
-    handler: handleGetSubscriptionCheckRun,
+    handler: subscriptionCheckHandlers.handleGetSubscriptionCheckRun,
   },
   {
     method: 'POST',
     path: /^\/api\/subscription-checks\/([^/]+)\/run$/,
     auth: true,
-    handler: handleRunSubscriptionCheck,
+    handler: subscriptionCheckHandlers.handleRunSubscriptionCheck,
   },
   {
     method: 'GET',
     path: /^\/api\/subscription-checks\/([^/]+)$/,
     auth: true,
-    handler: handleSubscriptionCheckDetail,
+    handler: subscriptionCheckHandlers.handleSubscriptionCheckDetail,
   },
   {
     method: 'GET',
     path: '/api/book-source-checks',
     auth: true,
-    handler: handleBookSourceCheckOverview,
+    handler: bookSourceCheckHandlers.handleBookSourceCheckOverview,
   },
   {
     method: 'GET',
     path: '/api/book-source-checks/estimate',
     auth: true,
-    handler: handleEstimateBookSourceCheck,
+    handler: bookSourceCheckHandlers.handleEstimateBookSourceCheck,
   },
   {
     method: 'GET',
     path: '/api/book-source-checks/aggregate-preview',
     auth: true,
-    handler: handlePreviewBookSourceHealthAggregate,
+    handler: bookSourceCheckHandlers.handlePreviewBookSourceHealthAggregate,
   },
   {
     method: 'GET',
     path: '/api/book-source-checks/runs',
     auth: true,
-    handler: handleListBookSourceCheckRuns,
+    handler: bookSourceCheckHandlers.handleListBookSourceCheckRuns,
   },
   {
     method: 'POST',
     path: '/api/book-source-checks/runs',
     auth: true,
-    handler: handleStartBookSourceCheckRun,
+    handler: bookSourceCheckHandlers.handleStartBookSourceCheckRun,
   },
   {
     method: 'GET',
     path: /^\/api\/book-source-checks\/runs\/([^/]+)\/export$/,
     auth: true,
-    handler: handleExportBookSourceCheckRun,
+    handler: bookSourceCheckHandlers.handleExportBookSourceCheckRun,
   },
   {
     method: 'GET',
     path: /^\/api\/book-source-checks\/runs\/([^/]+)$/,
     auth: true,
-    handler: handleGetBookSourceCheckRun,
+    handler: bookSourceCheckHandlers.handleGetBookSourceCheckRun,
   },
   {
     method: 'POST',
     path: /^\/api\/book-source-checks\/runs\/([^/]+)\/cancel$/,
     auth: true,
-    handler: handleCancelBookSourceCheckRun,
+    handler: bookSourceCheckHandlers.handleCancelBookSourceCheckRun,
   },
   {
     method: 'POST',
     path: /^\/api\/book-source-checks\/([^/]+)\/check$/,
     auth: true,
-    handler: handleRecheckBookSource,
+    handler: bookSourceCheckHandlers.handleRecheckBookSource,
   },
   {
     method: 'GET',
     path: /^\/api\/book-source-checks\/([^/]+)$/,
     auth: true,
-    handler: handleBookSourceCheckDetail,
+    handler: bookSourceCheckHandlers.handleBookSourceCheckDetail,
   },
   {
     method: 'GET',
     path: '/api/tvbox-checks/summary',
     auth: true,
-    handler: handleTvboxCheckSummary,
+    handler: tvboxCheckHandlers.handleTvboxCheckSummary,
   },
   {
     method: 'GET',
     path: '/api/tvbox-checks/runs',
     auth: true,
-    handler: handleListTvboxCheckRuns,
+    handler: tvboxCheckHandlers.handleListTvboxCheckRuns,
   },
   {
     method: 'POST',
     path: '/api/tvbox-checks/runs',
     auth: true,
-    handler: handleStartTvboxCheckRun,
+    handler: tvboxCheckHandlers.handleStartTvboxCheckRun,
   },
   {
     method: 'POST',
     path: /^\/api\/tvbox-checks\/runs\/([^/]+)\/cancel$/,
     auth: true,
-    handler: handleCancelTvboxCheckRun,
+    handler: tvboxCheckHandlers.handleCancelTvboxCheckRun,
   },
   {
     method: 'GET',
     path: /^\/api\/tvbox-checks\/runs\/([^/]+)$/,
     auth: true,
-    handler: handleGetTvboxCheckDetail,
+    handler: tvboxCheckHandlers.handleGetTvboxCheckDetail,
   },
   {
     method: 'PUT',
@@ -4166,49 +3710,49 @@ const apiRoutes = [
     method: 'GET',
     path: '/api/notification-channels',
     auth: true,
-    handler: handleListNotificationChannels,
+    handler: notificationHandlers.handleListNotificationChannels,
   },
   {
     method: 'POST',
     path: '/api/notification-channels',
     auth: true,
-    handler: handleCreateNotificationChannel,
+    handler: notificationHandlers.handleCreateNotificationChannel,
   },
   {
     method: 'POST',
     path: '/api/notification-channels/test',
     auth: true,
-    handler: handleTestNotificationDraft,
+    handler: notificationHandlers.handleTestNotificationDraft,
   },
   {
     method: 'POST',
     path: /^\/api\/notification-channels\/(\d+)\/test$/,
     auth: true,
-    handler: handleTestNotificationChannel,
+    handler: notificationHandlers.handleTestNotificationChannel,
   },
   {
     method: 'PATCH',
     path: /^\/api\/notification-channels\/(\d+)\/enabled$/,
     auth: true,
-    handler: handleSetNotificationChannelEnabled,
+    handler: notificationHandlers.handleSetNotificationChannelEnabled,
   },
   {
     method: 'PUT',
     path: /^\/api\/notification-channels\/(\d+)$/,
     auth: true,
-    handler: handleUpdateNotificationChannel,
+    handler: notificationHandlers.handleUpdateNotificationChannel,
   },
   {
     method: 'DELETE',
     path: /^\/api\/notification-channels\/(\d+)$/,
     auth: true,
-    handler: handleDeleteNotificationChannel,
+    handler: notificationHandlers.handleDeleteNotificationChannel,
   },
   {
     method: 'GET',
     path: '/api/notification-deliveries',
     auth: true,
-    handler: handleListNotificationDeliveries,
+    handler: notificationHandlers.handleListNotificationDeliveries,
   },
   { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
   { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
@@ -4258,9 +3802,9 @@ const apiRoutes = [
   { method: 'POST', path: '/api/settings/ai/test', auth: true, handler: handleTestAi },
   { method: 'PUT', path: '/api/settings/password', auth: true, handler: handleChangePassword },
   { method: 'POST', path: '/api/ai/chat', auth: true, handler: handleAiChat },
-  { method: 'GET', path: '/api/stats/traffic', auth: true, handler: handleTrafficStats },
-  { method: 'GET', path: '/api/logs/access', auth: true, handler: handleAccessLogs },
-  { method: 'GET', path: '/api/logs/audit', auth: true, handler: handleAuditLogs },
+  { method: 'GET', path: '/api/stats/traffic', auth: true, handler: logsHandlers.handleTrafficStats },
+  { method: 'GET', path: '/api/logs/access', auth: true, handler: logsHandlers.handleAccessLogs },
+  { method: 'GET', path: '/api/logs/audit', auth: true, handler: logsHandlers.handleAuditLogs },
 ];
 
 async function handleApi(req, res, pathname, query) {
