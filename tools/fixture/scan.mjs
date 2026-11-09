@@ -2,8 +2,8 @@
 // 扫描器只输出计数，不输出任何命中值。
 import {
   HASH_COLUMNS,
-  PRODUCTION_DOMAIN_PATTERNS,
   SAFE_URL_PATH_SEGMENTS,
+  STRUCTURED_COLUMNS,
   TABLE_NAMES,
   UA_SIGNATURES,
 } from './constants.mjs';
@@ -12,6 +12,7 @@ import { isSensitiveKey } from './key-policy.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 
 export const LONG_HEX_EXEMPT = new Set(['holiday_cache.etag', 'mcp_tokens.token_prefix']);
+const V1_DECRYPT_CACHE_LIMIT = 50000;
 const ALLOWED_SUFFIX = '.example.test';
 const TEST_NET_V4 = [/^192\.0\.2\./, /^198\.51\.100\./, /^203\.0\.113\./, /^127\.0\.0\.1$/];
 const SAFE_PATH_SEGMENTS = new Set(SAFE_URL_PATH_SEGMENTS);
@@ -59,6 +60,27 @@ const PAIR_RE =
 const PROXY_URI_RE = /\b(ss|ssr|vmess|vless|trojan|hysteria2|hysteria|tuic):\/\/[^\s"'<>`]+/gi;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const OPML_COMMENT_RE = /<!--([\s\S]*?)(?:-->|$)/g;
+// 与 constants 中的列表等价的单次判断；避免逐值跑 15 个 includes。
+const UA_ANY_RE = new RegExp(UA_SIGNATURES.map((item) => escapeRegex(item)).join('|'));
+const PRODUCTION_DOMAIN_RE = /subdeck\.gow\.cc|(?:^|[^a-z0-9-])gow\.cc/i;
+const V1_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
+const LONG_HEX_TOKEN_RE = /[A-Za-z0-9_.:-]+/g;
+
+function escapeRegex(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// 长 hex 只统计“非严格哨兵 token”里的 32+ hex：
+// mapName 会生成 Fixture-<8hex>-<64hex> 这类补齐摘要，不是源数据残留。
+function hasResidualLongHex(value) {
+  LONG_HEX_TOKEN_RE.lastIndex = 0;
+  let match = LONG_HEX_TOKEN_RE.exec(value);
+  while (match) {
+    if (/\b[A-Fa-f0-9]{32,}\b/.test(match[0]) && !isStrictSentinel(match[0])) return true;
+    match = LONG_HEX_TOKEN_RE.exec(value);
+  }
+  return false;
+}
 
 export function emptyScan() {
   return {
@@ -278,6 +300,7 @@ function scanComments(value, scan) {
 }
 
 function scanStructuredPairs(value, scan) {
+  if (!value.includes(':')) return;
   PAIR_RE.lastIndex = 0;
   let match = PAIR_RE.exec(value);
   while (match) {
@@ -324,58 +347,94 @@ function scanOpmlNames(value, scan) {
 }
 
 function scanUserAgents(value, scan) {
+  if (!UA_ANY_RE.test(value)) return;
   for (const line of value.split(/\r?\n/)) {
     if (!line || isStrictSentinel(line.trim())) continue;
     if (UA_SIGNATURES.some((signature) => line.includes(signature))) scan.real_user_agent += 1;
   }
 }
 
+// 结构化解析只对已知 JSON/OPML 列或值本身带结构标记的文本执行。
+export function isStructuredText(table, column, value) {
+  if (STRUCTURED_COLUMNS.has(`${table}.${column}`)) return true;
+  const text = String(value ?? '');
+  let index = 0;
+  while (index < text.length && index < 8) {
+    const code = text.charCodeAt(index);
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
+      index += 1;
+      continue;
+    }
+    if (code === 123 || code === 91) return true;
+    return code === 60 && /^<(?:opml|outline)[\s>]/i.test(text.slice(index, index + 10));
+  }
+  return false;
+}
+
 export function scanTextValues(text, scan, { skipLongHex = false, structured = true } = {}) {
   const value = String(text ?? '');
   if (!value) return;
-  if (/scrypt\$/.test(value)) scan.scrypt += (value.match(/scrypt\$/g) || []).length;
-  if (/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(value)) scan.bearer += 1;
-  if (/\bsk-[A-Za-z0-9_-]{16,}/.test(value)) scan.token += 1;
-  if (/\bsdk_[0-9a-f]{8}_[0-9a-f]{16,}/.test(value)) scan.token += 1;
-  scan.uuid += (value.match(UUID_RE) || []).length;
-  scanComments(value, scan);
-  if (!skipLongHex && /\b[A-Fa-f0-9]{32,}\b/.test(value)) scan.long_hex += 1;
-  if (PRODUCTION_DOMAIN_PATTERNS.some((re) => re.test(value))) scan.production_domain += 1;
+  if (value.includes('scrypt$')) scan.scrypt += (value.match(/scrypt\$/g) || []).length;
+  if (/bearer/i.test(value) && /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(value)) scan.bearer += 1;
+  if (value.includes('sk-') && /\bsk-[A-Za-z0-9_-]{16,}/.test(value)) scan.token += 1;
+  if (value.includes('sdk_') && /\bsdk_[0-9a-f]{8}_[0-9a-f]{16,}/.test(value)) scan.token += 1;
+  if (value.length >= 36 && value.includes('-')) scan.uuid += (value.match(UUID_RE) || []).length;
+  if (value.includes('#') || value.includes('<!--')) scanComments(value, scan);
+  // 严格哨兵 token（如长名称补齐的 Fixture-<8hex>-<digest>）是本工具生成物，
+  // 不算残留长 hex；含 fixture 子串或真实 token 的值仍按原规则扫描。
+  if (!skipLongHex && value.length >= 32 && hasResidualLongHex(value)) {
+    scan.long_hex += 1;
+  }
+  // 域名检查大小写不敏感，等价于旧的双正则 some()；不做大小写敏感前置判断。
+  if (PRODUCTION_DOMAIN_RE.test(value)) scan.production_domain += 1;
   scanUserAgents(value, scan);
-  for (const match of value.match(/https?:\/\/[^\s"'<>`]+/g) || []) {
-    try {
-      if (!isAllowedHost(new URL(stripUrlTail(match)).hostname)) scan.url_outside_allowlist += 1;
-    } catch {
-      scan.url_outside_allowlist += 1;
+  if (value.includes('http')) {
+    for (const match of value.match(/https?:\/\/[^\s"'<>`]+/g) || []) {
+      try {
+        if (!isAllowedHost(new URL(stripUrlTail(match)).hostname)) scan.url_outside_allowlist += 1;
+      } catch {
+        scan.url_outside_allowlist += 1;
+      }
     }
   }
-  for (const match of value.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []) {
-    if (!isAllowedIp(match)) scan.ip_outside_allowlist += 1;
+  if (value.includes('.')) {
+    for (const match of value.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []) {
+      if (!isAllowedIp(match)) scan.ip_outside_allowlist += 1;
+    }
   }
-  scanIpv6Tokens(value, scan);
-  scanProxyUris(value, scan);
+  if (value.includes(':')) scanIpv6Tokens(value, scan);
+  if (value.includes('://')) scanProxyUris(value, scan);
   if (structured) {
     scanStructuredPairs(value, scan);
     scanOpmlNames(value, scan);
   }
-  for (const match of value.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []) {
-    const at = match.lastIndexOf('@');
-    const host = match.slice(at + 1).toLowerCase();
-    // R6：只豁免允许域名或严格哨兵 local part，不再豁免 `fixture-` 子串。
-    if (isAllowedHost(host) || isStrictSentinel(match.slice(0, at))) continue;
-    scan.email += 1;
+  if (value.includes('@')) {
+    for (const match of value.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []) {
+      const at = match.lastIndexOf('@');
+      const host = match.slice(at + 1).toLowerCase();
+      // R6：只豁免允许域名或严格哨兵 local part，不再豁免 `fixture-` 子串。
+      if (isAllowedHost(host) || isStrictSentinel(match.slice(0, at))) continue;
+      scan.email += 1;
+    }
   }
-  if (/\b1[3-9]\d{9}\b/.test(value)) scan.phone += 1;
-  scan.v1_total += (
-    value.match(/\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g) || []
-  ).length;
+  if (value.length >= 11 && value.includes('1') && /\b1[3-9]\d{9}\b/.test(value)) {
+    scan.phone += 1;
+  }
+  if (value.includes('v1.')) scan.v1_total += (value.match(V1_RE) || []).length;
+}
+
+export function tableColumnInfos(db, table) {
+  return db.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all();
 }
 
 export function tableColumns(db, table) {
-  return db
-    .prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`)
-    .all()
-    .map((row) => row.name);
+  return tableColumnInfos(db, table).map((row) => row.name);
+}
+
+/** 单次 SELECT * 遍历整表；调用方可在同一行上完成扫描/计数/等值检查。 */
+export function* iterateTableRows(db, table) {
+  const statement = db.prepare(`SELECT * FROM "${table.replace(/"/g, '""')}"`);
+  for (const row of statement.iterate()) yield row;
 }
 
 export function* columnValues(db, table, column) {
@@ -387,15 +446,41 @@ export function* columnValues(db, table, column) {
   }
 }
 
+/** 只对形如 v1.* 的值尝试解密；相同密文用有界缓存避免重复解密。 */
+export function classifyV1Value(key, value, cache) {
+  if (cache && cache.has(value)) return cache.get(value);
+  const plain = decryptWithKey(key, value);
+  const kind = plain === null ? 'undecryptable' : isSentinelPlaintext(plain) ? 'sentinel' : 'other';
+  if (cache && cache.size < V1_DECRYPT_CACHE_LIMIT) cache.set(value, kind);
+  return kind;
+}
+
+export function applyCiphertextKind(scan, kind) {
+  if (kind === 'undecryptable') scan.v1_undecryptable_with_fixture_key += 1;
+  else if (kind === 'other') scan.v1_decrypted_non_sentinel += 1;
+}
+
+export function looksLikeV1Value(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= 8 &&
+    value.startsWith('v1.') &&
+    looksLikeV1Ciphertext(value)
+  );
+}
+
+function checkCiphertextValue(key, value, cache, scan) {
+  applyCiphertextKind(scan, classifyV1Value(key, value, cache));
+}
+
 export function scanCiphertexts(db, key, scan) {
   // 不依赖列名：settings.value / resources.ai_key 等列名不含 encrypted/cipher。
+  const cache = new Map();
   for (const table of TABLE_NAMES) {
     for (const column of tableColumns(db, table)) {
       for (const value of columnValues(db, table, column)) {
-        if (!looksLikeV1Ciphertext(value)) continue;
-        const plain = decryptWithKey(key, value);
-        if (plain === null) scan.v1_undecryptable_with_fixture_key += 1;
-        else if (!isSentinelPlaintext(plain)) scan.v1_decrypted_non_sentinel += 1;
+        if (!looksLikeV1Value(value)) continue;
+        checkCiphertextValue(key, value, cache, scan);
       }
     }
   }
@@ -426,16 +511,23 @@ export function addScanHits(scan) {
 
 export function scanDatabase(db, key) {
   const scan = emptyScan();
+  const cache = new Map();
   for (const table of TABLE_NAMES) {
-    const structured = table !== 'holiday_cache';
-    for (const column of tableColumns(db, table)) {
-      const skipLongHex = HASH_COLUMNS.has(column) || LONG_HEX_EXEMPT.has(`${table}.${column}`);
-      for (const value of columnValues(db, table, column)) {
-        scanTextValues(value, scan, { skipLongHex, structured });
+    const infos = tableColumnInfos(db, table);
+    for (const row of iterateTableRows(db, table)) {
+      for (const info of infos) {
+        const value = row[info.name];
+        if (typeof value !== 'string' || !value) continue;
+        const skipLongHex =
+          HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
+        scanTextValues(value, scan, {
+          skipLongHex,
+          structured: isStructuredText(table, info.name, value),
+        });
+        if (looksLikeV1Value(value)) checkCiphertextValue(key, value, cache, scan);
       }
     }
   }
-  scanCiphertexts(db, key, scan);
   return addScanHits(scan);
 }
 

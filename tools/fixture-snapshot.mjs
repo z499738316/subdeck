@@ -195,6 +195,9 @@ function buildAndVerify({
   outputDb,
   sourceRowCounts,
   sourceShaBefore,
+  logger,
+  quiet,
+  profile,
 }) {
   outputDb.exec('PRAGMA journal_mode=DELETE');
   try {
@@ -215,6 +218,8 @@ function buildAndVerify({
     key,
     sourceShaBefore,
     sourceShaAfter,
+    profile,
+    onProgress: quiet ? null : ({ rows }) => logger(`verify progress: rows=${rows}`),
   });
   if (!report.ok) {
     throw new FixtureError(`生成后校验失败：${report.errors.join('; ')}`, EXIT_VERIFY);
@@ -222,6 +227,7 @@ function buildAndVerify({
   if (report.row_counts && JSON.stringify(report.row_counts) !== JSON.stringify(sourceRowCounts)) {
     throw new FixtureError('逐表行数与源快照不一致', EXIT_VERIFY);
   }
+  if (profile && !quiet) logger(`verify profile: ${JSON.stringify(report.profile)}`);
   return { key, keyPath, masking, report };
 }
 
@@ -306,6 +312,7 @@ export function generateFixture(options) {
     assertForceable(out);
   }
   const quiet = Boolean(options.quiet);
+  const profile = process.env.FIXTURE_PROFILE === '1';
   const logger = options.logger || ((line) => process.stdout.write(`${line}\n`));
   const sourceShaBefore = fileDigest(sourcePath).sha256;
   const sourceDb = openSource(sourcePath);
@@ -330,6 +337,9 @@ export function generateFixture(options) {
         outputDb,
         sourceRowCounts,
         sourceShaBefore,
+        logger,
+        quiet,
+        profile,
       });
       for (const table of TABLE_NAMES) logTable(logger, table, report.row_counts[table], quiet);
       outputDb.exec('PRAGMA journal_mode=DELETE');

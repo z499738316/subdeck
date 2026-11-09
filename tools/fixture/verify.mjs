@@ -1,8 +1,9 @@
 // 生成后自检：结构/行数/FK/敏感扫描/密文可解性/源值残留/未声明列。
+// 输出库只遍历一次（output-scan），耗时/进度只包含阶段名、行数、cells 与计数。
 import { HASH_COLUMNS, TABLE_NAMES } from './constants.mjs';
 import { addScanHits, emptyScan, scanDatabase, scanManifestText, scanTextValues } from './scan.mjs';
-import { countSensitiveEquality } from './sensitive-equality.mjs';
-import { clearValueForColumn, expectedColumnSet } from './column-policy.mjs';
+import { buildSensitiveMatchers, countSensitiveEquality } from './sensitive-equality.mjs';
+import { scanOutputDatabase } from './output-scan.mjs';
 
 export { addScanHits, emptyScan, scanDatabase, scanManifestText };
 
@@ -35,55 +36,13 @@ export function countBusinessTables(db) {
   return { names, count: names.length, expected: TABLE_NAMES.slice().sort() };
 }
 
-function undeclaredColumnInfo(db, table) {
-  const expected = expectedColumnSet(table);
-  return db
-    .prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`)
-    .all()
-    .filter((info) => !expected.has(info.name));
-}
-
-function isClearedValue(info, value) {
-  const expected = clearValueForColumn(info);
-  if (Buffer.isBuffer(expected)) {
-    return Buffer.isBuffer(value) && value.length === 0;
-  }
-  if (expected === null) return value === null || value === undefined;
-  return value === expected;
-}
-
-function checkUndeclaredCleared(db) {
-  let columns = 0;
-  let dirty = 0;
-  for (const table of TABLE_NAMES) {
-    for (const info of undeclaredColumnInfo(db, table)) {
-      columns += 1;
-      for (const value of columnValuesAny(db, table, info.name)) {
-        if (!isClearedValue(info, value)) dirty += 1;
-      }
-    }
-  }
-  return { columns, dirty };
-}
-
-function* columnValuesAny(db, table, column) {
-  const statement = db.prepare(
-    `SELECT "${column.replace(/"/g, '""')}" AS value FROM "${table.replace(/"/g, '""')}"`,
-  );
-  for (const row of statement.iterate()) yield row.value;
-}
-
-export function verifyFixture({ sourceDb, outputDb, key, sourceShaBefore, sourceShaAfter }) {
+function metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter }) {
   const errors = [];
   const tables = countBusinessTables(outputDb);
   if (tables.count !== 35 || tables.names.join(',') !== tables.expected.join(',')) {
     errors.push('业务表数量或表名与预期不一致');
   }
   const sourceCounts = collectRowCounts(sourceDb);
-  const outputCounts = collectRowCounts(outputDb);
-  for (const table of TABLE_NAMES) {
-    if (sourceCounts[table] !== outputCounts[table]) errors.push(`行数不一致：${table}`);
-  }
   const integrity = outputDb.prepare('PRAGMA integrity_check').get();
   const integrityValue = String(Object.values(integrity || {})[0] ?? '');
   if (integrityValue !== 'ok') errors.push('输出库 integrity_check 非 ok');
@@ -95,26 +54,67 @@ export function verifyFixture({ sourceDb, outputDb, key, sourceShaBefore, source
   if (sourceShaBefore && sourceShaAfter && sourceShaBefore !== sourceShaAfter) {
     errors.push('源库 SHA256 发生变化');
   }
-  const scan = addScanHits(scanDatabase(outputDb, key));
-  if (scan.hits !== 0) errors.push('敏感扫描命中非 0');
-  const undeclared = checkUndeclaredCleared(outputDb);
-  if (undeclared.dirty !== 0) errors.push('未声明列存在未清空值');
-  const equality = countSensitiveEquality(sourceDb, outputDb);
-  if (equality.hits !== 0) errors.push('源敏感值残留命中非 0');
   return {
+    errors,
+    table_count: tables.count,
+    source_counts: sourceCounts,
+    integrity_check: integrityValue,
+    foreign_key_check: foreignKeys,
+  };
+}
+
+export function verifyFixture({
+  sourceDb,
+  outputDb,
+  key,
+  sourceShaBefore,
+  sourceShaAfter,
+  profile = false,
+  onProgress = null,
+}) {
+  const startedAt = Date.now();
+  const timings = {};
+  const metaStarted = Date.now();
+  const meta = metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter });
+  const errors = [...meta.errors];
+  timings.metadata = Date.now() - metaStarted;
+  const tokensStarted = Date.now();
+  const matchers = buildSensitiveMatchers(sourceDb);
+  timings.source_tokens = Date.now() - tokensStarted;
+  const scanStarted = Date.now();
+  const output = scanOutputDatabase({ db: outputDb, key, matchers, onProgress });
+  timings.output_scan = Date.now() - scanStarted;
+  timings.total = Date.now() - startedAt;
+  const scan = output.scan;
+  const outputCounts = output.row_counts;
+  for (const table of TABLE_NAMES) {
+    if (meta.source_counts[table] !== outputCounts[table]) errors.push(`行数不一致：${table}`);
+  }
+  if (scan.hits !== 0) errors.push('敏感扫描命中非 0');
+  if (output.undeclared_dirty !== 0) errors.push('未声明列存在未清空值');
+  if (output.sensitive_equality_hits !== 0) errors.push('源敏感值残留命中非 0');
+  const report = {
     ok: errors.length === 0,
     errors,
     row_counts: outputCounts,
-    source_row_counts: sourceCounts,
-    table_count: tables.count,
-    integrity_check: integrityValue,
-    foreign_key_check: foreignKeys,
+    source_row_counts: meta.source_counts,
+    table_count: meta.table_count,
+    integrity_check: meta.integrity_check,
+    foreign_key_check: meta.foreign_key_check,
     scan,
-    undeclared_columns: undeclared.columns,
-    undeclared_dirty_values: undeclared.dirty,
-    sensitive_equality_hits: equality.hits,
-    sensitive_equality_columns: equality.columns,
+    undeclared_columns: output.undeclared_columns,
+    undeclared_dirty_values: output.undeclared_dirty,
+    sensitive_equality_hits: output.sensitive_equality_hits,
+    sensitive_equality_columns: output.sensitive_equality_columns,
   };
+  if (profile) {
+    report.profile = {
+      timings_ms: timings,
+      stats: output.stats,
+      token_counts: matchers.token_counts,
+    };
+  }
+  return report;
 }
 
 // 兼容旧调用：仅返回命中计数。

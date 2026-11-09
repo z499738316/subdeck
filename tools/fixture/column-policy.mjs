@@ -77,4 +77,12 @@ export function clearValueForColumn(columnInfo = {}) {
   return null;
 }
 
+/** 未声明列的值是否已按 clearValueForColumn 清空。 */
+export function isClearedColumnValue(columnInfo, value) {
+  const expected = clearValueForColumn(columnInfo);
+  if (Buffer.isBuffer(expected)) return Buffer.isBuffer(value) && value.length === 0;
+  if (expected === null) return value === null || value === undefined;
+  return value === expected;
+}
+
 export { PRESERVE_COLUMNS };

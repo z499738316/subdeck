@@ -5,7 +5,7 @@ export const TOOL_NAME = 'fixture-snapshot';
 export const TOOL_VERSION = '1.3.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
 export const MASKING_RULES_VERSION = '2026-11-10.2';
-export const SCAN_PATTERNS_VERSION = '2026-11-10.1';
+export const SCAN_PATTERNS_VERSION = '2026-11-10.2';
 
 // 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
@@ -242,6 +242,37 @@ export const SENSITIVE_COLUMN_ACTIONS = {
     last_error: 'C',
   },
 };
+
+// 已知 JSON/OPML/结构化文本列：只有这些列（或值本身以 { / [ / <opml 开头）
+// 才做 pairs/OPML 解析，避免对日志/IP/UA 等普通文本逐值跑结构化正则。
+export const STRUCTURED_COLUMNS = new Set([
+  'settings.value',
+  'resources.content',
+  'resources.ai_endpoints',
+  'resources.ai_type_config',
+  'resources.ai_limits',
+  'resource_versions.summary',
+  'resource_versions.ai_flags',
+  'aggregates.rule_ids',
+  'aggregates.rule_policies',
+  'aggregates.options',
+  'aggregates.config',
+  'aggregates.cached_content',
+  'aggregate_versions.summary',
+  'aggregate_versions.config_json',
+  'tvbox_cache.content',
+  'aggregate_tvbox_cache.content',
+  'notification_channels.events',
+  'book_source_check_runs.scope_resource_ids',
+  'book_source_check_runs.scope_names',
+  'book_source_check_runs.skipped_resources',
+  'tvbox_check_runs.scope_resource_ids',
+  'tvbox_check_runs.scope_names',
+  'mcp_tokens.tool_scope',
+  'mcp_tool_cache.tools_json',
+  'access_logs.detail',
+  'audit_logs.detail',
+]);
 
 // URL 路径中允许保留的公共段；其余段一律映射为 p<8hex>。
 export const SAFE_URL_PATH_SEGMENTS = [

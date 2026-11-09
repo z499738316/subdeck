@@ -4,6 +4,7 @@ import { SAFE_URL_PATH_SEGMENTS, SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from '.
 import { isPublicModelName } from './deterministic.mjs';
 import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
 import { isSensitiveKey } from './key-policy.mjs';
+import { buildMultiMatcher } from './multi-match.mjs';
 import { columnValues, isAllowedHost, isAllowedIp, tableColumns } from './scan.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 
@@ -222,6 +223,12 @@ const SECRET_PATTERNS = [
 const PROXY_URI_RE = /\b(?:ss|ssr|vmess|vless|trojan|hysteria2|hysteria|tuic):\/\/[^\s"'<>`]+/gi;
 const PAIR_RE =
   /(^|[\s,{[-])(["']?)([A-Za-z_][A-Za-z0-9_.-]*)\2\s*[:=]\s*("([^"]*)"|'([^']*)'|([^\s,}\]]+))/g;
+// 与 SECRET_PATTERNS 等价的廉价前置判断；不命中就不用逐个跑 6 个正则。
+const SECRET_HINT_RE =
+  /\bsk-|\b(?:ghp|gho|ghu|ghs|ghr)_|\bxox[baprs]-|\bBearer\s|\bsdk_[0-9a-f]{8}_|[0-9a-f]{8}-[0-9a-f]{4}-/i;
+const CJK_HINT_RE = /[一-龥]/;
+const COMMENT_HINT_RE = /#|<!--/;
+const PAIR_HINT_RE = /[:=]/;
 
 function newTokenSet() {
   return { exact: new Set(), sub: new Set(), public: new Set() };
@@ -275,24 +282,29 @@ function addSub(tokens, value, { allowShortAlpha = false } = {}) {
 
 /** R1：多词密码/英文名/拼音名按词级收录，避免只比较首个 token。 */
 function addSensitiveWords(tokens, value) {
-  for (const word of String(value ?? '').match(/[A-Za-z][A-Za-z0-9_.-]{2,}/g) || []) {
+  const text = String(value ?? '');
+  // 词级正则要求“1 个字母 + 共 ≥3 字符”；用等价的更宽松前置判断，避免漏掉 a12/x-y 这类词。
+  if (text.length < 3 || !/[A-Za-z]/.test(text)) return;
+  for (const word of text.match(/[A-Za-z][A-Za-z0-9_.-]{2,}/g) || []) {
     addSub(tokens, word, { allowShortAlpha: true });
   }
 }
 
 /** 注释体是独立的一类源值：整段 + 姓名样词进入 token 集。 */
 function addCommentBodies(tokens, value) {
+  const text = String(value);
+  if (!COMMENT_HINT_RE.test(text)) return;
   const bodies = [];
-  for (const match of String(value).matchAll(COMMENT_LINE_RE)) bodies.push(match[1]);
-  for (const match of String(value).matchAll(OPML_COMMENT_RE)) bodies.push(match[1]);
+  for (const match of text.matchAll(COMMENT_LINE_RE)) bodies.push(match[1]);
+  for (const match of text.matchAll(OPML_COMMENT_RE)) bodies.push(match[1]);
   for (const body of bodies) {
-    const text = body.trim();
-    if (!text || isStrictSentinel(text)) continue;
-    addSub(tokens, text, { allowShortAlpha: true });
-    addExact(tokens, text);
-    addCjk(tokens, text);
-    addNetwork(tokens, text);
-    for (const word of text.match(/[A-Za-z][A-Za-z0-9_.-]{2,}/g) || []) {
+    const bodyText = body.trim();
+    if (!bodyText || isStrictSentinel(bodyText)) continue;
+    addSub(tokens, bodyText, { allowShortAlpha: true });
+    addExact(tokens, bodyText);
+    addCjk(tokens, bodyText);
+    addNetwork(tokens, bodyText);
+    for (const word of bodyText.match(/[A-Za-z][A-Za-z0-9_.-]{2,}/g) || []) {
       if (COMMENT_STOPWORDS.has(word.toLowerCase())) continue;
       const mixedCase = /[A-Z]/.test(word) && !/^[A-Z]+$/.test(word);
       if (!mixedCase && word.length < 6) continue;
@@ -302,7 +314,9 @@ function addCommentBodies(tokens, value) {
 }
 
 function addCjk(tokens, value) {
-  for (const match of String(value).match(CJK_RE) || []) {
+  const text = String(value);
+  if (!CJK_HINT_RE.test(text)) return;
+  for (const match of text.match(CJK_RE) || []) {
     if (tokens.public.has(match)) continue;
     tokens.sub.add(match);
   }
@@ -313,18 +327,27 @@ function addPattern(tokens, value, pattern) {
 }
 
 function addNetwork(tokens, value) {
-  for (const match of String(value).match(DOMAIN_RE) || []) addSub(tokens, match);
-  for (const match of String(value).match(IPV4_RE) || []) addSub(tokens, match);
-  for (const match of String(value).match(IPV6_RE) || []) {
-    const bare = match.startsWith('[') ? match.slice(1, match.indexOf(']')) : match;
-    const colons = (bare.match(/:/g) || []).length;
-    if (!bare.includes('::') && colons < 7) continue;
-    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(bare)) continue;
-    if (isAllowedIp(bare)) continue;
-    addSub(tokens, bare);
+  const text = String(value);
+  if (text.includes('.')) {
+    for (const match of text.match(DOMAIN_RE) || []) addSub(tokens, match);
+    for (const match of text.match(IPV4_RE) || []) addSub(tokens, match);
   }
-  for (const match of String(value).match(EMAIL_RE) || []) addSub(tokens, match);
-  for (const match of String(value).match(PHONE_RE) || []) addSub(tokens, match);
+  if (text.includes(':')) {
+    for (const match of text.match(IPV6_RE) || []) {
+      const bare = match.startsWith('[') ? match.slice(1, match.indexOf(']')) : match;
+      const colons = (bare.match(/:/g) || []).length;
+      if (!bare.includes('::') && colons < 7) continue;
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(bare)) continue;
+      if (isAllowedIp(bare)) continue;
+      addSub(tokens, bare);
+    }
+  }
+  if (text.includes('@')) {
+    for (const match of text.match(EMAIL_RE) || []) addSub(tokens, match);
+  }
+  if (text.length >= 11 && text.includes('1')) {
+    for (const match of text.match(PHONE_RE) || []) addSub(tokens, match);
+  }
 }
 
 function addPathComponents(tokens, pathname) {
@@ -369,6 +392,16 @@ function tryJson(text) {
   }
 }
 
+// 只有以 { / [ 开头（允许前置空白）才可能解析成对象/数组；其余值跳过 JSON.parse。
+function looksLikeJsonText(text) {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 32 || code === 9 || code === 10 || code === 13) continue;
+    return code === 123 || code === 91;
+  }
+  return false;
+}
+
 function walkJson(tokens, value, sensitive, depth, nameContext = false) {
   if (depth > 8 || value === null || value === undefined) return;
   if (Array.isArray(value)) {
@@ -399,6 +432,7 @@ function walkJson(tokens, value, sensitive, depth, nameContext = false) {
 
 function addPairValues(tokens, value) {
   const text = String(value);
+  if (!PAIR_HINT_RE.test(text)) return;
   PAIR_RE.lastIndex = 0;
   let match = PAIR_RE.exec(text);
   while (match) {
@@ -459,30 +493,38 @@ function addProxyComponents(tokens, value) {
 }
 
 function addUserAgent(tokens, value) {
-  for (const line of String(value).split(/\r?\n/)) {
-    const text = line.trim();
+  const text = String(value);
+  if (!UA_VALUE_RE.test(text)) return;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
     // R6：只跳过严格哨兵 UA，不再按 `SubDeckFixture/` 子串豁免。
-    if (!text || isStrictSentinel(text) || !UA_VALUE_RE.test(text)) continue;
-    addSub(tokens, text);
+    if (!trimmed || isStrictSentinel(trimmed) || !UA_VALUE_RE.test(trimmed)) continue;
+    addSub(tokens, trimmed);
   }
 }
 
 function addExtracted(tokens, value, { nameContext = false } = {}) {
   const text = String(value);
   addUserAgent(tokens, text);
-  for (const pattern of SECRET_PATTERNS) addPattern(tokens, text, pattern);
-  for (const match of text.match(URL_RE) || []) addUrlComponents(tokens, match);
-  addProxyComponents(tokens, text);
+  if (SECRET_HINT_RE.test(text)) {
+    for (const pattern of SECRET_PATTERNS) addPattern(tokens, text, pattern);
+  }
+  if (text.includes('http')) {
+    for (const match of text.match(URL_RE) || []) addUrlComponents(tokens, match);
+  }
+  if (text.includes('://')) addProxyComponents(tokens, text);
   addNetwork(tokens, text);
-  addPattern(tokens, text, HEX_RE);
+  if (text.length >= 16) addPattern(tokens, text, HEX_RE);
   addPairValues(tokens, text);
   addCommentBodies(tokens, text);
   if (nameContext) {
     addSub(tokens, text, { allowShortAlpha: true });
     addSensitiveWords(tokens, text);
   }
-  const parsed = tryJson(text);
-  if (parsed && typeof parsed === 'object') walkJson(tokens, parsed, false, 0);
+  if (looksLikeJsonText(text)) {
+    const parsed = tryJson(text);
+    if (parsed && typeof parsed === 'object') walkJson(tokens, parsed, false, 0);
+  }
   addCjk(tokens, text);
 }
 
@@ -554,55 +596,34 @@ export function collectSensitiveSourceTokens(sourceDb) {
   return { exact: tokens.exact, sub: tokens.sub };
 }
 
-function escapeRegex(token) {
-  return token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function buildMatchers(tokens) {
-  const plain = [];
-  const boundary = [];
+  const entries = [];
   for (const token of tokens.sub) {
     if (token.length < 3) continue;
-    if (/^[A-Za-z]+$/.test(token)) boundary.push(token);
-    else plain.push(token);
+    entries.push({ text: token, boundary: /^[A-Za-z]+$/.test(token) });
   }
-  const compile = (list) => {
-    const regexes = [];
-    for (let index = 0; index < list.length; index += 120) {
-      regexes.push(
-        new RegExp(
-          list
-            .slice(index, index + 120)
-            .map(escapeRegex)
-            .join('|'),
-          'g',
-        ),
-      );
-    }
-    return regexes;
-  };
-  return {
-    exact: tokens.exact,
-    plain: compile(plain.sort((a, b) => b.length - a.length)),
-    boundary: compile(boundary.sort((a, b) => b.length - a.length)).map(
-      (regex) => new RegExp(`(?<![A-Za-z0-9])(?:${regex.source})(?![A-Za-z0-9])`, 'g'),
-    ),
-  };
+  return { exact: tokens.exact, matcher: buildMultiMatcher(entries) };
+}
+
+/** 源敏感值建索引：exact 整值 Set + sub 多模式自动机。 */
+export function buildSensitiveMatchers(sourceDb) {
+  const tokens = collectSensitiveSourceTokens(sourceDb);
+  const matchers = buildMatchers(tokens);
+  matchers.token_counts = { exact: tokens.exact.size, sub: tokens.sub.size };
+  return matchers;
+}
+
+/** 在任意输出文本里查找源敏感值（子串/词边界均按源 token 命中）。 */
+export function forEachSensitiveHit(value, matchers, onHit) {
+  const text = String(value ?? '');
+  const trimmed = text.trim();
+  if (matchers.exact.has(trimmed)) onHit(trimmed);
+  matchers.matcher.match(text, onHit);
 }
 
 function matchTokens(value, matchers) {
   const hits = new Set();
-  const trimmed = value.trim();
-  if (matchers.exact.has(trimmed)) hits.add(trimmed);
-  for (const regex of [...matchers.plain, ...matchers.boundary]) {
-    regex.lastIndex = 0;
-    let match = regex.exec(value);
-    while (match) {
-      if (match[0]) hits.add(match[0]);
-      regex.lastIndex = match.index + 1;
-      match = regex.exec(value);
-    }
-  }
+  forEachSensitiveHit(value, matchers, (hit) => hits.add(hit));
   return hits;
 }
 

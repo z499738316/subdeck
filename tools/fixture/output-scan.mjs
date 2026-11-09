@@ -1,0 +1,129 @@
+// 输出库单遍自检：行数、未声明列、敏感扫描、v1 密文、源敏感值残留共用一次 SELECT * 遍历。
+// 只返回表/列/计数与耗时，不返回任何值；进度回调也只有行数。
+import { HASH_COLUMNS, TABLE_NAMES } from './constants.mjs';
+import { expectedColumnSet, isClearedColumnValue } from './column-policy.mjs';
+import {
+  LONG_HEX_EXEMPT,
+  addScanHits,
+  applyCiphertextKind,
+  classifyV1Value,
+  emptyScan,
+  isStructuredText,
+  iterateTableRows,
+  looksLikeV1Value,
+  scanTextValues,
+  tableColumnInfos,
+} from './scan.mjs';
+import { forEachSensitiveHit } from './sensitive-equality.mjs';
+
+const PROGRESS_ROWS = 20000;
+
+function recordHit(locations, table, column, token) {
+  const key = `${table}.${column}`;
+  let set = locations.get(key);
+  if (!set) {
+    set = new Set();
+    locations.set(key, set);
+  }
+  set.add(token);
+}
+
+function undeclaredInfos(infos, expected) {
+  return infos.filter((info) => !expected.has(info.name));
+}
+
+function scanRow({ row, rowInfo }) {
+  const { infos, undeclared, table, scan, matchers, cache } = rowInfo;
+  for (const info of undeclared) {
+    if (!isClearedColumnValue(info, row[info.name])) rowInfo.dirty += 1;
+  }
+  for (const info of infos) {
+    const value = row[info.name];
+    rowInfo.cells += 1;
+    if (typeof value !== 'string' || !value) continue;
+    rowInfo.textCells += 1;
+    rowInfo.textChars += value.length;
+    const skipLongHex = HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
+    scanTextValues(value, scan, {
+      skipLongHex,
+      structured: isStructuredText(table, info.name, value),
+    });
+    if (looksLikeV1Value(value))
+      applyCiphertextKind(scan, classifyV1Value(rowInfo.key, value, cache));
+    forEachSensitiveHit(value, matchers, (token) =>
+      recordHit(rowInfo.locations, table, info.name, token),
+    );
+  }
+}
+
+function equalitySummary(locations) {
+  let hits = 0;
+  const columns = [];
+  for (const [key, set] of locations) {
+    hits += set.size;
+    const [table, column] = key.split('.');
+    columns.push({ table, column, count: set.size });
+  }
+  return { hits, columns };
+}
+
+export function scanOutputDatabase({ db, key, matchers, onProgress }) {
+  const scan = emptyScan();
+  const counts = {};
+  const locations = new Map();
+  const cache = new Map();
+  let undeclaredColumns = 0;
+  let dirty = 0;
+  let rows = 0;
+  let cells = 0;
+  let textCells = 0;
+  let textChars = 0;
+  for (const table of TABLE_NAMES) {
+    const infos = tableColumnInfos(db, table);
+    const undeclared = undeclaredInfos(infos, expectedColumnSet(table));
+    undeclaredColumns += undeclared.length;
+    const rowInfo = {
+      infos,
+      undeclared,
+      table,
+      scan,
+      matchers,
+      cache,
+      locations,
+      key,
+      cells: 0,
+      textCells: 0,
+      textChars: 0,
+      dirty: 0,
+    };
+    let tableRows = 0;
+    for (const row of iterateTableRows(db, table)) {
+      tableRows += 1;
+      rows += 1;
+      scanRow({ row, rowInfo });
+      if (onProgress && rows % PROGRESS_ROWS === 0) onProgress({ rows, table });
+    }
+    counts[table] = tableRows;
+    cells += rowInfo.cells;
+    textCells += rowInfo.textCells;
+    textChars += rowInfo.textChars;
+    dirty += rowInfo.dirty;
+  }
+  addScanHits(scan);
+  const equality = equalitySummary(locations);
+  return {
+    scan,
+    row_counts: counts,
+    undeclared_columns: undeclaredColumns,
+    undeclared_dirty: dirty,
+    sensitive_equality_hits: equality.hits,
+    sensitive_equality_columns: equality.columns,
+    stats: {
+      rows,
+      cells,
+      text_cells: textCells,
+      text_chars: textChars,
+      ciphertext_cache: cache.size,
+    },
+  };
+}
