@@ -411,7 +411,7 @@ const MIME = {
 };
 
 const CSP_BASE =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'";
 
 function isDeckPath(pathname) {
   return pathname === '/deck' || pathname.startsWith('/deck/');

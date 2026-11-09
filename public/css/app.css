@@ -6256,6 +6256,71 @@ html.ai-open body {
   color: var(--muted);
 }
 
+/* TTS 连接测试试听（02-ui §14）：整块换行，按钮 >=40px，播放器不超出容器。 */
+.ai-tts-audition {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.ai-tts-audition-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ai-tts-audition-btn {
+  flex: none;
+  min-height: 40px;
+  padding: 0 18px;
+}
+
+.ai-tts-audition-hint {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ai-tts-audition[data-tts-audition-state='error'] .ai-tts-audition-hint {
+  color: var(--danger);
+}
+
+.ai-tts-audition[data-tts-audition-state='too-large'] .ai-tts-audition-hint {
+  color: var(--warn);
+}
+
+.ai-tts-audition audio {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .ai-tts-audition-row {
+    align-items: stretch;
+  }
+
+  .ai-tts-audition-btn {
+    width: 100%;
+  }
+
+  .ai-tts-audition-hint {
+    flex-basis: 100%;
+  }
+}
+
 .ai-save-state {
   margin-top: 12px;
   text-align: right;

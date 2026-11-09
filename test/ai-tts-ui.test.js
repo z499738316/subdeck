@@ -197,3 +197,85 @@ test('CSS：provider 表单样式、响应式与深浅主题变量', () => {
   expectIncludes(block, 'grid-template-columns: minmax(0, 1fr)');
   assert.equal(block.includes('#fff'), false, '新增 TTS 样式不应硬编码白色');
 });
+
+test('连接测试试听：DOM/状态契约、延迟解码、释放与安全约束（02-ui §14）', () => {
+  // 固定 id 与状态名。
+  for (const id of [
+    'ai-tts-audition',
+    'ai-tts-audition-btn',
+    'ai-tts-audition-hint',
+    'ai-tts-audition-audio',
+  ]) {
+    expectIncludes(appJs, id, `#${id}`);
+  }
+  for (const state of ['idle', 'loading', 'playing', 'paused', 'error', 'too-large']) {
+    expectIncludes(appJs, `'${state}'`, `状态 ${state}`);
+  }
+  expectIncludes(appJs, 'box.dataset.ttsAuditionState = state;', 'data-tts-audition-state');
+  expectIncludes(appJs, "btn.setAttribute('aria-busy', 'true')", 'loading aria-busy');
+  expectIncludes(appJs, "hintEl.setAttribute('role', alert ? 'alert' : 'status')");
+
+  // 只播放本次测试音频：成功回调挂载骨架，点击后才解码创建播放器。
+  expectIncludes(appJs, 'function mountTtsAudition(result)');
+  expectIncludes(appJs, 'mountTtsAudition(result);');
+  expectIncludes(appJs, "if (modelType !== 'tts' || !testResult.isConnected) return;");
+  expectIncludes(appJs, 'function releaseTtsAudition({ clearSource = true } = {})');
+  expectIncludes(appJs, 'releaseTtsAudition({ clearSource: true });');
+  expectIncludes(appJs, 'registerCleanup(releaseTtsAudition);');
+  expectIncludes(appJs, "window.addEventListener('pagehide', onPageHide)");
+  expectIncludes(appJs, 'requestAnimationFrame');
+  expectIncludes(appJs, 'const binary = atob(source.base64);');
+  expectIncludes(appJs, 'new Blob([decoded]');
+  expectIncludes(appJs, 'URL.createObjectURL(blob)');
+  expectIncludes(appJs, 'URL.revokeObjectURL(auditionUrl)');
+  expectIncludes(appJs, 'audio.removeAttribute(\'src\')');
+  expectIncludes(appJs, 'audio.load()');
+  expectIncludes(appJs, '超过 2MB 试听上限，已跳过。');
+  expectIncludes(appJs, '试听音频不可用，请重新测试。');
+  expectIncludes(appJs, '无法播放试听音频，请重新测试或检查浏览器音频支持。');
+  expectIncludes(appJs, '浏览器已阻止自动播放，请点播放器上的播放按钮。');
+  expectIncludes(appJs, 'function ttsTestErrorMessage(err)');
+  expectIncludes(appJs, '连接失败：上游未返回音频（tts_test_audio_empty），请重新测试。');
+  expectIncludes(
+    appJs,
+    '连接失败：上游音频数据无法解析（tts_test_audio_invalid），请检查格式设置后重试。'
+  );
+
+  // 成功回调不得自动播放/自动解码；播放器不能带 autoplay/data: URL/download。
+  assert.equal(appJs.includes('autoplay'), false, '试听不得写 autoplay 属性');
+  assert.equal(appJs.includes('data:audio'), false, '不得使用 data: URL');
+  assert.equal(appJs.includes('audio.download'), false, '试听不得设置 download');
+  assert.equal(appJs.includes("setAttribute('download'"), false, '试听不得设置 download 属性');
+  assert.equal(appJs.includes('试听历史'), false, '不做试听历史');
+  assert.equal(appJs.includes('保存音频'), false, '不做保存音频');
+  assert.equal(appJs.includes('另存'), false, '不做另存');
+  // Base64 只在闭包中流转，不写入 DOM 属性/存储/页面 URL。
+  const auditionStart = appJs.indexOf('const AI_TTS_AUDITION_MAX_BYTES');
+  const auditionEnd = appJs.indexOf('const onAuditionClick');
+  assert.ok(auditionStart > -1 && auditionEnd > auditionStart, '缺少试听实现块');
+  const auditionBlock = appJs.slice(auditionStart, auditionEnd);
+  for (const forbidden of ['localStorage', 'sessionStorage', 'indexedDB', 'history.', 'location.']) {
+    assert.equal(auditionBlock.includes(forbidden), false, `试听实现不得使用 ${forbidden}`);
+  }
+});
+
+test('CSS：试听块整行、按钮 >=40px、播放器不溢出', () => {
+  const start = css.indexOf('.ai-tts-audition {');
+  assert.notEqual(start, -1, '缺少 .ai-tts-audition 样式');
+  const block = css.slice(start, start + 2000);
+  for (const selector of [
+    '.ai-tts-audition {',
+    '.ai-tts-audition-row {',
+    '.ai-tts-audition-btn {',
+    '.ai-tts-audition-hint {',
+    '.ai-tts-audition audio {',
+  ]) {
+    expectIncludes(block, selector, selector);
+  }
+  expectIncludes(block, 'flex-basis: 100%');
+  expectIncludes(block, 'min-height: 40px');
+  expectIncludes(block, 'width: 100%');
+  expectIncludes(block, 'max-width: 100%');
+  expectIncludes(block, '@media (max-width: 480px)');
+  assert.equal(block.includes('#fff'), false, '试听样式不应硬编码白色');
+});

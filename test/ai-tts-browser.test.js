@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,6 +145,7 @@ test(
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tts-profile-'));
     const exceptions = [];
     let server = null;
+    let mockServer = null;
     let chrome = null;
     let cdp = null;
     let base = '';
@@ -354,6 +356,22 @@ test(
         body: { username, password },
       });
       assert.equal(login.status, 200, `登录失败：${login.status} ${login.text}`);
+
+      // AUD-08：未带会话调用测试接口必须 401，且响应不含试听字段/Key。
+      const unauthTest = await fetch(`${base}/deck/api/ai/models/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelType: 'tts' }),
+      });
+      const unauthText = await unauthTest.text();
+      assert.equal(unauthTest.status, 401, `未登录测试接口应 401：${unauthTest.status}`);
+      for (const forbidden of ['audioContentType', 'audioBytes', 'tts_test_audio', 'ui-audition-secret-key']) {
+        assert.equal(
+          unauthText.includes(forbidden),
+          false,
+          `未登录 401 响应不得包含 ${forbidden}`
+        );
+      }
 
       /* ---------------- 1. 新建弹窗：五 provider 与动态字段 ---------------- */
       await navigate(
@@ -793,6 +811,468 @@ test(
       assert.equal(snap.fieldsProvider, 'openai');
       assert.equal(snap.key, '', 'Key 输入框不得回显明文');
 
+      /* ---------------- 5. TTS 连接测试试听（02-ui §14） ---------------- */
+      // 最小可解码 MP3：MPEG-1 Layer III 128kbps 44.1kHz 帧头 + 417 字节零负载；
+      // Chrome 实测可解出 metadata，不会被 audio error 误判。
+      const mp3Frame = Buffer.from([0xff, 0xfb, 0x90, 0x64]);
+      const mp3FrameBytes = 417;
+      const buildMp3 = (frameCount) => {
+        const buffer = Buffer.alloc(mp3FrameBytes * frameCount);
+        for (let index = 0; index < frameCount; index += 1) {
+          mp3Frame.copy(buffer, index * mp3FrameBytes);
+        }
+        return buffer;
+      };
+      const smallMp3 = buildMp3(12);
+      const tooLargeMp3 = Buffer.alloc(2 * 1024 * 1024 + 1);
+      for (let offset = 0; offset + mp3FrameBytes <= tooLargeMp3.length; offset += mp3FrameBytes) {
+        mp3Frame.copy(tooLargeMp3, offset);
+      }
+
+      const mockRequests = [];
+      mockServer = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (chunk) => {
+          raw += chunk;
+        });
+        req.on('end', () => {
+          let payload = {};
+          try {
+            payload = raw ? JSON.parse(raw) : {};
+          } catch {
+            payload = {};
+          }
+          mockRequests.push({ url: req.url, model: payload.model || '' });
+          if (String(req.url || '').startsWith('/v1/chat/completions')) {
+            const body = Buffer.from(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+            res.writeHead(200, {
+              'Content-Type': 'application/json',
+              'Content-Length': body.length,
+            });
+            res.end(body);
+            return;
+          }
+          const audio =
+            payload.model === 'audition-too-large'
+              ? tooLargeMp3
+              : payload.model === 'audition-empty'
+                ? Buffer.alloc(0)
+                : smallMp3;
+          res.writeHead(200, {
+            'Content-Type': 'audio/mpeg',
+            'Content-Length': audio.length,
+          });
+          res.end(audio);
+        });
+      });
+      await new Promise((resolve, reject) => {
+        mockServer.once('error', reject);
+        mockServer.listen(0, '127.0.0.1', resolve);
+      });
+      const mockBase = `http://127.0.0.1:${mockServer.address().port}`;
+
+      const createAiResource = async (body) => {
+        const response = await pageFetch('/deck/api/resources', { method: 'POST', body });
+        assert.equal(response.status, 201, `创建资源失败：${response.status} ${response.text}`);
+        return response.data.resource;
+      };
+      const auditionStamp = Date.now();
+      const createTtsResource = async (name, model, slug) =>
+        createAiResource({
+          kind: 'ai_model',
+          name,
+          slug,
+          behavior: 'classical',
+          format: 'text',
+          interval: 86400,
+          description: '',
+          content: '',
+          enabled: true,
+          ai: {
+            protocol: 'openai',
+            modelType: 'tts',
+            endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+            baseUrl: mockBase,
+            model,
+            auth: 'auto',
+            apiKey: 'ui-audition-secret-key',
+            allowPrivate: true,
+            capabilities: ['text'],
+            typeConfig: { provider: 'openai', defaultVoice: 'alloy', format: 'mp3' },
+            limits: {},
+          },
+        });
+      const openEditor = async (id) => {
+        await navigate(
+          `${base}/deck/?t=${Date.now()}#/r/${id}`,
+          "document.querySelector('#ai-test')"
+        );
+        await sleep(150);
+      };
+
+      const auditionResource = await createTtsResource(
+        'UI试听-TTS正常',
+        'audition-ok',
+        `ui-audition-ok-${auditionStamp}`
+      );
+      await openEditor(auditionResource.id);
+      // 测试成功回调不得自动播放：spy play；只有点击「试听」后才允许调用。
+      await evalJs(`(() => {
+        window.__auditionPlayCalls = 0;
+        window.__auditionOriginalPlay = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function (...args) {
+          window.__auditionPlayCalls += 1;
+          return window.__auditionOriginalPlay.apply(this, args);
+        };
+        return true;
+      })()`);
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"idle\"]')",
+        { label: '试听 idle 骨架' }
+      );
+      const idleSnap = await evalJs(`(() => {
+        const result = document.querySelector('#ai-test-result');
+        const box = document.querySelector('#ai-tts-audition');
+        const btn = document.querySelector('#ai-tts-audition-btn');
+        return {
+          state: box?.dataset.ttsAuditionState || '',
+          button: btn?.textContent.trim() || '',
+          disabled: Boolean(btn?.disabled),
+          audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+          hasBlob: (result?.outerHTML || '').includes('blob:'),
+          hasBase64: (result?.outerHTML || '').includes(${JSON.stringify(
+            smallMp3.toString('base64').slice(0, 24)
+          )}),
+          hasDownload: Boolean(result?.querySelector('[download]')),
+          playCalls: window.__auditionPlayCalls,
+          hasSecret: (result?.outerHTML || '').includes('ui-audition-secret-key'),
+          hasAuthorization: (result?.outerHTML || '').includes('Authorization'),
+          hint: document.querySelector('#ai-tts-audition-hint')?.textContent || '',
+        };
+      })()`);
+      assert.equal(idleSnap.state, 'idle');
+      assert.equal(idleSnap.button, '试听');
+      assert.equal(idleSnap.disabled, false);
+      assert.equal(idleSnap.audio, false, 'idle 不得创建播放器');
+      assert.equal(idleSnap.hasBlob, false, 'idle 不得出现 Blob URL');
+      assert.equal(idleSnap.hasBase64, false, 'idle 不得把 Base64 放进 DOM');
+      assert.equal(idleSnap.hasDownload, false, '试听不得出现 download');
+      assert.equal(idleSnap.playCalls, 0, '测试成功回调不得自动播放');
+      assert.equal(idleSnap.hasSecret, false, '试听结果不得包含 Key');
+      assert.equal(idleSnap.hasAuthorization, false, '试听结果不得包含 Authorization');
+      assert.ok(idleSnap.hint.includes('不重新合成、不计费'), idleSnap.hint);
+      t.diagnostic(`试听 idle：${JSON.stringify(idleSnap)}`);
+
+      // 点击「试听」：loading 后出现 blob 播放器，无 autoplay。
+      await evalJs("document.querySelector('#ai-tts-audition-btn').click(); true");
+      try {
+        await waitFor("document.querySelector('#ai-tts-audition-audio')", {
+          label: '试听播放器',
+        });
+      } catch (err) {
+        const failed = await evalJs(`(() => ({
+          state: document.querySelector('#ai-tts-audition')?.dataset.ttsAuditionState || '',
+          hint: document.querySelector('#ai-tts-audition-hint')?.textContent || '',
+        }))()`);
+        assert.fail(
+          `试听播放器未创建：${JSON.stringify(failed)}。若状态为 error 且 Chrome 报 ` +
+            `"Media load rejected by URL safety check"，请确认 server.js CSP 含 media-src 'self' blob:。` +
+            ` 原始错误：${err.message}`
+        );
+      }
+      const playingSnap = await evalJs(`(() => {
+        const audio = document.querySelector('#ai-tts-audition-audio');
+        const box = document.querySelector('#ai-tts-audition');
+        return {
+          state: box?.dataset.ttsAuditionState || '',
+          src: audio?.getAttribute('src') || '',
+          hasControls: audio ? audio.hasAttribute('controls') : false,
+          hasAutoplay: audio ? audio.hasAttribute('autoplay') : false,
+          hasDownload: audio ? audio.hasAttribute('download') : false,
+          button: document.querySelector('#ai-tts-audition-btn')?.textContent.trim() || '',
+          playCalls: window.__auditionPlayCalls,
+        };
+      })()`);
+      assert.ok(playingSnap.src.startsWith('blob:'), `试听 src 应为 blob:，实际 ${playingSnap.src}`);
+      assert.equal(playingSnap.hasControls, true, '播放器必须有 controls');
+      assert.equal(playingSnap.hasAutoplay, false, '播放器不得带 autoplay');
+      assert.equal(playingSnap.hasDownload, false, '播放器不得带 download');
+      assert.ok(
+        ['playing', 'paused'].includes(playingSnap.state),
+        `试听状态应为 playing/paused，实际 ${playingSnap.state}`
+      );
+      assert.ok(playingSnap.playCalls >= 1, '点击试听后应调用 play');
+      const firstAuditionSrc = playingSnap.src;
+      t.diagnostic(`试听播放：${JSON.stringify(playingSnap)}`);
+
+      // AUD-UI-14：四档宽度 + 深浅主题下试听块不溢出、按钮 >=40px、播放器 100%。
+      const auditionLayout = () =>
+        evalJs(`(() => {
+          const box = document.querySelector('#ai-tts-audition');
+          const btn = document.querySelector('#ai-tts-audition-btn');
+          const audio = document.querySelector('#ai-tts-audition-audio');
+          const hint = document.querySelector('#ai-tts-audition-hint');
+          const boxRect = box?.getBoundingClientRect();
+          const audioRect = audio?.getBoundingClientRect();
+          return {
+            innerWidth: window.innerWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+            boxRight: boxRect ? boxRect.right : 0,
+            boxWidth: boxRect ? boxRect.width : 0,
+            btnHeight: btn ? btn.getBoundingClientRect().height : 0,
+            audioWidth: audioRect ? audioRect.width : 0,
+            hintColor: hint ? getComputedStyle(hint).color : '',
+            bodyBg: getComputedStyle(document.body).backgroundColor,
+          };
+        })()`);
+      for (const width of [390, 721, 1024, 1440]) {
+        for (const theme of ['light', 'dark']) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width,
+            height: width === 390 ? 844 : 900,
+            deviceScaleFactor: 1,
+            mobile: false,
+          });
+          await evalJs(
+            `document.documentElement.dataset.theme = ${JSON.stringify(theme)}; true`
+          );
+          await sleep(150);
+          const layout = await auditionLayout();
+          t.diagnostic(`试听 ${width} ${theme}：${JSON.stringify(layout)}`);
+          assert.ok(
+            layout.scrollWidth <= layout.innerWidth + 1,
+            `试听 ${width} ${theme} 横向滚动：${layout.scrollWidth} > ${layout.innerWidth}`
+          );
+          assert.ok(layout.boxRight <= width + 1, `试听 ${width} ${theme} 超出视口`);
+          assert.ok(layout.btnHeight >= 40, `试听 ${width} ${theme} 按钮高度 ${layout.btnHeight}`);
+          assert.ok(
+            layout.audioWidth > 0 && layout.audioWidth <= layout.boxWidth + 1,
+            `试听 ${width} ${theme} 播放器宽度 ${layout.audioWidth} / ${layout.boxWidth}`
+          );
+          assert.ok(layout.hintColor && layout.hintColor !== 'rgba(0, 0, 0, 0)');
+          assert.ok(layout.bodyBg && layout.bodyBg !== 'rgba(0, 0, 0, 0)');
+        }
+      }
+      // 恢复 390 浅色，后续用例沿用原环境。
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evalJs("document.documentElement.dataset.theme = 'light'; true");
+      await sleep(120);
+
+      // 重新测试：旧 Blob URL 必须 revoke，旧播放器移除，新结果为 idle。
+      await evalJs(`(() => {
+        window.__auditionRevoked = [];
+        window.__auditionOriginalRevoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = (url) => {
+          window.__auditionRevoked.push(String(url));
+          return window.__auditionOriginalRevoke.call(URL, url);
+        };
+        return true;
+      })()`);
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"idle\"]')",
+        { label: '重新测试 idle' }
+      );
+      const retestSnap = await evalJs(`(() => ({
+        audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+        revoked: window.__auditionRevoked.slice(),
+      }))()`);
+      assert.equal(retestSnap.audio, false, '重新测试必须移除旧播放器');
+      assert.ok(
+        retestSnap.revoked.includes(firstAuditionSrc),
+        '重新测试必须 revoke 旧 Blob URL'
+      );
+
+      // 再次试听后离开编辑器：runCleanups 必须释放最新 Blob URL 与播放器。
+      await evalJs("document.querySelector('#ai-tts-audition-btn').click(); true");
+      await waitFor("document.querySelector('#ai-tts-audition-audio')", {
+        label: '第二次试听播放器',
+      });
+      const secondAuditionSrc = await evalJs(
+        "document.querySelector('#ai-tts-audition-audio').getAttribute('src')"
+      );
+      assert.ok(secondAuditionSrc.startsWith('blob:'));
+
+      // pagehide 也必须释放播放器与 URL（AUD-UI-07）。
+      await evalJs("window.dispatchEvent(new Event('pagehide')); true");
+      await sleep(120);
+      const pageHideSnap = await evalJs(`(() => ({
+        audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+        audition: Boolean(document.querySelector('#ai-tts-audition')),
+        revoked: window.__auditionRevoked.slice(),
+      }))()`);
+      assert.equal(pageHideSnap.audio, false, 'pagehide 后不得残留播放器');
+      assert.equal(pageHideSnap.audition, false, 'pagehide 后不得残留试听块');
+      assert.ok(
+        pageHideSnap.revoked.includes(secondAuditionSrc),
+        'pagehide 必须 revoke 最新 Blob URL'
+      );
+
+      // 客户端 Base64 非法：可读错误、释放并移除播放器（AUD-UI-10）。
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"idle\"]')",
+        { label: '非法 Base64 用例前重新测试' }
+      );
+      await evalJs(`(() => {
+        window.__auditionOriginalAtob = window.atob;
+        window.atob = () => { throw new Error('bad base64'); };
+        return true;
+      })()`);
+      await evalJs("document.querySelector('#ai-tts-audition-btn').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"error\"]')",
+        { label: '非法 Base64 错误状态' }
+      );
+      const invalidSnap = await evalJs(`(() => {
+        const result = document.querySelector('#ai-test-result');
+        return {
+          state: document.querySelector('#ai-tts-audition')?.dataset.ttsAuditionState || '',
+          hint: document.querySelector('#ai-tts-audition-hint')?.textContent || '',
+          audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+          hasBlob: (result?.outerHTML || '').includes('blob:'),
+        };
+      })()`);
+      assert.equal(invalidSnap.state, 'error');
+      assert.match(invalidSnap.hint, /无法播放试听音频/);
+      assert.equal(invalidSnap.audio, false, '非法 Base64 不得残留播放器');
+      assert.equal(invalidSnap.hasBlob, false, '非法 Base64 不得残留 Blob URL');
+      await evalJs("window.atob = window.__auditionOriginalAtob; true");
+
+      // 第三次试听后离开编辑器：runCleanups 必须释放最新 Blob URL 与播放器。
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"idle\"]')",
+        { label: '离开前重新测试 idle' }
+      );
+      await evalJs("document.querySelector('#ai-tts-audition-btn').click(); true");
+      await waitFor("document.querySelector('#ai-tts-audition-audio')", {
+        label: '第三次试听播放器',
+      });
+      const thirdAuditionSrc = await evalJs(
+        "document.querySelector('#ai-tts-audition-audio').getAttribute('src')"
+      );
+      assert.ok(thirdAuditionSrc.startsWith('blob:'));
+      await evalJs("location.hash = '#/ai-models'; true");
+      await waitFor("document.querySelector('#create-btn')", { label: '返回 AI 列表' });
+      await sleep(200);
+      const leaveSnap = await evalJs(`(() => ({
+        audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+        audition: Boolean(document.querySelector('#ai-tts-audition')),
+        revoked: window.__auditionRevoked.slice(),
+      }))()`);
+      assert.equal(leaveSnap.audio, false, '离开编辑器后不得残留播放器');
+      assert.equal(leaveSnap.audition, false, '离开编辑器后不得残留试听块');
+      assert.ok(
+        leaveSnap.revoked.includes(thirdAuditionSrc),
+        '离开编辑器必须 revoke 最新 Blob URL'
+      );
+
+      // 超限：禁用按钮 + 固定文案，不创建播放器/Blob。
+      const tooLargeResource = await createTtsResource(
+        'UI试听-TTS超限',
+        'audition-too-large',
+        `ui-audition-too-large-${auditionStamp}`
+      );
+      await openEditor(tooLargeResource.id);
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor(
+        "document.querySelector('#ai-tts-audition[data-tts-audition-state=\"too-large\"]')",
+        { label: '试听超限状态' }
+      );
+      const tooLargeSnap = await evalJs(`(() => {
+        const result = document.querySelector('#ai-test-result');
+        const box = document.querySelector('#ai-tts-audition');
+        const btn = document.querySelector('#ai-tts-audition-btn');
+        return {
+          state: box?.dataset.ttsAuditionState || '',
+          disabled: Boolean(btn?.disabled),
+          hint: document.querySelector('#ai-tts-audition-hint')?.textContent || '',
+          audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+          hasBlob: (result?.outerHTML || '').includes('blob:'),
+        };
+      })()`);
+      assert.equal(tooLargeSnap.state, 'too-large');
+      assert.equal(tooLargeSnap.disabled, true, '超限时试听按钮必须禁用');
+      assert.match(tooLargeSnap.hint, /超过 2MB/);
+      assert.match(tooLargeSnap.hint, /已跳过/);
+      assert.equal(tooLargeSnap.audio, false, '超限不得创建播放器');
+      assert.equal(tooLargeSnap.hasBlob, false, '超限不得创建 Blob URL');
+      t.diagnostic(`试听超限：${JSON.stringify(tooLargeSnap)}`);
+
+      // 空音频 502：测试失败区显示错误，不渲染试听块（AUD-UI-09）。
+      const emptyResource = await createTtsResource(
+        'UI试听-TTS空音频',
+        'audition-empty',
+        `ui-audition-empty-${auditionStamp}`
+      );
+      await openEditor(emptyResource.id);
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor("document.querySelector('#ai-test-result.error')", {
+        label: '空音频测试失败',
+      });
+      const emptySnap = await evalJs(`(() => ({
+        audition: Boolean(document.querySelector('#ai-tts-audition')),
+        audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+        text: document.querySelector('#ai-test-result')?.textContent || '',
+      }))()`);
+      assert.equal(emptySnap.audition, false, '空音频 502 不得渲染试听块');
+      assert.equal(emptySnap.audio, false, '空音频 502 不得创建播放器');
+      assert.match(emptySnap.text, /tts_test_audio_empty/);
+      assert.match(emptySnap.text, /上游未返回音频/);
+      t.diagnostic(`试听空音频：${JSON.stringify(emptySnap)}`);
+
+      // 非 TTS：对话测试成功不得出现试听块。
+      const chatResource = await createAiResource({
+        kind: 'ai_model',
+        name: 'UI试听-对话',
+        slug: `ui-audition-chat-${auditionStamp}`,
+        behavior: 'classical',
+        format: 'text',
+        interval: 86400,
+        description: '',
+        content: '',
+        enabled: true,
+        ai: {
+          protocol: 'openai',
+          modelType: 'chat',
+          endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+          baseUrl: mockBase,
+          model: 'audition-chat',
+          auth: 'auto',
+          apiKey: 'ui-audition-secret-key',
+          allowPrivate: true,
+          capabilities: ['text'],
+          typeConfig: {},
+          limits: {},
+        },
+      });
+      await openEditor(chatResource.id);
+      await evalJs("document.querySelector('#ai-test').click(); true");
+      await waitFor("document.querySelector('#ai-test-result.ok')", {
+        label: '对话测试成功',
+      });
+      const chatSnap = await evalJs(`(() => ({
+        audition: Boolean(document.querySelector('#ai-tts-audition')),
+        audio: Boolean(document.querySelector('#ai-tts-audition-audio')),
+        hasSecret: (document.querySelector('#ai-test-result')?.outerHTML || '').includes('ui-audition-secret-key'),
+      }))()`);
+      assert.equal(chatSnap.audition, false, '非 TTS 不得渲染试听块');
+      assert.equal(chatSnap.audio, false, '非 TTS 不得创建播放器');
+      assert.equal(chatSnap.hasSecret, false);
+      assert.ok(
+        mockRequests.some(
+          (item) => item.url === '/v1/audio/speech' && item.model === 'audition-ok'
+        ),
+        `mock 应收到 TTS 试听请求：${JSON.stringify(mockRequests)}`
+      );
+
       assert.deepEqual(exceptions, [], `页面异常：${exceptions.join(' | ')}`);
     } finally {
       cdp?.close();
@@ -805,6 +1285,15 @@ test(
         server?.kill('SIGTERM');
       } catch {
         /* ignore */
+      }
+      if (mockServer) {
+        await new Promise((resolve) => {
+          try {
+            mockServer.close(() => resolve());
+          } catch {
+            resolve();
+          }
+        });
       }
       await sleep(300);
       fs.rmSync(profileDir, { recursive: true, force: true });

@@ -6651,6 +6651,262 @@ async function renderAiModelEditor(page, initialResource) {
   const testResult = page.querySelector('#ai-test-result');
   const testBtn = page.querySelector('#ai-test');
 
+  /*
+   * TTS 连接测试试听（02-ui §14）。测试成功只渲染静态骨架；音频 Base64 只保存在
+   * 闭包内存，点击「试听」后才解码成 Blob URL，不写 DOM 属性、存储或页面 URL。
+   */
+  const AI_TTS_AUDITION_MAX_BYTES = 2 * 1024 * 1024;
+  const AI_TTS_AUDITION_HINT_IDLE = '仅播放本次测试音频；不重新合成、不计费。';
+  const AI_TTS_AUDITION_HINT_ERROR = '无法播放试听音频，请重新测试或检查浏览器音频支持。';
+  const AI_TTS_AUDITION_HINT_BLOCKED = '浏览器已阻止自动播放，请点播放器上的播放按钮。';
+  const AI_TTS_AUDITION_HINT_UNKNOWN = '试听音频不可用，请重新测试。';
+  // 02-ui §14.5：空音频/解码失败只映射固定文案，不拼接上游原文或服务端 message。
+  function ttsTestErrorMessage(err) {
+    const code = err?.data?.error?.code;
+    if (code === 'tts_test_audio_empty') {
+      return '连接失败：上游未返回音频（tts_test_audio_empty），请重新测试。';
+    }
+    if (code === 'tts_test_audio_invalid') {
+      return '连接失败：上游音频数据无法解析（tts_test_audio_invalid），请检查格式设置后重试。';
+    }
+    return err?.message || '连接失败';
+  }
+  let auditionSource = null;
+  let auditionUrl = '';
+
+  function auditionBox() {
+    return page.querySelector('#ai-tts-audition');
+  }
+
+  function setAuditionUi(state, { hint = '', alert = false, disabled = false, button = '试听' } = {}) {
+    const box = auditionBox();
+    if (!box) return;
+    box.dataset.ttsAuditionState = state;
+    const btn = box.querySelector('#ai-tts-audition-btn');
+    if (btn) {
+      btn.disabled = disabled;
+      if (state === 'loading') btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
+      const label = btn.querySelector('span');
+      if (label) label.textContent = button;
+    }
+    const hintEl = box.querySelector('#ai-tts-audition-hint');
+    if (hintEl) {
+      hintEl.textContent = hint;
+      hintEl.setAttribute('role', alert ? 'alert' : 'status');
+    }
+  }
+
+  function releaseAuditionPlayer() {
+    const audio = page.querySelector('#ai-tts-audition-audio');
+    if (audio) {
+      try {
+        audio.pause();
+      } catch {
+        /* 忽略已卸载的播放器 */
+      }
+      try {
+        audio.removeAttribute('src');
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        audio.load();
+      } catch {
+        /* 忽略已卸载的播放器 */
+      }
+      audio.remove();
+    }
+    if (auditionUrl) {
+      try {
+        URL.revokeObjectURL(auditionUrl);
+      } catch {
+        /* 忽略无效 URL */
+      }
+      auditionUrl = '';
+    }
+  }
+
+  function releaseTtsAudition({ clearSource = true } = {}) {
+    releaseAuditionPlayer();
+    if (clearSource) auditionSource = null;
+    const box = auditionBox();
+    if (box) box.remove();
+  }
+
+  function failAudition() {
+    const box = auditionBox();
+    if (!box) return;
+    setAuditionUi('error', { hint: AI_TTS_AUDITION_HINT_ERROR, alert: true, disabled: true });
+    releaseAuditionPlayer();
+    auditionSource = null;
+  }
+
+  function mountTtsAudition(result) {
+    if (modelType !== 'tts' || !testResult.isConnected) return;
+    releaseTtsAudition();
+    const errorCode =
+      result?.audioError && typeof result.audioError === 'object'
+        ? String(result.audioError.code || '')
+        : '';
+    const rawBytes = Number(result?.audioBytes);
+    const bytes = Number.isFinite(rawBytes) ? rawBytes : 0;
+    const base64 = typeof result?.audio === 'string' ? result.audio : '';
+    let mode = '';
+    if (errorCode === 'tts_test_audio_too_large') mode = 'too-large';
+    else if (errorCode) mode = 'unknown';
+    else if (bytes > AI_TTS_AUDITION_MAX_BYTES) mode = 'too-large';
+    else if (base64) mode = 'idle';
+    if (!mode) return;
+
+    const box = document.createElement('div');
+    box.className = 'ai-tts-audition';
+    box.id = 'ai-tts-audition';
+    box.dataset.ttsAuditionState = 'idle';
+    box.innerHTML =
+      '<div class="ai-tts-audition-row">' +
+      '<button type="button" class="btn ghost ai-tts-audition-btn" id="ai-tts-audition-btn"><span>试听</span></button>' +
+      '<small class="ai-tts-audition-hint" id="ai-tts-audition-hint" role="status"></small>' +
+      '</div>';
+    testResult.appendChild(box);
+
+    if (mode === 'too-large') {
+      setAuditionUi('too-large', {
+        hint: `连接成功，但试听音频 ${formatBytes(bytes)} 超过 2MB 试听上限，已跳过。`,
+        disabled: true,
+      });
+      return;
+    }
+    if (mode === 'unknown') {
+      setAuditionUi('error', { hint: AI_TTS_AUDITION_HINT_UNKNOWN, alert: true, disabled: true });
+      return;
+    }
+    auditionSource = {
+      base64,
+      contentType: typeof result?.audioContentType === 'string' ? result.audioContentType : '',
+      bytes,
+    };
+    setAuditionUi('idle', { hint: AI_TTS_AUDITION_HINT_IDLE, button: '试听' });
+  }
+
+  function handleAuditionPlayFailure(err) {
+    const box = auditionBox();
+    if (!box || !box.isConnected) return;
+    if (err && err.name === 'NotAllowedError') {
+      setAuditionUi('paused', { hint: AI_TTS_AUDITION_HINT_BLOCKED, button: '播放' });
+      return;
+    }
+    failAudition();
+  }
+
+  function onAuditionPlay() {
+    const box = auditionBox();
+    if (!box) return;
+    const state = box.dataset.ttsAuditionState;
+    if (state === 'error' || state === 'too-large' || state === 'loading') return;
+    setAuditionUi('playing', { hint: '', button: '暂停' });
+  }
+
+  function onAuditionPause() {
+    const box = auditionBox();
+    if (!box || box.dataset.ttsAuditionState === 'error') return;
+    setAuditionUi('paused', { hint: '', button: '播放' });
+  }
+
+  function onAuditionEnded() {
+    const box = auditionBox();
+    if (!box || box.dataset.ttsAuditionState === 'error') return;
+    setAuditionUi('paused', { hint: '', button: '播放' });
+  }
+
+  async function startTtsAudition() {
+    const box = auditionBox();
+    if (!box) return;
+    const state = box.dataset.ttsAuditionState;
+    if (state === 'loading' || state === 'error' || state === 'too-large') return;
+    const currentAudio = page.querySelector('#ai-tts-audition-audio');
+    if (state === 'playing') {
+      try {
+        currentAudio?.pause();
+      } catch {
+        /* 忽略已卸载的播放器 */
+      }
+      return;
+    }
+    if (state === 'paused') {
+      if (!currentAudio) return;
+      if (currentAudio.ended) currentAudio.currentTime = 0;
+      setAuditionUi('paused', { hint: '', button: '播放' });
+      try {
+        await currentAudio.play();
+      } catch (err) {
+        handleAuditionPlayFailure(err);
+      }
+      return;
+    }
+    if (!auditionSource || !auditionSource.base64) {
+      failAudition();
+      return;
+    }
+
+    setAuditionUi('loading', {
+      hint: '正在准备试听音频…',
+      disabled: true,
+      button: '加载中…',
+    });
+    await new Promise((resolve) => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+      else setTimeout(resolve, 0);
+    });
+    if (!box.isConnected || !auditionSource) return;
+    const source = auditionSource;
+    try {
+      const binary = atob(source.base64);
+      const decoded = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) decoded[i] = binary.charCodeAt(i);
+      if (!decoded.byteLength) throw new Error('empty audio');
+      if (decoded.byteLength > AI_TTS_AUDITION_MAX_BYTES) {
+        auditionSource = null;
+        setAuditionUi('too-large', {
+          hint: `连接成功，但试听音频 ${formatBytes(decoded.byteLength)} 超过 2MB 试听上限，已跳过。`,
+          disabled: true,
+        });
+        return;
+      }
+      const blob = new Blob([decoded], {
+        type: source.contentType || 'application/octet-stream',
+      });
+      auditionUrl = URL.createObjectURL(blob);
+      const audio = document.createElement('audio');
+      audio.id = 'ai-tts-audition-audio';
+      audio.controls = true;
+      audio.preload = 'metadata';
+      audio.setAttribute('aria-label', 'TTS 试听音频');
+      audio.src = auditionUrl;
+      box.appendChild(audio);
+      audio.addEventListener('play', onAuditionPlay);
+      audio.addEventListener('pause', onAuditionPause);
+      audio.addEventListener('ended', onAuditionEnded);
+      audio.addEventListener('error', failAudition);
+      setAuditionUi('paused', { hint: '', button: '播放' });
+      try {
+        await audio.play();
+      } catch (err) {
+        handleAuditionPlayFailure(err);
+      }
+    } catch {
+      failAudition();
+    }
+  }
+
+  const onAuditionClick = (event) => {
+    const btn = event.target?.closest?.('#ai-tts-audition-btn');
+    if (!btn || !page.contains(btn)) return;
+    void startTtsAudition();
+  };
+  page.addEventListener('click', onAuditionClick);
+  registerCleanup(() => page.removeEventListener('click', onAuditionClick));
+
   // 小眼睛读取的是已保存的密钥；把它和用户新输入的密钥区分开，
   // 避免“查看”本身把表单标记为已修改或把旧密钥重新提交。
   let revealedSavedKey = '';
@@ -7245,6 +7501,7 @@ async function renderAiModelEditor(page, initialResource) {
 
   const requestModelTypeChange = async (nextType) => {
     if (nextType === modelType) return;
+    const previousType = modelType;
     captureTypeConfig();
     const nextInfo = AI_MODEL_TYPE_UI[nextType];
     const removedCaps = capabilities.filter((item) => !nextInfo.allowedCapabilities.includes(item));
@@ -7265,6 +7522,12 @@ async function renderAiModelEditor(page, initialResource) {
       }
     }
     modelType = nextType;
+    if (previousType === 'tts' && nextType !== 'tts') {
+      // 切离 TTS 后旧的试听结果不再适用：隐藏结果区并释放音频。
+      releaseTtsAudition({ clearSource: true });
+      testResult.hidden = true;
+      testResult.innerHTML = '';
+    }
     capabilities = capabilities.filter((item) => nextInfo.allowedCapabilities.includes(item));
     endpoints = [defaultEndpointForType(nextType)];
     renderTypePanel();
@@ -9100,6 +9363,7 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   testBtn.addEventListener('click', async () => {
+    releaseTtsAudition({ clearSource: true });
     clearError();
     testResult.hidden = true;
     /*
@@ -9143,12 +9407,15 @@ async function renderAiModelEditor(page, initialResource) {
       if (data.warnings && data.warnings.length) {
         testResult.innerHTML += `<small>${escapeHtml(data.warnings.join(' · '))}</small>`;
       }
+      mountTtsAudition(result);
     } catch (err) {
       if (err.status === 401) return handleSessionExpired();
       if (!testResult.isConnected) return;
       testResult.className = 'ai-test-result error';
       testResult.hidden = false;
-      testResult.innerHTML = `${icon('alert', 15)}<span>${escapeHtml(err.message || '连接失败')}</span>`;
+      testResult.innerHTML = `${icon('alert', 15)}<span>${escapeHtml(
+        ttsTestErrorMessage(err)
+      )}</span>`;
     } finally {
       if (label.isConnected) {
         label.textContent = originalLabel;
@@ -9221,6 +9488,8 @@ async function renderAiModelEditor(page, initialResource) {
   registerCleanup(() => document.removeEventListener('keydown', onGlobalKeydown));
 
   const onBeforeUnload = (event) => {
+    // 卸载前尽力释放试听音频；不阻塞未保存确认。
+    releaseTtsAudition({ clearSource: true });
     if (isDirty()) {
       event.preventDefault();
       event.returnValue = '';
@@ -9228,6 +9497,11 @@ async function renderAiModelEditor(page, initialResource) {
   };
   window.addEventListener('beforeunload', onBeforeUnload);
   registerCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload));
+
+  const onPageHide = () => releaseTtsAudition({ clearSource: true });
+  window.addEventListener('pagehide', onPageHide);
+  registerCleanup(() => window.removeEventListener('pagehide', onPageHide));
+  registerCleanup(releaseTtsAudition);
 
   state.leaveGuard = () => !isDirty() || window.confirm('AI 模型还有未保存的修改，确定离开吗？');
   registerCleanup(() => {

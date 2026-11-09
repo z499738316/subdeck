@@ -85,6 +85,8 @@
 - TTS 计费：按 `characters` 计费；MiniMax 优先 `extra_info.usage_characters`（异常放大按 300 夹取）。五 provider 都只在完整音频成功产出后计费一次；失败、空音频、超时、解析失败、配置错误、迁移未完成与客户端断开均 0 计费。openai/azure 也必须完整缓冲后才计费。
 - openai/azure 的 4xx 保留上游状态码，但响应体由网关生成统一 OpenAI 风格 JSON，不再透传上游 JSON；适配型 provider 的 401/403/404/405/415 映射 502、413/422 映射 400。200 非音频响应（JSON/HTML/文本）一律 502 且不计费。
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
+- 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/ai/models/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
+- 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/cc/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
 - 旧 `volc-tts` 端点类型、`voices/formats/sampleRates/strictVoices/speaker` 字段不再读取或归一。启动迁移会为旧资源回填 `provider=openai`、把 `voices[0]` 转为 `defaultVoice` 并清理旧字段；不可迁移资源保留原值，编辑页显示「需重新保存」，公开请求 502。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
 

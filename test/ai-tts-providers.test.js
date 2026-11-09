@@ -20,6 +20,7 @@ const {
   TTS_MAX_LINE_BYTES,
   TTS_MAX_RESPONSE_BYTES,
   TTS_PROVIDERS,
+  TTS_TEST_AUDIO_TEXT,
   collectTtsProviderResponse,
   collectVolcTtsAudio,
   handleAudioSpeechRequest,
@@ -1247,7 +1248,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
         assert.equal(call.init.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
         assert.deepEqual(jsonBody(call.init), {
           model: 'tts-model',
-          input: '你好',
+          input: TTS_TEST_AUDIO_TEXT,
           response_format: 'mp3',
           voice: 'alloy',
         });
@@ -1261,7 +1262,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
         assert.equal(call.init.headers['api-key'], UPSTREAM_KEY);
         assert.equal(call.init.headers.authorization, undefined);
         assert.equal(jsonBody(call.init).model, undefined);
-        assert.equal(jsonBody(call.init).input, '你好');
+        assert.equal(jsonBody(call.init).input, TTS_TEST_AUDIO_TEXT);
       },
     },
     {
@@ -1270,7 +1271,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
       url: 'https://1.1.1.1/api/v1/tts',
       check: (call) => {
         assert.equal(call.init.headers.authorization, 'Bearer;token-test');
-        assert.equal(jsonBody(call.init).request.text, '你好');
+        assert.equal(jsonBody(call.init).request.text, TTS_TEST_AUDIO_TEXT);
       },
     },
     {
@@ -1279,7 +1280,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
       url: 'https://1.1.1.1/api/v3/tts/unidirectional',
       check: (call) => {
         assert.equal(call.init.headers['x-api-key'], 'token-test');
-        assert.equal(jsonBody(call.init).req_params.text, '你好');
+        assert.equal(jsonBody(call.init).req_params.text, TTS_TEST_AUDIO_TEXT);
       },
     },
     {
@@ -1289,7 +1290,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
       url: 'https://1.1.1.1/v1/t2a_v2',
       check: (call) => {
         assert.equal(call.init.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
-        assert.equal(jsonBody(call.init).text, '你好');
+        assert.equal(jsonBody(call.init).text, TTS_TEST_AUDIO_TEXT);
       },
     },
   ];

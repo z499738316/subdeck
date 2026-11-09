@@ -101,6 +101,10 @@ export const MAX_VIDEO_SECONDS = 3600;
 export const TTS_PROVIDERS = AI_TTS_PROVIDERS;
 export const TTS_MAX_INPUT_CODEPOINTS = 300;
 export const TTS_MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+/** 管理员 TTS 连接测试/试听固定短句（恰好 20 个 Unicode 码点，不支持自定义文本）。 */
+export const TTS_TEST_AUDIO_TEXT = '你好，这是 Subdeck TTS 试听';
+/** 试听音频随管理员测试响应返回的上限；只在管理端生效，公开 /cc 仍按 32MB。 */
+export const TTS_TEST_AUDIO_MAX_BYTES = 2 * 1024 * 1024;
 export const TTS_MAX_RESPONSE_BYTES = 48 * 1024 * 1024;
 export const TTS_MAX_LINE_BYTES = 8 * 1024 * 1024;
 export const TTS_DEFAULT_SAMPLE_RATE = 24000;
@@ -266,6 +270,7 @@ export class AiUpstreamError extends Error {
     detail = '',
     headers = null,
     errorExtra = null,
+    ttsAudioFailure = '',
   } = {}) {
     super(String(message || 'AI 上游请求失败'));
     this.name = 'AiUpstreamError';
@@ -279,6 +284,11 @@ export class AiUpstreamError extends Error {
     if (headers && typeof headers === 'object') this.extra.headers = headers;
     // 迁移未完成时固定返回 error.code=tts_resource_needs_resave，不依赖 detail。
     if (errorExtra && typeof errorExtra === 'object') this.extra.error = errorExtra;
+    // 管理员 TTS 连接测试的内部标记（'empty' | 'invalid'）：只由 testAiUpstream
+    // 转成固定的 tts_test_audio_* code；公开 /cc 路径不读取、不暴露。
+    this.ttsAudioFailure = ttsAudioFailure === 'empty' || ttsAudioFailure === 'invalid'
+      ? ttsAudioFailure
+      : '';
   }
 }
 
@@ -4221,6 +4231,7 @@ function decodeTtsBase64(value, label = 'TTS 上游') {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   const noPadding = text.replace(/=+$/, '');
@@ -4228,6 +4239,7 @@ function decodeTtsBase64(value, label = 'TTS 上游') {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   const buffer = Buffer.from(noPadding, 'base64');
@@ -4235,6 +4247,7 @@ function decodeTtsBase64(value, label = 'TTS 上游') {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   return buffer;
@@ -4242,7 +4255,11 @@ function decodeTtsBase64(value, label = 'TTS 上游') {
 
 function auditTtsAudioSize(label, audio, maxAudioBytes = TTS_MAX_AUDIO_BYTES) {
   if (!audio || audio.length === 0) {
-    throw new AiUpstreamError(`${label} 未返回音频数据`, { status: 502, retryable: true });
+    throw new AiUpstreamError(`${label} 未返回音频数据`, {
+      status: 502,
+      retryable: true,
+      ttsAudioFailure: 'empty',
+    });
   }
   if (audio.length > maxAudioBytes) {
     throw new AiUpstreamError(
@@ -4337,12 +4354,14 @@ export async function collectVolcTtsAudio(response, {
       throw new AiUpstreamError('火山 TTS 返回了无法解析的响应', {
         status: 502,
         retryable: true,
+        ttsAudioFailure: 'invalid',
       });
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new AiUpstreamError('火山 TTS 返回了无法解析的响应', {
         status: 502,
         retryable: true,
+        ttsAudioFailure: 'invalid',
       });
     }
     const code = Number(payload.code);
@@ -4431,7 +4450,11 @@ export async function collectVolcTtsAudio(response, {
     throw new AiUpstreamError('火山 TTS 未返回结束标记', { status: 502, retryable: true });
   }
   if (audioBytes === 0) {
-    throw new AiUpstreamError('火山 TTS 未返回音频数据', { status: 502, retryable: true });
+    throw new AiUpstreamError('火山 TTS 未返回音频数据', {
+      status: 502,
+      retryable: true,
+      ttsAudioFailure: 'empty',
+    });
   }
   return {
     audio: Buffer.concat(audioChunks, audioBytes),
@@ -4670,12 +4693,14 @@ async function readTtsJson(response, label, timeoutMs) {
     throw new AiUpstreamError(`${label} 返回了无法解析的响应`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new AiUpstreamError(`${label} 返回了无法解析的响应`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   return payload;
@@ -4716,6 +4741,7 @@ function decodeTtsHexAudio(value, label) {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
       status: 502,
       retryable: true,
+      ttsAudioFailure: 'invalid',
     });
   }
   return Buffer.from(text, 'hex');
@@ -4747,7 +4773,7 @@ async function collectTtsBinaryResponse({
   if (!ttsIsAudioContentType(contentTypeHeader)) {
     throw new AiUpstreamError(
       `${label} 返回了非音频内容（content-type ${contentTypeHeader.slice(0, 64)}）`,
-      { status: 502, retryable: true }
+      { status: 502, retryable: true, ttsAudioFailure: 'invalid' }
     );
   }
   const reader = typeof response.body.getReader === 'function' ? response.body.getReader() : null;
@@ -4817,7 +4843,11 @@ async function collectTtsBinaryResponse({
 
   if (signal?.aborted) throw new HttpError(499, '客户端已断开');
   if (total === 0) {
-    throw new AiUpstreamError(`${label} 未返回音频数据`, { status: 502, retryable: true });
+    throw new AiUpstreamError(`${label} 未返回音频数据`, {
+      status: 502,
+      retryable: true,
+      ttsAudioFailure: 'empty',
+    });
   }
   // 上游声明了长度却未按量发送时视为截断，不能把半截音频当成功并计费。
   const declared = Number(response.headers.get('content-length') || 0);
@@ -4869,9 +4899,18 @@ export async function collectTtsProviderResponse({
     if (code !== VOLC_V1_SUCCESS_CODE) {
       throw ttsBusinessError('火山 v1 TTS', code, payload.message);
     }
+    const audioData = payload.data;
+    if (typeof audioData !== 'string' || !audioData.trim()) {
+      // 缺失/空 data 属于“空音频”，不是“解码失败”。
+      throw new AiUpstreamError('火山 v1 TTS 未返回音频数据', {
+        status: 502,
+        retryable: true,
+        ttsAudioFailure: 'empty',
+      });
+    }
     const audio = auditTtsAudioSize(
       '火山 v1 TTS',
-      decodeTtsBase64(payload.data, '火山 v1 TTS')
+      decodeTtsBase64(audioData, '火山 v1 TTS')
     );
     return {
       kind: 'audio',
@@ -4900,6 +4939,7 @@ export async function collectTtsProviderResponse({
       throw new AiUpstreamError('MiniMax TTS 未返回音频数据', {
         status: 502,
         retryable: true,
+        ttsAudioFailure: 'empty',
       });
     }
     if (/^https?:\/\//i.test(audioValue.trim())) {
@@ -6215,6 +6255,12 @@ const NONCHAT_TEST_TIMEOUTS = {
   'image-generation': NONCHAT_TIMEOUTS.image,
 };
 
+/** 管理员 TTS 连接测试内部失败标记 → 固定错误码；公开 /cc 不使用。 */
+const TTS_TEST_AUDIO_FAILURE_CODES = {
+  empty: 'tts_test_audio_empty',
+  invalid: 'tts_test_audio_invalid',
+};
+
 export async function testAiUpstream({ resource, ai, apiKey, signal }) {
   const config = ai || resource?.ai;
   if (!config?.baseUrl || !config?.model) {
@@ -6243,6 +6289,8 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     ? config.endpoints
     : defaultAiEndpoints(config.protocol);
   const results = [];
+  // 仅管理员 TTS 测试：保存首个端点的本次音频，供 test 响应直接试听，不二次合成。
+  let testAudio = null;
   for (const endpoint of endpoints) {
     const semantic = aiEndpointSemantic(endpoint);
     const label = aiEndpointInfo(endpoint.type)?.label || endpoint.type;
@@ -6302,7 +6350,12 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
         let responseStatus = 0;
         if (semantic === 'audio-speech') {
           const provider = resolveTtsProvider(config);
-          const probeBody = { model: config.model, input: '你好', response_format: 'mp3' };
+          // 固定试听短句；不接受自定义文本，也不额外指定 voice（沿用 defaultVoice/§7 回退）。
+          const probeBody = {
+            model: config.model,
+            input: TTS_TEST_AUDIO_TEXT,
+            response_format: 'mp3',
+          };
           if (provider === 'openai' || provider === 'azure') {
             // 连接测试只需要打通上游；未配置默认音色时用 OpenAI 通用音色探测。
             const configVoice = typeof config.typeConfig?.defaultVoice === 'string'
@@ -6343,6 +6396,19 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
             timeoutMs,
           });
           audioBytes = collected.bytes;
+          if (modelType === 'tts' && results.length === 0) {
+            // 试听音频只取本次测试已收集的响应；>2MiB 不生成 Base64、不返回半截。
+            const audioContentType =
+              String(collected.contentType || '').split(';')[0].trim().toLowerCase() ||
+              ttsContentTypeForProvider(resolved.provider, resolved.format);
+            testAudio = collected.bytes <= TTS_TEST_AUDIO_MAX_BYTES
+              ? {
+                  audio: collected.audio.toString('base64'),
+                  audioContentType,
+                  audioBytes: collected.bytes,
+                }
+              : { audioBytes: collected.bytes, tooLarge: true };
+          }
         } else {
           const probe = typedProbe(semantic, config.model, config.typeConfig);
           if (!probe) {
@@ -6388,6 +6454,11 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
       if (err instanceof HttpError) throw err;
       const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
       const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
+      // 空音频/解码失败只在管理员测试路径转成固定 code；公开 /cc 仍只用通用错误形态。
+      const audioFailureCode =
+        semantic === 'audio-speech' && err instanceof AiUpstreamError && err.ttsAudioFailure
+          ? TTS_TEST_AUDIO_FAILURE_CODES[err.ttsAudioFailure]
+          : '';
       // 组合 Key 的两段都要脱敏；连接测试同样不能把上游地址/主机带进管理端文案。
       throw new HttpError(
         status,
@@ -6395,7 +6466,8 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
           detail,
           upstreamSecretCandidates(key),
           upstreamRedactValues(config)
-        )}`
+        )}`,
+        audioFailureCode ? { code: audioFailureCode } : {}
       );
     }
   }
@@ -6407,6 +6479,18 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     model: config.model,
     latencyMs: results.reduce((sum, item) => sum + item.latencyMs, 0),
     status: first.status,
+    ...(testAudio?.tooLarge
+      ? {
+          audioBytes: testAudio.audioBytes,
+          audioError: { code: 'tts_test_audio_too_large' },
+        }
+      : testAudio
+        ? {
+            audio: testAudio.audio,
+            audioContentType: testAudio.audioContentType,
+            audioBytes: testAudio.audioBytes,
+          }
+        : {}),
     results,
   };
 }
