@@ -1037,6 +1037,17 @@ test('buildAiEndpointUrl 保留 base 的查询参数并丢弃锚点', () => {
   assert.equal(parsed.hash, '');
 });
 
+test('buildAiEndpointUrl 把端点路径中的查询参数写入 search', () => {
+  const url = buildAiEndpointUrl(
+    'https://resource.openai.azure.com',
+    '/openai/deployments/dep/audio/speech?api-version=2024-02-15-preview'
+  );
+  const parsed = new URL(url);
+  assert.equal(parsed.pathname, '/openai/deployments/dep/audio/speech');
+  assert.equal(parsed.search, '?api-version=2024-02-15-preview');
+  assert.equal(url.includes('%3F'), false);
+});
+
 test('buildCountTokensEndpointPath 从 Anthropic Messages 路径派生', () => {
   assert.equal(buildCountTokensEndpointPath(null), '/v1/messages/count_tokens');
   assert.equal(

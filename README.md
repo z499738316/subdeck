@@ -8,9 +8,36 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.33.1**。
+当前版本：**1.34.0**。
 
 ## 版本更新
+
+### 1.34.0（2026-11-09）
+
+本版本把 TTS 资源升级为 **按 New API 模式组织的多 provider 适配层**：一个 TTS 资源在 `typeConfig.provider` 中选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`，客户端仍使用 OpenAI 兼容的 `POST /cc/<slug>/v1/audio/speech`。**不新增数据库列、不改公开链接、不新增运行时依赖**；无 `provider` 或 `provider=openai` 的旧 TTS 资源保持原样透传。
+
+- **统一端点**：TTS 端点类型始终为 `audio-speech`，路径随 provider 固定；客户端入口不变。旧 `volc-tts` 端点类型只做读取兼容，读取时归一为 `audio-speech` + `provider=volcengine-v3`。
+- **provider 映射**：
+  - `openai`：`POST {baseUrl}/v1/audio/speech`，`Authorization: Bearer`，请求体原样透传。
+  - `azure`：`POST {baseUrl}/openai/deployments/{model}/audio/speech?api-version=...`，`api-key` 头（不发 `Authorization`），请求体去掉 `model`。
+  - `volcengine-v1`：`POST /api/v1/tts`，Key 为 `appid|access_token`，发送 `Authorization: Bearer;{access_token}`；`input`→`req_params.text`、`voice`→`req_params.speaker`、`response_format`→`audio_params.format`，`speed`→`speech_rate`。未知格式回落到 `mp3`，`aac`/`flac` 映射为 `mp3`，`opus` 映射为 `ogg_opus`。
+  - `volcengine-v3`：`POST /api/v3/tts/unidirectional`。`new-console` 发送 `X-Api-Key`（组合 Key 取第二段）；`legacy` 发送 `X-Api-App-Id` + `X-Api-Access-Key`。另发 `X-Api-Resource-Id`（默认 `seed-tts-2.0`）与每次尝试新生成的 `X-Api-Request-Id`。NDJSON 逐行 base64 解码并按序拼成完整音频，出现结束码 `20000000` 且音频非空才返回。
+  - `minimax`：`POST /v1/t2a_v2`，`Authorization: Bearer`，`voice`/`defaultVoice`→`voice_setting.voice_id`，格式/采样率→`audio_setting.format` / `sample_rate`；响应 `data.audio` 为 hex 时解码为二进制，为 http(s) URL 时返回 `302`（唯一的非二进制例外）。
+- **格式矩阵**：openai 支持 `mp3/opus/aac/flac/wav/pcm`；azure 同 openai；火山 v1 支持 `mp3/opus/wav/pcm/aac/flac`（未知回落 mp3）；火山 v3 接受 `mp3/pcm/opus`（`opus` 上游转 `ogg_opus`，`wav/flac/aac` 返回 400）；MiniMax 支持 `mp3/pcm/flac/wav`（`opus/aac` 返回 400）。
+- **音色与资源字段**：请求 `voice` 优先，空白时回退 `typeConfig.defaultVoice`；不拉取音色列表、未知音色透传。v3 默认音色为小何 2.0 `zh_female_xiaohe_uranus_bigtts`；2.0 资源下六个 OpenAI 别名回落到默认音色，默认音色明显属于 1.0 时返回 502 且 0 次上游。`sampleRate` 默认 24000，`resourceId` / `authMode` / `protocol` / `cluster` / `apiVersion` 放在高级参数。
+- **限额与错误**：输入最多 300 个 Unicode 码点（400）；上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；不返回半截音频。未知 provider、provider 专属字段错误、上游 401/403/404/405/415 均显式 4xx/502，不静默降级。错误响应不包含 Key、`Authorization` 或上游完整地址。
+- **计费**：五 provider 均按输入 Unicode 码点计入 `characters`；MiniMax 优先使用 `extra_info.usage_characters`。仅在完整音频成功后计费，失败、超时、空音频、解析失败、客户端提前断开均不计费；预算硬限额仍返回 429。
+- **连接测试**：TTS 使用短文本「你好」和资源默认参数（未保存的表单值也会使用），成功结果显示 HTTP 状态、耗时与音频字节数，不播放、不保存音频。
+- **UI**：新建与编辑 TTS 资源显示 provider 五选一、动态字段、默认值与高级折叠；切换 provider 保留手填值，仅替换自动默认值；Key 输入框不回显已保存值且隐藏小眼睛；旧 OpenAI 的 `voices/formats/sampleRates/strictVoices` 只在 `openai` 下显示并保留。
+- **配置示例（不含真实 Key）**：
+  ```bash
+  curl https://<站点>/cc/<slug>/v1/audio/speech \
+    -H "authorization: Bearer $SUBDECK_KEY" \
+    -H "content-type: application/json" \
+    -d '{"model":"seed-tts-2.0","input":"你好","voice":"zh_female_xiaohe_uranus_bigtts","response_format":"mp3"}'
+  ```
+  火山 v3 资源侧填写接口地址 `https://openspeech.bytedance.com`、API Key、默认音色与高级参数；Key 只加密保存在数据库中，页面仅显示是否已配置。
+- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。回滚到 1.33.1 镜像即可：`typeConfig` 新键是增量数据，旧代码不读取；无数据库迁移。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
 
 ### 1.33.1（2026-11-09）
 

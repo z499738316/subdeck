@@ -22,7 +22,7 @@ function trimTrailingSlash(value) {
  * - anthropic：Anthropic Messages；
  * - embeddings：OpenAI Embeddings；
  * - jina-rerank：Jina Rerank；
- * - audio-speech：OpenAI Audio Speech（TTS）；
+ * - audio-speech：OpenAI Audio Speech（TTS）；上游供应商由 typeConfig.provider 决定；
  * - audio-transcription：OpenAI Audio Transcriptions（ASR）；
  * - image-generation：OpenAI Image Generation；
  * - openai-video：OpenAI Video（视频创建/查询/下载）；
@@ -627,6 +627,9 @@ export function normalizeAiEndpointType(value) {
     return { error: '端点类型只能包含字母、数字、点、下划线、冒号与连字符' };
   }
   const lower = type.toLowerCase();
+  // 1.34.0 起 TTS 端点统一为 audio-speech，供应商由 typeConfig.provider 决定。
+  // 工作区未发布过的 volc-tts 端点读取时归一，避免旧单厂商结构继续扩散。
+  if (lower === 'volc-tts') return { value: 'audio-speech' };
   return { value: AI_ENDPOINT_TYPES.includes(lower) ? lower : type };
 }
 
@@ -650,6 +653,9 @@ export function aiEndpointSemantic(endpoint) {
   if (path.endsWith('/chat/completions')) return 'openai';
   if (path.endsWith('/messages/count_tokens')) return 'anthropic';
   if (path.endsWith('/messages')) return 'anthropic';
+  // 旧单厂商 volc-tts 端点仅做只读兼容：对外语义仍是 audio-speech，
+  // provider=volcengine-v3 由 typeConfig 单独解析。
+  if (path.endsWith('/api/v3/tts/unidirectional')) return 'audio-speech';
   if (path.endsWith('/audio/speech')) return 'audio-speech';
   // 只支持 transcriptions；/audio/translations 不在 Subdeck 的网关契约内。
   if (path.endsWith('/audio/transcriptions')) return 'audio-transcription';
@@ -741,7 +747,13 @@ export function findAiEndpoint(ai, type) {
 export function buildAiEndpointUrl(baseUrl, endpointPath) {
   const url = new URL(String(baseUrl));
   const base = trimTrailingSlash(url.pathname || '');
-  const ep = `/${String(endpointPath || '').replace(/^\/+/, '')}`;
+  // 适配器可能把查询参数拼在端点路径里（例如 Azure 的 api-version）。
+  // 查询参数必须写入 search，不能作为 pathname 被百分号编码。
+  const rawEndpoint = String(endpointPath || '');
+  const queryIndex = rawEndpoint.indexOf('?');
+  const rawPath = queryIndex >= 0 ? rawEndpoint.slice(0, queryIndex) : rawEndpoint;
+  const endpointQuery = queryIndex >= 0 ? rawEndpoint.slice(queryIndex + 1) : null;
+  const ep = `/${rawPath.replace(/^\/+/, '')}`;
   const baseLower = base.toLowerCase();
   const epLower = ep.toLowerCase();
 
@@ -756,6 +768,7 @@ export function buildAiEndpointUrl(baseUrl, endpointPath) {
     pathname = `${base}${ep}`;
   }
   url.pathname = pathname;
+  if (endpointQuery !== null) url.search = endpointQuery ? `?${endpointQuery}` : '';
   url.hash = '';
   return url.toString();
 }

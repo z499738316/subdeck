@@ -94,6 +94,66 @@ export const MAX_AUDIO_SECONDS = 6 * 60 * 60;
 export const MAX_IMAGE_COUNT = 10;
 /** 视频单次时长硬上限（秒）；资源配置 durations 时取更小的配置上限。 */
 export const MAX_VIDEO_SECONDS = 3600;
+/** 多 provider TTS 上限（01-requirements §7）。测试可显式注入更小值。 */
+export const TTS_PROVIDERS = [
+  'openai',
+  'azure',
+  'volcengine-v1',
+  'volcengine-v3',
+  'minimax',
+];
+export const TTS_MAX_INPUT_CODEPOINTS = 300;
+export const TTS_MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+export const TTS_MAX_RESPONSE_BYTES = 48 * 1024 * 1024;
+export const TTS_MAX_LINE_BYTES = 8 * 1024 * 1024;
+export const TTS_DEFAULT_SAMPLE_RATE = 24000;
+export const TTS_DEFAULT_FORMAT = 'mp3';
+export const TTS_DEFAULT_VOICE = 'zh_female_xiaohe_uranus_bigtts';
+export const TTS_DEFAULT_RESOURCE_ID = 'seed-tts-2.0';
+export const TTS_DEFAULT_CLUSTER = 'volcano_tts';
+export const TTS_DEFAULT_AZURE_API_VERSION = '2024-02-15-preview';
+export const TTS_DEFAULT_AUTH_MODE = 'new-console';
+export const TTS_DEFAULT_PROTOCOL = 'http-chunked';
+const TTS_SAMPLE_RATES = [8000, 16000, 22050, 24000, 32000, 44100, 48000];
+const TTS_PROVIDER_SET = new Set(TTS_PROVIDERS);
+const TTS_FORMAT_CONTENT_TYPES = {
+  mp3: 'audio/mpeg',
+  opus: 'audio/ogg',
+  ogg_opus: 'audio/ogg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  pcm: 'application/octet-stream',
+};
+const TTS_FORMATS_BY_PROVIDER = {
+  openai: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  azure: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  'volcengine-v1': ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  // 入站沿用 OpenAI 的 opus 名，构造上游请求时再映射为 ogg_opus；
+  // 资源配置（UI）保存的是 ogg_opus，两者都接受。
+  'volcengine-v3': ['mp3', 'pcm', 'opus', 'ogg_opus'],
+  minimax: ['mp3', 'pcm', 'flac', 'wav'],
+};
+const TTS_PROVIDER_PATHS = {
+  openai: '/v1/audio/speech',
+  // Azure 的真实路径由适配器用 deployment + apiVersion 拼接，端点行只做展示。
+  azure: '/openai/deployments/{model}/audio/speech',
+  'volcengine-v1': '/api/v1/tts',
+  'volcengine-v3': '/api/v3/tts/unidirectional',
+  minimax: '/v1/t2a_v2',
+};
+const TTS_OPENAI_VOICE_MAP = {
+  alloy: 'zh_male_M392_conversation_wvae_bigtts',
+  echo: 'zh_male_wenhao_mars_bigtts',
+  fable: 'zh_female_tianmei_mars_bigtts',
+  onyx: 'zh_male_zhibei_mars_bigtts',
+  nova: 'zh_female_shuangkuaisisi_mars_bigtts',
+  shimmer: 'zh_female_cancan_mars_bigtts',
+};
+const TTS_V3_RESOURCE_2 = new Set(['seed-tts-2.0', 'seed-icl-2.0']);
+const VOLC_TTS_SUCCESS_CODE = 20000000;
+const VOLC_V1_SUCCESS_CODE = 3000;
+const TTS_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const VIDEO_ID_PREFIX = 'sdv1';
 const VIDEO_ID_SIGNING_LABEL = 'subdeck:video-id:v1';
 const VIDEO_ID_SIGNATURE_BYTES = 16;
@@ -207,6 +267,7 @@ export class AiUpstreamError extends Error {
     upstreamStatus = 0,
     retryable = true,
     detail = '',
+    headers = null,
   } = {}) {
     super(String(message || 'AI 上游请求失败'));
     this.name = 'AiUpstreamError';
@@ -215,6 +276,8 @@ export class AiUpstreamError extends Error {
     this.retryable = retryable;
     // 脱敏后的上游详情只用于管理端“测试连接”与本地排障，不直接返回给网关客户端。
     this.detail = String(detail || '');
+    // 需要透传给客户端的响应头（目前仅 429 的 Retry-After），与 HttpError.extra 对齐。
+    this.extra = headers && typeof headers === 'object' ? { headers } : {};
   }
 }
 
@@ -978,14 +1041,17 @@ async function readLimitedText(response, limit = ERROR_BODY_LIMIT, { timeoutMs =
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** 读取非流式上游响应，超过 32 MB 时立即中止，避免无上限占用内存。 */
+/** 读取非流式上游响应，超过上限时立即中止，避免无上限占用内存。 */
 export async function readResponseText(response, limit = MAX_UPSTREAM_BYTES, options = {}) {
   const text = await readLimitedText(response, limit + 1, options);
   if (Buffer.byteLength(text, 'utf8') > limit) {
-    throw new AiUpstreamError('上游响应超过 32 MB 限制', {
-      status: 502,
-      retryable: false,
-    });
+    throw new AiUpstreamError(
+      `上游响应超过 ${Math.round(limit / (1024 * 1024))} MB 限制`,
+      {
+        status: 502,
+        retryable: false,
+      }
+    );
   }
   return text;
 }
@@ -1211,15 +1277,23 @@ export async function fetchAiUpstream({
 function rawRequestHeaders(ai, apiKey, {
   contentType = '',
   accept = 'application/json',
+  authorization = true,
+  extraHeaders = null,
 } = {}) {
   const headers = {
     accept,
     'user-agent': GATEWAY_USER_AGENT,
   };
-  if (apiKey && normalizeAiAuthMode(ai?.auth) !== 'none') {
+  if (apiKey && authorization && normalizeAiAuthMode(ai?.auth) !== 'none') {
     headers.authorization = `Bearer ${apiKey}`;
   }
   if (contentType) headers['content-type'] = contentType;
+  if (extraHeaders && typeof extraHeaders === 'object') {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      if (value === undefined || value === null || value === '') continue;
+      headers[String(key).toLowerCase()] = String(value);
+    }
+  }
   return headers;
 }
 
@@ -1262,6 +1336,10 @@ export async function fetchAiUpstreamRaw({
   method = 'POST',
   maxResponseBytes = MAX_UPSTREAM_BYTES,
   accept = 'application/json',
+  headers: extraHeaders = null,
+  authorization = true,
+  authFailureHint = '',
+  badGatewayStatuses = null,
 }) {
   void clientHeaders;
   const url = endpointPath
@@ -1289,6 +1367,8 @@ export async function fetchAiUpstreamRaw({
   const headers = rawRequestHeaders(ai, apiKey, {
     contentType: hasBody ? contentType || 'application/octet-stream' : '',
     accept,
+    authorization,
+    extraHeaders,
   });
 
   let response;
@@ -1330,11 +1410,23 @@ export async function fetchAiUpstreamRaw({
       timeoutMs: ERROR_BODY_TIMEOUT_MS,
     }).catch(() => '');
     const detail = sanitizeUpstreamError(text, apiKey ? [apiKey] : [], redactValues);
-    throw new AiUpstreamError(`AI 上游返回错误（HTTP ${response.status}）`, {
-      status: nonChatUpstreamStatus(response.status),
+    const authFailure = response.status === 401 || response.status === 403;
+    const hint = authFailure && authFailureHint ? `；${authFailureHint}` : '';
+    const forceBadGateway =
+      Array.isArray(badGatewayStatuses) && badGatewayStatuses.includes(response.status);
+    // 429 尽量透传上游 Retry-After；只接受单行短值，避免头注入。
+    const retryAfter = String(response.headers.get('retry-after') || '').trim();
+    const retryHeaders =
+      response.status === 429 && retryAfter && retryAfter.length <= 64 && !/[\r\n]/.test(retryAfter)
+        ? { 'retry-after': retryAfter }
+        : null;
+    throw new AiUpstreamError(`AI 上游返回错误（HTTP ${response.status}）${hint}`, {
+      // 火山 TTS 合同要求 401/403/404/405/415 统一按 502 返回；其他入口保持原 4xx 透传。
+      status: forceBadGateway ? 502 : nonChatUpstreamStatus(response.status),
       upstreamStatus: response.status,
       retryable: nonChatRetryable(response.status),
       detail,
+      headers: retryHeaders,
     });
   }
 
@@ -1618,12 +1710,26 @@ function resourceModelType(resource) {
 const NONCHAT_ENTRIES = {
   embeddings: { modelTypes: ['embedding'], endpointType: 'embeddings', label: '向量' },
   rerank: { modelTypes: ['rerank'], endpointType: 'jina-rerank', label: '重排' },
-  tts: { modelTypes: ['tts'], endpointType: 'audio-speech', label: 'TTS' },
+  tts: {
+    modelTypes: ['tts'],
+    endpointType: 'audio-speech',
+    endpointTypes: ['audio-speech'],
+    label: 'TTS',
+  },
   asr: { modelTypes: ['asr'], endpointType: 'audio-transcription', label: 'ASR' },
   image: { modelTypes: ['image'], endpointType: 'image-generation', label: '图像' },
   video: { modelTypes: ['video'], endpointType: 'openai-video', label: '视频' },
   moderation: { modelTypes: ['moderation'], endpointType: 'moderation', label: '审核' },
 };
+
+/** 按优先级选择资源上的端点；TTS 同时接受 OpenAI 与火山 V3。 */
+function findEndpointByTypes(ai, endpointTypes) {
+  for (const type of endpointTypes || []) {
+    const endpoint = findAiEndpoint(ai, type);
+    if (endpoint) return endpoint;
+  }
+  return null;
+}
 
 function nonChatTypeLabel(entry) {
   return entry.modelTypes
@@ -1639,13 +1745,18 @@ export function resolveNonChatCandidates(aggregate, {
   model,
   modelTypes,
   endpointType,
+  endpointTypes,
   entryLabel = '该入口',
 } = {}) {
-  const entry = { modelTypes, endpointType, label: entryLabel };
+  const acceptedEndpointTypes = (Array.isArray(endpointTypes) && endpointTypes.length
+    ? endpointTypes
+    : [endpointType]
+  ).filter(Boolean);
+  const entry = { modelTypes, endpointTypes: acceptedEndpointTypes, label: entryLabel };
   const pool = orderByModelIds(aggregate, enabledAiResources(aggregate));
   const typeMatches = (resource) => modelTypes.includes(resourceModelType(resource));
   const endpointMatches = (resource) =>
-    Boolean(findAiEndpoint(resource.ai, endpointType));
+    Boolean(findEndpointByTypes(resource.ai, acceptedEndpointTypes));
   const compatible = pool.filter(
     (resource) => resource.enabled && typeMatches(resource) && endpointMatches(resource)
   );
@@ -1679,7 +1790,7 @@ export function resolveNonChatCandidates(aggregate, {
     if (!endpointReady.length) {
       throw new HttpError(
         400,
-        `模型「${clientModelLabel(requested)}」未配置${entryLabel}端点（${endpointType}）`
+        `模型「${clientModelLabel(requested)}」未配置${entryLabel}端点（${acceptedEndpointTypes.join(' / ')}）`
       );
     }
     const eligible = endpointReady.filter(
@@ -1741,10 +1852,13 @@ export async function requestNonChatWithFailover(aggregate, {
   model,
   modelTypes,
   endpointType,
+  endpointTypes,
   entryLabel,
   body = null,
   rawBody = null,
   prepareRawBody = null,
+  prepareUpstreamRequest = null,
+  processUpstreamResponse = null,
   contentType = '',
   method = 'POST',
   endpointPath = '',
@@ -1757,6 +1871,10 @@ export async function requestNonChatWithFailover(aggregate, {
   fixedResource = null,
   checkBudget = true,
 } = {}) {
+  const acceptedEndpointTypes = (Array.isArray(endpointTypes) && endpointTypes.length
+    ? endpointTypes
+    : [endpointType]
+  ).filter(Boolean);
   let budgetBlock = null;
   if (checkBudget) {
     assertNonChatAggregateBudget(aggregate);
@@ -1767,7 +1885,7 @@ export async function requestNonChatWithFailover(aggregate, {
     : resolveNonChatCandidates(aggregate, {
         model,
         modelTypes,
-        endpointType,
+        endpointTypes: acceptedEndpointTypes,
         entryLabel,
       });
   if (!fixedResource && aggregate?.config?.failover === false) {
@@ -1779,7 +1897,7 @@ export async function requestNonChatWithFailover(aggregate, {
   for (const resource of list) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
     const ai = resource.ai;
-    const endpoint = findAiEndpoint(ai, endpointType);
+    const endpoint = findEndpointByTypes(ai, acceptedEndpointTypes);
     if (!endpoint) continue;
 
     if (checkBudget) {
@@ -1827,19 +1945,51 @@ export async function requestNonChatWithFailover(aggregate, {
     for (const keyEntry of keyInfo.keyEntries) {
       const apiKey = keyEntry.key;
       attemptedUpstream = true;
+      const attemptStartedAt = Date.now();
+      const attemptTimeoutMs = timeoutMs || UPSTREAM_TIMEOUT_MS;
       try {
+        // 火山 TTS 需要按端点重建请求体与鉴权头（X-Api-Key，无 Authorization）；
+        // 其他入口保持原有透传逻辑。
+        const prepared = typeof prepareUpstreamRequest === 'function'
+          ? prepareUpstreamRequest({ resource, endpoint, ai, apiKey })
+          : null;
+        const requestBody = prepared && prepared.body !== undefined
+          ? prepared.body
+          : upstreamBody;
+        const requestContentType = prepared && prepared.contentType
+          ? prepared.contentType
+          : resolvedRawBody != null
+            ? contentType
+            : 'application/json';
         const response = await fetchAiUpstreamRaw({
           ai,
           apiKey,
-          body: upstreamBody,
-          contentType: resolvedRawBody != null ? contentType : 'application/json',
+          body: requestBody,
+          contentType: requestContentType,
           clientHeaders,
           signal,
-          timeoutMs: timeoutMs || UPSTREAM_TIMEOUT_MS,
+          timeoutMs: Math.max(1, attemptTimeoutMs - (Date.now() - attemptStartedAt)),
           maxResponseBytes,
-          endpointPath: endpointPath || endpoint.path,
+          // 适配器可覆盖路径（Azure 的 deployment / api-version 必须拼在 URL 上）。
+          endpointPath: prepared?.endpointPath || endpointPath || endpoint.path,
           method: method || endpoint.method || 'POST',
+          headers: prepared?.headers || null,
+          authorization: prepared ? prepared.authorization !== false : true,
+          authFailureHint: prepared?.authFailureHint || '',
+          badGatewayStatuses: prepared?.badGatewayStatuses || null,
         });
+        const result = typeof processUpstreamResponse === 'function'
+          ? await processUpstreamResponse({
+              response,
+              resource,
+              endpoint,
+              ai,
+              apiKey,
+              signal,
+              // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
+              timeoutMs: Math.max(1, attemptTimeoutMs - (Date.now() - attemptStartedAt)),
+            })
+          : undefined;
         clearCooldown(resource.id);
         if (keyInfo.useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
         if (typeof onUpstream === 'function') {
@@ -1854,7 +2004,7 @@ export async function requestNonChatWithFailover(aggregate, {
             /* 访问日志失败不能影响网关响应 */
           }
         }
-        return { response, resource, apiKey, endpoint, upstreamBody };
+        return { response, resource, apiKey, endpoint, upstreamBody, result };
       } catch (err) {
         if (signal?.aborted) throw err;
         modelFailed = true;
@@ -1899,6 +2049,7 @@ export async function requestNonChatWithFailover(aggregate, {
       upstreamStatus: lastError.upstreamStatus,
       retryable: lastError.retryable,
       detail: lastError.detail,
+      headers: lastError.extra?.headers || null,
     });
   }
   if (!attemptedUpstream) {
@@ -3680,7 +3831,7 @@ function countUnicodeCodePoints(value) {
   return [...String(value ?? '')].length;
 }
 
-function strictVoiceError(resource, input) {
+function strictVoiceError(resource, input, { includeSpeaker = false } = {}) {
   const config = resource?.ai?.typeConfig;
   if (config?.strictVoices !== true) return null;
   const voice = typeof input?.voice === 'string' ? input.voice.trim() : '';
@@ -3688,11 +3839,888 @@ function strictVoiceError(resource, input) {
   const voices = Array.isArray(config.voices)
     ? config.voices.filter((item) => typeof item === 'string')
     : [];
+  if (includeSpeaker) {
+    const speaker = typeof config.speaker === 'string' ? config.speaker.trim() : '';
+    if (speaker) voices.push(speaker);
+  }
   if (voices.includes(voice)) return null;
   return new HttpError(
     400,
     `音色「${voice.slice(0, 64)}」不在该模型的预设音色列表中（已开启严格音色校验）`
   );
+}
+
+/** TTS 资源配置错误：上游 0 次，返回 502 且不暴露内部凭据。 */
+function ttsConfigError(message) {
+  return new HttpError(502, `TTS 资源配置错误：${message}`);
+}
+
+function ttsTypeConfig(ai) {
+  return ai?.typeConfig && typeof ai.typeConfig === 'object' && !Array.isArray(ai.typeConfig)
+    ? ai.typeConfig
+    : {};
+}
+
+/**
+ * TTS 上游供应商：typeConfig.provider 是唯一事实来源。
+ * - provider 为空：旧资源按 openai 读取；旧单厂商 volc-tts 端点按 volcengine-v3 读取；
+ * - provider 有值但未知：显式 502，不静默降级成 openai。
+ */
+export function resolveTtsProvider(ai) {
+  const config = ttsTypeConfig(ai);
+  const provider = String(config.provider ?? '').trim().toLowerCase();
+  if (provider) {
+    if (!TTS_PROVIDER_SET.has(provider)) {
+      throw ttsConfigError(`未知的上游供应商「${provider.slice(0, 32)}」`);
+    }
+    return provider;
+  }
+  const endpoints = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
+  const legacyVolc = endpoints.some(
+    (endpoint) =>
+      String(endpoint?.type || '').toLowerCase() === 'volc-tts' ||
+      /\/api\/v3\/tts\/unidirectional\/?$/i.test(String(endpoint?.path || ''))
+  );
+  return legacyVolc ? 'volcengine-v3' : 'openai';
+}
+
+function ttsTrimString(value, maxLength) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (!text || Array.from(text).length > maxLength || TTS_CONTROL_RE.test(text)) return '';
+  return text;
+}
+
+function ttsResourceText(config, key, maxLength = 128) {
+  const value = config[key];
+  if (value === undefined || value === null || value === '') return '';
+  const text = ttsTrimString(value, maxLength);
+  if (!text) throw ttsConfigError(`${key} 不合法（不能为空、超过 ${maxLength} 字符或包含控制字符）`);
+  return text;
+}
+
+function ttsResourceEnum(config, key, allowed, fallback) {
+  const value = config[key];
+  if (value === undefined || value === null || value === '') return fallback;
+  const text = String(value).trim().toLowerCase();
+  if (!allowed.includes(text)) {
+    throw ttsConfigError(`${key}「${text.slice(0, 32)}」不受支持；可选：${allowed.join(' / ')}`);
+  }
+  return text;
+}
+
+function ttsResourceSampleRate(config) {
+  const value = config.sampleRate;
+  if (value === undefined || value === null || value === '') return TTS_DEFAULT_SAMPLE_RATE;
+  const number = Number(value);
+  if (!TTS_SAMPLE_RATES.includes(number)) {
+    throw ttsConfigError(`sampleRate「${String(value).slice(0, 16)}」不受支持`);
+  }
+  return number;
+}
+
+function ttsResourceId(config) {
+  const value = config.resourceId;
+  if (value === undefined || value === null || value === '') return TTS_DEFAULT_RESOURCE_ID;
+  const text = String(value).trim();
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(text)) {
+    throw ttsConfigError('resourceId 只能包含字母、数字、点、下划线、短横线，最长 64 个字符');
+  }
+  return text;
+}
+
+function ttsAzureApiVersion(config) {
+  const value = config.apiVersion;
+  if (value === undefined || value === null || value === '') return TTS_DEFAULT_AZURE_API_VERSION;
+  const text = String(value).trim();
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(text)) {
+    throw ttsConfigError('apiVersion 格式应类似 2024-02-15-preview');
+  }
+  return text;
+}
+
+function ttsVolcCluster(config) {
+  const value = config.cluster;
+  if (value === undefined || value === null || value === '') return TTS_DEFAULT_CLUSTER;
+  const text = String(value).trim();
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(text)) {
+    throw ttsConfigError('cluster 只能包含字母、数字、点、下划线、短横线，最长 64 个字符');
+  }
+  return text;
+}
+
+function ttsV3Protocol(config) {
+  const protocol = ttsResourceEnum(
+    config,
+    'protocol',
+    ['http-chunked', 'sse'],
+    TTS_DEFAULT_PROTOCOL
+  );
+  if (protocol !== 'http-chunked') {
+    throw ttsConfigError('当前协议暂不支持，请选择 http-chunked');
+  }
+  return protocol;
+}
+
+function ttsV3AuthMode(config) {
+  return ttsResourceEnum(
+    config,
+    'authMode',
+    ['new-console', 'legacy'],
+    TTS_DEFAULT_AUTH_MODE
+  );
+}
+
+function ttsRequestFormat(provider, config, body) {
+  let requested = '';
+  if (body?.response_format !== undefined && body?.response_format !== null) {
+    if (typeof body.response_format !== 'string') {
+      throw new HttpError(400, 'response_format 必须是字符串');
+    }
+    requested = body.response_format.trim().toLowerCase();
+  }
+  // openai 保持 1.33.1 的完全透传，不补 response_format，也不在网关侧校验。
+  if (provider === 'openai') return requested;
+  const allowed = TTS_FORMATS_BY_PROVIDER[provider];
+  // 火山 v1 的 New API 兼容口径：未知格式按 mp3 声明，不拒绝请求。
+  if (provider === 'volcengine-v1' && requested && !allowed.includes(requested)) {
+    requested = 'mp3';
+  }
+  if (provider !== 'volcengine-v1' && requested && !allowed.includes(requested)) {
+    throw new HttpError(
+      400,
+      `response_format「${requested.slice(0, 32)}」不受支持；该上游仅支持 ${allowed
+        .map((item) => (item === 'ogg_opus' ? 'opus' : item))
+        .join(' / ')}`
+    );
+  }
+  const configuredRaw = config.format;
+  let configured = '';
+  if (configuredRaw !== undefined && configuredRaw !== null && configuredRaw !== '') {
+    if (typeof configuredRaw !== 'string') throw ttsConfigError('format 必须是字符串');
+    configured = configuredRaw.trim().toLowerCase();
+    if (!allowed.includes(configured)) {
+      if (provider === 'volcengine-v1') {
+        configured = 'mp3';
+      } else {
+        throw ttsConfigError(`默认格式「${configured.slice(0, 32)}」不受当前上游支持`);
+      }
+    }
+  }
+  return requested || configured || TTS_DEFAULT_FORMAT;
+}
+
+function ttsRequestSpeed(provider, body) {
+  if (body?.speed === undefined || body?.speed === null) return undefined;
+  // openai/azure 维持透传，由上游校验；适配型 provider 在网关侧显式校验。
+  if (provider === 'openai' || provider === 'azure') return undefined;
+  const speed = typeof body.speed === 'number'
+    ? body.speed
+    : Number(String(body.speed).trim());
+  if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) {
+    throw new HttpError(400, 'speed 必须是 0.5–2.0 之间的数值');
+  }
+  return speed;
+}
+
+function isVolcV1Voice(value) {
+  return /_(mars|conversation_wvae)_bigtts$/i.test(value);
+}
+
+/**
+ * 解析统一入站参数并做 provider 相关校验。
+ * 客户端参数错误抛 HttpError(400)；资源配置错误抛 HttpError(502)；两者都不触达上游。
+ */
+export function resolveTtsRequest(resource, body) {
+  const ai = resource?.ai && typeof resource.ai === 'object' ? resource.ai : {};
+  const config = ttsTypeConfig(ai);
+  const provider = resolveTtsProvider(ai);
+
+  const rawInput = body?.input;
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
+    throw new HttpError(400, 'input 必须是非空字符串');
+  }
+  const characters = countUnicodeCodePoints(rawInput);
+  if (characters > TTS_MAX_INPUT_CODEPOINTS) {
+    throw new HttpError(
+      400,
+      `输入文本不能超过 ${TTS_MAX_INPUT_CODEPOINTS} 个 Unicode 码点，请分段后再试`
+    );
+  }
+
+  let requestedVoice = '';
+  if (body?.voice !== undefined && body?.voice !== null) {
+    if (typeof body.voice !== 'string') {
+      throw new HttpError(400, 'voice 必须是字符串');
+    }
+    requestedVoice = body.voice.trim();
+    if (
+      requestedVoice &&
+      (Array.from(requestedVoice).length > 128 || TTS_CONTROL_RE.test(requestedVoice))
+    ) {
+      throw new HttpError(400, 'voice 音色不合法：不能超过 128 个字符或包含控制字符');
+    }
+  }
+  let defaultVoice = ttsResourceText(config, 'defaultVoice');
+  if (!defaultVoice && provider === 'volcengine-v3') {
+    // 兼容工作区未提交版的 speaker 字段；新资源统一写 defaultVoice。
+    defaultVoice = ttsResourceText(config, 'speaker');
+  }
+
+  const format = ttsRequestFormat(provider, config, body);
+  const speed = ttsRequestSpeed(provider, body);
+
+  let voice = requestedVoice || defaultVoice;
+  let resourceId = '';
+  let authMode = '';
+  let protocol = '';
+  let cluster = '';
+  let apiVersion = '';
+
+  if (provider === 'volcengine-v1') {
+    voice = TTS_OPENAI_VOICE_MAP[voice] || voice;
+    cluster = ttsVolcCluster(config);
+  } else if (provider === 'volcengine-v3') {
+    resourceId = ttsResourceId(config);
+    authMode = ttsV3AuthMode(config);
+    protocol = ttsV3Protocol(config);
+    if (Object.hasOwn(TTS_OPENAI_VOICE_MAP, voice)) {
+      const v2Resource =
+        TTS_V3_RESOURCE_2.has(resourceId) || !/1\.0/i.test(resourceId);
+      if (TTS_V3_RESOURCE_2.has(resourceId)) {
+        const fallback = defaultVoice || TTS_DEFAULT_VOICE;
+        if (isVolcV1Voice(fallback)) {
+          throw ttsConfigError(
+            '默认音色是 1.0 音色，与 seed-tts-2.0 资源不匹配；请配置 2.0 音色（例如 zh_female_xiaohe_uranus_bigtts）'
+          );
+        }
+        voice = fallback;
+      } else if (v2Resource) {
+        // 未知 resource：不把 1.0 别名映射成 mars 音色，回退到默认/小何 2.0。
+        voice = defaultVoice || TTS_DEFAULT_VOICE;
+      } else {
+        voice = TTS_OPENAI_VOICE_MAP[voice];
+      }
+    }
+    if (!voice) voice = TTS_DEFAULT_VOICE;
+  } else if (provider === 'azure') {
+    apiVersion = ttsAzureApiVersion(config);
+  }
+
+  if (!voice && provider !== 'openai') {
+    throw new HttpError(400, 'voice 不能为空：请在请求中指定 voice 或为资源配置默认音色');
+  }
+
+  const model = String(ai.model || '').trim() ||
+    (typeof body?.model === 'string' ? body.model.trim() : '');
+  if ((provider === 'azure' || provider === 'minimax') && !model) {
+    throw new HttpError(
+      400,
+      provider === 'azure'
+        ? 'model 不能为空（Azure deployment 名称）'
+        : 'model 不能为空（MiniMax 需要模型名）'
+    );
+  }
+
+  const effectiveFormat = provider === 'openai' ? format : format || TTS_DEFAULT_FORMAT;
+  return {
+    provider,
+    text: rawInput,
+    characters,
+    voice,
+    format: effectiveFormat || '',
+    contentType: effectiveFormat ? TTS_FORMAT_CONTENT_TYPES[effectiveFormat] || 'audio/mpeg' : '',
+    sampleRate:
+      provider === 'volcengine-v1' || provider === 'volcengine-v3' || provider === 'minimax'
+        ? ttsResourceSampleRate(config)
+        : TTS_DEFAULT_SAMPLE_RATE,
+    resourceId,
+    authMode,
+    protocol,
+    cluster,
+    apiVersion,
+    speed,
+    model,
+  };
+}
+
+/** 严格 base64 解码；非法输入直接 502，避免静默截断音频。 */
+function decodeTtsBase64(value, label = 'TTS 上游') {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
+    throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  const noPadding = text.replace(/=+$/, '');
+  if (noPadding.length % 4 === 1) {
+    throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  const buffer = Buffer.from(noPadding, 'base64');
+  if (buffer.toString('base64').replace(/=+$/, '') !== noPadding) {
+    throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return buffer;
+}
+
+function auditTtsAudioSize(label, audio, maxAudioBytes = TTS_MAX_AUDIO_BYTES) {
+  if (!audio || audio.length === 0) {
+    throw new AiUpstreamError(`${label} 未返回音频数据`, { status: 502, retryable: true });
+  }
+  if (audio.length > maxAudioBytes) {
+    throw new AiUpstreamError(
+      `${label} 音频超过 ${Math.round(maxAudioBytes / (1024 * 1024))} MB 限制`,
+      { status: 502, retryable: true }
+    );
+  }
+  return audio;
+}
+
+function volcTtsCodeError(code, message) {
+  if (code === 40402003) {
+    return new AiUpstreamError('火山 TTS 文本超出上游限制，请分段后再试', {
+      status: 400,
+      retryable: false,
+    });
+  }
+  if (code === 45000000) {
+    if (/quota|concurrency|rate.?limit|qps|并发|限流|频率/i.test(message)) {
+      return new AiUpstreamError('火山 TTS 上游配额或并发受限，请稍后重试', {
+        status: 429,
+        retryable: true,
+      });
+    }
+    return new AiUpstreamError('火山 TTS 上游拒绝请求（可能为音色权限或 Resource ID 不匹配）', {
+      status: 502,
+      retryable: true,
+    });
+  }
+  if (code >= 50000000) {
+    return new AiUpstreamError(`火山 TTS 上游返回错误（code ${code}）`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return null;
+}
+
+/**
+ * 逐行解析火山 NDJSON 并完整缓冲音频。任何非法行、错误码、超限、缺结束标记
+ * 或空音频都抛错，调用方不得返回部分音频。
+ */
+export async function collectVolcTtsAudio(response, {
+  signal,
+  timeoutMs = NONCHAT_TIMEOUTS.tts,
+  maxAudioBytes = TTS_MAX_AUDIO_BYTES,
+  maxRawBytes = TTS_MAX_RESPONSE_BYTES,
+  maxLineBytes = TTS_MAX_LINE_BYTES,
+} = {}) {
+  if (!response?.body) {
+    throw new AiUpstreamError('火山 TTS 未返回响应内容', { status: 502, retryable: true });
+  }
+  const reader = typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+  const iterator = reader ? null : response.body[Symbol.asyncIterator]?.();
+  if (!reader && !iterator) {
+    throw new AiUpstreamError('火山 TTS 未返回可读响应内容', { status: 502, retryable: true });
+  }
+  const timeoutLimit = Number(timeoutMs) > 0 ? Number(timeoutMs) : 0;
+  let timer = null;
+  let timedOut = false;
+  const timeoutError = () =>
+    new AiUpstreamError('火山 TTS 上游响应超时', {
+      status: 504,
+      retryable: true,
+    });
+  const timeoutPromise = timeoutLimit
+    ? new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          // 响应体读取超时后主动取消底层流，避免连接和上游请求悬挂。
+          if (reader) reader.cancel().catch(() => {});
+          else iterator.return?.().catch?.(() => {});
+          reject(timeoutError());
+        }, timeoutLimit);
+        // 超时计时器必须保持引用：响应体停滞时没有其他活动句柄，unref 会让
+        // 进程提前退出而不是返回 504。
+      })
+    : null;
+  let pending = Buffer.alloc(0);
+  let rawBytes = 0;
+  let audioBytes = 0;
+  let sawEnd = false;
+  const audioChunks = [];
+
+  const handleLine = (line) => {
+    const text = line.toString('utf8').trim();
+    if (!text) return;
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new AiUpstreamError('火山 TTS 返回了无法解析的响应', {
+        status: 502,
+        retryable: true,
+      });
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new AiUpstreamError('火山 TTS 返回了无法解析的响应', {
+        status: 502,
+        retryable: true,
+      });
+    }
+    const code = Number(payload.code);
+    if (code === VOLC_TTS_SUCCESS_CODE) sawEnd = true;
+    else if (Number.isFinite(code) && code !== 0) {
+      const error = volcTtsCodeError(code, String(payload.message || ''));
+      if (error) throw error;
+    }
+    if (typeof payload.data === 'string' && payload.data.length > 0) {
+      const chunk = decodeTtsBase64(payload.data, '火山 TTS');
+      audioBytes += chunk.length;
+      if (audioBytes > maxAudioBytes) {
+        throw new AiUpstreamError(
+          `火山 TTS 音频超过 ${Math.round(maxAudioBytes / (1024 * 1024))} MB 限制`,
+          { status: 502, retryable: true }
+        );
+      }
+      audioChunks.push(chunk);
+    }
+  };
+
+  try {
+    while (true) {
+      if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+      const next = reader ? reader.read() : iterator.next();
+      const step = timeoutPromise ? await Promise.race([next, timeoutPromise]) : await next;
+      // reader.cancel() 可能让挂起的 read 先以 done=true 落地；超时标记优先。
+      if (timedOut) throw timeoutError();
+      if (step.done) break;
+      const chunk = step.value;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      rawBytes += buffer.length;
+      if (rawBytes > maxRawBytes) {
+        throw new AiUpstreamError(
+          `火山 TTS 响应超过 ${Math.round(maxRawBytes / (1024 * 1024))} MB 限制`,
+          { status: 502, retryable: true }
+        );
+      }
+      pending = pending.length ? Buffer.concat([pending, buffer]) : buffer;
+      let newline = pending.indexOf(0x0a);
+      while (newline >= 0) {
+        const line = pending.subarray(0, newline);
+        pending = pending.subarray(newline + 1);
+        if (line.length > maxLineBytes) {
+          throw new AiUpstreamError('火山 TTS 单行响应超过限制', {
+            status: 502,
+            retryable: true,
+          });
+        }
+        // 兼容 \r\n。
+        handleLine(line.length && line[line.length - 1] === 0x0d ? line.subarray(0, -1) : line);
+        newline = pending.indexOf(0x0a);
+      }
+      if (pending.length > maxLineBytes) {
+        throw new AiUpstreamError('火山 TTS 单行响应超过限制', {
+          status: 502,
+          retryable: true,
+        });
+      }
+    }
+    if (pending.length) {
+      handleLine(
+        pending.length && pending[pending.length - 1] === 0x0d
+          ? pending.subarray(0, -1)
+          : pending
+      );
+    }
+  } catch (err) {
+    if (timedOut && !(err instanceof AiUpstreamError)) throw timeoutError();
+    if (err instanceof HttpError || err instanceof AiUpstreamError) throw err;
+    if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+    throw new AiUpstreamError('火山 TTS 响应读取失败', { status: 502, retryable: true });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (reader) {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* reader 已被取消或释放 */
+      }
+    }
+  }
+
+  if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+  if (!sawEnd) {
+    throw new AiUpstreamError('火山 TTS 未返回结束标记', { status: 502, retryable: true });
+  }
+  if (audioBytes === 0) {
+    throw new AiUpstreamError('火山 TTS 未返回音频数据', { status: 502, retryable: true });
+  }
+  return {
+    audio: Buffer.concat(audioChunks, audioBytes),
+    bytes: audioBytes,
+  };
+}
+
+function ttsContentType(format) {
+  return TTS_FORMAT_CONTENT_TYPES[format] || 'audio/mpeg';
+}
+
+function ttsAuthKey(ai, apiKey, { required = false, label = 'API Key' } = {}) {
+  if (normalizeAiAuthMode(ai?.auth) === 'none') {
+    if (required) throw ttsConfigError(`${label} 不支持 auth=none，请填写 appid|access_token`);
+    return '';
+  }
+  const key = String(apiKey || '').trim();
+  if (!key) throw ttsConfigError(`缺少 ${label}`);
+  if (key.length > 4096 || TTS_CONTROL_RE.test(key)) {
+    throw ttsConfigError(`${label} 含非法字符`);
+  }
+  return key;
+}
+
+function splitTtsCompositeKey(key, label) {
+  const parts = String(key || '').split('|');
+  if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+    throw ttsConfigError(`${label} 必须为 appid|access_token 两段`);
+  }
+  const appid = parts[0].trim();
+  const token = parts[1].trim();
+  if (
+    !/^[A-Za-z0-9._-]{1,128}$/.test(appid) ||
+    token.length > 2048 ||
+    !/^[^\s|]+$/.test(token)
+  ) {
+    throw ttsConfigError(`${label} 格式不正确，必须为 appid|access_token`);
+  }
+  return { appid, token };
+}
+
+const TTS_V1_FORMAT_MAP = {
+  mp3: 'mp3',
+  opus: 'ogg_opus',
+  aac: 'mp3',
+  flac: 'mp3',
+  wav: 'wav',
+  pcm: 'pcm',
+};
+
+/**
+ * 按 provider 构造上游请求。OpenAI 入站字段只对 openai/azure 透传；
+ * 适配型 provider 只发送各自协议字段，避免 model/voice 等字段泄漏。
+ */
+export function buildTtsUpstreamRequest({ ai, body, resolved, apiKey }) {
+  const request = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  switch (resolved.provider) {
+    case 'openai': {
+      const out = { ...request, model: resolved.model || request.model };
+      if (resolved.voice) out.voice = resolved.voice;
+      return {
+        body: JSON.stringify(out),
+        contentType: 'application/json',
+        headers: null,
+        authorization: true,
+      };
+    }
+    case 'azure': {
+      const { model: _deployment, ...rest } = request;
+      if (resolved.voice) rest.voice = resolved.voice;
+      rest.response_format = resolved.format;
+      const key = ttsAuthKey(ai, apiKey, { label: 'API Key' });
+      const endpointPath =
+        `/openai/deployments/${encodeURIComponent(resolved.model)}/audio/speech` +
+        `?api-version=${encodeURIComponent(resolved.apiVersion)}`;
+      return {
+        body: JSON.stringify(rest),
+        contentType: 'application/json',
+        headers: key ? { 'api-key': key } : null,
+        authorization: false,
+        endpointPath,
+      };
+    }
+    case 'volcengine-v1': {
+      const key = ttsAuthKey(ai, apiKey, {
+        required: true,
+        label: '火山 v1 Key',
+      });
+      const { appid, token } = splitTtsCompositeKey(key, '火山 v1 Key');
+      const encoding = TTS_V1_FORMAT_MAP[resolved.format] || 'mp3';
+      const audio = {
+        voice_type: resolved.voice,
+        encoding,
+        rate: resolved.sampleRate,
+      };
+      if (resolved.speed !== undefined) audio.speed_ratio = resolved.speed;
+      return {
+        body: JSON.stringify({
+          app: { appid, token, cluster: resolved.cluster },
+          user: { uid: 'subdeck' },
+          audio,
+          request: {
+            reqid: randomUUID(),
+            text: resolved.text,
+            operation: 'query',
+          },
+        }),
+        contentType: 'application/json',
+        headers: { authorization: `Bearer;${token}` },
+        authorization: false,
+        authFailureHint: '上游鉴权失败，请检查资源 Key 与 cluster',
+        badGatewayStatuses: [401, 403, 404, 405, 415],
+      };
+    }
+    case 'volcengine-v3': {
+      const key = ttsAuthKey(ai, apiKey, {
+        required: true,
+        label: '火山 v3 Key',
+      });
+      const headers = {
+        'x-api-resource-id': resolved.resourceId,
+        'x-api-request-id': randomUUID(),
+      };
+      if (resolved.authMode === 'legacy') {
+        const { appid, token } = splitTtsCompositeKey(key, '火山 v3 legacy Key');
+        headers['x-api-app-id'] = appid;
+        headers['x-api-access-key'] = token;
+      } else {
+        headers['x-api-key'] = key.includes('|')
+          ? splitTtsCompositeKey(key, '火山 v3 Key').token
+          : key;
+      }
+      const format = resolved.format === 'opus' ? 'ogg_opus' : resolved.format;
+      const audioParams = {
+        format,
+        sample_rate: resolved.sampleRate,
+      };
+      if (resolved.speed !== undefined) {
+        audioParams.speech_rate = Math.min(
+          100,
+          Math.max(-50, Math.round((resolved.speed - 1) * 100))
+        );
+      }
+      return {
+        body: JSON.stringify({
+          user: { uid: 'subdeck' },
+          req_params: {
+            text: resolved.text,
+            speaker: resolved.voice,
+            audio_params: audioParams,
+          },
+        }),
+        contentType: 'application/json',
+        headers,
+        authorization: false,
+        authFailureHint: '上游鉴权失败，请检查资源 Key、authMode 与 Resource ID',
+        badGatewayStatuses: [401, 403, 404, 405, 415],
+      };
+    }
+    case 'minimax': {
+      const key = ttsAuthKey(ai, apiKey, { label: 'MiniMax API Key' });
+      return {
+        body: JSON.stringify({
+          model: resolved.model,
+          text: resolved.text,
+          stream: false,
+          voice_setting: {
+            voice_id: resolved.voice,
+            speed: resolved.speed === undefined ? 1 : resolved.speed,
+            vol: 1,
+            pitch: 0,
+          },
+          audio_setting: {
+            format: resolved.format,
+            sample_rate: resolved.sampleRate,
+            channel: 1,
+          },
+        }),
+        contentType: 'application/json',
+        headers: null,
+        authorization: Boolean(key),
+        authFailureHint: '上游鉴权失败，请检查 MiniMax API Key',
+        badGatewayStatuses: [401, 403, 404, 405, 415],
+      };
+    }
+    default:
+      throw ttsConfigError(`未知的上游供应商「${String(resolved.provider).slice(0, 32)}」`);
+  }
+}
+
+async function readTtsJson(response, label, timeoutMs) {
+  const text = await readResponseText(response, TTS_MAX_RESPONSE_BYTES, { timeoutMs });
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new AiUpstreamError(`${label} 返回了无法解析的响应`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new AiUpstreamError(`${label} 返回了无法解析的响应`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return payload;
+}
+
+function ttsBusinessStatus(message) {
+  const text = String(message || '');
+  if (/余额|balance|欠费|arrear/i.test(text)) return 502;
+  if (/quota|concurren|rate.?limit|qps|并发|限流|频率|配额/i.test(text)) return 429;
+  if (
+    /auth|unauthor|forbidden|permission|鉴权|权限|api.?key|access.?token|invalid.*token|token.*invalid/i.test(
+      text
+    )
+  ) {
+    return 502;
+  }
+  if (
+    /text|文本|length|长度|too long|voice|音色|speaker|param|参数|format|格式|invalid|不合法|不支持/i.test(
+      text
+    )
+  ) {
+    return 400;
+  }
+  return 502;
+}
+
+function ttsBusinessError(label, code, message) {
+  const status = ttsBusinessStatus(message);
+  return new AiUpstreamError(`${label} 上游返回错误（code ${String(code).slice(0, 32)}）`, {
+    status,
+    retryable: status === 429 || status >= 500,
+  });
+}
+
+function decodeTtsHexAudio(value, label) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+    throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return Buffer.from(text, 'hex');
+}
+
+function ttsRedirectLocation(value, label) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^https?:\/\//i.test(text) || text.length > 4096 || TTS_CONTROL_RE.test(text)) {
+    throw new AiUpstreamError(`${label} 返回了非法的音频地址`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new AiUpstreamError(`${label} 返回了非法的音频地址`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new AiUpstreamError(`${label} 返回了非法的音频地址`, {
+      status: 502,
+      retryable: true,
+    });
+  }
+  return url.href;
+}
+
+/** 解析适配型 provider 的响应并完整缓冲音频；失败不返回半截音频。 */
+export async function collectTtsProviderResponse({
+  provider,
+  response,
+  resolved,
+  signal,
+  timeoutMs = NONCHAT_TIMEOUTS.tts,
+}) {
+  if (provider === 'volcengine-v3') {
+    const collected = await collectVolcTtsAudio(response, { signal, timeoutMs });
+    return {
+      kind: 'audio',
+      ...collected,
+      contentType: ttsContentType(
+        resolved.format === 'opus' ? 'ogg_opus' : resolved.format
+      ),
+      characters: resolved.characters,
+    };
+  }
+  if (provider === 'volcengine-v1') {
+    const payload = await readTtsJson(response, '火山 v1 TTS', timeoutMs);
+    const code = Number(payload.code);
+    if (code !== VOLC_V1_SUCCESS_CODE) {
+      throw ttsBusinessError('火山 v1 TTS', code, payload.message);
+    }
+    const audio = auditTtsAudioSize(
+      '火山 v1 TTS',
+      decodeTtsBase64(payload.data, '火山 v1 TTS')
+    );
+    return {
+      kind: 'audio',
+      audio,
+      bytes: audio.length,
+      contentType: ttsContentType(TTS_V1_FORMAT_MAP[resolved.format] || 'mp3'),
+      characters: resolved.characters,
+    };
+  }
+  if (provider === 'minimax') {
+    const payload = await readTtsJson(response, 'MiniMax TTS', timeoutMs);
+    const baseResp = payload.base_resp;
+    if (
+      baseResp &&
+      typeof baseResp === 'object' &&
+      Number(baseResp.status_code) !== 0
+    ) {
+      throw ttsBusinessError(
+        'MiniMax TTS',
+        baseResp.status_code,
+        baseResp.status_msg
+      );
+    }
+    const audioValue = payload.data?.audio;
+    if (typeof audioValue !== 'string' || !audioValue.trim()) {
+      throw new AiUpstreamError('MiniMax TTS 未返回音频数据', {
+        status: 502,
+        retryable: true,
+      });
+    }
+    const usage = Number(payload.extra_info?.usage_characters);
+    const characters = Number.isInteger(usage) && usage > 0
+      ? usage
+      : resolved.characters;
+    if (/^https?:\/\//i.test(audioValue.trim())) {
+      return {
+        kind: 'redirect',
+        location: ttsRedirectLocation(audioValue, 'MiniMax TTS'),
+        characters,
+      };
+    }
+    const audio = auditTtsAudioSize(
+      'MiniMax TTS',
+      decodeTtsHexAudio(audioValue, 'MiniMax TTS')
+    );
+    return {
+      kind: 'audio',
+      audio,
+      bytes: audio.length,
+      contentType: ttsContentType(resolved.format),
+      characters,
+    };
+  }
+  throw ttsConfigError(`provider「${provider}」没有二进制响应适配器`);
 }
 
 export async function handleAudioSpeechRequest({
@@ -3704,23 +4732,90 @@ export async function handleAudioSpeechRequest({
   onUpstream,
   onUsage,
 }) {
-  const { response, resource } = await requestNonChatWithFailover(aggregate, {
+  const endpointTypes = NONCHAT_ENTRIES.tts.endpointTypes;
+  const { response, resource, result } = await requestNonChatWithFailover(aggregate, {
     model: body?.model,
     modelTypes: NONCHAT_ENTRIES.tts.modelTypes,
-    endpointType: NONCHAT_ENTRIES.tts.endpointType,
+    endpointTypes,
     entryLabel: NONCHAT_ENTRIES.tts.label,
     body,
     contentType: 'application/json',
     timeoutMs: NONCHAT_TIMEOUTS.tts,
+    maxResponseBytes: TTS_MAX_RESPONSE_BYTES,
     signal,
     clientHeaders,
     onUpstream,
     validateResource: (candidate) => {
-      const error = strictVoiceError(candidate, body);
-      if (error) throw error;
+      const provider = resolveTtsProvider(candidate.ai);
+      if (provider === 'openai') {
+        // 旧 OpenAI TTS 的严格音色白名单行为不变。
+        const error = strictVoiceError(candidate, body);
+        if (error) throw error;
+      }
+      // 所有 provider 的入参校验先于上游请求：400/502 且 0 次上游调用。
+      resolveTtsRequest(candidate, body);
+    },
+    prepareUpstreamRequest: ({ resource: candidate, apiKey, ai }) => {
+      const provider = resolveTtsProvider(ai);
+      if (provider === 'openai') {
+        const resolved = resolveTtsRequest(candidate, body);
+        const requested = typeof body?.voice === 'string' && Boolean(body.voice.trim());
+        // 旧资源未配置 defaultVoice 时保持 1.33.1 的原文透传路径。
+        if (!resolved.voice || requested) return null;
+        return buildTtsUpstreamRequest({ ai, body, resolved, apiKey });
+      }
+      const resolved = resolveTtsRequest(candidate, body);
+      return buildTtsUpstreamRequest({ ai, body, resolved, apiKey });
+    },
+    processUpstreamResponse: ({
+      response: upstream,
+      resource: candidate,
+      signal: abortSignal,
+      timeoutMs: bodyTimeoutMs,
+    }) => {
+      const provider = resolveTtsProvider(candidate.ai);
+      // openai/azure 保持旧 audio-speech 的二进制/JSON 分流。
+      if (provider === 'openai' || provider === 'azure') return undefined;
+      const resolved = resolveTtsRequest(candidate, body);
+      return collectTtsProviderResponse({
+        provider,
+        response: upstream,
+        resolved,
+        signal: abortSignal,
+        timeoutMs: bodyTimeoutMs,
+      });
     },
   });
 
+  if (result?.kind === 'audio' || result?.kind === 'redirect') {
+    // 只有完整音频成功产出（或 MiniMax 返回音频 URL）后才计费。
+    reportNonChatUsage({
+      onUsage,
+      requestType: 'audio_speech',
+      resource,
+      model: body?.model,
+      units: { characters: result.characters },
+      costUnknown: nonChatCostUnknown(resource, 'characters', result.characters),
+    });
+    if (result.kind === 'redirect') {
+      res.writeHead(302, {
+        location: result.location,
+        'content-length': '0',
+        'cache-control': 'no-store',
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': result.contentType || 'audio/mpeg',
+      'content-length': String(result.bytes),
+      'cache-control': 'no-store',
+    });
+    res.end(result.audio);
+    return;
+  }
+
+  // openai/azure：与 1.33.1 一致，在开始流式输出前按输入码点计费。
   const characters = countUnicodeCodePoints(body?.input);
   reportNonChatUsage({
     onUsage,
@@ -3731,6 +4826,7 @@ export async function handleAudioSpeechRequest({
     costUnknown: nonChatCostUnknown(resource, 'characters', characters),
   });
 
+  const provider = resolveTtsProvider(resource.ai);
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('application/json')) {
     // 上游 200 但返回 JSON（多为错误体）时按 JSON 透传，不当音频处理。
@@ -3738,9 +4834,13 @@ export async function handleAudioSpeechRequest({
     sendJsonText(res, response.status, text, upstreamJsonContentType(response));
     return;
   }
+  const fallbackContentType =
+    provider === 'azure'
+      ? ttsContentType(resolveTtsRequest(resource, body).format)
+      : 'audio/mpeg';
   await streamUpstreamBinary(response, res, {
     maxBytes: MAX_UPSTREAM_BYTES,
-    fallbackContentType: 'audio/mpeg',
+    fallbackContentType,
   });
 }
 
@@ -4833,6 +5933,51 @@ export function buildSilentWav(seconds = 0.5, sampleRate = 8000) {
 
 const TEST_MULTIPART_BOUNDARY = '----subdeck-connection-test';
 
+/** 连接测试读取少量音频字节即取消，避免把整段音频读进内存。 */
+async function readAudioProbeBytes(response, timeoutMs) {
+  if (!response?.body) {
+    throw new AiUpstreamError('TTS 上游未返回音频数据', { status: 502, retryable: false });
+  }
+  const reader = response.body.getReader();
+  const deadline = Number(timeoutMs) > 0 ? Date.now() + Number(timeoutMs) : 0;
+  let timer = null;
+  let total = 0;
+  const timeoutError = () =>
+    new AiUpstreamError('TTS 上游响应超时', { status: 504, retryable: true });
+  try {
+    while (total < 64 * 1024) {
+      let step;
+      if (deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw timeoutError();
+        step = await new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(timeoutError()), remaining);
+          if (typeof timer.unref === 'function') timer.unref();
+          reader.read().then(resolve, reject);
+        });
+        clearTimeout(timer);
+        timer = null;
+      } else {
+        step = await reader.read();
+      }
+      if (step.done) break;
+      total += Buffer.from(step.value).length;
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+    await reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      /* 已取消或释放 */
+    }
+  }
+  if (!total) {
+    throw new AiUpstreamError('TTS 上游未返回音频数据', { status: 502, retryable: false });
+  }
+  return total;
+}
+
 function buildTranscriptionProbe(model) {
   const safeModel = String(model || '').replace(/[\r\n]/g, '');
   const wav = buildSilentWav(0.5);
@@ -4858,20 +6003,6 @@ function typedProbe(semantic, model, typeConfig) {
         body: JSON.stringify({ model, query: 'ping', documents: ['ping', 'pong'] }),
         contentType: 'application/json',
       };
-    case 'audio-speech': {
-      const voices = Array.isArray(typeConfig?.voices)
-        ? typeConfig.voices.filter((item) => typeof item === 'string' && item)
-        : [];
-      return {
-        body: JSON.stringify({
-          model,
-          input: '你好',
-          voice: voices[0] || 'alloy',
-          response_format: 'mp3',
-        }),
-        contentType: 'application/json',
-      };
-    }
     case 'image-generation':
       return {
         body: JSON.stringify({ model, prompt: 'ping', n: 1, size: '256x256' }),
@@ -5013,6 +6144,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
       let response;
       let contentType;
       let text = '';
+      let audioBytes = 0;
       if (chatSemantic) {
         response = await fetchAiUpstream({
           ai: config,
@@ -5030,36 +6162,106 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
         text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
         validateTestResponse(semantic, contentType, text);
       } else {
-        const probe = typedProbe(semantic, config.model, config.typeConfig);
-        if (!probe) {
-          throw new HttpError(400, `端点「${label}」暂不支持类型化连接测试`);
-        }
         const timeoutMs = NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS;
-        response = await fetchAiUpstreamRaw({
-          ai: config,
-          apiKey: key,
-          body: probe.body,
-          contentType: probe.contentType,
-          signal,
-          timeoutMs,
-          endpointPath: endpoint.path,
-          method: endpoint.method || 'POST',
-          accept: semantic === 'audio-speech' ? '*/*' : 'application/json',
-        });
-        contentType = String(response.headers.get('content-type') || '').toLowerCase();
-        if (semantic === 'audio-speech' && !contentType.includes('application/json')) {
-          // 二进制音频探测：拿到 2xx 响应头即视为连通；立即取消，避免把音频读进内存。
-          await response.body?.cancel().catch(() => {});
+        let responseStatus = 0;
+        let audioUrl = false;
+        if (semantic === 'audio-speech') {
+          const typeConfig = config.typeConfig || {};
+          const voices = Array.isArray(typeConfig.voices)
+            ? typeConfig.voices.filter((item) => typeof item === 'string' && item)
+            : [];
+          const provider = resolveTtsProvider(config);
+          const probeBody = { model: config.model, input: '你好', response_format: 'mp3' };
+          if (provider === 'openai') {
+            probeBody.voice = typeConfig.defaultVoice || voices[0] || 'alloy';
+          }
+          const resolved = resolveTtsRequest({ ai: config }, probeBody);
+          const prepared = buildTtsUpstreamRequest({
+            ai: config,
+            body: probeBody,
+            resolved,
+            apiKey: key,
+          });
+          response = await fetchAiUpstreamRaw({
+            ai: config,
+            apiKey: key,
+            body: prepared.body,
+            contentType: prepared.contentType,
+            signal,
+            timeoutMs,
+            endpointPath: prepared.endpointPath || endpoint.path,
+            method: endpoint.method || 'POST',
+            accept: '*/*',
+            headers: prepared.headers || null,
+            authorization: prepared.authorization !== false,
+            authFailureHint: prepared.authFailureHint || '',
+            badGatewayStatuses: prepared.badGatewayStatuses || null,
+          });
+          responseStatus = response.status;
+          contentType = String(response.headers.get('content-type') || '').toLowerCase();
+          if (provider === 'openai' || provider === 'azure') {
+            if (contentType.includes('application/json')) {
+              text = await readResponseText(response, undefined, { timeoutMs });
+              validateTypedProbe(semantic, text);
+            } else {
+              audioBytes = await readAudioProbeBytes(response, timeoutMs);
+            }
+          } else {
+            const collected = await collectTtsProviderResponse({
+              provider,
+              response,
+              resolved,
+              signal,
+              timeoutMs,
+            });
+            if (collected.kind === 'redirect') {
+              audioUrl = true;
+              responseStatus = 302;
+            } else {
+              audioBytes = collected.bytes;
+            }
+          }
         } else {
+          const probe = typedProbe(semantic, config.model, config.typeConfig);
+          if (!probe) {
+            throw new HttpError(400, `端点「${label}」暂不支持类型化连接测试`);
+          }
+          response = await fetchAiUpstreamRaw({
+            ai: config,
+            apiKey: key,
+            body: probe.body,
+            contentType: probe.contentType,
+            signal,
+            timeoutMs,
+            endpointPath: endpoint.path,
+            method: endpoint.method || 'POST',
+            accept: 'application/json',
+            headers: probe.headers || null,
+            authorization: probe.authorization !== false,
+            authFailureHint: probe.authFailureHint || '',
+            badGatewayStatuses: probe.badGatewayStatuses || null,
+          });
+          responseStatus = response.status;
+          contentType = String(response.headers.get('content-type') || '').toLowerCase();
           text = await readResponseText(response, undefined, { timeoutMs });
           validateTypedProbe(semantic, text);
         }
+        results.push({
+          type: endpoint.type,
+          ok: true,
+          latencyMs: Date.now() - started,
+          status: responseStatus || response.status,
+          ...(audioBytes > 0 ? { audioBytes } : {}),
+          ...(audioUrl ? { audioUrl: true } : {}),
+        });
+        continue;
       }
       results.push({
         type: endpoint.type,
         ok: true,
         latencyMs: Date.now() - started,
         status: response.status,
+        ...(audioBytes > 0 ? { audioBytes } : {}),
       });
     } catch (err) {
       if (err instanceof HttpError) throw err;

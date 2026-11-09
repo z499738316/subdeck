@@ -1,6 +1,6 @@
-# AI 模型类型与全类型网关（1.33.0）
+# AI 模型类型与全类型网关（1.34.0）
 
-本文档描述 Sub-Deck 1.33.0 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、语音二进制 / multipart 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
+本文档描述 Sub-Deck 1.34.0 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
 
 适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。旧对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、旧计费、旧预算和旧公开链接不变。
 
@@ -79,7 +79,12 @@
 ### 3.2 ASR 与 TTS
 
 - ASR：只接受 `multipart/form-data`（否则 415）；请求体上限 25MB，超限 413；两种情况都不触达上游。原始字节、boundary 与字段值原样转发。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
-- TTS：请求 JSON 原样转发；响应二进制按字节透传，保留 `content-type` 与 `content-length`；上游 4xx JSON 按错误处理，不当音频。`strictVoices=true` 时列表外音色返回 400 且不触达上游。
+- TTS：端点类型固定 `audio-speech`，由 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。`openai` 保持旧行为：请求 JSON 原样转发、响应二进制按字节透传并保留 `content-type` 与 `content-length`。适配型 provider 由网关完成路径、鉴权、字段和响应归一化；完整音频产出后才返回，不返回半截音频、不落盘、不转码。
+- TTS provider 摘要：Azure 用 `api-key` 与 deployment URL；火山 v1 用 `appid|access_token` 与 `/api/v1/tts`；火山 v3 用 `X-Api-Key` 或 `AppID+AccessKey`、`X-Api-Resource-Id` 与 NDJSON 结束码 `20000000`；MiniMax 用 `voice_setting` / `audio_setting`，响应 hex 音频解码，http(s) URL 返回 `302`（唯一非二进制例外）。
+- TTS 限额：输入 ≤300 个 Unicode 码点（400）、超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。未知 provider 或 provider 专属字段非法时显式 4xx，不静默降级。
+- TTS 计费：按输入 Unicode 码点计入 `characters`；MiniMax 优先 `extra_info.usage_characters`。仅在完整音频成功后计费，失败请求不计费。
+- TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
+- 旧 `volc-tts` 端点类型只做读取兼容：归一为 `audio-speech` + `provider=volcengine-v3`；无 `provider` 或 `provider=openai` 的旧 TTS 资源行为不变。`strictVoices=true` 时列表外音色返回 400 且不触达上游（仅 OpenAI 兼容字段）。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
 
 ## 4. 按单位计量与计费

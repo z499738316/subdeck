@@ -34,7 +34,7 @@ test('前端类型常量：8 类模型、13 项能力、7 个场景与端点映�
     assert.match(appJs, new RegExp(`\\n  ${key}: \\{`), `缺少 AI_MODEL_TYPE_UI.${key}`);
   }
   assert.equal((appJs.match(/modelPlaceholder:/g) || []).length, 8);
-  // 11 个端点协议 + 8 个模型类型都各自带地址占位。
+  // 11 个端点协议 + 8 个模型类型都各自带地址占位（TTS 不再新增端点类型）。
   assert.equal((appJs.match(/basePlaceholder:/g) || []).length, 19);
   assert.equal((appJs.match(/allowedCapabilities:/g) || []).length, 8);
   for (const key of [
@@ -97,7 +97,7 @@ test('新建 AI 弹窗：类型选择、非对话锁定端点与 Bearer 提示',
   expectIncludes(appJs, 'thinkingPolicy');
   expectIncludes(appJs, 'modelType: selectedAiModelType');
   expectIncludes(appJs, 'capabilities: []');
-  expectIncludes(appJs, 'typeConfig: {}');
+  expectIncludes(appJs, 'typeConfig: ttsConfig');
   expectIncludes(appJs, 'limits: {}');
 });
 
@@ -121,10 +121,7 @@ test('编辑器：模型类型与能力面板、类型配置、摘要与通用�
     'ai-type-dimensions',
     'ai-type-max-input-tokens',
     'ai-type-max-documents',
-    'ai-type-voices',
     'ai-type-formats',
-    'ai-type-sample-rates',
-    'ai-type-strict-voices',
     'ai-type-languages',
     'ai-type-diarization',
     'ai-type-timestamps',
@@ -134,6 +131,10 @@ test('编辑器：模型类型与能力面板、类型配置、摘要与通用�
     'ai-type-categories',
   ]) {
     expectIncludes(appJs, `id: '${id}'`, id);
+  }
+  // TTS 的旧 OpenAI 兼容字段仍在，只是仅在 provider=openai 时显示。
+  for (const id of ['ai-type-voices', 'ai-type-sample-rates', 'ai-type-strict-voices']) {
+    expectIncludes(appJs, `id="${id}"`, id);
   }
   expectIncludes(appJs, '切换模型类型');
   expectIncludes(appJs, '不兼容');

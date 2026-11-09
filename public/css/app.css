@@ -22807,6 +22807,181 @@ small.form-error {
   margin-top: 4px;
 }
 
+/* 语音合成端点协议：OpenAI 兼容 / 火山 V3 二选一。 */
+.ai-endpoint-protocol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ai-endpoint-protocol-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px 36px 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-endpoint-protocol-option strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.ai-endpoint-protocol-option small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ai-endpoint-protocol-option.on {
+  border-color: var(--accent-border-strong);
+  background: var(--accent-soft);
+}
+
+.ai-endpoint-protocol-option:focus-visible {
+  outline: 2px solid var(--accent-border-strong);
+  outline-offset: 2px;
+}
+
+.ai-endpoint-protocol-check {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  color: var(--accent-ink);
+  font-size: 12px;
+}
+
+.ai-tts-protocol-warning {
+  margin-top: 6px;
+  color: var(--warn);
+  font-size: 11.5px;
+}
+
+.ai-tts-voice-id {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-tts-voice-id code {
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.ai-tts-reset-speaker {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* TTS 上游供应商动态表单。 */
+.tts-provider-field {
+  min-width: 0;
+}
+
+.tts-provider-field > select {
+  width: 100%;
+  min-height: 40px;
+}
+
+.tts-provider-hint {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tts-provider-badge {
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ai-tts-provider-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tts-default-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tts-default-voice-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tts-default-voice-row .btn {
+  flex: 0 0 auto;
+}
+
+.tts-voice-id {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tts-voice-id code {
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.tts-warn {
+  overflow-wrap: anywhere;
+  color: var(--warn);
+  font-size: 11.5px;
+}
+
+.tts-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.tts-alias-help .form-note {
+  margin: 6px 0 0;
+}
+
+@media (max-width: 640px) {
+  .tts-advanced-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .tts-default-voice-row {
+    flex-wrap: wrap;
+  }
+
+  .tts-default-voice-row .btn {
+    width: 100%;
+  }
+
+  .tts-provider-field > select {
+    min-height: 48px;
+  }
+}
+
 .agg-ai-scene-box {
   display: flex;
   flex-direction: column;
@@ -22994,6 +23169,20 @@ small.form-error {
 @media (max-width: 640px) {
   .ai-type-config-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ai-endpoint-protocol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ai-endpoint-protocol-option {
+    min-height: 48px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ai-endpoint-protocol-option {
+    min-height: 48px;
   }
 }
 

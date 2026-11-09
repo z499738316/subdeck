@@ -587,8 +587,13 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol, modelTyp
     }
     seen.add(seenKey);
 
+    // 旧单厂商 volc-tts 端点只做读取归一：类型与路径都回到 audio-speech 契约。
+    const legacyVolcEndpoint =
+      String(item.type || '').trim().toLowerCase() === 'volc-tts';
     const pathResult = normalizeAiEndpointPath(
-      item.path ?? info?.defaultPath ?? ''
+      legacyVolcEndpoint
+        ? info?.defaultPath || '/v1/audio/speech'
+        : item.path ?? info?.defaultPath ?? ''
     );
     if (pathResult.error) errors.push(`${label}：${pathResult.error}`);
     const method = String(item.method ?? info?.defaultMethod ?? 'POST')
@@ -608,7 +613,7 @@ function normalizeAiEndpoints(rawEndpoints, existingAi, legacyProtocol, modelTyp
     };
     if (!aiEndpointSemantic(endpoint)) {
       errors.push(
-        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/v1/audio/transcriptions、/v1/images/generations、/v1/videos、/v1/moderations 等标准端点结尾`
+        `端点类型「${type}」无法判断协议；请使用 ${AI_ENDPOINT_TYPES.join(' / ')} 之一，或让端点路径以 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/api/v3/tts/unidirectional、/v1/audio/transcriptions、/v1/images/generations、/v1/videos、/v1/moderations 等标准端点结尾`
       );
     }
     endpoints.push(endpoint);
@@ -638,6 +643,54 @@ const AI_TYPE_CONFIG_SPECS = {
     },
     sampleRates: { kind: 'intList', min: 8000, max: 48000, label: '采样率' },
     strictVoices: { kind: 'bool', label: '严格音色' },
+    // 多 provider TTS 渠道配置；默认值按 provider 单独注入，旧 OpenAI 资源不补写。
+    provider: {
+      kind: 'select',
+      values: ['openai', 'azure', 'volcengine-v1', 'volcengine-v3', 'minimax'],
+      label: '上游供应商',
+    },
+    defaultVoice: { kind: 'text', maxLength: 128, label: '默认音色' },
+    format: {
+      kind: 'select',
+      values: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm', 'ogg_opus'],
+      label: '默认格式',
+    },
+    sampleRate: {
+      kind: 'select',
+      values: [8000, 16000, 22050, 24000, 32000, 44100, 48000],
+      label: '采样率',
+    },
+    authMode: {
+      kind: 'select',
+      values: ['new-console', 'legacy'],
+      label: '鉴权模式',
+    },
+    resourceId: {
+      kind: 'text',
+      maxLength: 64,
+      pattern: /^[A-Za-z0-9._-]+$/,
+      patternMessage: 'Resource ID 只能包含字母、数字、点、下划线、短横线，最长 64 个字符',
+      label: 'Resource ID',
+    },
+    protocol: {
+      kind: 'select',
+      values: ['http-chunked', 'sse'],
+      label: '协议',
+    },
+    cluster: {
+      kind: 'text',
+      maxLength: 64,
+      pattern: /^[A-Za-z0-9._-]+$/,
+      patternMessage: 'Cluster 只能包含字母、数字、点、下划线、短横线，最长 64 个字符',
+      label: 'Cluster',
+    },
+    apiVersion: {
+      kind: 'text',
+      maxLength: 64,
+      pattern: /^[A-Za-z0-9._-]+$/,
+      patternMessage: 'api-version 格式应类似 2024-02-15-preview',
+      label: 'API 版本',
+    },
   },
   asr: {
     languages: { kind: 'stringList', maxItems: 50, maxLength: 64, label: '语言列表' },
@@ -672,7 +725,49 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addError) {
+const TTS_PROVIDER_FORMATS = {
+  openai: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm', 'ogg_opus'],
+  azure: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  'volcengine-v1': ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  'volcengine-v3': ['mp3', 'pcm', 'opus', 'ogg_opus'],
+  minimax: ['mp3', 'pcm', 'flac', 'wav'],
+};
+
+/** 只有明确选择新 provider 时才补默认值，旧 OpenAI TTS 资源保持原样。 */
+const TTS_PROVIDER_DEFAULTS = {
+  openai: {},
+  azure: { format: 'mp3', apiVersion: '2024-02-15-preview' },
+  'volcengine-v1': { format: 'mp3', sampleRate: 24000, cluster: 'volcano_tts' },
+  'volcengine-v3': {
+    format: 'mp3',
+    sampleRate: 24000,
+    defaultVoice: 'zh_female_xiaohe_uranus_bigtts',
+    resourceId: 'seed-tts-2.0',
+    authMode: 'new-console',
+    protocol: 'http-chunked',
+  },
+  minimax: { format: 'mp3', sampleRate: 24000 },
+};
+
+function ttsTypeConfigDefaults(source, legacyVolcTts) {
+  const provider = typeof source.provider === 'string'
+    ? source.provider.trim().toLowerCase()
+    : '';
+  if (!provider) {
+    return legacyVolcTts ? { ...TTS_PROVIDER_DEFAULTS['volcengine-v3'] } : {};
+  }
+  return Object.hasOwn(TTS_PROVIDER_DEFAULTS, provider)
+    ? { ...TTS_PROVIDER_DEFAULTS[provider] }
+    : {};
+}
+
+function normalizeAiTypeConfig(
+  rawTypeConfig,
+  existingAi,
+  modelType,
+  addError,
+  { legacyVolcTts = false } = {}
+) {
   const field = 'ai.typeConfig';
   let source;
   if (rawTypeConfig === undefined) {
@@ -685,16 +780,38 @@ function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addError) {
     addError('类型专属配置必须是 JSON 对象', field);
     return {};
   }
+  let effectiveSource = source;
+  if (modelType === 'tts') {
+    effectiveSource = { ...source };
+    const legacySpeaker =
+      typeof source.speaker === 'string' ? source.speaker.trim() : '';
+    if (legacyVolcTts && !effectiveSource.provider) {
+      // 只存在于未发布工作区的单厂商结构：读入时归一为 provider=volcengine-v3。
+      effectiveSource.provider = 'volcengine-v3';
+    }
+    if (
+      legacyVolcTts &&
+      legacySpeaker &&
+      !effectiveSource.defaultVoice
+    ) {
+      effectiveSource.defaultVoice = legacySpeaker;
+    }
+  }
   const spec = Object.hasOwn(AI_TYPE_CONFIG_SPECS, modelType)
     ? AI_TYPE_CONFIG_SPECS[modelType]
     : {};
+  const defaults = modelType === 'tts'
+    ? ttsTypeConfigDefaults(effectiveSource, legacyVolcTts)
+    : {};
   const out = {};
   for (const [key, rule] of Object.entries(spec)) {
-    const value = source[key];
+    const value = effectiveSource[key];
     const itemField = `${field}.${key}`;
     if (value === undefined || value === null || value === '') {
-      // 布尔开关缺省为关闭；数值/列表留空表示不声明。
+      // 布尔开关缺省为关闭；其余字段只有明确选择 provider 后才补默认值，
+      // 避免改写 1.33.1 的纯 OpenAI TTS 资源。
       if (rule.kind === 'bool') out[key] = false;
+      else if (defaults[key] !== undefined) out[key] = defaults[key];
       continue;
     }
     if (rule.kind === 'bool') {
@@ -703,6 +820,44 @@ function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addError) {
         continue;
       }
       out[key] = value;
+      continue;
+    }
+    if (rule.kind === 'text') {
+      if (typeof value !== 'string') {
+        addError(`${rule.label}必须是字符串`, itemField);
+        continue;
+      }
+      const text = value.trim();
+      if (!text) {
+        if (defaults[key] !== undefined) out[key] = defaults[key];
+        continue;
+      }
+      if (Array.from(text).length > rule.maxLength) {
+        addError(`${rule.label}不能超过 ${rule.maxLength} 个字符`, itemField);
+        continue;
+      }
+      if (/[\u0000-\u001f\u007f]/.test(text)) {
+        addError(`${rule.label}不能包含控制字符`, itemField);
+        continue;
+      }
+      if (rule.pattern && !rule.pattern.test(text)) {
+        addError(rule.patternMessage || `${rule.label}格式不正确`, itemField);
+        continue;
+      }
+      out[key] = text;
+      continue;
+    }
+    if (rule.kind === 'select') {
+      const text = String(value).trim().toLowerCase();
+      const picked = rule.values.find((item) => String(item) === text);
+      if (picked === undefined) {
+        addError(
+          `${rule.label}「${text || '空值'}」不受支持；可选：${rule.values.join(' / ')}`,
+          itemField
+        );
+        continue;
+      }
+      out[key] = picked;
       continue;
     }
     if (rule.kind === 'int') {
@@ -789,6 +944,19 @@ function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addError) {
         addError(`${rule.label}最多 ${rule.maxItems} 项`, itemField);
       }
       out[key] = list;
+    }
+  }
+  if (
+    modelType === 'tts' &&
+    typeof out.provider === 'string' &&
+    typeof out.format === 'string'
+  ) {
+    const allowed = TTS_PROVIDER_FORMATS[out.provider];
+    if (allowed && !allowed.includes(out.format)) {
+      addError(
+        `默认格式「${out.format}」不受当前上游供应商支持；可选：${allowed.join(' / ')}`,
+        `${field}.format`
+      );
     }
   }
   return out;
@@ -942,11 +1110,22 @@ export function normalizeAiModelConfig(
     modelType,
     addTypeError
   );
+  const rawEndpointList = raw.endpoints === undefined
+    ? existingAi?.endpoints
+    : raw.endpoints;
+  const legacyVolcTts =
+    Array.isArray(rawEndpointList) &&
+    rawEndpointList.some(
+      (item) =>
+        String(item?.type || '').toLowerCase() === 'volc-tts' ||
+        /\/api\/v3\/tts\/unidirectional\/?$/i.test(String(item?.path || ''))
+    );
   const typeConfig = normalizeAiTypeConfig(
     raw.typeConfig,
     existingAi,
     modelType,
-    addTypeError
+    addTypeError,
+    { legacyVolcTts }
   );
   const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
 

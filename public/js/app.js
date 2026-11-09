@@ -304,8 +304,8 @@ const AI_ENDPOINT_UI = {
     short: 'TTS',
     defaultPath: '/v1/audio/speech',
     defaultMethod: 'POST',
-    basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
-    baseHint: '语音合成走 /v1/audio/speech；只配置 1 个端点，上游返回音频二进制。',
+    basePlaceholder: 'https://api.openai.com',
+    baseHint: '客户端入口固定 /v1/audio/speech；上游供应商、鉴权与路径由 TTS 专属配置决定。',
   },
   'audio-transcription': {
     label: '语音识别',
@@ -349,6 +349,498 @@ const AI_ENDPOINT_TYPE_NAMES = [
   'anthropic',
 ];
 const AI_CHAT_ENDPOINT_TYPES = AI_ENDPOINT_TYPE_NAMES;
+// TTS 端点类型固定 audio-speech；上游供应商由 typeConfig.provider 决定。
+const AI_TTS_ENDPOINT_TYPES = ['audio-speech'];
+const AI_TTS_PROVIDERS = ['openai', 'azure', 'volcengine-v1', 'volcengine-v3', 'minimax'];
+const AI_TTS_DEFAULTS = {
+  provider: 'openai',
+  format: 'mp3',
+  sampleRate: 24000,
+  cluster: 'volcano_tts',
+  resourceId: 'seed-tts-2.0',
+  authMode: 'new-console',
+  protocol: 'http-chunked',
+  apiVersion: '2024-02-15-preview',
+  v3Voice: 'zh_female_xiaohe_uranus_bigtts',
+};
+const AI_TTS_SAMPLE_RATES = [8000, 16000, 22050, 24000, 32000, 44100, 48000];
+const AI_TTS_PROVIDER_UI = {
+  openai: {
+    label: 'OpenAI 兼容',
+    short: 'OpenAI',
+    baseUrl: 'https://api.openai.com',
+    path: '/v1/audio/speech',
+    formats: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+    sampleRate: false,
+    advanced: [],
+    hint: '上游 /v1/audio/speech · Authorization: Bearer；只配置 1 个端点。',
+    keyHint: '统一使用 Authorization: Bearer；上游为 OpenAI 兼容网关时可自定义接口地址。',
+    baseHint: '填服务根地址；路径固定 /v1/audio/speech。也可填任意 OpenAI 兼容网关。',
+    modelHint: '原样转发给上游。',
+    noAuth: true,
+  },
+  azure: {
+    label: 'Azure OpenAI',
+    short: 'Azure',
+    baseUrl: '',
+    path: '/openai/deployments/{model}/audio/speech',
+    formats: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+    sampleRate: false,
+    advanced: ['apiVersion'],
+    hint: '上游 /openai/deployments/{model}/audio/speech?api-version=... · api-key；deployment 使用模型名称。',
+    keyHint: '只发送 api-key 头；deployment 使用模型名称，api-version 在高级参数。',
+    baseHint: '必填资源域名，例如 https://my-resource.openai.azure.com；不要包含 /openai/deployments。',
+    modelHint: '作为 deployment 名拼进上游 URL，必填。',
+    noAuth: true,
+  },
+  'volcengine-v1': {
+    label: '火山引擎 v1',
+    short: '火山 v1',
+    baseUrl: 'https://openspeech.bytedance.com',
+    path: '/api/v1/tts',
+    formats: ['mp3', 'opus', 'wav', 'pcm', 'aac', 'flac'],
+    sampleRate: true,
+    advanced: ['cluster'],
+    hint: '上游 /api/v1/tts · Authorization: Bearer;{access_token}；Key 必须为 appid|access_token。',
+    keyHint: 'Key 格式必须为 appid|access_token（两段）；发送 Authorization: Bearer;{access_token}，并写入请求体 app。',
+    baseHint: '默认 https://openspeech.bytedance.com；路径 /api/v1/tts。',
+    modelHint: '仅用于聚合路由，不会发送给火山 v1。',
+    noAuth: false,
+  },
+  'volcengine-v3': {
+    label: '火山引擎 v3',
+    short: '火山 v3',
+    baseUrl: 'https://openspeech.bytedance.com',
+    path: '/api/v3/tts/unidirectional',
+    formats: ['mp3', 'pcm', 'ogg_opus'],
+    sampleRate: true,
+    advanced: ['authMode', 'resourceId', 'protocol'],
+    hint: '上游 /api/v3/tts/unidirectional · X-Api-Key 或 AppID+AccessKey；默认 resource seed-tts-2.0。',
+    keyHint: '新版控制台填单个 Key，发送 X-Api-Key；也兼容 appid|access_key（取第二段）。',
+    legacyKeyHint: '旧版鉴权必须填 appid|access_key（两段），发送 X-Api-App-Id + X-Api-Access-Key。',
+    baseHint: '默认 https://openspeech.bytedance.com；路径 /api/v3/tts/unidirectional。',
+    modelHint: '仅用于聚合路由，不会发送给火山 v3。',
+    noAuth: false,
+  },
+  minimax: {
+    label: 'MiniMax',
+    short: 'MiniMax',
+    baseUrl: 'https://api.minimax.chat',
+    path: '/v1/t2a_v2',
+    formats: ['mp3', 'pcm', 'flac', 'wav'],
+    sampleRate: true,
+    advanced: [],
+    hint: '上游 /v1/t2a_v2 · Authorization: Bearer；voice_setting.voice_id 使用 voice/defaultVoice。',
+    keyHint: '统一使用 Authorization: Bearer。',
+    baseHint: '默认 https://api.minimax.chat；路径 /v1/t2a_v2。',
+    modelHint: '发送为上游 model，必填。',
+    noAuth: true,
+  },
+};
+
+function normalizeTtsProviderUi(value) {
+  const provider = String(value ?? '').trim().toLowerCase();
+  return AI_TTS_PROVIDERS.includes(provider) ? provider : 'openai';
+}
+
+function ttsProviderSelectHtml(id, value, { dataTc = false } = {}) {
+  const active = normalizeTtsProviderUi(value);
+  return `<select id="${id}" ${dataTc ? 'data-tc-key="provider" data-tc-kind="select"' : ''} data-tts-provider>
+    ${AI_TTS_PROVIDERS.map(
+      (provider) =>
+        `<option value="${provider}" ${provider === active ? 'selected' : ''}>${AI_TTS_PROVIDER_UI[provider].label}</option>`
+    ).join('')}
+  </select>`;
+}
+
+function ttsFormatLabel(format) {
+  const labels = {
+    mp3: 'mp3（audio/mpeg，推荐）',
+    pcm: 'pcm（application/octet-stream）',
+    opus: 'opus（audio/ogg）',
+    ogg_opus: 'ogg_opus（audio/ogg）',
+    wav: 'wav（audio/wav）',
+    flac: 'flac（audio/flac）',
+    aac: 'aac（audio/aac）',
+  };
+  return labels[format] || format;
+}
+
+function ttsVoiceLabel(voice) {
+  const value = String(voice ?? '').trim();
+  if (!value) return '';
+  return value === AI_TTS_DEFAULTS.v3Voice ? '小何 2.0' : value;
+}
+
+function ttsVoicePlaceholder(provider) {
+  return {
+    openai: 'alloy / nova / shimmer 或上游音色 ID',
+    azure: 'alloy / nova / shimmer 或上游音色 ID',
+    'volcengine-v1': '留空则请求必须传 voice；如 alloy、zh_male_...',
+    'volcengine-v3': 'zh_female_xiaohe_uranus_bigtts',
+    minimax: 'male-qn-qingse / female-shaonv 等',
+  }[provider] || '';
+}
+
+function ttsVoiceHint(provider) {
+  return {
+    openai: '留空时请求必须传 voice，否则返回 400。',
+    azure: '留空时请求必须传 voice，否则返回 400。',
+    'volcengine-v1': '留空时请求必须传 voice；六个 OpenAI 别名会自动映射到 1.0 音色。',
+    'volcengine-v3': '留空时服务端使用小何 2.0。',
+    minimax: '留空时请求必须传 voice，否则返回 400。',
+  }[provider] || '';
+}
+
+function ttsProviderDisplayPath(provider) {
+  return provider === 'azure'
+    ? '/openai/deployments/{model}/audio/speech?api-version=...'
+    : AI_TTS_PROVIDER_UI[provider].path;
+}
+
+function ttsProviderDefaultValue(provider, key, draft = {}) {
+  const raw = draft?.[key];
+  if (raw !== undefined && raw !== null && raw !== '') return { value: raw, auto: false };
+  if (key === 'provider') return { value: 'openai', auto: false };
+  if (key === 'defaultVoice') {
+    return provider === 'volcengine-v3'
+      ? { value: AI_TTS_DEFAULTS.v3Voice, auto: true }
+      : { value: '', auto: false };
+  }
+  const defaults = {
+    format: AI_TTS_DEFAULTS.format,
+    sampleRate: AI_TTS_DEFAULTS.sampleRate,
+    cluster: AI_TTS_DEFAULTS.cluster,
+    resourceId: AI_TTS_DEFAULTS.resourceId,
+    authMode: AI_TTS_DEFAULTS.authMode,
+    protocol: AI_TTS_DEFAULTS.protocol,
+    apiVersion: AI_TTS_DEFAULTS.apiVersion,
+  };
+  return key in defaults ? { value: defaults[key], auto: true } : { value: '', auto: false };
+}
+
+/**
+ * 新建与编辑器共用的 TTS provider 字段。prefix 决定控件 id；
+ * dataTc 为 true 时同时输出 captureTypeConfig 需要的 data-tc-* 属性。
+ * 值缺失时按 provider 补默认并标记 data-tts-auto，切换 provider 时只替换自动值。
+ */
+function ttsProviderFieldsHtml(provider, draft, {
+  prefix,
+  containerId,
+  advancedId,
+  dataTc = false,
+} = {}) {
+  const info = AI_TTS_PROVIDER_UI[provider];
+  const tc = (key, kind) =>
+    [dataTc ? `data-tc-key="${key}" data-tc-kind="${kind}"` : '', `data-tts-field="${key}"`]
+      .filter(Boolean)
+      .join(' ');
+  const autoAttr = (auto) => (auto ? ' data-tts-auto="1"' : '');
+  const error = (key) =>
+    dataTc ? `<small class="form-error" data-tc-error="${key}" role="alert" hidden></small>` : '';
+  const fields = [];
+
+  const voice = ttsProviderDefaultValue(provider, 'defaultVoice', draft);
+  fields.push(`
+    <label class="field">
+      <span>默认音色（可选）</span>
+      <div class="tts-default-voice-row">
+        <input id="${prefix}default-voice" ${tc('defaultVoice', 'text')}${autoAttr(voice.auto)} maxlength="128" autocomplete="off" spellcheck="false" value="${escapeHtml(voice.value)}" placeholder="${ttsVoicePlaceholder(provider)}">
+        ${provider === 'volcengine-v3' ? '<button type="button" class="btn small ghost" data-tts-use-v3-voice>使用小何 2.0</button>' : ''}
+      </div>
+      ${voice.value ? `<small class="tts-voice-id" title="${escapeHtml(voice.value)}">${escapeHtml(ttsVoiceLabel(voice.value))} · <code>${escapeHtml(voice.value)}</code></small>` : ''}
+      <small class="form-note">请求带 voice 时以请求为准；此处仅作缺省回退。资源不保存音色列表，也不会自动拉取音色。${ttsVoiceHint(provider)}</small>
+      ${error('defaultVoice')}
+    </label>`);
+
+  if (provider !== 'openai') {
+    const format = ttsProviderDefaultValue(provider, 'format', draft);
+    const current = String(format.value ?? '');
+    const options = info.formats;
+    const invalid = options.includes(current)
+      ? ''
+      : `<option value="${escapeHtml(current)}" selected>${escapeHtml(current || '空值')}（当前值不受支持）</option>`;
+    fields.push(`
+      <label class="field">
+        <span>默认格式</span>
+        <select id="${prefix}format" ${tc('format', 'select')}${autoAttr(format.auto)}>
+          ${invalid}${options
+            .map(
+              (item) =>
+                `<option value="${item}" ${item === current ? 'selected' : ''}>${ttsFormatLabel(item)}</option>`
+            )
+            .join('')}
+        </select>
+        <small class="form-note">客户端可用 response_format 覆盖；适配型上游不支持的格式会返回 400。</small>
+        ${error('format')}
+      </label>`);
+  }
+
+  if (info.sampleRate) {
+    const sampleRate = ttsProviderDefaultValue(provider, 'sampleRate', draft);
+    const current = Number(sampleRate.value);
+    const invalid = AI_TTS_SAMPLE_RATES.includes(current)
+      ? ''
+      : `<option value="${escapeHtml(String(current))}" selected>${escapeHtml(String(current))} Hz（当前值不受支持）</option>`;
+    fields.push(`
+      <label class="field">
+        <span>默认采样率</span>
+        <select id="${prefix}sample-rate" ${tc('sampleRate', 'select')} data-tc-value-type="number"${autoAttr(sampleRate.auto)}>
+          ${invalid}${AI_TTS_SAMPLE_RATES.map(
+            (rate) =>
+              `<option value="${rate}" ${rate === current ? 'selected' : ''}>${rate} Hz${rate === 24000 ? '（默认）' : ''}</option>`
+          ).join('')}
+        </select>
+        <small class="form-note">发送为 audio_params.sample_rate。</small>
+        ${error('sampleRate')}
+      </label>`);
+  }
+
+  const advanced = [];
+  let customAdvanced = false;
+  const advancedField = (provider, key) => {
+    const state = ttsProviderDefaultValue(provider, key, draft);
+    // 资源会显式保存默认值；只有值确实偏离默认时才展开高级区。
+    if (String(state.value) !== String(AI_TTS_DEFAULTS[key])) customAdvanced = true;
+    return state;
+  };
+  if (provider === 'azure') {
+    const apiVersion = advancedField(provider, 'apiVersion');
+    advanced.push(`
+      <label class="field">
+        <span>API 版本</span>
+        <input id="${prefix}api-version" ${tc('apiVersion', 'text')}${autoAttr(apiVersion.auto)} maxlength="64" autocomplete="off" spellcheck="false" value="${escapeHtml(apiVersion.value)}">
+        <small class="form-note">作为 api-version 查询参数发送，默认 2024-02-15-preview。</small>
+        ${error('apiVersion')}
+      </label>`);
+  }
+  if (provider === 'volcengine-v1') {
+    const cluster = advancedField(provider, 'cluster');
+    advanced.push(`
+      <label class="field">
+        <span>Cluster</span>
+        <input id="${prefix}cluster" ${tc('cluster', 'text')}${autoAttr(cluster.auto)} maxlength="64" autocomplete="off" spellcheck="false" value="${escapeHtml(cluster.value)}">
+        <small class="form-note">发送为 app.cluster，默认 volcano_tts。</small>
+        ${error('cluster')}
+      </label>`);
+  }
+  if (provider === 'volcengine-v3') {
+    const authMode = advancedField(provider, 'authMode');
+    const resourceId = advancedField(provider, 'resourceId');
+    const protocol = advancedField(provider, 'protocol');
+    advanced.push(`
+      <label class="field">
+        <span>鉴权模式</span>
+        <select id="${prefix}auth-mode" ${tc('authMode', 'select')}${autoAttr(authMode.auto)}>
+          <option value="new-console" ${authMode.value === 'new-console' ? 'selected' : ''}>new-console（单 Key，X-Api-Key）</option>
+          <option value="legacy" ${authMode.value === 'legacy' ? 'selected' : ''}>legacy（appid|access_key）</option>
+        </select>
+        ${error('authMode')}
+      </label>
+      <label class="field">
+        <span>Resource ID</span>
+        <input id="${prefix}resource-id" ${tc('resourceId', 'text')}${autoAttr(resourceId.auto)} maxlength="64" autocomplete="off" spellcheck="false" value="${escapeHtml(resourceId.value)}">
+        <small class="form-note">发送为 X-Api-Resource-Id；2.0 资源必须搭配 2.0 音色。</small>
+        ${error('resourceId')}
+      </label>
+      <label class="field">
+        <span>协议</span>
+        <select id="${prefix}protocol" ${tc('protocol', 'select')}${autoAttr(protocol.auto)}>
+          <option value="http-chunked" ${protocol.value === 'http-chunked' ? 'selected' : ''}>http-chunked（NDJSON）</option>
+          <option value="sse" ${protocol.value === 'sse' ? 'selected' : ''} disabled>sse（暂不支持）</option>
+        </select>
+        ${protocol.value === 'sse' ? '<small class="form-error" role="alert">当前协议暂不支持，请选择 http-chunked</small>' : ''}
+        ${error('protocol')}
+      </label>`);
+  }
+  const advancedHtml = advanced.length
+    ? `<details class="ai-type-advanced" id="${advancedId}" ${customAdvanced ? 'open' : ''}>
+        <summary>高级参数${customAdvanced ? ' · 已自定义' : ''}</summary>
+        <div class="tts-advanced-grid">${advanced.join('')}</div>
+      </details>`
+    : '';
+
+  const resourceId = String(ttsProviderDefaultValue(provider, 'resourceId', draft).value || '');
+  const voiceId = String(voice.value || '');
+  let voiceWarning = '';
+  if (provider === 'volcengine-v3') {
+    if (/(^|[-_.])2\.0($|[-_.])/.test(resourceId) && /_mars_bigtts$/.test(voiceId)) {
+      voiceWarning = '当前 Resource ID 为 2.0，但默认音色看起来是 1.0 音色；上游会拒绝，请改用 2.0 音色（如小何 2.0）。';
+    } else if (/(^|[-_.])1\.0($|[-_.])/.test(resourceId) && /_uranus_bigtts$/.test(voiceId)) {
+      voiceWarning = '1.0 Resource 不支持 2.0 音色；请改用 1.0 音色或切换 Resource ID。';
+    }
+  } else if (provider === 'volcengine-v1' && /_uranus_bigtts$/.test(voiceId)) {
+    voiceWarning = '火山 v1 使用 1.0 音色族；小何 2.0 可能不可用。';
+  }
+  const aliasHelp = ['volcengine-v1', 'volcengine-v3'].includes(provider)
+    ? `<details class="ai-type-advanced tts-alias-help" id="${prefix}alias-help">
+        <summary>音色与别名说明</summary>
+        <p class="form-note">alloy → zh_male_M392_conversation_wvae_bigtts；echo → zh_male_wenhao_mars_bigtts；fable → zh_female_tianmei_mars_bigtts；onyx → zh_male_zhibei_mars_bigtts；nova → zh_female_shuangkuaisisi_mars_bigtts；shimmer → zh_female_cancan_mars_bigtts。</p>
+        <p class="form-note">${
+          provider === 'volcengine-v3'
+            ? 'v3 使用 1.0 Resource 时应用上述映射；使用 2.0 Resource（seed-tts-2.0 / seed-icl-2.0）时六个别名回落到默认音色，不会静默映射到 1.0 音色。未知音色原样透传。'
+            : 'v1 始终应用上述映射；未知非别名 voice 原样透传。'
+        }</p>
+      </details>`
+    : '';
+
+  return `${fields.join('')}
+    ${advancedHtml}
+    ${aliasHelp}
+    <small class="tts-warn" data-tts-voice-warning role="status" ${voiceWarning ? '' : 'hidden'}>${escapeHtml(voiceWarning)}</small>`;
+}
+
+/**
+ * 读取 provider 专属字段。返回 { draft, auto }；auto 标记程序填充的默认值，
+ * 切换 provider 时只允许替换 auto 或空值，不覆盖用户手填内容。
+ */
+function readTtsProviderForm(root, provider) {
+  const els = new Map();
+  root.querySelectorAll('[data-tts-field]').forEach((el) => {
+    els.set(el.dataset.ttsField, el);
+  });
+  const read = (key, { number = false } = {}) => {
+    const el = els.get(key);
+    if (!el) return { present: false, value: '', auto: false };
+    const raw = String(el.value ?? '').trim();
+    const value = number && raw !== '' ? Number(raw) : raw;
+    return { present: true, value, auto: el.dataset.ttsAuto === '1' };
+  };
+  const draft = {};
+  const auto = {};
+  for (const key of ['defaultVoice', 'format', 'cluster', 'resourceId', 'authMode', 'protocol', 'apiVersion']) {
+    const item = read(key);
+    if (!item.present) continue;
+    if (item.value !== '') draft[key] = item.value;
+    if (item.auto) auto[key] = true;
+  }
+  const sampleRate = read('sampleRate', { number: true });
+  if (sampleRate.present && sampleRate.value !== '') {
+    draft.sampleRate = sampleRate.value;
+    if (sampleRate.auto) auto.sampleRate = true;
+  }
+  return { draft, auto };
+}
+
+/** 合并 provider 切换：保留用户手填值，丢弃上一 provider 自动填充的默认值。 */
+function switchTtsProviderDraft(draft, provider, current) {
+  const next = { ...(draft || {}), ...(current?.draft || {}) };
+  for (const [key, isAuto] of Object.entries(current?.auto || {})) {
+    if (isAuto) delete next[key];
+  }
+  next.provider = provider;
+  return next;
+}
+
+/** 按 provider 校验 TTS 专属字段；返回阻止保存的字段级错误。 */
+function validateTtsProviderFields({ provider, draft, baseUrl, apiKey, hasKey, noAuth }) {
+  const errors = [];
+  const push = (field, message) => errors.push({ field, message });
+  if (!AI_TTS_PROVIDERS.includes(provider)) {
+    push('provider', '请选择上游供应商');
+    return errors;
+  }
+  const info = AI_TTS_PROVIDER_UI[provider];
+  if (provider === 'azure' && !String(baseUrl || '').trim()) {
+    push('baseUrl', 'Azure OpenAI 必须填写资源域名，例如 https://my-resource.openai.azure.com');
+  }
+  const voice = String(draft.defaultVoice ?? '').trim();
+  if (Array.from(voice).length > 128) push('defaultVoice', '默认音色不能超过 128 个字符');
+  if (/[\u0000-\u001f\u007f]/.test(voice)) push('defaultVoice', '默认音色不能包含控制字符');
+  if (provider !== 'openai' && provider !== 'azure') {
+    const format = String(draft.format ?? AI_TTS_DEFAULTS.format);
+    if (!info.formats.includes(format)) {
+      push('format', `当前格式在${info.short}不受支持，请选择 ${info.formats.join(' / ')}`);
+    }
+  }
+  if (info.sampleRate) {
+    const rate = Number(draft.sampleRate ?? AI_TTS_DEFAULTS.sampleRate);
+    if (!AI_TTS_SAMPLE_RATES.includes(rate)) {
+      push('sampleRate', '采样率必须是 8000–48000 的预设值');
+    }
+  }
+  if (provider === 'azure') {
+    const apiVersion = String(draft.apiVersion ?? AI_TTS_DEFAULTS.apiVersion).trim();
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(apiVersion)) {
+      push('apiVersion', 'api-version 格式应类似 2024-02-15-preview');
+    }
+  }
+  if (provider === 'volcengine-v1') {
+    const cluster = String(draft.cluster ?? AI_TTS_DEFAULTS.cluster).trim();
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(cluster)) {
+      push('cluster', 'Cluster 只能包含字母、数字、点、下划线、短横线，最长 64 个字符');
+    }
+  }
+  if (provider === 'volcengine-v3') {
+    const authMode = String(draft.authMode ?? AI_TTS_DEFAULTS.authMode);
+    if (!['new-console', 'legacy'].includes(authMode)) {
+      push('authMode', '请选择有效的鉴权模式');
+    }
+    const resourceId = String(draft.resourceId ?? AI_TTS_DEFAULTS.resourceId).trim();
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(resourceId)) {
+      push('resourceId', 'Resource ID 只能包含字母、数字、点、下划线、短横线，最长 64 个字符');
+    }
+    const protocol = String(draft.protocol ?? AI_TTS_DEFAULTS.protocol);
+    if (protocol === 'sse' || !['http-chunked', 'sse'].includes(protocol)) {
+      push('protocol', '当前协议暂不支持，请选择 http-chunked');
+    }
+  }
+  if (!info.noAuth && noAuth) {
+    push('noAuth', '火山引擎必须填写 API Key，已关闭「不需要鉴权」');
+  }
+  const key = String(apiKey || '').trim();
+  if (!noAuth && !key && !hasKey) {
+    push('apiKey', '请填写 API Key，或勾选「上游不需要鉴权」（仅 OpenAI/Azure/MiniMax）');
+  }
+  if (key) {
+    const segments = key.split('|');
+    if (provider === 'volcengine-v1' && segments.length !== 2) {
+      push('apiKey', '火山 v1 的 Key 必须是 appid|access_token 两段');
+    }
+    if (provider === 'volcengine-v3') {
+      const authMode = String(draft.authMode ?? AI_TTS_DEFAULTS.authMode);
+      if (authMode === 'legacy' && segments.length !== 2) {
+        push('apiKey', '旧版鉴权必须填写 appid|access_key 两段');
+      }
+      if (authMode === 'new-console' && segments.length > 2) {
+        push('apiKey', 'Key 最多两段；新版控制台填单个 Key');
+      }
+    }
+  }
+  return errors;
+}
+
+/** 新建资源只提交当前 provider 可见的字段；旧 provider 字段不写进新资源。 */
+function ttsTypeConfigFromForm(provider, draft) {
+  const config = { provider };
+  const keys =
+    provider === 'openai'
+      ? ['defaultVoice']
+      : [
+          'defaultVoice',
+          'format',
+          'sampleRate',
+          'cluster',
+          'resourceId',
+          'authMode',
+          'protocol',
+          'apiVersion',
+        ];
+  for (const key of keys) {
+    const value = draft?.[key];
+    if (value === undefined || value === null || value === '') continue;
+    config[key] = key === 'sampleRate' ? Number(value) : value;
+  }
+  return config;
+}
+
+function ttsKeyHintForProvider(provider, draft = {}) {
+  const info = AI_TTS_PROVIDER_UI[provider];
+  if (provider === 'volcengine-v3' && draft.authMode === 'legacy') {
+    return info.legacyKeyHint;
+  }
+  return info.keyHint;
+}
 
 const AI_MODEL_TYPE_UI = {
   chat: {
@@ -393,6 +885,7 @@ const AI_MODEL_TYPE_UI = {
     description: '文本转语音，音色、格式与采样率',
     icon: 'play',
     endpointType: 'audio-speech',
+    endpointTypes: AI_TTS_ENDPOINT_TYPES,
     scene: 'speech',
     modelPlaceholder: '例如：qwen3-tts-flash',
     basePlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode',
@@ -654,6 +1147,13 @@ function aiEndpointUiInfo(type) {
   return Object.hasOwn(AI_ENDPOINT_UI, type) ? AI_ENDPOINT_UI[type] : null;
 }
 
+/** 模型类型允许的端点协议；TTS 返回两种，其他类型固定一种。 */
+function aiEndpointTypesForModelType(type) {
+  const info = AI_MODEL_TYPE_UI[type];
+  if (!info) return [];
+  return Array.isArray(info.endpointTypes) ? info.endpointTypes : [info.endpointType];
+}
+
 /** 端点类型输入框共用的 new-api 候选名称。 */
 function aiEndpointTypeListHtml() {
   return AI_ENDPOINT_TYPE_NAMES.map(
@@ -665,6 +1165,8 @@ function aiEndpointTypeListHtml() {
 function canonicalAiEndpointType(value) {
   const type = String(value ?? '').trim();
   const lower = type.toLowerCase();
+  // 旧单厂商 volc-tts 端点只做读取兼容，统一回到 audio-speech。
+  if (lower === 'volc-tts') return 'audio-speech';
   return aiEndpointUiInfo(lower) ? lower : type;
 }
 
@@ -689,6 +1191,7 @@ function aiEndpointSemantic(type, path) {
     : '';
   if (normalized.endsWith('/responses/compact')) return 'openai-response-compact';
   if (normalized.endsWith('/responses')) return 'openai-response';
+  if (normalized.endsWith('/api/v3/tts/unidirectional')) return 'audio-speech';
   if (normalized.endsWith('/audio/speech')) return 'audio-speech';
   if (normalized.endsWith('/audio/transcriptions')) return 'audio-transcription';
   if (normalized.endsWith('/embeddings')) return 'embeddings';
@@ -733,7 +1236,7 @@ function aiEndpointSemantic(type, path) {
 
 function aiEndpointSemanticError(type, path) {
   if (aiEndpointSemantic(type, path)) return '';
-  return `端点类型「${type}」无法判断协议；请把 path 设为 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/v1/audio/transcriptions、/v1/images/generations、/v1/videos 或 /v1/moderations 等标准端点`;
+  return `端点类型「${type}」无法判断协议；请把 path 设为 /v1/messages、/v1/chat/completions、/v1/responses、/v1/embeddings、/v1/rerank、/v1/audio/speech、/api/v3/tts/unidirectional、/v1/audio/transcriptions、/v1/images/generations、/v1/videos 或 /v1/moderations 等标准端点`;
 }
 
 /** 端点配置 JSON 文本；path 可带或不带开头的 /，与 new-api 一致。 */
@@ -821,12 +1324,17 @@ function aiEndpointRowErrors(endpoints, index, modelType = 'chat') {
     typeError = '该端点类型已存在';
   }
   if (!typeError && modelType !== 'chat') {
-    const expected = AI_MODEL_TYPE_UI[modelType].endpointType;
+    const allowed = aiEndpointTypesForModelType(modelType);
     if (index > 0) {
       typeError = '该类型只能配置 1 个端点';
-    } else if (type !== expected) {
-      const info = aiEndpointUiInfo(expected);
-      typeError = `该类型只允许 ${info ? info.label : expected} 端点`;
+    } else if (!allowed.includes(type)) {
+      if (modelType === 'tts') {
+        typeError = '语音合成只允许「语音合成」端点';
+      } else {
+        const expected = allowed[0];
+        const info = aiEndpointUiInfo(expected);
+        typeError = `该类型只允许 ${info ? info.label : expected} 端点`;
+      }
     }
   }
   const parsed = parseAiEndpointConfig(endpoint.configText);
@@ -915,6 +1423,25 @@ function aiEndpointBadgeText(ai, max = 2) {
   );
   if (types.length <= max) return types.join(' / ');
   return `${types.slice(0, max).join(' / ')} +${types.length - max}`;
+}
+
+/** TTS provider 只来自 typeConfig；旧 volc-tts 端点仅做读取归一。 */
+function aiTtsProviderOf(ai) {
+  if (String(ai?.modelType || '').trim().toLowerCase() !== 'tts') return '';
+  const configured = String(ai?.typeConfig?.provider || '').trim().toLowerCase();
+  if (AI_TTS_PROVIDERS.includes(configured)) return configured;
+  const legacy = (Array.isArray(ai?.endpoints) ? ai.endpoints : []).some(
+    (item) => String(item?.type || '').trim().toLowerCase() === 'volc-tts'
+  );
+  return legacy ? 'volcengine-v3' : 'openai';
+}
+
+function aiTtsProviderBadgeHtml(ai) {
+  const provider = aiTtsProviderOf(ai);
+  if (!provider || provider === 'openai') return '';
+  return `<span class="mini-badge tts-provider-badge">${escapeHtml(
+    AI_TTS_PROVIDER_UI[provider].short
+  )}</span>`;
 }
 
 const AI_STRATEGY_UI = {
@@ -1087,7 +1614,7 @@ const state = {
   globalsAttempted: false,
 };
 
-let version = '1.33.1';
+let version = '1.34.0';
 let cleanups = [];
 let lastHash = '';
 let skipGuard = false;
@@ -1438,7 +1965,7 @@ async function boot() {
   try {
     state.me = await api.me();
   } catch {
-    state.me = { authenticated: false, initialized: true, version: '1.33.1' };
+    state.me = { authenticated: false, initialized: true, version: '1.34.0' };
   }
   version = state.me.version || version;
 
@@ -2384,6 +2911,7 @@ function cardHtml(resource) {
       <p class="card-desc">${escapeHtml(resource.description || '暂无描述')}</p>
       <div class="card-meta">
         ${isAi ? aiModelTypeBadgeHtml(ai.modelType, { title: `模型类型：${aiModelTypeInfoUi(ai.modelType).label}` }) : ''}
+        ${isAi ? aiTtsProviderBadgeHtml(ai) : ''}
         ${isAi ? aiModalityBadgeHtml(ai.capabilities) : ''}
         <span>${cardStat(resource)}</span>
         <span class="meta-dot">·</span>
@@ -3710,7 +4238,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       <label class="field">
         <span>模型名称</span>
         <input id="new-ai-model" maxlength="200" placeholder="例如：claude-sonnet-5" autocomplete="off" spellcheck="false">
-        <small>转发给上游时使用的模型 ID。</small>
+        <small id="new-ai-model-hint">转发给上游时使用的模型 ID。</small>
       </label>
       <div class="field" id="new-ai-endpoint-type-field">
         <span>端点类型与配置</span>
@@ -3721,6 +4249,13 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
           <div class="ai-endpoint-add-menu" id="new-ai-endpoint-add-menu" role="menu"></div>
         </details>
         <small>名称与 new-api 一致：openai / openai-response / openai-response-compact / anthropic，也可选择「自定义类型」输入任意名称。每个端点用 JSON 配置 path 与 method；重复类型会被阻止，最多 ${AI_ENDPOINT_MAX} 个端点。多端点共用下方的接口地址与 API Key。</small>
+      </div>
+      <div class="field tts-provider-field" id="new-ai-tts-endpoint" hidden>
+        <span>上游供应商</span>
+        ${ttsProviderSelectHtml('new-ai-tts-provider', 'openai')}
+        <small class="tts-provider-hint" id="new-ai-tts-provider-hint"></small>
+        <div id="new-ai-tts-provider-fields"></div>
+        <small class="tts-warn" id="new-ai-tts-host-warning" role="status" hidden></small>
       </div>
       <div class="field" id="new-ai-endpoint-lock" hidden>
         <span>端点类型</span>
@@ -3741,6 +4276,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         <input type="checkbox" id="new-ai-no-auth">
         <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
       </label>
+      <small class="tts-warn" id="new-ai-no-auth-hint" role="status" hidden></small>
       <label class="field" id="new-ai-thinking-field">
         <span>thinking 策略</span>
         <select id="new-ai-thinking-policy">
@@ -3762,6 +4298,8 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
 
   // onMount 内注册的 AI 端点表单接口；提交逻辑在弹窗挂载后调用。
   let aiFormApi = null;
+  // 新建弹窗的 TTS provider 草稿：provider 专属字段由 ttsProviderFieldsHtml 动态渲染。
+  let newTtsDraft = { provider: 'openai' };
   const modal = mountModal({
     title: '新建资源',
     subtitle: '选择类型并命名，创建后进入编辑器。',
@@ -3790,6 +4328,13 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const aiEndpointAddMenu = m.bodyEl.querySelector('#new-ai-endpoint-add-menu');
       const aiEndpointLock = m.bodyEl.querySelector('#new-ai-endpoint-lock');
       const aiEndpointLockText = m.bodyEl.querySelector('#new-ai-endpoint-lock-text');
+      const aiTtsEndpointField = m.bodyEl.querySelector('#new-ai-tts-endpoint');
+      const aiTtsProvider = m.bodyEl.querySelector('#new-ai-tts-provider');
+      const aiTtsFields = m.bodyEl.querySelector('#new-ai-tts-provider-fields');
+      const aiTtsProviderHint = m.bodyEl.querySelector('#new-ai-tts-provider-hint');
+      const aiTtsHostWarning = m.bodyEl.querySelector('#new-ai-tts-host-warning');
+      const aiTtsNoAuthHint = m.bodyEl.querySelector('#new-ai-no-auth-hint');
+      const aiModelHint = m.bodyEl.querySelector('#new-ai-model-hint');
       const aiKeyHint = m.bodyEl.querySelector('#new-ai-key-hint');
       const aiThinkingField = m.bodyEl.querySelector('#new-ai-thinking-field');
       const createBtn = m.footerEl.querySelector('[data-create]');
@@ -3798,14 +4343,81 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       // 非对话类型始终只提交由模型类型固定的一行（AC-04）。
       let newEndpoints = [aiEndpointDraft({ type: AI_MODEL_TYPE_UI.chat.endpointType })];
 
+      const newProtocolEndpointType = () =>
+        selectedAiModelType === 'tts'
+          ? 'audio-speech'
+          : AI_MODEL_TYPE_UI[selectedAiModelType].endpointType;
+
+      const currentTtsProvider = () => normalizeTtsProviderUi(aiTtsProvider.value);
+
+      const syncNewHostWarning = () => {
+        if (!aiTtsHostWarning) return;
+        if (selectedAiModelType !== 'tts') {
+          aiTtsHostWarning.hidden = true;
+          return;
+        }
+        const provider = currentTtsProvider();
+        const info = AI_TTS_PROVIDER_UI[provider];
+        if (!info.baseUrl) {
+          aiTtsHostWarning.hidden = true;
+          return;
+        }
+        let host = '';
+        try {
+          host = aiBaseUrl.value.trim() ? new URL(aiBaseUrl.value.trim()).hostname : '';
+        } catch {
+          host = '';
+        }
+        const defaultHost = new URL(info.baseUrl).hostname;
+        aiTtsHostWarning.textContent = `地址与 ${info.short} 默认域名不同，请确认是兼容网关或代理。`;
+        aiTtsHostWarning.hidden = !(host && host !== defaultHost);
+      };
+
       const syncNewBaseHint = () => {
+        if (selectedAiModelType === 'tts') {
+          const info = AI_TTS_PROVIDER_UI[currentTtsProvider()];
+          aiBaseUrl.placeholder = info.baseUrl || 'https://my-resource.openai.azure.com';
+          aiBaseHint.textContent = info.baseHint;
+          syncNewHostWarning();
+          return;
+        }
         const preview =
           selectedAiModelType === 'chat'
             ? newEndpoints
-            : [aiEndpointDraft({ type: AI_MODEL_TYPE_UI[selectedAiModelType].endpointType })];
+            : [aiEndpointDraft({ type: newProtocolEndpointType() })];
         const { placeholder, hint } = aiEndpointBaseHints(preview);
         aiBaseUrl.placeholder = placeholder;
         aiBaseHint.textContent = hint;
+        syncNewHostWarning();
+      };
+
+      const renderNewTtsFields = () => {
+        const provider = currentTtsProvider();
+        aiTtsFields.classList.add('ai-tts-provider-fields');
+        aiTtsFields.dataset.ttsProviderFields = provider;
+        aiTtsFields.innerHTML = ttsProviderFieldsHtml(provider, newTtsDraft, {
+          prefix: 'new-ai-tts-',
+          advancedId: 'new-ai-tts-advanced',
+        });
+      };
+
+      const syncNewTtsUi = () => {
+        if (!aiTtsProvider) return;
+        const provider = currentTtsProvider();
+        const info = AI_TTS_PROVIDER_UI[provider];
+        const { draft } = readTtsProviderForm(aiTtsFields, provider);
+        aiTtsProviderHint.textContent = info.hint;
+        aiModelHint.textContent = info.modelHint;
+        aiKeyHint.textContent = ttsKeyHintForProvider(provider, draft);
+        aiTtsNoAuthHint.hidden = info.noAuth;
+        aiTtsNoAuthHint.textContent = info.noAuth
+          ? ''
+          : '火山引擎必须填写 API Key，已关闭「不需要鉴权」';
+        if (!info.noAuth && aiNoAuth.checked) {
+          aiNoAuth.checked = false;
+          syncAiNoAuth();
+        }
+        syncNewBaseHint();
       };
 
       const renderNewEndpointMenu = () => {
@@ -3938,17 +4550,34 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const syncAiModelType = () => {
         const typeInfo = AI_MODEL_TYPE_UI[selectedAiModelType];
         const isChat = selectedAiModelType === 'chat';
-        const endpointInfo = aiEndpointUiInfo(typeInfo.endpointType) || AI_ENDPOINT_UI.anthropic;
+        const isTts = selectedAiModelType === 'tts';
+        const endpointInfo = aiEndpointUiInfo(newProtocolEndpointType()) || AI_ENDPOINT_UI.anthropic;
         aiEndpointTypeField.hidden = !isChat;
         aiThinkingField.hidden = !isChat;
+        aiTtsEndpointField.hidden = !isTts;
         aiEndpointLock.hidden = isChat;
-        aiEndpointLockText.textContent = `端点类型：${endpointInfo.label} · ${endpointInfo.defaultPath}`;
+        if (isTts) {
+          aiEndpointLockText.textContent = `端点类型：语音合成 · ${ttsProviderDisplayPath(
+            currentTtsProvider()
+          )}`;
+        } else {
+          aiEndpointLockText.textContent = `端点类型：${endpointInfo.label} · ${endpointInfo.defaultPath}`;
+        }
         aiModel.placeholder = typeInfo.modelPlaceholder;
-        aiKeyHint.textContent = isChat
-          ? '鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。'
-          : '非对话类型统一使用 Authorization: Bearer；上游不需要鉴权时勾选下方选项。';
-        if (isChat) renderNewEndpoints();
-        else syncNewBaseHint();
+        if (isTts) {
+          if (!aiTtsFields.dataset.ttsProviderFields) renderNewTtsFields();
+          syncNewTtsUi();
+        } else if (isChat) {
+          aiKeyHint.textContent =
+            '鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。';
+          aiModelHint.textContent = '转发给上游时使用的模型 ID。';
+          renderNewEndpoints();
+        } else {
+          aiKeyHint.textContent =
+            '非对话类型统一使用 Authorization: Bearer；上游不需要鉴权时勾选下方选项。';
+          aiModelHint.textContent = '转发给上游时使用的模型 ID。';
+          syncNewBaseHint();
+        }
         aiTypeRoot.querySelectorAll('[data-new-model-type]').forEach((el) => {
           const active = el.dataset.newModelType === selectedAiModelType;
           el.classList.toggle('on', active);
@@ -3956,18 +4585,83 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
         });
       };
 
+      aiTtsProvider?.addEventListener('change', () => {
+        const previous = aiTtsFields.dataset.ttsProviderFields || newTtsDraft.provider || 'openai';
+        const next = currentTtsProvider();
+        if (next === previous) return;
+        const current = readTtsProviderForm(aiTtsFields, previous);
+        newTtsDraft = switchTtsProviderDraft(newTtsDraft, next, current);
+        const info = AI_TTS_PROVIDER_UI[next];
+        if (!aiBaseUrl.value.trim() || aiBaseUrl.dataset.ttsAuto === '1') {
+          if (info.baseUrl) {
+            aiBaseUrl.value = info.baseUrl;
+            aiBaseUrl.dataset.ttsAuto = '1';
+          } else {
+            aiBaseUrl.value = '';
+            delete aiBaseUrl.dataset.ttsAuto;
+          }
+        }
+        renderNewTtsFields();
+        syncAiModelType();
+        if (next === 'azure' && !aiBaseUrl.value.trim()) aiBaseUrl.focus();
+      });
+
+      aiTtsFields?.addEventListener('input', (event) => {
+        const field = event.target.closest('[data-tts-field]');
+        if (field) delete field.dataset.ttsAuto;
+      });
+      aiTtsFields?.addEventListener('change', (event) => {
+        const field = event.target.closest('[data-tts-field]');
+        if (field) delete field.dataset.ttsAuto;
+        if (event.target.matches('[data-tts-field="authMode"]')) syncNewTtsUi();
+      });
+      aiTtsFields?.addEventListener('click', (event) => {
+        if (!event.target.closest('[data-tts-use-v3-voice]')) return;
+        const current = readTtsProviderForm(aiTtsFields, currentTtsProvider());
+        newTtsDraft = {
+          ...newTtsDraft,
+          ...current.draft,
+          defaultVoice: AI_TTS_DEFAULTS.v3Voice,
+        };
+        renderNewTtsFields();
+        syncNewTtsUi();
+      });
+
+      aiBaseUrl.addEventListener('input', () => {
+        delete aiBaseUrl.dataset.ttsAuto;
+        syncNewHostWarning();
+      });
+
       // 提交时统一校验并收集端点；新建对话模型与编辑器共用同一套校验规则。
       aiFormApi = {
+        collectTtsResult: () => {
+          if (selectedAiModelType !== 'tts') return { provider: 'openai', draft: {}, errors: [] };
+          const provider = currentTtsProvider();
+          const { draft } = readTtsProviderForm(aiTtsFields, provider);
+          const errors = validateTtsProviderFields({
+            provider,
+            draft,
+            baseUrl: aiBaseUrl.value,
+            apiKey: aiKey.value,
+            hasKey: false,
+            noAuth: aiNoAuth.checked,
+          });
+          return { provider, draft, errors };
+        },
         collectAiEndpoints: () => {
-          const typeInfo = AI_MODEL_TYPE_UI[selectedAiModelType];
           if (selectedAiModelType !== 'chat') {
-            const info = aiEndpointUiInfo(typeInfo.endpointType);
+            const endpointType = newProtocolEndpointType();
+            const info = aiEndpointUiInfo(endpointType);
+            const path =
+              selectedAiModelType === 'tts'
+                ? AI_TTS_PROVIDER_UI[currentTtsProvider()].path
+                : info?.defaultPath || '';
             return {
               error: '',
               endpoints: [
                 {
-                  type: typeInfo.endpointType,
-                  path: info?.defaultPath || '',
+                  type: endpointType,
+                  path,
                   method: info?.defaultMethod || 'POST',
                 },
               ],
@@ -4141,6 +4835,32 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
       const thinkingPolicy = isChatModel
         ? modal.bodyEl.querySelector('#new-ai-thinking-policy').value
         : 'auto';
+      let ttsConfig = {};
+      if (selectedAiModelType === 'tts') {
+        const ttsResult = aiFormApi?.collectTtsResult?.() || {
+          provider: 'openai',
+          draft: {},
+          errors: [{ field: 'provider', message: '表单尚未就绪，请重新打开弹窗' }],
+        };
+        if (ttsResult.errors.length) {
+          const first = ttsResult.errors[0];
+          errorEl.hidden = false;
+          errorEl.textContent = first.message;
+          createBtn.disabled = false;
+          createBtn.textContent = '创建并编辑';
+          const focusTarget =
+            first.field === 'baseUrl'
+              ? modal.bodyEl.querySelector('#new-ai-base-url')
+              : first.field === 'apiKey'
+                ? modal.bodyEl.querySelector('#new-ai-key')
+                : first.field === 'provider'
+                  ? modal.bodyEl.querySelector('#new-ai-tts-provider')
+                  : modal.bodyEl.querySelector(`[data-tts-field="${first.field}"]`);
+          focusTarget?.focus();
+          return;
+        }
+        ttsConfig = ttsTypeConfigFromForm(ttsResult.provider, ttsResult.draft);
+      }
       const endpointCollection = aiFormApi
         ? aiFormApi.collectAiEndpoints()
         : { error: '表单尚未就绪，请重新打开弹窗', endpoints: [] };
@@ -4191,7 +4911,7 @@ function openCreateModal(preset = {}, onSubscriptionSaved = null) {
               ai: {
                 modelType: selectedAiModelType,
                 capabilities: [],
-                typeConfig: {},
+                typeConfig: ttsConfig,
                 limits: {},
                 endpoints: endpointCollection.endpoints,
                 baseUrl,
@@ -5415,7 +6135,7 @@ async function renderAiModelEditor(page, initialResource) {
             <label class="field">
               <span>模型名称</span>
               <input id="ai-model" maxlength="200" value="${escapeHtml(ai.model || '')}" placeholder="例如：claude-sonnet-5" autocomplete="off" spellcheck="false">
-              <small>转发给上游时使用的模型 ID。</small>
+              <small id="ai-model-hint">转发给上游时使用的模型 ID。</small>
             </label>
             <div class="field ai-endpoints-field">
               <span>端点类型与配置</span>
@@ -5431,20 +6151,22 @@ async function renderAiModelEditor(page, initialResource) {
               <span>接口地址</span>
               <input id="ai-base-url" value="${escapeHtml(ai.baseUrl || '')}" placeholder="https://api.anthropic.com" autocomplete="off" spellcheck="false">
               <small id="ai-base-hint">接口地址填服务根地址即可；完整路径写在端点配置里。</small>
+              <small class="tts-warn" id="ai-tts-host-warning" role="status" hidden></small>
             </label>
             <label class="field">
-              <span>API Key</span>
+              <span>API Key <span class="mini-badge" id="ai-key-badge" hidden></span></span>
               <div class="token-row ai-key-row">
                 <input id="ai-key" type="password" maxlength="4096" value="" placeholder="${ai.hasKey ? '已保存，留空保持不变' : '粘贴 API Key'}" autocomplete="new-password" spellcheck="false">
                 <button type="button" class="icon-btn ai-key-toggle" id="ai-key-toggle" title="显示或隐藏密钥" aria-label="显示或隐藏密钥">${icon('eye', 15)}</button>
               </div>
               <small id="ai-key-hint">${ai.hasKey ? '密钥已加密保存；留空保存不会覆盖现有密钥。' : '密钥使用 AES-256-GCM 加密保存，接口不会返回明文。'}</small>
-              <small>鉴权头按端点类型自动选择：Anthropic 用 x-api-key，OpenAI 用 Authorization: Bearer。</small>
+              <small id="ai-key-protocol-hint">统一使用 Authorization: Bearer。</small>
             </label>
             <label class="switch-row">
               <input type="checkbox" id="ai-no-auth" ${ai.auth === 'none' ? 'checked' : ''}>
               <span>上游不需要鉴权（Ollama / LM Studio 等本地模型）</span>
             </label>
+            <small class="tts-warn" id="ai-no-auth-hint" role="status" hidden></small>
             <label class="field" id="ai-thinking-field">
               <span>thinking 策略</span>
               <select id="ai-thinking-policy">
@@ -5787,6 +6509,11 @@ async function renderAiModelEditor(page, initialResource) {
   const keyInput = page.querySelector('#ai-key');
   const keyHint = page.querySelector('#ai-key-hint');
   const keyToggle = page.querySelector('#ai-key-toggle');
+  const keyProtocolHint = page.querySelector('#ai-key-protocol-hint');
+  const keyBadge = page.querySelector('#ai-key-badge');
+  const modelHint = page.querySelector('#ai-model-hint');
+  const ttsHostWarning = page.querySelector('#ai-tts-host-warning');
+  const ttsNoAuthHint = page.querySelector('#ai-no-auth-hint');
   const thinkingPolicySelect = page.querySelector('#ai-thinking-policy');
   const clearRow = page.querySelector('#ai-clear-row');
   const clearKeyInput = page.querySelector('#ai-clear-key');
@@ -5860,6 +6587,10 @@ async function renderAiModelEditor(page, initialResource) {
         ? JSON.parse(JSON.stringify(ai.typeConfig))
         : {},
   };
+  // 只有资源本身或用户显式选择过 provider 才写回；旧 OpenAI TTS 保存时不回填。
+  let ttsProviderExplicit = Boolean(
+    ai.typeConfig && Object.hasOwn(ai.typeConfig, 'provider')
+  );
 
   const AI_TYPE_CONFIG_FIELDS = {
     embedding: [
@@ -5868,12 +6599,6 @@ async function renderAiModelEditor(page, initialResource) {
     ],
     rerank: [
       { key: 'maxDocuments', id: 'ai-type-max-documents', label: '最大文档数', kind: 'number', min: 1, max: 10000, placeholder: '100' },
-    ],
-    tts: [
-      { key: 'voices', id: 'ai-type-voices', label: '音色', kind: 'list', placeholder: 'serena, dylan, uncle_fu' },
-      { key: 'formats', id: 'ai-type-formats', label: '支持格式', kind: 'chips', options: ['mp3', 'opus', 'wav', 'pcm', 'flac', 'aac'] },
-      { key: 'sampleRates', id: 'ai-type-sample-rates', label: '采样率', kind: 'list', placeholder: '8000, 16000, 24000, 32000, 44100, 48000' },
-      { key: 'strictVoices', id: 'ai-type-strict-voices', label: '严格音色', kind: 'switch', hint: '开启后只允许预设音色；列表外音色返回 400，不会触达上游。' },
     ],
     asr: [
       { key: 'languages', id: 'ai-type-languages', label: '支持语言', kind: 'list', placeholder: 'zh, en' },
@@ -5904,7 +6629,7 @@ async function renderAiModelEditor(page, initialResource) {
     chat: 'Chat Completions · ping',
     embedding: '暂不支持',
     rerank: '暂不支持',
-    tts: '暂不支持',
+    tts: '短文本合成（你好）',
     asr: '暂不支持',
     image: '暂不支持',
     video: '暂不支持',
@@ -5937,22 +6662,39 @@ async function renderAiModelEditor(page, initialResource) {
   const captureTypeConfig = () => {
     const configRoot = page.querySelector('#ai-type-config');
     if (!configRoot) return;
-    const draft = {};
+    // 以现有 draft 为基线：火山下隐藏的 formats/sampleRates（或 OpenAI 下的
+    // 火山字段）不会被本次渲染删除。
+    const draft = { ...(typeConfigOf(modelType) || {}) };
+    const chipKeys = new Set();
+    configRoot.querySelectorAll('[data-tc-format]').forEach((button) => {
+      chipKeys.add(button.dataset.tcKey);
+    });
+    chipKeys.forEach((key) => {
+      draft[key] = [];
+    });
     configRoot.querySelectorAll('[data-tc-key]').forEach((input) => {
       const key = input.dataset.tcKey;
       const kind = input.dataset.tcKind;
-      if (!kind) return;
+      if (!kind || input.dataset.tcFormat) return;
+      // 旧资源没有 provider 键：未显式切换前不回填，保持 AC-12 的旧表单行为。
+      if (key === 'provider' && !ttsProviderExplicit) return;
       if (kind === 'switch') {
-        if (input.checked) draft[key] = true;
+        draft[key] = Boolean(input.checked);
         return;
       }
-      const raw = input.value.trim();
-      if (!raw) return;
+      const raw = String(input.value ?? '').trim();
+      if (!raw) {
+        delete draft[key];
+        return;
+      }
       if (kind === 'list') {
         const list = splitTypeList(raw);
         if (list.length) draft[key] = list;
-      } else if (kind === 'number') {
+        else delete draft[key];
+      } else if (kind === 'number' || (kind === 'select' && input.dataset.tcValueType === 'number')) {
         draft[key] = Number(raw);
+      } else {
+        draft[key] = raw;
       }
     });
     configRoot.querySelectorAll('[data-tc-format]').forEach((button) => {
@@ -5966,7 +6708,8 @@ async function renderAiModelEditor(page, initialResource) {
 
   const endpointInfoForModelType = (type) => {
     const info = AI_MODEL_TYPE_UI[type];
-    return aiEndpointUiInfo(info.endpointType) || AI_ENDPOINT_UI.anthropic;
+    const endpointType = type === 'tts' ? 'audio-speech' : info.endpointType;
+    return aiEndpointUiInfo(endpointType) || AI_ENDPOINT_UI.anthropic;
   };
 
   const endpointCompatibleWithType = (type, endpoint) => {
@@ -5974,8 +6717,9 @@ async function renderAiModelEditor(page, initialResource) {
       const semantic = aiEndpointSemantic(endpoint.type, endpoint.path);
       return AI_CHAT_ENDPOINT_TYPES.includes(semantic);
     }
-    const target = AI_MODEL_TYPE_UI[type].endpointType;
-    return canonicalAiEndpointType(endpoint.type) === target;
+    return aiEndpointTypesForModelType(type).includes(
+      canonicalAiEndpointType(endpoint.type)
+    );
   };
 
   const defaultEndpointForType = (type) => {
@@ -6072,6 +6816,145 @@ async function renderAiModelEditor(page, initialResource) {
     }
   };
 
+  const currentTtsProvider = () => {
+    const selectValue = page.querySelector('#ai-tts-provider')?.value;
+    const draftValue = typeConfigOf('tts')?.provider;
+    for (const candidate of [selectValue, draftValue]) {
+      const value = String(candidate ?? '').trim().toLowerCase();
+      if (AI_TTS_PROVIDERS.includes(value)) return value;
+    }
+    return String(endpoints[0]?.type || '').trim().toLowerCase() === 'volc-tts'
+      ? 'volcengine-v3'
+      : 'openai';
+  };
+
+  const syncTtsHostWarning = () => {
+    if (!ttsHostWarning) return;
+    if (modelType !== 'tts') {
+      ttsHostWarning.hidden = true;
+      return;
+    }
+    const provider = currentTtsProvider();
+    const info = AI_TTS_PROVIDER_UI[provider];
+    if (!info.baseUrl) {
+      ttsHostWarning.hidden = true;
+      return;
+    }
+    let host = '';
+    try {
+      host = baseUrlInput.value.trim() ? new URL(baseUrlInput.value.trim()).hostname : '';
+    } catch {
+      host = '';
+    }
+    const defaultHost = new URL(info.baseUrl).hostname;
+    ttsHostWarning.textContent = `地址与 ${info.short} 默认域名不同，请确认是兼容网关或代理。`;
+    ttsHostWarning.hidden = !(host && host !== defaultHost);
+  };
+
+  const syncTtsProviderUi = () => {
+    if (!keyProtocolHint) return;
+    if (modelType !== 'tts') {
+      keyToggle.hidden = false;
+      if (keyBadge) keyBadge.hidden = true;
+      noAuthInput.disabled = false;
+      if (ttsNoAuthHint) ttsNoAuthHint.hidden = true;
+      if (ttsHostWarning) ttsHostWarning.hidden = true;
+      keyProtocolHint.textContent = '统一使用 Authorization: Bearer。';
+      if (modelHint) modelHint.textContent = '转发给上游时使用的模型 ID。';
+      return;
+    }
+    const provider = currentTtsProvider();
+    const info = AI_TTS_PROVIDER_UI[provider];
+    const draft = typeConfigOf('tts');
+    // TTS 资源隐藏小眼睛，避免通过“查看”把 Key 回显到页面。
+    keyToggle.hidden = true;
+    if (keyBadge) {
+      keyBadge.hidden = false;
+      keyBadge.textContent = ai.hasKey ? '已配置' : '未配置';
+    }
+    keyProtocolHint.textContent = ttsKeyHintForProvider(provider, draft);
+    if (modelHint) modelHint.textContent = info.modelHint;
+    noAuthInput.disabled = !info.noAuth;
+    if (ttsNoAuthHint) {
+      ttsNoAuthHint.hidden = info.noAuth;
+      ttsNoAuthHint.textContent = info.noAuth
+        ? ''
+        : '火山引擎必须填写 API Key，已关闭「不需要鉴权」';
+    }
+    if (!info.noAuth && noAuthInput.checked) {
+      noAuthInput.checked = false;
+      syncNoAuthUi();
+    }
+    syncTtsHostWarning();
+  };
+
+  const applyTtsProviderChange = (nextProvider) => {
+    const next = normalizeTtsProviderUi(nextProvider);
+    // change 事件触发时 select 已是新值，必须和已保存草稿比较，否则永远提前返回。
+    const previous = normalizeTtsProviderUi(typeConfigOf('tts')?.provider || 'openai');
+    if (!AI_TTS_PROVIDERS.includes(next) || next === previous) return;
+    const fieldsRoot = page.querySelector('#ai-tts-provider-fields');
+    const current = fieldsRoot
+      ? readTtsProviderForm(fieldsRoot, previous)
+      : { draft: {}, auto: {} };
+    captureTypeConfig();
+    typeConfigDrafts.tts = switchTtsProviderDraft(typeConfigOf('tts'), next, current);
+    ttsProviderExplicit = true;
+    const info = AI_TTS_PROVIDER_UI[next];
+    endpoints = [
+      {
+        type: 'audio-speech',
+        path: info.path,
+        method: 'POST',
+        configText: aiEndpointConfigText({ path: info.path, method: 'POST' }),
+        lastAppliedType: 'audio-speech',
+      },
+    ];
+    if (!baseUrlInput.value.trim() || baseUrlInput.dataset.ttsAuto === '1') {
+      if (info.baseUrl) {
+        baseUrlInput.value = info.baseUrl;
+        baseUrlInput.dataset.ttsAuto = '1';
+      } else {
+        baseUrlInput.value = '';
+        delete baseUrlInput.dataset.ttsAuto;
+      }
+    }
+    renderTypeConfig();
+    renderEndpoints();
+    renderTypeSummary();
+    syncTtsProviderUi();
+    syncBaseHint();
+    page.querySelector('#ai-tts-provider')?.focus();
+  };
+
+  page.querySelector('#ai-type-config')?.addEventListener('change', (event) => {
+    if (!event.target.matches('#ai-tts-provider')) return;
+    applyTtsProviderChange(event.target.value);
+  });
+  page.querySelector('#ai-type-config')?.addEventListener('click', (event) => {
+    const resetVoice = event.target.closest('[data-tts-use-v3-voice]');
+    if (!resetVoice || modelType !== 'tts') return;
+    const fieldsRoot = page.querySelector('#ai-tts-provider-fields');
+    const current = readTtsProviderForm(fieldsRoot, currentTtsProvider());
+    typeConfigDrafts.tts = {
+      ...typeConfigOf('tts'),
+      ...current.draft,
+      defaultVoice: AI_TTS_DEFAULTS.v3Voice,
+    };
+    renderTypeConfig();
+    syncTtsProviderUi();
+    page.querySelector('#ai-type-tts-default-voice')?.focus();
+  });
+  page.querySelector('#ai-type-config')?.addEventListener('input', (event) => {
+    const field = event.target.closest('[data-tts-field]');
+    if (field) delete field.dataset.ttsAuto;
+  });
+
+  baseUrlInput.addEventListener('input', () => {
+    delete baseUrlInput.dataset.ttsAuto;
+    syncTtsHostWarning();
+  });
+
   const renderTypeConfig = () => {
     const root = page.querySelector('#ai-type-config');
     if (!root) return;
@@ -6082,58 +6965,139 @@ async function renderAiModelEditor(page, initialResource) {
         <p class="form-note">对话类型没有专属配置；可在预算与计费中设置 token 价格。</p>`;
       return;
     }
-    const draft = typeConfigOf(modelType);
+
+    if (modelType === 'tts') {
+      const draft = typeConfigOf('tts');
+      const provider = normalizeTtsProviderUi(
+        draft.provider ||
+          (String(endpoints[0]?.type || '').trim().toLowerCase() === 'volc-tts'
+            ? 'volcengine-v3'
+            : 'openai')
+      );
+      const info = AI_TTS_PROVIDER_UI[provider];
+      root.innerHTML = `
+        <h3 id="ai-type-config-title">「${typeInfo.label}」专属配置</h3>
+        <div class="field tts-provider-field">
+          <span>上游供应商</span>
+          ${ttsProviderSelectHtml('ai-tts-provider', provider, { dataTc: true })}
+          <small class="form-error" data-tc-error="provider" role="alert" hidden></small>
+          <small class="tts-provider-hint" id="ai-tts-provider-hint">${info.hint}</small>
+        </div>
+        <div class="ai-tts-provider-fields" id="ai-tts-provider-fields" data-tts-provider-fields="${provider}">
+          ${ttsProviderFieldsHtml(provider, draft, {
+            prefix: 'ai-type-tts-',
+            advancedId: 'ai-tts-advanced',
+            dataTc: true,
+          })}
+        </div>
+        ${
+          provider === 'openai'
+            ? `<div class="ai-type-config-grid ai-tts-openai-legacy">${renderLegacyOpenAiTtsFields(draft)}</div>
+               <p class="form-note">旧 OpenAI 兼容字段保留；兼容网关仍按请求 voice 透传。切到适配型 provider 时这些字段隐藏但不删除。</p>`
+            : '<p class="form-note">旧 OpenAI 字段（voices/formats/sampleRates/strictVoices）已隐藏并保留；切回 OpenAI 时恢复。</p>'
+        }`;
+      return;
+    }
+
     const fields = AI_TYPE_CONFIG_FIELDS[modelType] || [];
+    const fieldHtml = (field) => {
+      if (field.kind === 'number') {
+        const value = field.value ?? '';
+        return `
+          <label class="field">
+            <span>${field.label}</span>
+            <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="number" inputmode="numeric" autocomplete="off" placeholder="${field.placeholder || ''}" value="${escapeHtml(String(value))}">
+            <small class="form-error" data-tc-error="${field.key}" role="alert" hidden></small>
+          </label>`;
+      }
+      if (field.kind === 'list') {
+        const list = Array.isArray(field.value) ? field.value : [];
+        return `
+          <label class="field">
+            <span>${field.label}</span>
+            <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="list" autocomplete="off" placeholder="${field.placeholder || ''}" value="${escapeHtml(list.join(', '))}">
+            <span class="ai-type-tag-list" data-tc-tags="${field.key}">${list
+              .map((item) => `<span class="ai-type-tag">${escapeHtml(item)}</span>`)
+              .join('')}</span>
+            <small class="form-note">最多 100 项，每项 ≤64 字符。</small>
+            <small class="form-error" data-tc-error="${field.key}" role="alert" hidden></small>
+          </label>`;
+      }
+      if (field.kind === 'chips') {
+        const list = Array.isArray(field.value) ? field.value : [];
+        return `
+          <div class="field">
+            <span>${field.label}</span>
+            <div class="cap-pill-row" data-tc-key="${field.key}">
+              ${field.options
+                .map(
+                  (option) =>
+                    `<button type="button" class="cap-pill ${list.includes(option) ? 'on' : ''}" data-tc-format="${option}" data-tc-key="${field.key}" aria-pressed="${list.includes(option)}">${list.includes(option) ? '✓ ' : ''}${option}</button>`
+                )
+                .join('')}
+            </div>
+            <small class="form-error" data-tc-error="${field.key}" role="alert" hidden></small>
+          </div>`;
+      }
+      if (field.kind === 'switch') {
+        return `
+          <label class="switch-row">
+            <input type="checkbox" id="${field.id}" data-tc-key="${field.key}" data-tc-kind="switch" ${field.value ? 'checked' : ''}>
+            <span>${field.label}</span>
+            ${field.hint ? `<small class="form-note">${field.hint}</small>` : ''}
+          </label>`;
+      }
+      return '';
+    };
     root.innerHTML = `
       <h3 id="ai-type-config-title">「${typeInfo.label}」专属配置</h3>
-      <div class="ai-type-config-grid">
-        ${fields
-          .map((field) => {
-            if (field.kind === 'number') {
-              return `
-                <label class="field">
-                  <span>${field.label}</span>
-                  <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="number" inputmode="numeric" autocomplete="off" placeholder="${field.placeholder || ''}" value="${draft[field.key] ?? ''}">
-                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
-                </label>`;
-            }
-            if (field.kind === 'list') {
-              const values = Array.isArray(draft[field.key]) ? draft[field.key] : [];
-              return `
-                <label class="field">
-                  <span>${field.label}</span>
-                  <input id="${field.id}" data-tc-key="${field.key}" data-tc-kind="list" autocomplete="off" placeholder="${field.placeholder || ''}" value="${escapeHtml(values.join(', '))}">
-                  <span class="ai-type-tag-list" data-tc-tags="${field.key}">${values
-                    .map((item) => `<span class="ai-type-tag">${escapeHtml(item)}</span>`)
-                    .join('')}</span>
-                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
-                </label>`;
-            }
-            if (field.kind === 'chips') {
-              const selected = Array.isArray(draft[field.key]) ? draft[field.key] : [];
-              return `
-                <div class="field">
-                  <span>${field.label}</span>
-                  <div class="cap-pill-row" data-tc-key="${field.key}">
-                    ${field.options
-                      .map(
-                        (option) =>
-                          `<button type="button" class="cap-pill ${selected.includes(option) ? 'on' : ''}" data-tc-format="${option}" data-tc-key="${field.key}" aria-pressed="${selected.includes(option)}">${selected.includes(option) ? '✓ ' : ''}${option}</button>`
-                      )
-                      .join('')}
-                  </div>
-                  <small class="form-error" data-tc-error="${field.key}" hidden></small>
-                </div>`;
-            }
-            return `
-              <label class="switch-row">
-                <input type="checkbox" id="${field.id}" data-tc-key="${field.key}" data-tc-kind="switch" ${draft[field.key] ? 'checked' : ''}>
-                <span>${field.label}</span>
-                ${field.hint ? `<small class="form-note">${field.hint}</small>` : ''}
-              </label>`;
+      <div class="ai-type-config-grid">${fields
+        .map((field) =>
+          fieldHtml({
+            ...field,
+            value: draft[field.key],
           })
-          .join('')}
-      </div>`;
+        )
+        .join('')}</div>`;
+  };
+
+  const renderLegacyOpenAiTtsFields = (draft) => {
+    const voices = Array.isArray(draft.voices) ? draft.voices : [];
+    const formats = Array.isArray(draft.formats) ? draft.formats : [];
+    const sampleRates = Array.isArray(draft.sampleRates) ? draft.sampleRates : [];
+    return `
+      <label class="field">
+        <span>预设音色（可选）</span>
+        <input id="ai-type-voices" data-tc-key="voices" data-tc-kind="list" autocomplete="off" placeholder="serena, dylan, uncle_fu" value="${escapeHtml(voices.join(', '))}">
+        <span class="ai-type-tag-list" data-tc-tags="voices">${voices
+          .map((item) => `<span class="ai-type-tag">${escapeHtml(item)}</span>`)
+          .join('')}</span>
+        <small class="form-note">最多 100 项，每项 ≤64 字符；strictVoices 开启时作为白名单。</small>
+        <small class="form-error" data-tc-error="voices" role="alert" hidden></small>
+      </label>
+      <div class="field">
+        <span>支持格式</span>
+        <div class="cap-pill-row" data-tc-key="formats">
+          ${['mp3', 'opus', 'wav', 'pcm', 'flac', 'aac']
+            .map(
+              (option) =>
+                `<button type="button" class="cap-pill ${formats.includes(option) ? 'on' : ''}" data-tc-format="${option}" data-tc-key="formats" aria-pressed="${formats.includes(option)}">${formats.includes(option) ? '✓ ' : ''}${option}</button>`
+            )
+            .join('')}
+        </div>
+        <small class="form-error" data-tc-error="formats" role="alert" hidden></small>
+      </div>
+      <label class="field">
+        <span>采样率</span>
+        <input id="ai-type-sample-rates" data-tc-key="sampleRates" data-tc-kind="list" autocomplete="off" placeholder="8000, 16000, 24000" value="${escapeHtml(sampleRates.join(', '))}">
+        <small class="form-note">仅用于历史元数据；OpenAI/Azure 不发送采样率。</small>
+        <small class="form-error" data-tc-error="sampleRates" role="alert" hidden></small>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="ai-type-strict-voices" data-tc-key="strictVoices" data-tc-kind="switch" ${draft.strictVoices === true ? 'checked' : ''}>
+        <span>严格音色</span>
+        <small class="form-note">开启后只允许预设音色与默认音色；列表外 voice 返回 400，不会触达上游。</small>
+      </label>`;
   };
 
   const renderTypeSummary = () => {
@@ -6144,9 +7108,18 @@ async function renderAiModelEditor(page, initialResource) {
     const endpointInfo = endpointInfoForModelType(modelType);
     const caps = capabilities.filter((item) => AI_MODEL_TYPE_UI[modelType].allowedCapabilities.includes(item));
     const multimodal = caps.some((item) => AI_MULTIMODAL_CAPABILITIES.includes(item));
+    const isTts = modelType === 'tts';
+    const ttsProvider = isTts ? currentTtsProvider() : '';
+    const ttsInfo = isTts ? AI_TTS_PROVIDER_UI[ttsProvider] : null;
     el.innerHTML = `
       <div class="ai-type-summary-row"><span>聚合场景</span><strong>${sceneInfo.label}</strong></div>
-      <div class="ai-type-summary-row"><span>入站端点</span><code>${endpointInfo.defaultPath}</code></div>
+      <div class="ai-type-summary-row"><span>${isTts ? '客户端入口' : '入站端点'}</span><code>${isTts ? '/v1/audio/speech' : endpointInfo.defaultPath}</code></div>
+      ${
+        isTts
+          ? `<div class="ai-type-summary-row" aria-live="polite"><span>上游供应商</span><strong>${ttsInfo.label}</strong></div>
+             <div class="ai-type-summary-row"><span>上游端点</span><code>${escapeHtml(ttsInfo.short)} · ${escapeHtml(ttsProviderDisplayPath(ttsProvider))}</code></div>`
+          : ''
+      }
       <div class="ai-type-summary-row"><span>计费单位</span><strong>${AI_TYPE_PRICING_LABELS[modelType]}</strong></div>
       <div class="ai-type-summary-row"><span>连接测试</span><strong>${AI_TYPE_TEST_LABELS[modelType]}</strong></div>
       <div class="ai-type-summary-row"><span>当前能力</span><span class="summary-badge ${multimodal ? 'on' : ''}">${multimodal ? '多模态' : '单模态'}</span> <span class="ai-type-summary-caps">${caps.map((key) => AI_CAPABILITY_LABELS[key] || key).join('、') || '未选择'}</span></div>`;
@@ -6157,6 +7130,7 @@ async function renderAiModelEditor(page, initialResource) {
     renderCapabilities();
     renderTypeConfig();
     renderTypeSummary();
+    syncTtsProviderUi();
     page.querySelector('#ai-thinking-field')?.toggleAttribute('hidden', modelType !== 'chat');
   };
 
@@ -6169,6 +7143,7 @@ async function renderAiModelEditor(page, initialResource) {
       ai.typeConfig && typeof ai.typeConfig === 'object' && !Array.isArray(ai.typeConfig)
         ? JSON.parse(JSON.stringify(ai.typeConfig))
         : {};
+    ttsProviderExplicit = Boolean(ai.typeConfig && Object.hasOwn(ai.typeConfig, 'provider'));
     const limits = ai.limits && typeof ai.limits === 'object' ? ai.limits : {};
     const contextInput = page.querySelector('#ai-limit-context-window');
     const outputInput = page.querySelector('#ai-limit-max-output-tokens');
@@ -6181,6 +7156,24 @@ async function renderAiModelEditor(page, initialResource) {
       outputInput.value = Number.isFinite(Number(limits.maxOutputTokens))
         ? String(limits.maxOutputTokens)
         : '';
+    }
+    if (modelType === 'tts') {
+      const rawProvider = ai.typeConfig?.provider;
+      const provider = rawProvider
+        ? normalizeTtsProviderUi(rawProvider)
+        : String(endpoints[0]?.type || '').trim().toLowerCase() === 'volc-tts'
+          ? 'volcengine-v3'
+          : 'openai';
+      const path = AI_TTS_PROVIDER_UI[provider].path;
+      endpoints = [
+        {
+          type: 'audio-speech',
+          path,
+          method: 'POST',
+          configText: aiEndpointConfigText({ path, method: 'POST' }),
+          lastAppliedType: 'audio-speech',
+        },
+      ];
     }
     renderTypePanel();
   };
@@ -7083,6 +8076,13 @@ async function renderAiModelEditor(page, initialResource) {
   };
 
   const syncBaseHint = () => {
+    if (modelType === 'tts') {
+      const info = AI_TTS_PROVIDER_UI[currentTtsProvider()];
+      baseUrlInput.placeholder = info.baseUrl || 'https://my-resource.openai.azure.com';
+      baseHint.textContent = info.baseHint;
+      syncTtsHostWarning();
+      return;
+    }
     const { placeholder, hint } = aiEndpointBaseHints(endpoints);
     baseUrlInput.placeholder = placeholder;
     baseHint.textContent = hint;
@@ -7108,23 +8108,28 @@ async function renderAiModelEditor(page, initialResource) {
 
   const renderEndpoints = () => {
     const locked = modelType !== 'chat';
-    const lockedInfo = aiEndpointUiInfo(AI_MODEL_TYPE_UI[modelType].endpointType);
+    const isTts = modelType === 'tts';
+    const ttsPath = isTts ? AI_TTS_PROVIDER_UI[currentTtsProvider()].path : '';
     endpointListEl.innerHTML = endpoints
       .map((endpoint, index) => {
+        const viewEndpoint = isTts
+          ? { ...endpoint, type: 'audio-speech', path: ttsPath, method: 'POST' }
+          : endpoint;
+        const lockedInfo = aiEndpointUiInfo(canonicalAiEndpointType(viewEndpoint.type));
         const typeField = locked && index === 0
-          ? `<span class="ai-endpoint-locked" data-endpoint-type-locked data-endpoint-type="${escapeHtml(endpoint.type || '')}">${escapeHtml(
-              lockedInfo?.label || endpoint.type || ''
-            )} · ${escapeHtml(lockedInfo?.defaultPath || '')}</span>`
+          ? `<span class="ai-endpoint-locked" data-endpoint-type-locked data-endpoint-type="${escapeHtml(viewEndpoint.type || '')}">${escapeHtml(
+              isTts ? '语音合成' : lockedInfo?.label || viewEndpoint.type || ''
+            )} · ${escapeHtml(viewEndpoint.path || lockedInfo?.defaultPath || '')}</span>`
           : `<input class="code-input" data-endpoint-type list="ai-endpoint-type-list" value="${escapeHtml(
-              endpoint.type || ''
+              viewEndpoint.type || ''
             )}" maxlength="64" placeholder="anthropic" autocomplete="off" spellcheck="false" aria-label="端点类型">`;
         const removeDisabled = locked ? index === 0 : endpoints.length <= 1;
         return `
         <div class="ai-endpoint-row ${locked && index > 0 ? 'invalid' : ''}" data-endpoint-index="${index}">
           ${typeField}
           <input class="code-input" data-endpoint-config value="${escapeHtml(
-            endpoint.configText || aiEndpointConfigText(endpoint)
-          )}" placeholder='{"path":"/v1/messages","method":"POST"}' autocomplete="off" spellcheck="false" aria-label="端点配置 JSON">
+            viewEndpoint.configText || aiEndpointConfigText(viewEndpoint)
+          )}" placeholder='{"path":"/v1/messages","method":"POST"}' autocomplete="off" spellcheck="false" aria-label="端点配置 JSON" ${isTts ? 'readonly' : ''}>
           <button type="button" class="icon-btn ai-endpoint-remove" data-endpoint-remove title="删除端点" aria-label="删除端点" ${
             removeDisabled ? 'disabled' : ''
           }>${icon('trash', 14)}</button>
@@ -7181,6 +8186,13 @@ async function renderAiModelEditor(page, initialResource) {
     if (contextWindow) limits.contextWindow = Number(contextWindow);
     if (maxOutputTokens) limits.maxOutputTokens = Number(maxOutputTokens);
     const endpointPayload = endpoints.map((endpoint) => {
+      if (modelType === 'tts') {
+        return {
+          type: 'audio-speech',
+          path: AI_TTS_PROVIDER_UI[currentTtsProvider()].path,
+          method: 'POST',
+        };
+      }
       const type = canonicalAiEndpointType(endpoint.type);
       const parsed = parseAiEndpointConfig(endpoint.configText);
       return parsed.value
@@ -7761,6 +8773,29 @@ async function renderAiModelEditor(page, initialResource) {
       updateBillingState();
       return;
     }
+    const typeConfigDetails = details.filter((detail) =>
+      String(detail?.field || '').startsWith('ai.typeConfig.')
+    );
+    if (typeConfigDetails.length) {
+      const advancedKeys = new Set(['apiVersion', 'cluster', 'authMode', 'resourceId', 'protocol']);
+      for (const detail of typeConfigDetails) {
+        const key = String(detail.field).slice('ai.typeConfig.'.length);
+        const node = page.querySelector(`[data-tc-error="${key}"]`);
+        if (!node) continue;
+        node.hidden = false;
+        node.textContent = detail.message || '';
+        if (advancedKeys.has(key)) {
+          page.querySelector('#ai-tts-advanced')?.setAttribute('open', '');
+        }
+      }
+      const firstKey = String(typeConfigDetails[0].field).slice('ai.typeConfig.'.length);
+      if (advancedKeys.has(firstKey)) {
+        page.querySelector('#ai-tts-advanced')?.setAttribute('open', '');
+      }
+      const firstInput = page.querySelector(`[data-tc-key="${firstKey}"]`);
+      firstInput?.scrollIntoView({ block: 'center' });
+      firstInput?.focus();
+    }
     showError(err.message || '保存失败');
   };
 
@@ -7782,15 +8817,66 @@ async function renderAiModelEditor(page, initialResource) {
     }
     if (modelType !== 'chat') {
       if (endpoints.length > 1) return `模型类型「${typeInfo.label}」只允许 1 个端点，请删除多余端点`;
-      const expected = typeInfo.endpointType;
+      const allowed = aiEndpointTypesForModelType(modelType);
       const actual = canonicalAiEndpointType(endpoints[0]?.type);
-      if (actual !== expected) {
+      if (!allowed.includes(actual)) {
+        if (modelType === 'tts') {
+          return '语音合成只允许「语音合成」或「火山引擎 V3 语音合成」端点';
+        }
+        const expected = allowed[0];
         const info = aiEndpointUiInfo(expected);
         return `当前端点与「${typeInfo.label}」不兼容：请使用 ${info ? info.label : expected} 端点`;
       }
     }
     captureTypeConfig();
     const draft = typeConfigOf(modelType);
+    const setTcError = (key, message) => {
+      const node = page.querySelector(`[data-tc-error="${key}"]`);
+      if (!node) return;
+      node.hidden = !message;
+      node.textContent = message || '';
+      const input = page.querySelector(`[data-tc-key="${key}"]`);
+      if (input && 'ariaInvalid' in input) {
+        input.setAttribute('aria-invalid', message ? 'true' : 'false');
+      }
+    };
+    if (page.querySelector('#ai-type-config')) {
+      page.querySelectorAll('[data-tc-error]').forEach((node) => {
+        node.hidden = true;
+        node.textContent = '';
+      });
+    }
+    if (modelType === 'tts') {
+      const provider = currentTtsProvider();
+      const errors = validateTtsProviderFields({
+        provider,
+        draft,
+        baseUrl: baseUrlInput.value,
+        apiKey: keyInput.value,
+        hasKey: Boolean(resource.ai?.hasKey),
+        noAuth: noAuthInput.checked,
+      });
+      const advancedFields = new Set([
+        'apiVersion',
+        'cluster',
+        'authMode',
+        'resourceId',
+        'protocol',
+      ]);
+      for (const error of errors) {
+        if (error.field === 'provider') {
+          setTcError('provider', error.message);
+        } else if (error.field !== 'baseUrl' && error.field !== 'apiKey' && error.field !== 'noAuth') {
+          setTcError(error.field, error.message);
+        }
+      }
+      if (errors.length) {
+        if (advancedFields.has(errors[0].field)) {
+          page.querySelector('#ai-tts-advanced')?.setAttribute('open', '');
+        }
+        return errors[0].message;
+      }
+    }
     for (const field of AI_TYPE_CONFIG_FIELDS[modelType] || []) {
       const value = draft[field.key];
       if (field.kind === 'number' && value !== undefined) {
@@ -7978,7 +9064,7 @@ async function renderAiModelEditor(page, initialResource) {
           (item) =>
             `${aiEndpointUiInfo(item.type)?.short || item.type} ${item.status || 200} · ${
               Number(item.latencyMs) || 0
-            } ms`
+            } ms${Number(item.audioBytes) > 0 ? ` · 音频 ${formatBytes(Number(item.audioBytes))}` : ''}`
         )
         .join(' · ');
       testResult.className = 'ai-test-result ok';
@@ -8513,11 +9599,16 @@ function openAiGatewayInfo(aggregate) {
           const capLabels = (Array.isArray(item.ai?.capabilities) ? item.ai.capabilities : [])
             .map((key) => AI_CAPABILITY_LABELS[key] || key)
             .slice(0, 4);
+          const ttsProvider = aiTtsProviderOf(item.ai);
+          const ttsVoice = String(item.ai?.typeConfig?.defaultVoice || '');
+          const modelMeta = ttsProvider
+            ? `${AI_TTS_PROVIDER_UI[ttsProvider].short} · ${item.ai?.model || ''} · 音色 ${
+                ttsVoice ? ttsVoiceLabel(ttsVoice) : '按请求'
+              }`
+            : `${aiEndpointShortList(item.ai)} · ${item.ai?.model || ''}`;
           return `
         <div class="ai-gateway-model">
-          <span class="ai-gateway-model-main"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(
-            aiEndpointShortList(item.ai)
-          )} · ${escapeHtml(item.ai?.model || '')}</small></span>
+          <span class="ai-gateway-model-main"><strong>${escapeHtml(item.name)}</strong><small title="${escapeHtml(modelMeta)}">${escapeHtml(modelMeta)}</small></span>
           ${aiModelTypeBadgeHtml(item.ai?.modelType)}
           ${capLabels.length ? `<span class="mini-badge">${escapeHtml(capLabels.join(' / '))}</span>` : ''}
           <span class="mini-badge ${item.enabled ? '' : 'warn-badge'}">${item.enabled ? '已启用' : '已停用'}</span>
@@ -8551,6 +9642,9 @@ function openAiGatewayInfo(aggregate) {
       `  -d '${JSON.stringify(body)}'`,
     ].join('\n');
   };
+  const ttsModel = models.find(
+    (item) => normalizeAiModelTypeUi(item.ai?.modelType) === 'tts'
+  );
   const sceneEntries =
     scene === 'embedding'
       ? [
@@ -8571,7 +9665,19 @@ function openAiGatewayInfo(aggregate) {
                 method: 'POST',
                 path: '/v1/audio/speech',
                 desc: '语音合成（TTS）',
-                body: { model: defaultModel, input: '你好' },
+                body: {
+                  model: defaultModel,
+                  input: '你好',
+                  ...(ttsModel
+                    ? {
+                        ...(String(ttsModel.ai?.typeConfig?.defaultVoice || '')
+                          ? { voice: String(ttsModel.ai.typeConfig.defaultVoice) }
+                          : {}),
+                        response_format:
+                          String(ttsModel.ai?.typeConfig?.format || '') || 'mp3',
+                      }
+                    : {}),
+                },
               },
               {
                 method: 'POST',
@@ -8655,6 +9761,27 @@ function openAiGatewayInfo(aggregate) {
           </ul>
         </div>`
       : '';
+  const ttsNote =
+    scene === 'speech'
+      ? `<div class="ai-gateway-config ai-gateway-tts-note">
+          <div class="ai-gateway-config-head"><strong>TTS 说明</strong></div>
+          <ul class="ai-gateway-video-list">
+            ${
+              ttsModel
+                ? `<li>当前 TTS：${escapeHtml(ttsModel.name)} · ${escapeHtml(
+                    AI_TTS_PROVIDER_UI[aiTtsProviderOf(ttsModel.ai)].short
+                  )} · ${escapeHtml(ttsModel.ai?.model || '')}</li>`
+                : ''
+            }
+            <li><code>voice</code> 优先；缺失时用资源默认音色，未配置则 400。资源不保存音色列表，不会自动拉取。</li>
+            <li>火山 v1 / v3(1.0) 支持 alloy/echo/fable/onyx/nova/shimmer 六个别名；v3(2.0) 的别名回落到默认音色（小何 2.0）。</li>
+            <li>单次 <code>input</code> 最多 300 个 Unicode 码点（约 60 秒音频）；超出返回 400，请分段合成。</li>
+            <li>支持格式随 provider 不同；请求 <code>response_format</code> 优先。火山 v3 支持 mp3/pcm/ogg_opus。</li>
+            <li>超时 120s；音频 32MB / 原始响应 48MB / 单行 8MB。MiniMax 可能返回 302 音频 URL（唯一非二进制例外）。</li>
+            <li>计费按 <code>characters</code>；失败、空音频、超时、断开不计费。</li>
+          </ul>
+        </div>`
+      : '';
   const nonChatNote =
     scene === 'speech'
       ? '<p class="modal-note">语音场景同时接受语音合成与语音识别模型：<code>/v1/audio/speech</code> 只命中 TTS 模型，<code>/v1/audio/transcriptions</code> 只命中 ASR 模型。示例用 <code>$SUBDECK_KEY</code> 占位，请替换为聚合访问密钥。</p>'
@@ -8732,7 +9859,7 @@ function openAiGatewayInfo(aggregate) {
         </div>
         <pre class="code-block">${escapeHtml(openaiCurl)}</pre>
       </div>`
-          : `${nonChatNote}${sceneEndpointsHtml}${videoNote}`
+          : `${nonChatNote}${sceneEndpointsHtml}${ttsNote}${videoNote}`
       }
       <div class="ai-gateway-models">
         <div class="ai-gateway-config-head"><strong>${modelTitle}</strong></div>
