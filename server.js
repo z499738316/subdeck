@@ -61,13 +61,10 @@ import {
   stopHolidayRefreshScheduler,
 } from './src/holiday-fetch.js';
 import {
-  getSettingsForClient,
-  updateSettings,
   readAiConfig,
   getPublicBaseUrl,
   getIcpNumber,
   getPoliceNumber,
-  validateVersionRetention,
 } from './src/settings.js';
 import {
   normalizeAiModelConfig,
@@ -177,24 +174,9 @@ import {
 } from './src/mcp-gateway.js';
 import { buildPublicUrl, resolvePublicUrl } from './src/public-url.js';
 import {
-  checkAllFamilyServices,
-  checkFamilyService,
-  clearFamilyStatusPageToken,
-  createFamilyService,
-  deleteFamilyService,
-  familyStatusPageData,
-  getFamilyService,
-  getFamilyStatusPageConfig,
-  getFamilyStatusPageLink,
   getPublicFamilyStatusPage,
-  isFamilyProbeEnabled,
-  listFamilyChecks,
-  listFamilyServices,
-  setFamilyProbeEnabled,
   startFamilyChecks,
   stopFamilyChecks,
-  updateFamilyService,
-  updateFamilyStatusPage,
 } from './src/family.js';
 import {
   getSubStoreOverview,
@@ -276,7 +258,6 @@ import { importResourceFromUrl } from './src/resource-import.js';
 import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
 import {
-  cleanupAllResourceVersions,
   diffResourceVersions,
   listResourceVersions,
   recordVersionSafe,
@@ -301,7 +282,6 @@ import {
   resourceRestoreAudit,
   resourceSyncAudit,
   resourceUpdateAudit,
-  settingsUpdateAudit,
   setupAudit,
   subscriptionCreateAudit,
   subscriptionDeleteAudit,
@@ -335,6 +315,8 @@ import { createSubscriptionChecksHandlers } from './src/modules/subscription-che
 import { createBookSourceChecksHandlers } from './src/modules/book-source-checks/handlers.js';
 import { createTvboxChecksHandlers } from './src/modules/tvbox-checks/handlers.js';
 import { createClientsHandlers } from './src/modules/clients/handlers.js';
+import { createFamilyHandlers } from './src/modules/family/handlers.js';
+import { createSettingsHandlers } from './src/modules/settings/handlers.js';
 
 const VERSION = '1.34.1';
 const PORT = Number(process.env.PORT || 8787);
@@ -894,10 +876,6 @@ async function handleDuplicateResource(req, res, { params }) {
   sendJson(res, 201, { resource: serializeResource(created) });
 }
 
-async function handleGetSettings(req, res) {
-  sendJson(res, 200, { settings: getSettingsForClient(), ...mcpPublicInfo(req) });
-}
-
 /*
  * 计费表达式试算：与保存/统计共用 ai-pricing 的解析与求值逻辑，
  * 不落库、不写审计。错误统一映射成 400 + code/index/length。
@@ -1098,15 +1076,6 @@ async function handleSyncResource(req, res, { params }) {
   });
 }
 
-async function handleRevealAiKey(req, res) {
-  const { apiKey } = readAiConfig();
-  audit(req, 'ai.key_reveal', {
-    targetType: 'settings',
-    targetName: 'AI 助手',
-  });
-  sendJson(res, 200, { apiKey });
-}
-
 async function handleRevealResourceAiKey(req, res, { params }) {
   const resource = findResourceById(params[0]);
   if (!resource) throw new HttpError(404, 'AI 模型不存在');
@@ -1281,39 +1250,6 @@ function handleDeleteResourceUpstreamKey(req, res, { params }) {
     },
   });
   sendJson(res, 200, { ok: true });
-}
-
-async function handleUpdateSettings(req, res) {
-  const body = await readJson(req);
-  const retention = validateVersionRetention(body);
-  if (!retention.ok) {
-    // 保留策略非法时整个保存不生效，原值保持不变。
-    throw new HttpError(400, retention.message, { code: 'invalid_retention' });
-  }
-  const beforeSettings = getSettingsForClient();
-  const beforeApiKey = readAiConfig().apiKey;
-  const settings = updateSettings(body);
-  const afterApiKey = readAiConfig().apiKey;
-  audit(req, 'settings.update', {
-    targetType: 'settings',
-    targetName: '系统设置',
-    detail: settingsUpdateAudit(beforeSettings, settings, {
-      input: body,
-      beforeApiKey,
-      afterApiKey,
-    }),
-  });
-  sendJson(res, 200, { settings, ...mcpPublicInfo(req) });
-  if (retention.value.versionRetentionCount !== undefined || retention.value.versionRetentionDays !== undefined) {
-    // 保存成功后立即按新策略全库清理一次；异步执行，不阻塞响应。
-    setImmediate(() => {
-      try {
-        cleanupAllResourceVersions();
-      } catch {
-        /* 清理失败由 versions 模块记录日志，下次清理重试 */
-      }
-    });
-  }
 }
 
 async function handleTestAi(req, res) {
@@ -2889,194 +2825,6 @@ async function handleMcpPublicUrl(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
-/* D11 家庭服务与只读状态页 API                                        */
-/* ------------------------------------------------------------------ */
-
-function parseFamilyId(raw) {
-  const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, '家庭服务 ID 无效');
-  return id;
-}
-
-async function handleListFamilyServices(req, res) {
-  sendJson(res, 200, {
-    items: listFamilyServices(),
-    probeEnabled: isFamilyProbeEnabled(),
-    statusPage: getFamilyStatusPageConfig(),
-  });
-}
-
-async function handleFamilyStatus(req, res) {
-  const data = familyStatusPageData();
-  const counts = { online: 0, auth: 0, error: 0, offline: 0, unknown: 0, disabled: 0 };
-  for (const service of listFamilyServices()) {
-    if (!service.enabled) counts.disabled += 1;
-    else if (counts[service.lastStatus] !== undefined) counts[service.lastStatus] += 1;
-  }
-  sendJson(res, 200, {
-    probeEnabled: isFamilyProbeEnabled(),
-    statusPage: getFamilyStatusPageConfig(),
-    overall: data.overall,
-    updatedAt: data.updatedAt,
-    counts,
-    total: data.services.length + counts.disabled,
-  });
-}
-
-async function handleCreateFamilyService(req, res) {
-  const body = await readJson(req);
-  const service = await createFamilyService(body);
-  audit(req, 'family.service.create', {
-    targetType: 'family_service',
-    targetId: service.id,
-    targetName: service.name,
-    detail: {
-      host: service.host,
-      group: service.group,
-      allowPrivate: service.allowPrivate,
-      intervalSeconds: service.intervalSeconds,
-      enabled: service.enabled,
-    },
-  });
-  sendJson(res, 201, { service });
-}
-
-async function handleUpdateFamilyService(req, res, { params }) {
-  const id = parseFamilyId(params[0]);
-  const body = await readJson(req);
-  const service = await updateFamilyService(id, body);
-  audit(req, 'family.service.update', {
-    targetType: 'family_service',
-    targetId: service.id,
-    targetName: service.name,
-    detail: {
-      host: service.host,
-      group: service.group,
-      allowPrivate: service.allowPrivate,
-      intervalSeconds: service.intervalSeconds,
-      enabled: service.enabled,
-    },
-  });
-  sendJson(res, 200, { service });
-}
-
-async function handleDeleteFamilyService(req, res, { params }) {
-  const id = parseFamilyId(params[0]);
-  const existing = getFamilyService(id);
-  if (!existing) throw new HttpError(404, '家庭服务不存在');
-  deleteFamilyService(id);
-  audit(req, 'family.service.delete', {
-    targetType: 'family_service',
-    targetId: id,
-    targetName: existing.name,
-    detail: { host: existing.host, group: existing.group },
-  });
-  sendJson(res, 200, { ok: true });
-}
-
-async function handleCheckFamilyService(req, res, { params }) {
-  const id = parseFamilyId(params[0]);
-  const result = await checkFamilyService(id);
-  audit(req, 'family.service.check', {
-    targetType: 'family_service',
-    targetId: id,
-    targetName: result.name,
-    detail: {
-      status: result.status,
-      httpStatus: result.httpStatus,
-      elapsedMs: result.elapsedMs,
-    },
-  });
-  sendJson(res, 200, { result, service: getFamilyService(id) });
-}
-
-async function handleCheckAllFamilyServices(req, res) {
-  const result = await checkAllFamilyServices({ manual: true });
-  audit(req, 'family.check_all', {
-    targetType: 'family_service',
-    detail: {
-      checked: result.checked,
-      online: result.online,
-      auth: result.auth,
-      error: result.error,
-      offline: result.offline,
-    },
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleFamilyChecks(req, res, { params, query }) {
-  const id = parseFamilyId(params[0]);
-  sendJson(res, 200, {
-    items: listFamilyChecks(id, { limit: query?.get('limit') }),
-  });
-}
-
-async function handleUpdateFamilyProbe(req, res) {
-  const body = await readJson(req);
-  if (body?.enabled === undefined) {
-    throw new HttpError(400, '缺少 enabled 字段', { field: 'enabled' });
-  }
-  const probeEnabled = setFamilyProbeEnabled(Boolean(body.enabled));
-  audit(req, 'family.probe.update', {
-    targetType: 'family_service',
-    detail: { enabled: probeEnabled },
-  });
-  sendJson(res, 200, { probeEnabled });
-}
-
-async function handleUpdateFamilyStatusPage(req, res) {
-  const body = await readJson(req);
-  const { config, token } = updateFamilyStatusPage(body);
-  audit(req, 'family.status_page.update', {
-    targetType: 'family_status',
-    targetName: config.slug,
-    detail: {
-      enabled: config.enabled,
-      hasToken: config.hasToken,
-      rotated: Boolean(token),
-    },
-  });
-  // token 只在启用/轮换的这次响应里出现一次；前端必须直接写剪贴板。
-  sendJson(res, 200, {
-    statusPage: config,
-    ...(token ? { token } : {}),
-  });
-}
-
-async function handleFamilyStatusPageLink(req, res) {
-  const link = getFamilyStatusPageLink();
-  const base = publicBaseFor(req).replace(/\/+$/, '');
-  audit(req, 'family.status_page.link', {
-    targetType: 'family_status',
-    targetName: link.path.replace(/^\/status\//, ''),
-    detail: { hasToken: true },
-  });
-  sendJson(res, 200, { url: `${base}${link.queryPath}` }, { Pragma: 'no-cache', Expires: '0' });
-}
-
-async function handleFamilyStatusPageClear(req, res) {
-  const result = clearFamilyStatusPageToken();
-  if (result.cleared) {
-    audit(req, 'family.status_page.clear', {
-      targetType: 'family_status',
-      targetName: result.previousSlug,
-      detail: {
-        slug: result.previousSlug,
-        enabled: result.previousEnabled,
-        hadToken: true,
-      },
-    });
-  }
-  // 响应只返回状态摘要与脱敏配置，绝不包含 token 明/密文或掩码。
-  sendJson(res, 200, {
-    ok: true,
-    cleared: result.cleared,
-    statusPage: result.config,
-  });
-}
-
-/* ------------------------------------------------------------------ */
 /* D12 规则格式预览 API                                                */
 /* ------------------------------------------------------------------ */
 
@@ -3212,6 +2960,7 @@ const handlerDeps = {
   readJson,
   audit,
   publicBaseFor,
+  mcpPublicInfo,
   decodeName,
 };
 
@@ -3221,6 +2970,8 @@ const subscriptionCheckHandlers = createSubscriptionChecksHandlers(handlerDeps);
 const bookSourceCheckHandlers = createBookSourceChecksHandlers(handlerDeps);
 const tvboxCheckHandlers = createTvboxChecksHandlers(handlerDeps);
 const clientHandlers = createClientsHandlers(handlerDeps);
+const familyHandlers = createFamilyHandlers(handlerDeps);
+const settingsHandlers = createSettingsHandlers(handlerDeps);
 
 const apiRoutes = [
   { method: 'POST', path: '/api/auth/setup', auth: false, handler: handleSetup },
@@ -3375,47 +3126,47 @@ const apiRoutes = [
     handler: handleRevokeMcpToken,
   },
   { method: 'GET', path: '/api/mcp/preview', auth: true, handler: handleMcpPreview },
-  { method: 'GET', path: '/api/family/services', auth: true, handler: handleListFamilyServices },
-  { method: 'POST', path: '/api/family/services', auth: true, handler: handleCreateFamilyService },
-  { method: 'GET', path: '/api/family/status', auth: true, handler: handleFamilyStatus },
-  { method: 'POST', path: '/api/family/check-all', auth: true, handler: handleCheckAllFamilyServices },
-  { method: 'PUT', path: '/api/family/status-page', auth: true, handler: handleUpdateFamilyStatusPage },
+  { method: 'GET', path: '/api/family/services', auth: true, handler: familyHandlers.handleListFamilyServices },
+  { method: 'POST', path: '/api/family/services', auth: true, handler: familyHandlers.handleCreateFamilyService },
+  { method: 'GET', path: '/api/family/status', auth: true, handler: familyHandlers.handleFamilyStatus },
+  { method: 'POST', path: '/api/family/check-all', auth: true, handler: familyHandlers.handleCheckAllFamilyServices },
+  { method: 'PUT', path: '/api/family/status-page', auth: true, handler: familyHandlers.handleUpdateFamilyStatusPage },
   {
     method: 'POST',
     path: '/api/family/status-page/link',
     auth: true,
-    handler: handleFamilyStatusPageLink,
+    handler: familyHandlers.handleFamilyStatusPageLink,
   },
   {
     method: 'POST',
     path: '/api/family/status-page/clear',
     auth: true,
-    handler: handleFamilyStatusPageClear,
+    handler: familyHandlers.handleFamilyStatusPageClear,
   },
-  { method: 'PUT', path: '/api/family/probe', auth: true, handler: handleUpdateFamilyProbe },
+  { method: 'PUT', path: '/api/family/probe', auth: true, handler: familyHandlers.handleUpdateFamilyProbe },
   {
     method: 'GET',
     path: /^\/api\/family\/services\/(\d+)\/checks$/,
     auth: true,
-    handler: handleFamilyChecks,
+    handler: familyHandlers.handleFamilyChecks,
   },
   {
     method: 'POST',
     path: /^\/api\/family\/services\/(\d+)\/check$/,
     auth: true,
-    handler: handleCheckFamilyService,
+    handler: familyHandlers.handleCheckFamilyService,
   },
   {
     method: 'PUT',
     path: /^\/api\/family\/services\/(\d+)$/,
     auth: true,
-    handler: handleUpdateFamilyService,
+    handler: familyHandlers.handleUpdateFamilyService,
   },
   {
     method: 'DELETE',
     path: /^\/api\/family\/services\/(\d+)$/,
     auth: true,
-    handler: handleDeleteFamilyService,
+    handler: familyHandlers.handleDeleteFamilyService,
   },
   { method: 'GET', path: '/api/clients/status', auth: true, handler: clientHandlers.handleClientStatus },
   { method: 'GET', path: '/api/clients/labels', auth: true, handler: clientHandlers.handleClientLabels },
@@ -3754,9 +3505,9 @@ const apiRoutes = [
     auth: true,
     handler: notificationHandlers.handleListNotificationDeliveries,
   },
-  { method: 'GET', path: '/api/settings', auth: true, handler: handleGetSettings },
-  { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: handleRevealAiKey },
-  { method: 'PUT', path: '/api/settings', auth: true, handler: handleUpdateSettings },
+  { method: 'GET', path: '/api/settings', auth: true, handler: settingsHandlers.handleGetSettings },
+  { method: 'GET', path: '/api/settings/ai-key', auth: true, handler: settingsHandlers.handleRevealAiKey },
+  { method: 'PUT', path: '/api/settings', auth: true, handler: settingsHandlers.handleUpdateSettings },
   {
     method: 'GET',
     path: '/api/settings/ai-holidays',
