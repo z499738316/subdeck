@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { formatRelative } from '@/lib/format';
 import { aggregateMeta, aggregateUrl, ruleTypeText } from './aggregate-model';
+import { aggregateHasStoredToken } from './aggregate-token';
 
 export interface AggregateCardProps {
   aggregate: Aggregate;
@@ -23,7 +24,7 @@ export interface AggregateCardProps {
 
 function CardHeading({ aggregate }: { aggregate: Aggregate }) {
   const title = ruleTypeText(aggregate);
-  const protectedLink = Boolean(aggregate.stats?.hasAccessToken);
+  const protectedLink = aggregateHasStoredToken(aggregate);
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">

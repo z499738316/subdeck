@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Request } from '@playwright/test';
 import {
   BASE_PATH,
   cleanupFixtures,
@@ -14,7 +14,7 @@ import {
 } from './r1-helpers';
 
 /*
- * 02 §9.5 安全 10 项。所有对象均为 R1-T- 前缀的测试自建对象；
+ * 02 §9.5 安全项（SEC-01…SEC-12）。所有对象均为 R1-T- 前缀的测试自建对象；
  * 轮换只作用于测试资源；断言只输出位置，不输出密钥值。
  */
 
@@ -437,5 +437,217 @@ test('SEC-11 D-1：启用访问密钥但未填密钥时阻止保存，填写后�
     expect([200, 204, 404]).toContain(removedAgg.status());
     const removedRaw = await api.delete(`${BASE_PATH}/api/resources/${raw.id}`);
     expect([200, 204, 404]).toContain(removedRaw.status());
+  }
+});
+
+function aggregateCard(page: Page, aggregate: { id: number }) {
+  return page.getByTestId(`card-rules-${aggregate.id}`);
+}
+
+function aggregateEditor(page: Page) {
+  return page.getByTestId('dialog-aggregate');
+}
+
+function trackAggregateListRequests(page: Page): { urls: string[]; stop: () => void } {
+  const urls: string[] = [];
+  const listener = (request: Request): void => {
+    if (request.method() === 'GET' && request.url().endsWith(`${BASE_PATH}/api/aggregates`)) {
+      urls.push(request.url());
+    }
+  };
+  page.on('request', listener);
+  return { urls, stop: () => page.off('request', listener) };
+}
+
+/** 断言卡片与编辑器都识别“已存密钥”，不依赖 secretVault 是否仍有值。 */
+async function expectAggregateStoredState(page: Page, aggregate: { id: number }): Promise<void> {
+  const card = aggregateCard(page, aggregate);
+  await expect(card).toContainText('受保护');
+  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  const dialog = aggregateEditor(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
+  await expect(dialog).toContainText('已保存的访问密钥');
+  await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '清除', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+}
+
+async function expectExistingAggregateTokenVisible(
+  page: Page,
+  aggregate: { id: number },
+): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginApi(page.request);
+  await gotoHash(page, '#/aggregates?kind=rules');
+  await expect(page.getByTestId('page-aggregates')).toBeVisible();
+  const card = aggregateCard(page, aggregate);
+  // N4：后端只有 profile 下发 stats.hasAccessToken，卡片仍须识别 vault 中的密钥。
+  await expect(card).toContainText('受保护');
+  await expectNoLeak(page, '聚合列表');
+
+  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  const dialog = aggregateEditor(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
+  await expect(dialog).toContainText('已保存的访问密钥');
+  await expect(dialog.getByLabel('访问密钥已设置，已隐藏')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '清除', exact: true })).toBeVisible();
+  await expectNoLeak(page, '已有密钥聚合编辑器');
+}
+
+async function expectBlankTokenBlockedThenRotate(
+  page: Page,
+  aggregate: { id: number },
+  publicPath: string,
+  existingToken: string,
+  rotatedToken: string,
+): Promise<void> {
+  const card = aggregateCard(page, aggregate);
+  const dialog = aggregateEditor(page);
+  // N1 浏览器腿：已有密钥 + 纯空白新密钥 → 阻止保存，旧 token 仍有效。
+  await dialog.getByRole('button', { name: '轮换', exact: true }).click();
+  const rotateConfirm = page.getByRole('alertdialog');
+  await expect(rotateConfirm).toContainText('轮换访问密钥？');
+  await rotateConfirm.getByRole('button', { name: '轮换密钥' }).click();
+  await expect(rotateConfirm).toBeHidden();
+  await dialog.locator('input[type="password"]').fill('      ');
+  await dialog.getByRole('button', { name: '保存并发布' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('已启用访问密钥，请填写密钥或关闭开关')).toBeVisible();
+  expect((await api.get(publicPath)).status(), '空白新密钥不应清除旧 token').not.toBe(200);
+  expect(
+    (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
+    '保存失败后旧 token 必须仍有效',
+  ).toBe(200);
+
+  // 轮换为新密钥：旧 token 失效，新 token 可用。
+  await dialog.locator('input[type="password"]').fill(rotatedToken);
+  await dialog.getByRole('button', { name: '保存并发布' }).click();
+  await expect(dialog).toBeHidden();
+  expect([401, 403, 404], '轮换后旧 token 应失效').toContain(
+    (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
+  );
+  expect((await api.get(`${publicPath}?token=${encodeURIComponent(rotatedToken)}`)).status()).toBe(
+    200,
+  );
+  await expect(card).toContainText('受保护');
+  await expectNoLeak(page, '轮换保存后');
+}
+
+async function expectClearTokenRestoresPublic(
+  page: Page,
+  aggregate: { id: number },
+  publicPath: string,
+): Promise<void> {
+  const card = aggregateCard(page, aggregate);
+  const dialog = aggregateEditor(page);
+  // 清除密钥：公开链接恢复无密钥访问，卡片不再显示受保护（vault 旧值已删除）。
+  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
+  await dialog.getByRole('button', { name: '清除', exact: true }).click();
+  const clearConfirm = page.getByRole('alertdialog');
+  await expect(clearConfirm).toContainText('清除访问密钥？');
+  await clearConfirm.getByRole('button', { name: '清除密钥' }).click();
+  await expect(clearConfirm).toBeHidden();
+  await expect(dialog).toContainText('保存后清除访问密钥');
+  await dialog.getByRole('button', { name: '保存并发布' }).click();
+  await expect(dialog).toBeHidden();
+  expect((await api.get(publicPath)).status(), '清除后公开链接不再鉴权').toBe(200);
+  await expect(card).not.toContainText('受保护');
+  await expectNoLeak(page, '清除密钥后');
+}
+
+test('SEC-12 非 profile 聚合已有密钥可被识别，轮换/清除后状态与链接同步', async ({ page }) => {
+  const postfix = uniqueSuffix();
+  const existingToken = `R1-T-agg-existing-${postfix}`;
+  const rotatedToken = `R1-T-agg-rotated-${postfix}`;
+  fixtures.secrets.push(existingToken, rotatedToken);
+  const aggregate = await createAggregate(api, {
+    name: `${PREFIX}已有密钥聚合-${postfix}`,
+    slug: `${PREFIX.toLowerCase()}existing-agg-${postfix}`,
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [fixtures.ruleProxy.id],
+    accessToken: existingToken,
+    enabled: true,
+  });
+  const publicPath = `/rules/proxy/${aggregate.slug}.list`;
+  try {
+    // 后端确实已保护：无 token 拒绝，旧 token 可访问。
+    expect([401, 403, 404], '已有密钥的聚合公开链接必须鉴权').toContain(
+      (await api.get(publicPath)).status(),
+    );
+    expect(
+      (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
+    ).toBe(200);
+
+    await expectExistingAggregateTokenVisible(page, aggregate);
+    await expectBlankTokenBlockedThenRotate(
+      page,
+      aggregate,
+      publicPath,
+      existingToken,
+      rotatedToken,
+    );
+    await expectClearTokenRestoresPublic(page, aggregate, publicPath);
+  } finally {
+    const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status());
+  }
+});
+
+test('SEC-13 受保护聚合路由往返/刷新后仍识别已存密钥（N4-f）', async ({ page }) => {
+  const postfix = uniqueSuffix();
+  const token = `R1-T-agg-roundtrip-${postfix}`;
+  fixtures.secrets.push(token);
+  const aggregate = await createAggregate(api, {
+    name: `${PREFIX}往返聚合-${postfix}`,
+    slug: `${PREFIX.toLowerCase()}roundtrip-agg-${postfix}`,
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [fixtures.ruleProxy.id],
+    accessToken: token,
+    enabled: true,
+  });
+  // 统计列表请求次数：15s 内切走再返回应命中 Query 缓存，而不是重新取数。
+  const tracker = trackAggregateListRequests(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginApi(page.request);
+    await gotoHash(page, '#/aggregates?kind=rules');
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    await expectAggregateStoredState(page, aggregate);
+    expect(tracker.urls.length, '初次加载应请求聚合列表').toBeGreaterThan(0);
+    const initialRequests = tracker.urls.length;
+
+    // SPA 切到资源页会触发 RouteEffects 清空 secretVault；15s 内返回聚合页命中缓存。
+    const nav = page.locator('nav[aria-label="主导航"]');
+    await nav.getByRole('link', { name: /资源/ }).click();
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    await nav.getByRole('link', { name: /聚合/ }).click();
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    // 缓存对象里有非敏感布尔，vault 清空后仍应显示开关开、已存态与轮换/清除入口。
+    await expectAggregateStoredState(page, aggregate);
+    await page.waitForTimeout(400);
+    expect(tracker.urls.length, '15 秒内返回聚合页应命中 Query 缓存，不应重新请求列表').toBe(
+      initialRequests,
+    );
+    await expectNoLeak(page, '路由往返后的聚合列表');
+
+    // 硬刷新：vault 与 Query 缓存都会重建，重新请求列表后仍识别受保护。
+    await page.reload();
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    await expectAggregateStoredState(page, aggregate);
+    expect(tracker.urls.length, '硬刷新应重新请求聚合列表').toBeGreaterThan(initialRequests);
+    await page.waitForTimeout(400);
+    await expectNoLeak(page, '刷新后的聚合页');
+  } finally {
+    tracker.stop();
+    const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status());
   }
 });

@@ -5,7 +5,7 @@ import {
   RULE_TYPE_LABELS,
   type AggregateFilter,
 } from './aggregate-options';
-import { tokenFormErrors } from './aggregate-token';
+import { aggregateHasStoredToken, tokenFormErrors } from './aggregate-token';
 
 export * from './aggregate-options';
 
@@ -117,7 +117,7 @@ export function createAggregateForm(existing?: Aggregate | null): AggregateFormS
     kind: existing?.kind ?? 'substore',
     name: existing?.name ?? '',
     enabled: existing ? existing.enabled : true,
-    tokenEnabled: Boolean(existing?.stats?.hasAccessToken),
+    tokenEnabled: aggregateHasStoredToken(existing),
     tokenKind: 'keep',
     tokenValue: '',
     subscriptions: asStringArray(existing?.subscriptions),

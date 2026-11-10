@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Aggregate } from '@/lib/api-types';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import {
   aggregateMatches,
   aggregateMeta,
@@ -12,6 +13,11 @@ import {
   validateAggregateForm,
   withToken,
 } from './aggregate-model';
+import { aggregateHasStoredToken } from './aggregate-token';
+
+afterEach(() => {
+  secretVault.clear();
+});
 
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   return {
@@ -212,6 +218,59 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '   ';
     expect(validateAggregateForm(form, existing)).toEqual([]);
+    expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
+  });
+});
+
+describe('聚合已有访问密钥判定（N4）', () => {
+  it('非 profile 聚合 stats 无标记但 vault 有密钥时表单开关为开', () => {
+    const existing = aggregate({ id: 91, kind: 'rules', ruleIds: [1], stats: {} });
+    secretVault.set(aggregateSecretKey(91), 'stored-secret');
+    expect(aggregateHasStoredToken(existing)).toBe(true);
+    const form = createAggregateForm(existing);
+    expect(form.tokenEnabled).toBe(true);
+    form.name = '规则聚合';
+    expect(validateAggregateForm(form, existing)).not.toContain(
+      '已启用访问密钥，请填写密钥或关闭开关',
+    );
+  });
+
+  it('stats 已标记或 vault 有值任一成立即视为受保护，都没有则为未启用', () => {
+    expect(aggregateHasStoredToken(aggregate({ id: 94, stats: { hasAccessToken: true } }))).toBe(
+      true,
+    );
+    expect(aggregateHasStoredToken(aggregate({ id: 95, stats: { hasAccessToken: false } }))).toBe(
+      false,
+    );
+    expect(aggregateHasStoredToken(null)).toBe(false);
+    secretVault.set(aggregateSecretKey(95), 'stored-secret');
+    expect(aggregateHasStoredToken(aggregate({ id: 95, stats: { hasAccessToken: false } }))).toBe(
+      true,
+    );
+  });
+
+  it('vault 无密钥且 stats 无标记时，打开开关但不填新密钥仍阻止保存', () => {
+    const existing = aggregate({ id: 92, stats: {} });
+    const form = createAggregateForm(existing);
+    expect(form.tokenEnabled).toBe(false);
+    form.tokenEnabled = true;
+    expect(validateAggregateForm(form, existing)).toContain('已启用访问密钥，请填写密钥或关闭开关');
+  });
+
+  it('vault 有密钥时纯空白新密钥仍阻断且 payload 不含 accessToken（N1 回归）', () => {
+    const existing = aggregate({
+      id: 93,
+      kind: 'book_source',
+      stats: {},
+      config: { mode: 'all' },
+    });
+    secretVault.set(aggregateSecretKey(93), 'stored-secret');
+    const form = createAggregateForm(existing);
+    form.tokenKind = 'set';
+    form.tokenValue = '      ';
+    const errors = validateAggregateForm(form, existing);
+    expect(errors).toContain('已启用访问密钥，请填写密钥或关闭开关');
+    expect(errors).toContain('访问密钥至少需要 6 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 });

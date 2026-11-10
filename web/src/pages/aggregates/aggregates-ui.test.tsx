@@ -4,8 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate } from '@/lib/api-types';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateCard } from './aggregate-card';
+import { createAggregateForm } from './aggregate-model';
+import { AggregateTokenField } from './aggregate-token-field';
 import { ProfileBaseSection } from './profile-sections';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => roots.forEach((root) => root.unmount()));
   document.body.innerHTML = '';
+  secretVault.clear();
 });
 
 describe('AggregateToolbar', () => {
@@ -134,7 +138,50 @@ describe('AggregateCard', () => {
     click(container.querySelector('[aria-label="删除聚合 演示聚合"]')!);
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }));
   });
+});
 
+describe('AggregateCard 密钥识别（N4）', () => {
+  it('shows the protected badge for a non-profile aggregate whose token lives in the vault', () => {
+    const existing = aggregate({ id: 21, kind: 'rules', stats: {}, ruleIds: [1] });
+    secretVault.set(aggregateSecretKey(21), 'vault-secret');
+    const container = mount(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={existing}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(container.textContent).toContain('受保护');
+    expect(container.textContent).not.toContain('vault-secret');
+  });
+
+  it('does not show the protected badge when neither stats nor the vault has a token', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={aggregate({ id: 22, stats: {} })}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(container.textContent).not.toContain('受保护');
+  });
+});
+
+describe('AggregateCard 整包入口', () => {
   it('offers the profile editor link for profile aggregates', () => {
     const container = mount(
       <MemoryRouter>
@@ -153,6 +200,41 @@ describe('AggregateCard', () => {
     const link = container.querySelector<HTMLAnchorElement>('a[href="/profile/12"]');
     expect(link).not.toBeNull();
     expect(link?.textContent).toContain('编辑器');
+  });
+});
+
+describe('AggregateTokenField', () => {
+  it('detects a stored non-profile token from the vault and offers rotate/clear', () => {
+    const existing = aggregate({ id: 31, kind: 'rules', stats: {}, ruleIds: [1] });
+    secretVault.set(aggregateSecretKey(31), 'vault-secret');
+    const container = mount(
+      <AggregateTokenField
+        form={createAggregateForm(existing)}
+        patch={vi.fn()}
+        existing={existing}
+      />,
+    );
+    const toggle = container.querySelector('[role="switch"]')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(container.textContent).toContain('已保存的访问密钥');
+    expect(container.textContent).toContain('轮换');
+    expect(container.textContent).toContain('清除');
+    expect(container.textContent).not.toContain('未启用访问密钥');
+    expect(container.textContent).not.toContain('vault-secret');
+    expect(container.querySelectorAll('input')).toHaveLength(0);
+  });
+
+  it('keeps the switch off when neither stats nor the vault has a token', () => {
+    const existing = aggregate({ id: 32, stats: {} });
+    const container = mount(
+      <AggregateTokenField
+        form={createAggregateForm(existing)}
+        patch={vi.fn()}
+        existing={existing}
+      />,
+    );
+    expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false');
+    expect(container.textContent).toContain('未启用访问密钥，公开链接不鉴权');
   });
 });
 

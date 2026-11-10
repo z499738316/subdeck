@@ -2,7 +2,7 @@
 
 自托管的配置管理与发布面板。在网页里编写 Nikki / mihomo 代理规则、Legado / 阅读的书源净化规则与目录规则、TVBox 源、书源合集和任意文本配置，也可以直接从第三方链接导入内容；保存后立即生成可供客户端读取的固定链接。内置 AI 助手，可通过聊天生成或修改配置，并在应用前查看差异。
 
-聚合配置分为六种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源订阅** 自动合并全部启用中的书源合集（也可改为手动选择），发布为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可按权重、首个生效或常规策略切换、并支持故障转移的 Anthropic / OpenAI 多协议网关，**整包配置**把代理订阅、规则集与策略组组合成完整 mihomo / Nikki YAML。六种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变；整包配置强制访问密钥。TVBox 源与书源合集本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。资源配置还支持「订阅清单」（OPML），用于发布 RSS / 播客订阅。
+聚合配置分为六种类型：**订阅** 直接选择资源配置里的多条代理订阅并发布为公开订阅链接，**规则**把本机多条同子类型的规则集合并成一条规则集，**TVBox** 勾选本机 TVBox 源并发布为 `{"urls":[...]}` 多仓索引，**书源订阅** 自动合并全部启用中的书源合集（也可改为手动选择），发布为 Legado 可直接导入的书源数组，**AI 模型**把多个单模型上游组合成可按权重、首个生效或常规策略切换、并支持故障转移的 Anthropic / OpenAI 多协议网关，**整包配置**把代理订阅、规则集与策略组组合成完整 mihomo / Nikki YAML。除这六种聚合外，MCP 服务与 MCP 聚合在独立的 MCP 页签管理，不计入聚合类型。六种聚合都有独立的固定公开地址，后台随时更换内容而客户端地址不变；整包配置强制访问密钥。TVBox 源与书源合集本身可以手写，也可以在创建时从第三方链接导入，导入后默认每 6 小时自动检查更新。资源配置还支持「订阅清单」（OPML），用于发布 RSS / 播客订阅。
 
 AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages、OpenAI Chat Completions 与 OpenAI Responses（含 Responses Compact），上游按模型配置的端点列表直通；Anthropic Messages 与 OpenAI Chat Completions 之间会自动双向转换、SSE 流式输出与工具调用映射，Responses 只做同端点直通。
 
@@ -112,7 +112,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **Token 与安全**：Token 绑定端点，使用 SHA-256 哈希、12 位前缀、明文仅创建/轮换时返回一次，支持过期、撤销、轮换；四维限流（IP 120/分钟、端点 300/分钟、Token 默认 60 可配 1–600、网络工具 30/分钟），超限返回 429 + `Retry-After`。工具开关按端点生效；审计记录端点/Token/MCP/工具/参数摘要/结果/耗时，不写 Token、哈希、env/header 值或完整参数。
 - **公开地址**：新增 `src/public-url.js`，按「手动配置 → 受信代理 `X-Forwarded-Proto/Host/Prefix` → 请求 Host/TLS → 相对路径」推导；严格校验 Host（含 IPv6 方括号），伪造 `X-Forwarded-Host` 在非受信代理下无效。API 返回 `baseUrl` / `urlSource` / `publicUrlAvailable` / `warning`，数据库不写入绝对地址；设置页标签改为「对外地址（可选）」，未配置不再报 `public_base_url_missing`。
 - **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
-- **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合成为「聚合配置」第 7 种类型，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。旧 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不做兼容，按未知路由落到资源配置「全部」；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
+- **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合在聚合页的独立 MCP 页签中管理，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。旧 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不做兼容，按未知路由落到资源配置「全部」；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
 - **1.31.1 修复合并**：`validate_resource` 未知 kind 返回 `unsupported_kind`；统一 `tool_disabled`；内置工具统计为只读 12 / 可暴露 22 / 当前可用 21。
 - **AI 聚合常规策略**：新增 `normal` 切换策略，按客户端请求的 `model` 在聚合内精确匹配同名模型资源（去首尾空白、区分大小写），不跨模型回退；未命中返回协议对应的 404，同名模型存在但当前不可用返回 503，`model` 缺失返回 400。故障转移只在同名模型资源之间进行，`failover=false` 只尝试第一个可用同名资源；`count_tokens` 无可用同名上游时仍返回 200 本地估算。常规策略忽略权重但保留配置，旧编辑器缓存保存会把 `normal` 写回 `weighted`，升级后请强制刷新页面。无数据库迁移；回滚 1.31.x 时未知策略按 `weighted` 运行，配置中的 `normal` 保留。
 - **资源配置卡片统一**：规则、AI 模型、订阅清单、通用文件、代理订阅、书源、MCP 外部卡与内置卡套用同一外壳（类型 chip → 标题/公开路径 → 描述 → meta → 类型扩展区 → footer），footer 左侧放启停主状态、右侧依次为类型操作、来源/发布徽标与编辑入口。所有资源页签与「全部」统一 `auto-fill, minmax(290px, 1fr)` 栅格，移除订阅/书源固定高度与固定列数；桌面 3 列、约 900–1199px 2 列、720px 及以下 1 列。列表页冷启动先渲染同尺寸骨架再异步填充数据（「全部」为 6 张资源骨架 + 2 张订阅骨架，书源页为汇总骨架 + 3 张卡片骨架），慢接口不再整页空白。代理订阅的启停与发布状态拆成两个维度：footer 主状态只反映 `enabled`，发布徽标只读地反映独立链接/启用的订阅聚合引用，不再用停用覆盖发布文案。MCP 仍不进入「全部」，侧栏与页签计数不变；TVBox 体检面板仍在卡片外，仅统一视觉。无数据库迁移、无 API/公开链接变化，版本保持 1.32.0；升级后请强制刷新页面以加载新样式。`docs/screenshots/resources.png`、`mobile.png` 已按新卡片外壳重拍。
@@ -230,21 +230,9 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 ## 界面预览
 
-以下截图用于演示界面，演示数据均为虚构示例。
+P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、接入与状态、统计与日志、设置；资源与聚合以卡片展示公开路径、启停、类型、密钥与缓存状态，编辑器和弹窗支持深浅色与 390px 移动端。
 
-| 资源配置 | 聚合配置 |
-| --- | --- |
-| ![资源配置：规则、TVBox、书源、AI 模型与代理订阅统一管理](docs/screenshots/resources.png) | ![聚合配置：订阅、规则、TVBox、书源与 AI 网关聚合](docs/screenshots/aggregates.png) |
-
-| 在线编辑 | AI 助手 |
-| --- | --- |
-| ![在线编辑：行号、草稿自动保存与保存发布](docs/screenshots/editor.png) | ![AI 助手：生成配置，确认后创建资源](docs/screenshots/ai.png) |
-
-![设置：AI 助手、公开地址与订阅引擎](docs/screenshots/settings.png)
-
-<p align="center">
-  <img src="docs/screenshots/mobile.png" alt="手机端资源配置页面" width="320">
-</p>
+`docs/screenshots/` 中的图片为 P8-R1 之前的旧原生界面，仅供历史版本说明；本版暂不内嵌截图，避免把旧界面当作当前界面。P8-R1 的新界面截图待后续版本重新生成后再更新本节。
 
 ## 功能
 
@@ -563,7 +551,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 
 ### 4. 聚合配置
 
-聚合配置与资源是两个独立概念：资源保存具体内容，聚合把多个来源组合成一个固定公开地址。创建聚合时先选择类型，七种类型创建后不可变更，避免公开路径与客户端配置发生意外变化；其中 MCP 聚合使用独立编辑器与详情页，不与通用聚合共用表单或 API。
+聚合配置与资源是两个独立概念：资源保存具体内容，聚合把多个来源组合成一个固定公开地址。创建聚合时先选择类型，六种通用聚合类型创建后不可变更，避免公开路径与客户端配置发生意外变化；MCP 聚合在独立的 MCP 页签管理，使用独立编辑器与详情页，不与通用聚合共用表单或 API。
 
 通用设置：
 
@@ -919,7 +907,7 @@ https://subdeck.example.com/profile/<slug>.yaml
 
 #### 4.7 MCP 聚合
 
-MCP 聚合是「聚合配置」的第 7 种类型，把聚合内自建的多个 MCP（0/1/2+ 均可）合并为：
+MCP 聚合在独立的 MCP 页签/服务中管理（不计入六种通用聚合类型），把聚合内自建的多个 MCP（0/1/2+ 均可）合并为：
 
 ```
 https://subdeck.example.com/mcp/g/<slug>
@@ -1302,7 +1290,7 @@ docker compose up -d
 │   └── tvbox-aggregates.js # TVBox 聚合：多仓索引生成、缓存与预览
 ├── web/                   # React + TypeScript 源码（页面、组件、lib、hooks、tokens 样式）
 ├── public/                # Vite 构建产物（gitignored，npm run build:web 生成）与 favicon/theme-init
-├── docs/screenshots/      # README 界面截图
+├── docs/screenshots/      # P8-R1 前的历史界面截图（README 不再内嵌，待后续重拍）
 ├── substore/              # 本地运行/构建用的转换核心 bundle（不提交）
 ├── test/                  # Node 内置测试（npm test）
 ├── data/                  # 运行时数据（不提交）

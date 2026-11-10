@@ -1,4 +1,5 @@
 import type { Aggregate } from '@/lib/api-types';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import type { AggregateFormState } from './aggregate-model';
 
 const TOKEN_REQUIRED = '已启用访问密钥，请填写密钥或关闭开关';
@@ -7,6 +8,21 @@ const TOKEN_MIN_LENGTH = '访问密钥至少需要 6 个字符';
 // AI 网关与整包配置由服务端自动生成密钥，不适用“必须填写”。
 function isForcedKind(form: AggregateFormState): boolean {
   return form.kind === 'ai' || form.kind === 'profile';
+}
+
+/**
+ * 聚合是否已有访问密钥：`stats.hasAccessToken` 与 secretVault 中的明文密钥取并集。
+ * profile 的标记由服务端下发；非 profile 的标记由 sanitize 在响应进入 Query 缓存前
+ * 按“本次响应是否带非空 accessToken”写入布尔（token 本身只进 vault），因此路由往返
+ * 命中缓存、vault 已清空时仍能识别“已设置”。
+ */
+export function aggregateHasStoredToken(
+  aggregate: Pick<Aggregate, 'id' | 'stats'> | null | undefined,
+): boolean {
+  if (!aggregate) return false;
+  return (
+    Boolean(aggregate.stats?.hasAccessToken) || secretVault.has(aggregateSecretKey(aggregate.id))
+  );
 }
 
 /**
@@ -22,6 +38,6 @@ export function tokenFormErrors(form: AggregateFormState, existing?: Aggregate |
   }
   if (forced || !form.tokenEnabled) return errors;
   if (form.tokenKind === 'set' && value.length >= 6) return errors;
-  if (form.tokenKind !== 'set' && existing?.stats?.hasAccessToken) return errors;
+  if (form.tokenKind !== 'set' && aggregateHasStoredToken(existing)) return errors;
   return [...errors, TOKEN_REQUIRED];
 }

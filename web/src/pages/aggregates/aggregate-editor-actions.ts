@@ -4,6 +4,7 @@ import type { Aggregate, JsonObject } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import {
   buildAggregatePayload,
@@ -31,6 +32,7 @@ export async function saveAggregateEditor(options: SaveOptions) {
   if (found.length) return options.setErrors(found);
   options.setSaving(true);
   options.setErrors([]);
+  const submittedToken = form.tokenKind === 'set' ? form.tokenValue.trim() : '';
   const payload: JsonObject = { ...buildAggregatePayload(form, existing) };
   if (force) payload.force = true;
   try {
@@ -38,6 +40,11 @@ export async function saveAggregateEditor(options: SaveOptions) {
       ? await api.updateAggregate(existing.id, payload)
       : await api.createAggregate(payload);
     const aggregate = response.aggregate as Aggregate;
+    // 只有保存成功才动 vault：清除成功删旧值；新密钥成功保存后以本次提交值为准，
+    // 即使响应未回显 token 也不会继续使用旧值。保存失败时不触碰 vault，旧密钥继续有效。
+    const vaultKey = aggregateSecretKey(aggregate.id);
+    if (form.tokenKind === 'clear') secretVault.delete(vaultKey);
+    else if (submittedToken) secretVault.set(vaultKey, submittedToken);
     await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
     await queryClient.invalidateQueries({ queryKey: queryKeys.aggregate(aggregate.id) });
     toast.success(existing ? '聚合配置已保存' : '聚合配置已创建', response.warnings?.[0]);
@@ -68,6 +75,7 @@ export async function deleteAggregateEditor(options: {
   options.setDeleting(true);
   try {
     await api.deleteAggregate(options.existing.id);
+    secretVault.delete(aggregateSecretKey(options.existing.id));
     await options.queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
     toast.success('聚合配置已删除');
     options.setDeleteOpen(false);

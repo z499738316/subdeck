@@ -4,9 +4,11 @@ import type { Aggregate, RuleFormat } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import { useEnumParam, useStringParam } from '@/hooks/use-url-state';
 import { AGGREGATE_KINDS, aggregateMatches, type AggregateFilter } from './aggregate-model';
+import { aggregateHasStoredToken } from './aggregate-token';
 
 const FILTERS: AggregateFilter[] = ['all', ...AGGREGATE_KINDS, 'mcp'];
 
@@ -39,7 +41,7 @@ export function useAggregatesData() {
     () => ({
       total: items.length,
       enabled: items.filter((item) => item.enabled).length,
-      protected: items.filter((item) => item.stats?.hasAccessToken).length,
+      protected: items.filter((item) => aggregateHasStoredToken(item)).length,
       cached: items.filter((item) => Number(item.cachedBytes) > 0).length,
     }),
     [items],
@@ -133,6 +135,7 @@ export function useAggregateMutations(
     setDeleting(true);
     try {
       await api.deleteAggregate(deleteTarget.id);
+      secretVault.delete(aggregateSecretKey(deleteTarget.id));
       await invalidate();
       toast.success('聚合已删除');
       setDeleteTarget(null);

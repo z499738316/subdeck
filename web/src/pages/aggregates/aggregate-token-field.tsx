@@ -1,6 +1,7 @@
 import type { Aggregate, AggregateKind } from '@/lib/api-types';
 import type { AggregateFormState } from './aggregate-model';
 import { generateAccessToken } from './aggregate-model';
+import { aggregateHasStoredToken } from './aggregate-token';
 import { SecretField } from '@/components/common/secret-field';
 import { CopyButton } from '@/components/common/copy-button';
 import { Switch } from '@/components/ui/switch';
@@ -91,7 +92,7 @@ export function AggregateTokenField({
   existing?: Aggregate | null;
 }) {
   const forced = FORCED_KINDS.includes(form.kind);
-  const hasStored = Boolean(existing?.stats?.hasAccessToken);
+  const hasStored = aggregateHasStoredToken(existing);
   const enabled = forced || form.tokenEnabled;
   const rotate = () => {
     patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateAccessToken() });
