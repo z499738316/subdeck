@@ -5,7 +5,8 @@
 - `npm test` → `node --no-warnings --test`，自动发现 `test/*.test.js`，当前共 92 个文件（以 `ls test/*.test.js | wc -l` 为准）。
 - 每个测试文件用 `fs.mkdtempSync()` 创建临时 `DATA_DIR`，不会碰仓库里的 `data/`。
 - 纯逻辑测试直接 import `src/`；HTTP 测试会 `spawn` 一个临时 `server.js`，监听 `127.0.0.1` 随机端口，并用 mock 上游验证网关。
-- 重点测试域：资源/聚合、代理规则、Legado 规则、TVBox、Sub-Store 输入、AI 网关/协议/工具、认证、日志、公开路径。
+- 前端测试：Vitest + React Testing Library（组件/页面/表单/状态）+ Playwright（真实 Chromium，390px/桌面、深浅色、全页面 E2E）；`vite build` 必须成功。
+- 重点测试域：资源/聚合、代理规则、Legado 规则、TVBox、Sub-Store 输入、AI 网关/协议/工具、认证、日志、公开路径，以及 React 页面/组件/E2E。
 
 ## 常用命令
 
@@ -14,6 +15,9 @@ cd /data/myProject/subdeck
 npm test                                      # 全量
 node --no-warnings --test test/aggregates.test.js
 node --no-warnings --test test/ai-gateway-http.test.js
+npm run test:web                     # Vitest + RTL
+npm run e2e                          # Playwright（真实 Chromium）
+npm run build:web                    # tsc --noEmit + vite build
 ```
 
 本地手工冒烟（不污染仓库数据）：
@@ -42,7 +46,7 @@ curl -fsS http://127.0.0.1:8788/health
 完整通道先读 `prep/test-plan.md`（研发期间由 `test-planner` 写）和 `prep/security-review.md`（如有）：
 
 - 测试计划里的“受影响测试/命令/回归范围”是起点，不是最终结论；必须按最终 diff 复核，代码变了就更新计划再执行。
-- 可以在测试阶段用 `test-worker` 并行跑独立分片；每个 worker 用独立临时 `DATA_DIR`、端口和测试数据，不得共用。
+- 可以在测试阶段用 `test-worker` 并行跑独立分片；共用一个由父测试启动的测试服务实例（baseURL、临时 `DATA_DIR`、唯一数据前缀由父测试分配），worker 不得各自启动第二个服务或端口。
 - 测试角色负责汇总去重、补跑失败项、清理残留，再写 `04-test.md`；最终结论只能有一个。
 - prep 失败或过期不阻塞测试，但要在 `04-test.md` 里注明；安全审查“不通过”时必须先处理。
 - `04-test.md` 必须有「prep 引用与差异」小节：列出读了哪些 prep、写于测试开始前还是后、与最终 HEAD/diff 的差异；prep 是测试开始后才写完或实际未采用时，明确注明，不假装已采用。
@@ -61,7 +65,7 @@ curl -fsS http://127.0.0.1:8788/health
 - 产品给出的每条验收标准逐条对应测试/检查结果。
 - 主路径 + 空状态 + 加载/错误状态。
 - 不兼容变更清单是否完整（链接/接口/字段/配置/数据，旧 → 新）；测试只验证新方式，不要求旧版兼容。
-- 深色/浅色 + 390px 移动端（前端改动）。
+- 前端：Vitest/RTL 覆盖组件四态与表单，Playwright 覆盖全部页面/路由/主操作；深色/浅色 + 390px 移动端；`vite build` 成功；旧 `public/js`、`public/css`、`app.js`、`stats.js` 已删除且无引用。
 - 权限/密钥：公开响应、日志、页面不泄露敏感值。
 - 回归：改动模块相关的既有测试全部通过。
 

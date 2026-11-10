@@ -5,8 +5,9 @@
 - Node.js `>=26.13.0`，ESM（`"type": "module"`），**零 npm 运行时依赖**。
 - HTTP：`node:http` 原生服务，入口 `server.js`；没有 Express/Koa。
 - 数据库：`node:sqlite` 的 `Database`，封装在 `src/db.js`；WAL、外键开启。
-- 前端：原生 HTML/CSS/ESM，`public/`，无构建步骤。
-- 测试：`node:test` + `node:assert/strict`，`test/*.test.js`。
+- 前端：Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui；源码在 `web/`，构建产物写入 `public/`。
+- 前端路由/状态/数据：React Router v7 + TanStack Query + Zustand；表单 React Hook Form + Zod；表格 TanStack Table；图表 Recharts；编辑器 CodeMirror 6。
+- 测试：后端 `node:test` + `node:assert/strict`；前端 Vitest + React Testing Library + Playwright（真实 Chrome）。
 
 ## 代码地图
 
@@ -17,7 +18,8 @@
 - `src/proxy-rules.js`、`src/legado*.js`、`src/tvbox*.js`、`src/substore*.js`：各类型内容解析/转换。
 - `src/ai-gateway.js`、`src/ai-protocol.js`、`src/ai-tools.js`：AI 网关、协议转换、工具调用。
 - `src/logs.js`：访问日志与统计；`src/settings.js`：设置项。
-- `public/js/app.js`：页面与交互；`public/js/ui.js`：通用组件；`public/css/app.css`：全部样式。
+- `web/src/app/`：应用壳、路由表、Provider；`web/src/pages/`：页面；`web/src/components/`：通用组件（shadcn/ui 基础上封装）；`web/src/lib/`：API client、query、schema、工具；`web/src/styles/`：tokens 与全局样式。
+- `public/`：只放构建产物与静态资源；不手写页面 JS/CSS，不保留旧 `public/js`、`public/css`。
 
 ## 数据与路径
 
@@ -28,7 +30,10 @@
 
 ## 编码约定
 
-- 2 空格缩进、单引号、分号、ESM import。
+- 后端：2 空格缩进、单引号、分号、ESM import；前端：TypeScript strict、函数组件 + hooks、Prettier/ESLint 统一格式。
+- 前端只用函数组件；跨组件状态优先 URL / TanStack Query / 局部状态，确实需要全局客户端状态才用 Zustand。
+- 请求统一走 `web/src/lib/api.ts`；表单统一 RHF + Zod；不在组件里裸 `fetch`、不手写重复校验。
+- 视觉只用设计 tokens / Tailwind 变量；沿用 P7 tokens，不硬编码颜色；旧 `public/js`、`public/css`、`app.js`、`stats.js` 不得保留或引用。
 - 先读相邻实现和测试，沿用现有 handler/序列化/错误处理风格；错误用 `HttpError`（`src/errors.js`）。
 - 最小改动；不要顺手重构无关代码，不要引入依赖，不要改共享网络/生产配置。
 - 新功能直接替换旧实现，不写兼容开关；只有 `00-request.md` 明确要求兼容旧版时才保留兼容层。
@@ -43,6 +48,9 @@ cd /data/myProject/subdeck
 npm test
 node --no-warnings --test test/aggregates.test.js
 npm run dev
+npm run dev:web        # Vite 开发服务器（代理 /deck/api）
+npm run build:web      # tsc --noEmit + vite build，输出 public/
+npm run lint           # 后端 + 前端 ESLint
 node --check server.js
 ```
 

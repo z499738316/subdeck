@@ -1,10 +1,11 @@
-# Sub-Deck 代码规范 v2.0
+# Sub-Deck 代码规范 v3.0
 
-- 生效日期：2026-11-09
-- 适用范围：`server.js`、`src/`、`public/`、`scripts/`、`test/`
+- 生效日期：2026-11-11
+- 适用范围：`server.js`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
 - 强制级别：**必须**（违反即不合并）、**应该**（默认遵守，偏离需说明）、**可以**（建议）
 - 存量代码：不要求一次性改完；**新代码必须达标，改动存量文件时不得恶化**
-- v2 变更：增加前端规范、密钥强制规则、前端目录与页面契约
+- v3 变更：前端改为 Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui；新增前端构建/类型/测试门禁；删除原生 `public/js`、`public/css` 规范
+- 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
 
@@ -20,8 +21,8 @@
 
 - Node.js `>=26.13.0`，ESM（`"type": "module"`），只使用稳定 API。
 - 内置模块必须带 `node:` 前缀：`import fs from 'node:fs'`。
-- 生产运行时不引入第三方依赖；新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。
-- 开发期允许 `devDependencies`（ESLint、Prettier 等），不得进入运行镜像。
+- 后端生产运行时**零第三方依赖**；新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。
+- 前端依赖（React、Vite、Tailwind、shadcn/ui 等）只放 `devDependencies`，构建成静态资源；运行镜像不包含 `node_modules`、不需要 Node 运行前端构建。
 - 禁止 CommonJS `require` / `module.exports`；唯一例外是第三方 `.cjs` bundle（如 Sub-Store）。
 - 使用**命名导出**；禁止 `export default`。
 - 顶层 `await` 只在入口使用；业务函数返回 Promise，由调用方决定等待。
@@ -89,6 +90,18 @@ src/
     errors.js
     validation.js
     text.js
+web/
+  index.html
+  vite.config.ts
+  src/
+    main.tsx
+    app/                  # 壳、路由表、Provider
+    pages/                # 页面（每页一个目录）
+    components/           # ui/（shadcn）与业务组件
+    lib/                  # api.ts、query、schema、format
+    hooks/
+    styles/               # tokens.css、globals.css
+public/                   # Vite 构建产物（index.html、assets/），不手写源码
 ```
 
 ### 2.2 依赖方向（必须）
@@ -97,7 +110,9 @@ src/
 server.js / modules  ->  infra  ->  shared
 modules A            -/->  modules B        # 需要协作时走 service 接口或 shared
 shared               -/->  infra / modules  # shared 必须无副作用、无 IO
-public/js            -/->  src              # 前端不得引用服务端文件
+web/src              -/->  src              # 前端不得引用服务端文件
+src                  -/->  web              # 后端不得依赖前端源码
+public               # 只存构建产物，不手写页面代码
 ```
 
 - 禁止循环依赖（`import-x/no-cycle` 必须为 0）。
@@ -166,9 +181,10 @@ public/js            -/->  src              # 前端不得引用服务端文件
 | 指标 | 新代码 | 存量 |
 |---|---|---|
 | 后端单文件行数 | ≤ 400，硬上限 600 | > 1000 行不得继续增长 |
-| 前端页面模块 | ≤ 600 | 同上 |
-| 前端组件 | ≤ 400 | 同上 |
-| CSS 单文件 | ≤ 800 | 同上 |
+| 前端页面组件 | ≤ 400 | 新增文件严判 |
+| 前端通用组件 | ≤ 300 | 新增文件严判 |
+| 前端单文件（含 hooks/lib） | ≤ 400 | 同上 |
+| CSS/样式单文件 | ≤ 800 | 同上 |
 | 单函数行数 | ≤ 60 | 修改超过 50 行时先拆分 |
 | 单 render 函数 | ≤ 80 | 超过先拆 section |
 | 函数参数 | ≤ 4；更多用 options 对象 | 同上 |
@@ -217,7 +233,7 @@ async function handleCreateResource(req, res) {
   - 失败：`{ error: { message, code?, errors?, field? } }`
 - 状态码：`400` 参数、`401` 未登录、`403` 无权限、`404` 不存在、`409` 冲突、`413` 过大、`429` 限流、`5xx` 服务端。
 - 所有写接口必须鉴权；公开读取端点必须显式标注并做访问控制。
-- 新增/修改接口必须同步更新前端 `api.js` 与测试。
+- 新增/修改接口必须同步更新前端 `web/src/lib/api.ts`、Zod schema 与测试。
 - 不做旧版兼容；破坏性变更在产物中列「旧 → 新」。
 
 ---
@@ -343,175 +359,170 @@ async function handleCreateResource(req, res) {
 
 ---
 
-## 14. 前端架构
+## 14. 前端架构（React）
 
 ### 14.1 目标结构
 
 ```text
-public/js/
-  core/
-    api.js          # 唯一 fetch 出口
-    router.js       # hash 路由
-    store.js        # 跨页状态
-    dom.js          # escapeHtml / 模板 / 事件委托
-    a11y.js         # 焦点陷阱、键盘
-    format.js       # 日期、大小、单位
-  components/
-    tabs.js
-    modal.js
-    toast.js
-    form-field.js
-    secret-field.js
-    data-table.js
-    empty-state.js
-    error-state.js
-    confirm.js
-  pages/
-    settings/
-    ai-editor/
-    resources/
-    aggregates/
-    mcp/
-    logs/
-    services/
-    ai-assistant/
-    login/
-  app.js            # 启动 + 路由注册（≤300 行）
-public/css/
-  tokens.css        # 颜色、间距、圆角、阴影、字体
-  base.css          # reset、排版、通用元素
-  layout.css        # 壳层、侧边栏、页头、栅格
-  components/       # 每个组件一个文件
-  pages/            # 每个页面一个文件
+web/
+  index.html
+  vite.config.ts
+  src/
+    main.tsx
+    app/
+      App.tsx            # 壳、Provider、全局错误边界
+      router.tsx         # 路由表（集中注册）
+      providers.tsx      # QueryClient、主题等
+    pages/
+      settings/
+      ai-editor/
+      resources/
+      aggregates/
+      mcp/
+      logs/
+      services/
+      ai-assistant/
+      login/
+      stats/
+    components/
+      ui/                # shadcn/ui 生成组件
+      ...                # 业务组件（SecretField、DataTable 等）
+    lib/
+      api.ts             # 唯一 fetch 出口
+      query-client.ts
+      schemas/           # Zod schema 与推导类型
+      format.ts
+    hooks/
+    styles/
+      tokens.css         # P7 设计 tokens
+      globals.css
+public/                  # Vite 构建产物（index.html、assets/）
 ```
 
-### 14.2 页面模块契约
+### 14.2 页面与路由约定
 
-每个页面模块必须导出：
-
-```js
-export function renderSettings(ctx) { /* 返回 HTML 字符串 */ }
-export function mountSettings(root, ctx) { /* 绑定事件，返回 { destroy() } */ }
-```
-
-- `render` 只负责生成 HTML，不发起请求、不写全局状态。
-- `mount` 负责请求、事件、定时器；返回 `destroy()` 清理监听器、定时器、订阅。
-- 页面之间不得互相 import；共享逻辑进 `core/` 或 `components/`。
-- 页面入口统一注册到路由表，不在 `app.js` 里写页面细节。
+- 页面用**函数组件**，具名导出；路由表集中在 `app/router.tsx`，页面懒加载（`React.lazy` / route lazy）。
+- 页面之间不得互相 import；共享逻辑进 `components/`、`lib/`、`hooks/`。
+- URL 是筛选、分页、Tab 的事实来源：用 `useSearchParams` 读写，刷新后可恢复。
+- 页面负责组合 section；单页 ≤400 行，超出拆 section 组件。
+- 每个页面必须有 loading / empty / error / disabled 四态；错误态提供重试。
+- 不在组件树里保存可从 URL/Query 推导的状态；禁止散落 `window.*` 全局变量。
 
 ---
 
 ## 15. 前端状态与 API
 
-- URL 是筛选、分页、Tab 的事实来源；刷新后状态可恢复。
-- 页面私有状态放闭包；跨页共享状态放 `core/store.js`。
-- 禁止散落的 `window.*` 全局变量；禁止隐式共享可变对象。
-- 所有请求走 `core/api.js`；统一处理 401、错误消息、超时。
-- 页面模块不得直接 `fetch`；不得重复实现请求封装。
-- 请求失败必须有用户可操作提示；禁止静默失败。
-- 并发请求要防竞态：后发请求覆盖先发请求时使用序号或取消。
+- **服务端状态**统一用 TanStack Query：query key 集中定义，mutation 成功后精确 invalidate；不用 Zustand 复制服务端数据。
+- **跨页客户端状态**（主题、侧栏、未保存草稿等）才用 Zustand；页面私有状态用 `useState`/`useReducer`。
+- 所有请求走 `web/src/lib/api.ts`；组件不得裸 `fetch`，不得重复实现请求封装。
+- `api.ts` 统一处理 401、超时、错误消息与类型化响应；错误信息给用户可操作提示，禁止静默失败。
+- 并发请求用 query key + AbortSignal 防竞态；后发请求覆盖先发请求必须有取消或序号保护。
+- 敏感响应（密钥、Token）只在内存中使用，禁止写入持久化缓存、localStorage 或 URL。
 
 ---
 
-## 16. 前端 DOM 与事件
+## 16. 组件与 JSX
 
-- 用户数据必须 `escapeHtml()` 或 `textContent`；禁止拼接未转义值。
-- 禁止 `eval`、`new Function`、内联 `onclick`。
-- 事件使用委托或统一绑定；`mount` 时绑定，`destroy` 时解绑。
-- 禁止在模板里写业务逻辑；模板只做展示。
-- 列表渲染使用 keyed diff 或稳定 DOM 更新，避免全量重建导致焦点丢失。
-- 弹窗、抽屉、Tab 切换不得销毁表单 DOM；用 `hidden` 切换。
+- 只用函数组件 + hooks；禁止 class 组件、`eval`、`new Function`、动态脚本注入。
+- TypeScript `strict`；props 显式类型，禁止 `any`（确需逃生用 `unknown` + 收窄）。
+- 用户数据默认按文本渲染（React 自动转义）；`dangerouslySetInnerHTML` 只允许对白名单清洗后的内容使用，并写明理由。
+- 列表使用稳定 key；可重排列表禁止用数组下标作 key。
+- 交互优先使用原生控件或 Radix/shadcn 组件，禁止用 `div` 模拟按钮。
+- 事件处理函数具名；`useEffect` 必须返回清理函数；不在 render 中发请求或写状态。
+- 派生状态优先直接计算；`useMemo`/`useCallback` 只在测量到性能问题或引用稳定性必要时使用。
+- 弹窗、抽屉、Tab 切换不得销毁表单状态；用受控 open/隐藏或保留挂载。
 
 ---
 
 ## 17. 前端表单
 
-- 单一提交入口；禁止多个按钮各自组装请求。
-- 字段级校验 + 表单级错误摘要；错误信息给动作，不只说“失败”。
-- 隐藏分区内出现错误时，自动切到对应 Tab 并聚焦第一个错误字段。
-- 提交中禁用按钮并显示 loading；防重复提交。
-- 有未保存修改时离开页面必须确认（dirty guard）。
-- 密钥字段永不回显明文；统一 `SecretField` 组件（掩码、轮换、复制）。
+- 统一 React Hook Form + Zod：schema 放 `lib/schemas/`，类型用 `z.infer` 推导，不手写重复类型。
+- 单一提交入口；提交中禁用按钮并显示 loading，防重复提交。
+- 字段级错误就近显示；表单级错误摘要；隐藏分区出错时自动切 Tab 并聚焦第一个错误字段。
+- 有未保存修改时离开页面必须确认（router blocker + beforeunload）。
+- 密钥字段永不回显明文；统一 `SecretField`（掩码、轮换、复制），已存值不提供“查看明文”。
 - 复制含密钥的链接时必须明确提示“链接包含访问密钥”。
+- slug 自动填充/校验必须与后端 `src/shared/slug.js` 完全一致（字符集、长度、保留字、冲突后缀），不得有第二套规则；409 时给确定性建议，不随机重试。
 
 ---
 
-## 18. 前端组件与状态
+## 18. 组件与状态
 
 组件必须覆盖四态：
 
-- **loading**：骨架或占位，不用空白。
+- **loading**：Skeleton 或占位，不用空白。
 - **empty**：说明为什么空、下一步做什么。
 - **error**：错误原因 + 重试入口。
 - **disabled**：说明为什么不可用。
 
 其他要求：
 
-- 按钮、输入、开关、下拉、表格、弹窗、Toast、Tab 统一使用组件，不逐页重写。
+- 按钮、输入、开关、下拉、表格、弹窗、Toast、Tab 统一使用 shadcn/ui + 项目封装，不逐页重写。
 - Toast 只做结果通知，不代替字段错误。
-- 破坏性操作必须二次确认，说明影响范围。
-- 组件必须有明确输入、输出事件、可访问名称。
+- 破坏性操作必须二次确认（Dialog），说明影响范围；确认按钮用危险色。
+- 组件必须有明确 props、事件、可访问名称；禁止隐式全局依赖。
 
 ---
 
 ## 19. 前端可访问性
 
-- 交互元素必须是 `button` / `a` / 原生表单控件，禁止用 `div` 模拟。
-- 所有图标按钮必须有 `aria-label`。
+- 交互元素必须是 `button` / `a` / 原生表单控件或 Radix 原语，禁止用 `div` 模拟。
+- 所有图标按钮必须有 `aria-label`；表单控件必须有 label。
 - 键盘可完成主要操作：Tab、Enter、Space、Esc、方向键。
-- Tab 使用 `role="tablist"` / `role="tab"` / `role="tabpanel"`；支持左右方向键、Home/End。
-- 弹窗打开时焦点进入弹窗，Esc 关闭，关闭后焦点回到触发元素。
+- Tab 使用 Radix Tabs 或等价的 `role="tablist"/"tab"/"tabpanel"`；支持左右方向键、Home/End。
+- Dialog/Sheet 打开时焦点进入，Esc 关闭，关闭后焦点回到触发元素；焦点陷阱由 Radix 提供。
 - 使用 `focus-visible` 样式，不删除焦点轮廓。
 - Toast / 异步结果使用 `aria-live`。
 - 颜色对比度满足 WCAG AA；不能只用颜色表达状态。
 
 ---
 
-## 20. 前端 CSS 与设计令牌
+## 20. 前端样式与设计令牌
 
-- 颜色、间距、圆角、阴影、字号只用 `tokens.css` 变量；禁止魔法值。
-- 新增变量写入 `:root`，并同时提供深色/浅色值。
-- CSS 分四层：tokens → base → layout → components/pages。
-- 页面样式必须限定在页面根类名下，禁止泄漏到全局。
-- 类名使用 `block__element--modifier` 风格；禁止无语义类名（`.box2`、`.red`）。
-- 单文件 ≤800 行；超过即拆分。
-- 禁止 `!important`，唯一例外是工具类 `.u-hidden` 等。
+- Tailwind CSS v4 + `@theme` 映射 P7 设计 tokens（颜色、间距、圆角、阴影、字号、断点）；不重新发明视觉语言。
+- 颜色、间距、圆角、阴影只用 token / Tailwind 主题变量；禁止硬编码 hex、魔法值。
+- 深/浅色都必须用同一组 token 验证；新增 token 同时提供深色/浅色值。
 - 断点统一：390 / 720 / 900 / 1200；禁止随意新增断点。
-- 移动端表格转卡片或横向滚动；页面不得横向溢出。
-- 长设置页一律顶部 Tab；Tab 横向滚动不换行。
+- 页面样式限定在页面根节点/组件作用域，禁止全局泄漏；条件类名用 `cn()`。
+- 禁止 `!important`（工具类例外）；禁止无语义类名。
+- 单文件 ≤800 行；超过即拆分。
+- 移动端表格转卡片或横向滚动；页面不得横向溢出；长设置页顶部 Tab 横向滚动不换行。
+- CodeMirror/图表主题必须从 tokens 取值，不写死颜色。
 
 ---
 
 ## 21. 前端安全
 
-- 禁止把密钥、Token 写入 `localStorage` / `sessionStorage`。
-- 禁止把密钥拼进页面 URL 历史；复制链接时单独处理。
-- 所有用户输入输出必须转义；富文本必须白名单清洗。
+- 禁止把密钥、Token 写入 `localStorage` / `sessionStorage` / IndexedDB / URL 历史。
+- 禁止把密钥拼进页面 URL；复制链接时单独提示。
+- React 默认转义；富文本必须白名单清洗；禁止 `dangerouslySetInnerHTML` 直接渲染用户输入。
 - 不使用 `eval`、`new Function`、动态 `script` 注入。
-- 第三方资源必须固定版本；不引入来源不明的 CDN。
-- 错误信息不展示堆栈、接口地址、内部路径。
+- 第三方资源必须固定版本并随构建打包；不引入来源不明的 CDN。
+- 错误信息不展示堆栈、接口地址、内部路径；生产构建关闭 debug 信息。
+- 认证依赖 httpOnly Cookie；前端不保存会话 Token。
 
 ---
 
 ## 22. 前端性能
 
-- 首屏只加载当前页面模块；重页面动态 `import()`。
-- 列表搜索/筛选防抖；避免每次输入全量重渲染。
-- 避免布局抖动：先占位后填充；图片/图表固定尺寸。
-- 长列表分页或虚拟滚动；禁止一次渲染上千节点。
-- 避免在循环里读写布局属性；批量更新 DOM。
-- 页面切换必须清理定时器、轮询、WebSocket、事件监听。
+- 路由级懒加载；CodeMirror、Recharts 等重组件动态 `import()`。
+- TanStack Query 设置合理 `staleTime`/缓存，避免重复请求和 refetch 循环。
+- 列表搜索/筛选防抖；长列表分页或虚拟滚动，禁止一次渲染上千节点。
+- 避免布局抖动：图表/图片固定尺寸，先占位后填充。
+- `useMemo`/`useCallback` 只在必要时使用，禁止无测量优化。
+- 页面切换/组件卸载必须清理定时器、轮询、WebSocket、事件监听与 AbortController。
 
 ---
 
 ## 23. 前端测试
 
-- 每个页面至少一个真实 Chrome 冒烟：渲染、主操作、390px、深浅色。
-- 组件测试覆盖：默认态、loading、empty、error、键盘操作。
-- 表单测试覆盖：校验失败、错误定位、保存成功、dirty guard。
-- 密钥测试覆盖：不回显明文、轮换后旧 token 失效、复制链接提示。
-- 使用 CDP + 真实 `app.css`/`app.js`；无 Chrome 时明确 skip 或失败，不静默通过。
-- 关键页面保留截图基线（390/900/1440，深/浅色）。
+- 组件/页面/表单/状态用 Vitest + React Testing Library；mock 请求用 fetch stub 或本地测试服务。
+- 每个页面至少一个 Playwright 真实 Chromium 冒烟：渲染、主操作、390px、深浅色。
+- Playwright 覆盖全部路由、登录、资源/聚合/MCP/日志/服务/AI 编辑器/AI 助手/统计主路径与键盘操作。
+- 组件测试覆盖：默认态、loading、empty、error、disabled、键盘操作。
+- 表单测试覆盖：校验失败、错误定位、保存成功、dirty guard；密钥测试覆盖不回显、轮换后旧 token 失效、复制链接提示。
+- `tsc --noEmit` 与 `vite build` 必须通过；构建产物不得包含旧 `public/js`/`public/css`。
+- 关键页面保留截图基线（390/900/1440，深/浅色）；无 Chromium 时明确 skip 或失败，不静默通过。
 
 ---
 
@@ -520,17 +531,22 @@ export function mountSettings(root, ctx) { /* 绑定事件，返回 { destroy() 
 提交/合并前必须全部通过：
 
 ```bash
-npm run lint          # ESLint
+npm run lint          # ESLint（后端 + 前端）
 npm run format:check  # Prettier check
+npm run typecheck     # tsc --noEmit（web/）
+npm run build:web     # vite build（输出 public/）
 npm run check:size    # 文件/函数规模检查
-npm test              # node:test 全量
+npm test              # 后端 node:test 全量
+npm run test:web      # Vitest + RTL
+npm run e2e           # Playwright 真实 Chromium
 ```
 
 附加门禁：
 
 - `git diff --check` 无空白错误。
 - 后端无文件 >600 行（存量 >1000 行不得增长，最终清零）。
-- 前端无页面 >600 行、组件 >400 行、CSS >800 行。
+- 前端无页面组件 >400 行、通用组件 >300 行、单文件 >400 行、样式 >800 行。
+- 旧 `public/js`、`public/css`、`app.js`、`stats.js` 不得存在或被引用；前端只能由 Vite 构建。
 - 无未转义用户数据；无密钥明文进入日志/响应/仓库。
 - 所有公开端点匿名访问返回 401/404。
 - Token 轮换后旧 Token 立即失效。
@@ -538,12 +554,13 @@ npm test              # node:test 全量
 - 生产发布前工作区干净、已推送；破坏性数据变更先备份并获用户确认。
 - PR/产物必须包含：改动摘要、不兼容变更、测试证据、回滚方式。
 
-### 24.1 当前实现（2026-11-09 起）
+### 24.1 当前实现（2026-11-11 起，v3.0）
 
 以上规则不变；本节只说明落地方式。
 
-- 工具：pinned devDependencies（ESLint flat config、Prettier、espree、globals）+ `scripts/` 下的变更集检查脚本；`npm ci` 可复现，不进入运行镜像。
-- 门禁命令：`npm run gate:dev` = `git diff --check HEAD` → `lint` → `format:check` → `check:size`；`npm run gate:test` 再加全量 `npm test`。流水线通过项目根 `.claude/pipeline-gates.json` opt-in，失败即阻断 `finish`。
+- 工具：pinned devDependencies（ESLint flat config、Prettier、TypeScript、Vite、Vitest、React Testing Library、Playwright、espree、globals）+ `scripts/` 下的变更集/规模检查脚本；`npm ci` 可复现。
+- 门禁命令：`npm run gate:dev` = `git diff --check HEAD` → `lint` → `format:check` → `typecheck` → `build:web` → `check:size`；`npm run gate:test` 再加后端全量 `npm test`、前端 `test:web` 与 `e2e`。流水线通过项目根 `.claude/pipeline-gates.json` opt-in，失败即阻断 `finish`。
+- 构建：`vite build` 输出到 `public/`，运行镜像只含后端源码与构建产物；Dockerfile 多阶段构建，前端依赖不进入运行镜像。
 - 变更口径：只检查相对任务 base 的新增/修改文件与未跟踪文件；新文件严判，存量文件按基线/阈值判定，不要求一次性清理历史违规。
 - 基线：`.quality/lint-baseline.json`（文件 + 规则计数）、`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 门禁以 base 提交中的 `.quality/lint-baseline.json` 为准，工作区抬高的计数不生效；base 无基线时仅在本次变更新增该文件（或显式 `LINT_BASELINE_BOOTSTRAP=1`）时 bootstrap，并核对存量变更文件基线不高于 base 实际违规。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。
@@ -572,9 +589,12 @@ npm test              # node:test 全量
 - [ ] 密钥字段没有启用开关，公开访问强制鉴权
 - [ ] SQL 参数化，多写操作有事务
 - [ ] 新路由有鉴权声明与测试
-- [ ] 前端用户数据已转义，Tab/弹窗可键盘操作
+- [ ] 前端用户数据默认转义，危险 HTML 已白名单清洗；Tab/弹窗可键盘操作
 - [ ] 页面有 loading/empty/error/disabled 四态
-- [ ] 移动端 390px 无横向溢出
-- [ ] 新功能有测试，bugfix 有回归用例
+- [ ] 移动端 390px 无横向溢出，深浅色都检查
+- [ ] 密钥/Token 未进入 localStorage、URL、日志或构建产物
+- [ ] slug 自动填充与后端规则一致
+- [ ] 旧 `public/js`、`public/css`、`app.js`、`stats.js` 已删除且无引用
+- [ ] 新功能有测试，bugfix 有回归用例；前端有 Vitest/Playwright 覆盖
 - [ ] 破坏性变更已列「旧 → 新」，数据变更可回滚
-- [ ] `npm run lint && npm run format:check && npm run check:size && npm test` 通过
+- [ ] `npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size && npm test && npm run test:web && npm run e2e` 通过

@@ -8,14 +8,15 @@ Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理�
 
 - 生产站点：`https://subdeck.gow.cc/`
 - 部署形态：单 Docker 镜像、单容器、端口 `8787`
-- 运行时：Node.js `>=26.13.0` 原生 HTTP + `node:sqlite` + 原生前端，**零 npm 运行时依赖**
+- 运行时：Node.js `>=26.13.0` 原生 HTTP + `node:sqlite` + React 前端（Vite 构建），**后端零 npm 运行时依赖**
 - 数据：SQLite `subdeck.db` + `secret.key`，挂载在 `./data`；Sub-Store 数据在 `./substore-data`
 
 ## 仓库结构（根目录 `/data/myProject/subdeck`）
 
 - `server.js`：HTTP 入口、路由、静态文件、公开资源/聚合响应
 - `src/`：业务模块。常用：`db.js`（SQLite/schema）、`auth.js`、`resources.js`、`aggregates.js`、`proxy-rules.js`、`legado*.js`、`tvbox*.js`、`substore*.js`、`ai-gateway.js`、`ai-protocol.js`、`ai-tools.js`、`logs.js`、`settings.js`
-- `public/`：`index.html`、`css/app.css`、`js/{app,ui,api,stats,ai,theme,diff}.js`
+- `web/`：React 19 + TypeScript + Vite 源码（`src/{app,router,pages,components,lib,hooks,styles}`）
+- `public/`：静态资源与 Vite 构建产物；旧 `public/js`、`public/css`、`app.js`、`stats.js` 已删除
 - `test/`：92 个 `node:test` 测试文件，均使用临时 `DATA_DIR`
 - `docs/screenshots/`：`resources.png`、`aggregates.png`、`editor.png`、`ai.png`、`settings.png`、`mobile.png`
 
@@ -33,8 +34,9 @@ curl -fsS http://127.0.0.1:8788/health
 
 - **公开链接可以变，但必须告知**：`/rules/proxy/<slug>.list`、`/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`、`/cc/<slug>/...` 不再承诺永久稳定。按新设计直接改路径/格式/字段，但必须在产物和最终汇报里列「旧 → 新」对照，写清客户端要改哪里。
 - **数据结构只支持新格式**：不保留旧 schema 的兼容分支；schema 变更仍要幂等（`CREATE TABLE IF NOT EXISTS`、先查 `PRAGMA table_info`），升级前必须可备份/回滚；破坏性迁移（删列/删表/改语义）发布前必须说明影响并获得用户确认；`secret.key` 必须和 `subdeck.db` 一起备份，否则已保存的 Key 无法解密。
-- **零运行时依赖**：不要引入 npm 运行时依赖或前端框架，除非用户明确同意。
-- **界面**：中文、深/浅色主题、移动端 390px 优先；新增样式优先复用 `public/css/app.css` 的 CSS 变量和 `public/js/ui.js` 的组件。
+- **后端零运行时依赖**：不要引入 npm 运行时依赖；前端构建依赖（React、Vite 等）只放 devDependencies，构建为静态资源，不进入运行镜像。
+- **前端技术栈（2026-11-10 拍板）**：Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui + React Router v7 + TanStack Query + React Hook Form + Zod + TanStack Table + Zustand + Recharts + CodeMirror 6；不做新旧并存、不留旧 `public/js` 入口。
+- **界面**：中文、深/浅色主题、移动端 390px 优先；视觉沿用 P7 的设计 tokens（颜色/间距/圆角/阴影/字体），组件用 shadcn/ui + Tailwind v4。
 - **安全**：不在群消息、仓库、日志、命令行回显中输出任何密码、token、私钥、App Secret。生产凭据（`/root/.config/subdeck/deploy.env`，600）研发/测试可用于真实只读验证，部署用于发布；任何角色都不得复制进仓库或提交。
 - **变更纪律**：研发不自行部署、不自行 `git commit/push`；部署的任何写操作先向助理/用户确认。
 
@@ -73,22 +75,22 @@ curl -fsS http://127.0.0.1:8788/health
 
 每接到一个任务，先评估能不能多 agent：
 
-1. 先看能不能拆成 2–5 个互不影响的子任务（不同页面/功能/目录/测试套件）；
-2. 能拆且满足下面条件 → **优先开启多 agent 并行**；
+1. 先看能不能拆成多个互不影响的子任务（不同页面/功能/目录/测试套件）；
+2. 能拆且满足下面条件 → **优先开启多 agent 并行**，无冲突时尽量多开；
 3. 不能拆、有先后依赖，或会改同一文件/数据/端口 → 自己单线程完成。
 
 评估结论不用单独发群，直接体现在执行方式上；不要为了并行而并行。
 
 只有同时满足以下条件才并行：
 
-- 能拆成 2–5 个互不影响的子任务（不同页面/功能/目录/测试套件）；
+- 能拆成多个互不影响的子任务（不同页面/功能/目录/测试套件）；
 - 子任务之间没有先后依赖；
 - 不会改同一个文件/目录/数据/端口；
 - 一个子任务失败不会影响其他子任务，结果可以合并复核。
 
 硬性规则：
 
-- 最多 5 个子代理，只嵌套一层；子代理必须前台执行（`run_in_background: false`），等全部返回后再继续。
+- 最多 16 个子代理（用户 2026-11-10 授权），只嵌套一层；子代理必须前台执行（`run_in_background: false`），等全部返回后再继续。
 - **不要用 `SendMessage` 让角色子代理"继续干活"**：`SendMessage` 是异步唤醒，调用后立即返回；父会话一旦结束本轮，Claude Code 最多再等 10 分钟就会强制中断它（子代理记录为 `[Request interrupted by user]`），飞书却仍显示"Claude Code 完成"。需要同一角色继续时，重新发一个**前台 `Agent`** 调用并等它返回；确需 `SendMessage`，必须留在本轮等完成通知，不能先收尾。
 - 子代理类型：只读调研用 `Explore`；研发实现用 `dev-worker`；测试执行用 `test-worker`；部署文件预检用 `deploy-checker`（只有 Read/Grep/Glob）。助理跨阶段 prep 用 `test-planner` / `deploy-preflight` / `security-reviewer`，只能写 `prep/*.md`。不要用角色名（product/ui/dev/test/deploy）做子代理类型，也不要用 `general-purpose`（它还能再开子代理）。
 - 如果指定 worker 类型不可用（不存在/启动失败），不要改用 `general-purpose` 兜底；改回单线程，或把情况报告给父角色/助理。
