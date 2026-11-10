@@ -14,6 +14,14 @@ import { db } from './db.js';
 import { HttpError } from './errors.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { DATA_DIR } from './paths.js';
+import {
+  assertMcpSlug,
+  generateMcpSlug,
+  nextAggregationMemberId,
+  nextMcpAggregationId,
+  nextMcpServerId,
+} from './mcp-slugs.js';
+export { validateMcpSlug } from './mcp-slugs.js';
 import { assertSafeUrl, isPrivateIp } from './tvbox.js';
 import { revokeEndpointTokens } from './mcp-tokens.js';
 import { buildPublicUrl } from './public-url.js';
@@ -22,9 +30,6 @@ import { fetchUpstreamTools, checkUpstream } from './mcp-upstream.js';
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse', 'ws'];
 export const MCP_EXPORT_FORMATS = ['claude', 'ccswitch'];
 export const MCP_NAME_MAX = 60;
-export const MCP_SLUG_MAX = 40;
-export const MCP_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-export const MCP_RESERVED_SLUGS = ['subdeck'];
 export const MCP_COMMAND_MAX = 512;
 export const MCP_ARGS_MAX = 50;
 export const MCP_ARGS_TOTAL_MAX = 8 * 1024;
@@ -63,48 +68,6 @@ function isControlFree(value) {
 }
 
 /* ------------------------------- Slug ------------------------------- */
-
-export function mcpSlugify(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, MCP_SLUG_MAX)
-    .replace(/-+$/g, '');
-}
-
-export function validateMcpSlug(value) {
-  const slug = String(value ?? '').trim();
-  if (!slug) return { ok: false, reason: 'empty' };
-  if (slug.length > MCP_SLUG_MAX) return { ok: false, reason: 'too_long' };
-  if (!MCP_SLUG_RE.test(slug)) return { ok: false, reason: 'format' };
-  if (MCP_RESERVED_SLUGS.includes(slug)) return { ok: false, reason: 'reserved' };
-  return { ok: true, value: slug };
-}
-
-function assertMcpSlug(value, { field = 'slug' } = {}) {
-  const result = validateMcpSlug(value);
-  if (!result.ok) {
-    throw new HttpError(400, 'slug 需为 1–40 位小写字母/数字，首尾为字母或数字，可含连字符', {
-      code: result.reason === 'reserved' ? 'reserved_slug' : 'invalid_slug',
-      field,
-    });
-  }
-  return result.value;
-}
-
-function uniqueSlug(base, exists) {
-  const root = mcpSlugify(base) || 'mcp';
-  let candidate = root.slice(0, MCP_SLUG_MAX).replace(/-+$/g, '') || 'mcp';
-  if (MCP_RESERVED_SLUGS.includes(candidate) || exists(candidate)) {
-    for (let index = 2; index < 1000; index += 1) {
-      const suffix = `-${index}`;
-      candidate = `${root.slice(0, MCP_SLUG_MAX - suffix.length).replace(/-+$/g, '')}${suffix}`;
-      if (!MCP_RESERVED_SLUGS.includes(candidate) && !exists(candidate)) break;
-    }
-  }
-  return candidate;
-}
 
 export function resourceSlugExists(slug, excludeId = null) {
   return Boolean(
@@ -674,7 +637,12 @@ export function createMcpServer(input) {
       throw new HttpError(409, '该 slug 已被其他 MCP 使用', { code: 'slug_conflict', field: 'slug' });
     }
   } else {
-    slug = uniqueSlug(value.name, (candidate) => resourceSlugExists(candidate));
+    slug = generateMcpSlug({
+      name: value.name,
+      prefix: 'mcp',
+      id: nextMcpServerId(),
+      exists: (candidate) => resourceSlugExists(candidate),
+    });
   }
   const now = nowIso();
   const info = db
@@ -943,7 +911,14 @@ export function getMcpAggregation(id, publicInfo = {}) {
 export function createMcpAggregation(input) {
   const value = normalizeAggregationInput(input);
   let slug = value.slug;
-  if (!slug) slug = uniqueSlug(value.name, (candidate) => aggregationSlugExists(candidate));
+  if (!slug) {
+    slug = generateMcpSlug({
+      name: value.name,
+      prefix: 'mcp-agg',
+      id: nextMcpAggregationId(),
+      exists: (candidate) => aggregationSlugExists(candidate),
+    });
+  }
   const now = nowIso();
   const info = db
     .prepare(
@@ -1017,7 +992,12 @@ export function createAggregationServer(aggregationId, input) {
       throw new HttpError(409, '该 slug 已在本聚合内使用', { code: 'slug_conflict', field: 'slug' });
     }
   } else {
-    slug = uniqueSlug(value.name, (candidate) => memberSlugExists(aggregation.id, candidate));
+    slug = generateMcpSlug({
+      name: value.name,
+      prefix: 'mcp',
+      id: nextAggregationMemberId(aggregation.id),
+      exists: (candidate) => memberSlugExists(aggregation.id, candidate),
+    });
   }
   const now = nowIso();
   const info = db

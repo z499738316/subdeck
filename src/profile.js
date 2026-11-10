@@ -3,6 +3,8 @@ import { HttpError } from './errors.js';
 import { sha1 } from './crypto.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from './legado-rules.js';
 import { normalizeInterval } from './resources.js';
+import { allocateSlug } from './shared/slug.js';
+import { nextAggregateId } from './slug-input.js';
 import {
   findHiddenSubscriptionLink,
   subscriptionAccessTokenForLink,
@@ -672,30 +674,22 @@ function sanitizeFilePart(value, fallback) {
   return text || fallback;
 }
 
-function stableSlug(value) {
-  const base = String(value || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/[-._]+$/, '')
-    .replace(/-{2,}/g, '-')
-    .slice(0, 56);
-  return base || `sub-${sha1(String(value || '')).slice(0, 12)}`;
+/*
+ * 隐藏订阅链接使用统一 slug 内核：前缀 sub、id 取 aggregates 的下一个 id，
+ * 中文/空名称回退 sub-<id>，冲突后缀 -2…-999；耗尽抛 SLUG_COLLISION_EXHAUSTED。
+ */
+function hiddenLinkSlugTaken(slug) {
+  if (db.prepare('SELECT 1 AS found FROM aggregates WHERE slug = ?').get(slug)) return true;
+  return Boolean(db.prepare('SELECT 1 AS found FROM resources WHERE slug = ?').get(slug));
 }
 
-function uniqueSlug(base) {
-  let slug = base;
-  let suffix = 2;
-  while (db.prepare('SELECT 1 AS found FROM aggregates WHERE slug = ?').get(slug)) {
-    slug = `${base.slice(0, 56)}-${suffix}`;
-    suffix += 1;
-    if (suffix > 999) {
-      slug = `sub-${sha1(`${base}:${Date.now()}`).slice(0, 12)}`;
-      break;
-    }
-  }
-  return slug;
+function allocateSubscriptionLinkSlug(name) {
+  return allocateSlug({
+    name,
+    prefix: 'sub',
+    id: nextAggregateId(),
+    exists: hiddenLinkSlugTaken,
+  });
 }
 
 /**
@@ -714,7 +708,7 @@ export function ensureProfileSubscriptionLink(name) {
       created: false,
     };
   }
-  const slug = uniqueSlug(stableSlug(subscriptionName));
+  const slug = allocateSubscriptionLinkSlug(subscriptionName);
   const now = new Date().toISOString();
   const displayName = `${subscriptionName.slice(0, 70)} · 订阅链接`;
   db.prepare(
@@ -759,9 +753,10 @@ function subscriptionLinkInfo(name, { create = true } = {}) {
       created: false,
     };
   }
+  const slug = allocateSubscriptionLinkSlug(name);
   return {
-    slug: stableSlug(name),
-    publicPath: `/sub/${stableSlug(name)}.yaml`,
+    slug,
+    publicPath: `/sub/${slug}.yaml`,
     accessToken: subscriptionAccessTokenForLink(name),
     created: false,
   };

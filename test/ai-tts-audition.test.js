@@ -496,7 +496,10 @@ test('AUD-07 非 TTS 类型不新增任何 audio 字段', async () => {
 });
 
 test('AUD-08 管理员测试路由仍要求鉴权（静态断言）', () => {
-  const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  const source = fs.readFileSync(
+    new URL('../src/http/routes/previews.js', import.meta.url),
+    'utf8'
+  );
   assert.ok(
     source.includes(
       "{ method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel }"

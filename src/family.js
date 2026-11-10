@@ -15,6 +15,8 @@ import {
   safeEqual,
 } from './crypto.js';
 import { HttpError } from './errors.js';
+import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
+export { STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
 import { assertSafeUrl } from './tvbox.js';
 
 export const FAMILY_INTERVAL_MIN = 60;
@@ -43,8 +45,6 @@ const PROBE_ENABLED_KEY = 'family_probe_enabled';
 const STATUS_PAGE_ENABLED_KEY = 'family_status_page_enabled';
 const STATUS_PAGE_SLUG_KEY = 'family_status_page_slug';
 const STATUS_PAGE_TOKEN_KEY = 'family_status_page_token_cipher';
-const STATUS_PAGE_DEFAULT_SLUG = 'family';
-const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /* 云元数据地址：任何 allow_private 设置都不能放行。 */
 const METADATA_HOSTS = new Set([
@@ -706,15 +706,6 @@ export function listFamilyChecks(serviceId, { limit = FAMILY_HISTORY_LIMIT } = {
 /* 公开状态页                                                          */
 /* ------------------------------------------------------------------ */
 
-function statusPageSlug(value, fallback = '') {
-  const slug = String(value ?? fallback ?? '').trim();
-  if (!slug) return '';
-  if (!SLUG_RE.test(slug)) {
-    throw new HttpError(400, '状态页路径只能包含字母、数字、点、下划线和短横线');
-  }
-  return slug;
-}
-
 export function getFamilyStatusPageConfig() {
   const enabled = getSetting(STATUS_PAGE_ENABLED_KEY, '0') === '1';
   const slug = getSetting(STATUS_PAGE_SLUG_KEY, '') || '';
@@ -745,7 +736,8 @@ export function updateFamilyStatusPage(input = {}) {
   const enabled = source.enabled === undefined ? current.enabled : Boolean(source.enabled);
   let slug = current.slug;
   if (source.slug !== undefined) slug = statusPageSlug(source.slug);
-  if (!slug && (enabled || source.slug !== undefined)) slug = STATUS_PAGE_DEFAULT_SLUG;
+  // 空且启用时回退默认值；空且停用保持空，避免停用页面继续暴露旧地址。
+  if (!slug && enabled) slug = STATUS_PAGE_DEFAULT_SLUG;
 
   const rotate = source.rotateToken === true;
   let token = '';

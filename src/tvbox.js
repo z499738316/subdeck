@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { HttpError } from './errors.js';
+import { buildSlug, ensureUnique } from './shared/slug.js';
 import { applyTvboxTemplates } from './tvbox-templates.js';
 
 export const TVBOX_SPEC_VERSION = 1;
@@ -1338,20 +1339,13 @@ function urlOrValue(item) {
   return `value:${stableStringify(item)}`;
 }
 
+/*
+ * TVBox 渲染期 site key 前缀：复用唯一内核，显式 maxLength=24（既有上限），
+ * 空名称回退 src-<index+1>，冲突后缀 -2。结果只用于本次渲染，不落库。
+ */
 function uniqueSourceSlug(value, index, usedSlugs) {
-  const base =
-    String(value || '')
-      .toLowerCase()
-      .normalize('NFKD')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 24) || `src${index + 1}`;
-  let slug = base;
-  let n = 2;
-  while (usedSlugs.has(slug)) {
-    slug = `${base}${n}`;
-    n += 1;
-  }
+  const base = buildSlug({ name: value, prefix: 'src', id: index + 1, maxLength: 24 });
+  const slug = ensureUnique(base, (candidate) => usedSlugs.has(candidate), { maxLength: 24 });
   usedSlugs.add(slug);
   return slug;
 }

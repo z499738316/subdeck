@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import * as espree from 'espree';
+import { parseApiRoutes } from './helpers/route-registry.js';
 
 /*
  * P2-A handler 模块化契约测试（静态部分）。
@@ -16,6 +17,7 @@ import * as espree from 'espree';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverPath = path.join(root, 'server.js');
 const serverSource = fs.readFileSync(serverPath, 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
 
 const MODULES = {
   logsHandlers: {
@@ -354,54 +356,32 @@ const EXPECTED_ROUTES = [
   },
 ];
 
-function parseApiRoutes(source) {
-  const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
-  let init = null;
-  for (const node of ast.body) {
-    if (node.type !== 'VariableDeclaration') continue;
-    for (const declaration of node.declarations) {
-      if (declaration.id.type === 'Identifier' && declaration.id.name === 'apiRoutes') {
-        init = declaration.init;
+// 顺序无关地读取对象字面量的键名；允许对象定义在 createApp() 内部。
+function findVariableInit(node, variableName) {
+  if (!node || typeof node !== 'object') return null;
+  if (node.type === 'VariableDeclarator') {
+    if (node.id?.type === 'Identifier' && node.id.name === variableName) return node.init;
+  }
+  for (const value of Object.values(node)) {
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const found = findVariableInit(child, variableName);
+        if (found) return found;
       }
+    } else if (value && typeof value === 'object') {
+      const found = findVariableInit(value, variableName);
+      if (found) return found;
     }
   }
-  assert.ok(init, 'server.js 必须保留 apiRoutes 注册表');
-  assert.equal(init.type, 'ArrayExpression');
-  return init.elements.map((element, index) => {
-    const props = {};
-    for (const property of element.properties) {
-      const key = property.key.name || property.key.value;
-      const value = property.value;
-      if (value.type === 'Literal') props[key] = value.value;
-      else if (value.type === 'Identifier') props[key] = value.name;
-      else if (value.type === 'MemberExpression') {
-        props[key] = `${value.object.name}.${value.property.name}`;
-      } else {
-        props[key] = `<${value.type}>`;
-      }
-    }
-    return {
-      index,
-      method: props.method,
-      path: typeof props.path === 'string' ? props.path : `re:${props.path.source}`,
-      auth: props.auth,
-      handler: props.handler,
-    };
-  });
+  return null;
 }
 
-// 顺序无关地读取对象字面量的键名，避免依赖键的书写位置。
 function parseObjectKeys(source, variableName) {
   const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
-  for (const node of ast.body) {
-    if (node.type !== 'VariableDeclaration') continue;
-    for (const declaration of node.declarations) {
-      if (declaration.id.type !== 'Identifier' || declaration.id.name !== variableName) continue;
-      assert.equal(declaration.init.type, 'ObjectExpression', `${variableName} 必须是对象字面量`);
-      return declaration.init.properties.map((property) => property.key.name || property.key.value);
-    }
-  }
-  assert.fail(`server.js 必须定义 ${variableName}`);
+  const init = findVariableInit(ast, variableName);
+  assert.ok(init, `src/app.js 必须定义 ${variableName}`);
+  assert.equal(init.type, 'ObjectExpression', `${variableName} 必须是对象字面量`);
+  return init.properties.map((property) => property.key.name || property.key.value);
 }
 
 function listScriptFiles(dir) {
@@ -413,7 +393,7 @@ function listScriptFiles(dir) {
   });
 }
 
-const routes = parseApiRoutes(serverSource);
+const routes = parseApiRoutes(root);
 
 test('apiRoutes 快照：总数 152，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
@@ -481,7 +461,7 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
     0,
     'server.js 不再定义 decodeName',
   );
-  const handlerDepsKeys = parseObjectKeys(serverSource, 'handlerDeps');
+  const handlerDepsKeys = parseObjectKeys(appSource, 'handlerDeps');
   assert.ok(handlerDepsKeys.includes('decodeName'), 'handlerDeps 必须注入 decodeName');
   assert.equal(
     handlerDepsKeys.filter((key) => key === 'decodeName').length,
@@ -498,17 +478,17 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
     'src/ 只允许 src/http/route-params.js 定义 decodeName',
   );
   assert.match(
-    serverSource,
-    /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\/src\/http\/route-params\.js['"]/,
-    'server.js 必须从共享 helper 导入 decodeName',
+    appSource,
+    /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\/http\/route-params\.js['"]/,
+    'src/app.js 必须从共享 helper 导入 decodeName',
   );
 
   for (const spec of Object.values(MODULES)) {
-    const factoryCalls = serverSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [];
+    const factoryCalls = appSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [];
     assert.deepEqual(
       factoryCalls,
       [`${spec.factory}(handlerDeps)`],
-      `${spec.factory} 必须在 server.js 只构造一次并注入 handlerDeps`,
+      `${spec.factory} 必须在 createApp() 只构造一次并注入 handlerDeps`,
     );
   }
 });

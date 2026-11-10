@@ -8,8 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import * as espree from 'espree';
 import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
+import { parseApiRoutes } from './helpers/route-registry.js';
 
 /*
  * P2-B handler 模块化契约/冒烟测试：family 12 条 + 核心 settings 3 条。
@@ -22,6 +22,7 @@ import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverPath = path.join(root, 'server.js');
 const serverSource = fs.readFileSync(serverPath, 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
 
 const MODULES = {
   familyHandlers: {
@@ -108,44 +109,7 @@ const EXPECTED_ROUTES = [
   { index: 138, method: 'PUT', path: '/api/settings', handler: 'handleUpdateSettings' },
 ];
 
-function parseApiRoutes(source) {
-  const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
-  let init = null;
-  for (const node of ast.body) {
-    if (node.type !== 'VariableDeclaration') continue;
-    for (const declaration of node.declarations) {
-      if (declaration.id.type === 'Identifier' && declaration.id.name === 'apiRoutes') {
-        init = declaration.init;
-      }
-    }
-  }
-  assert.ok(init, 'server.js 必须保留 apiRoutes 注册表');
-  assert.equal(init.type, 'ArrayExpression');
-  return init.elements.map((element, index) => {
-    const props = {};
-    for (const property of element.properties) {
-      const key = property.key.name || property.key.value;
-      const value = property.value;
-      if (value.type === 'Literal')
-        props[key] = value.regex ? `re:${value.regex.pattern}` : value.value;
-      else if (value.type === 'Identifier') props[key] = value.name;
-      else if (value.type === 'MemberExpression') {
-        props[key] = `${value.object.name}.${value.property.name}`;
-      } else {
-        props[key] = `<${value.type}>`;
-      }
-    }
-    return {
-      index,
-      method: props.method,
-      path: props.path,
-      auth: props.auth,
-      handler: props.handler,
-    };
-  });
-}
-
-const routes = parseApiRoutes(serverSource);
+const routes = parseApiRoutes(root);
 
 test('apiRoutes 快照：总数 152，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
   assert.equal(routes.length, 152);
@@ -235,12 +199,12 @@ test('模块边界：无反向 import/console/trackAccess，server.js 不再定�
     )
     .map((name) => String(name).split(path.sep).join('/'));
   assert.deepEqual(parseDefs, ['modules/family/handlers.js'], 'parseFamilyId 全仓只能有 1 份实现');
-  assert.match(serverSource, /const handlerDeps = \{[\s\S]*?mcpPublicInfo,[\s\S]*?\};/);
-  assert.equal((serverSource.match(/createFamilyHandlers\(/g) || []).length, 1);
-  assert.equal((serverSource.match(/createSettingsHandlers\(/g) || []).length, 1);
+  assert.match(appSource, /const handlerDeps = \{[\s\S]*?mcpPublicInfo,[\s\S]*?\};/);
+  assert.equal((appSource.match(/createFamilyHandlers\(/g) || []).length, 1);
+  assert.equal((appSource.match(/createSettingsHandlers\(/g) || []).length, 1);
 
-  // 规模：server.js 必须低于 base 5460bce 的 5535 行；新模块 ≤400 行且不得进豁免。
-  assert.ok(serverSource.split('\n').length < 5535, 'server.js 行数必须净减少');
+  // 规模：P6 收口后 server.js 只能保留入口装配（≤300 行）；新模块 ≤400 行且不得进豁免。
+  assert.ok(serverSource.split('\n').length <= 300, 'server.js 行数必须 ≤300');
   const sizeExempt = JSON.parse(
     fs.readFileSync(path.join(root, '.quality/size-exempt.json'), 'utf8'),
   );
@@ -677,7 +641,10 @@ test('family 状态页：非法 slug 400、不轮换不发 token、轮换后旧 
     body: { enabled: true, slug: 'bad/slug' },
   });
   assert.equal(badSlug.response.status, 400);
-  assert.equal(badSlug.json.error.message, '状态页路径只能包含字母、数字、点、下划线和短横线');
+  assert.equal(
+    badSlug.json.error.message,
+    '状态页路径只能包含小写字母、数字和短横线，且不超过 56 个字符',
+  );
   assert.equal(count('audit_logs'), auditBeforeBadSlug, '非法 slug 不得写审计');
   const afterBadSlug = await api('/api/family/services');
   assert.equal(afterBadSlug.json.statusPage.slug, 'p2b-status');

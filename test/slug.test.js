@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  aggregateSlugPrefix,
+  allocateSlug,
   buildSlug,
   ensureUnique,
+  isReservedSlug,
   isValidSlug,
+  planSlugAssignments,
   RESERVED_SLUGS,
+  resourceSlugPrefix,
+  SLUG_PREFIXES,
   slugifyName,
 } from '../src/shared/slug.js';
 
@@ -52,9 +58,15 @@ test('模块只提供约定的命名导出', async () => {
   assert.equal('default' in namespace, false);
   assert.deepEqual(Object.keys(namespace).sort(), [
     'RESERVED_SLUGS',
+    'SLUG_PREFIXES',
+    'aggregateSlugPrefix',
+    'allocateSlug',
     'buildSlug',
     'ensureUnique',
+    'isReservedSlug',
     'isValidSlug',
+    'planSlugAssignments',
+    'resourceSlugPrefix',
     'slugifyName',
   ]);
 });
@@ -62,6 +74,41 @@ test('模块只提供约定的命名导出', async () => {
 test('RESERVED_SLUGS 与方案 §7.2 一致且被冻结', () => {
   assert.equal(Object.isFrozen(RESERVED_SLUGS), true);
   assert.deepEqual([...RESERVED_SLUGS].sort(), [...DEFAULT_RESERVED_SLUGS].sort());
+});
+
+test('SLUG_PREFIXES 固定 16 个前缀、顺序稳定且被冻结', () => {
+  assert.equal(Object.isFrozen(SLUG_PREFIXES), true);
+  assert.deepEqual(
+    [...SLUG_PREFIXES],
+    [
+      'rules',
+      'rules-replace',
+      'rules-toc',
+      'tvbox',
+      'booksrc',
+      'opml',
+      'raw',
+      'ai',
+      'sub',
+      'tvbox-agg',
+      'booksrc-agg',
+      'profile',
+      'cc',
+      'mcp',
+      'mcp-agg',
+      'status',
+    ],
+  );
+  assert.equal(SLUG_PREFIXES.length, 16);
+});
+
+test('isReservedSlug：精确匹配保留字', () => {
+  for (const word of RESERVED_SLUGS) {
+    assert.equal(isReservedSlug(word), true, `保留字未命中: ${word}`);
+  }
+  for (const value of ['', 'api-2', 'API', 'subdeck-xyz', 'favicon', null, undefined, 42, {}, []]) {
+    assert.equal(isReservedSlug(value), false);
+  }
 });
 
 const SLUGIFY_CASES = [
@@ -97,6 +144,17 @@ for (const { label, input, expected } of SLUGIFY_CASES) {
     if (expected !== '') assertGenerated(result);
   });
 }
+
+test('slugifyName：maxLength 参数支持 3–56', () => {
+  assert.equal(slugifyName('a'.repeat(60), 24), 'a'.repeat(24));
+  assert.equal(slugifyName('a'.repeat(56), 56), 'a'.repeat(56));
+  assert.equal(slugifyName('abcd', 3), 'abc');
+  assert.equal(slugifyName('ab', 3), 'ab');
+  assert.equal(slugifyName('abc-', 3), 'abc');
+  for (const bad of [2, 57, 3.5, '24', null]) {
+    assert.throws(() => slugifyName('x', bad), TypeError);
+  }
+});
 
 const BUILD_CASES = [
   {
@@ -148,6 +206,30 @@ for (const { label, options, expected } of BUILD_CASES) {
     assertGenerated(result);
   });
 }
+
+test('buildSlug：默认 maxLength=56 时 50 字符回退结果仍合法', () => {
+  // 基础名上限仍是 48；回退结果 <prefix>-<id> 只需要 ≤56。
+  const result = buildSlug({ name: '中文', prefix: 'a'.repeat(48), id: 1 });
+  assert.equal(result, `${'a'.repeat(48)}-1`);
+  assert.equal(result.length, 50);
+  assertGenerated(result);
+});
+
+test('buildSlug：maxLength 同时约束基础名与回退', () => {
+  assert.equal(
+    buildSlug({ name: 'a'.repeat(30), prefix: 'src', id: 1, maxLength: 24 }),
+    'a'.repeat(24),
+  );
+  assert.equal(buildSlug({ name: 'a'.repeat(60), prefix: 'src', id: 1, maxLength: 24 }).length, 24);
+  assert.equal(buildSlug({ name: '中文', prefix: 'src', id: 1, maxLength: 24 }), 'src-1');
+  assert.equal(buildSlug({ name: '中文', prefix: 'x', id: 1, maxLength: 3 }), 'x-1');
+  assert.throws(() => buildSlug({ name: '中文', prefix: 'src', id: 10, maxLength: 3 }), TypeError);
+  assert.throws(
+    () => buildSlug({ name: '中文', prefix: 'a'.repeat(24), id: 1, maxLength: 24 }),
+    TypeError,
+  );
+  assert.throws(() => buildSlug({ name: '中文', prefix: 'ok', id: 1, maxLength: 2 }), TypeError);
+});
 
 test('buildSlug：默认保留字命中时全部回退', () => {
   for (const word of RESERVED_SLUGS) {
@@ -299,6 +381,21 @@ test('ensureUnique：默认 maxLength 为 56', () => {
   assertGenerated(result);
 });
 
+test('ensureUnique：默认 maxLength=56 时 49–56 字符 base 合法', () => {
+  for (const length of [49, 56]) {
+    const base = 'a'.repeat(length);
+    assert.equal(
+      ensureUnique(base, () => false),
+      base,
+    );
+    const conflicted = ensureUnique(base, (candidate) => candidate === base);
+    assert.ok(conflicted.startsWith(base.slice(0, 54)));
+    assert.ok(conflicted.endsWith('-2'));
+    assert.ok(conflicted.length <= FINAL_MAX_LENGTH);
+    assert.equal(isValidSlug(conflicted), true);
+  }
+});
+
 test('ensureUnique：maxLength 下限 3 也能给出合法候选', () => {
   const result = ensureUnique('abc', (slug) => slug === 'abc', { maxLength: 3 });
   assert.equal(result, 'a-2');
@@ -315,6 +412,246 @@ test('C14 冲突候选按 maxLength 截断后仍然合法', () => {
   assert.match(result, /^[a-z0-9]/);
   assert.match(result, /[a-z0-9]$/);
   assert.equal(isValidSlug(result), true);
+});
+
+test('allocateSlug：名称可用时直接使用，冲突从 -2 起', () => {
+  const used = new Set(['hello-world']);
+  const exists = (candidate) => used.has(candidate);
+  assert.equal(
+    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 1, exists }),
+    'hello-world-2',
+  );
+  assert.equal(
+    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 2, exists }),
+    'hello-world-2',
+  );
+  assert.equal(
+    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 3, exists: () => false }),
+    'hello-world',
+  );
+});
+
+test('allocateSlug：中文名回退 prefix-id，保留字名同样回退', () => {
+  assert.equal(
+    allocateSlug({ name: '我的书源', prefix: 'booksrc', id: 9, exists: () => false }),
+    'booksrc-9',
+  );
+  assert.equal(allocateSlug({ name: 'api', prefix: 'raw', id: 3, exists: () => false }), 'raw-3');
+  assert.equal(
+    allocateSlug({ name: '我的书源', prefix: 'booksrc', id: 7, exists: (c) => c === 'booksrc-7' }),
+    'booksrc-7-2',
+  );
+});
+
+test('allocateSlug：maxLength 同时约束基础名、回退与冲突后缀', () => {
+  const base = 'a'.repeat(24);
+  const result = allocateSlug({
+    name: 'a'.repeat(40),
+    prefix: 'aa',
+    id: 1,
+    maxLength: 24,
+    exists: (candidate) => candidate === base,
+  });
+  assert.equal(result, `${'a'.repeat(22)}-2`);
+  assert.equal(result.length, 24);
+  assert.equal(isValidSlug(result, 24), true);
+  assert.throws(
+    () => allocateSlug({ name: '中文', prefix: 'src', id: 100, maxLength: 3, exists: () => false }),
+    TypeError,
+  );
+});
+
+test('allocateSlug：参数错误与冲突耗尽', () => {
+  assert.throws(
+    () => allocateSlug({ name: 'demo', prefix: 'x', id: 0, exists: () => false }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ name: 'demo', prefix: 'x', id: 1.5, exists: () => false }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ name: 'demo', prefix: 'x', id: '1', exists: () => false }),
+    TypeError,
+  );
+  assert.throws(() => allocateSlug({ name: 'demo', prefix: 'x', id: 1, exists: null }), TypeError);
+  assert.throws(
+    () => allocateSlug({ name: 'demo', prefix: 'x', id: 1, exists: () => true }),
+    (error) => error.code === 'SLUG_COLLISION_EXHAUSTED',
+  );
+});
+
+const RESOURCE_PREFIX_CASES = [
+  { label: '规则 replace', args: ['rules', 'replace'], expected: 'rules-replace' },
+  { label: '规则 toc', args: ['rules', 'toc'], expected: 'rules-toc' },
+  { label: '规则 proxy', args: ['rules', 'proxy'], expected: 'rules' },
+  { label: '规则空子类型', args: ['rules', ''], expected: 'rules' },
+  { label: '规则未知子类型回退 proxy', args: ['rules', 'unknown'], expected: 'rules' },
+  { label: 'TVBox', args: ['tvbox_json', ''], expected: 'tvbox' },
+  { label: 'Legado 书源', args: ['legado_book_source', ''], expected: 'booksrc' },
+  { label: 'OPML', args: ['opml', ''], expected: 'opml' },
+  { label: '原始内容', args: ['raw', ''], expected: 'raw' },
+  { label: 'AI 模型', args: ['ai_model', ''], expected: 'ai' },
+];
+
+for (const { label, args, expected } of RESOURCE_PREFIX_CASES) {
+  test(`resourceSlugPrefix：${label}`, () => {
+    assert.equal(resourceSlugPrefix(...args), expected);
+    assert.ok(SLUG_PREFIXES.includes(expected));
+  });
+}
+
+test('resourceSlugPrefix：未知资源类型抛 TypeError', () => {
+  assert.throws(() => resourceSlugPrefix('unknown', ''), TypeError);
+  assert.throws(() => resourceSlugPrefix('', ''), TypeError);
+  assert.throws(() => resourceSlugPrefix(null, ''), TypeError);
+});
+
+const AGGREGATE_PREFIX_CASES = [
+  { label: '订阅聚合', args: ['substore', ''], expected: 'sub' },
+  { label: '规则聚合 replace', args: ['rules', 'replace'], expected: 'rules-replace' },
+  { label: '规则聚合 toc', args: ['rules', 'toc'], expected: 'rules-toc' },
+  { label: '规则聚合 proxy', args: ['rules', ''], expected: 'rules' },
+  { label: 'TVBox 聚合', args: ['tvbox', ''], expected: 'tvbox-agg' },
+  { label: '书源聚合', args: ['book_source', ''], expected: 'booksrc-agg' },
+  { label: '整包配置', args: ['profile', ''], expected: 'profile' },
+  { label: 'AI 聚合', args: ['ai', ''], expected: 'cc' },
+];
+
+for (const { label, args, expected } of AGGREGATE_PREFIX_CASES) {
+  test(`aggregateSlugPrefix：${label}`, () => {
+    assert.equal(aggregateSlugPrefix(...args), expected);
+    assert.ok(SLUG_PREFIXES.includes(expected));
+  });
+}
+
+test('aggregateSlugPrefix：未知聚合类型抛 TypeError', () => {
+  assert.throws(() => aggregateSlugPrefix('unknown', ''), TypeError);
+  assert.throws(() => aggregateSlugPrefix('', ''), TypeError);
+  assert.throws(() => aggregateSlugPrefix(null, ''), TypeError);
+});
+
+test('planSlugAssignments：按 id 升序，keep/update 与 reason 正确', () => {
+  const used = new Set();
+  const result = planSlugAssignments({
+    rows: [
+      { id: 3, name: 'Hello World', oldSlug: 'hello-world' },
+      { id: 1, name: '我的书源', oldSlug: 'booksrc-1' },
+      { id: 2, name: 'Hello World', oldSlug: 'other' },
+    ],
+    prefix: (row) => (row.id === 1 ? 'booksrc' : 'raw'),
+    used,
+  });
+  assert.deepEqual(result.entries, [
+    { id: 1, oldSlug: 'booksrc-1', newSlug: 'booksrc-1', action: 'keep', reason: 'fallback' },
+    { id: 2, oldSlug: 'other', newSlug: 'hello-world', action: 'update', reason: 'name' },
+    {
+      id: 3,
+      oldSlug: 'hello-world',
+      newSlug: 'hello-world-2',
+      action: 'update',
+      reason: 'conflict',
+    },
+  ]);
+  assert.equal(result.used, used);
+  assert.deepEqual([...used], ['booksrc-1', 'hello-world', 'hello-world-2']);
+});
+
+test('planSlugAssignments：同名按 id 稳定分配 -2/-3，oldSlug 相同则 keep', () => {
+  const rows = [
+    { id: 2, name: 'Same', oldSlug: 'same-2' },
+    { id: 1, name: 'Same', oldSlug: 'same' },
+    { id: 3, name: 'Same', oldSlug: 'same' },
+  ];
+  const { entries } = planSlugAssignments({ rows, prefix: 'raw' });
+  assert.deepEqual(
+    entries.map((entry) => entry.id),
+    [1, 2, 3],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.newSlug),
+    ['same', 'same-2', 'same-3'],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.action),
+    ['keep', 'keep', 'update'],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.reason),
+    ['name', 'conflict', 'conflict'],
+  );
+});
+
+test('planSlugAssignments：预置 used 生效，共用命名空间连续递增', () => {
+  const used = new Set(['hello-world', 'hello-world-2']);
+  const first = planSlugAssignments({
+    rows: [{ id: 1, name: 'Hello World', oldSlug: '' }],
+    prefix: 'raw',
+    used,
+  });
+  assert.equal(first.entries[0].newSlug, 'hello-world-3');
+  assert.equal(first.entries[0].reason, 'conflict');
+
+  const second = planSlugAssignments({
+    rows: [
+      { id: 1, name: 'Hello World', oldSlug: '' },
+      { id: 2, name: 'Hello World', oldSlug: '' },
+    ],
+    prefix: 'raw',
+    used: first.used,
+  });
+  assert.deepEqual(
+    second.entries.map((entry) => entry.newSlug),
+    ['hello-world-4', 'hello-world-5'],
+  );
+});
+
+test('planSlugAssignments：maxLength 与回退名称都受限', () => {
+  const result = planSlugAssignments({
+    rows: [
+      { id: 1, name: 'a'.repeat(40), oldSlug: '' },
+      { id: 2, name: 'a'.repeat(40), oldSlug: '' },
+      { id: 3, name: '中文', oldSlug: '' },
+    ],
+    prefix: 'src',
+    maxLength: 24,
+  });
+  assert.equal(result.entries[0].newSlug, 'a'.repeat(24));
+  assert.equal(result.entries[1].newSlug, `${'a'.repeat(22)}-2`);
+  assert.equal(result.entries[2].newSlug, 'src-3');
+  for (const entry of result.entries) {
+    assert.equal(isValidSlug(entry.newSlug, 24), true);
+    assert.ok(entry.newSlug.length <= 24);
+  }
+});
+
+test('planSlugAssignments：纯函数，重复调用结果一致且不改入参', () => {
+  const rows = [
+    { id: 2, name: 'Hello World', oldSlug: 'old-b' },
+    { id: 1, name: '我的书源', oldSlug: 'old-a' },
+  ];
+  const snapshot = JSON.stringify(rows);
+  const first = planSlugAssignments({ rows, prefix: 'raw' });
+  const second = planSlugAssignments({ rows: [...rows].reverse(), prefix: 'raw' });
+  assert.deepEqual(first.entries, second.entries);
+  assert.deepEqual(first.entries, [
+    { id: 1, oldSlug: 'old-a', newSlug: 'raw-1', action: 'update', reason: 'fallback' },
+    { id: 2, oldSlug: 'old-b', newSlug: 'hello-world', action: 'update', reason: 'name' },
+  ]);
+  assert.equal(JSON.stringify(rows), snapshot);
+});
+
+test('planSlugAssignments：参数错误抛 TypeError', () => {
+  assert.throws(() => planSlugAssignments(), TypeError);
+  assert.throws(() => planSlugAssignments({ rows: 'x', prefix: 'raw' }), TypeError);
+  assert.throws(() => planSlugAssignments({ rows: [], prefix: 42 }), TypeError);
+  assert.throws(() => planSlugAssignments({ rows: [], prefix: 'Bad' }), TypeError);
+  assert.throws(() => planSlugAssignments({ rows: [], prefix: 'raw', used: [] }), TypeError);
+  assert.throws(
+    () => planSlugAssignments({ rows: [{ id: 0, name: 'x' }], prefix: 'raw' }),
+    TypeError,
+  );
+  assert.throws(() => planSlugAssignments({ rows: [], prefix: 'raw', maxLength: 57 }), TypeError);
 });
 
 const VALIDITY_CASES = [
@@ -339,6 +676,16 @@ for (const { label, slug, expected } of VALIDITY_CASES) {
     assert.equal(isValidSlug(slug), expected);
   });
 }
+
+test('isValidSlug：maxLength 参数支持 3–56', () => {
+  assert.equal(isValidSlug('a'.repeat(24), 24), true);
+  assert.equal(isValidSlug('a'.repeat(25), 24), false);
+  assert.equal(isValidSlug('a-2', 3), true);
+  assert.equal(isValidSlug('ab', 3), true);
+  assert.throws(() => isValidSlug('a', 2), TypeError);
+  assert.throws(() => isValidSlug('a', 57), TypeError);
+  assert.throws(() => isValidSlug('a', 24.5), TypeError);
+});
 
 test('产品 AC：isValidSlug 只看语法，语法合法的保留字全部返回 true', () => {
   assert.ok(SYNTACTIC_RESERVED_SLUGS.length > 0);
@@ -375,7 +722,7 @@ const INVALID_BUILD_OPTIONS = [
   { label: 'id 为负数', options: { name: '中文', prefix: 'ok', id: -1 } },
   { label: 'id 为小数', options: { name: '中文', prefix: 'ok', id: 1.5 } },
   { label: 'id 为字符串', options: { name: '中文', prefix: 'ok', id: '1' } },
-  { label: '回退结果超过 48 字符', options: { name: '中文', prefix: 'a'.repeat(48), id: 1 } },
+  { label: '回退结果超过 56 字符', options: { name: '中文', prefix: 'a'.repeat(56), id: 1 } },
   { label: 'reserved 为字符串', options: { name: '中文', prefix: 'ok', id: 1, reserved: 'api' } },
   { label: 'reserved 为 null', options: { name: '中文', prefix: 'ok', id: 1, reserved: null } },
   { label: 'reserved 为普通对象', options: { name: '中文', prefix: 'ok', id: 1, reserved: {} } },
@@ -391,7 +738,7 @@ const INVALID_ENSURE_CALLS = [
   { label: 'base 含大写', call: () => ensureUnique('Bad', () => false) },
   { label: 'base 为空串', call: () => ensureUnique('', () => false) },
   { label: 'base 非字符串', call: () => ensureUnique(42, () => false) },
-  { label: 'base 超过 48 字符', call: () => ensureUnique('a'.repeat(49), () => false) },
+  { label: 'base 超过 56 字符', call: () => ensureUnique('a'.repeat(57), () => false) },
   { label: 'exists 为 null', call: () => ensureUnique('ok', null) },
   { label: 'exists 为字符串', call: () => ensureUnique('ok', 'nope') },
   { label: 'maxLength 小于 3', call: () => ensureUnique('ok', () => false, { maxLength: 2 }) },
@@ -421,6 +768,18 @@ test('C16 冲突耗尽抛出 SLUG_COLLISION_EXHAUSTED', () => {
       return true;
     },
   );
-  // base 一次 + 至少 999 个候选，证明搜索有明确上限且不会死循环。
-  assert.ok(calls >= 1000, `冲突搜索次数不足: ${calls}`);
+  // base 一次 + 998 个候选（-2 … -999），证明搜索有明确上限且不会死循环。
+  assert.equal(calls, 999, `冲突搜索次数应为 999: ${calls}`);
+});
+
+test('L-1 冲突后缀上限为 -999，不再尝试 -1000', () => {
+  const seen = [];
+  const result = ensureUnique('demo', (candidate) => {
+    seen.push(candidate);
+    return candidate !== 'demo-999';
+  });
+  assert.equal(result, 'demo-999');
+  assert.equal(seen.includes('demo-1000'), false);
+  assert.equal(seen.at(-1), 'demo-999');
+  assert.equal(seen.length, 999);
 });

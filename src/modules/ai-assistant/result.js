@@ -2,10 +2,11 @@ import {
   BEHAVIORS,
   FORMATS,
   KINDS,
-  isValidSlug,
+  allocateResourceSlug,
   normalizeRuleType,
-  uniqueSlug,
+  resourceSlugTaken,
 } from '../../resources.js';
+import { ensureUnique, isReservedSlug, isValidSlug } from '../../shared/slug.js';
 import { composeBudgetNotice } from './budgets.js';
 
 export function extractJson(text) {
@@ -37,13 +38,21 @@ export function normalizeNewResource(raw) {
     String(raw.name || '')
       .trim()
       .slice(0, 80) || 'AI 生成的配置';
-  let slug = String(raw.slug || '').trim();
-  if (!isValidSlug(slug)) {
-    slug = `ai-${Date.now().toString(36)}`;
-  }
-  slug = uniqueSlug(slug);
   const ruleType =
     kind === 'rules' ? normalizeRuleType(String(raw.ruleType ?? raw.rule_type ?? '')) : '';
+  /*
+   * 显式提交的 slug 合法且非保留字时只做命名空间去重；否则由统一内核
+   * 按名称生成（前缀随 kind/ruleType，id=nextResourceId）。不再使用
+   * ai-<timestamp36> 这类时间戳回退。
+   */
+  let slug = String(raw.slug || '').trim();
+  if (!isValidSlug(slug) || isReservedSlug(slug)) {
+    slug = allocateResourceSlug({ name, kind, ruleType });
+  } else {
+    slug = ensureUnique(slug, (candidate) => resourceSlugTaken(candidate), {
+      maxLength: 56,
+    });
+  }
   const behavior = BEHAVIORS.includes(raw.behavior) ? raw.behavior : 'classical';
   const format = FORMATS.includes(raw.format) ? raw.format : 'text';
   const content = typeof raw.content === 'string' ? raw.content : '';

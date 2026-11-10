@@ -43,9 +43,22 @@ function accessTokenShape(value) {
   return { type: typeof value, empty: typeof value === 'string' ? value.length === 0 : false };
 }
 
+/*
+ * P6 有意收紧公开链接输入：基线允许大写/点/下划线/64 字符，当前只允许
+ * 小写/数字/连字符/56 字符。错误文案差异是唯一允许的响应差异；统一归一化
+ * 为占位符后，其余字段仍逐项比较。
+ */
+const SLUG_RULE_MESSAGE_BASELINE =
+  '公开链接只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符';
+const SLUG_RULE_MESSAGE_CURRENT = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
+const SLUG_RULE_MESSAGE_PLACEHOLDER = '[slug-rule-message]';
+
 function normalize(value, { maskAccessToken = true } = {}) {
   if (typeof value === 'string') {
-    return value.replace(/http:\/\/127\.0\.0\.1:\d+/g, 'http://127.0.0.1:[port]');
+    const text = value.replace(/http:\/\/127\.0\.0\.1:\d+/g, 'http://127.0.0.1:[port]');
+    return text === SLUG_RULE_MESSAGE_BASELINE || text === SLUG_RULE_MESSAGE_CURRENT
+      ? SLUG_RULE_MESSAGE_PLACEHOLDER
+      : text;
   }
   if (Array.isArray(value)) return value.map((item) => normalize(item, { maskAccessToken }));
   if (!value || typeof value !== 'object') return value;
@@ -88,6 +101,10 @@ async function compareRequest(label, pathname, options, current, baseline) {
   assert.equal(b.status, a.status, `${label} 状态码`);
   compareHeaders(a, b, label);
   assert.deepEqual(normalize(b.body), normalize(a.body), `${label} 响应 body`);
+  if (label === '错误-资源创建非法' || label === '错误-聚合非法') {
+    assert.ok(JSON.stringify(a.body).includes(SLUG_RULE_MESSAGE_BASELINE), `${label} 基线文案`);
+    assert.ok(JSON.stringify(b.body).includes(SLUG_RULE_MESSAGE_CURRENT), `${label} 新文案`);
+  }
   if (a.body === null || b.body === null) {
     assert.equal(normalize(b.text), normalize(a.text), `${label} 非 JSON 响应正文`);
   }
@@ -698,6 +715,66 @@ function buildRealRequests(current, resourceRows, aggregateRows) {
   return requests;
 }
 
+function digestValue(value, { maskAccessToken = true } = {}) {
+  const normalized = JSON.stringify(normalize(value, { maskAccessToken }));
+  return crypto.createHash('sha256').update(normalized).digest('hex');
+}
+
+/*
+ * 真库仍是迁移前数据：2 条旧 slug 含下划线，按 P6 新规则会新增 slug 错误。
+ * 只允许这组“新增 slug 错误”差异；剥离后其余条目、摘要计数和顺序继续哈希比较。
+ * 迁移后新增数为 0 时退化为普通全量比较，不写死真库条数。
+ */
+function stripAddedSlugIssues(body) {
+  let removed = 0;
+  const items = [];
+  for (const item of body.items || []) {
+    const issues = item.issues || [];
+    const kept = issues.filter((issue) => {
+      const isSlugIssue = issue.level === 'error' && issue.message === SLUG_RULE_MESSAGE_CURRENT;
+      if (isSlugIssue) removed += 1;
+      return !isSlugIssue;
+    });
+    if (!kept.length) continue;
+    items.push({ ...item, errors: item.errors - (issues.length - kept.length), issues: kept });
+  }
+  items.sort(
+    (a, b) =>
+      b.errors - a.errors ||
+      b.warnings - a.warnings ||
+      String(a.name).localeCompare(String(b.name), 'zh-CN'),
+  );
+  return { items, removed };
+}
+
+function assertValidationParity(label, baseline, current) {
+  const left = baseline.body;
+  const right = current.body;
+  const { items, removed } = stripAddedSlugIssues(right);
+
+  assert.equal(
+    removed,
+    right.summary.errors - left.summary.errors,
+    `${label} 新增错误只能来自 slug 规则收紧`,
+  );
+  assert.equal(right.summary.warnings, left.summary.warnings, `${label} 警告数`);
+  assert.equal(
+    digestValue(items, { maskAccessToken: false }),
+    digestValue(left.items || [], { maskAccessToken: false }),
+    `${label} 剥离新增 slug 错误后条目 hash 不一致`,
+  );
+  assert.deepEqual(
+    {
+      ...right.summary,
+      clean: left.summary.clean,
+      withIssues: left.summary.withIssues,
+      errors: left.summary.errors,
+    },
+    left.summary,
+    `${label} 摘要归一化后不一致`,
+  );
+}
+
 async function compareRealRequests(baseline, current, requests) {
   for (const [label, pathname] of requests) {
     const left = await baseline.instance.request(pathname);
@@ -705,6 +782,10 @@ async function compareRealRequests(baseline, current, requests) {
     assert.equal(right.status, left.status, `${label} status`);
     for (const header of ['content-type', 'cache-control']) {
       assert.equal(right.headers[header], left.headers[header], `${label} ${header}`);
+    }
+    if (pathname === '/api/resources/validation') {
+      assertValidationParity(label, left, right);
+      continue;
     }
     // 两侧来自同一 master 副本，accessToken 必须按原值比较（只生成哈希，不输出值）。
     assert.equal(
@@ -769,9 +850,5 @@ test(
 );
 
 function digestResult(result, { maskAccessToken = true } = {}) {
-  const value =
-    result.body !== null
-      ? JSON.stringify(normalize(result.body, { maskAccessToken }))
-      : normalize(result.text, { maskAccessToken });
-  return crypto.createHash('sha256').update(value).digest('hex');
+  return digestValue(result.body !== null ? result.body : result.text, { maskAccessToken });
 }

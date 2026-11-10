@@ -242,6 +242,12 @@ export function budgetHasConfig(budget) {
   );
 }
 
+/* 资源与聚合预算响应共用：无有效预算配置时返回 null。 */
+export function budgetPayload(budget) {
+  const value = normalizeAiBudget(budget || {}, { strict: false }).value;
+  return budgetHasConfig(value) ? value : null;
+}
+
 export function budgetIsActive(budget) {
   return Boolean(
     budget &&

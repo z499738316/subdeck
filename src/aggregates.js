@@ -17,12 +17,12 @@ import {
 import {
   BEHAVIORS,
   FORMATS,
-  isValidSlug,
   resourcePublicPath,
   isRuleLine,
   normalizeInterval,
   splitLines,
 } from './resources.js';
+import { resolveAggregateSlugInput } from './slug-input.js';
 import { normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
   aggregateCollectionName,
@@ -671,7 +671,6 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   const fieldErrors = [];
 
   const name = String(input.name ?? existing?.name ?? '').trim();
-  const slug = String(input.slug ?? existing?.slug ?? '').trim();
   // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
   const kind = String(existing ? existing.kind : (input.kind ?? 'substore'));
   const enabled =
@@ -687,9 +686,8 @@ export function normalizeAggregateInput(input = {}, existing = null) {
 
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
-  if (!isValidSlug(slug)) {
-    errors.push('公开链接只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
-  }
+
+  const slug = resolveAggregateSlugInput(input, existing, name, kind, errors, AGGREGATE_KINDS);
   if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
   if (accessToken && accessToken.length < 6) errors.push('访问密钥至少需要 6 个字符');
 

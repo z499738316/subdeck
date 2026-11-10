@@ -4,11 +4,12 @@ import {
   KINDS,
   RULE_TYPES,
   RULE_TYPE_INFO,
+  allocateResourceSlug,
   computeStats,
-  isValidSlug,
   normalizeResourceInput,
-  uniqueSlug,
+  resourceSlugTaken,
 } from '../../../resources.js';
+import { ensureUnique, isReservedSlug, isValidSlug } from '../../../shared/slug.js';
 import { resolveTargetResource, sourceSyncWarnings, tvboxStats, yamlSafeName } from './shared.js';
 
 export function resourceTypeLabel(kind, ruleType) {
@@ -18,22 +19,24 @@ export function resourceTypeLabel(kind, ruleType) {
   return KIND_INFO[kind]?.label || '配置';
 }
 
-/** 同一轮对话里可能生成多个创建提案，尚未写库的 slug 也要避免互相冲突。 */
-function resolveProposalSlug(args, ctx) {
-  let slug = String(args.slug ?? '').trim();
-  if (!isValidSlug(slug)) slug = `ai-${Date.now().toString(36)}`;
-  slug = uniqueSlug(slug);
-  if (ctx.actions.some((action) => action.type === 'create' && action.slug === slug)) {
-    const base = slug;
-    let candidate = base;
-    let index = 2;
-    while (ctx.actions.some((action) => action.type === 'create' && action.slug === candidate)) {
-      candidate = uniqueSlug(`${base}-${index}`);
-      index += 1;
-    }
-    slug = candidate;
+/**
+ * 同一轮对话里可能生成多个创建提案，尚未写库的 slug 也要避免互相冲突：
+ * exists = 已生成的提案 slug ∪ 资源/聚合共享命名空间。
+ */
+function resolveProposalSlug(args, ctx, { name, kind, ruleType }) {
+  const actionSlugs = new Set(
+    ctx.actions
+      .filter((action) => action.type === 'create' && typeof action.slug === 'string')
+      .map((action) => action.slug),
+  );
+  const exists = (candidate) => actionSlugs.has(candidate);
+  const submitted = String(args.slug ?? '').trim();
+  if (!isValidSlug(submitted) || isReservedSlug(submitted)) {
+    return allocateResourceSlug({ name, kind, ruleType, exists });
   }
-  return slug;
+  return ensureUnique(submitted, (candidate) => exists(candidate) || resourceSlugTaken(candidate), {
+    maxLength: 56,
+  });
 }
 
 function createActionStats(kind, ruleType, value) {
@@ -63,9 +66,8 @@ function buildCreateAction(args, ctx, { kind, ruleType, typeLabel, value, warnin
   };
 }
 
-function buildCreateProposal(args, content, { kind, ruleType, slug }) {
+function buildCreateProposal(args, content, { kind, ruleType, slug, name }) {
   const typeLabel = resourceTypeLabel(kind, ruleType);
-  const name = yamlSafeName(args.name) || `AI 生成的${typeLabel}`;
   const normalized = normalizeResourceInput({
     name,
     slug,
@@ -103,11 +105,14 @@ export function toolProposeCreateResource(args, ctx) {
   const content = typeof args.content === 'string' ? args.content : '';
   if (!content.trim()) return { ok: false, error: 'content 不能为空' };
 
-  const slug = resolveProposalSlug(args, ctx);
-  const { typeLabel, errors, warnings, value } = buildCreateProposal(args, content, {
+  const typeLabel = resourceTypeLabel(kind, ruleType);
+  const name = yamlSafeName(args.name) || `AI 生成的${typeLabel}`;
+  const slug = resolveProposalSlug(args, ctx, { name, kind, ruleType });
+  const { errors, warnings, value } = buildCreateProposal(args, content, {
     kind,
     ruleType,
     slug,
+    name,
   });
   if (errors.length) {
     return { ok: false, errors, warnings, error: errors[0] };

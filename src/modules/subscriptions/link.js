@@ -8,7 +8,6 @@ import {
 } from '../../substore.js';
 import {
   deleteAggregate,
-  findAggregateBySlug,
   insertAggregate,
   normalizeAggregateInput,
   resolveAggregateFormat,
@@ -32,36 +31,15 @@ export function subscriptionLinkName(name) {
   return `${title.slice(0, 80 - suffix.length)}${suffix}`;
 }
 
-export function slugifySubscriptionLink(name) {
-  return String(name || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/[-._]+$/, '')
-    .replace(/-{2,}/g, '-')
-    .slice(0, 64);
-}
-
 /** 懒创建/读取隐藏独立链接；不改动普通聚合。 */
 export async function ensureSubscriptionLink(name) {
   let link = findHiddenSubscriptionLink(name);
   if (link) return { link, created: false };
   const token = subscriptionAccessTokenForLink(name);
-  const base = slugifySubscriptionLink(name) || `agg-${Math.random().toString(36).slice(2, 8)}`;
-  let slug = base;
-  let suffix = 2;
-  while (findAggregateBySlug(slug)) {
-    slug = `${base.slice(0, 56)}-${suffix}`;
-    suffix += 1;
-    if (suffix > 999) {
-      slug = `agg-${Date.now().toString(36)}`;
-      break;
-    }
-  }
+  // 不显式提交 slug：由统一内核按名称生成（前缀 sub、id=nextAggregateId、
+  // 中文回退 sub-<id>、冲突 -2…-999），耗尽抛 SLUG_COLLISION_EXHAUSTED。
   const { errors, value } = normalizeAggregateInput({
     name: subscriptionLinkName(name),
-    slug,
     kind: 'substore',
     subscriptions: [name],
     accessToken: token,

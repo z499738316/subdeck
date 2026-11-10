@@ -414,7 +414,7 @@ test.before(async () => {
       method: 'POST',
       body: {
         name: `非对话 ${key}`,
-        slug: `nonchat-${key}`,
+        slug: `nonchat-res-${key}`,
         kind: 'ai_model',
         enabled: true,
         ai: {
@@ -471,7 +471,7 @@ test.before(async () => {
     { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
   );
   await createResource(
-    'azureSlow',
+    'azureslow',
     'tts',
     'azure-slow',
     [{ type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' }],
@@ -534,7 +534,7 @@ test.before(async () => {
   await createAggregate('nonchat-chat', [ids.chat]);
   // Azure 成功/断开用例：配置预算后聚合才会出现在用量报表里，便于核对 characters 计费。
   const azureAgg = await createAggregate('nonchat-azure-speech', [ids.azure], { scene: 'speech' });
-  const azureSlowAgg = await createAggregate('nonchat-azure-slow-speech', [ids.azureSlow], {
+  const azureSlowAgg = await createAggregate('nonchat-azure-slow-speech', [ids.azureslow], {
     scene: 'speech',
   });
   ids.azureAgg = azureAgg.id;

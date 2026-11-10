@@ -1,0 +1,46 @@
+import { createAuthRoutes } from './auth.js';
+import { createResourceCoreRoutes } from './resources-core.js';
+import { createMcpAggregationRoutes, createMcpServerRoutes, createMcpToolRoutes } from './mcp.js';
+import { createFamilyRoutes } from './family.js';
+import { createClientRoutes } from './clients.js';
+import { createResourceDetailRoutes, createResourceVersionRoutes } from './resource-versions.js';
+import { createPreviewRoutes } from './previews.js';
+import { createAggregateRoutes } from './aggregates.js';
+import { createSubscriptionRoutes } from './subscriptions.js';
+import { createSubscriptionCheckRoutes } from './subscription-checks.js';
+import { createBookSourceCheckRoutes } from './book-source-checks.js';
+import { createTvboxCheckRoutes } from './tvbox-checks.js';
+import { createResourceTvboxTemplateRoutes } from './resource-tvbox-templates.js';
+import { createNotificationRoutes } from './notifications.js';
+import { createSettingsRoutes } from './settings.js';
+import { createAiAdminRoutes } from './ai-admin.js';
+import { createLogRoutes } from './logs.js';
+
+/*
+ * 绝对路由表：拼接顺序即匹配优先级（先命中先返回），
+ * 任何重排都会改变公开契约；新增路由只能追加到对应域或表尾。
+ */
+export function createApiRoutes(handlers) {
+  return [
+    ...createAuthRoutes(handlers),
+    ...createResourceCoreRoutes(handlers),
+    ...createMcpServerRoutes(handlers),
+    ...createMcpAggregationRoutes(handlers),
+    ...createMcpToolRoutes(handlers),
+    ...createFamilyRoutes(handlers),
+    ...createClientRoutes(handlers),
+    ...createResourceVersionRoutes(handlers),
+    ...createResourceDetailRoutes(handlers),
+    ...createPreviewRoutes(handlers),
+    ...createAggregateRoutes(handlers),
+    ...createSubscriptionRoutes(handlers),
+    ...createSubscriptionCheckRoutes(handlers),
+    ...createBookSourceCheckRoutes(handlers),
+    ...createTvboxCheckRoutes(handlers),
+    ...createResourceTvboxTemplateRoutes(handlers),
+    ...createNotificationRoutes(handlers),
+    ...createSettingsRoutes(handlers),
+    ...createAiAdminRoutes(handlers),
+    ...createLogRoutes(handlers),
+  ];
+}

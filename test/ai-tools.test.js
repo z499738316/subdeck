@@ -13,14 +13,23 @@ const {
   executeAiTool,
 } = await import('../src/modules/ai-tools/service.js');
 const { runAiChat } = await import('../src/modules/ai-assistant/service.js');
-const { db, findResourceById, insertResource } = await import('../src/db.js');
-const { normalizeResourceInput, uniqueSlug } = await import('../src/resources.js');
+const { db, findResourceById, findResourceBySlug, insertResource } = await import('../src/db.js');
+const { normalizeResourceInput } = await import('../src/resources.js');
+const { ensureUnique } = await import('../src/shared/slug.js');
 const { updateSettings } = await import('../src/settings.js');
 const {
   findAggregateById,
+  findAggregateBySlug,
   insertAggregate,
   normalizeAggregateInput,
 } = await import('../src/aggregates.js');
+
+// 测试前生成未被资源/聚合共享命名空间占用的 slug。
+function uniqueSlug(base) {
+  return ensureUnique(base, (candidate) =>
+    Boolean(findResourceBySlug(candidate) || findAggregateBySlug(candidate))
+  );
+}
 const { recordAccessLog } = await import('../src/logs.js');
 const { encryptSecret } = await import('../src/crypto.js');
 

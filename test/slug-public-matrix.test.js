@@ -1,0 +1,606 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { freePort, startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
+import { aggregatePublicPath } from '../src/aggregates.js';
+import { resourcePublicPath } from '../src/resources.js';
+
+/*
+ * P6 公开链接矩阵：迁移后旧 slug 全部 404（无重定向），新 slug 按既有鉴权返回。
+ * 使用合成资源/订阅/桩引擎，不读取真实数据；迁移写操作只在临时 DATA_DIR。
+ */
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SLUG_SCRIPT = path.join(root, 'scripts', 'migrate-slugs.js');
+const MOCK_HTTP = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
+const PASSWORD = 'matrix-slug-password-123';
+
+let stub = null;
+let mockProc = null;
+let first = null;
+let second = null;
+let dataDir = '';
+let fixtures = null;
+let aiAggregate = null;
+let hiddenAggregate = null;
+let mcpServer = null;
+let mcpAggregation = null;
+let mcpToken = '';
+let migrated = null;
+let appliedReport = null;
+const legacy = {
+  resources: new Map(),
+  aggregates: new Map(),
+  mcpServer: '',
+  mcpAggregation: '',
+  mcpMember: '',
+  family: '',
+};
+
+function waitForPort(port, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const attempt = () => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve();
+      });
+      socket.once('error', () => {
+        socket.destroy();
+        if (Date.now() > deadline) reject(new Error('MCP mock 端口未就绪'));
+        else setTimeout(attempt, 60);
+      });
+    };
+    attempt();
+  });
+}
+
+function runMigration(args) {
+  const env = { ...process.env };
+  delete env.SUBDECK_MIGRATION_TEST;
+  delete env.SUBDECK_MIGRATION_DEBUG;
+  return spawnSync(process.execPath, ['--no-warnings', SLUG_SCRIPT, ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  });
+}
+
+function privateFileFromOutput(stdout, label) {
+  const match = stdout.match(new RegExp(`${label}=(\\S+)`));
+  assert.ok(match, `缺少 ${label} 输出`);
+  const file = match[1];
+  assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600');
+  return file;
+}
+
+function latestReport(dir) {
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => /^slug-migration-.*\.json$/.test(name))
+    .map((name) => path.join(dir, name))
+    .sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+  assert.ok(files.length > 0, '未生成迁移报告');
+  return JSON.parse(fs.readFileSync(files[files.length - 1], 'utf8'));
+}
+
+function checkpointForMigration(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    db.exec('PRAGMA journal_mode = DELETE');
+  } finally {
+    db.close();
+  }
+}
+
+function rewriteLegacySlugs(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('BEGIN IMMEDIATE');
+    const updateResource = db.prepare('UPDATE resources SET slug = ? WHERE id = ?');
+    for (const row of db.prepare('SELECT id FROM resources').all()) {
+      const slug = `legacy-r-${row.id}`;
+      legacy.resources.set(Number(row.id), slug);
+      updateResource.run(slug, row.id);
+    }
+    const updateAggregate = db.prepare('UPDATE aggregates SET slug = ? WHERE id = ?');
+    for (const row of db.prepare('SELECT id FROM aggregates').all()) {
+      const slug = `legacy-a-${row.id}`;
+      legacy.aggregates.set(Number(row.id), slug);
+      updateAggregate.run(slug, row.id);
+    }
+    legacy.mcpServer = 'legacy-mcp-s';
+    db.prepare('UPDATE mcp_servers SET slug = ?').run(legacy.mcpServer);
+    legacy.mcpAggregation = 'legacy-mcp-g';
+    db.prepare('UPDATE mcp_aggregations SET slug = ?').run(legacy.mcpAggregation);
+    const member = db.prepare('SELECT id FROM mcp_aggregation_servers ORDER BY id LIMIT 1').get();
+    legacy.mcpMember = 'legacy-mcp-m';
+    db.prepare('UPDATE mcp_aggregation_servers SET slug = ? WHERE id = ?').run(
+      legacy.mcpMember,
+      member.id,
+    );
+    legacy.family = 'legacy-status';
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'family_status_page_slug'").run(
+      legacy.family,
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务已结束 */
+    }
+    throw err;
+  } finally {
+    db.close();
+  }
+}
+
+function readMigratedState(dbPath) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const slugs = (table) =>
+      new Map(
+        db
+          .prepare(`SELECT id, slug FROM ${table} ORDER BY id`)
+          .all()
+          .map((row) => [Number(row.id), row.slug]),
+      );
+    const member = db.prepare('SELECT id, slug FROM mcp_aggregation_servers ORDER BY id').get();
+    return {
+      resources: slugs('resources'),
+      aggregates: slugs('aggregates'),
+      mcpServer: db.prepare('SELECT slug FROM mcp_servers ORDER BY id').get().slug,
+      mcpAggregation: db.prepare('SELECT slug FROM mcp_aggregations ORDER BY id').get().slug,
+      mcpMember: member.slug,
+      family: db.prepare("SELECT value FROM settings WHERE key = 'family_status_page_slug'").get()
+        .value,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+function resourcePath(resource, slug) {
+  return resourcePublicPath({ ...resource, slug });
+}
+
+function aggregatePath(aggregate, slug) {
+  return aggregatePublicPath({ ...aggregate, slug });
+}
+
+async function publicGet(pathname, options = {}) {
+  return second.request(pathname, { auth: false, ...options });
+}
+
+function expectNotFound(result, label) {
+  assert.equal(result.status, 404, `${label}: ${result.text}`);
+  assert.equal(result.text, 'Not Found', label);
+  assert.equal(result.headers['cache-control'], 'no-store', label);
+  assert.equal(result.headers.location, undefined, `${label} 不应重定向`);
+}
+
+function expectStatus404(result, label) {
+  assert.equal(result.status, 404, `${label}: ${result.text}`);
+  assert.equal(result.headers.location, undefined, `${label} 不应重定向`);
+}
+
+function expectPublicOk(result, label, contentType) {
+  assert.equal(result.status, 200, `${label}: ${result.text}`);
+  assert.ok(
+    String(result.headers['content-type']).includes(contentType),
+    `${label} content-type=${result.headers['content-type']}`,
+  );
+  assert.equal(result.headers['cache-control'], 'no-cache', `${label} cache-control`);
+  assert.equal(result.headers['access-control-allow-origin'], '*', `${label} CORS`);
+  assert.equal(result.headers['x-content-type-options'], 'nosniff', `${label} nosniff`);
+  assert.match(String(result.headers.etag), /^"[0-9a-f]{40}"$/, `${label} etag`);
+  assert.equal(Number(result.headers['content-length']), result.buffer.length, `${label} length`);
+}
+
+function oldNewResource(key, contentType) {
+  const resource = fixtures.resources[key];
+  const oldSlug = legacy.resources.get(Number(resource.id));
+  const newSlug = migrated.resources.get(Number(resource.id));
+  return {
+    resource,
+    oldPath: resourcePath(resource, oldSlug),
+    newPath: resourcePath(resource, newSlug),
+    contentType,
+  };
+}
+
+function oldNewAggregate(key, contentType) {
+  const aggregate = fixtures.aggregates[key] || (key === 'ai' ? aiAggregate : hiddenAggregate);
+  const oldSlug = legacy.aggregates.get(Number(aggregate.id));
+  const newSlug = migrated.aggregates.get(Number(aggregate.id));
+  return {
+    aggregate,
+    oldPath: aggregatePath(aggregate, oldSlug),
+    newPath: aggregatePath(aggregate, newSlug),
+    contentType,
+  };
+}
+
+async function rpc(payload, { token = '', pathName } = {}) {
+  return second.request(pathName, {
+    method: 'POST',
+    auth: false,
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: payload,
+  });
+}
+
+async function startStubAndFirstInstance() {
+  stub = await startSubstoreStub();
+  const mockPort = await freePort();
+  mockProc = spawn(process.execPath, [MOCK_HTTP, String(mockPort), 'http', '2'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  await waitForPort(mockPort);
+  first = await startSyntheticInstance({
+    preload: false,
+    cleanup: false,
+    password: PASSWORD,
+    env: { SUBSTORE_API_URL: stub.origin },
+  });
+  dataDir = first.dataDir;
+  await first.login();
+  fixtures = await seedPublicFixtures(first, stub);
+  return mockPort;
+}
+
+async function seedAiAndSubscription(mockPort) {
+  const aiModel = await first.request('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '矩阵 AI 模型',
+      slug: 'matrix-ai-model',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+        model: 'mock-model',
+        auth: 'x-api-key',
+        allowPrivate: true,
+        apiKey: 'synthetic-key',
+      },
+    },
+  });
+  assert.equal(aiModel.status, 201, aiModel.text);
+  const ai = await first.request('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '矩阵 AI 聚合',
+      slug: 'matrix-ai',
+      kind: 'ai',
+      enabled: true,
+      accessToken: PUBLIC_TOKEN,
+      config: { modelIds: [aiModel.body.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(ai.status, 201, ai.text);
+  aiAggregate = ai.body.aggregate;
+
+  const hidden = await first.request('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '矩阵隐藏订阅',
+      slug: 'matrix-hidden',
+      kind: 'substore',
+      hidden: true,
+      subscriptions: ['sub-source-a'],
+      accessToken: PUBLIC_TOKEN,
+    },
+  });
+  assert.equal(hidden.status, 201, hidden.text);
+  hiddenAggregate = hidden.body.aggregate;
+}
+
+async function seedMcpServer(mockPort) {
+  mcpServer = (
+    await first.request('/api/mcp/servers', {
+      method: 'POST',
+      body: {
+        name: '矩阵 MCP 资源',
+        transport: 'http',
+        url: `http://127.0.0.1:${mockPort}/mcp`,
+        allowPrivate: true,
+        directEnabled: false,
+        timeout: 3,
+      },
+    })
+  ).body.server;
+  const serverTools = await first.request(`/api/mcp/servers/${mcpServer.id}/tools`);
+  assert.equal(serverTools.status, 200, serverTools.text);
+  const serverDraft = Object.fromEntries(serverTools.body.tools.map((tool) => [tool.name, true]));
+  const serverSaved = await first.request(`/api/mcp/servers/${mcpServer.id}/tools`, {
+    method: 'PUT',
+    body: { tools: serverDraft },
+  });
+  assert.equal(serverSaved.status, 200, serverSaved.text);
+}
+
+async function seedMcpAggregation(mockPort) {
+  mcpAggregation = (
+    await first.request('/api/mcp/aggregations', {
+      method: 'POST',
+      body: { name: '矩阵 MCP 聚合' },
+    })
+  ).body.aggregation;
+  const member = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/servers`, {
+    method: 'POST',
+    body: {
+      name: '矩阵 MCP 成员',
+      transport: 'http',
+      url: `http://127.0.0.1:${mockPort}/mcp`,
+      allowPrivate: true,
+      timeout: 3,
+    },
+  });
+  assert.equal(member.status, 201, member.text);
+  const aggTools = await first.request(
+    `/api/mcp/aggregations/${mcpAggregation.id}/tools?refresh=1`,
+  );
+  assert.equal(aggTools.status, 200, aggTools.text);
+  const aggDraft = Object.fromEntries(aggTools.body.tools.map((tool) => [tool.name, true]));
+  const aggSaved = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/tools`, {
+    method: 'PUT',
+    body: { tools: aggDraft },
+  });
+  assert.equal(aggSaved.status, 200, aggSaved.text);
+  const token = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/tokens`, {
+    method: 'POST',
+    body: { name: 'matrix-token', profile: 'full', rateLimit: 600 },
+  });
+  assert.equal(token.status, 201, token.text);
+  mcpToken = token.body.token;
+}
+
+async function migrateAndRestart() {
+  await first.dispose();
+  first = null;
+
+  const dbPath = path.join(dataDir, 'subdeck.db');
+  checkpointForMigration(dbPath);
+  rewriteLegacySlugs(dbPath);
+  const reportRun = runMigration(['--report', '--db', dbPath]);
+  assert.equal(reportRun.status, 0, reportRun.stderr);
+  const applyRun = runMigration(['--apply', '--db', dbPath]);
+  assert.equal(applyRun.status, 0, applyRun.stderr);
+  const reportFile = privateFileFromOutput(applyRun.stdout, 'report');
+  appliedReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+  assert.equal(appliedReport.mode, 'apply');
+  assert.equal(latestReport(dataDir).entries.length, appliedReport.entries.length);
+
+  migrated = readMigratedState(dbPath);
+  second = await startSyntheticInstance({
+    preload: false,
+    password: PASSWORD,
+    dataDir,
+    env: { SUBSTORE_API_URL: stub.origin },
+  });
+  await second.login();
+}
+
+test.before(async () => {
+  const mockPort = await startStubAndFirstInstance();
+  await seedAiAndSubscription(mockPort);
+  await seedMcpServer(mockPort);
+  await seedMcpAggregation(mockPort);
+  await migrateAndRestart();
+});
+
+test.after(async () => {
+  if (first) await first.dispose();
+  if (second) await second.dispose();
+  if (mockProc && mockProc.exitCode === null) mockProc.kill('SIGKILL');
+  if (dataDir && fs.existsSync(dataDir)) fs.rmSync(dataDir, { recursive: true, force: true });
+  if (stub) await stub.close();
+});
+
+const RESOURCE_MATRIX = [
+  ['ruleProxy', 'text/plain'],
+  ['ruleReplace', 'application/json'],
+  ['ruleToc', 'application/json'],
+  ['tvboxResource', 'application/json'],
+  ['bookResource', 'application/json'],
+  ['opmlResource', 'application/xml'],
+  ['rawResource', 'text/plain'],
+];
+
+const AGGREGATE_MATRIX = [
+  ['rulesProxyAgg', 'text/plain'],
+  ['rulesReplaceAgg', 'application/json'],
+  ['rulesTocAgg', 'application/json'],
+  ['subOpen', 'text/yaml'],
+  ['tvboxAgg', 'application/json'],
+  ['bookAgg', 'application/json'],
+];
+
+async function expectMatrix(matrix, resolver) {
+  for (const [key, contentType] of matrix) {
+    const item = resolver(key, contentType);
+    expectNotFound(await publicGet(item.oldPath), `${key} 旧链接`);
+    expectPublicOk(await publicGet(item.newPath), `${key} 新链接`, contentType);
+  }
+}
+
+async function assertResourceTokenMatrix() {
+  const tokenResource = oldNewResource('ruleToken', 'text/plain');
+  expectNotFound(await publicGet(tokenResource.oldPath), '资源 Token 旧链接');
+  expectNotFound(await publicGet(tokenResource.newPath), '资源 Token 缺失');
+  expectNotFound(await publicGet(`${tokenResource.newPath}?token=wrong-token`), '资源 Token 错误');
+  expectPublicOk(
+    await publicGet(`${tokenResource.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    '资源 Token 正确',
+    'text/plain',
+  );
+
+  const rawToken = oldNewResource('rawToken', 'text/plain');
+  expectNotFound(await publicGet(rawToken.newPath), 'raw Token 缺失');
+  expectPublicOk(
+    await publicGet(`${rawToken.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    'raw Token 正确',
+    'text/plain',
+  );
+
+  for (const key of ['ruleDisabled', 'rawDisabled']) {
+    const item = oldNewResource(key, 'text/plain');
+    expectNotFound(await publicGet(item.newPath), `${key} 停用`);
+    expectNotFound(await publicGet(item.oldPath), `${key} 旧链接`);
+  }
+}
+
+async function assertAggregateTokenMatrix() {
+  const subToken = oldNewAggregate('subToken', 'text/yaml');
+  expectNotFound(await publicGet(subToken.oldPath), '订阅 Token 旧链接');
+  expectNotFound(await publicGet(subToken.newPath), '订阅 Token 缺失');
+  expectNotFound(await publicGet(`${subToken.newPath}?token=wrong-token`), '订阅 Token 错误');
+  expectPublicOk(
+    await publicGet(`${subToken.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    '订阅 Token 正确',
+    'text/yaml',
+  );
+
+  const subDisabled = oldNewAggregate('subDisabled', 'text/yaml');
+  expectNotFound(await publicGet(subDisabled.newPath), '订阅停用');
+
+  const profile = oldNewAggregate('profileAgg', 'text/yaml');
+  expectNotFound(await publicGet(profile.oldPath), 'profile 旧链接');
+  expectNotFound(await publicGet(profile.newPath), 'profile 缺失 Token');
+  expectNotFound(await publicGet(`${profile.newPath}?token=wrong-token`), 'profile 错误 Token');
+  expectPublicOk(
+    await publicGet(`${profile.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    'profile 正确 Token',
+    'text/yaml',
+  );
+
+  const hidden = oldNewAggregate('hidden', 'text/yaml');
+  expectNotFound(await publicGet(hidden.oldPath), '隐藏订阅旧链接');
+  expectNotFound(await publicGet(hidden.newPath), '隐藏订阅缺失 Token');
+  expectPublicOk(
+    await publicGet(`${hidden.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    '隐藏订阅正确 Token',
+    'text/yaml',
+  );
+}
+
+async function assertAiAndUnknownSlugs() {
+  const ai = oldNewAggregate('ai', 'application/json');
+  expectStatus404(await publicGet(ai.oldPath), 'AI 旧链接');
+  const aiNew = await publicGet(ai.newPath);
+  assert.ok([401, 403].includes(aiNew.status), `AI 新链接鉴权状态=${aiNew.status}`);
+  expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合');
+  expectNotFound(await publicGet(`/rules/proxy/unknown-slug.list`), '未知资源');
+}
+
+test('资源与聚合：旧链接 404、新链接 200/401/404，停用与错误 Token 404', async () => {
+  await expectMatrix(RESOURCE_MATRIX, oldNewResource);
+  await assertResourceTokenMatrix();
+  await expectMatrix(AGGREGATE_MATRIX, oldNewAggregate);
+  await assertAggregateTokenMatrix();
+  await assertAiAndUnknownSlugs();
+});
+
+test('HEAD/家庭状态页：旧 404、新 200，CSP/缓存头与长度一致', async () => {
+  const raw = oldNewResource('rawResource', 'text/plain');
+  const get = await publicGet(raw.newPath);
+  expectPublicOk(get, 'raw GET', 'text/plain');
+  const head = await publicGet(raw.newPath, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.buffer.length, 0);
+  assert.equal(Number(head.headers['content-length']), get.buffer.length);
+  assert.equal(head.headers.etag, get.headers.etag);
+  assert.equal(head.headers['cache-control'], get.headers['cache-control']);
+
+  const oldStatus = `/status/${legacy.family}`;
+  const newStatus = `/status/${migrated.family}`;
+  expectNotFound(await publicGet(oldStatus), '状态页旧链接');
+  expectNotFound(await publicGet(newStatus), '状态页缺失 Token');
+  expectNotFound(await publicGet(`${newStatus}?token=wrong-token`), '状态页错误 Token');
+  const statusGet = await publicGet(
+    `${newStatus}?token=${encodeURIComponent(fixtures.statusToken)}`,
+  );
+  assert.equal(statusGet.status, 200, statusGet.text);
+  assert.match(String(statusGet.headers['content-security-policy']), /default-src 'none'/);
+  assert.equal(statusGet.headers['referrer-policy'], 'no-referrer');
+  assert.equal(statusGet.headers['x-robots-tag'], 'noindex, nofollow');
+  assert.equal(statusGet.headers['cache-control'], 'no-cache');
+  const statusHead = await publicGet(
+    `${newStatus}?token=${encodeURIComponent(fixtures.statusToken)}`,
+    {
+      method: 'HEAD',
+    },
+  );
+  assert.equal(statusHead.status, 200);
+  assert.equal(statusHead.buffer.length, 0);
+  assert.equal(Number(statusHead.headers['content-length']), statusGet.buffer.length);
+  assert.equal(
+    statusHead.headers['content-security-policy'],
+    statusGet.headers['content-security-policy'],
+  );
+  expectNotFound(await publicGet(`/status/unknown-status?token=x`), '未知状态页');
+});
+
+test('MCP：旧端点 404、新端点鉴权正常，工具名前缀切换为新成员 slug', async () => {
+  const oldServerPath = `/mcp/s/${legacy.mcpServer}`;
+  const newServerPath = `/mcp/s/${migrated.mcpServer}`;
+  const oldAggPath = `/mcp/g/${legacy.mcpAggregation}`;
+  const newAggPath = `/mcp/g/${migrated.mcpAggregation}`;
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+
+  expectStatus404(await rpc(ping, { pathName: oldServerPath }), 'MCP 资源旧端点');
+  assert.equal((await rpc(ping, { pathName: newServerPath })).status, 401);
+  expectStatus404(await rpc(ping, { pathName: oldAggPath }), 'MCP 聚合旧端点');
+  assert.equal((await rpc(ping, { pathName: newAggPath })).status, 401);
+  expectStatus404(await rpc(ping, { pathName: '/mcp/s/unknown-mcp' }), 'MCP 未知端点');
+
+  const refreshed = await second.request(
+    `/api/mcp/aggregations/${mcpAggregation.id}/tools?refresh=1`,
+  );
+  assert.equal(refreshed.status, 200, refreshed.text);
+  const draft = Object.fromEntries(refreshed.body.tools.map((tool) => [tool.name, true]));
+  const saved = await second.request(`/api/mcp/aggregations/${mcpAggregation.id}/tools`, {
+    method: 'PUT',
+    body: { tools: draft },
+  });
+  assert.equal(saved.status, 200, saved.text);
+
+  const listed = await rpc(
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { token: mcpToken, pathName: newAggPath },
+  );
+  assert.equal(listed.status, 200, listed.text);
+  const names = listed.body.result.tools.map((tool) => tool.name);
+  assert.equal(names.length > 0, true);
+  for (const name of names) {
+    assert.equal(name.startsWith(`${migrated.mcpMember}__`), true, '工具名未使用新成员前缀');
+    assert.equal(name.startsWith(`${legacy.mcpMember}__`), false, '工具名仍使用旧成员前缀');
+  }
+
+  const changes = appliedReport.mcp_tool_prefix_changes;
+  const memberChange = changes.find((change) => change.old_prefix === `${legacy.mcpMember}__`);
+  assert.ok(memberChange, '报告缺少成员工具前缀变化');
+  assert.equal(memberChange.aggregation_id, Number(mcpAggregation.id));
+  assert.equal(memberChange.new_prefix, `${migrated.mcpMember}__`);
+  assert.equal(
+    names.every((name) => name.startsWith(memberChange.new_prefix)),
+    true,
+    'tools/list 与报告前缀不一致',
+  );
+});

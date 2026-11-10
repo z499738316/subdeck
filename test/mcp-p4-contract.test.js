@@ -10,6 +10,7 @@ import { TOOL_CATEGORIES } from '../src/shared/tool-registry.js';
 import { generateToken, MCP_TOKEN_PREFIX_LENGTH } from '../src/mcp-tokens.js';
 import { parseMcpPath } from '../src/mcp-gateway.js';
 import { createMcpHandlers } from '../src/modules/mcp/handlers.js';
+import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
  * P4 静态契约冻结：路由表、模块边界、删除项、工具/Token 口径。
@@ -91,6 +92,15 @@ function parseRoutes(source) {
   return routes;
 }
 
+function registeredRouteTuples() {
+  return parseRegisteredRoutes(root).map((route) => [
+    route.method,
+    route.path.startsWith('re:') ? `/${route.path.slice(3)}/` : `'${route.path}'`,
+    String(route.auth),
+    route.handler,
+  ]);
+}
+
 function isMcpRoute(route) {
   return /(?:Mcp|Aggregation)/.test(route[3]);
 }
@@ -101,7 +111,7 @@ function moduleSource(file) {
 
 test('注册表 152 条、MCP 38 条连续位于第 10–47 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
-  const current = parseRoutes(fs.readFileSync(path.join(root, 'server.js'), 'utf8'));
+  const current = registeredRouteTuples();
   assert.equal(base.length, 152);
   assert.equal(current.length, 152);
   assert.deepEqual(current, base);
@@ -124,11 +134,12 @@ test('注册表 152 条、MCP 38 条连续位于第 10–47 位且与基线逐�
 
 test('35 个删除项从 server.js 清零、工厂 36 个导出且只绑定一次', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
   for (const name of [...FROZEN_HANDLERS, ...REMOVED_HELPERS]) {
     const definition = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
     assert.doesNotMatch(source, definition, `server.js 仍定义 ${name}`);
   }
-  assert.equal(source.match(/createMcpHandlers\s*\(\s*handlerDeps\s*\)/g)?.length, 1);
+  assert.equal(appSource.match(/createMcpHandlers\s*\(\s*handlerDeps\s*\)/g)?.length, 1);
   const handlers = createMcpHandlers({});
   assert.deepEqual(Object.keys(handlers).sort(), [...FROZEN_HANDLERS].sort());
   assert.equal(Object.keys(handlers).length, 36);
@@ -136,9 +147,15 @@ test('35 个删除项从 server.js 清零、工厂 36 个导出且只绑定一�
 
 test('server.js 仅保留公开网关/后台刷新接线，模块不反向依赖入口', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  assert.equal(source.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length, 1);
-  assert.equal(source.match(/ensureMcpProfiles\(\)/g)?.length, 1);
-  assert.equal(source.match(/startMcpBackgroundRefresh\(\)/g)?.length, 1);
+  const httpSource = fs.readFileSync(path.join(root, 'src/http/server.js'), 'utf8');
+  const lifecycleSource = fs.readFileSync(path.join(root, 'src/infra/lifecycle.js'), 'utf8');
+  const tasksSource = fs.readFileSync(path.join(root, 'src/infra/background-tasks.js'), 'utf8');
+  assert.equal(source.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length || 0, 0);
+  assert.equal(source.match(/ensureMcpProfiles\(\)/g)?.length || 0, 0);
+  assert.equal(source.match(/startMcpBackgroundRefresh\(\)/g)?.length || 0, 0);
+  assert.equal(httpSource.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length, 1);
+  assert.equal(lifecycleSource.match(/ensureMcpProfiles\(\)/g)?.length, 1);
+  assert.equal(tasksSource.match(/startMcpBackgroundRefresh\(\)/g)?.length, 1);
   for (const file of MODULE_FILES) {
     const code = moduleSource(file);
     assert.doesNotMatch(code, /from\s+['"][^'"]*\/server\.js['"]/, `${file} 反向依赖 server.js`);

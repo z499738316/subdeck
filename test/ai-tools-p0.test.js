@@ -17,8 +17,14 @@ const {
   registerWebSearchProvider,
   runDomainPackTest,
 } = await import('../src/modules/ai-tools/service.js');
-const { db, insertResource, setSetting } = await import('../src/db.js');
-const { normalizeResourceInput, uniqueSlug } = await import('../src/resources.js');
+const { db, findResourceBySlug, insertResource, setSetting } = await import('../src/db.js');
+const { normalizeResourceInput } = await import('../src/resources.js');
+const { ensureUnique } = await import('../src/shared/slug.js');
+
+// 测试前生成未被资源命名空间占用的 slug。
+function uniqueSlug(base) {
+  return ensureUnique(base, (candidate) => Boolean(findResourceBySlug(candidate)));
+}
 
 const originalFetch = globalThis.fetch;
 test.after(() => {

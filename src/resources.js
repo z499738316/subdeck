@@ -23,7 +23,12 @@ import {
   normalizeAiBillingUnit,
   normalizeAiEndpointType,
 } from './shared/ai/protocol/index.js';
-import { findResourceBySlug } from './db.js';
+import {
+  allocateResourceSlug,
+  nextResourceId,
+  resolveResourceSlugInput,
+  resourceSlugTaken,
+} from './slug-input.js';
 import { HttpError } from './errors.js';
 import {
   ExpressionError,
@@ -453,11 +458,7 @@ export const AI_PROTOCOL_INFO = {
 export const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
 export const FORMATS = ['text', 'yaml'];
 
-export const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
-export function isValidSlug(slug) {
-  return typeof slug === 'string' && SLUG_RE.test(slug);
-}
+export { allocateResourceSlug, nextResourceId, resourceSlugTaken };
 
 export function normalizeInterval(value, fallback = 86400) {
   const n = Number(value);
@@ -1260,7 +1261,6 @@ export function normalizeResourceInput(input, existing = null) {
   const warnings = [];
 
   const name = String(input.name ?? existing?.name ?? '').trim();
-  let slug = String(input.slug ?? existing?.slug ?? '').trim();
   // 资源类型创建后不可变更；更新时忽略客户端传来的 kind，避免用另一种
   // 类型的校验规则绕过当前类型的校验（例如把聚合内容按 tvbox_json 校验）。
   // mihomo_rules 是 1.19 之前的旧类型名，读入时统一迁移为 rules + proxy。
@@ -1281,10 +1281,11 @@ export function normalizeResourceInput(input, existing = null) {
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
 
-  if (!isValidSlug(slug)) {
-    errors.push('公开链接只能包含字母、数字、点、下划线和短横线，且不超过 64 个字符');
-  }
-
+  /*
+   * 显式提交的 slug 必须符合统一规则（小写/数字/连字符，1-56）且非保留字；
+   * 未提交（undefined/null/空串）时：更新沿用 existing.slug，新建按名称生成。
+   */
+  const slug = resolveResourceSlugInput(input, existing, name, kind, ruleType, errors, KINDS);
   if (!KINDS.includes(kind)) errors.push('未知的资源类型');
 
   const rawBehavior = String(input.behavior ?? existing?.behavior ?? 'classical');
@@ -1721,19 +1722,6 @@ export function renderPublicContent(resource) {
   }
 
   return { body: resource.content || '', contentType: 'text/plain; charset=utf-8' };
-}
-
-export function uniqueSlug(base) {
-  let slug = base || 'config';
-  if (!isValidSlug(slug)) slug = 'config';
-  let candidate = slug;
-  let i = 2;
-  while (findResourceBySlug(candidate)) {
-    candidate = `${slug}-${i}`;
-    i += 1;
-    if (i > 999) return `config-${Date.now().toString(36)}`;
-  }
-  return candidate;
 }
 
 /** 提供给 AI 的当前资源上下文（超长时截断）。 */

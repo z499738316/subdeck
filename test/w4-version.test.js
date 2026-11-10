@@ -33,16 +33,14 @@ function freePort() {
   });
 }
 
-test('版本号在 package.json / server.js / app.js 两处 / README 中一致', () => {
+test('版本号在 package.json / src/infra/config.js / app.js 两处 / README 中一致', async () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.version, EXPECTED_VERSION, 'package.json 版本不正确');
 
+  const { VERSION } = await import('../src/infra/config.js');
+  assert.equal(VERSION, EXPECTED_VERSION, 'src/infra/config.js VERSION 不正确');
   const server = read('server.js');
-  assert.match(
-    server,
-    new RegExp(`const VERSION = '${EXPECTED_VERSION.replaceAll('.', '\\.')}';`),
-    'server.js VERSION 不正确'
-  );
+  assert.doesNotMatch(server, /const VERSION =/, 'server.js 不得保留第二份版本字面量');
 
   const app = read('public', 'js', 'app.js');
   const appVersions = [...app.matchAll(/version(?::| =) '([^']+)'/g)].map((match) => match[1]);

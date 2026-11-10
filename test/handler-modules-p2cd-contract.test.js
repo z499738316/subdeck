@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import * as espree from 'espree';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
  * P2-C/D 契约测试（静态 + 路由优先级探测）。
@@ -385,8 +386,9 @@ const baselineSource = execFileSync('git', ['show', `${BASE_COMMIT}:server.js`],
   maxBuffer: 32 * 1024 * 1024,
 });
 const currentSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
 const baselineRoutes = parseApiRoutes(baselineSource);
-const routes = parseApiRoutes(currentSource);
+const routes = parseRegisteredRoutes(root);
 
 test('152 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
   assert.equal(baselineRoutes.length, 152);
@@ -429,12 +431,12 @@ test('68 条域外路由 handler 引用不变，46+38 条域内路由来自对�
 test('三个域工厂各构造一次，模块导出全部 46 个 handler', async () => {
   for (const [prefix, spec] of Object.entries(DOMAIN_MODULES)) {
     assert.equal(
-      (currentSource.match(new RegExp(`${spec.factory}\\(handlerDeps\\)`, 'g')) || []).length,
+      (appSource.match(new RegExp(`${spec.factory}\\(handlerDeps\\)`, 'g')) || []).length,
       1,
       `${spec.factory} 必须只构造一次`,
     );
     assert.equal(
-      (currentSource.match(new RegExp(`const ${prefix} = ${spec.factory}`, 'g')) || []).length,
+      (appSource.match(new RegExp(`const ${prefix} = ${spec.factory}`, 'g')) || []).length,
       1,
       `${prefix} 必须只赋值一次`,
     );
@@ -468,12 +470,12 @@ test('三个域工厂各构造一次，模块导出全部 46 个 handler', async
 
 test('38 条 MCP 路由由 mcpHandlers 工厂承接，旧同名定义清零', async () => {
   assert.equal(
-    (currentSource.match(new RegExp(`${MCP_MODULE.factory}\\(handlerDeps\\)`, 'g')) || []).length,
+    (appSource.match(new RegExp(`${MCP_MODULE.factory}\\(handlerDeps\\)`, 'g')) || []).length,
     1,
     `${MCP_MODULE.factory} 必须只构造一次`,
   );
   assert.equal(
-    (currentSource.match(/const mcpHandlers = createMcpHandlers/g) || []).length,
+    (appSource.match(/const mcpHandlers = createMcpHandlers/g) || []).length,
     1,
     'mcpHandlers 必须只赋值一次',
   );

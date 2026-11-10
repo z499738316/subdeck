@@ -7,7 +7,7 @@ import {
   rowToResource,
   updateResource,
 } from '../../db.js';
-import { normalizeResourceInput, uniqueSlug } from '../../resources.js';
+import { allocateResourceSlug, normalizeResourceInput } from '../../resources.js';
 import { decryptSecret, encryptSecret } from '../../crypto.js';
 import { getAdminUsername } from '../../auth.js';
 import { getResourceAvailability } from '../../logs.js';
@@ -197,9 +197,14 @@ function createResourceDeleteHandlers({ sendJson, audit }) {
     const existing = findResourceById(params[0]);
     if (!existing) throw new HttpError(404, '资源不存在');
     const existingRow = findResourceRowById(existing.id);
+    // 统一内核沿用既有 `<slug>-copy` 命名意图；超长截断、冲突 -2…-999。
     const copy = {
       ...existing,
-      slug: uniqueSlug(`${existing.slug}-copy`),
+      slug: allocateResourceSlug({
+        name: `${existing.slug}-copy`,
+        kind: existing.kind,
+        ruleType: existing.ruleType,
+      }),
       name: `${existing.name} 副本`,
       aiKeyCipher: existingRow?.ai_key || '',
     };
