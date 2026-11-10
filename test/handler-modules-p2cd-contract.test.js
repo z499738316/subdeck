@@ -32,6 +32,55 @@ const DOMAIN_MODULES = {
   },
 };
 
+// P4：MCP 工厂返回裸 handler 名，由 server.js 解构同名绑定，因此路由表里的
+// handler 标识符与基线一致，不采用 `mcpHandlers.xxx` 前缀写法。
+const MCP_MODULE = {
+  file: 'src/modules/mcp/handlers.js',
+  factory: 'createMcpHandlers',
+};
+
+const MCP_HANDLERS = [
+  'handleListMcpServers',
+  'handleCreateMcpServer',
+  'handleExportMcpConfig',
+  'handleMcpPublicUrl',
+  'handleGetMcpServerTools',
+  'handleUpdateMcpServerTools',
+  'handleListMcpServerTokens',
+  'handleCreateMcpServerToken',
+  'handleGetMcpServer',
+  'handleUpdateMcpServer',
+  'handleDeleteMcpServer',
+  'handleCheckMcpServer',
+  'handleListMcpAggregations',
+  'handleCreateMcpAggregation',
+  'handleGetMcpAggregationTools',
+  'handleUpdateMcpAggregationTools',
+  'handleListMcpAggregationTokens',
+  'handleCreateMcpAggregationToken',
+  'handleCheckMcpAggregation',
+  'handleCreateAggregationServer',
+  'handleUpdateAggregationServer',
+  'handleDeleteAggregationServer',
+  'handleCheckAggregationServer',
+  'handleGetMcpAggregation',
+  'handleUpdateMcpAggregation',
+  'handleDeleteMcpAggregation',
+  'handleGetMcpTools',
+  'handleUpdateMcpTools',
+  'handleResetMcpTools',
+  'handleListMcpProfiles',
+  'handleListMcpTokens',
+  'handleCreateMcpToken',
+  'handleMcpPreview',
+  'handleMcpTokenTools',
+  'handleRotateMcpToken',
+  'handleRevokeMcpToken',
+];
+
+const MCP_ROUTE_INDICES = Array.from({ length: 38 }, (_, index) => index + 9);
+const MCP_INDEX_SET = new Set(MCP_ROUTE_INDICES);
+
 const DOMAIN_ROUTES = [
   [4, 'GET', '/api/resources', 'resourcesHandlers', 'handleListResources'],
   [5, 'GET', '/api/resources/validation', 'resourcesHandlers', 'handleValidateResources'],
@@ -357,17 +406,17 @@ test('152 条注册表与基线逐条一致：method/path/auth/绝对索引', ()
   }
 });
 
-test('106 条域外路由 handler 引用不变，46 条域内路由来自对应工厂', () => {
+test('68 条域外路由 handler 引用不变，46+38 条域内路由来自对应工厂', () => {
   const domain = new Map(
     DOMAIN_ROUTES.map(([index, , , prefix, handler]) => [index, { prefix, handler }]),
   );
   let external = 0;
   for (let index = 0; index < baselineRoutes.length; index += 1) {
-    if (domain.has(index)) continue;
+    if (domain.has(index) || MCP_INDEX_SET.has(index)) continue;
     external += 1;
     assert.equal(routes[index].handler, baselineRoutes[index].handler, `#${index} 域外 handler`);
   }
-  assert.equal(external, 106);
+  assert.equal(external, 68);
   for (const [index, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
     const actual = routes[index];
     assert.equal(actual.method, method, `#${index} method`);
@@ -414,6 +463,38 @@ test('三个域工厂各构造一次，模块导出全部 46 个 handler', async
       if (routePrefix !== prefix) continue;
       assert.equal(typeof built[handler], 'function', `#${index} ${prefix}.${handler} 未导出`);
     }
+  }
+});
+
+test('38 条 MCP 路由由 mcpHandlers 工厂承接，旧同名定义清零', async () => {
+  assert.equal(
+    (currentSource.match(new RegExp(`${MCP_MODULE.factory}\\(handlerDeps\\)`, 'g')) || []).length,
+    1,
+    `${MCP_MODULE.factory} 必须只构造一次`,
+  );
+  assert.equal(
+    (currentSource.match(/const mcpHandlers = createMcpHandlers/g) || []).length,
+    1,
+    'mcpHandlers 必须只赋值一次',
+  );
+  const handlers = await import(path.join(root, MCP_MODULE.file));
+  assert.equal(typeof handlers[MCP_MODULE.factory], 'function', `缺少 ${MCP_MODULE.factory}`);
+  const built = handlers[MCP_MODULE.factory]({});
+  assert.deepEqual(Object.keys(built).sort(), [...MCP_HANDLERS].sort());
+  const seen = new Set();
+  for (const index of MCP_ROUTE_INDICES) {
+    const actual = routes[index];
+    assert.equal(actual.handler, baselineRoutes[index].handler, `#${index} handler 标识符`);
+    assert.ok(MCP_HANDLERS.includes(actual.handler), `#${index} 不是 MCP 工厂 handler`);
+    assert.equal(actual.auth, true, `#${index} auth`);
+    seen.add(actual.handler);
+  }
+  assert.equal(seen.size, 36, '38 条路由必须命中 36 个唯一 handler');
+  for (const handler of MCP_HANDLERS) {
+    assert.ok(
+      !new RegExp(`(?:async\\s+)?function\\s+${handler}\\s*\\(`).test(currentSource),
+      `server.js 仍定义 ${handler}`,
+    );
   }
 });
 

@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { AI_TOOL_REGISTRY } from '../src/ai-tools.js';
+import { MCP_PROFILE_DEFS } from '../src/mcp-server.js';
+import { TOOL_CATEGORIES } from '../src/tool-registry.js';
+import { generateToken, MCP_TOKEN_PREFIX_LENGTH } from '../src/mcp-tokens.js';
+import { parseMcpPath } from '../src/mcp-gateway.js';
+import { createMcpHandlers } from '../src/modules/mcp/handlers.js';
+
+/*
+ * P4 静态契约冻结：路由表、模块边界、删除项、工具/Token 口径。
+ * 基线 e923e6a 是唯一对照；本测试不启服务、不触网。
+ */
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE = 'e923e6a';
+const MODULE_FILES = [
+  'handlers.js',
+  'helpers.js',
+  'servers.js',
+  'aggregations.js',
+  'tools.js',
+  'tokens.js',
+  'export.js',
+];
+const FROZEN_HANDLERS = [
+  'handleListMcpServers',
+  'handleCreateMcpServer',
+  'handleExportMcpConfig',
+  'handleMcpPublicUrl',
+  'handleGetMcpServerTools',
+  'handleUpdateMcpServerTools',
+  'handleListMcpServerTokens',
+  'handleCreateMcpServerToken',
+  'handleGetMcpServer',
+  'handleUpdateMcpServer',
+  'handleDeleteMcpServer',
+  'handleCheckMcpServer',
+  'handleListMcpAggregations',
+  'handleCreateMcpAggregation',
+  'handleGetMcpAggregationTools',
+  'handleUpdateMcpAggregationTools',
+  'handleListMcpAggregationTokens',
+  'handleCreateMcpAggregationToken',
+  'handleCheckMcpAggregation',
+  'handleCreateAggregationServer',
+  'handleUpdateAggregationServer',
+  'handleDeleteAggregationServer',
+  'handleCheckAggregationServer',
+  'handleGetMcpAggregation',
+  'handleUpdateMcpAggregation',
+  'handleDeleteMcpAggregation',
+  'handleGetMcpTools',
+  'handleUpdateMcpTools',
+  'handleResetMcpTools',
+  'handleListMcpProfiles',
+  'handleListMcpTokens',
+  'handleCreateMcpToken',
+  'handleMcpPreview',
+  'handleMcpTokenTools',
+  'handleRotateMcpToken',
+  'handleRevokeMcpToken',
+];
+const REMOVED_HELPERS = [
+  'parseMcpId',
+  'parseEndpointId',
+  'mcpListPayload',
+  'builtinCheckPayload',
+  'auditExportTarget',
+  'toolPreviewPayload',
+];
+
+function gitShow(file) {
+  return execFileSync('git', ['show', `${BASE}:${file}`], { cwd: root, encoding: 'utf8' });
+}
+
+function parseRoutes(source) {
+  const block = source.match(/const apiRoutes = \[([\s\S]*?)\n\];/);
+  assert.ok(block, '找不到 apiRoutes 区块');
+  const re =
+    /\{\s*method:\s*'([A-Z]+)',\s*path:\s*([\s\S]*?),\s*auth:\s*(true|false),\s*handler:\s*([A-Za-z0-9_.]+)\s*,?\s*\}/g;
+  const routes = [];
+  let match;
+  while ((match = re.exec(block[1]))) {
+    routes.push([match[1], match[2].replace(/\s+/g, ' ').trim(), match[3], match[4]]);
+  }
+  return routes;
+}
+
+function isMcpRoute(route) {
+  return /(?:Mcp|Aggregation)/.test(route[3]);
+}
+
+function moduleSource(file) {
+  return fs.readFileSync(path.join(root, 'src', 'modules', 'mcp', file), 'utf8');
+}
+
+test('注册表 152 条、MCP 38 条连续位于第 10–47 位且与基线逐条一致', () => {
+  const base = parseRoutes(gitShow('server.js'));
+  const current = parseRoutes(fs.readFileSync(path.join(root, 'server.js'), 'utf8'));
+  assert.equal(base.length, 152);
+  assert.equal(current.length, 152);
+  assert.deepEqual(current, base);
+  const positions = current
+    .map((route, index) => (isMcpRoute(route) ? index : -1))
+    .filter((i) => i >= 0);
+  assert.equal(positions.length, 38);
+  assert.deepEqual(
+    positions,
+    Array.from({ length: 38 }, (_, i) => i + 9),
+  );
+  const handlers = new Set(positions.map((index) => current[index][3]));
+  assert.equal(handlers.size, 36);
+  assert.deepEqual([...handlers].sort(), [...FROZEN_HANDLERS].sort());
+  for (const index of positions) {
+    assert.equal(current[index][2], 'true', `MCP 路由 ${index} 必须 auth:true`);
+    assert.match(current[index][1], /api\\?\/mcp/, `MCP 路由 ${index} 前缀`);
+  }
+});
+
+test('35 个删除项从 server.js 清零、工厂 36 个导出且只绑定一次', () => {
+  const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  for (const name of [...FROZEN_HANDLERS, ...REMOVED_HELPERS]) {
+    const definition = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
+    assert.doesNotMatch(source, definition, `server.js 仍定义 ${name}`);
+  }
+  assert.equal(source.match(/createMcpHandlers\s*\(\s*handlerDeps\s*\)/g)?.length, 1);
+  const handlers = createMcpHandlers({});
+  assert.deepEqual(Object.keys(handlers).sort(), [...FROZEN_HANDLERS].sort());
+  assert.equal(Object.keys(handlers).length, 36);
+});
+
+test('server.js 仅保留公开网关/后台刷新接线，模块不反向依赖入口', () => {
+  const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  assert.equal(source.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length, 1);
+  assert.equal(source.match(/ensureMcpProfiles\(\)/g)?.length, 1);
+  assert.equal(source.match(/startMcpBackgroundRefresh\(\)/g)?.length, 1);
+  for (const file of MODULE_FILES) {
+    const code = moduleSource(file);
+    assert.doesNotMatch(code, /from\s+['"][^'"]*\/server\.js['"]/, `${file} 反向依赖 server.js`);
+    assert.doesNotMatch(
+      code,
+      /from\s+['"]node:(?:http|https|sqlite|child_process|net|tls|dns)['"]/,
+    );
+    assert.doesNotMatch(code, /\bfetch\s*\(/, `${file} 不得直接外呼`);
+    assert.doesNotMatch(code, /\bconsole\./, `${file} 不得直接打日志`);
+    assert.ok(code.split('\n').length <= 600, `${file} 行数超硬上限`);
+  }
+  for (const file of ['servers.js', 'aggregations.js', 'tools.js', 'tokens.js', 'export.js']) {
+    const code = moduleSource(file);
+    for (const sibling of ['servers.js', 'aggregations.js', 'tools.js', 'tokens.js', 'export.js']) {
+      if (sibling === file) continue;
+      assert.doesNotMatch(
+        code,
+        new RegExp(`from\\s+'\\./${sibling.replace('.', '\\.')}'`),
+        `${file} 不应直接依赖 ${sibling}`,
+      );
+    }
+  }
+});
+
+test('公开端点、工具注册表、Profile 与 Token 口径冻结', () => {
+  assert.deepEqual(parseMcpPath('/mcp'), {
+    type: 'resource',
+    slug: 'subdeck',
+    path: '/mcp',
+    alias: true,
+  });
+  assert.equal(parseMcpPath('/mcp/s/demo').slug, 'demo');
+  assert.equal(parseMcpPath('/mcp/g/demo').type, 'aggregation');
+  assert.equal(parseMcpPath('/mcp/other'), null);
+  assert.equal(AI_TOOL_REGISTRY.length, 26);
+  assert.equal(AI_TOOL_REGISTRY.filter((tool) => tool.mcpExposed !== false).length, 22);
+  assert.equal(TOOL_CATEGORIES.length, 7);
+  assert.deepEqual(
+    MCP_PROFILE_DEFS.map((profile) => profile.key),
+    ['readonly', 'builder', 'full', 'admin'],
+  );
+  assert.equal(MCP_TOKEN_PREFIX_LENGTH, 12);
+  for (let index = 0; index < 5; index += 1) {
+    const generated = generateToken();
+    assert.match(generated.plain, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+    assert.equal(generated.prefix, generated.plain.slice(0, 12));
+    assert.equal(generated.hash.length, 64);
+  }
+});
+
+test('不改前端/依赖/schema/部署/文档/数据，server.js 净减 ≥600 行', () => {
+  const frozenPaths = [
+    'public',
+    'package.json',
+    'package-lock.json',
+    'Dockerfile',
+    'docker',
+    'nginx',
+    'docs',
+    'data',
+    '.testdata',
+    '.quality',
+    'src/db.js',
+    'src/ai-tools.js',
+    'src/tool-registry.js',
+  ];
+  const changed = execFileSync('git', ['diff', '--name-only', BASE, '--', ...frozenPaths], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean);
+  assert.deepEqual(changed, []);
+  const baseLines = gitShow('server.js').split('\n').length;
+  const currentLines = fs.readFileSync(path.join(root, 'server.js'), 'utf8').split('\n').length;
+  assert.ok(baseLines - currentLines >= 600, `server.js 净减 ${baseLines - currentLines} 行`);
+});
