@@ -178,6 +178,22 @@ test('F05c AI 网关复制失败时提示手动复制且一次性密钥仍可见
   ).toBeVisible();
 });
 
+test('F05d 强制密钥聚合编辑器只有轮换，没有清除', async ({ page }) => {
+  await openPage(page, '#/aggregates', 'page-aggregates');
+  for (const [kind, id] of [
+    ['ai', fixtures.aggAi.id],
+    ['profile', fixtures.aggProfile.id],
+  ] as const) {
+    const dialog = await openAggregateEditor(page, kind, id);
+    await expect(dialog).toContainText('已保存的访问密钥');
+    await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
+    await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '清除', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+});
+
 test('F07a 家庭服务：检查与历史弹窗', async ({ page }) => {
   await openPage(page, '#/services/family', 'page-services');
   const serviceId = fixtures.family.serviceId;
