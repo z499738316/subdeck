@@ -12,16 +12,6 @@ import {
   db,
   findResourceById,
   findResourceBySlug,
-  findResourceRowById,
-  listResourceRows,
-  insertResource,
-  updateResource,
-  updateResourceAiBudget,
-  updateResourceAiKeyStrategy,
-  updateResourceTvboxTemplates,
-  deleteResource,
-  applyResourceSync,
-  rowToResource,
 } from './src/db.js';
 import {
   isInitialized,
@@ -68,11 +58,7 @@ import {
 } from './src/settings.js';
 import {
   normalizeAiModelConfig,
-  normalizeResourceInput,
-  computeStats,
   renderPublicContent,
-  resourcePublicPath,
-  uniqueSlug,
   BEHAVIORS,
 } from './src/resources.js';
 import {
@@ -83,45 +69,26 @@ import {
 } from './src/legado-rules.js';
 import { buildTvboxAggregateBody, buildTvboxMergedBody } from './src/tvbox-aggregates.js';
 import {
-  listAggregates,
-  findAggregateById,
   findAggregateBySlug,
   findAggregateBySlugAndKind,
   insertAggregate,
-  updateAggregate,
   deleteAggregate,
   normalizeAggregateInput,
-  aggregateSubscriptionNames,
-  serializeAggregate,
-  previewAggregateConfig,
   buildRulesAggregateContent,
   buildBookSourceAggregateContent,
   fetchAggregateFormat,
-  getAggregateFormats,
   resolveAggregateFormat,
 } from './src/aggregates.js';
 import {
   buildProfileContent,
   ensureProfileSubscriptionLinks,
 } from './src/profile.js';
-import {
-  diffAggregateVersions,
-  listAggregateVersions,
-  recordAggregateVersionSafe,
-  restoreAggregateVersion,
-  startAggregateVersionRetention,
-} from './src/aggregate-versions.js';
+import { startAggregateVersionRetention } from './src/aggregate-versions.js';
 import {
   convertRuleSources,
-  normalizeRuleFormat,
   normalizeStrategy,
-  parseRuleSource,
   RULE_FORMAT_ADGUARD,
-  RULE_FORMAT_IDS,
-  RULE_FORMAT_MIHOMO_TEXT,
-  RULE_FORMAT_MIHOMO_YAML,
   RULE_FORMAT_SING_BOX,
-  RULE_FORMAT_INFO,
 } from './src/rule-formats.js';
 import {
   checkAggregationServer,
@@ -191,11 +158,8 @@ import {
   deleteSubscription,
   setSubscriptionEnabled,
   previewSubscription,
-  listCollectionSummaries,
   aggregateCollectionName,
   ensureAggregateCollection,
-  deleteAggregateCollection,
-  subscriptionAccessInfo,
   subscriptionAccessTokenForLink,
   findHiddenSubscriptionLink,
   syncHiddenLinkAccessToken,
@@ -243,71 +207,35 @@ import {
 } from './src/ai-budget-config.js';
 import {
   getAiUsageReport,
-  getBudgetUsage,
   pruneAiUsageCounters,
   recordAiUsage,
 } from './src/ai-budget.js';
-import {
-  AI_UPSTREAM_KEY_MAX,
-  createUpstreamKey,
-  deleteUpstreamKey,
-  listUpstreamKeys,
-  updateUpstreamKey,
-} from './src/ai-upstream-keys.js';
-import { importResourceFromUrl } from './src/resource-import.js';
-import { auditResources } from './src/resource-audit.js';
 import { startResourceSync } from './src/resource-sync.js';
-import {
-  diffResourceVersions,
-  listResourceVersions,
-  recordVersionSafe,
-  restoreResourceVersion,
-  startVersionRetention,
-} from './src/versions.js';
+import { startVersionRetention } from './src/versions.js';
 import {
   purgeSubscriptionCheckData,
   renameSubscriptionCheckData,
   startSubscriptionChecks,
 } from './src/subscription-checks.js';
 import {
-  aggregateCreateAudit,
-  aggregateDeleteAudit,
-  aggregateToggleAudit,
-  aggregateUpdateAudit,
   credentialsUpdateAudit,
-  resourceCreateAudit,
-  resourceDeleteAudit,
-  resourceDuplicateAudit,
-  resourceImportAudit,
-  resourceRestoreAudit,
-  resourceSyncAudit,
-  resourceUpdateAudit,
   setupAudit,
   subscriptionCreateAudit,
   subscriptionDeleteAudit,
   subscriptionToggleAudit,
   subscriptionUpdateAudit,
 } from './src/audit-detail.js';
-import {
-  previewBookSourceHealthAggregate,
-  startBookSourceChecks,
-} from './src/book-source-checks.js';
-import {
-  invalidateTvboxLiveChannels,
-  previewTvboxTemplates,
-  startTvboxChecks,
-} from './src/tvbox-checks.js';
-import { normalizeTvboxTemplates } from './src/tvbox-templates.js';
+import { startBookSourceChecks } from './src/book-source-checks.js';
+import { startTvboxChecks } from './src/tvbox-checks.js';
 import {
   flushAccessLogs,
-  getResourceAvailability,
   recordAuditLog,
   setAccessContext,
   startLogRetention,
   trackAccess,
 } from './src/logs.js';
 import { HttpError } from './src/errors.js';
-import { decryptSecret, encryptSecret, getSecretKey, safeEqual, sha1 } from './src/crypto.js';
+import { getSecretKey, safeEqual, sha1 } from './src/crypto.js';
 import { ifNoneMatchMatches } from './src/http-conditional.js';
 import { createLogsHandlers } from './src/modules/logs/handlers.js';
 import { createNotificationsHandlers } from './src/modules/notifications/handlers.js';
@@ -317,6 +245,8 @@ import { createTvboxChecksHandlers } from './src/modules/tvbox-checks/handlers.j
 import { createClientsHandlers } from './src/modules/clients/handlers.js';
 import { createFamilyHandlers } from './src/modules/family/handlers.js';
 import { createSettingsHandlers } from './src/modules/settings/handlers.js';
+import { createResourcesHandlers } from './src/modules/resources/handlers.js';
+import { createAggregatesHandlers } from './src/modules/aggregates/handlers.js';
 
 const VERSION = '1.34.1';
 const PORT = Number(process.env.PORT || 8787);
@@ -547,17 +477,6 @@ async function readRawBody(req, limit, { timeoutMs = 0 } = {}) {
   }
 }
 
-function serializeResource(resource, { includeContent = true } = {}) {
-  const { content, ...rest } = resource;
-  const out = {
-    ...rest,
-    publicPath: resourcePublicPath(resource),
-    stats: computeStats(resource),
-  };
-  if (includeContent) out.content = content;
-  return out;
-}
-
 /* 规则 / TVBox / 书源订阅与书源合集使用同一个公开路径前缀，slug 不能互相遮蔽。 */
 function aggregateConflictsWithResource(
   aggregateKind,
@@ -594,6 +513,12 @@ function assertResourceSlugAvailable(slug, kind, ruleType = '', resourceId = nul
   if (aggregate && aggregateConflictsWithResource(aggregate.kind, kind, aggregate.config?.ruleType, ruleType)) {
     throw new HttpError(409, '该公开链接已被同名聚合使用', { errors: ['公开链接已被使用'] });
   }
+}
+
+/* 资源与聚合预算响应共用：无有效预算配置时返回 null。 */
+function budgetPayload(budget) {
+  const value = normalizeAiBudget(budget || {}, { strict: false }).value;
+  return budgetHasConfig(value) ? value : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -679,201 +604,6 @@ async function handleMe(req, res) {
     policeNumber: getPoliceNumber(),
     username: session ? getAdminUsername() : '',
   });
-}
-
-async function handleListResources(req, res) {
-  const items = listResourceRows().map((row) => {
-    const resource = rowToResource(row);
-    return serializeResource(resource, { includeContent: false });
-  });
-  sendJson(res, 200, { items });
-}
-
-async function handleValidateResources(req, res) {
-  const resources = listResourceRows().map((row) => rowToResource(row));
-  sendJson(res, 200, auditResources(resources));
-}
-
-async function handleGetResource(req, res, { params }) {
-  const resource = findResourceById(params[0]);
-  if (!resource) throw new HttpError(404, '资源不存在');
-  sendJson(res, 200, { resource: serializeResource(resource) });
-}
-
-async function handleCreateResource(req, res) {
-  const body = await readJson(req);
-  const { errors, errorDetails, warnings, value } = normalizeResourceInput(body);
-  if (errors.length) {
-    const first = errorDetails && errorDetails.length ? errorDetails[0] : null;
-    throw new HttpError(400, errors[0], {
-      errors,
-      warnings,
-      ...(errorDetails && errorDetails.length ? { errorDetails } : {}),
-      ...(first ? { field: first.field, index: first.index, length: first.length } : {}),
-    });
-  }
-  if (value.ai?.apiKey) value.aiKeyCipher = encryptSecret(value.ai.apiKey);
-  assertResourceSlugAvailable(value.slug, value.kind, value.ruleType);
-  const created = insertResource(value);
-  const version = recordVersionSafe(created, {
-    source: body.origin === 'ai' ? 'ai' : 'manual',
-    actor: getAdminUsername(),
-  });
-  const responseWarnings = version.warning ? [...warnings, version.warning] : warnings;
-  audit(req, 'resource.create', {
-    targetType: 'resource',
-    targetId: created.id,
-    targetName: created.name,
-    detail: resourceCreateAudit(created, { version: version.version }),
-  });
-  sendJson(res, 201, { resource: serializeResource(created), warnings: responseWarnings });
-}
-
-async function handleImportResource(req, res) {
-  const body = await readJson(req);
-  const result = await importResourceFromUrl({
-    url: body.url,
-    kind: body.kind,
-    ruleType: body.ruleType,
-  });
-  audit(req, 'resource.import', {
-    targetType: 'resource',
-    targetName: result.suggestedName || '',
-    detail: resourceImportAudit(result, { sourceUrl: body.url }),
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleUpdateResource(req, res, { params }) {
-  const existing = findResourceById(params[0]);
-  if (!existing) throw new HttpError(404, '资源不存在');
-
-  const body = await readJson(req);
-  const force = Boolean(body.force);
-  if (body.revision !== undefined && Number(body.revision) !== existing.revision && !force) {
-    throw new HttpError(409, '该资源已在其他地方被修改', {
-      resource: serializeResource(existing),
-    });
-  }
-
-  const { errors, errorDetails, warnings, value } = normalizeResourceInput(body, existing);
-  value.kind = existing.kind; // 类型创建后不可变更，避免公开路径错乱
-  if (errors.length) {
-    const first = errorDetails && errorDetails.length ? errorDetails[0] : null;
-    throw new HttpError(400, errors[0], {
-      errors,
-      warnings,
-      ...(errorDetails && errorDetails.length ? { errorDetails } : {}),
-      ...(first ? { field: first.field, index: first.index, length: first.length } : {}),
-    });
-  }
-  assertResourceSlugAvailable(value.slug, value.kind, value.ruleType, existing.id);
-
-  let previousAiKeyCipher = '';
-  if (value.ai) {
-    const existingRow = findResourceRowById(existing.id);
-    previousAiKeyCipher = existingRow?.ai_key || '';
-    if (value.ai.clearKey) {
-      value.aiKeyCipher = '';
-    } else if (value.ai.apiKey) {
-      value.aiKeyCipher = encryptSecret(value.ai.apiKey);
-    } else {
-      value.aiKeyCipher = previousAiKeyCipher;
-    }
-  }
-
-  const updated = updateResource(existing.id, value, {
-    // 换了来源地址就清空旧同步记录，下一轮自动更新会立即拉取新地址。
-    resetSourceSync: value.sourceUrl !== existing.sourceUrl,
-  });
-  // W2-D4：TVBox 内容或来源变化后，旧的直播频道缓存立即失效。
-  if (
-    existing.kind === 'tvbox_json' &&
-    (updated.content !== existing.content || updated.sourceUrl !== existing.sourceUrl)
-  ) {
-    invalidateTvboxLiveChannels(existing.id);
-  }
-  /*
-   * 只有客户端显式声明 origin=ai 才记 AI 来源；sync/restore 只能由服务端
-   * 内部产生，客户端伪造时按普通手动保存处理。版本写入失败不回滚保存。
-   */
-  const version = recordVersionSafe(updated, {
-    source: body.origin === 'ai' ? 'ai' : 'manual',
-    actor: getAdminUsername(),
-    previousResource: existing,
-  });
-  const responseWarnings = version.warning ? [...warnings, version.warning] : warnings;
-  let aiKeyStatus = '';
-  if (value.ai?.clearKey) {
-    aiKeyStatus = previousAiKeyCipher ? 'cleared' : '';
-  } else if (value.ai?.apiKey) {
-    const oldKey = previousAiKeyCipher ? decryptSecret(previousAiKeyCipher) || '' : '';
-    aiKeyStatus = !oldKey ? 'set' : oldKey === value.ai.apiKey ? '' : 'updated';
-  }
-  audit(req, 'resource.update', {
-    targetType: 'resource',
-    targetId: updated.id,
-    targetName: updated.name,
-    detail: resourceUpdateAudit(existing, updated, {
-      version: version.version,
-      aiKeyStatus,
-      aiKeyChanged: Boolean(value.ai?.clearKey || value.ai?.apiKey),
-    }),
-  });
-  sendJson(res, 200, { resource: serializeResource(updated), warnings: responseWarnings });
-}
-
-async function handleDeleteResource(req, res, { params }) {
-  const existing = findResourceById(params[0]);
-  if (!existing) throw new HttpError(404, '资源不存在');
-  let versionMeta = null;
-  if (existing.kind !== 'ai_model') {
-    try {
-      const versions = listResourceVersions(existing.id, { page: 1, pageSize: 1 });
-      const latest = versions.items?.[0] || null;
-      if (versions.currentVersionNo) {
-        versionMeta = {
-          versionNo: versions.currentVersionNo,
-          contentBytes: latest?.contentBytes ?? Buffer.byteLength(existing.content || '', 'utf8'),
-          contentHash: latest?.contentHash || '',
-        };
-      }
-    } catch {
-      versionMeta = {
-        contentBytes: Buffer.byteLength(existing.content || '', 'utf8'),
-      };
-    }
-  }
-  deleteResource(existing.id);
-  if (existing.kind === 'tvbox_json') invalidateTvboxLiveChannels(existing.id);
-  audit(req, 'resource.delete', {
-    targetType: 'resource',
-    targetId: existing.id,
-    targetName: existing.name,
-    detail: resourceDeleteAudit(existing, { versionMeta }),
-  });
-  sendJson(res, 200, { ok: true });
-}
-
-async function handleDuplicateResource(req, res, { params }) {
-  const existing = findResourceById(params[0]);
-  if (!existing) throw new HttpError(404, '资源不存在');
-  const existingRow = findResourceRowById(existing.id);
-  const copy = {
-    ...existing,
-    slug: uniqueSlug(`${existing.slug}-copy`),
-    name: `${existing.name} 副本`,
-    aiKeyCipher: existingRow?.ai_key || '',
-  };
-  const created = insertResource(copy);
-  const version = recordVersionSafe(created, { source: 'manual', actor: getAdminUsername() });
-  audit(req, 'resource.duplicate', {
-    targetType: 'resource',
-    targetId: created.id,
-    targetName: created.name,
-    detail: resourceDuplicateAudit(created, existing, { version: version.version }),
-  });
-  sendJson(res, 201, { resource: serializeResource(created) });
 }
 
 /*
@@ -989,269 +719,6 @@ async function handleClearAiHolidayCache(req, res) {
   sendJson(res, 200, { ...result, remote: describeHolidayCalendar().remote });
 }
 
-/* ------------------------- D6 版本历史 API ------------------------- */
-
-async function handleListResourceVersions(req, res, { params, query }) {
-  const result = listResourceVersions(params[0], {
-    page: query.get('page'),
-    pageSize: query.get('pageSize'),
-  });
-  sendJson(res, 200, result);
-}
-
-async function handleDiffResourceVersions(req, res, { params, query }) {
-  const result = diffResourceVersions(params[0], query.get('from'), query.get('to'));
-  sendJson(res, 200, result);
-}
-
-async function handleRestoreResourceVersion(req, res, { params }) {
-  const body = await readJson(req);
-  const before = findResourceById(params[0]);
-  const result = restoreResourceVersion(params[0], params[1], {
-    revision: body.revision,
-    actor: getAdminUsername(),
-  });
-  const resource = findResourceById(params[0]);
-  audit(req, 'resource.restore', {
-    targetType: 'resource',
-    targetId: Number(params[0]),
-    targetName: resource?.name || '',
-    detail: resourceRestoreAudit(before, resource, { version: result.version }),
-  });
-  sendJson(res, 200, result);
-}
-
-/** 手动「更新来源」按来源同步口径应用，不经过客户端伪造 source。 */
-async function handleSyncResource(req, res, { params }) {
-  const existing = findResourceById(params[0]);
-  if (!existing) throw new HttpError(404, '资源不存在', { code: 'resource_not_found' });
-  if (!existing.sourceUrl) throw new HttpError(400, '该资源没有配置来源链接');
-  const body = await readJson(req);
-  if (body.revision !== undefined) {
-    const revision = Number(body.revision);
-    if (!Number.isSafeInteger(revision) || revision < 1) {
-      throw new HttpError(400, '请求参数无效', { code: 'invalid_parameter' });
-    }
-    if (revision !== existing.revision) {
-      throw new HttpError(409, '该资源已在其他地方被修改，请刷新后重新操作', {
-        code: 'revision_conflict',
-        resource: serializeResource(existing),
-      });
-    }
-  }
-  const result = await importResourceFromUrl({
-    url: existing.sourceUrl,
-    kind: existing.kind,
-    ruleType: existing.kind === 'rules' ? existing.ruleType : '',
-  });
-  const applied = applyResourceSync(existing.id, existing.revision, result.content);
-  if (applied.skipped === 'deleted') {
-    throw new HttpError(404, '资源不存在', { code: 'resource_not_found' });
-  }
-  if (applied.skipped === 'modified') {
-    throw new HttpError(409, '该资源已在其他地方被修改，请刷新后重新操作', {
-      code: 'revision_conflict',
-    });
-  }
-  const updated = findResourceById(existing.id);
-  let versionWarning = '';
-  if (applied.changed) {
-    const version = recordVersionSafe(updated, {
-      source: 'sync',
-      actor: 'system',
-      previousResource: existing,
-    });
-    if (version.warning) versionWarning = version.warning;
-    audit(req, 'resource.sync', {
-      targetType: 'resource',
-      targetId: existing.id,
-      targetName: existing.name,
-      detail: resourceSyncAudit(existing, updated, { version: version.version }),
-    });
-  }
-  sendJson(res, 200, {
-    resource: serializeResource(updated),
-    changed: applied.changed,
-    warnings: versionWarning ? [versionWarning] : [],
-  });
-}
-
-async function handleRevealResourceAiKey(req, res, { params }) {
-  const resource = findResourceById(params[0]);
-  if (!resource) throw new HttpError(404, 'AI 模型不存在');
-  if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
-  const row = findResourceRowById(resource.id);
-  if (!row?.ai_key) {
-    sendJson(res, 200, { apiKey: '' });
-    return;
-  }
-  // decryptSecret 在密钥损坏或 secret.key 不匹配时返回 null，而不是抛异常。
-  const apiKey = decryptSecret(row.ai_key);
-  if (apiKey == null) {
-    throw new HttpError(500, '已保存的 API Key 无法解密，请重新保存');
-  }
-  audit(req, 'ai.key_reveal', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-  });
-  sendJson(res, 200, { apiKey });
-}
-
-/* ------------------------------------------------------------------ */
-/* D8：AI 预算与上游多 key（管理端）                                    */
-/* ------------------------------------------------------------------ */
-
-function requireAiModelResource(id) {
-  const resource = findResourceById(id);
-  if (!resource) throw new HttpError(404, 'AI 模型不存在');
-  if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
-  return resource;
-}
-
-function budgetPayload(budget) {
-  const value = normalizeAiBudget(budget || {}, { strict: false }).value;
-  return budgetHasConfig(value) ? value : null;
-}
-
-function budgetUsagePreview(resource, now = Date.now()) {
-  return {
-    day: getBudgetUsage('model', resource.id, 'day', now),
-    month: getBudgetUsage('model', resource.id, 'month', now),
-  };
-}
-
-function handleGetResourceAiBudget(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  sendJson(res, 200, {
-    budget: budgetPayload(resource.ai?.budget),
-    keyStrategy: resource.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
-    usage: budgetUsagePreview(resource),
-  });
-}
-
-async function updateResourceAiBudgetHandler(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  const body = await readJson(req);
-  if (!Object.prototype.hasOwnProperty.call(body, 'budget')) {
-    throw new HttpError(400, '缺少预算配置');
-  }
-  const normalized = normalizeAiBudget(body.budget || {});
-  if (normalized.errors.length) {
-    throw new HttpError(400, normalized.errors[0], {
-      errors: normalized.errors,
-      errorDetails: normalized.errorDetails,
-      code: 'invalid_ai_budget',
-    });
-  }
-  let updated = resource;
-  if (body.budget === null || !budgetHasConfig(normalized.value)) {
-    updated = updateResourceAiBudget(resource.id, null);
-  } else {
-    updated = updateResourceAiBudget(resource.id, normalized.value);
-  }
-  let strategyChanged = false;
-  if (typeof body.keyStrategy === 'string' && body.keyStrategy.trim()) {
-    const strategy = body.keyStrategy.trim();
-    if (strategy !== 'rotate' && strategy !== 'first') {
-      throw new HttpError(400, '上游密钥策略必须是 rotate 或 first', {
-        code: 'invalid_ai_key_strategy',
-      });
-    }
-    if (strategy !== (resource.ai?.keyStrategy || 'rotate')) {
-      updated = updateResourceAiKeyStrategy(resource.id, strategy);
-      strategyChanged = true;
-    }
-  }
-  audit(req, 'resource.ai_budget_update', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: {
-      budget: budgetPayload(updated.ai?.budget),
-      keyStrategyChanged: strategyChanged,
-    },
-  });
-  sendJson(res, 200, {
-    budget: budgetPayload(updated.ai?.budget),
-    keyStrategy: updated.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
-    usage: budgetUsagePreview(updated),
-  });
-}
-
-function handleListResourceUpstreamKeys(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  sendJson(res, 200, {
-    ...listUpstreamKeys(resource.id),
-    max: AI_UPSTREAM_KEY_MAX,
-    resource: { id: resource.id, name: resource.name },
-  });
-}
-
-async function handleCreateResourceUpstreamKey(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  const body = await readJson(req);
-  const key = createUpstreamKey(resource.id, body);
-  const list = listUpstreamKeys(resource.id);
-  audit(req, 'resource.ai_upstream_key_create', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: {
-      keyName: key.name,
-      enabled: key.enabled,
-      count: list?.count || 0,
-    },
-  });
-  sendJson(res, 201, { key });
-}
-
-async function handleUpdateResourceUpstreamKey(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  const body = await readJson(req);
-  const before = listUpstreamKeys(resource.id)?.items.find(
-    (item) => Number(item.id) === Number(params[1])
-  );
-  if (!before) throw new HttpError(404, '上游密钥不存在');
-  const key = updateUpstreamKey(resource.id, params[1], body);
-  const list = listUpstreamKeys(resource.id);
-  audit(req, 'resource.ai_upstream_key_update', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: {
-      keyName: key.name,
-      enabled: key.enabled,
-      keyChanged: Boolean(
-        body.key !== undefined && body.key !== null && String(body.key).trim()
-      ),
-      count: list?.count || 0,
-    },
-  });
-  sendJson(res, 200, { key });
-}
-
-function handleDeleteResourceUpstreamKey(req, res, { params }) {
-  const resource = requireAiModelResource(params[0]);
-  const before = listUpstreamKeys(resource.id)?.items.find(
-    (item) => Number(item.id) === Number(params[1])
-  );
-  if (!before) throw new HttpError(404, '上游密钥不存在');
-  deleteUpstreamKey(resource.id, params[1]);
-  const list = listUpstreamKeys(resource.id);
-  audit(req, 'resource.ai_upstream_key_delete', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: {
-      keyName: before.name,
-      enabled: before.enabled,
-      count: list?.count || 0,
-    },
-  });
-  sendJson(res, 200, { ok: true });
-}
-
 async function handleTestAi(req, res) {
   const result = await testAiConnection();
   sendJson(res, 200, result);
@@ -1350,365 +817,6 @@ async function handleAiChat(req, res) {
     detail: { desiredKind: body.desiredKind || '', task: result.budget?.task || body.task || 'chat' },
   });
   sendJson(res, 200, result);
-}
-
-/* ------------------------------------------------------------------ */
-/* 订阅聚合                                                            */
-/* ------------------------------------------------------------------ */
-
-async function enrichLegacyAggregateSubscriptions(aggregates) {
-  const legacy = aggregates.filter(
-    (item) =>
-      item.kind === 'substore' &&
-      !aggregateSubscriptionNames(item).length &&
-      Boolean(item.collection)
-  );
-  if (!legacy.length || !isSubStoreConfigured()) return aggregates;
-
-  let collections;
-  try {
-    collections = await listCollectionSummaries();
-  } catch {
-    // 引擎暂时不可用时保持旧数据原样，公开链接仍按原组合订阅读取。
-    return aggregates;
-  }
-  const byName = new Map(collections.map((item) => [item.name, item]));
-  return aggregates.map((item) => {
-    if (
-      item.kind !== 'substore' ||
-      aggregateSubscriptionNames(item).length ||
-      !item.collection
-    ) {
-      return item;
-    }
-    const collection = byName.get(item.collection);
-    const members = Array.isArray(collection?.subscriptions)
-      ? collection.subscriptions.map(String).filter(Boolean)
-      : [];
-    if (!members.length) return item;
-    return { ...item, config: { ...item.config, subscriptions: members } };
-  });
-}
-
-async function handleListAggregates(req, res) {
-  const aggregates = await enrichLegacyAggregateSubscriptions(listAggregates());
-  sendJson(res, 200, {
-    items: aggregates.map(serializeAggregate),
-    formats: getAggregateFormats(),
-  });
-}
-
-async function handleGetAggregate(req, res, { params }) {
-  const aggregate = findAggregateById(params[0]);
-  if (!aggregate) throw new HttpError(404, '聚合配置不存在');
-  const [enriched] = await enrichLegacyAggregateSubscriptions([aggregate]);
-  sendJson(res, 200, { aggregate: serializeAggregate(enriched) });
-}
-
-/* D8：聚合级预算读写；只改 config.budget，不动模型列表与其他配置。 */
-function requireAiAggregate(id) {
-  const aggregate = findAggregateById(id);
-  if (!aggregate) throw new HttpError(404, '聚合配置不存在');
-  if (aggregate.kind !== 'ai') throw new HttpError(400, '该聚合不是 AI 聚合');
-  return aggregate;
-}
-
-function aggregateBudgetUsagePreview(aggregate, now = Date.now()) {
-  return {
-    day: getBudgetUsage('aggregate', aggregate.id, 'day', now),
-    month: getBudgetUsage('aggregate', aggregate.id, 'month', now),
-  };
-}
-
-function handleGetAggregateAiBudget(req, res, { params }) {
-  const aggregate = requireAiAggregate(params[0]);
-  sendJson(res, 200, {
-    budget: budgetPayload(aggregate.config?.budget),
-    usage: aggregateBudgetUsagePreview(aggregate),
-  });
-}
-
-async function handleUpdateAggregateAiBudget(req, res, { params }) {
-  const aggregate = requireAiAggregate(params[0]);
-  const body = await readJson(req);
-  if (!Object.prototype.hasOwnProperty.call(body, 'budget')) {
-    throw new HttpError(400, '缺少预算配置');
-  }
-  const normalized = normalizeAiBudget(body.budget || {});
-  if (normalized.errors.length) {
-    throw new HttpError(400, normalized.errors[0], {
-      errors: normalized.errors,
-      errorDetails: normalized.errorDetails,
-      code: 'invalid_ai_budget',
-    });
-  }
-  const config = { ...(aggregate.config || {}) };
-  if (budgetHasConfig(normalized.value)) config.budget = normalized.value;
-  else delete config.budget;
-  const updated = updateAggregate(aggregate.id, { ...aggregate, config });
-  audit(req, 'aggregate.ai_budget_update', {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    detail: { budget: budgetPayload(updated.config?.budget) },
-  });
-  sendJson(res, 200, {
-    budget: budgetPayload(updated.config?.budget),
-    usage: aggregateBudgetUsagePreview(updated),
-  });
-}
-
-async function handleCreateAggregate(req, res) {
-  const body = await readJson(req);
-  const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body);
-  if (errors.length) {
-    throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
-  }
-  assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType);
-  const created = insertAggregate(value);
-  const subscriptions = aggregateSubscriptionNames(created);
-  if (created.kind === 'substore' && subscriptions.length) {
-    try {
-      await ensureAggregateCollection(aggregateCollectionName(created.id), subscriptions, {
-        displayName: created.name,
-      });
-    } catch (err) {
-      deleteAggregate(created.id);
-      throw err;
-    }
-  }
-  if (created.kind === 'profile') {
-    ensureProfileSubscriptionLinks(created.config);
-    const version = recordAggregateVersionSafe(created, {
-      source: 'manual',
-      actor: getAdminUsername(),
-    });
-    if (version.warning) warnings.push(version.warning);
-  }
-  if (created.kind === 'book_source' && created.config?.healthFilter === 'reachable') {
-    const preview = previewBookSourceHealthAggregate(created.config);
-    warnings.push(...preview.warnings);
-  }
-  audit(req, 'aggregate.create', {
-    targetType: 'aggregate',
-    targetId: created.id,
-    targetName: created.name,
-    detail: aggregateCreateAudit(created),
-  });
-  sendJson(res, 201, { aggregate: serializeAggregate(created), warnings });
-}
-
-async function handleUpdateAggregate(req, res, { params }) {
-  const existing = findAggregateById(params[0]);
-  if (!existing) throw new HttpError(404, '聚合配置不存在');
-
-  const body = await readJson(req);
-  const force = Boolean(body.force);
-  if (body.revision !== undefined && Number(body.revision) !== existing.revision && !force) {
-    throw new HttpError(409, '该聚合配置已在其他地方被修改', {
-      aggregate: serializeAggregate(existing),
-    });
-  }
-
-  const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body, existing);
-  if (errors.length) {
-    throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
-  }
-
-  assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType, existing.id);
-
-  const subscriptions = aggregateSubscriptionNames(value);
-  if (value.kind === 'substore' && subscriptions.length) {
-    await ensureAggregateCollection(aggregateCollectionName(existing.id), subscriptions, {
-      displayName: value.name,
-    });
-  }
-
-  const updated = updateAggregate(existing.id, value);
-  if (updated.kind === 'profile') {
-    ensureProfileSubscriptionLinks(updated.config);
-    const version = recordAggregateVersionSafe(updated, {
-      source: 'manual',
-      actor: getAdminUsername(),
-      previousConfig: existing.config,
-    });
-    if (version.warning) warnings.push(version.warning);
-  }
-  if (updated.kind === 'book_source' && updated.config?.healthFilter === 'reachable') {
-    const preview = previewBookSourceHealthAggregate(updated.config);
-    warnings.push(...preview.warnings);
-  }
-  audit(req, 'aggregate.update', {
-    targetType: 'aggregate',
-    targetId: updated.id,
-    targetName: updated.name,
-    detail: aggregateUpdateAudit(existing, updated),
-  });
-  sendJson(res, 200, { aggregate: serializeAggregate(updated), warnings });
-}
-
-async function handleSetAggregateEnabled(req, res, { params }) {
-  const existing = findAggregateById(params[0]);
-  if (!existing) throw new HttpError(404, '聚合配置不存在');
-
-  const body = await readJson(req);
-  const force = Boolean(body.force);
-  if (body.revision !== undefined && Number(body.revision) !== existing.revision && !force) {
-    throw new HttpError(409, '该聚合配置已在其他地方被修改', {
-      aggregate: serializeAggregate(existing),
-    });
-  }
-
-  const enabled = body.enabled === undefined ? !existing.enabled : Boolean(body.enabled);
-  const updated = updateAggregate(existing.id, { ...existing, enabled });
-  audit(req, enabled ? 'aggregate.enable' : 'aggregate.disable', {
-    targetType: 'aggregate',
-    targetId: updated.id,
-    targetName: updated.name,
-    detail: aggregateToggleAudit(existing, updated),
-  });
-  sendJson(res, 200, { aggregate: serializeAggregate(updated) });
-}
-
-async function handleDeleteAggregate(req, res, { params }) {
-  const existing = findAggregateById(params[0]);
-  if (!existing) throw new HttpError(404, '聚合配置不存在');
-  const internalCollection =
-    existing.kind === 'substore' && aggregateSubscriptionNames(existing).length
-      ? aggregateCollectionName(existing.id)
-      : '';
-  deleteAggregate(existing.id);
-  if (internalCollection) {
-    void deleteAggregateCollection(internalCollection).catch(() => {});
-  }
-  audit(req, 'aggregate.delete', {
-    targetType: 'aggregate',
-    targetId: existing.id,
-    targetName: existing.name,
-    detail: aggregateDeleteAudit(existing),
-  });
-  sendJson(res, 200, { ok: true });
-}
-
-async function handlePreviewAggregate(req, res) {
-  const body = await readJson(req);
-  const result = await previewAggregateConfig(body, publicBaseFor(req));
-  sendJson(res, 200, result);
-}
-
-/* ------------------------------------------------------------------ */
-/* D1 整包配置                                                         */
-/* ------------------------------------------------------------------ */
-
-function requireProfileAggregate(id) {
-  const aggregate = findAggregateById(id);
-  if (!aggregate) throw new HttpError(404, '聚合配置不存在');
-  if (aggregate.kind !== 'profile') throw new HttpError(400, '该聚合不是整包配置');
-  return aggregate;
-}
-
-function profileAuditDetail(aggregate, stats = null, extra = {}) {
-  const config = aggregate.config || {};
-  return {
-    slug: aggregate.slug,
-    subscriptions: Array.isArray(config.subscriptions) ? config.subscriptions.length : 0,
-    rules: Array.isArray(config.rules) ? config.rules.length : 0,
-    groups: Array.isArray(config.groups) ? config.groups.length : 0,
-    bytes: Number(stats?.bytes) || 0,
-    ...extra,
-  };
-}
-
-async function handleProfilePreview(req, res, { params }) {
-  const aggregate = requireProfileAggregate(params[0]);
-  ensureProfileSubscriptionLinks(aggregate.config);
-  const result = buildProfileContent(aggregate, {
-    baseUrl: publicBaseFor(req),
-    maskTokens: true,
-    createLinks: true,
-  });
-  sendJson(res, 200, {
-    kind: 'profile',
-    content: result.content,
-    contentType: 'text/yaml; charset=utf-8',
-    stats: result.stats,
-    skipped: result.skipped,
-    warnings: result.warnings,
-    tokensMasked: true,
-  });
-}
-
-function handleProfileDownload(req, res, { params }) {
-  const aggregate = requireProfileAggregate(params[0]);
-  ensureProfileSubscriptionLinks(aggregate.config);
-  const result = buildProfileContent(aggregate, {
-    baseUrl: publicBaseFor(req),
-    maskTokens: false,
-    createLinks: true,
-  });
-  const body = result.content;
-  const filename = `${aggregate.slug}.yaml`;
-  res.writeHead(200, {
-    'Content-Type': 'text/yaml; charset=utf-8',
-    'Content-Disposition': `attachment; filename="${filename}"`,
-    'Cache-Control': 'no-store',
-    Pragma: 'no-cache',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Length': Buffer.byteLength(body),
-  });
-  res.end(body);
-  audit(req, 'aggregate.profile_download', {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    detail: profileAuditDetail(aggregate, result.stats),
-  });
-}
-
-function handleProfileVersions(req, res, { params, query }) {
-  const result = listAggregateVersions(params[0], {
-    page: query.get('page'),
-    pageSize: query.get('pageSize'),
-  });
-  sendJson(res, 200, result);
-}
-
-function handleProfileVersionDiff(req, res, { params, query }) {
-  const result = diffAggregateVersions(
-    params[0],
-    query.get('from'),
-    query.get('to')
-  );
-  sendJson(res, 200, result);
-}
-
-async function handleProfileRestore(req, res, { params }) {
-  const body = await readJson(req);
-  const before = requireProfileAggregate(params[0]);
-  const restored = restoreAggregateVersion(before.id, params[1], {
-    actor: getAdminUsername(),
-    revision: body.revision,
-    force: Boolean(body.force),
-  });
-  ensureProfileSubscriptionLinks(restored.aggregate.config);
-  audit(req, 'aggregate.profile_restore', {
-    targetType: 'aggregate',
-    targetId: restored.aggregate.id,
-    targetName: restored.aggregate.name,
-    detail: profileAuditDetail(
-      restored.aggregate,
-      { bytes: restored.version?.contentBytes || 0 },
-      {
-        versionNo: restored.restoredFromVersionNo,
-        newVersionNo: restored.version?.versionNo ?? null,
-      }
-    ),
-  });
-  sendJson(res, 200, {
-    aggregate: serializeAggregate(restored.aggregate),
-    version: restored.version,
-    restoredFromVersionNo: restored.restoredFromVersionNo,
-  });
 }
 
 async function handleSubStoreOverview(req, res) {
@@ -2014,99 +1122,8 @@ async function handlePreviewSubStoreSubscription(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
-/* W2-D4 TVBox / 直播源体检                                            */
-/* ------------------------------------------------------------------ */
-
-function templateAuditHost(template) {
-  if (!template) return '';
-  try {
-    const sample = String(template)
-      .replace(/\{name\}/g, 'channel')
-      .replace(/\{id\}/g, 'channel')
-      .replace(/\{group\}/g, 'group')
-      .replace(/\{date\}/g, '20260101');
-    return new URL(sample).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-}
-
-function tvboxTemplateAudit(templates = {}) {
-  return {
-    epg: Boolean(templates.epgTemplate),
-    logo: Boolean(templates.logoTemplate),
-    epgHost: templateAuditHost(templates.epgTemplate),
-    logoHost: templateAuditHost(templates.logoTemplate),
-    epgLength: String(templates.epgTemplate || '').length,
-    logoLength: String(templates.logoTemplate || '').length,
-  };
-}
-
-async function handleUpdateTvboxTemplates(req, res, { params }) {
-  const resource = findResourceById(params[0]);
-  if (!resource) throw new HttpError(404, '资源不存在');
-  if (resource.kind !== 'tvbox_json') {
-    throw new HttpError(400, '只有 TVBox 资源支持 EPG / 台标模板');
-  }
-  const body = await readJson(req);
-  const normalized = normalizeTvboxTemplates({
-    epgTemplate: body.epgTemplate,
-    logoTemplate: body.logoTemplate,
-  });
-  if (!normalized.ok) {
-    throw new HttpError(400, normalized.error, { field: normalized.field });
-  }
-  const updated = updateResourceTvboxTemplates(resource.id, normalized.value);
-  audit(req, 'tvbox.template_update', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: tvboxTemplateAudit(normalized.value),
-  });
-  sendJson(res, 200, { resource: serializeResource(updated) });
-}
-
-async function handlePreviewTvboxTemplates(req, res, { params }) {
-  const resource = findResourceById(params[0]);
-  if (!resource) throw new HttpError(404, '资源不存在');
-  const body = await readJson(req);
-  const result = await previewTvboxTemplates(resource, {
-    epgTemplate: body.epgTemplate,
-    logoTemplate: body.logoTemplate,
-  });
-  audit(req, 'tvbox.template_preview', {
-    targetType: 'resource',
-    targetId: resource.id,
-    targetName: resource.name,
-    detail: {
-      source: result.source,
-      channelCount: result.channelCount,
-      previewCount: result.channels.length,
-    },
-  });
-  sendJson(res, 200, result);
-}
-
-/* ------------------------------------------------------------------ */
 /* 流量统计与日志                                                      */
 /* ------------------------------------------------------------------ */
-
-async function handleResourceAvailability(req, res, { params, query }) {
-  const resource = findResourceById(params[0]);
-  if (!resource || resource.kind !== 'ai_model') {
-    sendError(res, 404, 'AI 模型不存在');
-    return;
-  }
-  sendJson(
-    res,
-    200,
-    getResourceAvailability({
-      resource,
-      range: query?.get('range') || '24h',
-      tzMinutes: query?.get('tz'),
-    })
-  );
-}
 
 let lastAiUsagePruneAt = 0;
 
@@ -2825,134 +1842,15 @@ async function handleMcpPublicUrl(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
-/* D12 规则格式预览 API                                                */
-/* ------------------------------------------------------------------ */
-
-async function handlePreviewRuleFormat(req, res, { query }) {
-  const format = normalizeRuleFormat(query?.get('format'));
-  if (!format) {
-    throw new HttpError(400, '不支持的规则输出格式', {
-      formats: RULE_FORMAT_IDS,
-    });
-  }
-  const resourceId = String(query?.get('resourceId') || '').trim();
-  const aggregateId = String(query?.get('aggregateId') || '').trim();
-  if (Boolean(resourceId) === Boolean(aggregateId)) {
-    throw new HttpError(400, 'resourceId 与 aggregateId 必须且只能提供一个');
-  }
-  const strategy = normalizeStrategy(query?.get('strategy'));
-  const newFormat = format === RULE_FORMAT_SING_BOX || format === RULE_FORMAT_ADGUARD;
-
-  if (resourceId) {
-    const resource = findResourceById(resourceId);
-    if (!resource) throw new HttpError(404, '资源不存在');
-    if (
-      resource.kind !== 'rules' ||
-      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY
-    ) {
-      throw new HttpError(400, '该资源不是代理规则');
-    }
-    const lastModified = resource.updatedAt;
-    if (!newFormat) {
-      const rendered = renderPublicContent({
-        ...resource,
-        format: format === RULE_FORMAT_MIHOMO_YAML ? 'yaml' : 'text',
-      });
-      const parsed = parseRuleSource(resource.content, { behavior: resource.behavior });
-      sendJson(res, 200, {
-        format,
-        contentType: rendered.contentType,
-        content: rendered.body,
-        stats: {
-          format,
-          converted: parsed.rules.length,
-          skipped: parsed.skipped.length,
-          total: parsed.rules.length + parsed.skipped.length,
-        },
-        skipped: parsed.skipped,
-        lastModified,
-      });
-      return;
-    }
-    const result = convertRuleSources(
-      [{ content: resource.content, behavior: resource.behavior }],
-      { format, strategy }
-    );
-    sendJson(res, 200, {
-      format,
-      contentType: result.contentType,
-      content: result.body,
-      stats: result.stats,
-      skipped: result.skipped,
-      lastModified,
-    });
-    return;
-  }
-
-  const aggregate = findAggregateById(aggregateId);
-  if (!aggregate) throw new HttpError(404, '聚合不存在');
-  if (
-    aggregate.kind !== 'rules' ||
-    normalizeRuleType(aggregate.config?.ruleType) !== RULE_TYPE_PROXY
-  ) {
-    throw new HttpError(400, '该聚合不是代理规则聚合');
-  }
-  const collected = collectRuleFormatSourcesForAggregate(aggregate);
-  if (!newFormat) {
-    let content = '';
-    let contentType =
-      format === RULE_FORMAT_MIHOMO_YAML
-        ? RULE_FORMAT_INFO[RULE_FORMAT_MIHOMO_YAML].contentType
-        : RULE_FORMAT_INFO[RULE_FORMAT_MIHOMO_TEXT].contentType;
-    let skipped = [];
-    if (collected.sources.length) {
-      try {
-        const rendered = buildRulesAggregateContent({
-          ...aggregate,
-          config: {
-            ...aggregate.config,
-            format: format === RULE_FORMAT_MIHOMO_YAML ? 'yaml' : 'text',
-          },
-        });
-        content = rendered.content;
-        contentType = rendered.contentType;
-        skipped = rendered.skipped || [];
-      } catch (err) {
-        if (!(err instanceof HttpError) || err.status !== 502) throw err;
-      }
-    }
-    const parsedRules = collected.sources.reduce((total, source) => {
-      const parsed = parseRuleSource(source.content, { behavior: source.behavior });
-      return total + parsed.rules.length + parsed.skipped.length;
-    }, 0);
-    sendJson(res, 200, {
-      format,
-      contentType,
-      content,
-      stats: { format, converted: parsedRules, skipped: skipped.length, total: parsedRules },
-      skipped,
-      lastModified: collected.lastModified,
-    });
-    return;
-  }
-  const result = convertRuleSources(collected.sources, { format, strategy });
-  sendJson(res, 200, {
-    format,
-    contentType: result.contentType,
-    content: result.body,
-    stats: result.stats,
-    skipped: result.skipped,
-    lastModified: collected.lastModified,
-  });
-}
-
-/* ------------------------------------------------------------------ */
 /* 路由表                                                              */
 /* ------------------------------------------------------------------ */
 
 /*
  * handler 模块装配：模块只依赖这里注入的既有能力，禁止反向 import server.js。
  * decodeName 同时服务本波范围外的 Sub-Store 订阅 handler，因此保留单一实现。
+ * assertResourceSlugAvailable / assertAggregateSlugAvailable / budgetPayload /
+ * collectRuleFormatSourcesForAggregate 由 resources、aggregates 与公开端点共用，
+ * 留在 server.js 注入，避免复制两份。
  */
 const handlerDeps = {
   sendJson,
@@ -2962,6 +1860,10 @@ const handlerDeps = {
   publicBaseFor,
   mcpPublicInfo,
   decodeName,
+  assertResourceSlugAvailable,
+  assertAggregateSlugAvailable,
+  budgetPayload,
+  collectRuleFormatSourcesForAggregate,
 };
 
 const logsHandlers = createLogsHandlers(handlerDeps);
@@ -2972,17 +1874,34 @@ const tvboxCheckHandlers = createTvboxChecksHandlers(handlerDeps);
 const clientHandlers = createClientsHandlers(handlerDeps);
 const familyHandlers = createFamilyHandlers(handlerDeps);
 const settingsHandlers = createSettingsHandlers(handlerDeps);
+const resourcesHandlers = createResourcesHandlers(handlerDeps);
+const aggregatesHandlers = createAggregatesHandlers(handlerDeps);
 
 const apiRoutes = [
   { method: 'POST', path: '/api/auth/setup', auth: false, handler: handleSetup },
   { method: 'POST', path: '/api/auth/login', auth: false, handler: handleLogin },
   { method: 'POST', path: '/api/auth/logout', auth: false, handler: handleLogout },
   { method: 'GET', path: '/api/auth/me', auth: false, handler: handleMe },
-  { method: 'GET', path: '/api/resources', auth: true, handler: handleListResources },
-  { method: 'GET', path: '/api/resources/validation', auth: true, handler: handleValidateResources },
-  { method: 'POST', path: '/api/resources', auth: true, handler: handleCreateResource },
-  { method: 'POST', path: '/api/resources/import', auth: true, handler: handleImportResource },
-  { method: 'GET', path: '/api/rule-formats/preview', auth: true, handler: handlePreviewRuleFormat },
+  { method: 'GET', path: '/api/resources', auth: true, handler: resourcesHandlers.handleListResources },
+  {
+    method: 'GET',
+    path: '/api/resources/validation',
+    auth: true,
+    handler: resourcesHandlers.handleValidateResources,
+  },
+  { method: 'POST', path: '/api/resources', auth: true, handler: resourcesHandlers.handleCreateResource },
+  {
+    method: 'POST',
+    path: '/api/resources/import',
+    auth: true,
+    handler: resourcesHandlers.handleImportResource,
+  },
+  {
+    method: 'GET',
+    path: '/api/rule-formats/preview',
+    auth: true,
+    handler: resourcesHandlers.handlePreviewRuleFormat,
+  },
   { method: 'GET', path: '/api/mcp/servers', auth: true, handler: handleListMcpServers },
   { method: 'POST', path: '/api/mcp/servers', auth: true, handler: handleCreateMcpServer },
   { method: 'GET', path: '/api/mcp/export', auth: true, handler: handleExportMcpConfig },
@@ -3173,109 +2092,169 @@ const apiRoutes = [
   { method: 'PUT', path: '/api/clients/labels', auth: true, handler: clientHandlers.handleUpdateClientLabels },
   { method: 'GET', path: '/api/clients/guide', auth: true, handler: clientHandlers.handleClientGuide },
   { method: 'POST', path: '/api/clients/guide/copy', auth: true, handler: clientHandlers.handleCopyClientGuide },
-  { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions\/diff$/, auth: true, handler: handleDiffResourceVersions },
-  { method: 'GET', path: /^\/api\/resources\/([^/]+)\/versions$/, auth: true, handler: handleListResourceVersions },
-  { method: 'POST', path: /^\/api\/resources\/([^/]+)\/versions\/([^/]+)\/restore$/, auth: true, handler: handleRestoreResourceVersion },
-  { method: 'POST', path: /^\/api\/resources\/(\d+)\/sync$/, auth: true, handler: handleSyncResource },
-  { method: 'GET', path: /^\/api\/resources\/(\d+)\/ai-key$/, auth: true, handler: handleRevealResourceAiKey },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/([^/]+)\/versions\/diff$/,
+    auth: true,
+    handler: resourcesHandlers.handleDiffResourceVersions,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/([^/]+)\/versions$/,
+    auth: true,
+    handler: resourcesHandlers.handleListResourceVersions,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/resources\/([^/]+)\/versions\/([^/]+)\/restore$/,
+    auth: true,
+    handler: resourcesHandlers.handleRestoreResourceVersion,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/resources\/(\d+)\/sync$/,
+    auth: true,
+    handler: resourcesHandlers.handleSyncResource,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/(\d+)\/ai-key$/,
+    auth: true,
+    handler: resourcesHandlers.handleRevealResourceAiKey,
+  },
   {
     method: 'GET',
     path: /^\/api\/resources\/(\d+)\/ai-budget$/,
     auth: true,
-    handler: handleGetResourceAiBudget,
+    handler: resourcesHandlers.handleGetResourceAiBudget,
   },
   {
     method: 'PUT',
     path: /^\/api\/resources\/(\d+)\/ai-budget$/,
     auth: true,
-    handler: updateResourceAiBudgetHandler,
+    handler: resourcesHandlers.handleUpdateResourceAiBudget,
   },
   {
     method: 'GET',
     path: /^\/api\/resources\/(\d+)\/ai-upstream-keys$/,
     auth: true,
-    handler: handleListResourceUpstreamKeys,
+    handler: resourcesHandlers.handleListResourceUpstreamKeys,
   },
   {
     method: 'POST',
     path: /^\/api\/resources\/(\d+)\/ai-upstream-keys$/,
     auth: true,
-    handler: handleCreateResourceUpstreamKey,
+    handler: resourcesHandlers.handleCreateResourceUpstreamKey,
   },
   {
     method: 'PUT',
     path: /^\/api\/resources\/(\d+)\/ai-upstream-keys\/(\d+)$/,
     auth: true,
-    handler: handleUpdateResourceUpstreamKey,
+    handler: resourcesHandlers.handleUpdateResourceUpstreamKey,
   },
   {
     method: 'DELETE',
     path: /^\/api\/resources\/(\d+)\/ai-upstream-keys\/(\d+)$/,
     auth: true,
-    handler: handleDeleteResourceUpstreamKey,
+    handler: resourcesHandlers.handleDeleteResourceUpstreamKey,
   },
-  { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleGetResource },
-  { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleUpdateResource },
-  { method: 'DELETE', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: handleDeleteResource },
-  { method: 'POST', path: /^\/api\/resources\/(\d+)\/duplicate$/, auth: true, handler: handleDuplicateResource },
-  { method: 'GET', path: /^\/api\/resources\/(\d+)\/availability$/, auth: true, handler: handleResourceAvailability },
+  { method: 'GET', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: resourcesHandlers.handleGetResource },
+  { method: 'PUT', path: /^\/api\/resources\/(\d+)$/, auth: true, handler: resourcesHandlers.handleUpdateResource },
+  {
+    method: 'DELETE',
+    path: /^\/api\/resources\/(\d+)$/,
+    auth: true,
+    handler: resourcesHandlers.handleDeleteResource,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/resources\/(\d+)\/duplicate$/,
+    auth: true,
+    handler: resourcesHandlers.handleDuplicateResource,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/resources\/(\d+)\/availability$/,
+    auth: true,
+    handler: resourcesHandlers.handleResourceAvailability,
+  },
   { method: 'POST', path: '/api/tvbox/preview', auth: true, handler: tvboxCheckHandlers.handlePreviewTvbox },
   { method: 'POST', path: '/api/ai/models/test', auth: true, handler: handleTestAiModel },
   { method: 'GET', path: '/api/ai/usage', auth: true, handler: handleAiUsage },
-  { method: 'GET', path: '/api/aggregates', auth: true, handler: handleListAggregates },
-  { method: 'POST', path: '/api/aggregates', auth: true, handler: handleCreateAggregate },
-  { method: 'POST', path: '/api/aggregates/preview', auth: true, handler: handlePreviewAggregate },
-  { method: 'GET', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleGetAggregate },
+  { method: 'GET', path: '/api/aggregates', auth: true, handler: aggregatesHandlers.handleListAggregates },
+  { method: 'POST', path: '/api/aggregates', auth: true, handler: aggregatesHandlers.handleCreateAggregate },
+  {
+    method: 'POST',
+    path: '/api/aggregates/preview',
+    auth: true,
+    handler: aggregatesHandlers.handlePreviewAggregate,
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/aggregates\/(\d+)$/,
+    auth: true,
+    handler: aggregatesHandlers.handleGetAggregate,
+  },
   {
     method: 'GET',
     path: /^\/api\/aggregates\/(\d+)\/profile\/preview$/,
     auth: true,
-    handler: handleProfilePreview,
+    handler: aggregatesHandlers.handleProfilePreview,
   },
   {
     method: 'GET',
     path: /^\/api\/aggregates\/(\d+)\/profile\/download$/,
     auth: true,
-    handler: handleProfileDownload,
+    handler: aggregatesHandlers.handleProfileDownload,
   },
   {
     method: 'GET',
     path: /^\/api\/aggregates\/(\d+)\/profile\/versions$/,
     auth: true,
-    handler: handleProfileVersions,
+    handler: aggregatesHandlers.handleProfileVersions,
   },
   {
     method: 'GET',
     path: /^\/api\/aggregates\/(\d+)\/profile\/versions\/diff$/,
     auth: true,
-    handler: handleProfileVersionDiff,
+    handler: aggregatesHandlers.handleProfileVersionDiff,
   },
   {
     method: 'POST',
     path: /^\/api\/aggregates\/(\d+)\/profile\/versions\/(\d+)\/restore$/,
     auth: true,
-    handler: handleProfileRestore,
+    handler: aggregatesHandlers.handleProfileRestore,
   },
   {
     method: 'GET',
     path: /^\/api\/aggregates\/(\d+)\/ai-budget$/,
     auth: true,
-    handler: handleGetAggregateAiBudget,
+    handler: aggregatesHandlers.handleGetAggregateAiBudget,
   },
   {
     method: 'PUT',
     path: /^\/api\/aggregates\/(\d+)\/ai-budget$/,
     auth: true,
-    handler: handleUpdateAggregateAiBudget,
+    handler: aggregatesHandlers.handleUpdateAggregateAiBudget,
   },
-  { method: 'PUT', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleUpdateAggregate },
+  {
+    method: 'PUT',
+    path: /^\/api\/aggregates\/(\d+)$/,
+    auth: true,
+    handler: aggregatesHandlers.handleUpdateAggregate,
+  },
   {
     method: 'PATCH',
     path: /^\/api\/aggregates\/(\d+)\/enabled$/,
     auth: true,
-    handler: handleSetAggregateEnabled,
+    handler: aggregatesHandlers.handleSetAggregateEnabled,
   },
-  { method: 'DELETE', path: /^\/api\/aggregates\/(\d+)$/, auth: true, handler: handleDeleteAggregate },
+  {
+    method: 'DELETE',
+    path: /^\/api\/aggregates\/(\d+)$/,
+    auth: true,
+    handler: aggregatesHandlers.handleDeleteAggregate,
+  },
   { method: 'GET', path: '/api/substore/overview', auth: true, handler: handleSubStoreOverview },
   {
     method: 'GET',
@@ -3449,13 +2428,13 @@ const apiRoutes = [
     method: 'PUT',
     path: /^\/api\/resources\/(\d+)\/tvbox-templates$/,
     auth: true,
-    handler: handleUpdateTvboxTemplates,
+    handler: resourcesHandlers.handleUpdateTvboxTemplates,
   },
   {
     method: 'POST',
     path: /^\/api\/resources\/(\d+)\/tvbox-templates\/preview$/,
     auth: true,
-    handler: handlePreviewTvboxTemplates,
+    handler: resourcesHandlers.handlePreviewTvboxTemplates,
   },
   {
     method: 'GET',

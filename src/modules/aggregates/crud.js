@@ -1,0 +1,225 @@
+import {
+  aggregateSubscriptionNames,
+  deleteAggregate,
+  findAggregateById,
+  getAggregateFormats,
+  insertAggregate,
+  listAggregates,
+  normalizeAggregateInput,
+  previewAggregateConfig,
+  serializeAggregate,
+  updateAggregate,
+} from '../../aggregates.js';
+import {
+  aggregateCollectionName,
+  deleteAggregateCollection,
+  ensureAggregateCollection,
+} from '../../substore.js';
+import { ensureProfileSubscriptionLinks } from '../../profile.js';
+import { recordAggregateVersionSafe } from '../../aggregate-versions.js';
+import { previewBookSourceHealthAggregate } from '../../book-source-checks.js';
+import { getAdminUsername } from '../../auth.js';
+import {
+  aggregateCreateAudit,
+  aggregateDeleteAudit,
+  aggregateToggleAudit,
+  aggregateUpdateAudit,
+} from '../../audit-detail.js';
+import { HttpError } from '../../errors.js';
+import { enrichLegacyAggregateSubscriptions } from './helpers.js';
+
+/*
+ * aggregates 管理端 CRUD handler。
+ *
+ * 持久化、Sub-Store 集合联动、profile 版本与书源健康告警都调用既有
+ * src/*.js。配置校验失败统一 400 + errors/warnings/fieldErrors；
+ * 公开链接冲突检查由 server.js 注入，保持资源/聚合互斥唯一实现。
+ * 工厂按查询 / 创建 / 更新 / 启停与删除拆分，避免单个工厂函数超出门禁上限。
+ */
+export function createAggregateCrudHandlers(deps) {
+  return {
+    ...createAggregateQueryHandlers(deps),
+    ...createAggregateCreateHandlers(deps),
+    ...createAggregateUpdateHandlers(deps),
+    ...createAggregateMutationHandlers(deps),
+  };
+}
+
+function createAggregateQueryHandlers({ sendJson, readJson, publicBaseFor }) {
+  async function handleListAggregates(req, res) {
+    const aggregates = await enrichLegacyAggregateSubscriptions(listAggregates());
+    sendJson(res, 200, {
+      items: aggregates.map(serializeAggregate),
+      formats: getAggregateFormats(),
+    });
+  }
+
+  async function handleGetAggregate(req, res, { params }) {
+    const aggregate = findAggregateById(params[0]);
+    if (!aggregate) throw new HttpError(404, '聚合配置不存在');
+    const [enriched] = await enrichLegacyAggregateSubscriptions([aggregate]);
+    sendJson(res, 200, { aggregate: serializeAggregate(enriched) });
+  }
+
+  async function handlePreviewAggregate(req, res) {
+    const body = await readJson(req);
+    const result = await previewAggregateConfig(body, publicBaseFor(req));
+    sendJson(res, 200, result);
+  }
+
+  return { handleListAggregates, handleGetAggregate, handlePreviewAggregate };
+}
+
+function createAggregateCreateHandlers({
+  sendJson,
+  readJson,
+  audit,
+  assertAggregateSlugAvailable,
+}) {
+  async function handleCreateAggregate(req, res) {
+    const body = await readJson(req);
+    const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body);
+    if (errors.length) {
+      throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
+    }
+    assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType);
+    const created = insertAggregate(value);
+    const subscriptions = aggregateSubscriptionNames(created);
+    if (created.kind === 'substore' && subscriptions.length) {
+      try {
+        await ensureAggregateCollection(aggregateCollectionName(created.id), subscriptions, {
+          displayName: created.name,
+        });
+      } catch (err) {
+        deleteAggregate(created.id);
+        throw err;
+      }
+    }
+    if (created.kind === 'profile') {
+      ensureProfileSubscriptionLinks(created.config);
+      const version = recordAggregateVersionSafe(created, {
+        source: 'manual',
+        actor: getAdminUsername(),
+      });
+      if (version.warning) warnings.push(version.warning);
+    }
+    if (created.kind === 'book_source' && created.config?.healthFilter === 'reachable') {
+      const preview = previewBookSourceHealthAggregate(created.config);
+      warnings.push(...preview.warnings);
+    }
+    audit(req, 'aggregate.create', {
+      targetType: 'aggregate',
+      targetId: created.id,
+      targetName: created.name,
+      detail: aggregateCreateAudit(created),
+    });
+    sendJson(res, 201, { aggregate: serializeAggregate(created), warnings });
+  }
+
+  return { handleCreateAggregate };
+}
+
+function createAggregateUpdateHandlers({
+  sendJson,
+  readJson,
+  audit,
+  assertAggregateSlugAvailable,
+}) {
+  async function handleUpdateAggregate(req, res, { params }) {
+    const existing = findAggregateById(params[0]);
+    if (!existing) throw new HttpError(404, '聚合配置不存在');
+
+    const body = await readJson(req);
+    assertAggregateRevision(body, existing);
+
+    const { errors, warnings, fieldErrors, value } = normalizeAggregateInput(body, existing);
+    if (errors.length) {
+      throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
+    }
+
+    assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType, existing.id);
+
+    const subscriptions = aggregateSubscriptionNames(value);
+    if (value.kind === 'substore' && subscriptions.length) {
+      await ensureAggregateCollection(aggregateCollectionName(existing.id), subscriptions, {
+        displayName: value.name,
+      });
+    }
+
+    const updated = updateAggregate(existing.id, value);
+    if (updated.kind === 'profile') {
+      ensureProfileSubscriptionLinks(updated.config);
+      const version = recordAggregateVersionSafe(updated, {
+        source: 'manual',
+        actor: getAdminUsername(),
+        previousConfig: existing.config,
+      });
+      if (version.warning) warnings.push(version.warning);
+    }
+    if (updated.kind === 'book_source' && updated.config?.healthFilter === 'reachable') {
+      const preview = previewBookSourceHealthAggregate(updated.config);
+      warnings.push(...preview.warnings);
+    }
+    audit(req, 'aggregate.update', {
+      targetType: 'aggregate',
+      targetId: updated.id,
+      targetName: updated.name,
+      detail: aggregateUpdateAudit(existing, updated),
+    });
+    sendJson(res, 200, { aggregate: serializeAggregate(updated), warnings });
+  }
+
+  return { handleUpdateAggregate };
+}
+
+function createAggregateMutationHandlers({ sendJson, readJson, audit }) {
+  async function handleSetAggregateEnabled(req, res, { params }) {
+    const existing = findAggregateById(params[0]);
+    if (!existing) throw new HttpError(404, '聚合配置不存在');
+
+    const body = await readJson(req);
+    assertAggregateRevision(body, existing);
+
+    const enabled = body.enabled === undefined ? !existing.enabled : Boolean(body.enabled);
+    const updated = updateAggregate(existing.id, { ...existing, enabled });
+    audit(req, enabled ? 'aggregate.enable' : 'aggregate.disable', {
+      targetType: 'aggregate',
+      targetId: updated.id,
+      targetName: updated.name,
+      detail: aggregateToggleAudit(existing, updated),
+    });
+    sendJson(res, 200, { aggregate: serializeAggregate(updated) });
+  }
+
+  async function handleDeleteAggregate(req, res, { params }) {
+    const existing = findAggregateById(params[0]);
+    if (!existing) throw new HttpError(404, '聚合配置不存在');
+    const internalCollection =
+      existing.kind === 'substore' && aggregateSubscriptionNames(existing).length
+        ? aggregateCollectionName(existing.id)
+        : '';
+    deleteAggregate(existing.id);
+    if (internalCollection) {
+      // Sub-Store 集合删除不阻塞响应；失败也不影响本地删除结果。
+      void deleteAggregateCollection(internalCollection).catch(() => {});
+    }
+    audit(req, 'aggregate.delete', {
+      targetType: 'aggregate',
+      targetId: existing.id,
+      targetName: existing.name,
+      detail: aggregateDeleteAudit(existing),
+    });
+    sendJson(res, 200, { ok: true });
+  }
+
+  return { handleSetAggregateEnabled, handleDeleteAggregate };
+}
+
+function assertAggregateRevision(body, existing) {
+  const force = Boolean(body.force);
+  if (body.revision !== undefined && Number(body.revision) !== existing.revision && !force) {
+    throw new HttpError(409, '该聚合配置已在其他地方被修改', {
+      aggregate: serializeAggregate(existing),
+    });
+  }
+}

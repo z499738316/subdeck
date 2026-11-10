@@ -390,6 +390,29 @@ function parseApiRoutes(source) {
   });
 }
 
+// 顺序无关地读取对象字面量的键名，避免依赖键的书写位置。
+function parseObjectKeys(source, variableName) {
+  const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  for (const node of ast.body) {
+    if (node.type !== 'VariableDeclaration') continue;
+    for (const declaration of node.declarations) {
+      if (declaration.id.type !== 'Identifier' || declaration.id.name !== variableName) continue;
+      assert.equal(declaration.init.type, 'ObjectExpression', `${variableName} 必须是对象字面量`);
+      return declaration.init.properties.map((property) => property.key.name || property.key.value);
+    }
+  }
+  assert.fail(`server.js 必须定义 ${variableName}`);
+}
+
+function listScriptFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listScriptFiles(full);
+    return /\.[cm]?js$/.test(entry.name) ? [full] : [];
+  });
+}
+
 const routes = parseApiRoutes(serverSource);
 
 test('apiRoutes 快照：总数 152，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
@@ -454,11 +477,26 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
 
   const decodeNameDefinitions = serverSource.match(/function\s+decodeName\s*\(/g) || [];
   assert.equal(decodeNameDefinitions.length, 1, 'server.js 必须保留 decodeName 的唯一实现');
-  assert.match(serverSource, /decodeName,\s*\n\};/, 'handlerDeps 必须注入 decodeName');
+  const handlerDepsKeys = parseObjectKeys(serverSource, 'handlerDeps');
+  assert.ok(handlerDepsKeys.includes('decodeName'), 'handlerDeps 必须注入 decodeName');
+  assert.equal(
+    handlerDepsKeys.filter((key) => key === 'decodeName').length,
+    1,
+    'handlerDeps 不得重复注入 decodeName',
+  );
+
+  const copiedDecodeName = listScriptFiles(path.join(root, 'src'))
+    .filter((file) => /function\s+decodeName\s*\(/.test(fs.readFileSync(file, 'utf8')))
+    .map((file) => path.relative(root, file));
+  assert.deepEqual(copiedDecodeName, [], 'src/ 不得复制 decodeName 实现');
 
   for (const spec of Object.values(MODULES)) {
-    const factoryCalls = serverSource.match(new RegExp(`${spec.factory}\\(`, 'g')) || [];
-    assert.equal(factoryCalls.length, 1, `${spec.factory} 必须在 server.js 只构造一次`);
+    const factoryCalls = serverSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [];
+    assert.deepEqual(
+      factoryCalls,
+      [`${spec.factory}(handlerDeps)`],
+      `${spec.factory} 必须在 server.js 只构造一次并注入 handlerDeps`,
+    );
   }
 });
 

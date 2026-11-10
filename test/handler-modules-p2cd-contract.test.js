@@ -1,0 +1,514 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import * as espree from 'espree';
+import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+
+/*
+ * P2-C/D 契约测试（静态 + 路由优先级探测）。
+ *
+ * 路由快照直接解析基线提交 83690f4 的 server.js，而不是自生成 fixture；
+ * 只断言迁移前后的方法/路径/鉴权/绝对顺序，以及域外 handler 引用不变。
+ * 探测请求打到临时 DATA_DIR 的独立实例，不读写仓库 data/。
+ */
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE_COMMIT = '83690f4';
+const DOMAIN_MODULES = {
+  resourcesHandlers: 'src/modules/resources/handlers.js',
+  aggregatesHandlers: 'src/modules/aggregates/handlers.js',
+};
+
+const DOMAIN_ROUTES = [
+  [4, 'GET', '/api/resources', 'resourcesHandlers', 'handleListResources'],
+  [5, 'GET', '/api/resources/validation', 'resourcesHandlers', 'handleValidateResources'],
+  [6, 'POST', '/api/resources', 'resourcesHandlers', 'handleCreateResource'],
+  [7, 'POST', '/api/resources/import', 'resourcesHandlers', 'handleImportResource'],
+  [8, 'GET', '/api/rule-formats/preview', 'resourcesHandlers', 'handlePreviewRuleFormat'],
+  [
+    64,
+    'GET',
+    're:^\\/api\\/resources\\/([^/]+)\\/versions\\/diff$',
+    'resourcesHandlers',
+    'handleDiffResourceVersions',
+  ],
+  [
+    65,
+    'GET',
+    're:^\\/api\\/resources\\/([^/]+)\\/versions$',
+    'resourcesHandlers',
+    'handleListResourceVersions',
+  ],
+  [
+    66,
+    'POST',
+    're:^\\/api\\/resources\\/([^/]+)\\/versions\\/([^/]+)\\/restore$',
+    'resourcesHandlers',
+    'handleRestoreResourceVersion',
+  ],
+  [
+    67,
+    'POST',
+    're:^\\/api\\/resources\\/(\\d+)\\/sync$',
+    'resourcesHandlers',
+    'handleSyncResource',
+  ],
+  [
+    68,
+    'GET',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-key$',
+    'resourcesHandlers',
+    'handleRevealResourceAiKey',
+  ],
+  [
+    69,
+    'GET',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-budget$',
+    'resourcesHandlers',
+    'handleGetResourceAiBudget',
+  ],
+  [
+    70,
+    'PUT',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-budget$',
+    'resourcesHandlers',
+    'handleUpdateResourceAiBudget',
+  ],
+  [
+    71,
+    'GET',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys$',
+    'resourcesHandlers',
+    'handleListResourceUpstreamKeys',
+  ],
+  [
+    72,
+    'POST',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys$',
+    'resourcesHandlers',
+    'handleCreateResourceUpstreamKey',
+  ],
+  [
+    73,
+    'PUT',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)$',
+    'resourcesHandlers',
+    'handleUpdateResourceUpstreamKey',
+  ],
+  [
+    74,
+    'DELETE',
+    're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)$',
+    'resourcesHandlers',
+    'handleDeleteResourceUpstreamKey',
+  ],
+  [75, 'GET', 're:^\\/api\\/resources\\/(\\d+)$', 'resourcesHandlers', 'handleGetResource'],
+  [76, 'PUT', 're:^\\/api\\/resources\\/(\\d+)$', 'resourcesHandlers', 'handleUpdateResource'],
+  [77, 'DELETE', 're:^\\/api\\/resources\\/(\\d+)$', 'resourcesHandlers', 'handleDeleteResource'],
+  [
+    78,
+    'POST',
+    're:^\\/api\\/resources\\/(\\d+)\\/duplicate$',
+    'resourcesHandlers',
+    'handleDuplicateResource',
+  ],
+  [
+    79,
+    'GET',
+    're:^\\/api\\/resources\\/(\\d+)\\/availability$',
+    'resourcesHandlers',
+    'handleResourceAvailability',
+  ],
+  [83, 'GET', '/api/aggregates', 'aggregatesHandlers', 'handleListAggregates'],
+  [84, 'POST', '/api/aggregates', 'aggregatesHandlers', 'handleCreateAggregate'],
+  [85, 'POST', '/api/aggregates/preview', 'aggregatesHandlers', 'handlePreviewAggregate'],
+  [86, 'GET', 're:^\\/api\\/aggregates\\/(\\d+)$', 'aggregatesHandlers', 'handleGetAggregate'],
+  [
+    87,
+    'GET',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/profile\\/preview$',
+    'aggregatesHandlers',
+    'handleProfilePreview',
+  ],
+  [
+    88,
+    'GET',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/profile\\/download$',
+    'aggregatesHandlers',
+    'handleProfileDownload',
+  ],
+  [
+    89,
+    'GET',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/profile\\/versions$',
+    'aggregatesHandlers',
+    'handleProfileVersions',
+  ],
+  [
+    90,
+    'GET',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/profile\\/versions\\/diff$',
+    'aggregatesHandlers',
+    'handleProfileVersionDiff',
+  ],
+  [
+    91,
+    'POST',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/profile\\/versions\\/(\\d+)\\/restore$',
+    'aggregatesHandlers',
+    'handleProfileRestore',
+  ],
+  [
+    92,
+    'GET',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/ai-budget$',
+    'aggregatesHandlers',
+    'handleGetAggregateAiBudget',
+  ],
+  [
+    93,
+    'PUT',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/ai-budget$',
+    'aggregatesHandlers',
+    'handleUpdateAggregateAiBudget',
+  ],
+  [94, 'PUT', 're:^\\/api\\/aggregates\\/(\\d+)$', 'aggregatesHandlers', 'handleUpdateAggregate'],
+  [
+    95,
+    'PATCH',
+    're:^\\/api\\/aggregates\\/(\\d+)\\/enabled$',
+    'aggregatesHandlers',
+    'handleSetAggregateEnabled',
+  ],
+  [
+    96,
+    'DELETE',
+    're:^\\/api\\/aggregates\\/(\\d+)$',
+    'aggregatesHandlers',
+    'handleDeleteAggregate',
+  ],
+  [
+    126,
+    'PUT',
+    're:^\\/api\\/resources\\/(\\d+)\\/tvbox-templates$',
+    'resourcesHandlers',
+    'handleUpdateTvboxTemplates',
+  ],
+  [
+    127,
+    'POST',
+    're:^\\/api\\/resources\\/(\\d+)\\/tvbox-templates\\/preview$',
+    'resourcesHandlers',
+    'handlePreviewTvboxTemplates',
+  ],
+];
+
+function parseApiRoutes(source) {
+  const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  let init = null;
+  for (const node of ast.body) {
+    if (node.type !== 'VariableDeclaration') continue;
+    for (const declaration of node.declarations) {
+      if (declaration.id.type === 'Identifier' && declaration.id.name === 'apiRoutes') {
+        init = declaration.init;
+      }
+    }
+  }
+  assert.ok(init, 'server.js 必须保留 apiRoutes 注册表');
+  assert.equal(init.type, 'ArrayExpression');
+  return init.elements.map((element, index) => {
+    const props = {};
+    for (const property of element.properties) {
+      const key = property.key.name || property.key.value;
+      const value = property.value;
+      if (value.type === 'Literal') {
+        props[key] = value.regex ? `re:${value.regex.pattern}` : value.value;
+      } else if (value.type === 'Identifier') {
+        props[key] = value.name;
+      } else if (value.type === 'MemberExpression') {
+        props[key] = `${value.object.name}.${value.property.name}`;
+      } else {
+        props[key] = `<${value.type}>`;
+      }
+    }
+    return {
+      index,
+      method: props.method,
+      path: props.path,
+      auth: props.auth,
+      handler: props.handler,
+    };
+  });
+}
+
+function listJsFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listJsFiles(full);
+    return entry.name.endsWith('.js') ? [full] : [];
+  });
+}
+
+function countInTree(pattern) {
+  const files = [path.join(root, 'server.js'), ...listJsFiles(path.join(root, 'src'))];
+  let count = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    const matches = source.match(pattern);
+    if (matches) count += matches.length;
+  }
+  return count;
+}
+
+const baselineSource = execFileSync('git', ['show', `${BASE_COMMIT}:server.js`], {
+  cwd: root,
+  encoding: 'utf8',
+  maxBuffer: 32 * 1024 * 1024,
+});
+const currentSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const baselineRoutes = parseApiRoutes(baselineSource);
+const routes = parseApiRoutes(currentSource);
+
+test('152 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
+  assert.equal(baselineRoutes.length, 152);
+  assert.equal(routes.length, 152);
+  assert.equal(baselineRoutes.filter((route) => route.auth === false).length, 4);
+  assert.equal(routes.filter((route) => route.auth === false).length, 4);
+  assert.deepEqual(
+    routes.filter((route) => route.auth === false).map((route) => route.index),
+    [0, 1, 2, 3],
+  );
+  for (let index = 0; index < baselineRoutes.length; index += 1) {
+    const expected = baselineRoutes[index];
+    const actual = routes[index];
+    assert.equal(actual.method, expected.method, `#${index} method`);
+    assert.equal(actual.path, expected.path, `#${index} path`);
+    assert.equal(actual.auth, expected.auth, `#${index} auth`);
+  }
+});
+
+test('115 条域外路由 handler 引用不变，37 条域内路由来自对应工厂', () => {
+  const domain = new Map(
+    DOMAIN_ROUTES.map(([index, , , prefix, handler]) => [index, { prefix, handler }]),
+  );
+  let external = 0;
+  for (let index = 0; index < baselineRoutes.length; index += 1) {
+    if (domain.has(index)) continue;
+    external += 1;
+    assert.equal(routes[index].handler, baselineRoutes[index].handler, `#${index} 域外 handler`);
+  }
+  assert.equal(external, 115);
+  for (const [index, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
+    const actual = routes[index];
+    assert.equal(actual.method, method, `#${index} method`);
+    assert.equal(actual.path, routePath, `#${index} path`);
+    assert.equal(actual.auth, true, `#${index} auth`);
+    assert.equal(actual.handler, `${prefix}.${handler}`, `#${index} handler`);
+  }
+});
+
+test('两个域工厂各构造一次，模块导出全部 37 个 handler', async () => {
+  assert.equal((currentSource.match(/createResourcesHandlers\(handlerDeps\)/g) || []).length, 1);
+  assert.equal((currentSource.match(/createAggregatesHandlers\(handlerDeps\)/g) || []).length, 1);
+  assert.equal(
+    (currentSource.match(/const resourcesHandlers = createResourcesHandlers/g) || []).length,
+    1,
+  );
+  assert.equal(
+    (currentSource.match(/const aggregatesHandlers = createAggregatesHandlers/g) || []).length,
+    1,
+  );
+  for (const [prefix, modulePath] of Object.entries(DOMAIN_MODULES)) {
+    const handlers = await import(path.join(root, modulePath));
+    const factory =
+      prefix === 'resourcesHandlers' ? 'createResourcesHandlers' : 'createAggregatesHandlers';
+    assert.equal(typeof handlers[factory], 'function', `${modulePath} 缺少 ${factory}`);
+    const built = handlers[factory]({
+      sendJson() {},
+      sendError() {},
+      readJson: async () => ({}),
+      audit() {},
+      publicBaseFor: () => '',
+      mcpPublicInfo: () => ({}),
+      decodeName: (value) => value,
+      assertResourceSlugAvailable() {},
+      assertAggregateSlugAvailable() {},
+      budgetPayload: () => null,
+      collectRuleFormatSourcesForAggregate: () => ({ sources: [], lastModified: null }),
+    });
+    for (const [index, , , routePrefix, handler] of DOMAIN_ROUTES) {
+      if (routePrefix !== prefix) continue;
+      assert.equal(typeof built[handler], 'function', `#${index} ${prefix}.${handler} 未导出`);
+    }
+  }
+});
+
+const LEGACY_RESOURCE_HANDLERS = [
+  'handleListResources',
+  'handleValidateResources',
+  'handleCreateResource',
+  'handleImportResource',
+  'handleGetResource',
+  'handleUpdateResource',
+  'handleDeleteResource',
+  'handleDuplicateResource',
+  'handleResourceAvailability',
+  'handleListResourceVersions',
+  'handleDiffResourceVersions',
+  'handleRestoreResourceVersion',
+  'handleSyncResource',
+  'handleRevealResourceAiKey',
+  'handleGetResourceAiBudget',
+  'updateResourceAiBudgetHandler',
+  'handleListResourceUpstreamKeys',
+  'handleCreateResourceUpstreamKey',
+  'handleUpdateResourceUpstreamKey',
+  'handleDeleteResourceUpstreamKey',
+  'handleUpdateTvboxTemplates',
+  'handlePreviewTvboxTemplates',
+  'handlePreviewRuleFormat',
+  'handleListAggregates',
+  'handleGetAggregate',
+  'handlePreviewAggregate',
+  'handleCreateAggregate',
+  'handleUpdateAggregate',
+  'handleSetAggregateEnabled',
+  'handleDeleteAggregate',
+  'handleProfilePreview',
+  'handleProfileDownload',
+  'handleProfileVersions',
+  'handleProfileVersionDiff',
+  'handleProfileRestore',
+  'handleGetAggregateAiBudget',
+  'handleUpdateAggregateAiBudget',
+];
+
+const SHARED_HELPERS = [
+  'aggregateConflictsWithResource',
+  'assertResourceSlugAvailable',
+  'assertAggregateSlugAvailable',
+  'budgetPayload',
+  'collectRuleFormatSourcesForAggregate',
+  'serializeResource',
+  'requireAiModelResource',
+  'budgetUsagePreview',
+  'enrichLegacyAggregateSubscriptions',
+  'handleUpdateResourceAiBudget',
+];
+
+function assertLegacyHandlersRemoved() {
+  for (const name of LEGACY_RESOURCE_HANDLERS) {
+    assert.equal(
+      (currentSource.match(new RegExp(`function ${name}\\(`, 'g')) || []).length,
+      0,
+      `server.js 仍定义 ${name}`,
+    );
+  }
+}
+
+function assertSingleImplementations() {
+  for (const name of SHARED_HELPERS) {
+    assert.equal(
+      countInTree(new RegExp(`function ${name}\\(`, 'g')),
+      1,
+      `${name} 必须全仓唯一实现`,
+    );
+  }
+}
+
+test('server.js 删除旧 handler 且净减少超过 600 行；共享 helper 单一实现', () => {
+  const baselineLines = baselineSource.split('\n').length;
+  const currentLines = currentSource.split('\n').length;
+  assert.ok(
+    currentLines <= baselineLines - 600,
+    `server.js ${currentLines} 行，基线 ${baselineLines} 行`,
+  );
+  assertLegacyHandlersRemoved();
+  assertSingleImplementations();
+});
+
+test('模块边界：无 server.js 反向 import、资源/聚合互不 import、无 SQL/fetch/console', () => {
+  const resourcesFiles = listJsFiles(path.join(root, 'src/modules/resources'));
+  const aggregateFiles = listJsFiles(path.join(root, 'src/modules/aggregates'));
+  assert.ok(resourcesFiles.length >= 5);
+  assert.ok(aggregateFiles.length >= 4);
+  for (const file of resourcesFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
+    assert.doesNotMatch(source, /modules\/aggregates/, `${file} 跨域 import aggregates`);
+    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\(|trackAccess\()/, file);
+    assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
+    assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
+  }
+  for (const file of aggregateFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
+    assert.doesNotMatch(source, /modules\/resources/, `${file} 跨域 import resources`);
+    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\(|trackAccess\()/, file);
+    assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
+    assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
+  }
+});
+
+test('未触碰公开前端、依赖、质量基线与部署文件', () => {
+  const changed = execFileSync(
+    'git',
+    [
+      'status',
+      '--porcelain',
+      '--',
+      'public',
+      'package.json',
+      'package-lock.json',
+      '.quality',
+      'docs',
+      'data',
+      '.testdata',
+      'Dockerfile',
+      'docker',
+      'nginx',
+    ],
+    { cwd: root, encoding: 'utf8' },
+  ).trim();
+  assert.equal(changed, '');
+});
+
+test('路由优先级与边界探测：字面量、正则、尾斜杠、错误 method、/deck 别名', async (t) => {
+  const instance = await startSyntheticInstance({ preload: false });
+  t.after(() => instance.dispose());
+  const unauth = await instance.request('/api/resources', { auth: false });
+  assert.equal(unauth.status, 401);
+  assert.deepEqual(unauth.body, { error: { message: '请先登录', code: 'unauthorized' } });
+  await instance.login();
+
+  const probes = [
+    ['GET', '/api/resources/validation', 200, null],
+    ['GET', '/api/resources/abc', 404, '接口不存在'],
+    ['GET', '/api/aggregates/abc', 404, '接口不存在'],
+    ['GET', '/api/resources/abc/versions', 400, '请求参数无效'],
+    ['GET', '/api/resources/abc/versions/diff', 400, '请求参数无效'],
+    ['GET', '/api/resources/', 404, '接口不存在'],
+    ['GET', '/api/aggregates/', 404, '接口不存在'],
+    ['DELETE', '/api/resources', 404, '接口不存在'],
+    ['POST', '/api/resources/validation', 404, '接口不存在'],
+    ['GET', '/api/aggregates/preview', 404, '接口不存在'],
+    ['GET', '/api/resources/validation?x=1', 200, null],
+  ];
+  for (const [method, pathname, status, message] of probes) {
+    const result = await instance.request(pathname, { method });
+    assert.equal(result.status, status, `${method} ${pathname} 状态`);
+    if (message) assert.equal(result.body?.error?.message, message, `${method} ${pathname} 文案`);
+  }
+
+  const literal = await instance.request('/api/resources/validation');
+  assert.ok(
+    Array.isArray(literal.body?.items) || literal.body?.summary,
+    'validation 必须命中校验路由',
+  );
+  const alias = await instance.request('/deck/api/resources');
+  assert.equal(alias.status, 200, alias.text.slice(0, 200));
+  assert.ok(Array.isArray(alias.body?.items));
+});
