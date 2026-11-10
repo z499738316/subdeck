@@ -18,21 +18,23 @@ const {
   billableInputTokens,
   normalizeBillingProtocol,
   ExpressionError,
-} = await import('../src/ai-pricing.js');
+} = await import('../src/shared/ai/pricing/index.js');
 const {
   BUILTIN_HOLIDAYS,
   BUILTIN_HOLIDAYS: builtin,
   BUILTIN_HOLIDAY_VERSION,
   BUILTIN_HOLIDAY_SOURCE,
   validateHolidayOverrides,
+  resolveHolidayDay,
+  parseBeijingTime,
+} = await import('../src/shared/ai/holidays/index.js');
+const {
   loadHolidayCalendar,
   resolveRequestDay,
-  resolveHolidayDay,
   describeHolidayCalendar,
   saveHolidayOverrides,
   resetHolidayOverrides,
-  parseBeijingTime,
-} = await import('../src/ai-holidays.js');
+} = await import('../src/infra/holidays.js');
 const { db } = await import('../src/db.js');
 
 test.after(() => {
@@ -244,7 +246,12 @@ test('表达式安全红线：注入、属性访问、下标、反引号、注�
   }
 
   // 静态确认引擎源码没有调用动态执行路径（注释里出现说明文字不算调用）。
-  const source = fs.readFileSync(new URL('../src/ai-pricing.js', import.meta.url), 'utf8');
+  const pricingDir = new URL('../src/shared/ai/pricing/', import.meta.url);
+  const source = fs
+    .readdirSync(pricingDir)
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => fs.readFileSync(new URL(name, pricingDir), 'utf8'))
+    .join('\n');
   assert.ok(!/\beval\s*\(/.test(source), '不得调用 eval(');
   assert.ok(!/\bnew\s+Function\s*\(/.test(source), '不得调用 new Function(');
   assert.ok(!/from\s+['"]node:vm['"]/.test(source), '不得引入 node:vm');
@@ -581,7 +588,7 @@ test('北京时间解析与服务器 TZ 无关', () => {
 
   const script = `
     import { previewPricingExpression } from ${JSON.stringify(
-      pathToFileURL(path.join(process.cwd(), 'src/ai-pricing.js')).href
+      pathToFileURL(path.join(process.cwd(), 'src/shared/ai/pricing/index.js')).href
     )};
     const result = previewPricingExpression({
       expression: 'hour == 9 && weekday == 1 ? tier("peak", fixed(0.01)) : fixed(0.02)',

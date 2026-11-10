@@ -6,7 +6,7 @@ import {
   normalizeAiAuthMode,
   normalizeAiBillingUnit,
   normalizeAiModelType,
-} from './ai-protocol.js';
+} from './shared/ai/protocol/index.js';
 import {
   db,
   findResourceById,

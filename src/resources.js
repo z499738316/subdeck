@@ -22,15 +22,16 @@ import {
   normalizeAiAuthMode,
   normalizeAiBillingUnit,
   normalizeAiEndpointType,
-} from './ai-protocol.js';
+} from './shared/ai/protocol/index.js';
 import { findResourceBySlug } from './db.js';
 import { HttpError } from './errors.js';
 import {
   ExpressionError,
   isValidBillingMode,
   validateExpression,
-} from './ai-pricing.js';
-import { normalizeAiBudget } from './ai-budget-config.js';
+} from './shared/ai/pricing/index.js';
+import { normalizeAiBudget } from './shared/ai/budget-config.js';
+import { loadHolidayCalendar } from './infra/holidays.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
   LEGADO_BOOK_SOURCE_KIND,
@@ -66,7 +67,6 @@ import {
   resolveRelativeTvboxUrls,
 } from './tvbox.js';
 import { applyTvboxTemplates } from './tvbox-templates.js';
-
 export const KINDS = [
   'rules',
   'tvbox_json',
@@ -230,7 +230,7 @@ function normalizeAiPricing(rawAi, existingAi, { validate = true, modelType = 'c
     try {
       // 保存校验会跑 2026–2028 固定样例向量；这些样例只用于确认表达式可求值，
       // 不是本次配置实际使用的年份，样例产生的节假日缺失提示不能进入保存响应。
-      validateExpression(expression);
+      validateExpression(expression, loadHolidayCalendar());
     } catch (error) {
       if (error instanceof ExpressionError) {
         addError(error.message, 'ai.pricing.expression', {

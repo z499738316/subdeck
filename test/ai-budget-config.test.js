@@ -14,7 +14,7 @@ import {
   parseAiBudget,
   serializeAiBudget,
   normalizeAiBudget,
-} from '../src/ai-budget-config.js';
+} from '../src/shared/ai/budget-config.js';
 
 /* 北京时间固定 UTC+8，以下时间点都不依赖运行环境 TZ。 */
 

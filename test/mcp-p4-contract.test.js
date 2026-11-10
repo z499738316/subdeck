@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AI_TOOL_REGISTRY } from '../src/ai-tools.js';
+import { AI_TOOL_REGISTRY } from '../src/modules/ai-tools/service.js';
 import { MCP_PROFILE_DEFS } from '../src/mcp-server.js';
-import { TOOL_CATEGORIES } from '../src/tool-registry.js';
+import { TOOL_CATEGORIES } from '../src/shared/tool-registry.js';
 import { generateToken, MCP_TOKEN_PREFIX_LENGTH } from '../src/mcp-tokens.js';
 import { parseMcpPath } from '../src/mcp-gateway.js';
 import { createMcpHandlers } from '../src/modules/mcp/handlers.js';
@@ -201,9 +201,6 @@ test('不改前端/依赖/schema/部署/文档/数据，server.js 净减 ≥600 
     'data',
     '.testdata',
     '.quality',
-    'src/db.js',
-    'src/ai-tools.js',
-    'src/tool-registry.js',
   ];
   const changed = execFileSync('git', ['diff', '--name-only', BASE, '--', ...frozenPaths], {
     cwd: root,

@@ -22,8 +22,8 @@ const {
   normalizeAiEndpointType,
   normalizeAiModelType,
   normalizeAiScene,
-} = await import('../src/ai-protocol.js');
-const { aiEndpointSemantic } = await import('../src/ai-protocol.js');
+} = await import('../src/shared/ai/protocol/index.js');
+const { aiEndpointSemantic } = await import('../src/shared/ai/protocol/index.js');
 const { normalizeAiModelConfig } = await import('../src/resources.js');
 const {
   db,
@@ -38,7 +38,7 @@ const {
   gatewayModelList,
   listAiAggregateModels,
   sendGatewayInfo,
-} = await import('../src/ai-gateway.js');
+} = await import('../src/modules/ai-gateway/service.js');
 const {
   buildVersionPayload,
   recordResourceVersion,

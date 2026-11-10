@@ -1,6 +1,6 @@
 import { findAggregateById, updateAggregate } from '../../aggregates.js';
-import { budgetHasConfig, normalizeAiBudget } from '../../ai-budget-config.js';
-import { getBudgetUsage } from '../../ai-budget.js';
+import { budgetHasConfig, normalizeAiBudget } from '../../shared/ai/budget-config.js';
+import { getBudgetUsage } from '../ai-gateway/service.js';
 import { HttpError } from '../../errors.js';
 
 /*

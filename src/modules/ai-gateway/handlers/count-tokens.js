@@ -1,0 +1,218 @@
+import {
+  buildCountTokensEndpointPath,
+  estimateAnthropicTokens,
+  findAiEndpoint,
+} from '../../../shared/ai/protocol/index.js';
+import { COUNT_TOKENS_TIMEOUT_MS } from '../constants.js';
+import { AiUpstreamError, sendAnthropicError } from '../errors.js';
+import { fetchAiUpstream, readResponseText, resourceKey } from '../http.js';
+import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
+import {
+  validateAnthropicMessagesBody,
+  withDefaultThinkingDisabled,
+} from '../protocol/validate.js';
+import {
+  enabledAiResources,
+  isNormalStrategy,
+  normalCandidates,
+  orderCandidates,
+} from '../routing/candidates.js';
+import { isInjectedThinkingRejection } from '../routing/failover.js';
+import { isCountTokensUnsupported, markCountTokensUnsupported } from '../state.js';
+
+function buildCountTokensBody(body, ai) {
+  // count_tokens 只统计输入内容；去掉生成参数，避免上游按 Messages 接口校验
+  // （2026-10-21 起 Anthropic 对 temperature/top_p/top_k 返回 400）。
+  const upstreamBody = { ...body, model: ai.model };
+  for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k']) {
+    delete upstreamBody[key];
+  }
+  const next = withDefaultThinkingDisabled(upstreamBody, ai, 'anthropic', body, 'anthropic');
+  return { body: next, injected: next !== upstreamBody };
+}
+
+function sendCountTokensResult(res, inputTokens, { estimated = false } = {}) {
+  const headers = {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  };
+  // 回退到本地字符估算时显式标记，便于客户端和日志区分精确计数与估算值。
+  if (estimated) headers['x-subdeck-token-estimate'] = '1';
+  res.writeHead(200, headers);
+  res.end(JSON.stringify({ input_tokens: inputTokens }));
+}
+
+/**
+ * 选出 count_tokens 的候选：只保留配置了 Anthropic 端点的资源。
+ * 常规策略只统计同名模型；无同名 / 全部不可用时仍回退本地估算（不返回 404）。
+ */
+function collectCountTokensCandidates(aggregate, body) {
+  const normal = isNormalStrategy(aggregate);
+  let candidates;
+  try {
+    candidates = normal
+      ? normalCandidates(aggregate, enabledAiResources(aggregate), body.model, Date.now(), {
+          inbound: 'anthropic',
+        })
+      : orderCandidates(aggregate, enabledAiResources(aggregate));
+  } catch {
+    // 聚合暂时没有可用模型时仍返回本地估算；count_tokens 不应阻断客户端。
+    candidates = [];
+  }
+  const failover = aggregate?.config?.failover !== false;
+  const anthropicEndpointOf = (resource) => findAiEndpoint(resource.ai, 'anthropic');
+  if (normal) {
+    // failover=false 取第一个能服务 count_tokens（Anthropic 端点）的同名资源。
+    const capable = candidates.filter((resource) => anthropicEndpointOf(resource));
+    return failover ? capable : capable.slice(0, 1);
+  }
+  if (failover) return candidates.filter((resource) => anthropicEndpointOf(resource));
+  return candidates[0] && anthropicEndpointOf(candidates[0]) ? [candidates[0]] : [];
+}
+
+/** 发起 count_tokens 上游请求；被 thinking.disabled 拒绝时去字段重试一次。 */
+async function fetchCountTokens({ ai, apiKey, countBody, clientHeaders, signal, endpoint }) {
+  const fetchCount = (requestBody) =>
+    fetchAiUpstream({
+      ai,
+      apiKey,
+      body: requestBody,
+      stream: false,
+      clientHeaders,
+      signal,
+      timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
+      endpointPath: buildCountTokensEndpointPath(endpoint),
+      // count_tokens 始终携带请求体，方法固定 POST，不跟随端点配置的 GET。
+      method: 'POST',
+      wire: 'anthropic',
+    });
+  try {
+    return await fetchCount(countBody.body);
+  } catch (err) {
+    if (!countBody.injected || !isInjectedThinkingRejection(err)) throw err;
+    const retryBody = { ...countBody.body };
+    delete retryBody.thinking;
+    return fetchCount(retryBody);
+  }
+}
+
+/** 读取并校验上游 input_tokens；无效响应记入负缓存并返回 null。 */
+async function readCountTokensResponse(response, metrics, resourceId) {
+  const text = await readResponseText(response, undefined, {
+    timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
+  });
+  metrics.markFirstByte();
+  captureUpstreamRequestId(response, metrics);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    markCountTokensUnsupported(resourceId);
+    return null;
+  }
+  const inputTokens = data?.input_tokens;
+  if (typeof inputTokens !== 'number' || !Number.isInteger(inputTokens) || inputTokens < 0) {
+    markCountTokensUnsupported(resourceId);
+    return null;
+  }
+  return inputTokens;
+}
+
+/** 上游 NotFound/MethodNotAllowed/未实现/超时：短时间记住不支持，避免反复等待失败。 */
+function countTokensUnsupportedByError(err) {
+  const upstreamStatus = err instanceof AiUpstreamError ? err.upstreamStatus : 0;
+  return (
+    upstreamStatus === 404 ||
+    upstreamStatus === 405 ||
+    upstreamStatus === 501 ||
+    (err instanceof AiUpstreamError && err.status === 504)
+  );
+}
+
+function finishCountTokens({ res, resource, ai, inputTokens, metrics, onUpstream, onUsage }) {
+  if (typeof onUpstream === 'function') {
+    try {
+      onUpstream({ resource, model: ai.model, protocol: 'anthropic' });
+    } catch {
+      /* 访问日志失败不能影响网关响应 */
+    }
+  }
+  metrics.inputTokens = inputTokens;
+  reportUsage(onUsage, metrics, { model: ai.model });
+  sendCountTokensResult(res, inputTokens);
+}
+
+/** 尝试一个上游；返回 true 表示已写出响应，false 表示换下一个候选。 */
+async function tryCountTokensResource(resource, context) {
+  const { res, body, clientHeaders, signal, metrics, onUpstream, onUsage } = context;
+  let apiKey;
+  try {
+    apiKey = resourceKey(resource);
+  } catch {
+    return false;
+  }
+  const ai = resource.ai;
+  const endpoint = findAiEndpoint(ai, 'anthropic');
+  const countBody = buildCountTokensBody(body, ai);
+  try {
+    const response = await fetchCountTokens({
+      ai,
+      apiKey,
+      countBody,
+      clientHeaders,
+      signal,
+      endpoint,
+    });
+    const inputTokens = await readCountTokensResponse(response, metrics, resource.id);
+    if (inputTokens === null) return false;
+    finishCountTokens({ res, resource, ai, inputTokens, metrics, onUpstream, onUsage });
+    return true;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (countTokensUnsupportedByError(err)) markCountTokensUnsupported(resource.id);
+    // 单个上游失败不影响其他候选，全部失败时回退本地估算。
+    return false;
+  }
+}
+
+/**
+ * 处理 POST /cc/<slug>/v1/messages/count_tokens。
+ * Anthropic 上游优先转发官方 count_tokens 接口；不支持或失败时回退本地估算，
+ * 并短暂记住不支持的上游，避免 Claude Code 每次计数都先等一次失败。
+ */
+export async function handleCountTokensRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders = {},
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  const validationError = validateAnthropicMessagesBody(body, { requireMaxTokens: false });
+  if (validationError) {
+    sendAnthropicError(res, 400, validationError);
+    return;
+  }
+  const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
+  for (const resource of collectCountTokensCandidates(aggregate, body)) {
+    if (signal?.aborted) return;
+    if (isCountTokensUnsupported(resource.id)) continue;
+    const done = await tryCountTokensResource(resource, {
+      res,
+      body,
+      clientHeaders,
+      signal,
+      metrics,
+      onUpstream,
+      onUsage,
+    });
+    if (done) return;
+  }
+
+  // 无可用上游或全部失败：回退本地估算。估算值不写 input_tokens 列
+  // （避免虚增 token 总量），只标 no_usage_from_upstream=true。
+  metrics.noUsageFromUpstream = true;
+  reportUsage(onUsage, metrics, { model: '' });
+  sendCountTokensResult(res, estimateAnthropicTokens(body), { estimated: true });
+}

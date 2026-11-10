@@ -1196,7 +1196,7 @@ test('未知计费方式读取按 usage 并标记 modeUnknown', () => {
 });
 
 test('公开模型列表与网关信息不包含计费字段', async () => {
-  const { listAiAggregateModels, gatewayModelList } = await import('../src/ai-gateway.js');
+  const { listAiAggregateModels, gatewayModelList } = await import('../src/modules/ai-gateway/service.js');
   const resource = createAiResource('pricing-public', '公开安全模型', {
     enabled: true,
     inputPrice: '9',

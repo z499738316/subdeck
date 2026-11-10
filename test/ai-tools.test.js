@@ -11,8 +11,8 @@ const {
   AI_TOOL_SPECS,
   createAiToolContext,
   executeAiTool,
-} = await import('../src/ai-tools.js');
-const { runAiChat } = await import('../src/ai.js');
+} = await import('../src/modules/ai-tools/service.js');
+const { runAiChat } = await import('../src/modules/ai-assistant/service.js');
 const { db, findResourceById, insertResource } = await import('../src/db.js');
 const { normalizeResourceInput, uniqueSlug } = await import('../src/resources.js');
 const { updateSettings } = await import('../src/settings.js');

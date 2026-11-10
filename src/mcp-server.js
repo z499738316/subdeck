@@ -8,8 +8,8 @@ import fs from 'node:fs';
 
 import { db, getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
-import { AI_TOOL_REGISTRY } from './ai-tools.js';
-import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from './tool-registry.js';
+import { AI_TOOL_REGISTRY } from './modules/ai-tools/service.js';
+import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from './shared/tool-registry.js';
 
 const packageInfo = JSON.parse(
   fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')

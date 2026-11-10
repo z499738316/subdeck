@@ -1,0 +1,220 @@
+import {
+  MAX_BILLING_COST,
+  billableInputTokens,
+  evaluateRequestExpression,
+  parseExpression,
+  perRequestModeCost,
+  perUnitModeCost,
+  usageModeCost,
+} from '../../../shared/ai/pricing/index.js';
+import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
+import { loadHolidayCalendar } from '../../../infra/holidays.js';
+import { finiteNonNegative } from './budget.js';
+
+/**
+ * 归一非对话单位用量。网关传 snake_case（detail 原样），
+ * 其他调用方可能传 camelCase；tokens 允许缺省。
+ */
+export function unitUsageOf(usage = {}) {
+  const source =
+    usage.units && typeof usage.units === 'object' && !Array.isArray(usage.units)
+      ? usage.units
+      : {};
+  return {
+    tokens: finiteNonNegative(source.tokens),
+    characters: finiteNonNegative(source.characters),
+    audio_seconds: finiteNonNegative(
+      source.audio_seconds === undefined ? source.audioSeconds : source.audio_seconds,
+    ),
+    images: finiteNonNegative(source.images),
+    video_seconds: finiteNonNegative(
+      source.video_seconds === undefined ? source.videoSeconds : source.video_seconds,
+    ),
+    requests: finiteNonNegative(source.requests),
+  };
+}
+
+function unitQuantityOf(unit, units, billableInput, output) {
+  if (unit === 'requests') return units.requests > 0 ? units.requests : 1;
+  if (unit === 'tokens') {
+    return units.tokens > 0 ? units.tokens : billableInput + output;
+  }
+  return units[unit] || 0;
+}
+
+function perRequestEstimate(pricing) {
+  return {
+    cost: perRequestModeCost(pricing, 1),
+    billable: true,
+    costUnknown: false,
+  };
+}
+
+function perUnitEstimate({ pricing, resource, units, billableInput, output, estimated }) {
+  const unit = pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
+  if (!Object.hasOwn(AI_BILLING_UNIT_INFO, unit)) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  const quantity = unitQuantityOf(unit, units, billableInput, output);
+  // requests 是兜底单位，即使上游没有返回用量也至少按 1 次可算。
+  if (unit !== 'requests' && !(quantity > 0)) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  const cost = perUnitModeCost(pricing, quantity);
+  if (cost == null) {
+    // 非 finite/超上限的用量或费用：按未知处理，绝不能写坏预算。
+    return {
+      cost: null,
+      billable: true,
+      costUnknown: true,
+      estimated,
+      unit,
+      unitsQuantity: quantity,
+    };
+  }
+  return {
+    cost,
+    billable: true,
+    costUnknown: false,
+    estimated,
+    unit,
+    unitsQuantity: quantity,
+  };
+}
+
+function expressionEstimate({
+  pricing,
+  usage,
+  units,
+  createdAt,
+  protocol,
+  path,
+  forcedUnknown,
+  estimated,
+}) {
+  if (!pricing.expression) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  if (forcedUnknown) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  const ast = parseExpression(pricing.expression);
+  const result = evaluateRequestExpression(
+    ast,
+    {
+      input: Math.max(0, Number(usage.inputTokens) || 0),
+      output: Math.max(0, Number(usage.outputTokens) || 0),
+      cacheRead: Math.max(0, Number(usage.cacheReadTokens) || 0),
+      cacheWrite: Math.max(0, Number(usage.cacheWriteTokens) || 0),
+      protocol,
+      path,
+      units: {
+        ...units,
+        audioSeconds: units.audio_seconds,
+        videoSeconds: units.video_seconds,
+      },
+      requests: units.requests,
+    },
+    createdAt,
+    loadHolidayCalendar(),
+  );
+  if (!result.ok) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  const cost = Number(result.cost);
+  if (!Number.isFinite(cost) || cost < 0 || cost > MAX_BILLING_COST) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  return {
+    cost: Math.round(cost * 1_000_000) / 1_000_000,
+    billable: true,
+    costUnknown: false,
+    estimated,
+  };
+}
+
+function usageEstimate({
+  pricing,
+  billableInput,
+  output,
+  cacheRead,
+  cacheWrite,
+  forcedUnknown,
+  estimated,
+}) {
+  // 按量模式：缺少 token 用量时不能把费用当成 0。
+  if (forcedUnknown && billableInput + output + cacheRead + cacheWrite === 0) {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+  return {
+    cost: usageModeCost(pricing, {
+      billableInputTokens: billableInput,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+      billableRequests: 1,
+    }),
+    billable: true,
+    costUnknown: false,
+    estimated,
+  };
+}
+
+/**
+ * 估算单次请求费用。返回 { cost, billable, costUnknown }：
+ * - 未配置计费 => cost=null、billable=false、costUnknown=true；
+ * - 表达式求值失败 / 缺少必要用量 => cost=null、billable=true、costUnknown=true；
+ * - 其他模式 => 数字费用。
+ */
+export function estimateRequestCost({ resource, usage = {}, createdAt, protocol, path } = {}) {
+  const pricing = resource?.ai?.pricing;
+  if (!pricing || !pricing.configured) {
+    return { cost: null, billable: false, costUnknown: true };
+  }
+  const input = Math.max(0, Number(usage.inputTokens) || 0);
+  const output = Math.max(0, Number(usage.outputTokens) || 0);
+  const cacheRead = Math.max(0, Number(usage.cacheReadTokens) || 0);
+  const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens) || 0);
+  const billableInput = billableInputTokens({ input, cacheRead, protocol, path });
+  const units = unitUsageOf(usage);
+  const estimated = Boolean(usage.estimated);
+  const forcedUnknown = Boolean(usage.costUnknown);
+  try {
+    if (pricing.mode === 'per_request') {
+      return perRequestEstimate(pricing);
+    }
+    if (pricing.mode === 'per_unit') {
+      return perUnitEstimate({
+        pricing,
+        resource,
+        units,
+        billableInput,
+        output,
+        estimated,
+      });
+    }
+    if (pricing.mode === 'expression') {
+      return expressionEstimate({
+        pricing,
+        usage,
+        units,
+        createdAt,
+        protocol,
+        path,
+        forcedUnknown,
+        estimated,
+      });
+    }
+    return usageEstimate({
+      pricing,
+      billableInput,
+      output,
+      cacheRead,
+      cacheWrite,
+      forcedUnknown,
+      estimated,
+    });
+  } catch {
+    return { cost: null, billable: true, costUnknown: true };
+  }
+}

@@ -1,0 +1,328 @@
+import {
+  aggregatePublicPath,
+  aggregateSubscriptionNames,
+  findAggregateById,
+  findAggregateBySlug,
+  listAggregates,
+  normalizeAiStrategy,
+} from '../../../aggregates.js';
+import { testAiUpstream } from '../../ai-gateway/service.js';
+import { findResourceById } from '../../../db.js';
+import { normalizeRuleType } from '../../../legado-rules.js';
+import { RULE_TYPE_INFO, RULE_TYPE_PROXY } from '../../../resources.js';
+import { MAX_LISTED_AGGREGATES, MAX_RESOURCE_REFS } from '../constants.js';
+import { resolveTargetResource, safeHost } from './shared.js';
+import { clipText } from './text.js';
+
+function aggregateSummary(aggregate) {
+  const config = aggregate.config || {};
+  const item = {
+    id: aggregate.id,
+    name: aggregate.name,
+    slug: aggregate.slug,
+    kind: aggregate.kind,
+    enabled: aggregate.enabled,
+    revision: aggregate.revision,
+    publicPath: aggregatePublicPath(aggregate),
+    updatedAt: aggregate.updatedAt || '',
+  };
+  if (aggregate.kind === 'substore') {
+    item.subscriptions = aggregateSubscriptionNames(aggregate);
+    item.subscriptionCount = item.subscriptions.length;
+  } else if (aggregate.kind === 'rules') {
+    const ruleType = normalizeRuleType(config.ruleType);
+    item.ruleType = ruleType;
+    item.ruleTypeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
+    item.ruleCount = aggregate.ruleIds.length;
+    if (ruleType === RULE_TYPE_PROXY) {
+      item.behavior = config.behavior || 'classical';
+      item.format = config.format || 'text';
+    }
+  } else if (aggregate.kind === 'tvbox') {
+    item.sourceCount = Array.isArray(config.sources) ? config.sources.length : 0;
+    item.enabledSourceCount = Array.isArray(config.sources)
+      ? config.sources.filter((source) => source && source.enabled !== false).length
+      : 0;
+    item.customResourceCount = Array.isArray(config.customResourceIds)
+      ? config.customResourceIds.length
+      : 0;
+  } else if (aggregate.kind === 'book_source') {
+    item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
+  } else if (aggregate.kind === 'ai') {
+    item.modelCount = Array.isArray(config.modelIds) ? config.modelIds.length : 0;
+    item.strategy = normalizeAiStrategy(config.strategy);
+    item.failover = config.failover !== false;
+  }
+  return item;
+}
+
+export function toolListAggregates() {
+  const aggregates = listAggregates();
+  const items = aggregates.slice(0, MAX_LISTED_AGGREGATES).map(aggregateSummary);
+  return {
+    ok: true,
+    total: aggregates.length,
+    aggregates: items,
+    truncated: aggregates.length > items.length,
+    notice: '聚合摘要不包含访问密钥、缓存内容和第三方来源 URL。需要结构时使用 get_aggregate。',
+  };
+}
+
+function resolvedResourceRefs(ids, expectedKind) {
+  const list = Array.isArray(ids) ? ids : [];
+  return list.slice(0, MAX_RESOURCE_REFS).map((raw) => {
+    const id = Number(raw);
+    const resource = findResourceById(id);
+    if (!resource) return { id, missing: true };
+    return {
+      id: resource.id,
+      name: resource.name,
+      slug: resource.slug,
+      kind: resource.kind,
+      enabled: resource.enabled,
+      wrongKind: resource.kind !== expectedKind,
+    };
+  });
+}
+
+function appendSubstore(result, aggregate) {
+  result.subscriptions = aggregateSubscriptionNames(aggregate);
+  result.options = {
+    mixedPort: aggregate.options?.mixedPort ?? 7890,
+    allowLan: Boolean(aggregate.options?.allowLan),
+    ipv6: Boolean(aggregate.options?.ipv6),
+    dns: aggregate.options?.dns || 'fake-ip',
+  };
+}
+
+function appendRules(result, aggregate, config, warnings) {
+  const ruleType = normalizeRuleType(config.ruleType);
+  const typeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
+  const behavior = config.behavior || 'classical';
+  const ruleIds = Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [];
+  result.config =
+    ruleType === RULE_TYPE_PROXY
+      ? { ruleType, behavior, format: config.format || 'text' }
+      : { ruleType };
+  result.rulesTruncated = ruleIds.length > MAX_RESOURCE_REFS;
+  if (result.rulesTruncated) {
+    warnings.push(`规则成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+  }
+  result.rules = resolvedResourceRefs(ruleIds, 'rules').map((ref) => {
+    if (ref.missing) {
+      warnings.push(`规则资源 #${ref.id} 不存在`);
+      return ref;
+    }
+    const resource = findResourceById(ref.id);
+    if (ref.wrongKind) {
+      warnings.push(`「${ref.name}」不是规则资源`);
+    } else if (resource && resource.ruleType !== ruleType) {
+      warnings.push(`「${ref.name}」不是${typeLabel}资源`);
+    } else if (!ref.enabled) {
+      warnings.push(`「${ref.name}」已停用，不参与聚合`);
+    } else if (ruleType === RULE_TYPE_PROXY && resource?.behavior !== behavior) {
+      warnings.push(`「${ref.name}」的 behavior 与聚合 ${behavior} 不一致，生成时会跳过`);
+    }
+    return ref;
+  });
+}
+
+function appendTvboxOptions(result, aggregate, config) {
+  result.options = {
+    cacheTtl: config.options?.cacheTtl ?? 300,
+    dedupe: config.options?.dedupe || 'smart',
+    tagNames: Boolean(config.options?.tagNames),
+  };
+  result.custom = config.custom
+    ? {
+        sites: Array.isArray(config.custom.sites) ? config.custom.sites.length : 0,
+        lives: Array.isArray(config.custom.lives) ? config.custom.lives.length : 0,
+        parses: Array.isArray(config.custom.parses) ? config.custom.parses.length : 0,
+      }
+    : null;
+  result.cache = {
+    cachedAt: aggregate.cachedAt || '',
+    cachedBytes: aggregate.cachedContent
+      ? Buffer.byteLength(String(aggregate.cachedContent), 'utf8')
+      : 0,
+  };
+}
+
+function appendTvbox(result, aggregate, config, warnings) {
+  const sources = Array.isArray(config.sources) ? config.sources : [];
+  const customIds = Array.isArray(config.customResourceIds) ? config.customResourceIds : [];
+  result.sourcesTruncated = sources.length > 50;
+  result.customResourcesTruncated = customIds.length > MAX_RESOURCE_REFS;
+  if (result.sourcesTruncated) {
+    warnings.push('第三方来源超过 50 个，只展示前 50 个');
+  }
+  if (result.customResourcesTruncated) {
+    warnings.push(`自定义 TVBox 源超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+  }
+  result.sources = sources.slice(0, 50).map((source) => ({
+    name: String(source?.name || ''),
+    host: safeHost(source?.url),
+    enabled: source?.enabled !== false,
+    headerCount:
+      source && source.headers && typeof source.headers === 'object'
+        ? Object.keys(source.headers).length
+        : 0,
+  }));
+  result.customResources = resolvedResourceRefs(config.customResourceIds, 'tvbox_json').map(
+    (ref) => {
+      if (ref.missing) {
+        warnings.push(`TVBox 源 #${ref.id} 不存在`);
+      } else if (ref.wrongKind) {
+        warnings.push(`「${ref.name}」不是 TVBox 源`);
+      } else if (!ref.enabled) {
+        warnings.push(`TVBox 源「${ref.name}」已停用，不参与聚合`);
+      }
+      return ref;
+    },
+  );
+  appendTvboxOptions(result, aggregate, config);
+  warnings.push('第三方来源 URL 已脱敏，仅保留 host；不要在回答中猜测完整地址。');
+}
+
+function appendBookSource(result, config, warnings) {
+  const resourceIds = Array.isArray(config.resourceIds) ? config.resourceIds : [];
+  result.resourcesTruncated = resourceIds.length > MAX_RESOURCE_REFS;
+  if (result.resourcesTruncated) {
+    warnings.push(`书源资源成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+  }
+  result.resources = resolvedResourceRefs(resourceIds, 'legado_book_source').map((ref) => {
+    if (ref.missing) {
+      warnings.push(`书源资源 #${ref.id} 不存在`);
+    } else if (ref.wrongKind) {
+      warnings.push(`「${ref.name}」不是书源合集`);
+    } else if (!ref.enabled) {
+      warnings.push(`书源资源「${ref.name}」已停用，不参与聚合`);
+    }
+    return ref;
+  });
+  warnings.push('生成时会按 bookSourceUrl 去重，先出现的书源优先。');
+}
+
+function appendAi(result, config, warnings) {
+  const modelIds = Array.isArray(config.modelIds) ? config.modelIds : [];
+  result.modelsTruncated = modelIds.length > MAX_RESOURCE_REFS;
+  if (result.modelsTruncated) {
+    warnings.push(`AI 模型成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+  }
+  result.models = resolvedResourceRefs(config.modelIds, 'ai_model').map((ref) => {
+    if (ref.missing) {
+      warnings.push(`AI 模型 #${ref.id} 不存在`);
+      return ref;
+    }
+    if (ref.wrongKind) {
+      warnings.push(`「${ref.name}」不是 AI 模型资源`);
+      return ref;
+    }
+    const resource = findResourceById(ref.id);
+    if (!resource.enabled) warnings.push(`AI 模型「${ref.name}」已停用，不参与网关`);
+    if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
+      warnings.push(`AI 模型「${ref.name}」没有配置 API Key，请求时会跳过`);
+    }
+    return {
+      ...ref,
+      protocol: resource.ai?.protocol || 'anthropic',
+      model: resource.ai?.model || '',
+      endpoints: (resource.ai?.endpoints || []).map((endpoint) => endpoint.type),
+      weight: config.modelWeights?.[String(ref.id)] ?? 10,
+      hasKey: Boolean(resource.ai?.hasKey),
+      ready: resource.ai?.auth === 'none' || Boolean(resource.ai?.hasKey),
+    };
+  });
+  result.strategy = normalizeAiStrategy(config.strategy);
+  result.failover = config.failover !== false;
+}
+
+function resolveAggregate(args) {
+  let aggregate = null;
+  const id = args.aggregate_id ?? args.aggregateId;
+  if (id !== undefined && id !== null && id !== '') {
+    aggregate = findAggregateById(id);
+  } else {
+    const slug = String(args.slug ?? '').trim();
+    if (slug) aggregate = findAggregateBySlug(slug);
+  }
+  return aggregate;
+}
+
+export function toolGetAggregate(args) {
+  const aggregate = resolveAggregate(args);
+  if (!aggregate || aggregate.hidden) {
+    return { ok: false, error: '聚合配置不存在，请先调用 list_aggregates 确认 id' };
+  }
+
+  const config = aggregate.config || {};
+  const warnings = [];
+  const result = {
+    ok: true,
+    id: aggregate.id,
+    name: aggregate.name,
+    slug: aggregate.slug,
+    kind: aggregate.kind,
+    enabled: aggregate.enabled,
+    revision: aggregate.revision,
+    publicPath: aggregatePublicPath(aggregate),
+    updatedAt: aggregate.updatedAt || '',
+    warnings,
+  };
+
+  if (aggregate.kind === 'substore') {
+    appendSubstore(result, aggregate);
+  } else if (aggregate.kind === 'rules') {
+    appendRules(result, aggregate, config, warnings);
+  } else if (aggregate.kind === 'tvbox') {
+    appendTvbox(result, aggregate, config, warnings);
+  } else if (aggregate.kind === 'book_source') {
+    appendBookSource(result, config, warnings);
+  } else if (aggregate.kind === 'ai') {
+    appendAi(result, config, warnings);
+  }
+
+  return result;
+}
+
+export async function toolTestAiModel(args) {
+  const target = resolveTargetResource(args, null);
+  if (!target) {
+    return {
+      ok: false,
+      error: '找不到 AI 模型资源，请先调用 list_resources 或 get_aggregate 确认 id',
+    };
+  }
+  if (target.kind !== 'ai_model') {
+    return { ok: false, error: `资源「${target.name}」不是 AI 模型资源（${target.kind}）` };
+  }
+  const summary = {
+    id: target.id,
+    name: target.name,
+    slug: target.slug,
+    protocol: target.ai?.protocol || 'anthropic',
+    model: target.ai?.model || '',
+    endpoints: (target.ai?.endpoints || []).map((endpoint) => endpoint.type),
+    baseUrlHost: safeHost(target.ai?.baseUrl),
+    auth: target.ai?.auth || '',
+    hasKey: Boolean(target.ai?.hasKey),
+    allowPrivate: Boolean(target.ai?.allowPrivate),
+  };
+  try {
+    const result = await testAiUpstream({ resource: target, ai: target.ai });
+    return {
+      ok: true,
+      ...summary,
+      message: '上游测试通过',
+      latencyMs: result.latencyMs,
+      status: result.status,
+      results: result.results,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      ...summary,
+      error: clipText(err.message || '上游测试失败', 500),
+    };
+  }
+}

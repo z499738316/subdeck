@@ -20,13 +20,13 @@ const {
   recordAiUsage,
   tokenBudgetAppliesToAggregate,
   tokenBudgetAppliesToModel,
-} = await import('../src/ai-budget.js');
-const { normalizeAiBudget } = await import('../src/ai-budget-config.js');
+} = await import('../src/modules/ai-gateway/usage/index.js');
+const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
 const {
   buildRequestVariables,
   perUnitModeCost,
   previewPricingExpression,
-} = await import('../src/ai-pricing.js');
+} = await import('../src/shared/ai/pricing/index.js');
 const { normalizeAiModelConfig } = await import('../src/resources.js');
 const {
   buildVersionPayload,

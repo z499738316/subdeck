@@ -1,0 +1,351 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * P5 模块结构契约：旧单体文件已删除、外部只经 service.js 进入各模块、
+ * shared 保持纯函数、全仓 import 图无新增环、无兼容转发层、新 AI 文件规模达标、
+ * 工具注册表与 P5 之前同名同序。只做静态检查与两次隔离导入，不访问网络。
+ */
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const srcDir = path.join(root, 'src');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p5-structure-'));
+process.env.DATA_DIR = dataDir;
+
+const OLD_FILES = [
+  'src/ai-gateway.js',
+  'src/ai-tools.js',
+  'src/ai-protocol.js',
+  'src/ai-pricing.js',
+  'src/ai-budget.js',
+  'src/ai-budget-config.js',
+  'src/ai-holidays.js',
+  'src/ai-upstream-keys.js',
+  'src/ai-gateway-alerts.js',
+  'src/ai.js',
+  'src/tool-registry.js',
+];
+
+// 基线 39f523c 已存在、P5 未触碰的循环；除此之外全仓必须为 0 环。
+const BASELINE_CYCLES = [['src/tvbox-templates.js', 'src/tvbox.js']];
+
+// P5 新 AI 文件的规模上限（AC-P5-12：新 AI 文件 ≤600 行）。
+const AI_DIRS = [
+  'src/modules/ai-gateway',
+  'src/modules/ai-tools',
+  'src/modules/ai-assistant',
+  'src/modules/ai-admin',
+  'src/shared/ai',
+];
+const AI_EXTRA_FILES = [
+  'src/infra/holiday-calendar.js',
+  'src/infra/holiday-describe.js',
+  'src/infra/holidays.js',
+  'src/shared/tool-registry.js',
+];
+const AI_FILE_LINE_LIMIT = 600;
+
+function listSourceFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listSourceFiles(full));
+    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+
+function relative(file) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
+/** 去掉注释但保留字符串内容，避免把注释或字符串里的片段误判成 import。 */
+function stripComments(source) {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', i + 2);
+      i = end < 0 ? source.length : end;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      let j = i + 1;
+      while (j < source.length) {
+        if (source[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (source[j] === ch) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += source.slice(i, j);
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/** 静态 import / export-from / 副作用 import / 动态 import；不做跨行拼接。 */
+const IMPORT_PATTERN = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g;
+
+function importSpecifiers(source) {
+  const found = [];
+  for (const match of stripComments(source).matchAll(IMPORT_PATTERN)) found.push(match[1]);
+  return found;
+}
+
+function resolveImport(fromFile, specifier) {
+  if (!specifier.startsWith('.')) return null;
+  const base = path.resolve(path.dirname(fromFile), specifier);
+  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+function buildImportGraph() {
+  const files = [path.join(root, 'server.js'), ...listSourceFiles(srcDir)];
+  const byPath = new Map();
+  for (const file of files) {
+    const targets = [];
+    for (const specifier of importSpecifiers(fs.readFileSync(file, 'utf8'))) {
+      const target = resolveImport(file, specifier);
+      if (target) targets.push(target);
+    }
+    byPath.set(file, targets);
+  }
+  return { files, byPath };
+}
+
+/** 枚举全部简单环；每个环以最小（字典序）节点为起点只记录一次。 */
+function findElementaryCycles(files, byPath) {
+  const cycles = [];
+  const seen = new Set();
+  const visit = (start, node, stackSet, stack) => {
+    for (const next of byPath.get(node) || []) {
+      if (next === start) {
+        const cycle = [...stack, next].map(relative);
+        const key = [...cycle].sort().join('|');
+        if (!seen.has(key)) {
+          seen.add(key);
+          cycles.push(cycle);
+        }
+        continue;
+      }
+      if (stackSet.has(next) || next < start) continue;
+      stackSet.add(next);
+      stack.push(next);
+      visit(start, next, stackSet, stack);
+      stack.pop();
+      stackSet.delete(next);
+    }
+  };
+  for (const file of files) visit(file, file, new Set([file]), [file]);
+  return cycles;
+}
+
+function cycleKey(cycle) {
+  return [...new Set(cycle)].sort().join('|');
+}
+
+function isPureForwarder(source) {
+  const body = stripComments(source).replace(/\s+/g, ' ').trim();
+  if (!body) return false;
+  const statement = /^export\s+(?:\*|\{[^}]*\})\s+from\s+['"][^'"]+['"];?$/;
+  return body
+    .split(/;\s*/)
+    .filter(Boolean)
+    .every((item) => statement.test(`${item.trim()};`));
+}
+
+function forwardTargets(source) {
+  return importSpecifiers(source);
+}
+
+test.after(() => {
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('P5 结构：旧单体文件已删除，源码与入口不再引用旧路径', () => {
+  for (const rel of OLD_FILES) {
+    assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} 应已删除`);
+  }
+  const { files } = buildImportGraph();
+  const oldSet = new Set(OLD_FILES);
+  const violations = [];
+  for (const file of files) {
+    for (const specifier of importSpecifiers(fs.readFileSync(file, 'utf8'))) {
+      const target = resolveImport(file, specifier);
+      if (target && oldSet.has(relative(target)))
+        violations.push(`${relative(file)} -> ${specifier}`);
+    }
+  }
+  assert.deepEqual(violations, [], '仍存在旧模块引用');
+});
+
+test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js）', () => {
+  const { files, byPath } = buildImportGraph();
+  const violations = [];
+  for (const file of files) {
+    const from = relative(file);
+    const sourceModule = from.match(/^src\/modules\/([^/]+)\//)?.[1] || '';
+    for (const target of byPath.get(file) || []) {
+      const to = relative(target);
+      const targetModule = to.match(/^src\/modules\/([^/]+)\//)?.[1] || '';
+      if (sourceModule && targetModule && targetModule !== sourceModule) {
+        if (!to.endsWith('/service.js')) {
+          violations.push(`${from} -> ${to}（跨模块只允许对方 service.js）`);
+        }
+      }
+      if (!from.startsWith('src/modules/ai-gateway/') && to.startsWith('src/modules/ai-gateway/')) {
+        if (!to.endsWith('/ai-gateway/service.js')) {
+          violations.push(`${from} -> ${to}（AI 网关外部只允许 service.js）`);
+        }
+      }
+      if (from.startsWith('src/shared/') && toStartsOutsideShared(to)) {
+        violations.push(`${from} -> ${to}（shared 反向依赖）`);
+      }
+      if (from.startsWith('src/infra/') && (/^src\/modules\//.test(to) || to === 'server.js')) {
+        violations.push(`${from} -> ${to}（infra 反向依赖）`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], '模块边界被打破');
+});
+
+function toStartsOutsideShared(target) {
+  const to = relative(target);
+  return (
+    to.startsWith('src/modules/') ||
+    to.startsWith('src/infra/') ||
+    (to.startsWith('src/') && !to.startsWith('src/shared/'))
+  );
+}
+
+test('P5 结构：全仓 import 图无新增环（仅允许基线既有 tvbox 环）', () => {
+  const { files, byPath } = buildImportGraph();
+  const cycles = findElementaryCycles(files, byPath);
+  const allowed = new Set(BASELINE_CYCLES.map(cycleKey));
+  const unexpected = cycles.filter((cycle) => !allowed.has(cycleKey(cycle)));
+  assert.deepEqual(
+    unexpected.map((cycle) => cycle.join(' -> ')),
+    [],
+    'P5 新增循环依赖，必须消除（modules → infra → shared 不得反向）',
+  );
+});
+
+test('P5 结构：不存在兼容转发层（纯 re-export 指向自身目录之外）', () => {
+  const { files } = buildImportGraph();
+  const violations = [];
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    if (!isPureForwarder(source)) continue;
+    const ownDir = path.dirname(file);
+    const external = forwardTargets(source)
+      .map((specifier) => resolveImport(file, specifier))
+      .filter((target) => target && !target.startsWith(`${ownDir}${path.sep}`));
+    if (external.length > 0) {
+      violations.push(`${relative(file)} -> ${external.map(relative).join(', ')}`);
+    }
+  }
+  assert.deepEqual(violations, [], '存在只做转发的兼容层，应删除并把实现收敛到唯一路径');
+});
+
+test('P5 结构：新 AI 文件均不超过 600 行', () => {
+  const files = [
+    ...AI_DIRS.flatMap((dir) => listSourceFiles(path.join(root, dir))),
+    ...AI_EXTRA_FILES.map((rel) => path.join(root, rel)),
+  ];
+  assert.ok(files.length > 100, '新 AI 文件清单不完整');
+  const tooLarge = [];
+  for (const file of files) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n').length;
+    if (lines > AI_FILE_LINE_LIMIT) tooLarge.push(`${relative(file)}: ${lines} 行`);
+  }
+  assert.deepEqual(tooLarge, [], `新 AI 文件不得超过 ${AI_FILE_LINE_LIMIT} 行`);
+});
+
+test('P5 结构：service.js 导出既有契约符号且无运行时依赖', async () => {
+  const service = await import('../src/modules/ai-gateway/service.js');
+  const required = [
+    'AI_CORS_HEADERS',
+    'AiUpstreamError',
+    'handleMessagesRequest',
+    'handleChatCompletionsRequest',
+    'handleEmbeddingsRequest',
+    'handleAudioSpeechRequest',
+    'handleAudioTranscriptionRequest',
+    'handleImageGenerationRequest',
+    'handleVideoCreateRequest',
+    'createAiGatewayHandler',
+    'testAiUpstream',
+    'estimateRequestCost',
+    'recordAiUsage',
+    'checkBudgetScope',
+    'createUpstreamKey',
+    'recordAiGatewayFailure',
+    'sanitizeOpenAiErrorChunk',
+    'requestWithFailover',
+    'requestNonChatWithFailover',
+    'listAiAggregateModels',
+  ];
+  for (const name of required) assert.notEqual(service[name], undefined, name);
+  assert.ok(Object.keys(service).length >= 150, 'service 导出数量应覆盖旧模块');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies, undefined, '不得新增运行时依赖');
+});
+
+test('P5 结构：AI 工具注册表 26 项、顺序与提案工具暴露属性保持', async () => {
+  const tools = await import('../src/modules/ai-tools/service.js');
+  const names = tools.AI_TOOL_SPECS.map((item) => item.function.name);
+  assert.equal(names.length, 26);
+  assert.equal(new Set(names).size, 26);
+  assert.deepEqual(names.slice(0, 8), [
+    'fetch_url',
+    'inspect_site',
+    'probe_tvbox_api',
+    'list_tvbox_resources',
+    'get_tvbox_resource',
+    'validate_tvbox_config',
+    'propose_create_resource',
+    'propose_update_resource',
+  ]);
+  const proposal = tools.AI_TOOL_REGISTRY.filter((tool) => tool.name.startsWith('propose_'));
+  assert.equal(proposal.length, 4);
+  for (const tool of proposal) {
+    assert.equal(tool.mcpExposed, false, '提案工具不得暴露给 MCP');
+    assert.equal(tool.defaultEnabled, false, '提案工具默认不得启用');
+  }
+  for (const spec of tools.AI_TOOL_SPECS) {
+    assert.equal(spec.type, 'function');
+    assert.equal(typeof spec.function.name, 'string');
+    assert.equal(spec.function.parameters.type, 'object');
+  }
+});
+
+test('P5 结构：AI 助手保留 legacy 回退入口', async () => {
+  const assistant = await import('../src/modules/ai-assistant/service.js');
+  const legacy = await import('../src/modules/ai-assistant/legacy.js');
+  assert.equal(typeof assistant.runAiChat, 'function');
+  assert.equal(typeof assistant.testAiConnection, 'function');
+  assert.equal(typeof assistant.callChatCompletions, 'function');
+  assert.equal(typeof legacy.runLegacyAiChat, 'function');
+});

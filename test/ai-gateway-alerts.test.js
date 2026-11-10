@@ -26,7 +26,7 @@ const {
   recordAiGatewayFailure,
   resetAiGatewayAlertsForTest,
   sanitizeAiGatewayAlertName,
-} = await import('../src/ai-gateway-alerts.js');
+} = await import('../src/modules/ai-gateway/alerts.js');
 
 const UUID = '11111111-2222-4333-8444-555555555555';
 let receiver = null;

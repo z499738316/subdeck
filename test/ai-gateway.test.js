@@ -38,17 +38,17 @@ const {
   testAiUpstream,
   upstreamSecretCandidates,
   validateAnthropicMessagesBody,
-} = await import('../src/ai-gateway.js');
-const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/ai-protocol.js');
+} = await import('../src/modules/ai-gateway/service.js');
+const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/shared/ai/protocol/index.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
-const { normalizeAiBudget } = await import('../src/ai-budget-config.js');
-const { recordAiUsage } = await import('../src/ai-budget.js');
+const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
+const { recordAiUsage } = await import('../src/modules/ai-gateway/usage/index.js');
 const {
   createUpstreamKey,
   markUpstreamKeyFailure,
   resetUpstreamKeyState,
   selectUpstreamKeys,
-} = await import('../src/ai-upstream-keys.js');
+} = await import('../src/modules/ai-gateway/upstream-keys.js');
 const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');

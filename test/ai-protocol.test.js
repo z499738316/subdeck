@@ -23,7 +23,7 @@ const {
   OpenAiToAnthropicStream,
   readSseEvents,
   readSseRawBlocks,
-} = await import('../src/ai-protocol.js');
+} = await import('../src/shared/ai/protocol/index.js');
 
 function parseSse(text) {
   return text

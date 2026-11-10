@@ -14,7 +14,7 @@ const {
   getAiTaskBudget,
   normalizeAiTask,
   runAiChat,
-} = await import('../src/ai.js');
+} = await import('../src/modules/ai-assistant/service.js');
 const { db } = await import('../src/db.js');
 const { updateSettings } = await import('../src/settings.js');
 

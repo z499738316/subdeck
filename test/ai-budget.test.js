@@ -25,8 +25,8 @@ const {
   pruneAiUsageCounters,
   readAiBudgetEnforcement,
   recordAiUsage,
-} = await import('../src/ai-budget.js');
-const { normalizeAiBudget } = await import('../src/ai-budget-config.js');
+} = await import('../src/modules/ai-gateway/usage/index.js');
+const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
 const {
   createChannel,
   waitForNotificationsIdle,

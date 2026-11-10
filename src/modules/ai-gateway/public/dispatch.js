@@ -1,0 +1,259 @@
+/*
+ * `/cc` 公开网关分发（P5，自 server.js 1.34.1 内联实现等价迁移）。
+ *
+ * 只做路由/鉴权/访问日志编排，业务 handler 在 handlers/ 与 providers/。
+ * 外部依赖由 createAiGatewayHandler 注入，模块不 import server.js：
+ * - readJson / readRawBody / aiBodyLimit / asrBodyReadTimeoutMs（请求体）；
+ * - trackAccess / setAccessContext（访问日志）；
+ * - findAggregateBySlugAndKind / safeEqual（聚合与密钥校验）。
+ * recordAiUsage / recordAiGatewayFailure 属本模块依赖，直接在 usage-context.js
+ * import，不重复注入。
+ */
+import { HttpError } from '../../../errors.js';
+import { AI_CORS_HEADERS } from '../constants.js';
+import { AiUpstreamError, sendAnthropicError, sendOpenAiError } from '../errors.js';
+import { sanitizeUpstreamError } from '../http.js';
+import { sendGatewayInfo, sendModel, sendModels } from '../models.js';
+import { collectGatewayTokens, setGatewayRequestId } from '../protocol/validate.js';
+import { handleChatRoutes, handleNonChatRoutes } from './routes.js';
+import {
+  applyAiUsage,
+  createAiGatewayFailureReporter,
+  gatewayFailureFields,
+  recordGatewayError,
+  recordGatewayUsage,
+  setUpstreamContext,
+} from './usage-context.js';
+
+function parseGatewayTarget(pathname) {
+  const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);
+  if (!match) return null;
+  const slug = match[1];
+  let rest = match[2] || '';
+  if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
+  return { slug, rest };
+}
+
+function isOpenAiInbound(rest) {
+  return (
+    rest === '/v1/chat/completions' ||
+    rest === '/v1/responses' ||
+    rest === '/v1/responses/compact' ||
+    rest === '/v1/embeddings' ||
+    rest === '/v1/rerank' ||
+    rest === '/v1/audio/speech' ||
+    rest === '/v1/audio/transcriptions' ||
+    rest === '/v1/images/generations' ||
+    rest === '/v1/moderations' ||
+    rest === '/v1/videos' ||
+    rest.startsWith('/v1/videos/')
+  );
+}
+
+function createSendGatewayFailure({ nonChatInbound, sendGatewayError }) {
+  return (err, fallbackMessage = '网关内部错误') => {
+    if (err instanceof AiUpstreamError || err instanceof HttpError) {
+      const budgetHeaders = err?.extra?.headers || {};
+      const errorExtra = err?.extra?.error || null;
+      // 非对话入口按 v3 要求让客户端读到脱敏后的上游错误体；上限 2KB。
+      // 这里再做一次模式脱敏兜底：不依赖各上游适配器是否正确传入 secrets。
+      const detail =
+        nonChatInbound && err instanceof AiUpstreamError && err.detail
+          ? sanitizeUpstreamError(String(err.detail), [], [], 2048)
+          : '';
+      const message = detail ? `${err.message}：${detail}` : err.message;
+      sendGatewayError(err.status, message, { ...AI_CORS_HEADERS, ...budgetHeaders }, errorExtra);
+      return;
+    }
+    console.error(`[ai-gateway] ${fallbackMessage}:`, err.message);
+    sendGatewayError(500, fallbackMessage, AI_CORS_HEADERS);
+  };
+}
+
+function createGatewayState({ req, res, query, slug, rest, requestId, ctx }) {
+  const openAiInbound = isOpenAiInbound(rest);
+  const nonChatInbound =
+    openAiInbound &&
+    rest !== '/v1/chat/completions' &&
+    rest !== '/v1/responses' &&
+    rest !== '/v1/responses/compact';
+  const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
+    if (openAiInbound) sendOpenAiError(res, status, message, headers, errorExtra);
+    else sendAnthropicError(res, status, message, headers, errorExtra);
+  };
+  const sendGatewayFailure = createSendGatewayFailure({ nonChatInbound, sendGatewayError });
+  const aggregate = ctx.findAggregateBySlugAndKind(slug, 'ai');
+  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
+    sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
+    return null;
+  }
+  ctx.setAccessContext(res, {
+    targetType: 'aggregate',
+    targetId: aggregate.id,
+    targetName: aggregate.name,
+    slug: aggregate.slug,
+    variant: rest || 'info',
+  });
+  return {
+    req,
+    res,
+    query,
+    slug,
+    rest,
+    requestId,
+    ctx,
+    aggregate,
+    openAiInbound,
+    nonChatInbound,
+    sendGatewayError,
+    sendGatewayFailure,
+  };
+}
+
+function authorizeGateway(gw) {
+  const { req, query, aggregate, ctx } = gw;
+  // 多个认证头可以同时存在；任意一个匹配聚合访问密钥即视为通过。
+  const providedTokens = collectGatewayTokens(req.headers, query.get('token') || '');
+  if (providedTokens.some((token) => ctx.safeEqual(aggregate.accessToken, token))) return true;
+  gw.sendGatewayError(401, '无效的网关访问密钥', {
+    ...AI_CORS_HEADERS,
+    'WWW-Authenticate': 'Bearer',
+  });
+  return false;
+}
+
+function createRouteRuntime(gw) {
+  const { req, res, aggregate, rest, requestId, ctx, sendGatewayFailure } = gw;
+  const runNonChat = async (handler, options = {}) => {
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    let upstreamInfo = null;
+    const notifyFailure = createAiGatewayFailureReporter({
+      aggregate,
+      body: options.body || null,
+      requestId,
+      res,
+    });
+    try {
+      await handler({
+        res,
+        aggregate,
+        clientHeaders: req.headers,
+        signal: controller.signal,
+        onUpstream: (upstream) => {
+          upstreamInfo = upstream;
+          setUpstreamContext(res, upstream, ctx.setAccessContext);
+        },
+        onUsage: (usage) => {
+          applyAiUsage(res, usage, ctx.setAccessContext);
+          recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+        },
+        ...options,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      recordGatewayError(res, err, ctx.setAccessContext);
+      sendGatewayFailure(err);
+      // 纯客户端/路由错误（未触达上游）不进入 AI 报错通知。
+      if (upstreamInfo || err instanceof AiUpstreamError) {
+        notifyFailure(gatewayFailureFields(err));
+      }
+    }
+  };
+  const methodNotAllowed = (allow) => {
+    sendOpenAiError(res, 405, 'Method Not Allowed', { ...AI_CORS_HEADERS, Allow: allow });
+  };
+  return { runNonChat, methodNotAllowed };
+}
+
+function sendModelsMethodNotAllowed(res) {
+  sendAnthropicError(res, 405, 'Method Not Allowed', {
+    ...AI_CORS_HEADERS,
+    Allow: 'GET, HEAD',
+  });
+}
+
+function handleModelRoutes(gw) {
+  const { req, res, rest, aggregate } = gw;
+  if (!rest) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendModelsMethodNotAllowed(res);
+      return true;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end();
+      return true;
+    }
+    sendGatewayInfo(res, aggregate);
+    return true;
+  }
+  if (rest === '/v1/models') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendModelsMethodNotAllowed(res);
+      return true;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end();
+      return true;
+    }
+    sendModels(res, aggregate);
+    return true;
+  }
+  if (!rest.startsWith('/v1/models/')) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendModelsMethodNotAllowed(res);
+    return true;
+  }
+  sendModel(res, aggregate, rest.slice('/v1/models/'.length));
+  return true;
+}
+
+async function handleAiGateway(req, res, pathname, query, ctx) {
+  if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
+
+  // 每个网关请求都带可关联的请求 ID，便于客户端错误上报与服务端排障。
+  const requestId = setGatewayRequestId(res);
+  for (const [key, value] of Object.entries(AI_CORS_HEADERS)) res.setHeader(key, value);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
+
+  ctx.trackAccess(req, res);
+  ctx.setAccessContext(res, {
+    kind: 'ai',
+    targetType: 'aggregate',
+    slug: '',
+    variant: 'unknown',
+    detail: { request_id: requestId },
+  });
+
+  const target = parseGatewayTarget(pathname);
+  if (!target) {
+    sendAnthropicError(res, 404, 'Not Found', AI_CORS_HEADERS);
+    return true;
+  }
+  const { slug, rest } = target;
+  ctx.setAccessContext(res, { slug, variant: rest || 'info' });
+
+  const gw = createGatewayState({ req, res, query, slug, rest, requestId, ctx });
+  if (!gw) return true;
+  if (!authorizeGateway(gw)) return true;
+  Object.assign(gw, createRouteRuntime(gw));
+
+  if (handleModelRoutes(gw)) return true;
+  if (await handleNonChatRoutes(gw)) return true;
+  if (await handleChatRoutes(gw)) return true;
+  gw.sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
+  return true;
+}
+
+export function createAiGatewayHandler(deps) {
+  return {
+    handleAiGateway: (req, res, pathname, query) =>
+      handleAiGateway(req, res, pathname, query, deps),
+  };
+}

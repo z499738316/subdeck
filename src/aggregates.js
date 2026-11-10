@@ -6,14 +6,14 @@ import {
 } from './db.js';
 import { randomToken, sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
-import { budgetHasConfig, normalizeAiBudget } from './ai-budget-config.js';
+import { budgetHasConfig, normalizeAiBudget } from './shared/ai/budget-config.js';
 import {
   AI_AGGREGATE_SCENES,
   aiModelTypeInfo,
   aiSceneAcceptsModelType,
   aiSceneInfo,
   normalizeAiScene,
-} from './ai-protocol.js';
+} from './shared/ai/protocol/index.js';
 import {
   BEHAVIORS,
   FORMATS,

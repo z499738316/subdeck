@@ -16,7 +16,7 @@ const {
   registerDomainPack,
   registerWebSearchProvider,
   runDomainPackTest,
-} = await import('../src/ai-tools.js');
+} = await import('../src/modules/ai-tools/service.js');
 const { db, insertResource, setSetting } = await import('../src/db.js');
 const { normalizeResourceInput, uniqueSlug } = await import('../src/resources.js');
 

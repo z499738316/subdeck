@@ -7,13 +7,13 @@ import {
   perUnitModeCost,
   parseExpression,
   evaluateRequestExpression,
-} from './ai-pricing.js';
+} from './shared/ai/pricing/index.js';
 import {
   aiBillingUnitCompatible,
   aiDefaultBillingUnit,
   aiDefaultBillingUnitSize,
-} from './ai-protocol.js';
-import { loadHolidayCalendar, describeHolidayCalendar } from './ai-holidays.js';
+} from './shared/ai/protocol/index.js';
+import { loadHolidayCalendar, describeHolidayCalendar } from './infra/holidays.js';
 
 /*
  * 访问日志 / 操作日志 / 流量统计。

@@ -1,6 +1,6 @@
 import { findResourceById } from '../../db.js';
 import { computeStats, resourcePublicPath } from '../../resources.js';
-import { getBudgetUsage } from '../../ai-budget.js';
+import { getBudgetUsage } from '../ai-gateway/service.js';
 import { HttpError } from '../../errors.js';
 
 /*

@@ -26,7 +26,7 @@ const {
   resetUpstreamKeyState,
   selectUpstreamKeys,
   updateUpstreamKey,
-} = await import('../src/ai-upstream-keys.js');
+} = await import('../src/modules/ai-gateway/upstream-keys.js');
 
 const DEFAULT_KEY = 'sk-default-upstream-key-0001';
 let sequence = 0;

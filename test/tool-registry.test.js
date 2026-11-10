@@ -7,7 +7,7 @@ import test from 'node:test';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tool-registry-'));
 process.env.DATA_DIR = dataDir;
 
-const { AI_TOOL_REGISTRY, AI_TOOL_SPECS } = await import('../src/ai-tools.js');
+const { AI_TOOL_REGISTRY, AI_TOOL_SPECS } = await import('../src/modules/ai-tools/service.js');
 const {
   TOOL_CATEGORIES,
   TOOL_RISKS,
@@ -16,7 +16,7 @@ const {
   validateToolRegistry,
   toOpenAiSpec,
   toMcpTool,
-} = await import('../src/tool-registry.js');
+} = await import('../src/shared/tool-registry.js');
 const { db } = await import('../src/db.js');
 
 test.after(() => {

@@ -35,7 +35,7 @@ import {
   upstreamRow,
 } from './mcp.js';
 import { callUpstreamTool, UpstreamError } from './mcp-upstream.js';
-import { executeAiTool, createAiToolContext } from './ai-tools.js';
+import { executeAiTool, createAiToolContext } from './modules/ai-tools/service.js';
 
 export const MCP_BODY_LIMIT = 1024 * 1024;
 export const MCP_IP_RATE_PER_MINUTE = 120;

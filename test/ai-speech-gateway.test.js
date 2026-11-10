@@ -25,7 +25,7 @@ const {
   multipartFieldValues,
   parseMultipartContentType,
   resetAiGatewayState,
-} = await import('../src/ai-gateway.js');
+} = await import('../src/modules/ai-gateway/service.js');
 const { db, findResourceById, insertResource } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/crypto.js');
 const { HttpError } = await import('../src/errors.js');

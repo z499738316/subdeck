@@ -5,14 +5,14 @@ import {
   updateResourceAiKeyStrategy,
 } from '../../db.js';
 import { decryptSecret } from '../../crypto.js';
-import { budgetHasConfig, normalizeAiBudget } from '../../ai-budget-config.js';
+import { budgetHasConfig, normalizeAiBudget } from '../../shared/ai/budget-config.js';
 import {
   AI_UPSTREAM_KEY_MAX,
   createUpstreamKey,
   deleteUpstreamKey,
   listUpstreamKeys,
   updateUpstreamKey,
-} from '../../ai-upstream-keys.js';
+} from '../ai-gateway/service.js';
 import { HttpError } from '../../errors.js';
 import { budgetUsagePreview, requireAiModelResource } from './helpers.js';
 

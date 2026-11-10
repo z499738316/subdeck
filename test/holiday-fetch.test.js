@@ -25,12 +25,14 @@ const {
 } = await import('../src/holiday-fetch.js');
 const {
   HOLIDAY_OVERRIDES_SETTING,
+  resolveHolidayDay,
+} = await import('../src/shared/ai/holidays/index.js');
+const {
   describeHolidayCalendar,
   invalidateHolidayCalendarCache,
   loadHolidayCalendar,
-  resolveHolidayDay,
   saveHolidayOverrides,
-} = await import('../src/ai-holidays.js');
+} = await import('../src/infra/holidays.js');
 
 const originalFetch = globalThis.fetch;
 const originalLookup = dns.lookup;

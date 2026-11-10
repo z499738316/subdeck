@@ -17,10 +17,10 @@ import {
   AI_TTS_PROVIDERS,
   AI_TTS_RESAVE_MESSAGE,
   ttsResaveReasons,
-} from './ai-protocol.js';
+} from './shared/ai/protocol/index.js';
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
-import { parseAiBudget, serializeAiBudget } from './ai-budget-config.js';
+import { parseAiBudget, serializeAiBudget } from './shared/ai/budget-config.js';
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');

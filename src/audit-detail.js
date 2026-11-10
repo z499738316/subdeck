@@ -5,7 +5,7 @@ import {
   normalizeAiModelType,
   normalizeAiScene,
   aiModelTypeInfo,
-} from './ai-protocol.js';
+} from './shared/ai/protocol/index.js';
 
 /*
  * 操作日志字段级明细（1.27.0）。
