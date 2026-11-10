@@ -33,7 +33,7 @@
 - 后端：2 空格缩进、单引号、分号、ESM import；前端：TypeScript strict、函数组件 + hooks、Prettier/ESLint 统一格式。
 - 前端只用函数组件；跨组件状态优先 URL / TanStack Query / 局部状态，确实需要全局客户端状态才用 Zustand。
 - 请求统一走 `web/src/lib/api.ts`；表单统一 RHF + Zod；不在组件里裸 `fetch`、不手写重复校验。
-- 视觉只用设计 tokens / Tailwind 变量；沿用 P7 tokens，不硬编码颜色；旧 `public/js`、`public/css`、`app.js`、`stats.js` 不得保留或引用。
+- 视觉只用项目 tokens / Tailwind 主题变量（由 R1 UI 阶段定义，全仓唯一来源），不硬编码颜色；视觉语言可按 UI 方案大胆重做，旧 `public/js`、`public/css`、`app.js`、`stats.js` 不得保留或引用。
 - 先读相邻实现和测试，沿用现有 handler/序列化/错误处理风格；错误用 `HttpError`（`src/errors.js`）。
 - 最小改动；不要顺手重构无关代码，不要引入依赖，不要改共享网络/生产配置。
 - 新功能直接替换旧实现，不写兼容开关；只有 `00-request.md` 明确要求兼容旧版时才保留兼容层。

@@ -36,7 +36,7 @@ curl -fsS http://127.0.0.1:8788/health
 - **数据结构只支持新格式**：不保留旧 schema 的兼容分支；schema 变更仍要幂等（`CREATE TABLE IF NOT EXISTS`、先查 `PRAGMA table_info`），升级前必须可备份/回滚；破坏性迁移（删列/删表/改语义）发布前必须说明影响并获得用户确认；`secret.key` 必须和 `subdeck.db` 一起备份，否则已保存的 Key 无法解密。
 - **后端零运行时依赖**：不要引入 npm 运行时依赖；前端构建依赖（React、Vite 等）只放 devDependencies，构建为静态资源，不进入运行镜像。
 - **前端技术栈（2026-11-10 拍板）**：Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui + React Router v7 + TanStack Query + React Hook Form + Zod + TanStack Table + Zustand + Recharts + CodeMirror 6；不做新旧并存、不留旧 `public/js` 入口。
-- **界面**：中文、深/浅色主题、移动端 390px 优先；视觉沿用 P7 的设计 tokens（颜色/间距/圆角/阴影/字体），组件用 shadcn/ui + Tailwind v4。
+- **界面**：中文、深/浅色主题、移动端 390px 优先；视觉语言可大胆重做（用户 2026-11-10 授权），只保留可用性底线（深浅色、390px 无横向溢出、键盘可达、四态齐全、密钥不回显）；tokens 由 R1 UI 阶段定义并作为全仓唯一来源，组件用 shadcn/ui + Tailwind v4。
 - **安全**：不在群消息、仓库、日志、命令行回显中输出任何密码、token、私钥、App Secret。生产凭据（`/root/.config/subdeck/deploy.env`，600）研发/测试可用于真实只读验证，部署用于发布；任何角色都不得复制进仓库或提交。
 - **变更纪律**：研发不自行部署、不自行 `git commit/push`；部署的任何写操作先向助理/用户确认。
 
