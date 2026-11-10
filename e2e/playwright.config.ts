@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
+import { assertTempDataDir } from './path-safety';
 
 /*
  * R1 E2E：临时 DATA_DIR + 随机端口 + 每次运行唯一的管理员密码，只操作本测试创建的对象。
@@ -10,9 +11,11 @@ import { defineConfig } from '@playwright/test';
  */
 const root = path.resolve(import.meta.dirname, '..');
 // 配置会在 runner 与 worker 进程中各自加载；复用父进程已生成的目录，
-// 避免每个进程创建一份无人清理的临时 DATA_DIR。
-const dataDir =
-  process.env.E2E_DATA_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-r1-e2e-'));
+// 避免每个进程创建一份无人清理的临时 DATA_DIR。外部覆盖只允许系统临时目录子目录，
+// 防止误把测试夹具写进仓库、家目录或生产 DATA_DIR。
+const dataDir = process.env.E2E_DATA_DIR
+  ? assertTempDataDir(process.env.E2E_DATA_DIR)
+  : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-r1-e2e-'));
 const port = Number(process.env.E2E_PORT || 18787);
 // 未显式覆盖时生成本次运行唯一的密码；注入 process.env 后再 fork worker，
 // 保证 runner / worker / webServer 使用同一密码。密码不写日志、不进报告。
@@ -36,7 +39,10 @@ export default defineConfig({
   outputDir: path.join(root, 'test-results'),
   use: {
     baseURL,
-    trace: 'retain-on-failure',
+    // E2E 一定会 fill 本次随机的管理员密码（登录）与测试 token；trace 会记录操作参数，
+    // 因此默认不保留 trace（含失败用例），避免测试凭据落入 test-results/。
+    // 需要排查失败时用单测/日志/失败截图，不要临时改回 retain-on-failure 后提交。
+    trace: 'off',
     screenshot: 'only-on-failure',
     locale: 'zh-CN',
   },

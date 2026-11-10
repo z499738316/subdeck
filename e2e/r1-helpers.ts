@@ -527,6 +527,13 @@ export function themeInitScript(theme: 'dark' | 'light'): string {
   `;
 }
 
+/**
+ * 截图默认掩码选择器：与 manifest 记录保持同一来源。
+ * `[data-private]` 是预留标记（当前应用不渲染明文密钥，命中 0 个元素时 Playwright 正常跳过）；
+ * `input[type="password"]` 覆盖登录与密码/密钥输入框，截图时由 Playwright 实际涂抹。
+ */
+export const DEFAULT_MASK_SELECTORS = ['[data-private]', 'input[type="password"]'] as const;
+
 export interface ShotMeta {
   group: string;
   theme: 'dark' | 'light';
@@ -562,7 +569,7 @@ export function readManifest(): Record<string, unknown> {
       commit: head.commit,
       worktreeDirty: head.dirty,
       generatedAt: new Date().toISOString(),
-      maskSelectors: ['[data-private]', 'input[type="password"]'],
+      maskSelectors: [...DEFAULT_MASK_SELECTORS],
       entries: [],
     };
   }
@@ -573,7 +580,11 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
   ensureVisualDir();
   const file = `${name}.png`;
   const fullPath = path.join(VISUAL_DIR, file);
-  await page.screenshot({ path: fullPath, fullPage: true });
+  // manifest 记录与实际传给 screenshot 的是同一份 selector 列表；
+  // mask 必须真正生效，不能只写元数据。
+  const maskSelectors = meta.masks ?? [...DEFAULT_MASK_SELECTORS];
+  const mask = maskSelectors.map((selector) => page.locator(selector));
+  await page.screenshot({ path: fullPath, fullPage: true, mask });
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
   const manifest = readManifest();
   const entries = (manifest.entries as Record<string, unknown>[]) ?? [];
@@ -587,7 +598,7 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
     fixture: meta.fixture,
     browser: 'chromium',
     browserVersion: meta.browserVersion,
-    masks: meta.masks ?? ['[data-private]', 'input[type="password"]'],
+    masks: maskSelectors,
     sha256,
     note: meta.note ?? '',
     capturedAt: new Date().toISOString(),

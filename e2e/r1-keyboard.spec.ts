@@ -197,21 +197,29 @@ test('K-07 SecretField 已存值不回显、轮换/清除/复制均确认', asyn
   expect(html).not.toContain(fixtures.ruleProxy.accessToken);
 
   await dialog.getByRole('button', { name: '轮换', exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toBeVisible();
-  await expect(page.getByRole('alertdialog')).toContainText('旧密钥会立即失效');
-  await page.keyboard.press('Escape');
+  const rotateConfirm = page.getByRole('alertdialog');
+  await expect(rotateConfirm).toBeVisible();
+  await expect(rotateConfirm).toContainText('旧密钥会立即失效');
+  // 这里用“取消”撤销确认，验证确认框文案与父弹窗存活；Esc 关闭弹窗的语义由 K-05/K-06 覆盖。
+  await rotateConfirm.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(rotateConfirm).toBeHidden();
+  await expect(dialog).toBeVisible();
 
   await dialog.getByRole('button', { name: '清除', exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toBeVisible();
-  await expect(page.getByRole('alertdialog')).toContainText('清除访问密钥？');
-  await page.keyboard.press('Escape');
+  const clearConfirm = page.getByRole('alertdialog');
+  await expect(clearConfirm).toBeVisible();
+  await expect(clearConfirm).toContainText('清除访问密钥？');
+  await clearConfirm.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(clearConfirm).toBeHidden();
+  await expect(dialog).toBeVisible();
 
   await dialog.getByRole('button', { name: '复制受保护链接' }).click();
   const copyConfirm = page.getByRole('alertdialog');
   await expect(copyConfirm).toContainText('复制受保护的链接？');
   await expect(copyConfirm).toContainText('链接包含访问密钥，请勿公开分享。');
-  await page.keyboard.press('Escape');
+  await copyConfirm.getByRole('button', { name: '取消', exact: true }).click();
   await expect(copyConfirm).toBeHidden();
+  await expect(dialog).toBeVisible();
 });
 
 test('K-08 表单错误聚焦首个字段并播报', async ({ page }) => {
