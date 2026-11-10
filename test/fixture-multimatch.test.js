@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
 import { STRUCTURED_COLUMNS } from '../tools/fixture/constants.mjs';
 import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.mjs';
@@ -159,7 +159,7 @@ test('MATCH 长文本中间夹带的源敏感值仍被等值检查发现', async
   const ctx = await createSyntheticSource();
   t.after(() => ctx.cleanup());
   const token = 'Zq7Kx9Pl4Mn2';
-  const sourceDb = new DatabaseSync(ctx.source);
+  const sourceDb = new Database(ctx.source);
   sourceDb
     .prepare(
       'UPDATE subscription_checks SET display_name = ? WHERE rowid = (SELECT MIN(rowid) FROM subscription_checks)',
@@ -172,7 +172,7 @@ test('MATCH 长文本中间夹带的源敏感值仍被等值检查发现', async
     quiet: true,
     logger: () => {},
   });
-  const read = (file) => new DatabaseSync(file, { readOnly: true });
+  const read = (file) => new Database(file, { readOnly: true });
   const sourceRead = read(ctx.source);
   const output = read(path.join(generated.out, 'subdeck.db'));
   try {
@@ -188,7 +188,7 @@ test('MATCH 长文本中间夹带的源敏感值仍被等值检查发现', async
   }
   const leakPath = path.join(ctx.root, 'leak.db');
   fs.copyFileSync(path.join(generated.out, 'subdeck.db'), leakPath);
-  const leak = new DatabaseSync(leakPath);
+  const leak = new Database(leakPath);
   const planted = `${'x'.repeat(5000)}${token}${'y'.repeat(5000)}`;
   leak.prepare("UPDATE settings SET value = ? WHERE key = 'log_retention_days'").run(planted);
   leak.close();

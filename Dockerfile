@@ -7,7 +7,7 @@
 # 内的 127.0.0.1 子进程运行，不再有独立的 Sub-Store 容器或前端构建。
 # 升级时修改 SUBSTORE_VERSION / SUBSTORE_BUNDLE_SHA256 后重新构建。
 # ---------------------------------------------------------------------------
-FROM node:22.20.0-alpine AS substore
+FROM node:26.13.0-alpine AS substore
 
 ARG SUBSTORE_VERSION=2.44.2
 ARG SUBSTORE_BUNDLE_SHA256=8edbf4b5b47fc68a711790049625df7beac5bd1c8853f52e4d39d8f42dee494a
@@ -24,7 +24,7 @@ RUN apk add --no-cache curl \
 # ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
-FROM node:22.20.0-alpine
+FROM node:26.13.0-alpine
 
 ENV NODE_ENV=production \
     PORT=8787 \

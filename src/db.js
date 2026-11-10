@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import {
   aiBillingUnitCompatible,
   aiDefaultBillingUnit,
@@ -38,7 +38,7 @@ if (!fs.existsSync(DB_PATH) && fs.existsSync(LEGACY_DB_PATH)) {
   console.log('[db] 已将 configdeck.db 迁移为 subdeck.db');
 }
 
-export const db = new DatabaseSync(DB_PATH);
+export const db = new Database(DB_PATH);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -1150,7 +1150,7 @@ function backupBeforeTtsMigration() {
   try {
     db.exec('PRAGMA wal_checkpoint(FULL)');
     db.prepare('VACUUM INTO ?').run(backupPath);
-    const copy = new DatabaseSync(backupPath);
+    const copy = new Database(backupPath);
     let integrity = '';
     try {
       const row = copy.prepare('PRAGMA integrity_check').get();

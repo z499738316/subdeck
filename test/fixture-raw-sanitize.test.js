@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import {
@@ -153,7 +153,7 @@ test('扫描器覆盖裸 IPv6、代理 scheme、YAML 密钥、OPML、多行 UA�
 test('集成：raw/OPML/未知 kind/垃圾内容生成后无残留，manifest 记录 allowed_clear', () => {
   const source = path.join(ctx.root, 'b1-source.db');
   fs.copyFileSync(ctx.source, source);
-  const db = new DatabaseSync(source);
+  const db = new Database(source);
   const now = '2026-11-01T00:00:00.000Z';
   const rows = [
     ['b1-raw', 'raw', 'password: REALPASSWORD\nhost: real-node.example.com'],
@@ -179,8 +179,8 @@ test('集成：raw/OPML/未知 kind/垃圾内容生成后无残留，manifest �
     generated.manifest.masking.allowed_clears['resources.content'] >= 1,
     'manifest 应记录 allowed_clears',
   );
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
-  const sourceDb = new DatabaseSync(source, { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
+  const sourceDb = new Database(source, { readOnly: true });
   try {
     const byId = Object.fromEntries(
       output
@@ -273,13 +273,13 @@ test('N1 扫描器识别带连字符 UUID 与非哨兵注释体', () => {
 test('N1 注释中的短英文私名被等值检查发现', () => {
   const source = path.join(ctx.root, 'n1-comment-equality.db');
   fs.copyFileSync(ctx.source, source);
-  const db = new DatabaseSync(source);
+  const db = new Database(source);
   db.prepare("UPDATE resources SET content = '# Alice\\nmode: rule' WHERE id = 1").run();
   db.close();
   const validOut = path.join(ctx.root, 'n1-comment-valid');
   generateFixture({ source: ctx.source, out: validOut, quiet: true, logger: () => {} });
-  const sourceRead = new DatabaseSync(source, { readOnly: true });
-  const output = new DatabaseSync(path.join(validOut, 'subdeck.db'));
+  const sourceRead = new Database(source, { readOnly: true });
+  const output = new Database(path.join(validOut, 'subdeck.db'));
   try {
     output.prepare("UPDATE resources SET behavior = 'Alice' WHERE id = 1").run();
     const equality = countSensitiveEquality(sourceRead, output);
@@ -296,7 +296,7 @@ test('N1 注释中的短英文私名被等值检查发现', () => {
 });
 
 test('源敏感值出现在任意文本列时，残留检查能发现（含非敏感列）', () => {
-  const sourceDb = new DatabaseSync(ctx.source, { readOnly: true });
+  const sourceDb = new Database(ctx.source, { readOnly: true });
   const tokens = collectSensitiveSourceTokens(sourceDb);
   assert.ok(tokens.exact.size > 0);
   sourceDb.close();

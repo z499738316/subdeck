@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 
@@ -72,7 +72,7 @@ function expectJson(result, status, label) {
 }
 
 function writeDb(sql, params = []) {
-  const db = new DatabaseSync(instance.dbPath);
+  const db = new Database(instance.dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     return db.prepare(sql).run(...params);

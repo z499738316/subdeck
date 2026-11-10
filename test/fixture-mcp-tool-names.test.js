@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { insert } from './helpers/fixture-synthetic-insert.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
@@ -140,7 +140,7 @@ function insertTokens(db) {
 }
 
 function seedMcpRows(file) {
-  const db = new DatabaseSync(file);
+  const db = new Database(file);
   try {
     db.exec('BEGIN');
     db.exec(
@@ -332,8 +332,8 @@ function assertTokenScopes(sourceDb, outputDb, mapping) {
 }
 
 test('真实形态：4 profile / 78 行同组多工具生成成功且跨表映射一致', () => {
-  const sourceDb = new DatabaseSync(sourcePath, { readOnly: true });
-  const outputDb = new DatabaseSync(outputDbPath(), { readOnly: true });
+  const sourceDb = new Database(sourcePath, { readOnly: true });
+  const outputDb = new Database(outputDbPath(), { readOnly: true });
   try {
     const mapping = readMapping(sourceDb, outputDb);
     assertProfileShape(sourceDb, mapping);
@@ -381,7 +381,7 @@ test('10 位碰撞兜底：强制同 hash 时按原始名加确定性后缀且 U
   assert.equal(mapper('read_file'), first);
   assert.equal(isStrictSentinel(second), true);
 
-  const db = new DatabaseSync(':memory:');
+  const db = new Database(':memory:');
   try {
     db.exec(
       'CREATE TABLE mcp_profile_tools (profile_key TEXT NOT NULL, tool_name TEXT NOT NULL, ' +

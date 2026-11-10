@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -3640,7 +3640,7 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
 test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', async () => {
   upstreamMode = 'ok';
   const dbPath = path.join(dataDir, 'subdeck.db');
-  const childDb = new DatabaseSync(dbPath);
+  const childDb = new Database(dbPath);
   childDb.exec('PRAGMA busy_timeout = 5000;');
   try {
     // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。

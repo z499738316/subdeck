@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import {
   checkCiphertexts,
   checkGit,
@@ -163,7 +163,7 @@ function openAuditedDb(dbPath) {
   if (stat.isSymbolicLink()) throw new AuditError('db_symlink', EXIT_AUDIT);
   if (!stat.isFile()) throw new AuditError('db_unreadable');
   try {
-    const db = new DatabaseSync(dbPath, { readOnly: true });
+    const db = new Database(dbPath, { readOnly: true });
     db.exec('PRAGMA query_only = ON');
     return db;
   } catch {

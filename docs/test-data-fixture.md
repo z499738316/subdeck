@@ -182,7 +182,7 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 | `fixture-audit` 出现 `unknown_keys` | 按业务字段判断：公开字段补白名单，私有字段修脱敏；改完重跑生成与审计 |
 | helper `夹具 DB 哈希不匹配` | `.testdata` 被手工修改或生成中断；重新生成，不要绕过校验 |
 | helper `文件名非法` / `不是普通文件` | manifest 被改成指向目录外、绝对路径、子目录或符号链接；重新生成 manifest，不要手工编辑路径 |
-| helper `/health` 30s 未就绪 | 查看 helper 抛出的日志尾部；确认端口未被占用、Node 版本满足 `>=22.20.0` |
+| helper `/health` 30s 未就绪 | 查看 helper 抛出的日志尾部；确认端口未被占用、Node 版本满足 `>=26.13.0` |
 | 测试被 skip | 没有 `.testdata`；按提示命令生成，或让部署角色从 P0 快照只读生成 |
 
 ## 8. 与 P2-C/D、P3–P5、P9 的引用方式

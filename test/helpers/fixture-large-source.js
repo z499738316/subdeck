@@ -3,7 +3,7 @@
 // 所有值仍是固定假哨兵，不读取任何生产数据。
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './fixture-source.js';
 
 const TOTAL_ROWS = 137291;
@@ -247,7 +247,7 @@ function tableColumnCount(db) {
 export async function createLargeSyntheticSource() {
   const ctx = await createSyntheticSource();
   const largePath = path.join(ctx.root, 'large-source.db');
-  const db = new DatabaseSync(ctx.source);
+  const db = new Database(ctx.source);
   const pools = makePools();
   db.exec('BEGIN');
   try {

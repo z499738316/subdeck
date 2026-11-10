@@ -6,7 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildChildEnv } from './fixture-instance.js';
 
@@ -76,7 +76,7 @@ async function waitForReady(baseUrl, child, getLog, { timeoutMs = 30_000, silent
 function makeReadOnlyQuery(dbPath) {
   return {
     all(sql, params = []) {
-      const db = new DatabaseSync(dbPath, { readOnly: true });
+      const db = new Database(dbPath, { readOnly: true });
       try {
         db.exec('PRAGMA query_only=ON');
         return db.prepare(sql).all(...params);
@@ -85,7 +85,7 @@ function makeReadOnlyQuery(dbPath) {
       }
     },
     get(sql, params = []) {
-      const db = new DatabaseSync(dbPath, { readOnly: true });
+      const db = new Database(dbPath, { readOnly: true });
       try {
         db.exec('PRAGMA query_only=ON');
         return db.prepare(sql).get(...params);

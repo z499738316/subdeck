@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { requestFailureMessage } from './helpers/p2cd-instance.js';
@@ -26,7 +26,7 @@ function createFakeCopy() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-real-'));
   fs.chmodSync(dataDir, 0o700);
   const dbPath = path.join(dataDir, 'subdeck.db');
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('admin_username', 'admin');

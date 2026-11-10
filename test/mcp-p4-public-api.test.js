@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import test from 'node:test';
 
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
@@ -88,7 +88,7 @@ async function createToken(endpointType, endpointId, body = {}) {
 }
 
 function forceTokenExpired(tokenId) {
-  const database = new DatabaseSync(inst.dbPath);
+  const database = new Database(inst.dbPath);
   try {
     database.exec('PRAGMA busy_timeout = 5000');
     const result = database

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 
 /*
  * P6 slug/Token 迁移测试夹具：只使用合成名称与旧格式 slug，
@@ -204,7 +204,7 @@ export function createMigrationFixture({ secretKey = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-slug-migration-'));
   fs.chmodSync(dir, 0o700);
   const dbPath = path.join(dir, 'subdeck.db');
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     db.exec('PRAGMA journal_mode = DELETE');
     db.exec(SCHEMA);
@@ -220,7 +220,7 @@ export function createMigrationFixture({ secretKey = true } = {}) {
 }
 
 export function openFixture(dbPath) {
-  return new DatabaseSync(dbPath, { readOnly: true });
+  return new Database(dbPath, { readOnly: true });
 }
 
 export function fixtureSlugs(dbPath) {

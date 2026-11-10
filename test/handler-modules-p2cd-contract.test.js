@@ -595,7 +595,7 @@ test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
     assert.doesNotMatch(source, /modules\/aggregates/, `${file} 跨域 import aggregates`);
-    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\(|trackAccess\()/, file);
+    assert.doesNotMatch(source, /(?:node:sqlite|Database|\.prepare\(|trackAccess\()/, file);
     assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
     assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
   }
@@ -603,7 +603,7 @@ test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
     assert.doesNotMatch(source, /modules\/resources/, `${file} 跨域 import resources`);
-    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\(|trackAccess\()/, file);
+    assert.doesNotMatch(source, /(?:node:sqlite|Database|\.prepare\(|trackAccess\()/, file);
     assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
     assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
   }
@@ -611,7 +611,7 @@ test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
     assert.doesNotMatch(source, /modules\/(?:resources|aggregates)/, `${file} 跨域 import`);
-    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\()/, `${file} 直接 SQL`);
+    assert.doesNotMatch(source, /(?:node:sqlite|Database|\.prepare\()/, `${file} 直接 SQL`);
     assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
     assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
   }
@@ -625,27 +625,102 @@ test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL
   );
 });
 
-test('未触碰公开前端、依赖、质量基线与部署文件', () => {
+const NODE_ENGINE = '>=26.13.0';
+
+// R0 授权改动白名单：docs/** 其余文件（已提交 diff 或未提交/未跟踪改动）一律失败。
+const DOCS_ALLOWED_CHANGES = new Set([
+  'docs/coding-standards.md',
+  'docs/test-data-fixture.md',
+  'docs/refactor-plan.md',
+]);
+
+function changedDocsFiles() {
+  // `git diff BASE` 覆盖 BASE..HEAD 的已提交变化与工作区已跟踪文件的未提交改动。
+  const tracked = execFileSync('git', ['diff', '--name-only', BASE_COMMIT, '--', 'docs'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean);
+  // 未跟踪的新文件不会被 `git diff` 捕获，单独用 ls-files 覆盖。
+  const untracked = execFileSync(
+    'git',
+    ['ls-files', '--others', '--exclude-standard', '--', 'docs'],
+    { cwd: root, encoding: 'utf8' },
+  )
+    .split('\n')
+    .filter(Boolean);
+  return [...new Set([...tracked, ...untracked])].sort();
+}
+
+function assertDocsWhitelist() {
+  const unexpected = changedDocsFiles().filter((file) => !DOCS_ALLOWED_CHANGES.has(file));
+  assert.deepEqual(
+    unexpected,
+    [],
+    `docs/** 仅允许 R0 授权文件变化：${[...DOCS_ALLOWED_CHANGES].join(', ')}`,
+  );
+}
+
+function withoutRootEngines(lock) {
+  const copy = structuredClone(lock);
+  delete copy.packages[''].engines;
+  return copy;
+}
+
+function dockerfileFromLines(text) {
+  return text.split('\n').filter((line) => line.startsWith('FROM '));
+}
+
+function dockerfileWithoutFromLines(text) {
+  return text
+    .split('\n')
+    .filter((line) => !line.startsWith('FROM '))
+    .join('\n');
+}
+
+test('未触碰公开前端、数据、质量基线与部署文件；scripts 冻结、docs 仅白名单、仅允许 Node 26 版本声明变更', () => {
   const changed = execFileSync(
     'git',
-    [
-      'status',
-      '--porcelain',
-      '--',
-      'public',
-      'package.json',
-      'package-lock.json',
-      '.quality',
-      'docs',
-      'data',
-      '.testdata',
-      'Dockerfile',
-      'docker',
-      'nginx',
-    ],
+    ['status', '--porcelain', '--', 'public', 'data', '.testdata', '.quality', 'docker', 'nginx'],
     { cwd: root, encoding: 'utf8' },
   ).trim();
   assert.equal(changed, '');
+
+  // R0 只允许 engines/基础镜像变化：测试/门禁脚本、依赖集合、锁文件与其余 Dockerfile 内容必须冻结。
+  const basePackage = JSON.parse(
+    execFileSync('git', ['show', `${BASE_COMMIT}:package.json`], { cwd: root, encoding: 'utf8' }),
+  );
+  const currentPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.deepEqual(currentPackage.scripts, basePackage.scripts, 'package.json scripts 不得修改');
+  assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
+  assert.deepEqual(currentPackage.devDependencies, basePackage.devDependencies);
+  assert.equal(currentPackage.engines.node, NODE_ENGINE);
+  assertDocsWhitelist();
+
+  const baseLock = JSON.parse(
+    execFileSync('git', ['show', `${BASE_COMMIT}:package-lock.json`], {
+      cwd: root,
+      encoding: 'utf8',
+    }),
+  );
+  const currentLock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assert.deepEqual(withoutRootEngines(currentLock), withoutRootEngines(baseLock));
+  assert.equal(currentLock.packages[''].engines.node, NODE_ENGINE);
+
+  const baseDockerfile = execFileSync('git', ['show', `${BASE_COMMIT}:Dockerfile`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  const currentDockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  assert.equal(
+    dockerfileWithoutFromLines(currentDockerfile),
+    dockerfileWithoutFromLines(baseDockerfile),
+  );
+  assert.deepEqual(dockerfileFromLines(currentDockerfile), [
+    'FROM node:26.13.0-alpine AS substore',
+    'FROM node:26.13.0-alpine',
+  ]);
 });
 
 test('路由优先级与边界探测：字面量、正则、尾斜杠、错误 method、/deck 别名', async (t) => {

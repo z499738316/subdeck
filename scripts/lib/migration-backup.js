@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import {
   assertCountsEqual,
   chmodPrivateFile,
@@ -16,7 +16,7 @@ import {
 } from './migration-util.js';
 
 function vacuumInto(dbPath, backupDb) {
-  const connection = new DatabaseSync(dbPath);
+  const connection = new Database(dbPath);
   try {
     connection.exec('PRAGMA busy_timeout = 5000');
     connection.exec(`VACUUM INTO ${quoteSqlString(backupDb)}`);
@@ -44,7 +44,7 @@ function copySecretKey(workspaceRoot, backupDir, checksums) {
 }
 
 function inspectBackup(backupDb, expectedCounts) {
-  const backup = new DatabaseSync(backupDb, { readOnly: true });
+  const backup = new Database(backupDb, { readOnly: true });
   try {
     backup.exec('PRAGMA query_only = ON');
     const integrity = integrityReport(backup);

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { fileDigest } from '../tools/fixture/manifest.mjs';
@@ -37,7 +37,7 @@ function copyOut(label) {
 }
 
 function openDb(dir, options = {}) {
-  return new DatabaseSync(path.join(dir, 'subdeck.db'), options);
+  return new Database(path.join(dir, 'subdeck.db'), options);
 }
 
 function mutate(dir, fn) {
@@ -477,7 +477,7 @@ test('CLI：参数错误 JSON 输出 exit 1；合规夹具 exit 0；违规 exit 
   const ok = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });
   assert.equal(ok.status, EXIT_OK, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).ok, true);
-  const db = new DatabaseSync(path.join(out, 'subdeck.db'));
+  const db = new Database(path.join(out, 'subdeck.db'));
   db.prepare("UPDATE resources SET kind = 'raw', content = 'name: Alice Smith' WHERE id = 2").run();
   db.close();
   const bad = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });

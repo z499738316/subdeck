@@ -1,7 +1,7 @@
 // P3 公开端点契约测试：13 条路径 / 8 个家族的匿名、Token、格式、方法与错误矩阵。
 // 真实 server.js + 本机桩引擎；错误文案、响应头、ETag/304/HEAD 与迁移前一致。
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
@@ -379,7 +379,7 @@ test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async (
 });
 
 test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
-  const db = new DatabaseSync(instance.dbPath);
+  const db = new Database(instance.dbPath);
   const now = new Date().toISOString();
   const insertResource = db.prepare(
     `INSERT INTO resources

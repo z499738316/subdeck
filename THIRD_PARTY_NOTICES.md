@@ -28,6 +28,6 @@ Sub-Store 的版权归其上游作者所有，并继续适用其自身许可证�
 
 - 项目：https://nodejs.org/
 - 许可证：MIT
-- 使用方式：Docker 镜像基于官方 `node:22.20.0-alpine` 构建，未修改 Node.js 运行时。
+- 使用方式：Docker 镜像基于官方 `node:26.13.0-alpine` 构建，未修改 Node.js 运行时。
 
 Node.js 及其基础镜像中 Alpine 软件包的版权与许可证归各自作者所有，具体文本可从官方镜像和对应上游项目获取。

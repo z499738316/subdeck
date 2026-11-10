@@ -2,7 +2,7 @@
 // 生产快照 → 脱敏测试夹具：CLI 入口；核心逻辑可被单测直接调用。
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import {
   MASKING_RULES_VERSION,
@@ -172,7 +172,7 @@ function cleanupDatabaseSidecars(dir) {
 }
 
 function openSource(sourcePath) {
-  const db = new DatabaseSync(sourcePath, { readOnly: true });
+  const db = new Database(sourcePath, { readOnly: true });
   db.exec('PRAGMA query_only=ON');
   return db;
 }
@@ -328,7 +328,7 @@ export function generateFixture(options) {
     const dbPath = path.join(staging, 'subdeck.db');
     fs.copyFileSync(sourcePath, dbPath);
     fs.chmodSync(dbPath, 0o600);
-    const outputDb = new DatabaseSync(dbPath);
+    const outputDb = new Database(dbPath);
     try {
       const { masking, report } = buildAndVerify({
         sourcePath,

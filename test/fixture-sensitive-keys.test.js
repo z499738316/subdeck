@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';
@@ -44,7 +44,7 @@ function copySource(name) {
 }
 
 function open(dbPath, options = {}) {
-  return new DatabaseSync(dbPath, options);
+  return new Database(dbPath, options);
 }
 
 test('N3 键名归一化覆盖 src/versions.js 敏感键集合并含常见变体', () => {

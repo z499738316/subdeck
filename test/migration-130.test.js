@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -81,7 +81,7 @@ function runProbe(dataDir) {
 }
 
 function withDb(dataDir, fn) {
-  const db = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  const db = new Database(path.join(dataDir, 'subdeck.db'));
   try {
     return fn(db);
   } finally {

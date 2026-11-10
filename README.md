@@ -92,7 +92,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 本版本把 MCP 从配置中心升级为「资源层直连 + 聚合层」两级网关，重构 Token、公开地址与工具开关。**1.32.0 重建 MCP 表，旧 MCP 配置与 Token 不迁移**：升级时一次性、幂等地 DROP 并重建 9 张 MCP 表（`mcp_servers`、`mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens`、`mcp_aggregations`、`mcp_aggregation_servers`、`mcp_aggregation_tools`、`mcp_tool_cache`），不读取、不迁移旧 MCP 配置或 Token；非 MCP 表与既有公开链接不受影响。回滚需恢复升级前数据库备份；旧版本不会读取新 MCP 结构。
 
 - **两级端点**：资源层 `/mcp/s/<slug>` 直连单个 MCP；聚合层 `/mcp/g/<slug>` 合并多个成员并以前缀 `<成员slug>__<工具名>` 暴露；`/mcp` 等价于 `/mcp/s/subdeck`。支持 `initialize`、`ping`、`tools/list`、`tools/call`，`tools/list` 每页 100，空聚合返回 `[]`，工具不存在返回 `tool_not_found`，端点停用返回 `endpoint_disabled`，工具开关变更广播 `notifications/tools/list_changed`。内置 `subdeck` 为虚拟 `id=0`，固定锁定、slug 固定、直连固定开启。
-- **四传输**：Streamable HTTP、HTTP+SSE、WebSocket（Node 22 原生 `WebSocket`）与 stdio（`spawn`、`shell:false`、newline JSON-RPC、环境变量白名单、`DATA_DIR/mcp-work` 工作目录、超时/输出上限/并发/进程组杀死）。上游 URL 统一 SSRF 校验，重定向逐跳复检；私网地址必须显式 `allowPrivate`。外部资源直连默认关闭。
+- **四传输**：Streamable HTTP、HTTP+SSE、WebSocket（Node 26 原生 `WebSocket`）与 stdio（`spawn`、`shell:false`、newline JSON-RPC、环境变量白名单、`DATA_DIR/mcp-work` 工作目录、超时/输出上限/并发/进程组杀死）。上游 URL 统一 SSRF 校验，重定向逐跳复检；私网地址必须显式 `allowPrivate`。外部资源直连默认关闭。
 - **Token 与安全**：Token 绑定端点，使用 SHA-256 哈希、12 位前缀、明文仅创建/轮换时返回一次，支持过期、撤销、轮换；四维限流（IP 120/分钟、端点 300/分钟、Token 默认 60 可配 1–600、网络工具 30/分钟），超限返回 429 + `Retry-After`。工具开关按端点生效；审计记录端点/Token/MCP/工具/参数摘要/结果/耗时，不写 Token、哈希、env/header 值或完整参数。
 - **公开地址**：新增 `src/public-url.js`，按「手动配置 → 受信代理 `X-Forwarded-Proto/Host/Prefix` → 请求 Host/TLS → 相对路径」推导；严格校验 Host（含 IPv6 方括号），伪造 `X-Forwarded-Host` 在非受信代理下无效。API 返回 `baseUrl` / `urlSource` / `publicUrlAvailable` / `warning`，数据库不写入绝对地址；设置页标签改为「对外地址（可选）」，未配置不再报 `public_base_url_missing`。
 - **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
@@ -306,7 +306,7 @@ docker compose up -d --build # 重新构建并启动 Sub-Deck
 
 ### 方式二：本地运行
 
-需要 Node.js **22.20 或更高版本**（使用了内置 `node:sqlite`）。
+需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。
 
 ```bash
 npm start

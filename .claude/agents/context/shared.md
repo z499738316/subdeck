@@ -8,7 +8,7 @@ Sub-Deck 是自托管的配置管理与发布面板：在网页里维护代理�
 
 - 生产站点：`https://subdeck.gow.cc/`
 - 部署形态：单 Docker 镜像、单容器、端口 `8787`
-- 运行时：Node.js `>=22.20.0` 原生 HTTP + `node:sqlite` + 原生前端，**零 npm 运行时依赖**
+- 运行时：Node.js `>=26.13.0` 原生 HTTP + `node:sqlite` + 原生前端，**零 npm 运行时依赖**
 - 数据：SQLite `subdeck.db` + `secret.key`，挂载在 `./data`；Sub-Store 数据在 `./substore-data`
 
 ## 仓库结构（根目录 `/data/myProject/subdeck`）

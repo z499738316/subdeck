@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { sanitizeText } from '../tools/fixture/deterministic.mjs';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';
@@ -49,7 +49,7 @@ function copyDb(from, to) {
 }
 
 function openWrite(file) {
-  return new DatabaseSync(file);
+  return new Database(file);
 }
 
 test('R5-1 哨兵白名单只放开 example.test 本身，URL 识别大小写不敏感', () => {
@@ -183,9 +183,9 @@ test('R5-5 3 字符整值残留仍被等值命中，3 字符子串不再命中',
   sub.prepare("UPDATE settings SET value = 'xabcx' WHERE key = 'log_retention_days'").run();
   sub.close();
 
-  const sourceRead = new DatabaseSync(sourcePath, { readOnly: true });
-  const exactRead = new DatabaseSync(exactPath, { readOnly: true });
-  const subRead = new DatabaseSync(subPath, { readOnly: true });
+  const sourceRead = new Database(sourcePath, { readOnly: true });
+  const exactRead = new Database(exactPath, { readOnly: true });
+  const subRead = new Database(subPath, { readOnly: true });
   try {
     assert.ok(countSensitiveEquality(sourceRead, exactRead).hits > 0, '整值 3 字符必须命中');
     assert.equal(countSensitiveEquality(sourceRead, subRead).hits, 0, '3 字符子串不应命中');
@@ -208,7 +208,7 @@ test('R5-6 JSON 键名不进入源 token，JSON 叶子仍可命中', async () =>
   );
   writer.close();
 
-  const tokenSource = new DatabaseSync(sourcePath, { readOnly: true });
+  const tokenSource = new Database(sourcePath, { readOnly: true });
   let tokens;
   try {
     tokens = collectSensitiveSourceTokens(tokenSource);
@@ -237,9 +237,9 @@ test('R5-6 JSON 键名不进入源 token，JSON 叶子仍可命中', async () =>
     .run(JSON.stringify({ someKey: 'PrivatePath123' }), 'log_retention_days');
   leaf.close();
 
-  const sourceRead = new DatabaseSync(sourcePath, { readOnly: true });
-  const keyOnlyRead = new DatabaseSync(keyOnlyPath, { readOnly: true });
-  const leafRead = new DatabaseSync(leafPath, { readOnly: true });
+  const sourceRead = new Database(sourcePath, { readOnly: true });
+  const keyOnlyRead = new Database(keyOnlyPath, { readOnly: true });
+  const leafRead = new Database(leafPath, { readOnly: true });
   try {
     assert.equal(countSensitiveEquality(sourceRead, keyOnlyRead).hits, 0, 'JSON 键名不应命中');
     assert.ok(countSensitiveEquality(sourceRead, leafRead).hits > 0, 'JSON 叶子残留必须命中');
@@ -367,7 +367,7 @@ test('R5-7 holiday_cache.papers_json / access_logs.variant / 私有 host 全部�
   assert.equal(generated.report.scan.hits, 0);
   assert.equal(generated.report.sensitive_equality_hits, 0);
 
-  const output = new DatabaseSync(path.join(outDir, 'subdeck.db'), { readOnly: true });
+  const output = new Database(path.join(outDir, 'subdeck.db'), { readOnly: true });
   try {
     assertCoverageOutput(output, papers);
   } finally {

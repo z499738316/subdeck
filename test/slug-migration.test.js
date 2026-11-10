@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
@@ -238,7 +238,7 @@ test('apply：slug/Token 按计划更新，行数与 schema 不变', () => {
   assert.equal(afterTokens.get(3), beforeTokens.get(3));
   assert.equal(afterTokens.get(8), beforeTokens.get(8));
   assert.equal(afterTokens.get(1), null);
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     assert.equal(
       db.prepare('SELECT access_token FROM resources WHERE id = 1').get().access_token,
@@ -570,7 +570,7 @@ test('L-2 只读稳定性检查同时覆盖 -wal/-shm', () => {
 
 test('L-3 settings 分支更新未命中 changes===1 时抛错', () => {
   const { dbPath } = fixture();
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     db.prepare("DELETE FROM settings WHERE key = 'family_status_page_slug'").run();
     assert.throws(

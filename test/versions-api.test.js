@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -494,7 +494,7 @@ test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async
 });
 
 test('AC-D6-01 版本写入失败时保存仍成功并返回 warning，日志无敏感内容', async () => {
-  const conn = new DatabaseSync(dbPath);
+  const conn = new Database(dbPath);
   conn.exec(
     `CREATE TRIGGER fail_resource_version_insert
        BEFORE INSERT ON resource_versions
@@ -519,7 +519,7 @@ test('AC-D6-01 版本写入失败时保存仍成功并返回 warning，日志无
     const versionsAfter = await api(`/api/resources/${syncResource.id}/versions`);
     assert.equal(versionsAfter.data.total, versionsBefore.data.total);
   } finally {
-    const drop = new DatabaseSync(dbPath);
+    const drop = new Database(dbPath);
     drop.exec('DROP TRIGGER IF EXISTS fail_resource_version_insert');
     drop.close();
   }
@@ -624,7 +624,7 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   }
 
   // 密文损坏：422 响应同样不得回显 payload 中的 URL。
-  const conn = new DatabaseSync(dbPath);
+  const conn = new Database(dbPath);
   conn.prepare('UPDATE resource_versions SET payload_encrypted = ? WHERE id = ?').run('broken', v1.id);
   conn.close();
   const corrupt = await api(`/api/resources/${resourceId}/versions/${v1.id}/restore`, {
@@ -685,7 +685,7 @@ test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/�
   const resourceId = created.data.resource.id;
   let revision = created.data.resource.revision;
 
-  const conn = new DatabaseSync(dbPath);
+  const conn = new Database(dbPath);
   conn.exec(
     `CREATE TRIGGER fail_api_revert_insert
        BEFORE INSERT ON resource_versions
@@ -704,7 +704,7 @@ test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/�
     assert.ok(savedB.data.warnings.includes('本次保存未生成版本'), savedB.text);
     assert.equal(savedB.data.resource.content, 'revert-b\n');
   } finally {
-    const drop = new DatabaseSync(dbPath);
+    const drop = new Database(dbPath);
     drop.exec('DROP TRIGGER IF EXISTS fail_api_revert_insert');
     drop.close();
   }

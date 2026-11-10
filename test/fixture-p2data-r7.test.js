@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { auditFixture, EXIT_AUDIT, EXIT_OK } from '../tools/fixture-audit.mjs';
@@ -76,7 +76,7 @@ async function buildIntegration() {
   const ctx = await createSyntheticSource();
   const source = path.join(ctx.root, 'r7-source.db');
   fs.copyFileSync(ctx.source, source);
-  const db = new DatabaseSync(source);
+  const db = new Database(source);
   const logIds = {};
   const insertLog = db.prepare(
     'INSERT INTO access_logs (created_at, kind, target_type, variant) VALUES (?,?,?,?)',
@@ -138,7 +138,7 @@ function copyOut(root, sourceOut, label) {
 }
 
 function openDb(dir, options = {}) {
-  return new DatabaseSync(path.join(dir, 'subdeck.db'), options);
+  return new Database(path.join(dir, 'subdeck.db'), options);
 }
 
 function refreshDbDigest(dir) {
@@ -204,7 +204,7 @@ test('R7-A JSON 包裹/嵌套/数组未知键混合文本整值映射，结构�
   assert.equal(generated.report.scan.hits, 0);
   assert.equal(generated.report.sensitive_equality_hits, 0);
 
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
   try {
     for (const [label, variant] of Object.entries(VARIANTS)) {
       const masked = output
@@ -297,7 +297,7 @@ test('R7-B settings client_labels/ai_model 脱敏；C1 值审计可阻断残留'
   const { ctx, out, generated } = await integration();
   assert.equal(generated.report.scan.hits, 0);
   assert.equal(generated.report.sensitive_equality_hits, 0);
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
   try {
     readMaskedSettings(output);
   } finally {
@@ -321,8 +321,8 @@ test('R7-C content_type 只保留公共 MIME 白名单，规范值不再自命�
   assert.equal(isCanonicalContentType(CONTENT_TYPES.canonical), true);
 
   const { source, out, checkIds } = await integration();
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
-  const sourceDb = new DatabaseSync(source, { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
+  const sourceDb = new Database(source, { readOnly: true });
   try {
     const valueOf = (label) =>
       output

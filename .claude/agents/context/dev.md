@@ -2,9 +2,9 @@
 
 ## 技术栈
 
-- Node.js `>=22.20.0`，ESM（`"type": "module"`），**零 npm 运行时依赖**。
+- Node.js `>=26.13.0`，ESM（`"type": "module"`），**零 npm 运行时依赖**。
 - HTTP：`node:http` 原生服务，入口 `server.js`；没有 Express/Koa。
-- 数据库：`node:sqlite` 的 `DatabaseSync`，封装在 `src/db.js`；WAL、外键开启。
+- 数据库：`node:sqlite` 的 `Database`，封装在 `src/db.js`；WAL、外键开启。
 - 前端：原生 HTML/CSS/ESM，`public/`，无构建步骤。
 - 测试：`node:test` + `node:assert/strict`，`test/*.test.js`。
 
@@ -59,7 +59,7 @@ node --check server.js
 
 - 先读 `prep/test-plan.md`（如有），确认测试会覆盖哪些验收标准；测试计划与实现冲突时，先和测试角色对齐，不要静默忽略。
 - 多模块任务先写“契约冻结”：API/DB/Tool/错误码/文件归属；共享文件（路由、schema、`package.json`、锁文件、公共组件、全局样式）只能一个 owner。
-- 只有契约冻结且文件不重叠时，才用 `dev-worker` 按模块并行；集成和全量测试由研发本人串行收口。
+- 只有契约冻结且文件不重叠时，才用 `dev-worker` 按模块并行；**最多 16 个，无冲突时尽量多开**（用户 2026-11-10 授权）；集成和全量测试由研发本人串行收口。
 - prep 是计划，不是放行条件；最终以代码和测试结果为准。
 
 发现产品需求或 UI 方案不合理时：

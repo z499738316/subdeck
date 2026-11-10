@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import {
@@ -78,7 +78,7 @@ function snapshots(dbPath) {
 }
 
 function contentDigest(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const payload = {
       resources: db.prepare('SELECT id, slug FROM resources ORDER BY id').all(),
@@ -97,7 +97,7 @@ function contentDigest(dbPath) {
 }
 
 function tokenDigest(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const rows = db.prepare('SELECT id, access_token FROM aggregates ORDER BY id').all();
     return crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
@@ -107,7 +107,7 @@ function tokenDigest(dbPath) {
 }
 
 function logsDigest(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const hash = crypto.createHash('sha256');
     for (const table of ['access_logs', 'audit_logs']) {
@@ -162,7 +162,7 @@ function netAttempts(dir) {
 }
 
 function assertMigratedSlugs(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const tables = [
       ['resources', 'id, slug'],

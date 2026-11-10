@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -138,7 +138,7 @@ test.before(async () => {
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
   assert.ok(cookie);
 
-  db = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  db = new Database(path.join(dataDir, 'subdeck.db'));
   db.exec('PRAGMA journal_mode = WAL;');
 });
 

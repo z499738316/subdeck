@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import {
   assertApplyTargetAllowed,
   assertCountsEqual,
@@ -140,7 +140,7 @@ function runApplyTransaction({
 }) {
   let rw = null;
   try {
-    rw = new DatabaseSync(dbPath);
+    rw = new Database(dbPath);
     return applyInTransaction({
       rw,
       options,

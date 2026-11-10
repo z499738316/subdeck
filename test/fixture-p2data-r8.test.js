@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { auditFixture, EXIT_AUDIT, EXIT_OK } from '../tools/fixture-audit.mjs';
@@ -64,7 +64,7 @@ const PRIVATE_PREFIX_VARIANTS = [
 ];
 
 function openDb(dir, options = {}) {
-  return new DatabaseSync(path.join(dir, 'subdeck.db'), options);
+  return new Database(path.join(dir, 'subdeck.db'), options);
 }
 
 function copyOut(root, sourceOut, label) {
@@ -132,14 +132,14 @@ async function buildIntegration() {
   fs.copyFileSync(ctx.source, publicSource);
   fs.copyFileSync(ctx.source, privateSource);
 
-  const publicDb = new DatabaseSync(publicSource);
+  const publicDb = new Database(publicSource);
   publicDb
     .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_model', ?)")
     .run(PUBLIC_MODEL);
   setResourceModel(publicDb, PUBLIC_MODEL_DOTTED);
   publicDb.close();
 
-  const privateDb = new DatabaseSync(privateSource);
+  const privateDb = new Database(privateSource);
   privateDb
     .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_model', ?)")
     .run(PRIVATE_MODEL);
@@ -245,7 +245,7 @@ function assertC1BlocksTampered(root, publicOut) {
 }
 
 function assertPublicEquality(publicSource, publicOut) {
-  const sourceDb = new DatabaseSync(publicSource, { readOnly: true });
+  const sourceDb = new Database(publicSource, { readOnly: true });
   const outputDb = openDb(publicOut, { readOnly: true });
   try {
     const tokens = collectSensitiveSourceTokens(sourceDb);
@@ -259,7 +259,7 @@ function assertPublicEquality(publicSource, publicOut) {
 }
 
 function assertPrivateEqualityPrivacy(root, privateSource, privateOut) {
-  const sourceDb = new DatabaseSync(privateSource, { readOnly: true });
+  const sourceDb = new Database(privateSource, { readOnly: true });
   const tokens = collectSensitiveSourceTokens(sourceDb);
   sourceDb.close();
   assert.equal(tokens.exact.has(PRIVATE_MODEL), true);
@@ -272,7 +272,7 @@ function assertPrivateEqualityPrivacy(root, privateSource, privateOut) {
   } finally {
     badDb.close();
   }
-  const badSourceDb = new DatabaseSync(privateSource, { readOnly: true });
+  const badSourceDb = new Database(privateSource, { readOnly: true });
   const badOutputDb = openDb(bad, { readOnly: true });
   try {
     const report = countSensitiveEquality(badSourceDb, badOutputDb);

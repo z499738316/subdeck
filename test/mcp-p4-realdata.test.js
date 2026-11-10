@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import test, { after, before } from 'node:test';
 import {
   REALTEST_DIR_ENV,
@@ -107,7 +107,7 @@ function assertNoTokenHashes(result, label) {
 }
 
 function writeCopy(sql, params = []) {
-  const db = new DatabaseSync(instance.dbPath);
+  const db = new Database(instance.dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     return db.prepare(sql).run(...params);

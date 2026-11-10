@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startSyntheticInstance } from './p2cd-instance.js';
 
@@ -121,7 +121,7 @@ export function assertSnapshotUnchanged(before, after, label = '真库 master') 
 
 /** 只读查询任意 SQLite（用于 temp 副本，也可用于 master 只读检查）。 */
 export function readOnlyRows(dbPath, sql, params = []) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     db.exec('PRAGMA query_only=ON');
     return db.prepare(sql).all(...params);
@@ -177,7 +177,7 @@ function countFamilyServices(db) {
  * - family_services 真库为 0 行，只记录计数，不做写入。
  */
 function applyIsolationWrites(dbPath) {
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     const resources = db.prepare('UPDATE resources SET source_auto_update = 0').run();
     const resourcesOn = Number(

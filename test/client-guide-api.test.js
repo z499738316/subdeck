@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -68,7 +68,7 @@ async function api(pathname, { method = 'GET', body, auth = true, headers = {} }
 }
 
 function openDb() {
-  const database = new DatabaseSync(dbPath);
+  const database = new Database(dbPath);
   database.exec('PRAGMA busy_timeout = 5000');
   return database;
 }

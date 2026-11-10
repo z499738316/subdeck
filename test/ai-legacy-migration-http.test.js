@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -215,7 +215,7 @@ test(
       // 模拟 1.32.2 旧行：只有旧的对话端点与模型名，没有模型类型。
       await stopServer(handle);
       handle = null;
-      const db = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+      const db = new Database(path.join(dataDir, 'subdeck.db'));
       try {
         db.exec('PRAGMA busy_timeout = 5000');
         db.prepare("UPDATE resources SET ai_model_type = '' WHERE id IN (?, ?)").run(
@@ -334,7 +334,7 @@ test(
       // 数据库落库类型与端点保持不变。
       await stopServer(handle);
       handle = null;
-      const verifyDb = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+      const verifyDb = new Database(path.join(dataDir, 'subdeck.db'));
       try {
         verifyDb.exec('PRAGMA busy_timeout = 5000');
         const row = verifyDb

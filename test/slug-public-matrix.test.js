@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { freePort, startSyntheticInstance } from './helpers/p2cd-instance.js';
@@ -92,7 +92,7 @@ function latestReport(dir) {
 }
 
 function checkpointForMigration(dbPath) {
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -103,7 +103,7 @@ function checkpointForMigration(dbPath) {
 }
 
 function rewriteLegacySlugs(dbPath) {
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('BEGIN IMMEDIATE');
@@ -147,7 +147,7 @@ function rewriteLegacySlugs(dbPath) {
 }
 
 function readMigratedState(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const slugs = (table) =>
       new Map(

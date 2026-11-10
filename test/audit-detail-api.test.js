@@ -856,8 +856,8 @@ test('更新账号凭据只记录用户名变化与密码已更新', async () =>
 });
 
 test('旧格式、空详情与非法 JSON 日志在接口层安全降级，普通搜索不返回密钥值', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
-  const database = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  const { Database } = await import('node:sqlite');
+  const database = new Database(path.join(dataDir, 'subdeck.db'));
   const legacy = database.prepare(
     `INSERT INTO audit_logs (created_at, action, target_type, target_id, target_name, detail, username, ip, user_agent)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`

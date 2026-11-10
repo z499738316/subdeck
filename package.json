@@ -10,7 +10,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.20.0"
+    "node": ">=26.13.0"
   },
   "scripts": {
     "start": "node --no-warnings server.js",

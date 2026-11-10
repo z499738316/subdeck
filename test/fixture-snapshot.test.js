@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { MARKERS } from './helpers/fixture-synthetic.js';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
@@ -42,7 +42,7 @@ const runLogs = [];
 const quietLogs = [];
 
 function openReadOnly(file) {
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new Database(file, { readOnly: true });
   db.exec('PRAGMA query_only=ON');
   return db;
 }

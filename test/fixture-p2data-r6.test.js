@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { auditFixture, EXIT_OK } from '../tools/fixture-audit.mjs';
@@ -62,7 +62,7 @@ async function buildIntegration() {
   const ctx = await createSyntheticSource();
   const source = path.join(ctx.root, 'r6-source.db');
   fs.copyFileSync(ctx.source, source);
-  const db = new DatabaseSync(source);
+  const db = new Database(source);
   const logIds = {};
   const insertLog = db.prepare(
     'INSERT INTO access_logs (created_at, kind, target_type, variant) VALUES (?,?,?,?)',
@@ -172,7 +172,7 @@ test('R6-A variant/papers 混合自由文本整值映射，不再片段替换', 
   assert.equal(generated.report.scan.hits, 0);
   assert.equal(generated.report.sensitive_equality_hits, 0);
 
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
   try {
     assertVariantMasking(output, logIds);
     assertPapersMasking(output);
@@ -202,8 +202,8 @@ test('R6-B content_type 移出公开枚举并按 MIME 归一化，等值仍可�
   assert.equal(isCanonicalContentType(CONTENT_TYPES.malicious), false);
 
   const { source, out, checkIds } = await integration();
-  const output = new DatabaseSync(path.join(out, 'subdeck.db'), { readOnly: true });
-  const sourceDb = new DatabaseSync(source, { readOnly: true });
+  const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
+  const sourceDb = new Database(source, { readOnly: true });
   try {
     const valueOf = (label) =>
       output
@@ -224,7 +224,7 @@ test('R6-B content_type 移出公开枚举并按 MIME 归一化，等值仍可�
 
     const probe = path.join(out, 'equality-probe.db');
     fs.copyFileSync(path.join(out, 'subdeck.db'), probe);
-    const probeDb = new DatabaseSync(probe);
+    const probeDb = new Database(probe);
     try {
       const anyLogId = Number(probeDb.prepare('SELECT MIN(id) AS id FROM access_logs').get().id);
       probeDb.prepare('UPDATE access_logs SET variant = ? WHERE id = ?').run(HEX_TOKEN, anyLogId);

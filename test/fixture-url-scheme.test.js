@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
@@ -41,7 +41,7 @@ function urlsFor({ scheme, tag }) {
 function prepareSource(ctx, tag, wholeUrl, authUrl) {
   const sourcePath = path.join(ctx.root, `${tag}-source.db`);
   fs.copyFileSync(ctx.source, sourcePath);
-  const write = new DatabaseSync(sourcePath);
+  const write = new Database(sourcePath);
   write.prepare("UPDATE settings SET value = ? WHERE key = 'ai_base_url'").run(wholeUrl);
   write.prepare("UPDATE settings SET value = ? WHERE key = 'web_search_endpoint'").run(authUrl);
   write.close();
@@ -49,7 +49,7 @@ function prepareSource(ctx, tag, wholeUrl, authUrl) {
 }
 
 function assertSourceTokens(sourcePath, scheme, wholeUrl, components) {
-  const source = new DatabaseSync(sourcePath, { readOnly: true });
+  const source = new Database(sourcePath, { readOnly: true });
   try {
     const tokens = collectSensitiveSourceTokens(source);
     for (const token of components) {
@@ -65,7 +65,7 @@ function assertSourceTokens(sourcePath, scheme, wholeUrl, components) {
 function plantLeaks(ctx, cleanOutput, { tag, wholeUrl, components }) {
   const leakPath = path.join(ctx.root, `${tag}-leak.db`);
   fs.copyFileSync(cleanOutput, leakPath);
-  const leak = new DatabaseSync(leakPath);
+  const leak = new Database(leakPath);
   const pad = (text) => `${'x'.repeat(5000)}${text}${'y'.repeat(5000)}`;
   const [, pathToken, queryToken, tokenQuery, hash, user, pass, authPath, authQuery, authHash] =
     components;
@@ -84,8 +84,8 @@ function plantLeaks(ctx, cleanOutput, { tag, wholeUrl, components }) {
 }
 
 function assertEquality(sourcePath, leakPath, scheme, wholeUrl, components) {
-  const source = new DatabaseSync(sourcePath, { readOnly: true });
-  const leak = new DatabaseSync(leakPath, { readOnly: true });
+  const source = new Database(sourcePath, { readOnly: true });
+  const leak = new Database(leakPath, { readOnly: true });
   try {
     const equality = countSensitiveEquality(source, leak);
     assert.ok(equality.hits > 0, `${scheme} 的 path/query 残留必须被等值检查命中`);

@@ -498,8 +498,8 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
   assert.equal(item.status, 'ok');
 
   // 计数落在 SQLite 文件里，重启不会丢（重启后读数见下一条用例）。
-  const { DatabaseSync } = await import('node:sqlite');
-  const disk = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  const { Database } = await import('node:sqlite');
+  const disk = new Database(path.join(dataDir, 'subdeck.db'));
   try {
     const row = disk
       .prepare(

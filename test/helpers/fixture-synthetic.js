@@ -1,5 +1,5 @@
 // 合成 35 表源库：只使用固定假哨兵，不包含任何真实数据。
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { encryptWithKey, sha256Hex, stableStringify } from '../../tools/fixture/crypto.mjs';
 import { insert } from './fixture-synthetic-insert.js';
 import { populateSyntheticRest } from './fixture-synthetic-rest.js';
@@ -239,7 +239,7 @@ function insertAggregates(db, prodKey, tokens) {
 }
 
 export function populateSyntheticSource(dbPath, { prodKey }) {
-  const db = new DatabaseSync(dbPath);
+  const db = new Database(dbPath);
   const tokens = {};
   try {
     db.exec('PRAGMA foreign_keys = ON');

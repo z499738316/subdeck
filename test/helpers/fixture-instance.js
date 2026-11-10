@@ -6,7 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { TOOL_NAME, TOOL_VERSION } from '../../tools/fixture/constants.mjs';
 
@@ -215,7 +215,7 @@ function makeLogin(baseUrl, username, password, state) {
 
 function makeReadOnlyQuery(tempDb) {
   return (sql, params = []) => {
-    const db = new DatabaseSync(tempDb, { readOnly: true });
+    const db = new Database(tempDb, { readOnly: true });
     try {
       db.exec('PRAGMA query_only=ON');
       return db.prepare(sql).all(...params);
@@ -268,7 +268,7 @@ export async function createFixtureInstance({ fixtureDir = FIXTURE_DIR, env = {}
 }
 
 function readAdminUsername(dbPath) {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new Database(dbPath, { readOnly: true });
   try {
     const row = db.prepare("SELECT value FROM settings WHERE key = 'admin_username'").get();
     return String(row?.value || 'admin');

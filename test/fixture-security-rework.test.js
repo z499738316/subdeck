@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { mapName } from '../tools/fixture/deterministic.mjs';
@@ -46,7 +46,7 @@ function fakeCtx() {
 }
 
 function open(dbPath, options = {}) {
-  return new DatabaseSync(dbPath, options);
+  return new Database(dbPath, options);
 }
 
 function insertAiAggregate(db) {

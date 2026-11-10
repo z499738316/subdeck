@@ -90,7 +90,7 @@
 
 助理也可以开子代理，但只做只读 prep：
 
-- 接到需求后，若需要同时核对多份资料/产物/仓库文件，可开 2–5 个 `Explore` 并行调研；单一问题自己读。
+- 接到需求后，若需要同时核对多份资料/产物/仓库文件，可开最多 16 个 `Explore` 并行调研（无冲突时尽量多开）；单一问题自己读。
 - 完整通道中，可在前序阶段运行时启动只读 prep：
   - 研发期间：`test-planner` 写 `prep/test-plan.md`；
   - 测试期间：`deploy-preflight` 写 `prep/deploy-preflight.md`；

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import {
@@ -58,7 +58,7 @@ function equalityLeafHits(table, column, value, tokens) {
 }
 
 function openDb(file, options = {}) {
-  return new DatabaseSync(file, options);
+  return new Database(file, options);
 }
 
 function copyDb(source, target) {

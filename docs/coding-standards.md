@@ -18,7 +18,7 @@
 
 ## 1. 运行时与模块
 
-- Node.js `>=22.20.0`，ESM（`"type": "module"`），只使用稳定 API。
+- Node.js `>=26.13.0`，ESM（`"type": "module"`），只使用稳定 API。
 - 内置模块必须带 `node:` 前缀：`import fs from 'node:fs'`。
 - 生产运行时不引入第三方依赖；新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。
 - 开发期允许 `devDependencies`（ESLint、Prettier 等），不得进入运行镜像。
@@ -293,6 +293,7 @@ async function handleCreateResource(req, res) {
 - 数据库测试使用临时目录/临时库；**禁止连接生产数据**。
 - 网络测试使用本地 mock server 或注入 fetch；不得依赖真实外网。
 - 测试必须可重复、可并行（`--test-concurrency=2`）；不得依赖执行顺序。
+- 并行子代理测试时共用父角色启动的**一个**服务实例（固定端口、临时 `DATA_DIR`），用唯一前缀隔离测试数据；worker 不得各自 `spawn server.js`。
 - 关键纯函数（slug、计费表达式、协议转换）必须有表驱动测试。
 - 测试断言行为，不断言实现细节；避免过度 mock。
 

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -408,7 +408,7 @@ test(
       }
 
       // 通过 API 无法写入非法内容；直接改临时库，覆盖卡片“内容无法解析”分支。
-      const db = new DatabaseSync(path.join(uiDataDir, 'subdeck.db'));
+      const db = new Database(path.join(uiDataDir, 'subdeck.db'));
       db.prepare('UPDATE resources SET content = ? WHERE id = ?').run(
         '{ this is not valid json',
         parseCollection.id
