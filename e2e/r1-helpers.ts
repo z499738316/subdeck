@@ -11,13 +11,26 @@ import { expect, type APIRequestContext, type Browser, type Page } from '@playwr
  */
 
 export const BASE_PATH = '/deck';
-export const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || 'r1-e2e-admin-password';
+
+/**
+ * 管理员密码只能由运行环境提供：playwright.config.ts 会在加载时生成本次运行唯一密码，
+ * 写入 E2E_ADMIN_PASSWORD 后再 fork worker 与启动 webServer；显式设置该变量可覆盖。
+ */
+export function requireAdminPassword(): string {
+  const password = process.env.E2E_ADMIN_PASSWORD;
+  if (!password) {
+    throw new Error(
+      '缺少管理员密码：环境变量 E2E_ADMIN_PASSWORD 未设置。请通过 e2e/playwright.config.ts 运行 E2E（配置加载时会注入每次运行唯一的密码），外部显式设置该变量仅用于覆盖。',
+    );
+  }
+  return password;
+}
+
+export const ADMIN_PASSWORD = requireAdminPassword();
 export const VISUAL_DIR =
-  process.env.E2E_VISUAL_DIR ||
-  path.resolve(
-    import.meta.dirname,
-    '../.claude/pipeline/20261110162435-p8-r1-react-前端全量重写/visual',
-  );
+  process.env.E2E_VISUAL_DIR || path.resolve(import.meta.dirname, '..', '.claude/pipeline/visual');
+export const E2E_SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR || path.join(VISUAL_DIR, 'e2e');
+const VISUAL_TASK = path.basename(VISUAL_DIR) || 'e2e-visual';
 
 export function uniqueSuffix(): string {
   return `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
@@ -545,7 +558,7 @@ export function readManifest(): Record<string, unknown> {
   if (!fs.existsSync(manifestPath)) {
     const head = gitHead();
     return {
-      task: '20261110162435-p8-r1-react-前端全量重写',
+      task: VISUAL_TASK,
       commit: head.commit,
       worktreeDirty: head.dirty,
       generatedAt: new Date().toISOString(),

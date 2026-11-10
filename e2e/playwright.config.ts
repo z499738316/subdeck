@@ -1,10 +1,11 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
 
 /*
- * R1 E2E：临时 DATA_DIR + 随机端口 + 独立管理员密码，只操作本测试创建的对象。
+ * R1 E2E：临时 DATA_DIR + 随机端口 + 每次运行唯一的管理员密码，只操作本测试创建的对象。
  * 构建产物必须在 public/；webServer 启动前会重新构建，避免测试旧 bundle。
  */
 const root = path.resolve(import.meta.dirname, '..');
@@ -13,7 +14,9 @@ const root = path.resolve(import.meta.dirname, '..');
 const dataDir =
   process.env.E2E_DATA_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-r1-e2e-'));
 const port = Number(process.env.E2E_PORT || 18787);
-const password = process.env.E2E_ADMIN_PASSWORD || 'r1-e2e-admin-password';
+// 未显式覆盖时生成本次运行唯一的密码；注入 process.env 后再 fork worker，
+// 保证 runner / worker / webServer 使用同一密码。密码不写日志、不进报告。
+const password = process.env.E2E_ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');
 const baseURL = `http://127.0.0.1:${port}`;
 
 process.env.E2E_DATA_DIR = dataDir;
@@ -28,6 +31,7 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: [['list']],
+  globalSetup: path.join(import.meta.dirname, 'global-setup.ts'),
   globalTeardown: path.join(import.meta.dirname, 'global-teardown.ts'),
   outputDir: path.join(root, 'test-results'),
   use: {

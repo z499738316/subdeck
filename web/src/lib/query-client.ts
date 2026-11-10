@@ -13,7 +13,7 @@ export const queryClient = new QueryClient({
             : 0;
         return status === 0 || status === 408 || status === 429 || status >= 500;
       },
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: true,
       refetchOnReconnect: true,
     },
     mutations: {

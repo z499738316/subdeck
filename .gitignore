@@ -16,5 +16,6 @@ substore/sub-store.bundle.js
 .testdata.tmp-*
 .testdata.old-*
 /public/
+/web/dist/
 /test-results/
 /playwright-report/

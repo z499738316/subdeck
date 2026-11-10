@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Aggregate, AggregateListResponse, AggregateResponse } from '@/lib/api-types';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type {
+  Aggregate,
+  AggregateListResponse,
+  AggregateResponse,
+  ResourceResponse,
+} from '@/lib/api-types';
+import { aggregateSecretKey, resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import { createAggregateForm } from '@/pages/aggregates/aggregate-model';
 import { aggregateHasStoredToken, tokenFormErrors } from '@/pages/aggregates/aggregate-token';
-import { sanitizeAggregateList, sanitizeAggregateResponse } from './sanitize';
+import {
+  sanitizeAggregateList,
+  sanitizeAggregateResponse,
+  sanitizeResourceResponse,
+} from './sanitize';
 
 /*
  * N4-f：非 profile 聚合的 accessToken 不能进入 Query 缓存，但“已设置”这个
@@ -93,6 +102,67 @@ describe('sanitizeAggregateList 非 profile 密钥标记（N4-f）', () => {
       false,
     ]);
     expect(response.items[2].stats).toEqual({ ruleType: 'proxy', rules: 1, enabledRules: 1 });
+  });
+});
+
+describe('sanitizeAggregate 显式空 token 的 vault 清理', () => {
+  it('显式空 token 表示已清除，删除 vault 中既有密钥且不写布尔标记', () => {
+    secretVault.set(aggregateSecretKey(77), TOKEN);
+
+    const item = sanitizeList(rawAggregate({ id: 77, accessToken: '' })).items[0];
+
+    expect(secretVault.has(aggregateSecretKey(77))).toBe(false);
+    expect(secretVault.get(aggregateSecretKey(77))).toBeNull();
+    expect(aggregateHasStoredToken(item)).toBe(false);
+    expect(item.stats.hasAccessToken).toBeUndefined();
+    expect('accessToken' in item).toBe(false);
+    expect(JSON.stringify(item)).not.toContain(TOKEN);
+  });
+
+  it('响应字段缺失时不删除 vault 中既有密钥', () => {
+    const raw = rawAggregate({ id: 77 });
+    delete raw.accessToken;
+    secretVault.set(aggregateSecretKey(77), TOKEN);
+
+    const item = sanitizeList(raw).items[0];
+
+    expect(secretVault.get(aggregateSecretKey(77))).toBe(TOKEN);
+    expect(aggregateHasStoredToken(item)).toBe(true);
+    expect('accessToken' in item).toBe(false);
+    expect(JSON.stringify(item)).not.toContain(TOKEN);
+  });
+});
+
+describe('sanitizeResourceResponse 显式空 token 的 vault 清理', () => {
+  function rawResource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return { id: 66, slug: 'rules-resource', accessToken: TOKEN, ...overrides };
+  }
+
+  function sanitizeResource(resource: Record<string, unknown>): ResourceResponse {
+    return sanitizeResourceResponse({ resource } as unknown as ResourceResponse);
+  }
+
+  it('显式空 token 删除资源 vault 键，受保护判定变为 false', () => {
+    secretVault.set(resourceSecretKey(66), TOKEN);
+
+    const response = sanitizeResource(rawResource({ accessToken: '' }));
+
+    expect(secretVault.has(resourceSecretKey(66))).toBe(false);
+    expect(secretVault.get(resourceSecretKey(66))).toBeNull();
+    expect(response.resource).not.toHaveProperty('accessToken');
+    expect(JSON.stringify(response)).not.toContain(TOKEN);
+  });
+
+  it('响应字段缺失时保留资源 vault 键', () => {
+    const resource = rawResource();
+    delete resource.accessToken;
+    secretVault.set(resourceSecretKey(66), TOKEN);
+
+    const response = sanitizeResource(resource);
+
+    expect(secretVault.get(resourceSecretKey(66))).toBe(TOKEN);
+    expect(response.resource).not.toHaveProperty('accessToken');
+    expect(JSON.stringify(response)).not.toContain(TOKEN);
   });
 });
 

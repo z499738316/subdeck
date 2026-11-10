@@ -232,7 +232,19 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、接入与状态、统计与日志、设置；资源与聚合以卡片展示公开路径、启停、类型、密钥与缓存状态，编辑器和弹窗支持深浅色与 390px 移动端。
 
-`docs/screenshots/` 中的图片为 P8-R1 之前的旧原生界面，仅供历史版本说明；本版暂不内嵌截图，避免把旧界面当作当前界面。P8-R1 的新界面截图待后续版本重新生成后再更新本节。
+![资源列表](docs/screenshots/resources.png)
+
+![聚合列表](docs/screenshots/aggregates.png)
+
+![资源编辑器](docs/screenshots/editor.png)
+
+![设置](docs/screenshots/settings.png)
+
+![AI 助手](docs/screenshots/ai.png)
+
+![移动端资源列表（390px）](docs/screenshots/mobile.png)
+
+截图来自自动化临时实例，使用测试对象名，访问密钥与密码均已掩码或未展示。
 
 ## 功能
 
@@ -1290,7 +1302,7 @@ docker compose up -d
 │   └── tvbox-aggregates.js # TVBox 聚合：多仓索引生成、缓存与预览
 ├── web/                   # React + TypeScript 源码（页面、组件、lib、hooks、tokens 样式）
 ├── public/                # Vite 构建产物（gitignored，npm run build:web 生成）与 favicon/theme-init
-├── docs/screenshots/      # P8-R1 前的历史界面截图（README 不再内嵌，待后续重拍）
+├── docs/screenshots/      # 当前 React 界面截图（资源、聚合、编辑器、设置、AI、移动端）
 ├── substore/              # 本地运行/构建用的转换核心 bundle（不提交）
 ├── test/                  # Node 内置测试（npm test）
 ├── data/                  # 运行时数据（不提交）

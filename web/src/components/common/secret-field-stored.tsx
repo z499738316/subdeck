@@ -46,7 +46,7 @@ export function StoredSecret({
           disabledReason={disabledReason}
           onCopyLink={onCopyLink}
           onRotate={() => setRotateOpen(true)}
-          onClear={() => setClearOpen(true)}
+          onClear={onClear ? () => setClearOpen(true) : undefined}
         />
       </div>
       {disabledReason ? <p className="text-meta text-warn">{disabledReason}</p> : null}
@@ -63,18 +63,20 @@ export function StoredSecret({
           onRotate?.();
         }}
       />
-      <ConfirmDialog
-        open={clearOpen}
-        onOpenChange={setClearOpen}
-        title="清除访问密钥？"
-        description="清除后公开链接将不再受密钥保护，启用开关会自动关闭；保存后生效。"
-        tone="danger"
-        confirmLabel="清除密钥"
-        onConfirm={() => {
-          setClearOpen(false);
-          onClear?.();
-        }}
-      />
+      {onClear ? (
+        <ConfirmDialog
+          open={clearOpen}
+          onOpenChange={setClearOpen}
+          title="清除访问密钥？"
+          description="清除后公开链接将不再受密钥保护，启用开关会自动关闭；保存后生效。"
+          tone="danger"
+          confirmLabel="清除密钥"
+          onConfirm={() => {
+            setClearOpen(false);
+            onClear();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -90,7 +92,7 @@ function StoredSecretActions({
   disabledReason?: string;
   onCopyLink?: () => void;
   onRotate: () => void;
-  onClear: () => void;
+  onClear?: () => void;
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -116,16 +118,18 @@ function StoredSecretActions({
         <RefreshCw aria-hidden className="size-3.5" />
         轮换
       </Button>
-      <Button
-        variant="danger-outline"
-        size="sm"
-        onClick={onClear}
-        disabled={disabled}
-        title={disabledReason}
-      >
-        <Trash2 aria-hidden className="size-3.5" />
-        清除
-      </Button>
+      {onClear ? (
+        <Button
+          variant="danger-outline"
+          size="sm"
+          onClick={onClear}
+          disabled={disabled}
+          title={disabledReason}
+        >
+          <Trash2 aria-hidden className="size-3.5" />
+          清除
+        </Button>
+      ) : null}
     </div>
   );
 }

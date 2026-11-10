@@ -211,6 +211,12 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/coding-standards.md',
   'docs/test-data-fixture.md',
   'docs/refactor-plan.md',
+  'docs/screenshots/resources.png',
+  'docs/screenshots/aggregates.png',
+  'docs/screenshots/editor.png',
+  'docs/screenshots/settings.png',
+  'docs/screenshots/ai.png',
+  'docs/screenshots/mobile.png',
 ]);
 
 function changedDocsFiles() {

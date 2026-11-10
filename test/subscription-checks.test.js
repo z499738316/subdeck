@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -81,6 +82,7 @@ test.after(() => {
   } catch {
     /* already closed */
   }
+  if (tlsFixture) fs.rmSync(tlsFixture.dir, { recursive: true, force: true });
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -152,55 +154,51 @@ function countRows(name = 'sub-a') {
 
 /* ------------------------- 本地真实网络 mock ------------------------- */
 
-/* 仅测试用的自签证书，不对应任何真实服务，也不会被信任。 */
-const TLS_TEST_KEY = `-----BEGIN PRIVATE KEY-----
-MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDMf5r0u1a4Cnv4
-GDoBQ5hI+0ishGudFImW+CjNn64943HYhu2SyKjxhF0HE6gTG1AB2UHfGCmTDwhv
-NLwrsJVkUM0ifeARLPb9IdCZdK2vq94lVwdqZmZWW8ldgAWKqRKi6zGqnlSIKbAv
-UnKDFRfO7jWPmmkzDbfnpIvWf5a8TgNDJMSRuu6K5KuC1T2DfUj8wkU3kaMyKFtP
-+KiTX7HGrNWK7S77Qy8WbN3k1RTni5nutOIOAMnlysXTUqlbk9mh8+InnS8yea2R
-3LBwC9HqPlNL38sA5QqR/JGl4pYaAxo8XwnvOu1kHxlo+kcfT00s3LT3mSfrS+7v
-dvdw4M5BAgMBAAECggEAUEb7jn0IUuESv1bLVnmxi1zRr5+gGx7X0GMEqYu4u+TQ
-aT62fnu1DnJ2jnOh9DYxlzgxSqHSmD87gWRDRidgzeuGS7b8QeHT55ThrYwHLsIa
-R7A9YgBmxhnsF39NLZynizsm2SKkbntnBXypJVofaYVLk177UyZcfluy5XZatvp4
-9x/b7+gRPK3G1wqD2C8XPdlgzDMre8KQod3GuhXkM1L079UUBI5OfgA/VIkWkvXv
-Gck0RnZAcx2UYGhymfOWIZBaM0y3Nbh2+h+wBMbaJOwLgGOx0HYUyZJ2idJ1vV9D
-kk0gfO59sVOylRJQirS4ypZn9haeBF5fGDA/81ObPQKBgQD0bCFNE3G4MwHLQxVc
-by1ZzIRfywt1mtOFeKzDD1kCm4OlRC7zm9gTz3n6YzmEwjNNZ+SIGBpIsRhGo9yH
-jh6yaPh+YeTSocbOEndUACdvzq+CGRBQrHYys0A7A+IshWhe1T2hPSlczALviB56
-uq+QAiGQ+WJszP7iDUKcc6neJwKBgQDWL1tmYWtNPgOyrUrkBxkznA+KKTBB68Wh
-vsEPM0fO7cszxWeSxdZIzFl/ERTrgI6ttRJDiP7TL3uardsuPzEHxGK1o8JtMscl
-PujB/6Pp8i5muOxVKaLnCcyvqxOcjyvc1NRNuATw8q/P4I0XvTOwotA16MEkqjaH
-Bae7TjeZVwKBgGnnYBZxUlipYSGdE2hVk6TRBJos8+4lA3lVbCWoRLzofQXioSVU
-ZS9QOl3PGGD5dBkZ5t9A8kKE2SviW+8wGQTcjq7T472P8v/e6G0xE+VR/KG2Emei
-EiStnirz58+6jhpo8qcmRQG8M5lttScgNGmFQt358DeMKvPvIul/BB8JAoGAWrbS
-AkmudZeXX1zQBEYRYW9ukXiibLkcCkZNZE+20Sib0MCB/oL2H/0UxqGId7oKM/4l
-zx69tto8gqWx2COBc6W0nPPPzAoemGLNmCTa2qHtDyqxRdyNl0bqP1i4xK1KyYwG
-oygWR6qx1dxoRa6nrt82Si7bZtkEoSk/AjC9kZ8CgYBOBXv5htp+Zf0L58ynGQ7M
-GS80ROCb5KT0QUknOEUXLMdod2zkgGm9hSXXU8QCcdGajh+547TYo+ASvfy66Blj
-tNGHqNdcQhfbkiHu2ZvVvzMF41QUaqmeXUv4Bl/F7tCAxdxFCyy9loUA8KabTC/S
-pJuJVToA5Ajl64MC3tD3eQ==
------END PRIVATE KEY-----`;
+/*
+ * 测试用自签证书在运行时用 openssl 生成到临时目录，避免把私钥/证书提交进仓库。
+ * 仅监听 127.0.0.1、有效期 1 天；缺少 openssl 时明确失败，不静默跳过。
+ */
+let tlsFixture = null;
 
-const TLS_TEST_CERT = `-----BEGIN CERTIFICATE-----
-MIIDJzCCAg+gAwIBAgIUErm22Eqo5H8J6VHCIfgVvERs8SYwDQYJKoZIhvcNAQEL
-BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTEwNTEwMjQ1NVoYDzIxMjYx
-MDEyMTAyNDU1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB
-AQUAA4IBDwAwggEKAoIBAQDMf5r0u1a4Cnv4GDoBQ5hI+0ishGudFImW+CjNn649
-43HYhu2SyKjxhF0HE6gTG1AB2UHfGCmTDwhvNLwrsJVkUM0ifeARLPb9IdCZdK2v
-q94lVwdqZmZWW8ldgAWKqRKi6zGqnlSIKbAvUnKDFRfO7jWPmmkzDbfnpIvWf5a8
-TgNDJMSRuu6K5KuC1T2DfUj8wkU3kaMyKFtP+KiTX7HGrNWK7S77Qy8WbN3k1RTn
-i5nutOIOAMnlysXTUqlbk9mh8+InnS8yea2R3LBwC9HqPlNL38sA5QqR/JGl4pYa
-Axo8XwnvOu1kHxlo+kcfT00s3LT3mSfrS+7vdvdw4M5BAgMBAAGjbzBtMB0GA1Ud
-DgQWBBQQSDwlWvOBuQZAGfqjK/r9wvtw9zAfBgNVHSMEGDAWgBQQSDwlWvOBuQZA
-GfqjK/r9wvtw9zAPBgNVHRMBAf8EBTADAQH/MBoGA1UdEQQTMBGCCWxvY2FsaG9z
-dIcEfwAAATANBgkqhkiG9w0BAQsFAAOCAQEAYx829oc06Ypv29yFaOWBcRzA6iPp
-jK2sG5ta4mRJWrLM6k9oCZ3WdGLUi3eTqIrkXYQ519zbiDMiJlHQW4eW/rakUpNF
-GJ3gjOeNuGpHBsuABwtoUPd+wt4ArBzQiaKur+hNDIb4QV+8ymYlv+9yu5Kw94Xb
-XL1RMYMierPAFqIInom4TQxFEDdNuQAdI2nkGTJ74KYUJBXx3Ani/1MNxlU2rEc1
-eqwFBsRYl03CX1gRxjXZs488OmBcMvvzllAMWU64Ax+7zZiQCnTo6Vx9SZbAPd4b
-omA35Y7RAU6MCdk9d6EqP6PVHBCs2dTGjAA8gOz2RLYv0MUms1x7cQc5mg==
------END CERTIFICATE-----`;
+function loadTlsFixture() {
+  if (tlsFixture) return tlsFixture;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tls-test-'));
+  const keyPath = path.join(dir, 'key.pem');
+  const certPath = path.join(dir, 'cert.pem');
+  try {
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        keyPath,
+        '-out',
+        certPath,
+        '-days',
+        '1',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1,DNS:localhost',
+      ],
+      { stdio: 'pipe' }
+    );
+    tlsFixture = {
+      dir,
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+    };
+  } catch (error) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    const detail = error.stderr?.toString().trim() || error.message;
+    throw new Error(`需要 openssl 才能生成测试自签证书：${detail}`, { cause: error });
+  }
+  return tlsFixture;
+}
 
 async function closeServer(server) {
   server.closeAllConnections?.();
@@ -208,8 +206,9 @@ async function closeServer(server) {
 }
 
 async function listenLocal(handler, { tls = false } = {}) {
-  const server = tls
-    ? https.createServer({ key: TLS_TEST_KEY, cert: TLS_TEST_CERT }, handler)
+  const fixture = tls ? loadTlsFixture() : null;
+  const server = fixture
+    ? https.createServer({ key: fixture.key, cert: fixture.cert }, handler)
     : http.createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {

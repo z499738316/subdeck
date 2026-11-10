@@ -2,15 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
+import { ADMIN_PASSWORD, E2E_SCREENSHOT_DIR } from './r1-helpers';
 
-const password = process.env.E2E_ADMIN_PASSWORD || 'r1-e2e-admin-password';
-const screenshotDir =
-  process.env.E2E_SCREENSHOT_DIR ||
-  path.resolve(
-    import.meta.dirname,
-    '..',
-    '.claude/pipeline/20261110162435-p8-r1-react-前端全量重写/e2e',
-  );
+const screenshotDir = E2E_SCREENSHOT_DIR;
 
 interface TestResource {
   id: number;
@@ -25,7 +19,7 @@ let resource: TestResource;
 async function waitForLogin(page: import('@playwright/test').Page) {
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   await page.locator('input[name="username"]').fill('admin');
-  await page.locator('#login-password').fill(password);
+  await page.locator('#login-password').fill(ADMIN_PASSWORD);
   await page.getByRole('button', { name: '登录', exact: true }).click();
 }
 
@@ -37,7 +31,7 @@ async function expectCreated(response: APIResponse) {
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await playwright.request.newContext({ baseURL });
   const login = await api.post('/deck/api/auth/login', {
-    data: { username: 'admin', password },
+    data: { username: 'admin', password: ADMIN_PASSWORD },
   });
   expect(login.ok()).toBeTruthy();
   const stamp = Date.now();

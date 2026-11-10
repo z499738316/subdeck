@@ -224,6 +224,25 @@ describe('AggregateTokenField', () => {
     expect(container.querySelectorAll('input')).toHaveLength(0);
   });
 
+  it.each(['ai', 'profile'] as const)('only offers rotate for a stored forced %s token', (kind) => {
+    const existing = aggregate({
+      id: kind === 'ai' ? 33 : 34,
+      kind,
+      stats: { hasAccessToken: true },
+    });
+    const container = mount(
+      <AggregateTokenField
+        form={createAggregateForm(existing)}
+        patch={vi.fn()}
+        existing={existing}
+      />,
+    );
+    expect(container.textContent).toContain('已保存的访问密钥');
+    expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true');
+    expect(container.textContent).toContain('轮换');
+    expect(container.textContent).not.toContain('清除');
+  });
+
   it('keeps the switch off when neither stats nor the vault has a token', () => {
     const existing = aggregate({ id: 32, stats: {} });
     const container = mount(

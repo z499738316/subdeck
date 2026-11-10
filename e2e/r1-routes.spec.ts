@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import {
+  ADMIN_PASSWORD,
   cleanupFixtures,
   expectNoFixtureResidue,
   gotoHash,
@@ -328,9 +329,7 @@ test.describe('路由矩阵', () => {
     expect(returnHash).toBe('#/settings');
     await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
     await page.locator('input[name="username"]').fill('admin');
-    await page
-      .locator('#login-password')
-      .fill(process.env.E2E_ADMIN_PASSWORD || 'r1-e2e-admin-password');
+    await page.locator('#login-password').fill(ADMIN_PASSWORD);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(page).toHaveURL(/#\/settings/);
     await expect(page.getByTestId('page-settings')).toBeVisible();
