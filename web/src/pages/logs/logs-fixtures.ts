@@ -1,0 +1,344 @@
+const CREATED_AT = '2026-11-11T08:30:00.000Z';
+
+export function makeAccessLog(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 101,
+    createdAt: CREATED_AT,
+    kind: 'subscription',
+    targetType: 'resource',
+    targetId: 1,
+    targetName: '主订阅',
+    slug: 'main',
+    variant: 'clash',
+    method: 'GET',
+    path: '/sub/main',
+    status: 200,
+    bytes: 4096,
+    durationMs: 32,
+    ip: '192.168.1.20',
+    userAgent: 'Clash/1.18',
+    model: '',
+    upstreamModel: '',
+    inputTokens: 0,
+    outputTokens: 0,
+    isStream: false,
+    firstByteMs: 0,
+    channelName: '',
+    detail: {},
+    ...overrides,
+  };
+}
+
+export function makeAiAccessLog(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return makeAccessLog({
+    id: 102,
+    kind: 'ai',
+    targetType: 'ai_model',
+    targetName: 'AI 网关',
+    slug: '',
+    model: 'gpt-4o-mini',
+    upstreamModel: 'gpt-4o-mini-2024',
+    inputTokens: 120,
+    outputTokens: 80,
+    isStream: true,
+    firstByteMs: 240,
+    channelName: '主渠道',
+    detail: {
+      request_type: 'chat',
+      protocol: 'openai',
+      request_id: 'req-1',
+      authorization: 'Bearer sk-should-never-render',
+      apiKey: 'sk-should-never-render',
+      note: '示例明细',
+    },
+    ...overrides,
+  });
+}
+
+export function makeAccessPage(
+  options: {
+    items?: Record<string, unknown>[];
+    total?: number;
+    page?: number;
+    pageSize?: number;
+    totalPages?: number;
+    retentionDays?: number;
+  } = {},
+): Record<string, unknown> {
+  const items = options.items ?? [makeAccessLog()];
+  const total = options.total ?? items.length;
+  const pageSize = options.pageSize ?? 50;
+  return {
+    items,
+    total,
+    page: options.page ?? 1,
+    pageSize,
+    totalPages: options.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
+    retentionDays: options.retentionDays ?? 90,
+  };
+}
+
+function makeAuditDetail(): Record<string, unknown> {
+  return {
+    v: 1,
+    summary: '更新通知渠道',
+    changes: [
+      {
+        field: 'apiKey',
+        label: 'API 密钥',
+        type: 'secret',
+        secret: true,
+        change: 'updated',
+        from: 'sk-plain-old',
+        to: 'sk-plain-new',
+      },
+      {
+        field: 'name',
+        label: '名称',
+        type: 'string',
+        change: 'updated',
+        from: '旧渠道',
+        to: '新渠道',
+      },
+      {
+        field: 'events',
+        type: 'members',
+        change: 'updated',
+        from: 2,
+        to: 3,
+        added: ['resource.update'],
+        removed: [],
+      },
+    ],
+    content: {
+      bytes: 1024,
+      bytesDelta: 128,
+      versionNo: 3,
+      previousVersionNo: 2,
+      hash: 'abcdef1234567890',
+      sourceHost: 'subdeck.local',
+      changedFields: ['name', 'apiKey'],
+      added: 0,
+      removed: 0,
+      modified: 2,
+      truncated: false,
+    },
+    snapshot: false,
+    truncated: false,
+    omitted: 0,
+  };
+}
+
+export function makeAuditLog(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 201,
+    createdAt: CREATED_AT,
+    action: 'notification.update',
+    targetType: 'notification_channel',
+    targetId: 3,
+    targetName: '开发通知群',
+    username: 'admin',
+    ip: '192.168.1.30',
+    userAgent: 'Mozilla/5.0',
+    detail: makeAuditDetail(),
+    ...overrides,
+  };
+}
+
+export function makeLegacyAuditLog(): Record<string, unknown> {
+  return {
+    id: 202,
+    createdAt: CREATED_AT,
+    action: 'resource.update',
+    targetType: 'resource',
+    targetName: '旧资源',
+    username: 'admin',
+    ip: '192.168.1.31',
+    userAgent: 'Mozilla/5.0',
+    detail: { summary: '旧版摘要内容' },
+  };
+}
+
+export function makeAuditPage(
+  options: {
+    items?: Record<string, unknown>[];
+    total?: number;
+    page?: number;
+    pageSize?: number;
+    totalPages?: number;
+  } = {},
+): Record<string, unknown> {
+  const items = options.items ?? [makeAuditLog()];
+  const total = options.total ?? items.length;
+  const pageSize = options.pageSize ?? 50;
+  return {
+    items,
+    total,
+    page: options.page ?? 1,
+    pageSize,
+    totalPages: options.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
+  };
+}
+
+export function makeDelivery(index: number): Record<string, unknown> {
+  return {
+    id: index,
+    createdAt: CREATED_AT,
+    eventType: 'resource.update',
+    eventLabel: `事件 ${index}`,
+    objectName: `对象 ${index}`,
+    channelId: 1,
+    channelName: '主渠道',
+    result: index % 3 === 0 ? 'failed' : 'success',
+    reason: index % 3 === 0 ? '连接超时' : '',
+    attempts: 1,
+    durationMs: 120,
+  };
+}
+
+export function makeDeliveries(count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, index) => makeDelivery(index + 1));
+}
+
+export function makeSettingsResponse(days = '90'): Record<string, unknown> {
+  return {
+    settings: { logRetentionDays: days },
+    baseUrl: 'https://subdeck.example.com',
+    urlSource: 'manual',
+    publicUrlAvailable: true,
+    warning: null,
+    configuredInvalid: false,
+  };
+}
+
+export function makeAiUsage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    scope: 'aggregate',
+    period: 'day',
+    periodKey: '2026-11-11',
+    resetAt: '2026-11-12T00:00:00.000Z',
+    enforcement: true,
+    items: [
+      {
+        scopeId: 0,
+        name: '全部渠道',
+        period: 'day',
+        enabled: true,
+        active: true,
+        hardAction: 'block',
+        softPercent: 80,
+        limits: { tokens: 1000000, cost: 5 },
+        tokenBudgetApplicable: true,
+        tokensIn: 400,
+        tokensOut: 200,
+        tokens: 600,
+        requests: 5,
+        billableRequests: 4,
+        characters: 0,
+        audioSeconds: 0,
+        images: 0,
+        videoSeconds: 0,
+        estimatedRequests: 0,
+        cost: 0.01,
+        costUnknown: 0,
+        percent: 60,
+        status: 'ok',
+        lastAlertAt: '',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const AI_SERIES = [
+  { label: '00:00', input: 100, output: 50, cacheRead: 10, cacheWrite: 5, total: 165 },
+  { label: '01:00', input: 200, output: 80, cacheRead: 20, cacheWrite: 5, total: 305 },
+];
+
+export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    requests: 10,
+    billableRequests: 8,
+    countRequests: 1,
+    errors: 1,
+    tokens: {
+      input: 300,
+      billableInput: 240,
+      output: 130,
+      cacheRead: 30,
+      cacheWrite: 10,
+      total: 470,
+    },
+    streamRequests: 6,
+    streamRatio: 0.6,
+    units: {
+      characters: 0,
+      audioSeconds: 0,
+      images: 2,
+      videoSeconds: 0,
+      requests: 10,
+      estimatedRequests: 1,
+      costUnknownRequests: 0,
+    },
+    avgFirstByteMs: 320,
+    channels: [
+      {
+        channel: '主渠道',
+        model: 'gpt-4o-mini',
+        modelType: 'chat',
+        requests: 8,
+        billableRequests: 7,
+        inputTokens: 200,
+        billableInputTokens: 180,
+        outputTokens: 90,
+        cacheReadTokens: 20,
+        cacheWriteTokens: 5,
+        errors: 1,
+        avgFirstByteMs: 280,
+        streamRequests: 5,
+        billingMode: 'token',
+        estimatedCost: 0.02,
+        costStatus: 'configured',
+        costMessage: '',
+        costPartial: false,
+      },
+    ],
+    accessChannels: [{ channelKey: 'id:1', channel: '主渠道', model: 'gpt-4o-mini', requests: 8 }],
+    unattributedRequests: 2,
+    costStatus: 'partial',
+    estimatedCost: 0.02,
+    costPartial: true,
+    holidayDataMissingYears: [],
+    holidayData: [],
+    series: AI_SERIES,
+    ...overrides,
+  };
+}
+
+export function makeTraffic(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    range: '24h',
+    totals: { requests: 1200, bytes: 409600, errors: 12, targets: 2, aiRequests: 10 },
+    series: [
+      { bucket: '00:00', label: '00:00', requests: 400, bytes: 204800, errors: 2 },
+      { bucket: '01:00', label: '01:00', requests: 800, bytes: 204800, errors: 10 },
+    ],
+    kinds: [{ kind: 'subscription', requests: 1000, bytes: 307200, errors: 10 }],
+    targets: [
+      {
+        kind: 'subscription',
+        targetType: 'resource',
+        targetId: 1,
+        targetName: '主订阅',
+        slug: 'main',
+        requests: 900,
+        bytes: 307200,
+        errors: 9,
+        lastAt: CREATED_AT,
+      },
+    ],
+    variants: [{ kind: 'subscription', variant: 'clash', requests: 800, bytes: 204800 }],
+    ai: makeTrafficAi(),
+    ...overrides,
+  };
+}

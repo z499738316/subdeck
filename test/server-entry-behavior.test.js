@@ -135,17 +135,23 @@ test('/deck 静态资源可访问且带 CSP，未命中路径回 404', async () 
   const page = await request('/deck', { auth: false });
   assert.equal(page.response.status, 200);
   assert.match(page.text, /Sub-Deck/);
+  assert.match(page.text, /<div id="root"><\/div>/);
   const csp = page.response.headers.get('content-security-policy') || '';
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /default-src 'self'/);
 
-  const asset = await request('/deck/js/app.js', { auth: false });
+  const entry = page.text.match(/src="(\/deck\/assets\/[^"]+\.js)"/);
+  assert.ok(entry, 'index.html 缺少 Vite 入口 bundle');
+  const asset = await request(entry[1], { auth: false });
   assert.equal(asset.response.status, 200);
   assert.equal(asset.response.headers.get('cache-control'), 'no-cache');
 
   const missing = await request('/deck/p6-missing.js', { auth: false });
   assert.equal(missing.response.status, 404);
   assert.equal(missing.text, 'Not Found');
+
+  const oldApp = await request('/deck/js/app.js', { auth: false });
+  assert.equal(oldApp.response.status, 404);
 });
 
 test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () => {

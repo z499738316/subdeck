@@ -1,0 +1,235 @@
+import type { JsonObject } from '@/lib/api-types';
+import { asRecord, asStringArray, generateAccessToken, toText } from './aggregate-model';
+
+export interface SubscriptionSummary {
+  name: string;
+  displayName: string;
+  remark: string;
+  source: 'remote' | 'local';
+  host: string;
+  tag: string[];
+  noCache: boolean;
+  noFlow: boolean;
+  mergeSources: string;
+  processCount: number;
+  enabled: boolean;
+  hasAccessToken: boolean;
+  accessTokenMask?: string;
+  link?: JsonObject | null;
+}
+
+export interface SubscriptionDetail extends SubscriptionSummary {
+  url?: string;
+  content?: string;
+  ua?: string;
+  subUserinfo?: string;
+  process?: unknown[];
+}
+
+export interface SubscriptionFormState {
+  name: string;
+  displayName: string;
+  remark: string;
+  source: 'remote' | 'local';
+  url: string;
+  content: string;
+  ua: string;
+  subUserinfo: string;
+  noCache: boolean;
+  noFlow: boolean;
+  mergeSources: '' | 'localFirst' | 'remoteFirst';
+  tags: string;
+  process: string;
+  tokenEnabled: boolean;
+  tokenKind: 'keep' | 'set' | 'clear';
+  tokenValue: string;
+}
+
+export function asSubscriptionSummary(value: JsonObject): SubscriptionSummary {
+  const link = value.link && typeof value.link === 'object' ? (value.link as JsonObject) : null;
+  return {
+    name: toText(value.name),
+    displayName: toText(value.displayName),
+    remark: toText(value.remark),
+    source: value.source === 'local' ? 'local' : 'remote',
+    host: toText(value.host),
+    tag: asStringArray(value.tag),
+    noCache: value.noCache === true,
+    noFlow: value.noFlow === true,
+    mergeSources: toText(value.mergeSources),
+    processCount: Number(value.processCount) || 0,
+    enabled: value.enabled !== false,
+    hasAccessToken: Boolean(value.hasAccessToken),
+    accessTokenMask: toText(value.accessTokenMask),
+    link,
+  };
+}
+
+export function summaryTitle(subscription: SubscriptionSummary): string {
+  return subscription.displayName || subscription.name;
+}
+
+export function subscriptionForm(data?: SubscriptionDetail | null): SubscriptionFormState {
+  return {
+    name: data?.name ?? '',
+    displayName: data?.displayName ?? '',
+    remark: data?.remark ?? '',
+    source: data?.source === 'local' ? 'local' : 'remote',
+    url: data?.url ?? '',
+    content: data?.content ?? '',
+    ua: data?.ua ?? '',
+    subUserinfo: data?.subUserinfo ?? '',
+    noCache: data?.noCache === true,
+    noFlow: data?.noFlow === true,
+    mergeSources:
+      data?.mergeSources === 'localFirst' || data?.mergeSources === 'remoteFirst'
+        ? data.mergeSources
+        : '',
+    tags: (data?.tag || []).join(', '),
+    process: JSON.stringify(Array.isArray(data?.process) ? data.process : [], null, 2),
+    tokenEnabled: Boolean(data?.hasAccessToken),
+    tokenKind: 'keep',
+    tokenValue: '',
+  };
+}
+
+export function newSubscriptionForm(): SubscriptionFormState {
+  return { ...subscriptionForm(null), tokenKind: 'keep' };
+}
+
+export function generateSubscriptionAccessToken(): string {
+  return generateAccessToken().slice(0, 64);
+}
+
+export function setSubscriptionToken(patch: (next: Partial<SubscriptionFormState>) => void): void {
+  const token = generateAccessToken().slice(0, 64);
+  patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: token });
+}
+
+export function validateSubscriptionForm(
+  form: SubscriptionFormState,
+  editing: boolean,
+  hasStored = false,
+): string[] {
+  const errors: string[] = [];
+  const name = form.name.trim();
+  if (!name) errors.push('订阅名称不能为空');
+  if (name.length > 128) errors.push('订阅名称不能超过 128 个字符');
+  if (name.includes('/')) errors.push('订阅名称不能包含 /');
+  if (form.displayName.length > 200) errors.push('显示名称不能超过 200 个字符');
+  if (form.remark.length > 2000) errors.push('备注不能超过 2000 个字符');
+  if (form.source === 'remote' && !form.url.trim() && !form.mergeSources) {
+    errors.push('远程订阅必须填写订阅地址');
+  }
+  if (form.url.length > 64 * 1024) errors.push('订阅地址过长');
+  const lines = form.url
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const [index, line] of lines.entries()) {
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(line);
+    } catch {
+      errors.push(`订阅地址第 ${index + 1} 行不是合法的 URL`);
+    }
+    if (parsed && !['http:', 'https:'].includes(parsed.protocol)) {
+      errors.push(`订阅地址第 ${index + 1} 行只支持 http/https`);
+    }
+  }
+  const process = form.process.trim();
+  if (process) {
+    try {
+      const parsed = JSON.parse(process) as unknown;
+      if (!Array.isArray(parsed)) errors.push('处理流程必须是 JSON 数组');
+    } catch {
+      errors.push('处理流程不是合法 JSON');
+    }
+  }
+  if (form.tokenEnabled && form.tokenKind === 'set') {
+    const length = form.tokenValue.trim().length;
+    if (length < 6 || length > 128) errors.push('访问密钥需为 6–128 个字符');
+  }
+  if (form.tokenEnabled && !hasStored && !(form.tokenKind === 'set' && form.tokenValue.trim())) {
+    errors.push('已启用访问密钥，请填写密钥或关闭开关');
+  }
+  if (editing && form.tokenKind === 'clear' && form.tokenEnabled) {
+    errors.push('清除密钥时请同时关闭访问密钥开关');
+  }
+  return errors;
+}
+
+export function buildSubscriptionPayload(form: SubscriptionFormState): JsonObject {
+  const tags = form.tags
+    .split(/[,，\n]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+    .slice(0, 100);
+  const process = form.process.trim() ? (JSON.parse(form.process) as unknown[]) : [];
+  const payload: JsonObject = {
+    name: form.name.trim(),
+    displayName: form.displayName.trim(),
+    remark: form.remark.trim(),
+    source: form.source,
+    url: form.source === 'remote' ? form.url.trim() : '',
+    content: form.source === 'local' ? form.content : '',
+    ua: form.ua.trim(),
+    subUserinfo: form.subUserinfo.trim(),
+    noCache: form.noCache,
+    noFlow: form.noFlow,
+    mergeSources: form.mergeSources,
+    tag: tags,
+    process,
+  };
+  if (form.tokenKind === 'set' && form.tokenEnabled && form.tokenValue.trim()) {
+    payload.accessToken = form.tokenValue.trim();
+  }
+  if (form.tokenKind === 'clear' || !form.tokenEnabled) payload.clearAccessToken = true;
+  return payload;
+}
+
+export function subscriptionLinkName(value: SubscriptionSummary): string {
+  const linkName = value.link && typeof value.link === 'object' ? toText(value.link.name) : '';
+  return linkName || '尚未创建公开链接';
+}
+
+export function checkTone(status: string): 'ok' | 'error' | 'warn' | 'idle' {
+  if (status === 'ok') return 'ok';
+  if (status === 'failed') return 'error';
+  if (status === 'unknown') return 'warn';
+  return 'idle';
+}
+
+export function checkItemFor(items: JsonObject[], name: string): JsonObject | undefined {
+  return items.find((item) => toText(item.name) === name);
+}
+
+export function subscriptionEngineError(
+  overview?: {
+    configured: boolean;
+    reachable: boolean;
+    error: string;
+  } | null,
+): string {
+  if (!overview) return '';
+  if (!overview.configured) return '订阅引擎尚未配置，请先在设置中检查服务。';
+  if (!overview.reachable) return overview.error || '订阅引擎不可达，订阅管理暂不可用。';
+  return '';
+}
+
+export function asCheckItem(value: JsonObject | undefined) {
+  const item = asRecord(value);
+  const latest = asRecord(item.latest);
+  return {
+    status: toText(item.status, 'unknown') || 'unknown',
+    label: toText(item.statusLabel, '未知') || '未知',
+    running: item.running === true,
+    checkState: toText(item.checkState, 'never') || 'never',
+    latest,
+    attention: asRecord(item.attention),
+    traffic: asRecord(item.traffic),
+    expire: asRecord(item.expire),
+    ttfb: asRecord(item.ttfb),
+    rateLimit: asRecord(item.rateLimit),
+  };
+}

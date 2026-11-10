@@ -1,0 +1,126 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useState } from 'react';
+import { useForm, type UseFormReturn } from 'react-hook-form';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { FormField } from '@/components/common/form-field';
+import { SectionPanel } from '@/components/common/section-panel';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import type { Settings } from '@/lib/api-types';
+import { RETENTION_DEFAULTS, retentionSchema, type RetentionValues } from './retention-model';
+import { useRetentionSave, type RetentionNote } from './use-retention-save';
+
+function RetentionFields({ form }: { form: UseFormReturn<RetentionValues> }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField
+        label="每资源保留版本数"
+        htmlFor="retention-count"
+        hint="10–200 的整数，默认 50。"
+        error={form.formState.errors.count?.message}
+      >
+        <Input
+          id="retention-count"
+          data-testid="field-retention-count"
+          type="number"
+          inputMode="numeric"
+          min={10}
+          max={200}
+          step={1}
+          {...form.register('count')}
+        />
+      </FormField>
+      <FormField
+        label="保留天数"
+        htmlFor="retention-days"
+        hint="30–365 的整数，默认 180。"
+        error={form.formState.errors.days?.message}
+      >
+        <Input
+          id="retention-days"
+          data-testid="field-retention-days"
+          type="number"
+          inputMode="numeric"
+          min={30}
+          max={365}
+          step={1}
+          {...form.register('days')}
+        />
+      </FormField>
+    </div>
+  );
+}
+
+export function RetentionPanel({ settings }: { settings: Settings }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<RetentionNote>(null);
+  const form = useForm<RetentionValues>({
+    resolver: zodResolver(retentionSchema),
+    defaultValues: {
+      count: String(settings.versionRetentionCount ?? RETENTION_DEFAULTS.count),
+      days: String(settings.versionRetentionDays ?? RETENTION_DEFAULTS.days),
+    },
+  });
+  const { submit, persist, resetDefaults } = useRetentionSave({
+    form,
+    settings,
+    setConfirmOpen,
+    setSaving,
+    setNote,
+  });
+
+  return (
+    <SectionPanel title="版本历史" meta="每资源版本保留策略" data-testid="panel-retention">
+      <form className="flex flex-col gap-3" onSubmit={submit} noValidate>
+        <RetentionFields form={form} />
+        {note ? (
+          <p
+            role={note.tone === 'error' ? 'alert' : 'status'}
+            className={
+              note.tone === 'error'
+                ? 'text-meta text-danger'
+                : note.tone === 'success'
+                  ? 'text-meta text-success'
+                  : 'text-meta text-muted'
+            }
+          >
+            {note.text}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={resetDefaults}
+            data-testid="action-reset-retention"
+          >
+            恢复默认
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={saving}
+            data-testid="action-save-retention"
+          >
+            保存
+          </Button>
+        </div>
+      </form>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="保存保留策略"
+        description="保存后会立即按新策略清理一次旧版本；超出保留数量或天数的版本将被删除且无法恢复（每个资源至少保留最新 1 个版本）。继续保存吗？"
+        confirmLabel="保存并清理"
+        tone="danger"
+        loading={saving}
+        onConfirm={() => {
+          const values = form.getValues();
+          void persist(Number(values.count), Number(values.days));
+        }}
+      />
+    </SectionPanel>
+  );
+}

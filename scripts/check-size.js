@@ -24,8 +24,9 @@ const RENDER_MAX = 80;
 // 新文件与存量文件使用不同阈值：规范允许存量 600 行后端文件存在，但不能越线。
 const LIMITS = {
   backend: { newCap: 400, existingCap: 600 },
-  'frontend-page': { newCap: 600, existingCap: 600 },
-  'frontend-component': { newCap: 400, existingCap: 400 },
+  'frontend-page': { newCap: 400, existingCap: 600 },
+  'frontend-component': { newCap: 300, existingCap: 400 },
+  'frontend-lib': { newCap: 400, existingCap: 400 },
   css: { newCap: 800, existingCap: 800 },
   // tooling 是独立的全局流水线工具（部署时安装到 /opt），不属于应用后端；
   // 单独给出 1600 行上限，避免把工具类文件塞进 size-exempt 绕过新增文件严判。
@@ -41,14 +42,27 @@ function limitsFor(category) {
   return FUNCTION_CAPS[category] || { functionCap: FUNCTION_MAX, renderCap: RENDER_MAX };
 }
 
+// React 函数组件就是渲染函数：.tsx 中大驼峰命名的函数按 render 上限（80 行）判定，
+// 普通 helper/handler 仍按 60 行严判。
+export function isRenderFunction(rel, name) {
+  if (name.startsWith('render')) return true;
+  return rel.endsWith('.tsx') && /^[A-Z]/.test(name);
+}
+
 export function classifyFile(rel) {
   if (isExcludedPath(rel)) return null;
+  // public/ 是 Vite 构建产物（gitignored），web/dist 为保留输出目录；均不参与规模检查。
+  if (rel.startsWith('public/') || rel.startsWith('web/dist/')) return null;
   if (rel === 'package-lock.json' || rel.endsWith('.min.js')) return null;
   if (/^test\/.*\.js$/.test(rel)) return 'test';
-  if (/^public\/css\/.*\.css$/.test(rel)) return 'css';
-  if (/^public\/js\/[^/]+\.js$/.test(rel)) return 'frontend-page';
-  if (/^public\/js\/pages\/.*\.js$/.test(rel)) return 'frontend-page';
-  if (/^public\/js\/.*\.js$/.test(rel)) return 'frontend-component';
+  if (/^e2e\/.*\.ts$/.test(rel)) return 'test';
+  if (/^web\/src\/.*\.(test|spec)\.(ts|tsx)$/.test(rel)) return 'test';
+  if (/^web\/src\/test\/.*\.(ts|tsx)$/.test(rel)) return 'test';
+  if (/^web\/src\/pages\/.*\.(ts|tsx)$/.test(rel)) return 'frontend-page';
+  if (/^web\/src\/(components|app)\/.*\.(ts|tsx)$/.test(rel)) return 'frontend-component';
+  if (/^web\/src\/(lib|hooks)\/.*\.(ts|tsx)$/.test(rel)) return 'frontend-lib';
+  if (/^web\/src\/.*\.css$/.test(rel)) return 'css';
+  if (/^web\/src\/.*\.(ts|tsx)$/.test(rel)) return 'frontend-component';
   if (rel === 'server.js') return 'backend';
   if (/^src\/.*\.js$/.test(rel)) return 'backend';
   if (/^scripts\/.*\.js$/.test(rel)) return 'backend';
@@ -93,7 +107,7 @@ function checkFileSize({ rel, category, lines, baseLines, isNew, failures, warni
 }
 
 function checkFunctions({ rel, category, source, baseSource, isNew, changedRanges, failures }) {
-  if (!/\.(js|mjs|cjs)$/.test(rel)) return;
+  if (!/\.(js|mjs|cjs|ts|tsx)$/.test(rel)) return;
   const parsed = parseFunctions(source, rel);
   if (!parsed.ok) {
     failures.push(`${rel}:1 function-lines 无法解析函数结构（${parsed.error}）`);
@@ -109,7 +123,7 @@ function checkFunctions({ rel, category, source, baseSource, isNew, changedRange
   const caps = limitsFor(category);
   for (const fn of parsed.functions) {
     if (!isNew && !overlaps(changedRanges, fn.startLine, fn.endLine)) continue;
-    const limit = fn.name.startsWith('render') ? caps.renderCap : caps.functionCap;
+    const limit = isRenderFunction(rel, fn.name) ? caps.renderCap : caps.functionCap;
     if (fn.length <= limit) continue;
     if (isNew) {
       const note = '新文件函数上限';

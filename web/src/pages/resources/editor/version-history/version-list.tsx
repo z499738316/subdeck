@@ -1,0 +1,132 @@
+import type { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/common/empty-state';
+import { ErrorState } from '@/components/common/error-state';
+import { LoadingState } from '@/components/common/loading-state';
+import { StatusLamp } from '@/components/common/status-lamp';
+import type { ResourceVersion } from '@/lib/api-types';
+import type { api } from '@/lib/api';
+import { formatBytes, formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
+
+export function VersionList({
+  query,
+  page,
+  selection,
+  onSelect,
+  onPage,
+  onRestore,
+}: {
+  query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.resourceVersions>>>>;
+  page: number;
+  selection: ResourceVersion[];
+  onSelect: (version: ResourceVersion) => void;
+  onPage: (page: number) => void;
+  onRestore: (version: ResourceVersion) => void;
+}) {
+  if (query.isPending) return <LoadingState variant="table" rows={8} />;
+  if (query.isError) {
+    return <ErrorState error={query.error} compact onRetry={() => void query.refetch()} />;
+  }
+  const data = query.data;
+  if (!data?.items.length) {
+    return <EmptyState compact title="暂无历史版本" description="保存资源后会生成首个版本。" />;
+  }
+  return (
+    <div className="flex min-h-0 flex-col gap-2 lg:overflow-y-auto">
+      <div className="flex items-center justify-between text-meta text-muted">
+        <span>
+          当前 v{data.currentVersionNo ?? '—'} · 共 {data.total} 个
+        </span>
+        <span>
+          保留 {data.retention.count} 个 / {data.retention.days} 天
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1.5">
+        {data.items.map((version) => (
+          <VersionListItem
+            key={version.id}
+            version={version}
+            selected={selection.some((item) => item.id === version.id)}
+            onSelect={onSelect}
+            onRestore={onRestore}
+          />
+        ))}
+      </ul>
+      <div className="mt-auto flex items-center justify-between gap-2">
+        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          <ChevronLeft aria-hidden className="size-3.5" />
+          上一页
+        </Button>
+        <span className="font-mono text-meta text-muted">第 {data.page} 页</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!data.hasMore}
+          onClick={() => onPage(page + 1)}
+        >
+          下一页
+          <ChevronRight aria-hidden className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function VersionListItem({
+  version,
+  selected,
+  onSelect,
+  onRestore,
+}: {
+  version: ResourceVersion;
+  selected: boolean;
+  onSelect: (version: ResourceVersion) => void;
+  onRestore: (version: ResourceVersion) => void;
+}) {
+  return (
+    <li>
+      <div
+        className={cn(
+          'rounded-sm border bg-surface p-2',
+          selected ? 'border-accent bg-accent-soft' : 'border-border',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onSelect(version)}
+          aria-pressed={selected}
+          className="flex w-full flex-col gap-1 rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-body font-semibold text-text">
+              v{version.versionNo}
+            </span>
+            {version.isCurrent ? (
+              <span className="rounded-xs bg-success-soft px-1.5 py-0.5 text-meta text-success">
+                当前
+              </span>
+            ) : null}
+            <StatusLamp status="idle" label={version.source || 'manual'} />
+          </span>
+          <span className="text-meta text-muted">
+            {formatDateTime(version.createdAt)} · {version.actor || '未知'} ·{' '}
+            {formatBytes(version.contentBytes)}
+          </span>
+        </button>
+        {!version.isCurrent ? (
+          <Button
+            variant="link"
+            size="sm"
+            className="mt-1 h-auto p-0"
+            onClick={() => onRestore(version)}
+          >
+            <RotateCcw aria-hidden className="size-3" />
+            恢复此版本
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  );
+}

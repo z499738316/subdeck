@@ -1,0 +1,109 @@
+import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { ResourceDetail } from '@/lib/api-types';
+import { api } from '@/lib/api';
+import { errorMessage } from '@/lib/errors';
+import { toast } from '@/lib/toast';
+import { useBookSourceOverview } from './use-book-source-data';
+import type { BookSourceRun } from './types';
+
+export type BookSourceScope = {
+  mode: 'all' | 'selected';
+  resourceIds: number[];
+};
+
+function useBookSourceFilterState(resource: ResourceDetail) {
+  const [status, setStatus] = React.useState('all');
+  const [q, setQ] = React.useState('');
+  const [page, setPage] = React.useState(1);
+  const params = React.useMemo(
+    () => ({ status, collectionId: resource.id, q, page, pageSize: 20 }),
+    [status, resource.id, q, page],
+  );
+  return { status, setStatus, q, setQ, page, setPage, params };
+}
+
+function useBookSourceRefresh(overview: ReturnType<typeof useBookSourceOverview>) {
+  const queryClient = useQueryClient();
+  return React.useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['book-source-checks'] });
+    void overview.refetch();
+  }, [queryClient, overview]);
+}
+
+function useBookSourceStart(refresh: () => void, resetPage: () => void) {
+  return async (scope: BookSourceScope) => {
+    try {
+      const result = (await api.runBookSourceChecks(scope)) as { run?: BookSourceRun };
+      toast.success('书源体检已启动', `批次 ${result.run?.runId ?? ''}`);
+      resetPage();
+      refresh();
+      return true;
+    } catch (error) {
+      toast.error('无法启动体检', errorMessage(error));
+      return false;
+    }
+  };
+}
+
+function useBookSourceRecheck(refresh: () => void) {
+  const [recheckingHash, setRecheckingHash] = React.useState<string | null>(null);
+  const recheck = async (hash: string) => {
+    setRecheckingHash(hash);
+    try {
+      await api.checkBookSource(hash);
+      toast.success('单条复检已完成');
+      refresh();
+    } catch (error) {
+      toast.error('复检失败', errorMessage(error));
+    } finally {
+      setRecheckingHash(null);
+    }
+  };
+  return { recheckingHash, recheck };
+}
+
+function useBookSourceCancel(refresh: () => void) {
+  const [cancelTarget, setCancelTarget] = React.useState<BookSourceRun | null>(null);
+  const cancel = async () => {
+    if (!cancelTarget) return;
+    try {
+      await api.cancelBookSourceRun(cancelTarget.runId);
+      toast.info('已取消书源体检批次', '已完成的结果会保留');
+      setCancelTarget(null);
+      refresh();
+    } catch (error) {
+      toast.error('取消失败', errorMessage(error));
+    }
+  };
+  return { cancelTarget, setCancelTarget, cancel };
+}
+
+export function useBookSourcePanel(resource: ResourceDetail) {
+  const [startOpen, setStartOpen] = React.useState(false);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [detailHash, setDetailHash] = React.useState<string | null>(null);
+  const filters = useBookSourceFilterState(resource);
+  const overview = useBookSourceOverview(filters.params);
+  const refresh = useBookSourceRefresh(overview);
+  const start = useBookSourceStart(refresh, () => filters.setPage(1));
+  const recheck = useBookSourceRecheck(refresh);
+  const cancel = useBookSourceCancel(refresh);
+  return {
+    ...filters,
+    overview,
+    refresh,
+    start,
+    ...recheck,
+    ...cancel,
+    startOpen,
+    setStartOpen,
+    historyOpen,
+    setHistoryOpen,
+    settingsOpen,
+    setSettingsOpen,
+    detailHash,
+    setDetailHash,
+  };
+}

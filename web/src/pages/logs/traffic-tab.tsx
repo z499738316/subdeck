@@ -1,0 +1,277 @@
+import type { ColumnDef } from '@tanstack/react-table';
+import { ChartPanel } from '@/components/common/chart-panel';
+import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { ErrorState } from '@/components/common/error-state';
+import { LoadingState } from '@/components/common/loading-state';
+import { SectionPanel } from '@/components/common/section-panel';
+import { StatReadout } from '@/components/common/stat-readout';
+import { TypeBadge } from '@/components/common/type-badge';
+import { formatBytes, formatDateTime, formatNumber, formatPercent } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { accessKindLabel, rangeLabel, TRAFFIC_RANGES, type TrafficRange } from './logs-labels';
+import { useTraffic } from './logs-queries';
+import { enumParam, filterPatch, useLogsSearch } from './logs-url';
+import type { TrafficData, TrafficPoint, TrafficTarget } from './traffic-model';
+import { RangeChips } from './range-chips';
+
+type TargetColumn = ColumnDef<typeof dataTableFeatures, TrafficTarget>;
+
+function peakOf(points: TrafficPoint[], key: 'requests' | 'bytes'): TrafficPoint | null {
+  let best: TrafficPoint | null = null;
+  for (const point of points) {
+    if (!best || point[key] > best[key]) best = point;
+  }
+  return best;
+}
+
+function TrafficStats({ data }: { data: TrafficData }) {
+  const { totals } = data;
+  const failRate = totals.requests ? totals.errors / totals.requests : 0;
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <SectionPanel dense>
+        <StatReadout
+          label="请求总数"
+          value={formatNumber(totals.requests)}
+          unit="次"
+          hint={`覆盖 ${formatNumber(totals.targets)} 个目标`}
+        />
+      </SectionPanel>
+      <SectionPanel dense>
+        <StatReadout label="总流量" value={formatBytes(totals.bytes)} hint="响应内容估算" />
+      </SectionPanel>
+      <SectionPanel dense className="col-span-2 lg:col-span-1">
+        <StatReadout
+          label="失败请求"
+          value={formatNumber(totals.errors)}
+          unit="次"
+          tone={totals.errors ? 'danger' : 'success'}
+          hint={`失败率 ${formatPercent(failRate * 100)}`}
+        />
+      </SectionPanel>
+    </div>
+  );
+}
+
+function TrafficCharts({ data }: { data: TrafficData }) {
+  const requests = data.series.map((point) => ({ ...point }));
+  const traffic = data.series.map((point) => ({ ...point }));
+  const requestPeak = peakOf(data.series, 'requests');
+  const bytePeak = peakOf(data.series, 'bytes');
+  const range = rangeLabel(data.range);
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      <ChartPanel
+        title="请求趋势"
+        testId="chart-requests"
+        data={requests}
+        series={[{ key: 'requests', label: '请求' }]}
+        summary={
+          <>
+            {range}内共 {formatNumber(data.totals.requests)} 次
+            {requestPeak
+              ? `，峰值 ${formatNumber(requestPeak.requests)} 次（${requestPeak.label}）`
+              : ''}
+          </>
+        }
+        range={range}
+        empty={`${range}内没有公开入口请求。`}
+        height={200}
+      />
+      <ChartPanel
+        title="流量趋势"
+        testId="chart-traffic"
+        data={traffic}
+        series={[{ key: 'bytes', label: '流量' }]}
+        type="bar"
+        summary={
+          <>
+            总计 {formatBytes(data.totals.bytes)}
+            {bytePeak ? `，峰值 ${formatBytes(bytePeak.bytes)}（${bytePeak.label}）` : ''}
+          </>
+        }
+        range={range}
+        empty={`${range}内没有流量记录。`}
+        height={200}
+      />
+    </div>
+  );
+}
+
+function BreakdownRows({
+  rows,
+}: {
+  rows: { key: string; label: string; requests: number; bytes: number }[];
+}) {
+  if (!rows.length) return <p className="text-meta text-muted">当前范围还没有记录。</p>;
+  const max = Math.max(1, ...rows.map((row) => row.requests));
+  return (
+    <ul className="flex flex-col gap-2">
+      {rows.map((row) => (
+        <li key={row.key} className="grid grid-cols-[minmax(90px,1fr)_2fr_auto] items-center gap-2">
+          <span className="truncate text-meta text-text-soft">{row.label}</span>
+          <span className="h-1.5 overflow-hidden rounded-xs bg-surface-active" aria-hidden>
+            <span
+              className="block h-full rounded-xs bg-accent"
+              style={{ width: `${(row.requests / max) * 100}%` }}
+            />
+          </span>
+          <span className="whitespace-nowrap font-mono text-meta text-text num">
+            {formatNumber(row.requests)}
+            <span className="ml-1.5 text-dim">{formatBytes(row.bytes)}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TrafficBreakdowns({ data }: { data: TrafficData }) {
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      <SectionPanel title="调用类型" meta="公开入口">
+        <BreakdownRows
+          rows={data.kinds.map((item) => ({
+            key: item.kind,
+            label: accessKindLabel(item.kind),
+            requests: item.requests,
+            bytes: item.bytes,
+          }))}
+        />
+      </SectionPanel>
+      <SectionPanel title="输出格式" meta="订阅格式 / AI 端点">
+        <BreakdownRows
+          rows={data.variants.map((item) => ({
+            key: `${item.kind}:${item.variant}`,
+            label: `${accessKindLabel(item.kind)} · ${item.variant || '默认'}`,
+            requests: item.requests,
+            bytes: item.bytes,
+          }))}
+        />
+      </SectionPanel>
+    </div>
+  );
+}
+
+function targetSubtitle(target: TrafficTarget): string {
+  return target.slug ? `/${target.slug}` : '';
+}
+
+const targetColumns: TargetColumn[] = [
+  {
+    header: '目标',
+    meta: { mobileLabel: '目标' },
+    cell: ({ row }) => (
+      <div className="min-w-0">
+        <div className="truncate text-label font-semibold text-text">
+          {row.original.targetName || '—'}
+        </div>
+        <div className="truncate font-mono text-meta text-muted">
+          {targetSubtitle(row.original) || accessKindLabel(row.original.kind)}
+        </div>
+      </div>
+    ),
+  },
+  {
+    header: '类型',
+    meta: { mobileLabel: '类型', hideOnMobile: true },
+    cell: ({ row }) => (
+      <TypeBadge code={row.original.kind} label={accessKindLabel(row.original.kind)} mono={false} />
+    ),
+  },
+  {
+    header: '请求',
+    meta: { mobileLabel: '请求', align: 'right' },
+    cell: ({ row }) => (
+      <span className="font-mono text-meta text-text num">
+        {formatNumber(row.original.requests)}
+      </span>
+    ),
+  },
+  {
+    header: '流量',
+    meta: { mobileLabel: '流量', align: 'right' },
+    cell: ({ row }) => (
+      <span className="font-mono text-meta text-text-soft num">
+        {formatBytes(row.original.bytes)}
+      </span>
+    ),
+  },
+  {
+    header: '失败',
+    meta: { mobileLabel: '失败', align: 'right' },
+    cell: ({ row }) => (
+      <span
+        className={cn('font-mono text-meta num', row.original.errors ? 'text-danger' : 'text-dim')}
+      >
+        {formatNumber(row.original.errors)}
+      </span>
+    ),
+  },
+  {
+    header: '最近',
+    meta: { mobileLabel: '最近', align: 'right', hideOnMobile: true },
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap text-meta text-muted">
+        {row.original.lastAt ? formatDateTime(row.original.lastAt) : '—'}
+      </span>
+    ),
+  },
+];
+
+function TargetTable({ targets }: { targets: TrafficTarget[] }) {
+  return (
+    <SectionPanel
+      title="热门目标"
+      meta={`显示前 ${Math.min(12, targets.length)} 个`}
+      bodyClassName="p-0"
+    >
+      <DataTable
+        columns={targetColumns}
+        data={targets.slice(0, 12)}
+        getRowId={(row) => `${row.kind}-${row.targetType}-${row.targetId ?? row.slug}`}
+        empty={<span className="text-meta text-muted">当前范围没有公开入口目标。</span>}
+        ariaLabel="热门目标"
+        caption="热门目标，包含请求、流量、失败与最近访问"
+        testId="traffic-targets"
+      />
+    </SectionPanel>
+  );
+}
+
+function TrafficDataView({ data }: { data: TrafficData }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <TrafficStats data={data} />
+      <TrafficCharts data={data} />
+      <TrafficBreakdowns data={data} />
+      <TargetTable targets={data.targets} />
+      <p className="text-meta text-muted">
+        只统计公开入口，不含工作台操作；AI Token 请看「AI 消耗」。
+      </p>
+    </div>
+  );
+}
+
+export function TrafficTab() {
+  const { params, patch } = useLogsSearch();
+  const range = enumParam(params, 'range', TRAFFIC_RANGES, '24h');
+  const query = useTraffic(range);
+  const onRange = (next: TrafficRange) =>
+    patch(filterPatch({ range: next === '24h' ? null : next }));
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="tab-traffic">
+      <RangeChips value={range} options={TRAFFIC_RANGES} onChange={onRange} />
+      {query.isLoading ? <LoadingState variant="chart" label="正在读取流量统计" /> : null}
+      {query.isError ? (
+        <ErrorState
+          title="流量统计加载失败"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      ) : null}
+      {query.data ? <TrafficDataView data={query.data} /> : null}
+    </div>
+  );
+}

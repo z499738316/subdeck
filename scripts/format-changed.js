@@ -35,9 +35,7 @@ async function main() {
     process.exit(2);
   }
   const exemptions = loadExemptions(cwd);
-  const candidates = changed.files.filter((rel) =>
-    isFormatCandidate(rel, !baseFilesResult.files.has(rel)),
-  );
+  const candidates = changed.files.filter((rel) => isFormatCandidate(rel));
   let written = 0;
   let skipped = 0;
   for (const rel of candidates) {

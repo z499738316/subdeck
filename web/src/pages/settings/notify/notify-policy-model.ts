@@ -1,0 +1,21 @@
+import { z } from 'zod';
+
+export const notifyPolicySchema = z.object({
+  dedupe: z
+    .string()
+    .trim()
+    .min(1, '请输入去重窗口')
+    .refine(
+      (value) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 60,
+      '去重窗口必须是 1–60 的整数分钟',
+    ),
+});
+
+export type NotifyPolicyValues = z.infer<typeof notifyPolicySchema>;
+
+export const FIXED_NOTIFICATION_RULES = [
+  '测试通知只尝试 1 次（最长 10 秒）；正式通知失败重试 2 次（1s/4s）；单次最多 5 次重定向。',
+  '未配置通知渠道时，阈值只在看板显示标记，不报错。',
+  'AI 网关批量报错：同一聚合与模型 10 分钟内失败 ≥5 次才提醒，30 分钟内最多一条。',
+  '聚合名与模型名会出现在该通知的标题和正文中，请勿在名称里填写密钥或敏感信息。',
+] as const;

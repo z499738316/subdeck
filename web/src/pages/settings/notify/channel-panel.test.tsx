@@ -1,0 +1,119 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithProviders } from '@/test/utils';
+import { makeChannel } from '../settings-fixtures';
+import { ChannelPanel } from './channel-panel';
+
+const apiMocks = vi.hoisted(() => ({
+  notificationChannels: vi.fn(),
+  createNotificationChannel: vi.fn(),
+  updateNotificationChannel: vi.fn(),
+  testNotificationDraft: vi.fn(),
+  testNotificationChannel: vi.fn(),
+  setNotificationChannelEnabled: vi.fn(),
+  deleteNotificationChannel: vi.fn(),
+}));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
+
+describe('通知渠道面板 · 上限与新增', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+  });
+
+  it('满 10 个渠道时禁用新增并说明上限', async () => {
+    const items = Array.from({ length: 10 }, (_, index) =>
+      makeChannel({ id: index + 1, name: `渠道 ${index + 1}` }),
+    );
+    apiMocks.notificationChannels.mockResolvedValue({ items });
+    renderWithProviders(<ChannelPanel />);
+
+    expect(await screen.findByText('10/10')).toBeInTheDocument();
+    expect(screen.getByTestId('action-add-channel')).toBeDisabled();
+    expect(screen.getByText(/已达到 10 个渠道上限/)).toBeInTheDocument();
+  });
+
+  it('新增 Webhook 渠道展示类型字段、6 类事件与测试请求', async () => {
+    const user = userEvent.setup();
+    apiMocks.testNotificationDraft.mockResolvedValue({
+      result: { ok: true, message: '测试通知已发送' },
+    });
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-add-channel'));
+    await user.type(screen.getByTestId('field-channel-name'), '监控 Webhook');
+    await user.selectOptions(screen.getByTestId('field-channel-type'), 'webhook');
+
+    expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
+    expect(screen.getByTestId('field-channel-header-name')).toBeInTheDocument();
+    expect(screen.getByTestId('field-channel-header-value')).toBeInTheDocument();
+    expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
+    ).toHaveLength(6);
+
+    await user.type(screen.getByTestId('field-channel-url'), 'https://example.com/hook');
+    await user.click(screen.getByTestId('action-test-draft-channel'));
+    await waitFor(() =>
+      expect(apiMocks.testNotificationDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'webhook',
+          name: '监控 Webhook',
+          url: 'https://example.com/hook',
+        }),
+      ),
+    );
+    expect(await screen.findByText('测试通知已发送')).toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 校验与编辑', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+  });
+
+  it('缺少必填地址时阻止提交并给出字段错误', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-add-channel'));
+    await user.type(screen.getByTestId('field-channel-name'), '飞书群');
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    expect(await screen.findByText('飞书 Webhook 地址不能为空')).toBeInTheDocument();
+    expect(apiMocks.createNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it('编辑已保存渠道清除凭据需确认，保存提交 clearUrl', async () => {
+    const user = userEvent.setup();
+    apiMocks.notificationChannels.mockResolvedValue({ items: [makeChannel()] });
+    apiMocks.updateNotificationChannel.mockResolvedValue({ channel: makeChannel() });
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-edit-channel-1'));
+    expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '清除已保存…' }));
+
+    expect(await screen.findByText('清除已保存的凭据？')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '标记为清除' }));
+    expect(screen.getByTestId('field-channel-url')).toHaveAttribute(
+      'placeholder',
+      '保存后将清除已保存值，请重新填写',
+    );
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() =>
+      expect(apiMocks.updateNotificationChannel).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ type: 'feishu', name: '运维飞书群', clearUrl: true }),
+      ),
+    );
+  });
+});

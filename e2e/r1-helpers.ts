@@ -1,0 +1,668 @@
+import crypto from 'node:crypto';
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+
+/*
+ * R1 E2E 共用工具：真实后端 + 临时 DATA_DIR（由 playwright.config 提供）。
+ * 所有测试对象使用 R1-T- 前缀，创建后记录，afterAll 统一清理。
+ * 任何 token/密钥只保存在内存，不写日志、不写 manifest、不进截图。
+ */
+
+export const BASE_PATH = '/deck';
+export const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || 'r1-e2e-admin-password';
+export const VISUAL_DIR =
+  process.env.E2E_VISUAL_DIR ||
+  path.resolve(
+    import.meta.dirname,
+    '../.claude/pipeline/20261110162435-p8-r1-react-前端全量重写/visual',
+  );
+
+export function uniqueSuffix(): string {
+  return `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export async function loginApi(request: APIRequestContext): Promise<void> {
+  const response = await request.post(`${BASE_PATH}/api/auth/login`, {
+    data: { username: 'admin', password: ADMIN_PASSWORD },
+  });
+  expect(response.status(), 'API 登录应成功').toBe(200);
+}
+
+export async function loginViaUi(page: Page): Promise<void> {
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
+  await page.locator('input[name="username"]').fill('admin');
+  await page.locator('#login-password').fill(ADMIN_PASSWORD);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+}
+
+export async function gotoHash(page: Page, hash: string): Promise<void> {
+  const normalized = hash.startsWith('#') ? hash : `#${hash}`;
+  await page.goto(`${BASE_PATH}/${normalized}`);
+}
+
+export interface ResourceFixture {
+  id: number;
+  name: string;
+  slug: string;
+  accessToken: string;
+}
+
+export interface AggregateFixture {
+  id: number;
+  name: string;
+  slug: string;
+  kind: string;
+  accessToken: string;
+}
+
+export interface McpFixture {
+  serverId: number;
+  aggregationId: number;
+  memberId: number;
+  tokenId: number;
+}
+
+export interface FamilyFixture {
+  serviceId: number;
+}
+
+export interface ChannelFixture {
+  channelId: number;
+}
+
+export interface Fixtures {
+  prefix: string;
+  ruleProxy: ResourceFixture;
+  ruleReplace: ResourceFixture;
+  tvbox: ResourceFixture;
+  bookSource: ResourceFixture;
+  opml: ResourceFixture;
+  raw: ResourceFixture;
+  aiModel: ResourceFixture;
+  aggRules: AggregateFixture;
+  aggTvbox: AggregateFixture;
+  aggAi: AggregateFixture;
+  aggBookSource: AggregateFixture;
+  aggProfile: AggregateFixture;
+  mcp: McpFixture;
+  family: FamilyFixture;
+  channel: ChannelFixture;
+  secrets: string[];
+}
+
+async function expectJsonStatus(
+  response: { status(): number; text(): Promise<string> },
+  status: number,
+) {
+  expect(response.status(), await response.text()).toBe(status);
+}
+
+export async function createResource(
+  request: APIRequestContext,
+  body: Record<string, unknown>,
+): Promise<ResourceFixture> {
+  const response = await request.post(`${BASE_PATH}/api/resources`, { data: body });
+  await expectJsonStatus(response, 201);
+  const payload = (await response.json()) as { resource: ResourceFixture };
+  return payload.resource;
+}
+
+export async function createAggregate(
+  request: APIRequestContext,
+  body: Record<string, unknown>,
+): Promise<AggregateFixture> {
+  const response = await request.post(`${BASE_PATH}/api/aggregates`, { data: body });
+  await expectJsonStatus(response, 201);
+  const payload = (await response.json()) as { aggregate: AggregateFixture };
+  return payload.aggregate;
+}
+
+function makeSeedToken(label: string): string {
+  return `R1-T-${label}-${crypto.randomBytes(8).toString('hex')}`;
+}
+
+type ResourceSeeds = Pick<Fixtures, 'ruleProxy' | 'ruleReplace' | 'tvbox'>;
+type OtherResourceSeeds = Pick<Fixtures, 'bookSource' | 'opml' | 'raw' | 'aiModel'>;
+type RuleAggregateSeeds = Pick<Fixtures, 'aggRules' | 'aggTvbox' | 'aggAi'>;
+type ProfileAggregateSeeds = Pick<Fixtures, 'aggBookSource' | 'aggProfile'>;
+
+async function seedRuleResources(
+  request: APIRequestContext,
+  prefix: string,
+  token: (label: string) => string,
+  secrets: string[],
+): Promise<ResourceSeeds> {
+  const ruleProxy = await createResource(request, {
+    name: `${prefix}代理规则`,
+    slug: `${prefix.toLowerCase()}rule-proxy`,
+    kind: 'rules',
+    ruleType: 'proxy',
+    behavior: 'classical',
+    format: 'text',
+    content: 'DOMAIN-SUFFIX,r1-example.com,PROXY\nDOMAIN,r1-direct.example,DIRECT\n',
+    accessToken: token('proxy'),
+    enabled: true,
+  });
+  secrets.push(ruleProxy.accessToken);
+
+  const ruleReplace = await createResource(request, {
+    name: `${prefix}净化规则`,
+    slug: `${prefix.toLowerCase()}rule-replace`,
+    kind: 'rules',
+    ruleType: 'replace',
+    content:
+      '[{"id":1,"name":"R1-T-替换","pattern":"r1-example","replacement":"r1-replaced","isRegex":false,"enable":true}]',
+    accessToken: token('replace'),
+    enabled: true,
+  });
+  secrets.push(ruleReplace.accessToken);
+
+  const tvbox = await createResource(request, {
+    name: `${prefix}TVBox源`,
+    slug: `${prefix.toLowerCase()}tvbox`,
+    kind: 'tvbox_json',
+    content: '{"sites":[],"lives":[]}',
+    enabled: true,
+  });
+  return { ruleProxy, ruleReplace, tvbox };
+}
+
+async function seedBookSource(
+  request: APIRequestContext,
+  prefix: string,
+): Promise<ResourceFixture> {
+  return createResource(request, {
+    name: `${prefix}书源合集`,
+    slug: `${prefix.toLowerCase()}book-source`,
+    kind: 'legado_book_source',
+    content: JSON.stringify([
+      {
+        bookSourceName: `${prefix}书源`,
+        bookSourceUrl: 'https://example.com/r1-source',
+        bookSourceGroup: prefix,
+        searchUrl: '/search?q=',
+        ruleSearch: { bookList: '.result' },
+        ruleExplore: { bookList: '.result' },
+        ruleBookInfo: { name: '.name' },
+        ruleToc: { chapterList: '.chapter' },
+        ruleContent: { content: '.content' },
+      },
+    ]),
+    enabled: true,
+  });
+}
+
+async function seedOtherResources(
+  request: APIRequestContext,
+  prefix: string,
+): Promise<Omit<OtherResourceSeeds, 'bookSource'>> {
+  const opml = await createResource(request, {
+    name: `${prefix}OPML清单`,
+    slug: `${prefix.toLowerCase()}opml`,
+    kind: 'opml',
+    content: JSON.stringify({
+      version: 1,
+      title: `${prefix}OPML`,
+      feeds: [{ title: `${prefix}feed`, xmlUrl: 'https://example.com/feed.xml' }],
+    }),
+    enabled: true,
+  });
+
+  const raw = await createResource(request, {
+    name: `${prefix}其他资源`,
+    slug: `${prefix.toLowerCase()}raw`,
+    kind: 'raw',
+    content: 'R1-T raw payload\n',
+    enabled: true,
+  });
+
+  const aiModel = await createResource(request, {
+    name: `${prefix}AI模型`,
+    slug: `${prefix.toLowerCase()}ai-model`,
+    kind: 'ai_model',
+    ai: {
+      modelType: 'chat',
+      model: 'r1-test-model',
+      baseUrl: 'https://api.example.com/v1',
+      auth: 'none',
+      allowPrivate: true,
+    },
+    enabled: true,
+  });
+  return { opml, raw, aiModel };
+}
+
+async function seedRuleAggregates(
+  request: APIRequestContext,
+  prefix: string,
+  token: (label: string) => string,
+  secrets: string[],
+  resources: ResourceSeeds & Pick<OtherResourceSeeds, 'aiModel'>,
+): Promise<RuleAggregateSeeds> {
+  const aggRules = await createAggregate(request, {
+    name: `${prefix}规则聚合`,
+    slug: `${prefix.toLowerCase()}agg-rules`,
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [resources.ruleProxy.id],
+    accessToken: token('agg-rules'),
+  });
+  secrets.push(aggRules.accessToken);
+
+  const aggTvbox = await createAggregate(request, {
+    name: `${prefix}TVBox聚合`,
+    slug: `${prefix.toLowerCase()}agg-tvbox`,
+    kind: 'tvbox',
+    config: { customResourceIds: [resources.tvbox.id] },
+    accessToken: token('agg-tvbox'),
+  });
+  secrets.push(aggTvbox.accessToken);
+
+  const aggAi = await createAggregate(request, {
+    name: `${prefix}AI聚合`,
+    slug: `${prefix.toLowerCase()}agg-ai`,
+    kind: 'ai',
+    config: { modelIds: [resources.aiModel.id] },
+    accessToken: token('agg-ai'),
+  });
+  secrets.push(aggAi.accessToken);
+  return { aggRules, aggTvbox, aggAi };
+}
+
+async function seedProfileAggregates(
+  request: APIRequestContext,
+  prefix: string,
+  token: (label: string) => string,
+  secrets: string[],
+  resources: ResourceSeeds,
+): Promise<ProfileAggregateSeeds> {
+  const aggBookSource = await createAggregate(request, {
+    name: `${prefix}书源聚合`,
+    slug: `${prefix.toLowerCase()}agg-book`,
+    kind: 'book_source',
+    config: { mode: 'all' },
+    accessToken: token('agg-book'),
+  });
+  secrets.push(aggBookSource.accessToken);
+
+  const aggProfile = await createAggregate(request, {
+    name: `${prefix}整包配置`,
+    slug: `${prefix.toLowerCase()}profile`,
+    kind: 'profile',
+    config: {
+      subscriptions: [{ name: `${prefix}主订阅`, interval: 3600 }],
+      rules: [{ type: 'resource', id: resources.ruleProxy.id }],
+      groups: [
+        {
+          name: 'PROXY',
+          type: 'select',
+          members: [
+            { type: 'group', name: 'AUTO' },
+            { type: 'builtin', name: 'DIRECT' },
+          ],
+        },
+        { name: 'AUTO', type: 'url-test', members: [{ type: 'builtin', name: 'DIRECT' }] },
+      ],
+      final: 'PROXY',
+    },
+    accessToken: token('agg-profile'),
+  });
+  secrets.push(aggProfile.accessToken);
+  return { aggBookSource, aggProfile };
+}
+
+async function seedMcpServerAggregation(
+  request: APIRequestContext,
+  prefix: string,
+): Promise<{ serverId: number; aggregationId: number }> {
+  const serverResponse = await request.post(`${BASE_PATH}/api/mcp/servers`, {
+    data: {
+      name: `${prefix}MCP服务`,
+      slug: `${prefix.toLowerCase()}mcp`,
+      transport: 'http',
+      url: 'http://127.0.0.1:9/mcp',
+      allowPrivate: true,
+      directEnabled: true,
+      timeout: 2,
+      env: { R1_T_ENV: 'r1-test-env-value' },
+      headers: { 'X-R1-Token': 'r1-test-header-value' },
+    },
+  });
+  await expectJsonStatus(serverResponse, 201);
+  const server = (await serverResponse.json()) as { server: { id: number } };
+
+  const aggResponse = await request.post(`${BASE_PATH}/api/mcp/aggregations`, {
+    data: { name: `${prefix}MCP聚合`, slug: `${prefix.toLowerCase()}mcp-agg` },
+  });
+  await expectJsonStatus(aggResponse, 201);
+  const aggregation = (await aggResponse.json()) as { aggregation: { id: number } };
+  return { serverId: server.server.id, aggregationId: aggregation.aggregation.id };
+}
+
+async function seedMcpMemberToken(
+  request: APIRequestContext,
+  prefix: string,
+  aggregationId: number,
+  serverId: number,
+  secrets: string[],
+): Promise<{ memberId: number; tokenId: number }> {
+  const memberResponse = await request.post(
+    `${BASE_PATH}/api/mcp/aggregations/${aggregationId}/servers`,
+    {
+      data: {
+        name: `${prefix}MCP成员`,
+        slug: `${prefix.toLowerCase()}mcp-member`,
+        transport: 'http',
+        url: 'http://127.0.0.1:9/mcp',
+        allowPrivate: true,
+        timeout: 2,
+      },
+    },
+  );
+  await expectJsonStatus(memberResponse, 201);
+  const member = (await memberResponse.json()) as { server: { id: number } };
+
+  const tokenResponse = await request.post(`${BASE_PATH}/api/mcp/servers/${serverId}/tokens`, {
+    data: { name: `${prefix}Token`, profile: 'readonly' },
+  });
+  await expectJsonStatus(tokenResponse, 201);
+  const tokenPayload = (await tokenResponse.json()) as { token: string; item: { id: number } };
+  secrets.push(tokenPayload.token);
+  return { memberId: member.server.id, tokenId: tokenPayload.item.id };
+}
+
+async function seedFamilyAndChannel(
+  request: APIRequestContext,
+  prefix: string,
+): Promise<{ family: FamilyFixture; channel: ChannelFixture }> {
+  const familyResponse = await request.post(`${BASE_PATH}/api/family/services`, {
+    data: {
+      name: `${prefix}家庭服务`,
+      group: prefix,
+      url: 'http://127.0.0.1:9/ok',
+      allowPrivate: true,
+      intervalSeconds: 300,
+      enabled: true,
+    },
+  });
+  await expectJsonStatus(familyResponse, 201);
+  const family = (await familyResponse.json()) as { service: { id: number } };
+
+  const channelResponse = await request.post(`${BASE_PATH}/api/notification-channels`, {
+    data: {
+      name: `${prefix}通知渠道`,
+      type: 'webhook',
+      enabled: true,
+      allowPrivate: true,
+      events: ['source_sync_failed'],
+      url: 'http://127.0.0.1:9/r1-hook',
+      headerName: 'X-R1-Token',
+      headerValue: 'r1-test-header-value',
+      signingSecret: 'r1-test-signing-value',
+    },
+  });
+  await expectJsonStatus(channelResponse, 201);
+  const channel = (await channelResponse.json()) as { channel: { id: number } };
+  return { family: { serviceId: family.service.id }, channel: { channelId: channel.channel.id } };
+}
+
+export async function seedFixtures(
+  request: APIRequestContext,
+  prefix = 'R1-T-',
+): Promise<Fixtures> {
+  const token = (label: string) => makeSeedToken(label);
+  const secrets: string[] = [];
+  const resources = await seedRuleResources(request, prefix, token, secrets);
+  const bookSource = await seedBookSource(request, prefix);
+  const other = await seedOtherResources(request, prefix);
+  const aggsA = await seedRuleAggregates(request, prefix, token, secrets, {
+    ...resources,
+    ...other,
+  });
+  const aggsB = await seedProfileAggregates(request, prefix, token, secrets, resources);
+  const mcpBase = await seedMcpServerAggregation(request, prefix);
+  const mcpExtra = await seedMcpMemberToken(
+    request,
+    prefix,
+    mcpBase.aggregationId,
+    mcpBase.serverId,
+    secrets,
+  );
+  const contact = await seedFamilyAndChannel(request, prefix);
+  return {
+    prefix,
+    ...resources,
+    bookSource,
+    ...other,
+    ...aggsA,
+    ...aggsB,
+    mcp: { ...mcpBase, ...mcpExtra },
+    ...contact,
+    secrets,
+  };
+}
+
+/** 清理测试自建对象；只删 R1-T- 前缀对象，任何 404 容忍。 */
+export async function cleanupFixtures(
+  request: APIRequestContext,
+  fixtures: Fixtures,
+): Promise<string[]> {
+  const leftovers: string[] = [];
+  const remove = async (method: 'delete', url: string) => {
+    const response = await request[method](url);
+    if (![200, 204, 404].includes(response.status())) {
+      leftovers.push(`${url} → ${response.status()}`);
+    }
+  };
+
+  await remove('delete', `${BASE_PATH}/api/notification-channels/${fixtures.channel.channelId}`);
+  await remove('delete', `${BASE_PATH}/api/family/services/${fixtures.family.serviceId}`);
+  await remove('delete', `${BASE_PATH}/api/mcp/tokens/${fixtures.mcp.tokenId}`);
+  await remove(
+    'delete',
+    `${BASE_PATH}/api/mcp/aggregations/${fixtures.mcp.aggregationId}?confirm=true`,
+  );
+  await remove('delete', `${BASE_PATH}/api/mcp/servers/${fixtures.mcp.serverId}`);
+  for (const aggregate of [
+    fixtures.aggProfile,
+    fixtures.aggAi,
+    fixtures.aggBookSource,
+    fixtures.aggTvbox,
+    fixtures.aggRules,
+  ]) {
+    await remove('delete', `${BASE_PATH}/api/aggregates/${aggregate.id}`);
+  }
+  for (const resource of [
+    fixtures.aiModel,
+    fixtures.raw,
+    fixtures.opml,
+    fixtures.bookSource,
+    fixtures.tvbox,
+    fixtures.ruleReplace,
+    fixtures.ruleProxy,
+  ]) {
+    await remove('delete', `${BASE_PATH}/api/resources/${resource.id}`);
+  }
+  return leftovers;
+}
+
+/** 断言列表里不再残留本前缀对象。 */
+export async function expectNoFixtureResidue(
+  request: APIRequestContext,
+  prefix: string,
+): Promise<void> {
+  const resources = await request.get(`${BASE_PATH}/api/resources`);
+  const resourceText = await resources.text();
+  expect(resourceText, `资源列表不应残留 ${prefix}`).not.toContain(prefix);
+  const aggregates = await request.get(`${BASE_PATH}/api/aggregates`);
+  const aggregateText = await aggregates.text();
+  expect(aggregateText, `聚合列表不应残留 ${prefix}`).not.toContain(prefix);
+  const servers = await request.get(`${BASE_PATH}/api/mcp/servers`);
+  const serverText = await servers.text();
+  expect(serverText, `MCP 列表不应残留 ${prefix}`).not.toContain(prefix);
+}
+
+export function themeInitScript(theme: 'dark' | 'light'): string {
+  return `
+    try {
+      localStorage.setItem('subdeck:theme', '${theme}');
+    } catch (error) {
+      /* 页面可能尚未获得源；忽略。 */
+    }
+  `;
+}
+
+export interface ShotMeta {
+  group: string;
+  theme: 'dark' | 'light';
+  viewport: { width: number; height: number };
+  route: string;
+  fixture: string;
+  browserVersion: string;
+  masks?: string[];
+  note?: string;
+}
+
+export function ensureVisualDir(): void {
+  fs.mkdirSync(VISUAL_DIR, { recursive: true });
+}
+
+function gitHead(): { commit: string; dirty: boolean } {
+  try {
+    const cwd = path.resolve(import.meta.dirname, '..');
+    const commit = execSync('git rev-parse HEAD', { cwd, encoding: 'utf8' }).trim();
+    const status = execSync('git status --porcelain', { cwd, encoding: 'utf8' });
+    return { commit, dirty: status.trim().length > 0 };
+  } catch {
+    return { commit: 'unknown', dirty: true };
+  }
+}
+
+export function readManifest(): Record<string, unknown> {
+  const manifestPath = path.join(VISUAL_DIR, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    const head = gitHead();
+    return {
+      task: '20261110162435-p8-r1-react-前端全量重写',
+      commit: head.commit,
+      worktreeDirty: head.dirty,
+      generatedAt: new Date().toISOString(),
+      maskSelectors: ['[data-private]', 'input[type="password"]'],
+      entries: [],
+    };
+  }
+  return JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+}
+
+export async function captureShot(page: Page, meta: ShotMeta, name: string): Promise<void> {
+  ensureVisualDir();
+  const file = `${name}.png`;
+  const fullPath = path.join(VISUAL_DIR, file);
+  await page.screenshot({ path: fullPath, fullPage: true });
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+  const manifest = readManifest();
+  const entries = (manifest.entries as Record<string, unknown>[]) ?? [];
+  const relative = path.relative(path.resolve(import.meta.dirname, '..'), fullPath);
+  entries.push({
+    file: relative,
+    group: meta.group,
+    theme: meta.theme,
+    viewport: meta.viewport,
+    route: meta.route,
+    fixture: meta.fixture,
+    browser: 'chromium',
+    browserVersion: meta.browserVersion,
+    masks: meta.masks ?? ['[data-private]', 'input[type="password"]'],
+    sha256,
+    note: meta.note ?? '',
+    capturedAt: new Date().toISOString(),
+  });
+  manifest.entries = entries;
+  fs.writeFileSync(
+    path.join(VISUAL_DIR, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+}
+
+export async function browserVersion(browser: Browser): Promise<string> {
+  return browser.version();
+}
+
+export interface LeakScanResult {
+  hits: string[];
+}
+
+/** 扫描 DOM、URL、storage、console 日志中的敏感值；只返回位置，不返回值。 */
+export async function scanSecrets(page: Page, secrets: string[]): Promise<LeakScanResult> {
+  const needles = secrets.filter((value) => value && value.length >= 6);
+  const result = await page.evaluate(async (list) => {
+    const hits: string[] = [];
+    const check = (where: string, text: string | null | undefined) => {
+      if (!text) return;
+      for (const value of list) {
+        if (text.includes(value)) hits.push(where);
+      }
+    };
+    const html = document.documentElement.outerHTML;
+    check('DOM 文本/属性', html);
+    check('当前 URL', location.href);
+    for (const storage of [localStorage, sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index) ?? '';
+        check(`storage:${key}`, storage.getItem(key));
+      }
+    }
+    // 02 §9.5 安全第 2 项要求 IndexedDB 同样无密钥。
+    if (typeof indexedDB.databases === 'function') {
+      const infos = await indexedDB.databases();
+      for (const info of infos) {
+        if (!info.name) continue;
+        const db = await new Promise<IDBDatabase | null>((resolve) => {
+          const request = indexedDB.open(info.name as string);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => resolve(null);
+        });
+        if (!db) continue;
+        try {
+          for (const storeName of Array.from(db.objectStoreNames)) {
+            const values = await new Promise<unknown[]>((resolve) => {
+              const request = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+              request.onsuccess = () => resolve(request.result as unknown[]);
+              request.onerror = () => resolve([]);
+            });
+            let serialized = '';
+            try {
+              serialized = JSON.stringify(values);
+            } catch {
+              serialized = '';
+            }
+            check(`indexedDB:${info.name}/${storeName}`, serialized);
+          }
+        } finally {
+          db.close();
+        }
+      }
+    }
+    check('document.title', document.title);
+    return hits;
+  }, needles);
+  return { hits: result };
+}
+
+export async function expectNoPageOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return root.scrollWidth - root.clientWidth;
+  });
+  expect(overflow, '页面级横向溢出 应 <= 1px').toBeLessThanOrEqual(1);
+}
+
+export function hashOfUrl(page: Page): Promise<string> {
+  return page.evaluate(() => location.hash);
+}
+
+export function storageKey(page: Page, key: string): Promise<string | null> {
+  return page.evaluate((name) => localStorage.getItem(name), key);
+}

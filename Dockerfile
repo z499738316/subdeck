@@ -22,6 +22,18 @@ RUN apk add --no-cache curl \
       "https://raw.githubusercontent.com/sub-store-org/Sub-Store/${SUBSTORE_VERSION}/LICENSE"
 
 # ---------------------------------------------------------------------------
+# React 前端构建（仅构建阶段需要 devDependencies）
+# ---------------------------------------------------------------------------
+FROM node:26.13.0-alpine AS web
+
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
+COPY scripts ./scripts
+COPY web ./web
+RUN npm run build:web
+
+# ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
 FROM node:26.13.0-alpine
@@ -44,7 +56,7 @@ RUN apk add --no-cache su-exec \
 
 COPY package.json server.js ./
 COPY src ./src
-COPY public ./public
+COPY --from=web /app/public ./public
 COPY docker-entrypoint.sh /usr/local/bin/sub-deck-entrypoint
 RUN chmod +x /usr/local/bin/sub-deck-entrypoint
 

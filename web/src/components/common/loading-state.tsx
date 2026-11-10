@@ -1,0 +1,80 @@
+import type { CSSProperties } from 'react';
+import { cn } from '@/lib/utils';
+
+export interface LoadingStateProps {
+  variant?: 'card' | 'table' | 'form' | 'chart' | 'line';
+  rows?: number;
+  className?: string;
+  label?: string;
+}
+
+function Bar({ className, style }: { className?: string; style?: CSSProperties }) {
+  return (
+    <div style={style} className={cn('animate-pulse rounded-xs bg-surface-active', className)} />
+  );
+}
+
+export function LoadingState({
+  variant = 'card',
+  rows = 5,
+  className,
+  label = '正在加载',
+}: LoadingStateProps) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className={cn('w-full', className)}>
+      <span className="sr-only">{label}</span>
+      {variant === 'line' ? <Bar className="h-4 w-40" /> : null}
+      {variant === 'card' ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
+            <div
+              key={index}
+              className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4"
+            >
+              <Bar className="h-4 w-1/2" />
+              <Bar className="h-3 w-full" />
+              <Bar className="h-3 w-2/3" />
+              <Bar className="h-6 w-24" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {variant === 'table' ? (
+        <div className="overflow-hidden rounded-md border border-border">
+          <div className="h-9 border-b border-border bg-surface-sunken" />
+          {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
+            <div
+              key={index}
+              className="flex gap-3 border-b border-border px-3 py-3 last:border-b-0"
+            >
+              <Bar className="h-4 w-1/4" />
+              <Bar className="h-4 w-1/5" />
+              <Bar className="h-4 w-1/3" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {variant === 'form' ? (
+        <div className="flex flex-col gap-4">
+          {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
+            <div key={index} className="flex flex-col gap-1.5">
+              <Bar className="h-3 w-24" />
+              <Bar className="h-9 w-full" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {variant === 'chart' ? (
+        <div className="flex h-40 items-end gap-2 rounded-md border border-border bg-surface p-4">
+          {Array.from({ length: 12 }).map((_, index) => (
+            <Bar
+              key={index}
+              className="flex-1"
+              style={{ height: `${20 + ((index * 37) % 70)}%` }}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}

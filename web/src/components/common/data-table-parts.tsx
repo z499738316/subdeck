@@ -1,0 +1,288 @@
+import * as React from 'react';
+import { flexRender, type HeaderGroup, type Row, type RowData } from '@tanstack/react-table';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from './empty-state';
+import { ErrorState } from './error-state';
+import type { dataTableFeatures } from './data-table-features';
+import { cn } from '@/lib/utils';
+
+type Features = typeof dataTableFeatures;
+
+export const alignClass = {
+  left: 'text-left',
+  right: 'text-right',
+  center: 'text-center',
+} as const;
+
+export function TableHead<T extends RowData>({
+  headerGroups,
+  showAction,
+}: {
+  headerGroups: HeaderGroup<Features, T>[];
+  showAction: boolean;
+}) {
+  return (
+    <thead>
+      {headerGroups.map((group) => (
+        <tr key={group.id} className="border-b border-border bg-surface-sunken">
+          {group.headers.map((header) => {
+            const meta = header.column.columnDef.meta;
+            return (
+              <th
+                key={header.id}
+                scope="col"
+                className={cn(
+                  'px-3 py-2 text-left font-mono text-meta font-medium uppercase tracking-label text-muted',
+                  meta?.align && alignClass[meta.align],
+                  meta?.className,
+                )}
+              >
+                {header.isPlaceholder
+                  ? null
+                  : flexRender(header.column.columnDef.header, header.getContext())}
+              </th>
+            );
+          })}
+          {showAction ? (
+            <th
+              scope="col"
+              className="px-3 py-2 text-right font-mono text-meta uppercase tracking-label text-muted"
+            >
+              操作
+            </th>
+          ) : null}
+        </tr>
+      ))}
+    </thead>
+  );
+}
+
+export function TableBody<T extends RowData>({
+  rows,
+  columnCount,
+  isLoading,
+  error,
+  onRetry,
+  empty,
+  onRowOpen,
+  rowLabel,
+  dense,
+}: {
+  rows: Row<Features, T>[];
+  columnCount: number;
+  isLoading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  empty?: React.ReactNode;
+  onRowOpen?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+  dense?: boolean;
+}) {
+  return (
+    <tbody aria-busy={isLoading || undefined}>
+      {isLoading ? (
+        Array.from({ length: 5 }).map((_, rowIndex) => (
+          <tr key={`skeleton-${rowIndex}`} className="border-b border-border last:border-b-0">
+            {Array.from({ length: columnCount }).map((__, cellIndex) => (
+              <td key={cellIndex} className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
+                <div className="h-3 animate-pulse rounded-xs bg-surface-active" />
+              </td>
+            ))}
+          </tr>
+        ))
+      ) : error ? (
+        <tr>
+          <td colSpan={columnCount} className="px-3 py-3">
+            <ErrorState compact error={error} onRetry={onRetry} />
+          </td>
+        </tr>
+      ) : rows.length === 0 ? (
+        <tr>
+          <td colSpan={columnCount} className="px-3 py-3">
+            {empty || <EmptyState compact title="暂无数据" />}
+          </td>
+        </tr>
+      ) : (
+        rows.map((row) => (
+          <tr
+            key={row.id}
+            className="border-b border-border last:border-b-0 hover:bg-surface-hover"
+          >
+            {row.getAllCells().map((cell) => {
+              const meta = cell.column.columnDef.meta;
+              return (
+                <td
+                  key={cell.id}
+                  className={cn(
+                    'px-3 align-middle text-text-soft',
+                    dense ? 'py-1.5' : 'py-2.5',
+                    meta?.align && alignClass[meta.align],
+                    meta?.className,
+                  )}
+                >
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </td>
+              );
+            })}
+            {onRowOpen ? (
+              <td className={cn('px-3 text-right', dense ? 'py-1' : 'py-2')}>
+                <RowAction row={row.original} rowLabel={rowLabel} onRowOpen={onRowOpen} />
+              </td>
+            ) : null}
+          </tr>
+        ))
+      )}
+    </tbody>
+  );
+}
+
+function RowAction<T>({
+  row,
+  rowLabel,
+  onRowOpen,
+}: {
+  row: T;
+  rowLabel?: (row: T) => string;
+  onRowOpen: (row: T) => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => onRowOpen(row)}
+      aria-label={`查看${rowLabel ? rowLabel(row) : ''}`}
+    >
+      查看
+    </Button>
+  );
+}
+
+export function MobileCards<T extends RowData>({
+  rows,
+  isLoading,
+  error,
+  onRetry,
+  empty,
+  onRowOpen,
+  rowLabel,
+}: {
+  rows: Row<Features, T>[];
+  isLoading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  empty?: React.ReactNode;
+  onRowOpen?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+}) {
+  if (isLoading) return <MobileSkeletons />;
+  if (error) {
+    return (
+      <div className="p-3">
+        <ErrorState compact error={error} onRetry={onRetry} />
+      </div>
+    );
+  }
+  if (rows.length === 0) {
+    return <div className="p-3">{empty || <EmptyState compact title="暂无数据" />}</div>;
+  }
+  return <>{rows.map((row) => renderMobileCard(row, onRowOpen, rowLabel))}</>;
+}
+
+function MobileSkeletons() {
+  return (
+    <>
+      {Array.from({ length: 3 }).map((_, index) => (
+        <div key={index} className="flex flex-col gap-2 p-3">
+          <div className="h-4 w-1/2 animate-pulse rounded-xs bg-surface-active" />
+          <div className="h-3 w-full animate-pulse rounded-xs bg-surface-active" />
+          <div className="h-3 w-2/3 animate-pulse rounded-xs bg-surface-active" />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function renderMobileCard<T extends RowData>(
+  row: Row<Features, T>,
+  onRowOpen?: (row: T) => void,
+  rowLabel?: (row: T) => string,
+) {
+  return (
+    <div key={row.id} className="p-3">
+      <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
+        {row
+          .getAllCells()
+          .filter((cell) => !cell.column.columnDef.meta?.hideOnMobile)
+          .map((cell) => {
+            const meta = cell.column.columnDef.meta;
+            return (
+              <React.Fragment key={cell.id}>
+                <dt className="text-meta text-dim">{meta?.mobileLabel || cell.column.id}</dt>
+                <dd className="min-w-0 break-words text-body text-text-soft">
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </dd>
+              </React.Fragment>
+            );
+          })}
+      </dl>
+      {onRowOpen ? (
+        <div className="mt-2 flex justify-end">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onRowOpen(row.original)}
+            aria-label={`查看${rowLabel ? rowLabel(row.original) : ''}`}
+          >
+            查看
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function TablePagination({
+  count,
+  page,
+  pageCount,
+  onPageChange,
+}: {
+  count: number;
+  page: number;
+  pageCount: number;
+  onPageChange: (page: number) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-meta text-muted">
+        共 {count} 条{pageCount > 1 ? ` · 第 ${page}/${pageCount} 页` : ''}
+      </span>
+      {pageCount > 1 ? (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onPageChange(page - 1)}
+            disabled={page <= 1}
+            aria-label="上一页"
+          >
+            <ChevronLeft aria-hidden className="size-3.5" />
+          </Button>
+          <span className="min-w-16 text-center font-mono text-meta text-muted num">
+            {page} / {pageCount}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onPageChange(page + 1)}
+            disabled={page >= pageCount}
+            aria-label="下一页"
+          >
+            <ChevronRight aria-hidden className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

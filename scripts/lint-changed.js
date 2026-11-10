@@ -13,7 +13,7 @@ import {
   resolveBase,
 } from './lib/gate-common.js';
 
-const LINTABLE = /\.(js|mjs|cjs)$/;
+const LINTABLE = /\.(js|mjs|cjs|ts|tsx)$/;
 const BASELINE_FILE = '.quality/lint-baseline.json';
 const BOOTSTRAP_ENV = 'LINT_BASELINE_BOOTSTRAP';
 

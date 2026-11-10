@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import {
+  availabilityChartData,
+  latencyChartData,
+  latencyReadout,
+  normalizeAvailability,
+  type AvailabilityData,
+} from './availability-model';
+
+function rawData(): Record<string, unknown> {
+  return {
+    resourceId: 5,
+    resourceName: 'GPT',
+    model: 'gpt-4.1',
+    range: '24h',
+    since: '2026-11-10T00:00:00.000Z',
+    labels: ['10:00', '11:00'],
+    buckets: [
+      {
+        bucket: '2026-11-10T10:00:00.000Z',
+        label: '10:00',
+        requests: 10,
+        ok: 9,
+        fail: 1,
+        attempted: 10,
+        availability: 0.9,
+        avgFirstByteMs: 120,
+        avgDurationMs: 300,
+        latencySamples: 8,
+        lastSeenAt: '2026-11-10T10:59:00.000Z',
+      },
+      {
+        bucket: '2026-11-10T11:00:00.000Z',
+        label: '11:00',
+        requests: 0,
+        ok: 0,
+        fail: 0,
+        attempted: 0,
+        availability: null,
+        avgFirstByteMs: 0,
+        avgDurationMs: 0,
+        latencySamples: 0,
+        lastSeenAt: null,
+      },
+    ],
+    current: {
+      requests: 4,
+      ok: 3,
+      fail: 1,
+      attempted: 4,
+      availability: 0.75,
+      avgFirstByteMs: 88,
+      avgDurationMs: 220,
+      latencySamples: 3,
+      lastSeenAt: '2026-11-10T11:20:00.000Z',
+    },
+    totals: {
+      requests: 10,
+      ok: 9,
+      fail: 1,
+      attempted: 10,
+      availability: 0.9,
+      avgFirstByteMs: 120,
+      avgDurationMs: 300,
+      latencySamples: 8,
+      lastSeenAt: '2026-11-10T10:59:00.000Z',
+    },
+  };
+}
+
+describe('normalizeAvailability', () => {
+  it('parses buckets, current and totals', () => {
+    const data = normalizeAvailability(rawData());
+    expect(data.resourceId).toBe(5);
+    expect(data.model).toBe('gpt-4.1');
+    expect(data.buckets).toHaveLength(2);
+    expect(data.buckets[1].availability).toBeNull();
+    expect(data.current.availability).toBe(0.75);
+    expect(data.totals.attempted).toBe(10);
+  });
+
+  it('treats missing or malformed fields as empty', () => {
+    const data = normalizeAvailability(undefined);
+    expect(data.resourceId).toBeNull();
+    expect(data.buckets).toEqual([]);
+    expect(data.current.requests).toBe(0);
+    expect(data.current.availability).toBeNull();
+    expect(data.labels).toEqual([]);
+  });
+});
+
+describe('chart data', () => {
+  const data = normalizeAvailability(rawData());
+
+  it('maps availability percentages and keeps null buckets disconnected', () => {
+    expect(availabilityChartData(data)).toEqual([
+      { label: '10:00', availabilityPct: 90 },
+      { label: '11:00', availabilityPct: null },
+    ]);
+  });
+
+  it('maps first-byte latency only when the bucket has samples', () => {
+    expect(latencyChartData(data)).toEqual([
+      { label: '10:00', firstByteMs: 120 },
+      { label: '11:00', firstByteMs: null },
+    ]);
+  });
+});
+
+describe('latencyReadout', () => {
+  it('prefers first-byte latency when present', () => {
+    const data: AvailabilityData = normalizeAvailability(rawData());
+    expect(latencyReadout(data.current)).toEqual({
+      label: '当前延迟（首字）',
+      value: 88,
+      samples: 3,
+    });
+  });
+
+  it('falls back to average duration when no first-byte samples exist', () => {
+    expect(
+      latencyReadout({
+        requests: 1,
+        ok: 1,
+        fail: 0,
+        attempted: 1,
+        availability: 1,
+        avgFirstByteMs: 0,
+        avgDurationMs: 250,
+        latencySamples: 0,
+        lastSeenAt: null,
+      }),
+    ).toEqual({ label: '当前延迟（平均响应）', value: 250, samples: 0 });
+  });
+});

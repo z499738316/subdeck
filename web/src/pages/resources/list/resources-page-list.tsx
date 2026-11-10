@@ -1,0 +1,151 @@
+import { EmptyState } from '@/components/common/empty-state';
+import { ErrorState } from '@/components/common/error-state';
+import { Button } from '@/components/ui/button';
+import type { Resource } from '@/lib/api-types';
+import type { ResourceView } from './constants';
+import type { CreateKind } from './new-resource-kind-picker';
+import { ResourceCard, type ResourceCardHandlers } from './resource-card';
+import { ResourceTable } from './resource-table';
+import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
+import { SubscriptionChecksPanel } from './subscription-checks-panel';
+
+function ResourceSkeletons() {
+  return (
+    <div
+      className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3"
+      data-testid="state-loading"
+      aria-label="正在加载资源"
+    >
+      {Array.from({ length: 8 }, (_, index) => (
+        <div
+          key={index}
+          className="h-[214px] animate-pulse rounded-md border border-border bg-surface"
+        />
+      ))}
+    </div>
+  );
+}
+
+function ResourcesEmptyState({
+  filter,
+  query,
+  aiType,
+  onClear,
+  onCreate,
+}: {
+  filter: FilterKey;
+  query: string;
+  aiType: AiTypeFilter;
+  onClear: () => void;
+  onCreate: (kind?: CreateKind) => void;
+}) {
+  const filtered = hasActiveFilter(filter, query, aiType);
+  return (
+    <div data-testid="state-empty">
+      {filter === 'ai_model' && !query ? (
+        <EmptyState
+          title="还没有 AI 模型"
+          description="新建模型后可在聚合配置中发布为 AI 网关，供客户端与 AI 助手使用。"
+          primary={
+            <Button
+              size="sm"
+              onClick={() => onCreate('ai_model')}
+              data-testid="action-new-ai-model"
+            >
+              新建 AI 模型
+            </Button>
+          }
+          secondary={
+            filtered ? (
+              <Button size="sm" variant="ghost" onClick={onClear}>
+                清除筛选
+              </Button>
+            ) : null
+          }
+        />
+      ) : filtered ? (
+        <EmptyState
+          title="没有匹配的资源"
+          description="换个关键词，或清除筛选与搜索条件后查看全部资源。"
+          primary={
+            <Button size="sm" variant="secondary" onClick={onClear}>
+              清除筛选
+            </Button>
+          }
+          secondary={
+            <Button size="sm" variant="ghost" onClick={() => onCreate()}>
+              新建资源
+            </Button>
+          }
+        />
+      ) : (
+        <EmptyState
+          title="还没有资源"
+          description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
+          primary={
+            <Button size="sm" onClick={() => onCreate()} data-testid="action-create-first-resource">
+              新建第一条资源
+            </Button>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+export function ResourcesPageList({
+  filter,
+  query,
+  aiType,
+  items,
+  loading,
+  error,
+  view,
+  baseUrl,
+  handlers,
+  onRetry,
+  onClear,
+  onCreate,
+}: {
+  filter: FilterKey;
+  query: string;
+  aiType: AiTypeFilter;
+  items: Resource[];
+  loading: boolean;
+  error: unknown;
+  view: ResourceView;
+  baseUrl: string;
+  handlers: ResourceCardHandlers;
+  onRetry: () => void;
+  onClear: () => void;
+  onCreate: (kind?: CreateKind) => void;
+}) {
+  if (filter === 'subscriptions') return <SubscriptionChecksPanel />;
+  if (loading) return <ResourceSkeletons />;
+  if (error) {
+    return (
+      <div data-testid="state-error">
+        <ErrorState title="资源加载失败" error={error} onRetry={onRetry} />
+      </div>
+    );
+  }
+  if (!items.length) {
+    return (
+      <ResourcesEmptyState
+        filter={filter}
+        query={query}
+        aiType={aiType}
+        onClear={onClear}
+        onCreate={onCreate}
+      />
+    );
+  }
+  if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
+  return (
+    <div className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3">
+      {items.map((resource) => (
+        <ResourceCard key={resource.id} resource={resource} baseUrl={baseUrl} handlers={handlers} />
+      ))}
+    </div>
+  );
+}

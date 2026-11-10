@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-theme-mode="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a0c0b" />
+    <meta name="description" content="Sub-Deck — 代理订阅、规则与配置工作台" />
+    <title>Sub-Deck · 信号台</title>
+    <link rel="icon" href="/deck/favicon.svg" type="image/svg+xml" />
+    <script src="/deck/theme-init.js"></script>
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: var(--color-bg, #0a0c0b);
+        color: var(--color-text, #e9f1ea);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+      }
+      #boot .boot-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      #boot .boot-mark {
+        display: grid;
+        grid-template-columns: repeat(3, 3px);
+        align-items: end;
+        gap: 3px;
+        width: 30px;
+        height: 30px;
+        padding: 7px;
+        border: 1px solid rgba(201, 247, 95, 0.3);
+        border-radius: 4px;
+      }
+      #boot .boot-mark span {
+        display: block;
+        width: 3px;
+        background: #c9f75f;
+      }
+      #boot .boot-mark span:nth-child(1) { height: 7px; }
+      #boot .boot-mark span:nth-child(2) { height: 15px; }
+      #boot .boot-mark span:nth-child(3) { height: 11px; }
+      #boot .boot-name { font-weight: 600; color: #e9f1ea; }
+      #boot .boot-sub { font-size: 9px; color: #93a398; }
+      #boot .boot-line {
+        width: 160px;
+        height: 1px;
+        overflow: hidden;
+        background: #28332b;
+      }
+      #boot .boot-line::after {
+        content: '';
+        display: block;
+        width: 50%;
+        height: 1px;
+        background: #c9f75f;
+        animation: boot-sweep 1.1s ease-in-out infinite;
+      }
+      #boot .boot-hint { color: #93a398; font-size: 11px; letter-spacing: 0; }
+      @keyframes boot-sweep {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(200%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot .boot-line::after { animation: none; width: 100%; opacity: 0.6; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="boot" aria-hidden="true">
+      <div class="boot-brand">
+        <div class="boot-mark"><span></span><span></span><span></span></div>
+        <div>
+          <div class="boot-name">SUB-DECK</div>
+          <div class="boot-sub">SIGNAL DECK</div>
+        </div>
+      </div>
+      <div class="boot-line"></div>
+      <div class="boot-hint">正在启动工作台</div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

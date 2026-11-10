@@ -1,0 +1,35 @@
+import type { SettingsResponse } from '@/lib/api-types';
+import { AboutSection } from './about/about-section';
+import { AiBillingSection } from './ai-billing/ai-billing-section';
+import { AiBudgetSection } from './ai-budget/ai-budget-section';
+import { AppearanceSection } from './appearance/appearance-section';
+import { NotifySection } from './notify/notify-section';
+import { ServiceSection } from './service/service-section';
+import type { SettingsSection } from './settings-sections';
+
+export function SettingsSectionContent({
+  section,
+  data,
+}: {
+  section: SettingsSection;
+  data: SettingsResponse;
+}) {
+  if (section === 'notify') {
+    return (
+      <NotifySection
+        dedupeMinutes={
+          typeof data.settings.notificationDedupeMinutes === 'number'
+            ? data.settings.notificationDedupeMinutes
+            : 10
+        }
+      />
+    );
+  }
+  if (section === 'ai-billing') return <AiBillingSection />;
+  if (section === 'ai-budget') {
+    return <AiBudgetSection defaultEnabled={data.settings.aiBudgetEnforcement !== false} />;
+  }
+  if (section === 'appearance') return <AppearanceSection />;
+  if (section === 'about') return <AboutSection />;
+  return <ServiceSection data={data} />;
+}

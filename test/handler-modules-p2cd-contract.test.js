@@ -662,65 +662,109 @@ function assertDocsWhitelist() {
   );
 }
 
-function withoutRootEngines(lock) {
-  const copy = structuredClone(lock);
-  delete copy.packages[''].engines;
-  return copy;
-}
-
 function dockerfileFromLines(text) {
   return text.split('\n').filter((line) => line.startsWith('FROM '));
 }
 
-function dockerfileWithoutFromLines(text) {
-  return text
-    .split('\n')
-    .filter((line) => !line.startsWith('FROM '))
-    .join('\n');
-}
+const R1_SCRIPTS = new Set([
+  'dev:web',
+  'typecheck',
+  'build:web',
+  'test:web',
+  'e2e',
+  'test:ui',
+  'gate:dev',
+  'gate:test',
+]);
 
-test('未触碰公开前端、数据、质量基线与部署文件；scripts 冻结、docs 仅白名单、仅允许 Node 26 版本声明变更', () => {
+function assertFrontendRemoved() {
   const changed = execFileSync(
     'git',
-    ['status', '--porcelain', '--', 'public', 'data', '.testdata', '.quality', 'docker', 'nginx'],
+    ['status', '--porcelain', '--', 'data', '.testdata', '.quality', 'docker', 'nginx'],
     { cwd: root, encoding: 'utf8' },
   ).trim();
   assert.equal(changed, '');
-
-  // R0 只允许 engines/基础镜像变化：测试/门禁脚本、依赖集合、锁文件与其余 Dockerfile 内容必须冻结。
-  const basePackage = JSON.parse(
-    execFileSync('git', ['show', `${BASE_COMMIT}:package.json`], { cwd: root, encoding: 'utf8' }),
-  );
-  const currentPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(currentPackage.scripts, basePackage.scripts, 'package.json scripts 不得修改');
-  assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
-  assert.deepEqual(currentPackage.devDependencies, basePackage.devDependencies);
-  assert.equal(currentPackage.engines.node, NODE_ENGINE);
-  assertDocsWhitelist();
-
-  const baseLock = JSON.parse(
-    execFileSync('git', ['show', `${BASE_COMMIT}:package-lock.json`], {
-      cwd: root,
-      encoding: 'utf8',
-    }),
-  );
-  const currentLock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-  assert.deepEqual(withoutRootEngines(currentLock), withoutRootEngines(baseLock));
-  assert.equal(currentLock.packages[''].engines.node, NODE_ENGINE);
-
-  const baseDockerfile = execFileSync('git', ['show', `${BASE_COMMIT}:Dockerfile`], {
+  // R1 删除全部旧前端源文件；public/ 只保留本地构建产物（已 gitignore）。
+  const trackedPublic = execFileSync('git', ['ls-files', 'public'], {
     cwd: root,
     encoding: 'utf8',
-  });
-  const currentDockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
-  assert.equal(
-    dockerfileWithoutFromLines(currentDockerfile),
-    dockerfileWithoutFromLines(baseDockerfile),
+  }).trim();
+  assert.equal(trackedPublic, '', 'public/ 下不得再跟踪旧前端文件');
+}
+
+function baseJson(file) {
+  return JSON.parse(
+    execFileSync('git', ['show', `${BASE_COMMIT}:${file}`], { cwd: root, encoding: 'utf8' }),
   );
+}
+
+function assertPackageBaseline() {
+  const basePackage = baseJson('package.json');
+  const currentPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  // R1 只新增前端构建/测试脚本并移除旧的 test:ui；既有后端脚本不得变化。
+  for (const [name, value] of Object.entries(basePackage.scripts)) {
+    if (R1_SCRIPTS.has(name)) continue;
+    assert.equal(currentPackage.scripts[name], value, `package.json scripts.${name} 不得修改`);
+  }
+  for (const name of ['dev:web', 'typecheck', 'build:web', 'test:web', 'e2e']) {
+    assert.equal(typeof currentPackage.scripts[name], 'string', `缺少 scripts.${name}`);
+  }
+  assert.equal(currentPackage.scripts['test:ui'], undefined, '旧 test:ui 脚本应移除');
+  assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
+  for (const [name, version] of Object.entries(basePackage.devDependencies ?? {})) {
+    assert.equal(
+      currentPackage.devDependencies?.[name],
+      version,
+      `devDependencies.${name} 不得降级或漂移`,
+    );
+  }
+  assert.equal(currentPackage.engines.node, NODE_ENGINE);
+  assertDocsWhitelist();
+}
+
+function assertLockBaseline() {
+  const baseLock = baseJson('package-lock.json');
+  const currentLock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assert.deepEqual(
+    currentLock.packages[''].dependencies ?? {},
+    baseLock.packages[''].dependencies ?? {},
+  );
+  for (const [name, version] of Object.entries(baseLock.packages[''].devDependencies ?? {})) {
+    assert.equal(
+      currentLock.packages[''].devDependencies?.[name],
+      version,
+      `锁文件 devDependencies.${name} 不得降级或漂移`,
+    );
+  }
+  assert.equal(currentLock.packages[''].engines.node, NODE_ENGINE);
+}
+
+function assertDockerfileBaseline() {
+  const currentDockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.deepEqual(dockerfileFromLines(currentDockerfile), [
     'FROM node:26.13.0-alpine AS substore',
+    'FROM node:26.13.0-alpine AS web',
     'FROM node:26.13.0-alpine',
   ]);
+  assert.match(currentDockerfile, /^RUN npm ci$/m, '前端构建阶段必须 npm ci');
+  assert.match(currentDockerfile, /^RUN npm run build:web$/m, '前端构建阶段必须产出 public/');
+  assert.match(
+    currentDockerfile,
+    /^COPY --from=web \/app\/public \.\/public$/m,
+    '运行阶段必须从构建阶段复制 public/',
+  );
+  const runtime = currentDockerfile.slice(
+    currentDockerfile.lastIndexOf('FROM node:26.13.0-alpine'),
+  );
+  assert.doesNotMatch(runtime, /^COPY web /m, '运行阶段不得复制前端源码');
+  assert.doesNotMatch(runtime, /node_modules/, '运行阶段不得携带前端 node_modules');
+}
+
+test('R1：旧前端已从 public/ 移除，数据/质量/部署基线冻结；后端依赖与脚本不漂移', () => {
+  assertFrontendRemoved();
+  assertPackageBaseline();
+  assertLockBaseline();
+  assertDockerfileBaseline();
 });
 
 test('路由优先级与边界探测：字面量、正则、尾斜杠、错误 method、/deck 别名', async (t) => {

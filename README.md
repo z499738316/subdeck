@@ -6,19 +6,35 @@
 
 AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客户端的 Base URL 指向 Sub-Deck：入站支持 Anthropic Messages、OpenAI Chat Completions 与 OpenAI Responses（含 Responses Compact），上游按模型配置的端点列表直通；Anthropic Messages 与 OpenAI Chat Completions 之间会自动双向转换、SSE 流式输出与工具调用映射，Responses 只做同端点直通。
 
-订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）+ 原生前端；转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
+订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。后端运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）；前端为 React 19 + TypeScript，由 Vite 构建成静态资源后交给同一个 Node 服务提供，运行镜像不包含前端 `node_modules`。转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.34.1**。
+当前版本：**1.34.1**（P8-R1 前端重写为开发中变更，版本号与生产发布由 P9 决定）。
+
+## 前端重写（P8-R1，开发中）
+
+- **技术栈**：Vite 8.3.7 + React 19.3.1 + TypeScript 7.0.2 + Tailwind CSS 4.3.5 + shadcn/ui / Radix + React Router 7.18.5 + TanStack Query 5.107.1 + React Hook Form 7.91.0 + Zod 4.6.7 + TanStack Table 9.3.1 + Zustand 5.1.0 + Recharts 3.10.1 + CodeMirror 6；全部为 `devDependencies`。
+- **构建与运行**：源码在 `web/`，`npm run build:web` 输出到 `public/`（已 gitignore）；Docker 多阶段构建，运行阶段只复制构建产物，不安装前端依赖。
+- **不兼容变更（旧 → 新）**：
+  - 前端入口 `/deck/js/app.js`、`/deck/js/*.js`、`/deck/css/app.css` → Vite 产物 `/deck/assets/*`；旧脚本/样式地址一律 404。
+  - 主题存储键 `configdeck:theme` → `subdeck:theme`；首次打开时一次性迁移，不再读写旧键。
+  - 编辑器草稿与 AI 助手历史：`localStorage`/`sessionStorage` 持久化 → 仅内存（刷新/关闭即清空）；草稿仅内存，密钥永不写入存储。
+  - 旧前端 UI 测试与 `test:ui` 脚本 → Vitest + React Testing Library (`test:web`) 与 Playwright (`e2e`)。
+  - `public/` 由“被跟踪的源码”改为“构建产物”；部署镜像改为 `npm ci && npm run build:web` 后复制 `public/`。
+  - 管理端 URL、路由 hash、筛选与日志不再携带访问密钥；公开链接继续使用后端既有 `?token=` 契约。
+  - P8-R1 不改变后端 API、数据库 schema、鉴权、计费、slug 与公开链接地址。
+- **当前状态**：研发与本地测试完成，未部署、未重启生产；生产仍为 1.34.1。
 
 ## 版本更新
 
+> 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
 ### 1.34.1（2026-11-09）
 
-本版本修复**非对话模型编辑器打开即报 `draft is not defined`** 的前端运行时缺陷：`public/js/app.js` 的 `renderTypeConfig()` 原先只在 `modelType === 'tts'` 分支内声明 `const draft`，ASR（含生产 `fun-asr`）、embedding、rerank、image、video、moderation 走到函数末尾 `draft[field.key]` 时变量未声明，抛 `ReferenceError`，类型配置区为空、编辑器不可用。1.34.1 只在 chat 早退后按当前 `modelType` 声明一次 `draft`，TTS 分支复用同一变量。**纯前端作用域修复：无 API / 数据库 / 计费 / 迁移 / 公开链接变化，无新增运行时依赖**；TTS 与对话编辑器行为不变。
+本版本修复**非对话模型编辑器打开即报 `draft is not defined`** 的前端运行时缺陷：`旧前端脚本 app.js` 的 `renderTypeConfig()` 原先只在 `modelType === 'tts'` 分支内声明 `const draft`，ASR（含生产 `fun-asr`）、embedding、rerank、image、video、moderation 走到函数末尾 `draft[field.key]` 时变量未声明，抛 `ReferenceError`，类型配置区为空、编辑器不可用。1.34.1 只在 chat 早退后按当前 `modelType` 声明一次 `draft`，TTS 分支复用同一变量。**纯前端作用域修复：无 API / 数据库 / 计费 / 迁移 / 公开链接变化，无新增运行时依赖**；TTS 与对话编辑器行为不变。
 
 - **影响范围**：ASR、embedding、rerank、image、video、moderation 六类非对话编辑器；chat 与 TTS 不受影响。
 - **回归**：新增真实 Chrome 用例 `test/ai-editor-draft.test.js`（ASR 四字段回显/保存回读/连接测试、其余非对话类型打开与字段渲染、embedding 保存回读与 390px 深浅色、TTS/chat 不回归），并补 `renderTypeConfig` 单一声明静态契约。
-- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.1，`/health` 返回 `{"status":"ok","version":"1.34.1"}`。本版本无数据库 schema/数据变更，回滚只需镜像回 1.34.0。
+- **版本与回滚**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.1，`/health` 返回 `{"status":"ok","version":"1.34.1"}`。本版本无数据库 schema/数据变更，回滚只需镜像回 1.34.0。
 
 ### 1.34.0（2026-11-09）
 
@@ -47,7 +63,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
     -d '{"model":"seed-tts-2.0","input":"你好","voice":"zh_female_xiaohe_uranus_bigtts","response_format":"mp3"}'
   ```
   火山 v3 资源侧填写接口地址 `https://openspeech.bytedance.com`、API Key、默认音色与高级参数；Key 只加密保存在数据库中，页面仅显示是否已配置。
-- **版本与回滚**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。升级会执行一次幂等 TTS `typeConfig` 迁移；迁移前自动生成 `subdeck.db.bak-tts-*` 与对应 `secret.key` 备份。回滚到 1.33.1 镜像时，如需恢复旧字段应使用该备份；仅回滚镜像不保证旧 UI 能继续编辑已迁移资源。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
+- **版本与回滚**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。升级会执行一次幂等 TTS `typeConfig` 迁移；迁移前自动生成 `subdeck.db.bak-tts-*` 与对应 `secret.key` 备份。回滚到 1.33.1 镜像时，如需恢复旧字段应使用该备份；仅回滚镜像不保证旧 UI 能继续编辑已迁移资源。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
 
 ### 1.33.1（2026-11-09）
 
@@ -56,7 +72,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **新建多端点**：新建弹窗新增端点列表 `#new-ai-endpoint-list` 与添加菜单，复用编辑器的端点草稿、重复类型判断、JSON/语义校验与提示口径；提交仍走原 `POST /api/resources`，请求体与编辑器保存一致。
 - **校验**：重复类型、非 JSON、path 带协议/缺失、非法类型字符、非对话提交多个端点均由前端行级提示或后端 400 拒绝；仅剩 1 行时删除按钮禁用，上限 16 个端点。
 - **测试**：新增真实 HTTP 创建/读取/删除与真实 Chrome 交互用例（`test/ai-endpoints-multi-http.test.js`、`test/ai-model-type-scene-browser.test.js`），并补静态选择器契约。
-- **版本**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.1，`/health` 返回 `{"status":"ok","version":"1.33.1"}`。升级后请**强制刷新页面**，否则浏览器/CDN 可能继续使用 1.33.0 的旧 `app.js`。回滚到 1.33.0 镜像即可；数据形状未变，回滚不影响已有多端点资源，仅失去新建多端点入口。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.1，`/health` 返回 `{"status":"ok","version":"1.33.1"}`。升级后请**强制刷新页面**，否则浏览器/CDN 可能继续使用 1.33.0 的旧 `app.js`。回滚到 1.33.0 镜像即可；数据形状未变，回滚不影响已有多端点资源，仅失去新建多端点入口。
 
 ### 1.33.0（2026-11-08）
 
@@ -67,7 +83,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **按单位计量与计费（P2）**：新增 `per_unit` 模式（仅非对话），单位 `tokens` / `characters` / `audio_seconds` / `images` / `video_seconds` / `requests`；费用 =（用量 ÷ `unitSize`）× `unitPrice` × 倍率，统一 6 位小数。资源表增量列 `ai_billing_unit` / `ai_billing_unit_size` / `ai_billing_unit_price`，计数表增量列 `characters` / `audio_seconds` / `images` / `video_seconds` / `estimated_requests`。WAV 精确读时长、CBR MP3 按码率估算并标记 `estimated`；无法取得用量时标记 `costUnknown`，未知费用显示「未知」、不计入费用预算，绝不按 0 或猜测值入账；`requests` 单位永远可算。token 预算只对 tokens 计费语义生效，非 token 类型在预算编辑器中隐藏 token 输入但保留已保存限额。表达式新增 `chars`、`audioSeconds`、`images`、`videoSeconds`、`units`、`requests`，旧变量与历史结果不变。统计页新增独立「按单位用量（非对话模型）」四卡与 10 列明细表，原有 Token 表保持 10 列不变。
 - **UI**：新建/编辑器支持类型单选、能力多选、类型专属表单、兼容端点过滤与切换确认；非对话计费增加「按单位」面板（单位选择、单位数量、单价、倍率、示例、字段级错误），chat 仍严格保留按量 / 按次 / 表达式三种模式；类型切换时端点、能力、单位随之变化，不兼容项显式提示。资源卡片显示类型徽标，列表支持按类型筛选；聚合按场景过滤模型。覆盖 1440 / 1024 / 721 / 390，721–900 头部规则未改。
 - **迁移与回滚**：所有 schema 变更为 `ensureColumn` 增量列，幂等；不修改既有列、不重建表、不迁移业务数据。回滚到 1.32.2 镜像时新列保留但不读取，旧对话网关、计费与公开链接继续可用；非对话入口与按单位计费在旧版本不可用。
-- **版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.0，`/health` 返回 `{"status":"ok","version":"1.33.0"}`。详细契约见 `docs/ai-model-types.md`。无新增运行时依赖。
+- **版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.0，`/health` 返回 `{"status":"ok","version":"1.33.0"}`。详细契约见 `docs/ai-model-types.md`。无新增运行时依赖。
 
 ### 1.32.2（2026-11-08）
 
@@ -76,7 +92,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **AI 助手页 721–900px 头部**：全局 `@media (max-width:900px)` 会把操作区设为整行宽，而纵向头部只在 ≤720px 生效；此前该区间没有 AI 助手页专用规则，标题与说明被压到中文 min-content（逐字竖排）、页面横向溢出，聊天工作区被挤扁。现在在该区间内：标题保底 320px 且单行、说明正常横向换行、三个操作元素按自然宽度右对齐并可在空间不足时整体换行、头部不溢出。规则全部限定在 `.ai-page-head` / `.ai-page-actions` 作用域，全局 900/720 断点与其他页面未改；390px 竖屏与 ≥901px 桌面布局不变。新增 `test/ai-page-head-layout.test.js` 静态契约 + 真实 Chrome 几何回归（721/768/820/900 与 390/1440 对照、删除新增规则可复现缺陷）。
 - **升级提示**：请**强制刷新页面**（或清缓存），否则浏览器/CDN 可能继续使用 1.32.1 的旧 `app.css`，仍显示竖排头部。
 - **截图中的「网络连接失败」气泡不在本次修复范围**：它是旧页面/发布会话期 `fetch` 失败后持久化在浏览器 localStorage 的会话历史，1.32.1 生产未复现为代码缺陷；重开页面或清空对话即可移除。
-- **版本**：`package.json`、`server.js`、`public/js/app.js`（两处）、页面版本徽标、`/health` 与 `src/mcp-server.js` 兜底版本统一为 1.32.2。如发布后布局异常，回滚到 1.32.1 镜像即可；无 DB 迁移，数据不受影响。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、页面版本徽标、`/health` 与 `src/mcp-server.js` 兜底版本统一为 1.32.2。如发布后布局异常，回滚到 1.32.1 镜像即可；无 DB 迁移，数据不受影响。
 
 ### 1.32.1（2026-11-08）
 
@@ -85,7 +101,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **MCP 公开地址修复**：内置 subdeck 卡的直连地址固定为 `<origin>/mcp/s/subdeck`、别名为 `<origin>/mcp`；外部资源卡为 `<origin>/mcp/s/<slug>`；MCP 聚合卡与详情为 `<origin>/mcp/g/<slug>`；导出弹窗端点地址、编辑器 slug 预览与复制按钮使用同一规则。公开地址一律为「站点根路径 + 公开路径」，**不再包含管理页挂载前缀 `/deck`**；管理页内部路由与 `/deck/api` 仍按原挂载方式工作。`/` 与 `/deck/` 两种管理页挂载结果一致。升级后请**强制刷新页面**，否则浏览器可能继续使用 1.32.0 的旧脚本。
 - **回归矩阵口径修正（不改代码）**：停用代理订阅后，公开订阅链接返回 **503** 且正文包含 `All Subscriptions Disabled`（README 已文档化、现有实现一致）；1.32.0 回归矩阵误写为 404，现统一修正为 503。停用后复制链接仍为 400，重新启用后公开链接恢复 200，删除后公开/隐藏链接仍为 404。
 - **R3-8 澄清**：资源编辑器是独立路由页 `#/r/<id>`，不是弹窗；「弹窗关闭后焦点回触发按钮」的要求不适用，R3-8 记为 N/A，本版本不新增 Esc 关闭或焦点行为。
-- **版本**：`package.json`、`server.js`、`public/js/app.js`（两处）、页面版本徽标与 `/health` 统一为 1.32.1。回滚到 1.32.0 镜像即可；无 DB 迁移，数据不受影响，但回滚后 MCP 卡片地址缺陷会重新出现。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、页面版本徽标与 `/health` 统一为 1.32.1。回滚到 1.32.0 镜像即可；无 DB 迁移，数据不受影响，但回滚后 MCP 卡片地址缺陷会重新出现。
 
 ### 1.32.0（2026-11-08）
 
@@ -116,7 +132,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **D8 AI 页面与审计**：AI 助手页新增「问答 / 诊断 / 生成源」任务选择器，发送时携带 `task`；时间线优先显示 Registry 中文名并标记截断 / 失败 / 限流 / 不支持，达到上限显示预算块（已完成 / 未完成 / 建议下一步）。操作日志新增 `mcp.builtin_toggle`、`mcp.tools_update`、`mcp.token_create`、`mcp.token_rotate`、`mcp.token_revoke`、`mcp.call`、`mcp.denied`、`mcp.rate_limited` 中文名与字段映射；Token 只展示名称 / 前缀，不展示明文或哈希。
 - **评测基线（AC-37~39）**：新增 `eval/dataset-1.31.0.json`，20 条候选站点（10 视频 + 10 小说），覆盖标准 CMS / 自定义 API / JS 渲染 / 反爬 / 移动端标签，全部标记 `candidate`、基线 `unknown`。`npm run eval:offline` 用进程内 fixture 跑 2 个视频 + 2 个小说链路，不访问外网；`npm run eval:live` 默认不执行，需显式 `--allow-live`，未提供接口的条目标记 `skipped`、不可达标 `unreachable`，均不计入成功率分母。首个基线报告见 `eval/baseline-1.31.0.md`，明确写「首个基线，对比 N/A」；当前 live 未跑、模型级评测 `not_run`、token 为 `n/a`。
 - **D9 数据与回滚**：只新增 `mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens` 四张表与 `mcp_builtin_enabled` 设置，全部幂等；不 ALTER 既有表，不写 `mcp_servers` 物理行。既有公开链接、旧 19 工具、外部 MCP 配置与检查 / 导出行为不变。回滚到 1.30.1：`/mcp` 与 `/api/mcp/tools|tokens|profiles|preview` 不再存在，新表与新设置保留但不读取，外部 MCP 与既有公开链接继续可用。
-- **V 版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）与 README 统一为 1.31.0，`/health` 返回 `{"status":"ok","version":"1.31.0"}`；需求输入见 `docs/product-mcp-and-ai-tools-1.31.md`（v1.1 需求输入；P0 以 01 为准；P1/P2 不承诺）。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.31.0，`/health` 返回 `{"status":"ok","version":"1.31.0"}`；需求输入见 `docs/product-mcp-and-ai-tools-1.31.md`（v1.1 需求输入；P0 以 01 为准；P1/P2 不承诺）。
 - **已知限制**：`web_search` P0 只有可插拔接口与测试 Mock，未接入真实搜索服务；`fetch_raw` / 领域包只做有限探测，不代表站点长期可用；Legado 轻量规则引擎不支持 `@js:` 与 XPath；SSE 与 300s 长任务依赖部署阶段确认 nginx 代理超时 / 缓冲；公开地址缺失时内置 MCP 不可导出，需在系统设置填写 `public_base_url`；评测集 20 条均为候选（`baseline=unknown`），离线 fixture 只覆盖 4 条合成链路，live 未跑、模型级评测 `not_run`、token 为 `n/a`，缺口详见 `eval/baseline-1.31.0.md`。
 
 ### 1.30.1（2026-11-07）
@@ -126,7 +142,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **A 公开状态页 token 清除**：管理端新增 `POST /api/family/status-page/clear`，原子停用状态页并删除 `family_status_page_token_cipher` 设置；路径 slug、家庭服务、检查历史和其他公开链接不变。清除后旧 `/status/<slug>` 立即 404；重新启用必须生成新 token，旧 token 不会恢复。入口只在已有 token 时出现，二次确认列出 5 条后果并默认聚焦「取消」；提交中锁定弹层，成功 / 失败提示均不展示 token 明文、密文或掩码。仅实际删除 token 时写一条 `family.status_page.clear` 审计（含清理前 slug / enabled / hadToken，不含任何 token 值）；重复清除幂等且不新增审计，密文损坏时仍可清除。已知限制：清除只删除应用数据库中的设置行，SQLite WAL / freelist 与**数据库备份中的旧密文不会随本次清除删除**，需要时请按备份保留策略另行轮换或销毁备份。
 - **B 弱 ETag 条件请求**：服务端 `If-None-Match` 改为 RFC 9110 弱比较，接受强 / 弱 `W/"..."`、逗号分隔多值与 `*`；内容变化、鉴权失败、资源停用、错误 token 与未知路径仍优先返回 200 / 404，不会被 304 掩盖。304 保留 ETag、`Cache-Control: no-cache`、CORS 与安全头且无正文，HEAD 同 GET；资源与状态页公开路径均生效。修复位于应用层，不改变 gzip、`/api/*` 与 AI 网关缓存语义，也不需要修改生产 Nginx；若生产 Nginx 移除 ETag 或未开启 `gzip_vary`，仍需单独评估（部署需复核 gzip 仍生效、`Vary: Accept-Encoding` 存在）。回滚 1.30.0 后弱 ETag 条件请求会恢复为 200，公开内容仍可正常读取。
 - **C 说明收纳**：新增统一「?」按钮 + 说明弹层（原生 button、`aria-haspopup/expanded/controls`、Esc / 遮罩 / 关闭按钮 / 再次点击可关、焦点进入并返回触发按钮、390px 底部抽屉、深浅色）。设置页「订阅引擎」「公开地址」「版本历史」「备案信息」「中国法定节假日」的常驻描述移入说明层；订阅引擎同时修复进入设置页后一直停在「检查中」的问题，现在会读取 overview 并更新已就绪 / 未就绪 / 未配置 / 连接失败状态，保留重新检查与管理订阅入口。统计页 AI 消耗的公式与 6 条口径移入「Token 口径说明」，五张卡片数值、单位、时间范围与「5 项合计 = Token 总量」继续常驻。状态、错误、安全警告、字段约束与空态引导一律不收纳；资源列表页已有的可展开说明保持原样。
-- **V 版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）与 README 统一为 1.30.1，`/health` 返回 `{"status":"ok","version":"1.30.1"}`；无 schema 变更、无新增运行时依赖。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.30.1，`/health` 返回 `{"status":"ok","version":"1.30.1"}`；无 schema 变更、无新增运行时依赖。
 
 ### 1.30.0（2026-11-07）
 
@@ -146,7 +162,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 - **D9 MCP 服务器配置中心**：管理 MCP server（stdio / http / sse / ws）的名称、命令 / URL、env 与 header，整体加密保存，列表只返回键名与数量；健康检查仅支持 http / sse / ws，5 秒总超时、64 KB、最多 3 跳、默认阻断内网、无自定义 header，stdio 直接 400 且不启动进程。导出支持 Claude Code / CC Switch 两种格式，默认输出 `${SUB_DECK_MCP_<SERVER>_<KEY>}` 占位符与变量清单，明文导出必须显式 `confirm=1` 且响应 `no-store`。新增 `mcp_servers` 表与 `/api/mcp/*` 接口；无公开端点。已知限制：健康检查为手动触发；`ws` 只用 HTTP GET 探测，不等价于完整 WebSocket 握手；明文复制到系统剪贴板后的去向无法由应用控制。
 - **D10 RSS / 播客 OPML**：新增资源类型「订阅清单」（`opml`），结构化维护标题、feed、分类与 `xmlUrl` / `htmlUrl`，发布为 `/opml/<slug>.xml`（OPML 2.0，可选访问密钥，ETag / 304、HEAD、CORS）。标题 1–100、最多 500 个 feed、按 `xmlUrl` 去重并给出 warning；XML 转义并剔除非法控制字符。新建允许空清单，已有清单保存为空返回 400，避免公开永久空地址。资源创建 / 保存 / 恢复纳入版本历史。已知限制：不抓取 feed、不代理音频、不做每日摘要；客户端能否读取由用户自行验证；损坏内容公开为合法空 OPML。
 - **L3 真实设备复测（测试项，无新界面）**：测试阶段需在 iPhone Safari（390px）、iPad Safari（820px）与 macOS Safari（1440px）对照 Android Chrome / 桌面 Chrome，覆盖新增页面与弹窗的主路径、空 / 错误态、深 / 浅色、复制 / 下载与 390px ≥44px；无法获得真实设备时必须如实标注「未覆盖真实 iOS/iPad/Safari」及模拟范围，不得声称通过。研发阶段仅完成静态契约与 API 测试，真机结论由测试角色给出。
-- **V 版本与文档**：`package.json`、`server.js`、`public/js/app.js`（两处）与 README 统一为 1.30.0，`/health` 返回 `{"status":"ok","version":"1.30.0"}`；本小节逐项说明能力、默认值、风险与回滚。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.30.0，`/health` 返回 `{"status":"ok","version":"1.30.0"}`；本小节逐项说明能力、默认值、风险与回滚。
 - **界面与入口变化**：侧栏由 5 项变为 6 项，新增「接入与状态」（`#/services`，含家庭服务 / MCP / 客户端接入三个 tab）；资源主筛选由 7 个变为 8 个（新增「订阅清单」），聚合类型由 5 种变为 6 种（新增「整包配置」，独立编辑器 `#/profile/<id>`）；设置页新增节假日数据与 AI 预算执行面板，统计页 AI tab 新增预算用量卡片与节假日数据行；TVBox 筛选页新增体检面板，书源体检详情新增 CSV 导出；通知渠道新增三种类型；规则编辑器新增「更多格式」入口。既有页面、快捷键与 390px 布局不变。
 - **数据和升级**：新增表 `holiday_cache`、`holiday_fetch_state`、`tvbox_check_runs`、`tvbox_checks`、`tvbox_live_channels`、`ai_upstream_keys`、`ai_usage_counters`、`aggregate_versions`、`family_services`、`family_service_checks`、`mcp_servers`，均为 `CREATE TABLE IF NOT EXISTS`；`resources` 通过幂等 `ALTER TABLE` 新增 `ai_budget`、`ai_key_strategy`、`tvbox_epg_template`、`tvbox_logo_template`，资源类型新增 `opml`（无列变更）。空库初始化与 1.29.1 旧库升级都会自动创建，重复启动无副作用；旧行按默认值补齐（预算未配置、模板为空、key 策略 rotate），既有资源、聚合、通知渠道、体检记录与访问密钥不需要重新填写。升级前请备份 `data/`（含 `secret.key`）与 `substore-data/`：家庭服务 URL、MCP 配置与 AI 上游 key 都依赖 `secret.key`。
 - **回滚到 1.29.1**：重新部署 `docker.gow.cc/subdeck:1.29.1` 即可，新表 / 新列保留但旧代码不读取，不删除任何数据。回滚后失效项：`/profile/*`、`/opml/*`、`/status/*`、`/rules/proxy/*.sing-box.json`、`/rules/proxy/*.adguard.txt` 返回 404；D8 预算 / 限额不执行（已配置预算与计数保留）；节假日回退为内置 2026–2027 + 手动覆盖；D4 体检结果与 EPG / 台标模板不读取，TVBox 公开输出恢复旧行为；D5 新渠道显示为「旧类型（已下线）」，可删除，历史发送记录保留；profile / OPML / MCP / family 数据保留但不读取。既有公开链接、旧聚合、旧通知渠道与旧 AI 请求继续可用。
@@ -233,7 +249,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 ## 功能
 
 - **多类型资源**：规则（代理规则、书源净化规则、书源目录规则）、TVBox 源、书源合集（Legado / 阅读，单条书源或书源数组）、订阅清单（OPML）、AI 模型、通用文件，分别发布为 `.list` / `.json` / `.xml` / `.txt`；AI 模型只作为网关上游，不单独发布。规则资源在列表里统一归入「规则」，再按三个子类型筛选。
-- **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种内置端点（类型名与 new-api 一致），也可以填写自定义端点类型，最多 16 条。每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致；自定义类型的协议优先按端点路径判断（`/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`），路径无法判断时再按类型名关键词兜底。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点），API Key 默认隐藏，点击眼睛图标可读取已保存的值。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
+- **AI 模型资源**：每个资源保存一个上游模型的端点配置、接口地址、模型名与加密后的 API Key；一个模型可同时添加 OpenAI Chat Completions、OpenAI Responses、OpenAI Responses Compact、Anthropic Messages 四种内置端点（类型名与 new-api 一致），也可以填写自定义端点类型，最多 16 条。每条端点直接编辑 JSON 配置（`path` 与 `method`），与 new-api 的 Endpoint Type Configuration 一致；自定义类型的协议优先按端点路径判断（`/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`），路径无法判断时再按类型名关键词兜底。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`），本地 Ollama / LM Studio 可勾选「上游不需要鉴权」。编辑时可测试连接（逐个测试全部端点）；API Key 保存后不回显，只显示“已设置”，可轮换或清除。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。代理订阅卡片可以单独停用，停用后不参与任何订阅聚合。
 - **第三方链接导入与自动更新**：新建规则、TVBox 源、书源合集或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，代理规则支持逐行文本与 YAML `payload:`，书源净化 / 目录规则支持 Legado 规则数组、单条规则对象或常见包装字段，书源合集支持 Legado 书源数组、单条书源对象或常见包装字段。GitHub 的 `blob` / `raw` 页面链接会自动转换为 `raw.githubusercontent.com` 地址后再导入。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
@@ -314,10 +330,12 @@ npm start
 
 访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
 
-开发时可使用 `npm run dev`，修改后端代码后自动重启。运行自动化测试：
+开发时可使用 `npm run dev`，修改后端代码后自动重启；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/deck/api` 到本地后端）。运行自动化测试：
 
 ```bash
-npm test
+npm test          # 后端：Node 内置测试，使用临时 DATA_DIR
+npm run test:web  # 前端：Vitest + React Testing Library
+npm run e2e       # 端到端：Playwright 真实 Chromium，自动构建前端并使用临时 DATA_DIR/端口
 ```
 
 本地运行订阅功能需要一个转换核心 bundle。下载官方发布文件后改名为 `.cjs`（上游 bundle 是 CommonJS，而本项目使用 ESM）：
@@ -1226,7 +1244,7 @@ docker compose up -d
 - 内置转换核心只监听 `127.0.0.1`，不发布额外端口；对外只暴露经过 Sub-Deck 登录校验的 `8787` 端口。
 - 订阅聚合的公开链接会包含节点信息，未启用 token 时任何知道链接的人都能读取。
 - AI 网关地址必须同时提供聚合访问密钥；密钥泄漏意味着他人可以消耗所勾选模型的上游额度。1.30.0 起可选的日 / 月预算、软 / 硬限额与上游多 key 默认关闭，只有管理员显式配置后才生效；入站鉴权、聚合 token 与公开接口不变。未配置预算时没有按调用方限速或额度控制，请妥善保管访问密钥并定期更换。
-- AI 模型的上游 API Key 使用 AES-256-GCM 加密保存；资源列表和常规详情只返回是否已配置。编辑页点击眼睛时，会通过需要管理员登录的 `/api/resources/<id>/ai-key` 接口读取明文，响应使用 `Cache-Control: no-store`；公开链接与网关不会返回密钥。拥有数据目录读取权限的人仍可解密，请限制目录权限。
+- AI 模型的上游 API Key 使用 AES-256-GCM 加密保存；资源列表和常规详情只返回是否已配置。编辑页不回显已保存的 Key，只能轮换或清除；服务端仍保留需管理员登录的明文读取接口，但管理端不再调用；公开链接与网关不会返回密钥。拥有数据目录读取权限的人仍可解密，请限制目录权限。
 - 每次访问 AI 上游都会重新校验地址并阻止本机 / 内网地址；只有显式开启「允许本机 / 局域网」的资源才可访问私网。上游请求不会自动跟随重定向，避免密钥被转发到其他地址。
 - 网关只记录通用错误信息，不会把上游 API Key、请求体、提示词或带鉴权的完整上游 URL 写入日志；反向代理与上游服务商仍可能记录请求，请按其隐私政策使用。
 - 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。
@@ -1282,7 +1300,8 @@ docker compose up -d
 │   ├── tvbox-templates.js # EPG / 台标模板校验、渲染与预览
 │   ├── tvbox.js           # TVBox 源解码、校验、多仓子项规范化与安全拉取
 │   └── tvbox-aggregates.js # TVBox 聚合：多仓索引生成、缓存与预览
-├── public/                # 原生前端（HTML / CSS / ES Modules）与 favicon
+├── web/                   # React + TypeScript 源码（页面、组件、lib、hooks、tokens 样式）
+├── public/                # Vite 构建产物（gitignored，npm run build:web 生成）与 favicon/theme-init
 ├── docs/screenshots/      # README 界面截图
 ├── substore/              # 本地运行/构建用的转换核心 bundle（不提交）
 ├── test/                  # Node 内置测试（npm test）
@@ -1299,7 +1318,7 @@ docker compose up -d
 
 ## 开发与质量门禁
 
-开发规范见 [`docs/coding-standards.md`](docs/coding-standards.md)（v2.0，2026-11-09）。[`docs/refactor-plan.md`](docs/refactor-plan.md) 仅为背景资料，不构成重构执行授权。
+开发规范见 [`docs/coding-standards.md`](docs/coding-standards.md)（v3.0，2026-11-11）。[`docs/refactor-plan.md`](docs/refactor-plan.md) 仅为背景资料，不构成重构执行授权。
 
 质量工具只用于开发期，全部是 devDependencies，不进入运行镜像：
 
@@ -1308,15 +1327,15 @@ npm ci                # 按 package-lock.json 安装 pinned 开发依赖
 npm run lint          # ESLint：变更集；新文件 0 error，存量按基线
 npm run format:check  # Prettier：变更集；新文件必须 clean
 npm run check:size    # 文件/函数规模：新文件严判，存量不得恶化
-npm run gate:dev      # git diff --check HEAD + 上面三项（研发阶段门禁）
-npm run gate:test     # gate:dev + npm test（测试阶段门禁）
+npm run gate:dev      # git diff --check HEAD + lint + format:check + typecheck + build:web + check:size（研发阶段门禁）
+npm run gate:test     # gate:dev + npm test + npm run test:web + npm run e2e（测试阶段门禁）
 ```
 
 只读便利命令：`npm run lint:all`、`npm run check:size:all`；基线维护：`npm run lint:baseline`、`npm run format:baseline`（必须 review 后提交，门禁内不会自动更新）。
 
 - 变更集以任务 base 为基准（`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`），未跟踪新文件计入，删除文件不计。
 - 存量 lint 违规按“文件 + 规则”计数记录在 `.quality/lint-baseline.json`；门禁**只读 base 提交里的基线**，忽略工作区改动。base 尚无基线时，仅当本次变更新增了该文件才自动进入 bootstrap（输出醒目审计提示），并核对存量变更文件的基线不得高于 base 实际违规；也可显式设置 `LINT_BASELINE_BOOTSTRAP=1`。存量脏格式文件记录在 `.quality/format-exempt.json`，v1 不检查其新增行格式。空白错误仍由 `git diff --check` 覆盖。
-- 规模门禁：后端新文件 ≤400 行；前端页面 ≤600、组件 ≤400、CSS ≤800；`tools/**` 工具类单独按新文件 ≤1600 行、函数 ≤90 行；单函数 ≤60、`render*` ≤80；存量 >1000 行文件不得增长，阈值跨越失败。`.quality/size-exempt.json` 只对 base 已存在的文件生效，**新增文件不得豁免**，登记了也会继续检查并阻断。
+- 规模门禁：后端新文件 ≤400 行；前端页面 ≤400、通用组件 ≤300、lib/hooks 与其余单文件 ≤400、CSS ≤800；`tools/**` 工具类单独按新文件 ≤1600 行、函数 ≤90 行；单函数 ≤60、`render*` ≤80；存量文件不得越过既有分类上限（后端/页面 ≤600、组件 ≤400），存量 >1000 行文件不得增长，阈值跨越失败。`.quality/size-exempt.json` 只对 base 已存在的文件生效，**新增文件不得豁免**，登记了也会继续检查并阻断。
 - 路径排除只认仓库根相对前缀（`data/`、`substore/`、`substore-data/`、`node_modules/`、`.claude/pipeline/`），`src/data/foo.js` 等嵌套同名目录仍受检查。`npm run format` 拒绝 symlink / 非普通文件，避免写穿仓库。
 - `.claude/pipeline-gates.json` 是流水线门禁开关：`feishu-pipeline finish dev/test` 会在原有校验后执行对应命令，失败则阶段保持 `running`、state 记录尝试明细与脱敏日志；无配置的项目行为完全不变。门禁没有 `--skip-gates` 或环境变量绕过，修复后重新 `finish` 即可。
 

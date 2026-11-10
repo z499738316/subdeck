@@ -1,0 +1,206 @@
+import { formatBytes, formatPercent } from '@/lib/format';
+
+export interface SubscriptionTrafficView {
+  noFlow: boolean;
+  present: boolean;
+  used: number | null;
+  total: number | null;
+  percent: number | null;
+  stale: boolean;
+}
+
+export interface SubscriptionExpireView {
+  known: boolean;
+  expired: boolean;
+  daysLeft: number | null;
+  noExpiry: boolean;
+  stale: boolean;
+}
+
+export interface SubscriptionLatestView {
+  status: string;
+  statusLabel: string;
+  httpStatus: number;
+  ttfbMs: number;
+  errorLabel: string;
+  checkedAt: string;
+}
+
+export interface SubscriptionCheckView {
+  name: string;
+  displayName: string;
+  source: string;
+  host: string;
+  enabled: boolean;
+  noFlow: boolean;
+  status: string;
+  statusLabel: string;
+  checkState: string;
+  traffic: SubscriptionTrafficView;
+  expire: SubscriptionExpireView;
+  attention: { any: boolean; flowHit: boolean; expireHit: boolean; reasons: string[] };
+  ttfb: { recent: number | null; median: number | null; sampleCount: number };
+  lastSuccessAt: string;
+  latest: SubscriptionLatestView | null;
+}
+
+export interface SubscriptionChecksView {
+  engineReady: boolean;
+  items: SubscriptionCheckView[];
+  summary: {
+    total: number;
+    ok: number;
+    failed: number;
+    unknown: number;
+    local: number;
+    attention: number;
+    flowWarn: number;
+    expireWarn: number;
+    never: number;
+    configChanged: number;
+    running: number;
+  };
+  lastCheckedAt: string;
+  generatedAt: string;
+  activeRun: boolean;
+}
+
+function num(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function bool(value: unknown): boolean {
+  return value === true;
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+}
+
+export function normalizeSubscriptionChecks(raw: unknown): SubscriptionChecksView {
+  const input = recordOf(raw);
+  const summary = recordOf(input.summary);
+  const items = Array.isArray(input.items) ? (input.items as unknown[]).map(itemOf) : [];
+  return {
+    engineReady: bool(input.engineReady),
+    items,
+    summary: {
+      total: num(summary.total),
+      ok: num(summary.ok),
+      failed: num(summary.failed),
+      unknown: num(summary.unknown),
+      local: num(summary.local),
+      attention: num(summary.attention),
+      flowWarn: num(summary.flowWarn),
+      expireWarn: num(summary.expireWarn),
+      never: num(summary.never),
+      configChanged: num(summary.configChanged),
+      running: num(summary.running),
+    },
+    lastCheckedAt: str(input.lastCheckedAt),
+    generatedAt: str(input.generatedAt),
+    activeRun: Boolean(input.activeRun),
+  };
+}
+
+function itemOf(raw: unknown): SubscriptionCheckView {
+  const record = recordOf(raw);
+  const traffic = recordOf(record.traffic);
+  const expire = recordOf(record.expire);
+  const attention = recordOf(record.attention);
+  const ttfb = recordOf(record.ttfb);
+  const latest = record.latest ? latestOf(record.latest) : null;
+  return {
+    name: str(record.name),
+    displayName: str(record.displayName) || str(record.name),
+    source: str(record.source),
+    host: str(record.host),
+    enabled: record.enabled !== false,
+    noFlow: bool(record.noFlow),
+    status: str(record.status),
+    statusLabel: str(record.statusLabel),
+    checkState: str(record.checkState),
+    traffic: {
+      noFlow: bool(traffic.noFlow),
+      present: bool(traffic.present),
+      used: numOrNull(traffic.used),
+      total: numOrNull(traffic.total),
+      percent: numOrNull(traffic.percent),
+      stale: bool(traffic.stale),
+    },
+    expire: {
+      known: bool(expire.known),
+      expired: bool(expire.expired),
+      daysLeft: numOrNull(expire.daysLeft),
+      noExpiry: bool(expire.noExpiry),
+      stale: bool(expire.stale),
+    },
+    attention: {
+      any: bool(attention.any),
+      flowHit: bool(attention.flowHit),
+      expireHit: bool(attention.expireHit),
+      reasons: Array.isArray(attention.reasons) ? attention.reasons.map(String) : [],
+    },
+    ttfb: {
+      recent: numOrNull(ttfb.recent),
+      median: numOrNull(ttfb.median),
+      sampleCount: num(ttfb.sampleCount),
+    },
+    lastSuccessAt: str(record.lastSuccessAt),
+    latest,
+  };
+}
+
+function latestOf(raw: unknown): SubscriptionLatestView {
+  const record = recordOf(raw);
+  return {
+    status: str(record.status),
+    statusLabel: str(record.statusLabel),
+    httpStatus: num(record.httpStatus),
+    ttfbMs: num(record.ttfbMs),
+    errorLabel: str(record.errorLabel) || str(record.errorKind),
+    checkedAt: str(record.checkedAt),
+  };
+}
+
+export type LampTone = 'ok' | 'warn' | 'error' | 'idle' | 'busy';
+
+export function lampStatusOf(item: SubscriptionCheckView): LampTone {
+  if (item.checkState === 'running') return 'busy';
+  if (item.status === 'ok') return 'ok';
+  if (item.status === 'failed') return 'error';
+  if (item.checkState === 'config_changed') return 'warn';
+  return 'idle';
+}
+
+export function trafficText(item: SubscriptionCheckView): string {
+  if (item.traffic.noFlow) return '不计流量';
+  const { used, total, percent } = item.traffic;
+  if (used === null && total === null) return '未知';
+  const parts = [`${formatBytes(used)} / ${total === null ? '不限' : formatBytes(total)}`];
+  if (percent !== null) parts.push(formatPercent(percent));
+  return parts.join(' · ');
+}
+
+export function expireText(item: SubscriptionCheckView): string {
+  const { expire } = item;
+  if (expire.noExpiry) return '永久有效';
+  if (!expire.known) return '未知';
+  if (expire.expired) return '已到期';
+  if (expire.daysLeft === null) return '未知';
+  return `${expire.daysLeft} 天后到期`;
+}
+
+export function ttfbText(item: SubscriptionCheckView): string {
+  const value = item.ttfb.median ?? item.ttfb.recent;
+  if (value === null || value <= 0) return '—';
+  return `${Math.round(value)} ms`;
+}

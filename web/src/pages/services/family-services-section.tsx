@@ -1,0 +1,125 @@
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { SectionPanel } from '@/components/common/section-panel';
+import { FamilyHistoryDialog } from './family-history-dialog';
+import { FamilyServiceDialog } from './family-service-dialog';
+import { FamilyServiceList, type FamilyServiceActions } from './family-service-list';
+import { FamilyToolbar } from './family-toolbar';
+import {
+  useFamilyData,
+  useFamilyDialogs,
+  useFamilyMutations,
+  type useFamilyDialogsResult,
+} from './family-state';
+import { StatusPagePanel } from './status-page-panel';
+import { useCheckAllCooldown } from './use-check-all-cooldown';
+import { familySummaryMeta, type FamilyServiceRow } from './services-model';
+
+export function FamilyServicesSection() {
+  const data = useFamilyData();
+  const dialogs = useFamilyDialogs();
+  const cooldown = useCheckAllCooldown();
+  const mutations = useFamilyMutations(data.refresh, cooldown);
+  const { updateMutation, checkMutation, checkAllMutation, probeMutation, deleteMutation } =
+    mutations;
+
+  const actions: FamilyServiceActions = {
+    onCheck: (service) => checkMutation.mutate(service),
+    onHistory: dialogs.setHistoryTarget,
+    onEdit: dialogs.openEditor,
+    onDelete: dialogs.setDeleteTarget,
+    onToggle: (service, enabled) => updateMutation.mutate({ service, enabled }),
+    onCreate: () => dialogs.openEditor(null),
+    onRetry: () => {
+      void data.listQuery.refetch();
+      void data.statusQuery.refetch();
+    },
+  };
+  const probeEnabled = data.statusQuery.data ? data.summary.probeEnabled : data.list.probeEnabled;
+  const statusPage = data.statusQuery.data ? data.summary.statusPage : data.list.statusPage;
+  const checkingId = checkMutation.isPending ? (checkMutation.variables?.id ?? null) : null;
+  const togglingId = updateMutation.isPending
+    ? (updateMutation.variables?.service.id ?? null)
+    : null;
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="family-services">
+      <StatusPagePanel
+        statusPage={statusPage}
+        loading={data.statusQuery.isPending}
+        error={data.statusQuery.isError ? data.statusQuery.error : null}
+        onRetry={() => void data.statusQuery.refetch()}
+      />
+      <SectionPanel title="家庭服务" meta={familySummaryMeta(data.summary)}>
+        <FamilyToolbar
+          probeEnabled={probeEnabled}
+          probePending={probeMutation.isPending}
+          checkingAll={checkAllMutation.isPending}
+          cooldownRemaining={cooldown.remaining}
+          onProbeChange={(enabled) => probeMutation.mutate(enabled)}
+          onCheckAll={() => checkAllMutation.mutate()}
+          onCreate={() => dialogs.openEditor(null)}
+        />
+        <FamilyServiceList
+          items={data.list.items}
+          loading={data.listQuery.isPending}
+          error={data.listQuery.isError ? data.listQuery.error : null}
+          checkingId={checkingId}
+          togglingId={togglingId}
+          actions={actions}
+        />
+      </SectionPanel>
+      <FamilyOverlays
+        dialogs={dialogs}
+        deleting={deleteMutation.isPending}
+        onSaved={() => void data.refresh()}
+        onDelete={(service: FamilyServiceRow) => deleteMutation.mutate(service)}
+      />
+    </div>
+  );
+}
+
+function FamilyOverlays({
+  dialogs,
+  deleting,
+  onSaved,
+  onDelete,
+}: {
+  dialogs: useFamilyDialogsResult;
+  deleting: boolean;
+  onSaved: () => void;
+  onDelete: (service: FamilyServiceRow) => void;
+}) {
+  return (
+    <>
+      <FamilyServiceDialog
+        open={dialogs.editorOpen}
+        onOpenChange={dialogs.closeEditor}
+        service={dialogs.editing}
+        onSaved={onSaved}
+      />
+      <FamilyHistoryDialog
+        open={Boolean(dialogs.historyTarget)}
+        onOpenChange={(open) => {
+          if (!open) dialogs.setHistoryTarget(null);
+        }}
+        service={dialogs.historyTarget}
+      />
+      <ConfirmDialog
+        open={Boolean(dialogs.deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) dialogs.setDeleteTarget(null);
+        }}
+        title={`删除「${dialogs.deleteTarget?.name || ''}」？`}
+        description="服务的检查历史会一并删除，公开状态页会立即更新；此操作不可恢复。"
+        tone="danger"
+        confirmLabel="删除服务"
+        requireCheckbox="我了解检查历史会一并删除且不可恢复"
+        loading={deleting}
+        onConfirm={() => {
+          if (dialogs.deleteTarget) onDelete(dialogs.deleteTarget);
+          dialogs.setDeleteTarget(null);
+        }}
+      />
+    </>
+  );
+}

@@ -15,3 +15,6 @@ substore/sub-store.bundle.js
 .testdata/**/*.key
 .testdata.tmp-*
 .testdata.old-*
+/public/
+/test-results/
+/playwright-report/

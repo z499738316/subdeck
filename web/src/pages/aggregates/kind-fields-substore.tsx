@@ -1,0 +1,62 @@
+import type { AggregateFormState } from './aggregate-model';
+import { asRecord, toText } from './aggregate-model';
+import type { JsonObject, SubStoreOverview } from '@/lib/api-types';
+import { SelectorList, type SelectorOption } from './selector-list';
+import { Alert, InlineNote } from './ui-bits';
+
+export interface CommonKindProps {
+  form: AggregateFormState;
+  patch: (next: Partial<AggregateFormState>) => void;
+}
+
+export function SubstoreFields({
+  form,
+  patch,
+  subscriptions,
+  overview,
+}: CommonKindProps & { subscriptions: JsonObject[]; overview?: SubStoreOverview }) {
+  const options: SelectorOption[] = subscriptions.map((raw) => {
+    const item = asRecord(raw);
+    const name = toText(item.name);
+    const displayName = toText(item.displayName) || name;
+    const tags = Array.isArray(item.tag) ? item.tag.map(String).join('、') : '';
+    const host = toText(item.host);
+    return {
+      id: name,
+      label: displayName,
+      meta: name !== displayName ? name : host,
+      disabledReason: item.enabled === false ? '订阅已停用，启用后才能用于聚合' : undefined,
+      detail:
+        tags || host ? (
+          <span className="block text-meta text-dim">
+            {[host, tags].filter(Boolean).join(' · ')}
+          </span>
+        ) : undefined,
+    };
+  });
+  const known = new Set(options.map((option) => String(option.id)));
+  const missing = form.subscriptions.filter((name) => !known.has(name));
+  const ready = overview ? overview.configured && overview.reachable : true;
+  return (
+    <div className="flex flex-col gap-3">
+      {overview && !ready ? (
+        <Alert tone="warn" title="订阅引擎不可用">
+          {overview.error || '无法连接 Sub-Store，订阅类型暂时无法保存。请到设置检查引擎配置。'}
+        </Alert>
+      ) : null}
+      {missing.length ? (
+        <Alert tone="warn" title="有来源已缺失">
+          {missing.join('、')} 不在当前订阅列表中，保存后会从聚合移除。
+        </Alert>
+      ) : null}
+      <SelectorList
+        options={options}
+        selected={form.subscriptions}
+        onChange={(next) => patch({ subscriptions: next.map(String) })}
+        emptyText={ready ? '还没有代理订阅，请先在代理订阅中创建。' : '订阅引擎不可用'}
+        testId="aggregate-subscriptions"
+      />
+      <InlineNote>成员按订阅名称引用；停用的订阅会被排除在聚合输出之外。</InlineNote>
+    </div>
+  );
+}

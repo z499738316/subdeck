@@ -1,0 +1,198 @@
+import type { ColumnDef } from '@tanstack/react-table';
+import { Link } from 'react-router-dom';
+import { Badge, type BadgeProps } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { EmptyState } from '@/components/common/empty-state';
+import { ErrorState } from '@/components/common/error-state';
+import { FilterChip } from '@/components/common/filter-bar';
+import { LoadingState } from '@/components/common/loading-state';
+import { SectionPanel } from '@/components/common/section-panel';
+import { formatCompact, formatCost, formatDateTime, formatPercent } from '@/lib/format';
+import { BUDGET_STATUS_LABELS } from './logs-labels';
+import type { AiBudgetRow, AiUsageData } from './log-model';
+
+type BudgetColumn = ColumnDef<typeof dataTableFeatures, AiBudgetRow>;
+
+const STATUS_TONES: Record<string, BadgeProps['tone']> = {
+  ok: 'success',
+  warn: 'warn',
+  limit: 'danger',
+  paused: 'neutral',
+};
+
+const BILLING_ACTION_LABELS: Record<string, string> = {
+  reject: '超限拒绝（429）',
+  warn: '超限仅告警',
+};
+
+function percentWidth(percent: number | null): string {
+  return `${Math.min(100, Math.max(0, percent ?? 0))}%`;
+}
+
+const budgetColumns: BudgetColumn[] = [
+  {
+    header: '目标',
+    meta: { mobileLabel: '目标' },
+    cell: ({ row }) => (
+      <div className="min-w-0">
+        <div className="truncate text-label font-semibold text-text">{row.original.name}</div>
+        <div className="text-meta text-muted">
+          {row.original.period === 'month' ? '按月' : '按日'} ·{' '}
+          {BILLING_ACTION_LABELS[row.original.hardAction] || row.original.hardAction || '—'}
+        </div>
+      </div>
+    ),
+  },
+  {
+    header: 'Token 已用',
+    meta: { mobileLabel: 'Token 已用', align: 'right' },
+    cell: ({ row }) => (
+      <span className="font-mono text-meta text-text num" title={String(row.original.tokens)}>
+        {formatCompact(row.original.tokens)}
+        <span className="ml-1 text-dim">
+          / {row.original.tokenLimit === null ? '不限' : formatCompact(row.original.tokenLimit)}
+        </span>
+      </span>
+    ),
+  },
+  {
+    header: '预估费用',
+    meta: { mobileLabel: '预估费用', align: 'right' },
+    cell: ({ row }) => (
+      <span className="font-mono text-meta text-text-soft num">
+        {formatCost(row.original.cost)}
+        <span className="ml-1 text-dim">
+          / {row.original.costLimit === null ? '不限' : formatCost(row.original.costLimit)}
+        </span>
+      </span>
+    ),
+  },
+  {
+    header: '使用率',
+    meta: { mobileLabel: '使用率' },
+    cell: ({ row }) => (
+      <div className="flex min-w-[110px] items-center gap-2">
+        <span className="h-1.5 flex-1 overflow-hidden rounded-xs bg-surface-active" aria-hidden>
+          <span
+            className={
+              row.original.status === 'limit'
+                ? 'block h-full rounded-xs bg-danger'
+                : row.original.status === 'warn'
+                  ? 'block h-full rounded-xs bg-warn'
+                  : 'block h-full rounded-xs bg-accent'
+            }
+            style={{ width: percentWidth(row.original.percent) }}
+          />
+        </span>
+        <span className="text-meta text-muted num">
+          {row.original.percent === null ? '—' : formatPercent(row.original.percent)}
+        </span>
+      </div>
+    ),
+  },
+  {
+    header: '状态',
+    meta: { mobileLabel: '状态' },
+    cell: ({ row }) => (
+      <Badge tone={STATUS_TONES[row.original.status] || 'neutral'}>
+        {BUDGET_STATUS_LABELS[row.original.status] || row.original.status}
+      </Badge>
+    ),
+  },
+  {
+    header: '最近告警',
+    meta: { mobileLabel: '最近告警', hideOnMobile: true },
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap text-meta text-muted">
+        {row.original.lastAlertAt ? formatDateTime(row.original.lastAlertAt) : '—'}
+      </span>
+    ),
+  },
+];
+
+function BudgetEmpty() {
+  return (
+    <EmptyState
+      compact
+      title="尚未配置预算"
+      description="在 AI 模型或聚合配置中设置日/月 Token 或费用预算后，这里会显示用量与告警状态。"
+      primary={
+        <Button variant="secondary" size="sm" asChild>
+          <Link to="/settings?section=ai-budget">前往 AI 预算设置</Link>
+        </Button>
+      }
+    />
+  );
+}
+
+export function AiBudgetPanel({
+  data,
+  loading,
+  error,
+  onRetry,
+  scope,
+  period,
+  onScope,
+  onPeriod,
+}: {
+  data: AiUsageData | undefined;
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  scope: 'aggregate' | 'model';
+  period: 'day' | 'month';
+  onScope: (value: 'aggregate' | 'model') => void;
+  onPeriod: (value: 'day' | 'month') => void;
+}) {
+  return (
+    <SectionPanel
+      title="预算与限额"
+      meta={data ? `${data.items.length} 项 · 周期 ${data.periodKey || '—'}` : '已配置预算的作用域'}
+      actions={
+        <div className="flex flex-wrap items-center gap-1">
+          <FilterChip active={scope === 'aggregate'} onClick={() => onScope('aggregate')}>
+            聚合
+          </FilterChip>
+          <FilterChip active={scope === 'model'} onClick={() => onScope('model')}>
+            模型
+          </FilterChip>
+          <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+          <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
+            日
+          </FilterChip>
+          <FilterChip active={period === 'month'} onClick={() => onPeriod('month')}>
+            月
+          </FilterChip>
+        </div>
+      }
+    >
+      {loading ? <LoadingState variant="line" label="正在读取预算用量" /> : null}
+      {error ? (
+        <ErrorState compact title="预算用量读取失败" error={error} onRetry={onRetry} />
+      ) : null}
+      {data ? (
+        <div className="flex flex-col gap-2">
+          {!data.enforcement ? (
+            <p className="rounded-sm border border-warn bg-warn-soft px-2 py-1.5 text-meta text-warn">
+              预算执行已在全局关闭：不会返回 429 或告警，但用量仍会继续计数。
+            </p>
+          ) : null}
+          {data.items.length ? (
+            <DataTable
+              columns={budgetColumns}
+              data={data.items}
+              getRowId={(row) => String(row.scopeId)}
+              empty={<BudgetEmpty />}
+              ariaLabel="AI 预算用量"
+              caption="AI 预算用量，包含目标、Token、费用、使用率与状态"
+              testId="ai-budget-table"
+            />
+          ) : (
+            <BudgetEmpty />
+          )}
+        </div>
+      ) : null}
+    </SectionPanel>
+  );
+}

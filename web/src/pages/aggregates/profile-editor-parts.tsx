@@ -1,0 +1,354 @@
+import type { ReactNode } from 'react';
+import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
+import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
+import { PageHeader } from '@/components/common/page-header';
+import { CopyButton } from '@/components/common/copy-button';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { Button } from '@/components/ui/button';
+import { SectionNav } from '@/components/common/section-nav';
+import { AccessWizard } from '@/components/access/access-wizard';
+import { formatRelative } from '@/lib/format';
+import { aggregateUrl, PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
+import { profileStats, type ProfileConfig } from './profile-model';
+import {
+  ProfileBaseSection,
+  ProfileFinalSection,
+  ProfileSettingsSection,
+} from './profile-sections';
+import {
+  ProfileRulesSection,
+  ProfileSubscriptionsSection,
+  ruleOptions,
+} from './profile-list-sections';
+import { ProfileGroupsSection } from './profile-groups-section';
+import { ProfilePreviewSection } from './profile-preview-section';
+import { ProfileVersionDialog } from './profile-version-dialog';
+import { Alert, InlineNote } from './ui-bits';
+import type { ProfileDraft } from './profile-editor-state';
+
+export function ProfileEditorHeader({
+  aggregate,
+  draft,
+  saving,
+  onHistory,
+  onWizard,
+  onPreview,
+  onSave,
+}: {
+  aggregate: Aggregate;
+  draft: ProfileDraft;
+  saving: boolean;
+  onHistory: () => void;
+  onWizard: () => void;
+  onPreview: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <PageHeader
+      index="02 / 整包"
+      eyebrow="Profile 编辑器"
+      title={draft.name || aggregate.name}
+      description={
+        <span className="flex flex-wrap items-center gap-2">
+          <code className="font-mono">{aggregate.publicPath}</code>
+          <span className="inline-flex items-center gap-1 text-success">
+            <KeyRound aria-hidden className="size-3.5" />
+            需要访问密钥
+          </span>
+          <span>{draft.enabled ? '已发布' : '已停用'}</span>
+          <span>更新于 {formatRelative(aggregate.updatedAt)}</span>
+        </span>
+      }
+      back={{ to: '/aggregates?kind=profile', label: '返回聚合列表' }}
+      actions={
+        <>
+          <Button variant="ghost" size="sm" onClick={onHistory}>
+            <History aria-hidden className="size-4" />
+            历史
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onWizard}>
+            <Wifi aria-hidden className="size-4" />
+            接入
+          </Button>
+          <CopyButton
+            value={aggregateUrl(aggregate.publicPath)}
+            label="复制访问链接"
+            variant="secondary"
+            size="sm"
+          />
+          <Button variant="secondary" size="sm" onClick={onPreview}>
+            <Sparkles aria-hidden className="size-3.5" />
+            预览
+          </Button>
+          <Button variant="primary" size="sm" loading={saving} onClick={onSave}>
+            <Save aria-hidden className="size-3.5" />
+            保存
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+function ProfileSectionContent({
+  section,
+  aggregate,
+  draft,
+  resources,
+  aggregates,
+  subscriptionNames,
+  onDraft,
+  onConfig,
+  onDownload,
+}: {
+  section: ProfileSection;
+  aggregate: Aggregate;
+  draft: ProfileDraft;
+  resources: Resource[];
+  aggregates: Aggregate[];
+  subscriptionNames: string[];
+  onDraft: (next: Partial<ProfileDraft>) => void;
+  onConfig: (config: ProfileConfig) => void;
+  onDownload: () => void;
+}) {
+  const config = draft.config;
+  if (section === 'base') {
+    return (
+      <ProfileBaseSection
+        aggregate={aggregate}
+        name={draft.name}
+        enabled={draft.enabled}
+        onName={(name) => onDraft({ name })}
+        onEnabled={(enabled) => onDraft({ enabled })}
+      />
+    );
+  }
+  if (section === 'subscriptions') {
+    return (
+      <ProfileSubscriptionsSection
+        config={config}
+        subscriptionNames={subscriptionNames}
+        onChange={(subscriptions) => onConfig({ ...config, subscriptions })}
+      />
+    );
+  }
+  if (section === 'rules') {
+    return (
+      <ProfileRulesSection
+        config={config}
+        options={ruleOptions(resources, aggregates)}
+        onChange={(rules) => onConfig({ ...config, rules })}
+      />
+    );
+  }
+  if (section === 'groups') {
+    return (
+      <ProfileGroupsSection
+        config={config}
+        onChange={(groups) => onConfig({ ...config, groups })}
+      />
+    );
+  }
+  if (section === 'settings') {
+    return (
+      <ProfileSettingsSection
+        config={config}
+        onChange={(settings) => onConfig({ ...config, settings })}
+      />
+    );
+  }
+  if (section === 'final') {
+    return (
+      <ProfileFinalSection config={config} onChange={(final) => onConfig({ ...config, final })} />
+    );
+  }
+  return <ProfilePreviewSection aggregate={aggregate} active onDownload={onDownload} />;
+}
+
+export function ProfileEditorGrid({
+  section,
+  onSectionChange,
+  aggregate,
+  draft,
+  resources,
+  aggregates,
+  subscriptionNames,
+  onDraft,
+  onConfig,
+  onDownload,
+}: {
+  section: ProfileSection;
+  onSectionChange: (section: ProfileSection) => void;
+  aggregate: Aggregate;
+  draft: ProfileDraft;
+  resources: Resource[];
+  aggregates: Aggregate[];
+  subscriptionNames: string[];
+  onDraft: (next: Partial<ProfileDraft>) => void;
+  onConfig: (config: ProfileConfig) => void;
+  onDownload: () => void;
+}) {
+  const stats = profileStats(draft.config);
+  return (
+    <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <SectionNav
+        items={PROFILE_SECTIONS.map((item) => ({
+          ...item,
+          count:
+            item.key === 'subscriptions'
+              ? stats.subscriptions
+              : item.key === 'rules'
+                ? stats.rules
+                : item.key === 'groups'
+                  ? stats.groups
+                  : undefined,
+        }))}
+        value={section}
+        onChange={(key) => onSectionChange(key as ProfileSection)}
+        sticky
+        ariaLabel="整包配置分区"
+      />
+      <div className="min-w-0">
+        <ProfileSectionContent
+          section={section}
+          aggregate={aggregate}
+          draft={draft}
+          resources={resources}
+          aggregates={aggregates}
+          subscriptionNames={subscriptionNames}
+          onDraft={onDraft}
+          onConfig={onConfig}
+          onDownload={onDownload}
+        />
+        {section === 'subscriptions' ? (
+          <div className="mt-3">
+            <InlineNote>
+              订阅名称来自 Sub-Store 当前列表；请先在聚合页的「管理订阅」中创建或修改。
+            </InlineNote>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function ProfileEditorFooter({
+  draft,
+  dirty,
+  errors,
+  saving,
+  onSave,
+}: {
+  draft: ProfileDraft;
+  dirty: boolean;
+  errors: string[];
+  saving: boolean;
+  onSave: () => void;
+}) {
+  const stats = profileStats(draft.config);
+  return (
+    <div className="fixed inset-x-0 bottom-[60px] z-[var(--z-sticky)] border-t border-border bg-bg/95 px-4 py-2 lg:bottom-0 lg:left-[236px]">
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
+        <span className="text-meta text-muted">
+          {dirty ? '有未保存的修改' : '所有修改已保存'} · 订阅 {stats.subscriptions} · 规则集{' '}
+          {stats.rules} · 策略组 {stats.groups}
+        </span>
+        <Button
+          variant="primary"
+          loading={saving}
+          disabled={!dirty && !errors.length}
+          onClick={onSave}
+        >
+          <Save aria-hidden className="size-4" />
+          保存整包配置
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function ProfileErrors({ errors }: { errors: string[] }) {
+  if (!errors.length) return null;
+  return (
+    <Alert tone="danger" title="请修正以下问题">
+      <ul className="list-disc pl-4">
+        {errors.map((message) => (
+          <li key={message}>{message}</li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+export function ProfileEditorDialogs({
+  aggregate,
+  historyOpen,
+  onHistoryOpenChange,
+  wizardOpen,
+  onWizardOpenChange,
+  downloadOpen,
+  onDownloadOpenChange,
+  conflictOpen,
+  onConflictOpenChange,
+  saving,
+  onRestored,
+  onConfirmDownload,
+  onForceSave,
+  children,
+}: {
+  aggregate: AggregateDetail;
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
+  wizardOpen: boolean;
+  onWizardOpenChange: (open: boolean) => void;
+  downloadOpen: boolean;
+  onDownloadOpenChange: (open: boolean) => void;
+  conflictOpen: boolean;
+  onConflictOpenChange: (open: boolean) => void;
+  saving: boolean;
+  onRestored: () => void;
+  onConfirmDownload: () => void;
+  onForceSave: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <ProfileVersionDialog
+        open={historyOpen}
+        onOpenChange={onHistoryOpenChange}
+        aggregateId={aggregate.id}
+        revision={aggregate.revision}
+        onRestored={onRestored}
+      />
+      <AccessWizard
+        open={wizardOpen}
+        onOpenChange={onWizardOpenChange}
+        targetType="aggregate"
+        targetId={aggregate.id}
+        targetName={aggregate.name}
+        publicPath={aggregate.publicPath}
+      />
+      <ConfirmDialog
+        open={downloadOpen}
+        onOpenChange={onDownloadOpenChange}
+        title="下载完整 YAML？"
+        description="文件包含所有订阅链接的明文访问密钥；请只保存在可信位置。"
+        tone="danger"
+        confirmLabel="下载 YAML"
+        requireCheckbox="我了解下载文件包含明文密钥"
+        onConfirm={onConfirmDownload}
+      />
+      <ConfirmDialog
+        open={conflictOpen}
+        onOpenChange={onConflictOpenChange}
+        title="配置已在其他地方被修改"
+        description="继续保存会覆盖其他人的修改。确认覆盖？"
+        tone="danger"
+        confirmLabel="覆盖并保存"
+        loading={saving}
+        onConfirm={onForceSave}
+      />
+      {children}
+    </>
+  );
+}

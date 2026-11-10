@@ -1,5 +1,6 @@
-// 用 espree AST 计算函数物理行数，避免用正则误判多行模板/箭头函数。
+// 用 espree/TypeScript AST 计算函数物理行数，避免用正则误判多行模板/箭头函数。
 import * as espree from 'espree';
+import ts from 'typescript';
 
 const FUNCTION_TYPES = new Set([
   'FunctionDeclaration',
@@ -77,6 +78,9 @@ function withOrdinals(functions) {
 }
 
 export function parseFunctions(source, filePath) {
+  if (/\.(ts|tsx|mts|cts)$/.test(filePath)) {
+    return parseTypeScriptFunctions(source, filePath);
+  }
   let ast = null;
   let lastError = null;
   for (const sourceType of ['module', 'script']) {
@@ -95,6 +99,58 @@ export function parseFunctions(source, filePath) {
   }
   if (!ast) return { ok: false, error: `${filePath}: ${lastError?.message || 'AST 解析失败'}` };
   return { ok: true, functions: withOrdinals(collectFunctions(ast)) };
+}
+
+function parseTypeScriptFunctions(source, filePath) {
+  const scriptKind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
+  const found = [];
+
+  const lineOf = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+  const record = (name, node) => {
+    found.push({
+      name: name || '(anonymous)',
+      startLine: lineOf(node.getStart(sourceFile)),
+      endLine: lineOf(node.end),
+    });
+  };
+
+  function visit(node, inheritedName) {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const name = node.name && ts.isIdentifier(node.name) ? node.name.text : inheritedName;
+      visit(node.initializer, name || '');
+      return;
+    }
+    if (ts.isPropertyAssignment(node) && node.initializer) {
+      visit(node.initializer, node.name?.getText(sourceFile) || inheritedName || '');
+      return;
+    }
+    if (ts.isFunctionDeclaration(node)) {
+      record(node.name?.text || inheritedName, node);
+      ts.forEachChild(node, (child) => visit(child, ''));
+      return;
+    }
+    if (ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) {
+      record(node.name?.getText(sourceFile) || inheritedName, node);
+      ts.forEachChild(node, (child) => visit(child, ''));
+      return;
+    }
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      record(inheritedName, node);
+      ts.forEachChild(node, (child) => visit(child, ''));
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, ''));
+  }
+
+  visit(sourceFile, '');
+  return { ok: true, functions: withOrdinals(found) };
 }
 
 export function overlaps(ranges, startLine, endLine) {

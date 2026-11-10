@@ -23,6 +23,14 @@ function codeLines(count) {
   return fillLines(count, (i) => `const value${i} = ${i};`);
 }
 
+function tsxLines(count) {
+  return fillLines(count, (i) => `const value${i}: number = ${i};`);
+}
+
+function tsFunctionSource(name, bodyLines) {
+  return `export function ${name}(): void {\n${codeLines(bodyLines)}}\n`;
+}
+
 function cssLines(count) {
   return fillLines(count, (i) => `.c${i} { color: #000; }`);
 }
@@ -85,9 +93,10 @@ test('新前端页面/组件/CSS 超限失败', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   const cases = [
-    { rel: 'public/js/big-page.js', cap: 600, type: codeLines },
-    { rel: 'public/js/components/big-card.js', cap: 400, type: codeLines },
-    { rel: 'public/css/big.css', cap: 800, type: cssLines },
+    { rel: 'web/src/pages/demo/big-page.tsx', cap: 400, type: tsxLines },
+    { rel: 'web/src/components/demo/big-card.tsx', cap: 300, type: tsxLines },
+    { rel: 'web/src/lib/big-lib.ts', cap: 400, type: codeLines },
+    { rel: 'web/src/styles/big.css', cap: 800, type: cssLines },
   ];
   for (const item of cases) {
     write(dir, item.rel, item.type(item.cap));
@@ -109,6 +118,32 @@ test('新函数 60/61 行与 render 80/81 行', (t) => {
   expectSize(dir, base, 0);
   write(dir, 'src/functions.js', functionSource('renderPanel', 79));
   expectSize(dir, base, 1, 'renderPanel 81 > 80');
+});
+
+test('TS/TSX 函数同样按 60/80 行判定', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 58));
+  expectSize(dir, base, 0);
+  write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 59));
+  expectSize(dir, base, 1, 'smallFn 61 > 60');
+  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 78));
+  write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 58));
+  expectSize(dir, base, 0);
+  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 79));
+  expectSize(dir, base, 1, 'renderPanel 81 > 80');
+});
+
+test('TSX 大驼峰组件按 render 上限，普通 helper 仍按 60 行', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 78));
+  expectSize(dir, base, 0);
+  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 79));
+  expectSize(dir, base, 1, 'Panel 81 > 80');
+  fs.rmSync(path.join(dir, 'web/src/components/demo/panel.tsx'));
+  write(dir, 'web/src/components/demo/helper.tsx', tsFunctionSource('buildOptions', 59));
+  expectSize(dir, base, 1, 'buildOptions 61 > 60');
 });
 
 test('存量已超限函数可以修短、不得变长', (t) => {
@@ -147,12 +182,14 @@ test('测试文件行数不设上限', (t) => {
   expectSize(dir, base, 0);
 });
 
-test('生成目录不参与规模检查，但非根目录同名路径不再按路径段排除', (t) => {
+test('生成目录与构建产物不参与规模检查，但非根目录同名路径不再按路径段排除', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(dir, 'data/generated.js', codeLines(1200));
   write(dir, 'substore/vendor.js', codeLines(1200));
   write(dir, 'public/js/app.min.js', codeLines(1200));
+  write(dir, 'public/js/legacy-page.js', codeLines(1200));
+  write(dir, 'public/css/legacy.css', cssLines(1200));
   expectSize(dir, base, 0, '规模检查：0 个文件');
   write(dir, 'src/data/generated.js', codeLines(401));
   expectSize(dir, base, 1, 'src/data/generated.js:1 file-lines 401 > 400');

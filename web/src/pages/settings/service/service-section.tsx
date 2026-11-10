@@ -1,0 +1,20 @@
+import type { SettingsResponse } from '@/lib/api-types';
+import { EnginePanel } from './engine-panel';
+import { FilingPanel } from './filing-panel';
+import { PublicBasePanel } from './public-base-panel';
+import { RetentionPanel } from './retention-panel';
+import { ValidationPanel } from './validation-panel';
+
+export function ServiceSection({ data }: { data: SettingsResponse }) {
+  return (
+    <div className="flex flex-col gap-3" data-testid="section-service">
+      <PublicBasePanel data={data} />
+      <EnginePanel />
+      <div className="grid gap-3 xl:grid-cols-2">
+        <RetentionPanel settings={data.settings} />
+        <FilingPanel settings={data.settings} />
+      </div>
+      <ValidationPanel />
+    </div>
+  );
+}

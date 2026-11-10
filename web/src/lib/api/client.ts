@@ -1,0 +1,113 @@
+import { ApiError } from '../errors';
+import { secretVault } from '../secret-vault';
+import type { JsonObject } from '../api-types';
+
+const API_BASE = '/deck/api';
+
+export type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+  skipAuthHandler?: boolean;
+  raw?: boolean;
+};
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function withQuery(path: string, params: JsonObject = {}): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function encodeBody(options: RequestOptions): {
+  headers: Record<string, string>;
+  body: string | undefined;
+} {
+  const headers: Record<string, string> = { ...(options.headers || {}) };
+  if (options.body === undefined || options.body === null) return { headers, body: undefined };
+  headers['Content-Type'] = 'application/json';
+  return { headers, body: JSON.stringify(options.body) };
+}
+
+async function send(url: string, options: RequestOptions): Promise<Response> {
+  const { headers, body } = encodeBody(options);
+  try {
+    return await fetch(url, {
+      method: options.method || 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: options.signal,
+      headers,
+      body,
+    });
+  } catch (error) {
+    if (isRecord(error) && error.name === 'AbortError') throw error;
+    if (isRecord(error) && error.name === 'TimeoutError') {
+      throw new ApiError('请求超时，请稍后重试', 408, null);
+    }
+    throw new ApiError('网络连接失败，请检查服务是否正常运行', 0, null);
+  }
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return response.text().catch(() => '');
+  }
+  return response.json().catch(() => null);
+}
+
+function errorMessage(data: unknown, status: number): string {
+  if (isRecord(data) && isRecord(data.error) && typeof data.error.message === 'string') {
+    if (data.error.message) return data.error.message;
+  }
+  if (typeof data === 'string' && data.trim() && data.length < 200) return data.trim();
+  return `请求失败（${status}）`;
+}
+
+function retryAfter(response: Response, data: unknown): number {
+  const header = Number(response.headers.get('retry-after') || 0);
+  const body =
+    isRecord(data) && typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : 0;
+  return header || body;
+}
+
+function handleUnauthorized(status: number, options: RequestOptions): void {
+  if (status !== 401 || options.skipAuthHandler) return;
+  secretVault.clear();
+  unauthorizedHandler?.();
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const url = path.startsWith('/api/') ? `${API_BASE}${path.slice(4)}` : path;
+  const response = await send(url, options);
+  if (options.raw) {
+    if (!response.ok) throw new ApiError(`请求失败（${response.status}）`, response.status, null);
+    return (await response.text()) as T;
+  }
+  const data = await readBody(response);
+  if (!response.ok) {
+    handleUnauthorized(response.status, options);
+    throw new ApiError(
+      errorMessage(data, response.status),
+      response.status,
+      data,
+      retryAfter(response, data),
+    );
+  }
+  return data as T;
+}

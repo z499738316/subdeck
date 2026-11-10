@@ -1,0 +1,93 @@
+import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import type { Aggregate, AggregateKind } from '@/lib/api-types';
+import { createAggregateForm, type AggregateFormState } from './aggregate-model';
+import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
+import { newFormForKind } from './aggregate-editor-parts';
+
+export function useAggregateEditorState(open: boolean, existing?: Aggregate | null) {
+  const [form, setForm] = React.useState(() => createAggregateForm(existing));
+  const [errors, setErrors] = React.useState<string[]>([]);
+  const [saving, setSaving] = React.useState(false);
+  const [conflictOpen, setConflictOpen] = React.useState(false);
+  const [dirty, setDirty] = React.useState(false);
+  const [closeOpen, setCloseOpen] = React.useState(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  React.useEffect(() => {
+    if (!open) return;
+    setForm(createAggregateForm(existing));
+    setErrors([]);
+    setDirty(false);
+    setConflictOpen(false);
+  }, [open, existing]);
+  const patch = (next: Partial<AggregateFormState>) => {
+    setForm((current) => ({ ...current, ...next }));
+    setDirty(true);
+  };
+  const setKind = (kind: AggregateKind) => {
+    setForm((current) => newFormForKind(current, kind));
+    setDirty(true);
+  };
+  return {
+    form,
+    setForm,
+    patch,
+    setKind,
+    errors,
+    setErrors,
+    saving,
+    setSaving,
+    conflictOpen,
+    setConflictOpen,
+    dirty,
+    setDirty,
+    closeOpen,
+    setCloseOpen,
+    deleteOpen,
+    setDeleteOpen,
+    deleting,
+    setDeleting,
+  };
+}
+
+export function useAggregateEditorActions(options: {
+  state: ReturnType<typeof useAggregateEditorState>;
+  existing?: Aggregate | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
+}) {
+  const { state, existing, onOpenChange, onSaved } = options;
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const save = (force = false) =>
+    void saveAggregateEditor({
+      form: state.form,
+      existing,
+      force,
+      queryClient,
+      navigate,
+      onOpenChange,
+      onSaved,
+      setSaving: state.setSaving,
+      setErrors: state.setErrors,
+      setDirty: state.setDirty,
+      setConflictOpen: state.setConflictOpen,
+    });
+  const remove = () =>
+    void deleteAggregateEditor({
+      existing,
+      queryClient,
+      onOpenChange,
+      setDeleting: state.setDeleting,
+      setDeleteOpen: state.setDeleteOpen,
+      setDirty: state.setDirty,
+    });
+  const requestClose = () => {
+    if (state.dirty) state.setCloseOpen(true);
+    else onOpenChange(false);
+  };
+  const navigateMcp = () => navigate('/aggregates/mcp');
+  return { save, remove, requestClose, navigateMcp };
+}

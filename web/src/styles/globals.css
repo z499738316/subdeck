@@ -1,0 +1,338 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './tokens.css';
+
+/* 主题只由 data-theme 驱动，不跟随系统 media query。 */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* ---------- reset 与排版基线 ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#root {
+  min-height: 100dvh;
+  isolation: isolate;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+dl,
+dd {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+  letter-spacing: var(--tracking-tight);
+}
+
+h1 {
+  font-size: var(--text-title-lg);
+  line-height: var(--text-title-lg-line);
+}
+
+h2 {
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+}
+
+h3 {
+  font-size: var(--text-title-sm);
+  line-height: var(--text-title-sm-line);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+}
+
+img,
+svg,
+video,
+canvas {
+  display: block;
+  max-width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+  border-spacing: 0;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+}
+
+::selection {
+  background: var(--color-selection);
+  color: var(--color-text);
+}
+
+:focus {
+  outline: none;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ---------- 网格背景：背景，不是装饰 ---------- */
+
+.sd-grid-bg {
+  background-image:
+    linear-gradient(to right, var(--color-bg-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-bg-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: top left;
+}
+
+.sd-grid-bg-fade {
+  background-image:
+    linear-gradient(to right, var(--color-bg-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-bg-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: linear-gradient(to bottom, black 0%, transparent 85%);
+}
+
+/* ---------- 数字与等宽 ---------- */
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--text-label-line);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+/* ---------- Toast：Sonner 使用项目 token ---------- */
+
+[data-sonner-toaster] {
+  --normal-bg: var(--color-surface-raised);
+  --normal-text: var(--color-text);
+  --normal-border: var(--color-border-strong);
+  --success-bg: var(--color-surface-raised);
+  --success-text: var(--color-success);
+  --success-border: var(--color-success);
+  --error-bg: var(--color-surface-raised);
+  --error-text: var(--color-danger);
+  --error-border: var(--color-danger);
+  --warning-bg: var(--color-surface-raised);
+  --warning-text: var(--color-warn);
+  --warning-border: var(--color-warn);
+  --info-bg: var(--color-surface-raised);
+  --info-text: var(--color-info);
+  --info-border: var(--color-info);
+  font-family: var(--font-sans);
+}
+
+[data-sonner-toaster] [data-sonner-toast] {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+}
+
+/* ---------- 路由进度 ---------- */
+
+@keyframes sd-route-progress {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(410%);
+  }
+}
+
+.sd-route-progress {
+  animation: sd-route-progress 460ms var(--ease-out) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-route-progress {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
+/* ---------- 滚动条 ---------- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scrollbar) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--color-scrollbar);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--radius-full);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-hover);
+  background-clip: content-box;
+}
+
+/* ---------- 移动端表格横滚 ---------- */
+
+.sd-scroll-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ---------- CodeMirror 容器 ---------- */
+
+.sd-code-editor .cm-editor {
+  height: 100%;
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+
+.sd-code-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.sd-code-editor .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+}
+
+.sd-code-editor .cm-gutters {
+  background: var(--color-code-bg);
+  color: var(--color-code-gutter);
+  border-right: 1px solid var(--color-border);
+}
+
+.sd-code-editor .cm-activeLine,
+.sd-code-editor .cm-activeLineGutter {
+  background: var(--color-code-active);
+}
+
+.sd-code-editor .cm-selectionBackground,
+.sd-code-editor .cm-content ::selection {
+  background: var(--color-selection) !important;
+}
+
+.sd-code-editor .cm-cursor {
+  border-left-color: var(--color-accent);
+}
+
+/* ---------- 图表 ---------- */
+
+.sd-chart .recharts-surface:focus {
+  outline: none;
+}
+
+.sd-chart .recharts-cartesian-grid line {
+  stroke: var(--color-chart-grid);
+}
+
+.sd-chart .recharts-cartesian-axis-line,
+.sd-chart .recharts-cartesian-axis-tick-line {
+  stroke: var(--color-border);
+}
+
+.sd-chart .recharts-text {
+  fill: var(--color-chart-axis);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+/* ---------- reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- 打印 ---------- */
+
+@media print {
+  .sd-no-print {
+    display: none !important;
+  }
+}

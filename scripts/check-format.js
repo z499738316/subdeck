@@ -77,9 +77,7 @@ async function main() {
     console.error(`format:check 豁免清单不可用：${exemptions.error}`);
     process.exit(2);
   }
-  const candidates = changed.files.filter((rel) =>
-    isFormatCandidate(rel, !baseFilesResult.files.has(rel)),
-  );
+  const candidates = changed.files.filter((rel) => isFormatCandidate(rel));
   if (!candidates.length) {
     const base = baseResult.base.slice(0, 12);
     console.log(`无变更文件（无需 format:check，base ${base}）`);
