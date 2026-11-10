@@ -5,9 +5,19 @@ import {
   SAFE_URL_PATH_SEGMENTS,
   SENSITIVE_COLUMN_ACTIONS,
   TABLE_NAMES,
+  UA_SIGNATURES,
 } from './constants.mjs';
-import { isCanonicalContentType } from './content-type.mjs';
-import { isPublicModelName } from './deterministic.mjs';
+import { PUBLIC_MIME_TYPES, SAFE_MIME_CHARSETS, isCanonicalContentType } from './content-type.mjs';
+import { PUBLIC_MODEL_NAMES, PUBLIC_QUERY_KEYS, isPublicModelName } from './deterministic.mjs';
+import { createPublicSpanScanner } from './equality-spans.mjs';
+import {
+  HEADER_TEXT_LINE_RE,
+  forEachHeaderLeaf,
+  forEachJsonLeaf,
+  forEachOpmlLeaf,
+  forEachUrlLeaf,
+  isHeaderStructureKey,
+} from './equality-values.mjs';
 import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
 import { isSensitiveKey } from './key-policy.mjs';
 import { buildMultiMatcher } from './multi-match.mjs';
@@ -127,6 +137,136 @@ const COMMENT_STOPWORDS = new Set([
   'url',
   'api',
 ]);
+// R9：公开结构名/公开词表。只按“精确 token”排除（不做子串），私有 token
+// （Alice/AlicePrivate/长 hex/私有域名）仍进入 token 集合。
+const PUBLIC_STRUCTURE_WORDS = new Set(
+  [
+    // URL scheme / 公开 MIME 组件 / 安全 charset
+    'http',
+    'https',
+    'application',
+    'plain',
+    'html',
+    'xml',
+    'yaml',
+    'json',
+    'octet',
+    'stream',
+    'charset',
+    'utf',
+    'utf8',
+    'utf-16',
+    'utf-16le',
+    'utf-16be',
+    'us-ascii',
+    'ascii',
+    'iso-8859-1',
+    'latin1',
+    'gb2312',
+    'gbk',
+    'big5',
+    // 公开模型名常见词
+    'gpt',
+    'claude',
+    'qwen',
+    'llama',
+    'deepseek',
+    'moonshot',
+    'sonnet',
+    'opus',
+    'haiku',
+    'flash',
+    'mini',
+    'instruct',
+    // 公开 UA 词
+    'clash',
+    'mihomo',
+    'v2rayn',
+    'shadowrocket',
+    'surge',
+    'quantumult',
+    'subdeck',
+    'stash',
+    'hiddify',
+    'mozilla',
+    'curl',
+    'wget',
+    'python',
+    'requests',
+    'okhttp',
+    'client',
+    'sing',
+    'box',
+    // 常见 HTTP 头词（头名是结构，不是值）
+    'user',
+    'agent',
+    'content',
+    'type',
+    'accept',
+    'encoding',
+    'language',
+    'authorization',
+    'cookie',
+    'referer',
+    'referrer',
+    'origin',
+    'connection',
+    'cache',
+    'control',
+    'pragma',
+    'dnt',
+    'te',
+    'trailer',
+    'transfer',
+    'upgrade',
+    'via',
+    'warning',
+    'forwarded',
+    'sec',
+    'ch',
+    'ua',
+    // 常见 JSON 结构键/公开协议词
+    'method',
+    'version',
+    'uri',
+    'body',
+    'request',
+    'response',
+    'code',
+    'message',
+    'level',
+    'event',
+    'events',
+    'timestamp',
+    'time',
+    'date',
+    'created',
+    'updated',
+    'count',
+    'size',
+    'duration',
+    'bytes',
+    'format',
+    'mode',
+    'protocol',
+    'network',
+    'security',
+    'flow',
+    'encryption',
+    'sni',
+    'servicename',
+    'alpn',
+    'fp',
+    'insecure',
+    'allowinsecure',
+    'tfo',
+    'udp',
+    'mptcp',
+    'obfs',
+    'plugin',
+  ].map((word) => word.toLowerCase()),
+);
+
 // R2：通用词/枚举不参与等值比较；R1 的英文/拼音私名、多词密码仍按词级收录。
 const EXTRA_GENERIC_WORDS = new Set(
   [
@@ -216,6 +356,12 @@ const EXTRA_GENERIC_WORDS = new Set(
     'failed',
     'success',
     'succeeded',
+    ...PUBLIC_STRUCTURE_WORDS,
+    ...PUBLIC_MODEL_NAMES,
+    ...PUBLIC_MIME_TYPES,
+    ...SAFE_MIME_CHARSETS,
+    ...PUBLIC_QUERY_KEYS,
+    ...UA_SIGNATURES.map((item) => item.replace(/\/$/, '')),
   ].map((word) => word.toLowerCase()),
 );
 const GENERIC_WORDS = new Set([
@@ -235,6 +381,9 @@ const SECRET_PATTERNS = [
 const PROXY_URI_RE = /\b(?:ss|ssr|vmess|vless|trojan|hysteria2|hysteria|tuic):\/\/[^\s"'<>`]+/gi;
 const PAIR_RE =
   /(^|[\s,{[-])(["']?)([A-Za-z_][A-Za-z0-9_.-]*)\2\s*[:=]\s*("([^"]*)"|'([^']*)'|([^\s,}\]]+))/g;
+// R9：URL 内部的结构名（scheme/host/query 键）不作为源敏感词抽取；
+// URL 的 host/path/query 值由 addUrlComponents 单独收录。
+const URL_SPAN_RE = /(?:https?|[A-Za-z][A-Za-z0-9+.-]*):\/\/[^\s"'<>`]+/gi;
 // 与 SECRET_PATTERNS 等价的廉价前置判断；不命中就不用逐个跑 6 个正则。
 const SECRET_HINT_RE =
   /\bsk-|\b(?:ghp|gho|ghu|ghs|ghr)_|\bxox[baprs]-|\bBearer\s|\bsdk_[0-9a-f]{8}_|[0-9a-f]{8}-[0-9a-f]{4}-/i;
@@ -242,8 +391,6 @@ const CJK_HINT_RE = /[一-龥]/;
 const COMMENT_HINT_RE = /#|<!--/;
 const PAIR_HINT_RE = /[:=]/;
 const OPML_TEXT_RE = /<(?:opml|outline)[\s>]/i;
-const OPML_ATTR_RE = /\b[^\s=/>]+\s*=\s*("([^"]*)"|'([^']*)')/g;
-const OPML_NODE_TEXT_RE = />([^<]+)</g;
 // E 动作（密文）与 R 动作（重算哈希/签名）的列不参与等值比较：
 // 两侧都是随机/重算结果，比较只会产生碰撞噪声；v1 解密检查仍独立执行。
 const EQUALITY_EXCLUDED_COLUMN_RE = /(?:cipher|encrypted|(?:^|_)hash$|signature$|key_prefix$)/i;
@@ -260,29 +407,6 @@ export function isPublicEnumColumn(table, column) {
 
 export function shouldScanEqualityColumn(table, column) {
   return !isPublicEnumColumn(table, column) && !isEqualityExcludedColumn(table, column);
-}
-
-// 输出等值扫描只看“叶子值”：字符串/数字标量。JSON 键名与结构不算；
-// OPML 只看属性值与文本节点；解析失败时退回整值扫描（fail-closed）。
-function forEachJsonLeaf(value, callback, depth = 0) {
-  if (depth > 8 || value === null || value === undefined) return;
-  if (Array.isArray(value)) {
-    for (const item of value) forEachJsonLeaf(item, callback, depth + 1);
-    return;
-  }
-  if (typeof value === 'object') {
-    for (const item of Object.values(value)) forEachJsonLeaf(item, callback, depth + 1);
-    return;
-  }
-  if (typeof value === 'string' || typeof value === 'number') callback(String(value));
-}
-
-function forEachOpmlLeaf(text, callback) {
-  for (const match of text.matchAll(OPML_ATTR_RE)) callback(match[2] ?? match[3] ?? '');
-  for (const match of text.matchAll(OPML_NODE_TEXT_RE)) {
-    const nodeText = match[1].trim();
-    if (nodeText) callback(nodeText);
-  }
 }
 
 export function forEachEqualityValue(table, column, value, callback) {
@@ -304,7 +428,9 @@ export function forEachEqualityValue(table, column, value, callback) {
     forEachOpmlLeaf(text, callback);
     return;
   }
-  // 非 JSON/OPML 的普通列与结构化列都退回整值（fail-closed）。
+  if (forEachUrlLeaf(text, callback)) return;
+  if (forEachHeaderLeaf(text, callback)) return;
+  // 非 JSON/OPML/URL/header 的普通列与结构化列都退回整值（fail-closed）。
   callback(text);
 }
 
@@ -363,7 +489,9 @@ function addSub(tokens, value, { allowShortAlpha = false } = {}) {
 
 /** R1：多词密码/英文名/拼音名按词级收录，避免只比较首个 token。 */
 function addSensitiveWords(tokens, value) {
-  const text = String(value ?? '');
+  // 先去掉 URL 跨度：URL 的 schema/host/query 键是结构名，不应作为源敏感词；
+  // URL 的值由 addUrlComponents 单独抽取。
+  const text = String(value ?? '').replace(URL_SPAN_RE, ' ');
   // 词级正则要求“1 个字母 + 共 ≥3 字符”；用等价的更宽松前置判断，避免漏掉 a12/x-y 这类词。
   if (text.length < 3 || !/[A-Za-z]/.test(text)) return;
   for (const word of text.match(/[A-Za-z][A-Za-z0-9_.-]{2,}/g) || []) {
@@ -483,6 +611,46 @@ function looksLikeJsonText(text) {
   return false;
 }
 
+function addSensitiveValueTokens(tokens, value) {
+  addSub(tokens, value);
+  addExact(tokens, value);
+  addExtracted(tokens, value);
+  addSensitiveWords(tokens, value);
+}
+
+// R9：header/headers 的结构名（头名）不是源敏感值，只收头值。
+// JSON 形态逐值下钻；文本形态按 `Name: value` 只收冒号后的值。
+function addHeaderValueTokens(tokens, text) {
+  const parsed = tryJson(text);
+  if (parsed && typeof parsed === 'object') {
+    const stack = [parsed];
+    while (stack.length) {
+      const node = stack.pop();
+      if (Array.isArray(node)) {
+        for (const item of node) stack.push(item);
+        continue;
+      }
+      if (node && typeof node === 'object') {
+        for (const item of Object.values(node)) stack.push(item);
+        continue;
+      }
+      if (typeof node === 'string' && node) addSensitiveValueTokens(tokens, node);
+    }
+    return true;
+  }
+  const lines = String(text)
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+  let matched = 0;
+  for (const line of lines) {
+    const match = line.match(HEADER_TEXT_LINE_RE);
+    if (!match) continue;
+    matched += 1;
+    if (match[2]) addSensitiveValueTokens(tokens, match[2]);
+  }
+  return matched > 0;
+}
+
 function walkJson(tokens, value, sensitive, depth, nameContext = false) {
   if (depth > 8 || value === null || value === undefined) return;
   if (Array.isArray(value)) {
@@ -492,6 +660,13 @@ function walkJson(tokens, value, sensitive, depth, nameContext = false) {
   if (typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {
       const sensitiveKey = sensitive || isSensitiveKey(key) || SENSITIVE_KEY_RE.test(key);
+      if (
+        typeof item === 'string' &&
+        isHeaderStructureKey(key) &&
+        addHeaderValueTokens(tokens, item)
+      ) {
+        continue;
+      }
       walkJson(tokens, item, sensitiveKey, depth + 1, NAME_CONTEXT_KEY_RE.test(key));
     }
     return;
@@ -519,13 +694,24 @@ function addPairValues(tokens, value) {
   while (match) {
     const key = match[3];
     const raw = match[5] ?? match[6] ?? match[7] ?? '';
+    // R9：`https://...` 不是 `key: value`。URL scheme 被 PAIR_RE 当成键
+    // （`https` 会误命中 SENSITIVE_KEY_RE 的 `ps`），其值只是 URL 剩余片段，
+    // 会把 scheme/query 键带回 token 集；URL 组件由 addUrlComponents 单独抽取。
+    const keyStart = match.index + match[0].indexOf(key);
+    const isUrlScheme = text.slice(keyStart + key.length, keyStart + key.length + 3) === '://';
+    if (isUrlScheme) {
+      match = PAIR_RE.exec(text);
+      continue;
+    }
     // R2：`[12`、`{"12":10` 这类结构化片段不是源敏感值，不能当 token。
     if (raw && !/^[[{]/.test(raw.trim()) && (isSensitiveKey(key) || SENSITIVE_KEY_RE.test(key))) {
       addSub(tokens, raw, { allowShortAlpha: NAME_CONTEXT_KEY_RE.test(key) });
       addExact(tokens, raw);
       addSensitiveWords(tokens, raw);
       if (HOST_KEY_RE.test(key) && !isAllowedHost(raw)) addSub(tokens, raw);
-      if (PATH_KEY_RE.test(key) || URL_KEY_RE.test(key)) addUrlComponents(tokens, raw);
+      if (PATH_KEY_RE.test(key) || URL_KEY_RE.test(key) || /https?:\/\//i.test(raw)) {
+        addUrlComponents(tokens, raw);
+      }
     }
     match = PAIR_RE.exec(text);
   }
@@ -740,13 +926,26 @@ export function buildSensitiveMatchers(sourceDb) {
   return matchers;
 }
 
+// R9：输出侧公开跨度。命中区间必须“完整落在”某个公开跨度内才跳过；
+// 跨边界（如 `textAlice`/`Alicehttps`）仍按残留命中。
+const PUBLIC_SPAN_WORDS = [
+  ...new Set([
+    ...GENERIC_WORDS,
+    ...PUBLIC_STRUCTURE_WORDS,
+    ...PUBLIC_MODEL_NAMES,
+    ...PUBLIC_MIME_TYPES,
+    ...SAFE_MIME_CHARSETS,
+    ...PUBLIC_QUERY_KEYS,
+    ...SAFE_ENUM_VALUES,
+    ...PUBLIC_VALUES,
+    ...SAFE_URL_PATH_SEGMENTS,
+    ...UA_SIGNATURES,
+    'http',
+    'https',
+  ]),
+];
 /** 在任意输出文本里查找源敏感值（子串/词边界均按源 token 命中）。 */
-export function forEachSensitiveHit(value, matchers, onHit) {
-  const text = String(value ?? '');
-  const trimmed = text.trim();
-  if (matchers.exact.has(trimmed)) onHit(trimmed);
-  matchers.matcher.match(text, onHit);
-}
+export const forEachSensitiveHit = createPublicSpanScanner(PUBLIC_SPAN_WORDS);
 
 function matchTokens(value, matchers) {
   const hits = new Set();

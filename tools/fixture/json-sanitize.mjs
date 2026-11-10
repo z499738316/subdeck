@@ -3,6 +3,7 @@ import {
   digest,
   mapModelName,
   mapName,
+  mapQueryKey,
   mapSecret,
   mapUserAgent,
   sanitizeApiPath,
@@ -415,7 +416,8 @@ function sanitizePathWithQuery(value, seed) {
   const pairs = [];
   let position = 0;
   for (const [key] of params) {
-    pairs.push(`${encodeURIComponent(key)}=q${digest(`${seed}:${key}:${position}`).slice(0, 8)}`);
+    // R9：query 键名默认 fail-closed 为 qk<8hex>，只保留 PUBLIC_QUERY_KEYS。
+    pairs.push(`${mapQueryKey(key)}=q${digest(`${seed}:${key}:${position}`).slice(0, 8)}`);
     position += 1;
   }
   return `${sanitizeApiPath(text.slice(0, index), seed)}?${pairs.join('&')}`;

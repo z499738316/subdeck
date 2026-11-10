@@ -147,7 +147,7 @@ function emitAt(state, endIndex, text, onMatch) {
     while (index !== -1) {
       const pattern = patterns[index];
       if (!pattern.boundary || boundaryOk(text, endIndex, pattern.text.length)) {
-        onMatch(pattern.text);
+        onMatch(pattern.text, endIndex - pattern.text.length + 1, endIndex + 1);
       }
       index = outNext[index];
     }
@@ -168,7 +168,9 @@ function stepFrom(state, code) {
 /**
  * @param {Array<{text: string, boundary?: boolean}>} entries
  *   boundary=true 时要求模式两侧不是 [A-Za-z0-9]（等价旧正则 lookaround）。
- * @returns {{ match(text: string, onMatch: (pattern: string) => void): number }}
+ * onMatch 额外返回命中区间 [start, end)（end 不含），供等值检查判断是否
+ * 完整落在公开跨度内；只传文本的旧调用方不受影响。
+ * @returns {{ match(text: string, onMatch: (pattern: string, start: number, end: number) => void): number }}
  */
 export function buildMultiMatcher(entries) {
   const patterns = [];
@@ -202,9 +204,9 @@ export function buildMultiMatcher(entries) {
       for (let index = 0; index < value.length; index += 1) {
         state.current = stepFrom(state, value.charCodeAt(index));
         if (state.current === ROOT) continue;
-        emitAt(state, index, value, (hit) => {
+        emitAt(state, index, value, (hit, start, end) => {
           hits += 1;
-          onMatch(hit);
+          onMatch(hit, start, end);
         });
       }
       return hits;

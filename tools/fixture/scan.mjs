@@ -323,6 +323,10 @@ const EXACT_CREDENTIAL_KEYS = new Set([
 const NOISE_VALUE_KEY_RE = /(?:id|count|index|length|size|num|at|enabled|type|name|status)$/i;
 const JSON_START_RE = /^\s*[{[]/;
 const SAFE_STRUCTURED_NUMBER_RE = /^-?\d{1,3}$/;
+// R9：header/headers 的字符串形态 JSON。只对这两个键做窄口径递归：
+// 头名必须是 RFC 7230 token；叶值只允许严格哨兵/固定 UA/空串/null/布尔/元数据短数字。
+const HEADER_OBJECT_KEYS = new Set(['header', 'headers']);
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 function isNonSecretPairValue(key, raw) {
   const text = raw.trim();
@@ -351,8 +355,67 @@ function isSafeSensitiveScalar(key, value) {
   return SAFE_STRUCTURED_NUMBER_RE.test(text);
 }
 
+function isHeaderObjectKey(key) {
+  return HEADER_OBJECT_KEYS.has(normalizeKey(key));
+}
+
+function isHeaderNameSafe(name) {
+  return typeof name === 'string' && name.length > 0 && HEADER_NAME_RE.test(name);
+}
+
+// header/headers 字符串值若是 JSON 对象/数组，递归校验结构；返回 true 表示已按
+// 结构化语义处理（不安全叶值/头名已逐项计数），调用方不再按普通标量计数。
+function scanHeaderJsonText(text, scan) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    scan.structured_secret += 1;
+    return true;
+  }
+  if (parsed === null || typeof parsed !== 'object') {
+    scan.structured_secret += 1;
+    return true;
+  }
+  const stack = [{ value: parsed, key: '' }];
+  while (stack.length) {
+    const node = stack.pop();
+    const value = node.value;
+    if (Array.isArray(value)) {
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        stack.push({ value: value[index], key: node.key });
+      }
+      continue;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        if (!isHeaderNameSafe(key)) scan.structured_secret += 1;
+        stack.push({ value: child, key });
+      }
+      continue;
+    }
+    if (value === null || typeof value === 'boolean') continue;
+    if (typeof value === 'number') {
+      // 只允许元数据键上的安全短数字（与 isSafeSensitiveScalar 同口径）。
+      if (!isSafeSensitiveScalar(node.key, value)) scan.structured_secret += 1;
+      continue;
+    }
+    if (typeof value === 'string' && (!value || isStrictSentinel(value))) continue;
+    // 任意非哨兵字符串、长数字、URL/邮箱/电话/自由文本都按结构化残留计数。
+    scan.structured_secret += 1;
+  }
+  return true;
+}
+
 function scanJsonLeaf(key, sensitive, value, scan) {
   if (sensitive) {
+    if (isHeaderObjectKey(key) && typeof value === 'string') {
+      const text = value.trim();
+      if (text.startsWith('{') || text.startsWith('[')) {
+        scanHeaderJsonText(text, scan);
+        return;
+      }
+    }
     if (!isSafeSensitiveScalar(key, value)) scan.structured_secret += 1;
     return;
   }
@@ -386,8 +449,11 @@ function scanParsedJson(parsed, scan, rootKey = '', rootSensitive = false) {
     }
     if (node.value && typeof node.value === 'object') {
       const entries = Object.entries(node.value);
+      const headerKeys = isHeaderObjectKey(node.key);
       for (let index = entries.length - 1; index >= 0; index -= 1) {
         const [childKey, child] = entries[index];
+        // header/headers 对象形态头名同样必须是 RFC 7230 token。
+        if (headerKeys && !isHeaderNameSafe(childKey)) scan.structured_secret += 1;
         stack.push({
           value: child,
           key: childKey,

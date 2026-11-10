@@ -18,7 +18,7 @@ export const PUBLIC_MIME_TYPES = new Set([
 ]);
 
 const MIME_TOKEN_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
-const SAFE_MIME_CHARSETS = new Set([
+export const SAFE_MIME_CHARSETS = new Set([
   'utf-8',
   'utf8',
   'us-ascii',

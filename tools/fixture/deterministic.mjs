@@ -185,19 +185,65 @@ export function sanitizeApiPath(pathname, seed) {
   return sanitizeSegments(pathname, seed);
 }
 
+// R9：query 键名默认 fail-closed。仅保留明确的公开结构键；未知/私有键名
+// 统一按原键名哈希映射为 `qk<8hex>`（同键同映射，保留顺序/重复键结构）。
+// 等值检查不把 query 键名当值参与比较。
+export const PUBLIC_QUERY_KEYS = new Set([
+  // 代理协议结构键
+  'type',
+  'security',
+  'sni',
+  'host',
+  'hostname',
+  'server',
+  'servername',
+  'add',
+  'path',
+  'ws-path',
+  'ws_path',
+  'servicename',
+  'service-name',
+  'alpn',
+  'fp',
+  'flow',
+  'encryption',
+  'mode',
+  'network',
+  'protocol',
+  'level',
+  'allowinsecure',
+  'insecure',
+  'skip-cert-verify',
+  'tfo',
+  'udp',
+  'mptcp',
+  'client-fingerprint',
+  'obfs',
+  'obfs-password',
+  'plugin',
+  'plugin-opts',
+]);
+
+/** query 键名映射：公开键保留，其余按原键名确定性映射为 `qk<8hex>`。 */
+export function mapQueryKey(key) {
+  const text = String(key ?? '');
+  if (PUBLIC_QUERY_KEYS.has(text.toLowerCase())) return encodeURIComponent(text);
+  return `qk${digest(`query-key:${text}`).slice(0, 8)}`;
+}
+
 function sanitizeQuery(search, seed) {
   if (!search) return '';
   const params = new URLSearchParams(search);
   const pairs = [];
   let index = 0;
   for (const [key] of params) {
-    pairs.push(`${encodeURIComponent(key)}=${mapQueryValue(`${seed}:${key}:${index}`)}`);
+    pairs.push(`${mapQueryKey(key)}=${mapQueryValue(`${seed}:${key}:${index}`)}`);
     index += 1;
   }
   return pairs.length ? `?${pairs.join('&')}` : '';
 }
 
-/** 绝对 URL 脱敏：保留 scheme/端口/路径层级/query 键名，主机落入允许清单。 */
+/** 绝对 URL 脱敏：保留 scheme/端口/路径层级；query 键名默认映射，主机落入允许清单。 */
 export function sanitizeUrl(raw, seed) {
   const text = String(raw ?? '').trim();
   if (!text) return text;
@@ -318,7 +364,8 @@ function sanitizeProxyQuery(search, seed) {
   const pairs = [];
   let index = 0;
   for (const [key, value] of params) {
-    const encodedKey = encodeURIComponent(key);
+    // R9：键名同样 fail-closed；宿主键/公开协议键保留，其余映射为 qk<8hex>。
+    const encodedKey = mapQueryKey(key);
     if (/^(host|hostname|sni|server|servername|add)$/i.test(key) && value) {
       pairs.push(
         `${encodedKey}=${encodeURIComponent(sanitizeHost(value, `${seed}:q:${key}:${index}`))}`,
