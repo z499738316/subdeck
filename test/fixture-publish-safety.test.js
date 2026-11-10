@@ -241,6 +241,8 @@ test('B3 子进程环境清除宿主代理/飞书密钥变量', () => {
     'TRUSTED_PROXY_SOCKET',
     'FEISHU_APP_SECRET',
     'SUB_DECK_TOKEN',
+    'SUBDECK_REALTEST_ALLOW_ORIGIN',
+    'SUBDECK_REALTEST_STUB_LOG',
   ]) {
     saved[key] = process.env[key];
     process.env[key] = 'host-secret';

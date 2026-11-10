@@ -15,15 +15,54 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 // 避免依赖 ESLint 未为 test/**/*.mjs 声明的 process 全局；运行期仍然存在。
 const NET_LOG = String(globalThis.process?.env?.SUBDECK_REALTEST_NET_LOG || '');
+const STUB_LOG = String(globalThis.process?.env?.SUBDECK_REALTEST_STUB_LOG || '');
 const MIN_BLOCKED_DELAY_MS = 10_000;
+const nativeFetch = globalThis.fetch.bind(globalThis);
+
+// 只放行测试显式指定的「精确回环 origin」本机桩引擎（http://127.0.0.1:PORT、
+// http://localhost:PORT 或 http://[::1]:PORT，端口必填）；公网/非 http/无端口配置
+// 直接忽略放行（fail-closed，全部 fetch 仍阻断并计数），避免误配变成外网放行。
+const LOOPBACK_ALLOW_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function normalizeAllowOrigin() {
+  const raw = String(globalThis.process?.env?.SUBDECK_REALTEST_ALLOW_ORIGIN || '').trim();
+  if (!raw) return '';
+  let parsed;
+  try {
+    parsed = new globalThis.URL(raw);
+  } catch {
+    return '';
+  }
+  const valid =
+    parsed.protocol === 'http:' &&
+    LOOPBACK_ALLOW_HOSTS.has(parsed.hostname) &&
+    Boolean(parsed.port) &&
+    !parsed.username &&
+    !parsed.password;
+  return valid ? parsed.origin : '';
+}
+
+const ALLOW_ORIGIN = normalizeAllowOrigin();
+
+function requestOrigin(input) {
+  try {
+    return new globalThis.URL(typeof input === 'string' ? input : input?.url).origin;
+  } catch {
+    return '';
+  }
+}
+
+function appendByte(file) {
+  if (!file) return;
+  try {
+    fs.appendFileSync(file, 'x');
+  } catch {
+    /* 计数失败不改变放行/阻断行为 */
+  }
+}
 
 function recordBlockedNetworkAttempt() {
-  if (!NET_LOG) return;
-  try {
-    fs.appendFileSync(NET_LOG, 'x');
-  } catch {
-    /* 计数失败不改变阻断行为 */
-  }
+  appendByte(NET_LOG);
 }
 
 function blockedNetworkError(what) {
@@ -32,7 +71,11 @@ function blockedNetworkError(what) {
 }
 
 function installFetchBlock() {
-  globalThis.fetch = () => {
+  globalThis.fetch = (input, init) => {
+    if (ALLOW_ORIGIN && requestOrigin(input) === ALLOW_ORIGIN) {
+      appendByte(STUB_LOG);
+      return nativeFetch(input, init);
+    }
     throw blockedNetworkError('fetch');
   };
 }

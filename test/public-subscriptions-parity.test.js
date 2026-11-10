@@ -1,0 +1,184 @@
+// P3 公开端点迁移前后 parity：基线 e156c3 worktree 实例 vs 当前工作区实例。
+// 同一套管理 API 夹具、同一份本机桩引擎、同一请求序列；比较状态、正文与关键响应头。
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE_COMMIT = 'e1563c39d036194c934df4d76e4245189f768901';
+
+const COMPARED_HEADERS = [
+  'content-type',
+  'cache-control',
+  'access-control-allow-origin',
+  'x-content-type-options',
+  'content-security-policy',
+  'referrer-policy',
+  'x-robots-tag',
+  'x-subdeck-format',
+  'x-subdeck-mode',
+  'x-subdeck-rule-type',
+  'x-subdeck-rules',
+  'x-subdeck-skipped',
+  'x-subdeck-cache',
+  'x-subdeck-urls',
+  'x-subdeck-book-sources',
+  'x-subdeck-sites',
+  'x-subdeck-lives',
+  'x-subdeck-partial',
+  'warning',
+  'pragma',
+  'expires',
+];
+
+function normalizeText(value) {
+  return String(value ?? '')
+    .replace(/http:\/\/127\.0\.0\.1:\d+/g, 'http://127.0.0.1:[port]')
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '[timestamp]')
+    .replace(/[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT/g, '[http-date]');
+}
+
+function compareHeaders(left, right, label) {
+  for (const header of COMPARED_HEADERS) {
+    assert.equal(right.headers[header], left.headers[header], `${label} 响应头 ${header}`);
+  }
+  assert.equal(Boolean(left.headers.etag), Boolean(right.headers.etag), `${label} etag 存在性`);
+}
+
+async function compareRequest(
+  label,
+  baseline,
+  current,
+  baselinePath,
+  currentPath = baselinePath,
+  options = {},
+) {
+  const a = await baseline.request(baselinePath, { auth: false, ...options });
+  const b = await current.request(currentPath, { auth: false, ...options });
+  assert.equal(b.status, a.status, `${label} 状态码`);
+  compareHeaders(a, b, label);
+  assert.equal(normalizeText(b.text), normalizeText(a.text), `${label} 响应正文`);
+  if (options.method !== 'HEAD' && a.headers['content-length'] !== undefined) {
+    assert.equal(
+      Number(a.headers['content-length']),
+      a.buffer.length,
+      `${label} 基线 content-length`,
+    );
+    assert.equal(
+      Number(b.headers['content-length']),
+      b.buffer.length,
+      `${label} 当前 content-length`,
+    );
+  }
+  return { baseline: a, current: b };
+}
+
+function tokenPath(fixtures, base) {
+  return `${base}?token=${encodeURIComponent(fixtures.statusToken)}`;
+}
+
+function profilePath(base) {
+  return `${base}?token=${encodeURIComponent(PUBLIC_TOKEN)}`;
+}
+
+const REQUEST_MATRIX = [
+  ['status 正确 token', (f) => tokenPath(f, '/status/family')],
+  ['status 匿名', () => '/status/family'],
+  ['status 错 token', (f) => `${tokenPath(f, '/status/family')}x`],
+  ['profile 正确 token', () => profilePath('/profile/profile-agg.yaml')],
+  ['profile 匿名', () => '/profile/profile-agg.yaml'],
+  ['profile 错 token', () => '/profile/profile-agg.yaml?token=wrong'],
+  ['sub yaml 匿名', () => '/sub/sub-open.yaml'],
+  ['sub 格式 json', () => '/sub/sub-open?target=json'],
+  ['sub 密钥 token', () => `/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`],
+  ['sub 密钥错误', () => '/sub/sub-token.yaml?token=wrong'],
+  ['sub 停用', () => '/sub/sub-disabled.yaml'],
+  ['sub 未知', () => '/sub/missing.yaml'],
+  ['sub 非法格式', () => '/sub/sub-open?target=bad'],
+  ['rules 聚合 .list', () => '/rules/proxy/rules-proxy-agg.list'],
+  ['rules 资源回落', () => '/rules/proxy/rule-proxy-res.list'],
+  ['rules 聚合 sing-box', () => '/rules/proxy/rules-proxy-agg.sing-box.json'],
+  ['rules 资源 adguard', () => '/rules/proxy/rule-proxy-res.adguard.txt'],
+  ['rules 子类型回落 404', () => '/rules/proxy/rules-replace-agg.list'],
+  ['replace 聚合', () => '/rules/replacerule/rules-replace-agg.json'],
+  ['replace 资源', () => '/rules/replacerule/rule-replace-res.json'],
+  ['toc 聚合', () => '/rules/tocrule/rules-toc-agg.json'],
+  ['toc 资源', () => '/rules/tocrule/rule-toc-res.json'],
+  ['tvbox 多仓', () => '/tvbox/tvbox-agg.json'],
+  ['tvbox 单仓', () => '/tvbox/tvbox-agg.json?format=single'],
+  ['tvbox 资源', () => '/tvbox/tvbox-res.json'],
+  ['booksource 聚合', () => '/booksource/book-agg.json'],
+  ['booksource 资源', () => '/booksource/book-res.json'],
+  ['opml 资源', () => '/opml/opml-res.xml'],
+  ['raw 资源', () => '/raw/raw-res.txt'],
+  ['raw 密钥 token', () => `/raw/raw-token.txt?token=${encodeURIComponent(PUBLIC_TOKEN)}`],
+  ['raw 密钥匿名', () => '/raw/raw-token.txt'],
+  ['raw 停用', () => '/raw/raw-disabled.txt'],
+  ['raw 未知', () => '/raw/missing.txt'],
+];
+
+async function compareMatrix(baseline, current, baselineFixtures, currentFixtures) {
+  for (const [label, build] of REQUEST_MATRIX) {
+    await compareRequest(label, baseline, current, build(baselineFixtures), build(currentFixtures));
+  }
+}
+
+async function compareEdgeRequests(baseline, current) {
+  await compareRequest('raw HEAD', baseline, current, '/raw/raw-res.txt', '/raw/raw-res.txt', {
+    method: 'HEAD',
+  });
+  await compareRequest('raw POST 404', baseline, current, '/raw/raw-res.txt', '/raw/raw-res.txt', {
+    method: 'POST',
+  });
+  const baselineSub = await baseline.request('/sub/sub-open.yaml', { auth: false });
+  const currentSub = await current.request('/sub/sub-open.yaml', { auth: false });
+  await compareRequest('sub 304', baseline, current, '/sub/sub-open.yaml', '/sub/sub-open.yaml', {
+    headers: { 'if-none-match': baselineSub.headers.etag },
+  });
+  assert.equal(currentSub.status, 200);
+  assert.equal(
+    normalizeText(currentSub.headers.etag || ''),
+    normalizeText(baselineSub.headers.etag || ''),
+    'sub ETag 一致',
+  );
+}
+
+test('公开端点迁移前后 parity：13 条路径状态/正文/关键响应头一致', async (t) => {
+  const worktreeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-parity-'));
+  const worktree = path.join(worktreeRoot, 'wt');
+  execFileSync('git', ['worktree', 'add', '--detach', '--quiet', worktree, BASE_COMMIT], {
+    cwd: root,
+  });
+  const stub = await startSubstoreStub();
+  let baseline = null;
+  let current = null;
+  t.after(async () => {
+    if (current) await current.dispose();
+    if (baseline) await baseline.dispose();
+    await stub.close();
+    try {
+      execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root });
+    } catch {
+      /* 已清理 */
+    }
+    fs.rmSync(worktreeRoot, { recursive: true, force: true });
+  });
+
+  const env = { SUBSTORE_API_URL: stub.origin };
+  baseline = await startSyntheticInstance({ cwd: worktree, preload: false, env });
+  current = await startSyntheticInstance({ cwd: root, preload: false, env });
+  await baseline.login();
+  await current.login();
+  const baselineFixtures = await seedPublicFixtures(baseline, stub);
+  const currentFixtures = await seedPublicFixtures(current, stub);
+
+  await compareMatrix(baseline, current, baselineFixtures, currentFixtures);
+  await compareEdgeRequests(baseline, current);
+});

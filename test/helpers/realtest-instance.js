@@ -200,30 +200,37 @@ function copyMasterToTemp(masterDir) {
   const before = snapshotMaster(masterDir);
   assertExpectedMaster(before);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-real-'));
-  fs.chmodSync(dataDir, 0o700);
-  const dbPath = path.join(dataDir, 'subdeck.db');
-  const keyPath = path.join(dataDir, 'secret.key');
-  fs.copyFileSync(path.join(masterDir, 'subdeck.db'), dbPath, fs.constants.COPYFILE_EXCL);
-  fs.copyFileSync(path.join(masterDir, 'secret.key'), keyPath, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(dbPath, 0o600);
-  fs.chmodSync(keyPath, 0o600);
-  const afterCopy = snapshotMaster(masterDir);
-  assertSnapshotUnchanged(before, afterCopy, '真库 master（复制期间）');
-  const copySha = sha256FileSync(dbPath);
-  if (copySha !== before.dbSha256) throw new Error('临时副本 DB SHA256 与 master 不一致');
-  // 隔离写必须在副本哈希校验之后、进程启动之前完成。
-  const isolation = applyIsolationWrites(dbPath);
-  const initialCounts = {
-    resources: countRows(dbPath, 'resources'),
-    aggregates: countRows(dbPath, 'aggregates'),
-    resourceVersions: countRows(dbPath, 'resource_versions'),
-    aggregateVersions: countRows(dbPath, 'aggregate_versions'),
-    settings: countRows(dbPath, 'settings'),
-    visibleAggregates: Number(
-      readOnlyRows(dbPath, 'SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0')[0].n,
-    ),
-  };
-  return { dataDir, dbPath, before, initialCounts, isolation };
+  // mkdtemp 之后的任何失败（复制/哈希/隔离写）都必须删除临时副本，
+  // 避免生产 DB 与 secret.key 副本残留在系统临时目录。
+  try {
+    fs.chmodSync(dataDir, 0o700);
+    const dbPath = path.join(dataDir, 'subdeck.db');
+    const keyPath = path.join(dataDir, 'secret.key');
+    fs.copyFileSync(path.join(masterDir, 'subdeck.db'), dbPath, fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(path.join(masterDir, 'secret.key'), keyPath, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(dbPath, 0o600);
+    fs.chmodSync(keyPath, 0o600);
+    const afterCopy = snapshotMaster(masterDir);
+    assertSnapshotUnchanged(before, afterCopy, '真库 master（复制期间）');
+    const copySha = sha256FileSync(dbPath);
+    if (copySha !== before.dbSha256) throw new Error('临时副本 DB SHA256 与 master 不一致');
+    // 隔离写必须在副本哈希校验之后、进程启动之前完成。
+    const isolation = applyIsolationWrites(dbPath);
+    const initialCounts = {
+      resources: countRows(dbPath, 'resources'),
+      aggregates: countRows(dbPath, 'aggregates'),
+      resourceVersions: countRows(dbPath, 'resource_versions'),
+      aggregateVersions: countRows(dbPath, 'aggregate_versions'),
+      settings: countRows(dbPath, 'settings'),
+      visibleAggregates: Number(
+        readOnlyRows(dbPath, 'SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0')[0].n,
+      ),
+    };
+    return { dataDir, dbPath, before, initialCounts, isolation };
+  } catch (err) {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 function readNetAttempts(logPath) {
@@ -235,20 +242,55 @@ function readNetAttempts(logPath) {
 }
 
 /**
- * 启动真库副本实例；未设置环境变量时返回 null（调用方按 skip 处理）。
- * dispose 必须放在 finally：会停进程、读取网络拦截计数、删临时目录、复核 master 快照；
- * 计数 > 0（真库副本发生被阻断的网络尝试）时抛错。
+ * dispose 必须放在 finally：无论停进程/计数/快照是否失败，临时副本目录都要删除；
+ * 计数 > 0（真库副本发生被阻断的网络尝试）或 master 快照变化时抛错。
  */
-export async function startRealCopyInstance({ cwd = '' } = {}) {
-  const masterDir = realtestDirFromEnv();
+function createRealCopyDispose({ instance, copy, masterDir, netLogPath, snapshot }) {
+  let disposed = false;
+  let disposeEvidence = null;
+  return async function dispose() {
+    if (disposed) return disposeEvidence;
+    disposed = true;
+    let disposeError = null;
+    try {
+      await instance.dispose();
+    } catch (err) {
+      disposeError = err;
+    }
+    // 必须在删除临时目录前读取计数；计数只记录次数，不含 URL/请求内容。
+    let netAttempts;
+    let after;
+    try {
+      netAttempts = readNetAttempts(netLogPath);
+      after = snapshot(masterDir);
+    } finally {
+      fs.rmSync(copy.dataDir, { recursive: true, force: true });
+    }
+    assertSnapshotUnchanged(copy.before, after, '真库 master（测试结束）');
+    disposeEvidence = { ...after, netAttempts };
+    if (disposeError) throw disposeError;
+    if (netAttempts > 0) throw new Error('真库副本发生被阻断的网络尝试');
+    return disposeEvidence;
+  };
+}
+
+/**
+ * 启动真库副本实例；未设置环境变量时返回 null（调用方按 skip 处理）。
+ * overrides 仅供失败注入测试替换复制/启动/快照步骤，验证临时副本必删；正常调用不传。
+ */
+export async function startRealCopyInstance({ cwd = '', env = {}, overrides = {} } = {}) {
+  const masterDir = overrides.masterDir ?? realtestDirFromEnv();
   if (!masterDir) return null;
-  const copy = copyMasterToTemp(masterDir);
+  const copyMaster = overrides.copyMasterToTemp || copyMasterToTemp;
+  const startInstance = overrides.startSyntheticInstance || startSyntheticInstance;
+  const snapshot = overrides.snapshotMaster || snapshotMaster;
+  const copy = copyMaster(masterDir);
   const netLogPath = path.join(copy.dataDir, NET_LOG_NAME);
   let instance = null;
   let adminUsername;
   try {
     adminUsername = readAdminUsername(copy.dbPath);
-    instance = await startSyntheticInstance({
+    instance = await startInstance({
       ...(cwd ? { cwd } : {}),
       dataDir: copy.dataDir,
       password: crypto.randomBytes(18).toString('base64url'),
@@ -257,28 +299,21 @@ export async function startRealCopyInstance({ cwd = '' } = {}) {
       netLogPath,
       silent: true,
       cleanup: false,
+      env,
     });
     await instance.login(adminUsername);
   } catch (err) {
-    if (instance) await instance.dispose();
-    fs.rmSync(copy.dataDir, { recursive: true, force: true });
+    // instance.dispose 自身失败也不能跳过临时副本删除，且不掩盖启动/登录错误。
+    try {
+      if (instance) await instance.dispose();
+    } catch {
+      /* 清理错误忽略，保留原始错误 */
+    } finally {
+      fs.rmSync(copy.dataDir, { recursive: true, force: true });
+    }
     throw err;
   }
-  let disposed = false;
-  let disposeEvidence = null;
-  async function dispose() {
-    if (disposed) return disposeEvidence;
-    disposed = true;
-    await instance.dispose();
-    // 必须在删除临时目录前读取计数；计数只记录次数，不含 URL/请求内容。
-    const netAttempts = readNetAttempts(netLogPath);
-    const after = snapshotMaster(masterDir);
-    fs.rmSync(copy.dataDir, { recursive: true, force: true });
-    assertSnapshotUnchanged(copy.before, after, '真库 master（测试结束）');
-    disposeEvidence = { ...after, netAttempts };
-    if (netAttempts > 0) throw new Error('真库副本发生被阻断的网络尝试');
-    return disposeEvidence;
-  }
+  const dispose = createRealCopyDispose({ instance, copy, masterDir, netLogPath, snapshot });
   return {
     masterDir,
     masterBefore: copy.before,
@@ -289,6 +324,6 @@ export async function startRealCopyInstance({ cwd = '' } = {}) {
     adminUsername,
     instance,
     dispose,
-    snapshotMaster: () => snapshotMaster(masterDir),
+    snapshotMaster: () => snapshot(masterDir),
   };
 }

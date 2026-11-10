@@ -15,7 +15,8 @@ export const FIXTURE_DIR = path.join(root, '.testdata');
 export const FIXTURE_GENERATE_COMMAND =
   'node tools/fixture-snapshot.mjs --source <P0 快照 subdeck.db> --out .testdata';
 
-const CLEAR_ENV_PREFIXES = ['SUBSTORE_', 'SUB_DECK_', 'FEISHU_'];
+// 清除继承的测试/服务前缀；显式传给子进程的变量在 buildChildEnv 之后设置，不受影响。
+const CLEAR_ENV_PREFIXES = ['SUBDECK_', 'SUBSTORE_', 'SUB_DECK_', 'FEISHU_'];
 const CLEAR_ENV_KEYS = new Set([
   'DATA_DIR',
   'PORT',

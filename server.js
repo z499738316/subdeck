@@ -58,38 +58,11 @@ import {
 } from './src/settings.js';
 import {
   normalizeAiModelConfig,
-  renderPublicContent,
   BEHAVIORS,
 } from './src/resources.js';
-import {
-  LEGADO_RULE_TYPE_REPLACE,
-  LEGADO_RULE_TYPE_TOC,
-  RULE_TYPE_PROXY,
-  normalizeRuleType,
-} from './src/legado-rules.js';
-import { buildTvboxAggregateBody, buildTvboxMergedBody } from './src/tvbox-aggregates.js';
-import {
-  findAggregateBySlug,
-  findAggregateBySlugAndKind,
-  insertAggregate,
-  deleteAggregate,
-  normalizeAggregateInput,
-  buildRulesAggregateContent,
-  buildBookSourceAggregateContent,
-  fetchAggregateFormat,
-  resolveAggregateFormat,
-} from './src/aggregates.js';
-import {
-  buildProfileContent,
-  ensureProfileSubscriptionLinks,
-} from './src/profile.js';
+import { RULE_TYPE_PROXY, normalizeRuleType } from './src/legado-rules.js';
+import { findAggregateBySlug, findAggregateBySlugAndKind } from './src/aggregates.js';
 import { startAggregateVersionRetention } from './src/aggregate-versions.js';
-import {
-  convertRuleSources,
-  normalizeStrategy,
-  RULE_FORMAT_ADGUARD,
-  RULE_FORMAT_SING_BOX,
-} from './src/rule-formats.js';
 import {
   checkAggregationServer,
   checkAllAggregationServers,
@@ -140,29 +113,10 @@ import {
   startMcpBackgroundRefresh,
 } from './src/mcp-gateway.js';
 import { buildPublicUrl, resolvePublicUrl } from './src/public-url.js';
+import { startFamilyChecks, stopFamilyChecks } from './src/family.js';
 import {
-  getPublicFamilyStatusPage,
-  startFamilyChecks,
-  stopFamilyChecks,
-} from './src/family.js';
-import {
-  getSubStoreOverview,
   isSubStoreConfigured,
   setSubStoreApiUrl,
-  listSubscriptionSummaries,
-  listSubscriptionDetails,
-  getSubscription,
-  getSubscriptionAuditSnapshot,
-  createSubscription,
-  updateSubscription,
-  deleteSubscription,
-  setSubscriptionEnabled,
-  previewSubscription,
-  aggregateCollectionName,
-  ensureAggregateCollection,
-  subscriptionAccessTokenForLink,
-  findHiddenSubscriptionLink,
-  syncHiddenLinkAccessToken,
 } from './src/substore.js';
 import {
   startEmbeddedSubStore,
@@ -212,18 +166,10 @@ import {
 } from './src/ai-budget.js';
 import { startResourceSync } from './src/resource-sync.js';
 import { startVersionRetention } from './src/versions.js';
-import {
-  purgeSubscriptionCheckData,
-  renameSubscriptionCheckData,
-  startSubscriptionChecks,
-} from './src/subscription-checks.js';
+import { startSubscriptionChecks } from './src/subscription-checks.js';
 import {
   credentialsUpdateAudit,
   setupAudit,
-  subscriptionCreateAudit,
-  subscriptionDeleteAudit,
-  subscriptionToggleAudit,
-  subscriptionUpdateAudit,
 } from './src/audit-detail.js';
 import { startBookSourceChecks } from './src/book-source-checks.js';
 import { startTvboxChecks } from './src/tvbox-checks.js';
@@ -235,8 +181,9 @@ import {
   trackAccess,
 } from './src/logs.js';
 import { HttpError } from './src/errors.js';
-import { getSecretKey, safeEqual, sha1 } from './src/crypto.js';
-import { ifNoneMatchMatches } from './src/http-conditional.js';
+import { getSecretKey, safeEqual } from './src/crypto.js';
+import { decodeName } from './src/http/route-params.js';
+import { queryFlag } from './src/http/query-flag.js';
 import { createLogsHandlers } from './src/modules/logs/handlers.js';
 import { createNotificationsHandlers } from './src/modules/notifications/handlers.js';
 import { createSubscriptionChecksHandlers } from './src/modules/subscription-checks/handlers.js';
@@ -247,6 +194,8 @@ import { createFamilyHandlers } from './src/modules/family/handlers.js';
 import { createSettingsHandlers } from './src/modules/settings/handlers.js';
 import { createResourcesHandlers } from './src/modules/resources/handlers.js';
 import { createAggregatesHandlers } from './src/modules/aggregates/handlers.js';
+import { createSubscriptionsHandlers } from './src/modules/subscriptions/handlers.js';
+import { createSubscriptionsPublicRoutes } from './src/modules/subscriptions/public-routes.js';
 
 const VERSION = '1.34.1';
 const PORT = Number(process.env.PORT || 8787);
@@ -519,6 +468,44 @@ function assertResourceSlugAvailable(slug, kind, ruleType = '', resourceId = nul
 function budgetPayload(budget) {
   const value = normalizeAiBudget(budget || {}, { strict: false }).value;
   return budgetHasConfig(value) ? value : null;
+}
+
+/**
+ * D12：聚合的可用规则来源。behavior 不一致、停用、类型不匹配的资源
+ * 与旧 .list 聚合口径一致，直接排除（不计入规则级跳过）。
+ *
+ * resources 管理端与公开规则端点共用这一份实现，由 handlerDeps 注入。
+ */
+function collectRuleFormatSourcesForAggregate(aggregate) {
+  const behavior = BEHAVIORS.includes(aggregate.config?.behavior)
+    ? aggregate.config.behavior
+    : 'classical';
+  const sources = [];
+  let lastModified = Date.parse(aggregate.updatedAt || '') || 0;
+  for (const id of aggregate.ruleIds || []) {
+    const resource = findResourceById(id);
+    if (
+      !resource ||
+      resource.kind !== 'rules' ||
+      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY ||
+      !resource.enabled ||
+      resource.behavior !== behavior
+    ) {
+      continue;
+    }
+    sources.push({
+      content: resource.content,
+      behavior,
+      label: resource.name,
+    });
+    lastModified = Math.max(lastModified, Date.parse(resource.updatedAt || '') || 0);
+  }
+  return {
+    sources,
+    lastModified: lastModified
+      ? new Date(lastModified).toISOString()
+      : aggregate.updatedAt,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -817,308 +804,6 @@ async function handleAiChat(req, res) {
     detail: { desiredKind: body.desiredKind || '', task: result.budget?.task || body.task || 'chat' },
   });
   sendJson(res, 200, result);
-}
-
-async function handleSubStoreOverview(req, res) {
-  const overview = await getSubStoreOverview();
-  sendJson(res, 200, overview);
-}
-
-function decodeName(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    throw new HttpError(400, '名称格式不正确');
-  }
-}
-
-async function handleListSubStoreSubscriptions(req, res) {
-  sendJson(res, 200, { items: await listSubscriptionSummaries() });
-}
-
-async function handleGetSubStoreSubscription(req, res, { params }) {
-  sendJson(res, 200, { subscription: await getSubscription(decodeName(params[0])) });
-}
-
-async function handleCreateSubStoreSubscription(req, res) {
-  const body = await readJson(req);
-  const subscription = await createSubscription(body);
-  audit(req, 'subscription.create', {
-    targetType: 'subscription',
-    targetName: subscription?.name || String(body.name || '').slice(0, 200),
-    detail: subscriptionCreateAudit(
-      { ...subscription, enabled: true },
-      { enabled: true, hasAccessToken: Boolean(subscription?.hasAccessToken) }
-    ),
-  });
-  sendJson(res, 201, { subscription });
-}
-
-async function handleUpdateSubStoreSubscription(req, res, { params }) {
-  const body = await readJson(req);
-  const oldName = decodeName(params[0]);
-  // 审计快照失败不能影响业务保存；取不到时降级为只记录更新后的状态。
-  let beforeSubscription = null;
-  try {
-    beforeSubscription = await getSubscriptionAuditSnapshot(oldName);
-  } catch {
-    beforeSubscription = null;
-  }
-  let beforeToken = '';
-  try {
-    beforeToken = subscriptionAccessTokenForLink(oldName);
-  } catch {
-    beforeToken = '';
-  }
-  const subscription = await updateSubscription(oldName, body);
-  if (subscription?.name && subscription.name !== oldName) {
-    // 体检历史与阈值提醒去重状态跟随订阅改名迁移。
-    renameSubscriptionCheckData(oldName, subscription.name);
-  }
-  const name = subscription?.name || oldName;
-  const afterToken = subscriptionAccessTokenForLink(name);
-  const accessTokenChange =
-    beforeToken === afterToken
-      ? ''
-      : !beforeToken
-        ? 'set'
-        : !afterToken
-          ? 'cleared'
-          : 'updated';
-  const requestedToken =
-    typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
-  const link = findHiddenSubscriptionLink(name);
-  const oneTimeLink =
-    requestedToken && link
-      ? subscriptionLinkUrl(req, link, subscriptionAccessTokenForLink(name))
-      : '';
-  audit(req, 'subscription.update', {
-    targetType: 'subscription',
-    targetName: name,
-    detail: subscriptionUpdateAudit(
-      beforeSubscription,
-      { ...subscription, enabled: beforeSubscription?.enabled ?? subscription?.enabled ?? true },
-      {
-        accessTokenChange,
-        accessTokenRequested: Boolean(requestedToken) || Boolean(body.clearAccessToken),
-      }
-    ),
-  });
-  sendJson(res, 200, {
-    subscription,
-    ...(oneTimeLink ? { oneTimeLink } : {}),
-  });
-}
-
-async function handleDeleteSubStoreSubscription(req, res, { params }) {
-  const name = decodeName(params[0]);
-  let before = null;
-  try {
-    before = await getSubscriptionAuditSnapshot(name);
-  } catch {
-    before = null;
-  }
-  await deleteSubscription(name);
-  purgeSubscriptionCheckData(name);
-  audit(req, 'subscription.delete', {
-    targetType: 'subscription',
-    targetName: name,
-    detail: subscriptionDeleteAudit(before || { name }, {
-      enabled: before?.enabled ?? true,
-      hasAccessToken: Boolean(before?.hasAccessToken),
-    }),
-  });
-  sendJson(res, 200, { ok: true });
-}
-
-/* ------------------------------------------------------------------ */
-/* 订阅独立链接访问密钥                                                */
-/* ------------------------------------------------------------------ */
-
-function subscriptionLinkName(name) {
-  const title = String(name || '代理订阅').trim() || '代理订阅';
-  const suffix = ' · 订阅链接';
-  return `${title.slice(0, 80 - suffix.length)}${suffix}`;
-}
-
-function slugifySubscriptionLink(name) {
-  return String(name || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/[-._]+$/, '')
-    .replace(/-{2,}/g, '-')
-    .slice(0, 64);
-}
-
-/** 懒创建/读取隐藏独立链接；不改动普通聚合。 */
-async function ensureSubscriptionLink(name) {
-  let link = findHiddenSubscriptionLink(name);
-  if (link) return { link, created: false };
-  const token = subscriptionAccessTokenForLink(name);
-  const base = slugifySubscriptionLink(name) || `agg-${Math.random().toString(36).slice(2, 8)}`;
-  let slug = base;
-  let suffix = 2;
-  while (findAggregateBySlug(slug)) {
-    slug = `${base.slice(0, 56)}-${suffix}`;
-    suffix += 1;
-    if (suffix > 999) {
-      slug = `agg-${Date.now().toString(36)}`;
-      break;
-    }
-  }
-  const { errors, value } = normalizeAggregateInput({
-    name: subscriptionLinkName(name),
-    slug,
-    kind: 'substore',
-    subscriptions: [name],
-    accessToken: token,
-    enabled: true,
-    hidden: true,
-  });
-  if (errors.length) throw new HttpError(400, errors[0], { errors });
-  const created = insertAggregate(value);
-  try {
-    await ensureAggregateCollection(aggregateCollectionName(created.id), [name], {
-      displayName: created.name,
-    });
-  } catch (err) {
-    deleteAggregate(created.id);
-    throw err;
-  }
-  link = findHiddenSubscriptionLink(name);
-  return { link, created: true };
-}
-
-/** 复制链接支持的格式选项，顺序即 URL 查询参数顺序。 */
-const SUBSCRIPTION_FORMAT_OPTIONS = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
-
-function resolveSubscriptionLinkFormat(input) {
-  const target = input?.target;
-  if (target === undefined || target === null || target === '') {
-    return resolveAggregateFormat('mihomo');
-  }
-  if (typeof target !== 'string') throw new HttpError(400, '不支持的订阅格式');
-  const format = resolveAggregateFormat(target);
-  if (!format) throw new HttpError(400, '不支持的订阅格式');
-  return format;
-}
-
-function readSubscriptionFormatOptions(input) {
-  const options = {};
-  for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
-    const value = input?.[key];
-    if (value === undefined) {
-      options[key] = false;
-      continue;
-    }
-    if (typeof value !== 'boolean') throw new HttpError(400, '订阅格式选项不合法');
-    options[key] = value;
-  }
-  return options;
-}
-
-function subscriptionLinkPath(link, format, options = {}) {
-  // 非 mihomo 格式必须由 slug 重新拼 /sub/<slug>?target=<规范 id>，
-  // 不能对默认 .yaml 的 publicPath 做字符串替换。
-  const slug = String(link?.slug || '');
-  const query = [];
-  if (format.id === 'mihomo') {
-    for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
-      if (options[key]) query.push(`${key}=true`);
-    }
-    const path = slug ? `/sub/${slug}.yaml` : link?.publicPath || '/sub/.yaml';
-    return query.length ? `${path}?${query.join('&')}` : path;
-  }
-  query.push(`target=${encodeURIComponent(format.id)}`);
-  for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
-    if (options[key]) query.push(`${key}=true`);
-  }
-  return `/sub/${slug}?${query.join('&')}`;
-}
-
-function subscriptionLinkUrl(
-  req,
-  link,
-  token,
-  format = resolveAggregateFormat('mihomo'),
-  options = {}
-) {
-  const base = publicBaseFor(req);
-  const path = subscriptionLinkPath(link, format, options);
-  const separator = path.includes('?') ? '&' : '?';
-  return `${base}${path}${token ? `${separator}token=${encodeURIComponent(token)}` : ''}`;
-}
-
-async function handleCopySubStoreSubscriptionLink(req, res, { params }) {
-  const name = decodeName(params[0]);
-  const body = await readJson(req);
-  const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-  const details = await listSubscriptionDetails();
-  const subscription = details.find((item) => item.name === name);
-  if (!subscription) throw new HttpError(404, `订阅「${name}」不存在`);
-  if (!subscription.enabled) {
-    throw new HttpError(400, '代理订阅已停用，请先启用后再创建公开链接');
-  }
-  // 格式与选项必须在懒创建/同步隐藏链接之前校验，避免错误请求产生副作用。
-  const format = resolveSubscriptionLinkFormat(input);
-  const options = readSubscriptionFormatOptions(input);
-  const token = subscriptionAccessTokenForLink(name);
-  const { link, created } = await ensureSubscriptionLink(name);
-  // 已存在的隐藏链接也要把当前密钥同步过去（含清除后的空值）。
-  syncHiddenLinkAccessToken(name, token);
-  audit(req, 'subscription.link', {
-    targetType: 'subscription',
-    targetName: name,
-    detail: {
-      created,
-      hasAccessToken: Boolean(token),
-      target: format.id,
-      includeUnsupportedProxy: options.includeUnsupportedProxy,
-      prettyYaml: options.prettyYaml,
-      noFlow: options.noFlow,
-    },
-  });
-  sendJson(res, 200, {
-    url: subscriptionLinkUrl(req, link, token, format, options),
-    hasAccessToken: Boolean(token),
-    link: link
-      ? {
-          id: link.id,
-          slug: link.slug,
-          name: link.name,
-          publicPath: link.publicPath,
-        }
-      : null,
-    format: { id: format.id, label: format.label },
-  });
-}
-
-async function handleSetSubStoreSubscriptionEnabled(req, res, { params }) {
-  const body = await readJson(req);
-  if (typeof body.enabled !== 'boolean') {
-    throw new HttpError(400, '启用状态必须是布尔值');
-  }
-  const name = decodeName(params[0]);
-  let before = null;
-  try {
-    before = await getSubscriptionAuditSnapshot(name);
-  } catch {
-    before = null;
-  }
-  const subscription = await setSubscriptionEnabled(name, body.enabled);
-  audit(req, body.enabled ? 'subscription.enable' : 'subscription.disable', {
-    targetType: 'subscription',
-    targetName: name,
-    detail: subscriptionToggleAudit(name, before?.enabled ?? !body.enabled, body.enabled),
-  });
-  sendJson(res, 200, { subscription });
-}
-
-async function handlePreviewSubStoreSubscription(req, res) {
-  const body = await readJson(req);
-  sendJson(res, 200, await previewSubscription(body));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1847,23 +1532,27 @@ async function handleMcpPublicUrl(req, res) {
 
 /*
  * handler 模块装配：模块只依赖这里注入的既有能力，禁止反向 import server.js。
- * decodeName 同时服务本波范围外的 Sub-Store 订阅 handler，因此保留单一实现。
+ * decodeName 已抽到 src/http/route-params.js，由这里注入订阅/体检模块，全仓单一实现。
  * assertResourceSlugAvailable / assertAggregateSlugAvailable / budgetPayload /
  * collectRuleFormatSourcesForAggregate 由 resources、aggregates 与公开端点共用，
  * 留在 server.js 注入，避免复制两份。
  */
 const handlerDeps = {
   sendJson,
+  sendText,
   sendError,
   readJson,
   audit,
   publicBaseFor,
   mcpPublicInfo,
   decodeName,
+  trackAccess,
+  setAccessContext,
   assertResourceSlugAvailable,
   assertAggregateSlugAvailable,
   budgetPayload,
   collectRuleFormatSourcesForAggregate,
+  logError: (...args) => console.error(...args),
 };
 
 const logsHandlers = createLogsHandlers(handlerDeps);
@@ -1876,6 +1565,8 @@ const familyHandlers = createFamilyHandlers(handlerDeps);
 const settingsHandlers = createSettingsHandlers(handlerDeps);
 const resourcesHandlers = createResourcesHandlers(handlerDeps);
 const aggregatesHandlers = createAggregatesHandlers(handlerDeps);
+const subscriptionsHandlers = createSubscriptionsHandlers(handlerDeps);
+const subscriptionsPublicRoutes = createSubscriptionsPublicRoutes(handlerDeps);
 
 const apiRoutes = [
   { method: 'POST', path: '/api/auth/setup', auth: false, handler: handleSetup },
@@ -2255,54 +1946,54 @@ const apiRoutes = [
     auth: true,
     handler: aggregatesHandlers.handleDeleteAggregate,
   },
-  { method: 'GET', path: '/api/substore/overview', auth: true, handler: handleSubStoreOverview },
+  { method: 'GET', path: '/api/substore/overview', auth: true, handler: subscriptionsHandlers.handleSubStoreOverview },
   {
     method: 'GET',
     path: '/api/substore/subscriptions',
     auth: true,
-    handler: handleListSubStoreSubscriptions,
+    handler: subscriptionsHandlers.handleListSubStoreSubscriptions,
   },
   {
     method: 'POST',
     path: '/api/substore/subscriptions',
     auth: true,
-    handler: handleCreateSubStoreSubscription,
+    handler: subscriptionsHandlers.handleCreateSubStoreSubscription,
   },
   {
     method: 'POST',
     path: '/api/substore/subscriptions/preview',
     auth: true,
-    handler: handlePreviewSubStoreSubscription,
+    handler: subscriptionsHandlers.handlePreviewSubStoreSubscription,
   },
   {
     method: 'POST',
     path: /^\/api\/substore\/subscriptions\/(.+)\/link$/,
     auth: true,
-    handler: handleCopySubStoreSubscriptionLink,
+    handler: subscriptionsHandlers.handleCopySubStoreSubscriptionLink,
   },
   {
     method: 'PATCH',
     path: /^\/api\/substore\/subscriptions\/(.+)\/enabled$/,
     auth: true,
-    handler: handleSetSubStoreSubscriptionEnabled,
+    handler: subscriptionsHandlers.handleSetSubStoreSubscriptionEnabled,
   },
   {
     method: 'GET',
     path: /^\/api\/substore\/subscriptions\/(.+)$/,
     auth: true,
-    handler: handleGetSubStoreSubscription,
+    handler: subscriptionsHandlers.handleGetSubStoreSubscription,
   },
   {
     method: 'PUT',
     path: /^\/api\/substore\/subscriptions\/(.+)$/,
     auth: true,
-    handler: handleUpdateSubStoreSubscription,
+    handler: subscriptionsHandlers.handleUpdateSubStoreSubscription,
   },
   {
     method: 'DELETE',
     path: /^\/api\/substore\/subscriptions\/(.+)$/,
     auth: true,
-    handler: handleDeleteSubStoreSubscription,
+    handler: subscriptionsHandlers.handleDeleteSubStoreSubscription,
   },
   {
     method: 'GET',
@@ -2562,346 +2253,6 @@ async function handleApi(req, res, pathname, query) {
     return;
   }
   sendError(res, 404, '接口不存在');
-}
-
-/* ------------------------------------------------------------------ */
-/* 公开订阅端点                                                        */
-/* ------------------------------------------------------------------ */
-
-function getPublicAggregate(req, slug, query, kind = null) {
-  const aggregate = kind
-    ? findAggregateBySlugAndKind(slug, kind)
-    : findAggregateBySlug(slug);
-  if (!aggregate || !aggregate.enabled) return null;
-  if (aggregate.accessToken) {
-    const provided =
-      query.get('token') || req.headers['x-access-token'] || req.headers['x-token'] || '';
-    if (!safeEqual(aggregate.accessToken, String(provided))) return null;
-  }
-  return aggregate;
-}
-
-function queryFlag(query, name) {
-  const value = String(query.get(name) || '').toLowerCase();
-  return value === '1' || value === 'true' || value === 'yes';
-}
-
-function sendPublicContent(req, res, body, contentType, extraHeaders = {}) {
-  const etag = `"${sha1(body)}"`;
-  const headers = {
-    'Content-Type': contentType,
-    'Cache-Control': 'no-cache',
-    'Access-Control-Allow-Origin': '*',
-    'X-Content-Type-Options': 'nosniff',
-    ETag: etag,
-    ...extraHeaders,
-  };
-
-  const inm = String(req.headers['if-none-match'] || '');
-  if (ifNoneMatchMatches(inm, etag)) {
-    res.writeHead(304, headers);
-    res.end();
-    return;
-  }
-
-  headers['Content-Length'] = Buffer.byteLength(body);
-  res.writeHead(200, headers);
-  res.end(req.method === 'HEAD' ? undefined : body);
-}
-
-async function sendAggregateContent(req, res, aggregate, format, query) {
-  try {
-    const result = await fetchAggregateFormat(aggregate, format, {
-      includeUnsupportedProxy: queryFlag(query, 'includeUnsupportedProxy'),
-      prettyYaml: queryFlag(query, 'prettyYaml'),
-      noFlow: queryFlag(query, 'noFlow'),
-    });
-    const headers = {
-      'X-SubDeck-Format': format.id,
-      'X-SubDeck-Mode': result.passthrough ? 'passthrough' : 'aggregate',
-    };
-    sendPublicContent(req, res, result.content, format.contentType, headers);
-  } catch (err) {
-    console.error(`[aggregate] 「${aggregate.name}」格式 ${format.id} 生成失败:`, err.message);
-    if (err.status === 503) {
-      sendText(res, 503, 'All Subscriptions Disabled');
-      return;
-    }
-    sendText(res, 502, 'Format Unavailable');
-  }
-}
-
-async function handlePublicProfile(req, res, slug, query) {
-  trackAccess(req, res);
-  setAccessContext(res, {
-    kind: 'subscription',
-    targetType: 'aggregate',
-    slug,
-    variant: 'profile',
-  });
-  const aggregate = findAggregateBySlugAndKind(slug, 'profile');
-  // 整包天然含订阅 token：没有访问密钥、停用或密钥错误一律 404，不提供匿名模式。
-  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
-    sendText(res, 404, 'Not Found');
-    return;
-  }
-  const provided =
-    query.get('token') || req.headers['x-access-token'] || req.headers['x-token'] || '';
-  if (!safeEqual(aggregate.accessToken, String(provided))) {
-    sendText(res, 404, 'Not Found');
-    return;
-  }
-  setAccessContext(res, {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    slug: aggregate.slug,
-    variant: 'profile',
-  });
-  try {
-    ensureProfileSubscriptionLinks(aggregate.config);
-    const result = buildProfileContent(aggregate, {
-      baseUrl: publicBaseFor(req),
-      maskTokens: false,
-      createLinks: true,
-    });
-    sendPublicContent(req, res, result.content, 'text/yaml; charset=utf-8');
-  } catch (err) {
-    if (err instanceof HttpError && err.status === 409) {
-      sendText(res, 409, 'No Usable Members');
-      return;
-    }
-    throw err;
-  }
-}
-
-async function handlePublicAggregate(req, res, slug, query) {
-  trackAccess(req, res);
-  setAccessContext(res, {
-    kind: 'subscription',
-    targetType: 'aggregate',
-    slug,
-    variant: 'mihomo',
-  });
-  const aggregate = getPublicAggregate(req, slug, query, 'substore');
-  if (!aggregate) {
-    sendText(res, 404, 'Not Found');
-    return;
-  }
-  setAccessContext(res, {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    slug: aggregate.slug,
-    variant: 'mihomo',
-  });
-
-  const format = resolveAggregateFormat('mihomo');
-  await sendAggregateContent(req, res, aggregate, format, query);
-}
-
-async function handlePublicAggregateFormat(req, res, slug, query) {
-  trackAccess(req, res);
-  setAccessContext(res, {
-    kind: 'subscription',
-    targetType: 'aggregate',
-    slug,
-    variant: String(query.get('target') || 'mihomo').slice(0, 80),
-  });
-  const aggregate = getPublicAggregate(req, slug, query, 'substore');
-  if (!aggregate) {
-    sendText(res, 404, 'Not Found');
-    return;
-  }
-
-  const format = resolveAggregateFormat(query.get('target'));
-  if (!format) {
-    setAccessContext(res, {
-      targetType: 'aggregate',
-      targetId: aggregate.id,
-      targetName: aggregate.name,
-      slug: aggregate.slug,
-    });
-    sendText(res, 400, 'Unsupported Format');
-    return;
-  }
-
-  setAccessContext(res, {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    slug: aggregate.slug,
-    variant: format.id,
-  });
-  await sendAggregateContent(req, res, aggregate, format, query);
-}
-
-async function sendRulesAggregateContent(req, res, aggregate) {
-  const ruleType = normalizeRuleType(aggregate.config?.ruleType);
-  try {
-    const result = buildRulesAggregateContent(aggregate);
-    const headers = {
-      'X-SubDeck-Mode': ruleType === RULE_TYPE_PROXY ? 'rules-aggregate' : `${ruleType}-rules-aggregate`,
-      'X-SubDeck-Rule-Type': ruleType,
-      'X-SubDeck-Rules': String(result.stats.rules),
-      'X-SubDeck-Skipped': String(result.stats.skipped),
-    };
-    if (result.lastModified) {
-      headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
-    }
-    sendPublicContent(req, res, result.content, result.contentType, headers);
-  } catch (err) {
-    console.error(`[${ruleType}-rules-aggregate] 「${aggregate.name}」生成失败:`, err.message);
-    sendText(res, 502, 'Rules Aggregate Unavailable');
-  }
-}
-
-/**
- * D12：聚合的可用规则来源。behavior 不一致、停用、类型不匹配的资源
- * 与旧 .list 聚合口径一致，直接排除（不计入规则级跳过）。
- */
-function collectRuleFormatSourcesForAggregate(aggregate) {
-  const behavior = BEHAVIORS.includes(aggregate.config?.behavior)
-    ? aggregate.config.behavior
-    : 'classical';
-  const sources = [];
-  let lastModified = Date.parse(aggregate.updatedAt || '') || 0;
-  for (const id of aggregate.ruleIds || []) {
-    const resource = findResourceById(id);
-    if (
-      !resource ||
-      resource.kind !== 'rules' ||
-      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY ||
-      !resource.enabled ||
-      resource.behavior !== behavior
-    ) {
-      continue;
-    }
-    sources.push({
-      content: resource.content,
-      behavior,
-      label: resource.name,
-    });
-    lastModified = Math.max(lastModified, Date.parse(resource.updatedAt || '') || 0);
-  }
-  return {
-    sources,
-    lastModified: lastModified
-      ? new Date(lastModified).toISOString()
-      : aggregate.updatedAt,
-  };
-}
-
-function sendRuleFormatContent(req, res, { resource = null, aggregate = null, format, strategy }) {
-  const collected = aggregate ? collectRuleFormatSourcesForAggregate(aggregate) : null;
-  const sources = aggregate
-    ? collected.sources
-    : [{ content: resource.content, behavior: resource.behavior }];
-  const result = convertRuleSources(sources, { format, strategy });
-  const headers = {
-    'X-SubDeck-Mode': aggregate ? 'rules-aggregate' : 'resource',
-    'X-SubDeck-Format': format,
-    'X-SubDeck-Converted': String(result.stats.converted),
-    'X-SubDeck-Skipped': String(result.stats.skipped),
-  };
-  const lastModified = aggregate ? collected.lastModified : resource.updatedAt;
-  if (lastModified) headers['Last-Modified'] = new Date(lastModified).toUTCString();
-  sendPublicContent(req, res, result.body, result.contentType, headers);
-}
-
-async function sendBookSourceAggregateContent(req, res, aggregate) {
-  try {
-    const result = buildBookSourceAggregateContent(aggregate);
-    const headers = {
-      'X-SubDeck-Mode': 'book-source-aggregate',
-      'X-SubDeck-Book-Sources': String(result.stats.bookSources),
-      'X-SubDeck-Skipped': String(result.stats.skipped),
-    };
-    if (result.lastModified) {
-      headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
-    }
-    sendPublicContent(req, res, result.content, result.contentType, headers);
-  } catch (err) {
-    console.error(`[book-source-aggregate] 「${aggregate.name}」生成失败:`, err.message);
-    sendText(res, 502, 'Book Source Aggregate Unavailable');
-  }
-}
-
-async function sendTvboxAggregateContent(req, res, aggregate, query) {
-  const wantSingle = String(query.get('format') || '').toLowerCase() === 'single';
-  try {
-    if (wantSingle) {
-      /*
-       * 兼容单仓：部分只识别 sites、lives 的旧客户端不解析多仓 urls。
-       */
-      const merged = await buildTvboxMergedBody(aggregate);
-      const headers = {
-        'Last-Modified': new Date(merged.cachedAt || aggregate.updatedAt).toUTCString(),
-        'X-SubDeck-Mode': 'tvbox-single',
-        'X-SubDeck-Cache': merged.cache || 'fresh',
-        'X-SubDeck-Sites': String(merged.stats?.sites ?? 0),
-        'X-SubDeck-Lives': String(merged.stats?.lives ?? 0),
-      };
-      if (merged.stale) headers.Warning = '110 - "Response is Stale"';
-      if (merged.sourceErrors && merged.sourceErrors.length) {
-        headers['X-SubDeck-Partial'] = '1';
-      }
-      sendPublicContent(req, res, merged.body, 'application/json; charset=utf-8', headers);
-      return;
-    }
-
-    const result = await buildTvboxAggregateBody(aggregate, {
-      publicBaseUrl: publicBaseFor(req),
-    });
-    const headers = {
-      'Last-Modified': new Date(result.cachedAt || aggregate.updatedAt).toUTCString(),
-      'X-SubDeck-Mode': 'tvbox-multi-repo',
-      'X-SubDeck-Cache': result.cache || 'fresh',
-    };
-    if (result.stats?.urls !== undefined) {
-      headers['X-SubDeck-Urls'] = String(result.stats.urls);
-    } else {
-      // 命中缓存时没有构建统计，从体积很小的多仓索引里直接取条目数。
-      try {
-        const urls = JSON.parse(result.body)?.urls;
-        if (Array.isArray(urls)) headers['X-SubDeck-Urls'] = String(urls.length);
-      } catch {
-        /* 缓存内容损坏时交给正常响应；下次重建会覆盖 */
-      }
-    }
-    if (result.stale) headers.Warning = '110 - "Response is Stale"';
-    if (result.sourceErrors && result.sourceErrors.length) {
-      headers['X-SubDeck-Partial'] = '1';
-    }
-    sendPublicContent(req, res, result.body, 'application/json; charset=utf-8', headers);
-  } catch (err) {
-    console.error(`[tvbox-aggregate] 「${aggregate.name}」生成失败:`, err.message);
-    sendText(res, 502, 'TVBox Aggregate Unavailable');
-  }
-}
-
-/*
- * 同一个 TVBox 聚合的公开入口统一由这里处理，便于 .json 在找不到
- * 同名聚合时回退为 TVBox 源资源。
- */
-async function serveTvboxAggregate(req, res, slug, query) {
-  const aggregate = findAggregateBySlugAndKind(slug, 'tvbox');
-  if (!aggregate) return false;
-  const wantSingle = String(query.get('format') || '').toLowerCase() === 'single';
-  setAccessContext(res, {
-    targetType: 'aggregate',
-    targetId: aggregate.id,
-    targetName: aggregate.name,
-    slug: aggregate.slug,
-    variant: wantSingle ? 'tvbox-single' : 'tvbox-multi',
-  });
-  const allowed = getPublicAggregate(req, slug, query, 'tvbox');
-  if (!allowed) {
-    sendText(res, 404, 'Not Found');
-    return true;
-  }
-  await sendTvboxAggregateContent(req, res, allowed, query);
-  return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3645,316 +2996,6 @@ async function handleAiGateway(req, res, pathname, query) {
   return true;
 }
 
-async function handlePublicFamilyStatus(req, res, slug, query) {
-  trackAccess(req, res);
-  setAccessContext(res, {
-    kind: 'family',
-    targetType: 'family_status',
-    slug,
-  });
-  const provided =
-    query.get('token') ||
-    req.headers['x-access-token'] ||
-    req.headers['x-token'] ||
-    '';
-  const html = getPublicFamilyStatusPage(slug, provided);
-  if (!html) {
-    sendText(res, 404, 'Not Found');
-    return;
-  }
-  setAccessContext(res, { targetName: slug });
-  sendPublicContent(req, res, html, 'text/html; charset=utf-8', {
-    'Content-Security-Policy':
-      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
-    'Referrer-Policy': 'no-referrer',
-    'X-Robots-Tag': 'noindex, nofollow',
-  });
-}
-
-async function handlePublic(req, res, pathname, query) {
-  let match;
-  let expectedKind;
-  let expectedRuleType = '';
-  let tvboxRoute = false;
-  let ruleFormatRoute = '';
-  let ruleFormatStrategy = '';
-  if ((match = pathname.match(/^\/status\/([A-Za-z0-9._-]+)$/))) {
-    await handlePublicFamilyStatus(req, res, match[1], query);
-    return true;
-  } else if ((match = pathname.match(/^\/profile\/([A-Za-z0-9._-]+)\.yaml$/))) {
-    await handlePublicProfile(req, res, match[1], query);
-    return true;
-  } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
-    await handlePublicAggregate(req, res, match[1], query);
-    return true;
-  } else if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)$/))) {
-    await handlePublicAggregateFormat(req, res, match[1], query);
-    return true;
-  } else if (
-    (match = pathname.match(
-      /^\/rules\/proxy\/([A-Za-z0-9._-]+)\.(sing-box\.json|adguard\.txt)$/
-    ))
-  ) {
-    trackAccess(req, res);
-    ruleFormatRoute =
-      match[2] === 'sing-box.json' ? RULE_FORMAT_SING_BOX : RULE_FORMAT_ADGUARD;
-    ruleFormatStrategy = normalizeStrategy(query.get('strategy'));
-    setAccessContext(res, {
-      kind: 'rules',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant: ruleFormatRoute,
-    });
-    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    if (
-      aggregate &&
-      normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY
-    ) {
-      setAccessContext(res, {
-        targetType: 'aggregate',
-        targetId: aggregate.id,
-        targetName: aggregate.name,
-        slug: aggregate.slug,
-      });
-      const allowed = getPublicAggregate(req, match[1], query, 'rules');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      sendRuleFormatContent(req, res, {
-        aggregate: allowed,
-        format: ruleFormatRoute,
-        strategy: ruleFormatStrategy,
-      });
-      return true;
-    }
-    expectedKind = 'rules';
-    expectedRuleType = RULE_TYPE_PROXY;
-    setAccessContext(res, { targetType: 'resource' });
-  } else if (
-    (match = pathname.match(/^\/rules\/proxy\/([A-Za-z0-9._-]+)\.list$/))
-  ) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'rules',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant: 'list',
-    });
-    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    // 代理规则聚合与资源统一使用 /rules/proxy/<slug>.list。
-    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === RULE_TYPE_PROXY) {
-      setAccessContext(res, {
-        targetType: 'aggregate',
-        targetId: aggregate.id,
-        targetName: aggregate.name,
-        slug: aggregate.slug,
-      });
-      const allowed = getPublicAggregate(req, match[1], query, 'rules');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      await sendRulesAggregateContent(req, res, allowed);
-      return true;
-    }
-    expectedKind = 'rules';
-    expectedRuleType = RULE_TYPE_PROXY;
-    setAccessContext(res, { targetType: 'resource' });
-  } else if ((match = pathname.match(/^\/rules\/replacerule\/([A-Za-z0-9._-]+)\.json$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'replacerule',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant: 'json',
-    });
-    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === LEGADO_RULE_TYPE_REPLACE) {
-      setAccessContext(res, {
-        targetType: 'aggregate',
-        targetId: aggregate.id,
-        targetName: aggregate.name,
-        slug: aggregate.slug,
-      });
-      const allowed = getPublicAggregate(req, match[1], query, 'rules');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      await sendRulesAggregateContent(req, res, allowed);
-      return true;
-    }
-    expectedKind = 'rules';
-    expectedRuleType = LEGADO_RULE_TYPE_REPLACE;
-    setAccessContext(res, { targetType: 'resource', variant: 'json' });
-  } else if ((match = pathname.match(/^\/rules\/tocrule\/([A-Za-z0-9._-]+)\.json$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'tocrule',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant: 'json',
-    });
-    const aggregate = findAggregateBySlugAndKind(match[1], 'rules');
-    if (aggregate && normalizeRuleType(aggregate.config?.ruleType) === LEGADO_RULE_TYPE_TOC) {
-      setAccessContext(res, {
-        targetType: 'aggregate',
-        targetId: aggregate.id,
-        targetName: aggregate.name,
-        slug: aggregate.slug,
-      });
-      const allowed = getPublicAggregate(req, match[1], query, 'rules');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      await sendRulesAggregateContent(req, res, allowed);
-      return true;
-    }
-    expectedKind = 'rules';
-    expectedRuleType = LEGADO_RULE_TYPE_TOC;
-    setAccessContext(res, { targetType: 'resource', variant: 'json' });
-  } else if ((match = pathname.match(/^\/tvbox\/([A-Za-z0-9._-]+)\.json$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'tvbox',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant:
-        String(query.get('format') || '').toLowerCase() === 'single'
-          ? 'tvbox-single'
-          : 'tvbox-multi',
-    });
-    if (await serveTvboxAggregate(req, res, match[1], query)) return true;
-    tvboxRoute = true;
-    setAccessContext(res, { targetType: 'resource', variant: 'source' });
-  } else if ((match = pathname.match(/^\/booksource\/([A-Za-z0-9._-]+)\.json$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'booksource',
-      targetType: 'aggregate',
-      slug: match[1],
-      variant: 'json',
-    });
-    const aggregate = findAggregateBySlugAndKind(match[1], 'book_source');
-    if (aggregate) {
-      setAccessContext(res, {
-        targetType: 'aggregate',
-        targetId: aggregate.id,
-        targetName: aggregate.name,
-        slug: aggregate.slug,
-      });
-      const allowed = getPublicAggregate(req, match[1], query, 'book_source');
-      if (!allowed) {
-        sendText(res, 404, 'Not Found');
-        return true;
-      }
-      await sendBookSourceAggregateContent(req, res, allowed);
-      return true;
-    }
-    expectedKind = 'legado_book_source';
-    setAccessContext(res, { targetType: 'resource', variant: 'source' });
-  } else if ((match = pathname.match(/^\/opml\/([A-Za-z0-9._-]+)\.xml$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'opml',
-      targetType: 'resource',
-      slug: match[1],
-      variant: 'xml',
-    });
-    expectedKind = 'opml';
-  } else if ((match = pathname.match(/^\/raw\/([A-Za-z0-9._-]+)\.txt$/))) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'raw',
-      targetType: 'resource',
-      slug: match[1],
-    });
-    expectedKind = 'raw';
-  } else {
-    return false;
-  }
-
-  const resource = findResourceBySlug(match[1]);
-  const notFound = () => {
-    sendText(res, 404, 'Not Found');
-    return true;
-  };
-  if (resource) {
-    setAccessContext(res, {
-      targetId: resource.id,
-      targetName: resource.name,
-      slug: resource.slug,
-      variant:
-        ruleFormatRoute ||
-        (resource.kind === 'rules'
-          ? normalizeRuleType(resource.ruleType) === RULE_TYPE_PROXY
-            ? 'list'
-            : 'json'
-          : resource.kind === 'opml'
-            ? 'xml'
-            : resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source'
-              ? 'source'
-              : resource.format || 'text'),
-    });
-  }
-  if (!resource || !resource.enabled) return notFound();
-  const allowedKind = tvboxRoute
-    ? resource.kind === 'tvbox_json'
-    : resource.kind === expectedKind &&
-      (!expectedRuleType ||
-        (resource.kind === 'rules' &&
-          normalizeRuleType(resource.ruleType) === expectedRuleType));
-  if (!allowedKind) return notFound();
-
-  if (resource.accessToken) {
-    const provided =
-      query.get('token') || req.headers['x-access-token'] || req.headers['x-token'] || '';
-    if (!safeEqual(resource.accessToken, String(provided))) return notFound();
-  }
-
-  let body;
-  let contentType;
-  const formatHeaders = {};
-  if (ruleFormatRoute) {
-    const result = convertRuleSources(
-      [{ content: resource.content, behavior: resource.behavior }],
-      { format: ruleFormatRoute, strategy: ruleFormatStrategy }
-    );
-    body = result.body;
-    contentType = result.contentType;
-    formatHeaders['X-SubDeck-Mode'] = 'resource';
-    formatHeaders['X-SubDeck-Format'] = ruleFormatRoute;
-    formatHeaders['X-SubDeck-Converted'] = String(result.stats.converted);
-    formatHeaders['X-SubDeck-Skipped'] = String(result.stats.skipped);
-  } else {
-    ({ body, contentType } = renderPublicContent(resource));
-  }
-  const etag = `"${sha1(body)}"`;
-  const headers = {
-    'Content-Type': contentType,
-    'Cache-Control': 'no-cache',
-    'Access-Control-Allow-Origin': '*',
-    'X-Content-Type-Options': 'nosniff',
-    ETag: etag,
-    'Last-Modified': new Date(resource.updatedAt).toUTCString(),
-    ...formatHeaders,
-  };
-
-  const inm = String(req.headers['if-none-match'] || '');
-  if (ifNoneMatchMatches(inm, etag)) {
-    res.writeHead(304, headers);
-    res.end();
-    return true;
-  }
-
-  headers['Content-Length'] = Buffer.byteLength(body);
-  res.writeHead(200, headers);
-  res.end(req.method === 'HEAD' ? undefined : body);
-  return true;
-}
-
 /* ------------------------------------------------------------------ */
 /* 静态文件                                                            */
 /* ------------------------------------------------------------------ */
@@ -4061,7 +3102,7 @@ async function handleRequest(req, res) {
 
     // 3. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。
     if (req.method === 'GET' || req.method === 'HEAD') {
-      if (await handlePublic(req, res, pathname, url.searchParams)) return;
+      if (await subscriptionsPublicRoutes.handlePublic(req, res, pathname, url.searchParams)) return;
     }
 
     // 4. 工作台 API（登录保护）。

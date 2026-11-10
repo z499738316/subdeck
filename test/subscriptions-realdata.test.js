@@ -1,0 +1,649 @@
+// P3 订阅域真库只读副本测试：真实 master 复制到临时 DATA_DIR 后启动隔离实例。
+// 红线：不写 master、不读/输出 secret.key 内容、不触网（仅放行本机 Sub-Store 桩引擎）；
+// 真实 slug/name/url/token/key/host/content 只比较 SHA256，失败消息只给字段路径与计数。
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import test from 'node:test';
+import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import {
+  EXPECTED_DB_BYTES,
+  EXPECTED_DB_SHA256,
+  REALTEST_DIR_ENV,
+  realtestDirFromEnv,
+  startRealCopyInstance,
+} from './helpers/realtest-instance.js';
+
+const masterDir = realtestDirFromEnv();
+const skip = masterDir ? false : `${REALTEST_DIR_ENV} 未设置（测试阶段必须设置并 0 skip）`;
+const prefix = `p3-${crypto.randomBytes(4).toString('hex')}-`;
+const TOKEN = `${prefix}token-0123456789`;
+
+const SUB_FORMATS = [
+  ['json', 'JSON'],
+  ['stash', 'Stash'],
+  ['mihomo', 'ClashMeta'],
+  ['surfboard', 'Surfboard'],
+  ['surge', 'Surge'],
+  ['surgemac', 'SurgeMac'],
+  ['loon', 'Loon'],
+  ['egern', 'Egern'],
+  ['shadowrocket', 'Shadowrocket'],
+  ['quantumultx', 'QuantumultX'],
+  ['singbox', 'singbox'],
+  ['v2ray', 'V2Ray'],
+  ['uri', 'URI'],
+  ['default', ''],
+];
+const SUB_FORMAT_ALIASES = [
+  ['meta', 'mihomo', 'ClashMeta'],
+  ['clash', 'mihomo', 'ClashMeta'],
+  ['base64', 'default', ''],
+  ['通用', 'default', ''],
+];
+
+const createdSubscriptions = new Set();
+const createdLinkPaths = new Set();
+
+let stub = null;
+let real = null;
+let instance = null;
+let initial = null;
+let baselineRows = null;
+let tempDataDir = '';
+
+function digest(value) {
+  return crypto
+    .createHash('sha256')
+    .update(typeof value === 'string' ? value : JSON.stringify(value ?? null))
+    .digest('hex');
+}
+
+/** 真实值只比较摘要；失败消息固定为字段路径，不包含实际值。 */
+function expectSameRealValue(actual, expected, label) {
+  assert.equal(digest(actual), digest(expected), label);
+}
+
+function dbCounts() {
+  const count = (table, where = '') =>
+    Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table} ${where}`).n);
+  return {
+    resources: count('resources'),
+    aggregates: count('aggregates'),
+    hiddenAggregates: count('aggregates', 'WHERE hidden = 1'),
+    visibleAggregates: count('aggregates', 'WHERE hidden = 0'),
+    resourceVersions: count('resource_versions'),
+    aggregateVersions: count('aggregate_versions'),
+    settings: count('settings'),
+    subscriptionTokens: count('subscription_access_tokens'),
+    subscriptionStates: count('subscription_states'),
+  };
+}
+
+function expectBaseline(counts, label = '基线') {
+  for (const [key, value] of Object.entries(initial)) {
+    assert.equal(counts[key], value, `${label} ${key}`);
+  }
+}
+
+function tableFingerprint() {
+  const pick = (table) =>
+    instance.query
+      .all(`SELECT * FROM ${table} ORDER BY id`)
+      .map((row) => `${row.id}:${digest(row)}`);
+  return {
+    resources: pick('resources'),
+    aggregates: pick('aggregates'),
+  };
+}
+
+function prefixLeftovers() {
+  return {
+    resources: Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [`${prefix}%`]).n,
+    ),
+    aggregates: Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE slug LIKE ?', [`${prefix}%`])
+        .n,
+    ),
+    subscriptions: Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM subscription_access_tokens WHERE name LIKE ?', [
+        `${prefix}%`,
+      ]).n,
+    ),
+  };
+}
+
+async function publicGet(pathname, options = {}) {
+  return instance.request(pathname, { auth: false, ...options });
+}
+
+function expectPublicOk(result, label) {
+  assert.equal(result.status, 200, label);
+  assert.match(
+    String(result.headers['content-type'] || ''),
+    /^[a-z0-9.+-]+\//i,
+    `${label} content-type`,
+  );
+  assert.equal(result.headers['cache-control'], 'no-cache', `${label} cache-control`);
+  assert.equal(result.headers['access-control-allow-origin'], '*', `${label} CORS`);
+  assert.equal(result.headers['x-content-type-options'], 'nosniff', `${label} nosniff`);
+  assert.ok(result.headers.etag, `${label} etag`);
+  assert.equal(Number(result.headers['content-length']), result.buffer.length, `${label} length`);
+}
+
+function expectNotFound(result, label) {
+  assert.equal(result.status, 404, label);
+  assert.ok(result.text === 'Not Found', `${label} 文案`);
+  assert.equal(result.headers['cache-control'], 'no-store', `${label} cache-control`);
+}
+
+/** 只比较布尔结果：失败消息不得拼接真实 publicPath/slug。 */
+function expectPublicPathMatches(publicPath, slug) {
+  assert.ok(publicPath === `/sub/${slug}.yaml`, '真实隐藏链接 publicPath 与预期不一致');
+}
+
+async function deleteCreatedSubscriptions() {
+  for (const name of [...createdSubscriptions]) {
+    const exists = stub.state.subscriptions.some((item) => item.name === name);
+    if (exists) {
+      await instance.request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+        method: 'DELETE',
+      });
+    }
+    createdSubscriptions.delete(name);
+  }
+}
+
+function pathOf(url) {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}`;
+}
+
+/** 仅在测试内解密真实密钥，用于正确 token 成功路径；值不进入断言消息与日志。 */
+async function withRealCrypto(fn) {
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = tempDataDir;
+  try {
+    const { decryptSecret } = await import('../src/crypto.js');
+    return fn(decryptSecret);
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previous;
+  }
+}
+
+function decryptRealTokens(rows) {
+  return withRealCrypto(
+    (decryptSecret) => new Map(rows.map((row) => [row.name, decryptSecret(row.secret_encrypted)])),
+  );
+}
+
+function decryptRealValue(cipher) {
+  return withRealCrypto((decryptSecret) => decryptSecret(cipher));
+}
+
+function expectTextError(result, status, text, label) {
+  // 只比较状态码与固定文案：响应正文可能是真实订阅内容，不得进入失败消息。
+  assert.equal(result.status, status, label);
+  assert.ok(result.text === text, `${label} 文案`);
+  assert.equal(result.headers['cache-control'], 'no-store', `${label} cache-control`);
+}
+
+async function expectFormatMatrix(base, token) {
+  const headers = { 'x-access-token': token };
+  for (const [id, target] of SUB_FORMATS) {
+    stub.resetRequests();
+    const result = await publicGet(`${base}?target=${encodeURIComponent(id)}`, { headers });
+    assert.equal(result.status, 200, `格式 ${id}`);
+    assert.equal(result.headers['x-subdeck-format'], id, `格式 ${id} 响应头`);
+    const request = stub.requestsFor('/download/collection/').at(-1);
+    assert.ok(request, `格式 ${id} 必须调用本机桩引擎`);
+    assert.equal(
+      new URLSearchParams(request.search).get('target') || '',
+      target,
+      `格式 ${id} 引擎 target`,
+    );
+  }
+  for (const [alias, id, target] of SUB_FORMAT_ALIASES) {
+    stub.resetRequests();
+    const result = await publicGet(`${base}?target=${encodeURIComponent(alias)}`, { headers });
+    assert.equal(result.status, 200, `别名 ${alias}`);
+    assert.equal(result.headers['x-subdeck-format'], id, `别名 ${alias} 归一化`);
+    const request = stub.requestsFor('/download/collection/').at(-1);
+    assert.equal(
+      new URLSearchParams(request.search).get('target') || '',
+      target,
+      `别名 ${alias} 引擎 target`,
+    );
+  }
+  expectTextError(
+    await publicGet(`${base}?target=not-a-format`, { headers }),
+    400,
+    'Unsupported Format',
+    '未知订阅格式',
+  );
+}
+
+test.before(async () => {
+  if (!masterDir) return;
+  stub = await startSubstoreStub();
+  real = await startRealCopyInstance({
+    env: {
+      SUBSTORE_API_URL: stub.origin,
+      SUBDECK_REALTEST_ALLOW_ORIGIN: stub.origin,
+    },
+  });
+  assert.ok(real, '设置环境变量后必须能启动真库副本');
+  instance = real.instance;
+  initial = real.initialCounts;
+  tempDataDir = instance.dataDir;
+  baselineRows = tableFingerprint();
+  Object.assign(initial, {
+    hiddenAggregates: dbCounts().hiddenAggregates,
+    subscriptionTokens: dbCounts().subscriptionTokens,
+    subscriptionStates: dbCounts().subscriptionStates,
+  });
+  // 让管理列表能匹配真实隐藏链接：只把真实订阅名放进本机桩，URL 用合成值。
+  stub.state.subscriptions = instance.query
+    .all('SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name')
+    .map((row, index) => ({
+      name: row.name,
+      source: 'remote',
+      url: `https://upstream.example/${prefix}real-${index}`,
+    }));
+  stub.state.downloadBody = `proxies:\n  - {"name":"node-a","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"synthetic"}\n`;
+});
+
+test.after(async () => {
+  if (!real) return;
+  try {
+    await deleteCreatedSubscriptions();
+    assert.deepEqual(
+      prefixLeftovers(),
+      { resources: 0, aggregates: 0, subscriptions: 0 },
+      '前缀对象零残留',
+    );
+    if (createdLinkPaths.size) {
+      for (const linkPath of createdLinkPaths)
+        expectNotFound(await publicGet(linkPath), '清理后公开链接');
+    }
+    expectBaseline(dbCounts(), '清理后');
+    const rows = tableFingerprint();
+    assert.deepEqual(rows.resources, baselineRows.resources, '真实资源行哈希必须不变');
+    assert.deepEqual(rows.aggregates, baselineRows.aggregates, '真实聚合行哈希必须不变');
+  } finally {
+    const evidence = await real.dispose();
+    assert.equal(evidence.netAttempts, 0, '真库副本不得出现被阻断的网络尝试');
+    assert.equal(fs.existsSync(tempDataDir), false, '临时 DATA_DIR 必须删除');
+    // 只比较一致性布尔值：失败时不打印 DB/key 的 SHA256 或 mtime。
+    assert.ok(
+      JSON.stringify(real.snapshotMaster()) === JSON.stringify(real.masterBefore),
+      'master DB/key SHA256、bytes、mtime 必须不变',
+    );
+    if (stub) await stub.close();
+  }
+});
+
+test('真库基线约束：master 只读、副本隔离、隐藏链接与订阅密钥计数', { skip }, () => {
+  assert.ok(real.masterDir.startsWith('/var/lib/subdeck-realtest/'));
+  assert.equal(real.masterBefore.dbBytes, EXPECTED_DB_BYTES);
+  assert.equal(real.masterBefore.dbSha256, EXPECTED_DB_SHA256);
+  assert.ok(/^[0-9a-f]{64}$/.test(real.masterBefore.keySha256), 'master key 摘要格式');
+  assert.equal(real.masterBefore.keyBytes, 32);
+  assert.equal(initial.resources, 20);
+  assert.equal(initial.aggregates, 8);
+  assert.equal(initial.hiddenAggregates, 2);
+  assert.equal(real.isolation.resources.autoUpdateEnabledAfter, 0, '副本资源自动同步必须全部关闭');
+  assert.equal(real.isolation.notificationChannels.enabledAfter, 0, '副本通知渠道必须全部关闭');
+  assert.equal(dbCounts().subscriptionTokens, 2, '真实订阅密钥行数');
+  assert.equal(dbCounts().subscriptionStates, 1, '真实订阅启停状态行数');
+});
+
+test(
+  '真实资源/聚合公开端点只读矩阵：无 token 200、有 token 匿名/错 token 404',
+  { skip },
+  async (t) => {
+    const aggregates = instance.query.all(
+      'SELECT id, slug, kind, hidden, enabled, access_token, config FROM aggregates ORDER BY id',
+    );
+    let publicAggregates = 0;
+    for (const row of aggregates) {
+      const hasToken = Boolean(row.access_token);
+      const enabled = Number(row.enabled) === 1;
+      let pathname;
+      if (row.kind === 'substore') {
+        pathname = `/sub/${row.slug}.yaml`;
+      } else if (row.kind === 'tvbox') {
+        pathname = `/tvbox/${row.slug}.json`;
+      } else if (row.kind === 'book_source') {
+        pathname = `/booksource/${row.slug}.json`;
+      } else if (row.kind === 'rules') {
+        const config = JSON.parse(row.config || '{}');
+        pathname = `/rules/${config.ruleType || 'proxy'}/${row.slug}.list`;
+      } else {
+        continue;
+      }
+      publicAggregates += 1;
+      const label = `真实聚合公开矩阵（${row.kind}${row.hidden ? ' hidden' : ''}）`;
+      const anonymous = await publicGet(pathname);
+      if (hasToken || !enabled) expectNotFound(anonymous, label);
+      else expectPublicOk(anonymous, label);
+      if (hasToken) {
+        expectNotFound(await publicGet(`${pathname}?token=wrong-real-token`), `${label} 错 token`);
+      }
+      const wrong = await publicGet(`${pathname}?token=wrong-real-token`, { method: 'POST' });
+      assert.equal(wrong.status, 404, `${label} POST 必须 404`);
+    }
+    assert.ok(publicAggregates >= 6, '至少 6 个真实聚合可做公开矩阵');
+
+    const resources = instance.query.all(
+      'SELECT id, slug, kind, rule_type, enabled, access_token FROM resources ORDER BY id',
+    );
+    let publicResources = 0;
+    for (const row of resources) {
+      let pathname;
+      if (row.kind === 'rules') pathname = `/rules/${row.rule_type || 'proxy'}/${row.slug}.list`;
+      else if (row.kind === 'tvbox_json') pathname = `/tvbox/${row.slug}.json`;
+      else if (row.kind === 'legado_book_source') pathname = `/booksource/${row.slug}.json`;
+      else continue;
+      publicResources += 1;
+      const label = `真实资源公开矩阵（${row.kind}）`;
+      const result = await publicGet(pathname);
+      if (Number(row.enabled) === 1 && !row.access_token) expectPublicOk(result, label);
+      else expectNotFound(result, label);
+    }
+    assert.ok(publicResources >= 6, '至少 6 个真实资源可做公开矩阵');
+    t.diagnostic(`真实公开矩阵：聚合 ${publicAggregates} 个、资源 ${publicResources} 个`);
+  },
+);
+
+test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿名/错 token 404', { skip }, async (t) => {
+  const tokenRows = instance.query.all(
+    'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
+  );
+  const hiddenRows = instance.query.all(
+    "SELECT id, slug, name, config, access_token FROM aggregates WHERE kind = 'substore' AND hidden = 1 ORDER BY id",
+  );
+  assert.equal(hiddenRows.length, 2);
+  const byName = new Map();
+  for (const row of hiddenRows) {
+    const config = JSON.parse(row.config || '{}');
+    if (Array.isArray(config.subscriptions) && config.subscriptions.length === 1) {
+      byName.set(config.subscriptions[0], row);
+    }
+  }
+  assert.equal(byName.size, 2, '真实隐藏链接必须能按订阅名归属');
+
+  const list = await instance.request('/api/substore/subscriptions');
+  assert.equal(list.status, 200);
+  assert.ok(Array.isArray(list.body.items));
+  assert.ok(!list.text.includes('secret_encrypted'));
+  for (const row of tokenRows) {
+    const item = list.body.items.find((entry) => entry.name === row.name);
+    assert.ok(item, '真实订阅必须出现在管理列表（名称已脱敏比较）');
+    assert.ok(item.url === undefined, '列表不得回传订阅地址');
+    assert.equal(item.hasAccessToken, true, '真实订阅必须显示已设置访问密钥');
+    assert.ok(item.accessTokenMask);
+    assert.ok(!list.text.includes(row.secret_encrypted), '列表不得回传密钥密文');
+    const link = byName.get(row.name);
+    assert.ok(item.link, '真实隐藏链接必须出现在列表');
+    assert.equal(item.link.hidden, true);
+    expectPublicPathMatches(item.link.publicPath, link.slug);
+    assert.ok(!JSON.stringify(item.link).includes('token='), '隐藏链接不得带明文 token');
+  }
+  assert.ok(stub.requestsFor('/api/subs').length >= 1, '列表必须调用本机桩引擎');
+
+  for (const row of hiddenRows) {
+    const label = '真实隐藏链接公开路径';
+    expectNotFound(await publicGet(`/sub/${row.slug}.yaml`), `${label} 匿名`);
+    expectNotFound(
+      await publicGet(`/sub/${row.slug}.yaml?token=wrong-real-token`),
+      `${label} 错 token`,
+    );
+  }
+  t.diagnostic('真实隐藏链接 2 条：公开匿名/错 token 均 404，管理列表只返回掩码');
+});
+
+test('真实订阅详情/预览：名称只比较摘要、密钥密文不回传', { skip }, async () => {
+  const tokenRows = instance.query.all(
+    'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
+  );
+  const detailRow = tokenRows[0];
+  const detail = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(detailRow.name)}`,
+  );
+  assert.equal(detail.status, 200);
+  expectSameRealValue(
+    detail.body.subscription.name,
+    detailRow.name,
+    '订阅详情名称不一致：/subscription/name',
+  );
+  assert.equal(detail.body.subscription.hasAccessToken, true);
+  assert.ok(!detail.text.includes(detailRow.secret_encrypted));
+  const preview = await instance.request('/api/substore/subscriptions/preview', {
+    method: 'POST',
+    body: { name: detailRow.name, url: `https://upstream.example/${prefix}preview` },
+  });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body, { originalCount: 2, processedCount: 1 });
+});
+
+test(
+  '真实 profile 0 行与状态页鉴权：匿名/错 token 404，正确 token 200 + CSP',
+  { skip },
+  async (t) => {
+    const profileCount = Number(
+      instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE kind = 'profile'").n,
+    );
+    assert.equal(profileCount, 0, '真实 profile 聚合行数');
+    expectNotFound(await publicGet('/profile/real-missing-profile.yaml'), '真实未知 profile 匿名');
+    expectNotFound(
+      await publicGet('/profile/real-missing-profile.yaml?token=wrong'),
+      '真实未知 profile 错 token',
+    );
+
+    const setting = (key) =>
+      instance.query.get('SELECT value FROM settings WHERE key = ?', [key])?.value || '';
+    const enabled = setting('family_status_page_enabled') === '1';
+    const slug = setting('family_status_page_slug');
+    if (!enabled || !slug) {
+      t.diagnostic('真实状态页未启用或无 slug：匿名/错 token 由合成夹具覆盖');
+      return;
+    }
+    expectNotFound(await publicGet(`/status/${slug}`), '真实状态页匿名');
+    expectNotFound(await publicGet(`/status/${slug}?token=wrong`), '真实状态页错 token');
+    expectNotFound(await publicGet('/status/real-missing-status?token=wrong'), '真实未知状态页');
+    const token = await decryptRealValue(setting('family_status_page_token_cipher'));
+    if (!token) {
+      t.diagnostic('真实状态页 token 解密失败：只验证匿名/错 token，正确 token 由合成夹具覆盖');
+      return;
+    }
+    const ok = await publicGet(`/status/${slug}`, {
+      headers: { 'x-access-token': token },
+    });
+    expectPublicOk(ok, '真实状态页正确 token');
+    assert.match(String(ok.headers['content-security-policy']), /default-src 'none'/);
+    assert.equal(ok.headers['referrer-policy'], 'no-referrer');
+    assert.equal(ok.headers['x-robots-tag'], 'noindex, nofollow');
+    assert.ok(ok.text.startsWith('<!doctype html>'));
+    assert.ok(!ok.text.includes(token), '状态页不得回显访问密钥');
+    t.diagnostic('真实状态页：匿名/错 token 404、正确 token 200、CSP/noindex 生效');
+  },
+);
+
+test(
+  '真实隐藏链接正确 token 与 14 种格式：stub 200、格式头与 target 精确转发',
+  { skip },
+  async (t) => {
+    const hiddenRows = instance.query.all(
+      "SELECT id, slug, config FROM aggregates WHERE kind = 'substore' AND hidden = 1 ORDER BY id",
+    );
+    const tokenRows = instance.query.all(
+      'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
+    );
+    const tokens = await decryptRealTokens(tokenRows);
+    let checked = 0;
+    for (const row of hiddenRows) {
+      const config = JSON.parse(row.config || '{}');
+      const name = Array.isArray(config.subscriptions) ? config.subscriptions[0] : '';
+      const token = tokens.get(name);
+      if (!token) continue;
+      const base = `/sub/${row.slug}`;
+      stub.resetRequests();
+      const yaml = await publicGet(`${base}.yaml`, { headers: { 'x-access-token': token } });
+      expectPublicOk(yaml, '真实隐藏链接正确 token');
+      assert.equal(yaml.headers['x-subdeck-format'], 'mihomo');
+      assert.equal(yaml.headers['x-subdeck-mode'], 'passthrough');
+      const first = stub.requestsFor('/download/collection/').at(-1);
+      assert.equal(new URLSearchParams(first.search).get('target'), 'ClashMeta');
+      assert.ok(
+        first.pathname.endsWith(`/download/collection/__subdeck_agg_${row.id}`),
+        '公开链接必须使用隐藏聚合对应的 collection',
+      );
+      await expectFormatMatrix(base, token);
+      checked += 1;
+    }
+    assert.ok(checked >= 1, '至少一条真实隐藏链接可用正确 token 验证成功路径');
+    t.diagnostic(`真实隐藏链接成功路径：${checked} 条 × 14 种格式 + 别名`);
+  },
+);
+
+async function createAndLink(name, baseline) {
+  const create = await instance.request('/api/substore/subscriptions', {
+    method: 'POST',
+    body: { name, url: `https://upstream.example/${prefix}sub`, accessToken: TOKEN },
+  });
+  assert.equal(create.status, 201, '创建临时订阅失败');
+  createdSubscriptions.add(name);
+  assert.equal(create.body.subscription.hasAccessToken, true);
+  assert.ok(!create.text.includes(TOKEN));
+  assert.equal(dbCounts().subscriptionTokens, baseline.subscriptionTokens + 1);
+
+  const duplicate = await instance.request('/api/substore/subscriptions', {
+    method: 'POST',
+    body: { name, url: `https://upstream.example/${prefix}dup` },
+  });
+  assert.equal(duplicate.status, 409);
+
+  const link = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(name)}/link`,
+    { method: 'POST', body: {} },
+  );
+  assert.equal(link.status, 200, '创建临时订阅公开链接失败');
+  assert.equal(link.body.hasAccessToken, true);
+  assert.ok(/^\/sub\/[^/]+\.yaml$/.test(new URL(link.body.url).pathname), '链接路径格式不符');
+  const linkPath = pathOf(link.body.url);
+  createdLinkPaths.add(linkPath);
+  assert.equal(dbCounts().hiddenAggregates, baseline.hiddenAggregates + 1);
+  assert.equal(dbCounts().aggregates, baseline.aggregates + 1);
+
+  const ok = await publicGet(linkPath);
+  expectPublicOk(ok, '临时订阅公开链接');
+  assert.equal(ok.headers['x-subdeck-format'], 'mihomo');
+  assert.equal(ok.headers['x-subdeck-mode'], 'passthrough');
+  const anonymousPath = linkPath.split('?')[0];
+  expectNotFound(await publicGet(anonymousPath), '临时订阅匿名');
+  expectNotFound(
+    await publicGet(`${anonymousPath}?token=wrong-token-0123456789`),
+    '临时订阅错 token',
+  );
+  return { linkPath, subPath: anonymousPath.replace(/\.yaml$/, '') };
+}
+
+async function toggleSubscription(name, linkPath) {
+  const disabled = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`,
+    { method: 'PATCH', body: { enabled: false } },
+  );
+  assert.equal(disabled.status, 200);
+  const disabledPublic = await publicGet(linkPath);
+  assert.equal(disabledPublic.status, 503, '临时订阅停用后公开链接');
+  assert.ok(disabledPublic.text === 'All Subscriptions Disabled', '临时订阅停用文案');
+  const enabled = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`,
+    { method: 'PATCH', body: { enabled: true } },
+  );
+  assert.equal(enabled.status, 200);
+  expectPublicOk(await publicGet(linkPath), '临时订阅重新启用');
+}
+
+async function renameAndDelete(name, renamed, linkPath, baseline) {
+  const rename = await instance.request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: { name: renamed },
+  });
+  assert.equal(rename.status, 200, '订阅改名失败');
+  createdSubscriptions.delete(name);
+  createdSubscriptions.add(renamed);
+  assert.ok(rename.body.subscription.name === renamed, '订阅改名后名称不一致');
+  assert.equal(rename.body.subscription.hasAccessToken, true);
+  assert.equal(dbCounts().hiddenAggregates, baseline.hiddenAggregates + 1);
+  expectPublicOk(await publicGet(linkPath), '临时订阅改名后公开链接');
+
+  const remove = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(renamed)}`,
+    { method: 'DELETE' },
+  );
+  assert.equal(remove.status, 200);
+  createdSubscriptions.delete(renamed);
+  assert.equal(dbCounts().hiddenAggregates, baseline.hiddenAggregates);
+  expectNotFound(await publicGet(linkPath), '临时订阅删除后公开链接');
+}
+
+function expectAuditTrail() {
+  const audits = instance.query.all(
+    'SELECT action, target_name, detail FROM audit_logs WHERE target_name LIKE ? ORDER BY id',
+    [`${prefix}%`],
+  );
+  const actions = new Set(audits.map((row) => row.action));
+  for (const action of [
+    'subscription.create',
+    'subscription.link',
+    'subscription.update',
+    'subscription.delete',
+  ]) {
+    assert.ok(actions.has(action), `缺审计动作 ${action}`);
+  }
+  for (const row of audits) assert.ok(!String(row.detail).includes(TOKEN), '审计不得含明文密钥');
+}
+
+test('临时前缀订阅全链路：创建/链接/公开访问/停用/改名/删除后基线恢复', { skip }, async () => {
+  const baseline = dbCounts();
+  expectBaseline(baseline, '链路前');
+  const name = `${prefix}sub`;
+  const renamed = `${prefix}sub-renamed`;
+  const { linkPath, subPath } = await createAndLink(name, baseline);
+  await expectFormatMatrix(subPath, TOKEN);
+  await toggleSubscription(name, linkPath);
+  await renameAndDelete(name, renamed, linkPath, baseline);
+  expectAuditTrail();
+  expectBaseline(dbCounts(), '链路后');
+});
+
+test('真实列只比较摘要（哨兵）', () => {
+  const sentinel = `${prefix}sentinel-do-not-print`;
+  assert.throws(
+    () => expectSameRealValue(`${sentinel}-a`, `${sentinel}-b`, '真实字段不一致：/field'),
+    (err) => {
+      assert.equal(String(err.message).includes(sentinel), false, '失败消息不得包含真实值');
+      return true;
+    },
+  );
+});
+
+test('失败断言只给固定文案与字段路径（哨兵）', () => {
+  const sentinel = `${prefix}sentinel-response-body`;
+  const runs = [
+    () =>
+      expectTextError({ status: 200, text: sentinel, headers: {} }, 404, 'Not Found', '状态不符'),
+    () => expectNotFound({ status: 404, text: sentinel, headers: {} }, '未知 slug'),
+    () => expectPublicPathMatches(`/sub/${sentinel}.yaml`, `${sentinel}-expected`),
+  ];
+  for (const run of runs) {
+    assert.throws(run, (err) => {
+      assert.equal(String(err.message).includes(sentinel), false, '失败消息不得包含真实值');
+      return true;
+    });
+  }
+});

@@ -1,0 +1,221 @@
+// Sub-Store 内部 API 的本机桩引擎（仅测试使用，监听 127.0.0.1 随机端口）。
+// 覆盖 Sub-Deck adapter 用到的接口；不访问外网、不读取真实数据。
+import http from 'node:http';
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function sendText(res, status, body, contentType = 'text/plain; charset=utf-8') {
+  res.writeHead(status, { 'content-type': contentType, 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString('utf8');
+  return text ? JSON.parse(text) : {};
+}
+
+function matchBehavior(behavior, pathname) {
+  if (!behavior) return null;
+  if (behavior.pathPrefix && !pathname.startsWith(behavior.pathPrefix)) return null;
+  return behavior;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function applyBehavior(behavior, res) {
+  if (!behavior) return false;
+  if (behavior.kind === 'delay') {
+    await delay(behavior.delayMs);
+    return false;
+  }
+  if (behavior.kind === 'http-error') {
+    sendJson(res, behavior.status || 500, {
+      status: 'failed',
+      error: { message: behavior.message || 'stub upstream error', details: behavior.details },
+    });
+    return true;
+  }
+  if (behavior.kind === 'raw') {
+    sendText(res, behavior.status || 200, behavior.body ?? '', behavior.contentType);
+    return true;
+  }
+  if (behavior.kind === 'envelope-error') {
+    sendJson(res, 200, {
+      status: 'failed',
+      error: { message: behavior.message || 'stub 读取失败' },
+    });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 启动桩引擎。
+ * - state.subscriptions / state.collections：可变内存数据；
+ * - state.behavior：可选 { kind, pathPrefix, ... }，按 URL 前缀注入失败/延迟；
+ * - state.requests：按顺序记录 { method, pathname, search, body }；
+ * - state.downloadBody：可选自定义下载内容（默认按 target 生成可断言文本）。
+ */
+async function handleSubscriptions(req, res, pathname, body, state) {
+  const method = req.method;
+  if (method === 'GET' && pathname === '/api/subs') {
+    sendJson(res, 200, { status: 'success', data: state.subscriptions });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/subs') {
+    state.subscriptions.push(body);
+    sendJson(res, 200, { status: 'success', data: body });
+    return true;
+  }
+  if ((method === 'PATCH' || method === 'DELETE') && pathname.startsWith('/api/sub/')) {
+    const name = pathname.slice('/api/sub/'.length);
+    const item = state.subscriptions.find((entry) => entry.name === name);
+    if (method === 'PATCH') {
+      if (!item) {
+        sendJson(res, 404, { status: 'failed', error: { message: 'not found' } });
+        return true;
+      }
+      Object.assign(item, body);
+      sendJson(res, 200, { status: 'success', data: item });
+      return true;
+    }
+    const before = state.subscriptions.length;
+    state.subscriptions = state.subscriptions.filter((entry) => entry.name !== name);
+    if (state.subscriptions.length === before) {
+      sendJson(res, 404, { status: 'failed', error: { message: 'not found' } });
+      return true;
+    }
+    sendJson(res, 200, { status: 'success', data: {} });
+    return true;
+  }
+  return false;
+}
+
+function handleCollections(req, res, pathname, body, state) {
+  const method = req.method;
+  if (method === 'GET' && pathname === '/api/collections') {
+    sendJson(res, 200, { status: 'success', data: state.collections });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/collections') {
+    if (!state.collections.some((entry) => entry.name === body.name)) {
+      state.collections.push(body);
+    }
+    sendJson(res, 200, { status: 'success', data: body });
+    return true;
+  }
+  if ((method === 'PATCH' || method === 'DELETE') && pathname.startsWith('/api/collection/')) {
+    const name = pathname.slice('/api/collection/'.length);
+    const item = state.collections.find((entry) => entry.name === name);
+    if (method === 'PATCH') {
+      if (!item) {
+        sendJson(res, 404, { status: 'failed', error: { message: 'not found' } });
+        return true;
+      }
+      Object.assign(item, body);
+      sendJson(res, 200, { status: 'success', data: item });
+      return true;
+    }
+    state.collections = state.collections.filter((entry) => entry.name !== name);
+    sendJson(res, 200, { status: 'success', data: {} });
+    return true;
+  }
+  return false;
+}
+
+function handlePreview(req, res, pathname) {
+  if (req.method !== 'POST' || pathname !== '/api/preview/sub') return false;
+  sendJson(res, 200, {
+    status: 'success',
+    data: { original: [{ name: 'a' }, { name: 'b' }], processed: [{ name: 'a' }] },
+  });
+  return true;
+}
+
+function handleDownload(req, res, pathname, url, state) {
+  if (req.method !== 'GET' || !pathname.startsWith('/download/collection/')) return false;
+  const target = url.searchParams.get('target') || '';
+  sendText(
+    res,
+    200,
+    state.downloadBody || `proxies: []\n# target=${target}\n`,
+    'text/yaml; charset=utf-8',
+  );
+  return true;
+}
+
+function createStubRequestHandler(state) {
+  return async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const pathname = decodeURIComponent(url.pathname);
+      let body = null;
+      if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') {
+        body = await readBody(req);
+      }
+      state.requests.push({ method: req.method, pathname, search: url.search, body });
+      const behavior = matchBehavior(state.behavior, pathname);
+      if (await applyBehavior(behavior, res)) return;
+      if (await handleSubscriptions(req, res, pathname, body, state)) return;
+      if (handleCollections(req, res, pathname, body, state)) return;
+      if (handlePreview(req, res, pathname)) return;
+      if (handleDownload(req, res, pathname, url, state)) return;
+      sendJson(res, 404, { status: 'failed', error: { message: `unhandled ${pathname}` } });
+    } catch (err) {
+      sendJson(res, 500, { status: 'failed', error: { message: err.message } });
+    }
+  };
+}
+
+/**
+ * 启动桩引擎。
+ * - state.subscriptions / state.collections：可变内存数据；
+ * - state.behavior：可选 { kind, pathPrefix, ... }，按 URL 前缀注入失败/延迟；
+ * - state.requests：按顺序记录 { method, pathname, search, body }；
+ * - state.downloadBody：可选自定义下载内容（默认按 target 生成可断言文本）。
+ */
+export async function startSubstoreStub({ subscriptions = [], collections = [] } = {}) {
+  const state = {
+    subscriptions: subscriptions.map((item) => ({ ...item })),
+    collections: collections.map((item) => ({ ...item })),
+    requests: [],
+    behavior: null,
+    downloadBody: '',
+  };
+  const server = http.createServer(createStubRequestHandler(state));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let closed = false;
+  return {
+    origin,
+    state,
+    requestsFor(prefix) {
+      return state.requests.filter((entry) => entry.pathname.startsWith(prefix));
+    },
+    resetRequests() {
+      state.requests = [];
+    },
+    setBehavior(behavior) {
+      state.behavior = behavior;
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}

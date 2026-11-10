@@ -96,6 +96,11 @@ function makeReadOnlyQuery(dbPath) {
   };
 }
 
+/** 请求失败消息只含 method 与错误类型：真实 slug/token 可能出现在 pathname 中。 */
+export function requestFailureMessage(method, cause) {
+  return `请求 ${method} 失败（${cause?.name || 'Error'}）`;
+}
+
 function makeRequester(baseUrl, state) {
   return async function request(
     pathname,
@@ -114,7 +119,7 @@ function makeRequester(baseUrl, state) {
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
-      throw new Error(`请求 ${method} ${pathname} 失败（${err?.name || 'Error'}）`, { cause: err });
+      throw new Error(requestFailureMessage(method, err), { cause: err });
     }
     const buffer = Buffer.from(await response.arrayBuffer());
     const text = buffer.toString('utf8');
@@ -163,8 +168,26 @@ function collectLogs(child) {
   return () => logs.join('').slice(-4000);
 }
 
+const INSTANCE_ENV_ALLOWLIST = new Set([
+  'SUBSTORE_API_URL',
+  'SUBDECK_SYNTHETIC_ALLOW_ORIGIN',
+  'SUBDECK_REALTEST_ALLOW_ORIGIN',
+  'SUBDECK_REALTEST_STUB_LOG',
+]);
+
+/** 只允许测试明确需要的网络桩参数，拒绝覆盖数据目录/端口/密钥等进程关键 env。 */
+function pickInstanceEnv(env) {
+  const picked = {};
+  for (const [key, value] of Object.entries(env || {})) {
+    if (!INSTANCE_ENV_ALLOWLIST.has(key)) throw new Error(`测试 env 不允许设置 ${key}`);
+    if (typeof value !== 'string' || !value) throw new Error(`测试 env ${key} 必须是非空字符串`);
+    picked[key] = value;
+  }
+  return picked;
+}
+
 /** 组装子进程 env：fetch 桩 / 真库 preload / 网络计数三者互斥或受限。 */
-function buildInstanceEnv({ dataDir, port, password, preload, preloadFile, netLogPath }) {
+function buildInstanceEnv({ dataDir, port, password, preload, preloadFile, netLogPath, env }) {
   const childEnv = buildChildEnv({ dataDir, port, password });
   if (preload && preloadFile) throw new Error('preload 与 preloadFile 不能同时设置');
   if (preload) {
@@ -182,7 +205,16 @@ function buildInstanceEnv({ dataDir, port, password, preload, preloadFile, netLo
     }
     childEnv.SUBDECK_REALTEST_NET_LOG = netLogPath;
   }
-  return childEnv;
+  return { ...childEnv, ...pickInstanceEnv(env) };
+}
+
+function makeDisposer(child, cleanup, dataDir) {
+  let disposed = false;
+  return async function dispose() {
+    if (disposed) return;
+    disposed = true;
+    await shutdownChild(child, cleanup, dataDir);
+  };
 }
 
 /**
@@ -194,6 +226,7 @@ function buildInstanceEnv({ dataDir, port, password, preload, preloadFile, netLo
  * - silent：true 时丢弃子进程 stdio，失败信息不拼接日志（真库副本必须开启）
  * - dataDir：可选已备好的临时数据目录（真库副本），缺省 mkdtemp
  * - cleanup：dispose 时是否删除 dataDir（默认删除；只允许删临时目录）
+ * - env：仅允许 SUBSTORE_API_URL / SUBDECK_* 桩参数的子进程环境覆盖
  * - 返回 request/login/query/dispose；dispose 必须放在 finally。
  */
 export async function startSyntheticInstance({
@@ -205,6 +238,7 @@ export async function startSyntheticInstance({
   dataDir: providedDataDir = '',
   password: providedPassword = '',
   cleanup = true,
+  env = {},
 } = {}) {
   const dataDir = providedDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-run-'));
   fs.chmodSync(dataDir, 0o700);
@@ -220,6 +254,7 @@ export async function startSyntheticInstance({
     preload,
     preloadFile,
     netLogPath,
+    env,
   });
   const child = spawn(process.execPath, ['server.js'], {
     cwd,
@@ -228,12 +263,7 @@ export async function startSyntheticInstance({
   });
   const getLog = silent ? () => '' : collectLogs(child);
   const state = { cookie: '' };
-  let disposed = false;
-  async function dispose() {
-    if (disposed) return;
-    disposed = true;
-    await shutdownChild(child, cleanup, dataDir);
-  }
+  const dispose = makeDisposer(child, cleanup, dataDir);
 
   try {
     await waitForReady(baseUrl, child, getLog, { silent });

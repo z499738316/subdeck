@@ -18,8 +18,18 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_COMMIT = '83690f4';
 const DOMAIN_MODULES = {
-  resourcesHandlers: 'src/modules/resources/handlers.js',
-  aggregatesHandlers: 'src/modules/aggregates/handlers.js',
+  resourcesHandlers: {
+    file: 'src/modules/resources/handlers.js',
+    factory: 'createResourcesHandlers',
+  },
+  aggregatesHandlers: {
+    file: 'src/modules/aggregates/handlers.js',
+    factory: 'createAggregatesHandlers',
+  },
+  subscriptionsHandlers: {
+    file: 'src/modules/subscriptions/handlers.js',
+    factory: 'createSubscriptionsHandlers',
+  },
 };
 
 const DOMAIN_ROUTES = [
@@ -190,6 +200,63 @@ const DOMAIN_ROUTES = [
     'aggregatesHandlers',
     'handleDeleteAggregate',
   ],
+  [97, 'GET', '/api/substore/overview', 'subscriptionsHandlers', 'handleSubStoreOverview'],
+  [
+    98,
+    'GET',
+    '/api/substore/subscriptions',
+    'subscriptionsHandlers',
+    'handleListSubStoreSubscriptions',
+  ],
+  [
+    99,
+    'POST',
+    '/api/substore/subscriptions',
+    'subscriptionsHandlers',
+    'handleCreateSubStoreSubscription',
+  ],
+  [
+    100,
+    'POST',
+    '/api/substore/subscriptions/preview',
+    'subscriptionsHandlers',
+    'handlePreviewSubStoreSubscription',
+  ],
+  [
+    101,
+    'POST',
+    're:^\\/api\\/substore\\/subscriptions\\/(.+)\\/link$',
+    'subscriptionsHandlers',
+    'handleCopySubStoreSubscriptionLink',
+  ],
+  [
+    102,
+    'PATCH',
+    're:^\\/api\\/substore\\/subscriptions\\/(.+)\\/enabled$',
+    'subscriptionsHandlers',
+    'handleSetSubStoreSubscriptionEnabled',
+  ],
+  [
+    103,
+    'GET',
+    're:^\\/api\\/substore\\/subscriptions\\/(.+)$',
+    'subscriptionsHandlers',
+    'handleGetSubStoreSubscription',
+  ],
+  [
+    104,
+    'PUT',
+    're:^\\/api\\/substore\\/subscriptions\\/(.+)$',
+    'subscriptionsHandlers',
+    'handleUpdateSubStoreSubscription',
+  ],
+  [
+    105,
+    'DELETE',
+    're:^\\/api\\/substore\\/subscriptions\\/(.+)$',
+    'subscriptionsHandlers',
+    'handleDeleteSubStoreSubscription',
+  ],
   [
     126,
     'PUT',
@@ -290,7 +357,7 @@ test('152 条注册表与基线逐条一致：method/path/auth/绝对索引', ()
   }
 });
 
-test('115 条域外路由 handler 引用不变，37 条域内路由来自对应工厂', () => {
+test('106 条域外路由 handler 引用不变，46 条域内路由来自对应工厂', () => {
   const domain = new Map(
     DOMAIN_ROUTES.map(([index, , , prefix, handler]) => [index, { prefix, handler }]),
   );
@@ -300,7 +367,7 @@ test('115 条域外路由 handler 引用不变，37 条域内路由来自对应�
     external += 1;
     assert.equal(routes[index].handler, baselineRoutes[index].handler, `#${index} 域外 handler`);
   }
-  assert.equal(external, 115);
+  assert.equal(external, 106);
   for (const [index, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
     const actual = routes[index];
     assert.equal(actual.method, method, `#${index} method`);
@@ -310,30 +377,34 @@ test('115 条域外路由 handler 引用不变，37 条域内路由来自对应�
   }
 });
 
-test('两个域工厂各构造一次，模块导出全部 37 个 handler', async () => {
-  assert.equal((currentSource.match(/createResourcesHandlers\(handlerDeps\)/g) || []).length, 1);
-  assert.equal((currentSource.match(/createAggregatesHandlers\(handlerDeps\)/g) || []).length, 1);
-  assert.equal(
-    (currentSource.match(/const resourcesHandlers = createResourcesHandlers/g) || []).length,
-    1,
-  );
-  assert.equal(
-    (currentSource.match(/const aggregatesHandlers = createAggregatesHandlers/g) || []).length,
-    1,
-  );
-  for (const [prefix, modulePath] of Object.entries(DOMAIN_MODULES)) {
-    const handlers = await import(path.join(root, modulePath));
-    const factory =
-      prefix === 'resourcesHandlers' ? 'createResourcesHandlers' : 'createAggregatesHandlers';
-    assert.equal(typeof handlers[factory], 'function', `${modulePath} 缺少 ${factory}`);
-    const built = handlers[factory]({
+test('三个域工厂各构造一次，模块导出全部 46 个 handler', async () => {
+  for (const [prefix, spec] of Object.entries(DOMAIN_MODULES)) {
+    assert.equal(
+      (currentSource.match(new RegExp(`${spec.factory}\\(handlerDeps\\)`, 'g')) || []).length,
+      1,
+      `${spec.factory} 必须只构造一次`,
+    );
+    assert.equal(
+      (currentSource.match(new RegExp(`const ${prefix} = ${spec.factory}`, 'g')) || []).length,
+      1,
+      `${prefix} 必须只赋值一次`,
+    );
+  }
+  for (const [prefix, spec] of Object.entries(DOMAIN_MODULES)) {
+    const handlers = await import(path.join(root, spec.file));
+    assert.equal(typeof handlers[spec.factory], 'function', `${spec.file} 缺少 ${spec.factory}`);
+    const built = handlers[spec.factory]({
       sendJson() {},
+      sendText() {},
       sendError() {},
       readJson: async () => ({}),
       audit() {},
       publicBaseFor: () => '',
       mcpPublicInfo: () => ({}),
       decodeName: (value) => value,
+      trackAccess() {},
+      setAccessContext() {},
+      logError() {},
       assertResourceSlugAvailable() {},
       assertAggregateSlugAvailable() {},
       budgetPayload: () => null,
@@ -430,11 +501,13 @@ test('server.js 删除旧 handler 且净减少超过 600 行；共享 helper 单
   assertSingleImplementations();
 });
 
-test('模块边界：无 server.js 反向 import、资源/聚合互不 import、无 SQL/fetch/console', () => {
+test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL/fetch/console', () => {
   const resourcesFiles = listJsFiles(path.join(root, 'src/modules/resources'));
   const aggregateFiles = listJsFiles(path.join(root, 'src/modules/aggregates'));
+  const subscriptionFiles = listJsFiles(path.join(root, 'src/modules/subscriptions'));
   assert.ok(resourcesFiles.length >= 5);
   assert.ok(aggregateFiles.length >= 4);
+  assert.ok(subscriptionFiles.length >= 7);
   for (const file of resourcesFiles) {
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
@@ -451,6 +524,22 @@ test('模块边界：无 server.js 反向 import、资源/聚合互不 import、
     assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
     assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
   }
+  for (const file of subscriptionFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /from\s+['"][^'"]*server\.js['"]/, `${file} 反向 import server.js`);
+    assert.doesNotMatch(source, /modules\/(?:resources|aggregates)/, `${file} 跨域 import`);
+    assert.doesNotMatch(source, /(?:node:sqlite|DatabaseSync|\.prepare\()/, `${file} 直接 SQL`);
+    assert.doesNotMatch(source, /(?:^|[^\w.])fetch\(/m, `${file} 直接 fetch`);
+    assert.doesNotMatch(source, /\bconsole\./, `${file} 直接 console`);
+  }
+  // Sub-Store adapter 属于共享基础设施，不得迁入订阅模块或在此重写。
+  assert.ok(fs.existsSync(path.join(root, 'src/substore.js')));
+  assert.equal(
+    listJsFiles(path.join(root, 'src/modules/subscriptions')).filter((file) =>
+      /adapter|substore/i.test(path.basename(file)),
+    ).length,
+    0,
+  );
 });
 
 test('未触碰公开前端、依赖、质量基线与部署文件', () => {

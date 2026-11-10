@@ -475,8 +475,12 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
     assert.ok(!/\btrackAccess\s*\(/.test(source), `${spec.file} 不得新增 trackAccess`);
   }
 
-  const decodeNameDefinitions = serverSource.match(/function\s+decodeName\s*\(/g) || [];
-  assert.equal(decodeNameDefinitions.length, 1, 'server.js 必须保留 decodeName 的唯一实现');
+  // P3 起 decodeName 是共享 helper：server.js 不再定义，src/ 只允许一份实现。
+  assert.equal(
+    (serverSource.match(/function\s+decodeName\s*\(/g) || []).length,
+    0,
+    'server.js 不再定义 decodeName',
+  );
   const handlerDepsKeys = parseObjectKeys(serverSource, 'handlerDeps');
   assert.ok(handlerDepsKeys.includes('decodeName'), 'handlerDeps 必须注入 decodeName');
   assert.equal(
@@ -485,10 +489,19 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
     'handlerDeps 不得重复注入 decodeName',
   );
 
-  const copiedDecodeName = listScriptFiles(path.join(root, 'src'))
-    .filter((file) => /function\s+decodeName\s*\(/.test(fs.readFileSync(file, 'utf8')))
-    .map((file) => path.relative(root, file));
-  assert.deepEqual(copiedDecodeName, [], 'src/ 不得复制 decodeName 实现');
+  const decodeNameFiles = listScriptFiles(path.join(root, 'src')).filter((file) =>
+    /function\s+decodeName\s*\(/.test(fs.readFileSync(file, 'utf8')),
+  );
+  assert.deepEqual(
+    decodeNameFiles.map((file) => path.relative(root, file)),
+    ['src/http/route-params.js'],
+    'src/ 只允许 src/http/route-params.js 定义 decodeName',
+  );
+  assert.match(
+    serverSource,
+    /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\/src\/http\/route-params\.js['"]/,
+    'server.js 必须从共享 helper 导入 decodeName',
+  );
 
   for (const spec of Object.values(MODULES)) {
     const factoryCalls = serverSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [];
