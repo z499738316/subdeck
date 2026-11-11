@@ -23,8 +23,9 @@ describe('关于面板', () => {
   it('展示版本、简介与 Nikki/TVBox/AI 标签，不出现敏感路径', async () => {
     renderWithProviders(<AboutSection />);
 
-    expect(await screen.findByText('v1.32.1')).toBeInTheDocument();
-    expect(screen.getByText(/自托管配置工作台/)).toBeInTheDocument();
+    expect(await screen.findByText('Sub-Deck v1.32.1')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '订阅控制台' })).toBeInTheDocument();
+    expect(screen.getByText(/自托管配置管理/)).toBeInTheDocument();
     expect(screen.getByText('Nikki')).toBeInTheDocument();
     expect(screen.getByText('TVBox')).toBeInTheDocument();
     expect(screen.getByText('AI')).toBeInTheDocument();

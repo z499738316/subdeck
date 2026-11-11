@@ -18,7 +18,7 @@ export function ShellSidebar({
         to="/"
         end
         className="flex h-[var(--layout-appbar)] shrink-0 items-center gap-2.5 border-b border-border px-3 xl:px-4"
-        aria-label="Sub-Deck 首页"
+        aria-label="订阅控制台首页"
       >
         <span
           aria-hidden
@@ -29,10 +29,8 @@ export function ShellSidebar({
           <span className="h-2.5 w-full bg-accent" />
         </span>
         <span className="min-w-0 max-xl:hidden">
-          <span className="block font-mono text-label font-semibold tracking-label text-text">
-            SUB-DECK
-          </span>
-          <span className="block font-mono text-[9px] tracking-label text-muted">SIGNAL DECK</span>
+          <span className="block text-sm font-semibold text-text">订阅控制台</span>
+          <span className="block font-mono text-[10px] tracking-label text-muted">Sub-Deck</span>
         </span>
       </NavLink>
 

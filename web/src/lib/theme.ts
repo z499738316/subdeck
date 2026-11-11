@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-export type ThemeMode = 'auto' | 'light' | 'dark' | 'neon';
-export type ResolvedTheme = 'light' | 'dark' | 'neon';
+export type ThemeMode = 'auto' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_KEY = 'subdeck:theme';
 export const LEGACY_THEME_KEY = 'configdeck:theme';
@@ -9,9 +9,13 @@ export const LEGACY_THEME_KEY = 'configdeck:theme';
 const listeners = new Set<(mode: ThemeMode) => void>();
 let mode: ThemeMode = readStoredMode();
 
-/** `system` 是 R1 内部写法；统一落成 `auto`，避免 localStorage 与 data-theme-mode 不一致。 */
+/**
+ * `system` 是 R1 内部写法；统一落成 `auto`，避免 localStorage 与 data-theme-mode 不一致。
+ * 已删除的 `neon` 直接回落 `dark`（02-ui §2.2），不保留兼容分支。
+ */
 export function normalizeThemeMode(value: string | null): ThemeMode {
-  if (value === 'light' || value === 'dark' || value === 'neon') return value;
+  if (value === 'light' || value === 'dark') return value;
+  if (value === 'neon') return 'dark';
   return 'auto';
 }
 
@@ -24,7 +28,11 @@ function readStoredMode(): ThemeMode {
       localStorage.removeItem(LEGACY_THEME_KEY);
       return migrated;
     }
-    return normalizeThemeMode(localStorage.getItem(THEME_KEY));
+    const stored = localStorage.getItem(THEME_KEY);
+    const normalized = normalizeThemeMode(stored);
+    // 旧 neon / system / 未知值统一回写，保证存储值与 data-theme-mode 一致。
+    if (stored !== null && stored !== normalized) localStorage.setItem(THEME_KEY, normalized);
+    return normalized;
   } catch {
     return 'auto';
   }
@@ -35,7 +43,7 @@ function systemTheme(): ResolvedTheme {
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
-/** 霓虹是显式主题，不参与 auto 的系统解析；auto 只会得到 light/dark。 */
+/** auto 只决定浅色/深色，没有第三个主题。 */
 export function resolveTheme(value: ThemeMode = mode): ResolvedTheme {
   return value === 'auto' ? systemTheme() : value;
 }
@@ -45,9 +53,8 @@ export function getThemeMode(): ThemeMode {
 }
 
 const THEME_COLOR_FALLBACK: Record<ResolvedTheme, string> = {
-  light: '#f2f3ed',
-  dark: '#0a0c0b',
-  neon: '#05060b',
+  light: '#f3f1ee',
+  dark: '#0e1013',
 };
 
 /** 主题色以 tokens.css 的 --color-bg 为准；CSS 尚未加载（如首屏初始化）时才用常量兜底。 */

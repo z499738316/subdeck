@@ -31,7 +31,7 @@ export function AuthGate() {
           <h1 className="mt-1 text-title font-semibold text-text">无法读取会话</h1>
           <p className="mt-2 text-body text-muted">
             {me.error instanceof ApiError && me.error.status === 0
-              ? '无法连接服务，请确认 Sub-Deck 已启动。'
+              ? '无法连接服务，请确认订阅控制台已启动。'
               : '会话检查失败，请稍后重试。'}
           </p>
           <Button className="mt-4" variant="primary" onClick={() => void me.refetch()}>

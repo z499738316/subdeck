@@ -54,6 +54,15 @@ function normalizeProfileHiddenLink(value) {
   );
 }
 
+// 2.1.0 起家庭状态页品牌改为「订阅控制台」并保留 Sub-Deck 技术小字：
+// 只归一化品牌标题与对应 CSS，其它正文仍逐字节比较。
+function normalizeFamilyBrand(value) {
+  return normalizeText(value)
+    .replace(/\.brand \{[^}]*\}/, '.brand { [brand] }')
+    .replace(/\s*\.brand-sub \{[^}]*\}/g, '')
+    .replace(/<div class="brand">[\s\S]*?<\/div>/, '<div class="brand">[brand]</div>');
+}
+
 function compareHeaders(left, right, label) {
   for (const header of COMPARED_HEADERS) {
     assert.equal(right.headers[header], left.headers[header], `${label} 响应头 ${header}`);
@@ -99,9 +108,17 @@ function profilePath(base) {
 }
 
 const REQUEST_MATRIX = [
-  ['status 正确 token', (f) => tokenPath(f, '/status/family')],
-  ['status 匿名', () => '/status/family'],
-  ['status 错 token', (f) => `${tokenPath(f, '/status/family')}x`],
+  [
+    'status 正确 token',
+    (f) => tokenPath(f, '/status/family'),
+    { normalizeBody: normalizeFamilyBrand },
+  ],
+  ['status 匿名', () => '/status/family', { normalizeBody: normalizeFamilyBrand }],
+  [
+    'status 错 token',
+    (f) => `${tokenPath(f, '/status/family')}x`,
+    { normalizeBody: normalizeFamilyBrand },
+  ],
   [
     'profile 正确 token',
     () => profilePath('/profile/profile-agg.yaml'),

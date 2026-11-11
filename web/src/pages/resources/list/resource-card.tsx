@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BarChart3,
@@ -229,16 +230,19 @@ export function ResourceCard({
   resource,
   baseUrl,
   handlers,
+  style,
 }: {
   resource: Resource;
   baseUrl: string;
   handlers: ResourceCardHandlers;
+  style?: CSSProperties;
 }) {
   const isAi = resource.kind === 'ai_model';
   const copy = useResourceCopy(resource, baseUrl);
   return (
     <article
-      className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-panel"
+      className="sd-hover-line flex min-w-0 flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-panel"
+      style={style}
       data-testid={`card-${resource.kind}-${resource.id}`}
       data-kind={resource.kind}
     >

@@ -113,6 +113,16 @@ describe('MCP server page', () => {
     expect(screen.getByText('新建 MCP 服务器')).toBeInTheDocument();
   });
 
+  it('keeps a single primary create action when the external list is empty', async () => {
+    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, items: [builtin], builtin });
+    renderWithProviders(<McpPage />, { route: '/mcp' });
+    expect(await screen.findByText('还没有外部 MCP')).toBeInTheDocument();
+    const headerCreate = screen.getAllByRole('button', { name: '新建 MCP' });
+    expect(headerCreate).toHaveLength(1);
+    expect(headerCreate[0]).toHaveClass('bg-accent-fill');
+    expect(screen.getByRole('button', { name: '新建外部 MCP' })).not.toHaveClass('bg-accent-fill');
+  });
+
   it('shows the retry error state when the list request fails', async () => {
     apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
     renderWithProviders(<McpPage />, { route: '/mcp' });
@@ -120,5 +130,49 @@ describe('MCP server page', () => {
     apiMocks.mcpServers.mockResolvedValue(listPayload);
     await userEvent.setup().click(screen.getByText('重试'));
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+  });
+});
+
+describe('MCP 资源子视图导航', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.mcpServers.mockResolvedValue(listPayload);
+  });
+
+  it('keeps a single page header and the shared resource type nav with MCP active', async () => {
+    renderWithProviders(<McpPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+    expect(screen.getByRole('link', { name: '返回资源' })).toHaveAttribute('href', '/');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'MCP 服务' })).toBeInTheDocument();
+    expect(screen.getAllByRole('group', { name: '资源类型筛选' })).toHaveLength(1);
+    expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('filter-all').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+  });
+
+  it('does not render counts in the MCP page resource type nav', async () => {
+    renderWithProviders(<McpPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+    expect(screen.getByTestId('filter-mcp').closest('button')?.textContent).toBe('MCP');
+    expect(screen.getByTestId('filter-all').closest('button')?.textContent).toBe('全部');
+  });
+
+  it('keeps the back link and resource type nav on the error state', async () => {
+    apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<McpPage />, { route: '/mcp' });
+    expect(await screen.findByText('重试')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '返回资源' })).toHaveAttribute('href', '/');
+    expect(screen.getAllByRole('group', { name: '资源类型筛选' })).toHaveLength(1);
+    expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'MCP 服务' })).toBeInTheDocument();
   });
 });

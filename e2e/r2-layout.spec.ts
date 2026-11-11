@@ -38,7 +38,7 @@ test.afterAll(async () => {
 async function openLogin(
   page: Page,
   viewport: { width: number; height: number },
-  theme: 'dark' | 'light' | 'neon',
+  theme: 'dark' | 'light',
 ) {
   await page.setViewportSize(viewport);
   await page.addInitScript(themeInitScript(theme));
@@ -82,6 +82,38 @@ async function readMetrics(page: Page): Promise<ShellMetrics> {
   });
 }
 
+/*
+ * 登录卡带入场动画（桌面 220ms / 移动端 180ms 的 sd-auth-enter[_mobile]）。动画进行中卡片
+ * 的 translateY 是非整像素值，Chromium 对带 transform 的元素做 getBoundingClientRect() 时
+ * 走浮点矩阵换算，44px 会返回 43.999969（44 − 1/32768，float32 舍入）。等动画结束（卡片
+ * transform 为精确单位矩阵）后再测量，避免把亚像素舍入误判成布局回归。
+ */
+async function waitForLoginEnter(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const card = document.querySelector('main > section');
+      if (!card) return false;
+      const style = getComputedStyle(card);
+      // prefers-reduced-motion 下 .sd-auth-card 的 animation 为 none。
+      if (style.animationName === 'none') return true;
+      return style.transform === 'none' || style.transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    },
+    undefined,
+    { timeout: 5_000 },
+  );
+}
+
+/*
+ * 触控目标仍要求真实的 >= 目标 CSS px；这里只容忍 Chromium 矩阵换算带来的 0.01px 级
+ * 浮点误差，不是放宽产品尺寸标准（真实回归到 43px/40px 仍会失败）。
+ */
+function expectAtLeastCssPx(actual: number | undefined, minimum: number, label: string): void {
+  expect(
+    actual ?? 0,
+    `${label} 至少 ${minimum} CSS px（允许 0.01px 浮点舍入）`,
+  ).toBeGreaterThanOrEqual(minimum - 0.01);
+}
+
 // AC-R2-01 登录单列居中结构
 test('AC-R2-01 1440x900 深色：卡片 392px、信息顺序、无双栏', async ({ page }) => {
   await openLogin(page, { width: 1440, height: 900 }, 'dark');
@@ -91,7 +123,7 @@ test('AC-R2-01 1440x900 深色：卡片 392px、信息顺序、无双栏', async
   expect(box, '登录卡片可见').toBeTruthy();
   expect(Math.abs((box?.width ?? 0) - 392)).toBeLessThanOrEqual(8);
 
-  const heading = page.getByRole('heading', { name: 'Sub-Deck', exact: true });
+  const heading = page.getByRole('heading', { name: '订阅控制台', exact: true });
   const subtitle = page.getByText('登录以管理你的发布配置');
   const username = page.getByLabel('账号');
   const password = page.locator('#login-password');
@@ -107,12 +139,13 @@ test('AC-R2-01 1440x900 深色：卡片 392px、信息顺序、无双栏', async
   for (let index = 1; index < order.length; index += 1) {
     expect(order[index] ?? 0, '信息顺序自上而下').toBeGreaterThan(order[index - 1] ?? 0);
   }
-  await expect(page.getByText('Sub-Deck · 安全登录')).toBeVisible();
-  await expect(page.getByText('© 2026 Sub-Deck')).toBeVisible();
+  await expect(page.getByText('订阅控制台 · 安全登录')).toBeVisible();
+  await expect(page.getByText('© 2026 订阅控制台')).toBeVisible();
 });
 
 test('390x844：无横向滚动、输入 16px、主按钮 >=44', async ({ page }) => {
   await openLogin(page, { width: 390, height: 844 }, 'light');
+  await waitForLoginEnter(page);
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     clientWidth: document.documentElement.clientWidth,
@@ -125,25 +158,30 @@ test('390x844：无横向滚动、输入 16px、主按钮 >=44', async ({ page }
     .evaluate((element) => getComputedStyle(element).fontSize);
   expect(fontSize).toBe('16px');
   const button = await page.getByRole('button', { name: '登录', exact: true }).boundingBox();
-  expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expectAtLeastCssPx(button?.height, 44, '主登录按钮高度');
   const eye = await page.getByRole('button', { name: '显示密码' }).boundingBox();
-  expect(eye?.width ?? 0).toBeGreaterThanOrEqual(44);
-  expect(eye?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expectAtLeastCssPx(eye?.width, 44, '密码显隐按钮宽度');
+  expectAtLeastCssPx(eye?.height, 44, '密码显隐按钮高度');
 });
 
-test('霓虹首帧：data-theme/color-scheme/meta 同步', async ({ page }) => {
-  await openLogin(page, { width: 1440, height: 900 }, 'neon');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'neon');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-mode', 'neon');
-  const scheme = await page
-    .locator('html')
-    .evaluate((element) => getComputedStyle(element).colorScheme);
+test('已存 neon：首帧回落深色、改写存储且不白屏', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.setItem('subdeck:theme', 'neon');
+  });
+  await gotoHash(page, '#/login');
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(html).toHaveAttribute('data-theme-mode', 'dark');
+  expect(await page.evaluate(() => localStorage.getItem('subdeck:theme'))).toBe('dark');
+  const scheme = await html.evaluate((element) => getComputedStyle(element).colorScheme);
   expect(scheme).toContain('dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#05060b');
-  const bg = await page
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0e1013');
+  const background = await page
     .locator('body')
     .evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(bg).toBe('rgb(5, 6, 11)');
+  expect(background).toBe('rgb(14, 16, 19)');
 });
 
 test('密码显隐只作用于当前输入并在失焦后复位', async ({ page }) => {

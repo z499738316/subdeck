@@ -26,6 +26,7 @@ interface CardProps {
   actions: ServerCallbacks;
   checking: boolean;
   updating: boolean;
+  style?: React.CSSProperties;
 }
 
 function ServerCardHealth({ server }: { server: McpServer }) {
@@ -119,10 +120,11 @@ function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   );
 }
 
-export function McpServerCard({ server, actions, checking, updating }: CardProps) {
+export function McpServerCard({ server, actions, checking, updating, style }: CardProps) {
   return (
     <article
-      className="flex cursor-pointer flex-col rounded-md border border-border bg-surface p-3 shadow-panel hover:border-border-strong"
+      className="sd-hover-line sd-pressable flex cursor-pointer flex-col rounded-md border border-border bg-surface p-3 shadow-panel hover:border-border-strong"
+      style={style}
       data-testid={`mcp-server-card-${server.id}`}
       onClick={() => actions.onEdit(server)}
     >

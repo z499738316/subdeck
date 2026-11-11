@@ -64,7 +64,7 @@ test('K-01 首 Tab 进入壳控件且焦点可见，导航可达', async ({ page
   for (let index = 0; index < 10; index += 1) {
     await page.keyboard.press('Tab');
     const focused = await focusedInfo(page);
-    if (focused.label === 'Sub-Deck 首页') {
+    if (focused.label === '订阅控制台首页') {
       reachedNav = true;
       break;
     }
@@ -78,7 +78,7 @@ test('K-02 390 首 Tab 到品牌，底栏 6 项可达', async ({ page }) => {
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await page.keyboard.press('Tab');
-  expect((await focusedInfo(page)).label).toBe('Sub-Deck 首页');
+  expect((await focusedInfo(page)).label).toBe('订阅控制台首页');
   let reachedMobileNav = false;
   for (let index = 0; index < 200; index += 1) {
     await page.keyboard.press('Tab');
@@ -108,7 +108,7 @@ test('K-03 导航 Enter 激活、aria-current 与主区域聚焦', async ({ page
   await expect(current).toHaveCount(1);
   await expect(current).toContainText('聚合');
   expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe('main-content');
-  await expect(page).toHaveTitle(/聚合 · Sub-Deck/);
+  await expect(page).toHaveTitle(/聚合 · 订阅控制台/);
 });
 
 test('K-04 Tabs 方向键 / Home / End', async ({ page }) => {

@@ -293,7 +293,7 @@ function syncDynamicRoutes(): void {
 async function assertRouteBasics(page: Page, route: RouteCase): Promise<void> {
   await expect(page.getByTestId(route.pageTestId)).toBeVisible();
   await expect(page).toHaveURL(new RegExp(route.expectedHash.replace(/[?]/g, '\\?')));
-  await expect(page).toHaveTitle(new RegExp(`${route.titleLabel} · Sub-Deck`));
+  await expect(page).toHaveTitle(new RegExp(`${route.titleLabel} · 订阅控制台`));
   const h1Count = await page.locator('main h1, h1').count();
   expect(h1Count, '每页恰好一个 h1').toBe(1);
   if (route.navKey) {
@@ -333,7 +333,7 @@ test.describe('路由矩阵', () => {
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(page).toHaveURL(/#\/settings/);
     await expect(page.getByTestId('page-settings')).toBeVisible();
-    await expect(page).toHaveTitle(/Sub-Deck/);
+    await expect(page).toHaveTitle(/订阅控制台/);
   });
 
   for (const route of routeCases) {
@@ -371,5 +371,75 @@ test.describe('路由矩阵', () => {
     await gotoHash(page, '#/login');
     await expect(page.getByTestId('page-resources')).toBeVisible();
     await expect(page).toHaveURL(/#\/$/);
+  });
+});
+
+async function assertMcpSubviewBasics(page: Page): Promise<void> {
+  await loginApi(page.request);
+  await gotoHash(page, '#/mcp');
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: '资源类型筛选' })).toHaveCount(1);
+  const mcpChip = page.locator('button:has([data-testid="filter-mcp"])');
+  await expect(mcpChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('button:has([data-testid="filter-all"])')).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  const back = page.getByRole('link', { name: '返回资源' });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await expect(page).toHaveURL(/#\/$/);
+  await page.goBack();
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
+  await expect(page).toHaveURL(/#\/mcp$/);
+  await page.reload();
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
+  await expect(page).toHaveURL(/#\/mcp$/);
+}
+
+test.describe('MCP 资源子视图', () => {
+  test('筛选条高亮、返回资源与前进后退', async ({ page }) => {
+    await assertMcpSubviewBasics(page);
+  });
+
+  test('从资源列表进入、后退恢复原筛选并跳转不带 q', async ({ page }) => {
+    await loginApi(page.request);
+    await gotoHash(page, '#/ai-models');
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    await page.locator('button:has([data-testid="filter-mcp"])').click();
+    await expect(page.getByTestId('page-mcp')).toBeVisible();
+    await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('link', { name: '返回资源' })).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/ai-models$/);
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    await expect(page.locator('button:has([data-testid="filter-ai_model"])')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.goForward();
+    await expect(page.getByTestId('page-mcp')).toBeVisible();
+
+    // MCP 的搜索词不带入其他资源列表。
+    await gotoHash(page, '#/mcp?q=foo');
+    await page.locator('button:has([data-testid="filter-rules"])').click();
+    await expect(page).toHaveURL(/#\/rules$/);
+  });
+
+  test('加载失败仍保留页头与筛选条', async ({ page }) => {
+    await loginApi(page.request);
+    await page.route('**/deck/api/mcp/servers', (route) =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+    );
+    await gotoHash(page, '#/mcp');
+    await expect(page.getByRole('link', { name: '返回资源' })).toBeVisible();
+    await expect(page.getByRole('group', { name: '资源类型筛选' })).toBeVisible();
+    await expect(page.getByText('重试')).toBeVisible();
   });
 });

@@ -1,40 +1,9 @@
 import { useNavigate } from 'react-router-dom';
 import { FilterChip } from '@/components/common/filter-bar';
-import {
-  AI_MODEL_TYPES,
-  AI_MODEL_TYPE_LABELS,
-  RESOURCE_FILTERS,
-  RULE_SUB_FILTERS,
-  type ResourceFilterKey,
-} from './constants';
-import type { AiTypeFilter, FilterKey } from './resource-filters';
-
-export type FilterCounts = Partial<Record<ResourceFilterKey, number | string>>;
-
-function FilterStrip({ filter, counts }: { filter: FilterKey; counts: FilterCounts }) {
-  const navigate = useNavigate();
-  const main = filter.split(':')[0] as ResourceFilterKey;
-  return (
-    <div
-      className="sd-scroll-x -mx-1 overflow-x-auto px-1 py-1"
-      role="group"
-      aria-label="资源类型筛选"
-    >
-      <div className="flex w-max items-center gap-2">
-        {RESOURCE_FILTERS.map((item) => (
-          <FilterChip
-            key={item.key}
-            active={main === item.key}
-            count={counts[item.key] ?? '—'}
-            onClick={() => navigate(item.to)}
-          >
-            <span data-testid={`filter-${item.key}`}>{item.label}</span>
-          </FilterChip>
-        ))}
-      </div>
-    </div>
-  );
-}
+import { ResourceTypeNav } from '@/components/common/resource-type-nav';
+import type { FilterCounts } from '@/lib/resource-type-filters';
+import { AI_MODEL_TYPES, AI_MODEL_TYPE_LABELS, RULE_SUB_FILTERS } from './constants';
+import { mainFilterOf, type AiTypeFilter, type FilterKey } from './resource-filters';
 
 function RuleSubFilters({ filter }: { filter: FilterKey }) {
   const navigate = useNavigate();
@@ -99,10 +68,10 @@ export function ResourcesFilterBar({
   aiCounts: Record<AiTypeFilter, number | string>;
   onAiTypeChange: (value: AiTypeFilter) => void;
 }) {
-  const main = filter.split(':')[0];
+  const main = mainFilterOf(filter);
   return (
     <div className="flex flex-col gap-2">
-      <FilterStrip filter={filter} counts={counts} />
+      <ResourceTypeNav active={main} counts={counts} />
       {main === 'rules' ? <RuleSubFilters filter={filter} /> : null}
       {main === 'ai_model' ? (
         <AiTypeFilters aiType={aiType} counts={aiCounts} onChange={onAiTypeChange} />

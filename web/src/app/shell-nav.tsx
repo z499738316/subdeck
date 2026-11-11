@@ -49,7 +49,7 @@ export function ShellNav({ counts }: { counts: ShellCounts }) {
                 to={item.to}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'relative flex min-h-10 items-center gap-2 rounded-sm border border-transparent px-2.5 text-label text-muted transition-colors hover:bg-surface-hover hover:text-text',
+                  'sd-pressable relative flex min-h-10 items-center gap-2 rounded-sm border border-transparent px-2.5 text-label text-muted transition-colors hover:bg-surface-hover hover:text-text',
                   'max-xl:justify-center max-xl:px-0',
                   active && 'border-accent-border bg-accent-soft text-text',
                 )}

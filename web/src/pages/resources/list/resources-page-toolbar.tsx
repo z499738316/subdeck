@@ -1,9 +1,10 @@
 import { LayoutGrid, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/common/search-input';
+import type { FilterCounts } from '@/lib/resource-type-filters';
 import type { ResourceView } from './constants';
 import { searchPlaceholder, type AiTypeFilter, type FilterKey } from './resource-filters';
-import { ResourcesFilterBar, type FilterCounts } from './resources-filter-bar';
+import { ResourcesFilterBar } from './resources-filter-bar';
 
 function ViewToggle({
   view,

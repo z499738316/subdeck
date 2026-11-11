@@ -50,9 +50,9 @@ export function RouteEffects({ mainRef }: { mainRef: RefObject<HTMLElement | nul
     previousPathname.current = location.pathname;
     previousKey.current = key;
 
-    document.title = `${currentPageLabel(location.pathname)} · Sub-Deck`;
+    document.title = `${currentPageLabel(location.pathname)} · 订阅控制台`;
     setProgressKey(location.key);
-    const timer = window.setTimeout(() => setProgressKey(null), 500);
+    const timer = window.setTimeout(() => setProgressKey(null), 400);
     return () => window.clearTimeout(timer);
   }, [location.pathname, location.search, location.hash, location.key, navigationType, mainRef]);
 

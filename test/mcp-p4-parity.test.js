@@ -42,6 +42,24 @@ function pickHeaders(result) {
 // 基线 worktree 与当前树的版本号必然不同（版本正确性由 mcp-p4-public-api 等套件断言）。
 const VERSION_PLACEHOLDER = '[VERSION]';
 
+// 2.1.0 用户可见品牌改为「订阅控制台（Sub-Deck）」；parity 只比较协议形状，
+// 品牌文案按等价别名归一（含中文排版空格差异），品牌契约由品牌测试断言。
+const BRAND_TEXT = '订阅控制台（Sub-Deck）';
+
+function normalizeBrand(value) {
+  if (typeof value === 'string') {
+    return value
+      .split(BRAND_TEXT)
+      .join('Sub-Deck')
+      .replace(/\s*Sub-Deck\s*/g, ' Sub-Deck ');
+  }
+  if (Array.isArray(value)) return value.map(normalizeBrand);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, normalizeBrand(item)]),
+  );
+}
+
 function normalizeBody(body) {
   if (Array.isArray(body)) return body.map(normalizeBody);
   if (!body || typeof body !== 'object') return body;
@@ -59,7 +77,7 @@ function normalize(result) {
   return {
     status: result.status,
     headers: pickHeaders(result),
-    body: normalizeBody(result.body),
+    body: normalizeBrand(normalizeBody(result.body)),
   };
 }
 
@@ -386,7 +404,10 @@ test('管理端工具注册表与 Profile 响应 0 差异（归一化端口）',
   const currentTools = await current.request('/api/mcp/tools');
   assert.equal(baseTools.status, 200);
   assert.equal(currentTools.status, 200);
-  assert.equal(scrub(currentTools.text, current.baseUrl), scrub(baseTools.text, base.baseUrl));
+  assert.equal(
+    normalizeBrand(scrub(currentTools.text, current.baseUrl)),
+    normalizeBrand(scrub(baseTools.text, base.baseUrl)),
+  );
   const baseProfiles = await base.request('/api/mcp/profiles');
   const currentProfiles = await current.request('/api/mcp/profiles');
   assert.deepEqual(normalize(currentProfiles), normalize(baseProfiles));

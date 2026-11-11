@@ -167,7 +167,7 @@ export function BarkFields({ form, channel, saved, clear, onRequestClear, onCanc
             id="channel-group"
             data-testid="field-channel-group"
             maxLength={64}
-            placeholder="可选，例如 Sub-Deck"
+            placeholder="可选，例如 订阅控制台"
             autoComplete="off"
             {...form.register('group')}
           />

@@ -2,13 +2,8 @@
 @import 'tw-animate-css';
 @import './tokens.css';
 
-/* 主题只由 data-theme 驱动，不跟随系统 media query；霓虹是深色变体，dark: 变体一并纳入。 */
-@custom-variant dark (&:where(
-  [data-theme='dark'],
-  [data-theme='neon'],
-  [data-theme='dark'] *,
-  [data-theme='neon'] *
-));
+/* 主题只由 data-theme 驱动，不跟随系统 media query；主题只有 light/dark 两套。 */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 /* ---------- reset 与排版基线 ---------- */
 
@@ -209,12 +204,26 @@ pre {
   font-family: var(--font-sans);
 }
 
+/*
+ * 01 §3.2.2 / 02-ui §6.6：Toast 只过渡 transform/opacity，enter 200ms、exit 160ms。
+ * Sonner 自带 `height/box-shadow` 过渡（运行时注入 CSS），必须用长写属性显式覆盖，
+ * 只写简写会假设默认值不存在，级联里仍会带回布局属性。高度变化改为即时完成。
+ */
 [data-sonner-toaster] [data-sonner-toast] {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-enter);
+  transition-timing-function: var(--ease-enter);
 }
 
-/* ---------- 路由进度 ---------- */
+[data-sonner-toaster] [data-sonner-toast][data-removed='true'] {
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
+}
+
+/* ---------- 路由进度：只动 transform ---------- */
 
 @keyframes sd-route-progress {
   0% {
@@ -226,15 +235,7 @@ pre {
 }
 
 .sd-route-progress {
-  animation: sd-route-progress 460ms var(--ease-out) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sd-route-progress {
-    animation: none;
-    width: 100%;
-    opacity: 0.5;
-  }
+  animation: sd-route-progress var(--duration-route-progress) var(--ease-out) forwards;
 }
 
 /* ---------- 滚动条 ---------- */
@@ -334,12 +335,8 @@ pre {
   font-size: 10px;
 }
 
-/* ---------- 霓虹主题特效（P8-R2）：登录页与壳复用，类名固定 ---------- */
+/* ---------- 登录页：静态网格 + 静态铜光晕（无循环动画） ---------- */
 
-/*
- * 这些类由页面/壳按需挂载；几何属性放在 components 层，调用方的 utility 可覆盖定位。
- * 循环动画只动 transform/opacity，由 data-theme、断点、reduced-motion、文档隐藏共同降级。
- */
 @layer components {
   .sd-auth-grid {
     position: absolute;
@@ -360,34 +357,18 @@ pre {
     height: min(var(--layout-auth-halo), 100vw);
     translate: -50% -50%;
     pointer-events: none;
-    background: var(--gradient-auth-halo);
+    background: radial-gradient(circle at 50% 36%, rgba(226, 145, 95, 0.1), transparent 62%);
+  }
+
+  :root[data-theme='light'] .sd-auth-halo {
+    background: radial-gradient(circle at 50% 36%, rgba(156, 74, 32, 0.08), transparent 62%);
   }
 
   .sd-auth-card {
     position: relative;
     isolation: isolate;
     box-shadow: var(--shadow-pop);
-  }
-
-  /* 渐变描边画在 padding 内侧的 1px 环；不支持 mask 时保留调用方的 1px 边框。 */
-  @supports ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
-    .sd-auth-card::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      padding: 1px;
-      border-radius: inherit;
-      background: var(--gradient-panel-border);
-      -webkit-mask:
-        linear-gradient(#000 0 0) content-box,
-        linear-gradient(#000 0 0);
-      -webkit-mask-composite: xor;
-      mask:
-        linear-gradient(#000 0 0) content-box,
-        linear-gradient(#000 0 0);
-      mask-composite: exclude;
-      pointer-events: none;
-    }
+    animation: sd-auth-enter 220ms var(--ease-enter) both;
   }
 
   .sd-auth-signal {
@@ -397,114 +378,262 @@ pre {
     left: 0;
     height: 2px;
     pointer-events: none;
-    background: linear-gradient(
-      90deg,
-      transparent,
-      var(--color-accent),
-      var(--color-glow-alt),
-      transparent
-    );
-  }
-
-  .sd-shell-ambient {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    display: none;
-    pointer-events: none;
-    background:
-      radial-gradient(circle at 0% 0%, var(--color-glow-alt), transparent 38%),
-      radial-gradient(circle at 100% 0%, var(--color-glow-soft), transparent 40%),
-      radial-gradient(circle at 100% 100%, var(--color-glow), transparent 45%);
-  }
-
-  .sd-shell-scanlines {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    display: none;
-    pointer-events: none;
-    background-image: repeating-linear-gradient(
-      to bottom,
-      var(--color-scanline) 0 1px,
-      transparent 1px 4px
-    );
+    background: var(--color-accent);
   }
 }
 
-.sd-hover-glow {
+/* ---------- 动效：页面切换（02-ui §6.1） ---------- */
+
+@keyframes sd-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--sd-page-shift, 6px));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sd-page-enter {
+  animation: sd-page-in var(--duration-enter) var(--ease-enter) both;
+}
+
+@media (width < 720px) {
+  .sd-page-enter {
+    --sd-page-shift: 4px;
+
+    animation-duration: var(--duration-base);
+  }
+}
+
+/* ---------- 动效：按压反馈（02-ui §6.2） ---------- */
+
+.sd-pressable {
+  transform-origin: center;
   transition:
-    border-color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 
-.sd-hover-glow:hover,
-.sd-hover-glow:focus-within {
-  border-color: var(--color-accent-border);
-  box-shadow: var(--shadow-glow-sm);
+.sd-pressable:active {
+  transform: scale(0.98);
 }
 
-:root[data-theme='neon'] .sd-auth-card {
-  box-shadow: var(--shadow-pop), var(--shadow-glow-md);
+.sd-pressable:disabled:active {
+  transform: none;
 }
 
-:root[data-theme='neon'] .sd-shell-ambient {
-  display: block;
-}
+/* ---------- 动效：弹窗 / 抽屉（02-ui §6.3） ---------- */
 
-@media (min-width: 721px) {
-  :root[data-theme='neon'] .sd-shell-scanlines {
-    display: block;
-  }
-}
-
-.sd-boot-bar {
-  background: var(--color-accent);
-}
-
-:root[data-theme='neon'] .sd-boot-bar {
-  background: linear-gradient(90deg, transparent, var(--color-accent), var(--color-glow-alt));
-}
-
-@keyframes sd-auth-halo-breathe {
+@keyframes sd-auth-enter {
   from {
-    opacity: 0.8;
-    transform: scale(1);
+    opacity: 0;
+    transform: translateY(8px);
   }
 
   to {
     opacity: 1;
-    transform: scale(1.04);
+    transform: none;
   }
 }
 
-@keyframes sd-neon-drift {
+@media (width < 720px) {
+  .sd-auth-card {
+    animation-duration: 180ms;
+    animation-name: sd-auth-enter-mobile;
+  }
+}
+
+@keyframes sd-auth-enter-mobile {
   from {
-    opacity: 0.75;
-    transform: translate3d(-1.5%, -1%, 0) scale(1.02);
+    opacity: 0;
+    transform: translateY(4px);
   }
 
   to {
     opacity: 1;
-    transform: translate3d(1.5%, 1%, 0) scale(1.06);
+    transform: none;
   }
 }
 
-/* 登录光晕呼吸：仅霓虹且 ≥1024；≤899 保持静态。 */
-@media (min-width: 1024px) {
-  :root[data-theme='neon'] .sd-auth-halo {
-    animation: sd-auth-halo-breathe var(--duration-ambient) var(--ease-in-out) infinite alternate;
+@keyframes sd-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
   }
 }
 
-/* 壳环境漂移：仅霓虹且 ≥1025；≤1024 保持静态。 */
-@media (min-width: 1025px) {
-  :root[data-theme='neon'] .sd-shell-ambient {
-    animation: sd-neon-drift var(--duration-ambient-slow) var(--ease-in-out) infinite alternate;
+@keyframes sd-fade-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
   }
 }
 
-/* ---------- reduced motion ---------- */
+@keyframes sd-dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes sd-dialog-out {
+  from {
+    opacity: 1;
+    scale: 1;
+  }
+
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+/* 移动端是全屏弹窗：只做透明度，不位移/缩放，避免超出视口。 */
+@keyframes sd-dialog-in-mobile {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sd-dialog-out-mobile {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+.sd-dialog-overlay[data-state='open'] {
+  animation: sd-fade-in var(--duration-exit) var(--ease-out);
+}
+
+.sd-dialog-overlay[data-state='closed'] {
+  animation: sd-fade-out var(--duration-exit) var(--ease-exit);
+}
+
+@media (width >= 720px) {
+  .sd-dialog-content[data-state='open'] {
+    animation: sd-dialog-in var(--duration-enter) var(--ease-enter);
+  }
+
+  .sd-dialog-content[data-state='closed'] {
+    animation: sd-dialog-out var(--duration-exit) var(--ease-exit);
+  }
+}
+
+@media (width < 720px) {
+  .sd-dialog-content[data-state='open'] {
+    animation: sd-dialog-in-mobile 180ms var(--ease-enter);
+  }
+
+  .sd-dialog-content[data-state='closed'] {
+    animation: sd-dialog-out-mobile var(--duration-exit) var(--ease-exit);
+  }
+}
+
+/* ---------- 动效：列表 / 卡片入场（02-ui §6.4） ---------- */
+
+@keyframes sd-list-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sd-list-enter > * {
+  --sd-list-index: min(var(--sd-i, 0), 5);
+
+  /* 02-ui §6.4：每条 180ms，延迟 index*24ms，最多 6 条（总 300ms）。 */
+  animation: sd-list-in 180ms var(--ease-enter) both;
+  animation-delay: calc(var(--sd-list-index) * var(--duration-stagger));
+}
+
+@media (width < 720px) {
+  .sd-list-enter > * {
+    animation-duration: 140ms;
+    animation-delay: calc(min(var(--sd-i, 0), 4) * 16ms);
+  }
+}
+
+/* ---------- 动效：hover / 顶部铜线（02-ui §6.5） ---------- */
+
+.sd-hover-line {
+  position: relative;
+}
+
+@media (hover: hover) {
+  .sd-hover-line::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 1px;
+    pointer-events: none;
+    background: var(--color-accent);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform var(--duration-base) var(--ease-out);
+  }
+
+  .sd-hover-line:hover::after,
+  .sd-hover-line:focus-within::after {
+    transform: scaleX(1);
+  }
+}
+
+/* ---------- 动效：骨架屏（02-ui §6.9） ---------- */
+
+@keyframes sd-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.sd-skeleton {
+  animation: sd-skeleton-pulse 1.4s var(--ease-in-out) infinite;
+}
+
+/* 移动端与平板静态：390 不允许无限循环。 */
+@media (width < 1024px) {
+  .sd-skeleton {
+    animation: none;
+  }
+}
+
+/* ---------- reduced motion：非必要动效即时 ---------- */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -516,21 +645,35 @@ pre {
     scroll-behavior: auto !important;
   }
 
-  /* 循环特效直接停掉，静态渐变/光晕保留。 */
-  .sd-auth-halo,
-  .sd-shell-ambient {
+  .sd-page-enter,
+  .sd-auth-card,
+  .sd-list-enter > *,
+  .sd-route-progress,
+  .sd-dialog-content[data-state='open'],
+  .sd-dialog-content[data-state='closed'],
+  .sd-dialog-overlay[data-state='open'],
+  .sd-dialog-overlay[data-state='closed'] {
     animation: none;
   }
 
-  .sd-hover-glow {
+  .sd-pressable,
+  .sd-pressable:active {
+    transform: none;
     transition: none;
+  }
+
+  .sd-hover-line::after {
+    display: none;
+  }
+
+  .sd-skeleton {
+    animation: none;
   }
 }
 
 /* ---------- 页面隐藏：暂停循环动画，切回自动恢复 ---------- */
 
-:root[data-document-hidden] .sd-auth-halo,
-:root[data-document-hidden] .sd-shell-ambient,
+:root[data-document-hidden] .sd-skeleton,
 :root[data-document-hidden] .sd-route-progress,
 :root[data-document-hidden] #boot .boot-line::after {
   animation-play-state: paused;

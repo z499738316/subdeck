@@ -1,9 +1,8 @@
-import { Plus } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import { PageHeader } from '@/components/common/page-header';
 import { SearchInput } from '@/components/common/search-input';
 import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
 import type { McpServer, McpServerListResponse } from '@/lib/api-types';
@@ -61,14 +60,15 @@ function ServerGrid(props: ServerGridProps) {
         </div>
       ) : null}
       {props.visible.length ? (
-        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-          {props.visible.map((server) => (
+        <div className="sd-list-enter grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+          {props.visible.map((server, index) => (
             <McpServerCard
               key={server.id}
               server={server}
               actions={props.actions}
               checking={props.checking(server)}
               updating={props.updating(server)}
+              style={{ '--sd-i': index } as CSSProperties}
             />
           ))}
         </div>
@@ -86,8 +86,8 @@ function ServerGrid(props: ServerGridProps) {
                 清除搜索
               </Button>
             ) : (
-              <Button variant="primary" onClick={props.onCreate}>
-                新建 MCP
+              <Button variant="secondary" onClick={props.onCreate}>
+                新建外部 MCP
               </Button>
             )
           }
@@ -119,18 +119,6 @@ export function ServerListSection(props: ServerListSectionProps) {
     (props.data?.publicUrlAvailable === false ? '对外地址未配置，公开链接使用相对路径' : '');
   return (
     <>
-      <PageHeader
-        index="01"
-        eyebrow="MCP 服务"
-        title="MCP 服务"
-        description="维护 MCP 服务器、直连地址与访问 Token；内置 subdeck 端点固定置顶且只读。"
-        actions={
-          <Button variant="primary" onClick={props.onCreate}>
-            <Plus aria-hidden className="size-3.5" />
-            新建 MCP
-          </Button>
-        }
-      />
       {warning ? (
         <p className="mb-3 rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-body text-warn">
           {warning}

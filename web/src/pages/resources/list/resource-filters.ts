@@ -1,5 +1,6 @@
 import type { Resource, RuleType } from '@/lib/api-types';
-import { AI_MODEL_TYPES, type AiModelType, type ResourceFilterKey } from './constants';
+import type { ResourceFilterKey } from '@/lib/resource-type-filters';
+import { AI_MODEL_TYPES, type AiModelType } from './constants';
 
 export type FilterKey =
   | 'all'

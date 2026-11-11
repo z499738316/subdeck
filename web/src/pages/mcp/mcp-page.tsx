@@ -1,5 +1,9 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/common/page-header';
+import { ResourceTypeNav } from '@/components/common/resource-type-nav';
 import type { McpEndpointRef } from '@/components/mcp/types';
 import type { McpServer } from '@/lib/api-types';
 import { api } from '@/lib/api';
@@ -34,6 +38,29 @@ function runDelete(
 ): void {
   if (target) mutation.mutate(target);
   clear();
+}
+
+function McpPageHeader({ onCreate }: { onCreate: () => void }) {
+  return (
+    <>
+      <PageHeader
+        index="01"
+        eyebrow="资源 / MCP"
+        title="MCP 服务"
+        description="维护 MCP 服务器、直连地址与访问 Token；内置 subdeck 端点固定置顶且只读。"
+        back={{ to: '/', label: '返回资源' }}
+        actions={
+          <Button variant="primary" onClick={onCreate}>
+            <Plus aria-hidden className="size-3.5" />
+            新建 MCP
+          </Button>
+        }
+      />
+      <div className="mb-3">
+        <ResourceTypeNav active="mcp" />
+      </div>
+    </>
+  );
 }
 
 export default function McpPage() {
@@ -73,10 +100,9 @@ export default function McpPage() {
     onTokens: (server) => openEndpoint('tokens', server),
     onExport: (server) => openEndpoint('export', server),
   };
-  const checking = (server: McpServer) => pendingFor(checkMutation, server);
-  const updating = (server: McpServer) => pendingFor(updateMutation, server);
   return (
     <div data-testid="page-mcp">
+      <McpPageHeader onCreate={() => openEditor(null)} />
       <ServerListSection
         query={query}
         onQueryChange={setQuery}
@@ -87,8 +113,8 @@ export default function McpPage() {
         visible={visible}
         total={items.length}
         actions={actions}
-        checking={checking}
-        updating={updating}
+        checking={(server) => pendingFor(checkMutation, server)}
+        updating={(server) => pendingFor(updateMutation, server)}
         onCreate={() => openEditor(null)}
         onRetry={() => void serversQuery.refetch()}
       />

@@ -11,7 +11,7 @@ export function ErrorBoundaryPage() {
           <AlertTriangle aria-hidden className="size-4" />
           Runtime / Error
         </div>
-        <h1 className="text-title font-semibold text-text">工作台遇到问题</h1>
+        <h1 className="text-title font-semibold text-text">订阅控制台遇到问题</h1>
         <p className="mt-2 text-body text-muted">
           页面渲染失败，已停止当前视图以避免继续出错。可以刷新重试，或返回资源列表。
         </p>

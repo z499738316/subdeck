@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border font-semibold transition-colors duration-[var(--duration-fast)] disabled:pointer-events-none',
+  'sd-pressable inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border font-semibold transition-colors duration-[var(--duration-fast)] disabled:pointer-events-none',
   {
     variants: {
       variant: {

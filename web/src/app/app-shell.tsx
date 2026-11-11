@@ -64,7 +64,7 @@ export function AppShell() {
               isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
             )}
           >
-            <div className="flex-1">
+            <div key={location.pathname} className="sd-page-enter flex-1">
               <Outlet />
             </div>
             <ShellFooter

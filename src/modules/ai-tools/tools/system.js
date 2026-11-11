@@ -24,7 +24,7 @@ export const APP_HELP_SECTIONS = [
   },
   {
     topic: '订阅',
-    body: 'Sub-Store 负责代理订阅。Sub-Deck 的「订阅」页面管理订阅启停、处理链和单订阅公开链接；订阅聚合可以引用这些订阅。AI 助手只能看到订阅摘要（名称、host、标签、处理链数量），不会读取订阅 URL、token 或节点内容。',
+    body: 'Sub-Store 负责代理订阅。订阅控制台（Sub-Deck）的「订阅」页面管理订阅启停、处理链和单订阅公开链接；订阅聚合可以引用这些订阅。AI 助手只能看到订阅摘要（名称、host、标签、处理链数量），不会读取订阅 URL、token 或节点内容。',
   },
   {
     topic: '日志',

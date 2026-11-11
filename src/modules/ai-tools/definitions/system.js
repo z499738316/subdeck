@@ -34,7 +34,7 @@ export const SYSTEM_DEFINITIONS = [
     function: {
       name: 'get_app_help',
       description:
-        '返回 Sub-Deck 的功能地图：资源类型、TVBox 聚合、规则聚合、AI 网关、Sub-Store 订阅、公开链接和 AI 助手的能力边界。用户询问“怎么用/支持什么/某个功能在哪”时使用，避免凭空回答。',
+        '返回订阅控制台（Sub-Deck）的功能地图：资源类型、TVBox 聚合、规则聚合、AI 网关、Sub-Store 订阅、公开链接和 AI 助手的能力边界。用户询问“怎么用/支持什么/某个功能在哪”时使用，避免凭空回答。',
       parameters: {
         type: 'object',
         properties: {

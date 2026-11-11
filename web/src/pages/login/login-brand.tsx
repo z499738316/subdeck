@@ -22,7 +22,7 @@ export function AuthFooter({
 }) {
   return (
     <footer className="relative z-10 flex min-h-[var(--layout-footer)] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-[11px] leading-4 text-dim">
-      <span>© 2026 Sub-Deck</span>
+      <span>© 2026 订阅控制台</span>
       {icpNumber ? (
         <>
           <span aria-hidden className="text-border-strong">
@@ -66,8 +66,8 @@ export function AuthUnavailable({ onRetry }: { onRetry: () => void }) {
     <div className="relative flex min-h-dvh flex-col items-center justify-center gap-4 bg-bg px-4">
       <div aria-hidden className="sd-auth-grid pointer-events-none absolute inset-0 opacity-70" />
       <div className="sd-auth-card relative w-full max-w-[420px] overflow-hidden rounded-md border border-danger/40 bg-surface-raised p-5 shadow-pop">
-        <h1 className="text-title font-semibold text-text">无法连接工作台</h1>
-        <p className="mt-2 text-body text-muted">会话检查失败，请确认服务已启动后重试。</p>
+        <h1 className="text-title font-semibold text-text">无法连接订阅控制台</h1>
+        <p className="mt-2 text-body text-muted">请确认订阅控制台已启动，然后重试。</p>
         <button
           type="button"
           className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-sm border border-accent bg-accent px-3 text-label font-medium text-on-accent hover:bg-accent-strong"

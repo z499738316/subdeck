@@ -24,6 +24,7 @@ const {
   resetNotificationTimingForTest,
   setChannelEnabled,
   setNotificationTimingForTest,
+  TEST_NOTIFICATION_PAYLOAD,
   testDraftChannel,
   testSavedChannel,
   updateChannel,
@@ -209,7 +210,7 @@ test('三种渠道请求构造：固定端点、正文格式与 Webhook 兼容',
   assert.equal(feishu.parsedBody.msg_type, 'text');
   assert.equal(
     feishu.parsedBody.content.text,
-    'Sub-Deck\n订阅需关注：订阅 A\n流量已用 80%。'
+    '订阅控制台（Sub-Deck）\n订阅需关注：订阅 A\n流量已用 80%。'
   );
   assert.equal(feishu.headers['user-agent'], 'Sub-Deck-Notify/1.22.0');
   assert.equal(feishu.headers.authorization, undefined);
@@ -487,7 +488,7 @@ test('旧类型未选新类型或未填凭据时拒绝保存', () => {
 
 /* ---------------------------- 飞书发送 ---------------------------- */
 
-test('飞书成功判定：code=0 与 StatusCode=0，POST JSON 且正文含 Sub-Deck', async () => {
+test('飞书成功判定：code=0 与 StatusCode=0，POST JSON 且正文含订阅控制台（Sub-Deck）', async () => {
   const channel = { type: 'feishu', allowPrivate: false, config: { url: FEISHU_URL } };
 
   captureFetch(async () => jsonResponse(200, { code: 0, msg: 'success' }));
@@ -498,7 +499,7 @@ test('飞书成功判定：code=0 与 StatusCode=0，POST JSON 且正文含 Sub-
   assert.equal(fetchCalls[0].options.method, 'POST');
   const sent = JSON.parse(fetchCalls[0].options.body);
   assert.equal(sent.msg_type, 'text');
-  assert.ok(sent.content.text.startsWith('Sub-Deck\n'));
+  assert.ok(sent.content.text.startsWith('订阅控制台（Sub-Deck）\n'));
 
   resetFetch();
   captureFetch(async () => jsonResponse(200, { StatusCode: 0, StatusMessage: 'success' }));
@@ -526,7 +527,7 @@ test('飞书成功判定：code=0 与 StatusCode=0，POST JSON 且正文含 Sub-
 });
 
 test('飞书固定错误码：中文提示且只尝试 1 次', async () => {
-  const channel = makeFeishu({ name: '飞书错误码' });
+  makeFeishu({ name: '飞书错误码' });
   setNotificationTimingForTest({ retryDelaysMs: [0, 0] });
   const cases = [
     [9499, '飞书请求体格式错误，请检查配置。'],
@@ -769,6 +770,11 @@ test('响应流异常也记录失败，不向调用方抛错', async () => {
 });
 
 test('测试通知绕过启停与事件订阅，单次尝试并记录发送结果', async () => {
+  assert.equal(TEST_NOTIFICATION_PAYLOAD.title, '订阅控制台（Sub-Deck）· 测试通知');
+  assert.equal(
+    TEST_NOTIFICATION_PAYLOAD.message,
+    '这是一条来自订阅控制台（Sub-Deck）的测试通知。测试只尝试 1 次，最长 10 秒。'
+  );
   const channel = makeWebhook({
     name: '停用渠道',
     events: ['subscription_threshold'],

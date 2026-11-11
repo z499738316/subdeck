@@ -35,7 +35,7 @@ export const DropdownMenuItem = React.forwardRef<
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        'flex cursor-default select-none items-center gap-2 rounded-xs px-2 py-2 text-body outline-none data-[disabled]:pointer-events-none data-[disabled]:text-dim',
+        'sd-pressable flex cursor-default select-none items-center gap-2 rounded-xs px-2 py-2 text-body outline-none data-[disabled]:pointer-events-none data-[disabled]:text-dim',
         destructive
           ? 'text-danger data-[highlighted]:bg-danger-soft'
           : 'text-text-soft data-[highlighted]:bg-surface-hover data-[highlighted]:text-text',
@@ -54,7 +54,7 @@ export const DropdownMenuCheckboxItem = React.forwardRef<
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        'relative flex cursor-default select-none items-center gap-2 rounded-xs py-2 pl-7 pr-2 text-body text-text-soft outline-none data-[highlighted]:bg-surface-hover data-[highlighted]:text-text',
+        'sd-pressable relative flex cursor-default select-none items-center gap-2 rounded-xs py-2 pl-7 pr-2 text-body text-text-soft outline-none data-[highlighted]:bg-surface-hover data-[highlighted]:text-text',
         className,
       )}
       {...props}
@@ -77,7 +77,7 @@ export const DropdownMenuRadioItem = React.forwardRef<
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
-        'relative flex cursor-default select-none items-center gap-2 rounded-xs py-2 pl-7 pr-2 text-body text-text-soft outline-none data-[highlighted]:bg-surface-hover data-[highlighted]:text-text',
+        'sd-pressable relative flex cursor-default select-none items-center gap-2 rounded-xs py-2 pl-7 pr-2 text-body text-text-soft outline-none data-[highlighted]:bg-surface-hover data-[highlighted]:text-text',
         className,
       )}
       {...props}

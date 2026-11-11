@@ -101,7 +101,7 @@ test.after(async () => {
 test('/health：GET/HEAD 200，非 GET/HEAD 405 且带 Allow', async () => {
   const get = await request('/health', { auth: false });
   assert.equal(get.response.status, 200);
-  assert.deepEqual(get.json, { status: 'ok', version: '2.0.0' });
+  assert.deepEqual(get.json, { status: 'ok', version: '2.1.0' });
   assert.equal(get.response.headers.get('content-type'), 'application/json; charset=utf-8');
   assert.equal(get.response.headers.get('cache-control'), 'no-store');
   assert.equal(get.response.headers.get('x-content-type-options'), 'nosniff');
@@ -134,7 +134,7 @@ test('未登录访问管理 API 统一 401，未知 API 404', async () => {
 test('/deck 静态资源可访问且带 CSP，未命中路径回 404', async () => {
   const page = await request('/deck', { auth: false });
   assert.equal(page.response.status, 200);
-  assert.match(page.text, /Sub-Deck/);
+  assert.match(page.text, /订阅控制台/);
   assert.match(page.text, /<div id="root"><\/div>/);
   const csp = page.response.headers.get('content-security-policy') || '';
   assert.match(csp, /frame-ancestors 'none'/);
@@ -158,7 +158,7 @@ test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () 
   const before = await request('/api/auth/me', { auth: false });
   assert.equal(before.response.status, 200);
   assert.equal(before.json.authenticated, false);
-  assert.equal(before.json.version, '2.0.0');
+  assert.equal(before.json.version, '2.1.0');
 
   const login = await request('/api/auth/login', {
     method: 'POST',

@@ -1,4 +1,4 @@
-export function BootSplash({ label = '正在检查会话' }: { label?: string }) {
+export function BootSplash({ label = '正在启动订阅控制台' }: { label?: string }) {
   return (
     <div
       className="sd-grid-bg flex min-h-dvh flex-col items-center justify-center bg-bg px-6"
@@ -15,14 +15,12 @@ export function BootSplash({ label = '正在检查会话' }: { label?: string })
           <span className="h-3 w-full bg-accent" />
         </span>
         <div>
-          <div className="font-mono text-label font-semibold tracking-label text-text">
-            SUB-DECK
-          </div>
-          <div className="font-mono text-[9px] tracking-label text-muted">SIGNAL DECK</div>
+          <div className="text-label font-semibold text-text">订阅控制台</div>
+          <div className="font-mono text-[9px] tracking-label text-muted">Sub-Deck</div>
         </div>
       </div>
       <div className="mt-5 h-px w-40 overflow-hidden bg-border">
-        <div className="sd-boot-bar h-px w-1/2 animate-pulse" />
+        <div className="sd-skeleton h-px w-1/2" />
       </div>
       <p className="mt-3 text-meta text-muted">{label}</p>
     </div>

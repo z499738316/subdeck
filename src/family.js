@@ -69,14 +69,6 @@ function startOfDaysAgo(days) {
   return new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
 }
 
-function normalizeInterval(value, fallback = FAMILY_INTERVAL_DEFAULT) {
-  if (value === undefined || value === null || value === '') return fallback;
-  const num = Number(value);
-  if (!Number.isFinite(num) || !Number.isInteger(num)) return fallback;
-  if (num < FAMILY_INTERVAL_MIN || num > FAMILY_INTERVAL_MAX) return fallback;
-  return num;
-}
-
 function hostOf(url) {
   try {
     return new URL(String(url)).host || '';
@@ -940,7 +932,7 @@ export function renderFamilyStatusPageHtml() {
   main { max-width:960px; margin:0 auto; padding:32px 20px 48px; }
   header { margin-bottom:24px; }
   h1 { font-size:22px; margin:0 0 6px; }
-  .brand { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
+  .brand { font-size:12px; letter-spacing:.08em; color:var(--muted); margin-bottom:8px; } .brand-sub { margin-left:8px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace; font-size:10px; letter-spacing:.08em; color:var(--muted); }
   .summary { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; color:var(--muted); font-size:14px; }
   .overall { font-weight:600; color:var(--text); }
   section.group { margin-top:24px; }
@@ -965,7 +957,7 @@ export function renderFamilyStatusPageHtml() {
 <body>
 <main>
   <header>
-    <div class="brand">Sub-Deck</div>
+    <div class="brand">订阅控制台<span class="brand-sub">Sub-Deck</span></div>
     <h1>家庭服务状态</h1>
     <div class="summary">
       <span class="overall">整体：${overallLabel}</span>

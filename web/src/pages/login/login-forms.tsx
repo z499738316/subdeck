@@ -70,7 +70,8 @@ function AuthHeading({ isSetup }: { isSetup: boolean }) {
   return (
     <div className="flex flex-col items-center text-center">
       <AuthMark />
-      <h1 className="mt-4 text-2xl font-semibold leading-7 text-text">Sub-Deck</h1>
+      <div className="mt-4 font-mono text-[10px] tracking-label text-muted">Sub-Deck</div>
+      <h1 className="mt-1 text-2xl font-semibold leading-7 text-text">订阅控制台</h1>
       <p className="mt-1 text-[13px] leading-5 text-muted">
         {isSetup ? '首次部署，请创建管理员账号' : '登录以管理你的发布配置'}
       </p>
@@ -116,7 +117,7 @@ function SecurityLine() {
         <rect x="4" y="10" width="16" height="11" rx="2" />
         <path d="M8 10V7a4 4 0 1 1 8 0v3" />
       </svg>
-      Sub-Deck · 安全登录
+      订阅控制台 · 安全登录
     </p>
   );
 }

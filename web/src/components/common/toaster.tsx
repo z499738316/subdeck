@@ -3,7 +3,7 @@ import { useTheme } from '@/lib/theme';
 
 export function Toaster() {
   const { resolved } = useTheme();
-  // Sonner 只接受 light/dark/system；霓虹是深色变体，按 dark 传入。
+  // Sonner 只接受 light/dark/system；本项目 resolved 只有 light/dark。
   const sonnerTheme = resolved === 'light' ? 'light' : 'dark';
   return (
     <SonnerToaster

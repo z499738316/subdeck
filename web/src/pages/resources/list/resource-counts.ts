@@ -1,7 +1,6 @@
 import type { Resource } from '@/lib/api-types';
-import { RESOURCE_FILTERS } from './constants';
+import { RESOURCE_FILTERS, type FilterCounts } from '@/lib/resource-type-filters';
 import { countResources } from './resource-filters';
-import type { FilterCounts } from './resources-filter-bar';
 
 export interface FilterCountInput {
   resources: readonly Resource[];

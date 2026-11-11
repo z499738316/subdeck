@@ -86,7 +86,7 @@ export function TableBody<T extends RowData>({
           <tr key={`skeleton-${rowIndex}`} className="border-b border-border last:border-b-0">
             {Array.from({ length: columnCount }).map((__, cellIndex) => (
               <td key={cellIndex} className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
-                <div className="h-3 animate-pulse rounded-xs bg-surface-active" />
+                <div className="sd-skeleton h-3 rounded-xs bg-surface-active" />
               </td>
             ))}
           </tr>
@@ -194,9 +194,9 @@ function MobileSkeletons() {
     <>
       {Array.from({ length: 3 }).map((_, index) => (
         <div key={index} className="flex flex-col gap-2 p-3">
-          <div className="h-4 w-1/2 animate-pulse rounded-xs bg-surface-active" />
-          <div className="h-3 w-full animate-pulse rounded-xs bg-surface-active" />
-          <div className="h-3 w-2/3 animate-pulse rounded-xs bg-surface-active" />
+          <div className="sd-skeleton h-4 w-1/2 rounded-xs bg-surface-active" />
+          <div className="sd-skeleton h-3 w-full rounded-xs bg-surface-active" />
+          <div className="sd-skeleton h-3 w-2/3 rounded-xs bg-surface-active" />
         </div>
       ))}
     </>

@@ -9,8 +9,8 @@ import test from 'node:test';
  * 生成目录 .claude/pipeline/visual 是 gitignored 的本地产物：
  * - 未生成时跳过，不阻塞普通单元测试；
  * - 存在时必须满足 commit/HEAD 元数据、sha256、掩码选择器与无敏感值格式；
- * - 霓虹专项只在实际存在 neon 条目时校验数量为 42。
- * 截图数量（194）由 e2e 运行后的命令行校验记录在 03/04，不在单元测试里硬绑。
+ * - 主题只允许 dark / light（2.1.0 起删除霓虹主题）。
+ * 截图数量由 e2e 运行后生成的 manifest 与 PNG 数量现算，不在单元测试里硬绑。
  */
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -50,7 +50,7 @@ test('视觉 manifest：元数据、sha256、掩码与无 token 结构', (t) => 
     assert.ok(fs.existsSync(full), `截图文件存在：${entry.file}`);
     const digest = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
     assert.equal(entry.sha256, digest, `sha256 必须匹配：${entry.file}`);
-    assert.ok(['dark', 'light', 'neon'].includes(entry.theme), `未知主题：${entry.theme}`);
+    assert.ok(['dark', 'light'].includes(entry.theme), `未知主题：${entry.theme}`);
     assert.ok(Array.isArray(entry.masks) && entry.masks.length > 0, '每条记录必须包含掩码');
   }
 
@@ -61,15 +61,5 @@ test('视觉 manifest：元数据、sha256、掩码与无 token 结构', (t) => 
     /token=[A-Za-z0-9_-]{8,}/u,
   ]) {
     assert.doesNotMatch(serialized, pattern, 'manifest 不得包含 token/受保护 URL');
-  }
-
-  const neonEntries = manifest.entries.filter((entry) => entry.theme === 'neon');
-  if (neonEntries.length > 0) {
-    assert.equal(neonEntries.length, 42, '霓虹专项矩阵必须是 42 张');
-    assert.deepEqual(
-      [...new Set(neonEntries.map((entry) => entry.group))].sort(),
-      Array.from({ length: 14 }, (_, index) => `N${String(index + 1).padStart(2, '0')}`),
-      '霓虹专项必须覆盖 N01–N14',
-    );
   }
 });

@@ -120,7 +120,7 @@ export default function LogsPage() {
         index="05"
         eyebrow="统计与日志"
         title="统计与日志"
-        description="公开入口流量、AI 消耗、访问与操作记录，统一在一个信号台里查看。"
+        description="公开入口流量、AI 消耗、访问与操作记录，统一在订阅控制台里查看。"
         actions={
           <LogsHeaderActions
             fetching={fetching}

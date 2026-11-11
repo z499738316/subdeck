@@ -19,7 +19,7 @@ export function MobileNav() {
             to={item.to}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] leading-none text-muted',
+              'sd-pressable relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] leading-none text-muted',
               active && 'font-semibold text-accent',
             )}
           >

@@ -517,7 +517,7 @@ export async function expectNoFixtureResidue(
   expect(serverText, `MCP 列表不应残留 ${prefix}`).not.toContain(prefix);
 }
 
-export function themeInitScript(theme: 'dark' | 'light' | 'neon'): string {
+export function themeInitScript(theme: 'dark' | 'light'): string {
   return `
     try {
       localStorage.setItem('subdeck:theme', '${theme}');
@@ -536,7 +536,7 @@ export const DEFAULT_MASK_SELECTORS = ['[data-private]', 'input[type="password"]
 
 export interface ShotMeta {
   group: string;
-  theme: 'dark' | 'light' | 'neon';
+  theme: 'dark' | 'light';
   viewport: { width: number; height: number };
   route: string;
   fixture: string;

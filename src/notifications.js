@@ -1258,7 +1258,7 @@ export function buildChannelRequest(channel, payload) {
 
   if (channel.type === 'feishu') {
     url = String(config.url || '');
-    const lines = ['Sub-Deck'];
+    const lines = ['订阅控制台（Sub-Deck）'];
     if (title) lines.push(title);
     if (message) lines.push(message);
     body = { msg_type: 'text', content: { text: lines.join('\n') } };
@@ -1605,8 +1605,8 @@ export async function deliverOnce({ channel, payload }) {
 export const TEST_NOTIFICATION_PAYLOAD = {
   eventType: 'test',
   objectName: '',
-  title: 'Sub-Deck 测试通知',
-  message: '这是一条来自 Sub-Deck 的测试通知。测试只尝试 1 次，最长 10 秒。',
+  title: '订阅控制台（Sub-Deck）· 测试通知',
+  message: '这是一条来自订阅控制台（Sub-Deck）的测试通知。测试只尝试 1 次，最长 10 秒。',
 };
 
 function buildTestChannelFromInput(input, existingRow) {

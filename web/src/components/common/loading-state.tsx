@@ -10,7 +10,7 @@ export interface LoadingStateProps {
 
 function Bar({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
-    <div style={style} className={cn('animate-pulse rounded-xs bg-surface-active', className)} />
+    <div style={style} className={cn('sd-skeleton rounded-xs bg-surface-active', className)} />
   );
 }
 

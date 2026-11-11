@@ -102,10 +102,11 @@ export function FilterChip({
       disabled={Boolean(disabledReason)}
       title={disabledReason}
       aria-pressed={active}
+      data-active={active || undefined}
       className={cn(
-        'inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-label transition-colors max-lg:min-h-10',
+        'sd-pressable relative inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-label transition-colors max-lg:min-h-10',
         active
-          ? 'border-accent-border bg-accent-soft text-text'
+          ? 'border-accent-border bg-accent-soft text-text after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
           : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
         disabledReason && 'border-border text-dim',
       )}

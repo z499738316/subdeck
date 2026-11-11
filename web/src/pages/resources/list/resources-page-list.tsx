@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ function ResourceSkeletons() {
       {Array.from({ length: 8 }, (_, index) => (
         <div
           key={index}
-          className="h-[214px] animate-pulse rounded-md border border-border bg-surface"
+          className="sd-skeleton h-[214px] rounded-md border border-border bg-surface"
         />
       ))}
     </div>
@@ -142,9 +143,15 @@ export function ResourcesPageList({
   }
   if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
   return (
-    <div className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3">
-      {items.map((resource) => (
-        <ResourceCard key={resource.id} resource={resource} baseUrl={baseUrl} handlers={handlers} />
+    <div className="sd-list-enter grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3">
+      {items.map((resource, index) => (
+        <ResourceCard
+          key={resource.id}
+          resource={resource}
+          baseUrl={baseUrl}
+          handlers={handlers}
+          style={{ '--sd-i': index } as CSSProperties}
+        />
       ))}
     </div>
   );
