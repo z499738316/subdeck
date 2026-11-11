@@ -22,6 +22,14 @@
 - **数据安全红线不变**：破坏性数据迁移/删除仍要先备份、可回滚，并在生产发布前获得用户确认。
 - 只有用户在 `00-request.md` 明确写“本次要兼容旧版”时，才允许保留兼容分支。
 
+## AI 工具注册（硬规则，2026-11-11）
+
+- 新功能只要能被查看、检查或执行，就必须注册为 AI 工具，并默认同时暴露给网页 AI 助手与内置 MCP；不允许只做页面 / API 不注册工具，也不允许只接一个入口。
+- 唯一事实来源是 `src/modules/ai-tools/`：`definitions/` + `TOOL_SPEC_ORDER` + `TOOL_META` + `HANDLERS`；助手和 MCP 都从 `AI_TOOL_REGISTRY` 派生，禁止另维护清单。
+- 写操作必须同时暴露给 MCP：Token 默认只读，创建 / 轮换时显式勾选 `write` scope 后才可见、可调写工具；删除、批量覆盖、修改设置 / Token 等破坏性操作必须额外要求 `admin` scope 与二次确认参数，并单独审计。AI 助手仍用 `propose_*` 提案 + 网页确认。
+- 暂不暴露必须在 `01-requirements.md` / `03-dev.md` 写明理由并经产品、测试确认；同时更新数量契约测试与 `docs/ai-assistant-mcp.md`。
+- 详细规范见 `docs/coding-standards.md` 第 26 节。
+
 ## 助理职责（主会话 = 助理）
 
 开工前必读 `.claude/agents/context/assistant.md`。一句话：**助理是唯一的用户接口和流水线调度员，不是任何专业角色的替身。**

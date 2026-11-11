@@ -1,10 +1,11 @@
-# Sub-Deck 代码规范 v3.0
+# Sub-Deck 代码规范 v3.1
 
 - 生效日期：2026-11-11
 - 适用范围：`server.js`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
 - 强制级别：**必须**（违反即不合并）、**应该**（默认遵守，偏离需说明）、**可以**（建议）
 - 存量代码：不要求一次性改完；**新代码必须达标，改动存量文件时不得恶化**
 - v3 变更：前端改为 Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui；新增前端构建/类型/测试门禁；删除原生 `public/js`、`public/css` 规范
+- v3.1 变更（2026-11-11）：新增第 26 节「AI 工具注册与双入口暴露」硬规则
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -332,6 +333,7 @@ async function handleCreateResource(req, res) {
 | 请求鉴权/限流/日志 | Middleware chain | `src/http/middleware/` |
 | 路由注册 | Registry | `src/http/router.js` |
 | MCP 工具定义 | Registry | `modules/mcp/tools/` |
+| AI 工具定义 | Registry | `modules/ai-tools/registry.js` |
 
 禁止：
 
@@ -345,7 +347,7 @@ async function handleCreateResource(req, res) {
 - 新增一个资源类型 = 新增一个 kind 模块 + 注册，不改核心 switch。
 - 新增一个上游协议 = 新增一个 adapter + 注册，不改路由与计费核心。
 - 新增一个设置分区 = 新增一个 section 模块 + Tab 注册，不改设置页主模板。
-- 新增一个 AI 工具 = 新增 tool 定义 + 注册，不改网关主流程。
+- 新增一个 AI 工具 = 新增 tool 定义 + 注册到 `AI_TOOL_REGISTRY`，并默认同时暴露给 AI 助手与内置 MCP（见第 26 节），不改网关主流程。
 
 ---
 
@@ -583,6 +585,49 @@ npm run e2e           # Playwright 真实 Chromium
 
 ---
 
+## 26. AI 工具注册与双入口暴露（硬规则）
+
+**新功能只要能被查看、检查或执行，就必须注册为 AI 工具，并默认同时暴露给网页 AI 助手和内置 MCP。** 不允许只做页面按钮或 HTTP API 而不注册工具，也不允许只接其中一个入口。
+
+### 26.1 单一事实来源
+
+- 工具只在 `src/modules/ai-tools/` 注册一次；助手、MCP、前端不得另维护工具清单。
+- 每个工具必须同时提供：
+  1. `definitions/<分类>.js`：OpenAI schema。`name` 匹配 `^[a-z][a-z0-9_]{1,63}$`，`description` ≥ 20 字，`inputSchema.type === 'object'`。
+  2. `definitions/index.js` 的 `TOOL_SPEC_ORDER`：加入工具名，顺序与数量必须一致。
+  3. `registry.js` 的 `TOOL_META`：`title`、`category`、`risk`、`scopes`、`label`、`describe`、`summarize`。
+  4. `registry.js` 的 `HANDLERS`：执行函数；业务逻辑复用所属模块 service，不在工具里重写。
+- `createToolRegistry` 在启动 / 测试时校验并冻结；缺声明、缺元数据、缺 handler 直接报错，禁止“声明了但执行不到”。
+- 工具参数统一 `additionalProperties: false`；密钥、Token、Cookie、完整 URL 不进入 schema、结果或日志。
+
+### 26.2 双入口默认暴露
+
+- **AI 助手**：`AI_TOOL_SPECS` 由 `AI_TOOL_REGISTRY` 派生，`/api/ai/chat` 每次请求全量下发，注册即生效。
+- **内置 MCP**：`mcpExposed` 默认 `true`。非写工具自动进入 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 的 `tools/list`；写工具只对带 `write` scope 的 Token 可见。Profile、分类与单工具开关只做收窄。
+- `risk` 只能取 `read` / `network` / `write`；`category` 必须取现有 `TOOL_CATEGORIES`，新增分类要同时扩展 `TOOL_CATEGORY_LABELS` 和前端筛选。
+- **写能力必须可开**：MCP 不是只读通道。Token 增加显式 `write` scope（默认仍为 `read`）；只有创建 / 轮换时明确勾选“允许写入”的 Token 才能在 `tools/list` 看到写工具并调用。只读 Token 的 `tools/list` 不出现写工具。
+- **写工具分级**：`create_*` / `update_*` 在 `write` scope 下可直接调用；删除、批量覆盖、修改设置 / Token 等破坏性操作必须额外要求 `admin` scope 与二次确认参数（如 `confirm` 传对象 slug / 名称），并在审计中单独标记。
+- **实现边界**：MCP 写工具复用所属模块 service、校验与事务，不得在工具里重写业务，不得绕过 slug 规则、密钥规则、权限与审计。AI 助手仍用 `propose_*` 提案 + 网页确认。
+- 默认暴露。确需不暴露（会泄露密钥、绕过鉴权、具有破坏性等）必须在 `01-requirements.md` 与 `03-dev.md` 写明理由、影响和替代方案，并经产品 / 测试确认。
+
+### 26.3 同步更新
+
+- 更新数量与契约测试：`test/tool-registry.test.js`、`test/mcp-builtin.test.js`、`test/mcp-p4-contract.test.js`、`test/mcp-p4-tools-export.test.js`、`test/mcp-p4-admin-api.test.js`、`test/ai-gateway-p5-structure.test.js`、`test/mcp-endpoints.test.js`。
+- 更新 `docs/ai-assistant-mcp.md` 的工具表与数量；README 中涉及工具数量的口径同步。
+- 新增工具必须补测试：schema 校验、handler 成功 / 失败、MCP `tools/list` 可见性、`AI_TOOL_SPECS` 可见性；写提案工具额外验证“不落库”。
+- 写工具必须补 MCP 专项测试：只读 Token 看不到 / 调不到写工具；`write` Token 可以；破坏性操作缺 `confirm` 被拒；每次写调用有 `mcp.write` 审计（参数摘要、before / after、结果）。
+- 只在运行时动态加入、不写注册表的工具不算完成，不予合并。
+
+### 26.4 验收
+
+- `npm test` 的注册表校验与数量契约通过。
+- MCP 页面统计（总数 / 可暴露 / 只读 / 可用）与代码派生值一致。
+- 助手对话能看到新工具被调用（或契约测试等价覆盖）；MCP `tools/list` 能列出新工具。
+- 只读 Token 的 `tools/list` 不含写工具；`write` Token 含写工具且调用成功；破坏性操作二次确认生效。
+- 附录 A 自检项：新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP，或已批准例外。
+
+---
+
 ## 附录 A：提交前自检清单
 
 - [ ] 文件和函数没有超过规模上限
@@ -599,5 +644,6 @@ npm run e2e           # Playwright 真实 Chromium
 - [ ] slug 自动填充与后端规则一致
 - [ ] 旧 `public/js`、`public/css`、`app.js`、`stats.js` 已删除且无引用
 - [ ] 新功能有测试，bugfix 有回归用例；前端有 Vitest/Playwright 覆盖
+- [ ] 新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP；未暴露的有批准理由
 - [ ] 破坏性变更已列「旧 → 新」，数据变更可回滚
 - [ ] `npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size && npm test && npm run test:web && npm run e2e` 通过
