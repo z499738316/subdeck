@@ -38,8 +38,29 @@ function pickHeaders(result) {
   return out;
 }
 
+// P9 2.0.0 版本升级后，parity 只比较协议形状，不比较 serverInfo.version 字面量：
+// 基线 worktree 与当前树的版本号必然不同（版本正确性由 mcp-p4-public-api 等套件断言）。
+const VERSION_PLACEHOLDER = '[VERSION]';
+
+function normalizeBody(body) {
+  if (Array.isArray(body)) return body.map(normalizeBody);
+  if (!body || typeof body !== 'object') return body;
+  if (!body.result || typeof body.result !== 'object' || Array.isArray(body.result)) return body;
+  const { serverInfo } = body.result;
+  if (!serverInfo || typeof serverInfo !== 'object' || Array.isArray(serverInfo)) return body;
+  if (typeof serverInfo.version !== 'string') return body;
+  return {
+    ...body,
+    result: { ...body.result, serverInfo: { ...serverInfo, version: VERSION_PLACEHOLDER } },
+  };
+}
+
 function normalize(result) {
-  return { status: result.status, headers: pickHeaders(result), body: result.body };
+  return {
+    status: result.status,
+    headers: pickHeaders(result),
+    body: normalizeBody(result.body),
+  };
 }
 
 function scrub(value, origin) {
