@@ -1,8 +1,8 @@
-# AI 模型类型与全类型网关（1.34.1）
+# AI 模型类型与全类型网关（2.0.0）
 
-本文档描述 Sub-Deck 1.34.1 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
+本文档描述 Sub-Deck 2.0.0 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。
 
-适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。旧对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、旧计费、旧预算和旧公开链接不变。
+适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。既有对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、既有计费、预算与网关入口路径不变；既有 slug 由 P8-R3 一次性全量重随机迁移统一改写（旧链接 404，无兼容），详见 README 的「既有 slug 全量重随机迁移」。
 
 ## 1. 两个正交维度
 

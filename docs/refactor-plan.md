@@ -570,9 +570,10 @@ P0 基线
 - **先交付可运行 demo**：R1 测试通过后部署到**测试环境**（非生产、非 1.34.1 实例），供用户完整走查全部功能；生产 1.34.1 全程不动。
 - **demo 之后的小优化逐个改**：用户走查发现的问题和小优化，逐条登记、逐条修复、逐条验证，走快速通道；不重开大重构、不合并成新的大批次。
 
-### 17.7 R1 研发状态（2026-11-11）
+### 17.7 R1 研发状态与 P9 发布口径（2026-11-11）
 
 - **已实现**：`web/` 完成 React 全量前端（壳/登录/设置/资源/聚合/MCP/日志统计/服务/AI 编辑器/AI 助手），旧 `public/js`、`public/css`、旧入口与旧前端测试全部删除；`public/` 改为 Vite 构建产物并 gitignore。
 - **门禁**：`npm run lint`、`format:check`、`typecheck`、`build:web`、`check:size`、`test:web`、`e2e`、`npm test` 通过；Docker 多阶段本地构建通过，`/deck` 与 `/deck/api/auth/me` 健康检查正常；后端 API/DB/schema 保持零改动。
-- **未做**：未部署测试环境或生产、未重启生产、未改共享配置；等待测试阶段与 P9 发布确认。
-- **不兼容清单**：见 README「前端重写（P8-R1，开发中）」；公开链接地址与 `?token=` 契约不变。
+- **P9 发布准备（2026-11-11）**：版本号冻结并统一为 **2.0.0**（`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README/文档与版本测试）；运行镜像补充 `scripts/migrate-slug-rerandom.js` 及其 import 闭包，镜像内可直接执行 `node scripts/migrate-slug-rerandom.js --help`（`WORKDIR /app`、`DATA_DIR=/data`）；README 补齐 2.0.0 发布说明、旧→新清单、生产迁移顺序（`--report` → 用户审阅 → `--apply --plan --plan-sha256`）与回滚。R3 迁移算法、冻结计划/`plan_sha256` 门禁、DB schema、AI Key 存储与 AI 工具注册表均未改。
+- **未做**：生产部署、备份、`--report`/`--apply` 与发布后回归由 P9 部署/回归阶段执行；仍须用户审阅旧→新清单、确认生产窗口并逐条确认 `plan_sha256`。
+- **不兼容清单**：见 README「前端重写（P8-R1，已并入 2.0.0）」与「2.0.0（2026-11-11）」小节；`?token=` 鉴权契约不变，公开 slug 由 P8-R3 全量迁移改写。

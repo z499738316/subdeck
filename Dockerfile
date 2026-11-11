@@ -56,6 +56,28 @@ RUN apk add --no-cache su-exec \
 
 COPY package.json server.js ./
 COPY src ./src
+# 迁移 CLI（P9 slug 全量重随机）：只复制离线迁移入口的 import 闭包，
+# 不复制 scripts 中的门禁/格式化脚本（它们依赖 devDependencies，运行镜像未安装）。
+COPY scripts/migrate-slug-rerandom.js ./scripts/
+COPY scripts/lib/migration-backup.js \
+     scripts/lib/migration-cli.js \
+     scripts/lib/migration-util.js \
+     scripts/lib/rerandom-apply.js \
+     scripts/lib/rerandom-cache.js \
+     scripts/lib/rerandom-cli.js \
+     scripts/lib/rerandom-marker.js \
+     scripts/lib/rerandom-plan-file.js \
+     scripts/lib/rerandom-plan.js \
+     scripts/lib/rerandom-recover.js \
+     scripts/lib/rerandom-report-failure.js \
+     scripts/lib/rerandom-report-files.js \
+     scripts/lib/rerandom-report.js \
+     scripts/lib/rerandom-snapshot.js \
+     scripts/lib/rerandom-tool-scope.js \
+     scripts/lib/rerandom-updates.js \
+     scripts/lib/rerandom-validate.js \
+     scripts/lib/slug-report.js \
+     ./scripts/lib/
 COPY --from=web /app/public ./public
 COPY docker-entrypoint.sh /usr/local/bin/sub-deck-entrypoint
 RUN chmod +x /usr/local/bin/sub-deck-entrypoint

@@ -8,9 +8,9 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。后端运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）；前端为 React 19 + TypeScript，由 Vite 构建成静态资源后交给同一个 Node 服务提供，运行镜像不包含前端 `node_modules`。转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**1.34.1**（P8-R1 前端重写为开发中变更，版本号与生产发布由 P9 决定）。
+当前版本：**2.0.0**（P9 发布批次；生产在发布窗口前仍为 1.34.1）。
 
-## 前端重写（P8-R1，开发中）
+## 前端重写（P8-R1，已并入 2.0.0）
 
 - **技术栈**：Vite 8.3.7 + React 19.3.1 + TypeScript 7.0.2 + Tailwind CSS 4.3.5 + shadcn/ui / Radix + React Router 7.18.5 + TanStack Query 5.107.1 + React Hook Form 7.91.0 + Zod 4.6.7 + TanStack Table 9.3.1 + Zustand 5.1.0 + Recharts 3.10.1 + CodeMirror 6；全部为 `devDependencies`。
 - **构建与运行**：源码在 `web/`，`npm run build:web` 输出到 `public/`（已 gitignore）；Docker 多阶段构建，运行阶段只复制构建产物，不安装前端依赖。
@@ -22,11 +22,28 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
   - `public/` 由“被跟踪的源码”改为“构建产物”；部署镜像改为 `npm ci && npm run build:web` 后复制 `public/`。
   - 管理端 URL、路由 hash、筛选与日志不再携带访问密钥；公开链接继续使用后端既有 `?token=` 契约。
   - P8-R1 不改变后端 API、数据库 schema、鉴权、计费、slug 与公开链接地址。
-- **当前状态**：研发与本地测试完成，未部署、未重启生产；生产仍为 1.34.1。
+- **当前状态**：已并入 2.0.0 发布批次（2026-11-11）；版本号、Docker 镜像与生产发布由 P9 执行，发布窗口前生产仍为 1.34.1。
 
 ## 版本更新
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
+### 2.0.0（2026-11-11）
+
+本版本是一次 **major 发布**：前端切换为 `web/` 的 React 19 + Vite 全量重写（P8-R1），并在同一发布窗口执行 P8-R3 既有 slug 全量重随机迁移。**版本号 2.0.0 与生产回滚点 `docker.gow.cc/subdeck:1.34.1` 分开，不复用/覆盖旧 tag。** 数据库 schema、AI Key 存储与加密、AI 工具注册表、MCP 工具清单、运行时 npm 依赖均未改变；AI 模型配置、AI 助手 Key、额外密钥池、`ai_base_url`/`ai_model` 与 `data/secret.key` 随同一份 `data/subdeck.db` 原样保留，不轮换、不重置、不从测试环境复制。
+
+- **前端与运行镜像**：`/deck` 改为 Vite 构建产物（`/deck/assets/*`），旧 `/deck/js/*`、`/deck/css/app.css`、`app.js`、`stats.js` 一律 404；主题键 `configdeck:theme` → `subdeck:theme`；编辑器草稿与 AI 历史不再持久化。运行镜像仍为多阶段构建、零运行时 npm 依赖，只新增迁移 CLI 文件（见下）。
+- **不兼容变更（旧 → 新）**：
+  - 资源公开链接：`/rules/proxy/<旧>.list|.sing-box.json|.adguard.txt`、`/rules/replacerule/<旧>.json`、`/rules/tocrule/<旧>.json`、`/tvbox/<旧>.json`、`/booksource/<旧>.json`、`/opml/<旧>.xml`、`/raw/<旧>.txt` → 同类型 `<新 slug>` 路径；旧地址 404。
+  - 聚合公开链接：`/sub/<旧>.yaml`、`/sub/<旧>`、`/profile/<旧>.yaml`、规则/TVBox/书源聚合、`/cc/<旧>` 及 `/cc/<旧>/v1/*` → 新 slug 路径；旧地址 404。
+  - MCP：`/mcp/s/<旧>`、`/mcp/g/<旧>` → 新 slug；工具名前缀 `<旧成员 slug>__` → `<新成员 slug>__`；客户端必须重新拉取 `tools/list`；Token 凭据不变，仅聚合 Token 的 `tool_scope` 前缀同步重写（非轮换）。
+  - 家庭状态页：`/status/<旧>` → `/status/<新>`。
+  - 不提供 301/302、别名或双 slug；客户端必须按迁移报告逐条替换地址。
+- **运行镜像内迁移 CLI**：`Dockerfile` 运行阶段新增 `scripts/migrate-slug-rerandom.js` 及其 import 闭包（`scripts/lib/` 中 18 个文件），镜像内可直接执行 `node scripts/migrate-slug-rerandom.js --help`（`WORKDIR /app`、`DATA_DIR=/data`）。不复制依赖 devDependencies 的门禁/格式化脚本。
+- **生产迁移顺序**（部署角色执行，禁止并发 `--report`/`--apply`）：只读预检并记录 AI 基线 → 构建/推送 2.0.0 镜像 → 用户确认窗口 → 停服并完整备份 `data/`（含 `subdeck.db`、`secret.key`）与 `substore-data/` → `PRAGMA wal_checkpoint(TRUNCATE)` → 新镜像内 `--report` 生成 0600 旧→新清单与 `plan_sha256` → 再次 checkpoint 并确认无 `-wal`/`-shm`、无 0 字节占位/`data/.slug-rerandom-*.tmp-*` 残留 → **用户逐条审阅清单并确认 `plan_sha256`** → `--apply --plan <report.json> --plan-sha256 <sha> --db-kind prod --require-quiet --confirm-production`（另需 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1`）→ 启动 2.0.0 → 冒烟与发布后回归。apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），不得把生产库标成 `--db-kind copy` 绕过门禁。
+- **AI 配置与密钥**：迁移前后与发布前后比对 `resources.ai_key`、`ai_upstream_keys.key_cipher`、`settings.ai_api_key` 的非空计数/密文哈希/解密成功数，以及 `ai_base_url`/`ai_model` 哈希和 `secret.key` 的 32 字节 SHA256；发布后确认 AI 助手 Key 掩码一致且至少一个生产模型真实上游测试通过。任一项不一致立即停止并按回滚流程处理。
+- **回滚**：镜像回滚把 compose `image:` 改回 `docker.gow.cc/subdeck:1.34.1` 并 `docker compose up -d --wait`；数据回滚必须整库恢复备份的 `data/`（`subdeck.db` + `secret.key` 必须成对）与 `substore-data/`，会丢失备份后写入，需用户单独确认。若迁移已提交，旧版本仍能读取新 slug；若已整库恢复（marker 消失），必须重新 `--report`、重新审阅后才能再次 `--apply`。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 与文档统一为 2.0.0；`/health` 返回 `{"status":"ok","version":"2.0.0"}`，MCP `serverInfo.version` 同步。R3 迁移算法与冻结计划/`plan_sha256` 门禁沿用 P8-R3 最终实现，本版本未改动。
 
 ### 1.34.1（2026-11-09）
 
@@ -1260,7 +1277,7 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 - **家庭状态页三态**：已有 slug 行 → 更新为新 slug；`family_status_page_enabled=1` 但缺少 slug 行 → 生成 `status-<8位小写 base36>` 并插入 settings 行；未启用且无 slug 行 → 不生成条目。首次 apply 若同时插入家庭 slug 行与 marker，settings 行数为 +2；其余表行数不变。
 - **派生缓存**：TVBox 聚合缓存与遗留聚合内容缓存与 slug 更新在同一事务内失效，避免 TTL 内继续返回内嵌旧地址的内容。
 - **旧入口**：`scripts/migrate-slugs.js` 保留为历史入口但已被 R3 取代；检测到 R3 标记后拒绝 `--apply` / `--recover`（返回 `SLUG_RERANDOM_ALREADY_APPLIED`），只允许只读的 `--dry-run` / `--report` 用于诊断。
-- **生产执行**：本任务不执行生产迁移。P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`，并严格按顺序执行：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → 用户逐条审阅旧→新清单后明确确认 → `--apply --plan <report.json> --plan-sha256 <plan_sha256>` 冻结执行；**禁止并发执行 `--report` 或 `--apply`（同一时刻只允许一个迁移/报告进程）**；apply 启动后先核对 stdout 的 `kind=prod`，生产库不得标成 `--db-kind copy` 绕过生产门禁，发现不符立即停止；`COMMIT` 报错时不要重跑或清理，先核对 `settings.slug_rerandom_marker` 与 DB 实际状态（事务是否已提交、slug 是否已变），保留报告、备份与临时产物，必要时人工判断后执行 `--recover` 补报告，仍无法确认时按整库恢复流程还原备份；不要删除 `data/.slug-rerandom-*.tmp-*`，`--recover` 只补报告、不是回滚。回滚按上面的恢复流程整体还原备份。
+- **生产执行**：P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`；2.0.0 发布批次严格按以下顺序执行：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → 用户逐条审阅旧→新清单后明确确认 → `--apply --plan <report.json> --plan-sha256 <plan_sha256>` 冻结执行；**禁止并发执行 `--report` 或 `--apply`（同一时刻只允许一个迁移/报告进程）**；apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），生产库不得标成 `--db-kind copy` 绕过生产门禁，发现不符立即停止；`COMMIT` 报错时不要重跑或清理，先核对 `settings.slug_rerandom_marker` 与 DB 实际状态（事务是否已提交、slug 是否已变），保留报告、备份与临时产物，必要时人工判断后执行 `--recover` 补报告，仍无法确认时按整库恢复流程还原备份；不要删除 `data/.slug-rerandom-*.tmp-*`，`--recover` 只补报告、不是回滚。回滚按上面的恢复流程整体还原备份。
 - **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/cc/` 与 `/cc/<slug>/v1/*`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀；Token 端点为 `Token 与端点绑定不匹配` 时返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
 
 正常使用不受影响：改名不影响链接、聚合成员调整不影响链接、复制 / 编辑不改变 slug；以上规则仅在执行一次性全量迁移时例外。
