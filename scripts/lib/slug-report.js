@@ -98,6 +98,7 @@ export function enrichEntries(entries) {
     kind: entry.kind,
     ...(entry.rule_type ? { rule_type: entry.rule_type } : {}),
     ...(entry.aggregation_id ? { aggregation_id: entry.aggregation_id } : {}),
+    ...(entry.table === 'aggregates' ? { hidden: Boolean(entry.hidden) } : {}),
     old_slug: entry.old_slug,
     new_slug: entry.new_slug,
     action: entry.action,

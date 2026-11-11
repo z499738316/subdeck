@@ -212,6 +212,7 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/coding-standards.md',
   'docs/test-data-fixture.md',
   'docs/refactor-plan.md',
+  'docs/product-mcp-gateway-next.md',
   'docs/screenshots/resources.png',
   'docs/screenshots/aggregates.png',
   'docs/screenshots/editor.png',

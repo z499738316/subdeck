@@ -307,44 +307,41 @@ export function mountSettings(root, ctx) { /* 绑定，返回 { destroy } */ }
 
 ## 8. 数据迁移
 
+> 2026-11-11 P8-R3 起，既有对象迁移统一采用一次性全量重随机；P8-R1 的名称型迁移脚本 `scripts/migrate-slugs.js` 已被取代，保留仅作历史入口。§7.2 的描述是 P8-R1 的名称型方案，既有数据以本节 R3 口径为准。
+
 ### 8.1 脚本
 
 ```bash
-node scripts/migrate-slugs.js --dry-run   # 默认，只读
-node scripts/migrate-slugs.js --apply     # 备份后写入
-node scripts/migrate-slugs.js --report    # 只输出映射
+node scripts/migrate-slug-rerandom.js            # 默认 --dry-run：只读，不写 DB/文件/备份/标记
+node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单
+node scripts/migrate-slug-rerandom.js --apply    # 备份 + 单事务写入 + 标记 + 报告
+node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告未落盘”的报告
 ```
 
-Token 补齐单独脚本或同一迁移的分区：
-
-```bash
-node scripts/migrate-access-tokens.js --dry-run
-node scripts/migrate-access-tokens.js --apply
-```
+- 新值统一为 `<前缀>-<8位小写 base36>`，由 `src/shared/slug.js` 的 `allocateSlug` 生成；同一命名空间内新值集合与旧值集合不得相交，旧链接全部 404、无 301/302 兼容。
+- 再次全量重随机必须显式 `--force-rerandom`；`--db-kind copy|prod`、`--json`、`--confirm-production` + `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 见脚本 `--help`。
+- 旧入口 `scripts/migrate-slugs.js` 已被 R3 取代，保留仅为历史 / 诊断；检测到 `settings.slug_rerandom_marker` 后 `--apply` 以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝，`--dry-run` / `--report` 只读提示。`scripts/migrate-access-tokens.js` 是独立历史工具，R3 不调用、不补齐任何 Token。
 
 ### 8.2 流程
 
-1. 备份数据库（`VACUUM INTO` 或停写后复制 `.db` + `-wal` + `-shm`）。
-2. 以 id 升序生成 slug，资源与聚合共享 `used` 集合。
-3. 生成 MCP 服务/聚合/成员 slug（各自命名空间）。
-4. 规范化家庭状态页 slug。
-5. 补齐缺失 Token，写入 0600 文件。
-6. 单事务写入；任一步失败回滚。
-7. 校验：无重复、无非法、无空值、保留字已避开。
-8. 输出 `data/slug-migration-<timestamp>.json`：`table, id, name, oldSlug, newSlug`。
-9. 生成「旧链接 → 新链接」清单。
-10. 生成 Token 清单（仅 0600 文件）。
+1. 读取 `settings.slug_rerandom_marker`；已存在且未加 `--force-rerandom` 时在备份前拒绝，返回 `SLUG_RERANDOM_ALREADY_APPLIED`，DB 不变。
+2. 备份数据库：`VACUUM INTO` + `secret.key` + `manifest.json` + `SHA256SUMS`，目录 `backups/pre-slug-rerandom-<timestamp>/`（目录 0700、文件 0600）；校验 integrity / foreign_keys / 行数 / schema，失败在事务前中止。
+3. 只读快照生成迁移计划：五张表的 slug、`settings.family_status_page_slug`，资源与聚合共享命名空间，MCP server / 聚合 / 成员（聚合内）与家庭状态页各自独立；要求停写窗口并校验读取期间库未变化。
+4. 单事务写入：更新 slug；按 `mcp_tokens` 绑定的聚合端点重写 `tool_scope` 中 `<旧成员slug>__<工具名>` 的成员前缀（条目数量 / 顺序与 Token 凭据均不变，不是 Token 轮换，未匹配条目保留并告警）；同事务失效 `aggregate_tvbox_cache` 与遗留 `aggregates.cached_content/cached_at`（只更新、不删行）；写入 `settings.slug_rerandom_marker`。
+5. 提交前校验：格式 / 唯一 / 非保留字 / `new != old` / 新旧集合不相交 / 跨表不重复；schema hash 不变；除 settings 首次 +1 行（marker）外全表行数不变；`integrity_check`、`foreign_key_check` 通过。任一步失败回滚，备份保留。
+6. 输出 `data/slug-rerandom-<timestamp>.json` 与同名 `.md`（0600，schema `subdeck.slug-rerandom` v1）：逐条 `table, id, kind, old_slug, new_slug, old_path, new_path, client_action`，另含 MCP 工具前缀变化、toolScope 重写与 warnings；不含名称、Token、密钥或配置原文。
+7. 客户端按清单逐条替换地址；MCP 客户端重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`。
 
 ### 8.3 回滚
 
-停止服务 → 恢复备份 → 重启；映射报告保留。
+停止服务 → 用 `data/backups/pre-slug-rerandom-<timestamp>/` 恢复 `subdeck.db` + `secret.key` → 重启；映射报告保留。`--recover` 只补报告，不是回滚。回滚会丢失迁移后产生的业务数据，属灾难恢复，必须用户确认。
 
 ### 8.4 风险
 
-- 公开链接全部变化（用户已确认可接受）。
-- MCP 聚合成员 slug 变化会改变工具名前缀，外部客户端需重新拉取工具列表。
+- 公开链接全部变化、旧链接 404（用户已确认可接受）。
+- MCP 聚合成员 slug 变化会改变工具名前缀 `<成员slug>__<工具名>`，外部客户端需重新拉取工具列表；聚合 Token 的 `toolScope` 同步重写前缀，Token 凭据本身不变（非轮换）。
 - 家庭状态页旧地址失效。
-- 迁移期间必须停写；生产由部署角色执行并确认。
+- 迁移期间必须停写；生产 P9 由部署角色备份 DB + `secret.key`、经用户确认后执行。
 
 ---
 

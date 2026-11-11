@@ -497,6 +497,9 @@ describe('ProfileBaseSection', () => {
     const path = container.querySelector<HTMLInputElement>('#profile-path')!;
     expect(path.readOnly).toBe(true);
     expect(path.value).toBe('/profile/demo.yaml');
+    expect(container.textContent).toContain(
+      '公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。',
+    );
     expect(container.textContent).toContain('复制公开地址（不含密钥）');
     expect(container.textContent).not.toContain('token=');
   });

@@ -1,0 +1,177 @@
+/*
+ * P8-R3 CLI 参数解析与 stdout 输出。
+ *
+ * stdout/JSON 只允许计数、哈希、路径、marker 元数据；不得出现真实
+ * slug/name/token/报告内容。
+ */
+
+const VALUE_FLAGS = new Set(['--db', '--db-kind', '--inject-failure']);
+const MODE_FLAGS = new Set(['--dry-run', '--report', '--apply']);
+const BOOLEAN_FLAGS = new Set(['--json', '--recover', '--force-rerandom', '--confirm-production']);
+const INJECT_POINTS = new Set([
+  'after-first-slug-update',
+  'before-marker-write',
+  'before-commit',
+  'after-commit',
+]);
+
+function readValue(argv, index, flag, inlineValue) {
+  const value = inlineValue || argv[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`${flag} 缺少取值`);
+  return { value, consumed: inlineValue ? 0 : 1 };
+}
+
+function applyBoolean(options, flag) {
+  if (flag === '--json') options.json = true;
+  else if (flag === '--recover') options.recover = true;
+  else if (flag === '--force-rerandom') options.force = true;
+  else options.confirmProduction = true;
+}
+
+function applyValue(options, flag, value) {
+  if (flag === '--db') options.db = value;
+  else if (flag === '--db-kind') options.dbKind = value;
+  else options.injectFailure = value;
+}
+
+function setMode(options, flag, modeFlags) {
+  if (modeFlags.modeFlag && modeFlags.modeFlag !== flag) {
+    throw new Error('--dry-run/--report/--apply 只能选一个');
+  }
+  modeFlags.modeFlag = flag;
+  if (flag === '--dry-run') options.mode = 'dry-run';
+  else if (flag === '--report') options.mode = 'report';
+  else options.mode = 'apply';
+}
+
+function finalizeOptions(options, modeFlag) {
+  if (options.dbKind && !['copy', 'prod'].includes(options.dbKind)) {
+    throw new Error('--db-kind 只能是 copy 或 prod');
+  }
+  if (options.recover && modeFlag) {
+    throw new Error('--recover 不能与 --dry-run/--report/--apply 同时使用');
+  }
+  if (options.injectFailure) {
+    if (process.env.SUBDECK_MIGRATION_TEST !== '1') {
+      throw new Error('--inject-failure 只允许在 SUBDECK_MIGRATION_TEST=1 的测试中使用');
+    }
+    if (!INJECT_POINTS.has(options.injectFailure)) {
+      throw new Error('未知的 --inject-failure 注入点');
+    }
+  }
+}
+
+export function parseRerandomArgs(argv) {
+  const options = {
+    mode: 'dry-run',
+    db: '',
+    dbKind: '',
+    injectFailure: '',
+    json: false,
+    recover: false,
+    force: false,
+    confirmProduction: false,
+    help: false,
+  };
+  const modeFlags = { modeFlag: '' };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    const equals = arg.indexOf('=');
+    const flag = equals > 0 ? arg.slice(0, equals) : arg;
+    const inlineValue = equals > 0 ? arg.slice(equals + 1) : '';
+    if (flag === '--help' || flag === '-h') {
+      options.help = true;
+      continue;
+    }
+    if (BOOLEAN_FLAGS.has(flag)) {
+      applyBoolean(options, flag);
+      continue;
+    }
+    if (MODE_FLAGS.has(flag)) {
+      setMode(options, flag, modeFlags);
+      continue;
+    }
+    if (VALUE_FLAGS.has(flag)) {
+      const { value, consumed } = readValue(argv, index, flag, inlineValue);
+      index += consumed;
+      applyValue(options, flag, value);
+      continue;
+    }
+    throw new Error(`未知参数：${arg}`);
+  }
+  finalizeOptions(options, modeFlags.modeFlag);
+  return options;
+}
+
+export function usage(command) {
+  return [
+    `用法：node scripts/${command}.js [--dry-run|--report|--apply] [--db <path>] [--json]`,
+    '      node scripts/migrate-slug-rerandom.js --recover --db <path>',
+    '',
+    '默认 --dry-run：只读，不写 DB、文件、备份或标记。',
+    '--report 只读 DB，写 0600 JSON/Markdown 旧→新清单。',
+    '--apply 先备份（DB + secret.key + manifest/SHA256SUMS），再在单事务内写入并写一次性标记。',
+    '--force-rerandom 允许在已执行过 R3 的库上再次 report/apply 并更新标记。',
+    '--db-kind copy|prod 仅用于报告标注，不是生产授权。',
+    '生产目标（默认 DATA_DIR 或 --db-kind prod）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
+    '--inject-failure 仅用于 SUBDECK_MIGRATION_TEST=1 的失败注入测试。',
+  ].join('\n');
+}
+
+function markerFields(marker) {
+  if (!marker?.present) {
+    return { marker_present: false, marker_valid: false, apply_allowed: true };
+  }
+  return {
+    marker_present: true,
+    marker_valid: Boolean(marker.valid),
+    marker_applied_at: marker.parsed?.applied_at || '',
+    marker_run_id: marker.parsed?.run_id || '',
+    marker_forced: marker.parsed?.forced ?? false,
+    marker_objects: marker.parsed?.summary?.objects ?? 0,
+    apply_allowed: false,
+  };
+}
+
+function summaryParts(summary) {
+  return [
+    `objects=${summary.objects}`,
+    `update=${summary.update}`,
+    `keep=${summary.keep}`,
+    `hidden_aggregates=${summary.hidden_aggregates || 0}`,
+    `resources=${summary.resources}`,
+    `aggregates=${summary.aggregates}`,
+    `mcp=${summary.mcp_servers + summary.mcp_aggregations + summary.mcp_members}`,
+    `family=${summary.family}`,
+    `tool_scope_rewritten=${summary.tool_scope_rewritten || 0}`,
+    `tool_scope_unmatched=${summary.tool_scope_unmatched || 0}`,
+    `cache_rows=${summary.cache_rows || 0}`,
+    `warnings=${summary.warnings}`,
+  ];
+}
+
+export function emitRerandomSummary({ mode, dbPath, database, summary, marker, json, extra = {} }) {
+  const payload = {
+    mode,
+    db_path: dbPath,
+    database,
+    summary,
+    ...markerFields(marker),
+    ...extra,
+  };
+  if (json) {
+    console.log(JSON.stringify(payload));
+    return;
+  }
+  console.log(
+    `[${mode}] db=${dbPath} kind=${database.kind} sha256_before=${database.sha256_before} sha256_after=${database.sha256_after}`,
+  );
+  console.log(`[${mode}] ${summaryParts(summary).join(' ')}`);
+  console.log(
+    `[${mode}] marker_present=${payload.marker_present} marker_valid=${payload.marker_valid} apply_allowed=${payload.apply_allowed}`,
+  );
+  if (extra.backup_path) console.log(`[${mode}] backup=${extra.backup_path}`);
+  if (extra.report_path) console.log(`[${mode}] report=${extra.report_path}`);
+  if (extra.report_markdown_path) console.log(`[${mode}] report_md=${extra.report_markdown_path}`);
+  if (extra.noop) console.log(`[${mode}] noop（无对象，未写 DB、未生成备份/报告）`);
+}

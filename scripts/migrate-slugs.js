@@ -35,6 +35,7 @@ import {
   recoverPendingSlugArtifacts,
   warnPendingArtifacts,
 } from './lib/apply-artifacts.js';
+import { RERANDOM_ALREADY_APPLIED, readRerandomMarkerForPath } from './lib/rerandom-marker.js';
 
 const COMMAND = 'migrate-slugs';
 
@@ -221,8 +222,9 @@ function emitReadOnly({
   runStamp,
   gitHead,
   snapshot,
+  rerandomApplied = false,
 }) {
-  const extra = {};
+  const extra = rerandomApplied ? { rerandom_applied: true } : {};
   if (options.mode === 'report') {
     const report = buildReport({
       mode: 'report',
@@ -279,6 +281,20 @@ function reportApplied({ dbPath, kind, shaBefore, snapshot, json, result }) {
   });
 }
 
+function applyRerandomGuard(dbPath, options) {
+  const marker = readRerandomMarkerForPath(dbPath);
+  if (!marker.present) return false;
+  if (options.mode === 'apply') {
+    const error = new Error(
+      `${RERANDOM_ALREADY_APPLIED}: 该数据库已执行 P8-R3 全量重随机，旧入口不得再 apply`,
+    );
+    error.code = RERANDOM_ALREADY_APPLIED;
+    throw error;
+  }
+  console.error('[migrate-slugs] 已执行 R3，旧入口不得再 apply，旧 plan 不再适用');
+  return true;
+}
+
 async function main() {
   const options = parseMigrationArgs(process.argv.slice(2), {
     allowReport: true,
@@ -297,6 +313,7 @@ async function main() {
     emitRecovered({ options, dbPath, kind, workspaceRoot });
     return;
   }
+  const rerandomMarker = applyRerandomGuard(dbPath, options);
   if (options.mode === 'apply') assertProductionApplyConfirmed(options, dbPath);
   const runStamp = fileTimestamp();
   const gitHead = getGitHead();
@@ -317,6 +334,7 @@ async function main() {
       runStamp,
       gitHead,
       snapshot,
+      rerandomApplied: rerandomMarker,
     });
     return;
   }

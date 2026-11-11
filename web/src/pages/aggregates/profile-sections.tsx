@@ -41,7 +41,11 @@ export function ProfileBaseSection({
             onChange={(event) => onName(event.target.value)}
           />
         </FormField>
-        <FormField label="公开路径" htmlFor="profile-path" hint="slug 不可修改，旧链接保持不变。">
+        <FormField
+          label="公开路径"
+          htmlFor="profile-path"
+          hint="公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。"
+        >
           <Input id="profile-path" value={profilePath(aggregate)} readOnly className="font-mono" />
         </FormField>
       </div>

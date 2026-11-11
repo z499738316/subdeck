@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * P8-R3 文档/UI 文案契约：README、迁移文档、MCP 文档与聚合公开路径提示
+ * 必须采用“一次性全量重随机、旧链接 404、Token 不变”的新口径，
+ * 同时保留“正常改名/成员调整不改链接”的有效说明。
+ */
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function read(relative) {
+  return fs.readFileSync(path.join(root, relative), 'utf8');
+}
+
+function assertAbsent(text, phrases) {
+  for (const phrase of phrases) {
+    assert.equal(text.includes(phrase), false, `文档仍包含旧口径：${phrase}`);
+  }
+}
+
+test('README：R3 迁移说明完整，旧“链接不变”口径已限定', () => {
+  const readme = read('README.md');
+  assertAbsent(readme, [
+    '所有既有 slug 与公开链接逐字节保持不变；不迁移、不重定向、不执行迁移脚本。新规则只影响新对象。',
+    '既有 slug 与公开链接逐字节保持不变',
+    '不迁移、不重定向、不执行迁移脚本',
+    'slug 不可修改，旧链接保持不变。',
+    '保留手填 / 修改；家庭状态页保留自定义路径',
+  ]);
+  const required = [
+    '### 既有 slug 全量重随机迁移（P8-R3）',
+    'node scripts/migrate-slug-rerandom.js',
+    '--report',
+    '--apply',
+    '--recover',
+    '--force-rerandom',
+    'settings.slug_rerandom_marker',
+    'SLUG_RERANDOM_ALREADY_APPLIED',
+    'subdeck.slug-rerandom',
+    '旧公开链接全部失效并返回 404',
+    '不提供 301/302、别名或历史查询',
+    '不轮换、不创建、不补齐任何 Token',
+    'tool_scope',
+    'P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`',
+    '用户逐条审阅旧→新清单后明确确认',
+    '改名不影响链接',
+  ];
+  for (const phrase of required) assert.ok(readme.includes(phrase), `README 缺少：${phrase}`);
+});
+
+test('迁移/MCP 文档：R3 命令、marker、force、非轮换与重新拉取说明', () => {
+  const refactor = read('docs/refactor-plan.md');
+  assert.ok(refactor.includes('P8-R3'), 'refactor-plan 未标注 R3 口径');
+  for (const phrase of [
+    'migrate-slug-rerandom.js',
+    '--force-rerandom',
+    'SLUG_RERANDOM_ALREADY_APPLIED',
+    'slug_rerandom_marker',
+    'tool_scope',
+    '不是 Token 轮换',
+    '旧链接全部 404',
+  ]) {
+    assert.ok(refactor.includes(phrase), `refactor-plan 缺少：${phrase}`);
+  }
+
+  const gateway = read('docs/product-mcp-gateway-next.md');
+  for (const phrase of [
+    'P8-R3',
+    '一次性全量重随机',
+    'tools/list',
+    'tool_not_found',
+    'toolScope',
+    '不是 Token 轮换',
+  ]) {
+    assert.ok(gateway.includes(phrase), `product-mcp-gateway-next 缺少：${phrase}`);
+  }
+
+  const assistant = read('docs/ai-assistant-mcp.md');
+  assert.ok(
+    assistant.includes('既有 slug 全量重随机迁移不新增或删除 AI 工具'),
+    'ai-assistant-mcp 未说明 R3 不新增工具',
+  );
+  assert.ok(assistant.includes('助手 26、MCP 暴露 22'), 'ai-assistant-mcp 数量契约被改动');
+  assert.ok(assistant.includes('toolScope'), 'ai-assistant-mcp 未说明 toolScope 前缀重写');
+});
+
+test('聚合公开路径提示：新文案生效且前端测试同步', () => {
+  const component = read('web/src/pages/aggregates/profile-sections.tsx');
+  const uiTest = read('web/src/pages/aggregates/aggregates-ui.test.tsx');
+  const hint = '公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。';
+  for (const [name, text] of [
+    ['profile-sections.tsx', component],
+    ['aggregates-ui.test.tsx', uiTest],
+  ]) {
+    assert.ok(text.includes(hint), `${name} 缺少新提示`);
+    assert.equal(text.includes('slug 不可修改，旧链接保持不变。'), false, `${name} 仍有旧提示`);
+  }
+});
