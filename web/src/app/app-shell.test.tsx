@@ -11,7 +11,7 @@ vi.mock('@/hooks/use-data', () => ({
     data: {
       authenticated: true,
       username: 'tester',
-      version: '1.34.1',
+      version: '2.0.0',
       icpNumber: '',
       policeNumber: '',
     },

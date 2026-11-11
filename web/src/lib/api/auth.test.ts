@@ -4,7 +4,7 @@ import { authApi } from './auth';
 const me = {
   authenticated: true,
   initialized: true,
-  version: '1.34.1',
+  version: '2.0.0',
   icpNumber: '',
   policeNumber: '',
   username: 'admin',
