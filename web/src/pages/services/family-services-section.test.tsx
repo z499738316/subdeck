@@ -14,7 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   checkAllFamilyServices: vi.fn(),
   familyChecks: vi.fn(),
   saveStatusPage: vi.fn(),
-  rotateStatusPageLink: vi.fn(),
+  statusPageLink: vi.fn(),
   clearStatusPage: vi.fn(),
   setFamilyProbe: vi.fn(),
 }));
@@ -219,9 +219,11 @@ describe('公开状态页 · token', () => {
         rotateToken: true,
       }),
     );
-    const secret = await screen.findByLabelText('状态页访问密钥（新值）');
-    expect(secret).toHaveValue('tok-rotate-123');
-    expect(screen.getByText(/仅显示一次/)).toBeInTheDocument();
+    const secret = await screen.findByLabelText('状态页访问密钥，已掩码');
+    expect(secret).not.toHaveValue('tok-rotate-123');
+    await user.click(screen.getByRole('button', { name: '显示状态页访问密钥' }));
+    expect(screen.getByLabelText('状态页访问密钥')).toHaveValue('tok-rotate-123');
+    expect(screen.getAllByText(/仅显示一次/).length).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: '完成' }));
     expect(await screen.findByText('尚未复制，确定关闭？')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '仍然关闭' }));

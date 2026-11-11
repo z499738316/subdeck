@@ -14,11 +14,10 @@ process.env.DATA_DIR = dataDir;
 process.env.ADMIN_PASSWORD = '';
 
 const { db, findResourceBySlug, insertResource } = await import('../src/db.js');
-const { allocateResourceSlug, nextResourceId, normalizeResourceInput, resourceSlugTaken } =
+const { allocateResourceSlug, normalizeResourceInput, resourceSlugTaken } =
   await import('../src/resources.js');
 const { findAggregateBySlug, insertAggregate, normalizeAggregateInput } =
   await import('../src/aggregates.js');
-const { nextAggregateId } = await import('../src/slug-input.js');
 const { normalizeNewResource } = await import('../src/modules/ai-assistant/result.js');
 const { toolProposeCreateResource } = await import('../src/modules/ai-tools/tools/admin.js');
 const { createResourceCrudHandlers } = await import('../src/modules/resources/crud.js');
@@ -93,11 +92,11 @@ function createDuplicateHandler() {
 
 /* ------------------------------ 资源 ------------------------------ */
 
-test('资源：未提交 slug 按名称生成，中文按类型前缀回退', () => {
+test('资源：未提交 slug 统一随机生成 <prefix>-<8 位 base36>', () => {
   const english = resourceInput({ name: 'Hello Resource' });
-  assert.equal(english.slug, 'hello-resource');
+  assert.match(english.slug, /^raw-[a-z0-9]{8}$/);
+  assert.notEqual(english.slug, 'hello-resource');
 
-  const before = nextResourceId();
   const cases = [
     { kind: 'rules', ruleType: 'toc', prefix: 'rules-toc' },
     { kind: 'rules', ruleType: 'replace', prefix: 'rules-replace' },
@@ -108,9 +107,9 @@ test('资源：未提交 slug 按名称生成，中文按类型前缀回退', ()
     { kind: 'raw', prefix: 'raw' },
   ];
   for (const { kind, ruleType, prefix } of cases) {
-    // 纯中文名称无法转出 slug，必须回退到 <prefix>-<id>。
+    // 中文名与英文名一样随机，不再使用名称或自增 id。
     const value = resourceInput({ name: '纯中文名称', kind, ruleType, content: '' });
-    assert.equal(value.slug, `${prefix}-${before}`, kind);
+    assert.match(value.slug, new RegExp(`^${prefix}-[a-z0-9]{8}$`), kind);
   }
 });
 
@@ -145,42 +144,49 @@ test('资源：更新未提交 slug 时沿用 existing.slug', () => {
   assert.equal(updated.value.slug, 'keep-slug');
 });
 
-test('资源与聚合共享命名空间：聚合占用后资源冲突加 -2', () => {
+test('资源与聚合共享命名空间：随机候选避开已占用 slug', () => {
   const aggregate = insertAggregate(
     aggregateInput({ name: 'Shared Namespace', slug: 'shared-namespace' }),
   );
   assert.equal(aggregate.slug, 'shared-namespace');
   assert.equal(findAggregateBySlug('shared-namespace').id, aggregate.id);
   assert.equal(resourceSlugTaken('shared-namespace'), true);
-  assert.equal(
-    allocateResourceSlug({ name: 'Shared Namespace', kind: 'raw' }),
-    'shared-namespace-2',
-  );
+
+  // 注入重复候选：第一个已被占用，必须重试第二个而不是追加 -2。
+  insertResource(resourceInput({ name: 'Blocker', slug: 'raw-aaaaaaaa', content: 'x' }));
+  const suffixes = ['aaaaaaaa', 'bbbbbbbb'];
+  let index = 0;
+  const slug = allocateResourceSlug({ kind: 'raw', randomSuffix: () => suffixes[index++] });
+  assert.equal(slug, 'raw-bbbbbbbb');
+  assert.equal(index, 2);
 });
 
-test('资源：复制沿用 <slug>-copy，占用时生成 -2', async () => {
+test('资源：复制生成随机 slug，不再沿用 <slug>-copy', async () => {
   const existing = insertResource(
     resourceInput({ name: 'Dup Source', slug: 'dup-source', content: 'original' }),
   );
-  insertResource(resourceInput({ name: 'Blocker', slug: 'dup-source-copy', content: 'blocker' }));
   const { handlers, responses } = createDuplicateHandler();
   await handlers.handleDuplicateResource({}, {}, { params: [String(existing.id)] });
   assert.equal(responses.length, 1);
   assert.equal(responses[0].status, 201);
   assert.equal(responses[0].body.resource.name, 'Dup Source 副本');
-  assert.equal(responses[0].body.resource.slug, 'dup-source-copy-2');
-  assert.equal(findResourceBySlug('dup-source-copy-2').id, responses[0].body.resource.id);
+  assert.match(responses[0].body.resource.slug, /^raw-[a-z0-9]{8}$/);
+  assert.notEqual(responses[0].body.resource.slug, 'dup-source-copy');
+  assert.equal(
+    findResourceBySlug(responses[0].body.resource.slug).id,
+    responses[0].body.resource.id,
+  );
 });
 
 /* ------------------------------ 聚合 ------------------------------ */
 
-test('聚合：未提交 slug 按 kind/ruleType 生成，中文按前缀回退', () => {
+test('聚合：未提交 slug 统一随机，前缀随 kind/ruleType', () => {
   const english = aggregateInput({ name: 'Hello Sub' });
-  assert.equal(english.slug, 'hello-sub');
+  assert.match(english.slug, /^sub-[a-z0-9]{8}$/);
+  assert.notEqual(english.slug, 'hello-sub');
 
-  const before = nextAggregateId();
   const chinese = aggregateInput({ name: '中文聚合' });
-  assert.equal(chinese.slug, `sub-${before}`);
+  assert.match(chinese.slug, /^sub-[a-z0-9]{8}$/);
 
   const replaceRule = insertResource(
     resourceInput({ name: 'Replace Rules', kind: 'rules', ruleType: 'replace', content: '' }),
@@ -191,7 +197,7 @@ test('聚合：未提交 slug 按 kind/ruleType 生成，中文按前缀回退',
     config: { ruleType: 'replace' },
     ruleIds: [replaceRule.id],
   });
-  assert.equal(rulesReplace.slug, `rules-replace-${before}`);
+  assert.match(rulesReplace.slug, /^rules-replace-[a-z0-9]{8}$/);
 });
 
 test('聚合：显式非法/保留字 slug 报错，更新沿用 existing.slug', () => {
@@ -218,35 +224,53 @@ test('聚合：显式非法/保留字 slug 报错，更新沿用 existing.slug',
 
 /* ---------------------------- AI 助手/工具 ---------------------------- */
 
-test('AI 助手回退结果使用统一内核并避开已占用 slug', () => {
+test('AI 助手：未提交 slug 随机，显式 slug 原样保留且冲突 409', () => {
   const first = normalizeNewResource({ name: 'AI Hello', kind: 'raw', content: 'x' });
-  assert.equal(first.slug, 'ai-hello');
-  insertResource(resourceInput({ name: 'AI Hello', slug: first.slug, content: 'x' }));
+  assert.match(first.slug, /^raw-[a-z0-9]{8}$/);
 
-  const second = normalizeNewResource({ name: 'AI Hello', kind: 'raw', content: 'x' });
-  assert.equal(second.slug, 'ai-hello-2');
-
-  const chinese = normalizeNewResource({ name: '中文助手', kind: 'raw', content: 'x' });
-  assert.equal(chinese.slug, `raw-${nextResourceId()}`);
-
-  const reserved = normalizeNewResource({
-    name: 'AI Reserved',
+  const explicit = normalizeNewResource({
+    name: 'AI Explicit',
     kind: 'raw',
-    slug: 'api',
+    slug: 'ai-explicit',
     content: 'x',
   });
-  assert.equal(reserved.slug, 'ai-reserved');
+  assert.equal(explicit.slug, 'ai-explicit');
+  insertResource(resourceInput({ name: 'AI Explicit', slug: explicit.slug, content: 'x' }));
 
-  const invalid = normalizeNewResource({
-    name: 'AI Reserved',
-    kind: 'raw',
-    slug: 'Bad Slug',
-    content: 'x',
-  });
-  assert.equal(invalid.slug, 'ai-reserved');
+  assert.throws(
+    () =>
+      normalizeNewResource({
+        name: 'AI Conflict',
+        kind: 'raw',
+        slug: 'ai-explicit',
+        content: 'x',
+      }),
+    (error) => error.status === 409 && error.message === '该公开链接已被使用',
+  );
+
+  // 聚合占用的 slug 也返回 409，且提示来源。
+  insertAggregate(aggregateInput({ name: 'Agg Takes Slug', slug: 'ai-taken-by-agg' }));
+  assert.throws(
+    () =>
+      normalizeNewResource({
+        name: 'AI Aggregate Conflict',
+        kind: 'raw',
+        slug: 'ai-taken-by-agg',
+        content: 'x',
+      }),
+    (error) => error.status === 409 && error.message === '该公开链接已被同名聚合使用',
+  );
+
+  // 显式提交但语法非法/保留字：400，不再静默回退随机。
+  for (const slug of ['api', 'Bad Slug']) {
+    assert.throws(
+      () => normalizeNewResource({ name: 'AI Invalid', kind: 'raw', slug, content: 'x' }),
+      (error) => error.status === 400 && error.message === SLUG_ERROR,
+    );
+  }
 });
 
-test('AI 工具：同一轮多个创建提案 slug 不冲突', () => {
+test('AI 工具：创建提案随机 slug，显式冲突 409', () => {
   const ctx = { actions: [] };
   const args = { name: 'Proposal Same Name', kind: 'raw', content: 'x' };
   const first = toolProposeCreateResource(args, ctx);
@@ -254,22 +278,33 @@ test('AI 工具：同一轮多个创建提案 slug 不冲突', () => {
   assert.equal(first.ok, true);
   assert.equal(second.ok, true);
   assert.equal(ctx.actions.length, 2);
-  assert.equal(first.resource.slug, 'proposal-same-name');
-  assert.equal(second.resource.slug, 'proposal-same-name-2');
+  assert.match(first.resource.slug, /^raw-[a-z0-9]{8}$/);
+  assert.match(second.resource.slug, /^raw-[a-z0-9]{8}$/);
+  assert.notEqual(first.resource.slug, second.resource.slug);
 
   const submitted = toolProposeCreateResource(
-    { name: 'Proposal Third', kind: 'raw', slug: 'proposal-same-name', content: 'x' },
+    { name: 'Proposal Third', kind: 'raw', slug: 'proposal-explicit', content: 'x' },
     ctx,
   );
   assert.equal(submitted.ok, true);
-  assert.equal(submitted.resource.slug, 'proposal-same-name-3');
+  assert.equal(submitted.resource.slug, 'proposal-explicit');
 
-  const reserved = toolProposeCreateResource(
-    { name: 'Proposal Reserved', kind: 'raw', slug: 'api', content: 'x' },
-    ctx,
+  assert.throws(
+    () =>
+      toolProposeCreateResource(
+        { name: 'Proposal Dup', kind: 'raw', slug: 'proposal-explicit', content: 'x' },
+        ctx,
+      ),
+    (error) => error.status === 409 && error.message === '该公开链接已被使用',
   );
-  assert.equal(reserved.ok, true);
-  assert.equal(reserved.resource.slug, 'proposal-reserved');
+  assert.throws(
+    () =>
+      toolProposeCreateResource(
+        { name: 'Proposal Reserved', kind: 'raw', slug: 'api', content: 'x' },
+        ctx,
+      ),
+    (error) => error.status === 400 && error.message === SLUG_ERROR,
+  );
 });
 
 /* ------------------------------- MCP ------------------------------- */

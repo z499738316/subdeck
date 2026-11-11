@@ -15,9 +15,7 @@ function sectionProps(overrides: Partial<Props> = {}): Props {
     hasStoredToken: true,
     newToken: '',
     rotating: false,
-    publicPath: '/raw/demo.txt',
     tokenError: null,
-    getToken: () => STORED_TOKEN,
     onEnabledChange: vi.fn(),
     onNewTokenChange: vi.fn(),
     onRotate: vi.fn(),
@@ -41,14 +39,24 @@ afterEach(() => {
   container.remove();
 });
 
+function findButton(text: string) {
+  return [...container.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes(text),
+  );
+}
+
 function render(element: ReactElement) {
   act(() => root.render(element));
 }
 
 describe('SecretSettingsSection', () => {
-  it('已存密钥不回显到 DOM/属性', () => {
+  it('已存密钥不回显到 DOM/属性，且密钥区只提供轮换/清除', () => {
     render(<SecretSettingsSection {...sectionProps()} />);
     expect(container.textContent).toContain('已设置');
+    expect(findButton('轮换')).toBeTruthy();
+    expect(findButton('清除')).toBeTruthy();
+    // 02 §2.3.2：复制入口只在只读公开地址区，密钥区不提供持久复制。
+    expect(findButton('复制受保护链接')).toBeUndefined();
     expect(container.innerHTML).not.toContain(STORED_TOKEN);
     for (const element of Array.from(container.querySelectorAll('*'))) {
       for (const { name, value } of Array.from(element.attributes)) {

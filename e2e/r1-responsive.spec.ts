@@ -71,10 +71,13 @@ async function assertMobileShell(page: Page): Promise<void> {
       expect(box.width, '触控宽度应 >= 40').toBeGreaterThanOrEqual(40);
     }
   }
-  const mainPaddingBottom = await page
-    .locator('main')
+  // P8-R2 02 §2.2.2：底栏留白移到壳内层，main 只保留页面级 16px。
+  const shellPaddingBottom = await page
+    .getByTestId('shell-content')
     .evaluate((element) => getComputedStyle(element).paddingBottom);
-  expect(Number.parseFloat(mainPaddingBottom), '主区域应给底栏留出空间').toBeGreaterThanOrEqual(60);
+  expect(Number.parseFloat(shellPaddingBottom), '壳内层应给底栏留出空间').toBeGreaterThanOrEqual(
+    60,
+  );
   // F-A 补充：移动底栏按真实路由高亮，当前一级项恰好 1 个 aria-current="page"。
   await expect(mobileNav.locator('a[aria-current="page"]'), '移动底栏应恰好 1 项高亮').toHaveCount(
     1,

@@ -1,12 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useMe } from '@/hooks/use-data';
 import { readReturnHash } from '@/lib/return-hash';
 import { BootSplash } from '@/app/boot-splash';
-import { AuthBrandPanel, AuthFooter, AuthUnavailable } from './login-brand';
+import { AuthFooter, AuthUnavailable } from './login-brand';
 import { LoginPanel } from './login-forms';
 import { loginSchema, setupSchema, type LoginValues, type SetupValues } from './login-schemas';
 import { toPath, useAuthMutations } from './use-auth-mutations';
@@ -16,8 +16,8 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [setupMode, setSetupMode] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const initialized = me.data?.initialized ?? true;
   const isSetup = setupMode || (!initialized && !me.data?.authenticated);
@@ -33,12 +33,12 @@ export default function LoginPage() {
     navigate,
     queryClient,
     setFormError,
+    setNotice,
     setSetupMode,
   });
 
   useEffect(() => {
     setFormError(null);
-    setShowPassword(false);
     loginForm.reset();
     setupForm.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -49,33 +49,84 @@ export default function LoginPage() {
   if (me.data?.authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg">
-      <div className="flex flex-1 flex-col lg:flex-row">
-        <AuthBrandPanel version={me.data?.version ?? ''} />
-        <LoginPanel
-          isSetup={isSetup}
-          initialized={initialized}
-          formError={formError}
-          busy={loginMutation.isPending || setupMutation.isPending}
-          showPassword={showPassword}
-          loginForm={loginForm}
-          setupForm={setupForm}
-          onTogglePassword={() => setShowPassword((value) => !value)}
-          onSwitch={setSetupMode}
-          onLogin={(values) => {
-            setFormError(null);
-            loginMutation.mutate(values);
+    <LoginScreen
+      isSetup={isSetup}
+      initialized={initialized}
+      formError={formError}
+      notice={notice}
+      busy={loginMutation.isPending || setupMutation.isPending}
+      loginForm={loginForm}
+      setupForm={setupForm}
+      icpNumber={me.data?.icpNumber ?? ''}
+      policeNumber={me.data?.policeNumber ?? ''}
+      version={me.data?.version ?? ''}
+      onSwitch={(mode) => {
+        setNotice(null);
+        setSetupMode(mode);
+      }}
+      onLogin={(values) => {
+        setFormError(null);
+        setNotice(null);
+        loginMutation.mutate(values);
+      }}
+      onSetup={(values) => {
+        setFormError(null);
+        setNotice(null);
+        setupMutation.mutate(values);
+      }}
+    />
+  );
+}
+
+interface LoginScreenProps {
+  isSetup: boolean;
+  initialized: boolean;
+  formError: string | null;
+  notice: string | null;
+  busy: boolean;
+  loginForm: UseFormReturn<LoginValues>;
+  setupForm: UseFormReturn<SetupValues>;
+  icpNumber: string;
+  policeNumber: string;
+  version: string;
+  onSwitch: (mode: boolean) => void;
+  onLogin: (values: LoginValues) => void;
+  onSetup: (values: SetupValues) => void;
+}
+
+function LoginScreen(props: LoginScreenProps) {
+  return (
+    <div className="relative flex min-h-dvh flex-col bg-bg">
+      <div aria-hidden className="sd-auth-grid pointer-events-none absolute inset-0" />
+      <div aria-hidden className="sd-auth-halo" />
+      <main className="relative z-10 grid flex-1 place-items-center px-4 pb-8 pt-8 sm:pt-12">
+        <section
+          className="sd-auth-card relative w-full overflow-hidden rounded-[10px] border border-border bg-surface-raised px-6 pb-5 pt-7 shadow-pop sm:px-8 sm:pb-6 sm:pt-8"
+          style={{
+            maxWidth: props.isSetup
+              ? 'var(--layout-auth-card-setup, 420px)'
+              : 'var(--layout-auth-card, 392px)',
           }}
-          onSetup={(values) => {
-            setFormError(null);
-            setupMutation.mutate(values);
-          }}
-        />
-      </div>
+        >
+          <div aria-hidden className="sd-auth-signal absolute inset-x-6 top-0 h-0.5" />
+          <LoginPanel
+            isSetup={props.isSetup}
+            initialized={props.initialized}
+            formError={props.formError}
+            notice={props.notice}
+            busy={props.busy}
+            loginForm={props.loginForm}
+            setupForm={props.setupForm}
+            onSwitch={props.onSwitch}
+            onLogin={props.onLogin}
+            onSetup={props.onSetup}
+          />
+        </section>
+      </main>
       <AuthFooter
-        icpNumber={me.data?.icpNumber ?? ''}
-        policeNumber={me.data?.policeNumber ?? ''}
-        version={me.data?.version ?? ''}
+        icpNumber={props.icpNumber}
+        policeNumber={props.policeNumber}
+        version={props.version}
       />
     </div>
   );

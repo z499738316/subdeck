@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CopyButton } from '@/components/common/copy-button';
 import { FormField } from '@/components/common/form-field';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import {
@@ -17,7 +16,6 @@ import { Input } from '@/components/ui/input';
 import type { ResourceDetail } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import {
   tokenEnabledError,
@@ -26,7 +24,7 @@ import {
   type EditorForm,
   type TokenAction,
 } from './editor-schema';
-import { publicAbsoluteUrl } from './editor-utils';
+import { PublicAddressField } from './public-address-field';
 import { RuleShapeFields } from './rule-shape-fields';
 import { SecretSettingsSection } from './secret-settings-section';
 import { SwitchRow } from './settings-switch-row';
@@ -120,6 +118,7 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
           <DialogBody className="flex flex-col gap-5">
             <SettingsBasics
               resource={props.resource}
+              hasStoredToken={props.hasStoredToken}
               local={state.local}
               errors={state.errors}
               update={state.update}
@@ -138,9 +137,7 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
                 hasStoredToken={props.hasStoredToken}
                 newToken={state.secret.newToken}
                 rotating={state.secret.rotating}
-                publicPath={props.resource.publicPath}
                 tokenError={state.tokenError}
-                getToken={() => secretVault.get(resourceSecretKey(props.resource.id))}
                 onEnabledChange={state.secret.setEnabled}
                 onNewTokenChange={state.secret.setNewToken}
                 onRotate={() => state.secret.setRotating(true)}
@@ -177,11 +174,13 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
 
 function SettingsBasics({
   resource,
+  hasStoredToken,
   local,
   errors,
   update,
 }: {
   resource: ResourceDetail;
+  hasStoredToken: boolean;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
@@ -195,9 +194,6 @@ function SettingsBasics({
           onChange={(event) => update({ name: event.target.value })}
           data-testid="field-name"
         />
-      </FormField>
-      <FormField label="Slug（只读）" hint="创建后不可修改，公开链接随 slug 固定。">
-        <Input value={resource.slug} readOnly disabled data-testid="field-slug" />
       </FormField>
       <FormField
         label="描述"
@@ -220,19 +216,7 @@ function SettingsBasics({
         onCheckedChange={(checked) => update({ enabled: checked })}
       />
       <div className="lg:col-span-2">
-        <FormField label="公开路径" hint="管理链接不含访问密钥。">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <code className="min-w-0 flex-1 break-all rounded-sm border border-border bg-surface-sunken px-2.5 py-2 text-meta text-text-soft">
-              {publicAbsoluteUrl(resource.publicPath)}
-            </code>
-            <CopyButton
-              value={publicAbsoluteUrl(resource.publicPath)}
-              label="复制"
-              objectLabel="公开路径"
-              variant="secondary"
-            />
-          </div>
-        </FormField>
+        <PublicAddressField resource={resource} hasStoredToken={hasStoredToken} />
       </div>
     </section>
   );

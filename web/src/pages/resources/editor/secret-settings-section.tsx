@@ -1,20 +1,13 @@
-import * as React from 'react';
 import { KeyRound } from 'lucide-react';
-import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SecretField } from '@/components/common/secret-field';
 import { Switch } from '@/components/ui/switch';
-import { copyText } from '@/lib/copy';
-import { toast } from '@/lib/toast';
-import { protectedAbsoluteUrl } from './editor-utils';
 
 export interface SecretSettingsSectionProps {
   enabled: boolean;
   hasStoredToken: boolean;
   newToken: string;
   rotating: boolean;
-  publicPath: string;
   tokenError?: string | null;
-  getToken: () => string | null;
   onEnabledChange: (enabled: boolean) => void;
   onNewTokenChange: (value: string) => void;
   onRotate: () => void;
@@ -22,23 +15,7 @@ export interface SecretSettingsSectionProps {
   onClear: () => void;
 }
 
-function useProtectedCopy(publicPath: string, getToken: () => string | null) {
-  const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const copy = async () => {
-    const token = getToken();
-    if (!token) {
-      toast.warn('当前会话没有可用的访问密钥', '请先轮换密钥并保存后再复制受保护链接');
-      return;
-    }
-    const result = await copyText(protectedAbsoluteUrl(publicPath, token));
-    if (result.ok) toast.success('受保护链接已复制', '链接包含访问密钥，请勿公开分享');
-    else toast.error(result.reason);
-  };
-  return { confirmOpen, setConfirmOpen, copy };
-}
-
 export function SecretSettingsSection(props: SecretSettingsSectionProps) {
-  const { confirmOpen, setConfirmOpen, copy } = useProtectedCopy(props.publicPath, props.getToken);
   return (
     <div className="flex flex-col gap-3">
       <SecretToggle
@@ -63,7 +40,6 @@ export function SecretSettingsSection(props: SecretSettingsSectionProps) {
               ? '保存后仅显示一次，请立即复制。'
               : '受保护链接会在复制时拼接密钥；页面不会回显已存值。'
           }
-          onCopyLink={() => setConfirmOpen(true)}
           onRotate={props.onRotate}
           onClear={props.onClear}
         />
@@ -91,17 +67,6 @@ export function SecretSettingsSection(props: SecretSettingsSectionProps) {
           取消输入新密钥，保留已存密钥
         </button>
       ) : null}
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="复制受保护的链接？"
-        description="链接包含访问密钥，请勿公开分享。密钥只写入剪贴板，不会显示在页面或地址栏。"
-        confirmLabel="复制链接"
-        onConfirm={() => {
-          setConfirmOpen(false);
-          void copy();
-        }}
-      />
     </div>
   );
 }

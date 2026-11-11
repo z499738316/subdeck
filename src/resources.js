@@ -1,7 +1,6 @@
 import net from 'node:net';
 import {
   AI_AUTH_MODES,
-  AI_CAPABILITY_INFO,
   AI_ENDPOINT_MAX,
   AI_ENDPOINT_METHODS,
   AI_ENDPOINT_TYPES,
@@ -1283,9 +1282,9 @@ export function normalizeResourceInput(input, existing = null) {
 
   /*
    * 显式提交的 slug 必须符合统一规则（小写/数字/连字符，1-56）且非保留字；
-   * 未提交（undefined/null/空串）时：更新沿用 existing.slug，新建按名称生成。
+   * 未提交（undefined/null/空串）时：更新沿用 existing.slug，新建随机生成 `<prefix>-<8 位 base36>`。
    */
-  const slug = resolveResourceSlugInput(input, existing, name, kind, ruleType, errors, KINDS);
+  const slug = resolveResourceSlugInput(input, existing, kind, ruleType, errors, KINDS);
   if (!KINDS.includes(kind)) errors.push('未知的资源类型');
 
   const rawBehavior = String(input.behavior ?? existing?.behavior ?? 'classical');

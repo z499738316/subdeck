@@ -247,7 +247,7 @@ test('SEC-05 复制受保护链接需二次确认', async ({ page }) => {
   await dialog.getByRole('button', { name: '复制受保护链接' }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('复制受保护的链接？');
-  await expect(confirm).toContainText('链接包含访问密钥，请勿公开分享。');
+  await expect(confirm).toContainText('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
   await expectNoLeak(page, '复制确认弹窗');
   await page.keyboard.press('Escape');
   await expect(confirm).toBeHidden();

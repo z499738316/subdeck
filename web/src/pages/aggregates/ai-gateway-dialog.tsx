@@ -1,12 +1,11 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { Aggregate } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
-import { secretVault } from '@/lib/secret-vault';
-import { copyText } from '@/lib/copy';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import {
   Dialog,
@@ -18,16 +17,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { CopyButton } from '@/components/common/copy-button';
+import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
+import { OneTimeSecret } from '@/components/common/one-time-secret';
+import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { BudgetFields } from './budget-fields';
 import {
   AI_SCENES,
   aggregateUrl,
   budgetFromConfig,
   generateAccessToken,
+  withToken,
   type BudgetForm,
 } from './aggregate-model';
 import { Alert, InlineNote } from './ui-bits';
@@ -62,7 +64,7 @@ function Snippets({ aggregate }: { aggregate: Aggregate }) {
       <Snippet title="Anthropic curl 示例" value={curl} />
       <InlineNote>
         示例中的 <code>$SUBDECK_KEY</code>{' '}
-        是占位符，真实密钥不会在页面显示；请复制受保护链接或轮换后保存。
+        是占位符，真实密钥不会在页面显示；请使用「复制受保护链接」，需要新密钥时再轮换。
       </InlineNote>
     </div>
   );
@@ -224,14 +226,10 @@ function useGatewayTokenRotation(aggregate: Aggregate) {
         revision: aggregate.revision,
         config: aggregate.config,
       });
-      secretVault.set(`aggregate:${aggregate.id}`, token);
+      secretVault.set(aggregateSecretKey(aggregate.id), token);
       setOneTime(token);
-      const copied = await copyText(token);
       await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
-      toast.success(
-        '网关密钥已轮换',
-        copied.ok ? '旧密钥立即失效，新密钥已复制' : '旧密钥立即失效，请手动复制下方新密钥',
-      );
+      toast.success('网关密钥已轮换', '旧密钥立即失效；请从一次性面板复制新密钥或受保护链接');
     } catch (err) {
       toast.error('轮换失败', errorMessage(err));
     } finally {
@@ -241,40 +239,29 @@ function useGatewayTokenRotation(aggregate: Aggregate) {
   return { confirmOpen, setConfirmOpen, busy, oneTime, setOneTime, rotate };
 }
 
-function OneTimeToken({ token, onDone }: { token: string; onDone: () => void }) {
-  const copy = () =>
-    void copyText(token).then((result) => {
-      if (result.ok) toast.success('已复制');
-      else toast.error(result.reason);
-    });
-  return (
-    <div className="flex flex-col gap-2 rounded-sm border border-warn/50 bg-warn-soft p-2">
-      <div className="flex items-center gap-1.5 text-meta text-warn">
-        <KeyRound aria-hidden className="size-3.5" />
-        新密钥仅显示一次，请立即保存
-      </div>
-      <div className="flex gap-2">
-        <code className="min-w-0 flex-1 break-all font-mono text-meta">{token}</code>
-        <Button variant="secondary" size="sm" onClick={copy}>
-          <Copy aria-hidden className="size-3.5" />
-          复制
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onDone}>
-          完成
-        </Button>
-      </div>
-    </div>
-  );
+function useGatewayCopy(aggregate: Aggregate) {
+  const key = aggregateSecretKey(aggregate.id);
+  return useProtectedCopy({
+    objectKey: key,
+    getToken: () => secretVault.get(key),
+    refresh: async () => {
+      await api.aggregate(aggregate.id);
+    },
+    buildUrl: (value) => withToken(aggregateUrl(aggregate.publicPath), value),
+    hasToken: true,
+    autoEnsure: true,
+  });
 }
 
 function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
   const token = useGatewayTokenRotation(aggregate);
-  const hasToken =
-    Boolean(aggregate.stats?.hasAccessToken) || secretVault.has(`aggregate:${aggregate.id}`);
+  const key = aggregateSecretKey(aggregate.id);
+  const copy = useGatewayCopy(aggregate);
+  const hasToken = Boolean(aggregate.stats?.hasAccessToken) || secretVault.has(key);
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
           <div className="text-label font-medium text-text">网关访问密钥</div>
           <div className="mt-1 font-mono text-body tracking-[0.2em] text-muted">
             {hasToken ? '••••••••' : '未设置'}
@@ -283,26 +270,53 @@ function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
             已保存的密钥永不显示，只能轮换或复制受保护链接。
           </div>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={token.busy}
-          onClick={() => token.setConfirmOpen(true)}
-        >
-          <RefreshCw aria-hidden className="size-3.5" />
-          轮换并复制
-        </Button>
+        <div className="flex flex-wrap items-start gap-1.5">
+          <ProtectedCopyButton
+            copy={copy}
+            protectedLabel="复制受保护链接"
+            publicLabel="复制受保护链接"
+            variant="secondary"
+            size="sm"
+          />
+          <Button
+            variant="danger-outline"
+            size="sm"
+            disabled={token.busy}
+            onClick={() => token.setConfirmOpen(true)}
+          >
+            <RefreshCw aria-hidden className="size-3.5" />
+            轮换
+          </Button>
+        </div>
       </div>
       {token.oneTime ? (
-        <OneTimeToken token={token.oneTime} onDone={() => token.setOneTime('')} />
+        <OneTimeSecret
+          title="新网关密钥（仅显示一次）"
+          items={[
+            {
+              label: '新密钥',
+              value: token.oneTime,
+              masked: true,
+              copyLabel: '复制密钥',
+            },
+            {
+              label: '受保护链接',
+              value: withToken(aggregateUrl(aggregate.publicPath), token.oneTime),
+              masked: true,
+              copyLabel: '复制受保护链接',
+            },
+          ]}
+          description="旧密钥已立即失效；关闭后无法再次查看，请先复制需要的内容。"
+          onClose={() => token.setOneTime('')}
+        />
       ) : null}
       <ConfirmDialog
         open={token.confirmOpen}
         onOpenChange={token.setConfirmOpen}
         title="轮换网关密钥？"
-        description="旧密钥会立即失效，所有客户端必须更新。新密钥只显示一次。"
+        description="旧密钥立即失效，已分发链接和客户端需要更新；新密钥只显示一次。"
         tone="danger"
-        confirmLabel="轮换"
+        confirmLabel="轮换密钥"
         loading={token.busy}
         onConfirm={() => {
           token.setConfirmOpen(false);
@@ -368,13 +382,6 @@ export function AiGatewayDialog({
               ) : null}
               {tab === 'models' ? <Models aggregate={aggregate} /> : null}
               {tab === 'budget' ? <BudgetPanel aggregate={aggregate} /> : null}
-              <div className="border-t border-border pt-2">
-                <CopyButton
-                  value={`${aggregateUrl(aggregate.publicPath)}`}
-                  label="复制公开地址（不含密钥）"
-                  variant="ghost"
-                />
-              </div>
             </>
           ) : null}
         </DialogBody>

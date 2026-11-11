@@ -16,11 +16,13 @@ export function useAuthMutations({
   navigate,
   queryClient,
   setFormError,
+  setNotice,
   setSetupMode,
 }: {
   navigate: NavigateFunction;
   queryClient: QueryClient;
   setFormError: (message: string | null) => void;
+  setNotice: (message: string | null) => void;
   setSetupMode: (mode: boolean) => void;
 }) {
   /*
@@ -53,7 +55,9 @@ export function useAuthMutations({
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         toast.info('管理员已存在，请登录');
+        setNotice('管理员已存在，请直接登录');
         setSetupMode(false);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.me });
         return;
       }
       setFormError(error instanceof ApiError ? error.message : '初始化失败，请稍后重试');

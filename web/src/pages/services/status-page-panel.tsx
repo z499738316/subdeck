@@ -13,6 +13,12 @@ import { EmptyStateNotice } from './status-page-parts';
 import { useStatusPageController, type useStatusPageForm } from './status-page-state';
 import { STATUS_SLUG_MAX, type StatusPageConfig } from './services-model';
 
+function statusProtectedUrl(publicPath: string, token: string): string {
+  if (!token) return '';
+  const url = new URL(publicPath, window.location.origin).toString();
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
+
 interface StatusPagePanelProps {
   statusPage: StatusPageConfig;
   loading: boolean;
@@ -46,7 +52,7 @@ function StatusPageLinkConfirms(props: StatusPageLinkConfirmsProps) {
       <ConfirmDialog
         open={props.copyOpen}
         onOpenChange={props.onCopyOpenChange}
-        title="复制受保护的访问链接？"
+        title="复制受保护的链接？"
         description="链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。"
         confirmLabel="复制链接"
         onConfirm={() => {
@@ -90,7 +96,7 @@ export function StatusPagePanel({ statusPage, loading, error, onRetry }: StatusP
             form={controller.form}
             savePending={save.isPending}
             linkPending={link.linkPending}
-            token={controller.token}
+            oneTime={controller.oneTime}
             onSave={controller.saveAction}
             onRotate={() => setRotateOpen(true)}
             onClear={() => setClearOpen(true)}
@@ -141,7 +147,7 @@ interface StatusPageContentProps {
   form: ReturnType<typeof useStatusPageForm>;
   savePending: boolean;
   linkPending: boolean;
-  token: string;
+  oneTime: { token: string; publicPath: string } | null;
   onSave: () => void;
   onRotate: () => void;
   onClear: () => void;
@@ -155,7 +161,7 @@ function StatusPageContent({
   form,
   savePending,
   linkPending,
-  token,
+  oneTime,
   onSave,
   onRotate,
   onClear,
@@ -181,14 +187,7 @@ function StatusPageContent({
         onRotate={onRotate}
         onClear={onClear}
       />
-      {token ? (
-        <OneTimeSecret
-          value={token}
-          label="状态页访问密钥（新值）"
-          description="用于拼接公开状态页链接；关闭后无法再次查看。"
-          onClose={onDismissToken}
-        />
-      ) : null}
+      {oneTime ? <StatusPageOneTime oneTime={oneTime} onDismiss={onDismissToken} /> : null}
       <div className="flex flex-wrap items-center gap-2 max-[390px]:flex-col max-[390px]:items-stretch">
         <Button
           variant="primary"
@@ -209,6 +208,7 @@ function StatusPageContent({
           <Link2 aria-hidden className="size-3.5" />
           复制访问链接
         </Button>
+        <span className="text-meta text-muted">复制不会轮换密钥</span>
         <Button
           variant="secondary"
           size="sm"
@@ -222,6 +222,37 @@ function StatusPageContent({
       </div>
       <EmptyStateNotice enabled={form.enabled} hasToken={statusPage.hasToken} />
     </div>
+  );
+}
+
+function StatusPageOneTime({
+  oneTime,
+  onDismiss,
+}: {
+  oneTime: { token: string; publicPath: string } | null;
+  onDismiss: () => void;
+}) {
+  if (!oneTime) return null;
+  return (
+    <OneTimeSecret
+      title="状态页访问链接（仅显示一次）"
+      items={[
+        {
+          label: '受保护链接',
+          value: statusProtectedUrl(oneTime.publicPath, oneTime.token),
+          masked: true,
+          copyLabel: '复制链接',
+        },
+        {
+          label: '状态页访问密钥',
+          value: oneTime.token,
+          masked: true,
+          copyLabel: '复制密钥',
+        },
+      ]}
+      description="用于访问公开状态页；关闭后无法再次查看。"
+      onClose={onDismiss}
+    />
   );
 }
 

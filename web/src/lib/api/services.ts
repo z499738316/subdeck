@@ -24,8 +24,8 @@ export const servicesApi = {
     request<JsonObject>(withQuery(`/api/family/services/${id}/checks`, { limit })),
   saveStatusPage: (input: JsonObject) =>
     request<JsonObject>('/api/family/status-page', { method: 'PUT', body: input }),
-  rotateStatusPageLink: () =>
-    request<JsonObject>('/api/family/status-page/link', { method: 'POST' }),
+  // 后端只解密并返回现有 token 的受保护链接，不会轮换密钥。
+  statusPageLink: () => request<JsonObject>('/api/family/status-page/link', { method: 'POST' }),
   clearStatusPage: () => request<JsonObject>('/api/family/status-page/clear', { method: 'POST' }),
   setFamilyProbe: (enabled: boolean) =>
     request<JsonObject>('/api/family/probe', { method: 'PUT', body: { enabled } }),

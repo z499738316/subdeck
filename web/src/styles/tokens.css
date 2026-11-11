@@ -1,6 +1,6 @@
 /*
  * Sub-Deck 设计 tokens — 全仓唯一来源（02-ui §2）。
- * 深色为默认；:root[data-theme="light"] 覆盖浅色。
+ * 深色为默认；:root[data-theme="light"] / [data-theme="neon"] 分别覆盖浅色与霓虹。
  * 组件/页面只能使用主题类或 var(--color-*)。
  */
 :root {
@@ -49,6 +49,21 @@
   --color-brand-bg: #0f1a10;
   --color-brand-text: #ecf8e8;
   --color-brand-accent: #c9f75f;
+
+  /* 霓虹/光效 token（P8-R2）：浅、深、霓虹各自有基础值 */
+  --color-glow: rgba(201, 247, 95, 0.3);
+  --color-glow-soft: rgba(201, 247, 95, 0.1);
+  --color-glow-alt: rgba(106, 212, 245, 0.16);
+  --color-scanline: transparent;
+  --gradient-panel-border: linear-gradient(
+    135deg,
+    rgba(201, 247, 95, 0.55),
+    var(--color-border) 46%,
+    rgba(106, 212, 245, 0.45)
+  );
+  --gradient-auth-halo:
+    radial-gradient(circle at 50% 36%, rgba(201, 247, 95, 0.18), transparent 62%),
+    radial-gradient(circle at 74% 78%, rgba(106, 212, 245, 0.14), transparent 58%);
 
   --color-chart-1: #c9f75f;
   --color-chart-2: #6ad4f5;
@@ -124,6 +139,8 @@
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.42);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.55);
   --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-glow-sm: 0 0 20px rgba(201, 247, 95, 0.1);
+  --shadow-glow-md: 0 0 36px rgba(201, 247, 95, 0.14);
 
   --z-sticky: 10;
   --z-sidebar: 20;
@@ -138,6 +155,8 @@
   --duration-fast: 90ms;
   --duration-base: 140ms;
   --duration-slow: 200ms;
+  --duration-ambient: 22000ms;
+  --duration-ambient-slow: 30000ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
@@ -152,6 +171,9 @@
   --layout-gutter-md: 24px;
   --layout-gutter-sm: 16px;
   --layout-footer: 40px;
+  --layout-auth-card: 392px;
+  --layout-auth-card-setup: 420px;
+  --layout-auth-halo: 680px;
   --tap-min: 40px;
 
   --control-sm: 28px;
@@ -207,6 +229,20 @@
   --color-brand-text: #ecf8e8;
   --color-brand-accent: #c9f75f;
 
+  --color-glow: rgba(47, 107, 31, 0.2);
+  --color-glow-soft: rgba(47, 107, 31, 0.08);
+  --color-glow-alt: rgba(11, 107, 134, 0.12);
+  --color-scanline: transparent;
+  --gradient-panel-border: linear-gradient(
+    135deg,
+    rgba(47, 107, 31, 0.5),
+    var(--color-border) 46%,
+    rgba(11, 107, 134, 0.4)
+  );
+  --gradient-auth-halo:
+    radial-gradient(circle at 50% 36%, rgba(47, 107, 31, 0.12), transparent 62%),
+    radial-gradient(circle at 74% 78%, rgba(11, 107, 134, 0.1), transparent 58%);
+
   --color-chart-1: #4c7a00;
   --color-chart-2: #0b6b86;
   --color-chart-3: #8a5a00;
@@ -228,6 +264,103 @@
   --shadow-pop: 0 8px 24px rgba(19, 26, 21, 0.16);
   --shadow-modal: 0 24px 64px rgba(19, 26, 21, 0.22);
   --shadow-inset: inset 0 1px 2px rgba(19, 26, 21, 0.09);
+  --shadow-glow-sm: 0 0 20px rgba(47, 107, 31, 0.08);
+  --shadow-glow-md: 0 0 36px rgba(47, 107, 31, 0.1);
+
+  --duration-ambient: 22000ms;
+  --duration-ambient-slow: 30000ms;
+  --layout-auth-card: 392px;
+  --layout-auth-card-setup: 420px;
+  --layout-auth-halo: 680px;
+}
+
+/* 霓虹（NEON）：深色底的高饱和变体；覆盖全部 59 个颜色 + 4 个阴影变量。 */
+:root[data-theme='neon'] {
+  color-scheme: dark;
+
+  --color-bg: #05060b;
+  --color-bg-grid: rgba(45, 226, 255, 0.045);
+  --color-surface: #0a0e1a;
+  --color-surface-raised: #0f1526;
+  --color-surface-sunken: #070a14;
+  --color-surface-hover: #141b31;
+  --color-surface-active: #1a2340;
+  --color-border: #26304f;
+  --color-border-strong: #3c4870;
+  --color-border-control: #5d6a99;
+  --color-border-control-hover: #7d8ab8;
+  --color-text: #eef3ff;
+  --color-text-soft: #c9d5f2;
+  --color-muted: #9aa8cc;
+  --color-dim: #7c89ad;
+  --color-accent: #2de2ff;
+  --color-accent-fill: #2de2ff;
+  --color-accent-strong: #8af4ff;
+  --color-on-accent: #021018;
+  --color-accent-soft: rgba(45, 226, 255, 0.12);
+  --color-accent-border: rgba(45, 226, 255, 0.38);
+  --color-info: #7aa2ff;
+  --color-success: #4dffb8;
+  --color-warn: #ffd166;
+  --color-danger: #ff5d8f;
+  --color-danger-strong: #ff2d6f;
+  --color-info-soft: rgba(122, 162, 255, 0.12);
+  --color-success-soft: rgba(77, 255, 184, 0.1);
+  --color-warn-soft: rgba(255, 209, 102, 0.1);
+  --color-danger-soft: rgba(255, 93, 143, 0.12);
+  --color-focus: #8af4ff;
+  --color-focus-on-accent: #021018;
+  --color-overlay: rgba(2, 4, 12, 0.82);
+  --color-selection: rgba(45, 226, 255, 0.28);
+  --color-code-bg: #060a14;
+  --color-code-text: #d7e4ff;
+  --color-code-gutter: #5d6a99;
+  --color-code-active: rgba(45, 226, 255, 0.08);
+  --color-scrollbar: #2a3559;
+  --color-scrollbar-hover: #45548a;
+  --color-brand-bg: #080b18;
+  --color-brand-text: #eef3ff;
+  --color-brand-accent: #2de2ff;
+
+  --color-chart-1: #2de2ff;
+  --color-chart-2: #ff5ca8;
+  --color-chart-3: #a98bff;
+  --color-chart-4: #b6ff5c;
+  --color-chart-5: #ffd166;
+  --color-chart-6: #4dffd2;
+  --color-chart-7: #ff9f6e;
+  --color-chart-8: #8fa3d9;
+  --color-chart-grid: rgba(120, 160, 255, 0.1);
+  --color-chart-axis: #9aa8cc;
+  --color-syntax-key: #7af3ff;
+  --color-syntax-string: #ff9ecb;
+  --color-syntax-number: #ffd166;
+  --color-syntax-literal: #c4a7ff;
+  --color-syntax-comment: #6f7fa8;
+  --color-syntax-punct: #c9d5f2;
+
+  --color-glow: rgba(45, 226, 255, 0.35);
+  --color-glow-soft: rgba(45, 226, 255, 0.12);
+  --color-glow-alt: rgba(255, 92, 168, 0.3);
+  --color-scanline: rgba(255, 255, 255, 0.022);
+  --gradient-panel-border: linear-gradient(135deg, #2de2ff, #a98bff 50%, #ff5ca8);
+  --gradient-auth-halo:
+    radial-gradient(circle at 50% 30%, rgba(45, 226, 255, 0.22), transparent 60%),
+    radial-gradient(circle at 75% 75%, rgba(169, 139, 255, 0.18), transparent 55%),
+    radial-gradient(circle at 25% 80%, rgba(255, 92, 168, 0.14), transparent 50%);
+
+  --shadow-panel: inset 0 1px 0 rgba(45, 226, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 12px 36px rgba(0, 0, 0, 0.6), 0 0 24px rgba(45, 226, 255, 0.1);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 44px rgba(45, 226, 255, 0.12);
+  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.55);
+  --shadow-glow-sm: 0 0 20px rgba(45, 226, 255, 0.18);
+  --shadow-glow-md: 0 0 36px rgba(45, 226, 255, 0.24), 0 0 64px rgba(255, 92, 168, 0.1);
+
+  --duration-ambient: 22000ms;
+  --duration-ambient-slow: 30000ms;
+  --layout-auth-card: 392px;
+  --layout-auth-card-setup: 420px;
+  --layout-auth-halo: 680px;
 }
 
 @theme inline {
@@ -274,6 +407,10 @@
   --color-brand-bg: var(--color-brand-bg);
   --color-brand-text: var(--color-brand-text);
   --color-brand-accent: var(--color-brand-accent);
+  --color-glow: var(--color-glow);
+  --color-glow-soft: var(--color-glow-soft);
+  --color-glow-alt: var(--color-glow-alt);
+  --color-scanline: var(--color-scanline);
 
   --color-chart-1: var(--color-chart-1);
   --color-chart-2: var(--color-chart-2);
@@ -332,6 +469,8 @@
   --shadow-pop: var(--shadow-pop);
   --shadow-modal: var(--shadow-modal);
   --shadow-inset: var(--shadow-inset);
+  --shadow-glow-sm: var(--shadow-glow-sm);
+  --shadow-glow-md: var(--shadow-glow-md);
 
   --breakpoint-sm: 390px;
   --breakpoint-md: 720px;

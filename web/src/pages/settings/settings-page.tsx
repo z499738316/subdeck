@@ -62,7 +62,7 @@ export default function SettingsPage() {
           items={NAV_ITEMS}
           value={section}
           onChange={(key) => setSection(key as SettingsSection)}
-          className="lg:sticky lg:top-[68px] lg:self-start"
+          className="lg:sticky lg:top-[var(--layout-appbar)] lg:self-start"
         />
         <section aria-label={sectionLabel(section)} className="min-w-0">
           {settings.isPending ? (

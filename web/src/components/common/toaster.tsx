@@ -3,9 +3,11 @@ import { useTheme } from '@/lib/theme';
 
 export function Toaster() {
   const { resolved } = useTheme();
+  // Sonner 只接受 light/dark/system；霓虹是深色变体，按 dark 传入。
+  const sonnerTheme = resolved === 'light' ? 'light' : 'dark';
   return (
     <SonnerToaster
-      theme={resolved}
+      theme={sonnerTheme}
       position="bottom-right"
       visibleToasts={3}
       closeButton

@@ -22,7 +22,7 @@ export function BootSplash({ label = '正在检查会话' }: { label?: string })
         </div>
       </div>
       <div className="mt-5 h-px w-40 overflow-hidden bg-border">
-        <div className="h-px w-1/2 animate-pulse bg-accent" />
+        <div className="sd-boot-bar h-px w-1/2 animate-pulse" />
       </div>
       <p className="mt-3 text-meta text-muted">{label}</p>
     </div>

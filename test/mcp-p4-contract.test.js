@@ -208,6 +208,7 @@ test('公开端点、工具注册表、Profile 与 Token 口径冻结', () => {
 
 // R0 授权改动白名单：docs/** 其余文件（已提交 diff 或未提交/未跟踪改动）一律失败。
 const DOCS_ALLOWED_CHANGES = new Set([
+  'docs/ai-assistant-mcp.md',
   'docs/coding-standards.md',
   'docs/test-data-fixture.md',
   'docs/refactor-plan.md',

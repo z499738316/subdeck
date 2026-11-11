@@ -7,9 +7,8 @@ import {
   allocateResourceSlug,
   computeStats,
   normalizeResourceInput,
-  resourceSlugTaken,
 } from '../../../resources.js';
-import { ensureUnique, isReservedSlug, isValidSlug } from '../../../shared/slug.js';
+import { assertSubmittedResourceSlug } from '../../../slug-input.js';
 import { resolveTargetResource, sourceSyncWarnings, tvboxStats, yamlSafeName } from './shared.js';
 
 export function resourceTypeLabel(kind, ruleType) {
@@ -20,23 +19,21 @@ export function resourceTypeLabel(kind, ruleType) {
 }
 
 /**
- * 同一轮对话里可能生成多个创建提案，尚未写库的 slug 也要避免互相冲突：
- * exists = 已生成的提案 slug ∪ 资源/聚合共享命名空间。
+ * 需要显式保留提交的 slug（合法且可用），否则随机生成。
+ * 同一轮对话里尚未写库的创建提案也占用命名空间：exists = 已生成的提案
+ * slug，再叠加资源/聚合共享命名空间。
+ * 显式冲突抛 HttpError 409、语法非法抛 400，不再自动追加 -2 后缀。
  */
-function resolveProposalSlug(args, ctx, { name, kind, ruleType }) {
+function resolveProposalSlug(args, ctx, { kind, ruleType }) {
   const actionSlugs = new Set(
     ctx.actions
       .filter((action) => action.type === 'create' && typeof action.slug === 'string')
       .map((action) => action.slug),
   );
   const exists = (candidate) => actionSlugs.has(candidate);
-  const submitted = String(args.slug ?? '').trim();
-  if (!isValidSlug(submitted) || isReservedSlug(submitted)) {
-    return allocateResourceSlug({ name, kind, ruleType, exists });
-  }
-  return ensureUnique(submitted, (candidate) => exists(candidate) || resourceSlugTaken(candidate), {
-    maxLength: 56,
-  });
+  const submitted = assertSubmittedResourceSlug(args.slug, { exists });
+  if (submitted) return submitted;
+  return allocateResourceSlug({ kind, ruleType, exists });
 }
 
 function createActionStats(kind, ruleType, value) {
@@ -107,7 +104,7 @@ export function toolProposeCreateResource(args, ctx) {
 
   const typeLabel = resourceTypeLabel(kind, ruleType);
   const name = yamlSafeName(args.name) || `AI 生成的${typeLabel}`;
-  const slug = resolveProposalSlug(args, ctx, { name, kind, ruleType });
+  const slug = resolveProposalSlug(args, ctx, { kind, ruleType });
   const { errors, warnings, value } = buildCreateProposal(args, content, {
     kind,
     ruleType,

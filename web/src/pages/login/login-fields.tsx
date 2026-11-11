@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { UseFormRegisterReturn } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,8 +52,8 @@ export function PasswordField({
   autoComplete,
   error,
   hint,
-  visible,
-  onToggle,
+  busy,
+  autoFocus,
   registration,
 }: {
   id: string;
@@ -61,13 +61,26 @@ export function PasswordField({
   autoComplete: string;
   error?: string;
   hint?: string;
-  visible: boolean;
-  onToggle: () => void;
+  busy?: boolean;
+  autoFocus?: boolean;
   registration: UseFormRegisterReturn;
 }) {
+  const [visible, setVisible] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+
+  useEffect(() => {
+    if (busy) setVisible(false);
+  }, [busy]);
+
   return (
-    <div className="flex flex-col gap-1">
+    <div
+      ref={wrapperRef}
+      className="flex flex-col gap-1"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setVisible(false);
+      }}
+    >
       <label htmlFor={id} className="text-label font-medium text-text-soft">
         {label}
       </label>
@@ -76,18 +89,20 @@ export function PasswordField({
           id={id}
           type={visible ? 'text' : 'password'}
           autoComplete={autoComplete}
+          autoFocus={autoFocus}
           aria-describedby={describedBy}
           aria-invalid={Boolean(error) || undefined}
-          className="pr-11"
+          className="h-10 pr-12 max-lg:h-11"
           {...registration}
         />
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
-          className="absolute right-1 top-1/2 -translate-y-1/2"
+          size="icon-lg"
+          className="absolute right-0 top-1/2 -translate-y-1/2 text-muted hover:text-text max-lg:size-11"
           aria-label={visible ? '隐藏密码' : '显示密码'}
-          onClick={onToggle}
+          aria-pressed={visible}
+          onClick={() => setVisible((value) => !value)}
         >
           {visible ? (
             <EyeOff aria-hidden className="size-4" />

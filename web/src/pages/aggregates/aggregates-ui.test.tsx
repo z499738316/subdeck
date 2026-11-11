@@ -2,14 +2,31 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate } from '@/lib/api-types';
+import { api } from '@/lib/api';
+import { copyText } from '@/lib/copy';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateCard } from './aggregate-card';
+import { AiGatewayDialog } from './ai-gateway-dialog';
 import { createAggregateForm } from './aggregate-model';
 import { AggregateTokenField } from './aggregate-token-field';
 import { ProfileBaseSection } from './profile-sections';
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    aggregate: vi.fn(),
+    updateAggregate: vi.fn(),
+    resources: vi.fn(),
+  },
+}));
+vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn(), dismissAll: vi.fn() },
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,6 +52,20 @@ function typeInto(input: HTMLInputElement, value: string) {
   act(() => {
     setter?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function findButton(text: string, scope: ParentNode = document) {
+  return [...scope.querySelectorAll('button')].find((button) => button.textContent?.includes(text));
+}
+
+async function findDialog(title: string) {
+  return waitFor(() => {
+    const dialog = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')].find(
+      (candidate) => candidate.textContent?.includes(title),
+    );
+    expect(dialog).toBeTruthy();
+    return dialog!;
   });
 }
 
@@ -64,6 +95,11 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
 
 beforeEach(() => {
   roots = [];
+  vi.mocked(copyText).mockReset();
+  vi.mocked(copyText).mockResolvedValue({ ok: true });
+  vi.mocked(api.aggregate).mockReset();
+  vi.mocked(api.updateAggregate).mockReset();
+  vi.mocked(api.resources).mockReset();
 });
 
 afterEach(() => {
@@ -254,6 +290,192 @@ describe('AggregateTokenField', () => {
     );
     expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false');
     expect(container.textContent).toContain('未启用访问密钥，公开链接不鉴权');
+  });
+});
+
+describe('AggregateTokenField 复制受保护链接', () => {
+  it('vault 有值时确认后复制完整 URL，不 refetch、不在 DOM 暴露明文', async () => {
+    const token = 'stored-vault-token';
+    const existing = aggregate({ id: 41, kind: 'rules', stats: { hasAccessToken: true } });
+    secretVault.set(aggregateSecretKey(existing.id), token);
+    const container = mount(
+      <AggregateTokenField
+        form={createAggregateForm(existing)}
+        patch={vi.fn()}
+        existing={existing}
+      />,
+    );
+
+    click(findButton('复制受保护链接', container)!);
+    const dialog = await findDialog('复制受保护的链接？');
+    expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
+    expect(container.innerHTML).not.toContain(token);
+    expect(findButton('轮换', dialog)).toBeUndefined();
+
+    click(findButton('复制链接', dialog)!);
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain(`/sub/demo?token=${token}`);
+    expect(api.aggregate).not.toHaveBeenCalled();
+  });
+
+  it('轮换未保存时禁用复制，并提示保存后可用', () => {
+    const existing = aggregate({ id: 42, kind: 'rules', stats: { hasAccessToken: true } });
+    secretVault.set(aggregateSecretKey(existing.id), 'old-token');
+    const form = {
+      ...createAggregateForm(existing),
+      tokenKind: 'set' as const,
+      tokenValue: 'pending-token',
+      tokenEnabled: true,
+    };
+    const container = mount(
+      <AggregateTokenField form={form} patch={vi.fn()} existing={existing} />,
+    );
+
+    expect(container.textContent).toContain('保存后可用');
+    expect(container.textContent).toContain('保存后可复制受保护链接');
+    const copy = findButton('复制受保护链接', container)!;
+    expect(copy).toBeDisabled();
+    const input = container.querySelector<HTMLInputElement>('input[type="password"]')!;
+    expect(input.value).toBe('pending-token');
+    expect(container.textContent).not.toContain('pending-token');
+    expect(copyText).not.toHaveBeenCalled();
+  });
+});
+
+describe('AggregateTokenField 复制失败提示', () => {
+  it('vault 空且 refetch 仍无 token 时阻止复制并显示原因', async () => {
+    const existing = aggregate({ id: 43, kind: 'rules', stats: { hasAccessToken: true } });
+    vi.mocked(api.aggregate).mockResolvedValue({} as never);
+    const container = mount(
+      <AggregateTokenField
+        form={createAggregateForm(existing)}
+        patch={vi.fn()}
+        existing={existing}
+      />,
+    );
+
+    click(findButton('复制受保护链接', container)!);
+    await waitFor(() => {
+      expect(container.textContent).toContain('无法读取访问密钥；请重试或先轮换');
+    });
+    expect(api.aggregate).toHaveBeenCalledTimes(1);
+    expect(copyText).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+});
+
+describe('AggregateCard 复制受保护链接', () => {
+  it('vault 空时 refetch 一次，找到 token 后确认复制', async () => {
+    const existing = aggregate({ id: 44, stats: { hasAccessToken: true } });
+    vi.mocked(api.aggregate).mockImplementation(async () => {
+      secretVault.set(aggregateSecretKey(existing.id), 'card-fetched-token');
+      return {} as never;
+    });
+    const container = mount(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={existing}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    click(findButton('复制受保护链接', container)!);
+    await findDialog('复制受保护的链接？');
+    expect(api.aggregate).toHaveBeenCalledTimes(1);
+    const dialog = await findDialog('复制受保护的链接？');
+    click(findButton('复制链接', dialog)!);
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/sub/demo?token=card-fetched-token');
+  });
+
+  it('vault 空且 refetch 成功仍无 token 时阻止复制，不静默降级', async () => {
+    const existing = aggregate({ id: 45, stats: { hasAccessToken: true } });
+    vi.mocked(api.aggregate).mockResolvedValue({} as never);
+    const container = mount(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={existing}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    click(findButton('复制受保护链接', container)!);
+    await waitFor(() => {
+      expect(container.textContent).toContain('无法读取访问密钥；请重试或先轮换');
+    });
+    expect(copyText).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+});
+
+describe('AiGatewayDialog 轮换与复制拆分', () => {
+  function aiAggregate(): Aggregate {
+    return aggregate({
+      id: 46,
+      kind: 'ai',
+      slug: 'demo',
+      publicPath: '/cc/demo',
+      config: {},
+      stats: { hasAccessToken: true },
+    });
+  }
+
+  it('只提供复制受保护链接与轮换；轮换不自动复制并显示一次性面板', async () => {
+    secretVault.set(aggregateSecretKey(46), 'old-gateway-token');
+    vi.mocked(api.updateAggregate).mockResolvedValue({} as never);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    mount(
+      <QueryClientProvider client={queryClient}>
+        <AiGatewayDialog open onOpenChange={vi.fn()} aggregate={aiAggregate()} />
+      </QueryClientProvider>,
+    );
+
+    expect(findButton('复制受保护链接')).toBeTruthy();
+    expect(findButton('轮换并复制')).toBeUndefined();
+    expect(findButton('复制公开地址（不含密钥）')).toBeUndefined();
+
+    click(findButton('轮换')!);
+    const rotateDialog = await findDialog('轮换网关密钥？');
+    expect(rotateDialog.textContent).toContain(
+      '旧密钥立即失效，已分发链接和客户端需要更新；新密钥只显示一次。',
+    );
+    click(findButton('轮换密钥', rotateDialog)!);
+    await waitFor(() => expect(api.updateAggregate).toHaveBeenCalledTimes(1));
+    expect(copyText).not.toHaveBeenCalled();
+
+    const newToken = String(
+      (vi.mocked(api.updateAggregate).mock.calls[0][1] as { accessToken?: string }).accessToken ||
+        '',
+    );
+    expect(newToken).not.toBe('');
+    expect(document.body.innerHTML).not.toContain(newToken);
+    expect(document.body.textContent).not.toContain(newToken);
+    expect(document.body.textContent).toContain('新网关密钥（仅显示一次）');
+    expect(findButton('复制密钥')).toBeTruthy();
+    expect(findButton('复制受保护链接')).toBeTruthy();
+
+    click(findButton('完成')!);
+    const closeDialog = await findDialog('尚未复制，确定关闭？');
+    click(findButton('仍然关闭', closeDialog)!);
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain('新网关密钥（仅显示一次）');
+    });
   });
 });
 

@@ -3,8 +3,7 @@ import { HttpError } from './errors.js';
 import { sha1 } from './crypto.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from './legado-rules.js';
 import { normalizeInterval } from './resources.js';
-import { allocateSlug } from './shared/slug.js';
-import { nextAggregateId } from './slug-input.js';
+import { allocateSlugOrConflict } from './slug-input.js';
 import {
   findHiddenSubscriptionLink,
   subscriptionAccessTokenForLink,
@@ -675,21 +674,16 @@ function sanitizeFilePart(value, fallback) {
 }
 
 /*
- * 隐藏订阅链接使用统一 slug 内核：前缀 sub、id 取 aggregates 的下一个 id，
- * 中文/空名称回退 sub-<id>，冲突后缀 -2…-999；耗尽抛 SLUG_COLLISION_EXHAUSTED。
+ * 隐藏订阅链接使用统一 slug 内核：前缀 sub、随机 8 位小写 base36，
+ * 在资源/聚合共享命名空间内查重；耗尽转 409 SLUG_COLLISION_EXHAUSTED。
  */
 function hiddenLinkSlugTaken(slug) {
   if (db.prepare('SELECT 1 AS found FROM aggregates WHERE slug = ?').get(slug)) return true;
   return Boolean(db.prepare('SELECT 1 AS found FROM resources WHERE slug = ?').get(slug));
 }
 
-function allocateSubscriptionLinkSlug(name) {
-  return allocateSlug({
-    name,
-    prefix: 'sub',
-    id: nextAggregateId(),
-    exists: hiddenLinkSlugTaken,
-  });
+function allocateSubscriptionLinkSlug() {
+  return allocateSlugOrConflict({ prefix: 'sub', exists: hiddenLinkSlugTaken });
 }
 
 /**
@@ -708,7 +702,7 @@ export function ensureProfileSubscriptionLink(name) {
       created: false,
     };
   }
-  const slug = allocateSubscriptionLinkSlug(subscriptionName);
+  const slug = allocateSubscriptionLinkSlug();
   const now = new Date().toISOString();
   const displayName = `${subscriptionName.slice(0, 70)} · 订阅链接`;
   db.prepare(
@@ -753,7 +747,7 @@ function subscriptionLinkInfo(name, { create = true } = {}) {
       created: false,
     };
   }
-  const slug = allocateSubscriptionLinkSlug(name);
+  const slug = allocateSubscriptionLinkSlug();
   return {
     slug,
     publicPath: `/sub/${slug}.yaml`,

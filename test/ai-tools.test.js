@@ -18,7 +18,6 @@ const { normalizeResourceInput } = await import('../src/resources.js');
 const { ensureUnique } = await import('../src/shared/slug.js');
 const { updateSettings } = await import('../src/settings.js');
 const {
-  findAggregateById,
   findAggregateBySlug,
   insertAggregate,
   normalizeAggregateInput,
@@ -259,16 +258,16 @@ test('修改提案遇到非法配置时返回错误且不生成 action', async (
   assert.equal(ctx.actions.length, 0);
 });
 
-test('创建提案自动生成唯一 slug，并拒绝 AI 模型类型', async () => {
+test('创建提案自动生成随机唯一 slug，并拒绝 AI 模型类型', async () => {
   const ctx = createAiToolContext();
   const first = await executeAiTool(
     'propose_create_resource',
-    { name: '演示规则', slug: 'demo-rules', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,a.com,PROXY' },
+    { name: '演示规则', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,a.com,PROXY' },
     ctx
   );
   const second = await executeAiTool(
     'propose_create_resource',
-    { name: '演示规则 2', slug: 'demo-rules', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,b.com,PROXY' },
+    { name: '演示规则 2', kind: 'rules', rule_type: 'proxy', content: 'DOMAIN,b.com,PROXY' },
     ctx
   );
   const rejected = await executeAiTool(
@@ -280,6 +279,8 @@ test('创建提案自动生成唯一 slug，并拒绝 AI 模型类型', async ()
   assert.equal(first.ok, true);
   assert.equal(second.ok, true);
   assert.equal(ctx.actions.length, 2);
+  assert.match(ctx.actions[0].slug, /^rules-[a-z0-9]{8}$/);
+  assert.match(ctx.actions[1].slug, /^rules-[a-z0-9]{8}$/);
   assert.notEqual(ctx.actions[0].slug, ctx.actions[1].slug);
   assert.equal(rejected.ok, false);
   assert.ok(rejected.error.includes('AI 模型'));

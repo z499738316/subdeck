@@ -4,7 +4,7 @@ import { FormField } from '@/components/common/form-field';
 import { NewResourceAiFields } from './new-resource-ai-fields';
 import { RuleTypePicker, type CreateKind } from './new-resource-kind-picker';
 import type { NewResourceValues } from './new-resource-schema';
-import { publicPathPreview } from './slug-preview';
+import { publicPathHint } from './slug-preview';
 
 export function NewResourceFields({
   form,
@@ -33,9 +33,10 @@ export function NewResourceFields({
           placeholder="例如：私人代理规则"
         />
       </FormField>
-      <p className="-mt-1 break-all text-meta text-muted" data-testid="field-slugPreview">
-        {publicPathPreview(kind, ruleType, name)}
-      </p>
+      <div className="-mt-1 flex flex-col gap-0.5" data-testid="field-slugPreview">
+        <span className="text-label font-medium text-text">公开地址</span>
+        <span className="break-all text-meta text-muted">{publicPathHint(kind, ruleType)}</span>
+      </div>
       {kind === 'rules' ? (
         <RuleTypePicker
           value={ruleType}

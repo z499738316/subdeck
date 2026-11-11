@@ -89,23 +89,20 @@ function LinkResult({ url, result, target }: { url: string; result: JsonObject; 
   );
 }
 
-export function SubscriptionLinkDialog({
-  open,
-  onOpenChange,
-  subscription,
-  formats,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  subscription: SubscriptionSummary | null;
-  formats: RuleFormat[];
-}) {
+function useSubscriptionLinkDialog(
+  open: boolean,
+  subscription: SubscriptionSummary | null,
+  formats: RuleFormat[],
+) {
   const [target, setTarget] = React.useState(formats[0]?.id || 'mihomo');
   const [options, setOptions] = React.useState<Record<string, boolean>>({});
   const [result, setResult] = React.useState<JsonObject | null>(null);
   const [busy, setBusy] = React.useState(false);
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setResult(null);
+      return;
+    }
     setTarget(formats[0]?.id || 'mihomo');
     setOptions({});
     setResult(null);
@@ -126,7 +123,22 @@ export function SubscriptionLinkDialog({
       setBusy(false);
     }
   };
-  const url = String(result?.url || '');
+  return { target, setTarget, options, setOptions, result, busy, generate };
+}
+
+export function SubscriptionLinkDialog({
+  open,
+  onOpenChange,
+  subscription,
+  formats,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  subscription: SubscriptionSummary | null;
+  formats: RuleFormat[];
+}) {
+  const link = useSubscriptionLinkDialog(open, subscription, formats);
+  const url = String(link.result?.url || '');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg" aria-describedby={undefined}>
@@ -141,24 +153,26 @@ export function SubscriptionLinkDialog({
             <Alert tone="warn">订阅已停用，启用后才能生成公开链接。</Alert>
           ) : null}
           <LinkOptions
-            target={target}
-            options={options}
+            target={link.target}
+            options={link.options}
             formats={formats}
-            onTarget={setTarget}
-            onOptions={setOptions}
+            onTarget={link.setTarget}
+            onOptions={link.setOptions}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
-              loading={busy}
+              loading={link.busy}
               disabled={!subscription?.enabled}
-              onClick={() => void generate()}
+              onClick={() => void link.generate()}
             >
               生成链接
             </Button>
             <InlineNote>链接中的密钥只在复制时写入剪贴板，页面只显示掩码。</InlineNote>
           </div>
-          {result && url ? <LinkResult url={url} result={result} target={target} /> : null}
+          {link.result && url ? (
+            <LinkResult url={url} result={link.result} target={link.target} />
+          ) : null}
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

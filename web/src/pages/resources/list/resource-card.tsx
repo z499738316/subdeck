@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
   BarChart3,
+  Copy,
   Link2,
   MoreHorizontal,
   Pencil,
@@ -11,7 +12,11 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CopyButton } from '@/components/common/copy-button';
+import { ProtectedCopyConfirm, ProtectedCopyReason } from '@/components/common/copy-button';
+import {
+  useProtectedCopy,
+  type ProtectedCopyController,
+} from '@/components/common/use-protected-copy';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { TypeBadge } from '@/components/common/type-badge';
 import {
@@ -22,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Resource } from '@/lib/api-types';
+import { api } from '@/lib/api';
 import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import {
   aiDisplayPath,
@@ -183,6 +189,42 @@ function ResourceCardActions({
   );
 }
 
+function useResourceCopy(resource: Resource, baseUrl: string) {
+  const key = resourceSecretKey(resource.id);
+  return useProtectedCopy({
+    objectKey: key,
+    getToken: () => secretVault.get(key),
+    refresh: async () => {
+      await api.resources();
+    },
+    buildUrl: (token) => protectedUrl(resource, baseUrl, token),
+  });
+}
+
+function ResourceCopyButton({
+  resource,
+  copy,
+}: {
+  resource: Resource;
+  copy: ProtectedCopyController;
+}) {
+  const copyLabel = copy.protectedMode ? '复制受保护链接' : '复制公开链接';
+  return (
+    <Button
+      size="icon-lg"
+      variant="ghost"
+      aria-label={`${copyLabel}：${resource.name}`}
+      aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
+      title={copy.disabledReason || copyLabel}
+      disabled={copy.disabled}
+      onClick={copy.requestCopy}
+      data-testid={`action-copy-link-${resource.id}`}
+    >
+      <Copy aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
 export function ResourceCard({
   resource,
   baseUrl,
@@ -193,7 +235,7 @@ export function ResourceCard({
   handlers: ResourceCardHandlers;
 }) {
   const isAi = resource.kind === 'ai_model';
-  const protectedLink = secretVault.has(resourceSecretKey(resource.id));
+  const copy = useResourceCopy(resource, baseUrl);
   return (
     <article
       className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-panel"
@@ -205,20 +247,23 @@ export function ResourceCard({
           <TypeBadge code={kindCode(resource)} label={kindCode(resource)} />
           {isAi ? <Badge tone="neutral">{endpointShortList(resource.ai)}</Badge> : null}
         </div>
-        {isAi ? null : (
-          <CopyButton
-            size="icon-sm"
-            variant="ghost"
-            label="复制链接"
-            objectLabel={`：${resource.name}`}
-            protectedLink={protectedLink}
-            getValue={() =>
-              protectedUrl(resource, baseUrl, secretVault.get(resourceSecretKey(resource.id)))
-            }
-            data-testid={`action-copy-link-${resource.id}`}
-          />
-        )}
+        {isAi ? null : <ResourceCopyButton resource={resource} copy={copy} />}
       </div>
+      {copy.disabledReason ? (
+        <div className="flex justify-end">
+          <ProtectedCopyReason
+            id={copy.reasonId}
+            text={copy.disabledReason}
+            tone={copy.reasonTone}
+            onRetry={copy.error ? copy.retry : undefined}
+          />
+        </div>
+      ) : null}
+      <ProtectedCopyConfirm
+        open={copy.confirmOpen}
+        onOpenChange={copy.setConfirmOpen}
+        onConfirm={copy.confirmCopy}
+      />
       <Link
         to={`/r/${resource.id}`}
         className="min-w-0 text-title-sm font-semibold text-text hover:text-accent"

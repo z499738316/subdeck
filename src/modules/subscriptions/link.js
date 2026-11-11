@@ -36,8 +36,8 @@ export async function ensureSubscriptionLink(name) {
   let link = findHiddenSubscriptionLink(name);
   if (link) return { link, created: false };
   const token = subscriptionAccessTokenForLink(name);
-  // 不显式提交 slug：由统一内核按名称生成（前缀 sub、id=nextAggregateId、
-  // 中文回退 sub-<id>、冲突 -2…-999），耗尽抛 SLUG_COLLISION_EXHAUSTED。
+  // 不显式提交 slug：由统一内核随机生成 `sub-<8 位小写 base36>`，
+  // 冲突有限次重试，耗尽抛 SLUG_COLLISION_EXHAUSTED。
   const { errors, value } = normalizeAggregateInput({
     name: subscriptionLinkName(name),
     kind: 'substore',

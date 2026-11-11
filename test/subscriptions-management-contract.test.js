@@ -181,7 +181,7 @@ test('复制链接：懒创建隐藏聚合、幂等复用、格式选项与审�
     body: {},
   });
   assert.equal(first.status, 200, first.text);
-  assert.match(first.body.url, /\/sub\/link-src\.yaml\?token=/);
+  assert.match(first.body.url, /\/sub\/sub-[a-z0-9]{8}\.yaml\?token=/);
   assert.ok(first.body.url.includes(encodeURIComponent(TOKEN)));
   assert.equal(first.body.hasAccessToken, true);
   assert.ok(first.body.link.id > 0);

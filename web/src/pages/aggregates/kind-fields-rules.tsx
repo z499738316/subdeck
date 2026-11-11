@@ -18,7 +18,6 @@ function ruleOptions(form: AggregateFormState, candidates: Resource[]): Selector
     return {
       id: resource.id,
       label: resource.name,
-      meta: resource.slug,
       disabledReason: resource.enabled ? undefined : reasons[0],
       detail:
         reasons.length && resource.enabled ? (
@@ -42,7 +41,7 @@ function RulesBehaviorFields({
       <FormField
         label="规则子类型"
         htmlFor="agg-rule-type"
-        hint={lockType ? '子类型创建后不可变更，公开路径保持固定。' : undefined}
+        hint={lockType ? '子类型创建后不可变更，公开地址保持固定。' : undefined}
       >
         <NativeSelect
           id="agg-rule-type"
@@ -114,9 +113,9 @@ export function RulesFields({
         options={ruleOptions(form, candidates)}
         selected={form.ruleIds}
         onChange={(next) => patch({ ruleIds: next.map(Number) })}
-        emptyText={`还没有${RULE_TYPE_LABELS[form.ruleType]}资源`}
         testId="aggregate-rules"
       />
+      <InlineNote>按资源内部 ID 关联；重命名不会断开成员。</InlineNote>
       <InlineNote>
         已停用或 behavior 不一致的资源会被标记；最终生成时服务端仍会再次校验。
       </InlineNote>

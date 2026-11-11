@@ -75,6 +75,17 @@ function normalize(value, { maskAccessToken = true } = {}) {
   return out;
 }
 
+/* 复制资源自本轮起随机 slug：只归一化新对象的 slug/publicPath，其余字段仍严格比较。 */
+function maskDuplicateSlug(value, slug) {
+  if (!slug) return value;
+  if (typeof value === 'string') return value.replaceAll(slug, '[duplicate-slug]');
+  if (Array.isArray(value)) return value.map((item) => maskDuplicateSlug(item, slug));
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) out[key] = maskDuplicateSlug(item, slug);
+  return out;
+}
+
 function compareHeaders(left, right, label) {
   for (const name of [left, right]) {
     assert.equal(
@@ -100,6 +111,21 @@ async function compareRequest(label, pathname, options, current, baseline) {
   const b = await current.request(pathname, options);
   assert.equal(b.status, a.status, `${label} 状态码`);
   compareHeaders(a, b, label);
+  if (label === '资源复制') {
+    assert.match(b.body.resource.slug, /^rules-[a-z0-9]{8}$/);
+    assert.equal(b.body.resource.publicPath, `/rules/proxy/${b.body.resource.slug}.list`);
+    assert.deepEqual(
+      maskDuplicateSlug(normalize(b.body), b.body.resource.slug),
+      maskDuplicateSlug(normalize(a.body), a.body.resource.slug),
+      `${label} 响应 body（随机 slug 归一）`,
+    );
+    return {
+      baseline: a,
+      current: b,
+      baselineDuplicateSlug: a.body.resource.slug,
+      currentDuplicateSlug: b.body.resource.slug,
+    };
+  }
   assert.deepEqual(normalize(b.body), normalize(a.body), `${label} 响应 body`);
   if (label === '错误-资源创建非法' || label === '错误-聚合非法') {
     assert.ok(JSON.stringify(a.body).includes(SLUG_RULE_MESSAGE_BASELINE), `${label} 基线文案`);
@@ -581,7 +607,7 @@ function buildSequence(ids) {
   ];
 }
 
-function domainAuditRows(instance) {
+function domainAuditRows(instance, { slugReplacements = [] } = {}) {
   return instance.query
     .all(
       `SELECT action, target_type, target_id, target_name, detail
@@ -592,13 +618,16 @@ function domainAuditRows(instance) {
            OR action LIKE 'aggregate.%'
         ORDER BY id`,
     )
-    .map((row) => ({
-      action: row.action,
-      targetType: row.target_type,
-      targetId: row.target_id,
-      targetName: row.target_name,
-      detail: normalize(JSON.parse(row.detail || '{}')),
-    }));
+    .map((row) => {
+      const detail = normalize(JSON.parse(row.detail || '{}'));
+      return {
+        action: row.action,
+        targetType: row.target_type,
+        targetId: row.target_id,
+        targetName: row.target_name,
+        detail: slugReplacements.reduce((value, slug) => maskDuplicateSlug(value, slug), detail),
+      };
+    });
 }
 
 /* 真库已有审计行不能拿来和 [] 做 deepEqual（1042 行 diff 会超时）；只比较前后摘要。 */
@@ -637,15 +666,29 @@ test('基线 83690f4 与当前工作区：37 条路由合成矩阵 0 差异', as
   const currentIds = await seed(current);
 
   let compared = 0;
+  let baselineDuplicateSlug = '';
+  let currentDuplicateSlug = '';
   for (const [label, method, pathname, options = {}] of buildSequence(baselineIds)) {
     const currentPath = pathnameForCurrent(pathname, baselineIds, currentIds);
-    await compareRequest(label, currentPath, { method, ...options }, current, baseline);
+    const result = await compareRequest(
+      label,
+      currentPath,
+      { method, ...options },
+      current,
+      baseline,
+    );
+    if (result.baselineDuplicateSlug) baselineDuplicateSlug = result.baselineDuplicateSlug;
+    if (result.currentDuplicateSlug) currentDuplicateSlug = result.currentDuplicateSlug;
     compared += 1;
   }
   assert.equal(compared, buildSequence(baselineIds).length);
   assert.equal(compared >= 37, true, '合成矩阵至少覆盖 37 条路由');
 
-  assert.deepEqual(domainAuditRows(current), domainAuditRows(baseline), '审计行 0 差异');
+  assert.deepEqual(
+    domainAuditRows(current, { slugReplacements: [currentDuplicateSlug] }),
+    domainAuditRows(baseline, { slugReplacements: [baselineDuplicateSlug] }),
+    '审计行 0 差异',
+  );
 });
 
 /* 两边自增 ID 从同一 seed 顺序生成；路径里只有 seed 对象 ID 需要按实例替换。 */

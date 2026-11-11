@@ -1,11 +1,8 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy } from 'lucide-react';
 import type { JsonObject } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
-import { copyText } from '@/lib/copy';
-import { toast } from '@/lib/toast';
 import {
   Dialog,
   DialogBody,
@@ -16,8 +13,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { SecretField } from '@/components/common/secret-field';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { OneTimeSecret } from '@/components/common/one-time-secret';
 import {
   asSubscriptionSummary,
   newSubscriptionForm,
@@ -40,35 +37,6 @@ function ErrorList({ errors }: { errors: string[] }) {
         ))}
       </ul>
     </Alert>
-  );
-}
-
-function OneTimeLinkPanel({ link, onDismiss }: { link: string; onDismiss: () => void }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <SecretField
-        mode="oneTime"
-        label="一次性订阅链接"
-        oneTimeValue={link}
-        hint="包含访问密钥，关闭后不再显示；请立即复制。"
-        onDismiss={onDismiss}
-      />
-      <div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            void copyText(link).then((result) => {
-              if (result.ok) toast.success('已复制');
-              else toast.error(result.reason);
-            });
-          }}
-        >
-          <Copy aria-hidden className="size-3.5" />
-          复制链接
-        </Button>
-      </div>
-    </div>
   );
 }
 
@@ -121,6 +89,50 @@ function useSubscriptionFormState(
   };
 }
 
+function useOneTimeLinkState() {
+  const [oneTimeLink, setOneTimeLink] = React.useState('');
+  const [oneTimeCopied, setOneTimeCopied] = React.useState(false);
+  const [oneTimeCloseOpen, setOneTimeCloseOpen] = React.useState(false);
+  const dismissOneTime = () => {
+    setOneTimeLink('');
+    setOneTimeCopied(false);
+  };
+  const showOneTimeLink = (link: string) => {
+    setOneTimeLink(link);
+    setOneTimeCopied(false);
+  };
+  return {
+    oneTimeLink,
+    oneTimeCopied,
+    setOneTimeCopied,
+    oneTimeCloseOpen,
+    setOneTimeCloseOpen,
+    dismissOneTime,
+    showOneTimeLink,
+  };
+}
+
+function useSubscriptionCloseGuard(dirty: boolean, onOpenChange: (open: boolean) => void) {
+  const [closeOpen, setCloseOpen] = React.useState(false);
+  const oneTime = useOneTimeLinkState();
+  const finishOneTime = () => {
+    oneTime.dismissOneTime();
+    if (!dirty) onOpenChange(false);
+  };
+  const requestClose = () => {
+    if (oneTime.oneTimeLink) {
+      if (!oneTime.oneTimeCopied) {
+        oneTime.setOneTimeCloseOpen(true);
+        return;
+      }
+      oneTime.dismissOneTime();
+    }
+    if (dirty) return setCloseOpen(true);
+    onOpenChange(false);
+  };
+  return { closeOpen, setCloseOpen, finishOneTime, requestClose, ...oneTime };
+}
+
 function useSubscriptionEditor(
   open: boolean,
   onOpenChange: (open: boolean) => void,
@@ -132,8 +144,7 @@ function useSubscriptionEditor(
   const state = useSubscriptionFormState(open, subscription, detail);
   const hasStored = Boolean(detail?.hasAccessToken || subscription?.hasAccessToken);
   const [saving, setSaving] = React.useState(false);
-  const [closeOpen, setCloseOpen] = React.useState(false);
-  const [oneTimeLink, setOneTimeLink] = React.useState('');
+  const close = useSubscriptionCloseGuard(state.dirty, onOpenChange);
   const doPreview = () => {
     void previewSubscription({
       form: state.form,
@@ -151,34 +162,12 @@ function useSubscriptionEditor(
       setSaving,
       setErrors: state.setErrors,
       setDirty: state.setDirty,
-      setOneTimeLink,
+      setOneTimeLink: close.showOneTimeLink,
       onSaved,
       onOpenChange,
     });
   };
-  const requestClose = () => {
-    if (oneTimeLink) {
-      setOneTimeLink('');
-      onOpenChange(false);
-      return;
-    }
-    if (state.dirty) return setCloseOpen(true);
-    onOpenChange(false);
-  };
-  return {
-    detail,
-    loading,
-    hasStored,
-    state,
-    saving,
-    closeOpen,
-    setCloseOpen,
-    oneTimeLink,
-    setOneTimeLink,
-    doPreview,
-    save,
-    requestClose,
-  };
+  return { detail, loading, hasStored, state, saving, doPreview, save, ...close };
 }
 
 export interface SubscriptionEditorSheetProps {
@@ -188,6 +177,45 @@ export interface SubscriptionEditorSheetProps {
   onSaved: (detail: JsonObject, oneTimeLink: string) => void;
 }
 
+function SubscriptionEditorDialogs({
+  editor,
+  onOpenChange,
+}: {
+  editor: ReturnType<typeof useSubscriptionEditor>;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <>
+      <ConfirmDialog
+        open={editor.oneTimeCloseOpen}
+        onOpenChange={editor.setOneTimeCloseOpen}
+        title="尚未复制，确定关闭？"
+        description="关闭后该值会从内存清除，无法再次查看。"
+        tone="danger"
+        confirmLabel="仍然关闭"
+        onConfirm={() => {
+          editor.setOneTimeCloseOpen(false);
+          editor.dismissOneTime();
+          onOpenChange(false);
+        }}
+      />
+      <ConfirmDialog
+        open={editor.closeOpen}
+        onOpenChange={editor.setCloseOpen}
+        title="放弃未保存的修改？"
+        description="关闭后当前订阅修改会丢失。"
+        tone="danger"
+        confirmLabel="放弃修改"
+        onConfirm={() => {
+          editor.setCloseOpen(false);
+          editor.state.setDirty(false);
+          onOpenChange(false);
+        }}
+      />
+    </>
+  );
+}
+
 export function SubscriptionEditorSheet({
   open,
   onOpenChange,
@@ -195,7 +223,6 @@ export function SubscriptionEditorSheet({
   onSaved,
 }: SubscriptionEditorSheetProps) {
   const editor = useSubscriptionEditor(open, onOpenChange, subscription, onSaved);
-  const hasStored = editor.hasStored;
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : editor.requestClose())}>
@@ -214,19 +241,26 @@ export function SubscriptionEditorSheet({
           <DialogBody className="flex flex-col gap-4">
             <ErrorList errors={editor.state.errors} />
             {editor.oneTimeLink ? (
-              <OneTimeLinkPanel
-                link={editor.oneTimeLink}
-                onDismiss={() => {
-                  editor.setOneTimeLink('');
-                  onOpenChange(false);
-                }}
+              <OneTimeSecret
+                title="一次性订阅链接"
+                items={[
+                  {
+                    label: '订阅链接',
+                    value: editor.oneTimeLink,
+                    masked: true,
+                    copyLabel: '复制链接',
+                  },
+                ]}
+                description="包含访问密钥，关闭后不再显示；请立即复制。"
+                onCopied={() => editor.setOneTimeCopied(true)}
+                onClose={editor.finishOneTime}
               />
             ) : null}
             <SubscriptionEditorBody
               loading={editor.loading}
               form={editor.state.form}
               patch={editor.state.patch}
-              hasStored={hasStored}
+              hasStored={editor.hasStored}
               preview={editor.state.preview}
               previewing={editor.state.previewing}
               onPreview={editor.doPreview}
@@ -242,19 +276,7 @@ export function SubscriptionEditorSheet({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <ConfirmDialog
-        open={editor.closeOpen}
-        onOpenChange={editor.setCloseOpen}
-        title="放弃未保存的修改？"
-        description="关闭后当前订阅修改会丢失。"
-        tone="danger"
-        confirmLabel="放弃修改"
-        onConfirm={() => {
-          editor.setCloseOpen(false);
-          editor.state.setDirty(false);
-          onOpenChange(false);
-        }}
-      />
+      <SubscriptionEditorDialogs editor={editor} onOpenChange={onOpenChange} />
     </>
   );
 }

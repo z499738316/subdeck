@@ -1,19 +1,28 @@
 import { LogIn } from 'lucide-react';
+import { useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { AuthMark } from './login-brand';
 import { Field, PasswordField } from './login-fields';
 import type { LoginValues, SetupValues } from './login-schemas';
+
+function useDesktopAutoFocus(): boolean {
+  const [finePointer] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(pointer: fine)').matches;
+  });
+  return finePointer;
+}
 
 export function LoginPanel({
   isSetup,
   initialized,
   formError,
+  notice,
   busy,
-  showPassword,
   loginForm,
   setupForm,
-  onTogglePassword,
   onSwitch,
   onLogin,
   onSetup,
@@ -21,61 +30,62 @@ export function LoginPanel({
   isSetup: boolean;
   initialized: boolean;
   formError: string | null;
+  notice: string | null;
   busy: boolean;
-  showPassword: boolean;
   loginForm: UseFormReturn<LoginValues>;
   setupForm: UseFormReturn<SetupValues>;
-  onTogglePassword: () => void;
   onSwitch: (setup: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
 }) {
   return (
-    <section className="flex flex-1 items-center justify-center px-4 py-8 lg:w-[42%] lg:px-8">
-      <div className="w-full max-w-[392px]">
-        <AuthHeading isSetup={isSetup} />
-        <FormErrorBanner message={formError} />
-        {isSetup ? (
-          <SetupForm
-            form={setupForm}
-            busy={busy}
-            initialized={initialized}
-            showPassword={showPassword}
-            onTogglePassword={onTogglePassword}
-            onSwitch={() => onSwitch(false)}
-            onSubmit={onSetup}
-          />
-        ) : (
-          <LoginForm
-            form={loginForm}
-            busy={busy}
-            initialized={initialized}
-            showPassword={showPassword}
-            onTogglePassword={onTogglePassword}
-            onSwitch={() => onSwitch(true)}
-            onSubmit={onLogin}
-          />
-        )}
-        <p className="mt-6 text-meta text-dim">
-          登录失败不会提示账号是否存在。连续失败请检查服务状态或通过服务器环境变量重置。
-        </p>
-      </div>
-    </section>
+    <div className="w-full">
+      <AuthHeading isSetup={isSetup} />
+      {isSetup ? (
+        <SetupForm
+          form={setupForm}
+          busy={busy}
+          initialized={initialized}
+          notice={notice}
+          formError={formError}
+          onSwitch={() => onSwitch(false)}
+          onSubmit={onSetup}
+        />
+      ) : (
+        <LoginForm
+          form={loginForm}
+          busy={busy}
+          initialized={initialized}
+          notice={notice}
+          formError={formError}
+          onSwitch={() => onSwitch(true)}
+          onSubmit={onLogin}
+        />
+      )}
+    </div>
   );
 }
 
 function AuthHeading({ isSetup }: { isSetup: boolean }) {
   return (
-    <div className="mb-6">
-      <div className="eyebrow mb-2">{isSetup ? '初次启动 / SETUP' : '控制台登录 / AUTH'}</div>
-      <h2 className="text-title font-semibold text-text">
-        {isSetup ? '初始化管理员' : '登录信号台'}
-      </h2>
-      <p className="mt-1 text-body text-muted">
-        {isSetup
-          ? '创建第一个管理员账号，完成后即可进入工作台。'
-          : '使用管理员账号进入本地控制台。'}
+    <div className="flex flex-col items-center text-center">
+      <AuthMark />
+      <h1 className="mt-4 text-2xl font-semibold leading-7 text-text">Sub-Deck</h1>
+      <p className="mt-1 text-[13px] leading-5 text-muted">
+        {isSetup ? '首次部署，请创建管理员账号' : '登录以管理你的发布配置'}
       </p>
+    </div>
+  );
+}
+
+function InfoNotice({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div
+      role="status"
+      className="mt-4 rounded-sm border border-info/40 bg-info-soft px-3 py-2 text-[13px] leading-5 text-info"
+    >
+      {message}
     </div>
   );
 }
@@ -85,10 +95,41 @@ function FormErrorBanner({ message }: { message: string | null }) {
   return (
     <div
       role="alert"
-      className="mb-4 rounded-sm border border-danger/50 bg-danger-soft px-3 py-2 text-body text-danger"
+      className="mt-3 border-l-2 border-danger bg-danger-soft px-3 py-2 text-[13px] leading-5 text-danger"
     >
       {message}
     </div>
+  );
+}
+
+function SecurityLine() {
+  return (
+    <p className="mt-3 flex items-center justify-center gap-1.5 font-mono text-[11px] leading-4 text-dim">
+      <svg
+        aria-hidden
+        viewBox="0 0 24 24"
+        className="size-3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
+        <rect x="4" y="10" width="16" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 1 1 8 0v3" />
+      </svg>
+      Sub-Deck · 安全登录
+    </p>
+  );
+}
+
+function SwitchLink({ isSetup, onClick }: { isSetup: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="mx-auto mt-2 flex min-h-9 items-center text-label text-muted underline-offset-4 hover:text-text hover:underline max-lg:min-h-10"
+      onClick={onClick}
+    >
+      {isSetup ? '已有管理员？返回登录' : '首次部署？初始化管理员'}
+    </button>
   );
 }
 
@@ -96,27 +137,30 @@ export function LoginForm({
   form,
   busy,
   initialized,
-  showPassword,
-  onTogglePassword,
+  notice,
+  formError,
   onSwitch,
   onSubmit,
 }: {
   form: UseFormReturn<LoginValues>;
   busy: boolean;
   initialized: boolean;
-  showPassword: boolean;
-  onTogglePassword: () => void;
+  notice: string | null;
+  formError: string | null;
   onSwitch: () => void;
   onSubmit: (values: LoginValues) => void;
 }) {
+  const autoFocus = useDesktopAutoFocus();
   return (
-    <form className="flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+    <form className="mt-6 flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+      <InfoNotice message={notice} />
       <Field label="账号" error={form.formState.errors.username?.message}>
         {(id, describedBy) => (
           <Input
             id={id}
+            className="h-10 max-lg:h-11"
             autoComplete="username"
-            autoFocus
+            autoFocus={autoFocus}
             aria-describedby={describedBy}
             aria-invalid={Boolean(form.formState.errors.username) || undefined}
             {...form.register('username')}
@@ -128,8 +172,7 @@ export function LoginForm({
         label="密码"
         autoComplete="current-password"
         error={form.formState.errors.password?.message}
-        visible={showPassword}
-        onToggle={onTogglePassword}
+        busy={busy}
         registration={form.register('password')}
       />
       <Button
@@ -143,15 +186,9 @@ export function LoginForm({
         {busy ? null : <LogIn aria-hidden className="size-4" />}
         {busy ? '登录中…' : '登录'}
       </Button>
-      {!initialized ? (
-        <button
-          type="button"
-          className="text-meta text-muted underline-offset-4 hover:text-text hover:underline"
-          onClick={onSwitch}
-        >
-          尚未初始化？创建管理员
-        </button>
-      ) : null}
+      <FormErrorBanner message={formError} />
+      <SecurityLine />
+      {!initialized ? <SwitchLink isSetup={false} onClick={onSwitch} /> : null}
     </form>
   );
 }
@@ -160,21 +197,23 @@ export function SetupForm({
   form,
   busy,
   initialized,
-  showPassword,
-  onTogglePassword,
+  notice,
+  formError,
   onSwitch,
   onSubmit,
 }: {
   form: UseFormReturn<SetupValues>;
   busy: boolean;
   initialized: boolean;
-  showPassword: boolean;
-  onTogglePassword: () => void;
+  notice: string | null;
+  formError: string | null;
   onSwitch: () => void;
   onSubmit: (values: SetupValues) => void;
 }) {
+  const autoFocus = useDesktopAutoFocus();
   return (
-    <form className="flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+    <form className="mt-6 flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+      <InfoNotice message={notice} />
       <Field
         label="管理员账号"
         error={form.formState.errors.username?.message}
@@ -183,8 +222,9 @@ export function SetupForm({
         {(id, describedBy) => (
           <Input
             id={id}
+            className="h-10 max-lg:h-11"
             autoComplete="username"
-            autoFocus
+            autoFocus={autoFocus}
             aria-describedby={describedBy}
             aria-invalid={Boolean(form.formState.errors.username) || undefined}
             {...form.register('username')}
@@ -197,8 +237,7 @@ export function SetupForm({
         autoComplete="new-password"
         error={form.formState.errors.password?.message}
         hint="至少 6 个字符"
-        visible={showPassword}
-        onToggle={onTogglePassword}
+        busy={busy}
         registration={form.register('password')}
       />
       <PasswordField
@@ -206,8 +245,7 @@ export function SetupForm({
         label="确认密码"
         autoComplete="new-password"
         error={form.formState.errors.confirmPassword?.message}
-        visible={showPassword}
-        onToggle={onTogglePassword}
+        busy={busy}
         registration={form.register('confirmPassword')}
       />
       <Button
@@ -221,15 +259,9 @@ export function SetupForm({
         {busy ? null : <LogIn aria-hidden className="size-4" />}
         {busy ? '初始化中…' : '初始化并进入'}
       </Button>
-      {!initialized ? (
-        <button
-          type="button"
-          className="text-meta text-muted underline-offset-4 hover:text-text hover:underline"
-          onClick={onSwitch}
-        >
-          已有管理员？返回登录
-        </button>
-      ) : null}
+      <FormErrorBanner message={formError} />
+      <SecurityLine />
+      {!initialized ? <SwitchLink isSetup onClick={onSwitch} /> : null}
     </form>
   );
 }

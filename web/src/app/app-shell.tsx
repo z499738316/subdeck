@@ -48,12 +48,15 @@ export function AppShell() {
         username={me.data?.username ?? ''}
         version={me.data?.version ?? ''}
       />
-      <div className="flex min-h-dvh flex-col pt-[calc(52px+env(safe-area-inset-top))] lg:pt-0">
+      <div
+        data-testid="shell-content"
+        className="flex min-h-dvh flex-col pt-[calc(var(--layout-appbar)+env(safe-area-inset-top))] pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-var(--layout-appbar))] lg:pt-0 lg:pb-0"
+      >
         <main
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="flex flex-1 flex-col pb-[calc(60px+env(safe-area-inset-bottom)+16px)] outline-none lg:pb-0"
+          className="flex flex-1 flex-col pb-4 outline-none lg:pb-0"
         >
           <div
             className={cn(

@@ -72,7 +72,7 @@ test('F02 规则编辑：脏标记、保存、历史版本、复制链接', asyn
 
   await page.getByTestId('action-copy-public-link').click();
   await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: '复制链接已复制' }).first(),
+    page.locator('[data-sonner-toast]').filter({ hasText: '已复制' }).first(),
   ).toBeVisible();
 });
 
@@ -134,13 +134,17 @@ test('F05b AI 网关：已存密钥掩码，轮换仅显示一次', async ({ pag
   const dialog = page.getByRole('dialog').filter({ hasText: '网关 Base URL' });
   await expect(dialog).toBeVisible();
   await expect(dialog).not.toContainText(fixtures.aggAi.accessToken);
-  await dialog.getByRole('button', { name: '轮换并复制' }).click();
+  await dialog.getByRole('button', { name: '轮换', exact: true }).click();
   const confirm = page.getByRole('alertdialog').filter({ hasText: '轮换网关密钥？' });
   await expect(confirm).toBeVisible();
-  await confirm.getByRole('button', { name: '轮换', exact: true }).click();
-  const oneTime = dialog.getByText('新密钥仅显示一次，请立即保存');
+  await confirm.getByRole('button', { name: '轮换密钥' }).click();
+  const oneTime = dialog.getByText('新网关密钥（仅显示一次）');
   await expect(oneTime).toBeVisible();
+  // 轮换不自动写剪贴板：未点复制直接关闭会触发“尚未复制”确认。
   await dialog.getByRole('button', { name: '完成', exact: true }).click();
+  const closeConfirm = page.getByRole('alertdialog').filter({ hasText: '尚未复制，确定关闭？' });
+  await expect(closeConfirm).toBeVisible();
+  await closeConfirm.getByRole('button', { name: '仍然关闭' }).click();
   await expect(oneTime).toBeHidden();
 });
 
@@ -160,19 +164,18 @@ test('F05c AI 网关复制失败时提示手动复制且一次性密钥仍可见
   await card.getByRole('button', { name: '网关信息' }).click();
   const dialog = page.getByRole('dialog').filter({ hasText: '网关 Base URL' });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '轮换并复制' }).click();
+  await dialog.getByRole('button', { name: '轮换', exact: true }).click();
   const confirm = page.getByRole('alertdialog').filter({ hasText: '轮换网关密钥？' });
   await expect(confirm).toBeVisible();
-  await confirm.getByRole('button', { name: '轮换', exact: true }).click();
+  await confirm.getByRole('button', { name: '轮换密钥' }).click();
 
   const rotated = page.locator('[data-sonner-toast]').filter({ hasText: '网关密钥已轮换' });
-  await expect(rotated).toContainText('请手动复制下方新密钥');
-  await expect(rotated).not.toContainText('新密钥已复制');
-  const oneTime = dialog.getByText('新密钥仅显示一次，请立即保存');
+  await expect(rotated).toContainText('请从一次性面板复制新密钥或受保护链接');
+  await expect(rotated).not.toContainText('已复制');
+  const oneTime = dialog.getByText('新网关密钥（仅显示一次）');
   await expect(oneTime).toBeVisible();
 
-  const oneTimeRow = dialog.locator('code').locator('xpath=..');
-  await oneTimeRow.getByRole('button', { name: '复制', exact: true }).click();
+  await dialog.getByRole('button', { name: '复制密钥', exact: true }).click();
   await expect(
     page.locator('[data-sonner-toast]').filter({ hasText: '复制失败，请检查浏览器剪贴板权限' }),
   ).toBeVisible();
@@ -215,12 +218,12 @@ async function generateStatusToken(page: Page): Promise<void> {
   const rotate = page.getByRole('alertdialog').filter({ hasText: '轮换访问密钥？' });
   await expect(rotate).toBeVisible();
   await rotate.getByRole('button', { name: '轮换 token' }).click();
-  await expect(panel.getByLabel('状态页访问密钥（新值）')).toBeVisible();
+  await expect(panel.getByLabel('状态页访问密钥，已掩码')).toBeVisible();
   await panel.getByRole('button', { name: '完成', exact: true }).click();
   const closeConfirm = page.getByRole('alertdialog').filter({ hasText: '尚未复制，确定关闭？' });
   await expect(closeConfirm).toBeVisible();
   await closeConfirm.getByRole('button', { name: '仍然关闭' }).click();
-  await expect(panel.getByLabel('状态页访问密钥（新值）')).toBeHidden();
+  await expect(panel.getByLabel('状态页访问密钥，已掩码')).toBeHidden();
 }
 
 test('F07b 状态页：生成一次性 token、启用、受保护复制、清除', async ({ page }) => {
@@ -232,7 +235,8 @@ test('F07b 状态页：生成一次性 token、启用、受保护复制、清除
     await panel.getByTestId('action-save-status-page').click();
     await expect(panel.getByText('已启用', { exact: true })).toBeVisible();
     await panel.getByTestId('action-copy-status-link').click();
-    const copyConfirm = page.getByRole('alertdialog').filter({ hasText: '复制受保护的访问链接？' });
+    const copyConfirm = page.getByRole('alertdialog').filter({ hasText: '复制受保护的链接？' });
+    await expect(copyConfirm).toContainText('完整值只写入剪贴板');
     await expect(copyConfirm).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(copyConfirm).toBeHidden();

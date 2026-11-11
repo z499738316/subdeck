@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { Aggregate, JsonObject, RuleFormat } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
-import { secretVault } from '@/lib/secret-vault';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import {
   Dialog,
@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/input';
-import { CopyButton } from '@/components/common/copy-button';
+import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
+import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { aggregateUrl, maskTokenUrl, withToken } from './aggregate-model';
 import { Alert, InlineNote } from './ui-bits';
 
@@ -26,17 +27,74 @@ const RULE_FORMATS = [
   { value: 'adguard', label: 'AdGuard' },
 ];
 
-function tokenFor(aggregate: Aggregate): string | null {
-  return secretVault.get(`aggregate:${aggregate.id}`);
+/** 服务端声明有 token → true；明确无 token → false；字段缺失 → undefined（先 refetch 一次）。 */
+function declaredToken(aggregate: Aggregate): boolean | undefined {
+  const flag = aggregate.stats?.hasAccessToken;
+  if (flag === true || secretVault.has(aggregateSecretKey(aggregate.id))) return true;
+  if (flag === false) return false;
+  return undefined;
 }
 
-function formatLink(aggregate: Aggregate, format: RuleFormat, options: Record<string, boolean>) {
+function formatLink(
+  aggregate: Aggregate,
+  format: RuleFormat,
+  options: Record<string, boolean>,
+  token: string | null,
+) {
   const base = aggregateUrl(aggregate.publicPath);
   const query: string[] = [];
   if (format.id !== 'mihomo') query.push(`target=${encodeURIComponent(format.id)}`);
   for (const [key, value] of Object.entries(options)) if (value) query.push(`${key}=true`);
   const url = query.length ? `${base}${base.includes('?') ? '&' : '?'}${query.join('&')}` : base;
-  return withToken(url, tokenFor(aggregate));
+  return withToken(url, token);
+}
+
+function useAggregateCopy(aggregate: Aggregate, buildUrl: (token: string | null) => string) {
+  const key = aggregateSecretKey(aggregate.id);
+  return useProtectedCopy({
+    objectKey: key,
+    getToken: () => secretVault.get(key),
+    refresh: async () => {
+      await api.aggregate(aggregate.id);
+    },
+    buildUrl,
+    hasToken: declaredToken(aggregate),
+  });
+}
+
+function FormatRow({
+  aggregate,
+  format,
+  options,
+}: {
+  aggregate: Aggregate;
+  format: RuleFormat;
+  options: Record<string, boolean>;
+}) {
+  const copy = useAggregateCopy(aggregate, (token) =>
+    formatLink(aggregate, format, options, token),
+  );
+  const full = formatLink(
+    aggregate,
+    format,
+    options,
+    secretVault.get(aggregateSecretKey(aggregate.id)),
+  );
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-surface-sunken px-2.5 py-2">
+      <div className="min-w-0">
+        <div className="text-body font-medium text-text">{format.label}</div>
+        <div className="break-all font-mono text-meta text-muted">{maskTokenUrl(full)}</div>
+        <div className="text-meta text-dim">{format.description}</div>
+      </div>
+      <ProtectedCopyButton
+        copy={copy}
+        protectedLabel="复制链接"
+        publicLabel="复制链接"
+        variant="secondary"
+      />
+    </div>
+  );
 }
 
 function FormatRows({
@@ -50,27 +108,9 @@ function FormatRows({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      {formats.map((format) => {
-        const full = formatLink(aggregate, format, options);
-        return (
-          <div
-            key={format.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-surface-sunken px-2.5 py-2"
-          >
-            <div className="min-w-0">
-              <div className="text-body font-medium text-text">{format.label}</div>
-              <div className="break-all font-mono text-meta text-muted">{maskTokenUrl(full)}</div>
-              <div className="text-meta text-dim">{format.description}</div>
-            </div>
-            <CopyButton
-              getValue={() => full}
-              protectedLink={Boolean(tokenFor(aggregate))}
-              label="复制链接"
-              variant="secondary"
-            />
-          </div>
-        );
-      })}
+      {formats.map((format) => (
+        <FormatRow key={format.id} aggregate={aggregate} format={format} options={options} />
+      ))}
     </div>
   );
 }
@@ -204,7 +244,13 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
 }
 
 function FixedLink({ aggregate }: { aggregate: Aggregate }) {
-  const full = withToken(aggregateUrl(aggregate.publicPath), tokenFor(aggregate));
+  const copy = useAggregateCopy(aggregate, (token) =>
+    withToken(aggregateUrl(aggregate.publicPath), token),
+  );
+  const full = withToken(
+    aggregateUrl(aggregate.publicPath),
+    secretVault.get(aggregateSecretKey(aggregate.id)),
+  );
   return (
     <div className="flex flex-col gap-3">
       <InlineNote>该类型只有固定公开链接，可直接复制或交给客户端使用。</InlineNote>
@@ -212,14 +258,28 @@ function FixedLink({ aggregate }: { aggregate: Aggregate }) {
         {maskTokenUrl(full)}
       </div>
       <div>
-        <CopyButton
-          getValue={() => full}
-          protectedLink={Boolean(tokenFor(aggregate))}
-          label="复制链接"
+        <ProtectedCopyButton
+          copy={copy}
+          protectedLabel="复制链接"
+          publicLabel="复制链接"
           variant="secondary"
         />
       </div>
     </div>
+  );
+}
+
+function FooterCopy({ aggregate }: { aggregate: Aggregate }) {
+  const copy = useAggregateCopy(aggregate, (token) =>
+    withToken(aggregateUrl(aggregate.publicPath), token),
+  );
+  return (
+    <ProtectedCopyButton
+      copy={copy}
+      protectedLabel="复制受保护链接"
+      publicLabel="复制公开地址（不含密钥）"
+      variant="primary"
+    />
   );
 }
 
@@ -254,13 +314,7 @@ export function AggregateLinkDialog({
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-          {aggregate ? (
-            <CopyButton
-              value={aggregateUrl(aggregate.publicPath)}
-              label="复制公开链接"
-              variant="primary"
-            />
-          ) : null}
+          {aggregate ? <FooterCopy aggregate={aggregate} /> : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

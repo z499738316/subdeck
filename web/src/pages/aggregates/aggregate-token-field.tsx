@@ -1,74 +1,130 @@
+import * as React from 'react';
+import { Copy, RefreshCw } from 'lucide-react';
 import type { Aggregate, AggregateKind } from '@/lib/api-types';
 import type { AggregateFormState } from './aggregate-model';
-import { generateAccessToken } from './aggregate-model';
+import { aggregateUrl, generateAccessToken, withToken } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { api } from '@/lib/api';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { SecretField } from '@/components/common/secret-field';
-import { CopyButton } from '@/components/common/copy-button';
+import { Button } from '@/components/ui/button';
+import { ProtectedCopyConfirm } from '@/components/common/copy-button';
+import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Switch } from '@/components/ui/switch';
 import { Alert, InlineNote } from './ui-bits';
 
 const FORCED_KINDS: AggregateKind[] = ['ai', 'profile'];
+
+function rotatePatch(patch: (next: Partial<AggregateFormState>) => void) {
+  patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateAccessToken() });
+}
+
+function StoredTokenArea({
+  form,
+  patch,
+  forced,
+  existing,
+}: {
+  form: AggregateFormState;
+  patch: (next: Partial<AggregateFormState>) => void;
+  forced: boolean;
+  existing: Aggregate;
+}) {
+  const vaultKey = aggregateSecretKey(existing.id);
+  const copy = useProtectedCopy({
+    objectKey: vaultKey,
+    getToken: () => secretVault.get(vaultKey),
+    refresh: async () => {
+      await api.aggregate(existing.id);
+    },
+    buildUrl: (token) => withToken(aggregateUrl(existing.publicPath), token),
+    hasToken: true,
+    disabledReason: form.tokenKind === 'set' ? '保存后可用' : undefined,
+  });
+  return (
+    <>
+      <SecretField
+        mode="stored"
+        label="已保存的访问密钥"
+        hasValue
+        onRotate={() => rotatePatch(patch)}
+        onClear={
+          forced
+            ? undefined
+            : () => patch({ tokenEnabled: false, tokenKind: 'clear', tokenValue: '' })
+        }
+        onCopyLink={copy.requestCopy}
+        copyDisabledReason={copy.disabledReason}
+        onCopyRetry={copy.error ? copy.retry : undefined}
+      />
+      <ProtectedCopyConfirm
+        open={copy.confirmOpen}
+        onOpenChange={copy.setConfirmOpen}
+        onConfirm={copy.confirmCopy}
+      />
+    </>
+  );
+}
+
+function PendingTokenArea({
+  form,
+  patch,
+}: {
+  form: AggregateFormState;
+  patch: (next: Partial<AggregateFormState>) => void;
+}) {
+  const reasonId = React.useId();
+  return (
+    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+      <SecretField
+        mode="new"
+        label="访问密钥（待保存）"
+        value={form.tokenValue}
+        minLength={6}
+        onChange={(value) => patch({ tokenKind: 'set', tokenValue: value })}
+        hint="保存后写入服务端；页面不会回显已保存密钥。"
+      />
+      <div className="flex flex-col items-start gap-1">
+        <Button variant="secondary" size="sm" disabled aria-describedby={reasonId}>
+          <Copy aria-hidden className="size-3.5" />
+          复制受保护链接
+        </Button>
+        <p id={reasonId} className="text-meta text-warn">
+          保存后可用
+        </p>
+        <p className="text-meta text-muted">保存后可复制受保护链接</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="ghost" size="sm" onClick={() => rotatePatch(patch)}>
+          <RefreshCw aria-hidden className="size-3.5" />
+          重新生成
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function TokenSecretArea({
   form,
   patch,
   forced,
   hasStored,
-  rotate,
+  existing,
 }: {
   form: AggregateFormState;
   patch: (next: Partial<AggregateFormState>) => void;
   forced: boolean;
   hasStored: boolean;
-  rotate: () => void;
+  existing?: Aggregate | null;
 }) {
   if (!forced && !form.tokenEnabled) {
     return <InlineNote>未启用访问密钥，公开链接不鉴权。保存后立即生效。</InlineNote>;
   }
   if (form.tokenKind === 'set') {
-    return (
-      <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
-        <SecretField
-          mode="new"
-          label="访问密钥（待保存）"
-          value={form.tokenValue}
-          minLength={6}
-          onChange={(value) => patch({ tokenKind: 'set', tokenValue: value })}
-          hint="保存后写入服务端；页面不会回显已保存密钥。"
-        />
-        <div className="flex flex-wrap gap-2">
-          <CopyButton
-            value={form.tokenValue}
-            label="复制新密钥"
-            variant="secondary"
-            size="sm"
-            disabled={!form.tokenValue}
-          />
-          <button
-            type="button"
-            className="text-label text-muted underline-offset-4 hover:text-text hover:underline"
-            onClick={rotate}
-          >
-            重新生成
-          </button>
-        </div>
-      </div>
-    );
+    return <PendingTokenArea form={form} patch={patch} />;
   }
-  if (hasStored) {
-    return (
-      <SecretField
-        mode="stored"
-        label="已保存的访问密钥"
-        hasValue
-        onRotate={rotate}
-        onClear={
-          forced
-            ? undefined
-            : () => patch({ tokenEnabled: false, tokenKind: 'clear', tokenValue: '' })
-        }
-      />
-    );
+  if (hasStored && existing) {
+    return <StoredTokenArea form={form} patch={patch} forced={forced} existing={existing} />;
   }
   return (
     <SecretField
@@ -94,9 +150,6 @@ export function AggregateTokenField({
   const forced = FORCED_KINDS.includes(form.kind);
   const hasStored = aggregateHasStoredToken(existing);
   const enabled = forced || form.tokenEnabled;
-  const rotate = () => {
-    patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateAccessToken() });
-  };
   return (
     <div className="flex flex-col gap-2">
       <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
@@ -127,7 +180,7 @@ export function AggregateTokenField({
         patch={patch}
         forced={forced}
         hasStored={hasStored}
-        rotate={rotate}
+        existing={existing}
       />
       {form.tokenKind === 'clear' ? (
         <Alert tone="warn" title="保存后清除访问密钥">

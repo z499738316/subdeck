@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 /*
  * 统一 slug 生成与校验（唯一实现）。
  *
@@ -6,8 +8,13 @@
  * isValidSlug 只校验语法；保留字仅约束生成结果、allocateSlug 与 ensureUnique。
  * 冲突消解由调用方按命名空间传入 exists，本模块不持有跨请求的 used 集合。
  *
+ * 两条生成路径：
+ * - buildSlug / ensureUnique / planSlugAssignments 保持确定性（MCP、TVBox
+ *   渲染期 key、迁移计划依赖相同输入得到相同结果）。
+ * - 只有 allocateSlug 为新对象生成随机 slug：`<prefix>-<8 位小写 base36>`，
+ *   默认随机源是 node:crypto 的 randomInt，不使用 Math.random 或时间戳。
+ *
  * 长度规则：基础部分默认 ≤48，冲突后缀后 ≤56；TVBox 渲染显式传 maxLength=24。
- * 生成结果必须是确定性的：不使用 Date、Math.random 或时间戳回退。
  */
 
 const BASE_MAX_LENGTH = 48;
@@ -16,6 +23,11 @@ const MIN_MAX_LENGTH = 3;
 // 冲突后缀范围为 -2 … -999；搜索必须有上限：宁可抛确定性错误，
 // 也不无限循环或返回重复 slug。上限与 01/03 文档、迁移报告保持一致。
 const COLLISION_SUFFIX_MAX = 999;
+
+const RANDOM_SUFFIX_LENGTH = 8;
+const RANDOM_SUFFIX_SPACE = 36 ** RANDOM_SUFFIX_LENGTH;
+const RANDOM_SUFFIX_SHAPE = /^[a-z0-9]{8}$/;
+const DEFAULT_ALLOCATE_ATTEMPTS = 8;
 
 const COMBINING_MARKS = /[̀-ͯ]/g;
 const NON_SLUG_RUN = /[^a-z0-9]+/g;
@@ -195,18 +207,59 @@ export function ensureUnique(base, exists, options = {}) {
   throw error;
 }
 
+/** 默认随机源：8 位小写 base36（36^8 < 2^48，randomInt 可均匀覆盖）。 */
+function defaultRandomSuffix() {
+  return randomInt(RANDOM_SUFFIX_SPACE).toString(36).padStart(RANDOM_SUFFIX_LENGTH, '0');
+}
+
 /**
- * buildSlug + ensureUnique 的组合；id 必须是正整数。
- * exists 是调用方命名空间内的占用判断，返回 true 表示候选不可用。
+ * 为新对象随机分配 slug：`<prefix>-<8 位小写 base36>`。
+ *
+ * 只用于“客户端未显式提交 slug”的创建入口；buildSlug/ensureUnique 的
+ * 确定性语义不受影响。候选必须语法合法、非保留字且 exists 返回 false；
+ * 冲突时重新生成，最多 attempts 次（默认 8），耗尽抛
+ * SLUG_COLLISION_EXHAUSTED，不再追加 -2…-999。
+ * randomSuffix 可注入，测试用它得到确定候选。
  */
-export function allocateSlug({ name, prefix, id, exists, maxLength = FINAL_MAX_LENGTH } = {}) {
+export function allocateSlug({
+  prefix,
+  exists,
+  maxLength = FINAL_MAX_LENGTH,
+  randomSuffix = defaultRandomSuffix,
+  attempts = DEFAULT_ALLOCATE_ATTEMPTS,
+} = {}) {
   const limit = resolveMaxLength(maxLength, 'allocateSlug');
-  assertPositiveId(id, 'allocateSlug');
+  assertPrefix(prefix);
   if (typeof exists !== 'function') {
     throw new TypeError('allocateSlug 的 exists 必须是函数');
   }
-  const base = buildSlug({ name, prefix, id, maxLength: limit });
-  return ensureUnique(base, exists, { maxLength: limit });
+  if (typeof randomSuffix !== 'function') {
+    throw new TypeError('allocateSlug 的 randomSuffix 必须是函数');
+  }
+  if (!Number.isInteger(attempts) || attempts < 1) {
+    throw new TypeError('allocateSlug 的 attempts 必须是正整数');
+  }
+  // 前缀 + 连字符 + 8 位后缀必须能放进 maxLength，否则重试也不会成功。
+  const minimumLength = prefix.length + 1 + RANDOM_SUFFIX_LENGTH;
+  if (minimumLength > limit) {
+    throw new TypeError(`allocateSlug 的 prefix 需要至少 ${minimumLength} 字符的 maxLength`);
+  }
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const suffix = randomSuffix();
+    if (typeof suffix !== 'string' || !RANDOM_SUFFIX_SHAPE.test(suffix)) {
+      throw new TypeError('allocateSlug 的 randomSuffix 必须返回 8 位小写 base36 字符串');
+    }
+    const candidate = `${prefix}-${suffix}`;
+    if (!isValidSlug(candidate, limit) || isReservedSlug(candidate)) {
+      throw new TypeError(`allocateSlug 生成了非法 slug：${candidate}`);
+    }
+    if (!exists(candidate)) return candidate;
+  }
+
+  const error = new Error(`slug 随机分配冲突耗尽：${prefix}（已尝试 ${attempts} 次）`);
+  error.code = 'SLUG_COLLISION_EXHAUSTED';
+  throw error;
 }
 
 /** 资源类型 → 公开链接前缀（计划 §7.2）。未知 kind 抛 TypeError。 */

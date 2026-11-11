@@ -517,7 +517,7 @@ export async function expectNoFixtureResidue(
   expect(serverText, `MCP 列表不应残留 ${prefix}`).not.toContain(prefix);
 }
 
-export function themeInitScript(theme: 'dark' | 'light'): string {
+export function themeInitScript(theme: 'dark' | 'light' | 'neon'): string {
   return `
     try {
       localStorage.setItem('subdeck:theme', '${theme}');
@@ -536,7 +536,7 @@ export const DEFAULT_MASK_SELECTORS = ['[data-private]', 'input[type="password"]
 
 export interface ShotMeta {
   group: string;
-  theme: 'dark' | 'light';
+  theme: 'dark' | 'light' | 'neon';
   viewport: { width: number; height: number };
   route: string;
   fixture: string;
@@ -589,7 +589,9 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
   const manifest = readManifest();
   const entries = (manifest.entries as Record<string, unknown>[]) ?? [];
   const relative = path.relative(path.resolve(import.meta.dirname, '..'), fullPath);
-  entries.push({
+  // 同一文件重拍时覆盖旧条目，避免重复跑 e2e 后 manifest 条目数翻倍、与 PNG 数量不一致。
+  const next = entries.filter((entry) => entry.file !== relative);
+  next.push({
     file: relative,
     group: meta.group,
     theme: meta.theme,
@@ -603,7 +605,7 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
     note: meta.note ?? '',
     capturedAt: new Date().toISOString(),
   });
-  manifest.entries = entries;
+  manifest.entries = next;
   fs.writeFileSync(
     path.join(VISUAL_DIR, 'manifest.json'),
     `${JSON.stringify(manifest, null, 2)}\n`,

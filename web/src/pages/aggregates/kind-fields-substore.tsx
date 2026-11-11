@@ -53,10 +53,12 @@ export function SubstoreFields({
         options={options}
         selected={form.subscriptions}
         onChange={(next) => patch({ subscriptions: next.map(String) })}
-        emptyText={ready ? '还没有代理订阅，请先在代理订阅中创建。' : '订阅引擎不可用'}
+        emptyText={ready ? '暂无可关联资源' : '订阅引擎不可用'}
+        showId={false}
         testId="aggregate-subscriptions"
       />
-      <InlineNote>成员按订阅名称引用；停用的订阅会被排除在聚合输出之外。</InlineNote>
+      <InlineNote>Sub-Store 订阅没有内部 ID，按名称关联；重命名后需重新选择。</InlineNote>
+      <InlineNote>停用的订阅会被排除在聚合输出之外。</InlineNote>
     </div>
   );
 }

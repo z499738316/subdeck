@@ -199,7 +199,7 @@ test('K-07 SecretField 已存值不回显、轮换/清除/复制均确认', asyn
   await dialog.getByRole('button', { name: '轮换', exact: true }).click();
   const rotateConfirm = page.getByRole('alertdialog');
   await expect(rotateConfirm).toBeVisible();
-  await expect(rotateConfirm).toContainText('旧密钥会立即失效');
+  await expect(rotateConfirm).toContainText('旧密钥立即失效');
   // 这里用“取消”撤销确认，验证确认框文案与父弹窗存活；Esc 关闭弹窗的语义由 K-05/K-06 覆盖。
   await rotateConfirm.getByRole('button', { name: '取消', exact: true }).click();
   await expect(rotateConfirm).toBeHidden();
@@ -216,7 +216,7 @@ test('K-07 SecretField 已存值不回显、轮换/清除/复制均确认', asyn
   await dialog.getByRole('button', { name: '复制受保护链接' }).click();
   const copyConfirm = page.getByRole('alertdialog');
   await expect(copyConfirm).toContainText('复制受保护的链接？');
-  await expect(copyConfirm).toContainText('链接包含访问密钥，请勿公开分享。');
+  await expect(copyConfirm).toContainText('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
   await copyConfirm.getByRole('button', { name: '取消', exact: true }).click();
   await expect(copyConfirm).toBeHidden();
   await expect(dialog).toBeVisible();

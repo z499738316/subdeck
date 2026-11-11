@@ -311,7 +311,8 @@ async function expectUpdateAndCopy(created) {
     method: 'POST',
   });
   expectJson(duplicate, 201, '复制资源');
-  assert.equal(duplicate.body.resource.slug, 'p2cd-crud-copy');
+  assert.match(duplicate.body.resource.slug, /^rules-[a-z0-9]{8}$/);
+  assert.notEqual(duplicate.body.resource.slug, 'p2cd-crud');
 
   const copyRead = await instance.request(`/api/resources/${duplicate.body.resource.id}`);
   expectJson(copyRead, 200, '读取副本');

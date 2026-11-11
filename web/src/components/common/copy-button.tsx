@@ -4,6 +4,8 @@ import { Button, type ButtonProps } from '@/components/ui/button';
 import { ConfirmDialog } from './confirm-dialog';
 import { copyText } from '@/lib/copy';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+import type { ProtectedCopyController } from './use-protected-copy';
 
 export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'value'> {
   value?: string;
@@ -42,7 +44,7 @@ export function CopyButton({
     if (result.ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-      toast.success(protectedLink ? '链接已复制' : `${label}已复制`);
+      toast.success('已复制');
     } else {
       toast.error(result.reason);
     }
@@ -80,7 +82,7 @@ export function CopyButton({
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
           title="复制受保护的链接？"
-          description="链接包含访问密钥，请勿公开分享。复制后不会在页面上显示密钥。"
+          description="链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。"
           confirmLabel="复制链接"
           onConfirm={() => {
             setConfirmOpen(false);
@@ -90,5 +92,108 @@ export function CopyButton({
         />
       ) : null}
     </>
+  );
+}
+
+export function ProtectedCopyConfirm({
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="复制受保护的链接？"
+      description="链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。"
+      confirmLabel="复制链接"
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+export function ProtectedCopyReason({
+  id,
+  text,
+  tone = 'warn',
+  onRetry,
+}: {
+  id: string;
+  text: string;
+  tone?: 'muted' | 'warn';
+  onRetry?: () => void;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex flex-wrap items-center gap-x-1 text-meta',
+        tone === 'warn' ? 'text-warn' : 'text-muted',
+      )}
+    >
+      <span id={id}>{text}</span>
+      {onRetry ? (
+        <button
+          type="button"
+          className="underline underline-offset-2 hover:text-text"
+          onClick={onRetry}
+        >
+          重试
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+export interface ProtectedCopyButtonProps extends Omit<ButtonProps, 'onClick' | 'children'> {
+  copy: ProtectedCopyController;
+  protectedLabel: string;
+  publicLabel?: string;
+  objectLabel?: string;
+  iconOnly?: boolean;
+}
+
+export function ProtectedCopyButton({
+  copy,
+  protectedLabel,
+  publicLabel,
+  objectLabel,
+  iconOnly,
+  className,
+  ...props
+}: ProtectedCopyButtonProps) {
+  const label = copy.protectedMode ? protectedLabel : (publicLabel ?? protectedLabel);
+  return (
+    <span className="inline-flex min-w-0 flex-col items-start gap-1">
+      <Button
+        {...props}
+        type="button"
+        className={cn(className)}
+        onClick={copy.requestCopy}
+        disabled={copy.disabled || props.disabled}
+        aria-label={iconOnly ? `${label}${objectLabel ?? ''}` : undefined}
+        aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
+        title={copy.disabledReason || props.title}
+      >
+        <Copy aria-hidden className="size-3.5" />
+        {iconOnly ? null : label}
+      </Button>
+      {copy.disabledReason ? (
+        <ProtectedCopyReason
+          id={copy.reasonId}
+          text={copy.disabledReason}
+          tone={copy.reasonTone}
+          onRetry={copy.error ? copy.retry : undefined}
+        />
+      ) : null}
+      <ProtectedCopyConfirm
+        open={copy.confirmOpen}
+        onOpenChange={copy.setConfirmOpen}
+        onConfirm={copy.confirmCopy}
+      />
+    </span>
   );
 }

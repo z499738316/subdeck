@@ -94,7 +94,6 @@ export function BookSourceFields({
     .map((resource) => ({
       id: resource.id,
       label: resource.name,
-      meta: resource.slug,
       disabledReason: resource.enabled ? undefined : '资源已停用，暂不参与聚合',
     }));
 
@@ -123,13 +122,15 @@ export function BookSourceFields({
           保存后动态读取全部书源合集，之后新增的书源会自动加入；当前无需勾选。
         </Alert>
       ) : (
-        <SelectorList
-          options={options}
-          selected={form.bookSourceIds}
-          onChange={(next) => patch({ bookSourceIds: next.map(Number) })}
-          emptyText="还没有书源合集"
-          testId="aggregate-book-sources"
-        />
+        <div className="flex flex-col gap-2">
+          <SelectorList
+            options={options}
+            selected={form.bookSourceIds}
+            onChange={(next) => patch({ bookSourceIds: next.map(Number) })}
+            testId="aggregate-book-sources"
+          />
+          <InlineNote>按资源内部 ID 关联；重命名不影响成员。</InlineNote>
+        </div>
       )}
       <BookPreview
         preview={preview}

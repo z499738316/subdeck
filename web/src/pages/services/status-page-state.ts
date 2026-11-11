@@ -51,7 +51,7 @@ export function useStatusPageForm(statusPage: StatusPageConfig) {
 
 export function useStatusPageSave(
   form: ReturnType<typeof useStatusPageForm>,
-  onToken: (token: string) => void,
+  onToken: (token: string, publicPath: string) => void,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -60,7 +60,7 @@ export function useStatusPageSave(
       const source = isRecord(data) ? data : {};
       const next = normalizeStatusPage(source.statusPage);
       const nextToken = asText(source.token);
-      if (nextToken) onToken(nextToken);
+      if (nextToken) onToken(nextToken, next.publicPath);
       form.setEnabled(next.enabled);
       form.setSlug(next.slug);
       form.setSlugError(null);
@@ -89,14 +89,14 @@ export function useStatusPageLink() {
   const runLink = async (mode: 'copy' | 'preview') => {
     setLinkPending(true);
     try {
-      const raw = await api.rotateStatusPageLink();
+      const raw = await api.statusPageLink();
       const url = asText((isRecord(raw) ? raw : {}).url);
       if (!url) throw new Error('缺少访问链接');
       if (mode === 'preview') {
         window.open(url, '_blank', 'noopener,noreferrer');
       } else {
         const result = await copyText(url);
-        if (result.ok) toast.success('访问链接已复制');
+        if (result.ok) toast.success('已复制');
         else toast.error(result.reason);
       }
     } catch (linkError) {
@@ -110,9 +110,9 @@ export function useStatusPageLink() {
 
 export function useStatusPageController(statusPage: StatusPageConfig) {
   const form = useStatusPageForm(statusPage);
-  const [token, setToken] = React.useState('');
-  const save = useStatusPageSave(form, setToken);
-  const clear = useStatusPageClear(() => setToken(''));
+  const [oneTime, setOneTime] = React.useState<{ token: string; publicPath: string } | null>(null);
+  const save = useStatusPageSave(form, (token, publicPath) => setOneTime({ token, publicPath }));
+  const clear = useStatusPageClear(() => setOneTime(null));
   const link = useStatusPageLink();
   const saveAction = () => {
     if (form.validateSlug()) return;
@@ -126,8 +126,8 @@ export function useStatusPageController(statusPage: StatusPageConfig) {
     });
   return {
     form,
-    token,
-    dismissToken: () => setToken(''),
+    oneTime,
+    dismissToken: () => setOneTime(null),
     save,
     clear,
     link,

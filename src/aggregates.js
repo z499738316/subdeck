@@ -687,7 +687,7 @@ export function normalizeAggregateInput(input = {}, existing = null) {
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
 
-  const slug = resolveAggregateSlugInput(input, existing, name, kind, errors, AGGREGATE_KINDS);
+  const slug = resolveAggregateSlugInput(input, existing, kind, errors, AGGREGATE_KINDS);
   if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
   if (accessToken && accessToken.length < 6) errors.push('访问密钥至少需要 6 个字符');
 

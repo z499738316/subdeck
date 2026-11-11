@@ -414,70 +414,105 @@ test('C14 冲突候选按 maxLength 截断后仍然合法', () => {
   assert.equal(isValidSlug(result), true);
 });
 
-test('allocateSlug：名称可用时直接使用，冲突从 -2 起', () => {
-  const used = new Set(['hello-world']);
-  const exists = (candidate) => used.has(candidate);
-  assert.equal(
-    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 1, exists }),
-    'hello-world-2',
-  );
-  assert.equal(
-    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 2, exists }),
-    'hello-world-2',
-  );
-  assert.equal(
-    allocateSlug({ name: 'Hello World', prefix: 'raw', id: 3, exists: () => false }),
-    'hello-world',
-  );
+test('allocateSlug：默认生成 <prefix>-<8 位小写 base36>', () => {
+  const seen = new Set();
+  for (let index = 0; index < 20; index += 1) {
+    const slug = allocateSlug({ prefix: 'rules', exists: () => false });
+    assert.match(slug, /^rules-[a-z0-9]{8}$/);
+    assertGenerated(slug);
+    assert.equal(isReservedSlug(slug), false);
+    seen.add(slug);
+  }
+  assert.ok(seen.size > 1, '随机后缀不应恒定不变');
 });
 
-test('allocateSlug：中文名回退 prefix-id，保留字名同样回退', () => {
+test('allocateSlug：注入 randomSuffix，冲突时重新生成', () => {
+  const suffixes = ['7k2m9q1x', '3f8n2vqa', 'zzzzzzzz'];
+  let index = 0;
+  const randomSuffix = () => suffixes[index++];
+  const used = new Set(['rules-7k2m9q1x']);
   assert.equal(
-    allocateSlug({ name: '我的书源', prefix: 'booksrc', id: 9, exists: () => false }),
-    'booksrc-9',
+    allocateSlug({ prefix: 'rules', exists: (candidate) => used.has(candidate), randomSuffix }),
+    'rules-3f8n2vqa',
   );
-  assert.equal(allocateSlug({ name: 'api', prefix: 'raw', id: 3, exists: () => false }), 'raw-3');
-  assert.equal(
-    allocateSlug({ name: '我的书源', prefix: 'booksrc', id: 7, exists: (c) => c === 'booksrc-7' }),
-    'booksrc-7-2',
-  );
+  assert.equal(index, 2);
 });
 
-test('allocateSlug：maxLength 同时约束基础名、回退与冲突后缀', () => {
-  const base = 'a'.repeat(24);
-  const result = allocateSlug({
-    name: 'a'.repeat(40),
-    prefix: 'aa',
-    id: 1,
-    maxLength: 24,
-    exists: (candidate) => candidate === base,
-  });
-  assert.equal(result, `${'a'.repeat(22)}-2`);
-  assert.equal(result.length, 24);
-  assert.equal(isValidSlug(result, 24), true);
-  assert.throws(
-    () => allocateSlug({ name: '中文', prefix: 'src', id: 100, maxLength: 3, exists: () => false }),
-    TypeError,
-  );
+test('allocateSlug：候选合法即返回，不追加 -2 数字后缀', () => {
+  const slug = allocateSlug({ prefix: 'raw', exists: () => false, randomSuffix: () => 'abcd1234' });
+  assert.equal(slug, 'raw-abcd1234');
+  assert.doesNotMatch(slug, /-\d+$/);
 });
 
-test('allocateSlug：参数错误与冲突耗尽', () => {
+test('allocateSlug：冲突耗尽抛 SLUG_COLLISION_EXHAUSTED，重试次数有上限', () => {
+  let calls = 0;
+  const randomSuffix = () => {
+    calls += 1;
+    return 'zzzzzzzz';
+  };
   assert.throws(
-    () => allocateSlug({ name: 'demo', prefix: 'x', id: 0, exists: () => false }),
-    TypeError,
+    () => allocateSlug({ prefix: 'raw', exists: () => true, randomSuffix }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.code, 'SLUG_COLLISION_EXHAUSTED');
+      return true;
+    },
   );
+  assert.equal(calls, 8);
+
+  calls = 0;
   assert.throws(
-    () => allocateSlug({ name: 'demo', prefix: 'x', id: 1.5, exists: () => false }),
-    TypeError,
-  );
-  assert.throws(
-    () => allocateSlug({ name: 'demo', prefix: 'x', id: '1', exists: () => false }),
-    TypeError,
-  );
-  assert.throws(() => allocateSlug({ name: 'demo', prefix: 'x', id: 1, exists: null }), TypeError);
-  assert.throws(
-    () => allocateSlug({ name: 'demo', prefix: 'x', id: 1, exists: () => true }),
+    () => allocateSlug({ prefix: 'raw', exists: () => true, randomSuffix, attempts: 3 }),
     (error) => error.code === 'SLUG_COLLISION_EXHAUSTED',
+  );
+  assert.equal(calls, 3);
+});
+
+test('allocateSlug：结果只由 prefix + randomSuffix 决定，不再使用 name/id', () => {
+  const slug = allocateSlug({
+    name: '我的书源',
+    id: 99,
+    prefix: 'booksrc',
+    exists: () => false,
+    randomSuffix: () => 'abcdefgh',
+  });
+  assert.equal(slug, 'booksrc-abcdefgh');
+});
+
+test('allocateSlug：maxLength 与参数校验', () => {
+  const prefix = 'a'.repeat(24);
+  assert.equal(
+    allocateSlug({ prefix, maxLength: 33, exists: () => false, randomSuffix: () => 'abcdefgh' }),
+    `${prefix}-abcdefgh`,
+  );
+  assert.throws(() => allocateSlug({ prefix, maxLength: 32, exists: () => false }), TypeError);
+  assert.throws(() => allocateSlug({ prefix: 'Bad', exists: () => false }), TypeError);
+  assert.throws(() => allocateSlug({ prefix: '', exists: () => false }), TypeError);
+  assert.throws(() => allocateSlug({ prefix: 'raw', exists: null }), TypeError);
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, randomSuffix: 'x' }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, randomSuffix: () => 'ABCDEFGH' }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, randomSuffix: () => 'abc' }),
+    TypeError,
+  );
+  assert.throws(() => allocateSlug({ prefix: 'raw', exists: () => false, attempts: 0 }), TypeError);
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, attempts: 1.5 }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, maxLength: 2 }),
+    TypeError,
+  );
+  assert.throws(
+    () => allocateSlug({ prefix: 'raw', exists: () => false, maxLength: 57 }),
+    TypeError,
   );
 });
 

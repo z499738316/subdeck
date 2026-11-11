@@ -197,11 +197,10 @@ function createResourceDeleteHandlers({ sendJson, audit }) {
     const existing = findResourceById(params[0]);
     if (!existing) throw new HttpError(404, '资源不存在');
     const existingRow = findResourceRowById(existing.id);
-    // 统一内核沿用既有 `<slug>-copy` 命名意图；超长截断、冲突 -2…-999。
+    // 复制也是新建对象：随机 slug（前缀随 kind/ruleType），不再叠加 -copy/-2。
     const copy = {
       ...existing,
       slug: allocateResourceSlug({
-        name: `${existing.slug}-copy`,
         kind: existing.kind,
         ruleType: existing.ruleType,
       }),

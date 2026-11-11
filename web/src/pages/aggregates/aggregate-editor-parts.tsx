@@ -76,8 +76,8 @@ export function EditorBody({
         </FormField>
         {existing ? (
           <InlineNote>
-            公开路径 <code>{existing.publicPath}</code> 与 slug <code>{existing.slug}</code>{' '}
-            保持不变。
+            公开地址 <code className="break-all">{existing.publicPath}</code>{' '}
+            创建后固定，重命名和成员调整不会改变。
           </InlineNote>
         ) : null}
         <AggregateKindFields
@@ -114,7 +114,7 @@ export function EditorHeader({ editing }: { editing: boolean }) {
       <p className="text-meta text-muted">
         {editing
           ? '保存后立即生效，公开链接与客户端无需修改。'
-          : '选择聚合类型并配置来源；保存后生成固定公开链接。'}
+          : '选择聚合类型并配置来源；保存后自动生成公开地址。'}
       </p>
     </DialogHeader>
   );

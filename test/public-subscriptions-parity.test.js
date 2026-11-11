@@ -45,6 +45,15 @@ function normalizeText(value) {
     .replace(/[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT/g, '[http-date]');
 }
 
+// P8-R2：隐藏单订阅链接改为随机 slug，新旧实例必然生成不同值；
+// profile 输出只归一化该链接，其他正文仍逐字节比较。
+function normalizeProfileHiddenLink(value) {
+  return normalizeText(value).replace(
+    /\/sub\/[a-z0-9][a-z0-9-]*\.yaml/g,
+    '/sub/[hidden-link].yaml',
+  );
+}
+
 function compareHeaders(left, right, label) {
   for (const header of COMPARED_HEADERS) {
     assert.equal(right.headers[header], left.headers[header], `${label} 响应头 ${header}`);
@@ -64,7 +73,8 @@ async function compareRequest(
   const b = await current.request(currentPath, { auth: false, ...options });
   assert.equal(b.status, a.status, `${label} 状态码`);
   compareHeaders(a, b, label);
-  assert.equal(normalizeText(b.text), normalizeText(a.text), `${label} 响应正文`);
+  const normalize = options.normalizeBody ?? normalizeText;
+  assert.equal(normalize(b.text), normalize(a.text), `${label} 响应正文`);
   if (options.method !== 'HEAD' && a.headers['content-length'] !== undefined) {
     assert.equal(
       Number(a.headers['content-length']),
@@ -92,9 +102,21 @@ const REQUEST_MATRIX = [
   ['status 正确 token', (f) => tokenPath(f, '/status/family')],
   ['status 匿名', () => '/status/family'],
   ['status 错 token', (f) => `${tokenPath(f, '/status/family')}x`],
-  ['profile 正确 token', () => profilePath('/profile/profile-agg.yaml')],
-  ['profile 匿名', () => '/profile/profile-agg.yaml'],
-  ['profile 错 token', () => '/profile/profile-agg.yaml?token=wrong'],
+  [
+    'profile 正确 token',
+    () => profilePath('/profile/profile-agg.yaml'),
+    { normalizeBody: normalizeProfileHiddenLink },
+  ],
+  [
+    'profile 匿名',
+    () => '/profile/profile-agg.yaml',
+    { normalizeBody: normalizeProfileHiddenLink },
+  ],
+  [
+    'profile 错 token',
+    () => '/profile/profile-agg.yaml?token=wrong',
+    { normalizeBody: normalizeProfileHiddenLink },
+  ],
   ['sub yaml 匿名', () => '/sub/sub-open.yaml'],
   ['sub 格式 json', () => '/sub/sub-open?target=json'],
   ['sub 密钥 token', () => `/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`],
@@ -125,8 +147,15 @@ const REQUEST_MATRIX = [
 ];
 
 async function compareMatrix(baseline, current, baselineFixtures, currentFixtures) {
-  for (const [label, build] of REQUEST_MATRIX) {
-    await compareRequest(label, baseline, current, build(baselineFixtures), build(currentFixtures));
+  for (const [label, build, options] of REQUEST_MATRIX) {
+    await compareRequest(
+      label,
+      baseline,
+      current,
+      build(baselineFixtures),
+      build(currentFixtures),
+      options,
+    );
   }
 }
 

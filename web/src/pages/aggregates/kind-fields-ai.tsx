@@ -160,7 +160,7 @@ function buildOptions(compatible: Resource[]): SelectorOption[] {
     return {
       id: resource.id,
       label: resource.name,
-      meta: `${modelTypeOf(resource)} · ${resource.ai?.model || resource.slug}`,
+      meta: [modelTypeOf(resource), resource.ai?.model].filter(Boolean).join(' · '),
       disabledReason: resource.enabled ? undefined : reasons[0],
       detail: reasons.length ? (
         <span className="block text-meta text-warn">{reasons.join('；')}</span>
@@ -254,9 +254,9 @@ export function AiFields({
         options={options}
         selected={form.aiModelIds}
         onChange={(next) => patch({ aiModelIds: next.map(Number) })}
-        emptyText="当前场景没有兼容的 AI 模型"
         testId="aggregate-ai-models"
       />
+      <InlineNote>按资源内部 ID 关联；模型改名不影响引用。</InlineNote>
       <div className="flex flex-col gap-1">
         {form.aiModelIds.map((id, index) => (
           <AiModelRow

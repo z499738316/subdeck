@@ -2,13 +2,17 @@ import type { ReactNode } from 'react';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
 import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
 import { PageHeader } from '@/components/common/page-header';
-import { CopyButton } from '@/components/common/copy-button';
+import { ProtectedCopyButton } from '@/components/common/copy-button';
+import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { SectionNav } from '@/components/common/section-nav';
 import { AccessWizard } from '@/components/access/access-wizard';
 import { formatRelative } from '@/lib/format';
-import { aggregateUrl, PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
+import { api } from '@/lib/api';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import { aggregateHasStoredToken } from './aggregate-token';
+import { aggregateUrl, withToken, PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
 import { profileStats, type ProfileConfig } from './profile-model';
 import {
   ProfileBaseSection,
@@ -43,6 +47,16 @@ export function ProfileEditorHeader({
   onPreview: () => void;
   onSave: () => void;
 }) {
+  const vaultKey = aggregateSecretKey(aggregate.id);
+  const copy = useProtectedCopy({
+    objectKey: vaultKey,
+    getToken: () => secretVault.get(vaultKey),
+    refresh: async () => {
+      await api.aggregate(aggregate.id);
+    },
+    buildUrl: (token) => withToken(aggregateUrl(aggregate.publicPath), token),
+    hasToken: aggregateHasStoredToken(aggregate),
+  });
   return (
     <PageHeader
       index="02 / 整包"
@@ -70,9 +84,10 @@ export function ProfileEditorHeader({
             <Wifi aria-hidden className="size-4" />
             接入
           </Button>
-          <CopyButton
-            value={aggregateUrl(aggregate.publicPath)}
-            label="复制访问链接"
+          <ProtectedCopyButton
+            copy={copy}
+            protectedLabel="复制受保护链接"
+            publicLabel="复制受保护链接"
             variant="secondary"
             size="sm"
           />
@@ -247,7 +262,7 @@ export function ProfileEditorFooter({
 }) {
   const stats = profileStats(draft.config);
   return (
-    <div className="fixed inset-x-0 bottom-[60px] z-[var(--z-sticky)] border-t border-border bg-bg/95 px-4 py-2 lg:bottom-0 lg:left-[236px]">
+    <div className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border bg-bg/95 px-4 py-2 lg:bottom-0 lg:left-[236px]">
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">
           {dirty ? '有未保存的修改' : '所有修改已保存'} · 订阅 {stats.subscriptions} · 规则集{' '}

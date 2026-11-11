@@ -38,8 +38,8 @@ export function DesktopTopBar({
 
 export function MobileTopBar({ pageLabel, username }: { pageLabel: string; username: string }) {
   return (
-    <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(52px+env(safe-area-inset-top))] items-end border-b border-border bg-bg/95 pb-0 backdrop-blur lg:hidden">
-      <div className="flex h-[52px] w-full items-center gap-2.5 px-4">
+    <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end border-b border-border bg-bg/95 pb-0 backdrop-blur lg:hidden">
+      <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2.5 px-4">
         <NavLink to="/" end aria-label="Sub-Deck 首页" className="flex items-center gap-2">
           <span
             aria-hidden

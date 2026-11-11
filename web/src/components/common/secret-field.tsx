@@ -19,6 +19,8 @@ export interface SecretFieldProps {
   onDismiss?: () => void;
   minLength?: number;
   disabledReason?: string;
+  copyDisabledReason?: string;
+  onCopyRetry?: () => void;
   label?: string;
   hint?: React.ReactNode;
   id?: string;
@@ -37,6 +39,8 @@ export function SecretField({
   onDismiss,
   minLength,
   disabledReason,
+  copyDisabledReason,
+  onCopyRetry,
   label = '访问密钥',
   hint,
   id,
@@ -60,6 +64,8 @@ export function SecretField({
         label={label}
         hint={hint}
         disabledReason={disabledReason}
+        copyDisabledReason={copyDisabledReason}
+        onCopyRetry={onCopyRetry}
         onCopyLink={onCopyLink}
         onRotate={onRotate}
         onClear={onClear}

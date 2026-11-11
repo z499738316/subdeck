@@ -45,7 +45,7 @@ export function EditorWorkspace({
               value={content}
               onChange={setContent}
               onSave={onSave}
-              height="min(64dvh, 720px)"
+              height="clamp(320px, 64dvh, 720px)"
               ariaLabel={`${resource.name} 内容`}
             />
           </div>

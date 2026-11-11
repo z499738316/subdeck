@@ -2,8 +2,13 @@
 @import 'tw-animate-css';
 @import './tokens.css';
 
-/* 主题只由 data-theme 驱动，不跟随系统 media query。 */
-@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* 主题只由 data-theme 驱动，不跟随系统 media query；霓虹是深色变体，dark: 变体一并纳入。 */
+@custom-variant dark (&:where(
+  [data-theme='dark'],
+  [data-theme='neon'],
+  [data-theme='dark'] *,
+  [data-theme='neon'] *
+));
 
 /* ---------- reset 与排版基线 ---------- */
 
@@ -84,6 +89,19 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+/*
+ * P8-R2 02 §2.1：移动端表单控件 16px，避免 iOS 聚焦自动缩放。
+ * 这条 reset 不在 @layer 里，会盖过 utility 的 max-md:text-[16px]，所以在此显式兜底；
+ * 只影响 <720px 的 input/textarea/select，不改变按钮与桌面字号。
+ */
+@media (width < 720px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 button {
@@ -316,6 +334,176 @@ pre {
   font-size: 10px;
 }
 
+/* ---------- 霓虹主题特效（P8-R2）：登录页与壳复用，类名固定 ---------- */
+
+/*
+ * 这些类由页面/壳按需挂载；几何属性放在 components 层，调用方的 utility 可覆盖定位。
+ * 循环动画只动 transform/opacity，由 data-theme、断点、reduced-motion、文档隐藏共同降级。
+ */
+@layer components {
+  .sd-auth-grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, var(--color-bg-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--color-bg-grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse at 50% 35%, black 0%, transparent 78%);
+  }
+
+  .sd-auth-halo {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(var(--layout-auth-halo), 100vw);
+    height: min(var(--layout-auth-halo), 100vw);
+    translate: -50% -50%;
+    pointer-events: none;
+    background: var(--gradient-auth-halo);
+  }
+
+  .sd-auth-card {
+    position: relative;
+    isolation: isolate;
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* 渐变描边画在 padding 内侧的 1px 环；不支持 mask 时保留调用方的 1px 边框。 */
+  @supports ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+    .sd-auth-card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      padding: 1px;
+      border-radius: inherit;
+      background: var(--gradient-panel-border);
+      -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+  }
+
+  .sd-auth-signal {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--color-accent),
+      var(--color-glow-alt),
+      transparent
+    );
+  }
+
+  .sd-shell-ambient {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    display: none;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 0% 0%, var(--color-glow-alt), transparent 38%),
+      radial-gradient(circle at 100% 0%, var(--color-glow-soft), transparent 40%),
+      radial-gradient(circle at 100% 100%, var(--color-glow), transparent 45%);
+  }
+
+  .sd-shell-scanlines {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    display: none;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      var(--color-scanline) 0 1px,
+      transparent 1px 4px
+    );
+  }
+}
+
+.sd-hover-glow {
+  transition:
+    border-color var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+
+.sd-hover-glow:hover,
+.sd-hover-glow:focus-within {
+  border-color: var(--color-accent-border);
+  box-shadow: var(--shadow-glow-sm);
+}
+
+:root[data-theme='neon'] .sd-auth-card {
+  box-shadow: var(--shadow-pop), var(--shadow-glow-md);
+}
+
+:root[data-theme='neon'] .sd-shell-ambient {
+  display: block;
+}
+
+@media (min-width: 721px) {
+  :root[data-theme='neon'] .sd-shell-scanlines {
+    display: block;
+  }
+}
+
+.sd-boot-bar {
+  background: var(--color-accent);
+}
+
+:root[data-theme='neon'] .sd-boot-bar {
+  background: linear-gradient(90deg, transparent, var(--color-accent), var(--color-glow-alt));
+}
+
+@keyframes sd-auth-halo-breathe {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes sd-neon-drift {
+  from {
+    opacity: 0.75;
+    transform: translate3d(-1.5%, -1%, 0) scale(1.02);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(1.5%, 1%, 0) scale(1.06);
+  }
+}
+
+/* 登录光晕呼吸：仅霓虹且 ≥1024；≤899 保持静态。 */
+@media (min-width: 1024px) {
+  :root[data-theme='neon'] .sd-auth-halo {
+    animation: sd-auth-halo-breathe var(--duration-ambient) var(--ease-in-out) infinite alternate;
+  }
+}
+
+/* 壳环境漂移：仅霓虹且 ≥1025；≤1024 保持静态。 */
+@media (min-width: 1025px) {
+  :root[data-theme='neon'] .sd-shell-ambient {
+    animation: sd-neon-drift var(--duration-ambient-slow) var(--ease-in-out) infinite alternate;
+  }
+}
+
 /* ---------- reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -327,6 +515,25 @@ pre {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* 循环特效直接停掉，静态渐变/光晕保留。 */
+  .sd-auth-halo,
+  .sd-shell-ambient {
+    animation: none;
+  }
+
+  .sd-hover-glow {
+    transition: none;
+  }
+}
+
+/* ---------- 页面隐藏：暂停循环动画，切回自动恢复 ---------- */
+
+:root[data-document-hidden] .sd-auth-halo,
+:root[data-document-hidden] .sd-shell-ambient,
+:root[data-document-hidden] .sd-route-progress,
+:root[data-document-hidden] #boot .boot-line::after {
+  animation-play-state: paused;
 }
 
 /* ---------- 打印 ---------- */

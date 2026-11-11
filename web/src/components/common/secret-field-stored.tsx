@@ -7,6 +7,9 @@ export interface StoredSecretProps {
   label: string;
   hint?: React.ReactNode;
   disabledReason?: string;
+  /** 仅禁用复制（例如轮换未保存）；轮换/清除仍可用 */
+  copyDisabledReason?: string;
+  onCopyRetry?: () => void;
   onCopyLink?: () => void;
   onRotate?: () => void;
   onClear?: () => void;
@@ -16,13 +19,17 @@ export function StoredSecret({
   label,
   hint,
   disabledReason,
+  copyDisabledReason,
+  onCopyRetry,
   onCopyLink,
   onRotate,
   onClear,
 }: StoredSecretProps) {
   const [rotateOpen, setRotateOpen] = React.useState(false);
   const [clearOpen, setClearOpen] = React.useState(false);
+  const reasonId = React.useId();
   const disabled = Boolean(disabledReason);
+  const reason = disabledReason || copyDisabledReason;
 
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
@@ -43,53 +50,101 @@ export function StoredSecret({
         </div>
         <StoredSecretActions
           disabled={disabled}
-          disabledReason={disabledReason}
+          copyDisabled={Boolean(reason)}
+          reasonText={reason}
+          reasonId={reasonId}
           onCopyLink={onCopyLink}
           onRotate={() => setRotateOpen(true)}
           onClear={onClear ? () => setClearOpen(true) : undefined}
         />
       </div>
-      {disabledReason ? <p className="text-meta text-warn">{disabledReason}</p> : null}
+      {reason ? (
+        <p id={reasonId} className="text-meta text-warn">
+          {reason}
+          {copyDisabledReason && onCopyRetry ? (
+            <button
+              type="button"
+              className="ml-1 underline underline-offset-2 hover:text-text"
+              onClick={onCopyRetry}
+            >
+              重试
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {hint ? <p className="text-meta text-muted">{hint}</p> : null}
+      <StoredSecretDialogs
+        rotateOpen={rotateOpen}
+        clearOpen={clearOpen}
+        onRotateOpenChange={setRotateOpen}
+        onClearOpenChange={setClearOpen}
+        onRotate={onRotate}
+        onClear={onClear}
+      />
+    </div>
+  );
+}
+
+function StoredSecretDialogs({
+  rotateOpen,
+  clearOpen,
+  onRotateOpenChange,
+  onClearOpenChange,
+  onRotate,
+  onClear,
+}: {
+  rotateOpen: boolean;
+  clearOpen: boolean;
+  onRotateOpenChange: (open: boolean) => void;
+  onClearOpenChange: (open: boolean) => void;
+  onRotate?: () => void;
+  onClear?: () => void;
+}) {
+  return (
+    <>
       <ConfirmDialog
         open={rotateOpen}
-        onOpenChange={setRotateOpen}
+        onOpenChange={onRotateOpenChange}
         title="轮换访问密钥？"
-        description="旧密钥会立即失效，已分发的链接和客户端需要更新为新值。"
+        description="旧密钥立即失效；已分发链接和客户端需要更新。新密钥只显示一次。"
         tone="danger"
         confirmLabel="轮换密钥"
         onConfirm={() => {
-          setRotateOpen(false);
+          onRotateOpenChange(false);
           onRotate?.();
         }}
       />
       {onClear ? (
         <ConfirmDialog
           open={clearOpen}
-          onOpenChange={setClearOpen}
+          onOpenChange={onClearOpenChange}
           title="清除访问密钥？"
           description="清除后公开链接将不再受密钥保护，启用开关会自动关闭；保存后生效。"
           tone="danger"
           confirmLabel="清除密钥"
           onConfirm={() => {
-            setClearOpen(false);
+            onClearOpenChange(false);
             onClear();
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
 function StoredSecretActions({
   disabled,
-  disabledReason,
+  copyDisabled,
+  reasonText,
+  reasonId,
   onCopyLink,
   onRotate,
   onClear,
 }: {
   disabled: boolean;
-  disabledReason?: string;
+  copyDisabled: boolean;
+  reasonText?: string;
+  reasonId: string;
   onCopyLink?: () => void;
   onRotate: () => void;
   onClear?: () => void;
@@ -101,19 +156,20 @@ function StoredSecretActions({
           variant="secondary"
           size="sm"
           onClick={onCopyLink}
-          disabled={disabled}
-          title={disabledReason}
+          disabled={copyDisabled}
+          title={reasonText}
+          aria-describedby={reasonText ? reasonId : undefined}
         >
           <Copy aria-hidden className="size-3.5" />
           复制受保护链接
         </Button>
       ) : null}
       <Button
-        variant="secondary"
+        variant="danger-outline"
         size="sm"
         onClick={onRotate}
         disabled={disabled}
-        title={disabledReason}
+        title={reasonText}
       >
         <RefreshCw aria-hidden className="size-3.5" />
         轮换
@@ -124,7 +180,7 @@ function StoredSecretActions({
           size="sm"
           onClick={onClear}
           disabled={disabled}
-          title={disabledReason}
+          title={reasonText}
         >
           <Trash2 aria-hidden className="size-3.5" />
           清除

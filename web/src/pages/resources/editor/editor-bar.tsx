@@ -57,7 +57,7 @@ export function EditorBar({
   return (
     <header
       data-testid="editor-bar"
-      className="sticky top-0 z-[var(--z-sticky)] -mx-3 mb-3 flex flex-wrap items-center gap-2 border-b border-border bg-bg/95 px-3 py-2 backdrop-blur-none lg:-mx-4 lg:px-4"
+      className="sticky top-[calc(var(--layout-appbar)+env(safe-area-inset-top))] z-[var(--z-sticky)] -mx-3 mb-3 flex flex-wrap items-center gap-2 border-b border-border bg-bg/95 px-3 py-2 backdrop-blur-none lg:top-[var(--layout-appbar)] lg:-mx-4 lg:px-4"
     >
       <Button asChild variant="ghost" size="sm" className="max-lg:h-10 max-lg:w-10 max-lg:px-0">
         <Link to="/" aria-label="返回资源列表" data-testid="action-back">

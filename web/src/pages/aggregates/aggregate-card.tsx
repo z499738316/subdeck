@@ -1,13 +1,16 @@
 import { Link } from 'react-router-dom';
 import { Blocks, Copy, KeyRound, Pencil, Radar, ScrollText, Sparkles, Trash2 } from 'lucide-react';
 import type { Aggregate } from '@/lib/api-types';
+import { api } from '@/lib/api';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { TypeBadge } from '@/components/common/type-badge';
 import { StatusLamp } from '@/components/common/status-lamp';
-import { CopyButton } from '@/components/common/copy-button';
+import { ProtectedCopyButton } from '@/components/common/copy-button';
+import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { formatRelative } from '@/lib/format';
-import { aggregateMeta, aggregateUrl, ruleTypeText } from './aggregate-model';
+import { aggregateMeta, aggregateUrl, ruleTypeText, withToken } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 
 export interface AggregateCardProps {
@@ -48,6 +51,19 @@ function CardHeading({ aggregate }: { aggregate: Aggregate }) {
   );
 }
 
+function useCardCopy(aggregate: Aggregate) {
+  const key = aggregateSecretKey(aggregate.id);
+  return useProtectedCopy({
+    objectKey: key,
+    getToken: () => secretVault.get(key),
+    refresh: async () => {
+      await api.aggregate(aggregate.id);
+    },
+    buildUrl: (token) => withToken(aggregateUrl(aggregate.publicPath), token),
+    hasToken: aggregateHasStoredToken(aggregate),
+  });
+}
+
 function CardActions({
   aggregate,
   onEdit,
@@ -57,10 +73,16 @@ function CardActions({
   onAiInfo,
   onDelete,
 }: Omit<AggregateCardProps, 'onToggle' | 'toggling'>) {
-  const publicUrl = aggregateUrl(aggregate.publicPath);
+  const copy = useCardCopy(aggregate);
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
-      <CopyButton value={publicUrl} label="复制链接" variant="secondary" size="sm" />
+      <ProtectedCopyButton
+        copy={copy}
+        protectedLabel="复制受保护链接"
+        publicLabel="复制链接"
+        variant="secondary"
+        size="sm"
+      />
       <Button variant="ghost" size="sm" onClick={() => onWizard(aggregate)}>
         <Blocks aria-hidden className="size-3.5" />
         接入

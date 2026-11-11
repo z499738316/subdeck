@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { SecretField } from '@/components/common/secret-field';
-import { CopyButton } from '@/components/common/copy-button';
 import { LoadingState } from '@/components/common/loading-state';
 import { Switch } from '@/components/ui/switch';
 import { generateSubscriptionAccessToken, type SubscriptionFormState } from './subscription-model';
@@ -250,6 +249,7 @@ function SubscriptionTokenFields({
           mode="stored"
           label="已保存的访问密钥"
           hasValue
+          hint="密钥不可回显；如需复制请轮换并保存。"
           onRotate={rotate}
           onClear={clear}
         />
@@ -261,16 +261,9 @@ function SubscriptionTokenFields({
             value={form.tokenValue}
             minLength={6}
             onChange={(value) => patch({ tokenKind: value ? 'set' : 'keep', tokenValue: value })}
-            hint="保存后只在一次性链接中展示，页面不会回显。"
+            hint="保存后只在一次性链接中展示，页面不会回显；请保存后在一次性面板复制。"
           />
           <div className="flex flex-wrap gap-2">
-            <CopyButton
-              value={form.tokenValue}
-              label="复制新密钥"
-              variant="secondary"
-              size="sm"
-              disabled={!form.tokenValue}
-            />
             <Button variant="ghost" size="sm" onClick={rotate}>
               <RefreshCw aria-hidden className="size-3.5" />
               重新生成

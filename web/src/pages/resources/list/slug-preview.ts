@@ -1,81 +1,26 @@
-const RESERVED = new Set([
-  'subdeck',
-  'api',
-  'deck',
-  'mcp',
-  'sub',
-  'rules',
-  'tvbox',
-  'booksource',
-  'profile',
-  'cc',
-  'raw',
-  'opml',
-  'assets',
-  'favicon.ico',
-]);
-
-const COMBINING = /[̀-ͯ]/g;
-const NON_SLUG = /[^a-z0-9]+/g;
-const EDGE_HYPHENS = /^-+|-+$/g;
-const TRAILING_HYPHENS = /-+$/;
-
-/** 与后端 slugifyName 同口径的基础片段（不含冲突后缀）。 */
-export function slugifyPreview(name: string): string {
-  const normalized = name
-    .normalize('NFKD')
-    .replace(COMBINING, '')
-    .toLowerCase()
-    .replace(NON_SLUG, '-');
-  return normalized.replace(EDGE_HYPHENS, '').slice(0, 48).replace(TRAILING_HYPHENS, '');
-}
-
-const PREFIXES: Record<string, string> = {
-  'rules:proxy': '/rules/proxy/',
-  'rules:replace': '/rules/replacerule/',
-  'rules:toc': '/rules/tocrule/',
-  tvbox_json: '/tvbox/',
-  legado_book_source: '/booksource/',
-  opml: '/opml/',
-  raw: '/raw/',
-};
-
-/** 后端 buildSlug 回退前缀（shared/slug.js resourceSlugPrefix）。 */
-const FALLBACK_PREFIXES: Record<string, string> = {
-  'rules:proxy': 'rules',
-  'rules:replace': 'rules-replace',
-  'rules:toc': 'rules-toc',
-  tvbox_json: 'tvbox',
-  legado_book_source: 'booksrc',
-  opml: 'opml',
-  raw: 'raw',
-};
-
-const EXTENSIONS: Record<string, string> = {
-  'rules:proxy': '.list',
-  'rules:replace': '.json',
-  'rules:toc': '.json',
-  tvbox_json: '.json',
-  legado_book_source: '.json',
-  opml: '.xml',
-  raw: '.txt',
-};
-
 /**
- * 只读公开地址预览：名称可生成 slug 时给出预计路径；否则提示后端回退。
- * 不提交 slug，最终地址以创建结果为准（冲突由后端追加 -2…-999）。
+ * 新建资源只展示公开地址的生成规则，不按名称预测具体链接。
+ * 实际 slug 由后端在创建时生成（前缀 + 8 位随机 base36），创建后固定。
  */
-export function publicPathPreview(kind: string, ruleType: string, name: string): string {
-  if (kind === 'ai_model') return 'AI 模型不生成公开文件，保存后在 AI 聚合中发布网关地址。';
-  const key = kind === 'rules' ? `rules:${ruleType || 'proxy'}` : kind;
-  const prefix = PREFIXES[key];
-  const ext = EXTENSIONS[key];
-  if (!prefix || !ext) return '';
-  const slug = slugifyPreview(name);
-  const reserved = RESERVED.has(slug);
-  if (!slug || reserved) {
-    const fallback = FALLBACK_PREFIXES[key] || 'resource';
-    return `名称无法直接生成地址，后端会使用「${fallback}-<编号>」；最终地址以创建结果为准。`;
+const PUBLIC_PATH_PATTERNS: Record<string, string> = {
+  'rules:proxy': '/rules/proxy/rules-7k2m9q1x',
+  'rules:replace': '/rules/replacerule/rules-replace-7k2m9q1x',
+  'rules:toc': '/rules/tocrule/rules-toc-7k2m9q1x',
+  tvbox_json: '/tvbox/tvbox-7k2m9q1x',
+  legado_book_source: '/booksource/booksrc-7k2m9q1x',
+  opml: '/opml/opml-7k2m9q1x',
+  raw: '/raw/raw-7k2m9q1x',
+};
+
+const FIXED_SUFFIX = '随机 8 位字符，创建后固定；名称修改不会改变地址。';
+
+export function publicPathHint(kind: string, ruleType: string): string {
+  if (kind === 'ai_model') {
+    return 'AI 模型不生成公开文件；保存后在 AI 聚合中使用网关地址。';
   }
-  return `预计公开地址：${prefix}${slug}${ext}（冲突时后端自动追加 -2…-999，最终以创建结果为准）`;
+  const key = kind === 'rules' ? `rules:${ruleType || 'proxy'}` : kind;
+  const pattern = PUBLIC_PATH_PATTERNS[key];
+  return pattern
+    ? `创建后自动生成（形如 ${pattern}）；${FIXED_SUFFIX}`
+    : `创建后自动生成公开地址；${FIXED_SUFFIX}`;
 }

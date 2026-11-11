@@ -1,4 +1,4 @@
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Monitor, Moon, Sparkles, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -9,18 +9,38 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useTheme, type ThemeMode } from '@/lib/theme';
+import { useTheme, type ResolvedTheme, type ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: 'auto', label: '跟随系统', icon: Monitor },
   { value: 'light', label: '浅色', icon: Sun },
   { value: 'dark', label: '深色', icon: Moon },
+  { value: 'neon', label: '霓虹', icon: Sparkles },
 ];
+
+const MODE_LABELS: Record<ThemeMode, string> = {
+  auto: '跟随系统',
+  light: '浅色',
+  dark: '深色',
+  neon: '霓虹',
+};
+
+const RESOLVED_LABELS: Record<ResolvedTheme, string> = {
+  light: '浅色',
+  dark: '深色',
+  neon: '霓虹',
+};
+
+const RESOLVED_ICONS: Record<ResolvedTheme, typeof Sun> = {
+  light: Sun,
+  dark: Moon,
+  neon: Sparkles,
+};
 
 export function ThemeMenu({ compact }: { compact?: boolean }) {
   const { mode, resolved, setMode } = useTheme();
-  const Current = resolved === 'light' ? Sun : Moon;
+  const Current = RESOLVED_ICONS[resolved];
 
   return (
     <DropdownMenu>
@@ -28,7 +48,7 @@ export function ThemeMenu({ compact }: { compact?: boolean }) {
         <Button
           variant="ghost"
           size={compact ? 'icon' : 'sm'}
-          aria-label={`切换主题，当前${resolved === 'light' ? '浅色' : '深色'}（${mode === 'auto' ? '跟随系统' : mode === 'light' ? '浅色' : '深色'}）`}
+          aria-label={`切换主题，当前${RESOLVED_LABELS[resolved]}（${MODE_LABELS[mode]}）`}
           title="切换主题"
         >
           <Current aria-hidden className="size-4" />
@@ -52,9 +72,7 @@ export function ThemeMenu({ compact }: { compact?: boolean }) {
           })}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <p className="px-2 py-1 text-meta text-dim">
-          当前显示：{resolved === 'light' ? '浅色' : '深色'}
-        </p>
+        <p className="px-2 py-1 text-meta text-dim">当前显示：{RESOLVED_LABELS[resolved]}</p>
       </DropdownMenuContent>
     </DropdownMenu>
   );

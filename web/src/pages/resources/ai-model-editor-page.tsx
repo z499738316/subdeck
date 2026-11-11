@@ -95,7 +95,7 @@ export default function AiModelEditorPage({ resource, reload }: ResourceEditorPa
       <EditorPageHeader editor={editor} reload={reload} />
       <FormProvider {...editor.form}>
         <div className="flex min-w-0 flex-col gap-4 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start">
-          <div className="min-w-0 lg:sticky lg:top-[68px]">
+          <div className="min-w-0 lg:sticky lg:top-[var(--layout-appbar)]">
             <SectionNav
               items={items}
               value={editor.section}

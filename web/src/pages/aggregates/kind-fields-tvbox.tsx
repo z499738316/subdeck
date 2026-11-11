@@ -99,7 +99,6 @@ export function TvboxFields({
     .map((resource) => ({
       id: resource.id,
       label: resource.name,
-      meta: resource.slug,
       disabledReason: resource.enabled ? undefined : '资源已停用，暂不参与聚合',
     }));
   return (
@@ -146,11 +145,11 @@ export function TvboxFields({
           options={options}
           selected={form.tvboxResourceIds}
           onChange={(next) => patch({ tvboxResourceIds: next.map(Number) })}
-          emptyText="还没有 TVBox 资源"
           testId="aggregate-tvbox-resources"
         />
+        <InlineNote>按资源内部 ID 关联；多仓库会在生成时合并。</InlineNote>
       </div>
-      <InlineNote>多仓地址会在服务端展开并合并；缓存异常只影响读取，不影响保存。</InlineNote>
+      <InlineNote>缓存异常只影响读取，不影响保存。</InlineNote>
     </div>
   );
 }
