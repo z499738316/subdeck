@@ -143,6 +143,15 @@ function pickFiles(pending, jsonItem) {
 export function recoverPendingRerandomReport({ dbPath, workspaceRoot }) {
   const pending = findPendingRerandomReports(workspaceRoot);
   if (!pending.json.length && !pending.markdown.length) {
+    if (pending.reserved.length) {
+      // N7/N9：只有空占位（进程在事务前/写临时报告前中断）时没有可校验的映射，
+      // 不做任何删除；明确告知人工确认后清理，避免误删他人报告。
+      const error = new Error(
+        `只发现空占位报告文件（没有可恢复的临时报告）：${pending.reserved.join('、')}；请人工确认后清理`,
+      );
+      error.code = 'RECOVER_PLACEHOLDER_ONLY';
+      throw error;
+    }
     throw new Error('未找到待恢复的 R3 报告临时文件（无需恢复）');
   }
   if (pending.json.length > 1) {

@@ -23,6 +23,7 @@ import { checkpointWal, walDigest } from '../scripts/lib/migration-util.js';
 import { emitRerandomSummary } from '../scripts/lib/rerandom-cli.js';
 import { renderRerandomMarkdown } from '../scripts/lib/rerandom-report.js';
 import { enrichEntries } from '../scripts/lib/slug-report.js';
+import { finalizeReportFiles } from '../scripts/lib/slug-report-files.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(root, 'scripts', 'migrate-slug-rerandom.js');
@@ -777,4 +778,121 @@ test('旧入口 --recover 在 R3 marker 后拒绝', () => {
   assert.notEqual(recovered.status, 0);
   assert.match(recovered.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
   assert.match(recovered.stderr, /migrate-slug-rerandom/);
+});
+
+test('N8：坏 --plan-sha256 在报告目录 chmod 前中止，目录权限不变', () => {
+  const { dir, dbPath } = fixture();
+  const { output } = makePlan(dbPath);
+  fs.chmodSync(dir, 0o755);
+  const beforeSha = fileSha256(dbPath);
+  const reportsBefore = reports(dir).length;
+  const result = run(copyApplyArgs(dbPath, output.report_path, '0'.repeat(64)));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /PLAN_SHA256_MISMATCH/);
+  assert.equal(modeOf(dir), '755', '坏 sha 不得在计划校验前 chmod 报告目录');
+  assert.equal(fileSha256(dbPath), beforeSha);
+  assert.deepEqual(backupDirs(dir), []);
+  assert.equal(reports(dir).length, reportsBefore);
+});
+
+test('N10：apply/recover 拒绝 SUBDECK_REALTEST_DIR 任意深度母本且零写入', () => {
+  const { dbPath } = fixture();
+  const realRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-realtest-deep-'));
+  const deepDir = path.join(realRoot, 'a', 'b');
+  fs.mkdirSync(deepDir, { recursive: true, mode: 0o700 });
+  const deepDb = path.join(deepDir, 'subdeck.db');
+  fs.copyFileSync(dbPath, deepDb);
+  fs.chmodSync(deepDir, 0o755);
+  const beforeSha = fileSha256(deepDb);
+  const env = { SUBDECK_REALTEST_DIR: realRoot };
+  try {
+    for (const [label, args] of [
+      ['apply', ['--apply', '--db', deepDb, '--db-kind', 'copy', '--json']],
+      ['recover', ['--recover', '--db', deepDb, '--db-kind', 'copy', '--json']],
+    ]) {
+      const result = run(args, { env });
+      assert.notEqual(result.status, 0, label);
+      assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/, label);
+      assert.match(result.stderr, new RegExp(`--${label}`), label);
+      assert.equal(fileSha256(deepDb), beforeSha, `${label} 改写了母本 DB`);
+      assert.equal(modeOf(deepDir), '755', `${label} 修改了母本目录权限`);
+      assert.deepEqual(fs.readdirSync(deepDir).sort(), ['subdeck.db'], `${label} 写入了文件`);
+    }
+  } finally {
+    fs.rmSync(realRoot, { recursive: true, force: true });
+  }
+});
+
+test(
+  'N11：生产 apply 要求 --plan 属主为当前用户，副本模式仅告警',
+  { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 },
+  () => {
+    const { dir, dbPath } = fixture();
+    const { output } = makePlan(dbPath);
+    const planPath = output.report_path;
+    const sha = sha256File(planPath);
+    fs.chownSync(planPath, 65534, 65534);
+    try {
+      const beforeSha = fileSha256(dbPath);
+      const prod = run(prodApplyArgs(dbPath, planPath, ['--plan-sha256', sha, '--json']), {
+        env: PROD_ENV,
+      });
+      assert.notEqual(prod.status, 0);
+      assert.match(prod.stderr, /PLAN_FILE_OWNER/);
+      assert.equal(fileSha256(dbPath), beforeSha);
+      assert.deepEqual(backupDirs(dir), []);
+
+      const copy = run(copyApplyArgs(dbPath, planPath, sha));
+      assert.equal(copy.status, 0, copy.stderr);
+      assert.match(copy.stderr, /PLAN_FILE_OWNER/);
+    } finally {
+      fs.chownSync(planPath, process.getuid(), process.getgid());
+    }
+  },
+);
+
+test('N12：旧入口损坏临时报告恢复时 stderr 不回显 slug', () => {
+  const { dir, dbPath } = fixture();
+  const sentinel = LEGACY.resRulesProxy;
+  const finalName = 'slug-migration-20260101000000000.json';
+  const tempName = path.join(dir, `.${finalName}.tmp-${process.pid}-deadbeef`);
+  fs.writeFileSync(
+    tempName,
+    `{"schema":"subdeck.slug-migration","entries":[{"old_slug":"${sentinel}"`,
+    { mode: 0o600 },
+  );
+  fs.chmodSync(tempName, 0o600);
+  const result = run(['--recover', '--db', dbPath, '--db-kind', 'copy'], { script: OLD_SCRIPT });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /JSON 语法错误/);
+  assert.equal(result.stderr.includes(sentinel), false, 'stderr 回显了真实 slug');
+  assert.equal(fs.existsSync(tempName), true, '恢复失败不得删除临时报告');
+});
+
+test('N12：finalizeReportFiles 的 JSON 解析错误同样脱敏', () => {
+  const { dir } = fixture();
+  const sentinel = LEGACY.memberOne;
+  const jsonPath = path.join(dir, 'slug-migration-n12.json');
+  const tempJson = path.join(dir, `.slug-migration-n12.json.tmp-${process.pid}-x`);
+  fs.writeFileSync(tempJson, `{"entries":[{"new_slug":"${sentinel}"`, { mode: 0o600 });
+  fs.chmodSync(tempJson, 0o600);
+  let caught = null;
+  try {
+    finalizeReportFiles(
+      {
+        jsonPath,
+        markdownPath: jsonPath.replace(/\.json$/, '.md'),
+        tempJson,
+        tempMarkdown: path.join(dir, '.slug-migration-n12.md.tmp-x'),
+      },
+      'sha',
+    );
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught, '损坏临时报告必须抛错');
+  assert.equal(caught.code, 'JSON_PARSE_FAILED');
+  assert.match(caught.message, /JSON 语法错误/);
+  assert.equal(caught.message.includes(sentinel), false, '错误信息回显了真实 slug');
+  assert.equal(caught.message.includes(tempJson), true);
 });

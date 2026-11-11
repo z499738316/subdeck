@@ -313,13 +313,13 @@ export function mountSettings(root, ctx) { /* 绑定，返回 { destroy } */ }
 
 ```bash
 node scripts/migrate-slug-rerandom.js            # 默认 --dry-run：只读，不写 DB/文件/备份/标记
-node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单（输出 plan_sha256）
+node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单（stdout/JSON 输出 plan_sha256）
 node scripts/migrate-slug-rerandom.js --apply --plan data/slug-rerandom-<timestamp>.json --plan-sha256 <64hex>
 node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告未落盘”的报告
 ```
 
 - 新值统一为 `<前缀>-<8位小写 base36>`，由 `src/shared/slug.js` 的 `allocateSlug` 生成；同一命名空间内新值集合与旧值集合不得相交，旧链接全部 404、无 301/302 兼容。
-- 冻结计划：`--report` JSON 可作为 `--apply --plan`；备份前逐条校验 schema/mode/`table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源一致，并校验 new 合法/唯一/非保留/新旧不相交。任何不一致非零中止，不备份、不写 DB、不生成报告；事务内使用冻结的旧→新值，不重新随机。生产 apply 必须提供 `--plan-sha256`（`PLAN_SHA256_REQUIRED` / `PLAN_SHA256_MISMATCH`，备份前中止）；`--plan` 必须是非符号链接普通文件、≤32 MiB，生产权限不宽于 0600（`PLAN_FILE_TOO_LARGE` / `PLAN_FILE_MODE`）。
+- 冻结计划：`--report` JSON 可作为 `--apply --plan`；备份前逐条校验 schema/mode/`table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源一致，并校验 new 合法/唯一/非保留/新旧不相交。任何不一致非零中止，不备份、不写 DB、不生成报告；事务内使用冻结的旧→新值，不重新随机。生产 apply 必须提供 `--plan-sha256`（`PLAN_SHA256_REQUIRED` / `PLAN_SHA256_MISMATCH`，备份前中止）；`--plan` 必须是非符号链接普通文件、≤32 MiB，生产权限不宽于 0600 且属主为当前执行用户（`PLAN_FILE_TOO_LARGE` / `PLAN_FILE_MODE` / `PLAN_FILE_OWNER`；副本模式权限与属主仅告警）。
 - 生产目标（默认 DATA_DIR、`--db-kind prod`、显式 `--db`）的 apply 必须 `--plan` 与 `--plan-sha256`；显式 `--db` 默认按生产处理，副本演练必须加 `--db-kind copy`，可不带 plan，但报告/stdout 标注“非预审计划”并输出 `PLAN_NOT_REVIEWED`。生产 apply/recover 仍需 `--confirm-production` + `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1`；realpath/dev/ino 命中默认库按生产处理，命中 `/var/lib/subdeck-realtest` 母本拒绝。`--report` 同样拒绝 `/var/lib/subdeck-realtest` 与 `SUBDECK_REALTEST_DIR` 母本目录（realpath/dev/ino，`REALTEST_TARGET_FORBIDDEN`），且检查先于任何 chmod/报告写入。
 - `secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许并在 manifest/报告/输出中给 `SECRET_KEY_MISSING` 警告。备份目录用非递归 `mkdir` 独占分配（同毫秒并发自动使用 `-2`、`-3`…），失败进程只清理自己创建的目录；备份失败清理部分目录。
 - 生产 apply 默认 `--require-quiet`：无活动写连接、无非空 `-wal/-shm`；快照/备份/事务前比较主库与 WAL 哈希，变化即中止。提交关闭后 `PRAGMA wal_checkpoint(TRUNCATE)` 再算 `sha256_after`；失败保留 0600 临时报告并提示 `--recover`。生产顺序：停服务 → 备份并 checkpoint → `--report` → 再 checkpoint 并确认无侧车 → `--apply --plan --plan-sha256`；`--report` 后残留侧车输出 `REPORT_SIDECAR_PRESENT` 提示。生产目标不自动 chmod 数据目录，只输出 `REPORT_DIR_MODE` 警告。
@@ -334,7 +334,7 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 3. 只读快照生成迁移计划：五张表的 slug、`settings.family_status_page_slug`，资源与聚合共享命名空间，MCP server / 聚合 / 成员（聚合内）与家庭状态页各自独立；要求停写窗口，比较主库与 WAL 内容哈希，读取期间变化即中止。
 4. 单事务写入：重新读取 marker 并断言；使用冻结计划更新 slug；按 `mcp_tokens` 绑定的聚合端点重写 `tool_scope` 中 `<旧成员slug>__<工具名>` 的成员前缀（条目数量 / 顺序与 Token 凭据均不变，不是 Token 轮换，未匹配条目保留并告警）；同事务失效 `aggregate_tvbox_cache` 与遗留 `aggregates.cached_content/cached_at`（只更新、不删行）；写入 `settings.slug_rerandom_marker`。
 5. 提交前校验：格式 / 唯一 / 非保留字 / `new != old` / 新旧集合不相交 / 跨表不重复；schema hash 不变；settings 行数按“家庭 slug 插入数 + marker”校验，其余表行数不变；`integrity_check`、`foreign_key_check` 通过。任一步失败回滚，备份保留。
-6. 提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，再计算最终哈希并输出 `data/slug-rerandom-<timestamp>.json` 与同名 `.md`（0600，schema `subdeck.slug-rerandom` v1）：逐条 `table, id, kind, old_slug, new_slug, old_path, new_path, client_action`，顶层 `plan_sha256` 为最终文件原始字节 sha256（生产 apply 的审阅锚点），另含 MCP 工具前缀变化、toolScope 重写与 warnings；不含名称、Token、密钥或配置原文。checkpoint 失败保留 0600 临时报告，修复后 `--recover` 先 checkpoint 再算哈希；临时报告权限宽于 0600 或属主不是当前进程用户时以 `RECOVER_REPORT_UNTRUSTED` 拒绝。
+6. 提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，再计算最终哈希并输出 `data/slug-rerandom-<timestamp>.json` 与同名 `.md`（0600，schema `subdeck.slug-rerandom` v1）：逐条 `table, id, kind, old_slug, new_slug, old_path, new_path, client_action`，另含 MCP 工具前缀变化、toolScope 重写与 warnings；不含名称、Token、密钥或配置原文。`plan_sha256` 是 `--report` 的 stdout/JSON 输出字段（不在报告 JSON 内），取最终 JSON 文件原始字节的 sha256，可用 `sha256sum <report.json>` 复算，作为生产 apply 的审阅锚点。同一时刻只允许一个迁移/报告进程，**禁止并发执行 `--report` 或 `--apply`**。checkpoint 失败保留 0600 临时报告，修复后 `--recover` 先 checkpoint 再算哈希；临时报告权限宽于 0600 或属主不是当前进程用户时以 `RECOVER_REPORT_UNTRUSTED` 拒绝。
 7. 客户端按清单逐条替换地址；MCP 客户端重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`；Token/端点不匹配返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
 
 ### 8.3 回滚

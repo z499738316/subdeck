@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chmodPrivateFile, randomId, uniquePath, writePrivateTemp } from './migration-util.js';
+import {
+  chmodPrivateFile,
+  jsonParseError,
+  randomId,
+  uniquePath,
+  writePrivateTemp,
+} from './migration-util.js';
 import { renderMarkdown } from './slug-report.js';
 
 /*
@@ -57,7 +63,13 @@ export function finalizeMarkdownFile({ markdownPath, tempMarkdown, report }) {
 }
 
 export function finalizeReportFiles(files, shaAfter) {
-  const parsed = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
+  } catch (err) {
+    // N12：原始 JSON.parse 错误会带输入片段（可能含真实 slug），必须脱敏。
+    throw jsonParseError(files.tempJson, err, { prefix: '迁移临时报告无法解析：' });
+  }
   parsed.database.sha256_after = shaAfter;
   writePrivateTemp(files.tempJson, `${JSON.stringify(parsed, null, 2)}\n`);
   fs.renameSync(files.tempJson, files.jsonPath);

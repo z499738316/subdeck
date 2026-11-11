@@ -30,8 +30,10 @@ import {
 import { buildRerandomReport } from './rerandom-report.js';
 import {
   finalizeRerandomReportFiles,
+  removeFinalRerandomReportFiles,
   removeRerandomReportTemps,
-  reportPaths,
+  reserveReportFiles,
+  retainedReportArtifacts,
   warnPendingRerandomReports,
   writeRerandomReportTemps,
 } from './rerandom-report-files.js';
@@ -104,7 +106,8 @@ function writeMarkerAndReport({
   state,
 }) {
   throwInjected(options.injectFailure, 'before-marker-write');
-  const files = reportPaths(workspaceRoot, runStamp);
+  const files = reserveReportFiles(workspaceRoot, runStamp);
+  state.report = files;
   const marker = prepareMarker({
     runStamp,
     gitHead,
@@ -217,31 +220,67 @@ function runTransaction(args) {
     return applyInTransaction({ ...args, rw });
   } catch (err) {
     if (rw) rollbackQuietly(rw);
-    if (!args.state.committed) removeRerandomReportTemps(args.state.report);
+    if (!args.state.committed) {
+      removeRerandomReportTemps(args.state.report);
+      removeFinalRerandomReportFiles(args.state.report);
+    }
     throw err;
   } finally {
     if (rw) rw.close();
   }
 }
 
+const FINALIZE_PHASE_LABELS = {
+  'post-commit': '提交后目标复核前',
+  'target-check': '目标 inode 复核',
+  checkpoint: 'WAL checkpoint ',
+  hash: '提交后哈希计算',
+};
+
+function finalizeFailure(phase, err, files) {
+  const label = err.phase ? '' : `${FINALIZE_PHASE_LABELS[phase] || phase}失败：`;
+  const detail = err.phase ? err.message : `${err.message}。${retainedReportArtifacts(files)}`;
+  const error = new Error(
+    `提交已完成但 ${label}${detail}；请勿删除，修复后运行 --recover --db <path>（recover 会先 checkpoint 再计算最终哈希）。`,
+    { cause: err },
+  );
+  error.code = err.code || 'REPORT_FINALIZE_FAILED';
+  error.phase = err.phase || phase;
+  return error;
+}
+
 function finalizeApply({ state, dbPath, injectFailure, target }) {
   try {
     throwInjected(injectFailure, 'after-commit');
-    assertApplyTargetAllowed(dbPath, { expected: target });
-    checkpointWal(dbPath, { label: 'apply 提交' });
-    const shaAfter = sha256File(dbPath);
-    const files = finalizeRerandomReportFiles(state.report, shaAfter);
-    return { shaAfter, ...files, marker: state.marker };
   } catch (err) {
-    const temp = state.report?.tempJson || '（未找到）';
-    const phase =
-      err.code === 'WAL_CHECKPOINT_BUSY' || err.code === 'WAL_CHECKPOINT_INCOMPLETE'
-        ? 'WAL checkpoint 失败'
-        : 'R3 报告落盘失败';
-    throw new Error(
-      `提交已完成但 ${phase}：${err.message}。0600 临时报告保留在：${temp}；请勿删除，修复后运行 --recover --db <path>（recover 会先 checkpoint 再计算最终哈希）。`,
-      { cause: err },
-    );
+    throw finalizeFailure('post-commit', err, state.report);
+  }
+  try {
+    assertApplyTargetAllowed(dbPath, { expected: target });
+  } catch (err) {
+    throw finalizeFailure('target-check', err, state.report);
+  }
+  try {
+    checkpointWal(dbPath, { label: 'apply 提交' });
+  } catch (err) {
+    throw finalizeFailure('checkpoint', err, state.report);
+  }
+  let shaAfter;
+  try {
+    shaAfter = sha256File(dbPath);
+  } catch (err) {
+    throw finalizeFailure('hash', err, state.report);
+  }
+  try {
+    return {
+      shaAfter,
+      ...finalizeRerandomReportFiles(state.report, shaAfter, {
+        afterJsonFinalize: () => throwInjected(injectFailure, 'after-json-finalize'),
+      }),
+      marker: state.marker,
+    };
+  } catch (err) {
+    throw finalizeFailure('markdown-finalize', err, state.report);
   }
 }
 

@@ -15,6 +15,7 @@ import {
 } from './lib/migration-util.js';
 import {
   assertProductionApplyConfirmed,
+  assertRealtestTargetAllowed,
   assertReportTargetAllowed,
   databaseKind,
   productionTargetInfo,
@@ -28,11 +29,10 @@ import { recoverPendingRerandomReport } from './lib/rerandom-recover.js';
 import { buildRerandomReport, summarizeReport } from './lib/rerandom-report.js';
 import { loadFrozenPlan, validateFrozenPlanAgainstSource } from './lib/rerandom-plan-file.js';
 import {
+  cleanupFailedReportFiles,
   ensurePrivateReportDir,
   finalizeRerandomReportFiles,
-  removeFinalRerandomReportFiles,
-  removeRerandomReportTemps,
-  reportPaths,
+  reserveReportFiles,
   sidecarWarnings,
   warnPendingRerandomReports,
   writeRerandomReportTemps,
@@ -92,8 +92,8 @@ function emitDryRun({ options, dbPath, kind, shaBefore, snapshot, blocked }) {
   });
 }
 
-function throwReportInjected(options) {
-  if (options.injectFailure === 'report-finalize') throw new Error('注入失败：report-finalize');
+function throwReportInjected(options, point) {
+  if (options.injectFailure === point) throw new Error(`注入失败：${point}`);
 }
 
 function emitReport({
@@ -128,13 +128,15 @@ function emitReport({
       note: '待人工审阅后作为 --plan 使用',
     },
   });
-  const files = reportPaths(workspaceRoot, runStamp);
+  let files = null;
   try {
+    files = reserveReportFiles(workspaceRoot, runStamp);
     writeRerandomReportTemps(files, report);
-    throwReportInjected(options);
+    throwReportInjected(options, 'report-finalize');
     const shaAfter = sha256File(dbPath);
-    const finalized = finalizeRerandomReportFiles(files, shaAfter);
-    const planSha256 = sha256File(files.jsonPath);
+    const finalized = finalizeRerandomReportFiles(files, shaAfter, {
+      afterJsonFinalize: () => throwReportInjected(options, 'after-json-finalize'),
+    });
     emitRerandomSummary({
       mode: 'report',
       dbPath,
@@ -142,12 +144,11 @@ function emitReport({
       database: database(shaAfter),
       summary: report.summary,
       marker: snapshot.marker,
-      extra: { ...finalized, plan_sha256: planSha256, warnings },
+      extra: { ...finalized, warnings },
       applyAllowed: true,
     });
   } catch (err) {
-    removeRerandomReportTemps(files);
-    removeFinalRerandomReportFiles(files);
+    cleanupFailedReportFiles(files);
     throw err;
   }
 }
@@ -274,12 +275,13 @@ function runApply({
     emitNoop({ options, dbPath, kind, shaBefore, snapshot, marker });
     return;
   }
-  const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
+  // N8：冻结计划与 --plan-sha256 校验必须先于报告目录 chmod，坏 sha 不得产生副作用。
   const { frozenPlan, warnings: planWarnings } = prepareFrozenPlan({
     options,
     snapshot,
     production: targetInfo.production,
   });
+  const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
   const result = applyRerandom({
     dbPath,
     options,
@@ -304,18 +306,31 @@ function guardTargets({ options, dbPath, workspaceRoot, targetInfo }) {
   if (options.recover) {
     assertProductionApplyConfirmed(options, dbPath);
     assertApplyTargetAllowed(dbPath);
+    // N10：recover 与 report 共用母本 withinRoot 检查（含任意深度子目录），先于目录 chmod。
+    assertRealtestTargetAllowed(dbPath, { action: 'recover' });
     const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
     return { chmodAllowed, recoverWarnings: dirWarnings };
   }
   if (options.mode === 'apply') {
     assertProductionApplyConfirmed(options, dbPath);
     assertApplyTargetAllowed(dbPath);
+    assertRealtestTargetAllowed(dbPath, { action: 'apply' });
   }
   if (options.mode === 'report') {
     // 报告含真实 slug，母本目录必须在任何 chmod/写报告之前拒绝。
     assertReportTargetAllowed(dbPath);
   }
   return { chmodAllowed };
+}
+
+/**
+ * 测试专用固定时间戳：只允许在 SUBDECK_MIGRATION_TEST=1 下覆盖，
+ * 让并发用例确定性地制造“同毫秒报告文件名”场景。
+ */
+function migrationRunStamp() {
+  const override = process.env.SUBDECK_MIGRATION_RUN_STAMP;
+  if (process.env.SUBDECK_MIGRATION_TEST === '1' && override) return override;
+  return fileTimestamp();
 }
 
 function main() {
@@ -347,7 +362,7 @@ function main() {
   if (marker.present && !options.force && ['apply', 'report'].includes(options.mode)) {
     assertRerandomAllowed(marker);
   }
-  const runStamp = fileTimestamp();
+  const runStamp = migrationRunStamp();
   const gitHead = getGitHead();
   const shaBefore = sha256File(dbPath);
   const baseline = { main: shaBefore, wal: walDigest(dbPath) };

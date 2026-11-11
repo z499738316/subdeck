@@ -186,6 +186,29 @@ function internalEntry(expected, actual) {
   };
 }
 
+/** 副本模式的宽权限/属主只告警；生产模式在读取前已经硬拒绝。 */
+function planWarnings(stat, production, ownerMismatch) {
+  const warnings = [];
+  if (production) return warnings;
+  if ((stat.mode & 0o077) !== 0) {
+    warnings.push({
+      code: 'PLAN_FILE_MODE',
+      table: 'plan',
+      id: null,
+      message: `计划文件权限 ${(stat.mode & 0o777).toString(8)} 宽于 0600，请先收紧`,
+    });
+  }
+  if (ownerMismatch) {
+    warnings.push({
+      code: 'PLAN_FILE_OWNER',
+      table: 'plan',
+      id: null,
+      message: `计划文件属主 uid=${stat.uid} 不是当前用户（uid=${process.getuid()}），副本演练继续但请确认来源可信`,
+    });
+  }
+  return warnings;
+}
+
 /** 读取报告文件作为计划；校验普通文件、大小、生产权限与原始字节 sha256。 */
 export function loadFrozenPlan(filePath, { production = false } = {}) {
   const stat = fs.lstatSync(filePath);
@@ -197,6 +220,14 @@ export function loadFrozenPlan(filePath, { production = false } = {}) {
     throw planError(
       'PLAN_FILE_MODE',
       `生产 apply 要求 --plan 权限不宽于 0600，当前为 ${(stat.mode & 0o777).toString(8).padStart(3, '0')}`,
+    );
+  }
+  // N11：生产 apply 必须由计划文件的属主执行，避免他人预置“合法但未审阅”的计划。
+  const ownerMismatch = typeof process.getuid === 'function' && stat.uid !== process.getuid();
+  if (production && ownerMismatch) {
+    throw planError(
+      'PLAN_FILE_OWNER',
+      `生产 apply 要求 --plan 属主为当前执行用户（uid=${process.getuid()}），实际 uid=${stat.uid}`,
     );
   }
   const buffer = fs.readFileSync(filePath);
@@ -221,17 +252,7 @@ export function loadFrozenPlan(filePath, { production = false } = {}) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail('entries 含非法条目');
     if (entry.action !== 'update') fail('冻结计划只允许 action=update');
   }
-  const warnings =
-    production || (stat.mode & 0o077) === 0
-      ? []
-      : [
-          {
-            code: 'PLAN_FILE_MODE',
-            table: 'plan',
-            id: null,
-            message: `计划文件权限 ${(stat.mode & 0o777).toString(8)} 宽于 0600，请先收紧`,
-          },
-        ];
+  const warnings = planWarnings(stat, production, ownerMismatch);
   return { report: parsed, warnings, sha256 };
 }
 

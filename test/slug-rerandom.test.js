@@ -612,10 +612,13 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
     env: { SUBDECK_MIGRATION_TEST: '1' },
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /提交已完成但 R3 报告落盘失败/);
+  assert.match(result.stderr, /提交已完成但 提交后目标复核前失败/);
   assert.match(result.stderr, /--recover/);
   assert.ok(readRerandomState(dbPath).settings.some((row) => row.key === 'slug_rerandom_marker'));
-  assert.deepEqual(reportFiles(dir), []);
+  // N7：事务内已用 wx 独占占位最终 JSON/Markdown（空文件），失败后保留等 recover。
+  const placeholders = reportFiles(dir);
+  assert.equal(placeholders.length, 1);
+  assert.equal(fs.statSync(placeholders[0]).size, 0);
   const temps = tempReportFiles(dir);
   assert.equal(temps.length, 2);
   for (const filePath of temps) assert.equal(modeOf(filePath), '600');
@@ -631,6 +634,7 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
   const files = reportFiles(dir);
   assert.equal(files.length, 1);
   assert.equal(modeOf(files[0]), '600');
+  assert.ok(fs.statSync(files[0]).size > 0, 'recover 必须把空占位补成完整报告');
   const report = readReport(files[0]);
   assert.equal(report.database.sha256_after, shaAfterCommit);
   assert.equal(report.entries.length, 25);
@@ -642,6 +646,35 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
   const applyAgain = run(applyArgs(dbPath));
   assert.notEqual(applyAgain.status, 0);
   assert.match(applyAgain.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
+});
+
+test('N9：JSON 已落盘、Markdown 失败时保留最终 JSON，recover 补齐 Markdown', () => {
+  const { dir, dbPath } = fixture();
+  const result = run(applyArgs(dbPath, ['--inject-failure=after-json-finalize']), {
+    env: { SUBDECK_MIGRATION_TEST: '1' },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Markdown 报告落盘失败/);
+  assert.match(result.stderr, /当前保留：最终 JSON=/);
+  assert.equal(/临时 JSON=/.test(result.stderr), false, '错误信息不得指向已改名的临时 JSON');
+  const finals = reportFiles(dir);
+  assert.equal(finals.length, 1);
+  assert.ok(fs.statSync(finals[0]).size > 0, '最终 JSON 必须已落盘');
+  const finalJsonSha = fileSha256(finals[0]);
+  const report = readReport(finals[0]);
+  assert.equal(report.mode, 'apply');
+  const tempMarkdown = tempReportFiles(dir).find((filePath) =>
+    path.basename(filePath).includes('.md.tmp-'),
+  );
+  assert.ok(tempMarkdown, 'Markdown 临时报告必须保留');
+
+  const recovered = run(['--recover', '--db', dbPath, '--db-kind', 'copy', '--json']);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(fileSha256(finals[0]), finalJsonSha, 'recover 不得改写已落盘的最终 JSON');
+  assert.deepEqual(tempReportFiles(dir), []);
+  const markdownPath = finals[0].replace(/\.json$/, '.md');
+  assert.ok(fs.statSync(markdownPath).size > 0, 'recover 必须补齐 Markdown');
+  assert.equal(modeOf(markdownPath), '600');
 });
 
 test('recover 拒绝权限/属主不可信的临时报告，修复后才继续', () => {

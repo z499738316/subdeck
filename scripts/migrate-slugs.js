@@ -9,6 +9,7 @@ import {
   assertStableRead,
   fileTimestamp,
   getGitHead,
+  jsonParseErrorInfo,
   resolveDbPath,
   schemaHash,
   sha256File,
@@ -388,7 +389,10 @@ function performApply({
 }
 
 main().catch((err) => {
-  console.error(`[${COMMAND}] 失败：${err.message}`);
+  // 原始 JSON.parse 错误会带输入片段（可能含真实 slug），一律脱敏为固定文案。
+  const message = err instanceof SyntaxError ? jsonParseErrorInfo(err) : err.message;
+  const code = err.code && !String(message).includes(err.code) ? `（${err.code}）` : '';
+  console.error(`[${COMMAND}] 失败${code}：${message}`);
   if (process.env.SUBDECK_MIGRATION_DEBUG === '1') console.error(err.stack);
   process.exitCode = 1;
 });

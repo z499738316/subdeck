@@ -107,8 +107,10 @@ function withinRoot(candidate, root) {
   return normalized === base || normalized.startsWith(`${base}/`);
 }
 
-function realtestForbiddenError() {
-  const error = new Error('--report 拒绝在真库母本目录写报告；请先复制到临时副本再生成清单');
+function realtestForbiddenError(action) {
+  const error = new Error(
+    `--${action} 拒绝写入真库母本目录（含任意深度子目录）；请先复制到临时副本再执行`,
+  );
   error.code = 'REALTEST_TARGET_FORBIDDEN';
   return error;
 }
@@ -178,30 +180,40 @@ export function productionTargetInfo(options, dbPath) {
 }
 
 /**
+ * REALTEST_ROOT / SUBDECK_REALTEST_DIR 任意深度保护（apply/recover/report 共用）。
+ *
+ * 词法检查保证路径不存在时也能拦截；realpath 与目录 dev/ino 防止符号链接绕过。
+ */
+export function assertRealtestTargetAllowed(dbPath, { action = 'apply' } = {}) {
+  const resolved = path.resolve(dbPath);
+  const dir = path.dirname(resolved);
+  for (const root of realtestRoots()) {
+    const normalizedRoot = path.resolve(root);
+    if (withinRoot(resolved, normalizedRoot) || withinRoot(dir, normalizedRoot)) {
+      throw realtestForbiddenError(action);
+    }
+    const rootReal = realpathSafe(root);
+    if (withinRoot(realpathSafe(resolved), rootReal) || withinRoot(realpathSafe(dir), rootReal)) {
+      throw realtestForbiddenError(action);
+    }
+    const rootStat = statSafe(root);
+    const dirStat = statSafe(dir);
+    if (rootStat && dirStat && rootStat.dev === dirStat.dev && rootStat.ino === dirStat.ino) {
+      throw realtestForbiddenError(action);
+    }
+  }
+  return true;
+}
+
+/**
  * --report 的母本保护：报告会向数据库父目录写入含真实 slug 的文件，
  * 因此必须在任何 chmod/写入之前拒绝真实母本目录（词法 + realpath + dev/ino）。
  */
 export function assertReportTargetAllowed(dbPath) {
-  const resolved = path.resolve(dbPath);
-  const dir = path.dirname(resolved);
-  const roots = realtestRoots();
-  for (const root of roots) {
-    if (withinRoot(resolved, path.resolve(root)) || withinRoot(dir, path.resolve(root))) {
-      throw realtestForbiddenError();
-    }
+  assertRealtestTargetAllowed(dbPath, { action: 'report' });
+  if (findProtectedTarget(path.resolve(dbPath))?.realtest) {
+    throw realtestForbiddenError('report');
   }
-  const dirStat = statSafe(dir);
-  for (const root of roots) {
-    const rootReal = realpathSafe(root);
-    if (withinRoot(realpathSafe(resolved), rootReal) || withinRoot(realpathSafe(dir), rootReal)) {
-      throw realtestForbiddenError();
-    }
-    const rootStat = statSafe(root);
-    if (dirStat && rootStat && dirStat.dev === rootStat.dev && dirStat.ino === rootStat.ino) {
-      throw realtestForbiddenError();
-    }
-  }
-  if (findProtectedTarget(resolved)?.realtest) throw realtestForbiddenError();
   return true;
 }
 

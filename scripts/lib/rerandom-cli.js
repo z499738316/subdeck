@@ -21,6 +21,7 @@ const INJECT_POINTS = new Set([
   'before-commit',
   'after-commit',
   'report-finalize',
+  'after-json-finalize',
 ]);
 
 function readValue(argv, index, flag, inlineValue) {
@@ -148,7 +149,8 @@ export function usage(command) {
     '--plan <report.json> 用 --report 的冻结计划 apply：逐条校验旧值后按报告新值写入，不再重随机。',
     '--plan-sha256 <64hex> 核对 --plan 文件原始字节的 sha256（--report 输出 plan_sha256）；生产 apply 必填。',
     '生产目标 apply 必须提供 --plan 与 --plan-sha256；副本演练可省略，但报告会标注“非预审计划”。',
-    '--plan 文件必须是非符号链接普通文件、≤32 MiB；生产 apply 还要求权限不宽于 0600。',
+    '--plan 文件必须是非符号链接普通文件、≤32 MiB；生产 apply 还要求权限不宽于 0600 且属主为当前执行用户（PLAN_FILE_OWNER）。',
+    '同一时刻只允许一个迁移/报告进程：禁止并发执行 report/apply（报告文件相互独立，但审计口径要求串行）。',
     '--allow-missing-secret-key 仅允许副本演练在缺少 secret.key 时继续，并显著告警。',
     '--require-quiet 要求停写（无活动连接、WAL/SHM 为空）；生产 apply 默认开启。',
     '--db 指向副本时必须显式加 --db-kind copy；--db 默认按生产目标处理。',
