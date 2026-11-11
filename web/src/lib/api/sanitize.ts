@@ -11,7 +11,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function sanitizeResource<T extends Record<string, unknown>>(value: T): T {
-  return stripAccessToken(value, resourceSecretKey(String(value.id))) as T;
+  const token = value.accessToken;
+  const sanitized = stripAccessToken(value, resourceSecretKey(String(value.id))) as Record<
+    string,
+    unknown
+  >;
+  // 资源响应与非 profile 聚合同口径：只把“已设置访问密钥”写成非敏感布尔，
+  // 明文 token 仍只进 secretVault。字段缺失表示状态未知，保留缓存对象现状；
+  // 显式空串表示服务端已清除（stripAccessToken 已删 vault），标记为 false。
+  if (typeof token !== 'string') return sanitized as T;
+  const stats = isRecord(sanitized.stats) ? sanitized.stats : {};
+  return { ...sanitized, stats: { ...stats, hasAccessToken: token !== '' } } as unknown as T;
 }
 
 function sanitizeAggregate<T extends Record<string, unknown>>(value: T): T {

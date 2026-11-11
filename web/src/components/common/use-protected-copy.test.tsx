@@ -2,6 +2,7 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { copyText } from '@/lib/copy';
 import { ProtectedCopyButton } from './copy-button';
 import { useProtectedCopy } from './use-protected-copy';
@@ -25,12 +26,12 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function Harness({ hasToken }: { hasToken: boolean }) {
+function Harness({ hasToken, token = null }: { hasToken: boolean; token?: string | null }) {
   const copy = useProtectedCopy({
-    objectKey: `test:${hasToken}`,
-    getToken: () => null,
+    objectKey: `test:${hasToken}:${token ?? ''}`,
+    getToken: () => token,
     refresh: async () => {},
-    buildUrl: (token) => (token ? `/sub/demo?token=${token}` : '/sub/demo'),
+    buildUrl: (value) => (value ? `/sub/demo?token=${value}` : '/sub/demo'),
     hasToken,
   });
   return (
@@ -57,5 +58,22 @@ describe('useProtectedCopy 状态同步', () => {
     render(<Harness hasToken={false} />);
     expect(container.textContent).toContain('复制公开地址');
     expect(container.textContent).not.toContain('复制受保护链接');
+  });
+});
+
+describe('useProtectedCopy 剪贴板敏感标记（P3-3）', () => {
+  it('受保护链接以 sensitive 复制，确认后只写完整 URL', async () => {
+    const { container } = mount(<Harness hasToken token="tok-123" />);
+    fireEvent.click(container.querySelector('button') as HTMLButtonElement);
+    fireEvent.click(await screen.findByRole('button', { name: '复制链接' }));
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith('/sub/demo?token=tok-123', { sensitive: true }),
+    );
+  });
+
+  it('公开地址复制不带 sensitive，允许普通兜底', async () => {
+    const { container } = mount(<Harness hasToken={false} />);
+    fireEvent.click(container.querySelector('button') as HTMLButtonElement);
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith('/sub/demo', { sensitive: false }));
   });
 });

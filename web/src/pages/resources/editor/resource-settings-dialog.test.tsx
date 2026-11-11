@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 function stubClipboard() {
-  const writeText = vi.fn(async () => undefined);
+  const writeText = vi.fn(async (_value: string) => undefined);
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
@@ -87,6 +87,32 @@ describe('ResourceSettingsDialog 公开地址', () => {
     expect(screen.getByText('公开地址不含访问密钥。')).not.toBeNull();
     expect(screen.getByRole('button', { name: '复制公开地址' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: '复制受保护链接' })).toBeNull();
+  });
+
+  it('无 token 资源点击复制公开地址，写入不含 token 的公开 URL（P2-1）', async () => {
+    const writeText = stubClipboard();
+    render(<ResourceSettingsDialog {...dialogProps()} />);
+
+    fireEvent.click(screen.getByTestId('action-copy-public-address'));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(publicAbsoluteUrl(resource.publicPath));
+    });
+    expect(String(writeText.mock.calls[0][0])).not.toContain('token=');
+    expect(document.body.innerHTML).not.toContain('token=');
+  });
+});
+
+describe('ResourceSettingsDialog 受保护链接', () => {
+  it('受保护标记滞后但 vault 有密钥时仍走受保护确认，不复制公开地址', () => {
+    const writeText = stubClipboard();
+    secretVault.set(resourceSecretKey(resource.id), TOKEN);
+    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: false })} />);
+
+    fireEvent.click(screen.getByTestId('action-copy-public-address'));
+
+    expect(screen.getByRole('alertdialog')).not.toBeNull();
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it('有已存密钥时按钮改为复制受保护链接，且不回显明文', () => {

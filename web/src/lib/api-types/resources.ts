@@ -79,6 +79,8 @@ export interface ResourceStats {
   endpointTypes?: string[];
   model?: string;
   hasKey?: boolean;
+  /** 非敏感密钥标记：由 sanitize 按本次响应 accessToken 是否非空写入，供缓存命中时识别。 */
+  hasAccessToken?: boolean;
   [key: string]: unknown;
 }
 

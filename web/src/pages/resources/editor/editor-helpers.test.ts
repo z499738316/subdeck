@@ -8,6 +8,7 @@ import {
   type VersionDiffPayload,
 } from './version-diff';
 import {
+  copyAbsoluteUrl,
   errorMessageOf,
   extensionForRuleFormat,
   filenameFromPath,
@@ -112,6 +113,16 @@ describe('编辑器工具', () => {
     const withQuery = protectedAbsoluteUrl('/rules/proxy/demo.adguard.txt?strategy=REJECT', 'tok');
     expect(withQuery).toBe(`${origin}/rules/proxy/demo.adguard.txt?strategy=REJECT&token=tok`);
     expect(protectedAbsoluteUrl('/raw/demo.txt', null)).toBe('');
+  });
+
+  it('复制地址：无 token 时复制公开地址，不返回空串（P2-1）', () => {
+    const origin = window.location.origin;
+    expect(copyAbsoluteUrl('/raw/demo.txt', null)).toBe(`${origin}/raw/demo.txt`);
+    expect(copyAbsoluteUrl('/rules/proxy/demo.adguard.txt?strategy=REJECT', null)).toBe(
+      `${origin}/rules/proxy/demo.adguard.txt?strategy=REJECT`,
+    );
+    expect(copyAbsoluteUrl('/raw/demo.txt', 'tok')).toBe(`${origin}/raw/demo.txt?token=tok`);
+    expect(copyAbsoluteUrl('/raw/demo.txt', null)).not.toContain('token=');
   });
 
   it('errorMessageOf 兜底', () => {

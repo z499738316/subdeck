@@ -87,7 +87,10 @@ function useRunCopy(
   latest.current = { buildUrl, onCopied };
   return React.useCallback(
     async (token: string | null) => {
-      const result = await copyText(latest.current.buildUrl(token));
+      // 受保护链接不进入 DOM 降级通道；公开地址仍允许 textarea 兜底。
+      const result = await copyText(latest.current.buildUrl(token), {
+        sensitive: Boolean(token),
+      });
       if (!mountedRef.current) return;
       if (!result.ok) {
         toast.error(result.reason);

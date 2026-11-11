@@ -34,18 +34,29 @@ function readConflictResource(error: ApiError): ResourceDetail | null {
   return data?.error?.resource ?? null;
 }
 
-function initialHasToken(resourceId: number): boolean {
-  return secretVault.has(resourceSecretKey(resourceId)) && !isTokenKnownCleared(resourceId);
+/**
+ * 是否已有访问密钥：服务端下发的非敏感标记、内存 vault 与“已确认清除”三者的并集。
+ * 标记来自 sanitize（本次响应带非空 accessToken 时为 true），因此路由往返命中
+ * Query 缓存、vault 已清空时仍能识别；显式清除后标记变 false 且 known-cleared 优先。
+ */
+function hasStoredTokenFor(resourceId: number, marked: boolean | undefined): boolean {
+  if (isTokenKnownCleared(resourceId)) return false;
+  return marked === true || secretVault.has(resourceSecretKey(resourceId));
 }
 
 export function useResourceEditor(resource: ResourceDetail, reload: () => Promise<unknown>) {
   const { form, patch } = useEditorForm(resource);
   const { content, setContent } = useResourceContent(resource);
-  const [hasStoredToken, setHasStoredToken] = useState(() => initialHasToken(resource.id));
+  const resourceId = resource.id;
+  const hasAccessTokenMark = resource.stats?.hasAccessToken;
+  const [hasStoredToken, setHasStoredToken] = useState(() =>
+    hasStoredTokenFor(resourceId, hasAccessTokenMark),
+  );
 
+  // 后台 refetch / 路由命中缓存时，用资源标记重算，避免把有密钥的资源当成公开。
   useEffect(() => {
-    setHasStoredToken(initialHasToken(resource.id));
-  }, [resource.id]);
+    setHasStoredToken(hasStoredTokenFor(resourceId, hasAccessTokenMark));
+  }, [resourceId, hasAccessTokenMark]);
 
   const save = useResourceSave(resource, reload, {
     form,
@@ -213,9 +224,9 @@ function useReloadConflict(
         enabled: server.enabled !== false,
       });
       state.setContent(server.content ?? '');
-      state.setHasStoredToken(initialHasToken(resource.id));
+      state.setHasStoredToken(hasStoredTokenFor(resource.id, resource.stats?.hasAccessToken));
     }
     request.setConflict(null);
     await reload();
-  }, [reload, request, resource.id, state]);
+  }, [reload, request, resource.id, resource.stats?.hasAccessToken, state]);
 }

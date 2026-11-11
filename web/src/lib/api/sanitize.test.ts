@@ -3,6 +3,7 @@ import type {
   Aggregate,
   AggregateListResponse,
   AggregateResponse,
+  ResourceListResponse,
   ResourceResponse,
 } from '@/lib/api-types';
 import { aggregateSecretKey, resourceSecretKey, secretVault } from '@/lib/secret-vault';
@@ -11,6 +12,7 @@ import { aggregateHasStoredToken, tokenFormErrors } from '@/pages/aggregates/agg
 import {
   sanitizeAggregateList,
   sanitizeAggregateResponse,
+  sanitizeResourceList,
   sanitizeResourceResponse,
 } from './sanitize';
 
@@ -150,6 +152,7 @@ describe('sanitizeResourceResponse 显式空 token 的 vault 清理', () => {
     expect(secretVault.has(resourceSecretKey(66))).toBe(false);
     expect(secretVault.get(resourceSecretKey(66))).toBeNull();
     expect(response.resource).not.toHaveProperty('accessToken');
+    expect(response.resource.stats?.hasAccessToken).toBe(false);
     expect(JSON.stringify(response)).not.toContain(TOKEN);
   });
 
@@ -163,6 +166,66 @@ describe('sanitizeResourceResponse 显式空 token 的 vault 清理', () => {
     expect(secretVault.get(resourceSecretKey(66))).toBe(TOKEN);
     expect(response.resource).not.toHaveProperty('accessToken');
     expect(JSON.stringify(response)).not.toContain(TOKEN);
+  });
+});
+
+/*
+ * P3-2：资源响应也写非敏感 hasAccessToken 标记。路由往返命中 Query 缓存、
+ * secretVault 已清空时，编辑器仍能识别“有访问密钥”，不会错误复制公开地址。
+ */
+describe('sanitizeResource 非敏感密钥标记（P3-2）', () => {
+  function rawResource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: 66,
+      slug: 'rules-resource',
+      publicPath: '/rules/proxy/rules-resource.list',
+      stats: { bytes: 10, lines: 2 },
+      accessToken: TOKEN,
+      ...overrides,
+    };
+  }
+
+  it('带 token 时缓存对象只有布尔标记，明文 token 只进 vault', () => {
+    const response = sanitizeResourceResponse({
+      resource: rawResource(),
+    } as unknown as ResourceResponse);
+
+    expect(response.resource.stats.hasAccessToken).toBe(true);
+    expect(response.resource.stats.bytes).toBe(10);
+    expect(secretVault.get(resourceSecretKey(66))).toBe(TOKEN);
+    expect('accessToken' in response.resource).toBe(false);
+    expect(JSON.stringify(response)).not.toContain(TOKEN);
+  });
+
+  it('vault 清空（模拟路由离开）后，标记仍判定为有密钥', () => {
+    const response = sanitizeResourceResponse({
+      resource: rawResource(),
+    } as unknown as ResourceResponse);
+
+    secretVault.clear();
+    expect(secretVault.has(resourceSecretKey(66))).toBe(false);
+    expect(response.resource.stats.hasAccessToken).toBe(true);
+  });
+
+  it('列表响应逐条标记，无 token 的条目为 false', () => {
+    const response = sanitizeResourceList({
+      items: [rawResource({ id: 66 }), rawResource({ id: 67, accessToken: '' })],
+    } as unknown as ResourceListResponse);
+
+    expect(response.items.map((item) => item.stats.hasAccessToken)).toEqual([true, false]);
+    expect(JSON.stringify(response)).not.toContain(TOKEN);
+  });
+
+  it('响应字段缺失时不覆盖缓存中的既有标记', () => {
+    const resource = rawResource();
+    delete resource.accessToken;
+
+    const response = sanitizeResourceResponse({
+      resource,
+    } as unknown as ResourceResponse);
+
+    expect(response.resource.stats).toEqual({ bytes: 10, lines: 2 });
+    expect(response.resource.stats.hasAccessToken).toBeUndefined();
   });
 });
 

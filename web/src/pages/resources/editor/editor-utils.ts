@@ -31,11 +31,17 @@ export function publicAbsoluteUrl(publicPath: string): string {
 export function protectedAbsoluteUrl(publicPath: string, token: string | null): string {
   if (!token) return '';
   const url = publicAbsoluteUrl(publicPath);
-  const separator = url.includes('?') ? '&' : '?';
-  const hasQuery = url.includes('?');
-  const query = `${separator}token=${encodeURIComponent(token)}`;
   // 保留 publicPath 已有查询（例如 adguard strategy），再追加 token。
-  return hasQuery ? `${url}${query}` : `${url}${query}`;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * 复制入口使用的地址：无 token 时复制公开地址（资源本来就没有访问密钥），
+ * 有 token 时才拼接受保护参数。受保护模式拿不到 token 由调用方拦截，
+ * 不会降级到这里。
+ */
+export function copyAbsoluteUrl(publicPath: string, token: string | null): string {
+  return token ? protectedAbsoluteUrl(publicPath, token) : publicAbsoluteUrl(publicPath);
 }
 
 export function filenameFromPath(publicPath: string, fallback: string): string {
