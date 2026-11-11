@@ -71,6 +71,11 @@ test('README：R3 迁移说明完整，旧“链接不变”口径已限定', ()
     'token_endpoint_mismatch',
     'endpoint_disabled',
     '/cc/<slug>/v1/*',
+    'data/.slug-rerandom-*.tmp-*',
+    'RECOVER_PLACEHOLDER_ONLY',
+    '非空 JSON',
+    'kind=prod',
+    'COMMIT',
   ];
   for (const phrase of required) assert.ok(readme.includes(phrase), `README 缺少：${phrase}`);
 });
@@ -102,6 +107,11 @@ test('迁移/MCP 文档：R3 命令、marker、force、非轮换与重新拉取�
     'SECRET_KEY_MISSING',
     'wal_checkpoint(TRUNCATE)',
     '家庭状态页三态',
+    'data/.slug-rerandom-*.tmp-*',
+    'RECOVER_PLACEHOLDER_ONLY',
+    '非空 JSON',
+    'kind=prod',
+    'COMMIT',
   ]) {
     assert.ok(refactor.includes(phrase), `refactor-plan 缺少：${phrase}`);
   }

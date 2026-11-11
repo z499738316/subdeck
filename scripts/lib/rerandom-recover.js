@@ -51,6 +51,19 @@ function readReportFile(filePath) {
   }
 }
 
+/**
+ * --recover 只消费 mode=apply 的报告。report 模式残留说明数据库未迁移：
+ * 报告 JSON 仍可作为 --plan，Markdown 需重跑 --report；不自动改名/删除。
+ */
+function assertReportModeActionable(report, filePath) {
+  if (report?.mode !== 'report') return;
+  const error = new Error(
+    `该 R3 报告是 --report 模式（数据库未迁移）：报告 JSON 可继续作为 --plan，Markdown 需重跑 --report；--recover 不改名、不删除残留：${filePath}`,
+  );
+  error.code = 'RECOVER_REPORT_MODE';
+  throw error;
+}
+
 function verifyEntryShape(entry) {
   const newSlug = String(entry.new_slug ?? '');
   const oldSlug = String(entry.old_slug ?? '');
@@ -160,19 +173,24 @@ export function recoverPendingRerandomReport({ dbPath, workspaceRoot }) {
   if (!pending.json.length && pending.markdown.length > 1) {
     throw new Error('存在多个待恢复的 R3 报告 Markdown，请先人工确认后再恢复');
   }
+  const tempJson = pending.json.length === 1 ? pending.json[0].temp : '';
+  const jsonFinal =
+    pending.json.length === 1
+      ? pending.json[0].final
+      : pending.markdown[0].final.replace(/\.md$/, '.json');
+  // 先只读判定 mode：report 模式残留直接给出指引，不 checkpoint、不改名、不删除。
+  const report = readReportFile(tempJson || jsonFinal);
+  assertReportModeActionable(report, tempJson || jsonFinal);
   checkpointWal(dbPath, { label: '--recover' });
   const shaAfter = sha256File(dbPath);
   const db = openReadOnly(dbPath);
   try {
     if (pending.json.length === 1) {
       const files = pickFiles(pending, pending.json[0]);
-      const report = readReportFile(files.tempJson);
       verifyReport(db, report);
       return { report, shaAfter, ...finalizeRerandomReportFiles(files, shaAfter) };
     }
     const markdownFinal = pending.markdown[0].final;
-    const jsonFinal = markdownFinal.replace(/\.md$/, '.json');
-    const report = readReportFile(jsonFinal);
     verifyReport(db, report);
     finalizeRerandomMarkdownFile({
       markdownPath: markdownFinal,

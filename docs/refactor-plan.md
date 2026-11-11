@@ -324,13 +324,14 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 - `secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许并在 manifest/报告/输出中给 `SECRET_KEY_MISSING` 警告。备份目录用非递归 `mkdir` 独占分配（同毫秒并发自动使用 `-2`、`-3`…），失败进程只清理自己创建的目录；备份失败清理部分目录。
 - 生产 apply 默认 `--require-quiet`：无活动写连接、无非空 `-wal/-shm`；快照/备份/事务前比较主库与 WAL 哈希，变化即中止。提交关闭后 `PRAGMA wal_checkpoint(TRUNCATE)` 再算 `sha256_after`；失败保留 0600 临时报告并提示 `--recover`。生产顺序：停服务 → 备份并 checkpoint → `--report` → 再 checkpoint 并确认无侧车 → `--apply --plan --plan-sha256`；`--report` 后残留侧车输出 `REPORT_SIDECAR_PRESENT` 提示。生产目标不自动 chmod 数据目录，只输出 `REPORT_DIR_MODE` 警告。
 - 再次全量重随机必须显式 `--force-rerandom`，仍校验冻结计划；`--json` 输出计数与警告，详见脚本 `--help`。
+- 报告产物生命周期：临时文件实际为 `data/.slug-rerandom-*.tmp-*`（前导点，普通 `data/slug-rerandom-*` glob 匹配不到），承载事务内报告内容，崩溃/中断后供 `--recover` 使用，不得删除。最终 `.json` / `.md` 由 `openSync(..., 'wx')` 以 0600 空文件独占占位；事务前或写临时报告前中断会残留 0 字节占位，`--recover` 只发现空占位时返回 `RECOVER_PLACEHOLDER_ONLY` 且不删除任何文件，需人工确认无对应临时文件后再清理。正式报告以非空 JSON 为准；P9 apply 前确认无 0 字节占位与 `.tmp` 残留。
 - 家庭状态页三态：已有 slug 行更新；`family_status_page_enabled=1` 且缺行时生成 `status-<8位小写 base36>` 并插入；未启用且无行不生成。首次 apply 可能 settings +2（家庭 slug 行 + marker）。
 - 旧入口 `scripts/migrate-slugs.js` 已被 R3 取代，保留仅为历史 / 诊断；检测到 `settings.slug_rerandom_marker` 后 `--apply` / `--recover` 以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝，`--dry-run` / `--report` 只读提示。`scripts/migrate-access-tokens.js` 是独立历史工具，R3 不调用、不补齐任何 Token。
 
 ### 8.2 流程
 
 1. 读取 `settings.slug_rerandom_marker`；已存在且未加 `--force-rerandom` 时在备份前拒绝，返回 `SLUG_RERANDOM_ALREADY_APPLIED`，DB 不变。生产 apply 默认在读取 marker 前执行停写门禁。
-2. 生产 apply 在备份前加载 `--plan` 并逐条比对当前 DB 源与报告冻结值；不一致直接中止。备份数据库：`VACUUM INTO` + `secret.key` + `manifest.json` + `SHA256SUMS`，目录 `backups/pre-slug-rerandom-<timestamp>/`（目录 0700、文件 0600）；`secret.key` 缺失默认中止，校验 integrity / foreign_keys / 行数 / schema，失败在事务前中止并清理部分备份。
+2. 生产 apply 在备份前加载 `--plan` 并逐条比对当前 DB 源与报告冻结值；不一致直接中止。备份数据库：`VACUUM INTO` + `secret.key` + `manifest.json` + `SHA256SUMS`，目录 `backups/pre-slug-rerandom-<timestamp>/`（目录 0700、文件 0600）；`secret.key` 缺失默认中止，校验 integrity / foreign_keys / 行数 / schema，失败在事务前中止并清理部分备份。apply 启动后先核对 stdout 的 `kind=prod`；生产库不得标成 `--db-kind copy`，发现不符立即停止并按生产流程重跑。
 3. 只读快照生成迁移计划：五张表的 slug、`settings.family_status_page_slug`，资源与聚合共享命名空间，MCP server / 聚合 / 成员（聚合内）与家庭状态页各自独立；要求停写窗口，比较主库与 WAL 内容哈希，读取期间变化即中止。
 4. 单事务写入：重新读取 marker 并断言；使用冻结计划更新 slug；按 `mcp_tokens` 绑定的聚合端点重写 `tool_scope` 中 `<旧成员slug>__<工具名>` 的成员前缀（条目数量 / 顺序与 Token 凭据均不变，不是 Token 轮换，未匹配条目保留并告警）；同事务失效 `aggregate_tvbox_cache` 与遗留 `aggregates.cached_content/cached_at`（只更新、不删行）；写入 `settings.slug_rerandom_marker`。
 5. 提交前校验：格式 / 唯一 / 非保留字 / `new != old` / 新旧集合不相交 / 跨表不重复；schema hash 不变；settings 行数按“家庭 slug 插入数 + marker”校验，其余表行数不变；`integrity_check`、`foreign_key_check` 通过。任一步失败回滚，备份保留。
@@ -340,6 +341,8 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 ### 8.3 回滚
 
 停止服务 → 用 `data/backups/pre-slug-rerandom-<timestamp>/` 恢复 `subdeck.db` + `secret.key` → 重启；映射报告保留。`--recover` 只补报告，不是回滚。回滚会丢失迁移后产生的业务数据，属灾难恢复，必须用户确认。
+
+`COMMIT` 报错后的保守处置：先核对 `settings.slug_rerandom_marker` 与 DB 实际状态（事务是否已提交、slug 是否已变），保留报告、备份与临时产物，不要盲目清理；确认已提交但报告未落盘时用 `--recover` 补报告，无法确认时按整库恢复流程还原备份。
 
 ### 8.4 风险
 

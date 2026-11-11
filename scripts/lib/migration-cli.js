@@ -124,20 +124,41 @@ function fileIdentity(filePath) {
   }
 }
 
+const REALTEST_SCAN_DEPTH = 5;
+
+function lstatSafe(filePath) {
+  try {
+    return fs.lstatSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+/** 有界递归收集母本；不跟随符号链接，权限/缺失错误静默跳过。 */
+function collectRealtestMasters(dir, depth, found) {
+  const master = path.join(dir, 'subdeck.db');
+  const masterStat = lstatSafe(master);
+  if (masterStat && masterStat.isFile()) found.push(master);
+  if (depth >= REALTEST_SCAN_DEPTH) return;
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const child = path.join(dir, name);
+    const stat = lstatSafe(child);
+    if (stat && stat.isDirectory()) collectRealtestMasters(child, depth + 1, found);
+  }
+}
+
 function realtestMasters() {
   const paths = [];
   for (const root of realtestRoots()) {
-    try {
-      const stat = fs.statSync(root);
-      if (!stat.isDirectory()) continue;
-      if (fs.existsSync(path.join(root, 'subdeck.db'))) paths.push(path.join(root, 'subdeck.db'));
-      for (const name of fs.readdirSync(root)) {
-        const candidate = path.join(root, name, 'subdeck.db');
-        if (fs.existsSync(candidate)) paths.push(candidate);
-      }
-    } catch {
-      /* 目录不存在或无权限时跳过 */
-    }
+    const stat = statSafe(root);
+    if (!stat || !stat.isDirectory()) continue;
+    collectRealtestMasters(root, 0, paths);
   }
   return paths;
 }
@@ -182,7 +203,8 @@ export function productionTargetInfo(options, dbPath) {
 /**
  * REALTEST_ROOT / SUBDECK_REALTEST_DIR 任意深度保护（apply/recover/report 共用）。
  *
- * 词法检查保证路径不存在时也能拦截；realpath 与目录 dev/ino 防止符号链接绕过。
+ * 词法检查保证路径不存在时也能拦截；realpath 与目录 dev/ino 防止符号链接绕过；
+ * 目标文件与递归收集到的母本 inode 比对，防止根外硬链接指向深层母本。
  */
 export function assertRealtestTargetAllowed(dbPath, { action = 'apply' } = {}) {
   const resolved = path.resolve(dbPath);
@@ -200,6 +222,15 @@ export function assertRealtestTargetAllowed(dbPath, { action = 'apply' } = {}) {
     const dirStat = statSafe(dir);
     if (rootStat && dirStat && rootStat.dev === dirStat.dev && rootStat.ino === dirStat.ino) {
       throw realtestForbiddenError(action);
+    }
+  }
+  const target = fileIdentity(resolved);
+  if (target) {
+    for (const masterPath of realtestMasters()) {
+      const master = fileIdentity(masterPath);
+      if (master && master.dev === target.dev && master.ino === target.ino) {
+        throw realtestForbiddenError(action);
+      }
     }
   }
   return true;

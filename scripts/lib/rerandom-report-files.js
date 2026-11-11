@@ -227,11 +227,13 @@ function finalizePhaseError(phase, err, files) {
   return error;
 }
 
-export function finalizeRerandomMarkdownFile({ markdownPath, tempMarkdown, report }) {
+export function finalizeRerandomMarkdownFile({ markdownPath, tempMarkdown, report, files }) {
   const temp = tempMarkdown || path.join(path.dirname(markdownPath), tempName(markdownPath));
   assertMergeTarget(markdownPath, '报告 Markdown');
   writePrivateTemp(temp, renderRerandomMarkdown(report));
   fs.renameSync(temp, markdownPath);
+  // 记录改名后的 inode：chmod 失败时 --report 模式仍可按本进程归属清理。
+  if (files) files.markdownFinal = statIdentity(markdownPath);
   chmodPrivateFile(markdownPath);
   return markdownPath;
 }
@@ -271,6 +273,7 @@ export function finalizeRerandomReportFiles(files, shaAfter, { afterJsonFinalize
       markdownPath: files.markdownPath,
       tempMarkdown: files.tempMarkdown,
       report: parsed,
+      files,
     });
     files.handedOver = true;
   } catch (err) {
@@ -289,28 +292,38 @@ export function removeRerandomReportTemps(files) {
   removeQuietly(files.tempMarkdown);
 }
 
-/** 只删除本进程独占占位且 inode 未变的最终文件；绝不按路径删除他人报告。 */
-export function removeFinalRerandomReportFiles(files) {
+/**
+ * 只删除本进程占位/inode 未变的最终文件；includeLanded 时也删除已落盘最终文件，
+ * 仅供 --report all-or-nothing 清理。
+ */
+export function removeFinalRerandomReportFiles(files, { includeLanded = false } = {}) {
   if (!files || files.handedOver) return;
   removeOwnedFile(files.jsonPath, files.owned?.json);
   removeOwnedFile(files.markdownPath, files.owned?.markdown);
+  if (!includeLanded) return;
+  removeOwnedFile(files.jsonPath, files.jsonFinal);
+  removeOwnedFile(files.markdownPath, files.markdownFinal);
 }
 
 /**
- * --report 失败清理：JSON 尚未落盘时删除本进程占位与临时文件；
- * JSON 已落盘（Markdown 失败）时保留最终 JSON 与临时 Markdown 交给 --recover。
+ * mode=apply：保留已落盘最终 JSON 与临时 Markdown 交给 --recover；
+ * mode=report：all-or-nothing，连已落盘最终文件一起清理，返回是否已无残留。
  */
-export function cleanupFailedReportFiles(files) {
-  if (!files || files.handedOver) return;
-  if (files.jsonFinal) return;
+export function cleanupFailedReportFiles(files, { mode = 'apply' } = {}) {
+  if (!files || files.handedOver) return true;
+  if (mode !== 'report' && files.jsonFinal) return true;
   removeRerandomReportTemps(files);
-  removeFinalRerandomReportFiles(files);
+  removeFinalRerandomReportFiles(files, { includeLanded: mode === 'report' });
+  return ![files.jsonPath, files.markdownPath, files.tempJson, files.tempMarkdown].some(
+    (filePath) => filePath && fs.existsSync(filePath),
+  );
 }
 
-function reportMode(tempPath) {
+/** 读取 JSON 报告的 mode；损坏、缺字段或非预期值返回空串（无法判定）。 */
+function reportModeOfJson(filePath) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(tempPath, 'utf8'));
-    return parsed?.mode === 'report' ? 'report' : 'apply';
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed?.mode === 'report' || parsed?.mode === 'apply' ? parsed.mode : '';
   } catch {
     return '';
   }
@@ -357,13 +370,20 @@ export function warnPendingRerandomReports(workspaceRoot) {
   if (!pending.json.length && !pending.markdown.length) return [];
   const reportFailed = [];
   const applyFailed = [];
+  const pendingJsonFinals = new Set();
   for (const item of pending.json) {
-    (reportMode(item.temp) === 'report' ? reportFailed : applyFailed).push(item);
+    pendingJsonFinals.add(item.final);
+    // 只有 mode=apply 的临时 JSON 才可能是“上次 apply 已提交未落盘”；
+    // report 残留或无法判定 mode 一律按 report 未完成处理，绝不提示 --recover。
+    if (reportModeOfJson(item.temp) === 'apply') applyFailed.push(item);
+    else reportFailed.push(item);
   }
   for (const item of pending.markdown) {
-    if (!pending.json.some((json) => json.final === item.final.replace(/\.md$/, '.json'))) {
-      applyFailed.push(item);
-    }
+    const pairedJson = item.final.replace(/\.md$/, '.json');
+    if (pendingJsonFinals.has(pairedJson)) continue;
+    // 只剩临时 Markdown 时以配对最终 JSON 判定：apply 已提交（JSON 非空）才可 recovery。
+    if (reportModeOfJson(pairedJson) === 'apply') applyFailed.push(item);
+    else reportFailed.push(item);
   }
   if (applyFailed.length) {
     console.error(
@@ -372,7 +392,7 @@ export function warnPendingRerandomReports(workspaceRoot) {
   }
   if (reportFailed.length) {
     console.error(
-      `[migrate-slug-rerandom] 警告：发现上次 --report 生成失败留下的临时文件（数据库未迁移，不要运行 --recover）：${reportFailed.map((item) => item.temp).join('、')}；确认后可清理并重跑 --report。`,
+      `[migrate-slug-rerandom] 警告：report 未完成，可清理并重跑 --report，不要运行 --recover（数据库未迁移）：${reportFailed.map((item) => item.temp).join('、')}`,
     );
   }
   return [...applyFailed, ...reportFailed].map((item) => item.temp);

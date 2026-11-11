@@ -823,6 +823,56 @@ test('N10：apply/recover 拒绝 SUBDECK_REALTEST_DIR 任意深度母本且零�
   }
 });
 
+test('N14：根外硬链接指向深层母本时 apply/recover 也拒绝且零写入', () => {
+  const { dbPath } = fixture();
+  const realRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-realtest-n14-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-realtest-n14-outside-'));
+  const deepDir = path.join(realRoot, 'a', 'b');
+  fs.mkdirSync(deepDir, { recursive: true, mode: 0o700 });
+  const deepDb = path.join(deepDir, 'subdeck.db');
+  fs.copyFileSync(dbPath, deepDb);
+  const linkDb = path.join(outside, 'master-link.db');
+  fs.linkSync(deepDb, linkDb);
+  fs.chmodSync(deepDir, 0o755);
+  const shaBefore = fileSha256(deepDb);
+  const bytesBefore = fs.statSync(deepDb).size;
+  const mtimeBefore = fs.statSync(deepDb).mtimeMs;
+  const env = { SUBDECK_REALTEST_DIR: realRoot };
+  try {
+    for (const [label, args] of [
+      ['apply', ['--apply', '--db', linkDb, '--db-kind', 'copy', '--json']],
+      ['recover', ['--recover', '--db', linkDb, '--db-kind', 'copy', '--json']],
+    ]) {
+      const result = run(args, { env });
+      assert.notEqual(result.status, 0, `${label} 允许写根外硬链接`);
+      assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/, label);
+      assert.equal(fileSha256(deepDb), shaBefore, `${label} 改写了母本 DB`);
+      assert.equal(fs.statSync(deepDb).size, bytesBefore, `${label} 改变了母本字节数`);
+      assert.equal(fs.statSync(deepDb).mtimeMs, mtimeBefore, `${label} 改变了母本 mtime`);
+      assert.equal(modeOf(deepDir), '755', `${label} 修改了母本目录权限`);
+      assert.deepEqual(fs.readdirSync(deepDir).sort(), ['subdeck.db'], `${label} 写入了文件`);
+      assert.deepEqual(
+        fs.readdirSync(outside).sort(),
+        ['master-link.db'],
+        `${label} 写入了 outside`,
+      );
+    }
+    for (const [label, args] of [
+      ['apply', ['--apply', '--db', deepDb, '--db-kind', 'copy', '--json']],
+      ['recover', ['--recover', '--db', deepDb, '--db-kind', 'copy', '--json']],
+    ]) {
+      const result = run(args, { env });
+      assert.notEqual(result.status, 0, `${label} 允许写深层母本`);
+      assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/, label);
+      assert.equal(fileSha256(deepDb), shaBefore, `${label} 改写了深层母本`);
+      assert.equal(fs.statSync(deepDb).mtimeMs, mtimeBefore, `${label} 改变了深层母本 mtime`);
+    }
+  } finally {
+    fs.rmSync(realRoot, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test(
   'N11：生产 apply 要求 --plan 属主为当前用户，副本模式仅告警',
   { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 },

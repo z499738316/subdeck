@@ -677,6 +677,95 @@ test('N9：JSON 已落盘、Markdown 失败时保留最终 JSON，recover 补齐
   assert.equal(modeOf(markdownPath), '600');
 });
 
+test('N13：--report 落盘失败 all-or-nothing 清理且不误导 --recover', () => {
+  const { dir, dbPath } = fixture();
+  const shaBefore = fileSha256(dbPath);
+  const result = run(
+    [
+      '--report',
+      '--db',
+      dbPath,
+      '--db-kind',
+      'copy',
+      '--json',
+      '--inject-failure=after-json-finalize',
+    ],
+    { env: { SUBDECK_MIGRATION_TEST: '1' } },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /报告未完成，已清理本次产物；数据库未迁移，请重跑 --report/);
+  assert.equal(
+    /运行 --recover|--recover --db/.test(result.stderr),
+    false,
+    'report 失败不得建议 --recover',
+  );
+  assert.deepEqual(listFiles(dir, /^\.?slug-rerandom-/), [], '不得留下 report 半成品');
+  assert.equal(fileSha256(dbPath), shaBefore, 'report 失败不得写数据库');
+  assert.deepEqual(backupDirs(dir), []);
+  assert.equal(
+    readRerandomState(dbPath).settings.some((row) => row.key === 'slug_rerandom_marker'),
+    false,
+  );
+
+  const applied = run(applyArgs(dbPath), { env: { SUBDECK_MIGRATION_TEST: '1' } });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(/上次 apply 提交后未落盘/.test(applied.stderr), false);
+  assert.equal(/运行 --recover/.test(applied.stderr), false);
+  assert.equal(reportFiles(dir).length, 1);
+});
+
+test('N13：recover 遇到 report 模式残留时明确拒绝且零改名零删除', () => {
+  const { dir, dbPath } = fixture();
+  const shaBefore = fileSha256(dbPath);
+  const reportBody = {
+    schema: 'subdeck.slug-rerandom',
+    version: 1,
+    mode: 'report',
+    entries: [],
+    summary: { objects: 0 },
+  };
+  const tempJson = path.join(dir, '.slug-rerandom-20260101000000000.json.tmp-1-n13a');
+  fs.writeFileSync(tempJson, `${JSON.stringify(reportBody, null, 2)}\n`, { mode: 0o600 });
+  fs.chmodSync(tempJson, 0o600);
+
+  const rejected = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /RECOVER_REPORT_MODE/);
+  assert.match(rejected.stderr, /报告 JSON 可继续作为 --plan，Markdown 需重跑 --report/);
+  assert.equal(rejected.stderr.includes('临时 R3 报告格式不正确'), false);
+  assert.equal(fs.existsSync(tempJson), true, 'recover 不得删除 report 残留');
+  assert.equal(fileSha256(dbPath), shaBefore, 'recover 拒绝时不得写数据库');
+
+  fs.unlinkSync(tempJson);
+  const finalJson = path.join(dir, 'slug-rerandom-20260101000000001.json');
+  const tempMd = path.join(dir, '.slug-rerandom-20260101000000001.md.tmp-1-n13b');
+  fs.writeFileSync(finalJson, `${JSON.stringify(reportBody, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(tempMd, '# report\n', { mode: 0o600 });
+  fs.chmodSync(finalJson, 0o600);
+  fs.chmodSync(tempMd, 0o600);
+  const beforeList = fs.readdirSync(dir).sort();
+
+  const rejectedFinal = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
+  assert.notEqual(rejectedFinal.status, 0);
+  assert.match(rejectedFinal.stderr, /报告 JSON 可继续作为 --plan，Markdown 需重跑 --report/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeList, 'recover 不得改名或删除任何文件');
+  assert.equal(fileSha256(dbPath), shaBefore);
+});
+
+test('N13：遗留 report 模式临时文件只提示重跑 report，后续 apply 不误报 recover', () => {
+  const { dir, dbPath } = fixture();
+  const tempJson = path.join(dir, '.slug-rerandom-20260101000000000.json.tmp-1-n13c');
+  const body = { schema: 'subdeck.slug-rerandom', version: 1, mode: 'report', entries: [] };
+  fs.writeFileSync(tempJson, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+  fs.chmodSync(tempJson, 0o600);
+
+  const applied = run(applyArgs(dbPath), { env: { SUBDECK_MIGRATION_TEST: '1' } });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stderr, /report 未完成，可清理并重跑 --report，不要运行 --recover/);
+  assert.equal(/上次 apply 提交后未落盘/.test(applied.stderr), false);
+  assert.equal(fs.existsSync(tempJson), true, 'apply 不得删除遗留临时文件');
+});
+
 test('recover 拒绝权限/属主不可信的临时报告，修复后才继续', () => {
   const { dir, dbPath } = fixture();
   const result = run(applyArgs(dbPath, ['--inject-failure=after-commit']), {

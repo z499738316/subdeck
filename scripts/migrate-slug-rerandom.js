@@ -29,7 +29,6 @@ import { recoverPendingRerandomReport } from './lib/rerandom-recover.js';
 import { buildRerandomReport, summarizeReport } from './lib/rerandom-report.js';
 import { loadFrozenPlan, validateFrozenPlanAgainstSource } from './lib/rerandom-plan-file.js';
 import {
-  cleanupFailedReportFiles,
   ensurePrivateReportDir,
   finalizeRerandomReportFiles,
   reserveReportFiles,
@@ -37,6 +36,7 @@ import {
   warnPendingRerandomReports,
   writeRerandomReportTemps,
 } from './lib/rerandom-report-files.js';
+import { reportCompletionError } from './lib/rerandom-report-failure.js';
 
 const COMMAND = 'migrate-slug-rerandom';
 
@@ -148,8 +148,7 @@ function emitReport({
       applyAllowed: true,
     });
   } catch (err) {
-    cleanupFailedReportFiles(files);
-    throw err;
+    throw reportCompletionError(err, files);
   }
 }
 
