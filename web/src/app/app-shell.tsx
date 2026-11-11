@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { useSceneRuntime } from '@/components/effects/use-scene-effects';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
 import { cn } from '@/lib/utils';
 import { BootSplash } from './boot-splash';
@@ -16,6 +17,7 @@ export function AppShell() {
   const aggregates = useAggregates();
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
+  useSceneRuntime();
 
   if (me.isPending) return <BootSplash />;
 
@@ -34,7 +36,7 @@ export function AppShell() {
   const isEditor = location.pathname.startsWith('/r/') || location.pathname.startsWith('/profile/');
 
   return (
-    <div className="min-h-dvh bg-bg lg:pl-[var(--layout-rail)] xl:pl-[var(--layout-sidebar)]">
+    <div className="sd-app-ambient min-h-dvh bg-bg lg:pl-[var(--layout-rail)] xl:pl-[var(--layout-sidebar)]">
       <RouteEffects mainRef={mainRef} />
       <DesktopTopBar
         username={me.data?.username ?? ''}

@@ -34,7 +34,7 @@ export function PublicAddressField({
     <FormField label="公开地址" hint="链接标识由系统随机生成，创建后固定，改名不改链接。">
       <div className="flex flex-wrap items-center gap-1.5">
         <code
-          className="min-w-0 flex-1 break-all rounded-sm border border-border bg-surface-sunken px-2.5 py-2 text-meta text-text-soft"
+          className="min-w-0 flex-1 break-all rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-text-soft"
           data-testid="field-public-address"
         >
           {publicUrl}

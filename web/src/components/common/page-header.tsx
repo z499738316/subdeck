@@ -10,9 +10,81 @@ export interface PageHeaderProps {
   description?: React.ReactNode;
   actions?: React.ReactNode;
   back?: { to: string; label: string };
+  /** 返回链接位置：block（默认，独立一行）或 inline（与章节号/eyebrow 同排，压缩固定高度场景头）。 */
+  backPlacement?: 'block' | 'inline';
   breadcrumb?: { label: string; to?: string }[];
   variant?: 'page' | 'compact';
+  /** 章节号额外类名（B 方案场景头用于挂 `sd-scene-parallax` 视差层）。 */
+  indexClassName?: string;
+  /** 说明/操作额外类名（场景头用于 390 密度压缩）。 */
+  descriptionClassName?: string;
+  actionsClassName?: string;
   className?: string;
+}
+
+function HeaderMeta({
+  index,
+  eyebrow,
+  indexClassName,
+  back,
+}: {
+  index?: string;
+  eyebrow?: string;
+  indexClassName?: string;
+  back?: { to: string; label: string };
+}) {
+  if (!index && !eyebrow && !back) return null;
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-2">
+      {back ? (
+        <Link
+          to={back.to}
+          className="inline-flex items-center gap-1 text-label text-muted hover:text-text"
+        >
+          <ArrowLeft aria-hidden className="size-3.5" />
+          {back.label}
+        </Link>
+      ) : null}
+      {back && (index || eyebrow) ? (
+        <span aria-hidden className="text-dim">
+          /
+        </span>
+      ) : null}
+      {index ? (
+        <span
+          className={cn(
+            'font-mono text-meta font-semibold tracking-label text-accent',
+            indexClassName,
+          )}
+        >
+          {index}
+        </span>
+      ) : null}
+      {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
+    </div>
+  );
+}
+
+function BreadcrumbNav({ items }: { items: { label: string; to?: string }[] }) {
+  return (
+    <nav
+      aria-label="面包屑"
+      className="mb-2 flex flex-wrap items-center gap-1.5 text-meta text-muted"
+    >
+      {items.map((item, itemIndex) => (
+        <React.Fragment key={`${item.label}-${itemIndex}`}>
+          {itemIndex > 0 ? <span aria-hidden>/</span> : null}
+          {item.to ? (
+            <Link className="hover:text-text" to={item.to}>
+              {item.label}
+            </Link>
+          ) : (
+            <span>{item.label}</span>
+          )}
+        </React.Fragment>
+      ))}
+    </nav>
+  );
 }
 
 export function PageHeader({
@@ -22,32 +94,18 @@ export function PageHeader({
   description,
   actions,
   back,
+  backPlacement = 'block',
   breadcrumb,
   variant = 'page',
+  indexClassName,
+  descriptionClassName,
+  actionsClassName,
   className,
 }: PageHeaderProps) {
   return (
     <header className={cn('mb-5', className)}>
-      {breadcrumb?.length ? (
-        <nav
-          aria-label="面包屑"
-          className="mb-2 flex flex-wrap items-center gap-1.5 text-meta text-muted"
-        >
-          {breadcrumb.map((item, itemIndex) => (
-            <React.Fragment key={`${item.label}-${itemIndex}`}>
-              {itemIndex > 0 ? <span aria-hidden>/</span> : null}
-              {item.to ? (
-                <Link className="hover:text-text" to={item.to}>
-                  {item.label}
-                </Link>
-              ) : (
-                <span>{item.label}</span>
-              )}
-            </React.Fragment>
-          ))}
-        </nav>
-      ) : null}
-      {back ? (
+      {breadcrumb?.length ? <BreadcrumbNav items={breadcrumb} /> : null}
+      {back && backPlacement === 'block' ? (
         <Link
           to={back.to}
           className="mb-2 inline-flex h-10 items-center gap-1.5 text-label text-muted hover:text-text"
@@ -58,21 +116,17 @@ export function PageHeader({
       ) : null}
       <div
         className={cn(
-          'flex flex-wrap items-end justify-between gap-3',
+          'sd-header-row flex flex-wrap items-end justify-between gap-3',
           variant === 'compact' && 'items-center',
         )}
       >
         <div className="min-w-0">
-          {index || eyebrow ? (
-            <div className="mb-1 flex flex-wrap items-center gap-2">
-              {index ? (
-                <span className="font-mono text-meta font-semibold tracking-label text-accent">
-                  {index}
-                </span>
-              ) : null}
-              {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
-            </div>
-          ) : null}
+          <HeaderMeta
+            index={index}
+            eyebrow={eyebrow}
+            indexClassName={indexClassName}
+            back={backPlacement === 'inline' ? back : undefined}
+          />
           <h1
             className={cn(
               'font-bold text-text',
@@ -82,11 +136,20 @@ export function PageHeader({
             {title}
           </h1>
           {description ? (
-            <p className="mt-1 max-w-[760px] text-body text-muted">{description}</p>
+            <p className={cn('mt-1 max-w-[760px] text-body text-muted', descriptionClassName)}>
+              {description}
+            </p>
           ) : null}
         </div>
         {actions ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 max-lg:w-full">{actions}</div>
+          <div
+            className={cn(
+              'flex shrink-0 flex-wrap items-center gap-2 max-lg:w-full',
+              actionsClassName,
+            )}
+          >
+            {actions}
+          </div>
         ) : null}
       </div>
     </header>

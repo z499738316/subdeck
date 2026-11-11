@@ -119,7 +119,7 @@ function DetailBody({
 function RunOverview({ run }: { run?: TvboxRun }) {
   if (!run) return null;
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta">
           <span className="font-mono text-body font-semibold text-text">{runStatusLabel(run)}</span>
@@ -177,7 +177,7 @@ function ChecksTable({ checks }: { checks: TvboxCheckItem[] }) {
           </Button>
         ))}
       </div>
-      <div className="max-h-[42dvh] overflow-auto rounded-sm border border-border">
+      <div className="max-h-[42dvh] overflow-auto rounded-sm border border-border-soft">
         <table className="w-full min-w-[620px] text-meta">
           <thead className="sticky top-0 bg-surface-sunken text-left text-muted">
             <tr>
@@ -193,7 +193,7 @@ function ChecksTable({ checks }: { checks: TvboxCheckItem[] }) {
             {filtered.map((check) => (
               <tr
                 key={check.id ?? `${check.targetHash}-${check.targetName}`}
-                className="border-t border-border"
+                className="border-t border-border-soft"
               >
                 <td className="max-w-[260px] px-2 py-1.5">
                   <div className="truncate text-text-soft">{check.targetName || '—'}</div>
@@ -239,7 +239,7 @@ function LiveLists({ lists }: { lists: NonNullable<TvboxDetail['liveLists']> }) 
       {lists.map((list) => (
         <div
           key={list.id ?? list.targetHash}
-          className="rounded-sm border border-border bg-surface p-2.5"
+          className="rounded-sm border border-border-soft bg-surface p-2.5"
         >
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta">
             <span className="font-medium text-text-soft">{list.targetName || '直播源'}</span>
@@ -273,7 +273,10 @@ function TemplateCards({
   return (
     <div className="flex max-h-[42dvh] flex-col gap-2 overflow-y-auto">
       {templates.map((template) => (
-        <div key={template.resourceId} className="rounded-sm border border-border bg-surface p-2.5">
+        <div
+          key={template.resourceId}
+          className="rounded-sm border border-border-soft bg-surface p-2.5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-body font-medium text-text">
               {template.resourceName}
@@ -333,7 +336,7 @@ function RunHistory({ currentRunId }: { currentRunId?: string }) {
             'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border px-2.5 py-1.5 text-meta',
             run.runId === currentRunId
               ? 'border-accent bg-accent-soft text-text'
-              : 'border-border bg-surface text-text-soft',
+              : 'border-border-soft bg-surface text-text-soft',
           )}
         >
           <span className="font-mono font-medium">{runStatusLabel(run)}</span>

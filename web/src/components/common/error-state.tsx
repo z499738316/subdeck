@@ -30,7 +30,7 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        'flex flex-col items-center justify-center rounded-md border border-danger/40 bg-danger-soft text-center',
+        'flex flex-col items-center justify-center rounded-lg border border-danger/40 bg-danger-soft text-center',
         compact ? 'gap-1 px-4 py-5' : 'gap-2 px-6 py-10',
         className,
       )}

@@ -81,7 +81,7 @@ function OpmlWorkspace({
   return (
     <div
       data-testid="editor-opml"
-      className="min-w-0 rounded-md border border-border bg-surface p-3 shadow-panel"
+      className="min-w-0 rounded-md border border-border-soft bg-surface p-3 shadow-panel"
     >
       <OpmlEditor
         doc={doc}

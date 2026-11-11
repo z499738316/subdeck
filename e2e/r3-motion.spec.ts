@@ -5,7 +5,8 @@ import { BASE_PATH, createResource, gotoHash, loginApi, uniqueSuffix } from './r
  * R3 动效系统（02-ui §6）：
  * - 只验证时长/缓动/降级等可稳定断言的属性，不逐帧比对动画；
  * - reduced-motion 下所有动效关闭；
- * - 无装饰 canvas、无无限循环装饰动画、CLS 与长任务在预算内。
+ * - 装饰 canvas 只允许出现在粒子层（data-sd-particle-state），无限动画只允许场景暖光漂移，
+ *   CLS 与长任务在预算内。
  */
 
 // 01 §3.2.2：只允许动画 transform/opacity；这些属性一律不得出现在 Toast 过渡里。
@@ -89,6 +90,34 @@ async function animationStyle(
       const style = getComputedStyle(element);
       return { name: style.animationName, duration: style.animationDuration };
     });
+}
+
+async function pseudoAnimationStyle(
+  page: Page,
+  selector: string,
+  pseudo: string,
+): Promise<{ name: string; duration: string; playState: string }> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((element, pseudoElement) => {
+      const style = getComputedStyle(element, pseudoElement);
+      return {
+        name: style.animationName,
+        duration: style.animationDuration,
+        playState: style.animationPlayState,
+      };
+    }, pseudo);
+}
+
+/** 装饰 canvas 只允许存在于粒子层；返回越界 canvas 数量。 */
+async function strayCanvasCount(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      [...document.querySelectorAll('canvas')].filter(
+        (canvas) => !canvas.closest('[data-sd-particle-state]'),
+      ).length,
+  );
 }
 
 async function collectPerf(page: Page): Promise<{ cls: number; maxLongTask: number }> {
@@ -217,8 +246,17 @@ test('reduced-motion：页面、弹窗、按压过渡全部关闭', async ({ pag
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   expect((await animationStyle(page, '.sd-page-enter')).name).toBe('none');
+  // 2.2.0 B 方案：reduced-motion 下漂移、视差、聚光、粒子全部关闭。
+  expect((await pseudoAnimationStyle(page, '.sd-scene-drift', '::before')).name).toBe('none');
+  await expect(page.locator('html')).toHaveAttribute('data-sd-motion', 'static');
+  await expect(page.locator('html')).toHaveAttribute('data-sd-spotlight', 'off');
 
   await gotoHash(page, '#/mcp');
+  await expect(page.locator('[data-sd-particle-state]').first()).toHaveAttribute(
+    'data-sd-particle-state',
+    'off',
+  );
+  expect(await page.locator('[data-sd-particle-state] canvas').count()).toBe(0);
   await page.getByRole('button', { name: '新建 MCP' }).click();
   await expect(page.getByTestId('dialog-mcp-editor')).toBeVisible();
   expect((await animationStyle(page, '.sd-dialog-content')).name).toBe('none');
@@ -255,7 +293,8 @@ test('无装饰 canvas / 无限动画，CLS 与长任务在预算内', async ({ 
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await page.waitForTimeout(600);
 
-  expect(await page.locator('canvas').count()).toBe(0);
+  // 2.2.0 B 方案：canvas 只允许出现在粒子层（登录 / 空状态），不得有第二类装饰 canvas。
+  expect(await strayCanvasCount(page), '装饰 canvas 只允许存在于粒子层').toBe(0);
   const infinite = await page.evaluate(() =>
     document
       .getAnimations()
@@ -265,7 +304,24 @@ test('无装饰 canvas / 无限动画，CLS 与长任务在预算内', async ({ 
       })
       .map((animation) => (animation as CSSAnimation).animationName ?? ''),
   );
-  expect(infinite, '不允许无限循环装饰动画').toEqual([]);
+  expect(
+    infinite.filter((name) => name !== 'sd-scene-drift'),
+    '无限动画只允许场景暖光漂移',
+  ).toEqual([]);
+
+  // 浅色桌面启用漂移，页面隐藏时暂停（02-ui §2.9 / §2.10）。
+  const drift = await pseudoAnimationStyle(page, '.sd-scene-drift', '::before');
+  expect(drift.name, '浅色桌面启用暖光漂移').toBe('sd-scene-drift');
+  expect(drift.duration).toBe('28s');
+  expect(drift.playState).toBe('running');
+  const pausedDrift = await page.evaluate(() => {
+    document.documentElement.setAttribute('data-document-hidden', '');
+    const glow = document.querySelector('.sd-scene-drift');
+    const state = glow ? getComputedStyle(glow, '::before').animationPlayState : 'none';
+    document.documentElement.removeAttribute('data-document-hidden');
+    return state;
+  });
+  expect(pausedDrift, '页面隐藏时暂停漂移').toBe('paused');
 
   const perf = await collectPerf(page);
   expect(perf.cls, 'CLS 预算 0.05').toBeLessThanOrEqual(0.05);

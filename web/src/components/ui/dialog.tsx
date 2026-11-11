@@ -32,7 +32,7 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'sd-dialog-content fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border-strong bg-surface-raised text-text shadow-modal max-md:inset-0 max-md:top-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none',
+          'sd-dialog-content fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-raised text-text shadow-modal max-md:inset-0 max-md:top-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none',
           sizeMap[size],
           className,
         )}
@@ -54,7 +54,7 @@ export const DialogContent = React.forwardRef<
 
 export const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn('flex flex-col gap-1 border-b border-border px-5 py-4 pr-12', className)}
+    className={cn('flex flex-col gap-1 border-b border-border-soft px-5 py-4 pr-12', className)}
     {...props}
   />
 );
@@ -62,7 +62,7 @@ export const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLD
 export const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'mt-auto flex flex-col-reverse gap-2 border-t border-border px-5 py-3 sm:flex-row sm:justify-end',
+      'mt-auto flex flex-col-reverse gap-2 border-t border-border-soft px-5 py-3 sm:flex-row sm:justify-end',
       className,
     )}
     {...props}

@@ -53,7 +53,7 @@ export function getThemeMode(): ThemeMode {
 }
 
 const THEME_COLOR_FALLBACK: Record<ResolvedTheme, string> = {
-  light: '#f3f1ee',
+  light: '#efe7da',
   dark: '#0e1013',
 };
 

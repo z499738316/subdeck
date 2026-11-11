@@ -68,7 +68,7 @@ function KeyMetaFields({ state }: { state: ReturnType<typeof useKeyDialog> }) {
           data-testid="field-upstream-key-weight"
         />
       </FormField>
-      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-surface-sunken p-2.5">
+      <div className="flex items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
         <Label htmlFor="upstream-key-enabled" className="text-label text-text-soft">
           启用
         </Label>

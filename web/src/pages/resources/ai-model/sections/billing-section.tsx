@@ -47,7 +47,7 @@ function BillingModePicker({ editor, disabled }: { editor: AiModelEditor; disabl
               <label
                 key={mode.value}
                 htmlFor={`pricing-mode-${mode.value}`}
-                className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface-sunken p-2.5"
+                className="flex cursor-pointer items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5"
               >
                 <RadioGroupItem
                   id={`pricing-mode-${mode.value}`}
@@ -92,7 +92,7 @@ export function BillingSection({ editor }: { editor: AiModelEditor }) {
       data-testid="section-billing"
     >
       <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface-sunken p-2.5">
+        <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
           <div>
             <Label
               htmlFor="field-pricingConfigured"

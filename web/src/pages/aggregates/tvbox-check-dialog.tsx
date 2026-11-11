@@ -31,7 +31,7 @@ function Counts({ summary }: { summary: JsonObject }) {
   return (
     <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
       {entries.map(([key, label, tone]) => (
-        <div key={key} className="rounded-sm border border-border bg-surface px-2 py-1.5">
+        <div key={key} className="rounded-sm border border-border-soft bg-surface px-2 py-1.5">
           <div className="text-meta text-muted">{label}</div>
           <div className={`font-mono text-title-sm font-semibold num ${tone}`}>
             {Number(summary[key]) || 0}

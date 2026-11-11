@@ -59,7 +59,7 @@ export function FilterBar({
               <DialogTitle>筛选</DialogTitle>
             </DialogHeader>
             <DialogBody className="flex flex-col gap-3">{children}</DialogBody>
-            <div className="flex gap-2 border-t border-border p-3">
+            <div className="flex gap-2 border-t border-border-soft p-3">
               {onClear ? (
                 <Button
                   variant="secondary"
@@ -107,7 +107,7 @@ export function FilterChip({
         'sd-pressable relative inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-label transition-colors max-lg:min-h-10',
         active
           ? 'border-accent-border bg-accent-soft text-text after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
-          : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+          : 'border-border bg-surface text-muted hover:border-border-control hover:text-text',
         disabledReason && 'border-border text-dim',
       )}
     >

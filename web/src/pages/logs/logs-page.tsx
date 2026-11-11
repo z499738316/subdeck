@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/common/page-header';
+import { SceneHeader } from '@/components/effects/scene-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessLogsTab } from './access-logs-tab';
 import { AiUsageTab } from './ai-tab';
@@ -116,7 +116,8 @@ export default function LogsPage() {
 
   return (
     <div className="flex flex-col" data-testid="page-logs">
-      <PageHeader
+      <SceneHeader
+        variant="compact"
         index="05"
         eyebrow="统计与日志"
         title="统计与日志"

@@ -1,11 +1,19 @@
-import { KeyRound, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { ExternalLink, KeyRound, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatNumber } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import type { McpAggregation } from '@/lib/api-types';
 import {
   aggregationError,
@@ -28,10 +36,12 @@ function AggregationCardHeader({
   aggregation,
   updating,
   callbacks,
+  compact,
 }: {
   aggregation: McpAggregation;
   updating: boolean;
   callbacks: AggregationCallbacks;
+  compact?: boolean;
 }) {
   const status = aggregationStatus(aggregation);
   return (
@@ -56,19 +66,27 @@ function AggregationCardHeader({
             {status.label}
           </Badge>
         </div>
-        <h3 className="mt-1 break-all text-title-sm font-semibold text-text">
+        <h3
+          className={cn(
+            'mt-1 break-all text-title-sm font-semibold text-text',
+            compact && 'line-clamp-1',
+          )}
+          title={compact ? aggregation.name : undefined}
+        >
           <Link className="hover:text-accent" to={`/aggregates/mcp/${aggregation.id}`}>
             {aggregation.name}
           </Link>
         </h3>
         <div className="break-all font-mono text-meta text-muted">{aggregation.path}</div>
       </div>
-      <Switch
-        checked={aggregation.enabled}
-        disabled={updating}
-        aria-label={`启用聚合 ${aggregation.name}`}
-        onCheckedChange={(checked) => callbacks.onToggleEnabled(aggregation, checked)}
-      />
+      {compact ? null : (
+        <Switch
+          checked={aggregation.enabled}
+          disabled={updating}
+          aria-label={`启用聚合 ${aggregation.name}`}
+          onCheckedChange={(checked) => callbacks.onToggleEnabled(aggregation, checked)}
+        />
+      )}
     </div>
   );
 }
@@ -122,7 +140,7 @@ function AggregationCardActions({
   callbacks: AggregationCallbacks;
 }) {
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border pt-2">
+    <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border-soft pt-2">
       <Button size="sm" variant="ghost" onClick={() => callbacks.onTokens(aggregation)}>
         <KeyRound aria-hidden className="size-3.5" />
         Token
@@ -158,20 +176,140 @@ function AggregationCardActions({
   );
 }
 
-export function AggregationCard({
+const CARD_SHELL =
+  'sd-card-paper flex min-w-0 flex-col rounded-lg border border-border-soft bg-surface p-3 shadow-panel hover:border-border-control';
+
+/** 紧凑卡「更多」菜单：Token/检查/查看详情/删除，菜单项与原操作一致。 */
+function AggregationCardMenu({
+  aggregation,
+  checking,
+  callbacks,
+}: {
+  aggregation: McpAggregation;
+  checking: boolean;
+  callbacks: AggregationCallbacks;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`更多操作：${aggregation.name}`}
+          data-testid={`action-more-aggregation-${aggregation.id}`}
+        >
+          <MoreHorizontal aria-hidden className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => callbacks.onTokens(aggregation)}>
+          <KeyRound aria-hidden className="size-3.5" />
+          Token
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={checking} onSelect={() => callbacks.onCheck(aggregation)}>
+          <RefreshCw aria-hidden className="size-3.5" />
+          {checking ? '检查中…' : '检查'}
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to={`/aggregates/mcp/${aggregation.id}`}>
+            <ExternalLink aria-hidden className="size-3.5" />
+            查看详情
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          destructive
+          aria-label={`删除聚合 ${aggregation.name}`}
+          onSelect={() => callbacks.onDelete(aggregation)}
+        >
+          <Trash2 aria-hidden className="size-3.5" />
+          删除聚合
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CompactAggregationCard({
   aggregation,
   checking,
   updating,
   callbacks,
+  className,
 }: {
   aggregation: McpAggregation;
   checking: boolean;
   updating: boolean;
   callbacks: AggregationCallbacks;
+  className?: string;
 }) {
   return (
     <article
-      className="flex flex-col rounded-md border border-border bg-surface p-3 shadow-panel hover:border-border-strong"
+      className={cn(CARD_SHELL, className)}
+      data-sd-spotlight
+      data-compact="true"
+      data-testid={`mcp-aggregation-card-${aggregation.id}`}
+    >
+      <AggregationCardHeader
+        aggregation={aggregation}
+        updating={updating}
+        callbacks={callbacks}
+        compact
+      />
+      {aggregation.description ? (
+        <p className="mt-2 line-clamp-1 break-all text-meta text-muted">
+          {aggregation.description}
+        </p>
+      ) : null}
+      <div className="mt-auto pt-3">
+        <div className="flex items-center gap-1 border-t border-border-soft pt-2">
+          <Button size="sm" variant="ghost" onClick={() => callbacks.onEdit(aggregation)}>
+            <Pencil aria-hidden className="size-3.5" />
+            编辑
+          </Button>
+          <div className="ml-auto">
+            <AggregationCardMenu
+              aggregation={aggregation}
+              checking={checking}
+              callbacks={callbacks}
+            />
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function AggregationCard({
+  aggregation,
+  checking,
+  updating,
+  compact,
+  className,
+  callbacks,
+}: {
+  aggregation: McpAggregation;
+  checking: boolean;
+  updating: boolean;
+  compact?: boolean;
+  className?: string;
+  callbacks: AggregationCallbacks;
+}) {
+  if (compact) {
+    return (
+      <CompactAggregationCard
+        aggregation={aggregation}
+        checking={checking}
+        updating={updating}
+        callbacks={callbacks}
+        className={className}
+      />
+    );
+  }
+  return (
+    <article
+      className={cn(CARD_SHELL, className)}
+      data-sd-spotlight
       data-testid={`mcp-aggregation-card-${aggregation.id}`}
     >
       <AggregationCardHeader aggregation={aggregation} updating={updating} callbacks={callbacks} />

@@ -29,7 +29,7 @@ export function SectionNav({
     <nav
       aria-label={ariaLabel}
       className={cn(
-        'sd-scroll-x flex gap-1 border-b border-border pb-2 lg:flex-col lg:border-b-0 lg:border-r lg:pb-0 lg:pr-3',
+        'sd-scroll-x flex gap-1 border-b border-border-soft pb-2 lg:flex-col lg:border-b-0 lg:border-r lg:pb-0 lg:pr-3',
         sticky &&
           'sticky top-[calc(var(--layout-appbar)+env(safe-area-inset-top))] z-[var(--z-sticky)] bg-bg py-2 lg:top-[var(--layout-appbar)]',
         className,

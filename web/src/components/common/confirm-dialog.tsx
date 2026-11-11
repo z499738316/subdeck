@@ -52,7 +52,7 @@ export function ConfirmDialog({
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {children}
         {requireCheckbox ? (
-          <div className="flex items-start gap-2 rounded-sm border border-border bg-surface-sunken p-2.5">
+          <div className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
             <Checkbox
               id="confirm-checkbox"
               checked={checked}

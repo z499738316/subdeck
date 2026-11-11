@@ -53,7 +53,7 @@ export function TokenPreviewDialog({ open, onOpenChange, token }: TokenPreviewDi
               <p className="text-meta text-muted">
                 共 {tools.length} 个工具；实际可见还取决于全局开关与依赖可用性。
               </p>
-              <ul className="flex flex-col divide-y divide-border rounded-sm border border-border">
+              <ul className="flex flex-col divide-y divide-border-soft rounded-sm border border-border-soft">
                 {tools.map((tool) => (
                   <li
                     key={tool.name}

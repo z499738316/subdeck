@@ -23,7 +23,7 @@ export function ToolRow({
 }) {
   const unavailable = isToolUnavailable(tool);
   return (
-    <div className="flex items-start gap-2.5 border-t border-border px-3 py-2 first:border-t-0">
+    <div className="flex items-start gap-2.5 border-t border-border-soft px-3 py-2 first:border-t-0">
       <Checkbox
         className="mt-0.5"
         checked={enabled}
@@ -79,7 +79,7 @@ export function ToolGroupPanel({
   const checked = enabledCount === 0 ? false : allEnabled ? true : 'indeterminate';
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="overflow-hidden rounded-sm border border-border bg-surface">
+      <div className="overflow-hidden rounded-sm border border-border-soft bg-surface">
         <div className="flex items-center gap-2 bg-surface-sunken px-3 py-2">
           <Checkbox
             checked={checked}
@@ -99,7 +99,7 @@ export function ToolGroupPanel({
         </div>
         <CollapsibleContent>
           {group.description ? (
-            <p className="border-t border-border px-3 py-1.5 text-meta text-dim">
+            <p className="border-t border-border-soft px-3 py-1.5 text-meta text-dim">
               {group.description}
             </p>
           ) : null}

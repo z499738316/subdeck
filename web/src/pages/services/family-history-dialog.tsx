@@ -99,7 +99,7 @@ function HistoryPanel({
     );
   }
   return (
-    <div className="overflow-hidden rounded-sm border border-border">
+    <div className="overflow-hidden rounded-sm border border-border-soft">
       <table className="w-full text-left text-meta">
         <thead className="bg-surface-sunken text-muted">
           <tr>
@@ -114,7 +114,7 @@ function HistoryPanel({
           {items.map((item, index) => {
             const info = familyStatusInfo(item.status);
             return (
-              <tr key={`${item.checkedAt}-${index}`} className="border-t border-border">
+              <tr key={`${item.checkedAt}-${index}`} className="border-t border-border-soft">
                 <td className="px-2 py-2">
                   <StatusLamp status={info.lamp} label={info.label} />
                 </td>

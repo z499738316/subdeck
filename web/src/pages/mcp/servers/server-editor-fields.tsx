@@ -249,7 +249,7 @@ export function EditorToggles({
   const switched =
     editing && initialTransport && (form.transportTouched || initialTransport !== form.transport);
   return (
-    <div className="flex flex-col gap-2.5 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2.5 rounded-sm border border-border-soft bg-surface-sunken p-3">
       {switched ? (
         <p className="text-meta text-warn">
           传输方式已从 {initialTransport} 切换到 {form.transport}

@@ -81,7 +81,7 @@ function FormatRow({
     secretVault.get(aggregateSecretKey(aggregate.id)),
   );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-surface-sunken px-2.5 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2">
       <div className="min-w-0">
         <div className="text-body font-medium text-text">{format.label}</div>
         <div className="break-all font-mono text-meta text-muted">{maskTokenUrl(full)}</div>
@@ -173,7 +173,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
         <InlineNote>预览不包含 token；复制含 token 链接需二次确认。</InlineNote>
       </div>
       {preview ? (
-        <pre className="max-h-64 overflow-auto rounded-sm border border-border bg-code-bg p-3 font-mono text-meta">
+        <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
           {preview}
         </pre>
       ) : null}
@@ -227,7 +227,7 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
       {error ? <Alert tone="danger">{error}</Alert> : null}
       {result ? (
         <>
-          <pre className="max-h-64 overflow-auto rounded-sm border border-border bg-code-bg p-3 font-mono text-meta">
+          <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
             {String(result.content || '(空)')}
           </pre>
           <div className="flex items-center justify-between gap-2">
@@ -254,7 +254,7 @@ function FixedLink({ aggregate }: { aggregate: Aggregate }) {
   return (
     <div className="flex flex-col gap-3">
       <InlineNote>该类型只有固定公开链接，可直接复制或交给客户端使用。</InlineNote>
-      <div className="break-all rounded-sm border border-border bg-surface-sunken p-3 font-mono text-body">
+      <div className="break-all rounded-sm border border-border-soft bg-surface-sunken p-3 font-mono text-body">
         {maskTokenUrl(full)}
       </div>
       <div>

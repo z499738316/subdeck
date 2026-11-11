@@ -66,7 +66,7 @@ export function NewResourceFields({
       {kind === 'ai_model' ? (
         <NewResourceAiFields form={form} />
       ) : (
-        <p className="rounded-sm border border-border bg-surface-sunken px-2.5 py-2 text-meta text-muted">
+        <p className="rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-muted">
           创建后会按所选类型填入示例模板并进入编辑器；订阅清单创建后进入 OPML 编辑器。
         </p>
       )}

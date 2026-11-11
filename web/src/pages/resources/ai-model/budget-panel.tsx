@@ -32,7 +32,7 @@ function BudgetUsage({ budget }: { budget: BudgetEditor }) {
   const day = budget.usage?.day;
   const month = budget.usage?.month;
   return (
-    <div className="grid grid-cols-2 gap-3 rounded-sm border border-border bg-surface-sunken p-3 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 rounded-sm border border-border-soft bg-surface-sunken p-3 sm:grid-cols-4">
       <StatReadout label="今日 tokens" value={formatNumber(usageValue(day, 'tokens'))} />
       <StatReadout label="今日费用" value={formatCost(usageValue(day, 'cost'))} />
       <StatReadout label="本月 tokens" value={formatNumber(usageValue(month, 'tokens'))} />
@@ -119,7 +119,7 @@ function BudgetPolicyFields({ budget }: { budget: BudgetEditor }) {
 function BudgetFields({ budget }: { budget: BudgetEditor }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface-sunken p-2.5">
+      <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
         <div>
           <Label htmlFor="field-budget-enabled" className="text-label font-medium text-text-soft">
             启用预算

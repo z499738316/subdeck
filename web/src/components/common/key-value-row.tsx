@@ -33,7 +33,7 @@ export function KeyValueRowEditor({
 }: KeyValueRowEditorProps) {
   const masked = Boolean(row.hasValue && existingMasked);
   return (
-    <div className="grid grid-cols-1 gap-1.5 rounded-sm border border-border bg-surface-sunken p-2 sm:grid-cols-[1fr_1.4fr_auto]">
+    <div className="grid grid-cols-1 gap-1.5 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[1fr_1.4fr_auto]">
       <div>
         <Label className="mb-1 block text-meta" htmlFor={`kv-key-${index}`}>
           {keyLabel}
@@ -83,7 +83,7 @@ function MaskedValueCell({
   onClear?: (key: string) => void;
 }) {
   return (
-    <div className="flex h-[34px] items-center justify-between gap-2 rounded-sm border border-border bg-surface px-2.5 text-meta text-muted max-lg:h-11">
+    <div className="flex h-[34px] items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface px-2.5 text-meta text-muted max-lg:h-11">
       <span>已设置（不显示）</span>
       <div className="flex gap-1">
         {onReplace ? (

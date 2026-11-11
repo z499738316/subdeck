@@ -50,7 +50,7 @@ export function ThemePanel() {
                 'sd-pressable relative flex min-h-16 flex-col items-center justify-center gap-1 rounded-xs border px-2 py-2 text-meta',
                 active
                   ? 'border-accent bg-accent-soft font-semibold text-accent'
-                  : 'border-transparent text-muted hover:border-border hover:bg-surface-hover hover:text-text',
+                  : 'border-transparent text-muted hover:border-border-control hover:bg-surface-hover hover:text-text',
               )}
             >
               <Icon aria-hidden className="size-4" />

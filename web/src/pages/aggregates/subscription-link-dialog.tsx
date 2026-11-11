@@ -70,7 +70,7 @@ function LinkOptions({
 function LinkResult({ url, result, target }: { url: string; result: JsonObject; target: string }) {
   const protectedLink = result.hasAccessToken === true;
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="break-all font-mono text-body text-text-soft">{maskTokenUrl(url)}</div>
       <div className="text-meta text-muted">
         格式 {String((result.format as JsonObject)?.label || target)} ·{' '}

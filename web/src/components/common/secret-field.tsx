@@ -156,7 +156,7 @@ function SecretInput({
             )}
           </button>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-surface px-2 text-meta text-muted">
+        <span className="inline-flex items-center gap-1 rounded-sm border border-border-soft bg-surface px-2 text-meta text-muted">
           <KeyRound aria-hidden className="size-3.5" />
           仅保存后生效
         </span>

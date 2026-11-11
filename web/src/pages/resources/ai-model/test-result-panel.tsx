@@ -94,7 +94,7 @@ function ResultSummary({ editor }: { editor: AiModelEditor }) {
           {result.results.map((item, index) => (
             <li
               key={`${item.type ?? 'endpoint'}-${index}`}
-              className="flex flex-wrap items-center gap-2 rounded-sm border border-border bg-surface-sunken px-2 py-1.5 text-meta"
+              className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2 py-1.5 text-meta"
             >
               <span className="font-mono text-text-soft">{item.type ?? item.label ?? '端点'}</span>
               <StatusLamp
@@ -139,7 +139,7 @@ export function TestResultPanel({ editor }: { editor: AiModelEditor }) {
   return (
     <div
       role="status"
-      className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3"
+      className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3"
       data-testid="test-result-panel"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

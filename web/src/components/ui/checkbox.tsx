@@ -11,7 +11,7 @@ export const Checkbox = React.forwardRef<
     <CheckboxPrimitive.Root
       ref={ref}
       className={cn(
-        'peer size-4 shrink-0 rounded-xs border border-border-control bg-surface-sunken text-on-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-active',
+        'peer size-4 shrink-0 rounded-sm border border-border-control bg-surface-sunken text-on-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-active',
         'data-[state=checked]:border-accent-fill data-[state=checked]:bg-accent-fill',
         'data-[state=indeterminate]:border-accent-fill data-[state=indeterminate]:bg-accent-fill',
         className,

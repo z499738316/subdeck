@@ -26,7 +26,7 @@ function AggregationEnabledToggle({
   onChange: (enabled: boolean) => void;
 }) {
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-body text-text">启用该聚合</div>

@@ -51,7 +51,7 @@ function NonPrimaryPanel({
   const tab = WIZARD_TABS.find((item) => item.id === activeTab);
   const primary = primaryTabLabel(guide);
   return (
-    <div className="flex flex-col items-start gap-2 rounded-md border border-border bg-surface-sunken p-4">
+    <div className="flex flex-col items-start gap-2 rounded-md border border-border-soft bg-surface-sunken p-4">
       <Badge tone="warn">非主接入方式</Badge>
       <h3 className="text-title-sm font-semibold text-text">{tab?.label || activeTab}</h3>
       <p className="text-body text-text-soft">{tab?.scenario}</p>
@@ -109,7 +109,7 @@ function PrimaryGuidePanel({
             {guide.hasAccessToken ? '含访问密钥，按掩码显示' : '未设置访问密钥'}
           </span>
         </div>
-        <code className="mt-1 block break-all rounded-sm border border-border bg-surface-sunken px-2.5 py-2 font-mono text-meta text-text-soft">
+        <code className="mt-1 block break-all rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 font-mono text-meta text-text-soft">
           {guide.maskedUrl || guide.publicPath || '—'}
         </code>
       </section>
@@ -162,7 +162,7 @@ function GuideSnippet({ snippet }: { snippet: string }) {
   return (
     <section>
       <h3 className="text-label font-semibold text-text-soft">可复制片段（掩码预览）</h3>
-      <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-sm border border-border bg-surface-sunken px-2.5 py-2 font-mono text-meta text-text-soft sd-scroll-x">
+      <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 font-mono text-meta text-text-soft sd-scroll-x">
         {snippet || '—'}
       </pre>
     </section>

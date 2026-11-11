@@ -202,7 +202,7 @@ function SubscriptionAdvancedFields({
 
 function SubscriptionAdvanced({ form, patch }: { form: SubscriptionFormState; patch: Patch }) {
   return (
-    <details className="rounded-sm border border-border bg-surface-sunken p-3">
+    <details className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <summary className="cursor-pointer text-label font-medium text-text-soft">
         高级：标签、流量信息与处理流程
       </summary>
@@ -254,7 +254,7 @@ function SubscriptionTokenFields({
           onClear={clear}
         />
       ) : (
-        <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+        <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
           <SecretField
             mode="new"
             label={hasStored ? '新访问密钥（待保存）' : '访问密钥'}

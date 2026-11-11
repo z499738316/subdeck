@@ -121,7 +121,7 @@ function ClientRenameFields({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2 rounded-sm border border-border bg-surface-sunken px-3 py-2 text-meta">
+      <div className="grid grid-cols-2 gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta">
         <div>
           <div className="text-dim">客户端类型码</div>
           <code className="font-mono text-text-soft">{family || '—'}</code>
@@ -149,7 +149,7 @@ function ClientRenameFields({
           恢复默认
         </Button>
       </div>
-      <label className="flex items-start gap-2 rounded-sm border border-border bg-surface-sunken p-2.5">
+      <label className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
         <Checkbox
           checked={confirmed}
           onCheckedChange={(checked) => onConfirmed(checked === true)}

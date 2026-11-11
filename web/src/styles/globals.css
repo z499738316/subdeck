@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './tokens.css';
+@import './scene.css';
 
 /* 主题只由 data-theme 驱动，不跟随系统 media query；主题只有 light/dark 两套。 */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
@@ -142,7 +143,6 @@ pre {
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
-  border-radius: var(--radius-xs);
 }
 
 /* ---------- 网格背景：背景，不是装饰 ---------- */
@@ -297,7 +297,7 @@ pre {
 .sd-code-editor .cm-gutters {
   background: var(--color-code-bg);
   color: var(--color-code-gutter);
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--sd-border-soft);
 }
 
 .sd-code-editor .cm-activeLine,
@@ -326,7 +326,7 @@ pre {
 
 .sd-chart .recharts-cartesian-axis-line,
 .sd-chart .recharts-cartesian-axis-tick-line {
-  stroke: var(--color-border);
+  stroke: var(--sd-border-soft);
 }
 
 .sd-chart .recharts-text {
@@ -357,11 +357,7 @@ pre {
     height: min(var(--layout-auth-halo), 100vw);
     translate: -50% -50%;
     pointer-events: none;
-    background: radial-gradient(circle at 50% 36%, rgba(226, 145, 95, 0.1), transparent 62%);
-  }
-
-  :root[data-theme='light'] .sd-auth-halo {
-    background: radial-gradient(circle at 50% 36%, rgba(156, 74, 32, 0.08), transparent 62%);
+    background: radial-gradient(circle at 50% 36%, var(--sd-halo), transparent 62%);
   }
 
   .sd-auth-card {
@@ -593,8 +589,8 @@ pre {
     content: '';
     position: absolute;
     top: 0;
-    right: 0;
-    left: 0;
+    right: 14px;
+    left: 14px;
     height: 1px;
     pointer-events: none;
     background: var(--color-accent);
@@ -652,8 +648,22 @@ pre {
   .sd-dialog-content[data-state='open'],
   .sd-dialog-content[data-state='closed'],
   .sd-dialog-overlay[data-state='open'],
-  .sd-dialog-overlay[data-state='closed'] {
+  .sd-dialog-overlay[data-state='closed'],
+  .sd-scene-drift::before,
+  .sd-scene-parallax {
     animation: none;
+  }
+
+  .sd-card-paper {
+    translate: none;
+  }
+
+  .sd-card-paper::before {
+    display: none;
+  }
+
+  .sd-particles {
+    display: none;
   }
 
   .sd-pressable,
@@ -675,6 +685,7 @@ pre {
 
 :root[data-document-hidden] .sd-skeleton,
 :root[data-document-hidden] .sd-route-progress,
+:root[data-document-hidden][data-sd-motion='full'] .sd-scene-drift::before,
 :root[data-document-hidden] #boot .boot-line::after {
   animation-play-state: paused;
 }

@@ -61,7 +61,7 @@ function BookSourceSummaryStrip({ data }: { data: BookSourceOverview }) {
   const summary = data.summary;
   const stats = summaryStats(summary);
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-sm border border-border bg-surface-sunken px-2.5 py-2 text-meta">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta">
       <StatusLamp status="ok" label={`通过 ${formatNumber(stats.passed)}`} />
       <StatusLamp status="warn" label={`疑似 ${formatNumber(stats.suspect)}`} />
       <StatusLamp status="busy" label={`未知 ${formatNumber(stats.unknown)}`} />

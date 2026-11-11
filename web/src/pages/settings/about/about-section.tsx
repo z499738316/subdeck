@@ -34,7 +34,7 @@ export function AboutSection() {
             );
           })}
         </div>
-        <div className="mt-4 flex items-start gap-2 rounded-sm border border-border bg-surface-sunken px-3 py-2 text-meta text-muted">
+        <div className="mt-4 flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta text-muted">
           <Database aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>数据只保存在本机；页面不会展示密钥、环境变量、构建路径或数据库位置。</span>
         </div>

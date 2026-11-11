@@ -19,7 +19,7 @@ export function BootSplash({ label = '正在启动订阅控制台' }: { label?: 
           <div className="font-mono text-[9px] tracking-label text-muted">Sub-Deck</div>
         </div>
       </div>
-      <div className="mt-5 h-px w-40 overflow-hidden bg-border">
+      <div className="mt-5 h-px w-40 overflow-hidden bg-border-soft">
         <div className="sd-skeleton h-px w-1/2" />
       </div>
       <p className="mt-3 text-meta text-muted">{label}</p>

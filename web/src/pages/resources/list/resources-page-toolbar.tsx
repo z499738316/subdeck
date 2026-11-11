@@ -1,5 +1,6 @@
 import { LayoutGrid, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConsoleBand } from '@/components/common/console-band';
 import { SearchInput } from '@/components/common/search-input';
 import type { FilterCounts } from '@/lib/resource-type-filters';
 import type { ResourceView } from './constants';
@@ -70,7 +71,7 @@ export function ResourcesPageToolbar({
 }) {
   const subscriptionView = filter === 'subscriptions';
   return (
-    <div className="flex flex-col gap-2">
+    <ConsoleBand className="flex flex-col gap-2">
       <ResourcesFilterBar
         filter={filter}
         aiType={aiType}
@@ -96,6 +97,6 @@ export function ResourcesPageToolbar({
           </>
         )}
       </div>
-    </div>
+    </ConsoleBand>
   );
 }

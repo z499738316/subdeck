@@ -15,7 +15,7 @@ function LimitsReadout({ limits }: { limits?: AiLimits }) {
   const context = limits?.contextWindow;
   const output = limits?.maxOutputTokens;
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="grid grid-cols-2 gap-3">
         <StatReadout
           label="上下文窗口"

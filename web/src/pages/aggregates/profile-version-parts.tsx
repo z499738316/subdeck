@@ -45,7 +45,7 @@ function VersionRows({
   onRestore: (version: VersionMeta) => void;
 }) {
   return (
-    <div className="flex flex-col divide-y divide-border rounded-sm border border-border">
+    <div className="flex flex-col divide-y divide-border-soft rounded-sm border border-border-soft">
       {items.map((version) => (
         <div key={version.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
           <span className="font-mono text-label font-semibold text-text">v{version.versionNo}</span>

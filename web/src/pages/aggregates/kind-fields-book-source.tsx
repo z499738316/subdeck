@@ -69,7 +69,7 @@ function BookPreview({
         </Alert>
       ) : null}
       {preview ? (
-        <pre className="max-h-52 overflow-auto rounded-sm border border-border bg-code-bg p-3 font-mono text-meta text-text-soft">
+        <pre className="max-h-52 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta text-text-soft">
           {preview}
         </pre>
       ) : null}

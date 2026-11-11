@@ -12,7 +12,7 @@ import type { AiModelEditor } from '../use-ai-model-editor';
 
 function ExpressionHelp() {
   return (
-    <details className="rounded-sm border border-border bg-surface-sunken p-2.5">
+    <details className="rounded-sm border border-border-soft bg-surface-sunken p-2.5">
       <summary className="cursor-pointer text-meta font-medium text-text-soft">
         变量与函数帮助
       </summary>

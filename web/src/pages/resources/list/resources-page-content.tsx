@@ -12,6 +12,40 @@ import { useResourcePageData } from './use-resource-page-data';
 import { useResourcePageParams } from './use-resources-page';
 import { ValidationBanner } from './validation-banner';
 
+function ResourcesPageListSection({
+  params,
+  data,
+  handlers,
+  onCreate,
+  onClear,
+}: {
+  params: ReturnType<typeof useResourcePageParams>;
+  data: ReturnType<typeof useResourcePageData>;
+  handlers: ResourceCardHandlers;
+  onCreate: (kind?: Resource['kind']) => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      {params.filter === 'subscriptions' ? null : <ValidationBanner />}
+      <ResourcesPageList
+        filter={params.filter}
+        query={params.query}
+        aiType={params.aiType}
+        items={data.filtered}
+        loading={data.resources.isPending}
+        error={data.resources.error}
+        view={params.view}
+        baseUrl={data.baseUrl}
+        handlers={handlers}
+        onRetry={() => void data.resources.refetch()}
+        onClear={onClear}
+        onCreate={onCreate}
+      />
+    </div>
+  );
+}
+
 export function ResourcesPageContent() {
   const navigate = useNavigate();
   const params = useResourcePageParams();
@@ -43,35 +77,33 @@ export function ResourcesPageContent() {
     navigate('/');
   };
   return (
-    <div className="flex flex-col gap-3" data-testid="page-resources">
-      <ResourcesPageHeader onCreate={() => openCreate()} />
-      <ResourcesPageToolbar
-        filter={params.filter}
-        query={params.query}
-        onQueryChange={params.setQuery}
-        aiType={params.aiType}
-        onAiTypeChange={params.setAiType}
-        counts={data.counts}
-        aiCounts={data.aiCounts}
-        view={params.view}
-        onViewChange={params.setView}
-        resultCount={data.filtered.length}
-        loading={data.resources.isPending}
-      />
-      {params.filter === 'subscriptions' ? null : <ValidationBanner />}
-      <ResourcesPageList
-        filter={params.filter}
-        query={params.query}
-        aiType={params.aiType}
-        items={data.filtered}
-        loading={data.resources.isPending}
-        error={data.resources.error}
-        view={params.view}
-        baseUrl={data.baseUrl}
+    <div className="flex flex-col" data-testid="page-resources">
+      <div className="flex flex-col">
+        <ResourcesPageHeader
+          counts={data.counts}
+          resultCount={data.filtered.length}
+          onCreate={() => openCreate()}
+        />
+        <ResourcesPageToolbar
+          filter={params.filter}
+          query={params.query}
+          onQueryChange={params.setQuery}
+          aiType={params.aiType}
+          onAiTypeChange={params.setAiType}
+          counts={data.counts}
+          aiCounts={data.aiCounts}
+          view={params.view}
+          onViewChange={params.setView}
+          resultCount={data.filtered.length}
+          loading={data.resources.isPending}
+        />
+      </div>
+      <ResourcesPageListSection
+        params={params}
+        data={data}
         handlers={handlers}
-        onRetry={() => void data.resources.refetch()}
-        onClear={clearFilters}
         onCreate={openCreate}
+        onClear={clearFilters}
       />
       <ResourcesPageDialogs
         newOpen={newOpen}

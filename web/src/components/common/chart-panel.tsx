@@ -44,7 +44,7 @@ export function ChartPanel({
   return (
     <section
       aria-label={title}
-      className={cn('rounded-md border border-border bg-surface p-3 shadow-panel', className)}
+      className={cn('rounded-lg border border-border-soft bg-surface p-3 shadow-panel', className)}
       data-testid={testId}
     >
       <ChartHeader title={title} summary={summary} range={range} />

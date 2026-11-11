@@ -63,7 +63,7 @@ function BookSourceSettingsForm({
       ) : null}
       {query.data ? (
         <>
-          <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface p-3">
+          <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface p-3">
             <div>
               <div className="text-label font-medium text-text">自动体检</div>
               <p className="text-meta text-muted">按间隔自动检查全部书源合集。</p>

@@ -53,7 +53,7 @@ function SubscriptionActions({
   onDelete: (subscription: SubscriptionSummary) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5 border-t border-border pt-2">
+    <div className="flex flex-wrap gap-1.5 border-t border-border-soft pt-2">
       <Button variant="ghost" size="sm" onClick={() => onEdit(subscription)}>
         <Pencil aria-hidden className="size-3.5" />
         编辑
@@ -104,7 +104,7 @@ function SubscriptionRow({
   const state = asCheckItem(check);
   return (
     <article
-      className="flex min-w-0 flex-col gap-2 rounded-sm border border-border bg-surface p-3"
+      className="flex min-w-0 flex-col gap-2 rounded-sm border border-border-soft bg-surface p-3"
       aria-label={`订阅 ${subscription.name}`}
     >
       <div className="flex items-start justify-between gap-2">

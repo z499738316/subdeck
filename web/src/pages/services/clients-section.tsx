@@ -100,7 +100,7 @@ function ClientSummary({ days, data }: { days: number; data: ClientStatusData })
   return (
     <div
       data-testid="client-summary"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border bg-surface-sunken px-3 py-2 text-meta text-muted"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta text-muted"
     >
       <span>
         近 {days} 天请求{' '}

@@ -24,19 +24,19 @@ export function SectionPanel({
   return (
     <section
       className={cn(
-        'relative rounded-md border border-border bg-surface shadow-panel',
+        'relative rounded-lg border border-border-soft bg-surface shadow-panel',
         tone === 'danger' && 'border-danger/50',
         className,
       )}
       {...props}
     >
       {tone === 'danger' ? (
-        <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-md bg-danger" />
+        <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-lg bg-danger" />
       ) : null}
       {title || meta || actions ? (
         <header
           className={cn(
-            'flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-border',
+            'flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-border-soft',
             dense ? 'px-3 py-2' : 'px-4 py-2.5',
             tone === 'danger' && 'pl-5',
           )}

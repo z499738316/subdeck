@@ -119,7 +119,7 @@ function ClientLedgerTable({
   onRename: (row: ClientRow) => void;
 }) {
   return (
-    <div className="hidden overflow-hidden rounded-sm border border-border min-[900px]:block">
+    <div className="hidden overflow-hidden rounded-sm border border-border-soft min-[900px]:block">
       <table className="w-full text-left text-meta">
         <thead className="bg-surface-sunken text-muted">
           <tr>
@@ -133,7 +133,7 @@ function ClientLedgerTable({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.family} className="border-t border-border align-top">
+            <tr key={row.family} className="border-t border-border-soft align-top">
               <td className="px-3 py-2">
                 <ClientIdentity row={row} />
               </td>
@@ -171,7 +171,7 @@ function ClientLedgerCards({
         <div
           key={row.family}
           data-testid={`client-card-${row.family}`}
-          className="rounded-md border border-border bg-surface p-3"
+          className="rounded-md border border-border-soft bg-surface p-3"
         >
           <div className="flex items-start justify-between gap-2">
             <ClientIdentity row={row} />

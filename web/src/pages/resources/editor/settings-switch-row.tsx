@@ -14,7 +14,7 @@ export function SwitchRow({
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface p-3">
+    <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface p-3">
       <div>
         <div className="text-label font-medium text-text">{title}</div>
         <p className="text-meta text-muted">{description}</p>

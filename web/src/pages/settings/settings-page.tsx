@@ -1,8 +1,8 @@
 import { RefreshCw } from 'lucide-react';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import { PageHeader } from '@/components/common/page-header';
 import { SectionNav } from '@/components/common/section-nav';
+import { SceneHeader } from '@/components/effects/scene-header';
 import { Button } from '@/components/ui/button';
 import { useSettings } from '@/hooks/use-data';
 import { useEnumParam } from '@/hooks/use-url-state';
@@ -30,7 +30,8 @@ export default function SettingsPage() {
 
   return (
     <div data-testid="page-settings" className="flex flex-col gap-3">
-      <PageHeader
+      <SceneHeader
+        variant="compact"
         index="06"
         eyebrow="控制台"
         title="设置"

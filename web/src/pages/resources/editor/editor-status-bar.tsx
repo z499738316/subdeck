@@ -17,7 +17,7 @@ export function EditorStatusBar({
   return (
     <div
       data-testid="editor-status-bar"
-      className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border bg-surface px-3 py-1.5 font-mono text-meta text-muted"
+      className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border-soft bg-surface px-3 py-1.5 font-mono text-meta text-muted"
     >
       <span>{contentLanguageLabel(resource)}</span>
       <span>{stats.lines} 行</span>

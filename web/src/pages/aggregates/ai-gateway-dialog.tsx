@@ -40,7 +40,7 @@ function gatewayBase(aggregate: Aggregate): string {
 
 function Snippet({ title, value }: { title: string; value: string }) {
   return (
-    <div className="flex flex-col gap-1 rounded-sm border border-border bg-surface-sunken p-2">
+    <div className="flex flex-col gap-1 rounded-sm border border-border-soft bg-surface-sunken p-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-label font-medium text-text">{title}</span>
         <CopyButton value={value} label="复制" />
@@ -130,7 +130,7 @@ function Models({ aggregate }: { aggregate: Aggregate }) {
             </thead>
             <tbody>
               {models.map((model) => (
-                <tr key={model.id} className="border-t border-border">
+                <tr key={model.id} className="border-t border-border-soft">
                   <td className="py-1.5 pr-3">{model.name}</td>
                   <td className="py-1.5 pr-3 font-mono text-meta">{model.model}</td>
                   <td className="py-1.5 pr-3 font-mono text-meta">{model.protocol}</td>
@@ -259,7 +259,7 @@ function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
   const copy = useGatewayCopy(aggregate);
   const hasToken = Boolean(aggregate.stats?.hasAccessToken) || secretVault.has(key);
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-label font-medium text-text">网关访问密钥</div>

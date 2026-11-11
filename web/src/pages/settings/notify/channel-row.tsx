@@ -76,7 +76,7 @@ function ChannelSummary({ view, toggling, note, onToggle }: SummaryProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate text-body font-semibold text-text">{view.name}</span>
-          <span className="rounded-xs border border-border bg-surface-sunken px-1.5 py-0.5 text-meta text-muted">
+          <span className="rounded-xs border border-border-soft bg-surface-sunken px-1.5 py-0.5 text-meta text-muted">
             {view.typeLabel}
           </span>
           {view.legacy ? (
@@ -146,7 +146,7 @@ export function ChannelRow({
 
   return (
     <div
-      className="rounded-sm border border-border bg-surface px-3 py-2.5"
+      className="rounded-sm border border-border-soft bg-surface px-3 py-2.5"
       data-testid={`channel-row-${view.id}`}
     >
       <ChannelSummary view={view} toggling={toggling} note={note} onToggle={toggle} />

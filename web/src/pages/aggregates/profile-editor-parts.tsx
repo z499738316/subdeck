@@ -262,7 +262,7 @@ export function ProfileEditorFooter({
 }) {
   const stats = profileStats(draft.config);
   return (
-    <div className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border bg-bg/95 px-4 py-2 lg:bottom-0 lg:left-[236px]">
+    <div className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border-soft bg-bg/95 px-4 py-2 lg:bottom-0 lg:left-[236px]">
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">
           {dirty ? '有未保存的修改' : '所有修改已保存'} · 订阅 {stats.subscriptions} · 规则集{' '}

@@ -40,7 +40,7 @@ function PublishIdentity({ editor }: { editor: AiModelEditor }) {
 
 function PublishToggle({ editor }: { editor: AiModelEditor }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface-sunken p-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
       <div>
         <Label htmlFor="field-enabled" className="text-label font-medium text-text-soft">
           启用该 AI 模型
@@ -78,7 +78,7 @@ export function PublishSection({ editor }: { editor: AiModelEditor }) {
       <SectionPanel title="公开地址" meta="只读 · 管理端 URL 不含 token">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 break-words rounded-xs border border-border bg-surface-sunken px-2 py-1 font-mono text-meta text-text-soft">
+            <code className="min-w-0 break-words rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 font-mono text-meta text-text-soft">
               {path || '尚未生成公开地址'}
             </code>
             <CopyButton value={path} label="复制公开地址" objectLabel="公开地址" />

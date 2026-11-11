@@ -152,7 +152,7 @@ function OpmlFeedRow({
   onRemove: () => void;
 }) {
   return (
-    <li className="rounded-sm border border-border bg-surface p-3">
+    <li className="rounded-sm border border-border-soft bg-surface p-3">
       <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2">
         <span className="font-mono text-meta text-dim">#{index + 1}</span>
         <FeedRowActions index={index} total={total} onMove={onMove} onRemove={onRemove} />

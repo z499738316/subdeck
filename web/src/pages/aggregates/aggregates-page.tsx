@@ -21,35 +21,37 @@ export default function AggregatesPage() {
   );
   return (
     <div data-testid="page-aggregates" className="flex flex-col gap-3">
-      <AggregateToolbar
-        kind={data.kind}
-        counts={data.counts}
-        totals={data.totals}
-        search={data.search}
-        refreshing={data.aggregates.isFetching}
-        onKindChange={data.setKind}
-        onSearchChange={data.setSearch}
-        onRefresh={data.refreshAll}
-        onCreate={() => targets.openEditor(null)}
-      />
-      <AggregateGrid
-        aggregates={data.filtered}
-        kind={data.kind}
-        search={data.search}
-        loading={data.aggregates.isPending}
-        error={data.aggregates.error}
-        togglingId={mutations.togglingId}
-        onRetry={() => void data.aggregates.refetch()}
-        onEdit={targets.openEditor}
-        onWizard={targets.setWizardTarget}
-        onFormats={targets.setFormatsTarget}
-        onTvboxCheck={targets.setChecksTarget}
-        onAiInfo={targets.setAiTarget}
-        onDelete={targets.setDeleteTarget}
-        onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
-        onCreate={() => targets.openEditor(null)}
-      />
-      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+      <div className="flex flex-col">
+        <AggregateToolbar
+          kind={data.kind}
+          counts={data.counts}
+          totals={data.totals}
+          search={data.search}
+          refreshing={data.aggregates.isFetching}
+          onKindChange={data.setKind}
+          onSearchChange={data.setSearch}
+          onRefresh={data.refreshAll}
+          onCreate={() => targets.openEditor(null)}
+        />
+        <AggregateGrid
+          aggregates={data.filtered}
+          kind={data.kind}
+          search={data.search}
+          loading={data.aggregates.isPending}
+          error={data.aggregates.error}
+          togglingId={mutations.togglingId}
+          onRetry={() => void data.aggregates.refetch()}
+          onEdit={targets.openEditor}
+          onWizard={targets.setWizardTarget}
+          onFormats={targets.setFormatsTarget}
+          onTvboxCheck={targets.setChecksTarget}
+          onAiInfo={targets.setAiTarget}
+          onDelete={targets.setDeleteTarget}
+          onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
+          onCreate={() => targets.openEditor(null)}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
         <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
         <button
           type="button"

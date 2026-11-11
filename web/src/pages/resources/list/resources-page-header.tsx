@@ -1,15 +1,26 @@
 import { Link } from 'react-router-dom';
 import { Plus, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/common/page-header';
+import { SceneHeader } from '@/components/effects/scene-header';
+import type { FilterCounts } from '@/lib/resource-type-filters';
 
-export function ResourcesPageHeader({ onCreate }: { onCreate: () => void }) {
+export function ResourcesPageHeader({
+  onCreate,
+  counts,
+  resultCount,
+}: {
+  onCreate: () => void;
+  counts: FilterCounts;
+  resultCount: number;
+}) {
   return (
-    <PageHeader
+    <SceneHeader
+      variant="full"
       index="01"
       eyebrow="资源配置"
       title="资源配置"
       description="集中管理规则、TVBox、书源、订阅清单、AI 模型与通用文件；MCP 服务在独立页签维护。"
+      pill={`${counts.all ?? '—'} 条 · ${resultCount} 个结果`}
       actions={
         <>
           <Button size="sm" variant="secondary" asChild>

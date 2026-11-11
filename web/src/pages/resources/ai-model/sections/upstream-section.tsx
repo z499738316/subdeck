@@ -74,7 +74,7 @@ function AuthMethodPicker({ editor }: { editor: AiModelEditor }) {
               <label
                 key={option.value}
                 htmlFor={`auth-${option.value}`}
-                className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface-sunken p-2.5"
+                className="flex cursor-pointer items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5"
               >
                 <RadioGroupItem
                   id={`auth-${option.value}`}
@@ -99,7 +99,7 @@ function AuthMethodPicker({ editor }: { editor: AiModelEditor }) {
 function AllowPrivateToggle({ editor }: { editor: AiModelEditor }) {
   const { form } = editor;
   return (
-    <div className="flex items-start justify-between gap-3 rounded-sm border border-border bg-surface-sunken p-2.5">
+    <div className="flex items-start justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
       <div>
         <Label htmlFor="field-allowPrivate" className="text-label font-medium text-text-soft">
           允许访问本机与局域网

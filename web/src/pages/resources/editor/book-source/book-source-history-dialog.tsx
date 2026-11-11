@@ -34,7 +34,7 @@ export function BookSourceHistoryDialog({
             <ErrorState error={runs.error} compact onRetry={() => void runs.refetch()} />
           ) : null}
           {runs.data?.length ? (
-            <div className="overflow-auto rounded-sm border border-border">
+            <div className="overflow-auto rounded-sm border border-border-soft">
               <table className="w-full min-w-[620px] text-meta">
                 <thead className="bg-surface-sunken text-left text-muted">
                   <tr>
@@ -48,7 +48,7 @@ export function BookSourceHistoryDialog({
                 </thead>
                 <tbody>
                   {runs.data.map((run) => (
-                    <tr key={run.runId} className="border-t border-border">
+                    <tr key={run.runId} className="border-t border-border-soft">
                       <td className="px-2 py-1.5 text-text-soft">
                         {formatDateTime(run.startedAt)}
                       </td>

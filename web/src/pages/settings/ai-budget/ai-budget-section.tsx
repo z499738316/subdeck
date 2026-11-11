@@ -34,7 +34,7 @@ export function AiBudgetSection({ defaultEnabled }: { defaultEnabled: boolean })
   return (
     <div data-testid="section-ai-budget" className="flex flex-col gap-4">
       <SectionPanel title="预算执行开关（全局）" meta="默认开启" data-testid="panel-ai-budget">
-        <div className="flex items-start justify-between gap-4 rounded-sm border border-border bg-surface-sunken px-3 py-3">
+        <div className="flex items-start justify-between gap-4 rounded-sm border border-border-soft bg-surface-sunken px-3 py-3">
           <div>
             <p className="text-body font-semibold text-text">启用预算执行</p>
             <p className="mt-1 text-meta text-muted">

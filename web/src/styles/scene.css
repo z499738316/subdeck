@@ -1,0 +1,257 @@
+/* ---------- B 方案：场景头 / 控制台带 / 纸感卡 / 粒子（02-ui §2） ---------- */
+
+/* 浅色全站静态暖光；深色两层都是 transparent，不新增观感。 */
+.sd-app-ambient {
+  background-color: var(--color-bg);
+  background-image:
+    radial-gradient(58% 42% at 10% 0%, var(--sd-sand), transparent 72%),
+    radial-gradient(48% 36% at 92% 2%, var(--sd-haze), transparent 74%);
+}
+
+@layer components {
+  .sd-scene {
+    position: relative;
+    isolation: isolate;
+    overflow: visible;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: var(--sd-scene-base);
+  }
+
+  .sd-scene-full {
+    height: 128px;
+  }
+
+  .sd-scene-compact {
+    height: 88px;
+  }
+
+  .sd-scene-glow {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .sd-scene-glow::before {
+    content: '';
+    position: absolute;
+    inset: -45% -6% -12%;
+    background:
+      radial-gradient(58% 70% at 16% 30%, var(--sd-glow), transparent 62%),
+      radial-gradient(52% 64% at 84% 22%, var(--sd-haze), transparent 60%),
+      linear-gradient(180deg, var(--sd-scene-top), transparent 78%);
+  }
+
+  .sd-scene-pill {
+    position: absolute;
+    right: 20px;
+    bottom: 14px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-pop);
+    padding: 4px 10px;
+    color: var(--color-muted);
+    font-size: var(--text-meta);
+    pointer-events: none;
+  }
+}
+
+@media (width >= 720px) {
+  .sd-scene-full {
+    height: 144px;
+  }
+
+  .sd-scene-compact {
+    height: 96px;
+  }
+
+  /* AI 助手操作多，单独 112；其余 compact 96（02-ui §2.2）。 */
+  .sd-scene-compact[data-scene-size='ai'] {
+    height: 112px;
+  }
+}
+
+@media (width >= 900px) {
+  .sd-scene-full {
+    height: 152px;
+  }
+}
+
+@media (width >= 1200px) {
+  .sd-scene-full {
+    height: 144px;
+  }
+}
+
+@media (width < 720px) {
+  .sd-scene-pill {
+    display: none;
+  }
+}
+
+/* 暖光漂移：只动 transform，仅浅色 + ≥900 + 非 reduced-motion + 非低端。 */
+@keyframes sd-scene-drift {
+  from {
+    transform: translate3d(-1.5%, -1%, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(1.5%, 1%, 0) scale(1.05);
+  }
+}
+
+@media (width >= 900px) and (prefers-reduced-motion: no-preference) {
+  :root[data-theme='light'][data-sd-motion='full'] .sd-scene-drift::before {
+    animation: sd-scene-drift 28s ease-in-out infinite alternate;
+    will-change: transform;
+  }
+}
+
+/* 控制台带：叠场景头底边，收拢筛选/搜索/结果数/视图切换。 */
+.sd-console-band {
+  position: relative;
+  z-index: 1;
+  margin-top: -16px;
+  border: 1px solid var(--sd-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--sd-band-strong);
+  box-shadow: var(--shadow-panel);
+  padding: 12px;
+}
+
+@media (width >= 720px) {
+  .sd-console-band {
+    margin-top: -24px;
+  }
+}
+
+/* 纸感卡：顶部 96px 高光 + 指针聚光 + hover 抬升 1px（不动 transform，避免和入场动画冲突）。 */
+.sd-card-paper {
+  position: relative;
+  isolation: isolate;
+  background-image: linear-gradient(180deg, var(--sd-sheen), transparent 96px);
+  transition:
+    translate var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+
+.sd-card-paper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--sd-spot-x, 50%) var(--sd-spot-y, 0%),
+    var(--sd-spotlight),
+    transparent 60%
+  );
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .sd-card-paper:hover {
+    translate: 0 -1px;
+  }
+
+  :root[data-theme='light'][data-sd-spotlight='on'] .sd-card-paper:hover::before {
+    opacity: 1;
+  }
+}
+
+/* 登录/空态粒子画布容器：只作背景层，不拦事件。 */
+.sd-particles {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.sd-particles canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 章节号 8px 视差：原生 scroll-driven，不劫持滚动；不支持则静态。 */
+@keyframes sd-scene-parallax {
+  from {
+    transform: translateY(0);
+  }
+
+  to {
+    transform: translateY(8px);
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (width >= 900px) and (prefers-reduced-motion: no-preference) {
+    :root[data-theme='light'][data-sd-motion='full'] .sd-scene-parallax {
+      animation: sd-scene-parallax linear both;
+      animation-timeline: view();
+      animation-range: entry 0% exit 100%;
+    }
+  }
+}
+
+/*
+ * 固定高度内容约束（00-request 返工决策 F2/F3）：
+ * - 场景头高度固定（full 128/144/152/144，compact 88/96/112），内容必须真正放得下；
+ * - 说明是次要信息：full 最多 2 行、<720 压到 1 行；compact 按 02-ui §2.2 只留章节号/标题/操作；
+ * - 操作容器不再在 <1024 强制整行（否则撑破固定高度）；full 行内不换行，标题块自行收缩。
+ * 这些规则不放进 @layer，才能盖过 PageHeader 的 utility（pt-4/pb-5/max-lg:w-full）。
+ */
+.sd-scene .sd-scene-inner {
+  min-height: 0;
+}
+
+.sd-scene .sd-scene-actions {
+  width: auto;
+}
+
+.sd-scene-full .sd-header-row {
+  flex-wrap: nowrap;
+}
+
+.sd-scene-full .sd-scene-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.sd-scene-compact .sd-scene-desc {
+  display: none;
+}
+
+@media (width < 720px) {
+  .sd-scene .sd-scene-inner {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .sd-scene .sd-header-row {
+    gap: 4px;
+  }
+
+  /* compact 390 统一 88：操作与标题同排。 */
+  .sd-scene-compact .sd-header-row {
+    flex-wrap: nowrap;
+  }
+
+  .sd-scene .eyebrow {
+    display: none;
+  }
+
+  .sd-scene-full .sd-scene-desc {
+    -webkit-line-clamp: 1;
+  }
+}

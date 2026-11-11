@@ -39,7 +39,7 @@ function KeyRow({
 }) {
   const state = keyStatus(item);
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-label font-medium text-text-soft">{item.name}</span>
@@ -88,7 +88,7 @@ function KeyRow({
 
 function KeyStrategy({ budget }: { budget: BudgetEditor }) {
   return (
-    <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-1.5 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <span className="text-label font-medium text-text-soft">轮换策略</span>
       <RadioGroup
         value={budget.keyStrategy}

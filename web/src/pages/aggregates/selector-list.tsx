@@ -106,7 +106,7 @@ function SelectedChips({
         return (
           <span
             key={String(id)}
-            className="inline-flex max-w-full items-center gap-1 rounded-xs border border-border bg-surface-raised px-1.5 py-0.5 text-meta text-text-soft"
+            className="inline-flex max-w-full items-center gap-1 rounded-xs border border-border-soft bg-surface-raised px-1.5 py-0.5 text-meta text-text-soft"
           >
             <span className="min-w-0 truncate">{label}</span>
             {idBadge(id, showId)}
@@ -178,7 +178,7 @@ export function SelectorList({
         testId={testId}
       />
       <div
-        className="flex flex-col gap-1 overflow-y-auto rounded-sm border border-border bg-surface-sunken p-1"
+        className="flex flex-col gap-1 overflow-y-auto rounded-sm border border-border-soft bg-surface-sunken p-1"
         style={{ maxHeight }}
       >
         {filtered.length ? (

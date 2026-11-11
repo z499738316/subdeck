@@ -122,7 +122,7 @@ export function CustomEndpointAdder({ editor }: { editor: AiModelEditor }) {
   };
 
   return (
-    <details className="rounded-sm border border-border bg-surface-sunken p-3">
+    <details className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <summary
         className="cursor-pointer text-label font-medium text-text-soft"
         title={disabledReason}

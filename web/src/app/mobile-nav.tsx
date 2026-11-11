@@ -8,7 +8,7 @@ export function MobileNav() {
   return (
     <nav
       aria-label="移动主导航"
-      className="fixed inset-x-0 bottom-0 z-[var(--z-sidebar)] flex h-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] items-stretch border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-[var(--z-sidebar)] flex h-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] items-stretch border-t border-border-soft bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;

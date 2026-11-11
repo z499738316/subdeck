@@ -16,7 +16,7 @@ import { useNotifyPolicySubmit, type NotifyPolicyNote } from './use-notify-polic
 
 function FixedRules() {
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken px-3 py-2">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken px-3 py-2">
       <p className="text-label font-semibold text-text">固定限制</p>
       <ul className="mt-1 flex list-disc flex-col gap-1 pl-4 text-meta text-muted">
         {FIXED_NOTIFICATION_RULES.map((rule) => (

@@ -96,7 +96,7 @@ function MemberRow({
   const status = memberStatus(member);
   return (
     <div
-      className="rounded-md border border-border bg-surface-sunken p-3"
+      className="rounded-md border border-border-soft bg-surface-sunken p-3"
       data-testid={`mcp-member-row-${member.id}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -127,7 +127,7 @@ function MemberRow({
       <div className="mt-2">
         <MemberError message={memberError(member)} />
       </div>
-      <div className="mt-2 border-t border-border pt-2">
+      <div className="mt-2 border-t border-border-soft pt-2">
         <MemberRowActions member={member} checking={checking} callbacks={callbacks} />
       </div>
     </div>

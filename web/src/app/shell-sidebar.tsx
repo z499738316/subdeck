@@ -13,11 +13,11 @@ export function ShellSidebar({
   version: string;
 }) {
   return (
-    <aside className="fixed inset-y-0 left-0 z-[var(--z-sidebar)] hidden w-[var(--layout-rail)] flex-col border-r border-border bg-surface-sunken lg:flex xl:w-[var(--layout-sidebar)]">
+    <aside className="fixed inset-y-0 left-0 z-[var(--z-sidebar)] hidden w-[var(--layout-rail)] flex-col border-r border-border-soft bg-surface-sunken lg:flex xl:w-[var(--layout-sidebar)]">
       <NavLink
         to="/"
         end
-        className="flex h-[var(--layout-appbar)] shrink-0 items-center gap-2.5 border-b border-border px-3 xl:px-4"
+        className="flex h-[var(--layout-appbar)] shrink-0 items-center gap-2.5 border-b border-border-soft px-3 xl:px-4"
         aria-label="订阅控制台首页"
       >
         <span
@@ -36,7 +36,7 @@ export function ShellSidebar({
 
       <ShellNav counts={counts} />
 
-      <div className="mt-auto border-t border-border p-3">
+      <div className="mt-auto border-t border-border-soft p-3">
         <div className="mb-2 font-mono text-meta text-dim max-xl:hidden">v{version || '—'}</div>
         <div className="flex items-center justify-between gap-1 max-xl:flex-col">
           <ThemeMenu compact={false} />

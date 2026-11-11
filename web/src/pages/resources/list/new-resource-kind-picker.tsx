@@ -56,7 +56,7 @@ export function NewResourceKindPicker({
               className={
                 active
                   ? 'flex min-h-[64px] flex-col items-start gap-1 rounded-md border border-accent-border bg-accent-soft px-2.5 py-2 text-left'
-                  : 'flex min-h-[64px] flex-col items-start gap-1 rounded-md border border-border bg-surface px-2.5 py-2 text-left hover:border-border-strong'
+                  : 'flex min-h-[64px] flex-col items-start gap-1 rounded-md border border-border bg-surface px-2.5 py-2 text-left hover:border-border-control'
               }
             >
               <span className="flex items-center gap-1.5 text-label font-semibold text-text">
@@ -101,7 +101,7 @@ export function RuleTypePicker({
             className={
               value === item.key
                 ? 'flex min-h-10 flex-col items-start rounded-sm border border-accent-border bg-accent-soft px-2 py-1 text-left'
-                : 'flex min-h-10 flex-col items-start rounded-sm border border-border bg-surface px-2 py-1 text-left hover:border-border-strong'
+                : 'flex min-h-10 flex-col items-start rounded-sm border border-border bg-surface px-2 py-1 text-left hover:border-border-control'
             }
           >
             <span className="text-label text-text">{item.label}</span>

@@ -57,7 +57,7 @@ function AggregationHeaderActions({
         <RefreshCw aria-hidden className="size-3.5" />
         检查聚合
       </Button>
-      <label className="flex h-10 items-center gap-2 rounded-sm border border-border px-2 text-meta text-muted">
+      <label className="flex h-10 items-center gap-2 rounded-sm border border-border-soft px-2 text-meta text-muted">
         启用
         <Switch
           checked={aggregation.enabled}

@@ -58,7 +58,7 @@ export function ValidationBanner() {
   };
   return (
     <div
-      className="rounded-md border border-border bg-surface px-3 py-2"
+      className="rounded-md border border-border-soft bg-surface px-3 py-2"
       data-testid="validation-banner"
     >
       <div className="flex flex-wrap items-center gap-2">

@@ -38,7 +38,7 @@ function TvboxSummaryStrip({ summary }: { summary: TvboxSummary }) {
         <StatusLamp status="busy" label={`未知 ${formatNumber(summary.unknown ?? 0)}`} />
         <StatusLamp status="idle" label={`未体检 ${formatNumber(summary.unchecked ?? 0)}`} />
         {summary.templateResources ? (
-          <span className="rounded-xs border border-border bg-surface-sunken px-1.5 py-0.5 text-muted">
+          <span className="rounded-xs border border-border-soft bg-surface-sunken px-1.5 py-0.5 text-muted">
             模板 {summary.templateResources} 个
           </span>
         ) : null}
@@ -87,7 +87,7 @@ function TvboxActiveRun({ run, onCancel }: { run: TvboxRun; onCancel: (run: Tvbo
 function TvboxLastRun({ run, onOpen }: { run: TvboxRun | null; onOpen: () => void }) {
   if (!run) return <p className="text-meta text-muted">尚未运行体检；可先点「立即体检」。</p>;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border bg-surface px-2.5 py-2 text-meta">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border-soft bg-surface px-2.5 py-2 text-meta">
       <span className="text-text-soft">最近批次</span>
       <span className="text-text">{runStatusLabel(run)}</span>
       <span className="text-muted">{formatDateTime(run.startedAt)}</span>

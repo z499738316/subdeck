@@ -1,7 +1,8 @@
 import { Plus, RefreshCw } from 'lucide-react';
-import { PageHeader } from '@/components/common/page-header';
+import { ConsoleBand } from '@/components/common/console-band';
 import { SearchInput } from '@/components/common/search-input';
 import { StatReadout } from '@/components/common/stat-readout';
+import { SceneHeader } from '@/components/effects/scene-header';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { KIND_LABELS, type AggregateFilter } from './aggregate-model';
@@ -30,7 +31,7 @@ function KindChips({
     <div
       role="tablist"
       aria-label="聚合类型"
-      className="sd-scroll-x flex gap-1 overflow-x-auto border-b border-border pb-2"
+      className="sd-scroll-x flex gap-1 overflow-x-auto border-b border-border-soft pb-2"
     >
       {FILTERS.map((filter) => {
         const active = filter.key === kind;
@@ -66,7 +67,7 @@ function Stats({
   totals: { total: number; enabled: number; protected: number; cached: number };
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3 rounded-md border border-border bg-surface px-4 py-3 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-4">
       <StatReadout label="聚合总数" value={totals.total} />
       <StatReadout label="已发布" value={totals.enabled} tone="success" />
       <StatReadout label="受保护" value={totals.protected} />
@@ -99,12 +100,22 @@ export function AggregateToolbar({
   onCreate,
 }: AggregateToolbarProps) {
   return (
-    <div className="flex flex-col gap-3">
-      <PageHeader
+    <div className="flex flex-col">
+      <SceneHeader
+        variant="full"
         index="02"
         eyebrow="聚合配置"
         title="聚合配置"
         description="把资源组合成固定公开链接；密钥、缓存与发布状态集中管理。"
+        pill={
+          <>
+            <span className="num">{totals.total} 条</span>
+            <span aria-hidden>·</span>
+            <span className="num">{totals.enabled} 已发布</span>
+            <span aria-hidden>·</span>
+            <span className="num">{totals.protected} 受保护</span>
+          </>
+        }
         actions={
           <>
             <Button variant="secondary" loading={refreshing} onClick={onRefresh}>
@@ -118,17 +129,19 @@ export function AggregateToolbar({
           </>
         }
       />
-      <Stats totals={totals} />
-      <KindChips kind={kind} counts={counts} onChange={onKindChange} />
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchInput
-          id="aggregate-search"
-          value={search}
-          onChange={onSearchChange}
-          placeholder="搜索名称、slug、路径或订阅"
-        />
-        <span className="text-meta text-muted">筛选与搜索会写入 URL，可直接分享。</span>
-      </div>
+      <ConsoleBand aria-label="聚合筛选与统计" className="flex flex-col gap-3">
+        <Stats totals={totals} />
+        <KindChips kind={kind} counts={counts} onChange={onKindChange} />
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchInput
+            id="aggregate-search"
+            value={search}
+            onChange={onSearchChange}
+            placeholder="搜索名称、slug、路径或订阅"
+          />
+          <span className="text-meta text-muted">筛选与搜索会写入 URL，可直接分享。</span>
+        </div>
+      </ConsoleBand>
     </div>
   );
 }

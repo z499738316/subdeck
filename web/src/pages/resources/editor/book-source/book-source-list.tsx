@@ -101,7 +101,7 @@ function BookSourceRow({
 }) {
   const blocked = Boolean(disabled || item.disabled || item.singleLimited);
   return (
-    <li className="rounded-sm border border-border bg-surface p-2.5">
+    <li className="rounded-sm border border-border-soft bg-surface p-2.5">
       <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
         <button
           type="button"

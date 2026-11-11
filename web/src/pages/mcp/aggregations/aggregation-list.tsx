@@ -1,11 +1,14 @@
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConsoleBand } from '@/components/common/console-band';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import { PageHeader } from '@/components/common/page-header';
 import { SearchInput } from '@/components/common/search-input';
 import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
+import { SceneHeader } from '@/components/effects/scene-header';
+import { WarmParticles } from '@/components/effects/warm-particles';
+import { useIsExpanded } from '@/hooks/use-ui';
 import type { McpAggregation, McpAggregationListResponse } from '@/lib/api-types';
 import { AggregationCard, type AggregationCallbacks } from './aggregation-card';
 
@@ -23,7 +26,7 @@ function AggregationToolbar({
   filtered: number;
 }) {
   return (
-    <Toolbar className="mb-3">
+    <Toolbar className="mt-2">
       <SearchInput
         value={query}
         onChange={onQueryChange}
@@ -41,40 +44,34 @@ function AggregationToolbar({
   );
 }
 
-function AggregationGrid({
-  visible,
+/* 5/4/3 斜向节奏（02-ui §2.3）：i % 6 = 0→5、1→4、2→3、3→3、4→5、5→4。 */
+const EXTERNAL_SPANS = [
+  'xl:col-span-5',
+  'xl:col-span-4',
+  'xl:col-span-3',
+  'xl:col-span-3',
+  'xl:col-span-5',
+  'xl:col-span-4',
+];
+const COMPACT_SPANS = new Set([2, 3]);
+
+function externalSpanClass(count: number, index: number): string {
+  if (count === 1) return 'md:col-span-2 xl:col-span-12';
+  if (count === 2) return 'xl:col-span-6';
+  return EXTERNAL_SPANS[index % EXTERNAL_SPANS.length];
+}
+
+function AggregationListEmpty({
   query,
-  callbacks,
-  checking,
-  updating,
-  onCreate,
   onClearSearch,
+  onCreate,
 }: {
-  visible: McpAggregation[];
   query: string;
-  callbacks: AggregationCallbacks;
-  checking: (aggregation: McpAggregation) => boolean;
-  updating: (aggregation: McpAggregation) => boolean;
-  onCreate: () => void;
   onClearSearch: () => void;
+  onCreate: () => void;
 }) {
-  if (visible.length) {
-    return (
-      <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-        {visible.map((aggregation) => (
-          <AggregationCard
-            key={aggregation.id}
-            aggregation={aggregation}
-            checking={checking(aggregation)}
-            updating={updating(aggregation)}
-            callbacks={callbacks}
-          />
-        ))}
-      </div>
-    );
-  }
   const searching = Boolean(query.trim());
-  return (
+  const empty = (
     <EmptyState
       title={searching ? '没有匹配的聚合' : '还没有 MCP 聚合'}
       description={
@@ -95,6 +92,52 @@ function AggregationGrid({
       }
     />
   );
+  if (searching) return empty;
+  return (
+    <div className="relative overflow-hidden rounded-lg">
+      <WarmParticles />
+      <div className="relative z-10 py-6">{empty}</div>
+    </div>
+  );
+}
+
+function AggregationGrid({
+  visible,
+  query,
+  callbacks,
+  checking,
+  updating,
+  onCreate,
+  onClearSearch,
+}: {
+  visible: McpAggregation[];
+  query: string;
+  callbacks: AggregationCallbacks;
+  checking: (aggregation: McpAggregation) => boolean;
+  updating: (aggregation: McpAggregation) => boolean;
+  onCreate: () => void;
+  onClearSearch: () => void;
+}) {
+  const expanded = useIsExpanded();
+  const usesSpans = visible.length >= 3;
+  if (visible.length) {
+    return (
+      <div className="sd-list-enter grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12 xl:items-start">
+        {visible.map((aggregation, index) => (
+          <AggregationCard
+            key={aggregation.id}
+            aggregation={aggregation}
+            checking={checking(aggregation)}
+            updating={updating(aggregation)}
+            compact={expanded && usesSpans && COMPACT_SPANS.has(index % EXTERNAL_SPANS.length)}
+            className={externalSpanClass(visible.length, index)}
+            callbacks={callbacks}
+          />
+        ))}
+      </div>
+    );
+  }
+  return <AggregationListEmpty query={query} onClearSearch={onClearSearch} onCreate={onCreate} />;
 }
 
 export interface AggregationListSectionProps {
@@ -118,30 +161,36 @@ export function AggregationListSection(props: AggregationListSectionProps) {
   const total = props.data?.items.length ?? 0;
   return (
     <>
-      <PageHeader
-        index="02"
-        eyebrow="MCP 聚合"
-        title="MCP 聚合"
-        description="把多个自建 MCP 组成一个端点，统一管理成员、工具与 Token。"
-        actions={
-          <Button variant="primary" onClick={props.onCreate}>
-            <Plus aria-hidden className="size-3.5" />
-            新建聚合
-          </Button>
-        }
-      />
+      <div className="flex flex-col">
+        <SceneHeader
+          variant="full"
+          index="02"
+          eyebrow="MCP 聚合"
+          title="MCP 聚合"
+          description="把多个自建 MCP 组成一个端点，统一管理成员、工具与 Token。"
+          actions={
+            <Button variant="primary" onClick={props.onCreate}>
+              <Plus aria-hidden className="size-3.5" />
+              新建聚合
+            </Button>
+          }
+          pill={props.pending ? undefined : `${total} 个聚合`}
+        />
+        <ConsoleBand className="mb-3">
+          <AggregationToolbar
+            query={props.query}
+            onQueryChange={props.onQueryChange}
+            pending={props.pending}
+            total={total}
+            filtered={props.visible.length}
+          />
+        </ConsoleBand>
+      </div>
       {warning ? (
         <p className="mb-3 rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-body text-warn">
           {warning}
         </p>
       ) : null}
-      <AggregationToolbar
-        query={props.query}
-        onQueryChange={props.onQueryChange}
-        pending={props.pending}
-        total={total}
-        filtered={props.visible.length}
-      />
       {props.pending ? (
         <LoadingState variant="card" rows={3} />
       ) : props.error ? (

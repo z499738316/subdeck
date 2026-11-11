@@ -32,7 +32,7 @@ function SummaryChips({ summary }: { summary: JsonObject }) {
   return (
     <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
       {entries.map(([key, label, tone]) => (
-        <div key={key} className="rounded-sm border border-border bg-surface px-2 py-1.5">
+        <div key={key} className="rounded-sm border border-border-soft bg-surface px-2 py-1.5">
           <div className="text-meta text-muted">{label}</div>
           <div className={`font-mono text-title-sm font-semibold num ${tone}`}>
             {Number(summary[key]) || 0}
@@ -68,7 +68,7 @@ function RunProgress({ run }: { run: JsonObject }) {
             return (
               <li
                 key={String(row.name)}
-                className="flex justify-between gap-2 border-t border-border py-1"
+                className="flex justify-between gap-2 border-t border-border-soft py-1"
               >
                 <span className="truncate">{String(row.displayName || row.name || '')}</span>
                 <span className="shrink-0 font-mono text-muted">{String(row.status || '')}</span>

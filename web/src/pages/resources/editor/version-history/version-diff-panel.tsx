@@ -97,7 +97,7 @@ function DiffMeta({
 function DiffFieldsTable({ fields }: { fields?: VersionDiffPayload['fields'] }) {
   if (!fields?.length) return null;
   return (
-    <div className="max-h-40 overflow-y-auto rounded-sm border border-border">
+    <div className="max-h-40 overflow-y-auto rounded-sm border border-border-soft">
       <table className="w-full text-meta">
         <thead className="bg-surface-sunken text-left text-muted">
           <tr>
@@ -108,7 +108,7 @@ function DiffFieldsTable({ fields }: { fields?: VersionDiffPayload['fields'] }) 
         </thead>
         <tbody>
           {fields.map((field) => (
-            <tr key={field.key} className="border-t border-border">
+            <tr key={field.key} className="border-t border-border-soft">
               <td className="px-2 py-1 text-text-soft">{field.label}</td>
               <td className="max-w-[240px] truncate px-2 py-1 text-muted">
                 {formatFieldValue(field.oldValue)}

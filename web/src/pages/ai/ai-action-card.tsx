@@ -209,7 +209,7 @@ function AiDiffPanel({
       <p className="font-mono text-meta text-muted">
         +{stats.adds} / −{stats.dels}
       </p>
-      <div className="max-h-64 overflow-auto rounded-sm border border-border bg-code-bg p-2">
+      <div className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-2">
         {rows.length ? (
           rows.map((row, index) => (
             <div

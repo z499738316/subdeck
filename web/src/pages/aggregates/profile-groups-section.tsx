@@ -105,7 +105,7 @@ function GroupFields({
 }) {
   if (group.builtin) {
     return (
-      <div className="rounded-sm border border-border bg-surface-sunken p-3 text-meta text-muted">
+      <div className="rounded-sm border border-border-soft bg-surface-sunken p-3 text-meta text-muted">
         内置策略组「{group.name}」由客户端固定提供，不可编辑。
       </div>
     );
@@ -140,7 +140,7 @@ function GroupCard({
   onRemove: () => void;
 }) {
   return (
-    <details className="rounded-sm border border-border bg-surface" open={!group.builtin}>
+    <details className="rounded-sm border border-border-soft bg-surface" open={!group.builtin}>
       <summary className="flex min-h-10 cursor-pointer flex-wrap items-center gap-2 px-3 py-2">
         <span className="font-mono text-meta text-accent">
           {String(index + 1).padStart(2, '0')}
@@ -187,7 +187,7 @@ function GroupCard({
           </Button>
         </span>
       </summary>
-      <div className="border-t border-border p-3">
+      <div className="border-t border-border-soft p-3">
         <GroupFields group={group} index={index} onChange={onChange} />
       </div>
     </details>

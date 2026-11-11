@@ -14,7 +14,7 @@ export function ChartDataTable({
 }) {
   const [open, setOpen] = React.useState(false);
   return (
-    <div className="mt-2 border-t border-border pt-2">
+    <div className="mt-2 border-t border-border-soft pt-2">
       <button
         type="button"
         className="inline-flex min-h-8 items-center gap-1 text-label text-muted hover:text-text"
@@ -32,7 +32,7 @@ export function ChartDataTable({
         <div className="sd-scroll-x mt-1">
           <table className="w-full min-w-[480px] text-meta">
             <thead>
-              <tr className="border-b border-border text-left text-muted">
+              <tr className="border-b border-border-soft text-left text-muted">
                 <th scope="col" className="py-1 pr-2 font-medium">
                   {xKey}
                 </th>
@@ -45,7 +45,7 @@ export function ChartDataTable({
             </thead>
             <tbody>
               {data.map((row, rowIndex) => (
-                <tr key={rowIndex} className="border-b border-border last:border-b-0">
+                <tr key={rowIndex} className="border-b border-border-soft last:border-b-0">
                   <td className="py-1 pr-2 font-mono text-text-soft">{String(row[xKey] ?? '—')}</td>
                   {series.map((item) => (
                     <td key={item.key} className="py-1 pr-2 text-right font-mono text-text num">

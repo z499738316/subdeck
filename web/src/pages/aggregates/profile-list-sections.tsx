@@ -100,7 +100,7 @@ export function ProfileSubscriptionsSection({
       {config.subscriptions.map((subscription, index) => (
         <div
           key={`${subscription.name}-${index}`}
-          className="flex flex-wrap items-end gap-2 rounded-sm border border-border bg-surface p-2"
+          className="flex flex-wrap items-end gap-2 rounded-sm border border-border-soft bg-surface p-2"
         >
           <FormField
             label="订阅名称"
@@ -177,7 +177,7 @@ function ProfileRuleRow({
 }) {
   const keyOf = (value: ProfileRule) => `${value.type}:${value.id}`;
   return (
-    <div className="flex flex-wrap items-end gap-2 rounded-sm border border-border bg-surface p-2">
+    <div className="flex flex-wrap items-end gap-2 rounded-sm border border-border-soft bg-surface p-2">
       <FormField label="来源" htmlFor={`profile-rule-${index}`} className="min-w-[220px] flex-1">
         <NativeSelect
           id={`profile-rule-${index}`}

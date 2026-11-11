@@ -125,7 +125,7 @@ export function AuditLogsTab() {
           className="min-w-[220px] lg:max-w-[360px]"
         />
       </div>
-      <div className="rounded-md border border-border bg-surface p-3">
+      <div className="rounded-md border border-border-soft bg-surface p-3">
         <DataTable
           columns={auditColumns}
           data={data?.items ?? []}

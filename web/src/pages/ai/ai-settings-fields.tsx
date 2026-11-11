@@ -91,7 +91,7 @@ function AiKeyFields({
         }
       />
       {hasKey ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border bg-surface-sunken px-2.5 py-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2">
           <KeyRound aria-hidden className="size-3.5 text-muted" />
           <span className="text-meta text-text-soft">API Key 已设置（不回显）</span>
           <Button

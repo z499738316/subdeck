@@ -157,7 +157,7 @@ export function AiBudgetPanel({
           <FilterChip active={scope === 'model'} onClick={() => onScope('model')}>
             模型
           </FilterChip>
-          <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+          <span aria-hidden className="mx-1 h-4 w-px bg-border-soft" />
           <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
             日
           </FilterChip>

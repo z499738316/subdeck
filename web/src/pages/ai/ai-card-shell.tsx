@@ -14,9 +14,9 @@ export function AiCardShell({ title, meta, icon, children, testId }: AiCardShell
   return (
     <div
       data-testid={testId}
-      className="overflow-hidden rounded-md border border-border border-l-2 border-l-accent bg-surface-raised"
+      className="overflow-hidden rounded-md border border-border-soft border-l-2 border-l-accent bg-surface-raised"
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-sunken px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-surface-sunken px-3 py-2">
         <span aria-hidden className="text-accent">
           {icon ?? <FileText className="size-3.5" />}
         </span>
@@ -46,7 +46,7 @@ export function AiPreviewPanel({
     <pre
       data-testid="ai-preview"
       aria-label={label}
-      className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-border bg-code-bg p-2.5 font-mono text-code text-text-soft"
+      className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-border-soft bg-code-bg p-2.5 font-mono text-code text-text-soft"
     >
       {truncatePreview(content)}
     </pre>

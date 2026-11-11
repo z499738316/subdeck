@@ -147,7 +147,7 @@ function TtsAdvancedFields({ editor }: { editor: AiModelEditor }) {
 
 export function TtsConfigFields({ editor }: { editor: AiModelEditor }) {
   return (
-    <div className="flex flex-col gap-3 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-3 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div>
         <div className="text-label font-medium text-text-soft">TTS 供应商专属配置</div>
         <p className="mt-0.5 text-meta text-muted">

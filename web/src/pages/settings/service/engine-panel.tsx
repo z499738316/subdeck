@@ -98,7 +98,7 @@ export function EnginePanel() {
             {view.facts.map((fact) => (
               <div
                 key={fact.label}
-                className="rounded-sm border border-border bg-surface-sunken px-3 py-2"
+                className="rounded-sm border border-border-soft bg-surface-sunken px-3 py-2"
               >
                 <dt className="text-meta text-muted">{fact.label}</dt>
                 <dd className="font-mono text-body text-text num">{fact.value}</dd>

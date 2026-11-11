@@ -20,7 +20,7 @@ function issueTone(level: string | undefined): string {
 function ValidationIssues({ view }: { view: NonNullable<ValidationPanelState['view']> }) {
   if (!view.items.length) return null;
   return (
-    <ul className="sd-scroll-x mt-3 max-h-[280px] divide-y divide-border overflow-y-auto rounded-sm border border-border">
+    <ul className="sd-scroll-x mt-3 max-h-[280px] divide-y divide-border-soft overflow-y-auto rounded-sm border border-border-soft">
       {view.items.map((item) => (
         <li key={String(item.id)} className="px-3 py-2" data-testid="validation-item">
           <div className="flex flex-wrap items-center gap-2">

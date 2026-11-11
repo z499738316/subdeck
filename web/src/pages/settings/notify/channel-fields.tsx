@@ -88,7 +88,7 @@ function EventsField({ form }: { form: UseFormReturn<ChannelFormValues> }) {
                 <label
                   key={event}
                   className={cn(
-                    'flex cursor-pointer items-center gap-2 rounded-sm border border-border bg-surface-sunken px-2.5 py-2 text-meta text-text',
+                    'flex cursor-pointer items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-text',
                     checked && 'border-accent bg-accent-soft',
                   )}
                 >
@@ -118,7 +118,7 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
   const allowPrivate = form.watch('allowPrivate');
   const privateSupported = ALLOW_PRIVATE_TYPES.has(type);
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken px-3 py-2.5">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2.5">
       <Controller
         control={form.control}
         name="enabled"

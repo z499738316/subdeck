@@ -60,7 +60,7 @@ function RetentionFields({
           onChange={(event) => onChange(event.target.value)}
         />
       </FormField>
-      <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface-sunken px-3 py-2">
+      <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2">
         <span className="text-label text-text-soft">操作日志保留</span>
         <span className="font-mono text-meta text-muted">固定 365 天</span>
       </div>

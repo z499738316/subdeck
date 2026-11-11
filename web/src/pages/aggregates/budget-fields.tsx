@@ -24,7 +24,7 @@ function usageText(value: unknown): string {
 
 function BudgetUsage({ usage }: { usage: Record<string, unknown> }) {
   return (
-    <div className="grid gap-2 rounded-sm border border-border bg-surface-sunken p-2 text-meta text-muted sm:grid-cols-2">
+    <div className="grid gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2 text-meta text-muted sm:grid-cols-2">
       <span>今日用量：{usageText(usage.day)}</span>
       <span>本月用量：{usageText(usage.month)}</span>
     </div>

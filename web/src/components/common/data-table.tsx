@@ -58,7 +58,7 @@ export function DataTable<T extends RowData>({
         role="region"
         tabIndex={0}
         aria-label={`${ariaLabel}，可横向滚动`}
-        className="sd-scroll-x rounded-md border border-border bg-surface"
+        className="sd-scroll-x rounded-lg border border-border-soft bg-surface"
       >
         <table className="w-full min-w-[640px] border-collapse text-body max-lg:hidden">
           {caption ? <caption className="sr-only">{caption}</caption> : null}
@@ -76,7 +76,10 @@ export function DataTable<T extends RowData>({
           />
         </table>
         <div
-          className={cn('flex flex-col divide-y divide-border lg:hidden', !mobileCards && 'hidden')}
+          className={cn(
+            'flex flex-col divide-y divide-border-soft lg:hidden',
+            !mobileCards && 'hidden',
+          )}
         >
           <MobileCards
             rows={rows}

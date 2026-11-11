@@ -205,7 +205,7 @@ function FamilyServiceToggles({
   patch: (next: Partial<FamilyFormValues>) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <label className="flex items-start gap-2">
         <Checkbox
           checked={values.allowPrivate}

@@ -1,12 +1,29 @@
 import * as React from 'react';
-import { Copy, Download, KeyRound, Pencil, RefreshCw, Trash2, Wrench } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  KeyRound,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { TypeBadge } from '@/components/common/type-badge';
 import { formatNumber } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import type { McpServer } from '@/lib/api-types';
 import { errorSummary, healthLamp, lastCheckLabel, serverStatus } from './server-model';
 
@@ -26,6 +43,9 @@ interface CardProps {
   actions: ServerCallbacks;
   checking: boolean;
   updating: boolean;
+  /** 3 栅紧凑卡（≥1200）：只留传输/名称/地址/状态与编辑/检查，其余收进「更多」。 */
+  compact?: boolean;
+  className?: string;
   style?: React.CSSProperties;
 }
 
@@ -63,7 +83,7 @@ function ServerCardHealth({ server }: { server: McpServer }) {
 function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   return (
     <div
-      className="mt-2 flex flex-col gap-2 border-t border-border pt-2"
+      className="mt-2 flex flex-col gap-2 border-t border-border-soft pt-2"
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
@@ -120,10 +140,131 @@ function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   );
 }
 
-export function McpServerCard({ server, actions, checking, updating, style }: CardProps) {
+const CARD_SHELL =
+  'sd-card-paper flex min-w-0 flex-col rounded-lg border border-border-soft bg-surface p-3 shadow-panel hover:border-border-control';
+
+/** 紧凑卡「更多」菜单：Token/导出/删除收进菜单，菜单项与原操作一致。 */
+function ServerCardMenu({ server, actions }: { server: McpServer; actions: ServerCallbacks }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`更多操作：${server.name}`}
+          data-testid={`action-more-server-${server.id}`}
+        >
+          <MoreHorizontal aria-hidden className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => actions.onTools(server)}>
+          <Wrench aria-hidden className="size-3.5" />
+          工具
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => actions.onTokens(server)}>
+          <KeyRound aria-hidden className="size-3.5" />
+          Token
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => actions.onExport(server)}>
+          <Download aria-hidden className="size-3.5" />
+          导出
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          destructive
+          aria-label={`删除 ${server.name}`}
+          onSelect={() => actions.onDelete(server)}
+        >
+          <Trash2 aria-hidden className="size-3.5" />
+          删除
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CompactServerCard({ server, actions, checking, className, style }: CardProps) {
+  const status = serverStatus(server);
   return (
     <article
-      className="sd-hover-line sd-pressable flex cursor-pointer flex-col rounded-md border border-border bg-surface p-3 shadow-panel hover:border-border-strong"
+      className={cn(CARD_SHELL, 'cursor-pointer', className)}
+      data-sd-spotlight
+      data-compact="true"
+      style={style}
+      data-testid={`mcp-server-card-${server.id}`}
+      onClick={() => actions.onEdit(server)}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <TypeBadge code={server.transport} />
+        <Badge tone={server.enabled ? 'success' : 'neutral'}>
+          {server.enabled ? '已启用' : '已停用'}
+        </Badge>
+      </div>
+      <h3
+        className="mt-1 line-clamp-1 break-all text-title-sm font-semibold text-text"
+        title={server.name}
+      >
+        {server.name}
+      </h3>
+      <div
+        className="mt-1 line-clamp-2 break-all font-mono text-meta text-muted"
+        title={server.url || server.directPath}
+      >
+        {server.url || server.directPath}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <StatusLamp status={healthLamp(server.health?.status)} label={status.label} />
+      </div>
+      <div className="mt-auto pt-3" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center gap-1 border-t border-border-soft pt-2">
+          <Button size="sm" variant="ghost" onClick={() => actions.onEdit(server)}>
+            <Pencil aria-hidden className="size-3.5" />
+            编辑
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={checking}
+            onClick={() => actions.onCheck(server)}
+          >
+            <RefreshCw aria-hidden className="size-3.5" />
+            检查
+          </Button>
+          <div className="ml-auto">
+            <ServerCardMenu server={server} actions={actions} />
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function McpServerCard({
+  server,
+  actions,
+  checking,
+  updating,
+  compact,
+  className,
+  style,
+}: CardProps) {
+  if (compact) {
+    return (
+      <CompactServerCard
+        server={server}
+        actions={actions}
+        checking={checking}
+        updating={updating}
+        className={className}
+        style={style}
+      />
+    );
+  }
+  return (
+    <article
+      className={cn(CARD_SHELL, 'cursor-pointer', className)}
+      data-sd-spotlight
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
       onClick={() => actions.onEdit(server)}
@@ -181,7 +322,7 @@ export function BuiltinServerCard({
 }) {
   return (
     <article
-      className="rounded-md border border-accent-border bg-accent-soft/20 p-3 shadow-panel"
+      className="rounded-lg border border-accent-border bg-accent-soft/20 p-3 shadow-panel"
       data-testid="mcp-builtin-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -228,7 +369,7 @@ export function BuiltinServerCard({
           Token {formatNumber(server.activeTokenCount)}/{formatNumber(server.tokenCount)}
         </span>
       </div>
-      <div className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2">
+      <div className="mt-2 flex flex-wrap gap-1 border-t border-border-soft pt-2">
         <Button size="sm" variant="ghost" onClick={() => actions.onTools(server)}>
           <Wrench aria-hidden className="size-3.5" />
           配置工具

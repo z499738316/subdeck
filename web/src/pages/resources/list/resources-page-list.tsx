@@ -1,8 +1,11 @@
 import type { CSSProperties } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { WarmParticles } from '@/components/effects/warm-particles';
 import { Button } from '@/components/ui/button';
+import { useIsExpanded } from '@/hooks/use-ui';
 import type { Resource } from '@/lib/api-types';
+import { cn } from '@/lib/utils';
 import type { ResourceView } from './constants';
 import type { CreateKind } from './new-resource-kind-picker';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
@@ -10,17 +13,36 @@ import { ResourceTable } from './resource-table';
 import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
 import { SubscriptionChecksPanel } from './subscription-checks-panel';
 
+/** 12 栅 5/4/3 + 3/5/4 斜向节奏（02-ui §2.3），按 index 循环。 */
+const GRID_SPANS = [
+  'xl:col-span-5',
+  'xl:col-span-4',
+  'xl:col-span-3',
+  'xl:col-span-3',
+  'xl:col-span-5',
+  'xl:col-span-4',
+] as const;
+
+function isCompactIndex(index: number): boolean {
+  const slot = index % 6;
+  return slot === 2 || slot === 3;
+}
+
 function ResourceSkeletons() {
   return (
     <div
-      className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3"
+      className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-12 xl:items-start"
       data-testid="state-loading"
       aria-label="正在加载资源"
     >
       {Array.from({ length: 8 }, (_, index) => (
         <div
           key={index}
-          className="sd-skeleton h-[214px] rounded-md border border-border bg-surface"
+          className={cn(
+            'sd-skeleton rounded-lg border border-border-soft bg-surface',
+            GRID_SPANS[index % 6],
+            isCompactIndex(index) ? 'h-[184px]' : 'h-[214px]',
+          )}
         />
       ))}
     </div>
@@ -80,15 +102,24 @@ function ResourcesEmptyState({
           }
         />
       ) : (
-        <EmptyState
-          title="还没有资源"
-          description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
-          primary={
-            <Button size="sm" onClick={() => onCreate()} data-testid="action-create-first-resource">
-              新建第一条资源
-            </Button>
-          }
-        />
+        <div className="relative">
+          <WarmParticles />
+          <div className="relative z-[1]">
+            <EmptyState
+              title="还没有资源"
+              description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
+              primary={
+                <Button
+                  size="sm"
+                  onClick={() => onCreate()}
+                  data-testid="action-create-first-resource"
+                >
+                  新建第一条资源
+                </Button>
+              }
+            />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -121,6 +152,7 @@ export function ResourcesPageList({
   onClear: () => void;
   onCreate: (kind?: CreateKind) => void;
 }) {
+  const expanded = useIsExpanded();
   if (filter === 'subscriptions') return <SubscriptionChecksPanel />;
   if (loading) return <ResourceSkeletons />;
   if (error) {
@@ -142,14 +174,22 @@ export function ResourcesPageList({
     );
   }
   if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
+  const useTwelveGrid = items.length >= 3;
   return (
-    <div className="sd-list-enter grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-3">
+    <div
+      className={cn(
+        'sd-list-enter grid gap-3 min-[720px]:grid-cols-2',
+        useTwelveGrid ? 'xl:grid-cols-12 xl:items-start' : 'xl:grid-cols-3',
+      )}
+    >
       {items.map((resource, index) => (
         <ResourceCard
           key={resource.id}
           resource={resource}
           baseUrl={baseUrl}
           handlers={handlers}
+          compact={expanded && useTwelveGrid && isCompactIndex(index)}
+          className={useTwelveGrid ? GRID_SPANS[index % 6] : undefined}
           style={{ '--sd-i': index } as CSSProperties}
         />
       ))}

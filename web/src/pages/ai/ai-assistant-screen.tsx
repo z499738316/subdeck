@@ -1,5 +1,5 @@
 import { Settings2, Trash2 } from 'lucide-react';
-import { PageHeader } from '@/components/common/page-header';
+import { SceneHeader } from '@/components/effects/scene-header';
 import { StatusLamp, type LampStatus } from '@/components/common/status-lamp';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
@@ -56,7 +56,9 @@ export function AiAssistantScreen() {
 
   return (
     <div className="flex flex-col gap-1" data-testid="page-ai">
-      <PageHeader
+      <SceneHeader
+        variant="compact"
+        compactSize="ai"
         index="03"
         eyebrow="AI 助手"
         title="AI 助手"

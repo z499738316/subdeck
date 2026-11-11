@@ -49,7 +49,7 @@ export function ProfileBaseSection({
           <Input id="profile-path" value={profilePath(aggregate)} readOnly className="font-mono" />
         </FormField>
       </div>
-      <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+      <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-label font-medium text-text">访问密钥</span>
           <span className="text-meta text-success">整包配置必须启用</span>
@@ -99,7 +99,7 @@ export function ProfileSettingsSection({
           return (
             <label
               key={field.key}
-              className="flex min-h-10 items-center justify-between gap-3 rounded-sm border border-border bg-surface px-3 text-body"
+              className="flex min-h-10 items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface px-3 text-body"
             >
               <span>{field.label}</span>
               <Switch

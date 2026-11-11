@@ -25,7 +25,7 @@ export function TableHead<T extends RowData>({
   return (
     <thead>
       {headerGroups.map((group) => (
-        <tr key={group.id} className="border-b border-border bg-surface-sunken">
+        <tr key={group.id} className="border-b border-border-soft bg-surface-sunken">
           {group.headers.map((header) => {
             const meta = header.column.columnDef.meta;
             return (
@@ -83,7 +83,7 @@ export function TableBody<T extends RowData>({
     <tbody aria-busy={isLoading || undefined}>
       {isLoading ? (
         Array.from({ length: 5 }).map((_, rowIndex) => (
-          <tr key={`skeleton-${rowIndex}`} className="border-b border-border last:border-b-0">
+          <tr key={`skeleton-${rowIndex}`} className="border-b border-border-soft last:border-b-0">
             {Array.from({ length: columnCount }).map((__, cellIndex) => (
               <td key={cellIndex} className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
                 <div className="sd-skeleton h-3 rounded-xs bg-surface-active" />
@@ -107,7 +107,7 @@ export function TableBody<T extends RowData>({
         rows.map((row) => (
           <tr
             key={row.id}
-            className="border-b border-border last:border-b-0 hover:bg-surface-hover"
+            className="border-b border-border-soft last:border-b-0 hover:bg-surface-hover"
           >
             {row.getAllCells().map((cell) => {
               const meta = cell.column.columnDef.meta;

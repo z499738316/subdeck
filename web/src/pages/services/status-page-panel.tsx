@@ -275,7 +275,7 @@ function StatusPageConfigFields({
 }) {
   return (
     <>
-      <label className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface-sunken px-3 py-2">
+      <label className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2">
         <span>
           <span className="block text-label font-medium text-text-soft">启用公开状态页</span>
           <span className="mt-0.5 block text-meta text-muted">
@@ -340,7 +340,7 @@ function StatusPageTokenBlock({
   onClear: () => void;
 }) {
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-label font-medium text-text-soft">访问密钥</span>
         {statusPage.hasToken ? (

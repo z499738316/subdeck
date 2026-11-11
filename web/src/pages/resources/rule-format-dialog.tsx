@@ -252,13 +252,13 @@ function PreviewBody({
 function PreviewStats({ data }: { data: RulePreview }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-meta">
-      <span className="rounded-xs border border-border bg-surface-sunken px-2 py-1 text-text-soft">
+      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-text-soft">
         已转换 <strong className="font-mono text-text">{data.stats?.converted ?? 0}</strong>
       </span>
-      <span className="rounded-xs border border-border bg-surface-sunken px-2 py-1 text-text-soft">
+      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-text-soft">
         跳过 <strong className="font-mono text-text">{data.stats?.skipped ?? 0}</strong>
       </span>
-      <span className="rounded-xs border border-border bg-surface-sunken px-2 py-1 text-muted">
+      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-muted">
         总计 {data.stats?.total ?? 0}
       </span>
       {data.contentType ? <span className="text-dim">{data.contentType}</span> : null}

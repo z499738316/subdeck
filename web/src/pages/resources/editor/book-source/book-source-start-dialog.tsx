@@ -132,7 +132,7 @@ function EstimateSummary({
 }) {
   const rateLimit: BookSourceRateLimit | undefined = data.rateLimit;
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3 text-meta">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3 text-meta">
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         <span className="text-text-soft">
           可体检 <strong className="font-mono text-text">{formatNumber(data.total)}</strong>

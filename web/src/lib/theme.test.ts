@@ -102,7 +102,7 @@ describe('主题应用与持久化', () => {
     setThemeMode('light');
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(meta.getAttribute('content')).toBe('#f3f1ee');
+    expect(meta.getAttribute('content')).toBe('#efe7da');
   });
 
   it('visibilitychange 只注册一个监听并同步 data-document-hidden', async () => {

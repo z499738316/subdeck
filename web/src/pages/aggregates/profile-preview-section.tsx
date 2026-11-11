@@ -20,7 +20,7 @@ function Stats({ stats }: { stats: JsonObject }) {
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {entries.map(([key, label]) => (
-        <div key={key} className="rounded-sm border border-border bg-surface px-3 py-2">
+        <div key={key} className="rounded-sm border border-border-soft bg-surface px-3 py-2">
           <div className="text-meta text-muted">{label}</div>
           <div className="font-mono text-title-sm font-semibold text-text num">
             {Number(stats[key]) || 0}

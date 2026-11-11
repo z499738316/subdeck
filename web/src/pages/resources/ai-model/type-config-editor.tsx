@@ -8,7 +8,7 @@ export function TypeConfigEditor({ editor }: { editor: AiModelEditor }) {
   const error = editor.form.formState.errors.typeConfigText?.message;
   return (
     <details
-      className="rounded-sm border border-border bg-surface-sunken p-3"
+      className="rounded-sm border border-border-soft bg-surface-sunken p-3"
       data-testid="type-config-editor"
     >
       <summary className="cursor-pointer text-label font-medium text-text-soft">

@@ -14,6 +14,16 @@ function Bar({ className, style }: { className?: string; style?: CSSProperties }
   );
 }
 
+/* 与列表 5/4/3 节奏一致：3 栅走紧凑高度，5/4 栅走标准高度，加载不跳版。 */
+const CARD_SPANS = [
+  'xl:col-span-5 xl:h-[214px]',
+  'xl:col-span-4 xl:h-[214px]',
+  'xl:col-span-3 xl:h-[184px]',
+  'xl:col-span-3 xl:h-[184px]',
+  'xl:col-span-5 xl:h-[214px]',
+  'xl:col-span-4 xl:h-[214px]',
+];
+
 export function LoadingState({
   variant = 'card',
   rows = 5,
@@ -25,11 +35,14 @@ export function LoadingState({
       <span className="sr-only">{label}</span>
       {variant === 'line' ? <Bar className="h-4 w-40" /> : null}
       {variant === 'card' ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
           {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
             <div
               key={index}
-              className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4"
+              className={cn(
+                'flex flex-col gap-2 rounded-lg border border-border-soft bg-surface p-4',
+                CARD_SPANS[index % CARD_SPANS.length],
+              )}
             >
               <Bar className="h-4 w-1/2" />
               <Bar className="h-3 w-full" />
@@ -40,12 +53,12 @@ export function LoadingState({
         </div>
       ) : null}
       {variant === 'table' ? (
-        <div className="overflow-hidden rounded-md border border-border">
-          <div className="h-9 border-b border-border bg-surface-sunken" />
+        <div className="overflow-hidden rounded-md border border-border-soft">
+          <div className="h-9 border-b border-border-soft bg-surface-sunken" />
           {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
             <div
               key={index}
-              className="flex gap-3 border-b border-border px-3 py-3 last:border-b-0"
+              className="flex gap-3 border-b border-border-soft px-3 py-3 last:border-b-0"
             >
               <Bar className="h-4 w-1/4" />
               <Bar className="h-4 w-1/5" />
@@ -65,7 +78,7 @@ export function LoadingState({
         </div>
       ) : null}
       {variant === 'chart' ? (
-        <div className="flex h-40 items-end gap-2 rounded-md border border-border bg-surface p-4">
+        <div className="flex h-40 items-end gap-2 rounded-md border border-border-soft bg-surface p-4">
           {Array.from({ length: 12 }).map((_, index) => (
             <Bar
               key={index}

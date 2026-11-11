@@ -79,11 +79,11 @@ export function FamilyServiceList({
     <div className="flex flex-col gap-4 pt-3" data-testid="family-service-groups">
       {groups.map((group) => (
         <div key={group.name}>
-          <div className="mb-1 flex items-center gap-2 border-b border-border pb-1">
+          <div className="mb-1 flex items-center gap-2 border-b border-border-soft pb-1">
             <h3 className="text-label font-semibold text-text-soft">{group.name}</h3>
             <span className="font-mono text-meta text-dim">{group.rows.length}</span>
           </div>
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border-soft">
             {group.rows.map((service) => (
               <FamilyServiceRowView
                 key={service.id}

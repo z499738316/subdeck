@@ -29,7 +29,7 @@ function AiUserBubble({ content }: { content: string }) {
 function AiMessageMeta({ message }: { message: ChatMessage }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
-      <span className="rounded-xs border border-border bg-surface-sunken px-1.5 py-0.5 text-text-soft">
+      <span className="rounded-xs border border-border-soft bg-surface-sunken px-1.5 py-0.5 text-text-soft">
         {taskLabel(message.task)}
       </span>
       {message.model ? <span className="font-mono text-dim">{message.model}</span> : null}
@@ -110,7 +110,7 @@ export function AiMessageItem(props: AiMessageItemProps) {
     <article className="flex gap-2" data-testid="ai-message-assistant">
       <div
         aria-hidden
-        className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm border border-border bg-surface-sunken text-accent"
+        className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm border border-border-soft bg-surface-sunken text-accent"
       >
         <Sparkles className="size-3.5" />
       </div>

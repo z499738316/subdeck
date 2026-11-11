@@ -15,7 +15,7 @@ export function DesktopTopBar({
   pageLabel: string;
 }) {
   return (
-    <div className="sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] items-center gap-3 border-b border-border bg-bg/95 px-[var(--layout-gutter-md)] backdrop-blur lg:flex xl:px-[var(--layout-gutter)]">
+    <div className="sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] items-center gap-3 border-b border-border-soft bg-bg/95 px-[var(--layout-gutter-md)] backdrop-blur lg:flex xl:px-[var(--layout-gutter)]">
       <div className="min-w-0 truncate font-mono text-label text-muted">
         {navItem ? (
           <>
@@ -38,7 +38,7 @@ export function DesktopTopBar({
 
 export function MobileTopBar({ pageLabel, username }: { pageLabel: string; username: string }) {
   return (
-    <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end border-b border-border bg-bg/95 pb-0 backdrop-blur lg:hidden">
+    <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end border-b border-border-soft bg-bg/95 pb-0 backdrop-blur lg:hidden">
       <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2.5 px-4">
         <NavLink to="/" end aria-label="订阅控制台首页" className="flex items-center gap-2">
           <span

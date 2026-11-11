@@ -52,7 +52,7 @@ export function FieldGroup({
   children: ReactNode;
 }) {
   return (
-    <fieldset className="flex flex-col gap-2 rounded-sm border border-border p-3">
+    <fieldset className="flex flex-col gap-2 rounded-sm border border-border-soft p-3">
       <legend className="px-1 text-label font-semibold text-text">{title}</legend>
       {description ? <p className="text-meta text-muted">{description}</p> : null}
       {children}

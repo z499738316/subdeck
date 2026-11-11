@@ -34,7 +34,7 @@ function AiModelTypePicker({ form }: { form: UseFormReturn<NewResourceValues> })
             className={
               selected === type
                 ? 'rounded-sm border border-accent-border bg-accent-soft px-2 py-1.5 text-label text-text'
-                : 'rounded-sm border border-border bg-surface px-2 py-1.5 text-label text-muted hover:border-border-strong hover:text-text'
+                : 'rounded-sm border border-border bg-surface px-2 py-1.5 text-label text-muted hover:border-border-control hover:text-text'
             }
           >
             {AI_MODEL_TYPE_LABELS[type]?.short || type}
@@ -181,7 +181,7 @@ function AiTtsFields({ form }: { form: UseFormReturn<NewResourceValues> }) {
 export function NewResourceAiFields({ form }: { form: UseFormReturn<NewResourceValues> }) {
   const type = form.watch('modelType');
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-3 rounded-md border border-border-soft bg-surface-sunken p-3">
       <AiModelTypePicker form={form} />
       <AiEndpointFields form={form} />
       <AiSecretFields form={form} />

@@ -83,7 +83,7 @@ export function HolidayYearTable({ calendar }: { calendar: HolidayCalendar }) {
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[620px] border-collapse text-meta">
           <thead>
-            <tr className="border-b border-border text-left text-muted">
+            <tr className="border-b border-border-soft text-left text-muted">
               <th className="px-2 py-1.5 font-medium">年份</th>
               <th className="px-2 py-1.5 font-medium">生效来源</th>
               <th className="px-2 py-1.5 text-right font-medium">放假</th>
@@ -92,7 +92,7 @@ export function HolidayYearTable({ calendar }: { calendar: HolidayCalendar }) {
               <th className="px-2 py-1.5 font-medium">状态</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border-soft">
             {rows.length ? (
               rows.map((row) => <YearRow key={row.year} row={row} />)
             ) : (

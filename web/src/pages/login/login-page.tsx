@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { WarmParticles } from '@/components/effects/warm-particles';
 import { useMe } from '@/hooks/use-data';
 import { readReturnHash } from '@/lib/return-hash';
 import { BootSplash } from '@/app/boot-splash';
@@ -99,9 +100,10 @@ function LoginScreen(props: LoginScreenProps) {
     <div className="relative flex min-h-dvh flex-col bg-bg">
       <div aria-hidden className="sd-auth-grid pointer-events-none absolute inset-0" />
       <div aria-hidden className="sd-auth-halo" />
+      <WarmParticles />
       <main className="relative z-10 grid flex-1 place-items-center px-4 pb-8 pt-8 sm:pt-12">
         <section
-          className="sd-auth-card relative w-full overflow-hidden rounded-[10px] border border-border bg-surface-raised px-6 pb-5 pt-7 shadow-pop sm:px-8 sm:pb-6 sm:pt-8"
+          className="sd-auth-card relative w-full overflow-hidden rounded-lg border border-border-card bg-surface-raised px-6 pb-5 pt-7 shadow-pop sm:px-8 sm:pb-6 sm:pt-8"
           style={{
             maxWidth: props.isSetup
               ? 'var(--layout-auth-card-setup, 420px)'

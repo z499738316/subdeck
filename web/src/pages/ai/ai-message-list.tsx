@@ -100,11 +100,11 @@ function AiTyping() {
     >
       <span
         aria-hidden
-        className="inline-flex size-6 items-center justify-center rounded-sm border border-border bg-surface-sunken text-accent"
+        className="inline-flex size-6 items-center justify-center rounded-sm border border-border-soft bg-surface-sunken text-accent"
       >
         <Sparkles className="size-3.5" />
       </span>
-      <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-2">
+      <span className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-surface px-2.5 py-2">
         <span className="size-1.5 animate-pulse rounded-full bg-dim" />
         <span className="size-1.5 animate-pulse rounded-full bg-dim [animation-delay:150ms]" />
         <span className="size-1.5 animate-pulse rounded-full bg-dim [animation-delay:300ms]" />

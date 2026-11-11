@@ -75,7 +75,7 @@ function PendingTokenArea({
 }) {
   const reasonId = React.useId();
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <SecretField
         mode="new"
         label="访问密钥（待保存）"

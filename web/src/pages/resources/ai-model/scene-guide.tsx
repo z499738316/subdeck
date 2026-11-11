@@ -24,7 +24,7 @@ export function SceneGuide({ modelType }: { modelType: AiModelTypeValue }) {
                 'rounded-sm border px-2 py-1.5',
                 active
                   ? 'border-accent-border bg-accent-soft text-text'
-                  : 'border-border bg-surface-sunken text-muted',
+                  : 'border-border-soft bg-surface-sunken text-muted',
               )}
             >
               <div className="text-label font-medium">{scene.label}</div>

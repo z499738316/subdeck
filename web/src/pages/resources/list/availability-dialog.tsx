@@ -40,7 +40,7 @@ function AvailabilityRangePicker({
 }) {
   return (
     <div
-      className="inline-flex items-center gap-0.5 rounded-sm border border-border bg-surface p-0.5"
+      className="inline-flex items-center gap-0.5 rounded-sm border border-border-soft bg-surface p-0.5"
       role="group"
       aria-label="时间范围"
       data-testid="availability-range"

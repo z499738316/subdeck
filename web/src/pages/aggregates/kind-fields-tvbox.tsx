@@ -63,7 +63,7 @@ function TvboxSourceRow({
   onRemove: () => void;
 }) {
   return (
-    <div className="grid gap-2 rounded-sm border border-border bg-surface-sunken p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto_auto] sm:items-end">
+    <div className="grid gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto_auto] sm:items-end">
       <TvboxSourceFields
         index={index}
         source={source}

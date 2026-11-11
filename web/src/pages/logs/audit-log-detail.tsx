@@ -101,7 +101,7 @@ function ChangeValues({ entry }: { entry: AuditChange }) {
 function AuditChangeItem({ entry }: { entry: AuditChange }) {
   const secret = Boolean(entry.secret) || entry.type === 'secret';
   return (
-    <li className="flex flex-col gap-1 border-b border-border py-2 last:border-b-0">
+    <li className="flex flex-col gap-1 border-b border-border-soft py-2 last:border-b-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-label font-medium text-text">{fieldLabel(entry)}</span>
         <code className="font-mono text-meta text-dim">{entry.field}</code>
@@ -211,7 +211,7 @@ function AuditChanges({ log }: { log: AuditLog }) {
       {log.snapshot ? (
         <p className="mb-1 text-meta text-muted">以下为操作时的安全字段快照，不是逐字段差异。</p>
       ) : null}
-      <ol className="border-t border-border">
+      <ol className="border-t border-border-soft">
         {log.changes.map((entry, index) => (
           <AuditChangeItem key={`${entry.field}-${index}`} entry={entry} />
         ))}

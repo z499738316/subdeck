@@ -24,7 +24,7 @@ function variableEntries(result: PreviewResult): [string, string][] {
 function PreviewResultView({ result }: { result: PreviewResult }) {
   const variables = variableEntries(result);
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface p-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatReadout label="试算费用" value={formatPrice(result.cost ?? 0)} tone="accent" />
         <StatReadout label="档位" value={result.tier || '—'} />
@@ -87,7 +87,7 @@ function ExpressionPreview({
   preview: PricingPreviewState;
 }) {
   return (
-    <div className="flex flex-col gap-2 border-t border-border pt-3">
+    <div className="flex flex-col gap-2 border-t border-border-soft pt-3">
       <div className="text-label font-medium text-text-soft">表达式试算</div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <FormField label="输入 tokens">
@@ -165,7 +165,7 @@ export function PricingPreviewPanel({
     return <ExpressionPreview editor={editor} preview={preview} />;
   }
   return (
-    <div className="flex flex-wrap items-end gap-4 border-t border-border pt-3">
+    <div className="flex flex-wrap items-end gap-4 border-t border-border-soft pt-3">
       <StatReadout
         label="本地试算"
         value={preview.localCost === null ? '—' : formatPrice(preview.localCost)}

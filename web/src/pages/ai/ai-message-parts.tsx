@@ -15,14 +15,14 @@ export function AiSteps({ steps }: { steps: Record<string, unknown>[] }) {
   return (
     <details
       open={meta.failed > 0 || meta.truncated > 0}
-      className="rounded-sm border border-border bg-surface-sunken text-meta"
+      className="rounded-sm border border-border-soft bg-surface-sunken text-meta"
     >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-muted hover:text-text">
         <Globe aria-hidden className="size-3.5" />
         <span>{meta.label}</span>
         <span className="ml-auto text-dim">展开步骤</span>
       </summary>
-      <div className="flex flex-col gap-1 border-t border-border px-2.5 py-2">
+      <div className="flex flex-col gap-1 border-t border-border-soft px-2.5 py-2">
         {steps.map((step, index) => {
           const badges = stepBadges(step);
           const label =

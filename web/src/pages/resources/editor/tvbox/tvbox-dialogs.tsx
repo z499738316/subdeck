@@ -132,7 +132,7 @@ function TvboxStartOptions({
           </Button>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface p-3">
+      <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface p-3">
         <div>
           <div className="text-label font-medium text-text">抽样解析直播频道</div>
           <p className="text-meta text-muted">会额外请求直播源并解析频道，耗时更长。</p>
@@ -170,7 +170,7 @@ export function TvboxHistoryDialog({
                 <li key={run.runId}>
                   <button
                     type="button"
-                    className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border bg-surface px-3 py-2 text-left text-meta hover:bg-surface-hover"
+                    className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border-soft bg-surface px-3 py-2 text-left text-meta hover:bg-surface-hover"
                     onClick={() => {
                       onOpenRun(run.runId);
                       onOpenChange(false);
@@ -284,7 +284,7 @@ function TemplateFields({ form }: { form: ReturnType<typeof useTvboxTemplateForm
 function TemplatePreview({ preview }: { preview: TvboxTemplatePreview | null }) {
   if (!preview) return null;
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-3 text-meta">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-3 text-meta">
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted">
         <span>来源：{preview.source || '未知'}</span>
         <span>频道：{formatNumber(preview.channelCount ?? 0)}</span>

@@ -38,7 +38,7 @@ export function PublicBaseFields({
           {...form.register('publicBaseUrl')}
         />
       </FormField>
-      <div className="flex flex-col gap-1 rounded-sm border border-border bg-surface-sunken px-3 py-2">
+      <div className="flex flex-col gap-1 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2">
         <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
           <span>当前解析</span>
           <Badge tone={typed.trim() ? 'accent' : 'neutral'}>

@@ -82,7 +82,7 @@ function StoredKeyPanel({
 }) {
   const [clearOpen, setClearOpen] = useState(false);
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-border bg-surface-sunken p-3">
+    <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-label font-medium text-text-soft">API Key</div>

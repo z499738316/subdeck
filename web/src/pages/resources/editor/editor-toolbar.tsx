@@ -32,7 +32,7 @@ export interface EditorToolbarProps {
 
 export function EditorToolbar(props: EditorToolbarProps) {
   return (
-    <Toolbar data-testid="editor-toolbar" className="mb-2 border-b border-border pb-2">
+    <Toolbar data-testid="editor-toolbar" className="mb-2 border-b border-border-soft pb-2">
       <ContentActions {...props} />
       <ToolbarSpacer />
       <NavActions {...props} />

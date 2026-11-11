@@ -30,6 +30,7 @@ import {
 import type { Resource } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
+import { cn } from '@/lib/utils';
 import {
   aiDisplayPath,
   aiModelTypeLabel,
@@ -55,9 +56,11 @@ export interface ResourceCardHandlers {
 function ResourceCardMenu({
   resource,
   handlers,
+  compact = false,
 }: {
   resource: Resource;
   handlers: ResourceCardHandlers;
+  compact?: boolean;
 }) {
   return (
     <DropdownMenu>
@@ -72,6 +75,29 @@ function ResourceCardMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {compact ? (
+          <>
+            {resource.kind === 'ai_model' ? (
+              <DropdownMenuItem
+                onSelect={() => handlers.onAvailability(resource)}
+                data-testid={`action-availability-${resource.id}`}
+              >
+                <BarChart3 aria-hidden className="size-3.5" />
+                可用性
+              </DropdownMenuItem>
+            ) : null}
+            {resource.kind !== 'raw' ? (
+              <DropdownMenuItem
+                onSelect={() => handlers.onAccess(resource)}
+                data-testid={`action-access-${resource.id}`}
+              >
+                <Link2 aria-hidden className="size-3.5" />
+                接入
+              </DropdownMenuItem>
+            ) : null}
+            {resource.kind !== 'raw' ? <DropdownMenuSeparator /> : null}
+          </>
+        ) : null}
         <DropdownMenuItem onSelect={() => handlers.onToggle(resource)}>
           <Play aria-hidden className="size-3.5" />
           {resource.enabled ? '停用资源' : '启用资源'}
@@ -99,26 +125,32 @@ function ResourceCardMenu({
   );
 }
 
-function ResourceCardBadges({ resource }: { resource: Resource }) {
+function ResourceCardBadges({ resource, max }: { resource: Resource; max?: number }) {
   const protectedLink = secretVault.has(resourceSecretKey(resource.id));
   const isAi = resource.kind === 'ai_model';
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {protectedLink ? <Badge tone="warn">受保护</Badge> : null}
-      {isAi ? (
-        <Badge tone={resource.ai?.hasKey ? 'success' : 'neutral'}>
-          {resource.ai?.hasKey ? '密钥已配置' : '未配置密钥'}
-        </Badge>
-      ) : (
-        <Badge tone={resource.sourceUrl ? 'info' : 'neutral'}>
-          {resource.sourceUrl ? '第三方' : '自定义'}
-        </Badge>
-      )}
-      {isAi && pricingLabel(resource) ? (
-        <Badge tone="accent">{pricingLabel(resource)}</Badge>
-      ) : null}
-    </div>
-  );
+  const badges = [
+    protectedLink ? (
+      <Badge key="protected" tone="warn">
+        受保护
+      </Badge>
+    ) : null,
+    isAi ? (
+      <Badge key="ai-key" tone={resource.ai?.hasKey ? 'success' : 'neutral'}>
+        {resource.ai?.hasKey ? '密钥已配置' : '未配置密钥'}
+      </Badge>
+    ) : (
+      <Badge key="source" tone={resource.sourceUrl ? 'info' : 'neutral'}>
+        {resource.sourceUrl ? '第三方' : '自定义'}
+      </Badge>
+    ),
+    isAi && pricingLabel(resource) ? (
+      <Badge key="pricing" tone="accent">
+        {pricingLabel(resource)}
+      </Badge>
+    ) : null,
+  ];
+  const shown = typeof max === 'number' ? badges.slice(0, max) : badges;
+  return <div className="flex flex-wrap items-center gap-1.5">{shown}</div>;
 }
 
 function ResourceCardMeta({ resource }: { resource: Resource }) {
@@ -226,33 +258,9 @@ function ResourceCopyButton({
   );
 }
 
-export function ResourceCard({
-  resource,
-  baseUrl,
-  handlers,
-  style,
-}: {
-  resource: Resource;
-  baseUrl: string;
-  handlers: ResourceCardHandlers;
-  style?: CSSProperties;
-}) {
-  const isAi = resource.kind === 'ai_model';
-  const copy = useResourceCopy(resource, baseUrl);
+function ResourceCopyFeedback({ copy }: { copy: ProtectedCopyController }) {
   return (
-    <article
-      className="sd-hover-line flex min-w-0 flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-panel"
-      style={style}
-      data-testid={`card-${resource.kind}-${resource.id}`}
-      data-kind={resource.kind}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <TypeBadge code={kindCode(resource)} label={kindCode(resource)} />
-          {isAi ? <Badge tone="neutral">{endpointShortList(resource.ai)}</Badge> : null}
-        </div>
-        {isAi ? null : <ResourceCopyButton resource={resource} copy={copy} />}
-      </div>
+    <>
       {copy.disabledReason ? (
         <div className="flex justify-end">
           <ProtectedCopyReason
@@ -268,6 +276,89 @@ export function ResourceCard({
         onOpenChange={copy.setConfirmOpen}
         onConfirm={copy.confirmCopy}
       />
+    </>
+  );
+}
+
+function ResourceCardCompactBody({
+  resource,
+  handlers,
+  copy,
+}: {
+  resource: Resource;
+  handlers: ResourceCardHandlers;
+  copy: ProtectedCopyController;
+}) {
+  const isAi = resource.kind === 'ai_model';
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <TypeBadge code={kindCode(resource)} label={kindCode(resource)} className="shrink-0" />
+          {isAi ? (
+            <Badge tone="neutral" className="shrink-0">
+              {endpointShortList(resource.ai)}
+            </Badge>
+          ) : null}
+          <Link
+            to={`/r/${resource.id}`}
+            className="min-w-0 truncate text-title-sm font-semibold text-text hover:text-accent"
+          >
+            {resource.name}
+          </Link>
+        </div>
+        {isAi ? null : <ResourceCopyButton resource={resource} copy={copy} />}
+      </div>
+      <ResourceCopyFeedback copy={copy} />
+      <div
+        className="min-w-0 truncate font-mono text-meta text-text-soft"
+        title={aiDisplayPath(resource)}
+      >
+        {aiDisplayPath(resource) || '—'}
+      </div>
+      <p className="line-clamp-1 text-body text-muted">{resource.description || '暂无描述'}</p>
+      <ResourceCardBadges resource={resource} max={2} />
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-soft pt-1.5">
+        <StatusLamp
+          status={resource.enabled ? 'ok' : 'idle'}
+          label={resource.enabled ? '已发布' : '已停用'}
+        />
+        <div className="flex items-center gap-1.5">
+          <Link
+            to={`/r/${resource.id}`}
+            className="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-label font-medium text-accent hover:bg-surface-hover max-lg:h-10"
+            data-testid={`action-edit-resource-${resource.id}`}
+          >
+            <Pencil aria-hidden className="size-3.5" />
+            编辑
+          </Link>
+          <ResourceCardMenu resource={resource} handlers={handlers} compact />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ResourceCardStandardBody({
+  resource,
+  handlers,
+  copy,
+}: {
+  resource: Resource;
+  handlers: ResourceCardHandlers;
+  copy: ProtectedCopyController;
+}) {
+  const isAi = resource.kind === 'ai_model';
+  return (
+    <>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <TypeBadge code={kindCode(resource)} label={kindCode(resource)} />
+          {isAi ? <Badge tone="neutral">{endpointShortList(resource.ai)}</Badge> : null}
+        </div>
+        {isAi ? null : <ResourceCopyButton resource={resource} copy={copy} />}
+      </div>
+      <ResourceCopyFeedback copy={copy} />
       <Link
         to={`/r/${resource.id}`}
         className="min-w-0 text-title-sm font-semibold text-text hover:text-accent"
@@ -284,7 +375,7 @@ export function ResourceCard({
         {resource.description || '暂无描述'}
       </p>
       <ResourceCardMeta resource={resource} />
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border-soft pt-2">
         <div className="flex flex-wrap items-center gap-2">
           <StatusLamp
             status={resource.enabled ? 'ok' : 'idle'}
@@ -294,6 +385,44 @@ export function ResourceCard({
         </div>
         <ResourceCardActions resource={resource} handlers={handlers} />
       </div>
+    </>
+  );
+}
+
+export function ResourceCard({
+  resource,
+  baseUrl,
+  handlers,
+  style,
+  compact = false,
+  className,
+}: {
+  resource: Resource;
+  baseUrl: string;
+  handlers: ResourceCardHandlers;
+  style?: CSSProperties;
+  /** 3 栅紧凑卡（02-ui §2.4）：描述 1 行、徽标最多 2 个、资源级操作收进更多菜单。 */
+  compact?: boolean;
+  className?: string;
+}) {
+  const copy = useResourceCopy(resource, baseUrl);
+  return (
+    <article
+      className={cn(
+        'sd-hover-line flex min-w-0 flex-col rounded-lg border border-border-soft bg-surface shadow-panel sd-card-paper',
+        compact ? 'gap-1.5 px-3 py-2.5' : 'gap-2 p-3',
+        className,
+      )}
+      style={style}
+      data-sd-spotlight="true"
+      data-testid={`card-${resource.kind}-${resource.id}`}
+      data-kind={resource.kind}
+    >
+      {compact ? (
+        <ResourceCardCompactBody resource={resource} handlers={handlers} copy={copy} />
+      ) : (
+        <ResourceCardStandardBody resource={resource} handlers={handlers} copy={copy} />
+      )}
     </article>
   );
 }

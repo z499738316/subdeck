@@ -12,7 +12,7 @@ const buttonVariants = cva(
         primary:
           'border-accent-fill bg-accent-fill text-on-accent hover:border-accent-strong hover:bg-accent-strong disabled:border-border disabled:bg-surface-active disabled:text-dim',
         secondary:
-          'border-border-strong bg-surface-raised text-text hover:border-border-control-hover hover:bg-surface-hover disabled:border-border disabled:bg-surface-sunken disabled:text-dim',
+          'border-border-control bg-surface-raised text-text hover:border-border-control-hover hover:bg-surface-hover disabled:border-border disabled:bg-surface-sunken disabled:text-dim',
         outline:
           'border-border-control bg-transparent text-text-soft hover:bg-surface-hover hover:text-text disabled:border-border disabled:text-dim',
         ghost:

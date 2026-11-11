@@ -21,7 +21,7 @@ export function EndpointRowEditor({
   onRemove: () => void;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-1.5 rounded-sm border border-border bg-surface-sunken p-2 sm:grid-cols-[140px_1fr_110px_auto]">
+    <div className="grid grid-cols-1 gap-1.5 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[140px_1fr_110px_auto]">
       <FormField label="类型" htmlFor={`endpoint-type-${index}`}>
         <NativeSelect
           id={`endpoint-type-${index}`}

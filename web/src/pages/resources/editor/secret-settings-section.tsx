@@ -83,7 +83,7 @@ function SecretToggle({
   onNewTokenChange: (value: string) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-surface p-3">
+    <div className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface p-3">
       <div>
         <div className="flex items-center gap-1.5 text-label font-medium text-text">
           <KeyRound aria-hidden className="size-3.5 text-muted" />

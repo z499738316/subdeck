@@ -77,7 +77,7 @@ function AiModelRow({
   onRemove: () => void;
 }) {
   return (
-    <div className="grid gap-2 rounded-sm border border-border bg-surface-sunken p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:items-center">
+    <div className="grid gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:items-center">
       <span className="font-mono text-meta text-muted">#{index + 1}</span>
       <span className="min-w-0 truncate text-body text-text">
         {resource?.name || `#${id}`}
@@ -203,7 +203,7 @@ function AiModelSelection({ count, onAddAll }: { count: number; onAddAll: () => 
 
 function AiBudgetSection({ form, patch }: { form: AggregateFormState; patch: Patch }) {
   return (
-    <details className="rounded-sm border border-border p-3">
+    <details className="rounded-sm border border-border-soft p-3">
       <summary className="cursor-pointer text-label font-semibold text-text">预算与用量</summary>
       <div className="mt-3">
         <BudgetFields

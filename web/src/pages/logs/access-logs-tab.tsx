@@ -37,7 +37,7 @@ function AccessLogTable({
   onPageChange: (page: number) => void;
 }) {
   return (
-    <div className="rounded-md border border-border bg-surface p-3">
+    <div className="rounded-md border border-border-soft bg-surface p-3">
       <DataTable
         columns={accessColumns}
         data={data?.items ?? []}

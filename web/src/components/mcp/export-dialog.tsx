@@ -59,7 +59,7 @@ function ExportControls({
           {MCP_EXPORT_FORMATS.map((item) => (
             <label
               key={item.value}
-              className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-strong"
+              className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-control"
             >
               <RadioGroupItem value={item.value} className="mt-0.5" />
               <span className="min-w-0">
@@ -77,7 +77,7 @@ function ExportControls({
           onValueChange={(value) => onPlaintextChange(value === 'plaintext')}
           className="sm:grid-cols-2"
         >
-          <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-strong">
+          <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-control">
             <RadioGroupItem value="placeholder" className="mt-0.5" />
             <span>
               <span className="block text-body font-medium text-text">占位符（默认）</span>
@@ -112,7 +112,7 @@ function ExportControls({
 function ExportVariables({ variables }: { variables: ExportVariable[] }) {
   if (!variables.length) return null;
   return (
-    <div className="rounded-sm border border-border bg-surface-sunken p-2.5">
+    <div className="rounded-sm border border-border-soft bg-surface-sunken p-2.5">
       <div className="eyebrow mb-1">需要替换的变量</div>
       <ul className="flex flex-col gap-1">
         {variables.map((item) => (

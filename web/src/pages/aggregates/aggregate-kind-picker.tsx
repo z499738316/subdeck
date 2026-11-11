@@ -33,7 +33,7 @@ export function AggregateKindPicker({
               'flex min-h-10 shrink-0 flex-col items-start gap-0.5 rounded-sm border px-3 py-1.5 text-left',
               active
                 ? 'border-accent-border bg-accent-soft text-text'
-                : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+                : 'border-border bg-surface text-muted hover:border-border-control hover:text-text',
               locked && !active && 'opacity-60',
               locked && 'cursor-not-allowed',
             )}
@@ -46,7 +46,7 @@ export function AggregateKindPicker({
       <button
         type="button"
         onClick={onMcp}
-        className="flex min-h-10 shrink-0 flex-col items-start gap-0.5 rounded-sm border border-border bg-surface px-3 py-1.5 text-left text-muted hover:border-border-strong hover:text-text"
+        className="flex min-h-10 shrink-0 flex-col items-start gap-0.5 rounded-sm border border-border bg-surface px-3 py-1.5 text-left text-muted hover:border-border-control hover:text-text"
       >
         <span className="text-label font-semibold">MCP 聚合</span>
         <span className="hidden text-meta text-dim lg:block">

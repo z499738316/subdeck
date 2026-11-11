@@ -11,7 +11,10 @@ export const TabsList = React.forwardRef<
   return (
     <TabsPrimitive.List
       ref={ref}
-      className={cn('sd-scroll-x flex h-10 items-stretch gap-0 border-b border-border', className)}
+      className={cn(
+        'sd-scroll-x flex h-10 items-stretch gap-0 border-b border-border-soft',
+        className,
+      )}
       {...props}
     />
   );
