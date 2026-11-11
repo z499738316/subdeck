@@ -8,10 +8,10 @@ import {
   integrityReport,
   makePrivateDir,
   quoteSqlString,
+  reservePrivateDir,
   schemaHash,
   sha256File,
   tableCounts,
-  uniquePath,
   walDigest,
   writePrivateTemp,
 } from './migration-util.js';
@@ -149,8 +149,8 @@ export function createBackup({
   let backupDir = '';
   try {
     makePrivateDir(backupsRoot);
-    backupDir = uniquePath(path.join(backupsRoot, `${prefix}-${runStamp}`));
-    makePrivateDir(backupDir);
+    // 独占创建：同毫秒并发进程会各自拿到 -2、-3…，绝不共用目录。
+    backupDir = reservePrivateDir(backupsRoot, `${prefix}-${runStamp}`);
     const backupDb = path.join(backupDir, 'subdeck.db');
     const checksums = [`${vacuumInto(dbPath, backupDb)}  subdeck.db`];
     const secretKey = copySecretKey(workspaceRoot, backupDir, checksums, {
@@ -178,6 +178,7 @@ export function createBackup({
       warnings: secretKey.warning ? [secretKey.warning] : [],
     };
   } catch (err) {
+    // backupDir 只会在本进程独占创建成功后赋值，绝不删除其他并发进程的目录。
     if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
     throw err;
   }

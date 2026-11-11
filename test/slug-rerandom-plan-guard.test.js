@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import {
 import { checkpointWal, walDigest } from '../scripts/lib/migration-util.js';
 import { emitRerandomSummary } from '../scripts/lib/rerandom-cli.js';
 import { renderRerandomMarkdown } from '../scripts/lib/rerandom-report.js';
+import { enrichEntries } from '../scripts/lib/slug-report.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(root, 'scripts', 'migrate-slug-rerandom.js');
@@ -451,14 +453,29 @@ test('备份恢复实练：备份 DB+secret.key 恢复后旧 slug/行数/schema 
   }
 });
 
-test('报告目录 0700、finalize 失败清理临时与正式文件、Markdown 转义', () => {
+test('报告目录 0700（副本收紧）、生产目录不 chmod、finalize 失败清理、Markdown 转义', () => {
   const { dir, dbPath } = fixture();
   fs.chmodSync(dir, 0o755);
-  const report = run(['--report', '--db', dbPath, '--json']);
-  assert.equal(report.status, 0, report.stderr);
+  const copyReport = run(['--report', '--db', dbPath, '--db-kind', 'copy', '--json']);
+  assert.equal(copyReport.status, 0, copyReport.stderr);
   assert.equal(modeOf(dir), '700');
-  const reportPath = JSON.parse(report.stdout).report_path;
+  const reportPath = JSON.parse(copyReport.stdout).report_path;
   assert.equal(modeOf(reportPath), '600');
+
+  // 生产目标只检查并告警 REPORT_DIR_MODE，不修改共享数据目录权限。
+  const prodDir = path.join(dir, 'prod-report');
+  fs.mkdirSync(prodDir, { mode: 0o755 });
+  fs.chmodSync(prodDir, 0o755);
+  const prodDb = path.join(prodDir, 'subdeck.db');
+  fs.copyFileSync(dbPath, prodDb);
+  const prodReport = run(['--report', '--db', prodDb, '--json']);
+  assert.equal(prodReport.status, 0, prodReport.stderr);
+  assert.equal(modeOf(prodDir), '755');
+  const prodPayload = JSON.parse(prodReport.stdout);
+  assert.equal(
+    prodPayload.warnings.some((warning) => warning.code === 'REPORT_DIR_MODE'),
+    true,
+  );
 
   const before = reports(dir).length;
   const failed = run(['--report', '--db', dbPath, '--json'], {
@@ -478,6 +495,243 @@ test('报告目录 0700、finalize 失败清理临时与正式文件、Markdown 
   const markdown = renderRerandomMarkdown(parsed);
   assert.match(markdown, /a\\\|b<br>c\\`d\\\\e/);
   assert.equal(markdown.includes('a|b'), false);
+});
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function prodApplyArgs(dbPath, planPath, extra = []) {
+  return [
+    '--apply',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'prod',
+    '--confirm-production',
+    '--plan',
+    planPath,
+    ...extra,
+  ];
+}
+
+const PROD_ENV = { SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1' };
+
+function copyApplyArgs(dbPath, planPath, sha) {
+  return [
+    '--apply',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'copy',
+    '--plan',
+    planPath,
+    '--plan-sha256',
+    sha,
+    '--json',
+  ];
+}
+
+function replaceNewSlug(dir, report, target, candidate) {
+  return writePlan(dir, report, (copy) => {
+    const entry = copy.entries.find((item) => item.table === target.table && item.id === target.id);
+    const enriched = enrichEntries([{ ...entry, new_slug: candidate }])[0];
+    entry.new_slug = candidate;
+    entry.new_path = enriched.new_path;
+    entry.client_action = enriched.client_action;
+  });
+}
+
+test('计划完整性：合法 new_slug 被替换后，缺失/不符 sha 都在备份前中止', () => {
+  const { dir, dbPath } = fixture();
+  const { output, report } = makePlan(dbPath);
+  const target = report.entries.find((entry) => entry.table === 'resources' && !entry.insert);
+  const candidate = `${target.new_slug.replace(/-[a-z0-9]{8}$/, '')}-q7z3x9k2`;
+  assert.equal(
+    report.entries.some((entry) => [entry.old_slug, entry.new_slug].includes(candidate)),
+    false,
+  );
+  const planPath = replaceNewSlug(dir, report, target, candidate);
+  const tamperedSha = sha256File(planPath);
+  assert.notEqual(tamperedSha, output.plan_sha256);
+  const beforeSha = fileSha256(dbPath);
+
+  const mismatch = run(copyApplyArgs(dbPath, planPath, output.plan_sha256));
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /PLAN_SHA256_MISMATCH/);
+  assert.equal(fileSha256(dbPath), beforeSha);
+  assert.deepEqual(backupDirs(dir), []);
+
+  const missing = run(prodApplyArgs(dbPath, planPath, ['--json']), { env: PROD_ENV });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /PLAN_SHA256_REQUIRED/);
+  assert.equal(fileSha256(dbPath), beforeSha);
+  assert.deepEqual(backupDirs(dir), []);
+
+  // 替换后的文件本身合法：提供其真实 sha 就能按替换值执行，证明 sha 是审阅锚点。
+  const applied = run(copyApplyArgs(dbPath, planPath, tamperedSha));
+  assert.equal(applied.status, 0, applied.stderr);
+  const appliedReport = JSON.parse(fs.readFileSync(JSON.parse(applied.stdout).report_path, 'utf8'));
+  const appliedEntry = appliedReport.entries.find(
+    (entry) => entry.table === target.table && entry.id === target.id,
+  );
+  assert.equal(appliedEntry.new_slug, candidate);
+});
+
+test('生产 apply：--plan 权限宽于 0600 拒绝，副本模式仅告警并继续', () => {
+  const { dir, dbPath } = fixture();
+  const { output } = makePlan(dbPath);
+  const wide = path.join(dir, 'plan-wide.json');
+  fs.copyFileSync(output.report_path, wide);
+  fs.chmodSync(wide, 0o644);
+  const wideSha = sha256File(wide);
+
+  const prod = run(prodApplyArgs(dbPath, wide, ['--plan-sha256', wideSha, '--json']), {
+    env: PROD_ENV,
+  });
+  assert.notEqual(prod.status, 0);
+  assert.match(prod.stderr, /PLAN_FILE_MODE/);
+  assert.deepEqual(backupDirs(dir), []);
+
+  const copy = run([
+    '--apply',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'copy',
+    '--plan',
+    wide,
+    '--plan-sha256',
+    wideSha,
+    '--json',
+  ]);
+  assert.equal(copy.status, 0, copy.stderr);
+  assert.match(copy.stderr, /PLAN_FILE_MODE/);
+});
+
+test('冻结计划：超过 32 MiB 直接拒绝且不备份', () => {
+  const { dir, dbPath } = fixture();
+  const { output } = makePlan(dbPath);
+  const huge = path.join(dir, 'plan-huge.json');
+  fs.copyFileSync(output.report_path, huge);
+  fs.truncateSync(huge, 32 * 1024 * 1024 + 1);
+  const result = applyPlan(dbPath, huge);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /PLAN_FILE_TOO_LARGE/);
+  assert.deepEqual(backupDirs(dir), []);
+});
+
+test('report：输出 plan_sha256，残留侧车以 REPORT_SIDECAR_PRESENT 提示且不删除', () => {
+  const { dbPath } = fixture();
+  const shm = `${dbPath}-shm`;
+  fs.writeFileSync(shm, '');
+  const result = run(['--report', '--db', dbPath, '--db-kind', 'copy', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.match(body.plan_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(body.plan_sha256, sha256File(body.report_path));
+  assert.equal(
+    body.warnings.some((warning) => warning.code === 'REPORT_SIDECAR_PRESENT'),
+    true,
+  );
+  assert.match(result.stderr, /REPORT_SIDECAR_PRESENT/);
+  assert.equal(fs.existsSync(shm), true, '--report 必须保持只读，不删除残留侧车');
+});
+
+test('计划 JSON 语法错误：错误信息不回显文件中的 slug', () => {
+  const { dir, dbPath } = fixture();
+  const planPath = path.join(dir, 'broken-plan.json');
+  const sentinel = 'leak-sentinel-abc123';
+  fs.writeFileSync(
+    planPath,
+    `{"schema":"subdeck.slug-rerandom","entries":[{"old_slug":"${sentinel}"`,
+    { mode: 0o600 },
+  );
+  fs.chmodSync(planPath, 0o600);
+  const result = applyPlan(dbPath, planPath);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /JSON 语法错误/);
+  assert.match(result.stderr, /position=|line=/);
+  assert.equal(result.stderr.includes(sentinel), false);
+  assert.equal(result.stderr.includes(planPath), true);
+});
+
+test('冻结计划：mapping 元数据重复+缺项、半对前缀都拒绝', () => {
+  const { dir, dbPath } = fixture();
+  const { report } = makePlan(dbPath);
+  const prefix = report.mcp_tool_prefix_changes;
+  const rewrites = report.mcp_tool_scope_rewrites;
+  assert.equal(prefix.length >= 3, true);
+  assert.equal(rewrites.length >= 3, true);
+  const cases = [
+    {
+      name: 'prefix 重复+缺项',
+      pattern: /mcp_tool_prefix_changes/,
+      mutate: (copy) => {
+        copy.mcp_tool_prefix_changes = [prefix[0], prefix[0], prefix[1]];
+      },
+    },
+    {
+      name: 'scope 重复+缺项',
+      pattern: /mcp_tool_scope_rewrites/,
+      mutate: (copy) => {
+        copy.mcp_tool_scope_rewrites = [rewrites[0], rewrites[0], rewrites[1]];
+      },
+    },
+    {
+      name: 'prefix 半对',
+      pattern: /成对/,
+      mutate: (copy) => {
+        copy.mcp_tool_prefix_changes[0].new_prefix = '';
+      },
+    },
+    {
+      name: 'scope 半对',
+      pattern: /成对/,
+      mutate: (copy) => {
+        copy.mcp_tool_scope_rewrites[0].old_prefix = '';
+      },
+    },
+  ];
+  const sha = fileSha256(dbPath);
+  for (const item of cases) {
+    const planPath = writePlan(dir, report, item.mutate);
+    const result = applyPlan(dbPath, planPath);
+    assert.notEqual(result.status, 0, item.name);
+    assert.match(result.stderr, item.pattern, item.name);
+    assert.equal(fileSha256(dbPath), sha);
+    assert.deepEqual(backupDirs(dir), []);
+    fs.unlinkSync(planPath);
+  }
+});
+
+test(
+  '--report 拒绝真库母本目录且零写入（只读检查）',
+  { skip: !fs.existsSync('/var/lib/subdeck-realtest/p0-2026-11-09/subdeck.db') },
+  () => {
+    const masterRoot = '/var/lib/subdeck-realtest';
+    const masterDb = path.join(masterRoot, 'p0-2026-11-09/subdeck.db');
+    const before = fs.readdirSync(masterRoot).sort();
+    const modeBefore = modeOf(masterRoot);
+    const result = run(['--report', '--db', masterDb, '--db-kind', 'copy', '--json']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/);
+    assert.deepEqual(fs.readdirSync(masterRoot).sort(), before);
+    assert.equal(modeOf(masterRoot), modeBefore);
+  },
+);
+
+test('--report 拒绝 SUBDECK_REALTEST_DIR 母本目录且不改权限/不写文件', () => {
+  const { dir, dbPath } = fixture();
+  fs.chmodSync(dir, 0o755);
+  const before = listFiles(dir, /.*/).length;
+  const result = run(['--report', '--db', dbPath, '--json'], {
+    env: { SUBDECK_REALTEST_DIR: dir },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/);
+  assert.equal(listFiles(dir, /.*/).length, before);
+  assert.equal(modeOf(dir), '755');
 });
 
 test('emitRerandomSummary：extra 不能覆盖 marker 与 apply_allowed', () => {

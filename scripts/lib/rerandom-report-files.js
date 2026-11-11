@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chmodPrivateFile, randomId, uniquePath, writePrivateTemp } from './migration-util.js';
+import {
+  chmodPrivateFile,
+  jsonParseError,
+  randomId,
+  uniquePath,
+  writePrivateTemp,
+} from './migration-util.js';
 import { renderRerandomMarkdown } from './rerandom-report.js';
 
 /*
@@ -25,10 +31,43 @@ function removeQuietly(filePath) {
   }
 }
 
-/** 报告父目录必须 0700；无法修正时返回显著 warning，由调用方写入报告/输出。 */
-export function ensurePrivateReportDir(workspaceRoot) {
+/*
+ * --report 只读连接退出后可能留下 -wal/-shm；生产 apply 默认 --require-quiet
+ * 会拒绝，因此在报告阶段给出 fail-closed 提示（不改变只读行为）。
+ */
+export function sidecarWarnings(dbPath) {
+  const warnings = [];
+  for (const suffix of ['wal', 'shm']) {
+    if (!fs.existsSync(`${dbPath}-${suffix}`)) continue;
+    warnings.push({
+      code: 'REPORT_SIDECAR_PRESENT',
+      table: 'database',
+      id: null,
+      message: `--report 结束后仍存在 -${suffix}；apply 前请再次执行 PRAGMA wal_checkpoint(TRUNCATE) 并确认无 -wal/-shm`,
+    });
+  }
+  return warnings;
+}
+
+/**
+ * 报告父目录必须 0700。
+ *
+ * chmodAllowed=false 用于生产 DATA_DIR：只检查并给 REPORT_DIR_MODE 警告，
+ * 不修改共享数据目录权限；副本目标（copy）仍收紧到 0700。
+ */
+export function ensurePrivateReportDir(workspaceRoot, { chmodAllowed = true } = {}) {
   const stat = fs.statSync(workspaceRoot);
   if ((stat.mode & 0o777) === 0o700) return [];
+  if (!chmodAllowed) {
+    return [
+      {
+        code: 'REPORT_DIR_MODE',
+        table: 'report',
+        id: null,
+        message: `报告目录权限 ${(stat.mode & 0o777).toString(8)} 不是 0700；生产目标不自动修改目录权限，请人工确认`,
+      },
+    ];
+  }
   try {
     fs.chmodSync(workspaceRoot, 0o700);
     return [];
@@ -79,7 +118,12 @@ export function finalizeRerandomMarkdownFile({ markdownPath, tempMarkdown, repor
 }
 
 export function finalizeRerandomReportFiles(files, shaAfter) {
-  const parsed = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
+  } catch (err) {
+    throw jsonParseError(files.tempJson, err, { prefix: 'R3 临时报告无法解析：' });
+  }
   parsed.database.sha256_after = shaAfter;
   writePrivateTemp(files.tempJson, `${JSON.stringify(parsed, null, 2)}\n`);
   fs.renameSync(files.tempJson, files.jsonPath);

@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isReservedSlug, isValidSlug } from '../../src/shared/slug.js';
+import { jsonParseError } from './migration-util.js';
 import { enrichEntries } from './slug-report.js';
 import { planRerandomFromSource } from './rerandom-plan.js';
 
@@ -9,13 +11,23 @@ import { planRerandomFromSource } from './rerandom-plan.js';
  * 备份前逐条校验报告与当前 DB 源完全一致，并校验 new_slug 的格式、前缀、
  * 唯一性与新旧集合不交；任何不一致都在备份/事务前非零中止。事务内会用
  * 同一份冻结计划再校验一次，禁止重新随机。
+ *
+ * 生产 apply 还要求 --plan-sha256 与文件原始字节一致，防止合法 new_slug
+ * 被替换成另一组同样合法但不曾审阅的值。
  */
 
 export const RERANDOM_PLAN_SCHEMA = 'subdeck.slug-rerandom';
 const PLAN_VERSION = 1;
+export const MAX_PLAN_BYTES = 32 * 1024 * 1024;
 
 function fail(message) {
   throw new Error(`冻结计划校验失败：${message}`);
+}
+
+function planError(code, message) {
+  const error = new Error(`${message}（${code}）`);
+  error.code = code;
+  return error;
 }
 
 function normalizeText(value) {
@@ -174,15 +186,29 @@ function internalEntry(expected, actual) {
   };
 }
 
-/** 读取报告文件作为计划；只做结构校验，文件必须是普通文件且非符号链接。 */
-export function loadFrozenPlan(filePath) {
+/** 读取报告文件作为计划；校验普通文件、大小、生产权限与原始字节 sha256。 */
+export function loadFrozenPlan(filePath, { production = false } = {}) {
   const stat = fs.lstatSync(filePath);
   if (stat.isSymbolicLink() || !stat.isFile()) fail('--plan 必须是普通文件且非符号链接');
+  if (stat.size > MAX_PLAN_BYTES) {
+    throw planError('PLAN_FILE_TOO_LARGE', `--plan 超过 ${MAX_PLAN_BYTES} 字节上限`);
+  }
+  if (production && (stat.mode & 0o077) !== 0) {
+    throw planError(
+      'PLAN_FILE_MODE',
+      `生产 apply 要求 --plan 权限不宽于 0600，当前为 ${(stat.mode & 0o777).toString(8).padStart(3, '0')}`,
+    );
+  }
+  const buffer = fs.readFileSync(filePath);
+  if (buffer.length > MAX_PLAN_BYTES) {
+    throw planError('PLAN_FILE_TOO_LARGE', `--plan 超过 ${MAX_PLAN_BYTES} 字节上限`);
+  }
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    parsed = JSON.parse(buffer.toString('utf8'));
   } catch (err) {
-    fail(`无法解析 --plan JSON：${err.message}`);
+    throw jsonParseError(filePath, err, { prefix: '冻结计划校验失败：' });
   }
   if (parsed?.schema !== RERANDOM_PLAN_SCHEMA || parsed.version !== PLAN_VERSION) {
     fail(`schema/version 必须是 ${RERANDOM_PLAN_SCHEMA} v${PLAN_VERSION}`);
@@ -196,7 +222,7 @@ export function loadFrozenPlan(filePath) {
     if (entry.action !== 'update') fail('冻结计划只允许 action=update');
   }
   const warnings =
-    (stat.mode & 0o077) === 0
+    production || (stat.mode & 0o077) === 0
       ? []
       : [
           {
@@ -206,11 +232,49 @@ export function loadFrozenPlan(filePath) {
             message: `计划文件权限 ${(stat.mode & 0o777).toString(8)} 宽于 0600，请先收紧`,
           },
         ];
-  return { report: parsed, warnings };
+  return { report: parsed, warnings, sha256 };
 }
 
 function mappingKey(aggregationId, oldPrefix, newPrefix) {
   return `${Number(aggregationId)}:${String(oldPrefix).replace(/__$/, '')}:${String(newPrefix).replace(/__$/, '')}`;
+}
+
+function assertPrefixPair(record, label) {
+  if (Boolean(record.old_prefix) !== Boolean(record.new_prefix)) {
+    fail(`${label} 的 old_prefix/new_prefix 必须成对出现`);
+  }
+}
+
+function validatePrefixChanges(frozen, changes) {
+  const prefixChanges = frozen.report.mcp_tool_prefix_changes;
+  if (!Array.isArray(prefixChanges) || prefixChanges.length !== changes.size) {
+    fail('mcp_tool_prefix_changes 与冻结条目不一致');
+  }
+  const seen = new Set();
+  for (const change of prefixChanges) {
+    assertPrefixPair(change, 'mcp_tool_prefix_changes');
+    const key = mappingKey(change.aggregation_id, change.old_prefix, change.new_prefix);
+    if (seen.has(key) || !changes.has(key)) {
+      fail('mcp_tool_prefix_changes 与冻结条目不一致');
+    }
+    seen.add(key);
+  }
+}
+
+function validateScopeRewrites(frozen, changes) {
+  const rewrites = frozen.report.mcp_tool_scope_rewrites;
+  if (!Array.isArray(rewrites)) fail('mcp_tool_scope_rewrites 必须是数组');
+  const seen = new Set();
+  for (const rewrite of rewrites) {
+    assertPrefixPair(rewrite, 'mcp_tool_scope_rewrites');
+    // 未匹配条目保留原 toolScope，不涉及前缀映射。
+    if (!rewrite.old_prefix && !rewrite.new_prefix) continue;
+    const key = mappingKey(rewrite.aggregation_id, rewrite.old_prefix, rewrite.new_prefix);
+    if (seen.has(key) || !changes.has(key)) {
+      fail('mcp_tool_scope_rewrites 与冻结前缀映射不一致');
+    }
+    seen.add(key);
+  }
 }
 
 function validatePlanMappings(frozen, entries) {
@@ -222,22 +286,8 @@ function validatePlanMappings(frozen, entries) {
         entry,
       ]),
   );
-  const prefixChanges = frozen.report.mcp_tool_prefix_changes;
-  if (!Array.isArray(prefixChanges) || prefixChanges.length !== changes.size) {
-    fail('mcp_tool_prefix_changes 与冻结条目不一致');
-  }
-  for (const change of prefixChanges) {
-    const key = mappingKey(change.aggregation_id, change.old_prefix, change.new_prefix);
-    if (!changes.has(key)) fail('mcp_tool_prefix_changes 与冻结条目不一致');
-  }
-  const rewrites = frozen.report.mcp_tool_scope_rewrites;
-  if (!Array.isArray(rewrites)) fail('mcp_tool_scope_rewrites 必须是数组');
-  for (const rewrite of rewrites) {
-    // 未匹配条目保留原 toolScope，不涉及前缀映射。
-    if (!rewrite.old_prefix && !rewrite.new_prefix) continue;
-    const key = mappingKey(rewrite.aggregation_id, rewrite.old_prefix, rewrite.new_prefix);
-    if (!changes.has(key)) fail('mcp_tool_scope_rewrites 与冻结前缀映射不一致');
-  }
+  validatePrefixChanges(frozen, changes);
+  validateScopeRewrites(frozen, changes);
 }
 
 /** 用当前 DB 源逐条校验冻结计划，返回可直接写入的内部计划。 */

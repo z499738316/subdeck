@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { checkpointWal, openReadOnly, sha256File } from './migration-util.js';
+import { checkpointWal, jsonParseError, openReadOnly, sha256File } from './migration-util.js';
 import { isReservedSlug, isValidSlug } from '../../src/shared/slug.js';
 import { enrichEntries } from './slug-report.js';
 import { readRerandomMarker } from './rerandom-marker.js';
@@ -24,6 +24,31 @@ const SLUG_TABLES = new Set([
 
 function nullable(value) {
   return value === null || value === undefined ? null : String(value);
+}
+
+/**
+ * 恢复报告是 old→new 映射的唯一副本，必须 0600 且属主为当前进程用户。
+ * 无法证明 old_slug 等于迁移前真值仍是已知残余（见 README 与 03-dev）。
+ */
+function assertTrustedReport(filePath) {
+  const untrusted = () => {
+    const error = new Error(`拒绝恢复权限/属主不可信的临时报告：${filePath}`);
+    error.code = 'RECOVER_REPORT_UNTRUSTED';
+    return error;
+  };
+  const stat = fs.lstatSync(filePath);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw untrusted();
+  if ((stat.mode & 0o177) !== 0) throw untrusted();
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw untrusted();
+}
+
+function readReportFile(filePath) {
+  assertTrustedReport(filePath);
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (err) {
+    throw jsonParseError(filePath, err, { prefix: 'R3 临时报告无法解析：' });
+  }
 }
 
 function verifyEntryShape(entry) {
@@ -132,13 +157,13 @@ export function recoverPendingRerandomReport({ dbPath, workspaceRoot }) {
   try {
     if (pending.json.length === 1) {
       const files = pickFiles(pending, pending.json[0]);
-      const report = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
+      const report = readReportFile(files.tempJson);
       verifyReport(db, report);
       return { report, shaAfter, ...finalizeRerandomReportFiles(files, shaAfter) };
     }
     const markdownFinal = pending.markdown[0].final;
     const jsonFinal = markdownFinal.replace(/\.md$/, '.json');
-    const report = JSON.parse(fs.readFileSync(jsonFinal, 'utf8'));
+    const report = readReportFile(jsonFinal);
     verifyReport(db, report);
     finalizeRerandomMarkdownFile({
       markdownPath: markdownFinal,

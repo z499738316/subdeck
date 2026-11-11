@@ -250,6 +250,58 @@ export function makePrivateDir(dirPath) {
   fs.chmodSync(dirPath, 0o700);
 }
 
+/*
+ * 独占分配 0700 私有目录。
+ *
+ * uniquePath() + mkdir(recursive) 存在 TOCTOU：两个进程同毫秒会选中同一目录，
+ * recursive mkdir 不报 EEXIST，后写入者覆盖/清理前者产物。这里改为非递归
+ * mkdir 独占创建，EEXIST 时依次尝试 -2、-3……；只有真正创建成功的调用者
+ * 才能使用并在失败时清理该目录。
+ */
+export function reservePrivateDir(parentDir, baseName) {
+  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+  for (let index = 0; index < 1000; index += 1) {
+    const name = index === 0 ? baseName : `${baseName}-${index + 1}`;
+    const candidate = path.join(parentDir, name);
+    try {
+      fs.mkdirSync(candidate, { mode: 0o700 });
+    } catch (err) {
+      if (err.code === 'EEXIST') continue;
+      throw err;
+    }
+    try {
+      fs.chmodSync(candidate, 0o700);
+    } catch (err) {
+      fs.rmSync(candidate, { recursive: true, force: true });
+      throw err;
+    }
+    return candidate;
+  }
+  throw new Error('同名私有目录过多，无法独占分配');
+}
+
+/** JSON.parse 错误只保留位置/行列，绝不拼接 err.message 原文。 */
+export function jsonParseErrorInfo(err) {
+  const message = String(err?.message || '');
+  const parts = [];
+  const position = /position\s+(\d+)/i.exec(message);
+  const line = /line\s+(\d+)/i.exec(message);
+  const column = /column\s+(\d+)/i.exec(message);
+  if (position) parts.push(`position=${position[1]}`);
+  if (line) parts.push(`line=${line[1]}`);
+  if (column) parts.push(`column=${column[1]}`);
+  const shape = err?.constructor?.name === 'SyntaxError' ? 'JSON 语法错误' : 'JSON 解析失败';
+  return parts.length ? `${shape}（${parts.join(' ')}）` : shape;
+}
+
+/** 构造脱敏的 JSON 解析错误：固定文案 + 文件路径 + 位置/行列。 */
+export function jsonParseError(filePath, err, { prefix = '' } = {}) {
+  const error = new Error(`${prefix}${jsonParseErrorInfo(err)}：${filePath}`);
+  error.code = 'JSON_PARSE_FAILED';
+  error.cause = err;
+  return error;
+}
+
 export function chmodPrivateFile(filePath) {
   fs.chmodSync(filePath, 0o600);
 }

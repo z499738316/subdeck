@@ -5,7 +5,7 @@
  * slug/name/token/报告内容。
  */
 
-const VALUE_FLAGS = new Set(['--db', '--db-kind', '--plan', '--inject-failure']);
+const VALUE_FLAGS = new Set(['--db', '--db-kind', '--plan', '--plan-sha256', '--inject-failure']);
 const MODE_FLAGS = new Set(['--dry-run', '--report', '--apply']);
 const BOOLEAN_FLAGS = new Set([
   '--json',
@@ -42,6 +42,7 @@ function applyValue(options, flag, value) {
   if (flag === '--db') options.db = value;
   else if (flag === '--db-kind') options.dbKind = value;
   else if (flag === '--plan') options.plan = value;
+  else if (flag === '--plan-sha256') options.planSha256 = value;
   else options.injectFailure = value;
 }
 
@@ -72,6 +73,14 @@ function finalizeOptions(options, modeFlag) {
       throw new Error(`${name} 只能与 --apply 同时使用`);
     }
   }
+  if (options.planSha256) {
+    if (!/^[a-f0-9]{64}$/.test(options.planSha256)) {
+      throw new Error('--plan-sha256 必须是 64 位小写十六进制 sha256');
+    }
+    if (options.mode !== 'apply' || !options.plan) {
+      throw new Error('--plan-sha256 只能与 --apply --plan 同时使用');
+    }
+  }
   if (options.injectFailure) {
     if (process.env.SUBDECK_MIGRATION_TEST !== '1') {
       throw new Error('--inject-failure 只允许在 SUBDECK_MIGRATION_TEST=1 的测试中使用');
@@ -88,6 +97,7 @@ export function parseRerandomArgs(argv) {
     db: '',
     dbKind: '',
     plan: '',
+    planSha256: '',
     injectFailure: '',
     json: false,
     recover: false,
@@ -136,7 +146,9 @@ export function usage(command) {
     '--report 只读 DB，写 0600 JSON/Markdown 旧→新清单。',
     '--apply 先备份（DB + secret.key + manifest/SHA256SUMS），再在单事务内写入并写一次性标记。',
     '--plan <report.json> 用 --report 的冻结计划 apply：逐条校验旧值后按报告新值写入，不再重随机。',
-    '生产目标 apply 必须提供 --plan；副本演练可省略，但报告会标注“非预审计划”。',
+    '--plan-sha256 <64hex> 核对 --plan 文件原始字节的 sha256（--report 输出 plan_sha256）；生产 apply 必填。',
+    '生产目标 apply 必须提供 --plan 与 --plan-sha256；副本演练可省略，但报告会标注“非预审计划”。',
+    '--plan 文件必须是非符号链接普通文件、≤32 MiB；生产 apply 还要求权限不宽于 0600。',
     '--allow-missing-secret-key 仅允许副本演练在缺少 secret.key 时继续，并显著告警。',
     '--require-quiet 要求停写（无活动连接、WAL/SHM 为空）；生产 apply 默认开启。',
     '--db 指向副本时必须显式加 --db-kind copy；--db 默认按生产目标处理。',
@@ -213,5 +225,6 @@ export function emitRerandomSummary({
   if (extra.report_path) console.log(`[${mode}] report=${extra.report_path}`);
   if (extra.report_markdown_path) console.log(`[${mode}] report_md=${extra.report_markdown_path}`);
   if (extra.noop) console.log(`[${mode}] noop（无对象，未写 DB、未生成备份/报告）`);
+  if (extra.plan_sha256) console.log(`[${mode}] plan_sha256=${extra.plan_sha256}`);
   if (extra.plan_source) console.log(`[${mode}] plan_source=${extra.plan_source}`);
 }

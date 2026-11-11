@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import {
+  assertApplyTargetAllowed,
   assertQuietTarget,
   assertReadableFile,
   assertStableRead,
   fileTimestamp,
   getGitHead,
+  jsonParseErrorInfo,
   resolveDbPath,
   sha256File,
   sidecarState,
@@ -13,6 +15,7 @@ import {
 } from './lib/migration-util.js';
 import {
   assertProductionApplyConfirmed,
+  assertReportTargetAllowed,
   databaseKind,
   productionTargetInfo,
 } from './lib/migration-cli.js';
@@ -30,6 +33,7 @@ import {
   removeFinalRerandomReportFiles,
   removeRerandomReportTemps,
   reportPaths,
+  sidecarWarnings,
   warnPendingRerandomReports,
   writeRerandomReportTemps,
 } from './lib/rerandom-report-files.js';
@@ -101,9 +105,10 @@ function emitReport({
   workspaceRoot,
   runStamp,
   gitHead,
+  chmodAllowed = true,
 }) {
-  const dirWarnings = ensurePrivateReportDir(workspaceRoot);
-  const warnings = [...snapshot.toolScope.warnings, ...dirWarnings];
+  const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
+  const warnings = [...snapshot.toolScope.warnings, ...dirWarnings, ...sidecarWarnings(dbPath)];
   const database = (shaAfter) =>
     databaseInfo({ kind, shaBefore, shaAfter, snapshot, walSha: walDigest(dbPath) });
   const report = buildRerandomReport({
@@ -129,6 +134,7 @@ function emitReport({
     throwReportInjected(options);
     const shaAfter = sha256File(dbPath);
     const finalized = finalizeRerandomReportFiles(files, shaAfter);
+    const planSha256 = sha256File(files.jsonPath);
     emitRerandomSummary({
       mode: 'report',
       dbPath,
@@ -136,7 +142,7 @@ function emitReport({
       database: database(shaAfter),
       summary: report.summary,
       marker: snapshot.marker,
-      extra: { ...finalized, warnings },
+      extra: { ...finalized, plan_sha256: planSha256, warnings },
       applyAllowed: true,
     });
   } catch (err) {
@@ -185,7 +191,7 @@ function emitApplied({ options, dbPath, kind, shaBefore, snapshot, result }) {
   });
 }
 
-function emitRecovered({ options, dbPath, kind, workspaceRoot }) {
+function emitRecovered({ options, dbPath, kind, workspaceRoot, dirWarnings = [] }) {
   const recovered = recoverPendingRerandomReport({ dbPath, workspaceRoot });
   const report = recovered.report || {};
   emitRerandomSummary({
@@ -203,9 +209,34 @@ function emitRecovered({ options, dbPath, kind, workspaceRoot }) {
       report_path: recovered.report_path,
       report_markdown_path: recovered.report_markdown_path,
       plan_source: recovered.report?.plan?.source || '',
+      warnings: dirWarnings,
     },
     applyAllowed: false,
   });
+}
+
+function planError(code, message) {
+  const error = new Error(`${message}（${code}）`);
+  error.code = code;
+  return error;
+}
+
+function assertPlanSha256(options, loaded, production) {
+  if (options.planSha256) {
+    if (loaded.sha256 !== options.planSha256) {
+      throw planError(
+        'PLAN_SHA256_MISMATCH',
+        '--plan-sha256 与计划文件原始字节 sha256 不一致，拒绝执行',
+      );
+    }
+    return;
+  }
+  if (production) {
+    throw planError(
+      'PLAN_SHA256_REQUIRED',
+      '生产 apply 必须提供 --plan-sha256 <64位小写十六进制>（--report 输出 plan_sha256）',
+    );
+  }
 }
 
 function prepareFrozenPlan({ options, snapshot, production }) {
@@ -217,7 +248,8 @@ function prepareFrozenPlan({ options, snapshot, production }) {
     }
     return { frozenPlan: null, warnings: [] };
   }
-  const loaded = loadFrozenPlan(path.resolve(options.plan));
+  const loaded = loadFrozenPlan(path.resolve(options.plan), { production });
+  assertPlanSha256(options, loaded, production);
   validateFrozenPlanAgainstSource(loaded, snapshot.source);
   return { frozenPlan: loaded, warnings: loaded.warnings };
 }
@@ -233,6 +265,7 @@ function runApply({
   snapshot,
   targetInfo,
   baseline,
+  chmodAllowed = true,
 }) {
   const marker = snapshot.marker;
   assertRerandomAllowed(marker, { force: options.force });
@@ -241,12 +274,12 @@ function runApply({
     emitNoop({ options, dbPath, kind, shaBefore, snapshot, marker });
     return;
   }
+  const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
   const { frozenPlan, warnings: planWarnings } = prepareFrozenPlan({
     options,
     snapshot,
     production: targetInfo.production,
   });
-  const dirWarnings = ensurePrivateReportDir(workspaceRoot);
   const result = applyRerandom({
     dbPath,
     options,
@@ -263,6 +296,28 @@ function runApply({
   emitApplied({ options, dbPath, kind, shaBefore, snapshot, result });
 }
 
+/**
+ * 目标合法性检查必须先于备份/报告目录 chmod/写入；recover 在此顺带处理目录权限。
+ */
+function guardTargets({ options, dbPath, workspaceRoot, targetInfo }) {
+  const chmodAllowed = !targetInfo.production;
+  if (options.recover) {
+    assertProductionApplyConfirmed(options, dbPath);
+    assertApplyTargetAllowed(dbPath);
+    const dirWarnings = ensurePrivateReportDir(workspaceRoot, { chmodAllowed });
+    return { chmodAllowed, recoverWarnings: dirWarnings };
+  }
+  if (options.mode === 'apply') {
+    assertProductionApplyConfirmed(options, dbPath);
+    assertApplyTargetAllowed(dbPath);
+  }
+  if (options.mode === 'report') {
+    // 报告含真实 slug，母本目录必须在任何 chmod/写报告之前拒绝。
+    assertReportTargetAllowed(dbPath);
+  }
+  return { chmodAllowed };
+}
+
 function main() {
   const options = parseRerandomArgs(process.argv.slice(2));
   if (options.help) {
@@ -274,13 +329,16 @@ function main() {
   const workspaceRoot = path.dirname(dbPath);
   const targetInfo = productionTargetInfo(options, dbPath);
   const kind = targetInfo.production ? 'prod' : databaseKind(options);
+  const { chmodAllowed, recoverWarnings } = guardTargets({
+    options,
+    dbPath,
+    workspaceRoot,
+    targetInfo,
+  });
   if (options.recover) {
-    assertProductionApplyConfirmed(options, dbPath);
-    ensurePrivateReportDir(workspaceRoot);
-    emitRecovered({ options, dbPath, kind, workspaceRoot });
+    emitRecovered({ options, dbPath, kind, workspaceRoot, dirWarnings: recoverWarnings });
     return;
   }
-  if (options.mode === 'apply') assertProductionApplyConfirmed(options, dbPath);
   const requireQuiet =
     Boolean(options.requireQuiet) || (options.mode === 'apply' && targetInfo.production);
   // 停写门禁必须在任何只读连接创建 -shm 之前执行；之后的自检读数会留下读标记。
@@ -296,34 +354,25 @@ function main() {
   const sidecarsBefore = sidecarState(dbPath);
   const snapshot = readRerandomSnapshot(dbPath);
   assertStableRead(dbPath, shaBefore, sidecarsBefore);
+  const context = { options, dbPath, kind, shaBefore, snapshot, workspaceRoot, runStamp, gitHead };
   if (options.mode === 'dry-run') {
-    const blocked = marker.present && !options.force;
-    emitDryRun({ options, dbPath, kind, shaBefore, snapshot, blocked });
+    emitDryRun({ ...context, blocked: marker.present && !options.force });
     return;
   }
   if (options.mode === 'report') {
-    emitReport({ options, dbPath, kind, shaBefore, snapshot, workspaceRoot, runStamp, gitHead });
+    emitReport({ ...context, chmodAllowed });
     return;
   }
-  runApply({
-    options,
-    dbPath,
-    kind,
-    workspaceRoot,
-    runStamp,
-    gitHead,
-    shaBefore,
-    snapshot,
-    targetInfo,
-    baseline,
-  });
+  runApply({ ...context, targetInfo, baseline, chmodAllowed });
 }
 
 try {
   main();
 } catch (err) {
-  const code = err.code && !String(err.message).includes(err.code) ? `（${err.code}）` : '';
-  console.error(`[${COMMAND}] 失败${code}：${err.message}`);
+  // JSON.parse 的 err.message 会带输入片段（可能含真实 slug），一律脱敏。
+  const message = err instanceof SyntaxError ? jsonParseErrorInfo(err) : err.message;
+  const code = err.code && !String(message).includes(err.code) ? `（${err.code}）` : '';
+  console.error(`[${COMMAND}] 失败${code}：${message}`);
   if (process.env.SUBDECK_MIGRATION_DEBUG === '1') console.error(err.stack);
   process.exitCode = 1;
 }

@@ -644,6 +644,37 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
   assert.match(applyAgain.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
 });
 
+test('recover 拒绝权限/属主不可信的临时报告，修复后才继续', () => {
+  const { dir, dbPath } = fixture();
+  const result = run(applyArgs(dbPath, ['--inject-failure=after-commit']), {
+    env: { SUBDECK_MIGRATION_TEST: '1' },
+  });
+  assert.notEqual(result.status, 0);
+  const tempJson = tempReportFiles(dir).find((filePath) =>
+    path.basename(filePath).includes('.json.tmp-'),
+  );
+  assert.ok(tempJson);
+
+  fs.chmodSync(tempJson, 0o644);
+  const badMode = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
+  assert.notEqual(badMode.status, 0);
+  assert.match(badMode.stderr, /RECOVER_REPORT_UNTRUSTED/);
+  assert.equal(fs.existsSync(tempJson), true, '拒绝后不得删除临时报告');
+
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    fs.chownSync(tempJson, 65534, 65534);
+    const badOwner = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
+    assert.notEqual(badOwner.status, 0);
+    assert.match(badOwner.stderr, /RECOVER_REPORT_UNTRUSTED/);
+    fs.chownSync(tempJson, process.getuid(), process.getgid());
+  }
+
+  fs.chmodSync(tempJson, 0o600);
+  const recovered = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(reportFiles(dir).length, 1);
+});
+
 test('空库 apply 为 no-op：不写 marker、不生成备份/报告', () => {
   const { dir, dbPath } = fixture({ empty: true });
   const beforeSha = fileSha256(dbPath);
@@ -693,7 +724,9 @@ test('旧 P8-R1 入口：R3 marker 后拒绝 apply，dry-run/report 只读提示
 function makeReviewedPlan(dbPath) {
   const report = run(['--report', '--db', dbPath, '--json']);
   assert.equal(report.status, 0, report.stderr);
-  return JSON.parse(report.stdout).report_path;
+  const output = JSON.parse(report.stdout);
+  assert.match(output.plan_sha256, /^[a-f0-9]{64}$/);
+  return { path: output.report_path, sha: output.plan_sha256 };
 }
 
 test('生产门禁：默认/显式 --db/--db-kind prod 都须双确认，且 apply 必须有 --plan', () => {
@@ -719,26 +752,53 @@ test('生产门禁：默认/显式 --db/--db-kind prod 都须双确认，且 app
   assert.match(confirmedNoPlan.stderr, /--plan/);
   assert.equal(fileSha256(dbPath), beforeSha);
 
+  // 生产目标不自动 chmod 共享数据目录，只给 REPORT_DIR_MODE 警告。
+  fs.chmodSync(dir, 0o755);
   const confirmed = run(
-    ['--apply', '--confirm-production', '--plan', plan, '--db-kind', 'prod', '--json'],
+    [
+      '--apply',
+      '--confirm-production',
+      '--plan',
+      plan.path,
+      '--plan-sha256',
+      plan.sha,
+      '--db-kind',
+      'prod',
+      '--json',
+    ],
     { env: { DATA_DIR: dir, SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1' } },
   );
   assert.equal(confirmed.status, 0, confirmed.stderr);
-  assert.equal(JSON.parse(confirmed.stdout).plan_source, 'reviewed_report');
+  const confirmedOutput = JSON.parse(confirmed.stdout);
+  assert.equal(confirmedOutput.plan_source, 'reviewed_report');
+  assert.equal(modeOf(dir), '755');
+  assert.equal(
+    confirmedOutput.warnings.some((warning) => warning.code === 'REPORT_DIR_MODE'),
+    true,
+  );
   assert.notEqual(fileSha256(dbPath), beforeSha);
 });
 
 test('生产门禁：--db-kind copy 不需要双确认，但仍校验真实 inode 别名', () => {
   const { dbPath } = fixture();
   const plan = makeReviewedPlan(dbPath);
-  const copyApply = run(['--apply', '--db', dbPath, '--db-kind', 'copy', '--plan', plan, '--json']);
+  const copyApply = run([
+    '--apply',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'copy',
+    '--plan',
+    plan.path,
+    '--json',
+  ]);
   assert.equal(copyApply.status, 0, copyApply.stderr);
 
   const second = fixture();
   const secondPlan = makeReviewedPlan(second.dbPath);
   const hardlink = path.join(second.dir, 'alias.db');
   fs.linkSync(second.dbPath, hardlink);
-  const aliasArgs = ['--apply', '--db', hardlink, '--db-kind', 'copy', '--plan', secondPlan];
+  const aliasArgs = ['--apply', '--db', hardlink, '--db-kind', 'copy', '--plan', secondPlan.path];
   const denied = run([...aliasArgs, '--json'], { env: { DATA_DIR: second.dir } });
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /双重确认/);
@@ -749,12 +809,15 @@ test('生产门禁：--db-kind copy 不需要双确认，但仍校验真实 inod
   assert.notEqual(protectedRun.status, 0);
   assert.match(protectedRun.stderr, /真库母本/);
 
-  const allowed = run([...aliasArgs, '--confirm-production', '--json'], {
-    env: {
-      DATA_DIR: second.dir,
-      SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1',
+  const allowed = run(
+    [...aliasArgs, '--plan-sha256', secondPlan.sha, '--confirm-production', '--json'],
+    {
+      env: {
+        DATA_DIR: second.dir,
+        SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1',
+      },
     },
-  });
+  );
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.equal(JSON.parse(allowed.stdout).database.kind, 'prod');
 });
