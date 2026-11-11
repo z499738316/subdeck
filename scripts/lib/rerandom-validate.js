@@ -131,10 +131,26 @@ function checkFamily(db, namespaces) {
   }
 }
 
-/** 数据写入与标记写入前的校验：此时 settings 行数应与迁移前完全一致。 */
+export function countSettingsInserts(plan) {
+  let inserts = 0;
+  for (const entry of plan.entries) {
+    if (!entry.insert) continue;
+    if (entry.table !== 'settings') throw new Error(`未知的插入目标表：${String(entry.table)}`);
+    inserts += 1;
+  }
+  return inserts;
+}
+
+function expectedCounts(countsBefore, settingsInserted) {
+  const expected = { ...countsBefore };
+  if (settingsInserted) expected.settings = Number(countsBefore.settings || 0) + settingsInserted;
+  return expected;
+}
+
+/** 数据写入与标记写入前的校验：仅允许家庭状态页补行导致 settings 增加。 */
 export function validateRerandomData({ db, plan, schemaBefore, countsBefore }) {
   if (schemaHash(db) !== schemaBefore) throw new Error('迁移过程中 schema 发生变化');
-  assertCountsEqual(countsBefore, tableCounts(db));
+  assertCountsEqual(expectedCounts(countsBefore, countSettingsInserts(plan)), tableCounts(db));
   const integrity = integrityReport(db);
   if (integrity.integrity !== 'ok') throw new Error('迁移后 integrity_check 未通过');
   if (integrity.foreign_keys !== 'ok') throw new Error('迁移后 foreign_key_check 存在冲突');
@@ -146,8 +162,15 @@ export function validateRerandomData({ db, plan, schemaBefore, countsBefore }) {
   return integrity;
 }
 
-/** 标记写入后的校验：首次 apply settings +1，其余表行数不变。 */
-export function validateMarkerWritten({ db, marker, markerInserted, countsBefore, schemaBefore }) {
+/** 标记写入后的校验：首次 apply 增加 marker 行与家庭状态页插入行，其余表不变。 */
+export function validateMarkerWritten({
+  db,
+  marker,
+  markerInserted,
+  settingsInserted = 0,
+  countsBefore,
+  schemaBefore,
+}) {
   if (schemaHash(db) !== schemaBefore) throw new Error('写入标记时 schema 发生变化');
   const markerRow = readRerandomMarker(db);
   if (!markerRow.present || !markerRow.valid) throw new Error('重随机标记未正确写入');
@@ -160,7 +183,8 @@ export function validateMarkerWritten({ db, marker, markerInserted, countsBefore
     throw new Error('重随机标记对象计数不一致');
   }
   const countsAfter = tableCounts(db);
-  const expectedSettings = Number(countsBefore.settings || 0) + (markerInserted ? 1 : 0);
+  const expectedSettings =
+    Number(countsBefore.settings || 0) + settingsInserted + (markerInserted ? 1 : 0);
   if (Number(countsAfter.settings || 0) !== expectedSettings) {
     throw new Error('迁移后 settings 行数不符合预期（marker）');
   }

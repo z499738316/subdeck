@@ -291,13 +291,32 @@ function writeSecretKey(dir) {
   fs.chmodSync(keyPath, 0o600);
 }
 
-export function createRerandomFixture({ secretKey = true, empty = false } = {}) {
+function applyFamilyMode(db, family) {
+  if (family === 'missing-enabled') {
+    db.prepare('DELETE FROM settings WHERE key = ?').run('family_status_page_slug');
+  } else if (family === 'missing-disabled') {
+    db.prepare('DELETE FROM settings WHERE key = ?').run('family_status_page_slug');
+    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(
+      '0',
+      'family_status_page_enabled',
+    );
+  } else if (family === 'empty-enabled') {
+    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run('', 'family_status_page_slug');
+  }
+}
+
+export function createRerandomFixture({
+  secretKey = true,
+  empty = false,
+  journalMode = 'DELETE',
+  family = 'update',
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-slug-rerandom-'));
   fs.chmodSync(dir, 0o700);
   const dbPath = path.join(dir, 'subdeck.db');
   const db = new Database(dbPath);
   try {
-    db.exec('PRAGMA journal_mode = DELETE');
+    db.exec(`PRAGMA journal_mode = ${journalMode === 'WAL' ? 'WAL' : 'DELETE'}`);
     db.exec(SCHEMA);
     if (!empty) {
       insertResources(db);
@@ -305,12 +324,13 @@ export function createRerandomFixture({ secretKey = true, empty = false } = {}) 
       insertMcp(db);
       insertTokens(db);
       insertCachesAndSettings(db);
+      applyFamilyMode(db, family);
     }
   } finally {
     db.close();
   }
   if (secretKey) writeSecretKey(dir);
-  return { dir, dbPath };
+  return { dir, dbPath, journalMode };
 }
 
 export function openRerandomFixture(dbPath) {

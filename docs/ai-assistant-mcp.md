@@ -47,7 +47,7 @@
 
 ## 3. 工具数量与差异
 
-> **P8-R3（2026-11-11）**：既有 slug 全量重随机迁移不新增或删除 AI 工具，也不改变本文的数量契约（助手 26、MCP 暴露 22、默认可用约 21，数字均不变）；只有既有 MCP 成员 slug 与聚合工具名前缀 `<成员slug>__<工具名>` 随迁移变化，MCP 客户端需重新拉取 `tools/list`。Token 凭据不变（聚合 Token 的 `toolScope` 前缀同步重写，非轮换）。
+> **P8-R3（2026-11-11）**：既有 slug 全量重随机迁移不新增或删除 AI 工具，也不改变本文的数量契约（助手 26、MCP 暴露 22、默认可用约 21，数字均不变）；只有既有 MCP 成员 slug 与聚合工具名前缀 `<成员slug>__<工具名>` 随迁移变化，MCP 客户端需重新拉取 `tools/list`。Token 凭据不变（聚合 Token 的 `toolScope` 前缀同步重写，非轮换）。生产迁移必须先 `--report` 生成清单并以 `--plan` 冻结 apply，默认要求停写并 checkpoint WAL；Token/端点不匹配返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`，MCP 客户端应按错误码区分处理。
 
 ### 3.1 AI 助手：26 个工具
 

@@ -284,14 +284,15 @@ function reportApplied({ dbPath, kind, shaBefore, snapshot, json, result }) {
 function applyRerandomGuard(dbPath, options) {
   const marker = readRerandomMarkerForPath(dbPath);
   if (!marker.present) return false;
-  if (options.mode === 'apply') {
+  if (options.mode === 'apply' || options.recover) {
+    const action = options.recover ? '--recover' : '--apply';
     const error = new Error(
-      `${RERANDOM_ALREADY_APPLIED}: 该数据库已执行 P8-R3 全量重随机，旧入口不得再 apply`,
+      `${RERANDOM_ALREADY_APPLIED}: 该数据库已执行 P8-R3 全量重随机，旧入口不得再 ${action}；请使用 migrate-slug-rerandom.js`,
     );
     error.code = RERANDOM_ALREADY_APPLIED;
     throw error;
   }
-  console.error('[migrate-slugs] 已执行 R3，旧入口不得再 apply，旧 plan 不再适用');
+  console.error('[migrate-slugs] 已执行 R3，旧入口不得再 apply，旧 plan/报告恢复不再适用');
   return true;
 }
 
@@ -308,12 +309,12 @@ async function main() {
   assertReadableFile(dbPath, '数据库');
   const workspaceRoot = path.dirname(dbPath);
   const kind = databaseKind(options);
+  const rerandomMarker = applyRerandomGuard(dbPath, options);
   if (options.recover) {
     assertProductionApplyConfirmed(options, dbPath);
     emitRecovered({ options, dbPath, kind, workspaceRoot });
     return;
   }
-  const rerandomMarker = applyRerandomGuard(dbPath, options);
   if (options.mode === 'apply') assertProductionApplyConfirmed(options, dbPath);
   const runStamp = fileTimestamp();
   const gitHead = getGitHead();

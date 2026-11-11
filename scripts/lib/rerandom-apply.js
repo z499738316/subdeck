@@ -3,18 +3,30 @@ import { Database } from 'node:sqlite';
 import {
   assertApplyTargetAllowed,
   assertCountsEqual,
+  assertQuietUnchanged,
+  checkpointWal,
   randomId,
   schemaHash,
   sha256File,
   tableCounts,
 } from './migration-util.js';
 import { createBackup } from './migration-backup.js';
-import { buildRerandomMarker, readRerandomMarker, writeRerandomMarker } from './rerandom-marker.js';
+import {
+  assertRerandomAllowed,
+  buildRerandomMarker,
+  readRerandomMarker,
+  writeRerandomMarker,
+} from './rerandom-marker.js';
 import { planRerandomFromSource, readRerandomSource } from './rerandom-plan.js';
+import { validateFrozenPlanAgainstSource } from './rerandom-plan-file.js';
 import { applyRerandomSlugUpdates } from './rerandom-updates.js';
 import { applyToolScopeUpdates, planToolScope, validateToolScope } from './rerandom-tool-scope.js';
 import { invalidateRerandomCaches, validateRerandomCaches } from './rerandom-cache.js';
-import { validateMarkerWritten, validateRerandomData } from './rerandom-validate.js';
+import {
+  countSettingsInserts,
+  validateMarkerWritten,
+  validateRerandomData,
+} from './rerandom-validate.js';
 import { buildRerandomReport } from './rerandom-report.js';
 import {
   finalizeRerandomReportFiles,
@@ -86,6 +98,9 @@ function writeMarkerAndReport({
   cache,
   integrity,
   markerBefore,
+  settingsInserted,
+  planInfo,
+  extraWarnings,
   state,
 }) {
   throwInjected(options.injectFailure, 'before-marker-write');
@@ -102,25 +117,42 @@ function writeMarkerAndReport({
     db: rw,
     marker,
     markerInserted: !markerBefore.present,
+    settingsInserted,
     countsBefore,
     schemaBefore,
   });
+  const warnings = [...toolScope.warnings, ...extraWarnings];
   const report = buildRerandomReport({
     mode: 'apply',
     database: databaseInfo(rw, { kind, shaBefore, integrity, schemaBefore }),
     plan,
     toolScope,
     cache,
-    warnings: toolScope.warnings,
+    warnings,
     gitHead,
     generatedAt: new Date().toISOString(),
     markerBefore,
     markerWritten: marker,
+    planInfo,
   });
   writeRerandomReportTemps(files, report);
   state.report = files;
   state.marker = marker;
   return marker;
+}
+
+function applyPlanChanges(rw, plan, options) {
+  applyRerandomSlugUpdates(
+    rw,
+    plan.entries,
+    options.injectFailure === 'after-first-slug-update'
+      ? () => throwInjected(options.injectFailure, 'after-first-slug-update')
+      : undefined,
+  );
+  const toolScope = planToolScope(rw, plan);
+  applyToolScopeUpdates(rw, toolScope.updates);
+  const cache = invalidateRerandomCaches(rw);
+  return { toolScope, cache };
 }
 
 function applyInTransaction({
@@ -132,6 +164,9 @@ function applyInTransaction({
   kind,
   shaBefore,
   snapshot,
+  frozenPlan,
+  planInfo,
+  extraWarnings,
   state,
 }) {
   rw.exec('PRAGMA busy_timeout = 5000');
@@ -141,17 +176,13 @@ function applyInTransaction({
   const countsBefore = tableCounts(rw);
   assertCountsEqual(snapshot.counts, countsBefore);
   const markerBefore = readRerandomMarker(rw);
-  const plan = planRerandomFromSource(readRerandomSource(rw));
-  applyRerandomSlugUpdates(
-    rw,
-    plan.entries,
-    options.injectFailure === 'after-first-slug-update'
-      ? () => throwInjected(options.injectFailure, 'after-first-slug-update')
-      : undefined,
-  );
-  const toolScope = planToolScope(rw, plan);
-  applyToolScopeUpdates(rw, toolScope.updates);
-  const cache = invalidateRerandomCaches(rw);
+  assertRerandomAllowed(markerBefore, { force: options.force });
+  const source = readRerandomSource(rw);
+  const plan = frozenPlan
+    ? validateFrozenPlanAgainstSource(frozenPlan, source)
+    : planRerandomFromSource(source);
+  const settingsInserted = countSettingsInserts(plan);
+  const { toolScope, cache } = applyPlanChanges(rw, plan, options);
   const integrity = validateBeforeMarker({ rw, plan, toolScope, schemaBefore, countsBefore });
   const marker = writeMarkerAndReport({
     rw,
@@ -168,6 +199,9 @@ function applyInTransaction({
     cache,
     integrity,
     markerBefore,
+    settingsInserted,
+    planInfo,
+    extraWarnings,
     state,
   });
   throwInjected(options.injectFailure, 'before-commit');
@@ -190,22 +224,36 @@ function runTransaction(args) {
   }
 }
 
-function finalizeApply({ state, dbPath, injectFailure }) {
-  const shaAfter = sha256File(dbPath);
+function finalizeApply({ state, dbPath, injectFailure, target }) {
   try {
     throwInjected(injectFailure, 'after-commit');
+    assertApplyTargetAllowed(dbPath, { expected: target });
+    checkpointWal(dbPath, { label: 'apply 提交' });
+    const shaAfter = sha256File(dbPath);
     const files = finalizeRerandomReportFiles(state.report, shaAfter);
     return { shaAfter, ...files, marker: state.marker };
   } catch (err) {
     const temp = state.report?.tempJson || '（未找到）';
+    const phase =
+      err.code === 'WAL_CHECKPOINT_BUSY' || err.code === 'WAL_CHECKPOINT_INCOMPLETE'
+        ? 'WAL checkpoint 失败'
+        : 'R3 报告落盘失败';
     throw new Error(
-      `提交已完成但 R3 报告落盘失败：${err.message}。0600 临时报告保留在：${temp}；请勿删除，修复磁盘/权限后运行 --recover --db <path>。`,
+      `提交已完成但 ${phase}：${err.message}。0600 临时报告保留在：${temp}；请勿删除，修复后运行 --recover --db <path>（recover 会先 checkpoint 再计算最终哈希）。`,
       { cause: err },
     );
   }
 }
 
-function createApplyBackup({ dbPath, workspaceRoot, runStamp, snapshot, shaBefore, gitHead }) {
+function createApplyBackup({
+  dbPath,
+  options,
+  workspaceRoot,
+  runStamp,
+  snapshot,
+  shaBefore,
+  gitHead,
+}) {
   return createBackup({
     dbPath,
     workspaceRoot,
@@ -214,8 +262,34 @@ function createApplyBackup({ dbPath, workspaceRoot, runStamp, snapshot, shaBefor
     expectedCounts: snapshot.counts,
     gitHead,
     sourceSha256: shaBefore,
+    allowMissingSecretKey: Boolean(options.allowMissingSecretKey),
   });
 }
+
+function prepareApplyBackup(ctx, baseline, target) {
+  assertQuietUnchanged(ctx.dbPath, baseline, 'apply 前');
+  const backup = createApplyBackup(ctx);
+  assertQuietUnchanged(ctx.dbPath, baseline, '备份后');
+  assertApplyTargetAllowed(ctx.dbPath, { expected: target });
+  assertQuietUnchanged(ctx.dbPath, baseline, '事务前');
+  return backup;
+}
+
+function runtimePlanInfo() {
+  return {
+    source: 'runtime_random',
+    reviewed: false,
+    note: '非预审计划：副本演练运行时随机生成，未经 --report 人工审阅',
+  };
+}
+
+const NOT_REVIEWED_WARNING = {
+  code: 'PLAN_NOT_REVIEWED',
+  table: 'plan',
+  id: null,
+  message:
+    '本次 apply 未使用 --plan 冻结计划，仅供副本演练；生产 apply 必须提供 --report 生成并审阅的计划',
+};
 
 export function applyRerandom({
   dbPath,
@@ -226,20 +300,13 @@ export function applyRerandom({
   workspaceRoot,
   runStamp,
   gitHead,
+  frozenPlan,
+  baseline,
+  planWarnings = [],
 }) {
   const target = assertApplyTargetAllowed(dbPath);
   warnPendingRerandomReports(workspaceRoot);
-  const backup = createApplyBackup({
-    dbPath,
-    workspaceRoot,
-    runStamp,
-    snapshot,
-    shaBefore,
-    gitHead,
-  });
-  const state = { report: null, marker: null, committed: false };
-  assertApplyTargetAllowed(dbPath, { expected: target });
-  const result = runTransaction({
+  const ctx = {
     dbPath,
     options,
     workspaceRoot,
@@ -248,8 +315,30 @@ export function applyRerandom({
     kind,
     shaBefore,
     snapshot,
+    frozenPlan,
+  };
+  const backup = prepareApplyBackup(ctx, baseline, target);
+  const planInfo = frozenPlan
+    ? { source: 'reviewed_report', reviewed: true, note: '按 --plan 冻结计划执行，未重新随机' }
+    : runtimePlanInfo();
+  const extraWarnings = [
+    ...planWarnings,
+    ...backup.warnings,
+    ...(frozenPlan ? [] : [NOT_REVIEWED_WARNING]),
+  ];
+  const state = { report: null, marker: null, committed: false };
+  const result = runTransaction({ ...ctx, planInfo, extraWarnings, state });
+  const finalized = finalizeApply({
     state,
+    dbPath,
+    injectFailure: options.injectFailure,
+    target,
   });
-  const finalized = finalizeApply({ state, dbPath, injectFailure: options.injectFailure });
-  return { ...result, ...finalized, backupPath: backup.dir };
+  return {
+    ...result,
+    ...finalized,
+    backupPath: backup.dir,
+    warnings: extraWarnings,
+    planSource: planInfo.source,
+  };
 }

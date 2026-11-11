@@ -383,7 +383,7 @@ function assertBackup(copy, backupPath, before, masterSha) {
 }
 
 function dryRunPhase(copy, env, masterSha, before) {
-  const dry = run(R3_SCRIPT, ['--db', copy.dbPath, '--json'], env);
+  const dry = run(R3_SCRIPT, ['--db', copy.dbPath, '--db-kind', 'copy', '--json'], env);
   assert.equal(dry.status, 0, dry.stderr);
   const output = JSON.parse(dry.stdout);
   assert.equal(output.mode, 'dry-run');
@@ -414,7 +414,11 @@ function dryRunPhase(copy, env, masterSha, before) {
 }
 
 function reportPhase(copy, env, masterSha, before) {
-  const result = run(R3_SCRIPT, ['--report', '--db', copy.dbPath, '--json'], env);
+  const result = run(
+    R3_SCRIPT,
+    ['--report', '--db', copy.dbPath, '--db-kind', 'copy', '--json'],
+    env,
+  );
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.mode, 'report');
@@ -489,7 +493,11 @@ function assertApplyArtifacts(copy, applied, before, masterSha, shaAfterApply, m
 }
 
 function applyPhase(copy, env, before, digestsBefore, masterSha) {
-  const apply = run(R3_SCRIPT, ['--apply', '--db', copy.dbPath, '--json'], env);
+  const apply = run(
+    R3_SCRIPT,
+    ['--apply', '--db', copy.dbPath, '--db-kind', 'copy', '--json'],
+    env,
+  );
   assert.equal(apply.status, 0, apply.stderr);
   const applied = JSON.parse(apply.stdout);
   assert.equal(applied.mode, 'apply');
@@ -521,12 +529,16 @@ function applyPhase(copy, env, before, digestsBefore, masterSha) {
 }
 
 function assertBlockedApply(copy, env, shaAfterApply) {
-  const secondApply = run(R3_SCRIPT, ['--apply', '--db', copy.dbPath, '--json'], env);
+  const secondApply = run(
+    R3_SCRIPT,
+    ['--apply', '--db', copy.dbPath, '--db-kind', 'copy', '--json'],
+    env,
+  );
   assert.equal(secondApply.status, 1);
   assert.match(secondApply.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
   assert.equal(fileSha256(copy.dbPath), shaAfterApply);
   assert.equal(backupDirs(copy.dir).length, 1);
-  const blockedDry = run(R3_SCRIPT, ['--db', copy.dbPath, '--json'], env);
+  const blockedDry = run(R3_SCRIPT, ['--db', copy.dbPath, '--db-kind', 'copy', '--json'], env);
   assert.equal(blockedDry.status, 0, blockedDry.stderr);
   const blocked = JSON.parse(blockedDry.stdout);
   assert.equal(blocked.marker_present, true);
@@ -535,14 +547,14 @@ function assertBlockedApply(copy, env, shaAfterApply) {
   assert.equal(fileSha256(copy.dbPath), shaAfterApply);
   assert.equal(netAttempts(copy.dir), 0);
 
-  const oldApply = run(OLD_SCRIPT, ['--apply', '--db', copy.dbPath], env);
+  const oldApply = run(OLD_SCRIPT, ['--apply', '--db', copy.dbPath, '--db-kind', 'copy'], env);
   assert.equal(oldApply.status, 1);
   assert.match(oldApply.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
   assert.equal(fileSha256(copy.dbPath), shaAfterApply);
   assert.equal(backupDirs(copy.dir).length, 1);
   assert.deepEqual(listFiles(copy.dir, /^slug-migration-.*\.json$/), []);
   assert.deepEqual(listFiles(copy.dir, /^access-tokens-.*\.json$/), []);
-  const oldDry = run(OLD_SCRIPT, ['--db', copy.dbPath, '--json'], env);
+  const oldDry = run(OLD_SCRIPT, ['--db', copy.dbPath, '--db-kind', 'copy', '--json'], env);
   assert.equal(oldDry.status, 0, oldDry.stderr);
   assert.equal(JSON.parse(oldDry.stdout).rerandom_applied, true);
   assert.equal(fileSha256(copy.dbPath), shaAfterApply);

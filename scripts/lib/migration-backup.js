@@ -12,6 +12,7 @@ import {
   sha256File,
   tableCounts,
   uniquePath,
+  walDigest,
   writePrivateTemp,
 } from './migration-util.js';
 
@@ -27,9 +28,29 @@ function vacuumInto(dbPath, backupDb) {
   return sha256File(backupDb);
 }
 
-function copySecretKey(workspaceRoot, backupDir, checksums) {
+export const MISSING_SECRET_KEY_WARNING = {
+  code: 'SECRET_KEY_MISSING',
+  table: 'backup',
+  id: null,
+  message:
+    '源目录缺少 secret.key，备份无法用于恢复加密数据；仅允许 --allow-missing-secret-key 的副本演练',
+};
+
+function copySecretKey(
+  workspaceRoot,
+  backupDir,
+  checksums,
+  { allowMissingSecretKey = false } = {},
+) {
   const secretKeyPath = path.join(workspaceRoot, 'secret.key');
-  if (!fs.existsSync(secretKeyPath)) return { present: false };
+  if (!fs.existsSync(secretKeyPath)) {
+    if (!allowMissingSecretKey) {
+      throw new Error(
+        '缺少 secret.key，拒绝创建无法恢复的备份；确需副本演练请显式加 --allow-missing-secret-key',
+      );
+    }
+    return { present: false, missing: true, warning: MISSING_SECRET_KEY_WARNING };
+  }
   const target = path.join(backupDir, 'secret.key');
   fs.copyFileSync(secretKeyPath, target);
   chmodPrivateFile(target);
@@ -78,7 +99,13 @@ function writeBackupMeta({
     version: 1,
     created_at: new Date().toISOString(),
     git_head: gitHead,
-    source: { path: dbPath, ...source, sha256: sourceSha256 },
+    source: {
+      path: dbPath,
+      ...source,
+      sha256: sourceSha256,
+      wal_sha256: walDigest(dbPath),
+      note: 'sha256 只覆盖主库文件；真实一致性以 VACUUM INTO 快照与 integrity_check 为准',
+    },
     backup: {
       file: 'subdeck.db',
       size: fs.statSync(backupDb).size,
@@ -109,34 +136,49 @@ export function createBackup({
   expectedCounts,
   gitHead,
   sourceSha256,
+  allowMissingSecretKey = false,
 }) {
+  const secretKeyPath = path.join(workspaceRoot, 'secret.key');
+  if (!fs.existsSync(secretKeyPath) && !allowMissingSecretKey) {
+    throw new Error(
+      '缺少 secret.key，已在创建备份目录前中止；确需副本演练请显式加 --allow-missing-secret-key',
+    );
+  }
   const source = fileInfo(dbPath);
   const backupsRoot = path.join(workspaceRoot, 'backups');
-  makePrivateDir(backupsRoot);
-  const backupDir = uniquePath(path.join(backupsRoot, `${prefix}-${runStamp}`));
-  makePrivateDir(backupDir);
-  const backupDb = path.join(backupDir, 'subdeck.db');
-  const checksums = [`${vacuumInto(dbPath, backupDb)}  subdeck.db`];
-  const secretKey = copySecretKey(workspaceRoot, backupDir, checksums);
-  const { integrity, backupCounts, backupSchema } = inspectBackup(backupDb, expectedCounts);
-
-  const { manifestPath, checksumsPath } = writeBackupMeta({
-    backupDir,
-    backupDb,
-    dbPath,
-    source,
-    sourceSha256,
-    gitHead,
-    checksums,
-    secretKey,
-    integrity,
-    backupCounts,
-    backupSchema,
-  });
-  return {
-    dir: backupDir,
-    db_path: backupDb,
-    manifest_path: manifestPath,
-    checksums_path: checksumsPath,
-  };
+  let backupDir = '';
+  try {
+    makePrivateDir(backupsRoot);
+    backupDir = uniquePath(path.join(backupsRoot, `${prefix}-${runStamp}`));
+    makePrivateDir(backupDir);
+    const backupDb = path.join(backupDir, 'subdeck.db');
+    const checksums = [`${vacuumInto(dbPath, backupDb)}  subdeck.db`];
+    const secretKey = copySecretKey(workspaceRoot, backupDir, checksums, {
+      allowMissingSecretKey,
+    });
+    const { integrity, backupCounts, backupSchema } = inspectBackup(backupDb, expectedCounts);
+    const { manifestPath, checksumsPath } = writeBackupMeta({
+      backupDir,
+      backupDb,
+      dbPath,
+      source,
+      sourceSha256,
+      gitHead,
+      checksums,
+      secretKey,
+      integrity,
+      backupCounts,
+      backupSchema,
+    });
+    return {
+      dir: backupDir,
+      db_path: backupDb,
+      manifest_path: manifestPath,
+      checksums_path: checksumsPath,
+      warnings: secretKey.warning ? [secretKey.warning] : [],
+    };
+  } catch (err) {
+    if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
+    throw err;
+  }
 }

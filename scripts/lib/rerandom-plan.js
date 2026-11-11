@@ -239,13 +239,20 @@ function planMcpMembers(source, namespaces, entries, randomSuffix) {
   }
 }
 
+export const FAMILY_SETTING_KEY = 'family_status_page_slug';
+
+/**
+ * 家庭状态页三种状态：
+ * - 行存在且非空：更新；
+ * - 行存在但为空且已启用：更新为空行补值；
+ * - 行缺失且已启用：插入 settings 行（insert=true）；
+ * - 行缺失/为空且未启用：不生成条目。
+ */
 function planFamily(family, namespaces, randomSuffix) {
-  if (!family.present) return null;
   const oldSlug = String(family.oldSlug || '');
-  if (oldSlug === '' && !family.enabled) {
-    namespaces.family = { old: new Set(), new: new Set() };
-    return null;
-  }
+  const needsSlug = family.enabled || oldSlug !== '';
+  namespaces.family = { old: slugSet([oldSlug]), new: new Set() };
+  if (!needsSlug) return null;
   const oldSet = slugSet([oldSlug]);
   const usedSet = new Set();
   const newSlug = allocateFor({ prefix: 'status', oldSet, usedSet, randomSuffix });
@@ -254,14 +261,15 @@ function planFamily(family, namespaces, randomSuffix) {
   return {
     namespace: 'family',
     table: 'settings',
-    key: 'family_status_page_slug',
+    key: FAMILY_SETTING_KEY,
     id: null,
     kind: 'family',
     rule_type: '',
     old_slug: oldSlug,
     new_slug: newSlug,
     action: 'update',
-    reason: 'rerandom',
+    reason: family.present ? 'rerandom' : 'insert-missing-slug',
+    ...(family.present ? {} : { insert: true }),
   };
 }
 

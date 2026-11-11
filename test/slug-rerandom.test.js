@@ -58,7 +58,7 @@ function run(args, { env = {}, script = SCRIPT } = {}) {
 }
 
 function applyArgs(dbPath, extra = []) {
-  return ['--apply', '--db', dbPath, ...extra];
+  return ['--apply', '--db', dbPath, '--db-kind', 'copy', ...extra];
 }
 
 function reportFiles(dir) {
@@ -621,7 +621,7 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
   for (const filePath of temps) assert.equal(modeOf(filePath), '600');
   const shaAfterCommit = fileSha256(dbPath);
 
-  const recovered = run(['--recover', '--db', dbPath, '--json']);
+  const recovered = run(['--recover', '--db', dbPath, '--db-kind', 'copy', '--json']);
   assert.equal(recovered.status, 0, recovered.stderr);
   const output = JSON.parse(recovered.stdout);
   assert.equal(output.mode, 'recover');
@@ -635,7 +635,7 @@ test('after-commit：marker/DB 已迁移、临时报告保留，recover 补落�
   assert.equal(report.database.sha256_after, shaAfterCommit);
   assert.equal(report.entries.length, 25);
 
-  const again = run(['--recover', '--db', dbPath]);
+  const again = run(['--recover', '--db', dbPath, '--db-kind', 'copy']);
   assert.notEqual(again.status, 0);
   assert.match(again.stderr, /未找到待恢复/);
 
@@ -666,7 +666,7 @@ test('旧 P8-R1 入口：R3 marker 后拒绝 apply，dry-run/report 只读提示
   const sha = fileSha256(dbPath);
   const reportsBefore = reportFiles(dir).length;
   const backupsBefore = backupDirs(dir).length;
-  const oldApply = run(['--apply', '--db', dbPath], { script: OLD_SCRIPT });
+  const oldApply = run(['--apply', '--db', dbPath, '--db-kind', 'copy'], { script: OLD_SCRIPT });
   assert.notEqual(oldApply.status, 0);
   assert.match(oldApply.stderr, /SLUG_RERANDOM_ALREADY_APPLIED/);
   assert.equal(fileSha256(dbPath), sha);
@@ -677,7 +677,7 @@ test('旧 P8-R1 入口：R3 marker 后拒绝 apply，dry-run/report 只读提示
 
   const oldDry = run(['--dry-run', '--db', dbPath, '--json'], { script: OLD_SCRIPT });
   assert.equal(oldDry.status, 0, oldDry.stderr);
-  assert.match(oldDry.stderr, /已执行 R3，旧入口不得再 apply，旧 plan 不再适用/);
+  assert.match(oldDry.stderr, /已执行 R3，旧入口不得再 apply，旧 plan\/报告恢复不再适用/);
   assert.equal(JSON.parse(oldDry.stdout).rerandom_applied, true);
   assert.equal(fileSha256(dbPath), sha);
   assert.deepEqual(oldReportFiles(dir), []);
@@ -690,27 +690,73 @@ test('旧 P8-R1 入口：R3 marker 后拒绝 apply，dry-run/report 只读提示
   assert.ok(!fs.existsSync(path.join(dir, 'secrets')));
 });
 
-test('生产门禁：默认 DATA_DIR/--db-kind prod 必须双重确认，确认后放行', () => {
+function makeReviewedPlan(dbPath) {
+  const report = run(['--report', '--db', dbPath, '--json']);
+  assert.equal(report.status, 0, report.stderr);
+  return JSON.parse(report.stdout).report_path;
+}
+
+test('生产门禁：默认/显式 --db/--db-kind prod 都须双确认，且 apply 必须有 --plan', () => {
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
-  const unconfirmed = run(['--apply', '--json'], { env: { DATA_DIR: dir } });
-  assert.notEqual(unconfirmed.status, 0);
-  assert.equal(fileSha256(dbPath), beforeSha);
-  assert.deepEqual(backupDirs(dir), []);
+  for (const args of [
+    ['--apply', '--json'],
+    ['--apply', '--db', dbPath, '--json'],
+    ['--apply', '--db', dbPath, '--db-kind', 'prod', '--json'],
+  ]) {
+    const denied = run(args, { env: { DATA_DIR: dir } });
+    assert.notEqual(denied.status, 0, args.join(' '));
+    assert.match(denied.stderr, /双重确认|--plan/);
+    assert.equal(fileSha256(dbPath), beforeSha);
+    assert.deepEqual(backupDirs(dir), []);
+  }
 
-  const prodTag = run(['--apply', '--db', dbPath, '--db-kind', 'prod']);
-  assert.notEqual(prodTag.status, 0);
-  assert.equal(fileSha256(dbPath), beforeSha);
-
-  const confirmed = run(['--apply', '--json'], {
-    env: { DATA_DIR: dir, SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1', SUBDECK_MIGRATION_TEST: '' },
-  });
-  assert.notEqual(confirmed.status, 0);
-  const confirmedBoth = run(['--apply', '--confirm-production', '--json'], {
+  const plan = makeReviewedPlan(dbPath);
+  const confirmedNoPlan = run(['--apply', '--confirm-production', '--json'], {
     env: { DATA_DIR: dir, SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1' },
   });
-  assert.equal(confirmedBoth.status, 0, confirmedBoth.stderr);
+  assert.notEqual(confirmedNoPlan.status, 0);
+  assert.match(confirmedNoPlan.stderr, /--plan/);
+  assert.equal(fileSha256(dbPath), beforeSha);
+
+  const confirmed = run(
+    ['--apply', '--confirm-production', '--plan', plan, '--db-kind', 'prod', '--json'],
+    { env: { DATA_DIR: dir, SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1' } },
+  );
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.equal(JSON.parse(confirmed.stdout).plan_source, 'reviewed_report');
   assert.notEqual(fileSha256(dbPath), beforeSha);
+});
+
+test('生产门禁：--db-kind copy 不需要双确认，但仍校验真实 inode 别名', () => {
+  const { dbPath } = fixture();
+  const plan = makeReviewedPlan(dbPath);
+  const copyApply = run(['--apply', '--db', dbPath, '--db-kind', 'copy', '--plan', plan, '--json']);
+  assert.equal(copyApply.status, 0, copyApply.stderr);
+
+  const second = fixture();
+  const secondPlan = makeReviewedPlan(second.dbPath);
+  const hardlink = path.join(second.dir, 'alias.db');
+  fs.linkSync(second.dbPath, hardlink);
+  const aliasArgs = ['--apply', '--db', hardlink, '--db-kind', 'copy', '--plan', secondPlan];
+  const denied = run([...aliasArgs, '--json'], { env: { DATA_DIR: second.dir } });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /双重确认/);
+
+  const protectedRun = run([...aliasArgs, '--json'], {
+    env: { SUBDECK_REALTEST_DIR: second.dir },
+  });
+  assert.notEqual(protectedRun.status, 0);
+  assert.match(protectedRun.stderr, /真库母本/);
+
+  const allowed = run([...aliasArgs, '--confirm-production', '--json'], {
+    env: {
+      DATA_DIR: second.dir,
+      SUBDECK_MIGRATION_CONFIRM_PRODUCTION: '1',
+    },
+  });
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(JSON.parse(allowed.stdout).database.kind, 'prod');
 });
 
 test('apply 拒绝符号链接目标', () => {

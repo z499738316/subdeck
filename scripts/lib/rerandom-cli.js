@@ -5,14 +5,22 @@
  * slug/name/token/报告内容。
  */
 
-const VALUE_FLAGS = new Set(['--db', '--db-kind', '--inject-failure']);
+const VALUE_FLAGS = new Set(['--db', '--db-kind', '--plan', '--inject-failure']);
 const MODE_FLAGS = new Set(['--dry-run', '--report', '--apply']);
-const BOOLEAN_FLAGS = new Set(['--json', '--recover', '--force-rerandom', '--confirm-production']);
+const BOOLEAN_FLAGS = new Set([
+  '--json',
+  '--recover',
+  '--force-rerandom',
+  '--confirm-production',
+  '--allow-missing-secret-key',
+  '--require-quiet',
+]);
 const INJECT_POINTS = new Set([
   'after-first-slug-update',
   'before-marker-write',
   'before-commit',
   'after-commit',
+  'report-finalize',
 ]);
 
 function readValue(argv, index, flag, inlineValue) {
@@ -25,12 +33,15 @@ function applyBoolean(options, flag) {
   if (flag === '--json') options.json = true;
   else if (flag === '--recover') options.recover = true;
   else if (flag === '--force-rerandom') options.force = true;
+  else if (flag === '--allow-missing-secret-key') options.allowMissingSecretKey = true;
+  else if (flag === '--require-quiet') options.requireQuiet = true;
   else options.confirmProduction = true;
 }
 
 function applyValue(options, flag, value) {
   if (flag === '--db') options.db = value;
   else if (flag === '--db-kind') options.dbKind = value;
+  else if (flag === '--plan') options.plan = value;
   else options.injectFailure = value;
 }
 
@@ -51,6 +62,16 @@ function finalizeOptions(options, modeFlag) {
   if (options.recover && modeFlag) {
     throw new Error('--recover 不能与 --dry-run/--report/--apply 同时使用');
   }
+  for (const flag of ['plan', 'allowMissingSecretKey', 'requireQuiet']) {
+    if (options[flag] && options.mode !== 'apply') {
+      const name = {
+        plan: '--plan',
+        allowMissingSecretKey: '--allow-missing-secret-key',
+        requireQuiet: '--require-quiet',
+      }[flag];
+      throw new Error(`${name} 只能与 --apply 同时使用`);
+    }
+  }
   if (options.injectFailure) {
     if (process.env.SUBDECK_MIGRATION_TEST !== '1') {
       throw new Error('--inject-failure 只允许在 SUBDECK_MIGRATION_TEST=1 的测试中使用');
@@ -66,11 +87,14 @@ export function parseRerandomArgs(argv) {
     mode: 'dry-run',
     db: '',
     dbKind: '',
+    plan: '',
     injectFailure: '',
     json: false,
     recover: false,
     force: false,
     confirmProduction: false,
+    allowMissingSecretKey: false,
+    requireQuiet: false,
     help: false,
   };
   const modeFlags = { modeFlag: '' };
@@ -111,16 +135,19 @@ export function usage(command) {
     '默认 --dry-run：只读，不写 DB、文件、备份或标记。',
     '--report 只读 DB，写 0600 JSON/Markdown 旧→新清单。',
     '--apply 先备份（DB + secret.key + manifest/SHA256SUMS），再在单事务内写入并写一次性标记。',
-    '--force-rerandom 允许在已执行过 R3 的库上再次 report/apply 并更新标记。',
-    '--db-kind copy|prod 仅用于报告标注，不是生产授权。',
-    '生产目标（默认 DATA_DIR 或 --db-kind prod）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
+    '--plan <report.json> 用 --report 的冻结计划 apply：逐条校验旧值后按报告新值写入，不再重随机。',
+    '生产目标 apply 必须提供 --plan；副本演练可省略，但报告会标注“非预审计划”。',
+    '--allow-missing-secret-key 仅允许副本演练在缺少 secret.key 时继续，并显著告警。',
+    '--require-quiet 要求停写（无活动连接、WAL/SHM 为空）；生产 apply 默认开启。',
+    '--db 指向副本时必须显式加 --db-kind copy；--db 默认按生产目标处理。',
+    '生产目标（默认 DATA_DIR、--db-kind prod、显式 --db）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
     '--inject-failure 仅用于 SUBDECK_MIGRATION_TEST=1 的失败注入测试。',
   ].join('\n');
 }
 
 function markerFields(marker) {
   if (!marker?.present) {
-    return { marker_present: false, marker_valid: false, apply_allowed: true };
+    return { marker_present: false, marker_valid: false };
   }
   return {
     marker_present: true,
@@ -129,7 +156,6 @@ function markerFields(marker) {
     marker_run_id: marker.parsed?.run_id || '',
     marker_forced: marker.parsed?.forced ?? false,
     marker_objects: marker.parsed?.summary?.objects ?? 0,
-    apply_allowed: false,
   };
 }
 
@@ -150,15 +176,28 @@ function summaryParts(summary) {
   ];
 }
 
-export function emitRerandomSummary({ mode, dbPath, database, summary, marker, json, extra = {} }) {
+export function emitRerandomSummary({
+  mode,
+  dbPath,
+  database,
+  summary,
+  marker,
+  json,
+  extra = {},
+  applyAllowed = false,
+}) {
   const payload = {
     mode,
     db_path: dbPath,
     database,
     summary,
-    ...markerFields(marker),
     ...extra,
+    ...markerFields(marker),
+    apply_allowed: applyAllowed,
   };
+  for (const warning of Array.isArray(extra.warnings) ? extra.warnings : []) {
+    console.error(`[${mode}] 警告 ${warning.code}: ${warning.message || ''}`.trim());
+  }
   if (json) {
     console.log(JSON.stringify(payload));
     return;
@@ -174,4 +213,5 @@ export function emitRerandomSummary({ mode, dbPath, database, summary, marker, j
   if (extra.report_path) console.log(`[${mode}] report=${extra.report_path}`);
   if (extra.report_markdown_path) console.log(`[${mode}] report_md=${extra.report_markdown_path}`);
   if (extra.noop) console.log(`[${mode}] noop（无对象，未写 DB、未生成备份/报告）`);
+  if (extra.plan_source) console.log(`[${mode}] plan_source=${extra.plan_source}`);
 }

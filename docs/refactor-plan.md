@@ -313,24 +313,29 @@ export function mountSettings(root, ctx) { /* 绑定，返回 { destroy } */ }
 
 ```bash
 node scripts/migrate-slug-rerandom.js            # 默认 --dry-run：只读，不写 DB/文件/备份/标记
-node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单
-node scripts/migrate-slug-rerandom.js --apply    # 备份 + 单事务写入 + 标记 + 报告
+node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单（可直接作为 --plan）
+node scripts/migrate-slug-rerandom.js --apply --plan data/slug-rerandom-<timestamp>.json
 node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告未落盘”的报告
 ```
 
 - 新值统一为 `<前缀>-<8位小写 base36>`，由 `src/shared/slug.js` 的 `allocateSlug` 生成；同一命名空间内新值集合与旧值集合不得相交，旧链接全部 404、无 301/302 兼容。
-- 再次全量重随机必须显式 `--force-rerandom`；`--db-kind copy|prod`、`--json`、`--confirm-production` + `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 见脚本 `--help`。
-- 旧入口 `scripts/migrate-slugs.js` 已被 R3 取代，保留仅为历史 / 诊断；检测到 `settings.slug_rerandom_marker` 后 `--apply` 以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝，`--dry-run` / `--report` 只读提示。`scripts/migrate-access-tokens.js` 是独立历史工具，R3 不调用、不补齐任何 Token。
+- 冻结计划：`--report` JSON 可作为 `--apply --plan`；备份前逐条校验 schema/mode/`table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源一致，并校验 new 合法/唯一/非保留/新旧不相交。任何不一致非零中止，不备份、不写 DB、不生成报告；事务内使用冻结的旧→新值，不重新随机。
+- 生产目标（默认 DATA_DIR、`--db-kind prod`、显式 `--db`）的 apply 必须 `--plan`；显式 `--db` 默认按生产处理，副本演练必须加 `--db-kind copy`，可不带 plan，但报告/stdout 标注“非预审计划”并输出 `PLAN_NOT_REVIEWED`。生产 apply/recover 仍需 `--confirm-production` + `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1`；realpath/dev/ino 命中默认库按生产处理，命中 `/var/lib/subdeck-realtest` 母本拒绝。
+- `secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许并在 manifest/报告/输出中给 `SECRET_KEY_MISSING` 警告。备份失败清理部分目录。
+- 生产 apply 默认 `--require-quiet`：无活动写连接、无非空 `-wal/-shm`；快照/备份/事务前比较主库与 WAL 哈希，变化即中止。提交关闭后 `PRAGMA wal_checkpoint(TRUNCATE)` 再算 `sha256_after`；失败保留 0600 临时报告并提示 `--recover`。
+- 再次全量重随机必须显式 `--force-rerandom`，仍校验冻结计划；`--json` 输出计数与警告，详见脚本 `--help`。
+- 家庭状态页三态：已有 slug 行更新；`family_status_page_enabled=1` 且缺行时生成 `status-<8位小写 base36>` 并插入；未启用且无行不生成。首次 apply 可能 settings +2（家庭 slug 行 + marker）。
+- 旧入口 `scripts/migrate-slugs.js` 已被 R3 取代，保留仅为历史 / 诊断；检测到 `settings.slug_rerandom_marker` 后 `--apply` / `--recover` 以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝，`--dry-run` / `--report` 只读提示。`scripts/migrate-access-tokens.js` 是独立历史工具，R3 不调用、不补齐任何 Token。
 
 ### 8.2 流程
 
-1. 读取 `settings.slug_rerandom_marker`；已存在且未加 `--force-rerandom` 时在备份前拒绝，返回 `SLUG_RERANDOM_ALREADY_APPLIED`，DB 不变。
-2. 备份数据库：`VACUUM INTO` + `secret.key` + `manifest.json` + `SHA256SUMS`，目录 `backups/pre-slug-rerandom-<timestamp>/`（目录 0700、文件 0600）；校验 integrity / foreign_keys / 行数 / schema，失败在事务前中止。
-3. 只读快照生成迁移计划：五张表的 slug、`settings.family_status_page_slug`，资源与聚合共享命名空间，MCP server / 聚合 / 成员（聚合内）与家庭状态页各自独立；要求停写窗口并校验读取期间库未变化。
-4. 单事务写入：更新 slug；按 `mcp_tokens` 绑定的聚合端点重写 `tool_scope` 中 `<旧成员slug>__<工具名>` 的成员前缀（条目数量 / 顺序与 Token 凭据均不变，不是 Token 轮换，未匹配条目保留并告警）；同事务失效 `aggregate_tvbox_cache` 与遗留 `aggregates.cached_content/cached_at`（只更新、不删行）；写入 `settings.slug_rerandom_marker`。
-5. 提交前校验：格式 / 唯一 / 非保留字 / `new != old` / 新旧集合不相交 / 跨表不重复；schema hash 不变；除 settings 首次 +1 行（marker）外全表行数不变；`integrity_check`、`foreign_key_check` 通过。任一步失败回滚，备份保留。
-6. 输出 `data/slug-rerandom-<timestamp>.json` 与同名 `.md`（0600，schema `subdeck.slug-rerandom` v1）：逐条 `table, id, kind, old_slug, new_slug, old_path, new_path, client_action`，另含 MCP 工具前缀变化、toolScope 重写与 warnings；不含名称、Token、密钥或配置原文。
-7. 客户端按清单逐条替换地址；MCP 客户端重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`。
+1. 读取 `settings.slug_rerandom_marker`；已存在且未加 `--force-rerandom` 时在备份前拒绝，返回 `SLUG_RERANDOM_ALREADY_APPLIED`，DB 不变。生产 apply 默认在读取 marker 前执行停写门禁。
+2. 生产 apply 在备份前加载 `--plan` 并逐条比对当前 DB 源与报告冻结值；不一致直接中止。备份数据库：`VACUUM INTO` + `secret.key` + `manifest.json` + `SHA256SUMS`，目录 `backups/pre-slug-rerandom-<timestamp>/`（目录 0700、文件 0600）；`secret.key` 缺失默认中止，校验 integrity / foreign_keys / 行数 / schema，失败在事务前中止并清理部分备份。
+3. 只读快照生成迁移计划：五张表的 slug、`settings.family_status_page_slug`，资源与聚合共享命名空间，MCP server / 聚合 / 成员（聚合内）与家庭状态页各自独立；要求停写窗口，比较主库与 WAL 内容哈希，读取期间变化即中止。
+4. 单事务写入：重新读取 marker 并断言；使用冻结计划更新 slug；按 `mcp_tokens` 绑定的聚合端点重写 `tool_scope` 中 `<旧成员slug>__<工具名>` 的成员前缀（条目数量 / 顺序与 Token 凭据均不变，不是 Token 轮换，未匹配条目保留并告警）；同事务失效 `aggregate_tvbox_cache` 与遗留 `aggregates.cached_content/cached_at`（只更新、不删行）；写入 `settings.slug_rerandom_marker`。
+5. 提交前校验：格式 / 唯一 / 非保留字 / `new != old` / 新旧集合不相交 / 跨表不重复；schema hash 不变；settings 行数按“家庭 slug 插入数 + marker”校验，其余表行数不变；`integrity_check`、`foreign_key_check` 通过。任一步失败回滚，备份保留。
+6. 提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，再计算最终哈希并输出 `data/slug-rerandom-<timestamp>.json` 与同名 `.md`（0600，schema `subdeck.slug-rerandom` v1）：逐条 `table, id, kind, old_slug, new_slug, old_path, new_path, client_action`，另含 MCP 工具前缀变化、toolScope 重写与 warnings；不含名称、Token、密钥或配置原文。checkpoint 失败保留 0600 临时报告，修复后 `--recover` 先 checkpoint 再算哈希。
+7. 客户端按清单逐条替换地址；MCP 客户端重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`；Token/端点不匹配返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
 
 ### 8.3 回滚
 
@@ -340,8 +345,9 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 
 - 公开链接全部变化、旧链接 404（用户已确认可接受）。
 - MCP 聚合成员 slug 变化会改变工具名前缀 `<成员slug>__<工具名>`，外部客户端需重新拉取工具列表；聚合 Token 的 `toolScope` 同步重写前缀，Token 凭据本身不变（非轮换）。
-- 家庭状态页旧地址失效。
-- 迁移期间必须停写；生产 P9 由部署角色备份 DB + `secret.key`、经用户确认后执行。
+- 家庭状态页旧地址失效；启用但缺 slug 行的旧库会插入 `status-<8位小写 base36>`，首次 apply settings 可能 +2。
+- 迁移期间必须停写；生产 P9 由部署角色备份 DB + `secret.key`、经用户确认后以 `--plan` 冻结执行，并先 checkpoint WAL。
+- 残余风险：`--recover` 只能校验报告自洽性（路径推导、new_slug 与当前库一致、旧新集合不交），无法在提交后回查 old_slug 是否等于迁移前真值；临时报告 0600 且须人工保护。`--allow-missing-secret-key` 只用于用户明确接受的灾难演练，备份不可解密既有密文。
 
 ---
 

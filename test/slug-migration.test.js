@@ -88,7 +88,7 @@ test('dry-run 只读：计数完整、DB 哈希/mtime 不变、无任何文件�
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
   const beforeStat = fs.statSync(dbPath);
-  const result = run(SLUG_SCRIPT, ['--db', dbPath, '--json']);
+  const result = run(SLUG_SCRIPT, ['--db', dbPath, '--db-kind', 'copy', '--json']);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.mode, 'dry-run');
@@ -117,7 +117,7 @@ test('dry-run 只读：计数完整、DB 哈希/mtime 不变、无任何文件�
 test('report 只写 0600 映射 JSON/Markdown，不写 DB', () => {
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
-  const result = run(SLUG_SCRIPT, ['--report', '--db', dbPath]);
+  const result = run(SLUG_SCRIPT, ['--report', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(result.status, 0, result.stderr);
   const files = slugReportFiles(dir);
   assert.equal(files.length, 1);
@@ -203,7 +203,7 @@ function expectTokenInventory(dir, createdToken) {
 
 test('apply：备份、映射报告与 Token 清单均为 0600', () => {
   const { dir, dbPath } = fixture();
-  const result = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const result = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes('backup='));
   assert.ok(result.stdout.includes('token_inventory='));
@@ -217,7 +217,7 @@ test('apply：slug/Token 按计划更新，行数与 schema 不变', () => {
   const beforeCounts = rowCounts(dbPath);
   const beforeSchema = schemaHash(dbPath);
   const beforeTokens = tokenRecords(dbPath);
-  const result = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const result = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(result.status, 0, result.stderr);
   const created = expectTokenInventory(dir);
 
@@ -255,14 +255,14 @@ test('apply：slug/Token 按计划更新，行数与 schema 不变', () => {
 
 test('幂等：第二次 dry-run 零差异，第二次 apply noop 且不建备份/清单', () => {
   const { dir, dbPath } = fixture();
-  const first = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const first = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(first.status, 0, first.stderr);
   const shaAfterFirst = fileSha256(dbPath);
   const backupCount = backupDirs(dir).length;
   const reportCount = slugReportFiles(dir).length;
   const inventoryCount = tokenInventoryFiles(dir).length;
 
-  const secondDry = run(SLUG_SCRIPT, ['--db', dbPath, '--json']);
+  const secondDry = run(SLUG_SCRIPT, ['--db', dbPath, '--db-kind', 'copy', '--json']);
   assert.equal(secondDry.status, 0, secondDry.stderr);
   const drySummary = JSON.parse(secondDry.stdout).summary;
   assert.equal(drySummary.objects, 22);
@@ -270,7 +270,7 @@ test('幂等：第二次 dry-run 零差异，第二次 apply noop 且不建备�
   assert.equal(drySummary.keep, 22);
   assert.equal(drySummary.token_created, 0);
 
-  const secondApply = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const secondApply = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(secondApply.status, 0, secondApply.stderr);
   assert.ok(secondApply.stdout.includes('noop'));
   assert.equal(fileSha256(dbPath), shaAfterFirst);
@@ -286,9 +286,13 @@ test('失败注入：首条 UPDATE 后与提交前回滚，无报告/Token 残�
     const beforeSchema = schemaHash(dbPath);
     const beforeCounts = rowCounts(dbPath);
     const beforeSha = fileSha256(dbPath);
-    const result = run(SLUG_SCRIPT, ['--apply', `--inject-failure=${point}`, '--db', dbPath], {
-      env: { SUBDECK_MIGRATION_TEST: '1' },
-    });
+    const result = run(
+      SLUG_SCRIPT,
+      ['--apply', `--inject-failure=${point}`, '--db', dbPath, '--db-kind', 'copy'],
+      {
+        env: { SUBDECK_MIGRATION_TEST: '1' },
+      },
+    );
     assert.equal(result.status, 1, `${point}: ${result.stderr}`);
     assert.match(result.stderr, /注入失败/);
     assert.equal(contentHash(dbPath), beforeContent, point);
@@ -308,7 +312,7 @@ test('Token 脚本：只补 ai/profile 空值，0600 清单与幂等', () => {
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
   const beforeTokens = tokenRecords(dbPath);
-  const dry = run(TOKEN_SCRIPT, ['--db', dbPath, '--json']);
+  const dry = run(TOKEN_SCRIPT, ['--db', dbPath, '--db-kind', 'copy', '--json']);
   assert.equal(dry.status, 0, dry.stderr);
   const drySummary = JSON.parse(dry.stdout).summary;
   assert.equal(drySummary.token_created, 1);
@@ -317,7 +321,7 @@ test('Token 脚本：只补 ai/profile 空值，0600 清单与幂等', () => {
   assert.deepEqual(tokenInventoryFiles(dir), []);
   assert.deepEqual(backupDirs(dir), []);
 
-  const apply = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath]);
+  const apply = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(apply.status, 0, apply.stderr);
   const inventories = tokenInventoryFiles(dir);
   assert.equal(inventories.length, 1);
@@ -335,14 +339,14 @@ test('Token 脚本：只补 ai/profile 空值，0600 清单与幂等', () => {
   assert.equal(modeOf(backupDirs(dir)[0]), '700');
 
   const shaAfter = fileSha256(dbPath);
-  const second = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath]);
+  const second = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(second.status, 0, second.stderr);
   assert.ok(second.stdout.includes('noop'));
   assert.equal(fileSha256(dbPath), shaAfter);
   assert.equal(tokenInventoryFiles(dir).length, 1);
   assert.equal(backupDirs(dir).length, 1);
 
-  const unsupported = run(TOKEN_SCRIPT, ['--report', '--db', dbPath]);
+  const unsupported = run(TOKEN_SCRIPT, ['--report', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(unsupported.status, 1);
   assert.match(unsupported.stderr, /不支持 --report/);
 });
@@ -350,7 +354,14 @@ test('Token 脚本：只补 ai/profile 空值，0600 清单与幂等', () => {
 test('CLI 防护：注入参数必须显式测试环境；apply 拒绝真库母本目录', () => {
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
-  const result = run(SLUG_SCRIPT, ['--apply', '--inject-failure=before-commit', '--db', dbPath]);
+  const result = run(SLUG_SCRIPT, [
+    '--apply',
+    '--inject-failure=before-commit',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'copy',
+  ]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /SUBDECK_MIGRATION_TEST=1/);
   assert.equal(fileSha256(dbPath), beforeSha);
@@ -366,9 +377,13 @@ test('CLI 防护：注入参数必须显式测试环境；apply 拒绝真库母�
 test('M-1 提交后落盘失败：临时报告/清单可恢复，重跑 noop 不静默', () => {
   const { dir, dbPath } = fixture();
   const beforeSha = fileSha256(dbPath);
-  const failed = run(SLUG_SCRIPT, ['--apply', '--inject-failure=after-commit', '--db', dbPath], {
-    env: { SUBDECK_MIGRATION_TEST: '1' },
-  });
+  const failed = run(
+    SLUG_SCRIPT,
+    ['--apply', '--inject-failure=after-commit', '--db', dbPath, '--db-kind', 'copy'],
+    {
+      env: { SUBDECK_MIGRATION_TEST: '1' },
+    },
+  );
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /提交已完成但迁移清单落盘失败/);
   assert.match(failed.stderr, /--recover/);
@@ -391,13 +406,13 @@ test('M-1 提交后落盘失败：临时报告/清单可恢复，重跑 noop 不
     /^[A-Za-z0-9_-]{32}$/,
   );
 
-  const noop = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const noop = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(noop.status, 0, noop.stderr);
   assert.ok(noop.stdout.includes('noop'));
   assert.match(noop.stderr, /未落盘的迁移清单临时文件/);
   assert.match(noop.stderr, /--recover/);
 
-  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', dbPath]);
+  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(recovered.status, 0, recovered.stderr);
   const reports = slugReportFiles(dir);
   assert.equal(reports.length, 1);
@@ -412,9 +427,13 @@ test('M-1 提交后落盘失败：临时报告/清单可恢复，重跑 noop 不
 
 test('M-1 Markdown 改名失败：--recover 仅补 Markdown', () => {
   const { dir, dbPath } = fixture();
-  const failed = run(SLUG_SCRIPT, ['--apply', '--inject-failure=after-commit', '--db', dbPath], {
-    env: { SUBDECK_MIGRATION_TEST: '1' },
-  });
+  const failed = run(
+    SLUG_SCRIPT,
+    ['--apply', '--inject-failure=after-commit', '--db', dbPath, '--db-kind', 'copy'],
+    {
+      env: { SUBDECK_MIGRATION_TEST: '1' },
+    },
+  );
   assert.equal(failed.status, 1, failed.stderr);
   const [tempJson] = listFiles(dir, /^\.slug-migration-.*\.json\.tmp-/);
   const finalJson = path.join(
@@ -431,11 +450,11 @@ test('M-1 Markdown 改名失败：--recover 仅补 Markdown', () => {
   fs.unlinkSync(tempJson);
   assert.equal(listFiles(dir, /^\.slug-migration-.*\.md\.tmp-/).length, 1);
 
-  const noop = run(SLUG_SCRIPT, ['--apply', '--db', dbPath]);
+  const noop = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(noop.status, 0, noop.stderr);
   assert.match(noop.stderr, /\.md\.tmp-/);
 
-  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', dbPath]);
+  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(recovered.status, 0, recovered.stderr);
   const markdown = path.join(dir, path.basename(finalJson).replace(/\.json$/, '.md'));
   assert.equal(modeOf(markdown), '600');
@@ -448,7 +467,7 @@ test('M-1 恢复前校验临时报告与目标库一致，不匹配拒绝改名'
   const first = fixture();
   const failed = run(
     SLUG_SCRIPT,
-    ['--apply', '--inject-failure=after-commit', '--db', first.dbPath],
+    ['--apply', '--inject-failure=after-commit', '--db', first.dbPath, '--db-kind', 'copy'],
     {
       env: { SUBDECK_MIGRATION_TEST: '1' },
     },
@@ -458,7 +477,7 @@ test('M-1 恢复前校验临时报告与目标库一致，不匹配拒绝改名'
   const otherDb = path.join(first.dir, 'other.db');
   fs.copyFileSync(second.dbPath, otherDb);
 
-  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', otherDb]);
+  const recovered = run(SLUG_SCRIPT, ['--recover', '--db', otherDb, '--db-kind', 'copy']);
   assert.equal(recovered.status, 1);
   assert.match(recovered.stderr, /不一致/);
   assert.deepEqual(listFiles(first.dir, /^slug-migration-.*\.json$/), []);
@@ -467,9 +486,13 @@ test('M-1 恢复前校验临时报告与目标库一致，不匹配拒绝改名'
 
 test('M-1 Token 脚本提交后落盘失败：临时清单可恢复', () => {
   const { dir, dbPath } = fixture();
-  const failed = run(TOKEN_SCRIPT, ['--apply', '--inject-failure=after-commit', '--db', dbPath], {
-    env: { SUBDECK_MIGRATION_TEST: '1' },
-  });
+  const failed = run(
+    TOKEN_SCRIPT,
+    ['--apply', '--inject-failure=after-commit', '--db', dbPath, '--db-kind', 'copy'],
+    {
+      env: { SUBDECK_MIGRATION_TEST: '1' },
+    },
+  );
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /提交已完成但 Token 清单落盘失败/);
   assert.match(failed.stderr, /--recover/);
@@ -477,12 +500,12 @@ test('M-1 Token 脚本提交后落盘失败：临时清单可恢复', () => {
   assert.equal(pending.length, 1);
   assert.equal(modeOf(pending[0]), '600');
 
-  const noop = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath]);
+  const noop = run(TOKEN_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(noop.status, 0, noop.stderr);
   assert.ok(noop.stdout.includes('noop'));
   assert.match(noop.stderr, /--recover/);
 
-  const recovered = run(TOKEN_SCRIPT, ['--recover', '--db', dbPath]);
+  const recovered = run(TOKEN_SCRIPT, ['--recover', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(recovered.status, 0, recovered.stderr);
   const inventories = tokenInventoryFiles(dir);
   assert.equal(inventories.length, 1);
@@ -498,7 +521,7 @@ test('M-2 symlink/realpath/inode 防护与生产 apply 双重确认', () => {
   const link = path.join(dir, 'link.db');
   fs.symlinkSync(dbPath, link);
   assert.throws(() => assertApplyTargetAllowed(link), /符号链接/);
-  const refused = run(SLUG_SCRIPT, ['--apply', '--db', link]);
+  const refused = run(SLUG_SCRIPT, ['--apply', '--db', link, '--db-kind', 'copy']);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /符号链接/);
   assert.deepEqual(backupDirs(dir), []);
@@ -550,17 +573,19 @@ test('M-2 symlink/realpath/inode 防护与生产 apply 双重确认', () => {
   assert.match(tokenGate.stderr, /双重确认/);
 });
 
-test('L-2 只读稳定性检查同时覆盖 -wal/-shm', () => {
+test('L-2 只读稳定性检查覆盖 WAL 内容变化并忽略 -shm 读标记', () => {
   const { dbPath } = fixture();
-  const sha = fileSha256(dbPath);
   const before = sidecarState(dbPath);
   assert.deepEqual(before, { wal: '', shm: '' });
   fs.writeFileSync(`${dbPath}-wal`, '');
   try {
-    assert.throws(() => assertStableRead(dbPath, sha, before), /发生变化/);
+    // 不存在与 0 字节 WAL 都视为空，不算数据变化。
+    assert.doesNotThrow(() => assertStableRead(dbPath, fileSha256(dbPath), before));
+    fs.writeFileSync(`${dbPath}-wal`, 'wal-content-changed');
+    assert.throws(() => assertStableRead(dbPath, fileSha256(dbPath), before), /发生变化/);
     const withWal = sidecarState(dbPath);
     assert.notEqual(withWal.wal, '');
-    fs.writeFileSync(`${dbPath}-wal`, 'wal-content-changed');
+    fs.writeFileSync(`${dbPath}-wal`, 'wal-content-changed-again');
     assert.throws(() => assertStableRead(dbPath, fileSha256(dbPath), withWal), /发生变化/);
   } finally {
     fs.rmSync(`${dbPath}-wal`, { force: true });

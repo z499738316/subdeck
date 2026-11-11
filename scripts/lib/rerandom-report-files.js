@@ -25,6 +25,25 @@ function removeQuietly(filePath) {
   }
 }
 
+/** 报告父目录必须 0700；无法修正时返回显著 warning，由调用方写入报告/输出。 */
+export function ensurePrivateReportDir(workspaceRoot) {
+  const stat = fs.statSync(workspaceRoot);
+  if ((stat.mode & 0o777) === 0o700) return [];
+  try {
+    fs.chmodSync(workspaceRoot, 0o700);
+    return [];
+  } catch {
+    return [
+      {
+        code: 'REPORT_DIR_MODE',
+        table: 'report',
+        id: null,
+        message: `报告目录权限 ${(stat.mode & 0o777).toString(8)} 不是 0700 且无法修正`,
+      },
+    ];
+  }
+}
+
 export function reportPaths(workspaceRoot, runStamp) {
   const jsonPath = uniquePath(path.join(workspaceRoot, `${REPORT_PREFIX}${runStamp}.json`));
   return {
@@ -79,6 +98,22 @@ export function removeRerandomReportTemps(files) {
   removeQuietly(files.tempMarkdown);
 }
 
+/** --report 自身失败时清理本次已生成/改名的正式文件（文件名唯一，不会误删旧报告）。 */
+export function removeFinalRerandomReportFiles(files) {
+  if (!files) return;
+  removeQuietly(files.jsonPath);
+  removeQuietly(files.markdownPath);
+}
+
+function reportMode(tempPath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(tempPath, 'utf8'));
+    return parsed?.mode === 'report' ? 'report' : 'apply';
+  } catch {
+    return '';
+  }
+}
+
 /** 从 `.slug-rerandom-x.json.tmp-<pid>-<rand>` 还原正式文件名。 */
 function finalNameFromTemp(name) {
   if (!name.startsWith('.')) return '';
@@ -107,10 +142,26 @@ export function findPendingRerandomReports(workspaceRoot) {
 
 export function warnPendingRerandomReports(workspaceRoot) {
   const pending = findPendingRerandomReports(workspaceRoot);
-  const paths = [...pending.json, ...pending.markdown].map((item) => item.temp);
-  if (!paths.length) return [];
-  console.error(
-    `[migrate-slug-rerandom] 警告：发现上次提交后未落盘的 R3 报告临时文件（库已是迁移后状态，请勿删除）：${paths.join('、')}；运行 --recover --db <path> 恢复。`,
-  );
-  return paths;
+  if (!pending.json.length && !pending.markdown.length) return [];
+  const reportFailed = [];
+  const applyFailed = [];
+  for (const item of pending.json) {
+    (reportMode(item.temp) === 'report' ? reportFailed : applyFailed).push(item);
+  }
+  for (const item of pending.markdown) {
+    if (!pending.json.some((json) => json.final === item.final.replace(/\.md$/, '.json'))) {
+      applyFailed.push(item);
+    }
+  }
+  if (applyFailed.length) {
+    console.error(
+      `[migrate-slug-rerandom] 警告：发现上次 apply 提交后未落盘的临时文件（请勿删除）：${applyFailed.map((item) => item.temp).join('、')}；运行 --recover --db <path> 恢复。`,
+    );
+  }
+  if (reportFailed.length) {
+    console.error(
+      `[migrate-slug-rerandom] 警告：发现上次 --report 生成失败留下的临时文件（数据库未迁移，不要运行 --recover）：${reportFailed.map((item) => item.temp).join('、')}；确认后可清理并重跑 --report。`,
+    );
+  }
+  return [...applyFailed, ...reportFailed].map((item) => item.temp);
 }

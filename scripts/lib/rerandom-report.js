@@ -42,6 +42,7 @@ export function buildRerandomReport({
   generatedAt,
   markerBefore,
   markerWritten,
+  planInfo,
 }) {
   const enriched = enrichEntries(plan.entries);
   const summary = summarizeReport({ plan, toolScope, cache, warnings });
@@ -69,6 +70,11 @@ export function buildRerandomReport({
       attempts: 8,
       reserved: RESERVED_SLUGS,
     },
+    plan: {
+      source: planInfo?.source || 'runtime_random',
+      reviewed: Boolean(planInfo?.reviewed),
+      note: planInfo?.note || '',
+    },
     summary,
     entries: enriched,
     mcp_tool_prefix_changes: prefixChanges(enriched),
@@ -83,7 +89,12 @@ export function buildRerandomReport({
 }
 
 function cell(value) {
-  return value === null || value === undefined || value === '' ? '-' : String(value);
+  if (value === null || value === undefined || value === '') return '-';
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/`/g, '\\`')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, '<br>');
 }
 
 function typeOf(entry) {
@@ -133,7 +144,8 @@ function renderWarnings(lines, warnings) {
   if (!warnings.length) return;
   lines.push('', '## 警告', '');
   for (const warning of warnings) {
-    lines.push(`- ${warning.code}：${warning.table} id=${cell(warning.id)}`);
+    const message = warning.message ? `：${cell(warning.message)}` : '';
+    lines.push(`- ${cell(warning.code)}：${cell(warning.table)} id=${cell(warning.id)}${message}`);
   }
 }
 
@@ -147,6 +159,7 @@ export function renderRerandomMarkdown(report) {
     `- 数据库：kind=${report.database.kind} sha256_before=${report.database.sha256_before} sha256_after=${cell(report.database.sha256_after)}`,
     `- integrity=${report.database.integrity} foreign_keys=${report.database.foreign_keys} journal=${report.database.journal_mode}`,
     `- marker：present_before=${report.marker.present_before} written=${report.marker.written} run_id=${cell(report.marker.run_id)} forced=${report.marker.forced}`,
+    `- 计划来源：${cell(report.plan.source)}（reviewed=${report.plan.reviewed}）${report.plan.note ? `，${cell(report.plan.note)}` : ''}`,
     `- 对象数：${report.summary.objects}（更新 ${report.summary.update} / 保留 ${report.summary.keep}），隐藏聚合 ${report.summary.hidden_aggregates}`,
     `- 缓存失效：aggregate_tvbox_cache ${report.summary.cache_rows} 行，aggregates ${report.summary.cached_aggregates} 行`,
     `- tool_scope：Token ${report.summary.tool_scope_tokens} 个，重写条目 ${report.summary.tool_scope_rewritten}，未匹配 ${report.summary.tool_scope_unmatched}`,

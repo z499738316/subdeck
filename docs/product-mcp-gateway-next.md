@@ -197,7 +197,7 @@
 
 聚合即使只有 1 个 MCP，也统一加前缀。原因是后续增加第二个 MCP 时，已有工具名不会变化，避免客户端缓存和调用失效。
 
-> 迁移说明（P8-R3，2026-11-11）：一次性全量重随机迁移会把既有 MCP server / 聚合 / 成员 slug 改写为随机格式，因此聚合端点的工具名前缀 `<serverSlug>__` 会随之变化。客户端必须重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`；Token 凭据不变，聚合 Token 的 `toolScope` 会同步重写成员前缀（属于派生数据修正，不是 Token 轮换）。资源直连 `/mcp/s/<slug>` 与内置 `/mcp` 的原始工具名不受影响。
+> 迁移说明（P8-R3，2026-11-11）：一次性全量重随机迁移会把既有 MCP server / 聚合 / 成员 slug 改写为随机格式，因此聚合端点的工具名前缀 `<serverSlug>__` 会随之变化。客户端必须重新拉取 `tools/list`，旧前缀调用返回 `tool_not_found`；Token 凭据不变，聚合 Token 的 `toolScope` 会同步重写成员前缀（属于派生数据修正，不是 Token 轮换）。资源直连 `/mcp/s/<slug>` 与内置 `/mcp` 的原始工具名不受影响。Token 与端点绑定不匹配返回 403 `token_endpoint_mismatch`，资源/聚合停用返回 403 `endpoint_disabled`。生产迁移必须先停写并 `PRAGMA wal_checkpoint(TRUNCATE)`，用 `--report` 生成清单、以 `--plan` 冻结 apply；生产目标缺 `--plan` 会被拒绝，副本演练不带的报告会标注“非预审计划”。
 
 工具名约束：
 

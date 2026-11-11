@@ -33,11 +33,15 @@ function applyEntry(db, entry) {
     return;
   }
   if (entry.table === 'settings') {
-    const result = db
-      .prepare('UPDATE settings SET value = ? WHERE key = ? AND value IS ?')
-      .run(entry.new_slug, entry.key, entry.old_slug);
+    const result = entry.insert
+      ? db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(entry.key, entry.new_slug)
+      : db
+          .prepare('UPDATE settings SET value = ? WHERE key = ? AND value IS ?')
+          .run(entry.new_slug, entry.key, entry.old_slug);
     if (Number(result.changes) !== 1) {
-      throw new Error(`slug 更新未命中：settings key=${entry.key}`);
+      throw new Error(
+        `${entry.insert ? 'slug 插入' : 'slug 更新'}未命中：settings key=${entry.key}`,
+      );
     }
     return;
   }

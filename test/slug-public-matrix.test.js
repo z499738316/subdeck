@@ -378,9 +378,9 @@ async function migrateAndRestart() {
   const dbPath = path.join(dataDir, 'subdeck.db');
   checkpointForMigration(dbPath);
   rewriteLegacySlugs(dbPath);
-  const reportRun = runMigration(['--report', '--db', dbPath]);
+  const reportRun = runMigration(['--report', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(reportRun.status, 0, reportRun.stderr);
-  const applyRun = runMigration(['--apply', '--db', dbPath]);
+  const applyRun = runMigration(['--apply', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(applyRun.status, 0, applyRun.stderr);
   const reportFile = privateFileFromOutput(applyRun.stdout, 'report');
   appliedReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));

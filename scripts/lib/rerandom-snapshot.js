@@ -11,9 +11,11 @@ import { planToolScope } from './rerandom-tool-scope.js';
 export function readRerandomSnapshot(dbPath) {
   const db = openReadOnly(dbPath);
   try {
-    const plan = planRerandomFromSource(readRerandomSource(db));
+    const source = readRerandomSource(db);
+    const plan = planRerandomFromSource(source);
     return {
       marker: readRerandomMarker(db),
+      source,
       plan,
       toolScope: planToolScope(db, plan),
       counts: tableCounts(db),

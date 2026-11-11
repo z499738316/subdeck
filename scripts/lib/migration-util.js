@@ -146,15 +146,102 @@ export function sidecarState(dbPath) {
   return state;
 }
 
-/** 主库与 -wal/-shm 的内容哈希都未变化才算稳定快照。 */
+/**
+ * 主库与 WAL 内容未变化才算稳定快照；-shm 是读标记/锁页，会随只读连接变化，
+ * 不作为数据变化依据（停写门禁另有非空 -wal/-shm 检查）。
+ */
 export function assertStableRead(dbPath, shaBefore, sidecarsBefore) {
-  const sidecarsAfter = sidecarState(dbPath);
-  if (
-    sha256File(dbPath) !== shaBefore ||
-    sidecarsBefore.wal !== sidecarsAfter.wal ||
-    sidecarsBefore.shm !== sidecarsAfter.shm
-  ) {
-    throw new Error('只读检查阶段数据库文件发生变化，请先 checkpoint 或关闭服务后重试');
+  const walAfter = walDigest(dbPath);
+  const walBefore = sidecarsBefore.wal || EMPTY_WAL_SHA256;
+  if (sha256File(dbPath) !== shaBefore || walBefore !== walAfter) {
+    throw new Error('只读检查阶段数据库或 WAL 发生变化，请先 checkpoint 或关闭服务后重试');
+  }
+}
+
+const EMPTY_WAL_SHA256 = crypto.createHash('sha256').digest('hex');
+
+/** WAL 摘要：不存在或 0 字节都视为空，避免把“无 WAL”和“空 WAL”误判为变化。 */
+export function walDigest(dbPath) {
+  const walPath = `${dbPath}-wal`;
+  try {
+    if (fs.statSync(walPath).size === 0) return EMPTY_WAL_SHA256;
+  } catch {
+    return EMPTY_WAL_SHA256;
+  }
+  return sha256File(walPath);
+}
+
+/** 停写稳定性基线：只比较主库内容与 WAL 内容，忽略 -shm 读标记噪声。 */
+export function quietBaseline(dbPath) {
+  return { main: sha256File(dbPath), wal: walDigest(dbPath) };
+}
+
+export function assertQuietUnchanged(dbPath, baseline, label = '迁移') {
+  if (baseline.main !== sha256File(dbPath) || baseline.wal !== walDigest(dbPath)) {
+    throw new Error(`${label}期间数据库或 WAL 发生变化，请停止写入并 checkpoint 后重试`);
+  }
+}
+
+function sidecarSize(filePath) {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** --require-quiet：非空 -wal/-shm 或活动写连接都视为未停写。 */
+export function assertQuietTarget(dbPath) {
+  for (const suffix of ['wal', 'shm']) {
+    const filePath = `${dbPath}-${suffix}`;
+    if (sidecarSize(filePath) > 0) {
+      const error = new Error(
+        `数据库存在非空 -${suffix}，请先停止服务并执行 PRAGMA wal_checkpoint(TRUNCATE) 后重试`,
+      );
+      error.code = 'DB_NOT_QUIET';
+      throw error;
+    }
+  }
+  assertNoActiveWriter(dbPath);
+}
+
+function assertNoActiveWriter(dbPath) {
+  const db = new Database(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 0');
+    db.exec('BEGIN IMMEDIATE');
+    db.exec('ROLLBACK');
+  } catch (err) {
+    const error = new Error('数据库存在活动写连接，请先停止服务后重试');
+    error.code = 'DB_NOT_QUIET';
+    error.cause = err;
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
+/** 提交并关闭连接后 checkpoint；busy 或残留非空 WAL 都必须显式失败。 */
+export function checkpointWal(dbPath, { label = '迁移' } = {}) {
+  const db = new Database(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const mode = String(db.prepare('PRAGMA journal_mode').get()?.journal_mode || '').toLowerCase();
+    if (mode === 'wal') {
+      const row = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      if (Number(row?.busy || 0) !== 0) {
+        const error = new Error(`${label}后 WAL checkpoint 未完成（仍有活动读者）`);
+        error.code = 'WAL_CHECKPOINT_BUSY';
+        throw error;
+      }
+    }
+  } finally {
+    db.close();
+  }
+  if (sidecarSize(`${dbPath}-wal`) > 0) {
+    const error = new Error(`${label}后 WAL 仍非空，不能把不完整的主文件哈希当作最终值`);
+    error.code = 'WAL_CHECKPOINT_INCOMPLETE';
+    throw error;
   }
 }
 

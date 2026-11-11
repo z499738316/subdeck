@@ -1244,18 +1244,23 @@ P8-R3 提供一次性离线迁移，把所有既有公开路径重随机为 `<�
 
 ```bash
 node scripts/migrate-slug-rerandom.js            # 默认 --dry-run：只读，不写 DB/文件/备份/标记
-node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单
-node scripts/migrate-slug-rerandom.js --apply    # 备份 + 单事务写入 + 标记 + 报告
+node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单（可直接作为 --plan）
+node scripts/migrate-slug-rerandom.js --apply --plan data/slug-rerandom-<timestamp>.json
 node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告未落盘”的报告
 ```
 
-- **标记与重复执行**：首次 `--apply` 在同一事务内写入 `settings.slug_rerandom_marker`。之后再次 `--apply` 会以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝且不改数据；确需再次全量重随机必须显式加 `--force-rerandom`。
-- **报告**：文件名 `slug-rerandom-<timestamp>.json|.md`，权限 0600；JSON schema 为 `subdeck.slug-rerandom` v1，逐条列出 `table/id/old_slug/new_slug/old_path/new_path/client_action`，不含名称、Token、密钥或配置原文。`--recover` 只接受该 schema，且不会重新迁移。
+- **冻结计划**：`--report` 生成的 JSON（schema `subdeck.slug-rerandom`）可直接作为 `--apply --plan <json>`。apply 在备份前读取并校验 schema、mode、条目，逐条比对 `table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源完全一致；校验 `new_slug` 合法、唯一、非保留字、`new != old`、新集合与旧集合不相交。任何不一致立即非零中止，不备份、不写 DB、不生成报告；事务内只使用报告冻结的旧→新值，不再重新随机。
+- **生产目标**：默认 DATA_DIR、`--db-kind prod`、显式 `--db`（默认按生产处理）的 `--apply` 必须提供 `--plan`；副本演练必须显式 `--db-kind copy`，可以不带 `--plan`，但报告与 stdout 会标注“非预审计划”并输出 `PLAN_NOT_REVIEWED` 警告。生产 apply/recover 仍需 `--confirm-production` 与 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 双重确认；realpath 或 dev/ino 命中默认生产库同样按生产处理，硬链接/别名命中 `/var/lib/subdeck-realtest` 母本一律拒绝。
+- **备份与密钥**：备份目录 `backups/pre-slug-rerandom-<timestamp>/`（0700，文件 0600）包含 `VACUUM INTO` 的 DB、`secret.key`、`manifest.json` 与 `SHA256SUMS`。`secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许继续，并在 manifest、报告与 stdout/stderr 输出 `SECRET_KEY_MISSING` 显著警告。备份失败会清理未完成的备份目录。
+- **停写与 WAL**：生产 apply 默认启用 `--require-quiet`（副本可显式加）：要求无活动写连接、无未 checkpoint 的 `-wal`，非空 `-shm` 也视为未停写；快照/备份/事务前都会比较主库与 WAL 内容哈希，发现变化立即中止。提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，成功后才计算最终 `sha256_after`；checkpoint 失败或仍有活动读者时保留 0600 临时报告并明确报错，修复后执行 `--recover`。`--recover` 同样先 checkpoint 再计算哈希，不把不完整的主文件哈希当作最终值。
+- **标记与重复执行**：首次 `--apply` 在同一事务内写入 `settings.slug_rerandom_marker`，事务内会再次读取并断言 marker 与停写基线。之后再次 `--apply` 会以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝且不改数据；确需再次全量重随机必须显式加 `--force-rerandom`，仍会校验冻结计划。
+- **报告**：文件名 `slug-rerandom-<timestamp>.json|.md`，权限 0600，所在数据目录在写入前会 chmod 0700（失败则显著告警）；JSON 逐条列出 `table/id/old_slug/new_slug/old_path/new_path/client_action`，不含名称、Token、密钥或配置原文。Markdown 单元格会转义 `|`、换行与反引号。`--recover` 只接受该 schema，校验 marker run_id、条目数、路径推导与当前库 new_slug，且不会重新迁移。
 - **Token 不变**：迁移不轮换、不创建、不补齐任何 Token / 访问密钥；唯一例外是聚合 Token 的 `tool_scope` 成员前缀随 MCP 成员 slug 同步重写（属于派生数据修正，不是轮换 Token），受限 Token 迁移后仍能调用同一批逻辑工具。
+- **家庭状态页三态**：已有 slug 行 → 更新为新 slug；`family_status_page_enabled=1` 但缺少 slug 行 → 生成 `status-<8位小写 base36>` 并插入 settings 行；未启用且无 slug 行 → 不生成条目。首次 apply 若同时插入家庭 slug 行与 marker，settings 行数为 +2；其余表行数不变。
 - **派生缓存**：TVBox 聚合缓存与遗留聚合内容缓存与 slug 更新在同一事务内失效，避免 TTL 内继续返回内嵌旧地址的内容。
-- **旧入口**：`scripts/migrate-slugs.js` 保留为历史入口但已被 R3 取代；检测到 R3 标记后拒绝 `--apply`（同样返回 `SLUG_RERANDOM_ALREADY_APPLIED`），只允许只读的 `--dry-run` / `--report` 用于诊断。
-- **生产执行**：本任务不执行生产迁移。P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`，并由用户逐条审阅旧→新清单后明确确认；回滚按上面的恢复流程整体还原备份。
-- **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/cc/`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀。
+- **旧入口**：`scripts/migrate-slugs.js` 保留为历史入口但已被 R3 取代；检测到 R3 标记后拒绝 `--apply` / `--recover`（返回 `SLUG_RERANDOM_ALREADY_APPLIED`），只允许只读的 `--dry-run` / `--report` 用于诊断。
+- **生产执行**：本任务不执行生产迁移。P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`、停止服务并执行 `PRAGMA wal_checkpoint(TRUNCATE)`，先 `--report` 生成旧→新清单，由用户逐条审阅旧→新清单后明确确认，并以 `--plan` 冻结执行；不要删除 `data/slug-rerandom-*.tmp-*`，`--recover` 只补报告、不是回滚。回滚按上面的恢复流程整体还原备份。
+- **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/cc/` 与 `/cc/<slug>/v1/*`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀；Token 端点为 `Token 与端点绑定不匹配` 时返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
 
 正常使用不受影响：改名不影响链接、聚合成员调整不影响链接、复制 / 编辑不改变 slug；以上规则仅在执行一次性全量迁移时例外。
 

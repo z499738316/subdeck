@@ -3,6 +3,7 @@
  *
  * stdout/JSON 只允许计数、哈希、路径；不得出现真实 slug/name/token。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { defaultDataDir } from './migration-util.js';
 
@@ -71,23 +72,93 @@ export function parseMigrationArgs(argv, { allowReport = false, command = 'migra
   return options;
 }
 
+/** 显式 --db 默认也是生产目标；只有显式 --db-kind copy 才标注为副本。 */
 export function databaseKind(options) {
-  if (options.dbKind) return options.dbKind;
-  return options.db ? 'copy' : 'prod';
+  return options.dbKind || 'prod';
+}
+
+const REALTEST_ROOT = '/var/lib/subdeck-realtest';
+
+function fileIdentity(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    return { dev: stat.dev, ino: stat.ino, real: fs.realpathSync(filePath) };
+  } catch {
+    return null;
+  }
+}
+
+function realtestMasters() {
+  const paths = [];
+  const roots = new Set([REALTEST_ROOT]);
+  if (process.env.SUBDECK_REALTEST_DIR) roots.add(path.resolve(process.env.SUBDECK_REALTEST_DIR));
+  for (const root of roots) {
+    try {
+      const stat = fs.statSync(root);
+      if (!stat.isDirectory()) continue;
+      if (fs.existsSync(path.join(root, 'subdeck.db'))) paths.push(path.join(root, 'subdeck.db'));
+      for (const name of fs.readdirSync(root)) {
+        const candidate = path.join(root, name, 'subdeck.db');
+        if (fs.existsSync(candidate)) paths.push(candidate);
+      }
+    } catch {
+      /* 目录不存在或无权限时跳过 */
+    }
+  }
+  return paths;
+}
+
+function protectedTargets() {
+  return [
+    {
+      kind: 'default',
+      realtest: false,
+      path: path.resolve(path.join(defaultDataDir(), 'subdeck.db')),
+    },
+    ...realtestMasters().map((masterPath) => ({
+      kind: 'realtest',
+      realtest: true,
+      path: masterPath,
+    })),
+  ];
+}
+
+export function findProtectedTarget(dbPath) {
+  const target = fileIdentity(dbPath);
+  if (!target) return null;
+  for (const candidate of protectedTargets()) {
+    const ref = fileIdentity(candidate.path);
+    if (!ref) continue;
+    if (ref.real === target.real || (ref.dev === target.dev && ref.ino === target.ino)) {
+      return { ...candidate, real: target.real };
+    }
+  }
+  return null;
+}
+
+export function productionTargetInfo(options, dbPath) {
+  const protectedMatch = findProtectedTarget(dbPath);
+  const production =
+    databaseKind(options) === 'prod' ||
+    !options.db ||
+    Boolean(protectedMatch && !protectedMatch.realtest);
+  return { production, protectedMatch, kind: databaseKind(options) };
 }
 
 /**
- * 生产 apply 的双重确认门禁。
+ * 生产 apply/recover 的双重确认门禁。
  *
- * --db-kind 只是报告标签，不能单独作为授权：未显式 --db（默认 DATA_DIR）、
- * 显式 --db-kind prod、或目标就是默认 DATA_DIR/subdeck.db 都视为生产目标，
- * 必须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。
+ * 未显式 --db、显式 --db-kind prod、显式 --db 默认按生产处理；realpath 或
+ * dev/ino 命中默认生产库（硬链接/别名）也视为生产。真库母本一律拒绝写入。
  */
 export function assertProductionApplyConfirmed(options, dbPath) {
-  const defaultDbPath = path.resolve(path.join(defaultDataDir(), 'subdeck.db'));
-  const production =
-    databaseKind(options) === 'prod' || !options.db || path.resolve(dbPath) === defaultDbPath;
-  if (!production) return false;
+  const info = productionTargetInfo(options, dbPath);
+  if (info.protectedMatch?.realtest) {
+    const error = new Error('--apply/--recover 拒绝写入真库母本（realpath/dev/ino 命中）');
+    error.code = 'REALTEST_TARGET_FORBIDDEN';
+    throw error;
+  }
+  if (!info.production) return false;
   if (
     options.confirmProduction !== true ||
     process.env.SUBDECK_MIGRATION_CONFIRM_PRODUCTION !== '1'
@@ -107,9 +178,9 @@ export function usage(command) {
     '',
     '默认 --dry-run：只读，不写 DB、不写文件。',
     '--apply 会先备份，再在单事务内写入；失败自动回滚。',
-    '--db 指向副本时，备份/报告/Token 清单默认写在该副本所在目录。',
-    '--db-kind copy|prod 仅用于报告标注，不是生产授权。',
-    '生产目标（默认 DATA_DIR 或 --db-kind prod）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
+    '--db 指向副本时必须显式加 --db-kind copy；--db 默认按生产目标处理。',
+    '生产目标（默认 DATA_DIR、--db-kind prod、显式 --db）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
+    'realpath/dev/ino 命中默认生产库按生产处理；命中 /var/lib/subdeck-realtest 母本一律拒绝。',
     '--recover 用于提交后清单落盘失败：校验临时清单与库一致后原子改名，不写 DB。',
   ]
     .filter(Boolean)

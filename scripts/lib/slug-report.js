@@ -103,6 +103,7 @@ export function enrichEntries(entries) {
     new_slug: entry.new_slug,
     action: entry.action,
     reason: entry.reason,
+    ...(entry.insert ? { insert: true } : {}),
     old_path: pathFor(entry, entry.old_slug),
     new_path: pathFor(entry, entry.new_slug),
     client_action: entry.action === 'keep' ? CLIENT_ACTIONS.none : actionFor(entry),

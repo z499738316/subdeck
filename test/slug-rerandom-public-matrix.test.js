@@ -405,9 +405,18 @@ async function migrateAndRestart() {
   const dbPath = path.join(dataDir, 'subdeck.db');
   checkpointForMigration(dbPath);
   rewriteLegacySlugs(dbPath);
-  const reportRun = runMigration(['--report', '--db', dbPath]);
+  const reportRun = runMigration(['--report', '--db', dbPath, '--db-kind', 'copy']);
   assert.equal(reportRun.status, 0, reportRun.stderr);
-  const applyRun = runMigration(['--apply', '--db', dbPath]);
+  const planFile = privateFileFromOutput(reportRun.stdout, 'report');
+  const applyRun = runMigration([
+    '--apply',
+    '--db',
+    dbPath,
+    '--db-kind',
+    'copy',
+    '--plan',
+    planFile,
+  ]);
   assert.equal(applyRun.status, 0, applyRun.stderr);
   const reportFile = privateFileFromOutput(applyRun.stdout, 'report');
   appliedReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
@@ -532,6 +541,29 @@ async function assertAiAndUnknownSlugs() {
   expectStatus404(await publicGet(ai.oldPath), 'AI 旧链接');
   const aiNew = await publicGet(ai.newPath);
   assert.ok([401, 403].includes(aiNew.status), `AI 新链接鉴权状态=${aiNew.status}`);
+
+  const oldBase = ai.oldPath;
+  const newBase = ai.newPath;
+  const subpaths = ['/v1/models', '/v1/messages', '/v1/chat/completions'];
+  for (const subpath of subpaths) {
+    expectStatus404(await publicGet(`${oldBase}${subpath}`), `AI 旧前缀 ${subpath}`);
+    const unauthorized = await publicGet(`${newBase}${subpath}`);
+    assert.equal(unauthorized.status, 401, `AI 新前缀 ${subpath} 缺失 Token`);
+  }
+  const models = await publicGet(`${newBase}/v1/models?token=${encodeURIComponent(PUBLIC_TOKEN)}`);
+  assert.equal(models.status, 200, models.text);
+  assert.equal(Array.isArray(models.body.data), true, 'AI /v1/models 响应结构');
+  assert.ok(models.body.data.length > 0, 'AI /v1/models 为空');
+  const modelId = models.body.data[0].id;
+  const one = await publicGet(
+    `${newBase}/v1/models/${encodeURIComponent(modelId)}?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+  );
+  assert.equal(one.status, 200, one.text);
+  assert.equal(one.body.id, modelId);
+  expectStatus404(
+    await publicGet(`${oldBase}/v1/models/${encodeURIComponent(modelId)}?token=x`),
+    'AI 旧前缀单模型',
+  );
   expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合');
   expectNotFound(await publicGet(`/rules/proxy/unknown-slug.list`), '未知资源');
 }
@@ -686,6 +718,25 @@ test('MCP：旧端点/旧工具名失效，受限 Token toolScope 前缀重写�
   expectStatus404(await rpc(ping, { pathName: '/mcp/s/unknown-mcp' }), 'MCP 未知端点');
   assert.equal((await rpc(ping, { token: mcpToken, pathName: oldAggPath })).status, 404);
   assert.equal((await rpc(ping, { token: mcpToken, pathName: newAggPath })).status, 200);
+  const mismatch = await rpc(ping, { token: mcpToken, pathName: newServerPath });
+  assert.equal(mismatch.status, 403, mismatch.text);
+  assert.equal(mismatch.body.error.data.error_code, 'token_endpoint_mismatch');
+
+  const aggregationOff = await second.request(`/api/mcp/aggregations/${mcpAggregation.id}`, {
+    method: 'PUT',
+    body: { enabled: false },
+  });
+  assert.equal(aggregationOff.status, 200, aggregationOff.text);
+  const disabled = await rpc(ping, { token: mcpToken, pathName: newAggPath });
+  assert.equal(disabled.status, 403, disabled.text);
+  assert.equal(disabled.body.error.data.error_code, 'endpoint_disabled');
+  const aggregationOn = await second.request(`/api/mcp/aggregations/${mcpAggregation.id}`, {
+    method: 'PUT',
+    body: { enabled: true },
+  });
+  assert.equal(aggregationOn.status, 200, aggregationOn.text);
+  assert.equal((await rpc(ping, { token: mcpToken, pathName: newAggPath })).status, 200);
+
   const names = await assertMcpRefreshAndFullList(newServerPath, newAggPath);
   await assertMcpRestrictedScope(newAggPath);
   assertMcpReport(names);

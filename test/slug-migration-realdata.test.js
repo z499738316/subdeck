@@ -242,7 +242,7 @@ function outputFieldValues(result) {
 }
 
 function dryRunPhase(copy, env, masterSha) {
-  const dry = run(SLUG_SCRIPT, ['--db', copy.dbPath, '--json'], env);
+  const dry = run(SLUG_SCRIPT, ['--db', copy.dbPath, '--db-kind', 'copy', '--json'], env);
   assert.equal(dry.status, 0, dry.stderr);
   const dryOutput = JSON.parse(dry.stdout);
   assert.equal(dryOutput.summary.objects, 29);
@@ -262,7 +262,7 @@ function dryRunPhase(copy, env, masterSha) {
   assert.deepEqual(listFiles(copy.dir, /^slug-migration-.*\.json$/), []);
   assert.deepEqual(listFiles(copy.dir, /^access-tokens-.*\.json$/), []);
 
-  const reportRun = run(SLUG_SCRIPT, ['--report', '--db', copy.dbPath], env);
+  const reportRun = run(SLUG_SCRIPT, ['--report', '--db', copy.dbPath, '--db-kind', 'copy'], env);
   assert.equal(reportRun.status, 0, reportRun.stderr);
   const reportFiles = listFiles(copy.dir, /^slug-migration-.*\.json$/);
   assert.equal(reportFiles.length, 1);
@@ -291,7 +291,7 @@ function assertTokenInventoryClean(copy) {
 }
 
 function applyPhase(copy, env, initial, reportFiles) {
-  const apply = run(SLUG_SCRIPT, ['--apply', '--db', copy.dbPath], env);
+  const apply = run(SLUG_SCRIPT, ['--apply', '--db', copy.dbPath, '--db-kind', 'copy'], env);
   assert.equal(apply.status, 0, apply.stderr);
   assert.equal(netAttempts(copy.dir), 0);
   assert.equal(backupDirs(copy.dir).length, 1);
@@ -325,14 +325,14 @@ function applyPhase(copy, env, initial, reportFiles) {
 }
 
 function idempotencyPhase(copy, env, shaAfterApply) {
-  const secondDry = run(SLUG_SCRIPT, ['--db', copy.dbPath, '--json'], env);
+  const secondDry = run(SLUG_SCRIPT, ['--db', copy.dbPath, '--db-kind', 'copy', '--json'], env);
   assert.equal(secondDry.status, 0, secondDry.stderr);
   const secondSummary = JSON.parse(secondDry.stdout).summary;
   assert.equal(secondSummary.objects, 29);
   assert.equal(secondSummary.update, 0);
   assert.equal(secondSummary.keep, 29);
   assert.equal(secondSummary.token_created, 0);
-  const secondApply = run(SLUG_SCRIPT, ['--apply', '--db', copy.dbPath], env);
+  const secondApply = run(SLUG_SCRIPT, ['--apply', '--db', copy.dbPath, '--db-kind', 'copy'], env);
   assert.equal(secondApply.status, 0, secondApply.stderr);
   assert.ok(secondApply.stdout.includes('noop'));
   assert.equal(fileSha256(copy.dbPath), shaAfterApply);
@@ -347,11 +347,14 @@ function failurePhase(tempRoot, backupDir, env, copies) {
   const failDb = path.join(failCopy, 'subdeck.db');
   fs.copyFileSync(path.join(backupDir, 'subdeck.db'), failDb, fs.constants.COPYFILE_EXCL);
   fs.chmodSync(failDb, 0o600);
+  const failSecret = path.join(failCopy, 'secret.key');
+  fs.copyFileSync(path.join(backupDir, 'secret.key'), failSecret, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(failSecret, 0o600);
   copies.push({ dir: failCopy, dbPath: failDb });
   const failBefore = snapshots(failDb);
   const failRun = run(
     SLUG_SCRIPT,
-    ['--apply', '--inject-failure=after-first-slug-update', '--db', failDb],
+    ['--apply', '--inject-failure=after-first-slug-update', '--db', failDb, '--db-kind', 'copy'],
     { ...env, SUBDECK_MIGRATION_TEST: '1' },
   );
   assert.equal(failRun.status, 1);

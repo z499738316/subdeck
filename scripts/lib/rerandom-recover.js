@@ -1,5 +1,7 @@
 import fs from 'node:fs';
-import { openReadOnly, sha256File } from './migration-util.js';
+import { checkpointWal, openReadOnly, sha256File } from './migration-util.js';
+import { isReservedSlug, isValidSlug } from '../../src/shared/slug.js';
+import { enrichEntries } from './slug-report.js';
 import { readRerandomMarker } from './rerandom-marker.js';
 import {
   finalizeRerandomMarkdownFile,
@@ -19,6 +21,37 @@ const SLUG_TABLES = new Set([
   'mcp_aggregations',
   'mcp_aggregation_servers',
 ]);
+
+function nullable(value) {
+  return value === null || value === undefined ? null : String(value);
+}
+
+function verifyEntryShape(entry) {
+  const newSlug = String(entry.new_slug ?? '');
+  const oldSlug = String(entry.old_slug ?? '');
+  if (!entry.insert && entry.table !== 'settings' && !oldSlug) {
+    throw new Error(`临时 R3 报告缺少 old_slug（${entry.table}），拒绝恢复`);
+  }
+  if (!isValidSlug(newSlug, 56) || isReservedSlug(newSlug) || newSlug === oldSlug) {
+    throw new Error(`临时 R3 报告含非法/保留/未变化的 new_slug（${entry.table}），拒绝恢复`);
+  }
+  const enriched = enrichEntries([entry])[0];
+  if (
+    nullable(entry.old_path) !== nullable(enriched.old_path) ||
+    nullable(entry.new_path) !== nullable(enriched.new_path) ||
+    String(entry.client_action ?? '') !== String(enriched.client_action ?? '')
+  ) {
+    throw new Error(`临时 R3 报告路径与规则不一致（${entry.table}），拒绝恢复`);
+  }
+}
+
+function entryKey(entry) {
+  if (entry.table === 'settings') return `settings:${entry.key}`;
+  if (entry.table === 'mcp_aggregation_servers') {
+    return `${entry.table}:${entry.aggregation_id}:${entry.id}`;
+  }
+  return `${entry.table}:${entry.id}`;
+}
 
 function currentSlugFor(db, entry) {
   if (entry.table === 'settings') {
@@ -49,9 +82,23 @@ function verifyReport(db, report) {
   if (report.marker?.objects !== report.entries.length) {
     throw new Error('临时 R3 报告 marker 对象计数不一致，拒绝恢复');
   }
+  const seen = new Set();
+  const oldSlugs = new Set();
+  const newSlugs = new Set();
   for (const entry of report.entries) {
+    const key = entryKey(entry);
+    if (seen.has(key)) throw new Error('临时 R3 报告含重复条目，拒绝恢复');
+    seen.add(key);
+    verifyEntryShape(entry);
+    if (entry.old_slug) oldSlugs.add(String(entry.old_slug));
+    if (entry.new_slug) newSlugs.add(String(entry.new_slug));
     if (currentSlugFor(db, entry) !== entry.new_slug) {
       throw new Error(`临时 R3 报告与当前数据库不一致（${entry.table} id=${entry.id}），拒绝恢复`);
+    }
+  }
+  for (const slug of newSlugs) {
+    if (oldSlugs.has(slug)) {
+      throw new Error('临时 R3 报告的新值与旧值集合相交，拒绝恢复');
     }
   }
   return marker;
@@ -79,9 +126,10 @@ export function recoverPendingRerandomReport({ dbPath, workspaceRoot }) {
   if (!pending.json.length && pending.markdown.length > 1) {
     throw new Error('存在多个待恢复的 R3 报告 Markdown，请先人工确认后再恢复');
   }
+  checkpointWal(dbPath, { label: '--recover' });
+  const shaAfter = sha256File(dbPath);
   const db = openReadOnly(dbPath);
   try {
-    const shaAfter = sha256File(dbPath);
     if (pending.json.length === 1) {
       const files = pickFiles(pending, pending.json[0]);
       const report = JSON.parse(fs.readFileSync(files.tempJson, 'utf8'));
