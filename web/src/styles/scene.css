@@ -44,10 +44,8 @@
   }
 
   .sd-scene-pill {
-    position: absolute;
-    right: 20px;
-    bottom: 14px;
-    z-index: 2;
+    position: static;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -117,18 +115,12 @@
 .sd-console-band {
   position: relative;
   z-index: 1;
-  margin-top: -16px;
+  margin-top: calc(-1 * var(--sd-band-overlap));
   border: 1px solid var(--sd-border-soft);
   border-radius: var(--radius-md);
   background: var(--sd-band-strong);
   box-shadow: var(--shadow-panel);
   padding: 12px;
-}
-
-@media (width >= 720px) {
-  .sd-console-band {
-    margin-top: -24px;
-  }
 }
 
 /* 纸感卡：顶部 96px 高光 + 指针聚光 + hover 抬升 1px（不动 transform，避免和入场动画冲突）。 */
@@ -224,7 +216,7 @@
 .sd-scene-full .sd-scene-desc {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   overflow: hidden;
 }
 
@@ -259,8 +251,73 @@
   .sd-scene .eyebrow {
     display: none;
   }
+}
 
-  .sd-scene-full .sd-scene-desc {
-    -webkit-line-clamp: 1;
-  }
+/*
+ * 叠压留白（02-ui §1.2）：full 场景头底部预留 overlap + 8，操作按钮底边
+ * 始终高出控制台带上沿 8px。`.sd-scene.sd-scene-full` 特异性高于下面
+ * <720 的 `.sd-scene .sd-scene-inner`（8px），不依赖书写顺序。
+ */
+.sd-scene.sd-scene-full .sd-scene-inner {
+  padding-bottom: calc(var(--sd-band-overlap) + var(--space-2));
+}
+
+/* ---------- 2.4.0 统一卡片外框（资源/聚合/MCP 共用；内容按类型差异化） ---------- */
+
+.sd-card {
+  height: var(--sd-card-h);
+  min-width: 0;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--sd-card-pad);
+}
+
+.sd-card > * {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.sd-card-desc {
+  height: var(--sd-card-desc-h);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.sd-card-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sd-card-actions {
+  margin-top: auto;
+  flex: 0 0 var(--sd-card-actions-h);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-top: 1px solid var(--color-border-soft);
+  padding-top: var(--space-2);
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.sd-card-actions-left,
+.sd-card-actions-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.sd-card-actions-right {
+  margin-left: auto;
+  flex-shrink: 0;
 }

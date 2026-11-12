@@ -21,8 +21,8 @@ export default function McpAggregationDetailPage() {
   const missing = detailQuery.isError && (detailQuery.error as { status?: number })?.status === 404;
   React.useEffect(() => {
     if (!valid || missing) {
-      toast.error('聚合不存在', '已返回 MCP 聚合列表');
-      navigate('/aggregates/mcp', { replace: true });
+      toast.error('聚合不存在', '已返回聚合列表');
+      navigate('/aggregates?kind=mcp', { replace: true });
     }
   }, [valid, missing, navigate]);
   if (!valid || missing) return null;

@@ -1,66 +1,39 @@
 import { useQueryClient } from '@tanstack/react-query';
 import type { JsonObject } from '@/lib/api-types';
 import { queryKeys } from '@/lib/query-keys';
+import { errorMessage } from '@/lib/errors';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateGrid } from './aggregate-grid';
 import { AggregateDialogs } from './aggregate-dialogs';
+import { McpAggregationEditorDialog } from '@/pages/mcp/aggregations/aggregation-editor-dialog';
+import { DeleteAggregationConfirm } from '@/pages/mcp/aggregations/aggregation-dialogs';
 import {
   useAggregateMutations,
   useAggregateTargets,
   useAggregatesData,
+  useMcpAggregationMutations,
 } from './use-aggregates-page';
 
-export default function AggregatesPage() {
+type AggregatesData = ReturnType<typeof useAggregatesData>;
+type AggregatesTargets = ReturnType<typeof useAggregateTargets>;
+type AggregatesMutations = ReturnType<typeof useAggregateMutations>;
+type McpMutations = ReturnType<typeof useMcpAggregationMutations>;
+
+/** 普通聚合编辑器、类型弹窗、MCP 编辑器与 MCP 删除确认。 */
+function AggregatesPageDialogs({
+  data,
+  targets,
+  mutations,
+  mcpMutations,
+}: {
+  data: AggregatesData;
+  targets: AggregatesTargets;
+  mutations: AggregatesMutations;
+  mcpMutations: McpMutations;
+}) {
   const queryClient = useQueryClient();
-  const data = useAggregatesData();
-  const targets = useAggregateTargets();
-  const mutations = useAggregateMutations(
-    () => queryClient.invalidateQueries({ queryKey: queryKeys.aggregates }),
-    targets.deleteTarget,
-    targets.setDeleteTarget,
-  );
   return (
-    <div data-testid="page-aggregates" className="flex flex-col gap-3">
-      <div className="flex flex-col">
-        <AggregateToolbar
-          kind={data.kind}
-          counts={data.counts}
-          totals={data.totals}
-          search={data.search}
-          refreshing={data.aggregates.isFetching}
-          onKindChange={data.setKind}
-          onSearchChange={data.setSearch}
-          onRefresh={data.refreshAll}
-          onCreate={() => targets.openEditor(null)}
-        />
-        <AggregateGrid
-          aggregates={data.filtered}
-          kind={data.kind}
-          search={data.search}
-          loading={data.aggregates.isPending}
-          error={data.aggregates.error}
-          togglingId={mutations.togglingId}
-          onRetry={() => void data.aggregates.refetch()}
-          onEdit={targets.openEditor}
-          onWizard={targets.setWizardTarget}
-          onFormats={targets.setFormatsTarget}
-          onTvboxCheck={targets.setChecksTarget}
-          onAiInfo={targets.setAiTarget}
-          onDelete={targets.setDeleteTarget}
-          onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
-          onCreate={() => targets.openEditor(null)}
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
-        <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
-        <button
-          type="button"
-          className="text-label text-accent underline-offset-4 hover:underline"
-          onClick={() => targets.setSubscriptionsOpen(true)}
-        >
-          管理订阅、密钥与体检
-        </button>
-      </div>
+    <>
       <AggregateDialogs
         editorOpen={targets.editorOpen}
         onEditorOpenChange={targets.setEditorOpen}
@@ -70,6 +43,7 @@ export default function AggregatesPage() {
         subscriptions={(data.subscriptions.data?.items || []) as JsonObject[]}
         overview={data.overview.data}
         onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates })}
+        onSwitchToMcp={() => targets.openMcpEditor(null)}
         wizardTarget={targets.wizardTarget}
         onWizardClose={() => targets.setWizardTarget(null)}
         formatsTarget={targets.formatsTarget}
@@ -85,6 +59,109 @@ export default function AggregatesPage() {
         onDeleteClose={() => targets.setDeleteTarget(null)}
         deleting={mutations.deleting}
         onDeleteConfirm={() => void mutations.remove()}
+      />
+      <McpAggregationEditorDialog
+        open={targets.mcpEditorOpen}
+        onOpenChange={(next) => {
+          targets.setMcpEditorOpen(next);
+          if (!next) targets.setMcpEditing(null);
+        }}
+        aggregation={targets.mcpEditing}
+        onSaved={(_aggregation, created) => {
+          if (created) data.setKind('mcp');
+        }}
+      />
+      <DeleteAggregationConfirm
+        target={targets.mcpDeleteTarget}
+        pending={mcpMutations.deleteMutation.isPending}
+        error={
+          mcpMutations.deleteMutation.error ? errorMessage(mcpMutations.deleteMutation.error) : null
+        }
+        onClose={() => targets.setMcpDeleteTarget(null)}
+        onConfirm={() => {
+          const target = targets.mcpDeleteTarget;
+          if (target) mcpMutations.deleteMutation.mutate(target);
+        }}
+      />
+    </>
+  );
+}
+
+export default function AggregatesPage() {
+  const queryClient = useQueryClient();
+  const data = useAggregatesData();
+  const targets = useAggregateTargets();
+  const mutations = useAggregateMutations(
+    () => queryClient.invalidateQueries({ queryKey: queryKeys.aggregates }),
+    targets.deleteTarget,
+    targets.setDeleteTarget,
+  );
+  const mcpMutations = useMcpAggregationMutations(() => targets.setMcpDeleteTarget(null));
+  return (
+    <div data-testid="page-aggregates" className="flex flex-col gap-3">
+      <div className="flex flex-col">
+        <AggregateToolbar
+          kind={data.kind}
+          counts={data.counts}
+          stats={data.totals}
+          normalState={data.normalState}
+          mcpState={data.mcpState}
+          resultCount={data.resultCount}
+          search={data.search}
+          refreshing={data.aggregates.isFetching || data.mcpAggregations.isFetching}
+          onKindChange={data.setKind}
+          onSearchChange={data.setSearch}
+          onRefresh={data.refreshAll}
+          onCreate={() => targets.openEditor(null)}
+        />
+        <AggregateGrid
+          aggregates={data.filtered}
+          mcpAggregations={data.filteredMcp}
+          kind={data.kind}
+          search={data.search}
+          loading={data.aggregates.isPending}
+          error={data.aggregates.error}
+          mcpLoading={data.mcpAggregations.isPending}
+          mcpError={data.mcpAggregations.error}
+          mcpWarning={data.mcpWarning}
+          togglingId={mutations.togglingId}
+          mcpTogglingId={mcpMutations.togglingId}
+          checkingId={mcpMutations.checkingId}
+          onRetry={() => void data.aggregates.refetch()}
+          onRetryMcp={() => void data.mcpAggregations.refetch()}
+          onClearFilters={data.clearFilters}
+          onEdit={targets.openEditor}
+          onWizard={targets.setWizardTarget}
+          onFormats={targets.setFormatsTarget}
+          onTvboxCheck={targets.setChecksTarget}
+          onAiInfo={targets.setAiTarget}
+          onDelete={targets.setDeleteTarget}
+          onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
+          onMcpEdit={(aggregation) => targets.openMcpEditor(aggregation)}
+          onMcpDelete={targets.setMcpDeleteTarget}
+          onMcpCheck={(aggregation) => mcpMutations.checkMutation.mutate(aggregation)}
+          onMcpToggle={(aggregation, enabled) =>
+            mcpMutations.toggleMutation.mutate({ id: aggregation.id, enabled })
+          }
+          onCreate={() => targets.openEditor(null)}
+          onCreateMcp={() => targets.openEditor(null)}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
+        <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
+        <button
+          type="button"
+          className="text-label text-accent underline-offset-4 hover:underline"
+          onClick={() => targets.setSubscriptionsOpen(true)}
+        >
+          管理订阅、密钥与体检
+        </button>
+      </div>
+      <AggregatesPageDialogs
+        data={data}
+        targets={targets}
+        mutations={mutations}
+        mcpMutations={mcpMutations}
       />
     </div>
   );

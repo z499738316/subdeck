@@ -100,7 +100,6 @@ export const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: st
   { match: (p) => p === '/subscriptions', label: '订阅集合' },
   { match: (p) => p === '/generic', label: '其他资源' },
   { match: (p) => p === '/mcp', label: 'MCP 服务' },
-  { match: (p) => p === '/aggregates/mcp', label: 'MCP 聚合' },
   { match: (p) => p.startsWith('/aggregates/mcp/'), label: 'MCP 聚合详情' },
   { match: (p) => p === '/aggregates', label: '聚合' },
   { match: (p) => p === '/ai', label: 'AI 助手' },

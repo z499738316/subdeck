@@ -146,12 +146,15 @@ export function McpAggregationEditorDialog({
   open,
   onOpenChange,
   aggregation,
+  onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   aggregation: McpAggregation | null;
+  /** 创建成功后切到 kind=mcp（2.4.0 AC-M6）。 */
+  onSaved?: (aggregation: McpAggregation | null, created: boolean) => void;
 }) {
-  const editor = useAggregationEditor(open, aggregation, onOpenChange);
+  const editor = useAggregationEditor(open, aggregation, onOpenChange, onSaved);
   return (
     <Dialog
       open={open}

@@ -202,14 +202,6 @@ const routeCases: RouteCase[] = [
     navKey: '聚合',
   },
   {
-    name: 'MCP 聚合列表',
-    hash: '#/aggregates/mcp',
-    expectedHash: '#/aggregates/mcp',
-    pageTestId: 'page-mcp-aggregations',
-    titleLabel: 'MCP 聚合',
-    navKey: '聚合',
-  },
-  {
     name: 'MCP 聚合详情',
     hash: `#/aggregates/mcp/${mcpAggregationId}`,
     expectedHash: `#/aggregates/mcp/${mcpAggregationId}`,
@@ -344,7 +336,9 @@ test.describe('路由矩阵', () => {
       await assertRouteReloadAndHistory(page, route);
     });
   }
+});
 
+test.describe('路由矩阵 · 回落与 canonical', () => {
   test('未知 hash replace 回 #/ 且不新增历史', async ({ page }) => {
     await loginApi(page.request);
     await gotoHash(page, '#/settings');
@@ -357,6 +351,15 @@ test.describe('路由矩阵', () => {
     expect(await page.evaluate(() => location.hash)).toBe('#/');
     const historyAfter = await page.evaluate(() => history.length);
     expect(historyAfter).toBeLessThanOrEqual(historyBefore + 1);
+  });
+
+  test('已移除的 MCP 聚合列表深链回落到资源首页', async ({ page }) => {
+    await loginApi(page.request);
+    await gotoHash(page, '#/aggregates/mcp');
+    // 2.4.0 起 MCP 聚合并入 #/aggregates?kind=mcp，旧列表路由按未知路由处理。
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    expect(await page.evaluate(() => location.hash)).toBe('#/');
+    await expect(page).toHaveTitle(/资源 · 订阅控制台/);
   });
 
   test('聚合非法 kind 静默 canonical 回默认列表', async ({ page }) => {

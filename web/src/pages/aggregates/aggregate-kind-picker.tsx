@@ -50,7 +50,7 @@ export function AggregateKindPicker({
       >
         <span className="text-label font-semibold">MCP 聚合</span>
         <span className="hidden text-meta text-dim lg:block">
-          在独立的 MCP 聚合编辑器中管理成员与 Token。
+          成员、工具与 Token 在 MCP 编辑器中配置。
         </span>
       </button>
     </div>

@@ -154,6 +154,8 @@ export interface ProtectedCopyButtonProps extends Omit<ButtonProps, 'onClick' | 
   publicLabel?: string;
   objectLabel?: string;
   iconOnly?: boolean;
+  /** 固定高度卡片用：不插入原因行，改为 `title` + `sr-only`（2.4.0）。 */
+  hideReason?: boolean;
 }
 
 export function ProtectedCopyButton({
@@ -162,18 +164,23 @@ export function ProtectedCopyButton({
   publicLabel,
   objectLabel,
   iconOnly,
+  hideReason,
   className,
   ...props
 }: ProtectedCopyButtonProps) {
   const label = copy.protectedMode ? protectedLabel : (publicLabel ?? protectedLabel);
+  // 固定高度卡片（hideReason）不用行内重试按钮，读取失败时按钮保留可点：点击即重试。
+  const retryable = Boolean(hideReason) && Boolean(copy.error) && !copy.loading;
   return (
-    <span className="inline-flex min-w-0 flex-col items-start gap-1">
+    <span
+      className={cn('inline-flex min-w-0 flex-col items-start gap-1', hideReason && 'contents')}
+    >
       <Button
         {...props}
         type="button"
         className={cn(className)}
-        onClick={copy.requestCopy}
-        disabled={copy.disabled || props.disabled}
+        onClick={retryable ? copy.retry : copy.requestCopy}
+        disabled={(copy.disabled && !retryable) || props.disabled}
         aria-label={iconOnly || objectLabel ? `${label}${objectLabel ?? ''}` : undefined}
         aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
         title={copy.disabledReason || props.title}
@@ -181,7 +188,14 @@ export function ProtectedCopyButton({
         <Copy aria-hidden className="size-3.5" />
         {iconOnly ? null : label}
       </Button>
-      {copy.disabledReason ? (
+      {hideReason ? (
+        copy.disabledReason ? (
+          <span id={copy.reasonId} className="sr-only">
+            {copy.disabledReason}
+            {retryable ? '；点击可重试' : ''}
+          </span>
+        ) : null
+      ) : copy.disabledReason ? (
         <ProtectedCopyReason
           id={copy.reasonId}
           text={copy.disabledReason}

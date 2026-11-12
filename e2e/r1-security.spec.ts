@@ -110,10 +110,7 @@ async function expectAggregateKeyRequired(
   fixtures.secrets.push(token);
   await gotoHash(page, '#/aggregates?kind=rules');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
-  await page
-    .getByTestId(`card-rules-${aggregate.id}`)
-    .getByRole('button', { name: '编辑', exact: true })
-    .click();
+  await page.getByTestId(`action-edit-${aggregate.id}`).click();
   const dialog = page.getByTestId('dialog-aggregate');
   await expect(dialog).toBeVisible();
   const aggToggle = dialog.getByRole('switch', { name: '启用访问密钥' });
@@ -400,7 +397,7 @@ test('SEC-10 管理端地址与页面无 token 参数', async ({ page }) => {
   for (const route of [
     `#/r/${fixtures.ruleProxy.id}`,
     '#/aggregates',
-    '#/aggregates/mcp',
+    '#/aggregates?kind=mcp',
     '#/services/family',
     '#/settings?section=appearance',
   ]) {
@@ -463,7 +460,7 @@ function trackAggregateListRequests(page: Page): { urls: string[]; stop: () => v
 async function expectAggregateStoredState(page: Page, aggregate: { id: number }): Promise<void> {
   const card = aggregateCard(page, aggregate);
   await expect(card).toContainText('受保护');
-  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  await card.getByTestId(`action-edit-${aggregate.id}`).click();
   const dialog = aggregateEditor(page);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
@@ -487,7 +484,7 @@ async function expectExistingAggregateTokenVisible(
   await expect(card).toContainText('受保护');
   await expectNoLeak(page, '聚合列表');
 
-  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  await card.getByTestId(`action-edit-${aggregate.id}`).click();
   const dialog = aggregateEditor(page);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
@@ -545,7 +542,7 @@ async function expectClearTokenRestoresPublic(
   const card = aggregateCard(page, aggregate);
   const dialog = aggregateEditor(page);
   // 清除密钥：公开链接恢复无密钥访问，卡片不再显示受保护（vault 旧值已删除）。
-  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  await card.getByTestId(`action-edit-${aggregate.id}`).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
   await dialog.getByRole('button', { name: '清除', exact: true }).click();

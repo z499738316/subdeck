@@ -33,7 +33,7 @@ export function useAggregateMutations(id: number) {
     onSuccess: () => {
       toast.success('聚合已删除', '成员、Token 与工具开关已全部删除');
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
-      navigate('/aggregates/mcp', { replace: true });
+      navigate('/aggregates?kind=mcp', { replace: true });
     },
     onError: (error) => toast.error('删除失败', errorMessage(error)),
   });

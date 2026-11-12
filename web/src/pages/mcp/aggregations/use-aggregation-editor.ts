@@ -68,11 +68,13 @@ function useAggregationSave({
   onOpenChange,
   onFieldErrors,
   onActionError,
+  onSaved,
 }: {
   aggregation: McpAggregation | null;
   onOpenChange: (open: boolean) => void;
   onFieldErrors: (errors: Record<string, string>) => void;
   onActionError: (message: string | null) => void;
+  onSaved?: (aggregation: McpAggregation | null, created: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -90,6 +92,7 @@ function useAggregationSave({
       }
       onActionError(null);
       onOpenChange(false);
+      onSaved?.(data.aggregation ?? null, !aggregation);
     },
     onError: (error) => {
       const fields = mapFieldErrors(error);
@@ -107,6 +110,7 @@ export function useAggregationEditor(
   open: boolean,
   aggregation: McpAggregation | null,
   onOpenChange: (open: boolean) => void,
+  onSaved?: (aggregation: McpAggregation | null, created: boolean) => void,
 ) {
   const formState = useAggregationForm(open, aggregation);
   const [actionError, setActionError] = React.useState<string | null>(null);
@@ -117,6 +121,7 @@ export function useAggregationEditor(
     onOpenChange,
     onFieldErrors: (fields) => formState.setErrors((prev) => ({ ...prev, ...fields })),
     onActionError: setActionError,
+    onSaved,
   });
   const submit = (force = false) => {
     const result = buildAggregationPayload(formState.form, aggregation);

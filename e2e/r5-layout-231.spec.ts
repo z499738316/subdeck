@@ -217,6 +217,14 @@ function spread(values: number[]): number {
   return Math.max(...values) - Math.min(...values);
 }
 
+/** 2.4.0 卡片固定高度来自 `--sd-card-h`：≥720 240、<720 232。 */
+async function cardHeightToken(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const value = getComputedStyle(document.documentElement).getPropertyValue('--sd-card-h');
+    return Number.parseFloat(value);
+  });
+}
+
 function rowTops(rects: Rect[]): number[] {
   return [...new Set(rects.map((rect) => Math.round(rect.top)))].sort((a, b) => a - b);
 }
@@ -345,9 +353,10 @@ async function expectThreeCardGrid(page: Page): Promise<void> {
   expect(spread(rects.map((rect) => rect.width)), '三张等宽').toBeLessThanOrEqual(1);
   expect(spread(rects.map((rect) => rect.top)), '三张同排').toBeLessThanOrEqual(1);
   const footer = await footerRect(page);
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '≥720 卡片固定高度 240').toBeCloseTo(240, 1);
   for (const rect of rects) {
-    expect(rect.height, '卡片最小高度 ≥200').toBeGreaterThanOrEqual(199.5);
-    expect(rect.height, '卡片高度 ≤234').toBeLessThanOrEqual(234.5);
+    expect(rect.height, '卡片固定高度 = --sd-card-h').toBeCloseTo(fixedHeight, 1);
     expect(rect.bottom, '3 张完整卡距页脚 ≥8px').toBeLessThanOrEqual((footer?.top ?? 0) - 8);
   }
 
@@ -365,7 +374,7 @@ async function expectThreeCardGrid(page: Page): Promise<void> {
     }),
   );
   expect(new Set(anatomy.map((item) => JSON.stringify(item))).size, '统一标准卡').toBe(1);
-  await expect(page.locator('article p.line-clamp-2')).toHaveCount(3);
+  await expect(page.locator('article .sd-card-desc')).toHaveCount(3);
   await expect(page.locator('[data-testid^="card-actions-"]')).toHaveCount(3);
 
   // 超长名称单行截断并保留完整 title。
@@ -383,7 +392,8 @@ async function expectThreeCardGrid(page: Page): Promise<void> {
 }
 
 async function expectSixCardGrid(page: Page, footerTop: number): Promise<void> {
-  // 6 张：两整行 3+3，第二行距页脚 ≥8px，短页不产生页面滚动。
+  // 6 张固定 240：两整行 3+3；首行完整可见，第二行顶部露出 ≥8px（AC-H3 P1），
+  // 第二行底部可延伸到页脚下方，页面纵向滚动不算失败。
   await openList(page, { width: 1440, height: 900 }, 'light', GROUP_B);
   await expectCardCount(page, 6);
   const rects = await readCards(page);
@@ -393,17 +403,18 @@ async function expectSixCardGrid(page: Page, footerTop: number): Promise<void> {
   expect(rects.filter((rect) => Math.round(rect.top) === rows[1])).toHaveLength(3);
   expect(spread(rects.map((rect) => rect.width)), '六张等宽').toBeLessThanOrEqual(1);
   expect(spread(rects.map((rect) => rect.height)), '同型卡等高').toBeLessThanOrEqual(1);
-  const secondRowBottom = Math.max(
-    ...rects.filter((rect) => Math.round(rect.top) === rows[1]).map((rect) => rect.bottom),
+  const fixedHeight = await cardHeightToken(page);
+  for (const rect of rects)
+    expect(rect.height, '固定高度 = --sd-card-h').toBeCloseTo(fixedHeight, 1);
+  const firstRowBottom = Math.max(
+    ...rects.filter((rect) => Math.round(rect.top) === rows[0]).map((rect) => rect.bottom),
   );
-  expect(secondRowBottom, '第 2 行距页脚 ≥8px').toBeLessThanOrEqual(footerTop - 8);
-  const shortPage = await page.evaluate(() => ({
-    scrollHeight: document.documentElement.scrollHeight,
-    innerHeight: window.innerHeight,
-  }));
-  expect(shortPage.scrollHeight, '6 张卡短页不产生整页滚动').toBeLessThanOrEqual(
-    shortPage.innerHeight + 1,
+  expect(firstRowBottom, '首行 3 张完整可见').toBeLessThanOrEqual(footerTop - 8);
+  const secondRowTop = Math.min(
+    ...rects.filter((rect) => Math.round(rect.top) === rows[1]).map((rect) => rect.top),
   );
+  expect(footerTop - secondRowTop, '第 2 行顶部露出 ≥8px').toBeGreaterThanOrEqual(8);
+  await expectNoPageOverflow(page);
 }
 
 async function expectTwentyCardGrid(page: Page): Promise<void> {
@@ -413,7 +424,8 @@ async function expectTwentyCardGrid(page: Page): Promise<void> {
   expect(await gridColumns(page), '20 张仍三列').toBe(3);
   const rects = await readCards(page);
   expect(spread(rects.map((rect) => rect.width)), '20 张等宽').toBeLessThanOrEqual(1);
-  for (const rect of rects) expect(rect.height).toBeGreaterThanOrEqual(199.5);
+  const fixedHeight = await cardHeightToken(page);
+  for (const rect of rects) expect(rect.height, '20 张固定高度').toBeCloseTo(fixedHeight, 1);
   const tallPage = await page.evaluate(() => ({
     scrollHeight: document.documentElement.scrollHeight,
     innerHeight: window.innerHeight,
@@ -422,7 +434,7 @@ async function expectTwentyCardGrid(page: Page): Promise<void> {
   await expectNoPageOverflow(page);
 }
 
-test('1440×900：3/6/20 张卡三列等宽、标准卡结构与最小高度', async ({ page }) => {
+test('1440×900：3/6/20 张卡三列等宽、标准卡结构与固定高度', async ({ page }) => {
   await expectThreeCardGrid(page);
   const footer = await footerRect(page);
   await expectSixCardGrid(page, footer?.top ?? 0);
@@ -435,21 +447,24 @@ test('1440×1024：首屏 6 张完整卡且页脚贴底', async ({ page }) => {
   const rects = await readCards(page);
   const footer = await footerRect(page);
   expect(footer?.bottom ?? 0, '页脚贴视口底').toBeCloseTo(1024, 0);
+  const fixedHeight = await cardHeightToken(page);
   for (const rect of rects) {
     expect(rect.bottom, '6 张完整卡距页脚 ≥8px').toBeLessThanOrEqual((footer?.top ?? 0) - 8);
-    expect(rect.height).toBeGreaterThanOrEqual(199.5);
+    expect(rect.height, '固定高度 240').toBeCloseTo(fixedHeight, 1);
   }
 });
 
 // AC-01 响应式列数与 390 首屏
-test('1024/800/390：2/2/1 列等宽、最小高度与 390 首屏完整卡', async ({ page }) => {
+test('1024/800/390：2/2/1 列等宽、固定高度与 390 首屏完整卡', async ({ page }) => {
   await openList(page, { width: 1024, height: 768 }, 'light', GROUP_B);
   await expectCardCount(page, 6);
   expect(await gridColumns(page), '1024 两列').toBe(2);
   let rects = await readCards(page);
   expect(spread(rects.map((rect) => rect.width)), '1024 两列等宽').toBeLessThanOrEqual(1);
   expect(rowTops(rects), '1024 三行').toHaveLength(3);
-  for (const rect of rects) expect(rect.height).toBeGreaterThanOrEqual(199.5);
+  let fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '1024 --sd-card-h=240').toBeCloseTo(240, 1);
+  for (const rect of rects) expect(rect.height, '1024 固定高度 240').toBeCloseTo(fixedHeight, 1);
   await expectNoPageOverflow(page);
 
   await openList(page, { width: 800, height: 900 }, 'light', GROUP_A);
@@ -458,7 +473,9 @@ test('1024/800/390：2/2/1 列等宽、最小高度与 390 首屏完整卡', asy
   rects = await readCards(page);
   expect(spread(rects.map((rect) => rect.width)), '800 两列等宽').toBeLessThanOrEqual(1);
   expect(rowTops(rects), '800 两行（2+1）').toHaveLength(2);
-  for (const rect of rects) expect(rect.height).toBeGreaterThanOrEqual(199.5);
+  fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '800 --sd-card-h=240').toBeCloseTo(240, 1);
+  for (const rect of rects) expect(rect.height, '800 固定高度 240').toBeCloseTo(fixedHeight, 1);
   await expectNoPageOverflow(page);
 
   await openList(page, { width: 390, height: 844 }, 'light', GROUP_A);
@@ -466,10 +483,34 @@ test('1024/800/390：2/2/1 列等宽、最小高度与 390 首屏完整卡', asy
   expect(await gridColumns(page), '390 单列').toBe(1);
   rects = await readCards(page);
   expect(spread(rects.map((rect) => rect.width)), '390 单列等宽').toBeLessThanOrEqual(1);
-  for (const rect of rects) expect(rect.height).toBeGreaterThanOrEqual(179.5);
+  fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '390 --sd-card-h=232').toBeCloseTo(232, 1);
+  for (const rect of rects) expect(rect.height, '390 固定高度 232').toBeCloseTo(fixedHeight, 1);
   const footer = await footerRect(page);
   const fullyVisible = rects.filter((rect) => rect.bottom <= (footer?.top ?? 0) - 8);
   expect(fullyVisible.length, '390 首屏 1 张完整卡').toBe(1);
+
+  // AC-A4：390 卡片可点目标高度 ≥40px，覆盖启停开关与资源卡编辑链接。
+  const editHeights = await page
+    .locator('[data-testid^="action-edit-resource-"]')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  expect(editHeights, '390 三张资源卡的编辑链接').toHaveLength(3);
+  for (const height of editHeights) {
+    expect(height, '390 资源编辑链接点击目标 ≥40px').toBeGreaterThanOrEqual(39.5);
+  }
+  const switchHeights = await page
+    .locator(`${CARD_SELECTOR} [role="switch"]`)
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  expect(switchHeights, '390 三张资源卡的启停开关').toHaveLength(3);
+  for (const height of switchHeights) {
+    expect(height, '390 资源卡启停开关命中区 ≥40px').toBeGreaterThanOrEqual(39.5);
+  }
+  const actionHeights = await page
+    .locator('[data-testid^="card-actions-"] button, [data-testid^="card-actions-"] a')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  for (const height of actionHeights) {
+    expect(height, '390 资源卡操作按钮点击目标 ≥40px').toBeGreaterThanOrEqual(39.5);
+  }
   await expectNoPageOverflow(page);
 });
 
@@ -505,7 +546,7 @@ test('1440 固定页脚：40px 单行贴底、从侧栏右侧开始、六项可�
   await expectFooterItemsInside(page, 1440, [
     '订阅控制台',
     'Sub-Deck',
-    'v2.3.2',
+    'v2.4.0',
     FAKE_ICP,
     FAKE_POLICE,
     '本地部署 · 数据仅在服务器留存',
@@ -580,7 +621,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterItemsInside(page, viewport.width, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.3.2',
+      'v2.4.0',
       FAKE_ICP,
       FAKE_POLICE,
       '本地部署 · 数据仅在服务器留存',
@@ -588,7 +629,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterRows(page, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.3.2',
+      'v2.4.0',
       '本地部署 · 数据仅在服务器留存',
       FAKE_ICP,
       FAKE_POLICE,
@@ -1003,7 +1044,7 @@ async function expectFilingRowsAndBrand(page: Page, label: string, rows: number)
   } else {
     expect(Math.abs(icpTop - brandTop), `${label} 单行`).toBeLessThan(8);
   }
-  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.3.2', '本地部署 · 数据仅在服务器留存']) {
+  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.4.0', '本地部署 · 数据仅在服务器留存']) {
     expect(await textFitsInside(page, brandLabel), `${label} ${brandLabel} 不被挤压`).toBe(true);
   }
 }

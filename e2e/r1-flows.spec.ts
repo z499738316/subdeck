@@ -45,7 +45,7 @@ async function openPage(page: Page, hash: string, testId: string): Promise<void>
 async function openAggregateEditor(page: Page, kind: string, id: number) {
   const card = page.getByTestId(`card-${kind}-${id}`);
   await expect(card).toBeVisible();
-  await card.getByRole('button', { name: '编辑', exact: true }).click();
+  await card.getByTestId(`action-edit-${id}`).click();
   const dialog = page.getByTestId('dialog-aggregate');
   await expect(dialog).toBeVisible();
   return dialog;

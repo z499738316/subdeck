@@ -1,21 +1,32 @@
-import { ArrowUpRight, Boxes, Plus, SearchX } from 'lucide-react';
+import { Boxes, Plus, SearchX } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate, McpAggregation } from '@/lib/api-types';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { InlineError } from '@/components/common/inline-error';
+import { CardSkeleton } from '@/components/common/card-frame';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { Button } from '@/components/ui/button';
 import { AggregateCard } from './aggregate-card';
+import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
 import type { AggregateFilter } from './aggregate-model';
 
 export interface AggregateGridProps {
   aggregates: Aggregate[];
+  mcpAggregations: McpAggregation[];
   kind: AggregateFilter;
   search: string;
   loading: boolean;
   error: unknown;
+  mcpLoading: boolean;
+  mcpError: unknown;
+  mcpWarning?: string;
   togglingId: number | null;
+  mcpTogglingId: number | null;
+  checkingId: number | null;
   onRetry: () => void;
+  onRetryMcp: () => void;
+  onClearFilters: () => void;
   onEdit: (aggregate: Aggregate) => void;
   onWizard: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
@@ -23,13 +34,18 @@ export interface AggregateGridProps {
   onAiInfo: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
+  onMcpEdit: (aggregation: McpAggregation) => void;
+  onMcpDelete: (aggregation: McpAggregation) => void;
+  onMcpCheck: (aggregation: McpAggregation) => void;
+  onMcpToggle: (aggregation: McpAggregation, enabled: boolean) => void;
   onCreate: () => void;
+  onCreateMcp: () => void;
 }
 
 /** 聚合网格：<720 1 列 / 720–1199 2 列 / ≥1200 3 列，等宽 + 同排等高（02-ui §1.1）。 */
 const GRID_CLASS = 'grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3';
 
-/** 骨架与真实网格同列同高下限，数据到达后不跳版（02-ui §5.1 备选方案）。 */
+/** 骨架与真实网格同列同高，数据到达后不跳版（02-ui §6.4）。 */
 function AggregateSkeletons() {
   return (
     <div
@@ -40,31 +56,8 @@ function AggregateSkeletons() {
       className={GRID_CLASS}
     >
       {Array.from({ length: 6 }, (_, index) => (
-        <div
-          key={index}
-          className="sd-skeleton min-h-[180px] rounded-lg border border-border-soft bg-surface md:min-h-[200px]"
-        />
+        <CardSkeleton key={index} />
       ))}
-    </div>
-  );
-}
-
-function McpPanel() {
-  return (
-    <div data-testid="state-mcp-panel">
-      <EmptyState
-        icon={<Boxes aria-hidden className="size-6" />}
-        title="MCP 聚合在独立页面管理"
-        description="MCP 聚合不在本页计数；成员、工具、Token 与检查都在独立页面管理。"
-        primary={
-          <Button asChild variant="primary">
-            <Link to="/aggregates/mcp">
-              打开 MCP 聚合
-              <ArrowUpRight aria-hidden className="size-4" />
-            </Link>
-          </Button>
-        }
-      />
     </div>
   );
 }
@@ -91,7 +84,25 @@ function PageEmptyState({ onCreate }: { onCreate: () => void }) {
   );
 }
 
-function FilteredEmptyState() {
+function McpEmptyState({ onCreateMcp }: { onCreateMcp: () => void }) {
+  return (
+    <div data-testid="state-mcp-empty">
+      <EmptyState
+        icon={<Boxes aria-hidden className="size-6" />}
+        title="还没有 MCP 聚合"
+        description="把聚合内自建的多个 MCP 合并成一个地址，用同一个 Token 调用全部工具。"
+        primary={
+          <Button variant="primary" onClick={onCreateMcp}>
+            <Plus aria-hidden className="size-4" />
+            新建聚合
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
+function FilteredEmptyState({ onClearFilters }: { onClearFilters: () => void }) {
   return (
     <div data-testid="state-filtered-empty">
       <EmptyState
@@ -99,7 +110,12 @@ function FilteredEmptyState() {
         title="没有匹配的聚合"
         description="换个类型或清空搜索关键词。筛选与搜索都保存在 URL 中。"
         primary={
-          <Button asChild variant="secondary">
+          <Button variant="secondary" onClick={onClearFilters}>
+            清除筛选
+          </Button>
+        }
+        secondary={
+          <Button asChild variant="ghost">
             <Link to="/aggregates">查看全部聚合</Link>
           </Button>
         }
@@ -108,37 +124,109 @@ function FilteredEmptyState() {
   );
 }
 
-function GridBody({ props }: { props: AggregateGridProps }) {
-  if (props.loading) return <AggregateSkeletons />;
-  if (props.error) {
-    return (
-      <div data-testid="state-error">
-        <ErrorState error={props.error} onRetry={props.onRetry} />
-      </div>
-    );
-  }
-  if (props.kind === 'mcp') return <McpPanel />;
-  if (props.aggregates.length === 0) {
-    const filtered = props.kind !== 'all' || Boolean(props.search.trim());
-    return filtered ? <FilteredEmptyState /> : <PageEmptyState onCreate={props.onCreate} />;
-  }
+function GridCards({ props }: { props: AggregateGridProps }) {
+  const showNormal = props.kind !== 'mcp';
+  const showMcp = props.kind === 'all' || props.kind === 'mcp';
   return (
     <div className={GRID_CLASS} data-testid="aggregates-grid">
-      {props.aggregates.map((aggregate) => (
-        <AggregateCard
-          key={aggregate.id}
-          aggregate={aggregate}
-          onEdit={props.onEdit}
-          onWizard={props.onWizard}
-          onFormats={props.onFormats}
-          onTvboxCheck={props.onTvboxCheck}
-          onAiInfo={props.onAiInfo}
-          onDelete={props.onDelete}
-          onToggle={props.onToggle}
-          toggling={props.togglingId === aggregate.id}
-        />
-      ))}
+      {showNormal
+        ? props.aggregates.map((aggregate) => (
+            <AggregateCard
+              key={`aggregate-${aggregate.id}`}
+              aggregate={aggregate}
+              onEdit={props.onEdit}
+              onWizard={props.onWizard}
+              onFormats={props.onFormats}
+              onTvboxCheck={props.onTvboxCheck}
+              onAiInfo={props.onAiInfo}
+              onDelete={props.onDelete}
+              onToggle={props.onToggle}
+              toggling={props.togglingId === aggregate.id}
+            />
+          ))
+        : null}
+      {showMcp
+        ? props.mcpAggregations.map((aggregation) => (
+            <AggregationCard
+              key={`mcp-${aggregation.id}`}
+              aggregation={aggregation}
+              checking={props.checkingId === aggregation.id}
+              updating={props.mcpTogglingId === aggregation.id}
+              callbacks={{
+                onEdit: props.onMcpEdit,
+                onDelete: props.onMcpDelete,
+                onCheck: props.onMcpCheck,
+                onToggleEnabled: props.onMcpToggle,
+              }}
+            />
+          ))
+        : null}
     </div>
+  );
+}
+
+function GridBody({ props }: { props: AggregateGridProps }) {
+  const showNormal = props.kind !== 'mcp';
+  const showMcp = props.kind === 'all' || props.kind === 'mcp';
+  const merged = showNormal && showMcp;
+  const normalCards = showNormal ? props.aggregates : [];
+  const mcpCards = showMcp ? props.mcpAggregations : [];
+  const cardCount = normalCards.length + mcpCards.length;
+  const anyLoading = (showNormal && props.loading) || (showMcp && props.mcpLoading);
+  const anyError = (showNormal && Boolean(props.error)) || (showMcp && Boolean(props.mcpError));
+  const showSkeletons = anyLoading && cardCount === 0;
+  const filtered = props.kind !== 'all' || Boolean(props.search.trim());
+
+  return (
+    <>
+      {props.mcpWarning && showMcp ? (
+        <p
+          className="mb-3 rounded-sm border border-warn bg-warn-soft px-3 py-2 text-label text-warn"
+          data-testid="mcp-warning"
+        >
+          {props.mcpWarning}
+        </p>
+      ) : null}
+      {merged && props.error ? (
+        <div className="mb-3">
+          <InlineError
+            message="普通聚合加载失败"
+            onRetry={props.onRetry}
+            testId="error-normal-inline"
+          />
+        </div>
+      ) : null}
+      {merged && props.mcpError ? (
+        <div className="mb-3">
+          <InlineError
+            message="MCP 聚合加载失败"
+            onRetry={props.onRetryMcp}
+            testId="error-mcp-inline"
+          />
+        </div>
+      ) : null}
+      {showNormal && !merged && props.error ? (
+        <div data-testid="state-error">
+          <ErrorState error={props.error} onRetry={props.onRetry} />
+        </div>
+      ) : null}
+      {showMcp && !merged && props.mcpError ? (
+        <div data-testid="state-mcp-error">
+          <ErrorState error={props.mcpError} onRetry={props.onRetryMcp} />
+        </div>
+      ) : null}
+      {showSkeletons ? <AggregateSkeletons /> : null}
+      {!showSkeletons && cardCount > 0 ? <GridCards props={props} /> : null}
+      {!showSkeletons && cardCount === 0 && !anyError ? (
+        props.kind === 'mcp' ? (
+          <McpEmptyState onCreateMcp={props.onCreateMcp} />
+        ) : filtered ? (
+          <FilteredEmptyState onClearFilters={props.onClearFilters} />
+        ) : (
+          <PageEmptyState onCreate={props.onCreate} />
+        )
+      ) : null}
+    </>
   );
 }
 

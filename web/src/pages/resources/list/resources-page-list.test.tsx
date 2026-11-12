@@ -87,8 +87,10 @@ describe('ResourcesPageList states', () => {
     expect(loading?.className).toContain('xl:grid-cols-3');
     expect(loading?.className).not.toContain('grid-cols-12');
     for (const skeleton of Array.from(loading?.children ?? [])) {
-      expect(skeleton.className).toContain('min-h-[180px]');
-      expect(skeleton.className).toContain('md:min-h-[200px]');
+      expect(skeleton.className).toContain('h-[var(--sd-card-h)]');
+      expect(skeleton.className).not.toContain('min-h-[180px]');
+      expect(skeleton.className).not.toContain('md:min-h-[200px]');
+      expect(skeleton.getAttribute('aria-hidden')).toBe('true');
     }
   });
 
@@ -147,8 +149,10 @@ describe('ResourcesPageList views', () => {
       expect(articles, `${count} 卡全部为 article`).toHaveLength(count);
       for (const article of Array.from(articles)) {
         expect(article.className).not.toContain('col-span');
-        expect(article.className).toContain('min-h-[180px]');
-        expect(article.className).toContain('md:min-h-[200px]');
+        expect(article.className).toContain('sd-card');
+        expect(article.className).toContain('sd-card-paper');
+        expect(article.className).not.toContain('min-h-[180px]');
+        expect(article.className).not.toContain('md:min-h-[200px]');
       }
       while (mounted.length) mounted.pop()?.();
     }

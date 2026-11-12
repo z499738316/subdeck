@@ -14,6 +14,8 @@ export interface PageHeaderProps {
   backPlacement?: 'block' | 'inline';
   breadcrumb?: { label: string; to?: string }[];
   variant?: 'page' | 'compact';
+  /** 章节号/eyebrow 同一行右侧附加内容（场景头状态胶囊）；计入空判断并 shrink-0。 */
+  metaExtra?: React.ReactNode;
   /** 章节号额外类名（B 方案场景头用于挂 `sd-scene-parallax` 视差层）。 */
   indexClassName?: string;
   /** 说明/操作额外类名（场景头用于 390 密度压缩）。 */
@@ -27,13 +29,15 @@ function HeaderMeta({
   eyebrow,
   indexClassName,
   back,
+  metaExtra,
 }: {
   index?: string;
   eyebrow?: string;
   indexClassName?: string;
   back?: { to: string; label: string };
+  metaExtra?: React.ReactNode;
 }) {
-  if (!index && !eyebrow && !back) return null;
+  if (!index && !eyebrow && !back && !metaExtra) return null;
   return (
     <div className="mb-1 flex flex-wrap items-center gap-2">
       {back ? (
@@ -61,6 +65,7 @@ function HeaderMeta({
         </span>
       ) : null}
       {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
+      {metaExtra ? <span className="ml-auto shrink-0">{metaExtra}</span> : null}
     </div>
   );
 }
@@ -100,6 +105,7 @@ export function PageHeader({
   indexClassName,
   descriptionClassName,
   actionsClassName,
+  metaExtra,
   className,
 }: PageHeaderProps) {
   return (
@@ -126,6 +132,7 @@ export function PageHeader({
             eyebrow={eyebrow}
             indexClassName={indexClassName}
             back={backPlacement === 'inline' ? back : undefined}
+            metaExtra={metaExtra}
           />
           <h1
             className={cn(

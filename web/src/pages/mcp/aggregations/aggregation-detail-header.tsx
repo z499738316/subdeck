@@ -7,9 +7,11 @@ import { SectionPanel } from '@/components/common/section-panel';
 import { StatReadout } from '@/components/common/stat-readout';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatNumber } from '@/lib/format';
+import { warningText } from '@/lib/warning-text';
 import type { McpAggregation } from '@/lib/api-types';
 import {
   aggregationError,
+  aggregationLink,
   aggregationStatus,
   checkTimeLabel,
   errorText,
@@ -37,10 +39,16 @@ function AggregationHeaderActions({
   onToggleEnabled,
   onCheck,
 }: HeaderActionsProps) {
-  const url = publicEndpoint(aggregation);
+  const link = aggregationLink(aggregation);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {url ? <CopyButton value={url} label="复制聚合地址" objectLabel={aggregation.name} /> : null}
+      <CopyButton
+        value={link.display}
+        label="复制聚合地址"
+        objectLabel={aggregation.name}
+        disabled={!link.copyable}
+        title={link.copyable ? '复制聚合地址' : link.reason}
+      />
       <Button size="sm" variant="secondary" onClick={onTokens}>
         <KeyRound aria-hidden className="size-3.5" />
         Token 管理
@@ -76,7 +84,7 @@ export function AggregationDetailHeader(props: HeaderActionsProps & { backTo: st
       eyebrow="MCP 聚合"
       title={props.aggregation.name}
       description={props.aggregation.description || '聚合多个自建 MCP，统一暴露一个端点。'}
-      back={{ to: props.backTo, label: '返回 MCP 聚合' }}
+      back={{ to: props.backTo, label: '返回聚合' }}
       actions={<AggregationHeaderActions {...props} />}
     />
   );
@@ -85,6 +93,8 @@ export function AggregationDetailHeader(props: HeaderActionsProps & { backTo: st
 export function AggregationEndpointPanel({ aggregation }: { aggregation: McpAggregation }) {
   const status = aggregationStatus(aggregation);
   const error = errorText(aggregationError(aggregation), 400);
+  const link = aggregationLink(aggregation);
+  const warning = warningText(aggregation.warning);
   return (
     <SectionPanel
       title="端点"
@@ -96,16 +106,20 @@ export function AggregationEndpointPanel({ aggregation }: { aggregation: McpAggr
           <code className="min-w-0 break-all font-mono text-body text-text">
             {publicEndpoint(aggregation) || '对外地址未配置'}
           </code>
-          {aggregation.url ? (
-            <CopyButton value={aggregation.url} label="复制聚合地址" size="sm" />
-          ) : null}
+          <CopyButton
+            value={link.display}
+            label="复制聚合地址"
+            size="sm"
+            disabled={!link.copyable}
+            title={link.copyable ? '复制聚合地址' : link.reason}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
           <span className="font-mono">{aggregation.path}</span>
           <span>最近检查 {checkTimeLabel(aggregation.health?.lastCheckAt)}</span>
           <span className="font-mono">工具名格式 &lt;成员slug&gt;__&lt;工具名&gt;</span>
         </div>
-        {aggregation.warning ? <p className="text-meta text-warn">{aggregation.warning}</p> : null}
+        {warning ? <p className="text-meta text-warn">{warning}</p> : null}
         {error ? (
           <p className="break-all rounded-sm border border-danger/30 bg-danger-soft/50 px-2 py-1.5 text-meta text-danger">
             {error}

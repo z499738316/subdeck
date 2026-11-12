@@ -270,9 +270,9 @@ test('场景头固定高度：1440/1024/800/390 full 与 compact 分档', async 
   await expectNoHorizontalOverflow(page, '390 资源');
   await expect(page.locator('.sd-scene-pill')).toBeHidden();
 
-  // 其余 full 代表页 390 同档 128；MCP「返回资源」必须保留且不独占一行。
+  // 其余 full 代表页 390 同档 128；MCP 类型筛选沿用聚合场景头；MCP「返回资源」必须保留且不独占一行。
   expect(await sceneFullHeight(page, '#/aggregates', 'page-aggregates')).toBeCloseTo(128, 1);
-  expect(await sceneFullHeight(page, '#/aggregates/mcp', 'page-mcp-aggregations')).toBeCloseTo(
+  expect(await sceneFullHeight(page, '#/aggregates?kind=mcp', 'page-aggregates')).toBeCloseTo(
     128,
     1,
   );
@@ -308,14 +308,14 @@ test('场景头固定高度：1440/1024/800/390 full 与 compact 分档', async 
   expect(await sceneFullHeight(page, '#/mcp', 'page-mcp')).toBeCloseTo(144, 1);
 });
 
-test('场景头内容装得下：7 个代表页在 390/800/1024/1440 均不裁切标题与操作', async ({ page }) => {
+test('场景头内容装得下：代表页在 390/800/1024/1440 均不裁切标题与操作', async ({ page }) => {
   await page.addInitScript(themeInitScript('light'));
   await loginApi(page.request);
   const pages = [
     ['#/', 'page-resources', '资源'],
     ['#/aggregates', 'page-aggregates', '聚合'],
     ['#/mcp', 'page-mcp', 'MCP 服务'],
-    ['#/aggregates/mcp', 'page-mcp-aggregations', 'MCP 聚合'],
+    ['#/aggregates?kind=mcp', 'page-aggregates', '聚合 MCP 筛选'],
     ['#/settings', 'page-settings', '设置'],
     ['#/ai', 'page-ai', 'AI'],
     ['#/logs', 'page-logs', '日志'],
@@ -365,7 +365,7 @@ async function readCardRects(page: Page): Promise<CardRect[]> {
   );
 }
 
-test('1440×900：等宽网格完整 6 张，第 2 行距页脚 ≥8px', async ({ page }) => {
+test('1440×900：等宽网格首行 3 张完整，第 2 行顶部露出 ≥8px', async ({ page }) => {
   const resources: { id: number }[] = [];
   try {
     await loginApi(page.request);
@@ -394,7 +394,7 @@ test('1440×900：等宽网格完整 6 张，第 2 行距页脚 ≥8px', async (
       expect(rect.height, '≥1200 卡片高度 ≥200px').toBeGreaterThanOrEqual(199.5);
     }
     const rows = [...new Set(rects.map((rect) => Math.round(rect.top)))].sort((a, b) => a - b);
-    expect(rows.length, '7 张卡至少 2 整行').toBeGreaterThanOrEqual(2);
+    expect(rows.length, '8 张卡至少 2 整行').toBeGreaterThanOrEqual(2);
     const firstRow = rects.filter((rect) => Math.round(rect.top) === rows[0]);
     const secondRow = rects.filter((rect) => Math.round(rect.top) === rows[1]);
     expect(firstRow).toHaveLength(3);
@@ -402,10 +402,12 @@ test('1440×900：等宽网格完整 6 张，第 2 行距页脚 ≥8px', async (
     const footer = await page.getByTestId('shell-footer').boundingBox();
     expect(footer, '固定页脚可见').toBeTruthy();
     const footerTop = footer?.y ?? 0;
-    const secondRowBottom = Math.max(...secondRow.map((rect) => rect.bottom));
-    expect(secondRowBottom, '第 2 行底边距页脚上沿 ≥8px').toBeLessThanOrEqual(footerTop - 8);
-    const seventh = rects[6];
-    expect(seventh.top, '第 7 张在页脚上方露头（P1 记录）').toBeLessThan(footerTop);
+    // 2.4.0 固定 240px 卡高：首行完整可见；第 2 行只要求顶部露出 ≥8px（AC-H3 P1），
+    // 第 2 行底部可延伸到页脚下方，页面纵向滚动仍是允许的。
+    const firstRowBottom = Math.max(...firstRow.map((rect) => rect.bottom));
+    expect(firstRowBottom, '首行 3 张完整可见').toBeLessThanOrEqual(footerTop - 8);
+    const secondRowTop = Math.min(...secondRow.map((rect) => rect.top));
+    expect(footerTop - secondRowTop, '第 2 行顶部露出 ≥8px').toBeGreaterThanOrEqual(8);
     expect(footerTop + (footer?.height ?? 0), '桌面页脚贴视口底').toBeCloseTo(900, 0);
 
     const header = await page.locator('[data-scene-header="full"]').first().boundingBox();
@@ -414,6 +416,32 @@ test('1440×900：等宽网格完整 6 张，第 2 行距页脚 ≥8px', async (
     await cleanup(page.request, resources);
   }
 });
+
+async function assertScenePillReadOnly(page: Page): Promise<void> {
+  const pill = page.locator('.sd-scene-pill');
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute('aria-hidden', 'true');
+  await expect(pill).toContainText('3 条');
+  await expect(pill).toContainText('个结果');
+  const pointerEvents = await pill.evaluate((element) => getComputedStyle(element).pointerEvents);
+  expect(pointerEvents, '状态胶囊只读，不拦截点击').toBe('none');
+
+  // 2.4.0：胶囊移入 meta 行内，不再绝对定位覆盖场景头操作按钮。
+  const pillBox = await pill.boundingBox();
+  const actionsBox = await page.locator('.sd-scene-actions').first().boundingBox();
+  expect(pillBox, '状态胶囊可量测').toBeTruthy();
+  expect(actionsBox, '场景头操作区可量测').toBeTruthy();
+  if (pillBox && actionsBox) {
+    const overlapWidth =
+      Math.min(pillBox.x + pillBox.width, actionsBox.x + actionsBox.width) -
+      Math.max(pillBox.x, actionsBox.x);
+    const overlapHeight =
+      Math.min(pillBox.y + pillBox.height, actionsBox.y + actionsBox.height) -
+      Math.max(pillBox.y, actionsBox.y);
+    const overlapArea = Math.max(0, overlapWidth) * Math.max(0, overlapHeight);
+    expect(overlapArea, '胶囊与操作按钮矩形零交集').toBe(0);
+  }
+}
 
 test('1440：首行 3 张等宽等高纸感卡，胶囊只读 counts', async ({ page }) => {
   const resources: { id: number }[] = [];
@@ -454,13 +482,7 @@ test('1440：首行 3 张等宽等高纸感卡，胶囊只读 counts', async ({ 
     expect(paper.backgroundImage, '纸感卡顶部 sheen').toContain('linear-gradient');
     expect(paper.boxShadow, '纸感卡柔和阴影').not.toBe('none');
 
-    const pill = page.locator('.sd-scene-pill');
-    await expect(pill).toBeVisible();
-    await expect(pill).toHaveAttribute('aria-hidden', 'true');
-    await expect(pill).toContainText('3 条');
-    await expect(pill).toContainText('个结果');
-    const pointerEvents = await pill.evaluate((element) => getComputedStyle(element).pointerEvents);
-    expect(pointerEvents, '状态胶囊只读，不拦截点击').toBe('none');
+    await assertScenePillReadOnly(page);
   } finally {
     await cleanup(page.request, resources);
   }
@@ -702,31 +724,36 @@ test('390 AI 已配置：场景头 88px、标题不竖排不越界、状态与�
   }
 });
 
-async function expectEndpointBadgesContained(
-  page: Page,
-  resources: { id: number }[],
-): Promise<void> {
+async function expectEndpointMetaContained(page: Page, resources: { id: number }[]): Promise<void> {
+  const escapedLabel = LONG_ENDPOINT_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const resource of resources) {
-    const badge = page.getByTestId(`endpoint-badge-${resource.id}`);
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveAttribute('title', LONG_ENDPOINT_LABEL);
-    const metrics = await badge.evaluate((element) => {
+    const card = page.getByTestId(`card-ai_model-${resource.id}`);
+    await expect(card).toBeVisible();
+    const meta = card.locator('.sd-card-meta');
+    await expect(meta).toBeVisible();
+    await expect(meta).toHaveAttribute('title', new RegExp(escapedLabel));
+    const metrics = await meta.evaluate((element) => {
       const rect = element.getBoundingClientRect();
-      const parentRect = element.parentElement?.getBoundingClientRect();
-      const label = element.querySelector('span');
+      const cardRect = element.closest('article')?.getBoundingClientRect();
+      const label = element.querySelector('span.truncate');
+      const labelStyle = label ? getComputedStyle(label) : null;
       return {
         left: rect.left,
         right: rect.right,
-        parentLeft: parentRect?.left ?? Number.NaN,
-        parentRight: parentRect?.right ?? Number.NaN,
+        cardLeft: cardRect?.left ?? Number.NaN,
+        cardRight: cardRect?.right ?? Number.NaN,
         truncated: label ? label.scrollWidth > label.clientWidth + 1 : false,
+        whiteSpace: labelStyle?.whiteSpace ?? '',
+        textOverflow: labelStyle?.textOverflow ?? '',
         text: (element.textContent || '').trim(),
       };
     });
-    expect(metrics.left, '徽标左边界在父容器内').toBeGreaterThanOrEqual(metrics.parentLeft - 0.5);
-    expect(metrics.right, '徽标右边界在父容器内').toBeLessThanOrEqual(metrics.parentRight + 0.5);
+    expect(metrics.left, '元信息行左边界在卡片内').toBeGreaterThanOrEqual(metrics.cardLeft - 0.5);
+    expect(metrics.right, '元信息行右边界在卡片内').toBeLessThanOrEqual(metrics.cardRight + 0.5);
     expect(metrics.truncated, '长 endpoint 文案被截断而非撑破').toBe(true);
-    expect(metrics.text).toBe(LONG_ENDPOINT_LABEL);
+    expect(metrics.whiteSpace, '元信息单行').toBe('nowrap');
+    expect(metrics.textOverflow, '元信息省略号').toBe('ellipsis');
+    expect(metrics.text).toContain(LONG_ENDPOINT_LABEL);
   }
 }
 
@@ -741,10 +768,10 @@ async function aiCardPaddings(page: Page): Promise<Set<number>> {
 }
 
 /*
- * F-UI-2 生产同态：加载全量 AI 模型卡，长 endpoint 徽标不得撑破卡片/页面。
- * 2.3.1 起所有卡片均为单一标准卡（无 compact 双密度）。
+ * F-UI-2 生产同态：加载全量 AI 模型卡，长 endpoint 文案在元信息行内单行截断，不得撑破卡片/页面。
+ * 2.4.0 起 endpoint 不再单独出徽标，合并进 `.sd-card-meta`。
  */
-test('390/1440 长 endpoint AI 模型卡：徽标不超父容器，页面无横向溢出', async ({ page }) => {
+test('390/1440 长 endpoint AI 模型卡：元信息行内截断，页面无横向溢出', async ({ page }) => {
   let seeded: Awaited<ReturnType<typeof seedLongEndpointAiModels>> | null = null;
   try {
     await loginApi(page.request);
@@ -756,14 +783,14 @@ test('390/1440 长 endpoint AI 模型卡：徽标不超父容器，页面无横�
     await expect(page.getByTestId('page-resources')).toBeVisible();
     await expect(page.locator('article[data-testid^="card-ai_model-"]')).toHaveCount(4);
     expect((await aiCardPaddings(page)).size, '390 单一标准卡').toBe(1);
-    await expectEndpointBadgesContained(page, seeded.resources);
+    await expectEndpointMetaContained(page, seeded.resources);
     await expectNoHorizontalOverflow(page, '390 长 endpoint 资源');
 
     // ≥1200 三列等宽：所有卡仍是同一标准卡，长徽标同样不得溢出。
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.locator('article[data-testid^="card-ai_model-"]')).toHaveCount(4);
     expect((await aiCardPaddings(page)).size, '1440 单一标准卡').toBe(1);
-    await expectEndpointBadgesContained(page, seeded.resources);
+    await expectEndpointMetaContained(page, seeded.resources);
     await expectNoHorizontalOverflow(page, '1440 长 endpoint 资源');
   } finally {
     if (seeded) await cleanup(page.request, seeded.resources);

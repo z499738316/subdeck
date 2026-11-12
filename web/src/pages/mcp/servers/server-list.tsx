@@ -8,6 +8,7 @@ import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { useIsExpanded } from '@/hooks/use-ui';
 import type { McpServer, McpServerListResponse } from '@/lib/api-types';
+import { warningText } from '@/lib/warning-text';
 import { BuiltinServerCard, McpServerCard, type ServerCallbacks } from './server-cards';
 
 interface ServerListToolbarProps {
@@ -175,7 +176,7 @@ interface ServerListSectionProps {
 
 export function ServerListSection(props: ServerListSectionProps) {
   const warning =
-    props.data?.warning ||
+    warningText(props.data?.warning) ||
     (props.data?.publicUrlAvailable === false ? '对外地址未配置，公开链接使用相对路径' : '');
   return (
     <>

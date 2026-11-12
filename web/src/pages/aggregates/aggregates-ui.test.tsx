@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate, McpAggregation } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
@@ -16,6 +16,7 @@ import { AiGatewayDialog } from './ai-gateway-dialog';
 import { createAggregateForm } from './aggregate-model';
 import { AggregateTokenField } from './aggregate-token-field';
 import { ProfileBaseSection } from './profile-sections';
+import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -87,6 +88,14 @@ async function findDialog(title: string) {
   });
 }
 
+function statValue(container: ParentNode, label: string): string {
+  const node = [...container.querySelectorAll<HTMLElement>('.eyebrow')].find(
+    (candidate) => candidate.textContent === label,
+  );
+  if (!node) throw new Error(`missing stat: ${label}`);
+  return node.nextElementSibling?.querySelector('span')?.textContent ?? '';
+}
+
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   return {
     id: 12,
@@ -111,6 +120,42 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   };
 }
 
+function mcpAggregation(overrides: Partial<McpAggregation> = {}): McpAggregation {
+  const id = overrides.id ?? 201;
+  const name = overrides.name ?? '聚合 C';
+  const slug = overrides.slug ?? 'demo-deck';
+  return {
+    id,
+    name,
+    slug,
+    description: '演示 MCP 聚合',
+    enabled: true,
+    path: `/mcp/g/${slug}`,
+    directPath: `/mcp/g/${slug}`,
+    url: `https://deck.example.com/mcp/g/${slug}`,
+    urlSource: 'setting',
+    publicUrlAvailable: true,
+    warning: null,
+    serverCount: 2,
+    enabledServerCount: 2,
+    toolCount: 5,
+    health: {
+      status: 'on',
+      lastCheckAt: '2026-11-11T00:00:00Z',
+      lastError: '',
+      toolCount: 5,
+    },
+    tokenCount: 2,
+    activeTokenCount: 1,
+    expiredTokenCount: 0,
+    revokedTokenCount: 0,
+    members: [],
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-10T00:00:00Z',
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   roots = [];
   vi.mocked(copyText).mockReset();
@@ -126,38 +171,99 @@ afterEach(() => {
   secretVault.clear();
 });
 
-describe('AggregateToolbar', () => {
-  it('renders exactly eight type filters and reports changes', async () => {
+function toolbarProps(
+  overrides: Partial<React.ComponentProps<typeof AggregateToolbar>> = {},
+): React.ComponentProps<typeof AggregateToolbar> {
+  return {
+    kind: 'all',
+    counts: {
+      all: 6,
+      substore: 2,
+      rules: 1,
+      tvbox: 0,
+      book_source: 0,
+      ai: 1,
+      profile: 0,
+      mcp: 2,
+    },
+    stats: { total: 6, enabled: 3, protected: 2, cached: 1 },
+    normalState: 'ready',
+    mcpState: 'ready',
+    resultCount: 6,
+    search: '',
+    refreshing: false,
+    onKindChange: vi.fn(),
+    onSearchChange: vi.fn(),
+    onRefresh: vi.fn(),
+    onCreate: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('AggregateToolbar 筛选芯片', () => {
+  it('renders eight aria-pressed chips in one filter group and reports kind changes', () => {
     const onKindChange = vi.fn();
-    const onSearchChange = vi.fn();
     const container = mount(
-      <AggregateToolbar
-        kind="all"
-        counts={{
-          all: 4,
-          substore: 2,
-          rules: 1,
-          tvbox: 0,
-          book_source: 0,
-          ai: 1,
-          profile: 0,
-        }}
-        totals={{ total: 5, enabled: 3, protected: 2, cached: 1 }}
-        search=""
-        refreshing={false}
-        onKindChange={onKindChange}
-        onSearchChange={onSearchChange}
-        onRefresh={vi.fn()}
-        onCreate={vi.fn()}
-      />,
+      <AggregateToolbar {...toolbarProps({ kind: 'rules', onKindChange })} />,
     );
-    const tabs = container.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(8);
-    expect(container.textContent).toContain('聚合总数');
-    expect(container.textContent).toContain('有缓存');
-    expect(container.textContent).not.toContain('—');
-    click(Array.from(tabs).find((tab) => tab.textContent?.includes('规则'))!);
-    expect(onKindChange).toHaveBeenCalledWith('rules');
+    const group = container.querySelector('[role="group"][aria-label="聚合类型筛选"]');
+    expect(group).not.toBeNull();
+    const chips = [...group!.querySelectorAll('button[data-testid^="filter-"]')];
+    expect(chips).toHaveLength(8);
+    expect(chips.map((chip) => chip.getAttribute('data-testid'))).toEqual([
+      'filter-all',
+      'filter-substore',
+      'filter-rules',
+      'filter-tvbox',
+      'filter-book_source',
+      'filter-ai',
+      'filter-profile',
+      'filter-mcp',
+    ]);
+    for (const chip of chips) {
+      expect(chip.hasAttribute('aria-pressed')).toBe(true);
+    }
+    expect(chips[2].getAttribute('aria-pressed')).toBe('true');
+    expect(chips[0].getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelectorAll('[role="tab"], [role="tablist"]')).toHaveLength(0);
+    expect(container.textContent).toContain('6 个结果');
+    expect(chips[0].textContent).toContain('6');
+    expect(chips[7].textContent).toContain('2');
+
+    click(chips[7]);
+    expect(onKindChange).toHaveBeenCalledWith('mcp');
+  });
+});
+
+describe('AggregateToolbar 筛选芯片交互', () => {
+  it('shows the MCP count only when the MCP source is ready', () => {
+    const ready = mount(<AggregateToolbar {...toolbarProps()} />);
+    const readyChip = ready.querySelector('[data-testid="filter-mcp"]')!;
+    expect(readyChip.querySelector('.num')?.textContent).toBe('2');
+    expect(readyChip.textContent).not.toContain('—');
+    expect(ready.textContent).not.toContain('独立页');
+
+    const loading = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'loading' })} />);
+    const loadingChip = loading.querySelector('[data-testid="filter-mcp"]')!;
+    expect(loadingChip.querySelector('.num')).toBeNull();
+    expect(loadingChip.textContent).toBe('MCP 聚合');
+    expect(loadingChip.getAttribute('title')).toBe('MCP 聚合加载中');
+    expect(loadingChip.hasAttribute('aria-label')).toBe(false);
+    expect(loading.textContent).not.toContain('—');
+    expect(loading.textContent).not.toContain('独立页');
+
+    const failed = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'error' })} />);
+    const failedChip = failed.querySelector('[data-testid="filter-mcp"]')!;
+    expect(failedChip.querySelector('.num')).toBeNull();
+    expect(failedChip.textContent).toBe('MCP 聚合');
+    expect(failedChip.getAttribute('title')).toBe('MCP 聚合不可用');
+    expect(failed.textContent).not.toContain('—');
+    expect(failed.textContent).not.toContain('独立页');
+  });
+
+  it('debounces search input changes', async () => {
+    const onSearchChange = vi.fn();
+    const container = mount(<AggregateToolbar {...toolbarProps({ onSearchChange })} />);
     const search = container.querySelector<HTMLInputElement>('#aggregate-search')!;
     typeInto(search, '节点');
     await act(async () => {
@@ -165,35 +271,100 @@ describe('AggregateToolbar', () => {
     });
     expect(onSearchChange).toHaveBeenCalledWith('节点');
   });
+
+  it('shows the result count loading placeholder', () => {
+    const container = mount(<AggregateToolbar {...toolbarProps({ resultCount: 'loading' })} />);
+    expect(container.textContent).toContain('加载中…');
+  });
 });
 
-describe('AggregateToolbar MCP 标签', () => {
-  it('MCP 标签显示「MCP 聚合」+「独立页」徽标，不再渲染裸 —', () => {
-    const onKindChange = vi.fn();
+describe('AggregateToolbar 统计口径', () => {
+  it('renders four stats, the fixed explanation and the pill when both sources are ready', () => {
+    const container = mount(<AggregateToolbar {...toolbarProps()} />);
+    expect(statValue(container, '聚合总数')).toBe('6');
+    expect(statValue(container, '已发布')).toBe('3');
+    expect(statValue(container, '受保护')).toBe('2');
+    expect(statValue(container, '有缓存')).toBe('1');
+    expect(container.textContent).toContain(
+      '受保护：普通聚合按已保存密钥、MCP 按有效 Token；有缓存只统计普通聚合。',
+    );
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    const pill = container.querySelector('.sd-scene-pill');
+    expect(pill).not.toBeNull();
+    expect(pill!.textContent).toContain('6 条');
+    expect(pill!.textContent).toContain('3 已发布');
+    expect(pill!.textContent).toContain('2 受保护');
+  });
+
+  it('explains partial stats and hides the pill while MCP is loading', () => {
     const container = mount(
       <AggregateToolbar
-        kind="all"
-        counts={{ all: 1, substore: 1, rules: 0, tvbox: 0, book_source: 0, ai: 0, profile: 0 }}
-        totals={{ total: 1, enabled: 1, protected: 0, cached: 0 }}
-        search=""
-        refreshing={false}
-        onKindChange={onKindChange}
-        onSearchChange={vi.fn()}
-        onRefresh={vi.fn()}
-        onCreate={vi.fn()}
+        {...toolbarProps({
+          mcpState: 'loading',
+          stats: { total: 4, enabled: 2, protected: 1, cached: 1 },
+        })}
       />,
     );
-    const mcp = container.querySelector<HTMLButtonElement>('[data-testid="filter-mcp"]');
-    expect(mcp).not.toBeNull();
-    expect(mcp!.textContent).toContain('MCP 聚合');
-    expect(mcp!.textContent).toContain('独立页');
-    expect(mcp!.getAttribute('title')).toContain('MCP 聚合在独立页面管理');
-    expect(mcp!.getAttribute('aria-label')).toContain('MCP 聚合');
-    expect(mcp!.getAttribute('aria-label')).toContain('独立页');
-    expect(mcp!.getAttribute('aria-label')).toContain('打开');
-    expect(container.textContent).not.toContain('—');
-    click(mcp!);
-    expect(onKindChange).toHaveBeenCalledWith('mcp');
+    expect(statValue(container, '聚合总数')).toBe('4');
+    expect(statValue(container, '已发布')).toBe('2');
+    expect(statValue(container, '受保护')).toBe('1');
+    expect(statValue(container, '有缓存')).toBe('1');
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      'MCP 加载中，统计与计数未含 MCP',
+    );
+    expect(container.querySelector('.sd-scene-pill')).toBeNull();
+    expect(container.querySelector('[data-testid="filter-mcp"] .num')).toBeNull();
+  });
+});
+
+describe('AggregateToolbar 统计口径与降级', () => {
+  it('ties cached and the stat notice to the normal source while MCP is ready', () => {
+    const loading = mount(
+      <AggregateToolbar
+        {...toolbarProps({
+          normalState: 'loading',
+          stats: { total: 2, enabled: 1, protected: 1, cached: 0 },
+        })}
+      />,
+    );
+    expect(statValue(loading, '聚合总数')).toBe('2');
+    expect(statValue(loading, '有缓存')).toBe('加载中');
+    expect(loading.querySelector('[role="status"]')?.textContent).toBe(
+      '普通聚合加载中，统计仅含 MCP',
+    );
+    expect(loading.querySelector('.sd-scene-pill')).toBeNull();
+
+    const failed = mount(
+      <AggregateToolbar
+        {...toolbarProps({
+          normalState: 'error',
+          stats: { total: 2, enabled: 1, protected: 1, cached: 0 },
+        })}
+      />,
+    );
+    expect(statValue(failed, '聚合总数')).toBe('2');
+    expect(statValue(failed, '有缓存')).toBe('不可用');
+    expect(failed.querySelector('[role="status"]')?.textContent).toBe(
+      '普通聚合不可用，统计仅含 MCP',
+    );
+    expect(failed.querySelector('.sd-scene-pill')).toBeNull();
+  });
+
+  it('marks every stat unavailable when both sources fail', () => {
+    const container = mount(
+      <AggregateToolbar
+        {...toolbarProps({
+          normalState: 'error',
+          mcpState: 'error',
+          stats: { total: 0, enabled: 0, protected: 0, cached: 0 },
+        })}
+      />,
+    );
+    for (const label of ['聚合总数', '已发布', '受保护', '有缓存']) {
+      expect(statValue(container, label)).toBe('不可用');
+    }
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('统计不可用');
+    expect(container.querySelector('.sd-scene-pill')).toBeNull();
   });
 });
 
@@ -282,32 +453,40 @@ describe('AggregateCard 整包入口', () => {
     );
     const link = container.querySelector<HTMLAnchorElement>('a[href="/profile/12"]');
     expect(link).not.toBeNull();
-    expect(link?.textContent).toContain('编辑器');
+    expect(link).toHaveAccessibleName('打开整包配置编辑器 演示聚合');
   });
 });
 
 describe('AggregateCard 统一标准卡', () => {
-  it('renders one standard card with a bottom-pinned action area and no more-menu', () => {
+  it('renders the shared card shell and a bottom action row with edit last', () => {
     const container = mountCard();
     const card = container.querySelector('[data-testid="card-substore-12"]')!;
+    expect(card.tagName).toBe('ARTICLE');
+    expect(card.className).toContain('sd-card');
     expect(card.className).toContain('sd-card-paper');
-    expect(card.className).toContain('flex-col');
-    expect(card.className).toContain('min-h-[180px]');
-    expect(card.className).toContain('md:min-h-[200px]');
-    expect(card.className).toContain('gap-3');
-    expect(card.className).toContain('p-4');
-    expect(card.className).not.toContain('col-span');
-    expect(card.className).not.toContain('compact');
+    expect(card.className).not.toContain('min-h-[180px]');
+    expect(card.className).not.toContain('md:min-h-[200px]');
+    expect(card.className).not.toContain('p-4');
+    expect(card.className).not.toContain('flex-wrap');
     expect(card.getAttribute('aria-label')).toBe('演示聚合 聚合');
+
     const actions = container.querySelector('[data-testid="card-actions-12"]')!;
-    expect(actions.className).toContain('mt-auto');
-    expect(actions.className).toContain('flex-wrap');
-    expect(actions.className).toContain('border-t');
-    expect(actions.className).toContain('pt-3');
+    expect(actions.className).toBe('sd-card-actions');
+    const left = actions.querySelector('.sd-card-actions-left')!;
+    const right = actions.querySelector('.sd-card-actions-right')!;
+    expect(
+      [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
+    ).toEqual(['action-copy-12', 'action-connect-12', 'action-formats-12']);
+    expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
+      'action-delete-12',
+      'action-edit-12',
+    ]);
+    expect(right.lastElementChild).toBe(right.querySelector('[data-testid="action-edit-12"]'));
+    expect(right.querySelector('[data-testid="action-delete-12"]')!.className).toContain(
+      'border-danger',
+    );
     expect(container.querySelector('[data-testid^="action-more-aggregate-"]')).toBeNull();
-    for (const label of ['复制受保护链接', '接入', '格式', '删除', '编辑']) {
-      expect(findButton(label, container), label).toBeTruthy();
-    }
+    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).not.toBeNull();
   });
 
   it('exposes copy, delete and switch accessible names with the aggregate name', () => {
@@ -348,7 +527,7 @@ describe('AggregateCard 统一标准卡细节', () => {
     expect(container.querySelector('[data-testid="card-actions-12"]')).not.toBeNull();
   });
 
-  it('truncates long name/path with full titles and clamps meta to two lines', () => {
+  it('truncates long name/path with full titles and uses the single-line meta slot', () => {
     const name = '超长名称'.repeat(20);
     const publicPath = `/sub/${'a'.repeat(48)}`;
     const container = mountCard({
@@ -367,28 +546,35 @@ describe('AggregateCard 统一标准卡细节', () => {
     expect(path.getAttribute('title')).toBe(publicPath);
     expect(path.className).toContain('truncate');
     expect(path.className).not.toContain('break-all');
-    const meta = container.querySelector('p.line-clamp-2')!;
+    const desc = container.querySelector('.sd-card-desc')!;
+    expect(desc.textContent).toContain('个模型');
+    expect(desc.className).not.toContain('line-clamp-2');
+    const meta = container.querySelector('.sd-card-meta')!;
     expect(meta.textContent).toContain('·');
-    expect(meta.getAttribute('title')).toBe(meta.textContent);
-    expect(meta.className).toContain('line-clamp-2');
+    expect(meta.getAttribute('title')).toContain('已发布');
+    expect(meta.getAttribute('title')).toContain('更新于');
+    expect(meta.getAttribute('title')).toContain('暂无缓存');
+    expect(meta.className).toContain('sd-card-meta');
+    expect(meta.className).not.toContain('line-clamp-2');
   });
 });
 
 describe('AggregateCard 类型操作完整性', () => {
   it.each([
-    ['substore', {}, '格式'],
-    ['rules', { ruleType: 'proxy' }, '规则格式'],
-    ['tvbox', {}, '体检'],
-    ['ai', {}, '网关信息'],
-  ] as const)('shows the %s extra action %s directly', (kind, config, label) => {
+    ['substore', {}, 'action-formats-12'],
+    ['rules', { ruleType: 'proxy' }, 'action-formats-12'],
+    ['tvbox', {}, 'action-check-12'],
+    ['ai', {}, 'action-gateway-12'],
+    ['profile', {}, 'action-edit-profile-12'],
+  ] as const)('shows the %s type action %s', (kind, config, testId) => {
     const container = mountCard({ kind, config });
-    expect(findButton(label, container), label).toBeTruthy();
+    expect(container.querySelector(`[data-testid="${testId}"]`)).not.toBeNull();
   });
 
   it('does not show 规则格式 for rules replace/toc aggregates', () => {
     for (const ruleType of ['replace', 'toc']) {
       const container = mountCard({ kind: 'rules', config: { ruleType } });
-      expect(findButton('规则格式', container), ruleType).toBeUndefined();
+      expect(container.querySelector('[data-testid^="action-formats-"]')).toBeNull();
     }
   });
 
@@ -396,19 +582,29 @@ describe('AggregateCard 类型操作完整性', () => {
     const container = mountCard({ kind: 'profile', publicPath: '/profile/demo.yaml' });
     const link = container.querySelector<HTMLAnchorElement>('a[href="/profile/12"]');
     expect(link).not.toBeNull();
-    expect(link?.textContent).toContain('编辑器');
+    expect(link).toHaveAccessibleName('打开整包配置编辑器 演示聚合');
   });
 });
 
-function gridProps(overrides: Partial<React.ComponentProps<typeof AggregateGrid>> = {}) {
+function gridProps(
+  overrides: Partial<React.ComponentProps<typeof AggregateGrid>> = {},
+): React.ComponentProps<typeof AggregateGrid> {
   return {
     aggregates: [] as Aggregate[],
-    kind: 'all' as const,
+    mcpAggregations: [] as McpAggregation[],
+    kind: 'all',
     search: '',
     loading: false,
     error: null,
+    mcpLoading: false,
+    mcpError: null,
+    mcpWarning: '',
     togglingId: null,
+    mcpTogglingId: null,
+    checkingId: null,
     onRetry: vi.fn(),
+    onRetryMcp: vi.fn(),
+    onClearFilters: vi.fn(),
     onEdit: vi.fn(),
     onWizard: vi.fn(),
     onFormats: vi.fn(),
@@ -416,7 +612,12 @@ function gridProps(overrides: Partial<React.ComponentProps<typeof AggregateGrid>
     onAiInfo: vi.fn(),
     onDelete: vi.fn(),
     onToggle: vi.fn(),
+    onMcpEdit: vi.fn(),
+    onMcpDelete: vi.fn(),
+    onMcpCheck: vi.fn(),
+    onMcpToggle: vi.fn(),
     onCreate: vi.fn(),
+    onCreateMcp: vi.fn(),
     ...overrides,
   };
 }
@@ -433,7 +634,7 @@ function gridFixtures(): Aggregate[] {
 }
 
 describe('AggregateGrid 统一网格', () => {
-  it('uses one 1/2/3-column stretched grid with cards as direct children', () => {
+  it('uses one 1/2/3-column stretched grid with uniform card shells', () => {
     const container = mount(
       <MemoryRouter>
         <AggregateGrid {...gridProps({ aggregates: gridFixtures() })} />
@@ -442,13 +643,18 @@ describe('AggregateGrid 统一网格', () => {
     const grid = container.querySelector('[data-testid="aggregates-grid"]')!;
     expect(grid.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
     expect(grid.children).toHaveLength(6);
+    const classes = new Set<string>();
     for (const card of Array.from(grid.children)) {
       expect(card.tagName).toBe('ARTICLE');
-      expect(card.className).toContain('min-h-[180px]');
-      expect(card.className).toContain('md:min-h-[200px]');
-      expect(card.className).toContain('p-4');
+      expect(card.className).toContain('sd-card-paper');
+      expect(card.className).not.toContain('min-h-[180px]');
+      expect(card.className).not.toContain('md:min-h-[200px]');
+      expect(card.className).not.toContain('p-4');
+      expect(card.className).not.toContain('flex-wrap');
       expect(card.className).not.toContain('col-span');
+      classes.add(card.className);
     }
+    expect(classes.size).toBe(1);
     expect(container.querySelectorAll('[data-testid^="action-more-aggregate-"]')).toHaveLength(0);
   });
 
@@ -476,8 +682,60 @@ describe('AggregateGrid 统一网格', () => {
   });
 });
 
+describe('AggregateGrid 合并视图', () => {
+  it('renders normal and MCP cards together only in the merged view', () => {
+    const merged = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            aggregates: [aggregate({ id: 101 })],
+            mcpAggregations: [mcpAggregation()],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const mergedGrid = merged.querySelector('[data-testid="aggregates-grid"]')!;
+    expect(mergedGrid.children).toHaveLength(2);
+    expect(
+      merged.querySelector('[data-testid="card-substore-101"]')?.getAttribute('aria-label'),
+    ).toBe('演示聚合 聚合');
+    expect(merged.querySelector('[data-testid="card-mcp-201"]')?.getAttribute('aria-label')).toBe(
+      '聚合 C MCP 聚合',
+    );
+
+    const mcpOnly = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            kind: 'mcp',
+            aggregates: [aggregate({ id: 101 })],
+            mcpAggregations: [mcpAggregation()],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    expect(mcpOnly.querySelector('[data-testid="card-mcp-201"]')).not.toBeNull();
+    expect(mcpOnly.querySelector('[data-testid="card-substore-101"]')).toBeNull();
+    expect(mcpOnly.querySelector('[data-testid="aggregates-grid"]')!.children).toHaveLength(1);
+
+    const normalOnly = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            kind: 'rules',
+            aggregates: [aggregate({ id: 102, kind: 'rules', config: { ruleType: 'proxy' } })],
+            mcpAggregations: [mcpAggregation()],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    expect(normalOnly.querySelector('[data-testid="card-rules-102"]')).not.toBeNull();
+    expect(normalOnly.querySelector('[data-testid="card-mcp-201"]')).toBeNull();
+  });
+});
+
 describe('AggregateGrid 状态', () => {
-  it('shows six skeletons in the real grid while loading', () => {
+  it('shows six fixed-height skeletons in the real grid while loading', () => {
     const container = mount(
       <MemoryRouter>
         <AggregateGrid {...gridProps({ loading: true })} />
@@ -485,63 +743,242 @@ describe('AggregateGrid 状态', () => {
     );
     const loading = container.querySelector('[data-testid="state-loading"]')!;
     expect(loading.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
+    expect(loading.getAttribute('role')).toBe('status');
+    expect(loading.getAttribute('aria-busy')).toBe('true');
     expect(loading.children).toHaveLength(6);
     for (const block of Array.from(loading.children)) {
-      expect(block.className).toContain('min-h-[180px]');
-      expect(block.className).toContain('md:min-h-[200px]');
+      expect(block.className).toContain('h-[var(--sd-card-h)]');
+      expect(block.className).not.toContain('min-h-[180px]');
+      expect(block.className).not.toContain('md:min-h-[200px]');
     }
     expect(container.querySelector('[data-testid="aggregates-grid"]')).toBeNull();
   });
 
-  it('shows the error state with a working retry', () => {
-    const onRetry = vi.fn();
+  it('shows the same skeletons while the MCP source is loading under kind=mcp', () => {
     const container = mount(
       <MemoryRouter>
-        <AggregateGrid {...gridProps({ error: new Error('boom'), onRetry })} />
+        <AggregateGrid {...gridProps({ kind: 'mcp', mcpLoading: true })} />
       </MemoryRouter>,
     );
-    expect(container.querySelector('[data-testid="state-error"]')).not.toBeNull();
-    click(findButton('重试', container)!);
+    expect(container.querySelector('[data-testid="state-loading"]')?.children).toHaveLength(6);
+  });
+});
+
+describe('AggregateGrid 错误状态', () => {
+  it('shows single-source error states and retries only that source', () => {
+    const onRetry = vi.fn();
+    const onRetryMcp = vi.fn();
+    const normal = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({ kind: 'rules', error: new Error('boom'), onRetry, onRetryMcp })}
+        />
+      </MemoryRouter>,
+    );
+    expect(normal.querySelector('[data-testid="state-error"]')).not.toBeNull();
+    expect(normal.querySelector('[data-testid="state-mcp-error"]')).toBeNull();
+    click(findButton('重试', normal)!);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetryMcp).not.toHaveBeenCalled();
+
+    const mcp = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({ kind: 'mcp', mcpError: new Error('boom'), onRetry, onRetryMcp })}
+        />
+      </MemoryRouter>,
+    );
+    expect(mcp.querySelector('[data-testid="state-mcp-error"]')).not.toBeNull();
+    expect(mcp.querySelector('[data-testid="state-error"]')).toBeNull();
+    click(findButton('重试', mcp)!);
+    expect(onRetryMcp).toHaveBeenCalledTimes(1);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+});
 
-  it('shows the create entry when there are no aggregates', () => {
+describe('AggregateGrid 合并视图错误', () => {
+  it('isolates a source error in the merged view and keeps the other source cards', () => {
+    const onRetry = vi.fn();
+    const onRetryMcp = vi.fn();
+    const normalFailed = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            error: new Error('boom'),
+            mcpAggregations: [mcpAggregation()],
+            onRetry,
+            onRetryMcp,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const normalInline = normalFailed.querySelector('[data-testid="error-normal-inline"]')!;
+    expect(normalInline.textContent).toContain('普通聚合加载失败');
+    expect(normalFailed.querySelector('[data-testid="error-mcp-inline"]')).toBeNull();
+    expect(normalFailed.querySelector('[data-testid="card-mcp-201"]')).not.toBeNull();
+    click(normalInline.querySelector('button')!);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetryMcp).not.toHaveBeenCalled();
+
+    const mcpFailed = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            aggregates: [aggregate({ id: 101 })],
+            mcpError: new Error('boom'),
+            onRetry,
+            onRetryMcp,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const mcpInline = mcpFailed.querySelector('[data-testid="error-mcp-inline"]')!;
+    expect(mcpInline.textContent).toContain('MCP 聚合加载失败');
+    expect(mcpFailed.querySelector('[data-testid="error-normal-inline"]')).toBeNull();
+    expect(mcpFailed.querySelector('[data-testid="card-substore-101"]')).not.toBeNull();
+    click(mcpInline.querySelector('button')!);
+    expect(onRetryMcp).toHaveBeenCalledTimes(1);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AggregateGrid 空态', () => {
+  it('shows empty and filtered empty states with their own actions', () => {
     const onCreate = vi.fn();
-    const container = mount(
+    const empty = mount(
       <MemoryRouter>
         <AggregateGrid {...gridProps({ onCreate })} />
       </MemoryRouter>,
     );
-    expect(container.querySelector('[data-testid="state-empty"]')).not.toBeNull();
-    click(findButton('新建聚合', container)!);
+    expect(empty.querySelector('[data-testid="state-empty"]')).not.toBeNull();
+    click(findButton('新建聚合', empty)!);
     expect(onCreate).toHaveBeenCalledTimes(1);
+
+    const onCreateMcp = vi.fn();
+    const mcpEmpty = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ kind: 'mcp', onCreateMcp })} />
+      </MemoryRouter>,
+    );
+    expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"]')?.textContent).toContain(
+      '还没有 MCP 聚合',
+    );
+    click(findButton('新建聚合', mcpEmpty)!);
+    expect(onCreateMcp).toHaveBeenCalledTimes(1);
+
+    const onClearFilters = vi.fn();
+    const filtered = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ kind: 'rules', onClearFilters })} />
+      </MemoryRouter>,
+    );
+    const filteredEmpty = filtered.querySelector('[data-testid="state-filtered-empty"]')!;
+    expect(filteredEmpty.textContent).toContain('没有匹配的聚合');
+    click(findButton('清除筛选', filtered)!);
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
+    expect(filteredEmpty.querySelector('a[href="/aggregates"]')?.textContent).toContain(
+      '查看全部聚合',
+    );
+
+    const searched = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ search: '不存在' })} />
+      </MemoryRouter>,
+    );
+    expect(searched.querySelector('[data-testid="state-filtered-empty"]')).not.toBeNull();
   });
 });
 
-describe('AggregateGrid 筛选与 MCP 面板', () => {
-  it('shows the filtered empty state with a link back to all aggregates', () => {
+describe('AggregateGrid 来源警告', () => {
+  it('shows the MCP warning when the source reports one', () => {
     const container = mount(
       <MemoryRouter>
-        <AggregateGrid {...gridProps({ kind: 'rules' })} />
+        <AggregateGrid
+          {...gridProps({
+            mcpAggregations: [mcpAggregation()],
+            mcpWarning: 'MCP 对外地址未配置',
+          })}
+        />
       </MemoryRouter>,
     );
-    expect(container.querySelector('[data-testid="state-filtered-empty"]')).not.toBeNull();
-    expect(container.querySelector('a[href="/aggregates"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mcp-warning"]')?.textContent).toBe(
+      'MCP 对外地址未配置',
+    );
+  });
+});
+
+function mountMcpCard(overrides: Partial<React.ComponentProps<typeof AggregationCard>> = {}): {
+  container: HTMLElement;
+  callbacks: React.ComponentProps<typeof AggregationCard>['callbacks'];
+} {
+  const callbacks = {
+    onEdit: vi.fn(),
+    onDelete: vi.fn(),
+    onCheck: vi.fn(),
+    onToggleEnabled: vi.fn(),
+  };
+  const container = mount(
+    <MemoryRouter>
+      <AggregationCard
+        aggregation={mcpAggregation()}
+        checking={false}
+        updating={false}
+        callbacks={callbacks}
+        {...overrides}
+      />
+    </MemoryRouter>,
+  );
+  return { container, callbacks };
+}
+
+describe('AggregationCard MCP 关键操作', () => {
+  it('renders the MCP card shell, member summary and named actions', () => {
+    const { container, callbacks } = mountMcpCard();
+    const card = container.querySelector('[data-testid="card-mcp-201"]')!;
+    expect(card.tagName).toBe('ARTICLE');
+    expect(card.className).toContain('sd-card-paper');
+    expect(card.getAttribute('aria-label')).toBe('聚合 C MCP 聚合');
+    expect(container.textContent).toContain('成员 2/2 · 工具 5 · Token 1/2');
+    expect(container.textContent).toContain('https://deck.example.com/mcp/g/demo-deck');
+    expect(container.textContent).not.toMatch(/token=/i);
+    expect(container.querySelector('[data-testid="card-actions-201"]')).not.toBeNull();
+
+    const copy = container.querySelector('[data-testid="action-copy-201"]')!;
+    expect(copy).toHaveAccessibleName(/复制聚合地址.*聚合 C/);
+    const check = container.querySelector('[data-testid="action-check-201"]')!;
+    expect(check).toHaveAccessibleName('检查 MCP 聚合 聚合 C');
+    const manage = container.querySelector<HTMLAnchorElement>('[data-testid="action-manage-201"]')!;
+    expect(manage.getAttribute('href')).toBe('/aggregates/mcp/201');
+    expect(manage).toHaveAccessibleName('管理 MCP 聚合 聚合 C');
+    const del = container.querySelector('[data-testid="action-delete-201"]')!;
+    expect(del).toHaveAccessibleName('删除 MCP 聚合 聚合 C');
+    const edit = container.querySelector('[data-testid="action-edit-201"]')!;
+    expect(edit).toHaveAccessibleName('编辑 MCP 聚合 聚合 C');
+    const toggle = container.querySelector('[data-testid="action-toggle-201"]')!;
+    expect(toggle).toHaveAccessibleName('停用 MCP 聚合 聚合 C');
+
+    click(check);
+    expect(callbacks.onCheck).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
+    click(edit);
+    expect(callbacks.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
+    click(del);
+    expect(callbacks.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
+    click(toggle);
+    expect(callbacks.onToggleEnabled).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 201 }),
+      false,
+    );
   });
 
-  it('shows the MCP panel with the independent-page explanation and link', () => {
-    const container = mount(
-      <MemoryRouter>
-        <AggregateGrid {...gridProps({ kind: 'mcp' })} />
-      </MemoryRouter>,
-    );
-    const panel = container.querySelector('[data-testid="state-mcp-panel"]')!;
-    expect(panel.textContent).toContain('MCP 聚合在独立页面管理');
-    expect(panel.textContent).toContain('MCP 聚合不在本页计数');
-    expect(panel.textContent).toContain('打开 MCP 聚合');
-    const link = panel.querySelector<HTMLAnchorElement>('a[href="/aggregates/mcp"]');
-    expect(link).not.toBeNull();
-    expect(link?.textContent).toContain('打开 MCP 聚合');
+  it('shows checking and updating loading states while requests run', () => {
+    const checking = mountMcpCard({ checking: true }).container;
+    const check = checking.querySelector('[data-testid="action-check-201"]')!;
+    expect(check).toBeDisabled();
+    expect(check.getAttribute('aria-busy')).toBe('true');
+
+    const updating = mountMcpCard({ updating: true }).container;
+    const toggle = updating.querySelector('[data-testid="action-toggle-201"]')!;
+    expect(toggle).toBeDisabled();
   });
 });
 
@@ -692,7 +1129,7 @@ describe('AggregateCard 复制受保护链接', () => {
       </MemoryRouter>,
     );
 
-    click(findButton('复制受保护链接', container)!);
+    click(container.querySelector('[data-testid="action-copy-44"]')!);
     await findDialog('复制受保护的链接？');
     expect(api.aggregate).toHaveBeenCalledTimes(1);
     const dialog = await findDialog('复制受保护的链接？');
@@ -719,7 +1156,7 @@ describe('AggregateCard 复制受保护链接', () => {
       </MemoryRouter>,
     );
 
-    click(findButton('复制受保护链接', container)!);
+    click(container.querySelector('[data-testid="action-copy-45"]')!);
     await waitFor(() => {
       expect(container.textContent).toContain('无法读取访问密钥；请重试或先轮换');
     });

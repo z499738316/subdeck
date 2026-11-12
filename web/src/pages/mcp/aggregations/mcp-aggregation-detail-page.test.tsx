@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import type { McpAggregation } from '@/lib/api-types';
 import { renderWithProviders } from '@/test/utils';
 import McpAggregationDetailPage from '../mcp-aggregation-detail-page';
@@ -87,10 +87,21 @@ function detailPayload() {
   return { aggregation: aggregation() };
 }
 
+function AggregatesListStub() {
+  const location = useLocation();
+  return (
+    <div
+      data-testid="aggregates-page"
+      data-pathname={location.pathname}
+      data-search={location.search}
+    />
+  );
+}
+
 function renderDetail(route = '/aggregates/mcp/1') {
   return renderWithProviders(
     <Routes>
-      <Route path="/aggregates/mcp" element={<div data-testid="aggregation-list-page" />} />
+      <Route path="/aggregates" element={<AggregatesListStub />} />
       <Route path="/aggregates/mcp/:id" element={<McpAggregationDetailPage />} />
     </Routes>,
     { route },
@@ -113,12 +124,61 @@ describe('aggregation detail rendering', () => {
     expect(document.body.textContent).not.toMatch(/token=/i);
   });
 
-  it('returns to the list when the aggregation is missing', async () => {
+  it('returns to the aggregates list filtered to MCP when the aggregation is missing', async () => {
     apiMocks.mcpAggregation.mockRejectedValue(
       Object.assign(new Error('not found'), { status: 404 }),
     );
     renderDetail();
-    expect(await screen.findByTestId('aggregation-list-page')).toBeInTheDocument();
+    const list = await screen.findByTestId('aggregates-page');
+    expect(list).toHaveAttribute('data-pathname', '/aggregates');
+    expect(list).toHaveAttribute('data-search', '?kind=mcp');
+  });
+
+  it('returns to the aggregates list when the id is invalid', async () => {
+    renderDetail('/aggregates/mcp/not-a-number');
+    const list = await screen.findByTestId('aggregates-page');
+    expect(list).toHaveAttribute('data-pathname', '/aggregates');
+    expect(list).toHaveAttribute('data-search', '?kind=mcp');
+    expect(apiMocks.mcpAggregation).not.toHaveBeenCalled();
+  });
+
+  it('links back to the aggregates list filtered to MCP', async () => {
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    const back = screen.getByRole('link', { name: '返回聚合' });
+    expect(back).toHaveAttribute('href', '/aggregates?kind=mcp');
+  });
+});
+
+describe('aggregation detail warning', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('normalizes an object warning and disables copy for a relative address', async () => {
+    const warning = {
+      code: 'public_url_unavailable',
+      message: '无法生成绝对地址，请使用相对路径或配置对外地址',
+    };
+    apiMocks.mcpAggregation.mockResolvedValue({
+      aggregation: aggregation({
+        url: '/mcp/g/tools',
+        urlSource: 'relative',
+        publicUrlAvailable: false,
+        warning,
+      }),
+    });
+    renderDetail();
+    expect(await screen.findByTestId('mcp-member-row-7')).toBeInTheDocument();
+    expect(screen.getAllByText(warning.message).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain('[object Object]');
+
+    const copyButtons = screen.getAllByRole('button', { name: /复制聚合地址/ });
+    expect(copyButtons.length).toBeGreaterThan(0);
+    for (const button of copyButtons) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', '对外地址未配置');
+    }
   });
 });
 
@@ -182,15 +242,31 @@ describe('aggregation detail member actions', () => {
   });
 });
 
+function mockPageActionApis() {
+  apiMocks.mcpAggregation.mockResolvedValue(detailPayload());
+  apiMocks.updateMcpAggregation.mockResolvedValue(detailPayload());
+  apiMocks.deleteMcpAggregation.mockResolvedValue({ ok: true });
+  apiMocks.checkMcpAggregation.mockResolvedValue({
+    results: [{ result: { status: 'on', toolCount: 3 } }],
+  });
+  apiMocks.mcpAggregationTokens.mockResolvedValue({
+    items: [],
+    profiles: [],
+    summary: { active: 0, expired: 0, revoked: 0 },
+  });
+  apiMocks.mcpAggregationTools.mockResolvedValue({ tools: [] });
+  apiMocks.exportMcpConfig.mockResolvedValue({
+    format: 'claude',
+    serverCount: 0,
+    variables: [],
+    content: { mcpServers: {} },
+  });
+}
+
 describe('aggregation detail page actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.mcpAggregation.mockResolvedValue(detailPayload());
-    apiMocks.updateMcpAggregation.mockResolvedValue(detailPayload());
-    apiMocks.deleteMcpAggregation.mockResolvedValue({ ok: true });
-    apiMocks.checkMcpAggregation.mockResolvedValue({
-      results: [{ result: { status: 'on', toolCount: 3 } }],
-    });
+    mockPageActionApis();
   });
 
   it('checks and edits the aggregation', async () => {
@@ -204,6 +280,37 @@ describe('aggregation detail page actions', () => {
     expect(within(dialog).getByLabelText(/名称/)).toHaveValue('工具聚合');
   });
 
+  it('opens the token manager dialog', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getByRole('button', { name: 'Token 管理' }));
+    expect(await screen.findByTestId('dialog-mcp-token')).toBeInTheDocument();
+  });
+
+  it('opens the tools dialog', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getByRole('button', { name: '配置工具' }));
+    expect(await screen.findByTestId('dialog-mcp-tools')).toBeInTheDocument();
+  });
+});
+
+describe('aggregation detail page export and delete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPageActionApis();
+  });
+
+  it('opens the export dialog', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getByRole('button', { name: '导出' }));
+    expect(await screen.findByTestId('dialog-mcp-export')).toBeInTheDocument();
+  });
+
   it('confirms before deleting the aggregation', async () => {
     const user = userEvent.setup();
     renderDetail();
@@ -215,6 +322,8 @@ describe('aggregation detail page actions', () => {
     await user.click(within(dialog).getByRole('checkbox'));
     await user.click(confirm);
     await waitFor(() => expect(apiMocks.deleteMcpAggregation).toHaveBeenCalledWith(1));
-    expect(await screen.findByTestId('aggregation-list-page')).toBeInTheDocument();
+    const list = await screen.findByTestId('aggregates-page');
+    expect(list).toHaveAttribute('data-pathname', '/aggregates');
+    expect(list).toHaveAttribute('data-search', '?kind=mcp');
   });
 });

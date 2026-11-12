@@ -56,6 +56,12 @@ describe('export model', () => {
     ]);
     const duplicated = exportWarnings({ ...result, warning: '该资源未开启直连' });
     expect(duplicated.filter((item) => item === '该资源未开启直连')).toHaveLength(1);
+    const objectWarning = exportWarnings({
+      ...result,
+      warning: { code: 'public_url_unavailable', message: '无法生成绝对地址' },
+    });
+    expect(objectWarning[0]).toBe('无法生成绝对地址');
+    expect(objectWarning.join(' ')).not.toContain('[object Object]');
     expect(plaintextExportNotice()).toContain('env/headers');
   });
 });

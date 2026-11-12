@@ -113,7 +113,7 @@ export function AggregationDetail(props: AggregationDetailProps) {
     <div data-testid="page-mcp-aggregate">
       <AggregationDetailHeader
         aggregation={props.aggregation}
-        backTo="/aggregates/mcp"
+        backTo="/aggregates?kind=mcp"
         checking={props.checking}
         onTokens={props.actions.onTokens}
         onExport={props.actions.onExport}

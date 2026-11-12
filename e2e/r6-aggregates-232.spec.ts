@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   BASE_PATH,
   createAggregate,
@@ -15,10 +15,11 @@ import {
 } from './r1-helpers';
 
 /*
- * 2.3.2 聚合页统一卡片 + MCP 标签回归（01 §5 / 02 §1–§7）：
- * - 1/2/3 列等宽、同排等高、操作区底边对齐、390 换行不溢出、按钮点击目标 ≥40px；
- * - 单一标准卡（无 compact / 无「更多」）、长文本截断 + title、类型操作齐全；
- * - MCP 标签「MCP 聚合 / 独立页」且不出现裸 —；独立页面板与入口；
+ * 2.4.0 聚合页统一卡片 + MCP 并入回归（01 §5 / 02 §1–§7）：
+ * - 1/2/3 列等宽、同排等高、操作区底边对齐、390 不溢出、按钮点击目标 ≥40px；
+ * - 单一标准卡（CardShell，无 compact / 无「更多」）、长文本截断 + title、类型操作齐全；
+ * - 类型筛选为 role=group + aria-pressed；MCP 计数为真实 items.length、加载/失败不显示假 0；
+ * - MCP 卡与普通聚合卡同网格，固定高度 232/240、overflow: clip；#/aggregates?kind=mcp 只显示 MCP；
  * - 状态（骨架/错误/筛选无命中）、深浅色、键盘 Tab 顺序。
  * 只使用临时 DATA_DIR 与 R6-T- 前缀虚构夹具，结束后删除自建对象。
  * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，substore 聚合必须用旧版
@@ -31,13 +32,16 @@ const PREFIX = `R6-T-${uniqueSuffix()}-`;
 const CORE = `${PREFIX}核心-`;
 const BULK = `${PREFIX}批量-`;
 const THREE = `${PREFIX}三张-`;
+const MCP_NAME = `${PREFIX}MCP聚合`;
 const LONG_NAME = `${CORE}${'超长聚合名称'.repeat(9)}`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
+const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/mcp\/aggregations(\?.*)?$/;
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];
 let core: Record<string, AggregateFixture> = {};
 const createdAggregates: AggregateFixture[] = [];
+let mcpAggregation: { id: number; name: string; slug: string } | null = null;
 
 interface CardMetrics {
   testId: string;
@@ -194,6 +198,17 @@ async function seedThree(): Promise<void> {
   }
 }
 
+async function seedMcpAggregation(): Promise<{ id: number; name: string; slug: string }> {
+  const response = await api.post(`${BASE_PATH}/api/mcp/aggregations`, {
+    data: { name: MCP_NAME, slug: `r6t${compactSuffix()}mcp-agg` },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  const payload = (await response.json()) as {
+    aggregation: { id: number; name: string; slug: string };
+  };
+  return payload.aggregation;
+}
+
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await playwright.request.newContext({ baseURL });
   await loginApi(api);
@@ -201,9 +216,17 @@ test.beforeAll(async ({ playwright, baseURL }) => {
   await seedCore(seeds);
   await seedBulk();
   await seedThree();
+  mcpAggregation = await seedMcpAggregation();
 });
 
 test.afterAll(async () => {
+  const mcpFixture = mcpAggregation;
+  if (mcpFixture) {
+    const response = await api.delete(
+      `${BASE_PATH}/api/mcp/aggregations/${mcpFixture.id}?confirm=true`,
+    );
+    expect([200, 204, 404], '清理 R6-T- 测试 MCP 聚合').toContain(response.status());
+  }
   for (const aggregate of createdAggregates) {
     const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
     expect([200, 204, 404], '清理 R6-T- 测试聚合').toContain(response.status());
@@ -292,6 +315,27 @@ async function unrouteAggregateList(page: Page): Promise<void> {
   await page.unroute(AGGREGATES_ROUTE);
 }
 
+async function fulfillMcpList(page: Page, status: number, body: string): Promise<void> {
+  await page.route(MCP_AGGREGATIONS_ROUTE, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({ status, contentType: 'application/json', body });
+  });
+}
+
+async function unrouteMcpList(page: Page): Promise<void> {
+  await page.unroute(MCP_AGGREGATIONS_ROUTE);
+}
+
+/** 2.4.0 卡片固定高度来自 `--sd-card-h`：≥720 240、<720 232。 */
+function cardHeightToken(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sd-card-h')),
+  );
+}
+
 function cardTestId(key: string): string {
   return `card-${core[key].kind}-${core[key].id}`;
 }
@@ -345,7 +389,7 @@ test('3 张夹具：1/2/3 列等宽、行内等高、390 第 2 张露出', async
   }
 });
 
-test('720/800/1024/1200/1440 同排等高、操作区底边对齐且最小高 200', async ({ page }) => {
+test('720/800/1024/1200/1440 同排等高、操作区底边对齐且固定高度 240', async ({ page }) => {
   for (const viewport of [
     { width: 720, height: 900 },
     { width: 800, height: 900 },
@@ -355,6 +399,8 @@ test('720/800/1024/1200/1440 同排等高、操作区底边对齐且最小高 20
   ]) {
     await openList(page, viewport, CORE);
     await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
+    const fixedHeight = await cardHeightToken(page);
+    expect(fixedHeight, `${viewport.width} --sd-card-h`).toBeCloseTo(240, 1);
     const cards = await readCards(page);
     for (const row of rows(cards)) {
       expect(spread(row.map((card) => card.top)), `${viewport.width} 行内 top`).toBeLessThanOrEqual(
@@ -370,13 +416,13 @@ test('720/800/1024/1200/1440 同排等高、操作区底边对齐且最小高 20
       ).toBeLessThanOrEqual(1);
     }
     for (const card of cards) {
-      expect(card.height, `${viewport.width} 最小高 ≥200`).toBeGreaterThanOrEqual(199.5);
+      expect(card.height, `${viewport.width} 固定高度`).toBeCloseTo(fixedHeight, 1);
     }
     await expectNoPageOverflow(page);
   }
 });
 
-test('1440 单一标准卡：无「更多」、类名一致、卡片不裁切焦点环', async ({ page }) => {
+test('1440 单一标准卡：无「更多」、类名一致、固定高度且 overflow: clip', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
   const classes = await page
@@ -384,18 +430,29 @@ test('1440 单一标准卡：无「更多」、类名一致、卡片不裁切焦
     .evaluateAll((elements) => elements.map((element) => element.getAttribute('class') ?? ''));
   expect(new Set(classes).size, '五类 + 两种规则子类型同一标准卡').toBe(1);
   for (const value of classes) {
-    expect(value).toContain('min-h-[180px]');
-    expect(value).toContain('md:min-h-[200px]');
-    expect(value).toContain('p-4');
+    expect(value).toContain('sd-card');
     expect(value).not.toContain('col-span');
+    expect(value).not.toContain('min-h-[180px]');
+    expect(value).not.toContain('md:min-h-[200px]');
   }
   await expect(page.locator('[data-testid^="action-more-aggregate-"]')).toHaveCount(0);
-  const overflow = await page
-    .locator(CARD_SELECTOR)
-    .first()
-    .evaluate((element) => getComputedStyle(element).overflow);
-  expect(overflow, '卡片不裁切 focus 轮廓').toBe('visible');
+  const firstCard = page.locator(CARD_SELECTOR).first();
+  const overflow = await firstCard.evaluate((element) => getComputedStyle(element).overflow);
+  expect(overflow, '卡片溢出由 overflow: clip 裁切').toBe('clip');
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
   const metrics = await readCards(page);
+  for (const card of metrics) {
+    expect(card.height, '卡片固定高度').toBeCloseTo(fixedHeight, 1);
+  }
+  const rightActions = await firstCard
+    .locator('.sd-card-actions-right [data-testid]')
+    .evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute('data-testid') ?? ''),
+    );
+  expect(rightActions, '右槽只有删除 + 编辑').toHaveLength(2);
+  expect(rightActions[0]).toMatch(/^action-delete-/);
+  expect(rightActions[1], '编辑在最右').toMatch(/^action-edit-/);
   const footerTop = await page
     .getByTestId('shell-footer')
     .evaluate((element) => element.getBoundingClientRect().top);
@@ -422,9 +479,11 @@ test('hover 与 focus-visible 只改样式，不改变卡片宽高', async ({ pa
   await expectNoPageOverflow(page);
 });
 
-test('390 操作区换行不溢出、按钮点击目标 ≥40px', async ({ page }) => {
+test('390 操作区不换行不溢出、固定高度 232、按钮点击目标 ≥40px', async ({ page }) => {
   await openList(page, { width: 390, height: 844 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
   const cards = await page.locator(CARD_SELECTOR).evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
@@ -441,12 +500,14 @@ test('390 操作区换行不溢出、按钮点击目标 ≥40px', async ({ page 
         actionBottom: actions.getBoundingClientRect().bottom,
         actionScrollWidth: actions.scrollWidth,
         actionClientWidth: actions.clientWidth,
+        actionFlexWrap: getComputedStyle(actions).flexWrap,
         controlHeights,
       };
     }),
   );
   for (const card of cards) {
-    expect(card.height, '390 最小高 ≥180').toBeGreaterThanOrEqual(179.5);
+    expect(card.height, '390 固定高度').toBeCloseTo(fixedHeight, 1);
+    expect(card.actionFlexWrap, '390 操作区不换行').toBe('nowrap');
     expect(card.scrollWidth, '卡片不横向溢出').toBeLessThanOrEqual(card.clientWidth + 1);
     expect(card.actionScrollWidth, '操作区不横向溢出').toBeLessThanOrEqual(
       card.actionClientWidth + 1,
@@ -455,6 +516,13 @@ test('390 操作区换行不溢出、按钮点击目标 ≥40px', async ({ page 
     for (const height of card.controlHeights) {
       expect(height, '390 点击目标 ≥40px').toBeGreaterThanOrEqual(39.5);
     }
+  }
+  const switchHeights = await page
+    .locator(`${CARD_SELECTOR} [role="switch"]`)
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  expect(switchHeights, '6 张卡都有启停开关').toHaveLength(cards.length);
+  for (const height of switchHeights) {
+    expect(height, '390 启停开关命中区 ≥40px').toBeGreaterThanOrEqual(39.5);
   }
   const footerTop = await page
     .getByTestId('shell-footer')
@@ -486,7 +554,7 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
       await expect(card, `${item.key} 卡片可见`).toBeVisible();
       await expect(card.getByRole('button', { name: '接入' })).toBeVisible();
       await expect(card.getByRole('button', { name: `删除聚合 ${fixture.name}` })).toBeVisible();
-      await expect(card.getByRole('button', { name: '编辑', exact: true })).toBeVisible();
+      await expect(card.getByRole('button', { name: `编辑聚合 ${fixture.name}` })).toBeVisible();
       await expect(card.getByRole('switch', { name: fixture.name })).toBeVisible();
       const copyAria = await card
         .locator('[data-testid^="card-actions-"] button')
@@ -524,16 +592,23 @@ test('substore：collection 夹具下为同一标准卡，格式操作打开订�
     await expect(card).toBeVisible();
     await expect(card.getByText('受保护', { exact: true })).toBeVisible();
     const className = (await card.getAttribute('class')) ?? '';
-    expect(className).toContain('min-h-[180px]');
-    expect(className).toContain('md:min-h-[200px]');
+    expect(className).toContain('sd-card');
+    expect(className).not.toContain('min-h-[180px]');
+    expect(className).not.toContain('md:min-h-[200px]');
     expect(className).not.toContain('col-span');
+    const fixedHeight = await cardHeightToken(page);
+    expect(fixedHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
+    expect((await card.boundingBox())?.height ?? 0, 'substore 卡固定高度').toBeCloseTo(
+      fixedHeight,
+      1,
+    );
     const controlHeights = await card
       .locator('[data-testid^="card-actions-"] button, [data-testid^="card-actions-"] a')
       .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
     for (const height of controlHeights) {
       expect(height, 'substore 卡 390 点击目标 ≥40px').toBeGreaterThanOrEqual(39.5);
     }
-    await card.getByRole('button', { name: '格式', exact: true }).click();
+    await card.getByRole('button', { name: `查看聚合格式 ${fixture.name}` }).click();
     const dialog = page.getByRole('dialog', { name: '订阅链接' });
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
@@ -632,44 +707,216 @@ test('长名称/路径单行截断、元信息最多两行且 title 为全文', 
   }));
   expect(pathStyle.whiteSpace).toBe('nowrap');
   expect(pathStyle.textOverflow).toBe('ellipsis');
-  const meta = card.locator('p.line-clamp-2');
+  const meta = card.locator('.sd-card-desc');
   const metaText = (await meta.textContent()) ?? '';
   await expect(meta).toHaveAttribute('title', metaText);
   const lineClamp = await meta.evaluate((element) => getComputedStyle(element).webkitLineClamp);
   expect(lineClamp).toBe('2');
 });
 
-test('MCP 标签显示「MCP 聚合 / 独立页」，不出现裸 —，入口到达独立页', async ({ page }) => {
-  await openList(page, { width: 1440, height: 900 }, CORE);
-  const chip = page.getByTestId('filter-mcp');
-  await expect(chip).toContainText('MCP 聚合');
-  await expect(chip).toContainText('独立页');
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip).toHaveAttribute('title', /MCP 聚合在独立页面管理/);
-  await expect(chip).toHaveAttribute('aria-label', /MCP 聚合/);
-  await expect(chip).toHaveAttribute('aria-label', /独立页/);
-  await expect(page.getByTestId('page-aggregates')).not.toContainText('MCP —');
-  const tablist = page.getByRole('tablist', { name: '聚合类型' });
-  await expect(tablist).not.toContainText('—');
-  const tabTexts = await tablist.getByRole('tab').allTextContents();
-  for (const text of tabTexts) {
-    if (!text.includes('MCP')) expect(text, `类型标签保持数字计数：${text}`).toMatch(/\d+$/);
+async function assertMcpCardStandardChrome(page: Page, fixture: { id: number }): Promise<Locator> {
+  // 全部类型：MCP 卡与普通聚合卡进入同一网格，同一标准卡外框与固定高度。
+  await gotoHash(page, '#/aggregates');
+  const mcpCard = page.getByTestId(`card-mcp-${fixture.id}`);
+  await expect(
+    page.getByTestId('aggregates-grid').getByTestId(`card-mcp-${fixture.id}`),
+  ).toBeVisible();
+  await expect(page.getByTestId(cardTestId('rulesProxy'))).toBeVisible();
+  const classes = await page
+    .locator(CARD_SELECTOR)
+    .evaluateAll((elements) => elements.map((element) => element.getAttribute('class') ?? ''));
+  expect(new Set(classes).size, 'MCP 与普通聚合同一标准卡').toBe(1);
+  for (const value of classes) expect(value).toContain('sd-card');
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
+  expect((await mcpCard.boundingBox())?.height ?? 0, 'MCP 卡固定高度').toBeCloseTo(fixedHeight, 1);
+  expect(
+    await mcpCard.evaluate((element) => getComputedStyle(element).overflow),
+    'MCP 卡 overflow: clip',
+  ).toBe('clip');
+  const rightActions = await mcpCard
+    .locator('.sd-card-actions-right [data-testid]')
+    .evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute('data-testid') ?? ''),
+    );
+  expect(rightActions, 'MCP 卡右槽删除在左、编辑在右').toEqual([
+    `action-delete-${fixture.id}`,
+    `action-edit-${fixture.id}`,
+  ]);
+  await expect(mcpCard.getByTestId(`action-toggle-${fixture.id}`)).toBeVisible();
+  return mcpCard;
+}
+
+async function assertMcpCardPhoneGeometry(page: Page, fixture: { id: number }): Promise<void> {
+  // 390：同一 MCP 卡固定 232，操作区不换行、点击目标 ≥40px。
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const mcpCard = page.getByTestId(`card-mcp-${fixture.id}`);
+  const phoneHeight = await cardHeightToken(page);
+  expect(phoneHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
+  await expect(page.getByTestId('page-aggregates')).toBeVisible();
+  await expect(mcpCard).toBeVisible();
+  expect((await mcpCard.boundingBox())?.height ?? 0, '390 MCP 卡固定高度').toBeCloseTo(
+    phoneHeight,
+    1,
+  );
+  const actions = mcpCard.getByTestId(`card-actions-${fixture.id}`);
+  await expect(actions).toBeVisible();
+  expect(await actions.evaluate((element) => getComputedStyle(element).flexWrap)).toBe('nowrap');
+  const controlHeights = await actions
+    .locator('button, a')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  for (const height of controlHeights) {
+    expect(height, 'MCP 卡 390 点击目标 ≥40px').toBeGreaterThanOrEqual(39.5);
   }
+  const switchHeight = await mcpCard
+    .getByRole('switch')
+    .evaluate((element) => element.getBoundingClientRect().height);
+  expect(switchHeight, 'MCP 卡 390 启停开关命中区 ≥40px').toBeGreaterThanOrEqual(39.5);
+  await expectNoPageOverflow(page);
+}
+
+test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显示 MCP 卡', async ({ page }) => {
+  expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
+  const fixture = mcpAggregation!;
+  await openList(page, { width: 1440, height: 900 }, CORE);
+  const group = page.getByRole('group', { name: '聚合类型筛选' });
+  await expect(group).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  const chip = page.getByTestId('filter-mcp');
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip).not.toHaveText(/—/);
+  const listResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations`);
+  expect(listResponse.status()).toBe(200);
+  const mcpTotal = ((await listResponse.json()) as { items: unknown[] }).items.length;
+  expect(mcpTotal, 'MCP 计数来自真实接口').toBeGreaterThanOrEqual(1);
+  await expect(chip).toContainText(String(mcpTotal));
+  await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'true');
+
+  const mcpCard = await assertMcpCardStandardChrome(page, fixture);
+
+  // MCP 筛选：URL kind=mcp，只显示 MCP 卡，chip 的 aria-pressed 跟随。
   await chip.click();
   await expect(page).toHaveURL(/kind=mcp/);
-  await expect(chip).toHaveAttribute('aria-selected', 'true');
-  const panel = page.getByTestId('state-mcp-panel');
-  await expect(panel).toBeVisible();
-  await expect(panel).toContainText('MCP 聚合在独立页面管理');
-  await expect(panel).toContainText('MCP 聚合不在本页计数');
-  await expect(panel.getByRole('link', { name: '打开 MCP 聚合' })).toHaveAttribute(
-    'href',
-    '#/aggregates/mcp',
-  );
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator(CARD_SELECTOR)).toHaveCount(mcpTotal);
+  await expect(page.locator('[data-testid^="card-mcp-"]')).toHaveCount(mcpTotal);
+  await expect(
+    page.locator(
+      '[data-testid^="card-rules-"], [data-testid^="card-ai-"], [data-testid^="card-tvbox-"], [data-testid^="card-profile-"], [data-testid^="card-book_source-"], [data-testid^="card-substore-"]',
+    ),
+  ).toHaveCount(0);
+  await expect(mcpCard).toBeVisible();
   await expectNoPageOverflow(page);
-  await page.getByRole('tab', { name: /^全部/ }).click();
-  await expect(page.getByTestId('aggregates-grid')).toBeVisible();
+
+  await assertMcpCardPhoneGeometry(page, fixture);
+
+  await page.getByTestId('filter-all').click();
   await expect(page).not.toHaveURL(/kind=mcp/);
+  await expect(page.getByTestId('aggregates-grid')).toBeVisible();
+});
+
+test('M9：warning 对象不崩溃、卡片无 [object Object]、相对地址禁用复制', async ({ page }) => {
+  expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
+  const fixture = mcpAggregation!;
+  const warning = {
+    code: 'public_url_unavailable',
+    message: '无法生成绝对地址，请使用相对路径或配置对外地址',
+  };
+  const listResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations`);
+  expect(listResponse.status()).toBe(200);
+  const payload = (await listResponse.json()) as {
+    items: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+  };
+  const body = JSON.stringify({
+    ...payload,
+    warning,
+    publicUrlAvailable: false,
+    urlSource: 'relative',
+    items: payload.items.map((item) => ({
+      ...item,
+      warning,
+      publicUrlAvailable: false,
+      urlSource: 'relative',
+      url: item.path,
+    })),
+  });
+  await fulfillMcpList(page, 200, body);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(themeInitScript('light'));
+    await loginApi(page.request);
+    await gotoHash(page, '#/aggregates?kind=mcp');
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    await expect(page.getByTestId('page-aggregates')).not.toContainText('订阅控制台遇到问题');
+
+    const banners = page.getByTestId('mcp-warning');
+    await expect(banners).toHaveCount(1);
+    await expect(banners).toContainText(warning.message);
+
+    await expect(page.getByTestId('aggregates-grid')).not.toContainText('[object Object]');
+    const card = page.getByTestId(`card-mcp-${fixture.id}`);
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText(warning.message);
+    await expect(card).toContainText(`/mcp/g/${fixture.slug}`);
+    const copy = card.getByTestId(`action-copy-${fixture.id}`);
+    await expect(copy).toBeDisabled();
+    await expect(copy).toHaveAttribute('title', '对外地址未配置');
+    await expectNoPageOverflow(page);
+  } finally {
+    await unrouteMcpList(page);
+  }
+});
+
+test('M9 详情：warning 对象不崩溃、相对地址复制禁用', async ({ page }) => {
+  expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
+  const fixture = mcpAggregation!;
+  const detailResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations/${fixture.id}`);
+  expect(detailResponse.status()).toBe(200);
+  const detail = (await detailResponse.json()) as {
+    aggregation: Record<string, unknown>;
+  };
+  const warning = {
+    code: 'public_url_unavailable',
+    message: '无法生成绝对地址，请使用相对路径或配置对外地址',
+  };
+  const body = JSON.stringify({
+    aggregation: {
+      ...detail.aggregation,
+      warning,
+      publicUrlAvailable: false,
+      urlSource: 'relative',
+      url: detail.aggregation.path,
+    },
+  });
+  const detailRoute = new RegExp(`/deck/api/mcp/aggregations/${fixture.id}$`);
+  await page.route(detailRoute, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body });
+  });
+  try {
+    await loginApi(page.request);
+    await gotoHash(page, `#/aggregates/mcp/${fixture.id}`);
+    const detailPage = page.getByTestId('page-mcp-aggregate');
+    await expect(detailPage).toBeVisible();
+    await expect(detailPage).toContainText(warning.message);
+    await expect(detailPage).not.toContainText('[object Object]');
+    await expect(detailPage).not.toContainText('订阅控制台遇到问题');
+    const copies = page.getByRole('button', { name: /复制聚合地址/ });
+    const copyCount = await copies.count();
+    expect(copyCount).toBeGreaterThan(0);
+    for (let index = 0; index < copyCount; index += 1) {
+      await expect(copies.nth(index)).toBeDisabled();
+      await expect(copies.nth(index)).toHaveAttribute('title', '对外地址未配置');
+    }
+  } finally {
+    await page.unroute(detailRoute);
+  }
 });
 
 test('状态：骨架与真实网格同列、错误态可重试', async ({ page }) => {
@@ -687,6 +934,8 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
   ).toBe(3);
   const skeletons = loading.locator(':scope > div');
   await expect(skeletons).toHaveCount(6);
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '≥720 骨架固定高度 240').toBeCloseTo(240, 1);
   const skeletonMetrics = await skeletons.evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
@@ -695,14 +944,16 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
   );
   expect(spread(skeletonMetrics.map((item) => item.width)), '骨架等宽').toBeLessThanOrEqual(1);
   for (const skeleton of skeletonMetrics) {
-    expect(skeleton.height, '骨架最小高 ≥200').toBeGreaterThanOrEqual(199.5);
+    expect(skeleton.height, '骨架与真实卡同高').toBeCloseTo(fixedHeight, 1);
   }
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
 
   await unrouteAggregateList(page);
   await fulfillAggregateList(page, 500, JSON.stringify({ error: 'R6-T 模拟聚合接口失败' }));
   await page.reload();
-  await expect(page.getByTestId('state-error')).toBeVisible();
+  // 2.4.0 起普通聚合与 MCP 合并为同一列表，单侧失败用行内错误，不占用页面级错误态。
+  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
+  await expect(page.getByTestId('state-error')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible();
   await expectNoPageOverflow(page);
   await unrouteAggregateList(page);
@@ -722,6 +973,7 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
   await expectNoPageOverflow(page);
 
   await fulfillAggregateList(page, 200, JSON.stringify({ items: [], formats: [] }));
+  await fulfillMcpList(page, 200, JSON.stringify({ items: [] }));
   await gotoHash(page, '#/aggregates');
   await page.reload();
   await expect(page.getByTestId('state-empty')).toBeVisible();
@@ -730,6 +982,7 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
     page.getByTestId('state-empty').getByRole('button', { name: '新建聚合' }),
   ).toBeVisible();
   await expectNoPageOverflow(page);
+  await unrouteMcpList(page);
   await unrouteAggregateList(page);
 });
 
@@ -811,6 +1064,8 @@ test('20 张卡（含旧 compact 索引）保持同一标准卡与三列等宽',
   await openList(page, { width: 1440, height: 900 }, BULK);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(20);
   expect(await gridColumns(page), '20 张三列').toBe(3);
+  const fixedHeight = await cardHeightToken(page);
+  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
   const cards = await readCards(page);
   expect(spread(cards.map((card) => card.width)), '20 张等宽').toBeLessThanOrEqual(1);
   for (const row of rows(cards)) {
@@ -821,7 +1076,7 @@ test('20 张卡（含旧 compact 索引）保持同一标准卡与三列等宽',
     );
   }
   for (const card of cards) {
-    expect(card.height, '20 张最小高 ≥200').toBeGreaterThanOrEqual(199.5);
+    expect(card.height, '20 张固定高度').toBeCloseTo(fixedHeight, 1);
   }
   const classes = await page
     .locator(CARD_SELECTOR)

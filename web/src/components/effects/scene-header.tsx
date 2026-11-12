@@ -61,14 +61,16 @@ export function SceneHeader({
           indexClassName={isFull ? 'sd-scene-parallax' : undefined}
           descriptionClassName="sd-scene-desc"
           actionsClassName="sd-scene-actions"
+          metaExtra={
+            isFull && pill ? (
+              <span aria-hidden="true" className="sd-scene-pill">
+                {pill}
+              </span>
+            ) : undefined
+          }
           className="mb-0"
         />
       </div>
-      {isFull && pill ? (
-        <span aria-hidden="true" className="sd-scene-pill">
-          {pill}
-        </span>
-      ) : null}
     </section>
   );
 }

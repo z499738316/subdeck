@@ -23,6 +23,7 @@ export interface AggregateDialogsProps {
   subscriptions: JsonObject[];
   overview?: SubStoreOverview;
   onSaved: () => void;
+  onSwitchToMcp: () => void;
   wizardTarget: Aggregate | null;
   onWizardClose: () => void;
   formatsTarget: Aggregate | null;
@@ -52,6 +53,7 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         subscriptions={props.subscriptions}
         overview={props.overview}
         onSaved={props.onSaved}
+        onSwitchToMcp={props.onSwitchToMcp}
       />
       <AccessWizard
         open={Boolean(props.wizardTarget)}

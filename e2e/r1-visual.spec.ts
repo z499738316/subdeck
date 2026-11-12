@@ -262,7 +262,7 @@ for (const theme of THEMES) {
     await expect(page.getByTestId('page-aggregates')).toBeVisible();
     // 独立上下文 + init script 必须让首屏即为目标主题；light 若被拍成深色会在此失败。
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await page.getByRole('button', { name: '接入', exact: true }).first().click();
+    await page.getByRole('button', { name: '接入' }).first().click();
     await expect(page.getByTestId('dialog-access-wizard')).toBeVisible();
     await captureShot(
       page,

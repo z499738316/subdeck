@@ -1,3 +1,5 @@
+import { warningText } from '@/lib/warning-text';
+
 export interface ExportWarning {
   code: string;
   message: string;
@@ -19,7 +21,7 @@ export interface ExportResult {
   baseUrl?: string;
   urlSource?: string;
   publicUrlAvailable?: boolean;
-  warning?: string | null;
+  warning?: string | ExportWarning | null;
   serverCount?: number;
   variables?: ExportVariable[];
   warnings?: ExportWarning[];
@@ -75,7 +77,7 @@ export function exportWarnings(result: ExportResult | undefined): string[] {
     const value = String(message ?? '').trim();
     if (value && !out.includes(value)) out.push(value);
   };
-  push(result.warning);
+  push(warningText(result.warning));
   for (const item of result.warnings ?? []) push(item?.message);
   if (result.publicUrlAvailable === false) {
     push('无法生成绝对地址，已使用相对路径；请配置对外地址或通过域名访问');

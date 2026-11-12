@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import type { Aggregate, JsonObject, Resource, SubStoreOverview } from '@/lib/api-types';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAggregateEditorActions, useAggregateEditorState } from './aggregate-editor-hooks';
@@ -13,6 +13,55 @@ export interface AggregateEditorDialogProps {
   subscriptions: JsonObject[];
   overview?: SubStoreOverview;
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
+  /** 选中「MCP 聚合」后就地打开 MCP 编辑器（不跳路由）。 */
+  onSwitchToMcp?: () => void;
+}
+
+/** 关闭确认、冲突、删除与「切换 MCP」确认。 */
+function EditorConfirmLayer({
+  existing,
+  state,
+  actions,
+  pendingMcp,
+  setPendingMcp,
+  onOpenChange,
+}: {
+  existing?: Aggregate | null;
+  state: ReturnType<typeof useAggregateEditorState>;
+  actions: ReturnType<typeof useAggregateEditorActions>;
+  pendingMcp: boolean;
+  setPendingMcp: (value: boolean) => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <EditorConfirms
+      existing={existing}
+      closeOpen={state.closeOpen}
+      onCloseOpenChange={(next) => {
+        state.setCloseOpen(next);
+        if (!next) setPendingMcp(false);
+      }}
+      conflictOpen={state.conflictOpen}
+      onConflictOpenChange={state.setConflictOpen}
+      deleteOpen={state.deleteOpen}
+      onDeleteOpenChange={state.setDeleteOpen}
+      saving={state.saving}
+      deleting={state.deleting}
+      onDiscard={() => {
+        const switchToMcp = pendingMcp;
+        setPendingMcp(false);
+        state.setCloseOpen(false);
+        state.setDirty(false);
+        onOpenChange(false);
+        if (switchToMcp) actions.switchToMcp();
+      }}
+      onForceSave={() => {
+        state.setConflictOpen(false);
+        actions.save(true);
+      }}
+      onDelete={actions.remove}
+    />
+  );
 }
 
 export function AggregateEditorDialog({
@@ -24,9 +73,20 @@ export function AggregateEditorDialog({
   subscriptions,
   overview,
   onSaved,
+  onSwitchToMcp,
 }: AggregateEditorDialogProps) {
   const state = useAggregateEditorState(open, existing);
-  const actions = useAggregateEditorActions({ state, existing, onOpenChange, onSaved });
+  const actions = useAggregateEditorActions({
+    state,
+    existing,
+    onOpenChange,
+    onSaved,
+    onSwitchToMcp,
+  });
+  const [pendingMcp, setPendingMcp] = useState(false);
+  useEffect(() => {
+    if (!open) setPendingMcp(false);
+  }, [open]);
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : actions.requestClose())}>
@@ -55,8 +115,13 @@ export function AggregateEditorDialog({
             errors={state.errors}
             onKindChange={state.setKind}
             onMcp={() => {
+              if (state.dirty) {
+                setPendingMcp(true);
+                state.setCloseOpen(true);
+                return;
+              }
               onOpenChange(false);
-              actions.navigateMcp();
+              actions.switchToMcp();
             }}
           />
           <EditorFooter
@@ -68,26 +133,13 @@ export function AggregateEditorDialog({
           />
         </DialogContent>
       </Dialog>
-      <EditorConfirms
+      <EditorConfirmLayer
         existing={existing}
-        closeOpen={state.closeOpen}
-        onCloseOpenChange={state.setCloseOpen}
-        conflictOpen={state.conflictOpen}
-        onConflictOpenChange={state.setConflictOpen}
-        deleteOpen={state.deleteOpen}
-        onDeleteOpenChange={state.setDeleteOpen}
-        saving={state.saving}
-        deleting={state.deleting}
-        onDiscard={() => {
-          state.setCloseOpen(false);
-          state.setDirty(false);
-          onOpenChange(false);
-        }}
-        onForceSave={() => {
-          state.setConflictOpen(false);
-          actions.save(true);
-        }}
-        onDelete={actions.remove}
+        state={state}
+        actions={actions}
+        pendingMcp={pendingMcp}
+        setPendingMcp={setPendingMcp}
+        onOpenChange={onOpenChange}
       />
     </>
   );

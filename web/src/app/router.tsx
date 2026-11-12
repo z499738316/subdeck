@@ -10,7 +10,6 @@ const ResourceEditorRoute = lazy(() => import('@/pages/resources/resource-editor
 const AggregatesPage = lazy(() => import('@/pages/aggregates/aggregates-page'));
 const ProfileEditorPage = lazy(() => import('@/pages/aggregates/profile-editor-page'));
 const McpPage = lazy(() => import('@/pages/mcp/mcp-page'));
-const McpAggregationsPage = lazy(() => import('@/pages/mcp/mcp-aggregations-page'));
 const McpAggregationDetailPage = lazy(() => import('@/pages/mcp/mcp-aggregation-detail-page'));
 const LogsPage = lazy(() => import('@/pages/logs/logs-page'));
 const ServicesPage = lazy(() => import('@/pages/services/services-page'));
@@ -44,7 +43,6 @@ export const router = createHashRouter([
       { path: 'mcp', element: page(<McpPage />) },
       { path: 'r/:id', element: page(<ResourceEditorRoute />) },
       { path: 'aggregates', element: page(<AggregatesPage />) },
-      { path: 'aggregates/mcp', element: page(<McpAggregationsPage />) },
       { path: 'aggregates/mcp/:id', element: page(<McpAggregationDetailPage />) },
       { path: 'profile/:id', element: page(<ProfileEditorPage />) },
       { path: 'ai', element: page(<AiAssistantPage />) },

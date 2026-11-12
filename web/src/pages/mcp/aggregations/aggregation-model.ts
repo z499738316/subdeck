@@ -60,6 +60,27 @@ export function publicEndpoint(aggregation: McpAggregation): string {
   return aggregation.url || aggregation.path || '';
 }
 
+export interface AggregationLink {
+  /** 展示值：优先绝对地址；对外地址未配置时回退后端给的相对路径。 */
+  display: string;
+  /** 只有绝对地址且后端声明公开地址可用时才允许复制。 */
+  copyable: boolean;
+  /** 不可复制时的原因（用于 title / sr-only 提示）。 */
+  reason: string;
+}
+
+/**
+ * 复制入口判据（AC-M9）：`publicUrlAvailable === false` 或没有绝对 `url` 时禁用，
+ * 不得把 `/mcp/g/<slug>` 这类相对路径当公开地址复制。
+ */
+export function aggregationLink(aggregation: McpAggregation): AggregationLink {
+  const url = String(aggregation.url || '').trim();
+  const display = url || String(aggregation.path || '').trim();
+  const absolute = /^https?:\/\//i.test(url);
+  const copyable = Boolean(url) && absolute && aggregation.publicUrlAvailable !== false;
+  return { display, copyable, reason: copyable ? '' : '对外地址未配置' };
+}
+
 export function healthLamp(status: string | null | undefined): LampStatus {
   if (status === 'on' || status === 'ok') return 'ok';
   if (status === 'warn') return 'warn';
@@ -100,8 +121,12 @@ export function errorText(value: string | null | undefined, limit = 200): string
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
+/**
+ * 卡片/详情错误只取健康检查结果；页面级公开地址 warning（对象形态）不进入卡片，
+ * 由列表顶部的 `mcp-warning` 一行提示展示（02-ui §5）。
+ */
 export function aggregationError(aggregation: McpAggregation): string {
-  return String(aggregation.health?.lastError || aggregation.warning || '').trim();
+  return errorText(aggregation.health?.lastError);
 }
 
 export function memberError(member: AggregationMember): string {

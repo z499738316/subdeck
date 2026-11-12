@@ -1,3 +1,9 @@
+export interface PublicUrlWarning {
+  code?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 export interface McpServer {
   id: number;
   name: string;
@@ -41,7 +47,7 @@ export interface McpServer {
   urlConfigured?: boolean;
   urlSource?: string;
   publicUrlAvailable?: boolean;
-  warning?: string | null;
+  warning?: string | PublicUrlWarning | null;
   createdAt: string;
   updatedAt: string;
   notice?: string;
@@ -53,7 +59,7 @@ export interface McpServerListResponse {
   baseUrl: string;
   urlSource: string;
   publicUrlAvailable: boolean;
-  warning: string | null;
+  warning: string | PublicUrlWarning | null;
   configuredInvalid: boolean;
   builtin: McpServer;
 }
@@ -83,7 +89,7 @@ export interface McpAggregation {
   url: string;
   urlSource?: string;
   publicUrlAvailable?: boolean;
-  warning?: string | null;
+  warning?: string | PublicUrlWarning | null;
   serverCount: number;
   enabledServerCount: number;
   toolCount: number;
@@ -103,7 +109,7 @@ export interface McpAggregationListResponse {
   baseUrl: string;
   urlSource: string;
   publicUrlAvailable: boolean;
-  warning: string | null;
+  warning: string | PublicUrlWarning | null;
   configuredInvalid: boolean;
   aggregationCount: number;
 }

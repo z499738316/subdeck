@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { McpAggregation } from '@/lib/api-types';
 import {
   aggregationCheckToast,
+  aggregationError,
+  aggregationLink,
   aggregationStatus,
   asMember,
   buildAggregationPayload,
@@ -72,6 +74,45 @@ describe('aggregation helpers', () => {
 
   it('builds the member tool prefix from the slug', () => {
     expect(memberPrefix(asMember({ serverId: 1, slug: 'github' }))).toBe('github__');
+  });
+});
+
+describe('aggregation warnings and public links', () => {
+  it('keeps page-level warnings out of the card error line', () => {
+    const withWarning = aggregation({
+      warning: { code: 'public_url_unavailable', message: '无法生成绝对地址' },
+      health: { status: 'bad', lastCheckAt: '', lastError: '', toolCount: 0 },
+    });
+    expect(aggregationError(withWarning)).toBe('');
+
+    const withError = aggregation({
+      warning: { code: 'public_url_unavailable', message: '无法生成绝对地址' },
+      health: { status: 'bad', lastCheckAt: '', lastError: '  上游 501  ', toolCount: 0 },
+    });
+    expect(aggregationError(withError)).toBe('上游 501');
+  });
+
+  it('only copies an absolute public url when the backend says it is available', () => {
+    expect(aggregationLink(aggregation())).toEqual({
+      display: 'https://deck.example.com/mcp/g/tools',
+      copyable: true,
+      reason: '',
+    });
+
+    const relative = aggregation({
+      url: '/mcp/g/tools',
+      urlSource: 'relative',
+      publicUrlAvailable: false,
+      warning: { code: 'public_url_unavailable', message: '无法生成绝对地址' },
+    });
+    expect(aggregationLink(relative)).toEqual({
+      display: '/mcp/g/tools',
+      copyable: false,
+      reason: '对外地址未配置',
+    });
+
+    expect(aggregationLink(aggregation({ url: '', path: '/mcp/g/tools' })).copyable).toBe(false);
+    expect(aggregationLink(aggregation({ url: '', path: '' })).display).toBe('');
   });
 });
 

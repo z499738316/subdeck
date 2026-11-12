@@ -57,8 +57,10 @@ export function useAggregateEditorActions(options: {
   existing?: Aggregate | null;
   onOpenChange: (open: boolean) => void;
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
+  /** 类型选择器选中「MCP 聚合」：就地切换 MCP 编辑器，不跳路由（2.4.0）。 */
+  onSwitchToMcp?: () => void;
 }) {
-  const { state, existing, onOpenChange, onSaved } = options;
+  const { state, existing, onOpenChange, onSaved, onSwitchToMcp } = options;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const save = (force = false) =>
@@ -88,6 +90,6 @@ export function useAggregateEditorActions(options: {
     if (state.dirty) state.setCloseOpen(true);
     else onOpenChange(false);
   };
-  const navigateMcp = () => navigate('/aggregates/mcp');
-  return { save, remove, requestClose, navigateMcp };
+  const switchToMcp = () => onSwitchToMcp?.();
+  return { save, remove, requestClose, switchToMcp };
 }

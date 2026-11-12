@@ -127,6 +127,16 @@
   --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.4);
 
   /*
+   * 2.4.0 列表卡片外框与场景头叠压（02-ui §1.1/§2.1）：
+   * 资源/聚合/MCP 三页共用；页面与卡组件不得自行写 16/24/232/240。
+   */
+  --sd-band-overlap: 16px;
+  --sd-card-h: 232px;
+  --sd-card-pad: 12px;
+  --sd-card-desc-h: 42px;
+  --sd-card-actions-h: 49px;
+
+  /*
    * 场景/氛围变量（2.2.0 引入）：深色为默认，既有 --color-* 一行不改；
    * 深色只保留 2.1.0 的铜光晕，其余氛围层透明，不跑特效。
    */
@@ -288,10 +298,21 @@
   --layout-auth-halo: 680px;
 }
 
+/* 卡片外框几何（与主题无关）：720 起卡片 240、内边距 16、叠压 24。 */
+@media (width >= 720px) {
+  :root {
+    --sd-band-overlap: 24px;
+    --sd-card-h: 240px;
+    --sd-card-pad: 16px;
+  }
+}
+
 /* 桌面页脚贴底单行 40px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */
 @media (width >= 900px) {
   :root {
     --toast-offset: calc(var(--layout-footer) + env(safe-area-inset-bottom) + 12px);
+    /* ≥900 按钮高 28，操作槽随之下调。 */
+    --sd-card-actions-h: 45px;
   }
 }
 

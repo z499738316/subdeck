@@ -10,8 +10,17 @@ import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import {
+  CardActions,
+  CardDesc,
+  CardHead,
+  CardMeta,
+  CardPath,
+  CardShell,
+  CardTitle,
+} from '@/components/common/card-frame';
 import { formatRelative } from '@/lib/format';
-import { aggregateMeta, aggregateUrl, ruleTypeText, withToken } from './aggregate-model';
+import { aggregateMeta, aggregateUrl, withToken } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 
 export interface AggregateCardProps {
@@ -26,9 +35,8 @@ export interface AggregateCardProps {
   toggling?: boolean;
 }
 
-/** 标签行顺序固定：类型 → 受保护 → 未发布 → 规则子类型（最窄屏被裁也不影响关键徽标）。 */
+/** 顶部徽标：类型 → 受保护（最多 3 个，超出由槽位裁掉）。 */
 function CardTags({ aggregate }: { aggregate: Aggregate }) {
-  const title = ruleTypeText(aggregate);
   return (
     <>
       <TypeBadge code={aggregate.kind} />
@@ -38,8 +46,6 @@ function CardTags({ aggregate }: { aggregate: Aggregate }) {
           受保护
         </Badge>
       ) : null}
-      {!aggregate.enabled ? <Badge tone="neutral">未发布</Badge> : null}
-      {title ? <span className="text-meta text-muted">{title}</span> : null}
     </>
   );
 }
@@ -47,29 +53,11 @@ function CardTags({ aggregate }: { aggregate: Aggregate }) {
 function aggregateStatus(aggregate: Aggregate): {
   status: 'ok' | 'warn' | 'idle';
   label: string;
+  cache: string;
 } {
-  if (!aggregate.enabled) return { status: 'idle', label: '链接不可用' };
-  if (aggregate.cachedBytes) return { status: 'ok', label: '缓存正常' };
-  return { status: 'warn', label: '暂无缓存' };
-}
-
-function CardHeading({ aggregate }: { aggregate: Aggregate }) {
-  return (
-    <div className="min-w-0 flex-1">
-      <div className="flex max-h-12 flex-wrap items-center gap-1.5 overflow-hidden">
-        <CardTags aggregate={aggregate} />
-      </div>
-      <h2 className="mt-1.5 truncate text-title-sm font-semibold text-text" title={aggregate.name}>
-        {aggregate.name}
-      </h2>
-      <p
-        className="mt-0.5 truncate font-mono text-meta text-text-soft"
-        title={aggregate.publicPath}
-      >
-        {aggregate.publicPath}
-      </p>
-    </div>
-  );
+  if (!aggregate.enabled) return { status: 'idle', label: '已停用', cache: '链接不可用' };
+  if (aggregate.cachedBytes) return { status: 'ok', label: '已发布', cache: '缓存正常' };
+  return { status: 'warn', label: '已发布', cache: '暂无缓存' };
 }
 
 function useCardCopy(aggregate: Aggregate) {
@@ -85,88 +73,128 @@ function useCardCopy(aggregate: Aggregate) {
   });
 }
 
-function CardActions({
+function AggregateTypeAction({
   aggregate,
-  onEdit,
+  onFormats,
+  onTvboxCheck,
+  onAiInfo,
+}: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck' | 'onAiInfo'>) {
+  if (aggregate.kind === 'profile') {
+    return (
+      <Button
+        asChild
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`打开整包配置编辑器 ${aggregate.name}`}
+        title="编辑器"
+      >
+        <Link to={`/profile/${aggregate.id}`} data-testid={`action-edit-profile-${aggregate.id}`}>
+          <Pencil aria-hidden className="size-4" />
+        </Link>
+      </Button>
+    );
+  }
+  if (aggregate.kind === 'substore') {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`查看聚合格式 ${aggregate.name}`}
+        title="格式"
+        onClick={() => onFormats(aggregate)}
+        data-testid={`action-formats-${aggregate.id}`}
+      >
+        <Copy aria-hidden className="size-4" />
+      </Button>
+    );
+  }
+  if (aggregate.kind === 'rules' && aggregate.config?.ruleType === 'proxy') {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`查看规则格式 ${aggregate.name}`}
+        title="规则格式"
+        onClick={() => onFormats(aggregate)}
+        data-testid={`action-formats-${aggregate.id}`}
+      >
+        <ScrollText aria-hidden className="size-4" />
+      </Button>
+    );
+  }
+  if (aggregate.kind === 'tvbox') {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`体检 TVBox 聚合 ${aggregate.name}`}
+        title="体检"
+        onClick={() => onTvboxCheck(aggregate)}
+        data-testid={`action-check-${aggregate.id}`}
+      >
+        <Radar aria-hidden className="size-4" />
+      </Button>
+    );
+  }
+  if (aggregate.kind === 'ai') {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`查看网关信息 ${aggregate.name}`}
+        title="网关信息"
+        onClick={() => onAiInfo(aggregate)}
+        data-testid={`action-gateway-${aggregate.id}`}
+      >
+        <Sparkles aria-hidden className="size-4" />
+      </Button>
+    );
+  }
+  return null;
+}
+
+function CardContentActions({
+  aggregate,
   onWizard,
   onFormats,
   onTvboxCheck,
   onAiInfo,
-  onDelete,
-}: Omit<AggregateCardProps, 'onToggle' | 'toggling'>) {
+}: Omit<AggregateCardProps, 'onEdit' | 'onDelete' | 'onToggle' | 'toggling'>) {
   const copy = useCardCopy(aggregate);
   return (
-    <div
-      data-testid={`card-actions-${aggregate.id}`}
-      className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-border-soft pt-3"
-    >
+    <>
       <ProtectedCopyButton
         copy={copy}
         protectedLabel="复制受保护链接"
         publicLabel="复制链接"
         objectLabel={`：${aggregate.name}`}
-        variant="secondary"
-        size="sm"
+        iconOnly
+        hideReason
+        variant="ghost"
+        size="icon-sm"
+        data-testid={`action-copy-${aggregate.id}`}
       />
-      <Button variant="ghost" size="sm" onClick={() => onWizard(aggregate)}>
-        <Blocks aria-hidden className="size-3.5" />
-        接入
-      </Button>
-      {aggregate.kind === 'profile' ? (
-        <Button asChild variant="ghost" size="sm">
-          <Link to={`/profile/${aggregate.id}`}>
-            <Pencil aria-hidden className="size-3.5" />
-            编辑器
-          </Link>
-        </Button>
-      ) : null}
-      {aggregate.kind === 'substore' ? (
-        <Button variant="ghost" size="sm" onClick={() => onFormats(aggregate)}>
-          <Copy aria-hidden className="size-3.5" />
-          格式
-        </Button>
-      ) : null}
-      {aggregate.kind === 'rules' && aggregate.config?.ruleType === 'proxy' ? (
-        <Button variant="ghost" size="sm" onClick={() => onFormats(aggregate)}>
-          <ScrollText aria-hidden className="size-3.5" />
-          规则格式
-        </Button>
-      ) : null}
-      {aggregate.kind === 'tvbox' ? (
-        <Button variant="ghost" size="sm" onClick={() => onTvboxCheck(aggregate)}>
-          <Radar aria-hidden className="size-3.5" />
-          体检
-        </Button>
-      ) : null}
-      {aggregate.kind === 'ai' ? (
-        <Button variant="ghost" size="sm" onClick={() => onAiInfo(aggregate)}>
-          <Sparkles aria-hidden className="size-3.5" />
-          网关信息
-        </Button>
-      ) : null}
       <Button
-        variant="danger-outline"
-        size="sm"
-        aria-label={`删除聚合 ${aggregate.name}`}
-        onClick={() => onDelete(aggregate)}
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`接入聚合 ${aggregate.name}`}
+        title="接入"
+        onClick={() => onWizard(aggregate)}
+        data-testid={`action-connect-${aggregate.id}`}
       >
-        <Trash2 aria-hidden className="size-3.5" />
-        删除
+        <Blocks aria-hidden className="size-4" />
       </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="md:ml-auto"
-        onClick={() => onEdit(aggregate)}
-      >
-        <Pencil aria-hidden className="size-3.5" />
-        编辑
-      </Button>
-    </div>
+      <AggregateTypeAction
+        aggregate={aggregate}
+        onFormats={onFormats}
+        onTvboxCheck={onTvboxCheck}
+        onAiInfo={onAiInfo}
+      />
+    </>
   );
 }
 
-/** 唯一标准卡：所有类型同一解剖、同内边距，操作区贴底，同排由网格拉伸等高。 */
+/** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
 export function AggregateCard({
   aggregate,
   onEdit,
@@ -179,42 +207,71 @@ export function AggregateCard({
   toggling,
 }: AggregateCardProps) {
   const status = aggregateStatus(aggregate);
-  const meta = aggregateMeta(aggregate).join(' · ');
+  const desc = aggregateMeta(aggregate).join(' · ');
+  const meta = `更新于 ${formatRelative(aggregate.updatedAt)} · ${status.cache}`;
   return (
-    <article
-      data-testid={`card-${aggregate.kind}-${aggregate.id}`}
-      data-sd-spotlight=""
-      className="sd-card-paper sd-hover-line flex min-h-[180px] min-w-0 flex-col gap-3 rounded-lg border border-border-soft bg-surface p-4 shadow-panel hover:border-border-control md:min-h-[200px]"
-      aria-label={`${aggregate.name} 聚合`}
+    <CardShell
+      label={`${aggregate.name} 聚合`}
+      testId={`card-${aggregate.kind}-${aggregate.id}`}
+      kind={aggregate.kind}
     >
-      <div className="flex items-start justify-between gap-2">
-        <CardHeading aggregate={aggregate} />
-        <label className="flex min-h-10 shrink-0 items-center gap-2 text-meta text-muted">
+      <CardHead
+        left={<CardTags aggregate={aggregate} />}
+        right={
           <Switch
+            hitArea="card"
             checked={aggregate.enabled}
             disabled={toggling}
             aria-label={`${aggregate.enabled ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
             onCheckedChange={(checked) => onToggle(aggregate, checked === true)}
           />
-          {aggregate.enabled ? '已发布' : '已停用'}
-        </label>
-      </div>
-      <p className="line-clamp-2 text-meta text-muted" title={meta}>
-        {meta}
-      </p>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta text-dim">
-        <span>更新于 {formatRelative(aggregate.updatedAt)}</span>
-        <StatusLamp status={status.status} label={status.label} />
-      </div>
-      <CardActions
-        aggregate={aggregate}
-        onEdit={onEdit}
-        onWizard={onWizard}
-        onFormats={onFormats}
-        onTvboxCheck={onTvboxCheck}
-        onAiInfo={onAiInfo}
-        onDelete={onDelete}
+        }
       />
-    </article>
+      <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
+      <CardPath title={aggregate.publicPath}>{aggregate.publicPath || '暂无公开路径'}</CardPath>
+      <CardDesc title={desc}>{desc}</CardDesc>
+      <CardMeta title={`${status.label} · ${meta}`}>
+        <StatusLamp status={status.status} label={status.label} />
+        <span className="truncate">{meta}</span>
+      </CardMeta>
+      <CardActions
+        testId={`card-actions-${aggregate.id}`}
+        left={
+          <CardContentActions
+            aggregate={aggregate}
+            onWizard={onWizard}
+            onFormats={onFormats}
+            onTvboxCheck={onTvboxCheck}
+            onAiInfo={onAiInfo}
+          />
+        }
+        right={
+          <>
+            <Button
+              variant="danger-outline"
+              size="icon-sm"
+              aria-label={`删除聚合 ${aggregate.name}`}
+              title={`删除聚合 ${aggregate.name}`}
+              onClick={() => onDelete(aggregate)}
+              data-testid={`action-delete-${aggregate.id}`}
+            >
+              <Trash2 aria-hidden className="size-4" />
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-lg:w-10 max-lg:px-0"
+              aria-label={`编辑聚合 ${aggregate.name}`}
+              title={`编辑聚合 ${aggregate.name}`}
+              onClick={() => onEdit(aggregate)}
+              data-testid={`action-edit-${aggregate.id}`}
+            >
+              <Pencil aria-hidden className="size-3.5" />
+              <span className="max-lg:sr-only">编辑</span>
+            </Button>
+          </>
+        }
+      />
+    </CardShell>
   );
 }

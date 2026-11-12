@@ -157,7 +157,7 @@ test('K-05 Dialog focus trap、Esc 关闭并回焦', async ({ page }) => {
 
   // F-C：编辑入口（卡片按钮）关闭后同样回到触发按钮。
   const card = page.getByTestId(`card-rules-${fixtures.aggRules.id}`);
-  const editTrigger = card.getByRole('button', { name: '编辑', exact: true });
+  const editTrigger = card.getByTestId(`action-edit-${fixtures.aggRules.id}`);
   await editTrigger.click();
   const editDialog = page.getByTestId('dialog-aggregate');
   await expect(editDialog).toBeVisible();
@@ -308,13 +308,10 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
       }),
     });
   });
-  // 触发一次数据写请求（资源启停），401 应由统一处理回登录。
-  const menu = page.locator('[data-testid^="action-more-resource-"]').first();
-  await menu.click();
-  await page
-    .getByRole('menuitem', { name: /停用资源|启用资源/ })
-    .first()
-    .click();
+  // 触发一次数据写请求（资源卡顶部启停开关），401 应由统一处理回登录。
+  const toggle = page.getByTestId(`action-toggle-${fixtures.ruleProxy.id}`);
+  await expect(toggle).toBeVisible();
+  await toggle.click();
   await expect(page).toHaveURL(/#\/login/);
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   const returnHash = await page.evaluate(() => sessionStorage.getItem('subdeck:return-hash'));

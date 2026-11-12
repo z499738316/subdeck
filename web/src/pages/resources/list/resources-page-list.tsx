@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { CardSkeleton } from '@/components/common/card-frame';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { Button } from '@/components/ui/button';
 import type { Resource } from '@/lib/api-types';
@@ -19,10 +20,7 @@ function ResourceSkeletons() {
   return (
     <div className={GRID_CLASS} data-testid="state-loading" aria-label="正在加载资源">
       {Array.from({ length: 6 }, (_, index) => (
-        <div
-          key={index}
-          className="sd-skeleton min-h-[180px] rounded-lg border border-border-soft bg-surface md:min-h-[200px]"
-        />
+        <CardSkeleton key={index} />
       ))}
     </div>
   );
