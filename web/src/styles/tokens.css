@@ -1,7 +1,8 @@
 /*
- * 订阅控制台设计 tokens — 全仓唯一来源（02-ui §2，Graphite & Copper）。
- * 深色为默认；:root[data-theme="light"] 覆盖浅色。主题只有 light/dark 两套。
- * 组件/页面只能使用主题类或 var(--color-*)；除本文件与 theme.ts 首屏兜底外禁止 hex。
+ * 订阅控制台设计 tokens — 全仓唯一来源。
+ * 深色为 Graphite & Copper（默认）；2.3.0 浅色为「钢蓝冷雾」（Steel）。
+ * :root[data-theme="light"] 覆盖浅色，主题只有 light/dark 两套。
+ * 组件/页面只能使用主题类或 var(--color-*)；除本文件与首屏兜底（theme.ts / theme-init / index.html）外禁止 hex。
  */
 :root {
   color-scheme: dark;
@@ -126,11 +127,11 @@
   --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.4);
 
   /*
-   * 2.2.0 暖光/纸感特效变量：深色为默认，既有 --color-* 一行不改；
+   * 场景/氛围变量（2.2.0 引入）：深色为默认，既有 --color-* 一行不改；
    * 深色只保留 2.1.0 的铜光晕，其余氛围层透明，不跑特效。
    */
   --sd-border-soft: var(--color-border);
-  /* 登录卡等「柔和浮层卡」边框：浅色专用暖边；深色沿用 --color-border（2.1.0 computed #717b86）。 */
+  /* 登录卡等「柔和浮层卡」边框：浅色专用冷调柔边；深色沿用 --color-border（2.1.0 computed #717b86）。 */
   --sd-border-card: var(--color-border);
   --sd-halo: rgba(226, 145, 95, 0.1);
   --sd-glow: transparent;
@@ -193,87 +194,88 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --color-bg: #efe7da;
-  --color-bg-grid: rgba(88, 66, 44, 0.045);
-  --color-surface: #f7f1e6;
-  --color-surface-raised: #faf4ea;
-  --color-surface-sunken: #e9dfd0;
-  --color-surface-hover: #f2eadc;
-  --color-surface-active: #e8ddc9;
-  --color-border: #8a7458;
-  --color-border-strong: #d7c7b3;
-  --color-border-control: #85725c;
-  --color-border-control-hover: #6b5844;
-  --color-text: #2a2119;
-  --color-text-soft: #4a3f33;
-  --color-muted: #5d4f3f;
-  --color-dim: #6a5b47;
-  --color-accent: #9c4a20;
-  --color-accent-fill: #9c4a20;
-  --color-accent-strong: #8a421c;
-  --color-on-accent: #fff8f2;
-  --color-accent-soft: rgba(156, 74, 32, 0.08);
-  --color-accent-border: #b26b45;
-  --color-info: #1a5f8b;
+  /* 2.3.0「钢蓝冷雾」：浅色全量 token；深色 :root 59 个 --color-* 一行不改。 */
+  --color-bg: #dfeaf6;
+  --color-bg-grid: rgba(64, 98, 132, 0.05);
+  --color-surface: #e9f1f9;
+  --color-surface-raised: #eef4fb;
+  --color-surface-sunken: #d4e2ef;
+  --color-surface-hover: #dbe8f5;
+  --color-surface-active: #d0dfee;
+  --color-border: #647d94;
+  --color-border-strong: #c3d0dd;
+  --color-border-control: #5d748b;
+  --color-border-control-hover: #46596d;
+  --color-text: #17222e;
+  --color-text-soft: #2b3a4a;
+  --color-muted: #43566b;
+  --color-dim: #4b6176;
+  --color-accent: #1f5c96;
+  --color-accent-fill: #1f5c96;
+  --color-accent-strong: #174a7a;
+  --color-on-accent: #f4f9ff;
+  --color-accent-soft: rgba(31, 92, 150, 0.09);
+  --color-accent-border: #4d7aa8;
+  --color-info: #0b6b70;
   --color-success: #176743;
   --color-warn: #7a5200;
   --color-danger: #ae1f2d;
   --color-danger-strong: #8d1622;
-  --color-info-soft: rgba(26, 95, 139, 0.1);
+  --color-info-soft: rgba(11, 107, 112, 0.1);
   --color-success-soft: rgba(23, 103, 67, 0.1);
   --color-warn-soft: rgba(122, 82, 0, 0.1);
   --color-danger-soft: rgba(174, 31, 45, 0.1);
-  --color-focus: #8a421c;
-  --color-focus-on-accent: #fff8f2;
-  --color-overlay: rgba(43, 32, 22, 0.4);
-  --color-selection: rgba(156, 74, 32, 0.18);
-  --color-code-bg: #ece2d3;
-  --color-code-text: #2a2119;
-  --color-code-gutter: #6a5b47;
-  --color-code-active: rgba(156, 74, 32, 0.06);
-  --color-scrollbar: #927d61;
-  --color-scrollbar-hover: #7a674e;
-  --color-brand-bg: #1a1512;
-  --color-brand-text: #f6efe8;
-  --color-brand-accent: #e2915f;
+  --color-focus: #174a7a;
+  --color-focus-on-accent: #f4f9ff;
+  --color-overlay: rgba(16, 28, 42, 0.38);
+  --color-selection: rgba(31, 92, 150, 0.2);
+  --color-code-bg: #dde9f5;
+  --color-code-text: #17222e;
+  --color-code-gutter: #4b6176;
+  --color-code-active: rgba(31, 92, 150, 0.07);
+  --color-scrollbar: #6b8199;
+  --color-scrollbar-hover: #4f657b;
+  --color-brand-bg: #0f1a26;
+  --color-brand-text: #eef4fa;
+  --color-brand-accent: #8fc2ea;
 
-  --color-chart-1: #b45a2c;
-  --color-chart-2: #1a5f8b;
+  --color-chart-1: #1f5c96;
+  --color-chart-2: #0b6b70;
   --color-chart-3: #176743;
-  --color-chart-4: #7a5200;
-  --color-chart-5: #6b4fa8;
-  --color-chart-6: #0f6f68;
-  --color-chart-7: #a3243a;
-  --color-chart-8: #5d4f3f;
-  --color-chart-grid: rgba(88, 66, 44, 0.1);
-  --color-chart-axis: #5d4f3f;
-  --color-syntax-key: #8a3d16;
-  --color-syntax-string: #1a5f8b;
-  --color-syntax-number: #7a5200;
-  --color-syntax-literal: #6b4fa8;
-  --color-syntax-comment: #6a5b47;
-  --color-syntax-punct: #4a3f33;
+  --color-chart-4: #4a4fa3;
+  --color-chart-5: #7a4b8f;
+  --color-chart-6: #a3243a;
+  --color-chart-7: #5c6b7a;
+  --color-chart-8: #8f7ac0;
+  --color-chart-grid: rgba(31, 60, 92, 0.1);
+  --color-chart-axis: #43566b;
+  --color-syntax-key: #1d4f8a;
+  --color-syntax-string: #0b6475;
+  --color-syntax-number: #6b4fa8;
+  --color-syntax-literal: #9a2f5f;
+  --color-syntax-comment: #4b6176;
+  --color-syntax-punct: #2b3a4a;
 
   --shadow-panel:
-    inset 0 1px 0 rgba(255, 250, 242, 0.12), 0 1px 2px rgba(74, 54, 32, 0.07),
-    0 2px 8px rgba(74, 54, 32, 0.05);
-  --shadow-pop: 0 10px 28px rgba(74, 54, 32, 0.14), 0 2px 6px rgba(74, 54, 32, 0.08);
-  --shadow-modal: 0 28px 72px rgba(54, 38, 22, 0.2), 0 8px 24px rgba(54, 38, 22, 0.12);
-  --shadow-inset: inset 0 1px 2px rgba(74, 54, 32, 0.07);
+    inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(23, 42, 64, 0.07),
+    0 2px 8px rgba(23, 42, 64, 0.05);
+  --shadow-pop: 0 10px 28px rgba(20, 40, 64, 0.12), 0 2px 6px rgba(20, 40, 64, 0.07);
+  --shadow-modal: 0 28px 72px rgba(15, 32, 52, 0.18), 0 8px 24px rgba(15, 32, 52, 0.1);
+  --shadow-inset: inset 0 1px 2px rgba(23, 42, 64, 0.06);
 
-  --sd-border-soft: #e6dbc8;
-  --sd-border-card: #d7c7b3;
-  --sd-halo: rgba(184, 105, 52, 0.12);
-  --sd-glow: rgba(255, 240, 214, 0.45);
-  --sd-haze: rgba(202, 136, 86, 0.1);
-  --sd-sand: rgba(255, 250, 240, 0.3);
-  --sd-scene-base: #efe7da;
-  --sd-scene-top: #f6ebd8;
-  --sd-band: rgba(255, 250, 240, 0.35);
-  --sd-band-strong: rgba(233, 223, 208, 0.8);
-  --sd-sheen: rgba(255, 246, 228, 0.28);
-  --sd-spotlight: rgba(255, 236, 200, 0.1);
-  --sd-particle: rgba(156, 74, 32, 0.22);
+  --sd-border-soft: #cfdce9;
+  --sd-border-card: #c3d2e2;
+  --sd-halo: rgba(50, 115, 190, 0.15);
+  --sd-glow: rgba(206, 229, 252, 0.55);
+  --sd-haze: rgba(110, 155, 205, 0.1);
+  --sd-sand: rgba(224, 240, 255, 0.32);
+  --sd-scene-base: #dfeaf6;
+  --sd-scene-top: #ecf4fb;
+  --sd-band: rgba(232, 242, 252, 0.35);
+  --sd-band-strong: rgba(206, 223, 239, 0.85);
+  --sd-sheen: rgba(240, 248, 255, 0.3);
+  --sd-spotlight: rgba(205, 230, 255, 0.12);
+  --sd-particle: rgba(40, 96, 160, 0.22);
 
   --layout-auth-card: 392px;
   --layout-auth-card-setup: 420px;

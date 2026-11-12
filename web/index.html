@@ -76,18 +76,18 @@
         font-size: 11px;
         letter-spacing: 0;
       }
-      /* 浅色首帧兜底：tokens.css 加载前也不闪深色。 */
+      /* 浅色首帧兜底：tokens.css 加载前也不闪深色或旧暖色。 */
       :root[data-theme='light'] #boot {
-        background: #efe7da;
-        color: #2a2119;
+        background: #dfeaf6;
+        color: #17222e;
       }
-      :root[data-theme='light'] #boot .boot-mark { border-color: rgba(156, 74, 32, 0.3); }
-      :root[data-theme='light'] #boot .boot-mark span { background: #9c4a20; }
-      :root[data-theme='light'] #boot .boot-name { color: #2a2119; }
+      :root[data-theme='light'] #boot .boot-mark { border-color: rgba(31, 92, 150, 0.3); }
+      :root[data-theme='light'] #boot .boot-mark span { background: #1f5c96; }
+      :root[data-theme='light'] #boot .boot-name { color: #17222e; }
       :root[data-theme='light'] #boot .boot-sub,
-      :root[data-theme='light'] #boot .boot-hint { color: #5d4f3f; }
-      :root[data-theme='light'] #boot .boot-line { background: #e6dbc8; }
-      :root[data-theme='light'] #boot .boot-line::after { background: #9c4a20; }
+      :root[data-theme='light'] #boot .boot-hint { color: #43566b; }
+      :root[data-theme='light'] #boot .boot-line { background: #cfdce9; }
+      :root[data-theme='light'] #boot .boot-line::after { background: #1f5c96; }
       @keyframes boot-sweep {
         0% { transform: translateX(-100%); }
         100% { transform: translateX(200%); }

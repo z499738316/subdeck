@@ -95,14 +95,14 @@ describe('主题应用与持久化', () => {
     expect(meta.getAttribute('content')).toBe('#0e1013');
   });
 
-  it('setThemeMode(light)：meta 兜底色为暖纸白', async () => {
+  it('setThemeMode(light)：meta 兜底色为冷雾蓝', async () => {
     const meta = addThemeMeta();
     const { setThemeMode } = await loadTheme();
 
     setThemeMode('light');
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(meta.getAttribute('content')).toBe('#efe7da');
+    expect(meta.getAttribute('content')).toBe('#dfeaf6');
   });
 
   it('visibilitychange 只注册一个监听并同步 data-document-hidden', async () => {

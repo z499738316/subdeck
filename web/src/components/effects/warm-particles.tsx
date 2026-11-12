@@ -20,7 +20,7 @@ interface Particle {
 
 const MAX_PARTICLES = 48;
 const FRAME_INTERVAL = 1000 / 30;
-const COLOR_FALLBACK = 'rgba(156, 74, 32, 0.22)';
+const COLOR_FALLBACK = 'rgba(40, 96, 160, 0.22)';
 
 function random(min: number, max: number): number {
   return min + Math.random() * (max - min);
