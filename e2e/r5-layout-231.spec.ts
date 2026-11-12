@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   BASE_PATH,
+  createAggregate,
   createResource,
   expectNoFixtureResidue,
   expectNoPageOverflow,
@@ -29,6 +30,29 @@ const LONG_NAME = `${GROUP_A}资源 A 超长名称-${'很长的资源名称'.rep
 const FAKE_ICP = `R5-T-ICP-${uniqueSuffix()}`;
 const FAKE_POLICE = `R5-T-POLICE-${uniqueSuffix()}`;
 const CARD_SELECTOR = 'article[data-testid^="card-"]';
+
+/*
+ * 页脚备案号两态夹具（全部虚构，含 R5-T- 唯一前缀）：
+ * - regular：≤24 字符、中文/全角 ≤8，合计渲染宽 ≤340px（当前生产形态），必须完整显示。
+ * - mixed24：ICP 恰好 24 字符的混合值，仍属常规值，必须完整显示。
+ * - cjk64 / ascii64：服务端上限 64 字符，必须每条单行省略且 title/aria-label 保留全文。
+ */
+const REGULAR_FILING = {
+  icp: 'R5-T-渝ICP备00000000号-1',
+  police: 'R5-T-渝公网安备00000000',
+};
+const MIXED24_FILING = {
+  icp: 'R5-T-渝ICP备00000000000号-1',
+  police: 'R5-T-渝公网安备0000000000',
+};
+const CJK64_FILING = { icp: '备'.repeat(64), police: '备'.repeat(64) };
+const ASCII64_FILING = { icp: 'A'.repeat(64), police: 'A'.repeat(64) };
+const FILING_MATRIX = [
+  { key: 'regular', ...REGULAR_FILING, truncated: false },
+  { key: 'mixed24', ...MIXED24_FILING, truncated: false },
+  { key: 'cjk64', ...CJK64_FILING, truncated: true },
+  { key: 'ascii64', ...ASCII64_FILING, truncated: true },
+] as const;
 
 let api: APIRequestContext;
 let resources: { id: number }[] = [];
@@ -209,6 +233,107 @@ async function footerRect(page: Page): Promise<Rect | null> {
       height: rect.height,
     };
   });
+}
+
+/** 写入备案号用例后恢复为文件级占位值，保证后续用例继续使用 FAKE_ICP/FAKE_POLICE。 */
+async function restoreFiling(): Promise<void> {
+  await writeFiling(api, FAKE_ICP, FAKE_POLICE);
+}
+
+/**
+ * 每次带唯一查询参数导航，强制整页加载。
+ * 只改 hash 属于同文档导航，不会重新拉取 `/api/auth/me`（备案号/版本会读到旧值）。
+ */
+async function gotoFresh(page: Page, hash: string, nonce: string): Promise<void> {
+  const normalized = hash.startsWith('#') ? hash : `#${hash}`;
+  await page.goto(`${BASE_PATH}/?e2e=${encodeURIComponent(nonce)}${normalized}`);
+}
+
+interface FilingLinkMetrics {
+  text: string;
+  title: string;
+  ariaLabel: string;
+  target: string;
+  rel: string;
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+  scrollWidth: number;
+  clientWidth: number;
+  whiteSpace: string;
+  textOverflow: string;
+  overflow: string;
+  hit: boolean;
+}
+
+function readFilingLink(page: Page, testId: string): Promise<FilingLinkMetrics> {
+  return page.getByTestId(testId).evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const center = document.elementFromPoint(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+    );
+    return {
+      text: element.textContent ?? '',
+      title: element.getAttribute('title') ?? '',
+      ariaLabel: element.getAttribute('aria-label') ?? '',
+      target: element.getAttribute('target') ?? '',
+      rel: element.getAttribute('rel') ?? '',
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      width: rect.width,
+      height: rect.height,
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      whiteSpace: style.whiteSpace,
+      textOverflow: style.textOverflow,
+      overflow: style.overflow,
+      hit: Boolean(center && (center === element || element.contains(center))),
+    };
+  });
+}
+
+function textFitsInside(page: Page, label: string): Promise<boolean> {
+  return page
+    .getByTestId('shell-footer')
+    .getByText(label, { exact: true })
+    .evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
+}
+
+interface SaveBarSample {
+  t: number;
+  top: number;
+  bottom: number;
+  footerTop: number | null;
+  footerBottom: number | null;
+  navTop: number | null;
+  /** 按钮中心命中保存条（含按钮本身）——证明未被页脚/底栏遮挡。 */
+  hit: boolean | null;
+  /** 按钮中心精确命中按钮本身；仅按钮启用时有意义（禁用态 pointer-events: none）。 */
+  hitButton: boolean | null;
+  disabled: boolean;
+  zIndex: string;
+  innerHeight: number;
+}
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 两个矩形（视口坐标）的相交面积。 */
+function overlapArea(a: Box, b: Box): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return Math.max(0, width) * Math.max(0, height);
 }
 
 // AC-01 桌面三档数量
@@ -446,8 +571,8 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
       viewport.height - 60,
       0,
     );
-    expect(footer?.height ?? 0, `${viewport.width} 页脚高度 52–72`).toBeGreaterThanOrEqual(52);
-    expect(footer?.height ?? 0, `${viewport.width} 页脚高度 ≤72`).toBeLessThanOrEqual(72);
+    expect(footer?.height ?? 0, `${viewport.width} 页脚高度 56`).toBeGreaterThanOrEqual(55);
+    expect(footer?.height ?? 0, `${viewport.width} 页脚高度 ≤56`).toBeLessThanOrEqual(57);
     expect(nav?.y ?? 0, '页脚不压底栏（重叠 0）').toBeGreaterThanOrEqual((footer?.bottom ?? 0) - 1);
     expect(footer?.left ?? 0, '移动页脚占满宽度').toBeCloseTo(0, 0);
     expect(footer?.right ?? 0).toBeCloseTo(viewport.width, 0);
@@ -614,13 +739,25 @@ async function expectDesktopPaneScroll(
 
   const nav = page.getByTestId('settings-nav');
   const navRectBefore = await nav.boundingBox();
+  const paneRectBefore = await pane.boundingBox();
+  // S2（01 修订口径）：菜单 rect 顶边与右栏内容区顶边对齐（允许 ±2px 记录），不再断言 52px。
+  expect(
+    Math.abs((navRectBefore?.y ?? 0) - (paneRectBefore?.y ?? 0)),
+    `${viewport.width} 菜单与右栏顶对齐`,
+  ).toBeLessThanOrEqual(2);
+  await expect(nav.getByRole('button'), `${viewport.width} 6 个分区项`).toHaveCount(6);
   const box = await pane.boundingBox();
   await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + 200);
   await page.mouse.wheel(0, 500);
   await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.scrollY), '滚轮只滚右栏').toBe(0);
   const navRectAfter = await nav.boundingBox();
-  expect(navRectAfter?.y ?? -1, '左菜单位置不动').toBeCloseTo(navRectBefore?.y ?? -2, 0);
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    expect(
+      Math.abs((navRectAfter?.[key] ?? -1) - (navRectBefore?.[key] ?? -2)),
+      `${viewport.width} 菜单 ${key} 滚动前后 ≤1px`,
+    ).toBeLessThanOrEqual(1);
+  }
 }
 
 async function expectDesktopPaneSectionSwitch(
@@ -724,4 +861,420 @@ test('深色 1440：布局 token 深色值不变、卡片无硬编码颜色、�
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('page-editor')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/r/${first.id}$`));
+});
+
+/*
+ * 整包固定保存条探针（01 AC-F3 · 02-ui §2）：
+ * 从文档开始逐帧采样 portal 保存条，覆盖 `.sd-page-enter` 入场动画期间（前 ~100ms）与结束后的位置，
+ * 并用 elementFromPoint 验证按钮中心始终可命中（不被页脚/底栏覆盖）。
+ */
+const SAVE_BAR_PROBE = `
+(() => {
+  const samples = [];
+  window.__saveBarSamples = samples;
+  const started = performance.now();
+  let firstSeen = null;
+  function sample() {
+    const now = performance.now();
+    const bar = document.querySelector('[data-testid="profile-save-bar"]');
+    if (bar) {
+      if (firstSeen === null) firstSeen = now;
+      const rect = bar.getBoundingClientRect();
+      const button = Array.from(bar.querySelectorAll('button')).find((element) =>
+        (element.textContent || '').includes('保存整包配置'),
+      );
+      const buttonRect = button ? button.getBoundingClientRect() : null;
+      const footer = document.querySelector('[data-testid="shell-footer"]');
+      const footerRect = footer ? footer.getBoundingClientRect() : null;
+      const nav = document.querySelector('nav[aria-label="移动主导航"]');
+      const navShown = nav ? getComputedStyle(nav).display !== 'none' : false;
+      let hit = null;
+      let hitButton = null;
+      if (buttonRect && buttonRect.width > 0) {
+        const target = document.elementFromPoint(
+          buttonRect.left + buttonRect.width / 2,
+          buttonRect.top + buttonRect.height / 2,
+        );
+        hit = Boolean(target && (target === bar || bar.contains(target)));
+        hitButton = Boolean(target && (target === button || button.contains(target)));
+      }
+      samples.push({
+        t: now - firstSeen,
+        top: rect.top,
+        bottom: rect.bottom,
+        footerTop: footerRect ? footerRect.top : null,
+        footerBottom: footerRect ? footerRect.bottom : null,
+        navTop: navShown ? nav.getBoundingClientRect().top : null,
+        hit,
+        hitButton,
+        disabled: button ? button.disabled : true,
+        zIndex: getComputedStyle(bar).zIndex,
+        innerHeight: window.innerHeight,
+      });
+      if (now - firstSeen > 600) return;
+    }
+    if (now - started < 15000) requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+})();
+`;
+
+interface FooterMetrics {
+  height: number;
+  bottom: number;
+  scrollWidth: number;
+  clientWidth: number;
+  docScrollWidth: number;
+  docClientWidth: number;
+}
+
+async function expectFooterBoxMetrics(
+  page: Page,
+  label: string,
+  viewport: { height: number; footerHeight: number },
+): Promise<void> {
+  const metrics = await page.getByTestId('shell-footer').evaluate((element): FooterMetrics => {
+    const rect = element.getBoundingClientRect();
+    return {
+      height: rect.height,
+      bottom: rect.bottom,
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      docClientWidth: document.documentElement.clientWidth,
+    };
+  });
+  expect(metrics.height, `${label} 页脚固定高度`).toBeGreaterThanOrEqual(viewport.footerHeight - 1);
+  expect(metrics.height, `${label} 页脚固定高度`).toBeLessThanOrEqual(viewport.footerHeight + 1);
+  if (viewport.footerHeight === 56) {
+    expect(metrics.height, `${label} 硬上限 72`).toBeLessThanOrEqual(72);
+  }
+  expect(metrics.bottom, `${label} 页脚底边`).toBeCloseTo(
+    viewport.height - (viewport.footerHeight === 56 ? 60 : 0),
+    0,
+  );
+  expect(metrics.scrollWidth, `${label} 页脚无横向溢出`).toBeLessThanOrEqual(
+    metrics.clientWidth + 1,
+  );
+  expect(metrics.docScrollWidth, `${label} 页面无横向溢出`).toBeLessThanOrEqual(
+    metrics.docClientWidth + 1,
+  );
+}
+
+async function expectFilingLinks(
+  page: Page,
+  label: string,
+  filing: { icp: string; police: string; truncated: boolean },
+): Promise<void> {
+  for (const [testId, value] of [
+    ['shell-footer-icp', filing.icp],
+    ['shell-footer-police', filing.police],
+  ] as const) {
+    const link = await readFilingLink(page, testId);
+    expect(link.text, `${label} ${testId} 全文渲染`).toBe(value);
+    expect(link.title, `${label} ${testId} title 全文`).toBe(value);
+    expect(link.ariaLabel, `${label} ${testId} aria-label 全文`).toBe(value);
+    expect(link.target, `${label} ${testId} target`).toBe('_blank');
+    expect(link.rel, `${label} ${testId} rel noreferrer`).toContain('noreferrer');
+    expect(link.rel, `${label} ${testId} rel noopener`).toContain('noopener');
+    expect(link.whiteSpace, `${label} ${testId} 单行`).toBe('nowrap');
+    expect(link.textOverflow, `${label} ${testId} ellipsis`).toBe('ellipsis');
+    expect(link.overflow, `${label} ${testId} 内容不撑出`).toBe('hidden');
+    expect(link.hit, `${label} ${testId} 可见可点`).toBe(true);
+    if (filing.truncated) {
+      expect(link.scrollWidth, `${label} ${testId} 超长值单行省略`).toBeGreaterThan(
+        link.clientWidth + 1,
+      );
+    } else {
+      expect(link.scrollWidth, `${label} ${testId} 常规值完整显示`).toBeLessThanOrEqual(
+        link.clientWidth + 1,
+      );
+    }
+  }
+}
+
+async function expectFilingRowsAndBrand(page: Page, label: string, rows: number): Promise<void> {
+  const brandTop =
+    (await page.getByTestId('shell-footer').getByText('订阅控制台', { exact: true }).boundingBox())
+      ?.y ?? 0;
+  const icpTop = (await page.getByTestId('shell-footer-icp').boundingBox())?.y ?? 0;
+  if (rows === 2) {
+    expect(icpTop - brandTop, `${label} 两行（品牌行 + 备案组行）`).toBeGreaterThanOrEqual(7);
+  } else {
+    expect(Math.abs(icpTop - brandTop), `${label} 单行`).toBeLessThan(8);
+  }
+  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.3.1', '本地部署 · 数据仅在服务器留存']) {
+    expect(await textFitsInside(page, brandLabel), `${label} ${brandLabel} 不被挤压`).toBe(true);
+  }
+}
+
+async function expectFilingFocusOrder(page: Page, label: string): Promise<void> {
+  await page.getByTestId('shell-footer-police').focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(
+    await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+    `${label} Tab 到 ICP`,
+  ).toBe('shell-footer-icp');
+  expect(
+    await page.getByTestId('shell-footer-icp').evaluate((element) => {
+      const style = getComputedStyle(element);
+      return `${style.outlineStyle} ${style.outlineWidth}`;
+    }),
+    `${label} focus-visible 轮廓`,
+  ).not.toBe('none 0px');
+  await page.keyboard.press('Tab');
+  expect(
+    await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+    `${label} Tab 到公安`,
+  ).toBe('shell-footer-police');
+}
+
+async function expectLastCardActionsClearFooter(page: Page, label: string): Promise<void> {
+  await page.waitForFunction(
+    () => document.querySelectorAll('article[data-testid^="card-"]').length === 20,
+    undefined,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const footerBox = await page.getByTestId('shell-footer').boundingBox();
+  const actions = await page.locator('[data-testid^="card-actions-"]').last().boundingBox();
+  expect(
+    (actions?.y ?? 0) + (actions?.height ?? 0),
+    `${label} 390 末卡操作区距页脚 ≥8px`,
+  ).toBeLessThanOrEqual((footerBox?.y ?? 0) - 8 + 0.5);
+}
+
+// AC-F5/F7 页脚备案号两态矩阵
+test('页脚备案号两态：390/800/1440 × 常规/24 字符/64 CJK/64 ASCII', async ({ page }) => {
+  test.setTimeout(180_000);
+  await loginApi(page.request);
+  await page.addInitScript(themeInitScript('light'));
+  const viewports = [
+    { width: 390, height: 844, footerHeight: 56, rows: 2, query: GROUP_C },
+    { width: 800, height: 900, footerHeight: 56, rows: 2, query: GROUP_A },
+    { width: 1440, height: 900, footerHeight: 40, rows: 1, query: GROUP_A },
+  ] as const;
+  try {
+    for (const viewport of viewports) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      for (const filing of FILING_MATRIX) {
+        const label = `${viewport.width}/${filing.key}`;
+        await writeFiling(api, filing.icp, filing.police);
+        await gotoFresh(
+          page,
+          `#/?q=${encodeURIComponent(viewport.query)}`,
+          `${viewport.width}-${filing.key}`,
+        );
+        await expect(page.getByTestId('page-resources')).toBeVisible();
+        await expect(page.getByTestId('shell-footer')).toBeVisible();
+        await expectFooterBoxMetrics(page, label, viewport);
+        await expectFilingLinks(page, label, filing);
+        await expectFilingRowsAndBrand(page, label, viewport.rows);
+        await expectFilingFocusOrder(page, label);
+        if (viewport.width === 390) {
+          await expectLastCardActionsClearFooter(page, label);
+        }
+      }
+    }
+  } finally {
+    await restoreFiling();
+  }
+});
+
+// AC-F2 899/900 断点
+test('899/900 边界：页脚高度/位置与底部导航切换', async ({ page }) => {
+  await loginApi(page.request);
+  await page.addInitScript(themeInitScript('light'));
+  try {
+    await writeFiling(api, REGULAR_FILING.icp, REGULAR_FILING.police);
+    const cases = [
+      { width: 899, height: 900, footerBottom: 840, footerHeight: 56, navShown: true },
+      { width: 900, height: 900, footerBottom: 900, footerHeight: 40, navShown: false },
+    ] as const;
+    for (const item of cases) {
+      await page.setViewportSize({ width: item.width, height: item.height });
+      await gotoFresh(page, '#/', `${item.width}`);
+      await expect(page.getByTestId('page-resources')).toBeVisible();
+      const footer = await footerRect(page);
+      expect(footer?.bottom ?? 0, `${item.width} 页脚底边`).toBeCloseTo(item.footerBottom, 0);
+      expect(footer?.height ?? 0, `${item.width} 页脚高度`).toBeGreaterThanOrEqual(
+        item.footerHeight - 1,
+      );
+      expect(footer?.height ?? 0, `${item.width} 页脚高度`).toBeLessThanOrEqual(
+        item.footerHeight + 1,
+      );
+      const navDisplay = await page.evaluate(() => {
+        const nav = document.querySelector('nav[aria-label="移动主导航"]');
+        return nav ? getComputedStyle(nav).display : 'missing';
+      });
+      if (item.navShown) {
+        expect(navDisplay, `${item.width} 底栏可见`).not.toBe('none');
+      } else {
+        expect(navDisplay, `${item.width} 底栏 display:none`).toBe('none');
+        const aside = await page.locator('aside').first().boundingBox();
+        expect(footer?.left ?? 0, '900 页脚从 rail 右侧开始').toBeCloseTo(
+          (aside?.x ?? 0) + (aside?.width ?? -1),
+          0,
+        );
+      }
+      await expectNoPageOverflow(page);
+    }
+  } finally {
+    await restoreFiling();
+  }
+});
+
+function expectSaveBarSamples(
+  samples: SaveBarSample[],
+  label: string,
+  viewport: { height: number; footerHeight: number; navHeight: number },
+): void {
+  expect(samples.length, `${label} 采样数量`).toBeGreaterThan(0);
+  const entry = samples.filter((sample) => sample.t <= 120);
+  expect(entry.length, `${label} 入场动画期间有采样`).toBeGreaterThan(0);
+  const expectedBottom = viewport.height - viewport.navHeight - viewport.footerHeight;
+  for (const sample of samples) {
+    expect(Math.abs(sample.bottom - expectedBottom), `${label} 保存条底边`).toBeLessThanOrEqual(1);
+    if (sample.footerTop !== null && sample.footerBottom !== null) {
+      const overlap = Math.max(
+        0,
+        Math.min(sample.bottom, sample.footerBottom) - Math.max(sample.top, sample.footerTop),
+      );
+      expect(overlap, `${label} 与页脚重叠 0`).toBeLessThanOrEqual(0.5);
+    }
+    if (viewport.navHeight > 0 && sample.navTop !== null) {
+      expect(sample.bottom, `${label} 与底栏重叠 0`).toBeLessThanOrEqual(sample.navTop + 0.5);
+    }
+    expect(sample.zIndex, `${label} 层级仍为 --z-sticky(10)`).toBe('10');
+  }
+  // 初始为干净态，按钮按设计禁用（disabled:pointer-events-none），因此逐帧只要求
+  // “按钮中心落在保存条内、未被页脚/底栏遮挡”；启用后再验证精确命中按钮本身。
+  expect(samples.filter((sample) => sample.hit === false).length, `${label} 无被遮挡帧`).toBe(0);
+  expect(
+    samples.filter((sample) => sample.disabled === false && sample.hitButton === false).length,
+    `${label} 启用帧精确命中按钮`,
+  ).toBe(0);
+  expect(
+    samples.some((sample) => sample.t <= 120 && sample.hit === true),
+    `${label} 入场动画期间保存条可命中`,
+  ).toBe(true);
+  expect(samples[samples.length - 1]?.hit, `${label} 稳定后保存条可命中`).toBe(true);
+}
+
+async function expectSaveBarGeometry(
+  page: Page,
+  label: string,
+  expectedBottom: number,
+  navHeight: number,
+): Promise<void> {
+  const barBox = (await page.getByTestId('profile-save-bar').boundingBox()) as Box;
+  const footerBox = (await page.getByTestId('shell-footer').boundingBox()) as Box;
+  expect(barBox, `${label} 保存条可量测`).toBeTruthy();
+  expect(footerBox, `${label} 页脚可量测`).toBeTruthy();
+  expect(
+    Math.abs(barBox.y + barBox.height - expectedBottom),
+    `${label} 最终底边贴页脚上方`,
+  ).toBeLessThanOrEqual(1);
+  expect(overlapArea(barBox, footerBox), `${label} 与页脚重叠面积 0`).toBeLessThanOrEqual(0.5);
+  if (navHeight > 0) {
+    const navBox = (await page
+      .getByRole('navigation', { name: '移动主导航' })
+      .boundingBox()) as Box;
+    expect(overlapArea(barBox, navBox), `${label} 与底栏重叠面积 0`).toBeLessThanOrEqual(0.5);
+  }
+}
+
+async function expectSaveButtonHitAfterEdit(
+  page: Page,
+  label: string,
+  name: string,
+): Promise<void> {
+  await page.locator('#profile-name').fill(name);
+  const saveButton = page.getByRole('button', { name: '保存整包配置' });
+  await expect(saveButton).toBeEnabled();
+  expect(
+    await saveButton.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const target = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      return Boolean(target && (target === element || element.contains(target)));
+    }),
+    `${label} 按钮中心命中按钮本身`,
+  ).toBe(true);
+}
+
+async function createSaveBarFixture() {
+  const suffix = uniqueSuffix().replaceAll('-', '').slice(-8);
+  const aggregate = await createAggregate(api, {
+    name: `${PREFIX}整包 ${suffix}`,
+    slug: `r5p${suffix}`,
+    kind: 'profile',
+    config: {
+      subscriptions: [{ name: `${PREFIX}主订阅`, interval: 3600 }],
+      rules: [{ type: 'resource', id: resources[0].id }],
+      groups: [
+        {
+          name: 'PROXY',
+          type: 'select',
+          members: [
+            { type: 'group', name: 'AUTO' },
+            { type: 'builtin', name: 'DIRECT' },
+          ],
+        },
+        { name: 'AUTO', type: 'url-test', members: [{ type: 'builtin', name: 'DIRECT' }] },
+      ],
+      final: 'PROXY',
+    },
+    accessToken: crypto.randomBytes(16).toString('hex'),
+  });
+  return { suffix, aggregate };
+}
+
+async function waitForSaveBarSamples(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const state = window as unknown as { __saveBarSamples?: SaveBarSample[] };
+      const samples = state.__saveBarSamples ?? [];
+      const last = samples[samples.length - 1];
+      return samples.length > 5 && Boolean(last) && last.t > 400;
+    },
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
+// AC-F3 整包固定保存条（B-2）
+test('整包固定保存条：390/800/1440 贴页脚上方、重叠 0、入场动画期间可命中', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { suffix, aggregate } = await createSaveBarFixture();
+  try {
+    await loginApi(page.request);
+    await page.addInitScript(themeInitScript('light'));
+    await page.addInitScript(SAVE_BAR_PROBE);
+    const viewports = [
+      { width: 390, height: 844, footerHeight: 56, navHeight: 60 },
+      { width: 800, height: 900, footerHeight: 56, navHeight: 60 },
+      { width: 1440, height: 900, footerHeight: 40, navHeight: 0 },
+    ] as const;
+    for (const viewport of viewports) {
+      const label = `${viewport.width}`;
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await gotoFresh(page, `#/profile/${aggregate.id}`, `${viewport.width}`);
+      await expect(page.getByTestId('page-profile')).toBeVisible();
+      await waitForSaveBarSamples(page);
+      const samples = await page.evaluate(
+        () => (window as unknown as { __saveBarSamples?: SaveBarSample[] }).__saveBarSamples ?? [],
+      );
+      expectSaveBarSamples(samples, label, viewport);
+      const expectedBottom = viewport.height - viewport.navHeight - viewport.footerHeight;
+      await expectSaveBarGeometry(page, label, expectedBottom, viewport.navHeight);
+      await expectSaveButtonHitAfterEdit(page, label, `R5-T-整包改名-${suffix}`);
+    }
+  } finally {
+    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
+    expect([200, 204, 404], '清理整包保存条夹具').toContain(response.status());
+  }
 });

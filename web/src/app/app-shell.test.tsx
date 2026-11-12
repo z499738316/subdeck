@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -102,7 +102,52 @@ describe('AppShell 固定页脚与底栏', () => {
       'https://beian.mps.gov.cn/',
     );
   });
+});
 
+describe('AppShell 页脚固定高度与超长备案号', () => {
+  it('页脚高度固定 56/40，不再由备案号内容撑高', () => {
+    renderShell();
+    const footer = screen.getByTestId('shell-footer');
+
+    expect(footer.className).toContain('h-[var(--layout-footer-mobile)]');
+    expect(footer.className).toContain(
+      'lg:h-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
+    );
+    expect(footer.className).not.toContain('min-h-[');
+    const inner = footer.firstElementChild as HTMLElement;
+    expect(inner.className).toContain('h-full');
+    expect(inner.className).toContain('flex-col');
+    expect(inner.className).toContain('lg:flex-row');
+    expect(inner.className).toContain('lg:items-center');
+  });
+
+  it('备案链接单行省略但保留全文 title/aria-label，品牌组不被压缩', () => {
+    renderShell();
+    const footer = screen.getByTestId('shell-footer');
+    for (const [testId, value] of [
+      ['shell-footer-icp', '渝ICP备00000000号-1'],
+      ['shell-footer-police', '渝公网安备00000000000000'],
+    ] as const) {
+      const link = screen.getByTestId(testId);
+      expect(link.className).toContain('min-w-0');
+      expect(link.className).toContain('truncate');
+      expect(link).toHaveAttribute('title', value);
+      expect(link).toHaveAttribute('aria-label', value);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link.getAttribute('rel')).toContain('noreferrer');
+      expect(link.getAttribute('rel')).toContain('noopener');
+      expect(link.textContent).toBe(value);
+    }
+    const description = within(footer).getByText('本地部署 · 数据仅在服务器留存');
+    expect(description.className).toContain('truncate');
+    expect(description.className).toContain('lg:shrink-0');
+    for (const label of ['订阅控制台', 'Sub-Deck', 'v2.3.1']) {
+      expect(within(footer).getByText(label).className).toContain('shrink-0');
+    }
+  });
+});
+
+describe('AppShell 底栏高度', () => {
   it('底栏高度使用 layout token 与安全区', () => {
     renderShell();
     const mobileNav = screen.getByRole('navigation', { name: '移动主导航' });

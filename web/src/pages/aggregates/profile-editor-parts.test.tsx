@@ -1,0 +1,66 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { asProfileConfig } from './profile-model';
+import { ProfileEditorFooter } from './profile-editor-parts';
+
+/*
+ * 整包固定保存条（01 AC-F3 · 02-ui §2）：portal 到 document.body，
+ * 脱离 `.sd-page-enter` 的 transform 包含块，动画期间与结束后都相对视口定位。
+ */
+function makeDraft() {
+  return {
+    name: 'R5-T-整包配置',
+    enabled: true,
+    config: asProfileConfig({
+      subscriptions: [{ name: 'R5-T-订阅', interval: 3600 }],
+      rules: [],
+      groups: [{ name: 'PROXY', type: 'select', members: [{ type: 'builtin', name: 'DIRECT' }] }],
+      final: 'PROXY',
+    }),
+  };
+}
+
+describe('整包固定保存条 portal', () => {
+  it('渲染到 document.body，不在页面子树内，保留固定定位与层级', () => {
+    const { container } = render(
+      <ProfileEditorFooter
+        draft={makeDraft()}
+        dirty={false}
+        errors={[]}
+        saving={false}
+        onSave={vi.fn()}
+      />,
+    );
+    const bar = screen.getByTestId('profile-save-bar');
+
+    expect(container.contains(bar), '保存条不在页面子树内').toBe(false);
+    expect(bar.parentElement, '保存条直接挂在 body 上').toBe(document.body);
+    expect(bar.className).toContain('fixed');
+    expect(bar.className).toContain('z-[var(--z-sticky)]');
+    expect(bar.className).toContain(
+      'bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))]',
+    );
+    expect(bar.className).toContain(
+      'lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
+    );
+    expect(bar.className).toContain('lg:left-[var(--layout-rail)]');
+    expect(bar.className).toContain('xl:left-[var(--layout-sidebar)]');
+    expect(bar.className, '不提高层级掩盖包含块问题').not.toContain('z-[var(--z-footer)]');
+    expect(screen.getByText(/所有修改已保存/)).toBeTruthy();
+    expect(screen.getByText(/订阅 1 · 规则集 0 · 策略组 1/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /保存整包配置/ })).toBeDisabled();
+  });
+
+  it('有未保存修改时可保存，保存中禁止重复提交', () => {
+    const onSave = vi.fn();
+    const { rerender } = render(
+      <ProfileEditorFooter draft={makeDraft()} dirty errors={[]} saving={false} onSave={onSave} />,
+    );
+    expect(screen.getByText(/有未保存的修改/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /保存整包配置/ })).toBeEnabled();
+
+    rerender(<ProfileEditorFooter draft={makeDraft()} dirty errors={[]} saving onSave={onSave} />);
+    expect(screen.getByRole('button', { name: /保存整包配置/ })).toBeDisabled();
+    expect(screen.getByTestId('profile-save-bar').parentElement).toBe(document.body);
+  });
+});

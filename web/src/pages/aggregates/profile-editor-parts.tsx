@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
 import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
 import { PageHeader } from '@/components/common/page-header';
@@ -247,6 +248,11 @@ export function ProfileEditorGrid({
   );
 }
 
+/**
+ * 整包固定保存条（01 AC-F3 · 02-ui §2）：portal 到 document.body，脱离
+ * `.sd-page-enter` 入场动画的 transform 包含块，动画期间与结束后都相对视口定位；
+ * 底边贴页脚上沿（<900 再让出底部导航），层级保持 --z-sticky(10)。
+ */
 export function ProfileEditorFooter({
   draft,
   dirty,
@@ -261,8 +267,11 @@ export function ProfileEditorFooter({
   onSave: () => void;
 }) {
   const stats = profileStats(draft.config);
-  return (
-    <div className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border-soft bg-bg/95 px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-rail)] xl:left-[var(--layout-sidebar)]">
+  return createPortal(
+    <div
+      data-testid="profile-save-bar"
+      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border-soft bg-bg/95 px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-rail)] xl:left-[var(--layout-sidebar)]"
+    >
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">
           {dirty ? '有未保存的修改' : '所有修改已保存'} · 订阅 {stats.subscriptions} · 规则集{' '}
@@ -278,7 +287,8 @@ export function ProfileEditorFooter({
           保存整包配置
         </Button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

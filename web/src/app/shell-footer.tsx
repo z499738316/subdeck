@@ -1,7 +1,9 @@
 import { useMe } from '@/hooks/use-data';
 
 /**
- * 固定页脚（02-ui §2）：fixed 于视口底部，≥900 贴底单行 40px、<900 位于底部导航上方两行 56px。
+ * 固定页脚（01 AC-F1/F2/F5/F7 · 02-ui §1）：fixed 于视口底部。
+ * - ≥900 贴底单行 40px；<900 位于底部导航上方两行 56px；高度固定，不随备案号长度变化。
+ * - 常规备案号完整显示；超长值每条链接单行省略，title/aria-label 保留全文。
  * 内容避让由 AppShell 的 shell-content padding 与 main 间距承担；层级低于导航/侧栏/顶栏/浮层。
  */
 export function ShellFooter({
@@ -17,24 +19,33 @@ export function ShellFooter({
     <footer
       role="contentinfo"
       data-testid="shell-footer"
-      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-footer)] border-t border-border-soft bg-surface/95 backdrop-blur lg:bottom-0 lg:left-[var(--layout-rail)] lg:min-h-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:pb-[env(safe-area-inset-bottom)] xl:left-[var(--layout-sidebar)]"
+      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-footer)] h-[var(--layout-footer-mobile)] border-t border-border-soft bg-surface/95 backdrop-blur lg:bottom-0 lg:left-[var(--layout-rail)] lg:h-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:pb-[env(safe-area-inset-bottom)] xl:left-[var(--layout-sidebar)]"
     >
-      <div className="mx-auto flex min-h-[calc(var(--layout-footer-mobile)-1px)] max-w-[var(--layout-content-max)] flex-wrap items-center gap-x-2 gap-y-0.5 px-[var(--layout-gutter-sm)] py-1 text-meta leading-4 text-dim md:gap-x-4 md:px-[var(--layout-gutter-md)] lg:min-h-[calc(var(--layout-footer)-1px)] lg:flex-nowrap xl:px-[var(--layout-gutter)]">
-        <span className="text-label font-medium text-text-soft">订阅控制台</span>
-        <span className="font-mono text-[10px] text-dim">Sub-Deck</span>
-        <span className="font-mono text-meta text-dim" data-testid="shell-footer-version">
-          v{version}
-        </span>
-        {/* 移动端两行：第一行品牌/版本/本地部署说明，第二行两条备案链接；桌面端说明靠右。 */}
-        <span className="lg:order-last lg:ml-auto">本地部署 · 数据仅在服务器留存</span>
+      <div className="mx-auto flex h-full max-w-[var(--layout-content-max)] flex-col justify-center gap-y-0.5 px-[var(--layout-gutter-sm)] text-meta leading-4 text-dim md:px-[var(--layout-gutter-md)] lg:flex-row lg:items-center lg:gap-x-4 lg:px-[var(--layout-gutter)]">
+        <div className="flex min-w-0 items-center gap-x-2 lg:contents">
+          <span className="shrink-0 text-label font-medium text-text-soft">订阅控制台</span>
+          <span className="shrink-0 font-mono text-[10px] text-dim">Sub-Deck</span>
+          <span
+            className="shrink-0 font-mono text-meta text-dim"
+            data-testid="shell-footer-version"
+          >
+            v{version}
+          </span>
+          {/* <900 两行：说明与品牌同行靠右；≥900 单行靠右，超长备案号只压缩链接。 */}
+          <span className="min-w-0 truncate max-lg:ml-auto lg:order-last lg:ml-auto lg:shrink-0">
+            本地部署 · 数据仅在服务器留存
+          </span>
+        </div>
         {icpNumber || policeNumber ? (
-          <span className="flex basis-full items-center gap-x-3 gap-y-0.5 lg:basis-auto lg:gap-x-4">
+          <div className="flex min-w-0 items-center gap-x-3 lg:contents">
             {icpNumber ? (
               <a
-                className="hover:text-text"
+                className="min-w-0 truncate hover:text-text"
                 href="https://beian.miit.gov.cn/"
                 target="_blank"
                 rel="noreferrer noopener"
+                title={icpNumber}
+                aria-label={icpNumber}
                 data-testid="shell-footer-icp"
               >
                 {icpNumber}
@@ -42,16 +53,18 @@ export function ShellFooter({
             ) : null}
             {policeNumber ? (
               <a
-                className="hover:text-text"
+                className="min-w-0 truncate hover:text-text"
                 href="https://beian.mps.gov.cn/"
                 target="_blank"
                 rel="noreferrer noopener"
+                title={policeNumber}
+                aria-label={policeNumber}
                 data-testid="shell-footer-police"
               >
                 {policeNumber}
               </a>
             ) : null}
-          </span>
+          </div>
         ) : null}
       </div>
     </footer>
