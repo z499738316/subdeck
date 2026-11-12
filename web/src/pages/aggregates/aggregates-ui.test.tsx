@@ -10,6 +10,7 @@ import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateToolbar } from './aggregate-toolbar';
+import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
 import { AiGatewayDialog } from './ai-gateway-dialog';
 import { createAggregateForm } from './aggregate-model';
@@ -39,6 +40,23 @@ function mount(ui: React.ReactElement) {
   act(() => root.render(ui));
   roots.push(root);
   return container;
+}
+
+function mountCard(overrides: Partial<Aggregate> = {}) {
+  return mount(
+    <MemoryRouter>
+      <AggregateCard
+        aggregate={aggregate(overrides)}
+        onEdit={vi.fn()}
+        onWizard={vi.fn()}
+        onFormats={vi.fn()}
+        onTvboxCheck={vi.fn()}
+        onAiInfo={vi.fn()}
+        onDelete={vi.fn()}
+        onToggle={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
 }
 
 function click(element: Element) {
@@ -121,11 +139,10 @@ describe('AggregateToolbar', () => {
           rules: 1,
           tvbox: 0,
           book_source: 0,
-          ai: null,
+          ai: 1,
           profile: 0,
-          mcp: null,
         }}
-        totals={{ total: 4, enabled: 3, protected: 2, cached: 1 }}
+        totals={{ total: 5, enabled: 3, protected: 2, cached: 1 }}
         search=""
         refreshing={false}
         onKindChange={onKindChange}
@@ -138,7 +155,7 @@ describe('AggregateToolbar', () => {
     expect(tabs).toHaveLength(8);
     expect(container.textContent).toContain('聚合总数');
     expect(container.textContent).toContain('有缓存');
-    expect(container.textContent).toContain('—');
+    expect(container.textContent).not.toContain('—');
     click(Array.from(tabs).find((tab) => tab.textContent?.includes('规则'))!);
     expect(onKindChange).toHaveBeenCalledWith('rules');
     const search = container.querySelector<HTMLInputElement>('#aggregate-search')!;
@@ -147,6 +164,36 @@ describe('AggregateToolbar', () => {
       await new Promise((resolve) => setTimeout(resolve, 320));
     });
     expect(onSearchChange).toHaveBeenCalledWith('节点');
+  });
+});
+
+describe('AggregateToolbar MCP 标签', () => {
+  it('MCP 标签显示「MCP 聚合」+「独立页」徽标，不再渲染裸 —', () => {
+    const onKindChange = vi.fn();
+    const container = mount(
+      <AggregateToolbar
+        kind="all"
+        counts={{ all: 1, substore: 1, rules: 0, tvbox: 0, book_source: 0, ai: 0, profile: 0 }}
+        totals={{ total: 1, enabled: 1, protected: 0, cached: 0 }}
+        search=""
+        refreshing={false}
+        onKindChange={onKindChange}
+        onSearchChange={vi.fn()}
+        onRefresh={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    const mcp = container.querySelector<HTMLButtonElement>('[data-testid="filter-mcp"]');
+    expect(mcp).not.toBeNull();
+    expect(mcp!.textContent).toContain('MCP 聚合');
+    expect(mcp!.textContent).toContain('独立页');
+    expect(mcp!.getAttribute('title')).toContain('MCP 聚合在独立页面管理');
+    expect(mcp!.getAttribute('aria-label')).toContain('MCP 聚合');
+    expect(mcp!.getAttribute('aria-label')).toContain('独立页');
+    expect(mcp!.getAttribute('aria-label')).toContain('打开');
+    expect(container.textContent).not.toContain('—');
+    click(mcp!);
+    expect(onKindChange).toHaveBeenCalledWith('mcp');
   });
 });
 
@@ -236,6 +283,265 @@ describe('AggregateCard 整包入口', () => {
     const link = container.querySelector<HTMLAnchorElement>('a[href="/profile/12"]');
     expect(link).not.toBeNull();
     expect(link?.textContent).toContain('编辑器');
+  });
+});
+
+describe('AggregateCard 统一标准卡', () => {
+  it('renders one standard card with a bottom-pinned action area and no more-menu', () => {
+    const container = mountCard();
+    const card = container.querySelector('[data-testid="card-substore-12"]')!;
+    expect(card.className).toContain('sd-card-paper');
+    expect(card.className).toContain('flex-col');
+    expect(card.className).toContain('min-h-[180px]');
+    expect(card.className).toContain('md:min-h-[200px]');
+    expect(card.className).toContain('gap-3');
+    expect(card.className).toContain('p-4');
+    expect(card.className).not.toContain('col-span');
+    expect(card.className).not.toContain('compact');
+    expect(card.getAttribute('aria-label')).toBe('演示聚合 聚合');
+    const actions = container.querySelector('[data-testid="card-actions-12"]')!;
+    expect(actions.className).toContain('mt-auto');
+    expect(actions.className).toContain('flex-wrap');
+    expect(actions.className).toContain('border-t');
+    expect(actions.className).toContain('pt-3');
+    expect(container.querySelector('[data-testid^="action-more-aggregate-"]')).toBeNull();
+    for (const label of ['复制受保护链接', '接入', '格式', '删除', '编辑']) {
+      expect(findButton(label, container), label).toBeTruthy();
+    }
+  });
+
+  it('exposes copy, delete and switch accessible names with the aggregate name', () => {
+    const container = mountCard();
+    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="删除聚合 演示聚合"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="停用聚合 演示聚合"]')).not.toBeNull();
+  });
+
+  it('uses the public copy label without a token', () => {
+    const container = mountCard({ stats: {} });
+    expect(container.querySelector('[aria-label="复制链接：演示聚合"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
+  });
+});
+
+describe('AggregateCard 统一标准卡细节', () => {
+  it('keeps the switch visible but disabled while the toggle request is running', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={aggregate()}
+          toggling
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const toggle = container.querySelector('[role="switch"]')!;
+    expect(toggle).toBeDisabled();
+    expect(toggle.getAttribute('aria-label')).toBe('停用聚合 演示聚合');
+    expect(container.textContent).toContain('已发布');
+    expect(container.querySelector('[data-testid="card-actions-12"]')).not.toBeNull();
+  });
+
+  it('truncates long name/path with full titles and clamps meta to two lines', () => {
+    const name = '超长名称'.repeat(20);
+    const publicPath = `/sub/${'a'.repeat(48)}`;
+    const container = mountCard({
+      kind: 'ai',
+      name,
+      publicPath,
+      config: { modelIds: [1, 2, 3, 4], scene: 'chat' },
+      stats: { models: 4, readyModels: 4 },
+    });
+    const heading = container.querySelector('h2')!;
+    expect(heading.textContent).toBe(name);
+    expect(heading.getAttribute('title')).toBe(name);
+    expect(heading.className).toContain('truncate');
+    const path = container.querySelector('p.font-mono')!;
+    expect(path.textContent).toBe(publicPath);
+    expect(path.getAttribute('title')).toBe(publicPath);
+    expect(path.className).toContain('truncate');
+    expect(path.className).not.toContain('break-all');
+    const meta = container.querySelector('p.line-clamp-2')!;
+    expect(meta.textContent).toContain('·');
+    expect(meta.getAttribute('title')).toBe(meta.textContent);
+    expect(meta.className).toContain('line-clamp-2');
+  });
+});
+
+describe('AggregateCard 类型操作完整性', () => {
+  it.each([
+    ['substore', {}, '格式'],
+    ['rules', { ruleType: 'proxy' }, '规则格式'],
+    ['tvbox', {}, '体检'],
+    ['ai', {}, '网关信息'],
+  ] as const)('shows the %s extra action %s directly', (kind, config, label) => {
+    const container = mountCard({ kind, config });
+    expect(findButton(label, container), label).toBeTruthy();
+  });
+
+  it('does not show 规则格式 for rules replace/toc aggregates', () => {
+    for (const ruleType of ['replace', 'toc']) {
+      const container = mountCard({ kind: 'rules', config: { ruleType } });
+      expect(findButton('规则格式', container), ruleType).toBeUndefined();
+    }
+  });
+
+  it('links profile aggregates to the profile editor', () => {
+    const container = mountCard({ kind: 'profile', publicPath: '/profile/demo.yaml' });
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/profile/12"]');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toContain('编辑器');
+  });
+});
+
+function gridProps(overrides: Partial<React.ComponentProps<typeof AggregateGrid>> = {}) {
+  return {
+    aggregates: [] as Aggregate[],
+    kind: 'all' as const,
+    search: '',
+    loading: false,
+    error: null,
+    togglingId: null,
+    onRetry: vi.fn(),
+    onEdit: vi.fn(),
+    onWizard: vi.fn(),
+    onFormats: vi.fn(),
+    onTvboxCheck: vi.fn(),
+    onAiInfo: vi.fn(),
+    onDelete: vi.fn(),
+    onToggle: vi.fn(),
+    onCreate: vi.fn(),
+    ...overrides,
+  };
+}
+
+function gridFixtures(): Aggregate[] {
+  return [
+    aggregate({ id: 101 }),
+    aggregate({ id: 102, kind: 'rules', config: { ruleType: 'proxy' } }),
+    aggregate({ id: 103, kind: 'rules', config: { ruleType: 'replace' } }),
+    aggregate({ id: 104, kind: 'tvbox', publicPath: '/tvbox/demo.json' }),
+    aggregate({ id: 105, kind: 'ai', publicPath: '/cc/demo', stats: { models: 2 } }),
+    aggregate({ id: 106, kind: 'profile', publicPath: '/profile/demo.yaml' }),
+  ];
+}
+
+describe('AggregateGrid 统一网格', () => {
+  it('uses one 1/2/3-column stretched grid with cards as direct children', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ aggregates: gridFixtures() })} />
+      </MemoryRouter>,
+    );
+    const grid = container.querySelector('[data-testid="aggregates-grid"]')!;
+    expect(grid.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
+    expect(grid.children).toHaveLength(6);
+    for (const card of Array.from(grid.children)) {
+      expect(card.tagName).toBe('ARTICLE');
+      expect(card.className).toContain('min-h-[180px]');
+      expect(card.className).toContain('md:min-h-[200px]');
+      expect(card.className).toContain('p-4');
+      expect(card.className).not.toContain('col-span');
+    }
+    expect(container.querySelectorAll('[data-testid^="action-more-aggregate-"]')).toHaveLength(0);
+  });
+
+  it('keeps one card form for 20 cards, including the old compact indices', () => {
+    const items = Array.from({ length: 20 }, (_, index) =>
+      aggregate({
+        id: 200 + index,
+        slug: `demo-${index}`,
+        name: `聚合 ${index + 1}`,
+        publicPath: `/sub/demo-${index}`,
+      }),
+    );
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ aggregates: items })} />
+      </MemoryRouter>,
+    );
+    const grid = container.querySelector('[data-testid="aggregates-grid"]')!;
+    expect(grid.children).toHaveLength(20);
+    const classes = new Set(Array.from(grid.children).map((card) => card.className));
+    expect(classes.size).toBe(1);
+    for (const index of [2, 3, 8, 9]) {
+      expect(grid.children[index].className).toBe(grid.children[0].className);
+    }
+  });
+});
+
+describe('AggregateGrid 状态', () => {
+  it('shows six skeletons in the real grid while loading', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ loading: true })} />
+      </MemoryRouter>,
+    );
+    const loading = container.querySelector('[data-testid="state-loading"]')!;
+    expect(loading.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
+    expect(loading.children).toHaveLength(6);
+    for (const block of Array.from(loading.children)) {
+      expect(block.className).toContain('min-h-[180px]');
+      expect(block.className).toContain('md:min-h-[200px]');
+    }
+    expect(container.querySelector('[data-testid="aggregates-grid"]')).toBeNull();
+  });
+
+  it('shows the error state with a working retry', () => {
+    const onRetry = vi.fn();
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ error: new Error('boom'), onRetry })} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('[data-testid="state-error"]')).not.toBeNull();
+    click(findButton('重试', container)!);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the create entry when there are no aggregates', () => {
+    const onCreate = vi.fn();
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ onCreate })} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('[data-testid="state-empty"]')).not.toBeNull();
+    click(findButton('新建聚合', container)!);
+    expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AggregateGrid 筛选与 MCP 面板', () => {
+  it('shows the filtered empty state with a link back to all aggregates', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ kind: 'rules' })} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('[data-testid="state-filtered-empty"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/aggregates"]')).not.toBeNull();
+  });
+
+  it('shows the MCP panel with the independent-page explanation and link', () => {
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid {...gridProps({ kind: 'mcp' })} />
+      </MemoryRouter>,
+    );
+    const panel = container.querySelector('[data-testid="state-mcp-panel"]')!;
+    expect(panel.textContent).toContain('MCP 聚合在独立页面管理');
+    expect(panel.textContent).toContain('MCP 聚合不在本页计数');
+    expect(panel.textContent).toContain('打开 MCP 聚合');
+    const link = panel.querySelector<HTMLAnchorElement>('a[href="/aggregates/mcp"]');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toContain('打开 MCP 聚合');
   });
 });
 

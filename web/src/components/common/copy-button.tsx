@@ -174,7 +174,7 @@ export function ProtectedCopyButton({
         className={cn(className)}
         onClick={copy.requestCopy}
         disabled={copy.disabled || props.disabled}
-        aria-label={iconOnly ? `${label}${objectLabel ?? ''}` : undefined}
+        aria-label={iconOnly || objectLabel ? `${label}${objectLabel ?? ''}` : undefined}
         aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
         title={copy.disabledReason || props.title}
       >

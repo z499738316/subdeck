@@ -31,7 +31,7 @@ export function useAggregatesData() {
     [aggregates.data],
   );
   const counts = React.useMemo(() => {
-    const result: Record<string, number | null> = { all: items.length, mcp: null };
+    const result: Record<string, number> = { all: items.length };
     for (const value of AGGREGATE_KINDS) {
       result[value] = items.filter((item) => item.kind === value).length;
     }

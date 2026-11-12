@@ -11,7 +11,7 @@ vi.mock('@/hooks/use-data', () => ({
     data: {
       authenticated: true,
       username: 'tester',
-      version: '2.3.1',
+      version: '2.3.2',
       icpNumber: '渝ICP备00000000号-1',
       policeNumber: '渝公网安备00000000000000',
     },
@@ -92,7 +92,7 @@ describe('AppShell 固定页脚与底栏', () => {
     expect(footer.className).toContain('lg:left-[var(--layout-rail)]');
     expect(footer.className).toContain('xl:left-[var(--layout-sidebar)]');
     expect(footer.className).not.toContain('mt-auto');
-    expect(footer.textContent).toContain('v2.3.1');
+    expect(footer.textContent).toContain('v2.3.2');
     expect(screen.getByTestId('shell-footer-icp')).toHaveAttribute(
       'href',
       'https://beian.miit.gov.cn/',
@@ -141,7 +141,7 @@ describe('AppShell 页脚固定高度与超长备案号', () => {
     const description = within(footer).getByText('本地部署 · 数据仅在服务器留存');
     expect(description.className).toContain('truncate');
     expect(description.className).toContain('lg:shrink-0');
-    for (const label of ['订阅控制台', 'Sub-Deck', 'v2.3.1']) {
+    for (const label of ['订阅控制台', 'Sub-Deck', 'v2.3.2']) {
       expect(within(footer).getByText(label).className).toContain('shrink-0');
     }
   });

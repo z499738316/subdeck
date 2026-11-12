@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。后端运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）；前端为 React 19 + TypeScript，由 Vite 构建成静态资源后交给同一个 Node 服务提供，运行镜像不包含前端 `node_modules`。转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**2.3.1**。
+当前版本：**2.3.2**。
 
 ## 前端重写（P8-R1，已并入 2.0.0）
 
@@ -27,6 +27,15 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 ## 版本更新
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
+### 2.3.2（2026-11-12）
+
+聚合页视觉修复版本：聚合列表卡片统一尺寸与形态，并把 MCP 筛选标签从裸 `—` 改为明确的「独立页」入口。沿用 2.3.1 资源卡片基线。不改 API、数据库 schema、鉴权、路由、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **聚合卡片**：删除 12 栅 5/4/3 斜向节奏、按索引 compact 卡与「更多」菜单；改为 <720 1 列、720–1199 2 列、≥1200 3 列等宽网格，同断点同宽、同排等高。所有卡片统一背景/边框/圆角/内边距/标签行/元信息/状态/操作区，复制受保护链接、接入、类型操作、删除、编辑与启停开关全部直接可见；名称与公开路径单行截断并保留 `title`，元信息最多 2 行并保留全文 `title`；加载骨架统一为 6 个同列同高下限占位。
+- **MCP 标签**：聚合页筛选栏不再显示裸 `MCP —`，改为「MCP 聚合」+「独立页」徽标与箭头；`title`/`aria-label` 说明「MCP 聚合在独立页面管理」，点击仍进入 `?kind=mcp` 并显示独立页入口面板。本页聚合计数不再包含 `mcp` 键。
+- **不兼容变更（旧 → 新）**：聚合网格 `xl` 12 栅 5/4/3 + `items-start` → 1/2/3 列等宽 + `items-stretch`；第 3/4/9/10 张 compact 卡 → 全部统一标准卡；compact 卡「更多」菜单（`action-more-aggregate-*`）→ 操作全部直出；公开路径 `break-all` 多行 → 单行截断 + `title`；元信息逐项 `span` 换行 → 单串 `line-clamp-2` + `title`；MCP 标签 `MCP —` → 「MCP 聚合 / 独立页」；计数契约 `counts.mcp = null` → 删除该键。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权与 MCP/AI 工具注册均不变。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.3.2；`/health` 返回 `{"status":"ok","version":"2.3.2"}`，MCP `serverInfo.version` 同步。
 
 ### 2.3.1（2026-11-12）
 
