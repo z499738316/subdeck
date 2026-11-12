@@ -649,7 +649,7 @@ async function expectDesktopPaneSectionSwitch(
   expect(
     (saveButton?.y ?? 0) + (saveButton?.height ?? 0),
     `${viewport.width} 保存按钮不被页脚遮挡`,
-  ).toBeLessThanOrEqual((footer?.top ?? 0) - 4);
+  ).toBeLessThanOrEqual((footer?.top ?? 0) - 8);
   await expectNoPageOverflow(page);
 }
 
