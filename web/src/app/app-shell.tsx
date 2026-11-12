@@ -11,6 +11,24 @@ import { ShellFooter } from './shell-footer';
 import { ShellSidebar } from './shell-sidebar';
 import { DesktopTopBar, MobileTopBar } from './shell-topbars';
 
+/** 设置页 ≥1024 双栏独立滚动：壳高度锁到视口，body 不产生设置页整页滚动（02-ui §3.2）。 */
+function shellContentClass(isSettings: boolean): string {
+  return cn(
+    'flex flex-col pt-[calc(var(--layout-appbar)+env(safe-area-inset-top))] pb-[calc(var(--layout-footer-mobile)+var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
+    isSettings
+      ? 'max-[1023px]:min-h-dvh min-[1024px]:h-[calc(100dvh-var(--layout-appbar))] min-[1024px]:min-h-0'
+      : 'min-h-dvh lg:min-h-[calc(100dvh-var(--layout-appbar))]',
+  );
+}
+
+function pageWrapperClass(isEditor: boolean, isSettings: boolean): string {
+  return cn(
+    'mx-auto flex w-full flex-1 flex-col px-[var(--layout-gutter-sm)] pt-4 md:px-[var(--layout-gutter-md)] lg:pt-5 xl:px-[var(--layout-gutter)]',
+    isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
+    isSettings && 'min-[1024px]:min-h-0',
+  );
+}
+
 export function AppShell() {
   const me = useMe();
   const resources = useResources();
@@ -34,6 +52,7 @@ export function AppShell() {
   const navItem = NAV_ITEMS.find((item) => item.key === currentNavKey(location.pathname));
   const pageLabel = currentPageLabel(location.pathname);
   const isEditor = location.pathname.startsWith('/r/') || location.pathname.startsWith('/profile/');
+  const isSettings = location.pathname.startsWith('/settings');
 
   return (
     <div className="sd-app-ambient min-h-dvh bg-bg lg:pl-[var(--layout-rail)] xl:pl-[var(--layout-sidebar)]">
@@ -50,33 +69,31 @@ export function AppShell() {
         username={me.data?.username ?? ''}
         version={me.data?.version ?? ''}
       />
-      <div
-        data-testid="shell-content"
-        className="flex min-h-dvh flex-col pt-[calc(var(--layout-appbar)+env(safe-area-inset-top))] pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-var(--layout-appbar))] lg:pt-0 lg:pb-0"
-      >
+      <div data-testid="shell-content" className={shellContentClass(isSettings)}>
         <main
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="flex flex-1 flex-col pb-4 outline-none lg:pb-0"
+          className="flex min-h-0 flex-1 flex-col pb-4 outline-none lg:pb-3"
         >
-          <div
-            className={cn(
-              'mx-auto flex w-full flex-1 flex-col px-[var(--layout-gutter-sm)] pt-4 md:px-[var(--layout-gutter-md)] lg:pt-5 xl:px-[var(--layout-gutter)]',
-              isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
-            )}
-          >
-            <div key={location.pathname} className="sd-page-enter flex-1">
+          <div className={pageWrapperClass(isEditor, isSettings)}>
+            <div
+              key={location.pathname}
+              className={cn(
+                'sd-page-enter flex-1',
+                isSettings && 'min-[1024px]:flex min-[1024px]:min-h-0',
+              )}
+            >
               <Outlet />
             </div>
-            <ShellFooter
-              icpNumber={me.data?.icpNumber ?? ''}
-              policeNumber={me.data?.policeNumber ?? ''}
-            />
           </div>
         </main>
       </div>
       <MobileNav />
+      <ShellFooter
+        icpNumber={me.data?.icpNumber ?? ''}
+        policeNumber={me.data?.policeNumber ?? ''}
+      />
     </div>
   );
 }

@@ -78,11 +78,18 @@ afterEach(() => {
 });
 
 describe('ResourcesPageList states', () => {
-  it('renders eight skeleton cards while loading', async () => {
+  it('renders six uniform skeleton cards while loading', async () => {
     const container = await renderList({ loading: true });
     const loading = container.querySelector('[data-testid="state-loading"]');
     expect(loading).not.toBeNull();
-    expect(loading?.children).toHaveLength(8);
+    expect(loading?.children).toHaveLength(6);
+    expect(loading?.className).toContain('md:grid-cols-2');
+    expect(loading?.className).toContain('xl:grid-cols-3');
+    expect(loading?.className).not.toContain('grid-cols-12');
+    for (const skeleton of Array.from(loading?.children ?? [])) {
+      expect(skeleton.className).toContain('min-h-[180px]');
+      expect(skeleton.className).toContain('md:min-h-[200px]');
+    }
   });
 
   it('renders the segmented error state with retry', async () => {
@@ -117,6 +124,34 @@ describe('ResourcesPageList views', () => {
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain('演示配置');
     expect(card?.textContent).toContain('/raw/demo.txt');
+  });
+
+  it('uses an equal-width 1/2/3 column grid and renders every card as an article', async () => {
+    for (const count of [3, 6, 20]) {
+      const container = await renderList({
+        items: Array.from({ length: count }, (_, index) => ({
+          ...resource,
+          id: 101 + index,
+          name: `资源-${index}`,
+          slug: `demo-${index}`,
+        })) as never,
+      });
+      const grid = container.querySelector('[data-testid="resources-grid"]');
+      expect(grid).not.toBeNull();
+      expect(grid?.className).toContain('grid');
+      expect(grid?.className).toContain('items-stretch');
+      expect(grid?.className).toContain('md:grid-cols-2');
+      expect(grid?.className).toContain('xl:grid-cols-3');
+      expect(grid?.className).not.toContain('grid-cols-12');
+      const articles = grid?.querySelectorAll('article') ?? [];
+      expect(articles, `${count} 卡全部为 article`).toHaveLength(count);
+      for (const article of Array.from(articles)) {
+        expect(article.className).not.toContain('col-span');
+        expect(article.className).toContain('min-h-[180px]');
+        expect(article.className).toContain('md:min-h-[200px]');
+      }
+      while (mounted.length) mounted.pop()?.();
+    }
   });
 
   it('renders the data table in table view', async () => {

@@ -233,23 +233,37 @@ for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1366, height: 768 },
 ] as const) {
-  test(`桌面 ${viewport.width}x${viewport.height} 短页面整页不超出视口`, async ({ page }) => {
+  test(`桌面 ${viewport.width}x${viewport.height} 短页面整页不超出视口、页脚贴底`, async ({
+    page,
+  }) => {
     await openShortPage(page, viewport);
     const metrics = await readMetrics(page);
     expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
     expect(metrics.sidebarBottom ?? 0).toBeGreaterThanOrEqual(metrics.innerHeight - 1);
     expect(metrics.sidebarBottom ?? 0).toBeLessThanOrEqual(metrics.innerHeight + 1);
-    expect(metrics.footerBottom ?? 0).toBeLessThanOrEqual(metrics.innerHeight + 1);
+    expect(
+      Math.abs((metrics.footerBottom ?? 0) - metrics.innerHeight),
+      '桌面页脚底边贴视口底边',
+    ).toBeLessThanOrEqual(1);
     expect(metrics.mainOverflowY).not.toBe('auto');
     expect(metrics.mainOverflowY).not.toBe('scroll');
   });
 }
 
-test('390x844 短页面：无横向滚动，页脚在底栏上方', async ({ page }) => {
+test('390x844 短页面：无横向滚动，页脚紧贴底部导航上方', async ({ page }) => {
   await openShortPage(page, { width: 390, height: 844 });
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.footerBottom ?? 0).toBeLessThanOrEqual(metrics.innerHeight - 60 + 1);
+  expect(
+    Math.abs((metrics.footerBottom ?? 0) - (metrics.innerHeight - 60)),
+    '页脚底边 = 视口底边 − 底部导航 60px',
+  ).toBeLessThanOrEqual(1);
+  const footer = await page.getByTestId('shell-footer').boundingBox();
+  expect(footer?.height ?? 999, '390 页脚高度 ≤72px').toBeLessThanOrEqual(72);
+  const nav = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
+  expect(nav, '底部导航可见').toBeTruthy();
+  const footerBottom = (footer?.y ?? 0) + (footer?.height ?? 0);
+  expect(footerBottom, '页脚不压底部导航（重叠面积 0）').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
 });
 
 test('长编辑器：窗口滚动、侧栏全高、sticky bar 顶边 52', async ({ page }) => {
@@ -278,7 +292,7 @@ test('长编辑器：窗口滚动、侧栏全高、sticky bar 顶边 52', async 
   expect(metrics.mainOverflowY).not.toBe('scroll');
 });
 
-test('移动长页面滚到底：页脚不被底栏遮挡', async ({ page }) => {
+test('移动长页面滚到底：页脚仍固定可见且不被底栏遮挡', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
@@ -286,5 +300,13 @@ test('移动长页面滚到底：页脚不被底栏遮挡', async ({ page }) => 
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.footerBottom ?? 0).toBeLessThanOrEqual(metrics.innerHeight - 60 + 1);
+  expect(
+    Math.abs((metrics.footerBottom ?? 0) - (metrics.innerHeight - 60)),
+    '滚到底页脚仍固定于底栏上方',
+  ).toBeLessThanOrEqual(1);
+  const footer = page.getByTestId('shell-footer');
+  await expect(footer).toBeVisible();
+  const footerBox = await footer.boundingBox();
+  const navBox = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
+  expect((footerBox?.y ?? 0) + (footerBox?.height ?? 0)).toBeLessThanOrEqual((navBox?.y ?? 0) + 1);
 });

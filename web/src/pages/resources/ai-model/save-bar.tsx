@@ -6,7 +6,7 @@ import type { AiModelEditor } from './use-ai-model-editor';
 export function SaveBar({ editor }: { editor: AiModelEditor }) {
   const conflict = Boolean(editor.saveError?.includes('重新加载'));
   return (
-    <div className="sticky bottom-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] mt-5 rounded-t-md border border-border-soft bg-surface-raised px-3 py-2.5 shadow-panel lg:bottom-0">
+    <div className="sticky bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] mt-5 rounded-t-md border border-border-soft bg-surface-raised px-3 py-2.5 shadow-panel lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
           <StatusLamp

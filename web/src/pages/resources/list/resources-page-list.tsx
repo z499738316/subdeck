@@ -3,7 +3,6 @@ import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { Button } from '@/components/ui/button';
-import { useIsExpanded } from '@/hooks/use-ui';
 import type { Resource } from '@/lib/api-types';
 import { cn } from '@/lib/utils';
 import type { ResourceView } from './constants';
@@ -13,36 +12,16 @@ import { ResourceTable } from './resource-table';
 import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
 import { SubscriptionChecksPanel } from './subscription-checks-panel';
 
-/** 12 栅 5/4/3 + 3/5/4 斜向节奏（02-ui §2.3），按 index 循环。 */
-const GRID_SPANS = [
-  'xl:col-span-5',
-  'xl:col-span-4',
-  'xl:col-span-3',
-  'xl:col-span-3',
-  'xl:col-span-5',
-  'xl:col-span-4',
-] as const;
-
-function isCompactIndex(index: number): boolean {
-  const slot = index % 6;
-  return slot === 2 || slot === 3;
-}
+/** 资源网格：<720 1 列 / 720–1199 2 列 / ≥1200 3 列，等宽 + 同排等高（02-ui §1.1）。 */
+const GRID_CLASS = 'grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3';
 
 function ResourceSkeletons() {
   return (
-    <div
-      className="grid gap-3 min-[720px]:grid-cols-2 xl:grid-cols-12 xl:items-start"
-      data-testid="state-loading"
-      aria-label="正在加载资源"
-    >
-      {Array.from({ length: 8 }, (_, index) => (
+    <div className={GRID_CLASS} data-testid="state-loading" aria-label="正在加载资源">
+      {Array.from({ length: 6 }, (_, index) => (
         <div
           key={index}
-          className={cn(
-            'sd-skeleton rounded-lg border border-border-soft bg-surface',
-            GRID_SPANS[index % 6],
-            isCompactIndex(index) ? 'h-[184px]' : 'h-[214px]',
-          )}
+          className="sd-skeleton min-h-[180px] rounded-lg border border-border-soft bg-surface md:min-h-[200px]"
         />
       ))}
     </div>
@@ -152,7 +131,6 @@ export function ResourcesPageList({
   onClear: () => void;
   onCreate: (kind?: CreateKind) => void;
 }) {
-  const expanded = useIsExpanded();
   if (filter === 'subscriptions') return <SubscriptionChecksPanel />;
   if (loading) return <ResourceSkeletons />;
   if (error) {
@@ -174,22 +152,14 @@ export function ResourcesPageList({
     );
   }
   if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
-  const useTwelveGrid = items.length >= 3;
   return (
-    <div
-      className={cn(
-        'sd-list-enter grid gap-3 min-[720px]:grid-cols-2',
-        useTwelveGrid ? 'xl:grid-cols-12 xl:items-start' : 'xl:grid-cols-3',
-      )}
-    >
+    <div className={cn(GRID_CLASS, 'sd-list-enter')} data-testid="resources-grid">
       {items.map((resource, index) => (
         <ResourceCard
           key={resource.id}
           resource={resource}
           baseUrl={baseUrl}
           handlers={handlers}
-          compact={expanded && useTwelveGrid && isCompactIndex(index)}
-          className={useTwelveGrid ? GRID_SPANS[index % 6] : undefined}
           style={{ '--sd-i': index } as CSSProperties}
         />
       ))}

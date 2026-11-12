@@ -78,6 +78,32 @@ describe('设置页分区导航', () => {
   });
 });
 
+describe('设置页双栏滚动', () => {
+  it('渲染独立滚动的右栏与固定左菜单，切换分区只回顶右栏', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />, { route: '/settings' });
+    expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
+
+    const pane = screen.getByTestId('settings-pane');
+    const nav = screen.getByTestId('settings-nav');
+    expect(pane.className).toContain('min-[1024px]:overflow-y-auto');
+    expect(pane.className).toContain('min-[1024px]:overscroll-contain');
+    expect(pane.className).toContain('[scrollbar-gutter:stable]');
+    expect(nav.className).toContain('sticky');
+    expect(nav.className).toContain('min-[1024px]:h-full');
+    expect(nav.className).toContain('min-[1024px]:overflow-y-auto');
+
+    pane.scrollTop = 320;
+    await user.click(screen.getByRole('button', { name: /02 通知/ }));
+    await waitFor(() => expect(screen.getByTestId('section-mock')).toHaveTextContent('notify'));
+    expect(pane.scrollTop, '切换分区后右栏回顶，窗口位置不变').toBe(0);
+    expect(screen.getByTestId('settings-workspace').className).toContain(
+      'min-[1024px]:grid-cols-[208px_minmax(0,1fr)]',
+    );
+    expect(screen.getByTestId('page-settings').className).toContain('min-[1024px]:overflow-hidden');
+  });
+});
+
 describe('设置页历史导航与回落', () => {
   it('分区切换可后退与前进，URL 同步变化', async () => {
     const user = userEvent.setup();

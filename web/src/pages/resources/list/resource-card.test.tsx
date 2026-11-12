@@ -99,8 +99,10 @@ describe('ResourceCard 受保护复制', () => {
     renderCard();
 
     const button = screen.getByRole('button', { name: '复制公开链接：演示配置' });
-    expect(button.className).toContain('h-[40px]');
-    expect(button.className).toContain('w-[40px]');
+    expect(button.className).toContain('h-[32px]');
+    expect(button.className).toContain('w-[32px]');
+    expect(button.className).toContain('max-lg:h-10');
+    expect(button.className).toContain('max-lg:w-10');
     await user.click(button);
 
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
@@ -132,29 +134,62 @@ describe('ResourceCard 受保护复制', () => {
   });
 });
 
-describe('ResourceCard AI endpoint 徽标', () => {
-  for (const compact of [true, false]) {
-    it(`${compact ? 'compact' : '标准'}卡：长端点徽标限宽截断，title 保留完整文案`, () => {
-      render(
-        <MemoryRouter>
-          <ResourceCard
-            resource={aiResource}
-            baseUrl="https://example.com"
-            handlers={handlers}
-            compact={compact}
-          />
-        </MemoryRouter>,
-      );
+describe('ResourceCard 统一标准卡', () => {
+  it('长端点徽标限宽截断，title 保留完整文案', () => {
+    render(
+      <MemoryRouter>
+        <ResourceCard resource={aiResource} baseUrl="https://example.com" handlers={handlers} />
+      </MemoryRouter>,
+    );
 
-      const badge = screen.getByTestId('endpoint-badge-202');
-      expect(badge.getAttribute('title')).toBe(AI_ENDPOINT_LABEL);
-      expect(badge.textContent).toBe(AI_ENDPOINT_LABEL);
-      expect(badge.className).toContain('max-w-full');
-      expect(badge.className).toContain('min-w-0');
-      expect(badge.className).not.toContain('shrink-0');
-      expect(badge.firstElementChild?.className).toContain('truncate');
-    });
-  }
+    const badge = screen.getByTestId('endpoint-badge-202');
+    expect(badge.getAttribute('title')).toBe(AI_ENDPOINT_LABEL);
+    expect(badge.textContent).toBe(AI_ENDPOINT_LABEL);
+    expect(badge.className).toContain('max-w-full');
+    expect(badge.className).toContain('min-w-0');
+    expect(badge.className).toContain('flex-1');
+    expect(badge.className).not.toContain('shrink-0');
+    expect(badge.firstElementChild?.className).toContain('truncate');
+  });
+
+  it('所有类型共用同一张卡：无 compact 分支、路径单行截断并带 title', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ResourceCard resource={resource} baseUrl="https://example.com" handlers={handlers} />
+      </MemoryRouter>,
+    );
+    const card = container.querySelector('article');
+    expect(card).not.toBeNull();
+    expect(card?.className).toContain('sd-card-paper');
+    expect(card?.className).toContain('gap-1.5');
+    expect(card?.className).toContain('p-3');
+    expect(card?.className).toContain('min-h-[180px]');
+    expect(card?.className).toContain('md:min-h-[200px]');
+    expect(card?.className).not.toContain('compact');
+    const path = screen.getByTitle('/raw/demo.txt');
+    expect(path.className).toContain('truncate');
+    expect(path.className).not.toContain('break-all');
+    expect(screen.getByTestId('card-actions-101')).toBeInTheDocument();
+  });
+
+  it('窄卡操作按钮图标化但仍可直接访问', () => {
+    render(
+      <MemoryRouter>
+        <ResourceCard resource={aiResource} baseUrl="https://example.com" handlers={handlers} />
+      </MemoryRouter>,
+    );
+    const actions = screen.getByTestId('card-actions-202');
+    for (const button of Array.from(actions.querySelectorAll('button, a'))) {
+      const label = button.querySelector('span');
+      // 菜单触发器只有图标，没有文字标签；其余操作按钮/链接保留可访问文字。
+      if (!label) continue;
+      expect(label.className, '按钮文字在 <340px 容器内视觉隐藏').toContain('@max-[340px]:sr-only');
+    }
+    expect(screen.getByTestId('action-availability-202')).toHaveAttribute('title', '可用性');
+    expect(screen.getByTestId('action-access-202')).toHaveAttribute('title', '接入');
+    expect(screen.getByTestId('action-edit-resource-202')).toHaveAttribute('title', '编辑');
+    expect(actions.className).toContain('flex');
+  });
 });
 
 describe('ResourceCard 复制降级与失败', () => {

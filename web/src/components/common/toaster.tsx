@@ -12,8 +12,8 @@ export function Toaster() {
       visibleToasts={3}
       closeButton
       richColors
-      offset={22}
-      mobileOffset={{ bottom: 72, left: 12, right: 12 }}
+      offset={{ bottom: 'var(--toast-offset)' }}
+      mobileOffset={{ bottom: 'var(--toast-offset)', left: 12, right: 12 }}
       toastOptions={{
         duration: 4200,
         classNames: {

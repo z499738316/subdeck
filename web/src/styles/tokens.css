@@ -146,6 +146,7 @@
   --sd-particle: transparent;
 
   --z-sticky: 10;
+  --z-footer: 15;
   --z-sidebar: 20;
   --z-appbar: 30;
   --z-backdrop: 40;
@@ -180,6 +181,11 @@
   --layout-gutter-md: 24px;
   --layout-gutter-sm: 16px;
   --layout-footer: 40px;
+  --layout-footer-mobile: 56px;
+  /* Toast 底距：避开固定页脚，<900 再加底部导航与安全区（02-ui §2.5）。 */
+  --toast-offset: calc(
+    var(--layout-footer-mobile) + var(--layout-bottomnav) + env(safe-area-inset-bottom) + 12px
+  );
   --layout-auth-card: 392px;
   --layout-auth-card-setup: 420px;
   --layout-auth-halo: 680px;
@@ -280,6 +286,13 @@
   --layout-auth-card: 392px;
   --layout-auth-card-setup: 420px;
   --layout-auth-halo: 680px;
+}
+
+/* 桌面页脚贴底单行 40px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */
+@media (width >= 900px) {
+  :root {
+    --toast-offset: calc(var(--layout-footer) + env(safe-area-inset-bottom) + 12px);
+  }
 }
 
 @theme inline {

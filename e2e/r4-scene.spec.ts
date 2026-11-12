@@ -333,26 +333,80 @@ test('场景头内容装得下：7 个代表页在 390/800/1024/1440 均不裁�
   }
 });
 
-test('1440×900：首屏可见资源卡不少于 2.1.0 基线的 7 张', async ({ page }) => {
+async function waitForCardsSettled(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('article[data-testid^="card-"]')).every((element) => {
+      const transform = getComputedStyle(element).transform;
+      return transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    }),
+  );
+}
+
+interface CardRect {
+  top: number;
+  bottom: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+async function readCardRects(page: Page): Promise<CardRect[]> {
+  return page.locator('article[data-testid^="card-"]').evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        width: rect.width,
+        height: rect.height,
+      };
+    }),
+  );
+}
+
+test('1440×900：等宽网格完整 6 张，第 2 行距页脚 ≥8px', async ({ page }) => {
   const resources: { id: number }[] = [];
   try {
     await loginApi(page.request);
     resources.push(...(await seedDensityResources(page.request)));
+    // 补第 7 张同型资源：只记录露头高度（P1），不参与首屏 P0 判定。
+    resources.push(
+      await createResource(page.request, {
+        name: `R4-T-${uniqueSuffix()}-密度补位`,
+        slug: `r4x${uniqueSuffix().replaceAll('-', '').slice(-8)}`,
+        kind: 'raw',
+        content: 'R4-T raw\n',
+        enabled: true,
+      }),
+    );
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(themeInitScript('light'));
     await gotoHash(page, '#/');
     await expect(page.getByTestId('page-resources')).toBeVisible();
+    await expect(page.locator('article[data-testid^="card-"]')).toHaveCount(8);
+    await waitForCardsSettled(page);
 
-    const cards = page.locator('[data-testid^="card-"]');
-    await expect(cards).toHaveCount(7);
-    const visible = await cards.evaluateAll(
-      (elements) =>
-        elements.filter((element) => {
-          const rect = element.getBoundingClientRect();
-          return rect.top < window.innerHeight && rect.bottom > 0;
-        }).length,
-    );
-    expect(visible, '1440 首屏 7 张资源卡可见').toBeGreaterThanOrEqual(7);
+    const rects = await readCardRects(page);
+    const widths = rects.map((rect) => rect.width);
+    expect(Math.max(...widths) - Math.min(...widths), '同断点等宽').toBeLessThanOrEqual(1);
+    for (const rect of rects) {
+      expect(rect.height, '≥1200 卡片高度 ≥200px').toBeGreaterThanOrEqual(199.5);
+    }
+    const rows = [...new Set(rects.map((rect) => Math.round(rect.top)))].sort((a, b) => a - b);
+    expect(rows.length, '7 张卡至少 2 整行').toBeGreaterThanOrEqual(2);
+    const firstRow = rects.filter((rect) => Math.round(rect.top) === rows[0]);
+    const secondRow = rects.filter((rect) => Math.round(rect.top) === rows[1]);
+    expect(firstRow).toHaveLength(3);
+    expect(secondRow).toHaveLength(3);
+    const footer = await page.getByTestId('shell-footer').boundingBox();
+    expect(footer, '固定页脚可见').toBeTruthy();
+    const footerTop = footer?.y ?? 0;
+    const secondRowBottom = Math.max(...secondRow.map((rect) => rect.bottom));
+    expect(secondRowBottom, '第 2 行底边距页脚上沿 ≥8px').toBeLessThanOrEqual(footerTop - 8);
+    const seventh = rects[6];
+    expect(seventh.top, '第 7 张在页脚上方露头（P1 记录）').toBeLessThan(footerTop);
+    expect(footerTop + (footer?.height ?? 0), '桌面页脚贴视口底').toBeCloseTo(900, 0);
 
     const header = await page.locator('[data-scene-header="full"]').first().boundingBox();
     expect(header?.height ?? 0, '1440 full 场景头固定 144').toBeCloseTo(144, 1);
@@ -361,7 +415,7 @@ test('1440×900：首屏可见资源卡不少于 2.1.0 基线的 7 张', async (
   }
 });
 
-test('1440：首行 3 张不等宽纸感卡，胶囊只读 counts', async ({ page }) => {
+test('1440：首行 3 张等宽等高纸感卡，胶囊只读 counts', async ({ page }) => {
   const resources: { id: number }[] = [];
   try {
     await loginApi(page.request);
@@ -373,29 +427,30 @@ test('1440：首行 3 张不等宽纸感卡，胶囊只读 counts', async ({ pag
     await page.addInitScript(themeInitScript('light'));
     await gotoHash(page, '#/');
     await expect(page.getByTestId('page-resources')).toBeVisible();
+    await expect(page.locator(PAPER_CARD)).toHaveCount(3);
+    await waitForCardsSettled(page);
 
-    const cards = page.locator(PAPER_CARD);
-    await expect(cards).toHaveCount(3);
-    const boxes = await Promise.all([0, 1, 2].map(async (index) => cards.nth(index).boundingBox()));
-    expect(boxes.every(Boolean), '三张纸感卡可见').toBe(true);
-    // 用 offsetTop 判断同排：列表入场动画的 translateY 会污染 boundingBox。
-    const tops = await Promise.all(
-      [0, 1, 2].map(async (index) => cards.nth(index).evaluate((element) => element.offsetTop)),
-    );
-    expect(Math.max(...tops) - Math.min(...tops), '首行三张同排').toBeLessThanOrEqual(2);
-    expect(boxes[0]?.width ?? 0, '5/12 > 4/12').toBeGreaterThan((boxes[1]?.width ?? 0) + 20);
-    expect(boxes[1]?.width ?? 0, '4/12 > 3/12').toBeGreaterThan((boxes[2]?.width ?? 0) + 20);
+    const rects = await readCardRects(page);
+    expect(rects).toHaveLength(3);
+    const widths = rects.map((rect) => rect.width);
+    const heights = rects.map((rect) => rect.height);
+    const tops = rects.map((rect) => rect.top);
+    expect(Math.max(...widths) - Math.min(...widths), '三张等宽').toBeLessThanOrEqual(1);
+    expect(Math.max(...heights) - Math.min(...heights), '三张等高').toBeLessThanOrEqual(1);
+    expect(Math.max(...tops) - Math.min(...tops), '首行三张同排').toBeLessThanOrEqual(1);
 
-    const gridColumns = await cards.first().evaluate((element) => {
-      const grid = element.parentElement;
-      return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
-    });
-    expect(gridColumns, '≥1200 使用 12 栅').toBe(12);
+    const gridColumns = await page
+      .locator('[data-testid="resources-grid"]')
+      .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length);
+    expect(gridColumns, '≥1200 使用 3 列等宽网格').toBe(3);
 
-    const paper = await cards.first().evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { backgroundImage: style.backgroundImage, boxShadow: style.boxShadow };
-    });
+    const paper = await page
+      .locator(PAPER_CARD)
+      .first()
+      .evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { backgroundImage: style.backgroundImage, boxShadow: style.boxShadow };
+      });
     expect(paper.backgroundImage, '纸感卡顶部 sheen').toContain('linear-gradient');
     expect(paper.boxShadow, '纸感卡柔和阴影').not.toBe('none');
 
@@ -474,7 +529,8 @@ test('特效不劫持滚动：body 不锁、可滚动、返回与卡片操作正
         hash: window.location.hash,
       };
     });
-    expect(scroll.scrollY, '页面可正常滚动').toBeGreaterThan(300);
+    // 2.3.1 起卡片高度收敛，1440×600 的 6 张卡最大可滚动约 240px；只验证窗口确实可滚。
+    expect(scroll.scrollY, '页面可正常滚动').toBeGreaterThan(200);
     expect(scroll.bodyOverflow, '不锁 body').not.toBe('hidden');
     expect(scroll.scrollSnap, '不做滚动吸附').toBe('none');
     expect(scroll.hash, '滚动不改路由').toBe('#/');
@@ -674,10 +730,10 @@ async function expectEndpointBadgesContained(
   }
 }
 
-/** 资源卡密度由 article padding 区分：标准卡 p-3=12，compact 卡 py-2.5=10。 */
+/** 统一标准卡：390/1440 的 article padding 必须只有一种密度。 */
 async function aiCardPaddings(page: Page): Promise<Set<number>> {
   const paddings = await page
-    .locator('[data-testid^="card-ai_model-"]')
+    .locator('article[data-testid^="card-ai_model-"]')
     .evaluateAll((elements) =>
       elements.map((element) => Math.round(parseFloat(getComputedStyle(element).paddingTop))),
     );
@@ -686,7 +742,7 @@ async function aiCardPaddings(page: Page): Promise<Set<number>> {
 
 /*
  * F-UI-2 生产同态：加载全量 AI 模型卡，长 endpoint 徽标不得撑破卡片/页面。
- * 390 全为标准卡；≥1200 展开视图 index 2/3 为 compact 卡，两种密度都必须覆盖。
+ * 2.3.1 起所有卡片均为单一标准卡（无 compact 双密度）。
  */
 test('390/1440 长 endpoint AI 模型卡：徽标不超父容器，页面无横向溢出', async ({ page }) => {
   let seeded: Awaited<ReturnType<typeof seedLongEndpointAiModels>> | null = null;
@@ -698,15 +754,15 @@ test('390/1440 长 endpoint AI 模型卡：徽标不超父容器，页面无横�
     await page.addInitScript(themeInitScript('light'));
     await gotoHash(page, `#/?q=${encodeURIComponent(seeded.prefix)}`);
     await expect(page.getByTestId('page-resources')).toBeVisible();
-    await expect(page.locator('[data-testid^="card-ai_model-"]')).toHaveCount(4);
-    expect((await aiCardPaddings(page)).size, '390 全为标准卡').toBe(1);
+    await expect(page.locator('article[data-testid^="card-ai_model-"]')).toHaveCount(4);
+    expect((await aiCardPaddings(page)).size, '390 单一标准卡').toBe(1);
     await expectEndpointBadgesContained(page, seeded.resources);
     await expectNoHorizontalOverflow(page, '390 长 endpoint 资源');
 
-    // ≥1200 展开视图：index 2/3 渲染 compact 卡，长徽标同样不得溢出。
+    // ≥1200 三列等宽：所有卡仍是同一标准卡，长徽标同样不得溢出。
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(page.locator('[data-testid^="card-ai_model-"]')).toHaveCount(4);
-    expect((await aiCardPaddings(page)).size, '同时覆盖 compact 与标准卡').toBe(2);
+    await expect(page.locator('article[data-testid^="card-ai_model-"]')).toHaveCount(4);
+    expect((await aiCardPaddings(page)).size, '1440 单一标准卡').toBe(1);
     await expectEndpointBadgesContained(page, seeded.resources);
     await expectNoHorizontalOverflow(page, '1440 长 endpoint 资源');
   } finally {
