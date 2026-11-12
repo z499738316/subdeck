@@ -27,24 +27,34 @@ function AiHeaderActions({
 }) {
   return (
     <>
-      <StatusLamp status={status.status} label={status.label} detail={status.detail} />
+      {/* <720 隐藏长模型名 detail（title 仍保留），避免把 compact 场景头 88px 撑破。 */}
+      <StatusLamp
+        status={status.status}
+        label={status.label}
+        detail={status.detail}
+        detailClassName="max-md:hidden"
+      />
       <Button
         variant="ghost"
         onClick={onClear}
         disabled={!hasHistory}
+        aria-label="清空对话"
         title={hasHistory ? '清空当前对话' : '还没有对话记录'}
+        data-testid="action-ai-clear"
       >
         <Trash2 aria-hidden className="size-3.5" />
-        清空对话
+        <span className="max-md:sr-only">清空对话</span>
       </Button>
       <Button
         variant={configured ? 'secondary' : 'primary'}
         onClick={onOpenSettings}
         disabled={!settingsLoaded}
+        aria-label="AI 设置"
         title={settingsLoaded ? '打开 AI 设置' : 'AI 配置加载中'}
+        data-testid="action-ai-settings"
       >
         <Settings2 aria-hidden className="size-3.5" />
-        AI 设置
+        <span className="max-md:sr-only">AI 设置</span>
       </Button>
     </>
   );

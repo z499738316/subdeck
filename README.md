@@ -8,7 +8,7 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 
 订阅转换由内置的 **Sub-Store 转换核心**完成：官方后端 bundle 作为 Sub-Deck 容器内的子进程运行，只监听 `127.0.0.1`，不再需要第二个容器或独立服务。代理订阅和订阅聚合都在 Sub-Deck 自己的界面中管理，登录、工作台与订阅转换共用一个入口。后端运行时零依赖：Node.js 原生 HTTP 服务 + SQLite（`node:sqlite`）；前端为 React 19 + TypeScript，由 Vite 构建成静态资源后交给同一个 Node 服务提供，运行镜像不包含前端 `node_modules`。转换核心使用上游发布的后端 bundle，构建镜像时下载并校验 SHA-256。
 
-当前版本：**2.2.0**。
+当前版本：**2.2.1**。
 
 ## 前端重写（P8-R1，已并入 2.0.0）
 
@@ -27,6 +27,16 @@ AI 网关可把 Claude Code、CC Switch 或任何 Anthropic / OpenAI 兼容客�
 ## 版本更新
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
+### 2.2.1（2026-11-12）
+
+本补丁修复 2.2.0 在生产既有数据下暴露的两处 390px 响应式缺陷；不改 API、数据库 schema、鉴权、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **AI 页场景头（390）**：compact 场景头在「AI 已配置 + 状态灯 + 两个文字按钮」时不再把标题压成竖排或越界；<720 隐藏状态灯的长模型名 detail（保留状态灯与状态文字，完整信息仍在 `title`），「清空对话」「AI 设置」在 <720 收为图标按钮并保留可访问名称与 `title`；≥720 文案、状态 detail 与布局不变；compact AI 仍固定 88px，不缩字号/行高。
+- **资源卡 endpoint 徽标（390）**：compact 与标准卡的 AI 端点徽标限制在卡片内并截断长文案，完整内容保留在 `title`，修复既有长 endpoint 数据导致的页面横向溢出（生产 2.2.0 实测 `scrollWidth-clientWidth` 为 +77；本地 390 修复后为 0，2.2.1 发布后需生产复测）；卡片信息架构、标题/编辑/菜单操作与字号行高不变。
+- **回归底线**：场景头 full 144/152/144/128、compact 96/112/88 不变；1440 首屏 ≥7 张资源卡；深色 59 个 `--color-*` token 零变化；粒子与 reduced-motion 降级不变。
+- **不兼容变更（旧 → 新）**：无。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/opml/*`、`/raw/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权、MCP/AI 工具注册与主题存储 `subdeck:theme` 均不变；客户端无需修改。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.2.1；`/health` 返回 `{"status":"ok","version":"2.2.1"}`，MCP `serverInfo.version` 同步。
 
 ### 2.2.0（2026-11-12）
 

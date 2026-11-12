@@ -23,11 +23,14 @@ export function StatusLamp({
   label,
   detail,
   className,
+  detailClassName,
 }: {
   status: LampStatus;
   label?: string;
   detail?: string;
   className?: string;
+  /** 次要说明（长模型名等）的额外类名；窄屏场景头可收缩隐藏，保留 `title`。 */
+  detailClassName?: string;
 }) {
   const text = label ?? defaultLabel[status];
   return (
@@ -44,7 +47,7 @@ export function StatusLamp({
         )}
       />
       <span>{text}</span>
-      {detail ? <span className="text-dim">· {detail}</span> : null}
+      {detail ? <span className={cn('text-dim', detailClassName)}>· {detail}</span> : null}
     </span>
   );
 }

@@ -125,6 +125,25 @@ function ResourceCardMenu({
   );
 }
 
+/**
+ * AI 端点徽标：endpoint 列表（如 Anthropic / Chat / Responses / Responses Compact）
+ * 会随配置变长，必须限制在卡片内；完整文案放 `title`，视觉上截断。
+ * 只做卡片局部约束，不改全局 Badge 的 nowrap/尺寸契约（其它页面依赖）。
+ */
+function AiEndpointBadge({ resource, className }: { resource: Resource; className?: string }) {
+  const label = endpointShortList(resource.ai);
+  return (
+    <Badge
+      tone="neutral"
+      className={cn('min-w-0 max-w-full', className)}
+      title={label}
+      data-testid={`endpoint-badge-${resource.id}`}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+    </Badge>
+  );
+}
+
 function ResourceCardBadges({ resource, max }: { resource: Resource; max?: number }) {
   const protectedLink = secretVault.has(resourceSecretKey(resource.id));
   const isAi = resource.kind === 'ai_model';
@@ -295,11 +314,7 @@ function ResourceCardCompactBody({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <TypeBadge code={kindCode(resource)} label={kindCode(resource)} className="shrink-0" />
-          {isAi ? (
-            <Badge tone="neutral" className="shrink-0">
-              {endpointShortList(resource.ai)}
-            </Badge>
-          ) : null}
+          {isAi ? <AiEndpointBadge resource={resource} /> : null}
           <Link
             to={`/r/${resource.id}`}
             className="min-w-0 truncate text-title-sm font-semibold text-text hover:text-accent"
@@ -354,7 +369,7 @@ function ResourceCardStandardBody({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <TypeBadge code={kindCode(resource)} label={kindCode(resource)} />
-          {isAi ? <Badge tone="neutral">{endpointShortList(resource.ai)}</Badge> : null}
+          {isAi ? <AiEndpointBadge resource={resource} /> : null}
         </div>
         {isAi ? null : <ResourceCopyButton resource={resource} copy={copy} />}
       </div>

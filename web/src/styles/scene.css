@@ -247,6 +247,15 @@
     flex-wrap: nowrap;
   }
 
+  /*
+   * F-UI-1：操作多（状态灯 + 2 个按钮）时标题列会被压窄，中文逐字换行并向上
+   * 溢出 88px 场景头。标题必须单行完整显示；窄屏压缩由操作区负责（AI 页在
+   * <720 隐藏状态 detail 并把按钮图标化），不得靠缩小字号/行高。
+   */
+  .sd-scene-compact .sd-header-row h1 {
+    white-space: nowrap;
+  }
+
   .sd-scene .eyebrow {
     display: none;
   }

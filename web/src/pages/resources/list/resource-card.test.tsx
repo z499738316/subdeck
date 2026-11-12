@@ -43,6 +43,40 @@ const handlers: ResourceCardHandlers = {
   onAccess: vi.fn(),
 };
 
+const AI_ENDPOINT_LABEL =
+  'Anthropic / Chat / Responses / Responses Compact / r4-long-endpoint-gateway-primary';
+const aiResource = {
+  ...resource,
+  id: 202,
+  slug: 'r4-long-endpoint-ai',
+  name: '长端点 AI 模型',
+  kind: 'ai_model',
+  publicPath: '',
+  ai: {
+    protocol: 'anthropic',
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+      { type: 'openai-response', path: '/v1/responses', method: 'POST' },
+      { type: 'openai-response-compact', path: '/v1/responses/compact', method: 'POST' },
+      { type: 'r4-long-endpoint-gateway-primary', path: '/v1/chat/completions', method: 'POST' },
+    ],
+    baseUrl: 'https://api.example.com/v1',
+    model: 'r4-long-endpoint-model',
+    modelType: 'chat',
+    capabilities: [],
+    typeConfig: {},
+    limits: {},
+    auth: 'none',
+    allowPrivate: true,
+    thinkingPolicy: '',
+    hasKey: false,
+    budget: {},
+    keyStrategy: '',
+    pricing: {},
+  },
+} as unknown as Resource;
+
 function renderCard() {
   return render(
     <MemoryRouter>
@@ -96,6 +130,31 @@ describe('ResourceCard 受保护复制', () => {
       `https://example.com/raw/demo.txt?token=${token}`,
     );
   });
+});
+
+describe('ResourceCard AI endpoint 徽标', () => {
+  for (const compact of [true, false]) {
+    it(`${compact ? 'compact' : '标准'}卡：长端点徽标限宽截断，title 保留完整文案`, () => {
+      render(
+        <MemoryRouter>
+          <ResourceCard
+            resource={aiResource}
+            baseUrl="https://example.com"
+            handlers={handlers}
+            compact={compact}
+          />
+        </MemoryRouter>,
+      );
+
+      const badge = screen.getByTestId('endpoint-badge-202');
+      expect(badge.getAttribute('title')).toBe(AI_ENDPOINT_LABEL);
+      expect(badge.textContent).toBe(AI_ENDPOINT_LABEL);
+      expect(badge.className).toContain('max-w-full');
+      expect(badge.className).toContain('min-w-0');
+      expect(badge.className).not.toContain('shrink-0');
+      expect(badge.firstElementChild?.className).toContain('truncate');
+    });
+  }
 });
 
 describe('ResourceCard 复制降级与失败', () => {

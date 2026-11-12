@@ -121,6 +121,68 @@ async function seedDensityResources(request: Page['request']): Promise<{ id: num
   return created;
 }
 
+/* 生产同态 F-UI-2：AI 模型同时配置四个内置对话端点和两条长自定义端点，endpoint 徽标必然超宽。 */
+const LONG_ENDPOINTS = [
+  { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+  { type: 'openai-response', path: '/v1/responses', method: 'POST' },
+  { type: 'openai-response-compact', path: '/v1/responses/compact', method: 'POST' },
+  { type: 'r4-long-endpoint-gateway-primary', path: '/v1/chat/completions', method: 'POST' },
+  {
+    type: 'r4-long-endpoint-gateway-failover-backup',
+    path: '/v1/responses',
+    method: 'POST',
+  },
+];
+const LONG_ENDPOINT_LABEL =
+  'Anthropic / Chat / Responses / Responses Compact / r4-long-endpoint-gateway-primary / r4-long-endpoint-gateway-failover-backup';
+
+async function seedLongEndpointAiModels(
+  request: Page['request'],
+  count: number,
+): Promise<{ prefix: string; resources: { id: number }[] }> {
+  const prefix = `R4-LONG-${uniqueSuffix()}`;
+  const suffix = uniqueSuffix().replaceAll('-', '').slice(-8);
+  const resources: { id: number }[] = [];
+  for (let index = 0; index < count; index += 1) {
+    resources.push(
+      await createResource(request, {
+        name: `${prefix}-AI模型-${index}`,
+        slug: `r4l${suffix}${index}`,
+        kind: 'ai_model',
+        ai: {
+          modelType: 'chat',
+          model: 'r4-long-endpoint-model',
+          baseUrl: 'https://api.example.com/v1',
+          auth: 'none',
+          allowPrivate: true,
+          endpoints: LONG_ENDPOINTS,
+        },
+        enabled: true,
+      }),
+    );
+  }
+  return { prefix, resources };
+}
+
+async function readAiModelSetting(request: Page['request']): Promise<string> {
+  const response = await request.get(`${BASE_PATH}/api/settings`);
+  expect(response.status()).toBe(200);
+  const payload = (await response.json()) as { settings: { aiModel?: string } };
+  return payload.settings.aiModel ?? '';
+}
+
+async function writeAiSettings(
+  request: Page['request'],
+  aiApiKey: string,
+  aiModel: string,
+): Promise<void> {
+  const response = await request.put(`${BASE_PATH}/api/settings`, {
+    data: { aiApiKey, aiModel },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
 async function sceneFullHeight(page: Page, hash: string, testId: string): Promise<number> {
   await gotoHash(page, hash);
   await expect(page.getByTestId(testId)).toBeVisible();
@@ -428,5 +490,226 @@ test('特效不劫持滚动：body 不锁、可滚动、返回与卡片操作正
     await expect(page.getByTestId('page-resources')).toBeVisible();
   } finally {
     await cleanup(page.request, resources);
+  }
+});
+
+interface AiHeaderGeometry {
+  headerTop: number;
+  headerBottom: number;
+  rowHeight: number;
+  titleTop: number;
+  titleBottom: number;
+  titleWidth: number;
+  titleHeight: number;
+  titleScrollWidth: number;
+  titleClientWidth: number;
+  titleText: string;
+  titleFontSize: string;
+  titleLineHeight: string;
+  titleLines: number;
+  innerOverflow: number;
+  outOfBounds: { tag: string; name: string; topGap: number; bottomGap: number }[];
+  whiteSpace: string;
+}
+
+async function measureAiCompactHeader(page: Page): Promise<AiHeaderGeometry | null> {
+  return page
+    .locator('[data-scene-header="compact"][data-scene-size="ai"]')
+    .first()
+    .evaluate((element) => {
+      const h1 = element.querySelector('h1');
+      const row = element.querySelector('.sd-header-row');
+      const inner = element.querySelector('.sd-scene-inner');
+      const bounds = element.getBoundingClientRect();
+      const title = h1?.getBoundingClientRect();
+      if (!h1 || !row || !inner || !title) return null;
+      const style = getComputedStyle(h1);
+      const range = document.createRange();
+      range.selectNodeContents(h1);
+      const outOfBounds: AiHeaderGeometry['outOfBounds'] = [];
+      const nodes: Element[] = [
+        h1,
+        ...(element.querySelector('.sd-scene-actions')
+          ? [element.querySelector('.sd-scene-actions') as Element]
+          : []),
+        ...element.querySelectorAll('button'),
+      ];
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        const topGap = rect.top - bounds.top;
+        const bottomGap = rect.bottom - bounds.bottom;
+        if (topGap < -0.5 || bottomGap > 0.5) {
+          outOfBounds.push({
+            tag: node.tagName.toLowerCase(),
+            name: node.getAttribute('aria-label') || (node.textContent || '').trim(),
+            topGap: +topGap.toFixed(2),
+            bottomGap: +bottomGap.toFixed(2),
+          });
+        }
+      }
+      return {
+        headerTop: bounds.top,
+        headerBottom: bounds.bottom,
+        rowHeight: row.getBoundingClientRect().height,
+        titleTop: title.top,
+        titleBottom: title.bottom,
+        titleWidth: title.width,
+        titleHeight: title.height,
+        titleScrollWidth: h1.scrollWidth,
+        titleClientWidth: h1.clientWidth,
+        titleText: (h1.textContent || '').trim(),
+        titleFontSize: style.fontSize,
+        titleLineHeight: style.lineHeight,
+        titleLines: range.getClientRects().length,
+        innerOverflow: inner.scrollHeight - inner.clientHeight,
+        outOfBounds,
+        whiteSpace: style.whiteSpace,
+      };
+    });
+}
+
+function expectAiCompactGeometry(geometry: AiHeaderGeometry | null): void {
+  expect(geometry, '场景头几何可量测').toBeTruthy();
+  if (!geometry) return;
+  expect(geometry.titleText, 'h1 保持「AI 助手」').toBe('AI 助手');
+  expect(geometry.titleLines, 'h1 单行（Range 行数）').toBe(1);
+  expect(geometry.titleFontSize, 'h1 字号未缩小').toBe('26px');
+  expect(geometry.titleLineHeight, 'h1 行高未缩小').toBe('31.2px');
+  expect(geometry.titleTop, 'h1 不越过场景头顶部').toBeGreaterThanOrEqual(geometry.headerTop - 0.5);
+  expect(geometry.titleBottom, 'h1 不越过场景头底部').toBeLessThanOrEqual(
+    geometry.headerBottom + 0.5,
+  );
+  expect(geometry.titleWidth, 'h1 横向排布，不是竖排').toBeGreaterThan(geometry.titleHeight);
+  expect(geometry.whiteSpace, 'h1 单行不换行').toBe('nowrap');
+  expect(geometry.titleScrollWidth, 'h1 未被横向裁切').toBeLessThanOrEqual(
+    geometry.titleClientWidth + 1,
+  );
+  expect(geometry.rowHeight, 'header row 不撑破 88px').toBeLessThanOrEqual(88);
+  expect(geometry.innerOverflow, '.sd-scene-inner 不溢出').toBeLessThanOrEqual(1);
+  expect(geometry.outOfBounds, '标题与操作都在 header 内').toEqual([]);
+}
+
+/** <720：长模型名 detail 视觉隐藏（title 仍保留），状态文字与两个操作仍可见、可访问。 */
+async function expectAiHeaderActions(page: Page, modelName: string) {
+  await expect(page.getByText(modelName, { exact: false })).toBeHidden();
+  const clear = page.getByRole('button', { name: '清空对话' });
+  await expect(clear).toBeVisible();
+  await expect(clear).toHaveAttribute('title', '还没有对话记录');
+  const settingsButton = page.getByRole('button', { name: 'AI 设置' });
+  await expect(settingsButton).toBeVisible();
+  await expect(settingsButton).toHaveAttribute('title', '打开 AI 设置');
+  await settingsButton.click();
+  await expect(page.getByTestId('dialog-ai-settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('dialog-ai-settings')).toBeHidden();
+  return { clear, settingsButton };
+}
+
+/*
+ * F-UI-1 生产同态：AI 已配置（长模型名 detail）+ 状态灯 + 2 个操作按钮。
+ * 390 下 compact AI 场景头必须固定 88px，标题单行完整可见，状态与操作仍可访问。
+ */
+test('390 AI 已配置：场景头 88px、标题不竖排不越界、状态与操作可访问', async ({ page }) => {
+  await loginApi(page.request);
+  const originalModel = await readAiModelSetting(page.request);
+  const modelName = `R4-T-ai-model-${uniqueSuffix()}-deepseek-v4-reasoner-preview-2026`;
+  try {
+    await writeAiSettings(page.request, `r4-e2e-fake-ai-key-${uniqueSuffix()}`, modelName);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(themeInitScript('light'));
+    await gotoHash(page, '#/ai');
+    await expect(page.getByTestId('page-ai')).toBeVisible();
+    const statusLabel = page.locator('[data-scene-header]').getByText('已配置', { exact: true });
+    await expect(statusLabel).toBeVisible();
+
+    const header = page.locator('[data-scene-header="compact"][data-scene-size="ai"]').first();
+    expect((await header.boundingBox())?.height ?? 0, '390 AI compact 固定 88').toBeCloseTo(88, 1);
+    expectAiCompactGeometry(await measureAiCompactHeader(page));
+
+    const { clear, settingsButton } = await expectAiHeaderActions(page, modelName);
+    await expectSceneContentInside(page, '#/ai', 'page-ai', 'AI 390（已配置）');
+    await expectNoHorizontalOverflow(page, '390 AI 已配置');
+
+    // ≥720：现有文案、状态 detail 与 112px 档位保持不变。
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(page.getByText(modelName, { exact: false })).toBeVisible();
+    expect((await header.boundingBox())?.height ?? 0, '800 AI compact 固定 112').toBeCloseTo(
+      112,
+      1,
+    );
+    await expect(clear).toBeVisible();
+    await expect(settingsButton).toBeVisible();
+  } finally {
+    await writeAiSettings(page.request, '', originalModel);
+    expect(await readAiModelSetting(page.request), 'AI 模型设置已恢复').toBe(originalModel);
+  }
+});
+
+async function expectEndpointBadgesContained(
+  page: Page,
+  resources: { id: number }[],
+): Promise<void> {
+  for (const resource of resources) {
+    const badge = page.getByTestId(`endpoint-badge-${resource.id}`);
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveAttribute('title', LONG_ENDPOINT_LABEL);
+    const metrics = await badge.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const parentRect = element.parentElement?.getBoundingClientRect();
+      const label = element.querySelector('span');
+      return {
+        left: rect.left,
+        right: rect.right,
+        parentLeft: parentRect?.left ?? Number.NaN,
+        parentRight: parentRect?.right ?? Number.NaN,
+        truncated: label ? label.scrollWidth > label.clientWidth + 1 : false,
+        text: (element.textContent || '').trim(),
+      };
+    });
+    expect(metrics.left, '徽标左边界在父容器内').toBeGreaterThanOrEqual(metrics.parentLeft - 0.5);
+    expect(metrics.right, '徽标右边界在父容器内').toBeLessThanOrEqual(metrics.parentRight + 0.5);
+    expect(metrics.truncated, '长 endpoint 文案被截断而非撑破').toBe(true);
+    expect(metrics.text).toBe(LONG_ENDPOINT_LABEL);
+  }
+}
+
+/** 资源卡密度由 article padding 区分：标准卡 p-3=12，compact 卡 py-2.5=10。 */
+async function aiCardPaddings(page: Page): Promise<Set<number>> {
+  const paddings = await page
+    .locator('[data-testid^="card-ai_model-"]')
+    .evaluateAll((elements) =>
+      elements.map((element) => Math.round(parseFloat(getComputedStyle(element).paddingTop))),
+    );
+  return new Set(paddings);
+}
+
+/*
+ * F-UI-2 生产同态：加载全量 AI 模型卡，长 endpoint 徽标不得撑破卡片/页面。
+ * 390 全为标准卡；≥1200 展开视图 index 2/3 为 compact 卡，两种密度都必须覆盖。
+ */
+test('390/1440 长 endpoint AI 模型卡：徽标不超父容器，页面无横向溢出', async ({ page }) => {
+  let seeded: Awaited<ReturnType<typeof seedLongEndpointAiModels>> | null = null;
+  try {
+    await loginApi(page.request);
+    seeded = await seedLongEndpointAiModels(page.request, 4);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(themeInitScript('light'));
+    await gotoHash(page, `#/?q=${encodeURIComponent(seeded.prefix)}`);
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    await expect(page.locator('[data-testid^="card-ai_model-"]')).toHaveCount(4);
+    expect((await aiCardPaddings(page)).size, '390 全为标准卡').toBe(1);
+    await expectEndpointBadgesContained(page, seeded.resources);
+    await expectNoHorizontalOverflow(page, '390 长 endpoint 资源');
+
+    // ≥1200 展开视图：index 2/3 渲染 compact 卡，长徽标同样不得溢出。
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator('[data-testid^="card-ai_model-"]')).toHaveCount(4);
+    expect((await aiCardPaddings(page)).size, '同时覆盖 compact 与标准卡').toBe(2);
+    await expectEndpointBadgesContained(page, seeded.resources);
+    await expectNoHorizontalOverflow(page, '1440 长 endpoint 资源');
+  } finally {
+    if (seeded) await cleanup(page.request, seeded.resources);
   }
 });
