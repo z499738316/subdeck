@@ -1,0 +1,304 @@
+---
+status: current
+owner: dev
+updated: 2026-11-13
+canonical_for: ["changelog"]
+supersedes: []
+---
+
+# 版本历史
+
+本文件由 README 的版本历史迁出，按版本倒序追加；已发布版本不再改写。当前版本以 `package.json` 为准。
+
+> 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
+### 2.4.0（2026-11-13）
+
+卡片尺寸统一与 MCP 并入聚合列表版本：列表页场景头不再被固定控制台带遮挡，资源 / 聚合 / MCP 卡片统一固定外框与三槽位操作区，MCP 聚合从独立列表页并入 `#/aggregates` 同一网格。不改公开链接、API、数据库 schema、鉴权、MCP handler、Token scope、AI 工具注册、配置项与运行时依赖，无数据迁移，客户端公开地址无需改动。
+
+- **场景头**：列表页场景头底部按 `--sd-band-overlap`（<720 16px、≥720 24px）预留 `overlap + 8px`，操作按钮不再被固定控制台带叠压遮挡；场景头状态胶囊移入 meta 行，与标题和操作按钮同一行对齐。
+- **卡片外框**：资源、聚合与 MCP 卡片统一固定外框高度（<720 232px、≥720 240px）与内边距（<720 p12、≥720 p16），不再由内容驱动高度；固定三槽位：顶部右侧启停开关、底部左侧内容操作（复制 / 接入等）、底部右侧删除 + 编辑。关键操作不再收进「更多」菜单。
+- **MCP 并入聚合列表**：删除 `#/aggregates/mcp` 独立列表页与筛选栏「独立页」标签；MCP 聚合与六种通用聚合在 `#/aggregates` 同一网格展示，筛选栏显示真实数量，统计与搜索覆盖 MCP；在「新建聚合」类型选择器中就地创建 MCP 聚合，详情页为 `#/aggregates/mcp/<id>`，返回 `#/aggregates?kind=mcp`。
+- **不兼容变更（旧 → 新）**：`#/aggregates/mcp` 独立列表页 → `#/aggregates?kind=mcp`（旧地址不做重定向，按未知路由落到 `/`）；「独立页」标签 → 真实数量；资源卡「更多」菜单中的启停 / 删除 → 顶部启停开关 / 底部删除 + 编辑；聚合卡内容驱动高度 → 固定 232px / 240px 外框。公开链接、API、数据库 schema、鉴权、MCP handler、Token scope、AI 工具、配置项与依赖均不变。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.4.0；`/health` 返回 `{"status":"ok","version":"2.4.0"}`，MCP `serverInfo.version` 同步。
+
+### 2.3.2（2026-11-12）
+
+聚合页视觉修复版本：聚合列表卡片统一尺寸与形态，并把 MCP 筛选标签从裸 `—` 改为明确的「独立页」入口。沿用 2.3.1 资源卡片基线。不改 API、数据库 schema、鉴权、路由、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **聚合卡片**：删除 12 栅 5/4/3 斜向节奏、按索引 compact 卡与「更多」菜单；改为 <720 1 列、720–1199 2 列、≥1200 3 列等宽网格，同断点同宽、同排等高。所有卡片统一背景/边框/圆角/内边距/标签行/元信息/状态/操作区，复制受保护链接、接入、类型操作、删除、编辑与启停开关全部直接可见；名称与公开路径单行截断并保留 `title`，元信息最多 2 行并保留全文 `title`；加载骨架统一为 6 个同列同高下限占位。
+- **MCP 标签**：聚合页筛选栏不再显示裸 `MCP —`，改为「MCP 聚合」+「独立页」徽标与箭头；`title`/`aria-label` 说明「MCP 聚合在独立页面管理」，点击仍进入 `?kind=mcp` 并显示独立页入口面板。本页聚合计数不再包含 `mcp` 键。
+- **不兼容变更（旧 → 新）**：聚合网格 `xl` 12 栅 5/4/3 + `items-start` → 1/2/3 列等宽 + `items-stretch`；第 3/4/9/10 张 compact 卡 → 全部统一标准卡；compact 卡「更多」菜单（`action-more-aggregate-*`）→ 操作全部直出；公开路径 `break-all` 多行 → 单行截断 + `title`；元信息逐项 `span` 换行 → 单串 `line-clamp-2` + `title`；MCP 标签 `MCP —` → 「MCP 聚合 / 独立页」；计数契约 `counts.mcp = null` → 删除该键。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权与 MCP/AI 工具注册均不变。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.3.2；`/health` 返回 `{"status":"ok","version":"2.3.2"}`，MCP `serverInfo.version` 同步。
+
+### 2.3.1（2026-11-12）
+
+布局修复版本：统一资源卡片形态、把页脚固定到浏览器底部、设置页在桌面改为左菜单固定 + 右栏独立滚动。不改 API、数据库 schema、鉴权、路由、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **资源卡片**：资源列表删除 12 栅 5/4/3 斜向节奏与按索引 compact 卡，改为 <720 1 列、720–1199 2 列、≥1200 3 列等宽网格；同断点同宽、同排等高，全部卡片统一背景/边框/圆角/内边距/操作区；名称与路径单行截断并保留 `title`，描述最多 2 行；加载骨架统一为 6 个同形态占位。
+- **固定页脚**：登录后页脚固定于视口底部；≥900 单行 40px 贴底并让出侧栏，<900 两行 56px 位于底部导航上方；内容区、编辑器/整包保存条、AI 输入条、Toast 按页脚高度预留；层级低于底部导航、侧栏、顶栏与浮层。新增 `--layout-footer-mobile`、`--z-footer`、`--toast-offset` 几何/层级 token。
+- **设置页双栏滚动**：≥1024 左菜单固定、右栏独立滚动，body 不再产生设置页整页滚动；切换分区只把右栏回顶，URL `?section=` 不变；<1024 单列整页滚动、分区菜单 sticky 在顶栏下。
+- **不兼容变更（旧 → 新）**：资源网格 5/4/3 + compact → 1/2/3 列等宽标准卡；首屏密度“1440×900 ≥7 卡” → 1440×900 完整 6 张（第 2 行距页脚 ≥8px，第 7 张露头为 P1）；设置页整页滚动 + `lg:sticky` 菜单 → 桌面右栏独立滚动；分区切换 `window.scrollTo` → 右栏 `scrollTop=0`。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权与 MCP/AI 工具注册均不变。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.3.1；`/health` 返回 `{"status":"ok","version":"2.3.1"}`，MCP `serverInfo.version` 同步。
+
+### 2.3.0（2026-11-12）
+
+本版本把浅色主题从 2.2.0 的暖纸/沙色整体纠正为「钢蓝冷雾」，并入未发布的 2.2.1 两项 390px 修复；深色主题、布局与业务功能不变。不改 API、数据库 schema、鉴权、路由、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **浅色主题**：页面底 `#dfeaf6`、卡片面 `#e9f1f9`、浮层 `#eef4fb`、下沉面 `#d4e2ef`，强调色改为深天蓝 `#1f5c96`；文字改冷墨、边框改蓝灰、阴影改藏青；场景头冷天光、控制台带冷蓝、卡片 sheen 冷白、聚光与粒子改蓝色，去除暖纸/沙色/木色/铜色带来的书架感。首帧 `theme-color`、启动背景与 `theme.ts` 同步为 `#dfeaf6`，刷新不闪暖色或纯白。
+- **深色主题**：既有 59 个 `--color-*` token 与登录卡边框 `#717b86` 零变化，仅沿用 2.2.0 的布局与动效。
+- **响应式修复并入**：2.2.1 的 AI 页 390 场景头（h1 单行、完整在 88px 内）与资源卡长 endpoint 徽标限宽截断一并进入 2.3.0。
+- **不兼容变更（旧 → 新）**：浅色色板整体替换（`#efe7da` / `#f7f1e6` / `#faf4ea` / `#e9dfd0` → `#dfeaf6` / `#e9f1f9` / `#eef4fb` / `#d4e2ef`；铜色 `#9c4a20` → 深天蓝 `#1f5c96`），不提供暖色兼容层。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权、MCP/AI 工具注册与主题存储 `subdeck:theme` 均不变；客户端无需修改。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.3.0；`/health` 返回 `{"status":"ok","version":"2.3.0"}`，MCP `serverInfo.version` 同步。
+
+### 2.2.1（2026-11-12）
+
+本补丁修复 2.2.0 在生产既有数据下暴露的两处 390px 响应式缺陷；不改 API、数据库 schema、鉴权、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **AI 页场景头（390）**：compact 场景头在「AI 已配置 + 状态灯 + 两个文字按钮」时不再把标题压成竖排或越界；<720 隐藏状态灯的长模型名 detail（保留状态灯与状态文字，完整信息仍在 `title`），「清空对话」「AI 设置」在 <720 收为图标按钮并保留可访问名称与 `title`；≥720 文案、状态 detail 与布局不变；compact AI 仍固定 88px，不缩字号/行高。
+- **资源卡 endpoint 徽标（390）**：compact 与标准卡的 AI 端点徽标限制在卡片内并截断长文案，完整内容保留在 `title`，修复既有长 endpoint 数据导致的页面横向溢出（生产 2.2.0 实测 `scrollWidth-clientWidth` 为 +77；本地 390 修复后为 0，2.2.1 发布后需生产复测）；卡片信息架构、标题/编辑/菜单操作与字号行高不变。
+- **回归底线**：场景头 full 144/152/144/128、compact 96/112/88 不变；1440 首屏 ≥7 张资源卡；深色 59 个 `--color-*` token 零变化；粒子与 reduced-motion 降级不变。
+- **不兼容变更（旧 → 新）**：无。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/opml/*`、`/raw/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权、MCP/AI 工具注册与主题存储 `subdeck:theme` 均不变；客户端无需修改。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.2.1；`/health` 返回 `{"status":"ok","version":"2.2.1"}`，MCP `serverInfo.version` 同步。
+
+### 2.2.0（2026-11-12）
+
+本版本重做浅色主题与页面布局，方向为「沉浸式暖光」（B）；深色主题配色保持 2.1.0 不变。不改 API、数据库 schema、鉴权、MCP 工具注册、公开链接与运行时依赖，无数据迁移，客户端无需改动。
+
+- **浅色主题**：浅色改为暖纸/暖沙底色（页面 `#efe7da`、卡片面 `#f7f1e6`、浮层 `#faf4ea`），移除大面积纯白与冷灰；边框、强调色与状态色同步暖化，49 组文字/控件对比度达到 WCAG AA；首帧 `theme-color`、启动背景与 `theme.ts` 同步，不闪白。
+- **卡片与控件**：统一圆角层级（卡片 14px、弹窗 18px、菜单/Toast 12px、输入/按钮 8px、Badge 6px），卡片改为暖色表面 + 柔和阴影 + 细边框；表格行高、编辑器字号与列宽保持 2.1.0 一致。
+- **5/4/3 卡片布局**：资源与聚合列表改为 12 栅不等宽网格（首行 5:4:3、次行 3:5:4 交替），大小卡混排；1440×900 首屏可见 7 张资源卡，与 2.1.0 密度基线一致，不缩字号。
+- **场景头**：资源/聚合/MCP 为 full、设置/AI/日志为 compact，固定高度不随内容撑高：full 1440 为 144px、900–1199 为 152px、720–899 为 144px、<720 为 128px；compact ≥720 为 96px（AI 112px）、<720 为 88px。390px 下 MCP「返回资源」改为页头内联链接，不独占一行。
+- **动效与降级**：浅色新增暖光漂移、指针聚光、章节号视差与登录/空态 canvas 粒子；仅在浅色且 ≥900px 开启，深色、`prefers-reduced-motion`、移动端/低端设备与省流量模式全部静态降级；粒子 ≤48、DPR≤2、30fps 上限、页面隐藏暂停，不拦截滚动/键盘/触控，无滚动劫持与 body 锁定。
+- **深色主题**：既有 59 个 `--color-*` token 与 51 个 computed 颜色键逐条零变化（含登录卡边框 `#717b86`）；仅共享圆角/阴影几何与场景头/控制台带结构随版本更新。
+- **不兼容变更（旧 → 新）**：无。API、公开链接（`/rules/*`、`/tvbox/*`、`/booksource/*`、`/sub/*`、`/cc/*`、`/mcp/s/*`、`/mcp/g/*`）、数据库 schema、鉴权、MCP/AI 工具注册与主题存储 `subdeck:theme` 均不变；客户端无需修改。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.2.0；`/health` 返回 `{"status":"ok","version":"2.2.0"}`，MCP `serverInfo.version` 同步。
+
+### 2.1.0（2026-11-11）
+
+本版本聚焦界面主题、动效、MCP 导航与中文品牌；不改 API、数据库 schema、slug、公开链接与 AI 工具契约（网页助手 26 / MCP 暴露 22 / 只读 12 不变）。
+
+- **主题（不兼容）**：删除霓虹主题，主题只剩「跟随系统 / 浅色 / 深色」；深色为 Graphite & Copper（石墨黑 + 铜色），浅色为暖纸白。已保存的 `subdeck:theme=neon` 与旧键 `configdeck:theme=neon` 在首帧直接回落深色并改写为 `dark`，不报错、不白屏；旧值 `neon` 不再被识别。
+- **动效**：统一时长/缓动令牌；页面切换 200ms、按压 100ms、弹窗 200/160ms、列表 24ms 依次入场（最多 6 项）、Toast、路由进度、登录入场与骨架屏；只动 `transform`/`opacity`，`prefers-reduced-motion: reduce` 全关，页面隐藏暂停循环动画，移动端与低性能设备降级。
+- **MCP 导航**：`#/mcp` 改为「资源配置」子视图，保留资源类型筛选条并高亮 MCP，页头提供「返回资源」；桌面、移动端、浏览器前进/后退、深链 `#/mcp`、键盘、加载与错误态均可用；公开 MCP 地址与 API 不变。
+- **中文品牌**：界面品牌统一为「订阅控制台」；`Sub-Deck` 仅保留为技术名（仓库名、镜像名、环境变量、slug、API、日志、UA、生成配置注释与飞书关键词）。文件标题、登录页、侧栏、移动顶栏、页脚、关于页、错误页、家庭状态页与通知模板均已更新；README 标题同步。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.1.0；`/health` 返回 `{"status":"ok","version":"2.1.0"}`，MCP `serverInfo.version` 同步。
+
+### 2.0.0（2026-11-11）
+
+本版本是一次 **major 发布**：前端切换为 `web/` 的 React 19 + Vite 全量重写（P8-R1），并在同一发布窗口执行 P8-R3 既有 slug 全量重随机迁移。**版本号 2.0.0 与生产回滚点 `docker.gow.cc/subdeck:1.34.1` 分开，不复用/覆盖旧 tag。** 数据库 schema、AI Key 存储与加密、AI 工具注册表、MCP 工具清单、运行时 npm 依赖均未改变；AI 模型配置、AI 助手 Key、额外密钥池、`ai_base_url`/`ai_model` 与 `data/secret.key` 随同一份 `data/subdeck.db` 原样保留，不轮换、不重置、不从测试环境复制。
+
+- **前端与运行镜像**：`/deck` 改为 Vite 构建产物（`/deck/assets/*`），旧 `/deck/js/*`、`/deck/css/app.css`、`app.js`、`stats.js` 一律 404；主题键 `configdeck:theme` → `subdeck:theme`；编辑器草稿与 AI 历史不再持久化。运行镜像仍为多阶段构建、零运行时 npm 依赖，只新增迁移 CLI 文件（见下）。
+- **前端技术栈（发布时点）**：Vite 8.3.7、React 19.3.1、TypeScript 7.0.2、Tailwind CSS 4.3.5、shadcn/ui / Radix、React Router 7.18.5、TanStack Query 5.107.1、React Hook Form 7.91.0、Zod 4.6.7、TanStack Table 9.3.1、Zustand 5.1.0、Recharts 3.10.1、CodeMirror 6；均为 `devDependencies`。
+- **构建与测试迁移**：源码在 `web/`，`npm run build:web` 输出到 `public/`（构建产物，不再是被跟踪的源码）；旧前端 UI 测试与 `test:ui` → Vitest + React Testing Library（`test:web`）与 Playwright（`e2e`）；管理端 URL、路由 hash、筛选与日志不再携带访问密钥，公开链接继续使用既有 `?token=` 契约。
+- **不兼容变更（旧 → 新）**：
+  - 资源公开链接：`/rules/proxy/<旧>.list|.sing-box.json|.adguard.txt`、`/rules/replacerule/<旧>.json`、`/rules/tocrule/<旧>.json`、`/tvbox/<旧>.json`、`/booksource/<旧>.json`、`/opml/<旧>.xml`、`/raw/<旧>.txt` → 同类型 `<新 slug>` 路径；旧地址 404。
+  - 聚合公开链接：`/sub/<旧>.yaml`、`/sub/<旧>`、`/profile/<旧>.yaml`、规则/TVBox/书源聚合、`/cc/<旧>` 及 `/cc/<旧>/v1/*` → 新 slug 路径；旧地址 404。
+  - MCP：`/mcp/s/<旧>`、`/mcp/g/<旧>` → 新 slug；工具名前缀 `<旧成员 slug>__` → `<新成员 slug>__`；客户端必须重新拉取 `tools/list`；Token 凭据不变，仅聚合 Token 的 `tool_scope` 前缀同步重写（非轮换）。
+  - 家庭状态页：`/status/<旧>` → `/status/<新>`。
+  - 不提供 301/302、别名或双 slug；客户端必须按迁移报告逐条替换地址。
+- **运行镜像内迁移 CLI**：`Dockerfile` 运行阶段新增 `scripts/migrate-slug-rerandom.js` 及其 import 闭包（`scripts/lib/` 中 18 个文件），镜像内可直接执行 `node scripts/migrate-slug-rerandom.js --help`（`WORKDIR /app`、`DATA_DIR=/data`）。不复制依赖 devDependencies 的门禁/格式化脚本。
+- **生产迁移顺序**（部署角色执行，禁止并发 `--report`/`--apply`）：只读预检并记录 AI 基线 → 构建/推送 2.0.0 镜像 → 用户确认窗口 → 停服并完整备份 `data/`（含 `subdeck.db`、`secret.key`）与 `substore-data/` → `PRAGMA wal_checkpoint(TRUNCATE)` → 新镜像内 `--report` 生成 0600 旧→新清单与 `plan_sha256` → 再次 checkpoint 并确认无 `-wal`/`-shm`、无 0 字节占位/`data/.slug-rerandom-*.tmp-*` 残留 → **用户逐条审阅清单并确认 `plan_sha256`** → `--apply --plan <report.json> --plan-sha256 <sha> --db-kind prod --require-quiet --confirm-production`（另需 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1`）→ 启动 2.0.0 → 冒烟与发布后回归。apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），不得把生产库标成 `--db-kind copy` 绕过门禁。
+- **AI 配置与密钥**：迁移前后与发布前后比对 `resources.ai_key`、`ai_upstream_keys.key_cipher`、`settings.ai_api_key` 的非空计数/密文哈希/解密成功数，以及 `ai_base_url`/`ai_model` 哈希和 `secret.key` 的 32 字节 SHA256；发布后确认 AI 助手 Key 掩码一致且至少一个生产模型真实上游测试通过。任一项不一致立即停止并按回滚流程处理。
+- **回滚**：镜像回滚把 compose `image:` 改回 `docker.gow.cc/subdeck:1.34.1` 并 `docker compose up -d --wait`；数据回滚必须整库恢复备份的 `data/`（`subdeck.db` + `secret.key` 必须成对）与 `substore-data/`，会丢失备份后写入，需用户单独确认。若迁移已提交，旧版本仍能读取新 slug；若已整库恢复（marker 消失），必须重新 `--report`、重新审阅后才能再次 `--apply`。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 与文档统一为 2.0.0；`/health` 返回 `{"status":"ok","version":"2.0.0"}`，MCP `serverInfo.version` 同步。R3 迁移算法与冻结计划/`plan_sha256` 门禁沿用 P8-R3 最终实现，本版本未改动。
+
+### 1.34.1（2026-11-09）
+
+本版本修复**非对话模型编辑器打开即报 `draft is not defined`** 的前端运行时缺陷：`旧前端脚本 app.js` 的 `renderTypeConfig()` 原先只在 `modelType === 'tts'` 分支内声明 `const draft`，ASR（含生产 `fun-asr`）、embedding、rerank、image、video、moderation 走到函数末尾 `draft[field.key]` 时变量未声明，抛 `ReferenceError`，类型配置区为空、编辑器不可用。1.34.1 只在 chat 早退后按当前 `modelType` 声明一次 `draft`，TTS 分支复用同一变量。**纯前端作用域修复：无 API / 数据库 / 计费 / 迁移 / 公开链接变化，无新增运行时依赖**；TTS 与对话编辑器行为不变。
+
+- **影响范围**：ASR、embedding、rerank、image、video、moderation 六类非对话编辑器；chat 与 TTS 不受影响。
+- **回归**：新增真实 Chrome 用例 `test/ai-editor-draft.test.js`（ASR 四字段回显/保存回读/连接测试、其余非对话类型打开与字段渲染、embedding 保存回读与 390px 深浅色、TTS/chat 不回归），并补 `renderTypeConfig` 单一声明静态契约。
+- **版本与回滚**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.1，`/health` 返回 `{"status":"ok","version":"1.34.1"}`。本版本无数据库 schema/数据变更，回滚只需镜像回 1.34.0。
+
+### 1.34.0（2026-11-09）
+
+本版本把 TTS 资源升级为 **按 New API 模式组织的多 provider 适配层**：一个 TTS 资源在 `typeConfig.provider` 中选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`，客户端仍使用 OpenAI 兼容的 `POST /cc/<slug>/v1/audio/speech`。**不新增数据库列、不改公开链接、不新增运行时依赖**。1.34.0 起五 provider 全部走同一条适配链路，不再保留旧 OpenAI 透传、4096 上限、302 音频 URL、旧字段读取或 `volc-tts` 归一分支。
+
+- **统一端点**：TTS 端点类型始终为 `audio-speech`；provider 决定上游路径，客户端入口不变。旧 `volc-tts` 端点类型已停用：保存返回字段级错误，未迁移资源读取时标记「需重新保存」，公开请求返回 502 `tts_resource_needs_resave`，不再归一为 v3。
+- **provider 映射**：
+  - `openai`：`POST {baseUrl}/v1/audio/speech`，`Authorization: Bearer`；请求体保留客户端字段并补齐 `model`、`voice`、`response_format`。响应必须为音频字节，200 JSON 不再透传。
+  - `azure`：`POST {baseUrl}/openai/deployments/{model}/audio/speech?api-version=...`，`api-key` 头（不发 `Authorization`），请求体去掉 `model`；响应同样只接受音频字节。
+  - `volcengine-v1`：`POST /api/v1/tts`，Key 为 `appid|access_token`，发送 `Authorization: Bearer;{access_token}`；请求体为 `app` / `user` / `audio{voice_type,encoding,rate}` / `request{text,operation,reqid}`，`opus` 映射 `ogg_opus`，`aac`/`flac` 上游回落 `mp3`。
+  - `volcengine-v3`：`POST /api/v3/tts/unidirectional`。`new-console` 只接受单个 Key 并发送 `X-Api-Key`（两段 Key 会 502 配置错误，必须显式切 `legacy`）；`legacy` 发送 `X-Api-App-Id` + `X-Api-Access-Key`。另发 `X-Api-Resource-Id`（默认 `seed-tts-2.0`）与每次请求新生成的 `X-Api-Request-Id`。NDJSON 逐行 base64 解码并按序拼成完整音频，出现结束码 `20000000` 且音频非空才成功。
+  - `minimax`：`POST /v1/t2a_v2`，`Authorization: Bearer`，`voice`/`defaultVoice`→`voice_setting.voice_id`，格式/采样率→`audio_setting.format` / `sample_rate`；响应 `data.audio` 只接受 hex 并解码为二进制，返回 http(s) URL 时统一 502（不再 302），且 0 计费。
+- **格式矩阵**：openai 支持 `mp3/opus/aac/flac/wav/pcm`；azure 同 openai；火山 v1 支持 `mp3/opus/wav/pcm/aac/flac`（未知回落 mp3）；火山 v3 接受 `mp3/pcm/opus`（`opus` 上游转 `ogg_opus`，`wav/flac/aac` 返回 400）；MiniMax 支持 `mp3/pcm/flac/wav`（`opus/aac` 返回 400）。
+- **音色与资源字段**：请求 `voice` 优先，空白时回退 `typeConfig.defaultVoice`；不拉取音色列表、未知音色透传。v3 默认音色为小何 2.0 `zh_female_xiaohe_uranus_bigtts`；2.0 资源下六个 OpenAI 别名回落到默认音色，默认音色明显属于 1.0 时返回 502 且 0 次上游。`sampleRate` 默认 24000，`resourceId` / `authMode` / `protocol` / `cluster` / `apiVersion` 放在高级参数。
+- **限额与错误**：所有 provider 统一最多 300 个 Unicode 码点；空/纯空白或 301 码点以上返回 400，且 0 次上游调用。上游超时 120 秒（504）；音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）；任何失败都不返回半截音频。失败响应统一为网关 OpenAI 风格 JSON；openai/azure 的 4xx 保留状态码但响应体由网关生成，适配型 provider 的 401/403/404/405/415 映射 502、413/422 映射 400。错误响应不包含 Key、`Authorization`、上游原文或完整地址。
+- **计费**：五 provider 均按 `characters` 计费，且只在完整音频成功产出后计费一次；openai/azure 也必须完整缓冲后才计费。失败、超时、空音频、解析失败、配置错误、迁移未完成、客户端提前断开均 0 计费。MiniMax 优先使用 `extra_info.usage_characters`（异常放大按 300 夹取）。预算硬限额仍返回 429。
+- **启动迁移**：进程启动时对旧 TTS 资源做一次性、幂等迁移：缺失 `provider` 回填 `openai`；`voices[0]` 非空时写入 `defaultVoice`；删除 `voices/formats/sampleRates/strictVoices/speaker`。迁移只改 `typeConfig`，不新增列；写前用 `VACUUM INTO` 备份 `subdeck.db` 并复制 `secret.key`，备份或完整性校验失败则零写入中止。缺少 Key/地址、`provider` 非法、类型配置损坏、旧 `volc-tts` 端点或含 `speaker` 的资源保留原值并计入 failed，编辑页提示「需重新保存」，公开请求 502 `tts_resource_needs_resave`；非 TTS 资源不受影响。
+- **连接测试与试听**：TTS 使用固定短句「你好，这是 Subdeck TTS 试听」（20 个 Unicode 码点）和资源默认音色（请求 `voice` 优先，未保存的表单值也会使用），成功结果显示 HTTP 状态、耗时与音频字节数。管理员测试接口 `POST /api/ai/models/test` 会复用本次上游响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`；解码后超过 2MiB 仍返回 200 和 `result.audioError.code=tts_test_audio_too_large`（不返回半截 Base64），空音频/解码失败返回 502 + `tts_test_audio_empty` / `tts_test_audio_invalid`。前端「试听」在点击时才解码并创建 Blob URL 播放器，不自动播放、不下载/保存/转存，重测、关闭编辑器、路由离开、`pagehide` 与卸载时移除播放器并 revoke URL。测试与试听不重新合成、不计费，不写用量/审计/版本，不记录音频或 Key。
+- **UI**：新建与编辑 TTS 资源显示 provider 五选一、动态字段、默认值与高级折叠；切换 provider 保留手填值，仅替换自动默认值；Key 输入框不回显已保存值且隐藏小眼睛。旧 OpenAI 专用控件（`voices/formats/sampleRates/strictVoices/speaker`、兼容开关）已删除；需重存资源显示固定原因列表与徽标，原值仍可编辑。
+- **不兼容变更（旧 → 新）**：无 provider 的旧资源不再按 OpenAI 透传，而是迁移回填 `openai`；OpenAI 301–4096 码点不再放行，统一 300；openai 的 200 JSON 不再透传，非音频一律 502；MiniMax 音频 URL 不再 302，改为 502；客户端断开不再先计费；`volc-tts` 端点不再读取归一；`speaker` 不再作为音色来源；`strictVoices` 与旧音色/格式列表不再读取。
+- **配置示例（不含真实 Key）**：
+  ```bash
+  curl https://<站点>/cc/<slug>/v1/audio/speech \
+    -H "authorization: Bearer $SUBDECK_KEY" \
+    -H "content-type: application/json" \
+    -d '{"model":"seed-tts-2.0","input":"你好","voice":"zh_female_xiaohe_uranus_bigtts","response_format":"mp3"}'
+  ```
+  火山 v3 资源侧填写接口地址 `https://openspeech.bytedance.com`、API Key、默认音色与高级参数；Key 只加密保存在数据库中，页面仅显示是否已配置。
+- **版本与回滚**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.34.0，`/health` 返回 `{"status":"ok","version":"1.34.0"}`。升级会执行一次幂等 TTS `typeConfig` 迁移；迁移前自动生成 `subdeck.db.bak-tts-*` 与对应 `secret.key` 备份。回滚到 1.33.1 镜像时，如需恢复旧字段应使用该备份；仅回滚镜像不保证旧 UI 能继续编辑已迁移资源。`subdeck.db` 与 `secret.key` 仍需一起备份，升级后请**强制刷新页面**。
+
+### 1.33.1（2026-11-09）
+
+本版本修复**新建 AI 模型只能配置单个端点**的问题：新建对话（`chat`）模型时，端点改为与编辑器一致的动态列表，可添加/删除多个端点、逐行校验并一并保存，创建后进入编辑器完整回显。**纯前端修复：无数据库迁移、无 API / 公开链接契约变化、Nginx 不变、无新增运行时依赖**；非对话类型仍固定 1 个端点，已有多端点模型与编辑器行为不变。
+
+- **新建多端点**：新建弹窗新增端点列表 `#new-ai-endpoint-list` 与添加菜单，复用编辑器的端点草稿、重复类型判断、JSON/语义校验与提示口径；提交仍走原 `POST /api/resources`，请求体与编辑器保存一致。
+- **校验**：重复类型、非 JSON、path 带协议/缺失、非法类型字符、非对话提交多个端点均由前端行级提示或后端 400 拒绝；仅剩 1 行时删除按钮禁用，上限 16 个端点。
+- **测试**：新增真实 HTTP 创建/读取/删除与真实 Chrome 交互用例（`test/ai-endpoints-multi-http.test.js`、`test/ai-model-type-scene-browser.test.js`），并补静态选择器契约。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.1，`/health` 返回 `{"status":"ok","version":"1.33.1"}`。升级后请**强制刷新页面**，否则浏览器/CDN 可能继续使用 1.33.0 的旧 `app.js`。回滚到 1.33.0 镜像即可；数据形状未变，回滚不影响已有多端点资源，仅失去新建多端点入口。
+
+### 1.33.0（2026-11-08）
+
+本版本把 AI 网关从「只支持对话模型」扩展为 **8 类模型、7 个网关场景、7 个新入口、6 种计费单位**，并交付按单位计量、预算与报表。**只增列、不回填业务数据、幂等迁移**；旧资源、旧聚合、旧对话入口、旧计费与旧快照保持兼容，旧 chat 资源的计费返回形状不变。
+
+- **模型类型与能力（P0）**：新增 `chat` / `embedding` / `rerank` / `tts` / `asr` / `image` / `video` / `moderation` 与 13 项能力；类型决定端点、默认端点、类型专属配置、计费单位与可加入的聚合场景。资源表增量列 `ai_model_type`、`ai_capabilities`、`ai_type_config`、`ai_limits`，启动时幂等回填 1.32.2 旧资源为 chat / 空能力，失败不阻塞启动。`/v1/models` 与网关信息新增 `model_type`、`capabilities`；聚合新增 `scene`（对话 / 向量 / 重排 / 语音 / 图像 / 视频 / 审核），旧聚合默认 chat。
+- **全类型网关（P1）**：新增 `/v1/embeddings`、`/v1/rerank`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/images/generations`、`/v1/videos`、`/v1/moderations`。非对话入口统一 `POST` + `Authorization: Bearer`，直通上游并保留状态码与响应体；ASR 透传 multipart 原始字节与 boundary，上限 25MB（413 / 415 前置拒绝且不触达上游）；TTS 原样返回二进制与 `content-type` / `content-length`。视频采用三段式：创建成功返回不透明 HMAC ID `sdv1.<payload>.<sig>`，查询与内容下载只接受该 ID，`GET` only（`HEAD` 405 + `Allow: GET, OPTIONS`），单次下载上限 512MB，不建任务表、不落盘媒体；创建成功计费一次，查询/下载不计费，后续失败不退款。跨聚合、被篡改、格式错误、资源移除或停用一律 404。复用既有 401/404/429、SSRF、Key 策略与预算检查；日志、审计、快照不记录媒体字节、声纹或上游 Key。
+- **按单位计量与计费（P2）**：新增 `per_unit` 模式（仅非对话），单位 `tokens` / `characters` / `audio_seconds` / `images` / `video_seconds` / `requests`；费用 =（用量 ÷ `unitSize`）× `unitPrice` × 倍率，统一 6 位小数。资源表增量列 `ai_billing_unit` / `ai_billing_unit_size` / `ai_billing_unit_price`，计数表增量列 `characters` / `audio_seconds` / `images` / `video_seconds` / `estimated_requests`。WAV 精确读时长、CBR MP3 按码率估算并标记 `estimated`；无法取得用量时标记 `costUnknown`，未知费用显示「未知」、不计入费用预算，绝不按 0 或猜测值入账；`requests` 单位永远可算。token 预算只对 tokens 计费语义生效，非 token 类型在预算编辑器中隐藏 token 输入但保留已保存限额。表达式新增 `chars`、`audioSeconds`、`images`、`videoSeconds`、`units`、`requests`，旧变量与历史结果不变。统计页新增独立「按单位用量（非对话模型）」四卡与 10 列明细表，原有 Token 表保持 10 列不变。
+- **UI**：新建/编辑器支持类型单选、能力多选、类型专属表单、兼容端点过滤与切换确认；非对话计费增加「按单位」面板（单位选择、单位数量、单价、倍率、示例、字段级错误），chat 仍严格保留按量 / 按次 / 表达式三种模式；类型切换时端点、能力、单位随之变化，不兼容项显式提示。资源卡片显示类型徽标，列表支持按类型筛选；聚合按场景过滤模型。覆盖 1440 / 1024 / 721 / 390，721–900 头部规则未改。
+- **迁移与回滚**：所有 schema 变更为 `ensureColumn` 增量列，幂等；不修改既有列、不重建表、不迁移业务数据。回滚到 1.32.2 镜像时新列保留但不读取，旧对话网关、计费与公开链接继续可用；非对话入口与按单位计费在旧版本不可用。
+- **版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、`src/mcp-server.js` 兜底与 README 统一为 1.33.0，`/health` 返回 `{"status":"ok","version":"1.33.0"}`。详细契约见 `docs/ai-model-types.md`。无新增运行时依赖。
+
+### 1.32.2（2026-11-08）
+
+本版本修复 AI 助手页在 **721–900 CSS px**（平板 / 桌面分屏）下的头部断点盲区，**纯 CSS 布局修复：无数据库迁移、无 API / 公开链接契约变化、Nginx 不变、无新增运行时依赖**。
+
+- **AI 助手页 721–900px 头部**：全局 `@media (max-width:900px)` 会把操作区设为整行宽，而纵向头部只在 ≤720px 生效；此前该区间没有 AI 助手页专用规则，标题与说明被压到中文 min-content（逐字竖排）、页面横向溢出，聊天工作区被挤扁。现在在该区间内：标题保底 320px 且单行、说明正常横向换行、三个操作元素按自然宽度右对齐并可在空间不足时整体换行、头部不溢出。规则全部限定在 `.ai-page-head` / `.ai-page-actions` 作用域，全局 900/720 断点与其他页面未改；390px 竖屏与 ≥901px 桌面布局不变。新增 `test/ai-page-head-layout.test.js` 静态契约 + 真实 Chrome 几何回归（721/768/820/900 与 390/1440 对照、删除新增规则可复现缺陷）。
+- **升级提示**：请**强制刷新页面**（或清缓存），否则浏览器/CDN 可能继续使用 1.32.1 的旧 `app.css`，仍显示竖排头部。
+- **截图中的「网络连接失败」气泡不在本次修复范围**：它是旧页面/发布会话期 `fetch` 失败后持久化在浏览器 localStorage 的会话历史，1.32.1 生产未复现为代码缺陷；重开页面或清空对话即可移除。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、页面版本徽标、`/health` 与 `src/mcp-server.js` 兜底版本统一为 1.32.2。如发布后布局异常，回滚到 1.32.1 镜像即可；无 DB 迁移，数据不受影响。
+
+### 1.32.1（2026-11-08）
+
+本版本是 1.32.0 发布后回归的修复补丁：管理页部署在子路径（生产为 `/deck/`）时，MCP 公开地址被错误拼入管理页挂载前缀，复制后实际 404。**无数据库迁移、无 API/公开链接契约变化、Nginx 不变、无新增运行时依赖。**
+
+- **MCP 公开地址修复**：内置 subdeck 卡的直连地址固定为 `<origin>/mcp/s/subdeck`、别名为 `<origin>/mcp`；外部资源卡为 `<origin>/mcp/s/<slug>`；MCP 聚合卡与详情为 `<origin>/mcp/g/<slug>`；导出弹窗端点地址、编辑器 slug 预览与复制按钮使用同一规则。公开地址一律为「站点根路径 + 公开路径」，**不再包含管理页挂载前缀 `/deck`**；管理页内部路由与 `/deck/api` 仍按原挂载方式工作。`/` 与 `/deck/` 两种管理页挂载结果一致。升级后请**强制刷新页面**，否则浏览器可能继续使用 1.32.0 的旧脚本。
+- **回归矩阵口径修正（不改代码）**：停用代理订阅后，公开订阅链接返回 **503** 且正文包含 `All Subscriptions Disabled`（README 已文档化、现有实现一致）；1.32.0 回归矩阵误写为 404，现统一修正为 503。停用后复制链接仍为 400，重新启用后公开链接恢复 200，删除后公开/隐藏链接仍为 404。
+- **R3-8 澄清**：资源编辑器是独立路由页 `#/r/<id>`，不是弹窗；「弹窗关闭后焦点回触发按钮」的要求不适用，R3-8 记为 N/A，本版本不新增 Esc 关闭或焦点行为。
+- **版本**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）、页面版本徽标与 `/health` 统一为 1.32.1。回滚到 1.32.0 镜像即可；无 DB 迁移，数据不受影响，但回滚后 MCP 卡片地址缺陷会重新出现。
+
+### 1.32.0（2026-11-08）
+
+本版本把 MCP 从配置中心升级为「资源层直连 + 聚合层」两级网关，重构 Token、公开地址与工具开关。**1.32.0 重建 MCP 表，旧 MCP 配置与 Token 不迁移**：升级时一次性、幂等地 DROP 并重建 9 张 MCP 表（`mcp_servers`、`mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens`、`mcp_aggregations`、`mcp_aggregation_servers`、`mcp_aggregation_tools`、`mcp_tool_cache`），不读取、不迁移旧 MCP 配置或 Token；非 MCP 表与既有公开链接不受影响。回滚需恢复升级前数据库备份；旧版本不会读取新 MCP 结构。
+
+- **两级端点**：资源层 `/mcp/s/<slug>` 直连单个 MCP；聚合层 `/mcp/g/<slug>` 合并多个成员并以前缀 `<成员slug>__<工具名>` 暴露；`/mcp` 等价于 `/mcp/s/subdeck`。支持 `initialize`、`ping`、`tools/list`、`tools/call`，`tools/list` 每页 100，空聚合返回 `[]`，工具不存在返回 `tool_not_found`，端点停用返回 `endpoint_disabled`，工具开关变更广播 `notifications/tools/list_changed`。内置 `subdeck` 为虚拟 `id=0`，固定锁定、slug 固定、直连固定开启。
+- **四传输**：Streamable HTTP、HTTP+SSE、WebSocket（Node 26 原生 `WebSocket`）与 stdio（`spawn`、`shell:false`、newline JSON-RPC、环境变量白名单、`DATA_DIR/mcp-work` 工作目录、超时/输出上限/并发/进程组杀死）。上游 URL 统一 SSRF 校验，重定向逐跳复检；私网地址必须显式 `allowPrivate`。外部资源直连默认关闭。
+- **Token 与安全**：Token 绑定端点，使用 SHA-256 哈希、12 位前缀、明文仅创建/轮换时返回一次，支持过期、撤销、轮换；四维限流（IP 120/分钟、端点 300/分钟、Token 默认 60 可配 1–600、网络工具 30/分钟），超限返回 429 + `Retry-After`。工具开关按端点生效；审计记录端点/Token/MCP/工具/参数摘要/结果/耗时，不写 Token、哈希、env/header 值或完整参数。
+- **公开地址**：新增 `src/public-url.js`，按「手动配置 → 受信代理 `X-Forwarded-Proto/Host/Prefix` → 请求 Host/TLS → 相对路径」推导；严格校验 Host（含 IPv6 方括号），伪造 `X-Forwarded-Host` 在非受信代理下无效。API 返回 `baseUrl` / `urlSource` / `publicUrlAvailable` / `warning`，数据库不写入绝对地址；设置页标签改为「对外地址（可选）」，未配置不再报 `public_base_url_missing`。
+- **API 与兼容**：保留 `/api/mcp/*` 既有能力与别名，新增资源工具/Token、聚合 CRUD/成员/工具/Token/检查、`/api/mcp/public-url` 与按目标导出；旧 `/mcp` JSON-RPC 与 SSE 行为保持，SSE 响应带 `X-Accel-Buffering: no`。
+- **UI**：资源层 MCP 移入「资源配置 → MCP」页签，内置 subdeck 固定首张跨整行（只可启停），外部 MCP 以卡片展示直连地址、工具 / Token、健康与启停；MCP 聚合在聚合页的独立 MCP 页签中管理，卡片与详情（`#/aggregates/mcp/<id>`）管理成员、工具、Token 与导出。旧 `#/services/mcp`、`#/services/mcp-aggregations[/<id>]` 不做兼容，按未知路由落到资源配置「全部」；「接入与状态」只保留家庭服务与客户端接入。覆盖加载/空/错误、删除与 slug 变更确认、复制回退、390px 与深色主题；不引入前端框架或运行时依赖。
+- **1.31.1 修复合并**：`validate_resource` 未知 kind 返回 `unsupported_kind`；统一 `tool_disabled`；内置工具统计为只读 12 / 可暴露 22 / 当前可用 21。
+- **AI 聚合常规策略**：新增 `normal` 切换策略，按客户端请求的 `model` 在聚合内精确匹配同名模型资源（去首尾空白、区分大小写），不跨模型回退；未命中返回协议对应的 404，同名模型存在但当前不可用返回 503，`model` 缺失返回 400。故障转移只在同名模型资源之间进行，`failover=false` 只尝试第一个可用同名资源；`count_tokens` 无可用同名上游时仍返回 200 本地估算。常规策略忽略权重但保留配置，旧编辑器缓存保存会把 `normal` 写回 `weighted`，升级后请强制刷新页面。无数据库迁移；回滚 1.31.x 时未知策略按 `weighted` 运行，配置中的 `normal` 保留。
+- **资源配置卡片统一**：规则、AI 模型、订阅清单、通用文件、代理订阅、书源、MCP 外部卡与内置卡套用同一外壳（类型 chip → 标题/公开路径 → 描述 → meta → 类型扩展区 → footer），footer 左侧放启停主状态、右侧依次为类型操作、来源/发布徽标与编辑入口。所有资源页签与「全部」统一 `auto-fill, minmax(290px, 1fr)` 栅格，移除订阅/书源固定高度与固定列数；桌面 3 列、约 900–1199px 2 列、720px 及以下 1 列。列表页冷启动先渲染同尺寸骨架再异步填充数据（「全部」为 6 张资源骨架 + 2 张订阅骨架，书源页为汇总骨架 + 3 张卡片骨架），慢接口不再整页空白。代理订阅的启停与发布状态拆成两个维度：footer 主状态只反映 `enabled`，发布徽标只读地反映独立链接/启用的订阅聚合引用，不再用停用覆盖发布文案。MCP 仍不进入「全部」，侧栏与页签计数不变；TVBox 体检面板仍在卡片外，仅统一视觉。无数据库迁移、无 API/公开链接变化，版本保持 1.32.0；升级后请强制刷新页面以加载新样式。`docs/screenshots/resources.png`、`mobile.png` 已按新卡片外壳重拍。
+- **已知限制**：Token 工具范围（P1）未开放；WebSocket 与 stdio 上游兼容性受第三方实现影响；SSE 长连接需生产 Nginx 关闭缓冲并放宽读超时；聚合/资源复制、OPML/raw/CMS 增强仍在 backlog。
+
+### 1.31.0（2026-11-08）
+
+本版本交付 P0：把 Sub-Deck 自身做成内置只读 MCP Server，统一 Tool Registry，新增 7 个通用工具与 TVBox / Legado 领域包，并给网页 AI 增加任务型循环预算。P1/P2（自定义 Profile、异步任务、搜索 Provider 配置页、更多领域包等）不在本版本承诺。
+
+- **D1 Tool Registry**：26 个工具（原 19 + 新 7）由同一份记录驱动 OpenAI schema、MCP schema、处理器、中文名、调用描述与结果摘要；原 `AI_TOOL_SPECS` / `HANDLERS` / `describeToolCall` / `toolLabel` / `summarizeToolResult` 导出签名不变。新增 `src/tool-registry.js`，分类固定 `resource/content/check/subscription/ai/system/admin`，风险固定 `read/network/write`，Scope 固定 `read/write`。
+- **D2 内置 MCP（`/mcp`）**：虚拟服务器 `id=0`、固定名称 `subdeck`、固定置顶，不可删除 / 改名 / 改 URL / 改传输方式，只能启停；`settings.mcp_builtin_enabled` 默认开启。`POST /mcp` 原生 JSON-RPC 2.0，支持 `initialize`、`notifications/initialized`、`tools/list`（cursor 分页）、`tools/call`、`ping`，协议版本 `2025-06-18`；`GET /mcp` 为 SSE，工具开关保存后发送 `notifications/tools/list_changed`。单次调用默认 60s、硬上限 180s，超时返回 `timeout`；结果按工具声明截断（默认 20k，`fetch_raw` 64k）。业务错误码：`unauthorized` / `server_disabled` / `tool_disabled` / `tool_not_found` / `invalid_arguments` / `rate_limited` / `invalid_cursor`，HTTP 401/403/429 对应标准 JSON-RPC error。内置端点不提供公开写能力，`propose_*` 与管理写工具永不进入 `tools/list`。
+- **D3 Token 与 Profile**：Token 明文形如 `sdk_<8hex>_<48hex>`，只保存 SHA-256 哈希与 12 位前缀，明文仅在创建 / 轮换响应出现一次；默认 90 天，可选永久，支持轮换与撤销。Profile 固定 `readonly` / `builder` / `full` / `admin`（P0 均无写能力，`readonly` 只读本地）；Scope P0 固定 `read`，接口拒绝其他值。鉴权只接受 `Authorization: Bearer`，拒绝 Cookie / 查询参数；限流为每 Token 每分钟（默认 60，可配 1–600）、每 IP 120/分钟、网络工具 30/分钟，超限返回 429 + `Retry-After`。审计记录 `mcp.*`，不写 Token 明文、哈希、Authorization 或工具结果原文。
+- **D4 七个通用工具**：`fetch_raw`（SSRF 校验、逐跳重定向、私网拦截、二进制识别、字节截断）、`inspect_page_structure`（轻量 HTML 结构 / 选择器 / 脚本 / API 线索提取）、`web_search`（可插拔 Provider，P0 无内置真实搜索；未配置 Provider 时工具隐藏并返回 `search_unconfigured`）、`read_resource_content`、`validate_resource`、`test_tvbox_site`（type 0 实测、type 1 `unsupported_type`、type 3 `unsupported_spider`）、`test_legado_book_source`（CSS / JSON / 简单正则 / `{{}}`；`@js:` 与 XPath 返回 `unsupported_rule`）。所有联网工具复用 `assertSafeUrl`，错误与响应统一脱敏。
+- **D5 领域包**：TVBox 与 Legado 注册为领域包，`validate_resource` 按 kind 分派；未支持类型返回 `unsupported_*`。仓库测试用最小领域包证明“只注册即可扩展”，不改变运行时代码路径。
+- **D6 AI 任务预算**：`POST /api/ai/chat` 新增 `task`：`chat`（6 轮 / 12 次 / 170s）、`diagnose`（10 / 20 / 240s）、`generate_source`（16 / 30 / 300s）。未确认代理/前端超时 ≥300s 前，同步请求时间上限统一压到 180s（`generate_source` 仍保留 16 轮 / 30 次）；部署确认后可设置 `ai_proxy_timeout_confirmed=1` 或环境变量 `SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED=1` 放开 300s。工具结果上限按任务为 12k / 20k / 32k，`fetch_raw` 固定 64k。达到轮次、调用或时间上限时返回「已完成 / 未完成 / 建议下一步」，响应新增 `task` 与 `budget`，`steps[]` 新增 `label` / `truncated` / `errorCode`；不假装完成，不做异步任务或轮询。旧模型不支持 tools 时仍回退旧 JSON 协议。
+- **D7 MCP 页面**：内置卡片永远置顶，显示名称、内置 / HTTP 徽标、只读 URL、有效工具数、Token 概览与三态状态；支持启停（停用二次确认、Token 保留）、工具配置（7 分类 × 26 工具两级三态、搜索、仅显示已启用、全选 / 全不选 / 恢复默认）、Token 管理（创建 / 轮换 / 撤销、一次性明文、可见工具预览）、导出（Claude Code / CC Switch，内置项第一，`${SUBDECK_MCP_TOKEN}` 占位，未配置 `public_base_url` 时省略内置并 warning，明文导出二次确认）。样式复用现有 CSS 变量，390px 不横向溢出。
+- **D8 AI 页面与审计**：AI 助手页新增「问答 / 诊断 / 生成源」任务选择器，发送时携带 `task`；时间线优先显示 Registry 中文名并标记截断 / 失败 / 限流 / 不支持，达到上限显示预算块（已完成 / 未完成 / 建议下一步）。操作日志新增 `mcp.builtin_toggle`、`mcp.tools_update`、`mcp.token_create`、`mcp.token_rotate`、`mcp.token_revoke`、`mcp.call`、`mcp.denied`、`mcp.rate_limited` 中文名与字段映射；Token 只展示名称 / 前缀，不展示明文或哈希。
+- **评测基线（AC-37~39）**：新增 `eval/dataset-1.31.0.json`，20 条候选站点（10 视频 + 10 小说），覆盖标准 CMS / 自定义 API / JS 渲染 / 反爬 / 移动端标签，全部标记 `candidate`、基线 `unknown`。`npm run eval:offline` 用进程内 fixture 跑 2 个视频 + 2 个小说链路，不访问外网；`npm run eval:live` 默认不执行，需显式 `--allow-live`，未提供接口的条目标记 `skipped`、不可达标 `unreachable`，均不计入成功率分母。首个基线报告见 `eval/baseline-1.31.0.md`，明确写「首个基线，对比 N/A」；当前 live 未跑、模型级评测 `not_run`、token 为 `n/a`。
+- **D9 数据与回滚**：只新增 `mcp_profiles`、`mcp_profile_tools`、`mcp_tool_prefs`、`mcp_tokens` 四张表与 `mcp_builtin_enabled` 设置，全部幂等；不 ALTER 既有表，不写 `mcp_servers` 物理行。既有公开链接、旧 19 工具、外部 MCP 配置与检查 / 导出行为不变。回滚到 1.30.1：`/mcp` 与 `/api/mcp/tools|tokens|profiles|preview` 不再存在，新表与新设置保留但不读取，外部 MCP 与既有公开链接继续可用。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.31.0，`/health` 返回 `{"status":"ok","version":"1.31.0"}`；需求输入见 `docs/product-mcp-and-ai-tools-1.31.md`（v1.1 需求输入；P0 以 01 为准；P1/P2 不承诺）。
+- **已知限制**：`web_search` P0 只有可插拔接口与测试 Mock，未接入真实搜索服务；`fetch_raw` / 领域包只做有限探测，不代表站点长期可用；Legado 轻量规则引擎不支持 `@js:` 与 XPath；SSE 与 300s 长任务依赖部署阶段确认 nginx 代理超时 / 缓冲；公开地址缺失时内置 MCP 不可导出，需在系统设置填写 `public_base_url`；评测集 20 条均为候选（`baseline=unknown`），离线 fixture 只覆盖 4 条合成链路，live 未跑、模型级评测 `not_run`、token 为 `n/a`，缺口详见 `eval/baseline-1.31.0.md`。
+
+### 1.30.1（2026-11-07）
+
+本版本是 1.30.0 发布后回归的收尾补丁：公开状态页新增不可逆的 token 清除、修复 gzip 场景下弱 ETag 条件请求失效，并把设置页与统计页的常驻说明收进统一「?」弹层。
+
+- **A 公开状态页 token 清除**：管理端新增 `POST /api/family/status-page/clear`，原子停用状态页并删除 `family_status_page_token_cipher` 设置；路径 slug、家庭服务、检查历史和其他公开链接不变。清除后旧 `/status/<slug>` 立即 404；重新启用必须生成新 token，旧 token 不会恢复。入口只在已有 token 时出现，二次确认列出 5 条后果并默认聚焦「取消」；提交中锁定弹层，成功 / 失败提示均不展示 token 明文、密文或掩码。仅实际删除 token 时写一条 `family.status_page.clear` 审计（含清理前 slug / enabled / hadToken，不含任何 token 值）；重复清除幂等且不新增审计，密文损坏时仍可清除。已知限制：清除只删除应用数据库中的设置行，SQLite WAL / freelist 与**数据库备份中的旧密文不会随本次清除删除**，需要时请按备份保留策略另行轮换或销毁备份。
+- **B 弱 ETag 条件请求**：服务端 `If-None-Match` 改为 RFC 9110 弱比较，接受强 / 弱 `W/"..."`、逗号分隔多值与 `*`；内容变化、鉴权失败、资源停用、错误 token 与未知路径仍优先返回 200 / 404，不会被 304 掩盖。304 保留 ETag、`Cache-Control: no-cache`、CORS 与安全头且无正文，HEAD 同 GET；资源与状态页公开路径均生效。修复位于应用层，不改变 gzip、`/api/*` 与 AI 网关缓存语义，也不需要修改生产 Nginx；若生产 Nginx 移除 ETag 或未开启 `gzip_vary`，仍需单独评估（部署需复核 gzip 仍生效、`Vary: Accept-Encoding` 存在）。回滚 1.30.0 后弱 ETag 条件请求会恢复为 200，公开内容仍可正常读取。
+- **C 说明收纳**：新增统一「?」按钮 + 说明弹层（原生 button、`aria-haspopup/expanded/controls`、Esc / 遮罩 / 关闭按钮 / 再次点击可关、焦点进入并返回触发按钮、390px 底部抽屉、深浅色）。设置页「订阅引擎」「公开地址」「版本历史」「备案信息」「中国法定节假日」的常驻描述移入说明层；订阅引擎同时修复进入设置页后一直停在「检查中」的问题，现在会读取 overview 并更新已就绪 / 未就绪 / 未配置 / 连接失败状态，保留重新检查与管理订阅入口。统计页 AI 消耗的公式与 6 条口径移入「Token 口径说明」，五张卡片数值、单位、时间范围与「5 项合计 = Token 总量」继续常驻。状态、错误、安全警告、字段约束与空态引导一律不收纳；资源列表页已有的可展开说明保持原样。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.30.1，`/health` 返回 `{"status":"ok","version":"1.30.1"}`；无 schema 变更、无新增运行时依赖。
+
+### 1.30.0（2026-11-07）
+
+本版本一次交付 15 组能力，并追加 1 组「AI 消耗 token 分类统计」：节假日接口化（H）、资源列表加载失败（L1）、统计与日志页 901–1100px 头部（L2）、书源体检 CSV 导出（D3）、TVBox / 直播源体检与 EPG / 台标模板（D4）、ntfy / Bark / Gotify 通知渠道（D5）、设备接入向导与客户端状态（D7）、AI 网关预算 / 限额 / 上游多 key（D8）、MCP 服务器配置中心（D9）、RSS / 播客 OPML（D10）、家庭服务入口与只读状态页（D11）、规则格式多生态输出（D12）、整包 mihomo / Nikki 配置（D1）、真实设备复测（L3，测试项）、版本、README、迁移与回滚（V）。全部新能力默认不改变 1.29.1 的既有公开链接、响应字段与计费行为。
+
+- **H 节假日接口化（用户点名项）**：表达式计费的 `holiday` / `workday` 不再只依赖内置表。主源为 holiday-cn 静态 JSON（jsDelivr，失败回退 `raw.githubusercontent.com`），备用源 timor.tech；仅 HTTPS、固定 host 白名单、10 秒超时、1 MB 上限、最多 3 次重定向并逐跳 SSRF 校验。按年写入新增的 `holiday_cache`，`holiday_fetch_state` 记录来源、最近成功 / 失败、错误码与重试时间；默认 24 小时内不重复拉取（可在设置页调为 6–168 小时），支持手动刷新（60 秒内第二次 429、并发 409）与清除缓存。优先级为「手动 JSON 覆盖 → 远程缓存（新鲜或过期）→ 内置 2026–2027 → 周一至周五」；跨年冲突年份整体作废。求值、保存、预览、统计与 AI 请求只读本地缓存，外部接口故障不会导致请求失败；错误只记录错误码与 host，不写响应原文。默认开启远程拉取；关闭后行为与 1.29.1 完全一致。启动后 5 秒做首次检查、之后每 60 秒 tick；`SUB_DECK_HOLIDAY_SCHEDULER=0` 可关闭定时刷新（手动刷新仍可用）。
+- **L1 资源列表加载失败**：资源、设置、聚合三个分区独立加载，任一失败只在对应分区显示错误条与「重试」，不清空已成功数据、不再显示误导性的空态；401 统一跳登录。仅失败路径变化，正常加载行为与 1.29.1 一致。
+- **L2 统计与日志 901–1100px**：仅新增该区间的日志页头部覆盖样式，标题不换行、操作区不溢出、标签可换行；900px 与 1101px 既有布局不变。
+- **D3 书源体检 CSV 导出**：体检详情弹窗新增导出，`GET /api/book-source-checks/runs/:id/export` 按当前状态 / 合集 / 搜索筛选生成 CSV；UTF-8 BOM、RFC 4180 转义、`= + - @` 前缀防公式注入；只含合集、书源名、host、三态、原因码、HTTP 状态、耗时与最近检查时间，不含完整 URL、query、Cookie、Authorization 或请求头；空结果 409 `export_empty`，批次不存在 404 `run_not_found`，响应 `no-store`。已知限制：导出只是网络层结果，需人工确认后再清理书源。
+- **D4 TVBox / 直播源体检 + EPG / 台标模板**：手动发起体检，解析 M3U / TXT 直播列表并受限探测 TVBox 源与直播地址，记录可用性、失败类别与耗时；结果、频道缓存与历史写入新增的 `tvbox_check_runs`、`tvbox_checks`、`tvbox_live_channels`。自动体检默认关闭，频道抽检默认关闭；单次最多 50 个资源、5 分钟预算、并发 4、同域 1 次/秒、单请求 10 秒 / 2 MB / 5 跳，可取消。资源新增 `tvbox_epg_template` / `tvbox_logo_template` 两个模板列，只补全空的 `epg` / `logo`；未配置模板时 `/tvbox/<slug>.json` 与 1.29.1 逐字节一致。已知限制：只做有限探测，不代理视频流、不自动删除失效源；多仓索引不应用模板、不递归体检子仓；直播源生命周期短，结果仅代表检查时点。
+- **D5 ntfy / Bark / Gotify**：在既有飞书 / PushPlus / Webhook 之外新增三种渠道，复用 AES-256-GCM 加密、掩码、事件订阅、10 分钟去重、1s / 4s 重试与 SSRF 防护。ntfy 使用 `POST {server}/{topic}` + Bearer，Bark 使用 `POST {server}/{key}` + JSON，Gotify 使用 `POST {server}/message?token=` + JSON；自建地址默认阻断本机 / 内网，只有显式允许才放行。未配置即不生效，旧三渠道行为不变。已知限制：未向真实 Bark / Gotify 服务端验证差异；自动化测试使用本地假服务器，不产生真实推送。
+- **D8 AI 网关预算 / 限额 / 上游多 key**：按聚合或模型配置日 / 月预算、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`），日 / 月窗口固定 Asia/Shanghai；达到硬限额返回 429 并带 `Retry-After`（≤86400）与 `resetAt`，不先请求上游。全部预算默认关闭，只有显式配置后才生效；设置页「AI 预算执行」全局开关默认开启，仅控制已配置预算是否拦截。每模型可配置 1–10 个上游 key（原 `ai_key` 为默认 key），支持轮换 / 首个生效、401/403 冷却 300 秒、429 冷却 30 秒、5xx / 超时冷却 15 秒；key 加密保存，列表只返回掩码。新增 `ai_upstream_keys`、`ai_usage_counters` 表与 `resources.ai_budget` / `ai_key_strategy` 列。未配置预算或额外 key 时无 429、无新响应头，行为与 1.29.1 一致。已知限制：费用为按当前计费模式的估算，不做上游账单对账；并发下允许少量超出，崩溃可能丢失最后数秒计数；默认 key 冷却保存在进程内存，重启后重置；入站鉴权与访问密钥完全不变。
+- **D1 整包 mihomo / Nikki 配置**：聚合新增第六种类型「整包配置」，把代理订阅、规则集与策略组组合为完整 YAML，发布为 `/profile/<slug>.yaml`，强制访问密钥（缺失 / 错误 / 停用一律 404），支持 ETag / 304、CORS、HEAD；全部成员不可用时返回 409 `profile_no_members`，不会生成空配置。默认模板 `PROXY(select) / AUTO(url-test) / DIRECT / REJECT`；只输出白名单设置（mixed-port、allow-lan、mode、log-level、ipv6、unified-delay、tcp-concurrent），不输出 external-controller / dns / tun / script；组引用做 DFS 环检测。新增 `aggregate_versions` 表记录整包配置版本，支持列表、diff 与恢复，恢复保留 slug / 名称 / 访问密钥 / 启停状态。既有 `/rules/...`、`/sub/...` 等路径与旧聚合完全不变。已知限制：订阅名称不存在时按「已停用」跳过；版本 diff 只比较配置快照，不比较生成后的 YAML 字节；预览使用掩码，复制 / 下载使用已保存内容。
+- **D12 规则多生态输出**：在 mihomo / Clash 规则基础上新增公开 `GET/HEAD /rules/proxy/<slug>.sing-box.json` 与 `/rules/proxy/<slug>.adguard.txt`，资源与规则聚合均可使用，沿用原访问密钥、ETag / 304、CORS 与 `Cache-Control: no-cache`；旧 `.list` 文本 / YAML 输出逐字节不变。转换矩阵：sing-box 支持 domain / suffix / keyword / regex / ip_cidr / source_ip_cidr / port / source_port，AdGuard 只输出 DOMAIN / DOMAIN-SUFFIX 域名规则（默认 REJECT）；GEOIP、GEOSITE、RULE-SET、MATCH、PROCESS-*、逻辑规则等显式跳过并在登录态预览中给出原因。`GET /api/rule-formats/preview` 提供转换 / 跳过统计。已知限制：语义不完全等价，跳过项不会猜测转换；mihomo YAML 只提供预览 / 复制 / 下载，不单独提供公开链接。
+- **D11 家庭服务入口与只读状态页**：管理 NAS、路由、PVE 等服务入口并做只读 HTTP 探测；URL 加密保存，接口只返回 host。探测固定 GET、5 秒截止、不发送 Cookie / Authorization / 自定义头、不自动跟随重定向（最多 3 跳且逐跳复检）、响应体最多 64 KB；默认阻断本机 / RFC1918 / link-local / CGNAT，云元数据地址即使开启「允许内网」也始终阻断。新增 `family_services` 与 `family_service_checks` 表；全局探测开关默认开启，每服务 60–3600 秒（默认 300 秒），历史保留 100 条 / 30 天。公开状态页默认关闭，开启后强制 token，`/status/<slug>` 为服务端渲染 HTML，只含名称、分组、状态、最近检查与耗时，不含 URL / host / IP / HTTP 状态码 / 脚本，并带 CSP、`no-referrer`、`noindex`。已知限制：允许内网的服务由用户显式选择；DNS 预校验与 fetch 解析之间仍有理论上的 rebinding 窗口；状态页不自动刷新。
+- **D7 设备接入向导与客户端状态**：资源与聚合卡新增「接入」入口，按 mihomo / sing-box / TVBox / Legado / Claude Code / OPML 展示接入步骤、公开路径与掩码片段；复制完整链接 / token / 片段走一次性 `POST /api/clients/guide/copy`（`no-store`），完整值不进入页面 DOM、`data-*`、前端存储或 console。客户端状态只读既有访问日志，按 UA 家族汇总 7 / 30 天的请求数、最近时间与最近状态，不输出 IP、完整 UA 或 target 名称；显示名保存在 `client_labels` 设置，最多 20 条。已知限制：UA 识别是启发式规则；401/403 也显示为「最近拉取失败」；同一 UA 家族的多台设备合并展示；复制依赖浏览器剪贴板权限与 HTTPS。
+- **D9 MCP 服务器配置中心**：管理 MCP server（stdio / http / sse / ws）的名称、命令 / URL、env 与 header，整体加密保存，列表只返回键名与数量；健康检查仅支持 http / sse / ws，5 秒总超时、64 KB、最多 3 跳、默认阻断内网、无自定义 header，stdio 直接 400 且不启动进程。导出支持 Claude Code / CC Switch 两种格式，默认输出 `${SUB_DECK_MCP_<SERVER>_<KEY>}` 占位符与变量清单，明文导出必须显式 `confirm=1` 且响应 `no-store`。新增 `mcp_servers` 表与 `/api/mcp/*` 接口；无公开端点。已知限制：健康检查为手动触发；`ws` 只用 HTTP GET 探测，不等价于完整 WebSocket 握手；明文复制到系统剪贴板后的去向无法由应用控制。
+- **D10 RSS / 播客 OPML**：新增资源类型「订阅清单」（`opml`），结构化维护标题、feed、分类与 `xmlUrl` / `htmlUrl`，发布为 `/opml/<slug>.xml`（OPML 2.0，可选访问密钥，ETag / 304、HEAD、CORS）。标题 1–100、最多 500 个 feed、按 `xmlUrl` 去重并给出 warning；XML 转义并剔除非法控制字符。新建允许空清单，已有清单保存为空返回 400，避免公开永久空地址。资源创建 / 保存 / 恢复纳入版本历史。已知限制：不抓取 feed、不代理音频、不做每日摘要；客户端能否读取由用户自行验证；损坏内容公开为合法空 OPML。
+- **L3 真实设备复测（测试项，无新界面）**：测试阶段需在 iPhone Safari（390px）、iPad Safari（820px）与 macOS Safari（1440px）对照 Android Chrome / 桌面 Chrome，覆盖新增页面与弹窗的主路径、空 / 错误态、深 / 浅色、复制 / 下载与 390px ≥44px；无法获得真实设备时必须如实标注「未覆盖真实 iOS/iPad/Safari」及模拟范围，不得声称通过。研发阶段仅完成静态契约与 API 测试，真机结论由测试角色给出。
+- **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.30.0，`/health` 返回 `{"status":"ok","version":"1.30.0"}`；本小节逐项说明能力、默认值、风险与回滚。
+- **界面与入口变化**：侧栏由 5 项变为 6 项，新增「接入与状态」（`#/services`，含家庭服务 / MCP / 客户端接入三个 tab）；资源主筛选由 7 个变为 8 个（新增「订阅清单」），聚合类型由 5 种变为 6 种（新增「整包配置」，独立编辑器 `#/profile/<id>`）；设置页新增节假日数据与 AI 预算执行面板，统计页 AI tab 新增预算用量卡片与节假日数据行；TVBox 筛选页新增体检面板，书源体检详情新增 CSV 导出；通知渠道新增三种类型；规则编辑器新增「更多格式」入口。既有页面、快捷键与 390px 布局不变。
+- **数据和升级**：新增表 `holiday_cache`、`holiday_fetch_state`、`tvbox_check_runs`、`tvbox_checks`、`tvbox_live_channels`、`ai_upstream_keys`、`ai_usage_counters`、`aggregate_versions`、`family_services`、`family_service_checks`、`mcp_servers`，均为 `CREATE TABLE IF NOT EXISTS`；`resources` 通过幂等 `ALTER TABLE` 新增 `ai_budget`、`ai_key_strategy`、`tvbox_epg_template`、`tvbox_logo_template`，资源类型新增 `opml`（无列变更）。空库初始化与 1.29.1 旧库升级都会自动创建，重复启动无副作用；旧行按默认值补齐（预算未配置、模板为空、key 策略 rotate），既有资源、聚合、通知渠道、体检记录与访问密钥不需要重新填写。升级前请备份 `data/`（含 `secret.key`）与 `substore-data/`：家庭服务 URL、MCP 配置与 AI 上游 key 都依赖 `secret.key`。
+- **回滚到 1.29.1**：重新部署 `docker.gow.cc/subdeck:1.29.1` 即可，新表 / 新列保留但旧代码不读取，不删除任何数据。回滚后失效项：`/profile/*`、`/opml/*`、`/status/*`、`/rules/proxy/*.sing-box.json`、`/rules/proxy/*.adguard.txt` 返回 404；D8 预算 / 限额不执行（已配置预算与计数保留）；节假日回退为内置 2026–2027 + 手动覆盖；D4 体检结果与 EPG / 台标模板不读取，TVBox 公开输出恢复旧行为；D5 新渠道显示为「旧类型（已下线）」，可删除，历史发送记录保留；profile / OPML / MCP / family 数据保留但不读取。既有公开链接、旧聚合、旧通知渠道与旧 AI 请求继续可用。
+- **已知限制（汇总）**：所有探测（D4 / D11 / D9 / 书源 / 订阅体检）都只代表检查时点，不代表客户端实际可用；外部站点限流、CDN 变化与 DNS rebinding 窗口仍可能导致误判；D3 导出与 D4 结果都只含网络层信息，需人工确认；D8 费用是估算且并发允许少量超出；D1 版本 diff 不比较生成后的 YAML；D7 UA 识别为启发式；D9 明文导出依赖剪贴板；D10 不抓取 feed；L3 真机结论由测试角色补充；统计页 Token 总量是规模统计，不代表费用，不同 token 类型单价不同，费用以总预估费用为准；本轮未更新 `docs/screenshots/` 中的界面截图。
+
+- **旧 hash 地址彻底废弃**：`#/subscriptions/checks`、`#/substore`、`#/collections`、`#/booksources/checks` 不再兼容、不再提示、不再重定向。直接打开、刷新、站内切换或浏览器后退回到这些地址时，按未知路由兜底落到 `#/`（全部资源），不出现 toast、弹窗、滚动定位、焦点跳转或 console 提示。请统一使用规范地址：代理订阅 `#/subscriptions`，书源 `#/booksources`。
+- **影响范围**：仅调整前端路由、相关测试与文档。公开资源链接（`/sub/...`、`/booksource/...`、`/tvbox/...`、`/rules/...` 等）、API、数据库、schema 与既有数据均不变，无需迁移。旧书签会落到全部资源列表，这是预期变化。
+- **回滚**：本版本无数据与公开链接变更；如需回滚，重新部署 `docker.gow.cc/subdeck:1.29.0` 即可，无数据恢复动作。
+
+### 1.29.0（2026-11-07）
+
+- **AI 模型鉴权方式收敛**：AI 模型编辑器只保留「自动」与「上游不需要鉴权」两种鉴权方式；旧值 `x-api-key` / `bearer`、空值和未知值在保存、读取与版本恢复时静默归一为「自动」，`none` 保持，历史审计与版本记录仍按原值展示。网关出站按实际端点协议发送鉴权头：Anthropic 端点用 `x-api-key`，OpenAI 系端点用 `Authorization: Bearer`；选择「上游不需要鉴权」时不发送任何鉴权头。无 schema 变更、无数据迁移；过去依赖显式 `bearer` / `x-api-key` 覆盖协议默认行为的特殊上游归一后可能 401，公开网关的入站鉴权方式不变。
+- **统计与日志页 721–900px 头部布局**：721 / 768 / 820 / 900px 下标题单行完整显示、说明正常横向换行，日志设置与刷新按钮保持自然宽度，5 个标签不溢出；≤720px（含 390px）保持纵向头部且两按钮等宽；深 / 浅色一致。仅调整本页 721–900px 区间，901–1100px 与其他页面的头部行为不变。
+- **资源配置筛选返回与筛选链接**：10 个筛选态各有唯一 URL（`#/`、`#/rules`、`#/rules/proxy|replace|toc`、`#/tvbox`、`#/booksources`、`#/ai-models`、`#/subscriptions`、`#/generic`）；从筛选列表进入编辑器后，页面内返回回到进入前的筛选；刷新、直接打开与浏览器后退行为一致；旧 hash 归一化在 1.29.0 保留（已于 1.29.1 移除，旧地址不再兼容），搜索词不进入 URL。编辑器来源仅保存在当前页面内存，刷新或直接打开编辑器时按资源类型兜底；401 登录后不恢复原筛选；资源列表加载失败仍只显示空态、无错误提示与重试（既有缺口，未随本次修复）。
+- **书源体检详情弹窗摘要条**：820px 平板宽度下四个状态摘要紧凑显示（约 34px 高），概览卡不再占满弹窗，列表首行打开即可见；390px 摘要为 2×2；加载、空、首次错误与刷新失败四态布局正常；深 / 浅色一致。480–639px 仅抽查，未在真实 iPad / Safari 复测（以 Chrome 820×1180 模拟），「全部合集」范围使用同一弹窗模板。
+- **AI 模型三种计费方式**：AI 模型计费支持「按量 / 按次 / 表达式」三选一，新增 `ai.pricing.mode`（`usage` / `per_request` / `expression`，默认 `usage`）与 `ai.pricing.expression`（默认空，trim 后最多 2,000 个 Unicode 字符）。按量沿用 1.27 公式，并按 `max(0, input_tokens - cache_read_tokens)` 修正 OpenAI / Responses 的计费输入（Anthropic 保持原始输入，缓存读取只计一次）；按次为 `计费请求数 × 每次请求价格`，不叠加 token 费、不加请求附加费、不乘倍率；表达式按每条请求的 token、北京时间与节假日数据求值，结果单位元/次，逐条相加，不再叠加其他费用。切换模式只改显隐，四类价格、请求价、倍率与表达式均保留；保存只提交当前模式字段，未提交字段由服务端保留。表达式使用手写词法/语法分析器和白名单求值，不支持属性访问、下标、函数定义、赋值、注释、反引号、转义、科学计数法或任意代码执行；非法表达式返回 400，并带字段、中文消息、`index` / `length`。新增 `POST /api/ai/pricing/preview` 供编辑器试算，使用与保存、统计相同的解析与求值逻辑，不保存、不影响统计、不写审计。设置页新增「AI 计费 → 中国法定节假日」，内置 2026–2027 年放假与调休表，可按年份用 64 KB 以内 JSON 覆盖 2000–2100 年；`holiday` / `workday` 固定按 Asia/Shanghai（UTC+8）判定，未知年份按非节假日、周一至周五处理。AI 消耗总计增加 `costStatus` / `costPartial` / `holidayDataMissingYears`，渠道行返回 `billingMode`、`billableInputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`costStatus`、`costEvaluatedRequests`、`costTotalRequests`、`expressionErrorRequests`；表达式费用最多逐渠道求值最近 50,000 条或 1,500 ms（可由环境变量调整），超限返回部分估算并提示。资源列表徽标改为「按量计费 / 按次计费 / 表达式计费」，版本 diff 与审计新增「计费方式」「计费表达式」，旧版本恢复时提示表达式计费不可用。
+- **AI 消耗 token 分类统计（追加）**：AI 消耗页把 token 拆为「Token 总量 / 输入（非缓存）/ 输出 / 缓存读取 / 缓存写入」五张卡片；总量 = 四项之和；Anthropic 的 input 不含缓存，OpenAI 原始输入含缓存命中、展示时已扣除；历史未采集缓存按 0；趋势与渠道·模型明细同口径；仅展示，不改变计费与 D8 预算计数。
+- **数据和升级**：`resources` 表通过幂等 `ALTER TABLE` 新增 `ai_billing_mode`（`TEXT NOT NULL DEFAULT 'usage'`）与 `ai_billing_expression`（`TEXT NOT NULL DEFAULT ''`），旧资源计费方式按量、表达式为空，计费状态与原有 token 价格不变，不要求重新填写。节假日覆盖数据保存在既有 settings 表，无需新增表。回滚旧版本时新列与覆盖数据保留但不读取，旧代码统一按原按量公式回算，按次与表达式模式不生效（重新升级即可恢复）。本次无新增运行时依赖、前端框架或常驻服务。
+- **已知限制**：三种 AI 计费方式都是按当前配置回算的预估，不写回访问日志，也不代表上游账单，历史请求会随当前价格、倍率、模式与表达式变化而重算；内置法定节假日仅覆盖 2026–2027 年，后续年份需管理员在设置页通过 JSON 覆盖，程序不会自动更新国务院办公厅通知；表达式计费单渠道最多逐条求值最近 50,000 条 / 1,500 ms，超限标「部分估算」，金额只是已求值部分的下限；OpenAI / Responses 的缓存计费修正会使历史费用估算下降；统计与日志页未调整 901–1100px；资源配置列表加载失败仍只显示空态（无错误提示 / 重试）；体检详情弹窗与 AI 编辑器、统计页未在真实 iOS / Android 或 iPad / Safari 复测，平板宽度以 Chrome 模拟验收。
+
+### 1.27.0（2026-11-06）
+
+- **AI 聚合权重策略与模型配置界面**：切换策略只保留「权重」（`weighted`）与「首个生效」（`first`），删除「随机切换」「轮询」入口；旧数据读取时静默归一化为权重，旧审计记录仍按原文显示旧枚举。升级后不再维护跨请求轮询游标，`round_robin` 不再严格轮流分配，而是按等权概率抽样。每个已选模型可设置 1–100 的整数权重（默认 10，不必合计 100），运行时在候选池内按权重归一化并做不放回抽样；停用 / 缺密钥模型不进入候选池，冷却池在可用池耗尽后按权重接管；列表顺序只决定展示与「首个生效」起点，不改变权重概率。写入接受旧枚举与未知值并归一化为权重且返回 warning，不再以 400 拒绝；`config.modelWeights` 只为已选模型保留，非法 / 越界值按 10 处理。重命名且不传 config 时保留原有模型、策略、故障转移与权重。`/cc/<slug>` 信息与预览增加每个模型的有效权重，`/v1/models` 结构不变；`count_tokens` 独立抽样，不保证与消息请求命中同一上游。管理端编辑器改为「下拉添加 + 已选列表」，列表同时承载顺序、协议、状态、权重与移除，390px 可用；操作审计按模型名记录权重变化。回滚旧版本后旧代码会把 `weighted` 当未知策略回退为随机并忽略 `modelWeights`，聚合仍可访问，但旧代码再次保存会丢失权重。本次无表结构变更、无新增运行时依赖。
+- **配置版本历史**：规则、TVBox 源、书源合集、AI 模型与通用文件五类资源编辑器新增「历史」入口，可查看版本列表（分页 / 加载更多、来源、操作者、大小、摘要、当前标记）、任意两个版本的旧 → 新 diff、以及一键恢复。聚合配置、代理订阅、设置与通知渠道不记录版本，也没有入口。
+- **触发口径**：创建资源生成 v1；手动保存、AI 面板直接保存、来源同步（含手动「更新来源」）内容实际变化时生成新版本；仅修改名称、slug、描述、启停、访问密钥、来源链接、自动更新设置、interval 或仅更换 AI Key 不生成版本。恢复会写回目标版本内容并生成 `source=restore` 的新版本，不修改名称、启停、访问密钥、来源链接与当前 AI Key。
+- **安全与脱敏**：版本 payload 只包含内容与 AI 连接配置，整体使用 `data/secret.key` 的 AES-256-GCM 加密落库；资源级 AI Key、访问密钥与来源链接（`sourceUrl`）不进入 payload。书源内容中的 `header` / `headers`、`authorization`、`cookie`、`token`、`api_key`、`source_url` 等敏感值可在加密 payload 中保存以便完整恢复，但列表、摘要、diff、恢复响应、错误与日志只返回键名与 `••••`，不返回明文或密文。恢复响应只含 `resourceId`、`revision`、`updatedAt`、版本元数据与 `warnings[]`，编辑器通过现有资源接口刷新。
+- **保留策略**：默认每个资源保留 50 个版本 / 180 天，可在「设置 → 版本历史」调整为 10–200 个、30–365 天；数量或天数先到者从最旧删除，每个资源始终保留最新 1 个。非法值返回 400 `invalid_retention` 且不改变原设置。版本创建后、启动时、每 24 小时以及保存保留设置后自动清理，每批最多 500 条；清理不修改当前内容、公开链接或访问密钥。删除资源会级联删除其版本历史。
+- **AI 网关批量报错通知**：新增 `ai_gateway_error_burst` 事件（页面显示「AI 网关批量报错」），复用飞书 / PushPlus / Webhook 渠道与通知记录。按「聚合 + 客户端请求模型」滑动窗口统计最近 10 分钟的最终失败请求，达到 5 次触发；成功请求不会清零，窗口内后续失败继续累计。每个分组的事件级冷却为 30 分钟（显式传给既有事件状态表），渠道级 10 分钟去重继续生效。只统计最终失败的客户端请求：最终 ≥500、429、上游 400/422（`detail.error`）、流式开始后的中途错误，以及被映射为 502 的上游 401/403/404；不含本地 4xx（400/401/403/404/405/413）、499、未取得状态码（0）、`count_tokens` 本地回退、故障转移或重试后成功的请求、`GET /v1/models`、聚合信息页与 OPTIONS。正文固定为聚合名、模型名、窗口、失败次数、错误类别计数、最近客户端 / 上游状态码与可选的网关请求 ID；不含异常详情、上游 URL / host、请求体、提示词、token、上游原始响应、IP 或 UA。聚合名与模型名会去除控制字符、把换行折叠为空格、压缩空白并截断（名称 60 字、标题 100 字、正文 1000 字）。计数只保存在进程内存并有上限，重启后清零；30 分钟冷却持久化，重启后仍生效；没有渠道订阅时既不发送也不占用冷却。v1 不发送恢复通知，失败口径不会写回访问日志或 AI 计费。新事件不会自动追加到已有渠道，需在通知渠道编辑页手动勾选；新建渠道或不传 `events` 的 API 调用默认订阅全部四个事件，已有渠道的 `events` 原样保留。
+- **书源合集与体检合并、代理订阅紧凑网格**：资源配置 → 书源改为单入口单视图，书源合集以 3 / 2 / 1 列卡片展示，单条书源不再单独成卡；汇总条提供全部体检、体检详情、历史与设置，体检明细在 1080px 弹窗内按「本合集 / 全部合集」范围、状态筛选、搜索与分页查看，单条 HTTP / 耗时 / 最近 10 次用表格行内展开，历史与设置是同一弹窗的同层视图。`#/booksources/checks` 会归一为 `#/booksources` 并提示一次（该归一与提示已于 1.29.1 移除），通知设置里的「书源体检设置」直接打开设置视图；体检算法、API 路径与字段、schema、限频、公开链接和既有数据均不变。代理订阅列表恢复 3 / 2 / 1 列紧凑网格，卡面保留健康结论、host、TTFB / HTTP、流量、到期、阈值、失败类别与配置变更提示，完整建议、最近 10 次、阈值原因以及删除 / 编辑 / 链接 / 立即体检进入详情抽屉；空态、骨架与错误条跨满整行，390px 下主操作不小于 44px。
+- **代理订阅按客户端格式复制**：代理订阅卡片的链接按钮恢复「先选客户端格式，再复制对应链接」。格式列表复用 `GET /api/aggregates` 的 `formats`（13 种客户端目标 + 「通用订阅」，顺序不变），mihomo 标注「默认」，每行只有「复制链接」，不恢复预览。打开弹窗不请求 `/link`，点击某个格式时才调用 `POST /api/substore/subscriptions/:name/link`，可带可选 `target` 与 `includeUnsupportedProxy`、`prettyYaml`、`noFlow`；服务端用现有格式白名单与别名解析并输出规范 id，mihomo 使用 `/sub/<slug>.yaml`，其他格式使用 `/sub/<slug>?target=<规范 id>`，选项按固定顺序追加。访问密钥由服务端 `encodeURIComponent` 后追加，完整链接只在登录态响应返回并写入系统剪贴板，不进入页面 DOM / `title` / `data-*` / console / 前端存储 / 审计日志 / 访问日志；未识别 `target` 返回 400 且不创建或修改隐藏链接。无 body 的旧调用继续返回默认 mihomo 链接，公开 `/sub` 路由、ETag / 304 与访问密钥校验行为不变。
+- **AI 模型按请求计费**：AI 模型计费新增「每次请求价格」（元 / 次），与输入、输出、缓存写入、缓存读取四项 token 价格及统一倍率并存，默认 0；API 主入参 `ai.pricing.requestPrice`，兼容 `ai.pricing.request` 与平铺 `ai.requestPrice` / `ai.request`，读回 `ai.pricing.request`，更新未提交时保留旧值、显式空白按 0，非法值返回带字段名的 400。预估费用改为 `((输入 tokens × 输入价格 + 输出 tokens × 输出价格 + 缓存写入 tokens × 缓存写入价格 + 缓存读取 tokens × 缓存读取价格) / 1000000 + 计费请求数 × 每次请求价格) × 倍率`。计费请求只统计 `POST` 且最终 2xx 的 `/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`，排除 `count_tokens`、流式中途错误、499、非 2xx 与 `GET` 信息接口；统计接口返回总计与渠道级 `billableRequests`，未配置价格、未归属渠道与已删除资源的原口径不变。版本 payload、资源复制与操作审计同步包含请求价格，审计标签为「每次请求价格」；历史请求仍按当前价格回算，估算不是账单，公开响应不泄露价格字段。
+- **操作日志字段级变更明细**：资源、聚合、代理订阅与通知渠道的创建 / 更新 / 删除 / 启停 / 复制 / 导入 / 恢复 / 同步，以及设置、账号、凭据等配置写操作，统一记录结构化为 `{v:1, summary, snapshot?, changes, content?, truncated, omitted?}` 的安全明细；登录、AI 聊天、体检、通知测试、订阅链接生成等动作仍记录原有状态摘要，详情列展示摘要，整行可点击或用 Enter / Space 打开右侧抽屉，逐字段展示旧值 → 新值、成员增删、密钥状态与正文摘要；旧版 `detailText` 日志继续按原摘要展示。资源更新对比真实旧值与新值，创建 / 删除 / 复制 / 导入 / 恢复 / 同步记录快照与版本号，正文只记字节数、哈希、版本与变更字段；AI Key 只记「已设置 / 已更新 / 已清除」，书源 header 只记键名与是否变化；聚合只记白名单配置与成员数量 / 名称；代理订阅来源只记 host，UA、订阅信息与访问密钥只记状态；通知目标只记协议、host 与 `/****`，请求头 / 签名密钥只记状态；设置记录安全字段旧值，URL 去除 userinfo、查询串与片段，疑似 token 路径段打码；账号只记用户名变化，密码只记「已更新」。明细含密钥、密码、完整 URL、请求头、正文原文时不会写入日志；超过 8000 字符时按安全字段优先级裁剪并保证 JSON 合法，`truncated` / `omitted` 说明裁剪情况。操作日志搜索可直接命中新明细中的安全字段，不新增索引；审计写入失败不影响业务保存。本次无表结构变更、无新增运行时依赖或前端框架。
+- **数据和升级**：新增 `resource_versions` 表与索引（`CREATE TABLE IF NOT EXISTS`，幂等），旧库启动自动创建；升级不会为已有资源补齐历史，旧资源第一次保存后从 v1 开始。回滚旧版本时新表保留但不读取，现有公开路径、响应格式、ETag / 304、Last-Modified 与访问密钥行为不变。AI 网关批量报错事件只扩展通知事件白名单与发送记录，不新增表、列或迁移；升级后已有渠道保持原有订阅，不会自动开启新事件，新建渠道默认订阅四个事件。`resources` 表通过幂等 `ALTER TABLE` 新增 `ai_price_request`（`REAL NOT NULL DEFAULT 0`），旧资源请求价格默认 0、计费状态与原有 token 价格不变，不要求重新填写；回滚旧版本时新列保留但不读取，原有 AI 请求、公开链接、历史日志与统计口径不受影响。资源导出只导出当前内容，不包含版本历史；备份 `data/` 时必须同时备份 `secret.key`，否则已加密的版本 payload 无法解密。本次无新增运行时依赖、前端框架或常驻服务。
+
+### 1.26.0（2026-11-05）
+
+- **移动端首页头部压缩**：宽度 ≤1100px 时，资源配置页头部改为「标题 / 操作」单行、说明默认收起，≤720px 再堆叠；说明可用 32 / 40px 的按钮展开，标签、搜索、规则子筛选与新建按钮始终可见，空列表、搜索与展开状态不会出现横向滚动。
+- **体检设置弹窗**：订阅体检设置移到「资源配置 → 代理订阅」的弹窗，书源体检设置移到书源体检看板弹窗；设置页不再保留两张体检表单。原有开关、间隔与阈值字段、`/api/settings` 读写行为和自动体检逻辑不变，保存后页面摘要即时刷新。
+- **Webhook 签名**：通用 Webhook 可设置 16–256 位签名密钥（随机生成、掩码显示、留空保持、显式清除需确认）。发送时增加 `X-SubDeck-Timestamp`（十进制秒）与 `X-SubDeck-Signature: sha256=<hex>`，签名串为 `<timestamp>.<原始 JSON body>`；重试重新生成时间戳与签名；跨源重定向丢弃签名、时间戳与自定义鉴权头，同源保留；未配置密钥时与 1.25.0 完全一致。飞书与 PushPlus 不使用该签名，签名密钥加密保存且不写入日志。
+- **代理订阅独立访问密钥**：单条代理订阅可设置 6–128 位访问密钥。公开 `/sub/<slug>` 与 `/sub/<slug>.yaml` 按 `?token=`、`x-access-token` 或 `x-token` 校验，错误或缺失返回 404，未设置密钥时保持公开；清理密钥后恢复公开。读取接口只返回 `hasAccessToken` 与掩码，不返回明文或完整链接；复制链接改为登录后的接口，首次复制才懒创建独立链接，返回一次性的完整链接（`Cache-Control: no-store`），密钥跟随重命名、删除订阅后失效。普通聚合的访问密钥不受影响。编辑已有访问密钥的订阅时，「启用访问密钥」默认勾选、状态显示「已启用访问密钥」，留空保存保持原密钥；新建或尚未设置密钥的订阅默认关闭，不自动生成密钥。
+- **统计与日志五标签**：统计与日志拆为「流量统计 / AI 消耗 / 访问日志 / 操作日志 / 通知记录」，各标签独立加载、空态、错误与重试。流量统计不再重复展示 AI token 区块；AI 消耗按「渠道 + 模型」展示调用数、输入 / 输出 token、计费请求数、失败数、平均首字、流式占比、token 趋势、总预估费用与明细预估费用列，费用含 token 费与请求费并按倍率折算，同模型多渠道路径分行；无法归属渠道的「未记录渠道」不出现在 AI 消耗明细与筛选项中，但调用数、token 总量与趋势仍包含全部 AI 请求，明细合计可能小于总量。访问日志仍保留全部原始记录、渠道筛选（含「未记录渠道 · 模型」）与详情渠道名，归属优先级为 `resource_id` → `resource_slug` → 历史名称。组合超过 12 组时只展示前 12 组并提示总数，已选组合不在前 12 组时仍保留。
+- **AI 模型计费与预估费用**：AI 模型资源编辑页新增「计费」区块，可配置输入价格、输出价格、缓存写入价格、缓存读取价格与统一倍率，单位「元 / 百万 tokens」；默认关闭、价格 0、倍率 1，需显式开启「启用计费估算」才视为已配置，开启且四项价格全为 0 视为免费，与「未配置」严格区分；旧资源默认未配置，复制模型会连同计费配置一起复制。AI 消耗按当前模型价格回算预估费用：`(输入 tokens × 输入价格 + 输出 tokens × 输出价格 + 缓存写入 tokens × 缓存写入价格 + 缓存读取 tokens × 缓存读取价格) / 1000000 × 倍率`，缓存 token 取访问日志的缓存明细、缺失按 0；未配置价格的渠道显示「未配置」且不计入总费用，文案标注「按当前价格估算」。价格与倍率只对已登录管理员可见，不出现在 AI 聚合公开信息、`/v1/models`、`/cc/...` 等公开响应；费用只用于展示估算，不写回访问日志。
+- **设置页排版与迁移**：设置页改为双列独立卡片，宽卡片自动跨列。移除「订阅体检」「书源体检」「AI 助手」「日志与数据」四张可编辑表单，改为顶部可关闭的迁移提示（`sessionStorage`）：AI 设置迁到 `#/ai`，日志保留迁到 `#/logs` 的「日志设置」弹窗，体检设置迁到订阅页 / 书源体检页。旧链接仍可访问；公开地址、备案信息、订阅引擎、资源格式校验、通知策略与渠道、外观、登录与管理员账号等设置保持不变。
+- **数据和升级**：新增 `subscription_access_tokens` 表（`CREATE TABLE IF NOT EXISTS`），保存订阅访问密钥的加密值；`resources` 表通过幂等 `ALTER TABLE` 新增 `ai_price_input`、`ai_price_output`、`ai_price_cache_write`、`ai_price_cache_read`、`ai_multiplier`、`ai_pricing_configured` 六列，旧资源默认价格 0、倍率 1、计费关闭（未配置），不要求重新填写；Webhook 签名密钥继续写入既有通知渠道加密配置列，无破坏性迁移。回滚旧版本时新表与新列保留但不读取，AI 请求、公开链接与历史日志不受影响；如已使用订阅访问密钥，回滚前请确认公开链接的访问方式。升级前建议按下方「数据、备份与恢复」备份整个 `data/`（包含 `data/secret.key`）。
+
+### 1.25.0（2026-11-05）
+
+- **订阅列表与体检看板合并**：资源配置 → 代理订阅现在是一个合并页。顶部紧凑汇总显示总数 / 正常 / 失败 / 流量预警 / 即将到期 / 未体检，可直接点选筛选，并保留最近体检时间、自动体检状态、本地与配置变更计数；下方单列订阅卡片同时显示订阅信息、体检状态、TTFB、HTTP、流量、到期与阈值提示，卡片内可体检、查看详情、编辑、复制订阅链接、启停与删除。详情抽屉保留最近 10 次记录、中位数、阈值与单条体检；体检设置入口跳到现有设置区。旧的 `#/subscriptions/checks` 会归一为 `#/subscriptions` 并滚动到顶部汇总，`#/substore`、`#/collections` 同样兼容；`#/booksources/checks` 不变（以上旧地址兼容均已于 1.29.1 移除）。
+- **体检错误分类可持久化**：新增只存白名单底层错误码的 `error_code` 字段（如 `ECONNREFUSED`、`ECONNRESET`、`ETIMEDOUT`、`UND_ERR_CONNECT_TIMEOUT`、`ENOTFOUND`、`CERT_HAS_EXPIRED`、`DEPTH_ZERO_SELF_SIGNED_CERT`），旧记录默认空；不保存原始异常全文、订阅 URL、路径、查询串或 token。页面按 TLS 证书、连接拒绝/重置、连接超时、DNS、HTTP 4xx/5xx、重定向、安全策略、订阅引擎未就绪等类别给出中文静态建议；`HTTP 401/403/404/429` 仍显示原始状态码。未知原因统一显示「失败」，不会显示为正常。
+- **体检边界修正**：连接阶段超时与整体 TTFB 超时分开归类（`ETIMEDOUT` / `UND_ERR_CONNECT_TIMEOUT` 归为连接超时，10 秒预算耗尽归为体检超时）；TLS 握手/证书错误优先归为 TLS。未新增重试风暴，仍为单次 GET、手动 5 分钟限频，不全局关闭 TLS 校验、不放宽 SSRF 防护、不自动更换 UA/IP。`errorKind`、`errorLabel`、`httpStatus`、TTFB、历史记录与既有 API 字段保持兼容。
+- **数据和升级**：`subscription_checks` 通过幂等 `ALTER TABLE` 增加 `error_code`，旧数据不受影响；回滚旧版本时新列保留但不读取。代理订阅 A/B 的配置和数据不改动，公开链接、通知事件与发送记录不变。
+
+### 1.24.0（2026-11-05）
+
+- **书源可达性体检**：资源配置 → 书源新增「书源体检」视图，对书源合集内每条 `bookSourceUrl`（以及可构造的 `searchUrl`）做受限 GET 探测，给出「通过 / 疑似失效 / 未知」三态、稳定原因码、批次进度与取消、单条复检、批次历史；手动批次 5 分钟限频，单批最多 200 条 / 800 次请求 / 5 分钟，单请求 10 秒、单书源 30 秒，并发 4、同域 1 次/秒。只做网络层判断，不执行书源 JS，不解析搜索 / 目录 / 正文规则，不自动删除或停用书源。
+- **网络可达书源订阅**：书源订阅（原有 `book_source` 聚合）新增可选健康过滤 `healthFilter=all|reachable`；`reachable` 只排除最近 30 天内最新结果为「疑似失效」的书源，未知 / 未体检 / 结果过期 / 已停用条目保留。公开路径、JSON 结构、Content-Type、ETag/304 与访问密钥行为保持不变，旧聚合默认 `all`，健康字段不会写入公开响应。
+- **书源失效通知**：新增 `book_source_check_failed` 事件，复用飞书 / PushPlus / Webhook 渠道与发送记录；同一事件 24 小时内去重、正文不含完整 URL，通知失败不影响体检。
+- **数据和升级**：新增 `book_source_checks`、`book_source_check_runs` 两张 SQLite 表，使用 `CREATE TABLE IF NOT EXISTS` 幂等创建，旧数据不受影响。升级前建议按下方「数据、备份与恢复」备份整个 `data/`；回滚旧版本时新表会被保留但不读取，旧公开链接行为不变。
+
+### 1.23.0（2026-11-05）
+
+- **通知渠道收敛**：通知渠道统一为飞书群机器人、PushPlus 与通用 Webhook 三种；旧版本中已下线的通知类型会显示为「旧类型（已下线）」，可以删除，也可以编辑后转换为上述三种类型之一。
+- **发送记录迁移**：发送记录从设置页移到「统计与日志 → 通知记录」，保留 30 天 / 最近 200 条，页面最多展示 100 条；删除渠道不会删除历史记录。
+- **升级说明**：本次无数据库 schema 变更、无数据迁移，现有公开链接（`/rules/...`、`/tvbox/...`、`/booksource/...`、`/sub/...`、`/cc/...`）保持不变。升级前建议备份 `data/` 与 `substore-data/`，且备份必须包含 `data/secret.key`，否则已保存的加密配置无法解密。

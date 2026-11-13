@@ -1,3 +1,5 @@
+> **已归档，禁止作为当前规范。** 归档日期：2026-11-13。本文件是 1.31 需求输入，相关能力已在 1.32 实现；行号与旧文件路径已过期。替代文档：`docs/ai-assistant-mcp.md`、`docs/ai-model-types.md`。
+
 > 文档状态：v1.1 需求输入；P0 以 `.claude/pipeline/20261107170319-sub-deck-1-31-p0-内置-mcp-/01-requirements.md` 为准；P1/P2 本迭代不承诺。
 
 # Sub-Deck 下一迭代产品需求：内置 MCP 与 AI 助手能力补全（TVBox/书源只是首批领域包）

@@ -1,0 +1,120 @@
+---
+status: current
+owner: dev
+updated: 2026-11-13
+canonical_for: ["runtime-architecture"]
+supersedes: []
+---
+
+# Subdeck 运行架构与共享事实
+
+> 本文件是进程、端口、目录、数据流、仓库地图、常用命令与公开端点摘要的唯一来源。角色文档只写差异，不复制本文件。
+
+## 1. 形态
+
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 网关；SQLite 持久化，无外部数据库、消息队列或 npm 运行时依赖。单 Docker 镜像、单容器，适合个人/小团队。
+
+## 2. 进程与端口
+
+- 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
+- `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
+- 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册，关闭时停止。
+- 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。
+
+## 3. 目录与数据
+
+| 路径 | 内容 |
+| --- | --- |
+| `DATA_DIR`（默认 `./data`） | 运行数据根目录；生产挂载由部署维护 |
+| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、MCP、AI 用量、通知等 SQLite 数据 |
+| `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、家庭 URL 等；必须与 DB 一起备份 |
+| `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
+| `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
+| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS |
+| `web/` | 前端源码；`web/src/styles/tokens.css` 是设计 token 唯一值源 |
+
+测试必须 `fs.mkdtempSync()` 创建临时 `DATA_DIR`；不得使用仓库 `data/`。`secret.key` 丢失后，已保存的密钥/密文无法恢复。
+
+## 4. 数据流
+
+1. 管理端（React）通过 `/deck/api/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话。
+2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、订阅、整包、AI 网关、MCP）。
+3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
+4. AI 网关按模型候选排序、冷却、故障转移与 Key 轮换，入站支持 Anthropic Messages 与 OpenAI Chat/Responses，出站可到 Anthropic 或 OpenAI 兼容上游。
+5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
+6. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
+
+## 5. 仓库地图
+
+```text
+server.js                 进程入口
+src/app.js                应用装配、路由挂载
+src/http/                 路由表、handler、中间件、静态文件、公开响应
+  routes/                 按领域拆分的绝对路由表
+  middleware/             访问 token、错误处理
+src/infra/                配置、生命周期、后台任务、日志、代理 socket、关闭
+src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/...
+src/shared/               跨模块共享的纯函数/类型
+src/*.js                  46 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
+web/src/                  React 19 + Vite + TypeScript + Tailwind v4
+  app/ pages/ components/ lib/ hooks/ styles/
+test/                     node:test 后端测试（文件数由脚本发现）
+web/src/**/*.test.*       Vitest/RTL 前端测试
+e2e/                      Playwright（真实 Chromium、临时 DATA_DIR）
+scripts/                  构建/门禁/格式/文档/迁移脚本
+docs/                     长期文档；索引 docs/README.md；历史 docs/archive/
+DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准）
+```
+
+## 6. 常用命令
+
+```bash
+npm ci
+npm run dev                 # 后端，长驻
+npm run dev:web             # 前端 Vite，长驻
+npm test                    # 后端 node:test
+npm run test:web            # 前端 Vitest
+npm run e2e                 # Playwright
+npm run lint                # 变更文件 ESLint
+npm run format:check        # 格式检查
+npm run typecheck           # 前端 TypeScript
+npm run build:web           # 类型检查 + Vite build
+npm run gate:dev            # diff/lint/format/typecheck/build/size/docs
+npm run gate:test           # gate:dev + 后端/前端/e2e
+npm run docs:check          # 文档治理校验
+```
+
+本地隔离实例：`DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings server.js`，然后 `curl -fsS http://127.0.0.1:8788/health`。
+
+## 7. 角色边界
+
+| 角色 | 负责 | 不负责 |
+| --- | --- | --- |
+| 产品 | 需求、范围、验收标准、优先级 | 技术实现、部署 |
+| UI | 界面结构、交互、响应式、视觉契约 | 业务代码、部署 |
+| 研发 | 实现、自测、改动摘要 | 生产发布、改共享配置 |
+| 测试 | 独立验证、复现步骤、部署结论 | 改业务代码、部署 |
+| 部署 | 构建、发布、备份、回滚、冒烟 | 需求决策、改业务代码 |
+| 助理 | 澄清、调度、门禁、汇报 | 代替专业角色交付 |
+
+生产主机、目录、镜像、备份与回滚只写在 `.claude/agents/context/deploy.md`，本文件不复制。`CHANGELOG.md` 与 `docs/usage.md` 示例中的历史域名/IP 仅为历史记录或示例，不代表当前生产入口。
+
+## 8. 公开端点摘要
+
+仅已发布且启用的资源/聚合可访问；访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。
+
+| 路径形态 | 内容 |
+| --- | --- |
+| `/rules/proxy/<slug>.list`、`.sing-box.json`、`.adguard.txt` | 代理规则聚合/资源 |
+| `/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json` | Legado 净化/目录规则 |
+| `/tvbox/<slug>.json`（`?format=single`） | TVBox 多仓/单仓索引 |
+| `/booksource/<slug>.json` | Legado 书源数组 |
+| `/sub/<slug>.yaml`、`/sub/<slug>?target=<格式>` | 订阅聚合 |
+| `/profile/<slug>.yaml` | 整包 mihomo/Nikki 配置（强制密钥） |
+| `/raw/<slug>.txt`、`/opml/<slug>.xml` | 通用文本、OPML |
+| `/status/<slug>` | 家庭服务只读状态页（强制 token，默认关闭） |
+| `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens` | AI 网关（Anthropic/OpenAI 协议） |
+| `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
+
+公开端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；AI 网关不缓存，响应带 `request-id`；TVBox/规则/书源聚合带 `X-SubDeck-*` 元数据头。不要把真实生产域名或 slug 写入文档、截图或日志。

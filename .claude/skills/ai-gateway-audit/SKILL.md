@@ -1,6 +1,6 @@
 ---
 name: ai-gateway-audit
-description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。当用户要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/cc 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或修改了 src/ai-gateway.js、src/ai-protocol.js、server.js 的 /cc 路由、test/ai-gateway.test.js 后，自动启用。循环到没有 confirmed 问题为止；只改代码和测试，不提交、不推送、不部署。
+description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，仅在研发/测试阶段内部由对应角色显式调用。当任务要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/cc 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或改动 src/modules/ai-gateway/**、src/modules/ai-tools/**、src/http/server.js 的 /cc 路由、test/ai-gateway*.test.js 时使用。只改代码和测试，不提交、不推送、不部署，不绕过流水线门禁。
 ---
 
 # AI 网关测试-决策-修复-复核
@@ -11,22 +11,22 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。�
 - `ai-gateway-judge`：独立决策，区分真实 bug、上游限制、测试误报和增强项；
 - `ai-gateway-fixer`：只修批准项，补测试，不提交。
 
-复核阶段使用全新的 `ai-gateway-judge` 实例（或 `general-purpose`），从不同视角对抗性验证修复，避免修复者自审。
+复核阶段使用全新的 `ai-gateway-judge` 实例，从不同视角对抗性验证修复，避免修复者自审。
 
-## 自动启用
+## 调用范围
 
-技能通过 description 自动匹配任务；在已加载该技能的会话中，相关任务出现时会自动调用，不需要手动输入命令。当任务与 description 匹配时直接开始，不要再次询问“要不要测试”。它是任务匹配式自动启用，不监听文件保存事件；若需要“保存即触发”，应另行配置 hook 并确认多 agent 的运行成本。典型触发：
+本 skill 不自动启用、不监听文件保存。只有研发/测试角色在对应阶段内、且任务确实涉及 AI 网关时才显式调用；它不创建或推进流水线阶段，不替代 `feishu-pipeline` 门禁，不能因“修复完成”自行进入测试或部署。典型场景：
 
-- 用户说“测试 / 验收 / 审查 / 修一下 AI 网关”“反复测试到没问题”；
-- 改动了 `src/ai-gateway.js`、`src/ai-protocol.js`、`server.js` 的 `/cc` 路由、`test/ai-gateway.test.js`，并且用户要求验收；
-- 发布前检查 AI 网关回归。
+- 用户要求测试/验收/审查/修复 AI 网关；
+- 改动 `src/modules/ai-gateway/**`、`src/modules/ai-tools/**`、`src/http/server.js` 的 `/cc` 路由、`test/ai-gateway*.test.js` 后需要验收；
+- 发布前检查 AI 网关回归（仍由测试/部署阶段执行门禁）。
 
-只有以下操作需要用户明确授权：提交、推送、打 tag、部署、访问生产、重置管理员密码、删除数据。概念性问题（例如“thinking 是什么意思”）直接回答，不启动闭环。
+只有以下操作需要用户明确授权：提交、推送、打 tag、部署、访问生产、重置管理员密码、删除数据。概念性问题直接回答，不启动闭环。
 
 ## 不可违反的边界
 
 - 不提交、不推送、不打 tag、不部署，除非用户明确要求。
-- 不连接生产 `subdeck.gow.cc`，不修改生产配置；测试只用 `127.0.0.1`、独立端口、独立 `DATA_DIR`。
+- 不连接生产（生产地址见 `.claude/agents/context/deploy.md`），不修改生产配置；测试只用 `127.0.0.1`、独立端口、独立 `DATA_DIR`。
 - 不打印、不回显、不写入仓库：API Key、Bearer token、管理员密码、上游订阅 token。测试输出中的敏感值必须脱敏。
 - `tmp/` 只读，不删除、不改写；临时脚本和临时数据放在 `.tmp-ai-test/`（gitignored）。
 - 测试 agent 和决策 agent 只读，不允许修改产品代码；只有 fixer 能改。
@@ -39,8 +39,9 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。�
 
 1. `git status --short`、`git diff --stat`，记录本次改动范围。
 2. 如果 diff 里混有非 AI 网关改动（UI、统计、日志等），把审计范围限定到 AI 网关文件，不要顺手改无关代码。
-3. 阅读 `README.md` 的 AI 网关章节、`tmp/relay-test-report.html`（若存在）和本 skill 的“已知决策”。
+3. 阅读 `docs/architecture.md`、`docs/usage.md` 的 AI 网关章节、`tmp/relay-test-report.html`（若存在）和本 skill 的“已知决策”。
 4. 运行 `npm test` 作为基线。基线失败先报告，不要把它当成新 bug 修掉。
+5. 本 skill 的修复权限仅限当前研发阶段已批准的范围；不得借此跳过产品/测试/部署门禁。
 
 ### 1. 测试
 
@@ -49,12 +50,12 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。�
 - `npm test`；
 - `node --test test/ai-gateway-http.test.js`（真实 `server.js` + mock 上游的路由级测试）；
 - `node --test test/auth-login-guard.test.js`（登录限流占位与并发边界）；
+- `node --test test/ai-protocol.test.js test/ai-tools*.test.js`（协议转换与工具定义）；
 - `.tmp-ai-test/run-live-suite.mjs`（若存在，且用户允许访问真实测试上游）；
-- `.tmp-test/ai-fixes-e2e.mjs`（若存在，覆盖 1.11.0 的 9 项修复链路）；
 - 若以上实时套件都不存在，在 `.tmp-ai-test/` 下创建最小 mock 上游 E2E，启动真实 `server.js`，至少覆盖“测试矩阵”中的 HTTP 用例；
 - 读取代码补充未覆盖路径，区分产品 bug、上游限制和测试脚本问题。
 
-测试 agent 不得修改 `src/`、`public/`、`test/`、`README.md`。
+测试 agent 不得修改 `src/`、`web/`、`public/`、`test/`、`README.md`。
 
 ### 2. 决策
 
@@ -98,7 +99,7 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。�
 - 有 `confirmed`：把这些 finding 交回第 2 步决策，再修复、再复核，开始下一轮；
 - 同一问题连续两轮修复后仍被 `confirmed`：判定为阻塞项，停止自动修改，保留现场并报告，不得通过改测试或放宽校验来“通过”。
 
-循环没有人为轮次上限，直到完整一轮没有 `confirmed` 问题为止。若用户中途叫停，报告当前轮次、已修项、未决项和运行过的测试。
+循环只发生在当前阶段的修复轮次内，没有固定轮次上限，直到完整一轮没有 `confirmed` 问题或触发阻塞条件为止；不得因循环未结束而阻塞或绕过阶段门禁。若用户或阶段负责人中途叫停，报告当前轮次、已修项、未决项和运行过的测试。
 
 ### 5. 验收与报告
 
@@ -108,9 +109,9 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环。�
 - 实时套件（若存在）；
 - mock 上游 E2E；
 - `git diff` 检查是否混入密钥、临时文件、无关改动；
-- 检查 README 是否与行为变化一致。若需要更新文档，由主 agent 在验收阶段做最小修改并在报告中列出；fixer 不改 README。
+- 检查 `docs/usage.md` / `docs/architecture.md` 是否与行为变化一致。若需要更新文档，由主 agent 在验收阶段做最小修改并在报告中列出；fixer 不改文档。
 
-报告使用下面的模板，明确写出“未提交、未推送、未部署”。如果用户随后要求发布，再按仓库约定创建 `v<version>` 注释标签，并随代码推送标签。
+报告使用下面的模板，明确写出“未提交、未推送、未部署”。发布仍走部署阶段并由用户确认，本 skill 不打 tag、不推送。
 
 ## 测试矩阵
 
@@ -189,4 +190,4 @@ Agent({ subagent_type: 'ai-gateway-judge', description: 'AI 网关问题决策',
 Agent({ subagent_type: 'ai-gateway-fixer', description: 'AI 网关批准项修复', prompt: '...' })
 ```
 
-如果自定义 agent 类型不可用，用 `general-purpose`，并把对应 agent 文件的职责和边界原样放进 prompt。修复阶段只允许一个 fixer 串行执行，避免并发改同一文件；测试和复核可以并行。
+如果自定义 agent 类型不可用，由阶段角色把对应 agent 文件的职责和边界原样放进 prompt，不要改用可继续嵌套的 `general-purpose`。修复阶段只允许一个 fixer 串行执行，避免并发改同一文件；测试和复核可以并行，但都不得绕过阶段门禁。

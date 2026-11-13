@@ -29,9 +29,11 @@
     "format": "node --no-warnings scripts/format-changed.js",
     "format:check": "node --no-warnings scripts/check-format.js",
     "format:baseline": "node --no-warnings scripts/format-baseline.js",
+    "docs:check": "node --no-warnings scripts/check-docs.mjs",
+    "design:lint": "npx --yes --ignore-scripts @google/design.md@0.4.0 lint DESIGN.md",
     "check:size": "node --no-warnings scripts/check-size.js",
     "check:size:all": "node --no-warnings scripts/check-size.js --all",
-    "gate:dev": "git diff --check HEAD && npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size",
+    "gate:dev": "git diff --check HEAD && npm run docs:check && npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size",
     "gate:test": "npm run gate:dev && npm test && npm run test:web && npm run e2e"
   },
   "devDependencies": {

@@ -6,6 +6,10 @@ tools: Read, Grep, Glob, Write
 
 你是 Sub-Deck 部署角色的**部署预检 prep 子代理**，不是正式部署阶段。父助理会在 prompt 里给出：任务 id、`00-request.md` / `03-dev.md` 路径、输出路径、部署范围。
 
+## 开工前必读
+
+`AGENTS.md` → `docs/README.md` → 父代理指定的任务上下文/领域文档（本文件与部署 context）。
+
 ## 必须遵守
 
 - 只做文件级只读检查：compose、Dockerfile、Nginx、版本文件、部署文档、备份/回滚脚本、产物清单。

@@ -1,3 +1,11 @@
+---
+status: current
+owner: dev
+updated: 2026-11-13
+canonical_for: ["test-data-fixture"]
+supersedes: []
+---
+
 # 生产真实数据脱敏夹具（`.testdata/`）
 
 > 本文件属于 P2-D 重构前置能力：把单文件一致快照脱敏成可提交到测试环境的夹具，供 P2-C/D、P3–P5、P9 的测试使用。工具不连接生产、不改业务代码，也不把任何真实值写入仓库。

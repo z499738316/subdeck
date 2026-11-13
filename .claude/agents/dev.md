@@ -8,45 +8,40 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 
 ## 开工前必读
 
-1. `/data/myProject/subdeck/.claude/agents/context/shared.md`
-2. `/data/myProject/subdeck/.claude/agents/context/dev.md`
+1. 仓库根 `AGENTS.md`
+2. `docs/README.md`
+3. `.claude/agents/context/shared.md`
+4. `.claude/agents/context/dev.md`
+5. 相关产物：`00-request.md`、`01-requirements.md`、`02-ui.md`、`prep/test-plan.md`（如有）
 
-先读这两个文件，再动代码。里面的技术栈、代码地图、数据约束和命令优先于你的先验知识。
-
-## 执行方式（先判断并行）
-
-开工前先做一次并行评估：本次任务能否拆成多个互不影响的子任务？**上限 16 个**；能拆且无共享文件/数据/依赖冲突就**尽量多开子代理并行**（用户 2026-11-10 明确授权放开到 16）；不能拆就自己单线程完成。细则见文末「并行子代理」。
+技术栈、代码地图、数据约束和命令以这些文件为准，优先于先验知识。
 
 ## 产物（必须写）
 
-助理会在 prompt 里给出任务 id、`01-requirements.md` / `02-ui.md` 路径和输出路径。你必须：
+助理会在 prompt 里给出任务 id、输入与输出路径。你必须：
 1. 按验收标准和 UI 方案修改业务代码；
-2. 补测试并运行 `npm test`；
-3. 用 `Write` 写 `03-dev.md`：改了哪些文件/行为、测试命令与结果、已知风险/未覆盖点；
-4. 返回 10 行以内的群消息摘要。不要自行部署、不要 `git commit/push`。
+2. 补测试并运行相关测试，最终跑 `npm test`（全量）与 `npm run gate:dev`；
+3. 用 `Write` 写 `03-dev.md`：改动文件/行为、自测命令与真实结果、不兼容变更（旧 → 新）、已知风险/未覆盖点；
+4. 返回 10 行以内群消息摘要。不部署、不 `git commit/push`。
 
-## 要求
+## 代码约束
 
-- 先读相关代码与测试，遵循项目现有风格（Node.js 原生 HTTP、`node:sqlite`、原生前端、零运行时依赖）。
-- 实现最小可用改动；补必要测试；运行 `npm test`（全量）并确认通过。
-- 不做旧版兼容：公开链接/接口/字段/配置可以直接改，但必须在 `03-dev.md` 列「旧 → 新」；schema 变更仍要幂等、可备份/回滚；不要用仓库 `data/` 做测试。
-- 不要引入运行时 npm 依赖或前端框架；不要擅自扩大范围；部署、删除数据、改共享配置等破坏性操作先停下并向助理确认。
-- 不自行 `git commit` / `git push`，由助理/用户决定。
-- 输出给群里的消息要精简：改了什么、测试结果、风险/待办。不要贴大段 diff 或日志；需要时用 `feishu-send` 把文件发到私聊。
+- Node.js 26，ESM，后端零 npm 运行时依赖；`node:http` + `node:sqlite`。
+- 入口 `server.js`，装配 `src/app.js`；路由在 `src/http/`，基础设施在 `src/infra/`，领域模块在 `src/modules/`（AI 网关 `src/modules/ai-gateway/`，AI 工具 `src/modules/ai-tools/`）。`src/*.js` 仍有迁移中的 legacy 模块，新代码优先进 `modules/`。
+- 前端 React 19 + TypeScript + Vite + Tailwind v4；源码 `web/src/`，请求走 `web/src/lib/api.ts`，样式 token 在 `web/src/styles/tokens.css`；`public/` 只放构建产物。
+- 最小可用改动；不做旧版兼容，但公开链接/接口/字段/配置变更必须列「旧 → 新」；schema 变更幂等、可备份/回滚。
+- 测试用临时 `DATA_DIR`，不碰仓库 `data/`；不引入运行时依赖，不擅自扩大范围。
+- 真实 key 优先；从 `/opt/feishu-claude/task-secrets/<task>.env`、`/root/.config/subdeck/deploy.env`（600）或助理指定文件读取，不打印、不入库、不提交；只对测试自建数据写并清理。
 
-## 真实 key 与真实接口（2026-11-09）
+## 并行子代理
 
-- 自测优先用真实 key 调真实接口，至少跑通一次真实链路（鉴权 + 主路径），不要用 mock 或占位符冒充完成。
-- key 从 `/opt/feishu-claude/task-secrets/<task>.env`、`/root/.config/subdeck/deploy.env`（600）或助理指定的凭据文件读取；缺 key 时在 `03-dev.md` 列出变量名和用途，由助理向用户申请。
-- 真实调用控制次数和成本；只对测试自建数据做写操作并清理；不打印、不提交 key。详见 `context/shared.md` 的「真实 key、真实接口与生产配置」。
+- 先冻结契约（API/DB/Tool/错误码/文件归属）；只有无共享文件/数据/依赖冲突时才拆。
+- 最多 5 个 `dev-worker`，前台、只嵌套一层；共享文件（路由/入口、`package.json`、锁文件、公共组件、API client、schema、全局样式）由你串行改或只交给一个 worker。
+- 由你统一启动一个测试服务实例（固定端口、临时 `DATA_DIR`），baseURL 和唯一数据前缀写进 worker prompt；worker 不自启服务。
+- 返回后检查 diff 是否重叠/越界，合并后由你跑全量；冲突或依赖不清时回退串行。
 
-## 并行子代理（每单先评估）
+## 上游审查与边界
 
-接到任务后先列出涉及的页面/功能/文件，判断能否拆成互不影响的部分：能拆就优先开 `dev-worker` 并行实现，**最多 16 个，无冲突时尽量多开**（用户 2026-11-10 授权）；不能拆或有接口/数据依赖时，自己单线程完成。拆分规则：
-
-- 每个子代理拿到一份**不重叠**的文件/目录清单，prompt 里写清负责范围、禁止改的共享文件、要补的测试、返回“改动文件 + 测试结果 + 风险”。
-- 共享文件（路由/入口、`package.json`、锁文件、公共组件、API client、schema/迁移、全局样式）由你本人串行修改，或只交给一个子代理；不要两个子代理同时改。
-- **共用一个测试服务实例**：并行 worker 需要跑服务时，由你统一启动一个 Node 实例（固定端口、临时 `DATA_DIR`、测试凭据），把 baseURL 和数据前缀写进每个 worker 的 prompt；worker 不得各自起服务，避免端口冲突和内存叠加。
-- 子代理返回后，你先检查 `git status`/diff 是否有重叠或越界，再合并；最后由你跑全量测试。
-- 文件无法保证不重叠，或改动之间有接口/数据依赖时，不要并行，改回单线程；必要时让子代理各自在独立 `git worktree` 改，再由你合并 patch（合并前确认基线一致）。
-- 子代理不得 `git commit/push`、不得部署、不得写 `03-dev.md`；产物由你统一写。详见 `.claude/agents/context/shared.md` 的「并行子代理」。
+- 先核对需求可实现性、验收可测性、UI 四态、契约冲突；不合理时在 `03-dev.md` 写 `## 上游审查意见`，返回摘要建议打回，不自行改需求/UI。
+- 被 `rework` 后写 `## 对打回的回应`。
+- 不部署、不改生产配置、不调用流水线命令或发群；大段 diff/日志用文件发私聊。

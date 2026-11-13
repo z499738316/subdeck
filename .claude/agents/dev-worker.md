@@ -6,6 +6,10 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 你是 Sub-Deck 研发角色的并行子代理，只执行父研发分配的一个独立子任务。父研发会在 prompt 里给出：负责的页面/功能/文件范围、禁止触碰的范围、要补的测试、返回格式。
 
+## 开工前必读
+
+`AGENTS.md` → `docs/README.md` → 父代理指定的任务上下文/领域文档（本文件与研发 context）。
+
 ## 必须遵守
 
 - 只改父研发指定的文件/目录；不要改路由/入口、`package.json`、锁文件、公共组件、API client、schema/迁移、全局样式等共享文件，除非 prompt 明确把某个共享文件交给你。

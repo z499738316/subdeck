@@ -5,9 +5,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
- * P8-R3 文档/UI 文案契约：README、迁移文档、MCP 文档与聚合公开路径提示
+ * P8-R3 文档/UI 文案契约：使用说明、归档迁移文档、MCP 文档与聚合公开路径提示
  * 必须采用“一次性全量重随机、旧链接 404、Token 不变”的新口径，
  * 同时保留“正常改名/成员调整不改链接”的有效说明。
+ * 2026-11-13 文档规范化：R3 说明迁至 docs/usage.md，refactor 文档归档到 docs/archive/。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,9 +22,9 @@ function assertAbsent(text, phrases) {
   }
 }
 
-test('README：R3 迁移说明完整，旧“链接不变”口径已限定', () => {
-  const readme = read('README.md');
-  assertAbsent(readme, [
+test('使用说明：R3 迁移说明完整，旧“链接不变”口径已限定', () => {
+  const usage = read('docs/usage.md');
+  assertAbsent(usage, [
     '所有既有 slug 与公开链接逐字节保持不变；不迁移、不重定向、不执行迁移脚本。新规则只影响新对象。',
     '既有 slug 与公开链接逐字节保持不变',
     '不迁移、不重定向、不执行迁移脚本',
@@ -77,11 +78,11 @@ test('README：R3 迁移说明完整，旧“链接不变”口径已限定', ()
     'kind=prod',
     'COMMIT',
   ];
-  for (const phrase of required) assert.ok(readme.includes(phrase), `README 缺少：${phrase}`);
+  for (const phrase of required) assert.ok(usage.includes(phrase), `docs/usage.md 缺少：${phrase}`);
 });
 
-test('迁移/MCP 文档：R3 命令、marker、force、非轮换与重新拉取说明', () => {
-  const refactor = read('docs/refactor-plan.md');
+test('归档迁移文档：R3 命令、marker、force、非轮换与重新拉取说明', () => {
+  const refactor = read('docs/archive/refactor-plan.md');
   assert.ok(refactor.includes('P8-R3'), 'refactor-plan 未标注 R3 口径');
   for (const phrase of [
     'migrate-slug-rerandom.js',
@@ -116,7 +117,7 @@ test('迁移/MCP 文档：R3 命令、marker、force、非轮换与重新拉取�
     assert.ok(refactor.includes(phrase), `refactor-plan 缺少：${phrase}`);
   }
 
-  const gateway = read('docs/product-mcp-gateway-next.md');
+  const gateway = read('docs/archive/product-mcp-gateway-next.md');
   for (const phrase of [
     'P8-R3',
     '一次性全量重随机',

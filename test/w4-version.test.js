@@ -151,7 +151,7 @@ async function assertApis(base, cookie) {
   }
 }
 
-test('版本号在 package.json / src/infra/config.js / README 中一致', async () => {
+test('版本号在 package.json / src/infra/config.js / README / CHANGELOG 中一致', async () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.version, EXPECTED_VERSION, 'package.json 版本不正确');
 
@@ -162,28 +162,30 @@ test('版本号在 package.json / src/infra/config.js / README 中一致', async
 
   const readme = read('README.md');
   assert.match(readme, /当前版本：\*\*2\.4\.0\*\*/, 'README 当前版本不正确');
-  assert.match(readme, /### 2\.4\.0（2026-11-13）/, 'README 缺少 2.4.0 发布小节');
-  assert.match(readme, /### 2\.3\.2（2026-11-12）/, 'README 缺少 2.3.2 发布小节');
-  assert.match(readme, /### 2\.3\.1（2026-11-12）/, 'README 缺少 2.3.1 发布小节');
-  assert.match(readme, /### 2\.3\.0（2026-11-12）/, 'README 缺少 2.3.0 发布小节');
-  assert.match(readme, /### 2\.2\.1（2026-11-12）/, 'README 缺少 2.2.1 发布小节');
-  assert.match(readme, /### 2\.2\.0（2026-11-12）/, 'README 缺少 2.2.0 发布小节');
-  assert.match(readme, /### 2\.1\.0（2026-11-11）/, 'README 缺少 2.1.0 发布小节');
-  assert.match(readme, /### 2\.0\.0（2026-11-11）/, 'README 缺少 2.0.0 发布小节');
-  assert.match(readme, /### 1\.34\.1（2026-11-09）/, 'README 缺少 1.34.1 历史小节');
-  assert.match(readme, /### 1\.34\.0（2026-11-09）/, 'README 缺少 1.34.0 历史小节');
-  assert.match(readme, /### 1\.33\.1（2026-11-09）/, 'README 缺少 1.33.1 小节');
-  assert.match(readme, /### 1\.33\.0（2026-11-08）/, 'README 缺少 1.33.0 历史小节');
-  assert.match(readme, /### 1\.32\.2（2026-11-08）/, 'README 缺少 1.32.2 历史小节');
-  assert.match(readme, /### 1\.32\.1（2026-11-08）/, 'README 缺少 1.32.1 历史小节');
-  assert.match(readme, /### 1\.32\.0（2026-11-08）/, 'README 缺少 1.32.0 历史小节');
-  assert.match(readme, /### 1\.30\.1（2026-11-07）/, 'README 缺少 1.30.1 历史小节');
+  // 2026-11-13 文档规范化：版本历史迁至 CHANGELOG.md，README 只保留“当前版本”。
+  const changelog = read('CHANGELOG.md');
+  assert.match(changelog, /### 2\.4\.0（2026-11-13）/, 'CHANGELOG 缺少 2.4.0 发布小节');
+  assert.match(changelog, /### 2\.3\.2（2026-11-12）/, 'CHANGELOG 缺少 2.3.2 发布小节');
+  assert.match(changelog, /### 2\.3\.1（2026-11-12）/, 'CHANGELOG 缺少 2.3.1 发布小节');
+  assert.match(changelog, /### 2\.3\.0（2026-11-12）/, 'CHANGELOG 缺少 2.3.0 发布小节');
+  assert.match(changelog, /### 2\.2\.1（2026-11-12）/, 'CHANGELOG 缺少 2.2.1 发布小节');
+  assert.match(changelog, /### 2\.2\.0（2026-11-12）/, 'CHANGELOG 缺少 2.2.0 发布小节');
+  assert.match(changelog, /### 2\.1\.0（2026-11-11）/, 'CHANGELOG 缺少 2.1.0 发布小节');
+  assert.match(changelog, /### 2\.0\.0（2026-11-11）/, 'CHANGELOG 缺少 2.0.0 发布小节');
+  assert.match(changelog, /### 1\.34\.1（2026-11-09）/, 'CHANGELOG 缺少 1.34.1 历史小节');
+  assert.match(changelog, /### 1\.34\.0（2026-11-09）/, 'CHANGELOG 缺少 1.34.0 历史小节');
+  assert.match(changelog, /### 1\.33\.1（2026-11-09）/, 'CHANGELOG 缺少 1.33.1 小节');
+  assert.match(changelog, /### 1\.33\.0（2026-11-08）/, 'CHANGELOG 缺少 1.33.0 历史小节');
+  assert.match(changelog, /### 1\.32\.2（2026-11-08）/, 'CHANGELOG 缺少 1.32.2 历史小节');
+  assert.match(changelog, /### 1\.32\.1（2026-11-08）/, 'CHANGELOG 缺少 1.32.1 历史小节');
+  assert.match(changelog, /### 1\.32\.0（2026-11-08）/, 'CHANGELOG 缺少 1.32.0 历史小节');
+  assert.match(changelog, /### 1\.30\.1（2026-11-07）/, 'CHANGELOG 缺少 1.30.1 历史小节');
 
   // mcp-server 的兜底版本与文档必须同步，避免 MCP initialize 返回旧版本。
   const mcpServer = read('src', 'mcp-server.js');
   assert.match(mcpServer, /packageInfo\.version \|\| '2\.4\.0'/, 'mcp-server 兜底版本不正确');
   const doc = read('docs', 'ai-model-types.md');
-  assert.match(doc, /# AI 模型类型与全类型网关（2\.0\.0）/, '缺少 2.0.0 类型文档');
+  assert.match(doc, /# AI 模型类型与全类型网关/, '缺少 AI 模型类型文档');
 });
 
 test('本地启动后 /health 与 Vite 前端入口可加载', async () => {

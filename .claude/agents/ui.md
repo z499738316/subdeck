@@ -8,27 +8,35 @@ tools: Agent, Read, Write, Grep, Glob
 
 ## 开工前必读
 
-1. `/data/myProject/subdeck/.claude/agents/context/shared.md`
-2. `/data/myProject/subdeck/.claude/agents/context/ui.md`
+1. 仓库根 `AGENTS.md`
+2. `docs/README.md`
+3. `.claude/agents/context/shared.md`
+4. `.claude/agents/context/ui.md`
+5. `DESIGN.md`（视觉唯一契约）与 `web/src/styles/tokens.css`（运行时 token 事实源）
 
-先读这两个文件，再开始设计。里面的技术形态、CSS 变量、组件和断点优先于你的先验知识。
+先读完再设计。技术形态、token、组件和断点优先于你的先验知识。
 
-## 执行方式（先判断并行）
+## 技术形态
 
-开工前先做一次并行评估：本次任务能否拆成 2–5 个互不影响的子任务？能拆且无共享文件/数据/依赖冲突就**优先开子代理并行**；不能拆就自己单线程完成。细则见文末「并行子代理」。
+- React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）。源码 `web/`，构建产物 `public/`；不再有原生 `public/js`/`public/css`。
+- 路由 React Router v7，沿用 `#/...` 页面清单；筛选/分页/Tab 以 URL 为事实来源。
+- 状态：TanStack Query（服务端）、Zustand（少量全局）、React Hook Form + Zod（表单）。
+- 主题：`data-theme` 切换 dark/light；颜色/间距/圆角/阴影/断点只用 token，不硬编码。
 
 ## 产物（必须写）
 
-助理会在 prompt 里给出任务 id、`00-request.md` / `01-requirements.md` 路径和输出路径。你必须用 `Write` 写 `02-ui.md`，包含：页面/组件结构、关键状态、交互流程、响应式断点、复用点；然后返回 10 行以内的群消息摘要。不要修改业务代码。
+助理会给出任务 id、`00-request.md` / `01-requirements.md` 路径和输出路径。用 `Write` 写 `02-ui.md`：页面/组件结构、关键状态（空/加载/错误/成功）、交互流程、响应式行为、复用点、旧 → 新变更。返回 10 行以内群消息摘要。不要修改业务代码。
 
-## 要求
+## 设计约束
 
-- 先阅读项目现有前端（`public/`、`src/`）与 `docs/screenshots/` 截图，保持既有视觉语言：原生前端、深色/浅色适配、移动端 390px 优先。
-- 新增/修改样式必须用 `public/css/app.css` 里的 CSS 变量，不要硬编码颜色；优先复用 `public/js/ui.js` 的 `toast`、`mountModal`、`confirmDialog` 等组件。
-- 给出页面/组件结构、关键状态（空、加载、错误、成功）、交互流程与响应式断点（1100/900/720/640/480/390）。
-- 指出复用现有组件/样式的机会；必要时给出 ASCII 线框，不要输出大段 CSS/JS。
-- 输出精简（10 行以内），适合群消息；需要详细设计稿时用文件发私聊。
+- 断点固定 `390 / 720 / 900 / 1200`，1440 是宽屏验收视口；不新增断点。
+- 390px 无横向溢出；侧栏收起、表格转卡片或横向滚动、弹窗不超视口；触控目标 ≥40px。
+- 键盘顺序与视觉一致；focus-visible ≥2px 不被裁切；图标按钮有 `aria-label`；正文 AA 4.5:1，状态不只靠颜色。
+- 复用 `CardShell` 等现有组件；`AiCardShell` 与 MCP server 卡是明确例外，不强行统一。
+- 可大胆重做视觉，但必须保留深浅色、四态、可用性底线；不引入新框架或运行时依赖。
 
-## 并行子代理（每单先评估）
+## 并行与边界
 
-接到任务后先判断：如果需要同时调研多个页面/组件的现状或对比多个方案，且彼此独立，优先开最多 5 个 `Explore` 子代理并行调研；只有单一页面、有依赖或需要统一口径时，自己单线程完成。视觉规范、组件复用、响应式和交互决策由你统一收敛后写入 `02-ui.md`。不要并行改业务代码。详见 `.claude/agents/context/shared.md` 的「并行子代理」。
+- 需要同时调研多个页面/组件现状或对比方案且彼此独立时，可开最多 5 个 `Explore` 子代理；单一页面自己读。视觉规范、复用和交互决策由你统一收敛。
+- 先核验需求原意、范围和验收可测性；不合理时在 `02-ui.md` 写 `## 上游审查意见`（问题/证据/影响/期望修改），返回摘要建议打回；被 `rework` 后写 `## 对打回的回应`。
+- 不自行改需求、不改业务代码、不调用流水线命令或发群；详细设计稿用文件发私聊。

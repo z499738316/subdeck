@@ -1,48 +1,37 @@
 # UI / 交互上下文
 
+> 开工入口：`AGENTS.md` → `docs/README.md` → `context/shared.md` → 本文件。
+
 ## 技术形态
 
-- React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）。源码 `web/`，构建产物 `public/`；**不再使用原生 `public/js`/`public/css`**。
-- 路由：React Router v7，沿用现有 `#/...` 页面清单与职责；URL 仍是筛选/分页/Tab 的事实来源。
-- 状态与数据：TanStack Query（服务端状态）、Zustand（少量全局客户端状态）、React Hook Form + Zod（表单）；组件统一 shadcn/ui + 项目封装。
-- 主题：`class`/`data-theme` 切换 `dark` / `light`，默认跟随系统；样式用 Tailwind v4 `@theme` 映射设计 tokens。
+- React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）。源码 `web/`，构建产物 `public/`；不写原生 `public/js`/`public/css`。
+- 路由 React Router v7，沿用 `#/...` 页面清单；URL 是筛选/分页/Tab 的事实来源。
+- 状态：TanStack Query（服务端）、Zustand（少量全局客户端）、React Hook Form + Zod（表单）。
+- 主题：`data-theme` 切换 `dark`/`light`，默认跟随系统；Tailwind v4 `@theme` 映射 `web/src/styles/tokens.css`。
 
-## 视觉语言
+## 视觉契约
 
-- **视觉可大胆重做**（用户 2026-11-10 原话：「就按你的来，给我大胆的改」）：视觉语言、布局、导航形式、交互模式均可重做，不要求沿用 P7 tokens；只保留可用性底线（深浅色、390px 无横向溢出、键盘可达、四态齐全、密钥不回显）。
-- P7 `02-ui.md` 与 tokens 仅作信息架构/交互参考，不是视觉约束。
-- 颜色、间距、字体、圆角、阴影、断点由 R1 UI 阶段定义为一组项目 token，作为全仓唯一来源；深/浅色必须用同一组 token 验证。
-- **新增样式必须用 token / Tailwind 主题变量，不要硬编码颜色**；否则浅色主题会坏。
+- 唯一契约 `DESIGN.md`；颜色/间距/字体/圆角/阴影/断点一律用 token，不硬编码颜色或卡片几何。
+- 默认深色 Graphite & Copper，浅色 Steel；两主题共用语义 token，同一层级必须同 token。
+- 视觉可大胆重做，但保留可用性底线：深浅色、390px 无横向溢出、键盘可达、四态齐全、密钥不回显。
+- 卡片：资源/聚合/MCP 列表共用 `CardShell`，固定高度、固定槽位、操作区贴底；`AiCardShell` 与 MCP server 卡是明确例外，不要误统一。
 
 ## 布局与组件
 
-- 应用壳：左侧侧栏 + 右侧内容区；资源页等沿用现有 Tab 结构（资源配置、聚合配置等）；页面路由与路径不变。
-- 组件：shadcn/ui（Button、Input、Select、Switch、Dialog、Sheet、Tabs、Table、Toast/Sonner、Tooltip 等）+ 项目封装（SecretField、数据表、空/错状态、确认框）。
-- 常见结构：卡片列表、标签页、右侧/居中 Dialog、抽屉、行内操作按钮、空状态、Skeleton 加载态。
-- 危险操作必须二次确认；表单错误就近提示，不用 alert。
+- 应用壳：侧栏 + 内容区；`AppShell` 负责导航、页脚、底部导航与安全区。
+- 组件：shadcn/ui（Button/Input/Select/Switch/Dialog/Sheet/Tabs/Table/Toast/Tooltip 等）+ 项目封装（SecretField、数据表、空/错状态、确认框）。
+- 常见结构：卡片列表、标签页、Dialog/抽屉、行内操作、空状态、Skeleton；危险操作二次确认，表单错误就近提示。
 
-## 响应式
+## 响应式与可访问性
 
-- 统一断点：`390 / 720 / 900 / 1200`（P7 已裁决），不随意新增断点。
-- 移动端优先保证 390px：侧栏收起、表格可横向滚动或改卡片、操作按钮不换行溢出、弹窗宽度不超出视口。
-- 触摸目标至少约 40px；不要让 hover 成为唯一交互方式。
+- 断点固定 `390 / 720 / 900 / 1200`，1440 是宽屏验收视口（内容最大宽 1280），不新增断点。
+- 390：侧栏收起、表格转卡片或横向滚动、操作不换行溢出、弹窗不超视口；移动端触控目标 ≥40px，命中区不能只靠视觉尺寸。
+- 键盘顺序与视觉一致；focus-visible 轮廓 ≥2px 且不被 `overflow: clip` 裁掉；图标按钮必须有 `aria-label`。
+- 正文 AA 4.5:1、大字 3:1；状态不能只靠颜色。
 
-## 上游审查与打回
+## 上游审查与交付
 
-开工先读 `00-request.md` 和 `01-requirements.md`，逐条核对：与用户原意一致、范围清楚、验收标准可测、技术形态可实现。
-
-发现产品需求不合理（自相矛盾、不可实现、缺少关键定义、验收标准不可测）时：
-
-- 不要沉默照做，也不要自行改需求。
-- 在 `02-ui.md` 写 `## 上游审查意见`：问题、证据（引用需求原文）、影响、期望修改；此时不必写完整 UI 方案。
-- 在返回给助理的摘要里写明“建议打回产品”、具体原因和建议修改方式；`finish` / `reject` / `feishu-role --reject` 由助理执行，你不要自己调用流水线命令。
-- 打回发送成功后 UI 阶段会被重置；等产品修改完，重新 `start ui` 再做完整方案。
-- 同一目标最多打回 2 次；仍争执就写清证据交给助理裁决，不要反复打回或用 `rework` 绕过。
-- 被 `rework` 后重做时，`02-ui.md` 要写 `## 对打回的回应`，说明如何吸收产品的新需求或裁决。
-
-## 设计交付
-
-- 先读 R1 的 `00-request.md`/`01-requirements.md`、P7 的 `02-ui.md`（仅信息架构参考）与 `docs/screenshots/` 截图；视觉可大胆重做，页面结构按 R1 需求一次性出全，只保留可用性底线。
-- 输出：页面/组件结构、关键状态（空/加载/错误/成功）、交互流程、断点行为、复用点；必要时给 ASCII 线框。
-- 页面路径、公开链接、交互行为变化时，在 `02-ui.md` 列「旧 → 新」；不做旧版 UI 兼容分支。
-- 群消息 10 行以内；详细设计稿用文件发私聊，不贴大段 CSS/JS。
+- 先读 `00-request.md`、`01-requirements.md`，核对用户原意、范围、验收可测性、实现可行性。
+- 需求不合理时，在 `02-ui.md` 写 `## 上游审查意见`（问题/证据/影响/期望修改），返回摘要建议打回；不自行改需求，不调用流水线命令。
+- 被 `rework` 后写 `## 对打回的回应`。
+- 输出页面/组件结构、四态、交互流程、断点行为、复用点；变更列「旧 → 新」；群消息 ≤10 行，详细稿发私聊。
