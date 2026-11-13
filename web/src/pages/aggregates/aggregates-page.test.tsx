@@ -393,7 +393,9 @@ describe('聚合列表页统计口径', () => {
     expect(statValue('已发布')).toBe('2');
     expect(statValue('受保护')).toBe('2');
     expect(statValue('有缓存')).toBe('1');
-    expect(document.querySelector('.sd-scene-pill')?.textContent).toContain('4 条');
+    expect(screen.getByTestId('page-aggregates').querySelectorAll('.sd-scene-pill')).toHaveLength(
+      0,
+    );
   });
 
   it('drops MCP protected count when no MCP token is active', async () => {

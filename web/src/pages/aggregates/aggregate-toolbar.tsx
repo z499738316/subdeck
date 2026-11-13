@@ -145,8 +145,6 @@ export function AggregateToolbar({
   onRefresh,
   onCreate,
 }: AggregateToolbarProps) {
-  // 胶囊只在两个数据源都就绪时显示，避免加载中/失败时出现假 0。
-  const pillReady = normalState === 'ready' && mcpState === 'ready';
   return (
     <div className="flex flex-col">
       <SceneHeader
@@ -155,17 +153,6 @@ export function AggregateToolbar({
         eyebrow="聚合配置"
         title="聚合配置"
         description="把资源组合成固定公开链接；密钥、缓存、发布状态与 MCP 聚合集中管理。"
-        pill={
-          pillReady ? (
-            <>
-              <span className="num">{stats.total} 条</span>
-              <span aria-hidden>·</span>
-              <span className="num">{stats.enabled} 已发布</span>
-              <span aria-hidden>·</span>
-              <span className="num">{stats.protected} 受保护</span>
-            </>
-          ) : undefined
-        }
         actions={
           <>
             <Button variant="secondary" loading={refreshing} onClick={onRefresh}>

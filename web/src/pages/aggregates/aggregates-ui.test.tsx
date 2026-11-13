@@ -279,7 +279,7 @@ describe('AggregateToolbar 筛选芯片交互', () => {
 });
 
 describe('AggregateToolbar 统计口径', () => {
-  it('renders four stats, the fixed explanation and the pill when both sources are ready', () => {
+  it('renders four stats and the fixed explanation without a header pill', () => {
     const container = mount(<AggregateToolbar {...toolbarProps()} />);
     expect(statValue(container, '聚合总数')).toBe('6');
     expect(statValue(container, '已发布')).toBe('3');
@@ -289,14 +289,10 @@ describe('AggregateToolbar 统计口径', () => {
       '受保护：普通聚合按已保存密钥、MCP 按有效 Token；有缓存只统计普通聚合。',
     );
     expect(container.querySelector('[role="status"]')).toBeNull();
-    const pill = container.querySelector('.sd-scene-pill');
-    expect(pill).not.toBeNull();
-    expect(pill!.textContent).toContain('6 条');
-    expect(pill!.textContent).toContain('3 已发布');
-    expect(pill!.textContent).toContain('2 受保护');
+    expect(container.querySelector('.sd-scene-pill')).toBeNull();
   });
 
-  it('explains partial stats and hides the pill while MCP is loading', () => {
+  it('explains partial stats while MCP is loading', () => {
     const container = mount(
       <AggregateToolbar
         {...toolbarProps({
