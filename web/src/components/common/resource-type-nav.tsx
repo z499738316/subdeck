@@ -17,7 +17,7 @@ function centerActiveChip(container: HTMLDivElement | null): void {
   container.scrollLeft = Math.min(Math.max(target, 0), max);
 }
 
-/** 资源类型主导航：资源页与 MCP 页共用；默认 push，保证浏览器返回可用。 */
+/** 资源类型主导航：资源页与 MCP 类型子视图共用；默认 push，保证浏览器返回可用。 */
 export function ResourceTypeNav({
   active,
   counts,

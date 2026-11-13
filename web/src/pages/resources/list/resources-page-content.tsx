@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Resource } from '@/lib/api-types';
+import { McpResourcesView } from '@/pages/mcp/servers/mcp-resources-view';
 import type { AvailabilityRange } from './constants';
 import { ResourcesPageDialogs } from './resources-page-dialogs';
 import { ResourcesPageHeader } from './resources-page-header';
@@ -46,6 +47,31 @@ function ResourcesPageListSection({
   );
 }
 
+function buildHandlers(
+  actions: ReturnType<typeof useResourceActions>,
+  onAvailability: (resource: Resource) => void,
+  onAccess: (resource: Resource) => void,
+): ResourceCardHandlers {
+  return {
+    onToggle: (resource) => void actions.enable(resource),
+    onDuplicate: (resource) => void actions.duplicate(resource),
+    onSync: (resource) => actions.request('sync', resource),
+    onDelete: (resource) => actions.request('delete', resource),
+    onAvailability,
+    onAccess,
+    togglingId: actions.togglingId,
+  };
+}
+
+function clearResourceFilters(
+  params: ReturnType<typeof useResourcePageParams>,
+  navigate: ReturnType<typeof useNavigate>,
+): void {
+  params.setQuery('');
+  params.setAiType('all');
+  navigate('/');
+}
+
 export function ResourcesPageContent() {
   const navigate = useNavigate();
   const params = useResourcePageParams();
@@ -56,72 +82,69 @@ export function ResourcesPageContent() {
   const [availability, setAvailability] = useState<Resource | null>(null);
   const [access, setAccess] = useState<Resource | null>(null);
   const [range, setRange] = useState<AvailabilityRange>('24h');
-  const handlers: ResourceCardHandlers = {
-    onToggle: (resource) => void actions.enable(resource),
-    onDuplicate: (resource) => void actions.duplicate(resource),
-    onSync: (resource) => actions.request('sync', resource),
-    onDelete: (resource) => actions.request('delete', resource),
-    onAvailability: (resource) => {
+  const handlers = buildHandlers(
+    actions,
+    (resource) => {
       setRange('24h');
       setAvailability(resource);
     },
-    onAccess: setAccess,
-    togglingId: actions.togglingId,
-  };
+    setAccess,
+  );
   const openCreate = (kind: Resource['kind'] = 'rules') => {
     setNewKind(kind);
     setNewOpen(true);
   };
-  const clearFilters = () => {
-    params.setQuery('');
-    params.setAiType('all');
-    navigate('/');
-  };
   return (
     <div className="flex flex-col" data-testid="page-resources">
-      <div className="flex flex-col">
-        <ResourcesPageHeader
-          counts={data.counts}
-          resultCount={data.filtered.length}
-          onCreate={() => openCreate()}
-        />
-        <ResourcesPageToolbar
-          filter={params.filter}
-          query={params.query}
-          onQueryChange={params.setQuery}
-          aiType={params.aiType}
-          onAiTypeChange={params.setAiType}
-          counts={data.counts}
-          aiCounts={data.aiCounts}
-          view={params.view}
-          onViewChange={params.setView}
-          resultCount={data.filtered.length}
-          loading={data.resources.isPending}
-        />
-      </div>
-      <ResourcesPageListSection
-        params={params}
-        data={data}
-        handlers={handlers}
-        onCreate={openCreate}
-        onClear={clearFilters}
-      />
-      <ResourcesPageDialogs
-        newOpen={newOpen}
-        onNewOpenChange={setNewOpen}
-        newKind={newKind}
-        availability={availability}
-        onAvailabilityChange={(open) => !open && setAvailability(null)}
-        range={range}
-        onRangeChange={setRange}
-        access={access}
-        onAccessChange={(open) => !open && setAccess(null)}
-        pending={actions.pending}
-        actionBusy={actions.busy}
-        actionError={actions.error}
-        onActionOpenChange={actions.close}
-        onActionConfirm={() => void actions.confirm()}
-      />
+      {params.filter === 'mcp' ? (
+        <McpResourcesView params={params} data={data} />
+      ) : (
+        <>
+          <div className="flex flex-col">
+            <ResourcesPageHeader
+              counts={data.counts}
+              resultCount={data.filtered.length}
+              onCreate={() => openCreate()}
+            />
+            <ResourcesPageToolbar
+              filter={params.filter}
+              query={params.query}
+              onQueryChange={params.setQuery}
+              aiType={params.aiType}
+              onAiTypeChange={params.setAiType}
+              counts={data.counts}
+              aiCounts={data.aiCounts}
+              view={params.view}
+              onViewChange={params.setView}
+              resultCount={data.filtered.length}
+              loading={data.resources.isPending}
+            />
+          </div>
+          <ResourcesPageListSection
+            params={params}
+            data={data}
+            handlers={handlers}
+            onCreate={openCreate}
+            onClear={() => clearResourceFilters(params, navigate)}
+          />
+          <ResourcesPageDialogs
+            newOpen={newOpen}
+            onNewOpenChange={setNewOpen}
+            newKind={newKind}
+            availability={availability}
+            onAvailabilityChange={(open) => !open && setAvailability(null)}
+            range={range}
+            onRangeChange={setRange}
+            access={access}
+            onAccessChange={(open) => !open && setAccess(null)}
+            pending={actions.pending}
+            actionBusy={actions.busy}
+            actionError={actions.error}
+            onActionOpenChange={actions.close}
+            onActionConfirm={() => void actions.confirm()}
+          />
+        </>
+      )}
     </div>
   );
 }

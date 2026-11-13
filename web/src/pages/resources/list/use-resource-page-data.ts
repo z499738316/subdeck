@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Resource } from '@/lib/api-types';
+import { mcpServerParts } from '@/pages/mcp/servers/server-model';
 import { aiCountDisplays, buildFilterCounts } from './resource-counts';
 import { applyFilters, aiTypeCounts } from './resource-filters';
 import { normalizeSubscriptionChecks } from './subscription-check-model';
@@ -13,7 +14,9 @@ export function useResourcePageData(params: ResourcePageParams) {
   const subscriptionTotal = subscriptions.data
     ? normalizeSubscriptionChecks(subscriptions.data).summary.total
     : null;
-  const mcpTotal = mcp.data ? mcp.data.items.length : null;
+  // MCP 计数与列表同源：内置 + 外部；加载中/失败时该段显示 `—`，不阻塞其它计数。
+  const mcpParts = mcpServerParts(mcp.data);
+  const mcpTotal = mcp.data && !mcp.isError ? mcpParts.total : null;
   const filtered = useMemo(
     () =>
       applyFilters(items, {
@@ -42,6 +45,7 @@ export function useResourcePageData(params: ResourcePageParams) {
     settings,
     subscriptions,
     mcp,
+    mcpParts,
     items,
     filtered,
     counts,

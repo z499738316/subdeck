@@ -1,0 +1,350 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { McpServer } from '@/lib/api-types';
+import ResourcesPage from '@/pages/resources/resources-page';
+import { renderWithProviders } from '@/test/utils';
+
+const apiMocks = vi.hoisted(() => ({
+  resources: vi.fn(),
+  settings: vi.fn(),
+  subscriptionChecks: vi.fn(),
+  validateResources: vi.fn(),
+  mcpServers: vi.fn(),
+  updateMcpServer: vi.fn(),
+  deleteMcpServer: vi.fn(),
+  checkMcpServer: vi.fn(),
+  createMcpServer: vi.fn(),
+  exportMcpConfig: vi.fn(),
+  mcpServerTokens: vi.fn(),
+  createMcpServerToken: vi.fn(),
+  mcpServerTools: vi.fn(),
+  saveMcpServerTools: vi.fn(),
+  resetMcpTools: vi.fn(),
+  rotateMcpToken: vi.fn(),
+  revokeMcpToken: vi.fn(),
+  mcpTokenTools: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+function server(
+  partial: Partial<McpServer> & { id: number; name: string; slug: string },
+): McpServer {
+  return {
+    builtin: false,
+    locked: false,
+    transport: 'http',
+    directPath: `/mcp/s/${partial.slug}`,
+    url: `https://deck.example.com/mcp/s/${partial.slug}`,
+    directEnabled: true,
+    enabled: true,
+    allowPrivate: false,
+    toolCount: 4,
+    tokenCount: 2,
+    activeTokenCount: 1,
+    expiredTokenCount: 1,
+    revokedTokenCount: 0,
+    health: { status: 'on', lastCheckAt: '2026-11-10T10:00:00.000Z', lastError: '' },
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+    ...partial,
+  };
+}
+
+const builtin = server({
+  id: 0,
+  name: 'subdeck',
+  slug: 'subdeck',
+  builtin: true,
+  locked: true,
+  directPath: '/mcp/s/subdeck',
+  aliasPath: '/mcp',
+  aliasUrl: 'https://deck.example.com/mcp',
+  availableToolCount: 20,
+  exposedToolCount: 12,
+  totalToolCount: 26,
+  notice: '内置 MCP 固定置顶，只能启停。',
+});
+const github = server({ id: 2, name: 'GitHub MCP', slug: 'github-mcp', transport: 'stdio' });
+const weather = server({ id: 3, name: '天气 MCP', slug: 'weather' });
+
+/** 1 条非 MCP 资源：证明资源类型计数确实来自 api.resources，而非硬编码。 */
+const ruleResource = {
+  id: 11,
+  slug: 'r-11',
+  name: '示例规则',
+  kind: 'rules' as const,
+  ruleType: '' as const,
+  behavior: 'classical',
+  format: 'text',
+  interval: 86400,
+  description: '',
+  sourceUrl: '',
+  sourceAutoUpdate: false,
+  sourceInterval: 21600,
+  sourceSyncedAt: '',
+  sourceCheckedAt: '',
+  sourceError: '',
+  ai: null,
+  tvbox: null,
+  enabled: true,
+  revision: 1,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  publicPath: '/raw/r-11.txt',
+  stats: {},
+};
+
+const listPayload = {
+  items: [builtin, github, weather],
+  baseUrl: 'https://deck.example.com',
+  urlSource: 'setting',
+  publicUrlAvailable: true,
+  warning: null,
+  configuredInvalid: false,
+  builtin,
+};
+
+function buttonText(testId: string): string {
+  return screen.getByTestId(testId).closest('button')?.textContent ?? '';
+}
+
+function resetDefaults(): void {
+  vi.clearAllMocks();
+  apiMocks.resources.mockResolvedValue({ items: [ruleResource] });
+  apiMocks.settings.mockResolvedValue({ baseUrl: 'https://deck.example.com' });
+  apiMocks.subscriptionChecks.mockResolvedValue({ items: [], summary: { total: 1 } });
+  apiMocks.validateResources.mockResolvedValue({ items: [] });
+  apiMocks.mcpServers.mockResolvedValue(listPayload);
+}
+
+describe('MCP 资源子视图·壳层', () => {
+  beforeEach(resetDefaults);
+
+  it('renders the resources shell with one h1, no back link and nine counted chips', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+
+    expect(screen.getByTestId('page-resources')).toBeInTheDocument();
+    expect(screen.getByTestId('page-mcp')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('资源配置');
+    expect(screen.queryByRole('heading', { name: 'MCP 服务' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '返回资源' })).toBeNull();
+    expect(screen.getByText(/集中管理规则.*MCP 服务/)).toBeInTheDocument();
+    expect(screen.getByText('3 个 MCP · 2 个外部')).toBeInTheDocument();
+    expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('filter-all').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
+    // 「全部」= 资源(1) + 代理订阅(1)，不含 MCP；MCP = 内置 + 外部(2)。
+    const expected: Record<string, string> = {
+      'filter-all': '全部2',
+      'filter-rules': '规则1',
+      'filter-tvbox_json': 'TVBox0',
+      'filter-legado_book_source': '书源0',
+      'filter-opml': '订阅清单0',
+      'filter-ai_model': 'AI 模型0',
+      'filter-subscriptions': '代理订阅1',
+      'filter-raw': '通用0',
+      'filter-mcp': 'MCP3',
+    };
+    for (const [testId, text] of Object.entries(expected)) {
+      expect(buttonText(testId), testId).toBe(text);
+    }
+  });
+});
+
+describe('MCP 资源子视图·页头与工具栏', () => {
+  beforeEach(resetDefaults);
+
+  it('keeps only 新建 MCP as the create action and hides AI generation', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+
+    expect(screen.queryByRole('link', { name: 'AI 生成' })).toBeNull();
+    expect(screen.queryByTestId('action-new-resource')).toBeNull();
+    const create = screen.getByRole('button', { name: '新建 MCP' });
+    expect(create).toHaveClass('h-[28px]');
+
+    await user.click(create);
+    expect(await screen.findByTestId('dialog-mcp-editor')).toBeInTheDocument();
+    expect(screen.getByText('新建 MCP 服务器')).toBeInTheDocument();
+  });
+
+  it('uses the resource toolbar slots with MCP search copy and no view toggle', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+
+    const search = screen.getByRole('searchbox', { name: '搜索 MCP' });
+    expect(search).toHaveAttribute('placeholder', '搜索 MCP 名称或标识');
+    const summary = screen.getByText('共 3 个 MCP（含内置）');
+    expect(summary).toHaveAttribute('aria-live', 'polite');
+    expect(screen.queryByTestId('view-grid')).toBeNull();
+    expect(screen.queryByTestId('view-table')).toBeNull();
+    expect(screen.queryByTestId('validation-banner')).toBeNull();
+    expect(apiMocks.validateResources).not.toHaveBeenCalled();
+  });
+
+  it('renders MCP cards with ?view=table instead of an empty table', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp?view=table' });
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-server-card-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('view-table')).toBeNull();
+  });
+
+  it('filters external cards from ?q= while keeping the builtin card', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp?q=weather' });
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-server-card-3')).toBeInTheDocument();
+    expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
+    expect(screen.getByRole('searchbox', { name: '搜索 MCP' })).toHaveValue('weather');
+    expect(screen.getByText('共 3 个 MCP（含内置） · 筛选出 1 个')).toBeInTheDocument();
+  });
+});
+
+describe('MCP 资源子视图·计数与状态', () => {
+  beforeEach(resetDefaults);
+
+  it('shows loading text, a dash count and no pill while MCP is pending', async () => {
+    apiMocks.mcpServers.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+
+    expect(await screen.findByText('加载中…')).toBeInTheDocument();
+    await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP—'));
+    expect(screen.queryByText(/个 MCP · \d+ 个外部/)).toBeNull();
+    expect(buttonText('filter-rules')).toBe('规则1');
+  });
+
+  it('isolates MCP failures to the MCP chip and recovers on retry', async () => {
+    apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+
+    expect(await screen.findByText('重试')).toBeInTheDocument();
+    await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP—'));
+    expect(buttonText('filter-rules')).toBe('规则1');
+    expect(buttonText('filter-all')).toBe('全部2');
+    expect(screen.queryByText(/个 MCP · \d+ 个外部/)).toBeNull();
+
+    apiMocks.mcpServers.mockResolvedValue(listPayload);
+    await userEvent.setup().click(screen.getByText('重试'));
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP3'));
+  });
+
+  it('keeps MCP counts when the resources query fails', async () => {
+    apiMocks.resources.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+
+    await screen.findByTestId('mcp-builtin-card');
+    await waitFor(() => expect(buttonText('filter-rules')).toBe('规则—'));
+    expect(buttonText('filter-all')).toBe('全部—');
+    expect(buttonText('filter-mcp')).toBe('MCP3');
+  });
+
+  it('keeps MCP counts when the subscription checks query fails', async () => {
+    apiMocks.subscriptionChecks.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+
+    await screen.findByTestId('mcp-builtin-card');
+    await waitFor(() => expect(buttonText('filter-subscriptions')).toBe('代理订阅—'));
+    expect(buttonText('filter-all')).toBe('全部—');
+    expect(buttonText('filter-mcp')).toBe('MCP3');
+  });
+});
+
+describe('MCP 资源子视图·搜索空态与导航', () => {
+  beforeEach(resetDefaults);
+
+  it('shows the search-empty state with clear action and keeps the builtin card', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+
+    await user.type(screen.getByRole('searchbox', { name: '搜索 MCP' }), 'zzz');
+    expect(await screen.findByText('没有匹配的 MCP')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(screen.getByText('共 3 个 MCP（含内置） · 筛选出 0 个')).toBeInTheDocument();
+
+    await user.click(screen.getByText('清除搜索').closest('button') as HTMLElement);
+    expect(await screen.findByTestId('mcp-server-card-2')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: '搜索 MCP' })).toHaveValue('');
+  });
+
+  it('enters the same integrated view from another resource type', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ResourcesPage />, { route: '/rules' });
+    await waitFor(() =>
+      expect(screen.getByTestId('filter-rules').closest('button')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    );
+
+    await user.click(screen.getByTestId('filter-mcp').closest('button') as HTMLElement);
+    expect(await screen.findByTestId('page-mcp')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('资源配置');
+    expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+});
+
+describe('MCP 资源子视图·列表与操作', () => {
+  beforeEach(resetDefaults);
+
+  it('renders the builtin card and external server cards', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(await screen.findByTestId('mcp-server-card-2')).toBeInTheDocument();
+    expect(screen.getByText('GitHub MCP')).toBeInTheDocument();
+    expect(screen.getByText('共 3 个 MCP（含内置）')).toBeInTheDocument();
+    expect(screen.getByText(/可用 20 \/ 暴露 12/)).toBeInTheDocument();
+    // 计数与列表同源：同一 queryKey 只请求一次。
+    expect(apiMocks.mcpServers).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters external cards by search while keeping the builtin card', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-server-card-2');
+    await user.type(screen.getByRole('searchbox'), 'weather');
+    await waitFor(() => expect(screen.queryByTestId('mcp-server-card-2')).not.toBeInTheDocument());
+    expect(screen.getByTestId('mcp-server-card-3')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(await screen.findByText(/筛选出 1 个/)).toBeInTheDocument();
+  });
+
+  it('keeps a single primary create action when the external list is empty', async () => {
+    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, items: [builtin], builtin });
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    expect(await screen.findByText('还没有外部 MCP')).toBeInTheDocument();
+    const headerCreate = screen.getAllByRole('button', { name: '新建 MCP' });
+    expect(headerCreate).toHaveLength(1);
+    expect(headerCreate[0]).toHaveAttribute('data-testid', 'action-new-mcp');
+    expect(screen.getByRole('button', { name: '新建外部 MCP' })).not.toHaveAttribute(
+      'data-testid',
+      'action-new-mcp',
+    );
+  });
+
+  it('shows the retry error state when the list request fails', async () => {
+    apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    expect(await screen.findByText('重试')).toBeInTheDocument();
+    apiMocks.mcpServers.mockResolvedValue(listPayload);
+    await userEvent.setup().click(screen.getByText('重试'));
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+  });
+});

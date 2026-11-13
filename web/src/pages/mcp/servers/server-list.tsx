@@ -3,41 +3,11 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import { SearchInput } from '@/components/common/search-input';
-import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { useIsExpanded } from '@/hooks/use-ui';
 import type { McpServer, McpServerListResponse } from '@/lib/api-types';
 import { warningText } from '@/lib/warning-text';
 import { BuiltinServerCard, McpServerCard, type ServerCallbacks } from './server-cards';
-
-interface ServerListToolbarProps {
-  query: string;
-  onQueryChange: (value: string) => void;
-  pending: boolean;
-  total: number;
-  filtered: number;
-}
-
-export function ServerListToolbar(props: ServerListToolbarProps) {
-  return (
-    <Toolbar className="mt-2">
-      <SearchInput
-        value={props.query}
-        onChange={props.onQueryChange}
-        placeholder="搜索 MCP 名称或 slug"
-        label="搜索 MCP"
-        debounceMs={200}
-        className="max-w-[360px]"
-      />
-      <ToolbarSpacer />
-      <span className="text-meta text-muted">
-        {props.pending ? '—' : `共 ${props.total} 个 MCP（含内置）`}
-        {props.query.trim() && !props.pending ? ` · 筛选出 ${props.filtered} 个` : ''}
-      </span>
-    </Toolbar>
-  );
-}
 
 /* 5/4/3 斜向节奏（02-ui §2.3）：i % 6 = 0→5、1→4、2→3、3→3、4→5、5→4。 */
 const EXTERNAL_SPANS = [
@@ -71,7 +41,7 @@ function ServerListEmpty({
       title={searching ? '没有匹配的 MCP' : '还没有外部 MCP'}
       description={
         searching
-          ? '换一个名称或 slug 试试，内置 subdeck 卡片不受搜索影响。'
+          ? '换一个名称或标识试试，内置 subdeck 卡片不受搜索影响。'
           : '新建 stdio 或 HTTP MCP 后即可检查工具、创建 Token 与导出配置。'
       }
       primary={
@@ -166,7 +136,6 @@ interface ServerListSectionProps {
   error: unknown;
   builtin: McpServer | undefined;
   visible: McpServer[];
-  total: number;
   actions: ServerCallbacks;
   checking: (server: McpServer) => boolean;
   updating: (server: McpServer) => boolean;

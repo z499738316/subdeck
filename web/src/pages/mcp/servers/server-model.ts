@@ -1,5 +1,5 @@
 import type { KeyValueRow } from '@/components/common/key-value-editor';
-import type { JsonObject, McpServer } from '@/lib/api-types';
+import type { JsonObject, McpServer, McpServerListResponse } from '@/lib/api-types';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { formatRelative } from '@/lib/format';
 
@@ -348,6 +348,21 @@ export function healthLamp(status: string | null | undefined): LampStatus {
 export function lastCheckLabel(server: McpServer): string {
   const value = server.health?.lastCheckAt || server.lastCheckAt || '';
   return value ? formatRelative(value) : '未检查';
+}
+
+export interface McpServerParts {
+  builtin: McpServer | undefined;
+  external: McpServer[];
+  /** 内置（存在时 1）+ 外部；与 MCP 视图可见卡片总数一致。 */
+  total: number;
+}
+
+/** MCP 计数与列表同源：兼容 `items` 含内置或内置单列的响应。 */
+export function mcpServerParts(data: McpServerListResponse | undefined): McpServerParts {
+  const items = data?.items ?? [];
+  const builtin = data?.builtin ?? items.find((item) => item.builtin || item.id === 0);
+  const external = items.filter((item) => item.id !== 0 && !item.builtin);
+  return { builtin, external, total: (builtin ? 1 : 0) + external.length };
 }
 
 export function filterServers(servers: McpServer[], query: string): McpServer[] {

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer, McpServerListResponse } from '@/lib/api-types';
 import {
   buildServerPayload,
   checkResultToast,
   filterServers,
   healthLamp,
   initServerForm,
+  mcpServerParts,
   parseArgs,
   serverStatus,
   slugifyMcpName,
@@ -166,6 +167,36 @@ describe('server form payload · transport switches', () => {
 describe('parsing, filtering and status', () => {
   it('parses one argument per line and trims blank lines', () => {
     expect(parseArgs(' -y \n\n server \n')).toEqual(['-y', 'server']);
+  });
+
+  it('counts builtin plus external from the same list payload', () => {
+    const builtin = makeServer({
+      id: 0,
+      name: 'subdeck',
+      slug: 'subdeck',
+      builtin: true,
+      locked: true,
+    });
+    const external = makeServer();
+    const base: Omit<McpServerListResponse, 'items'> = {
+      baseUrl: '',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      builtin,
+    };
+    const withBuiltin = mcpServerParts({ ...base, items: [builtin, external] });
+    expect(withBuiltin.builtin).toBe(builtin);
+    expect(withBuiltin.external).toEqual([external]);
+    expect(withBuiltin.total).toBe(2);
+
+    // 兼容内置单列返回：items 只含外部时仍计入内置。
+    const builtinSeparate = mcpServerParts({ ...base, items: [external] });
+    expect(builtinSeparate.external).toEqual([external]);
+    expect(builtinSeparate.total).toBe(2);
+
+    expect(mcpServerParts(undefined)).toEqual({ builtin: undefined, external: [], total: 0 });
   });
 
   it('filters external servers by name or slug', () => {

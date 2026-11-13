@@ -381,7 +381,9 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
   await loginApi(page.request);
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '返回资源' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: '资源类型筛选' })).toHaveCount(1);
   const mcpChip = page.locator('button:has([data-testid="filter-mcp"])');
   await expect(mcpChip).toHaveAttribute('aria-pressed', 'true');
@@ -389,11 +391,16 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
     'aria-pressed',
     'false',
   );
-  const back = page.getByRole('link', { name: '返回资源' });
-  await expect(back).toBeVisible();
-  await back.click();
+  // MCP 与其他类型共用类型标签：数据加载后 9 个 chip 均有计数。
+  await expect(mcpChip).toContainText(/MCP\d+/);
+  await expect(page.getByRole('button', { name: '新建 MCP', exact: true })).toHaveAttribute(
+    'data-testid',
+    'action-new-mcp',
+  );
+
+  await page.locator('button:has([data-testid="filter-rules"])').click();
+  await expect(page).toHaveURL(/#\/rules$/);
   await expect(page.getByTestId('page-resources')).toBeVisible();
-  await expect(page).toHaveURL(/#\/$/);
   await page.goBack();
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await expect(page).toHaveURL(/#\/mcp$/);
@@ -403,7 +410,7 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
 }
 
 test.describe('MCP 资源子视图', () => {
-  test('筛选条高亮、返回资源与前进后退', async ({ page }) => {
+  test('筛选条高亮、共享页头与前进后退', async ({ page }) => {
     await assertMcpSubviewBasics(page);
   });
 
@@ -417,7 +424,7 @@ test.describe('MCP 资源子视图', () => {
       'aria-pressed',
       'true',
     );
-    await expect(page.getByRole('link', { name: '返回资源' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/#\/ai-models$/);
@@ -441,7 +448,8 @@ test.describe('MCP 资源子视图', () => {
       route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
     );
     await gotoHash(page, '#/mcp');
-    await expect(page.getByRole('link', { name: '返回资源' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '返回资源' })).toHaveCount(0);
     await expect(page.getByRole('group', { name: '资源类型筛选' })).toBeVisible();
     await expect(page.getByText('重试')).toBeVisible();
   });

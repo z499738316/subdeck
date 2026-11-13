@@ -164,7 +164,8 @@ test('390px：页面切换 160ms、全屏弹窗 180ms 且不缩放', async ({ pa
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   expect((await animationStyle(page, '.sd-page-enter')).duration).toBe('0.16s');
-  await expect(page.getByRole('link', { name: '返回资源' })).toBeVisible();
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
   await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
     'aria-pressed',
     'true',

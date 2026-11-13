@@ -270,19 +270,17 @@ test('场景头固定高度：1440/1024/800/390 full 与 compact 分档', async 
   await expectNoHorizontalOverflow(page, '390 资源');
   await expect(page.locator('.sd-scene-pill')).toBeHidden();
 
-  // 其余 full 代表页 390 同档 128；MCP 类型筛选沿用聚合场景头；MCP「返回资源」必须保留且不独占一行。
+  // 其余 full 代表页 390 同档 128；MCP 类型子视图复用资源页场景头，无返回链接。
   expect(await sceneFullHeight(page, '#/aggregates', 'page-aggregates')).toBeCloseTo(128, 1);
   expect(await sceneFullHeight(page, '#/aggregates?kind=mcp', 'page-aggregates')).toBeCloseTo(
     128,
     1,
   );
-  const mcpHeight = await sceneFullHeight(page, '#/mcp', 'page-mcp');
-  expect(mcpHeight).toBeCloseTo(128, 1);
-  const back = page.getByRole('link', { name: '返回资源' });
-  await expect(back).toBeVisible();
-  const backBox = await back.boundingBox();
-  expect(backBox, '返回资源链接可见').toBeTruthy();
-  expect(backBox?.height ?? 0, '返回资源内联，不再独占 40px 一行').toBeLessThanOrEqual(24);
+  await gotoHash(page, '#/mcp');
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '返回资源' })).toHaveCount(0);
+  expect(await sceneFullHeight(page, '#/mcp', 'page-mcp')).toBeCloseTo(128, 1);
   await expectNoHorizontalOverflow(page, '390 MCP');
 
   // compact：<720 统一 88。
@@ -301,7 +299,7 @@ test('场景头固定高度：1440/1024/800/390 full 与 compact 分档', async 
   expect(await sceneCompactHeight(page, '#/logs?tab=notify', 'page-logs')).toBeCloseTo(96, 1);
   expect(await sceneCompactHeight(page, '#/ai', 'page-ai', 'ai')).toBeCloseTo(112, 1);
 
-  // MCP full 在 1024/800 也要回到 152/144，不能被「返回资源」撑高。
+  // MCP full 在 1024/800 也要回到 152/144（与资源页同一场景头，不再被返回链接撑高）。
   await page.setViewportSize({ width: 1024, height: 900 });
   expect(await sceneFullHeight(page, '#/mcp', 'page-mcp')).toBeCloseTo(152, 1);
   await page.setViewportSize({ width: 800, height: 900 });
@@ -314,7 +312,7 @@ test('场景头内容装得下：代表页在 390/800/1024/1440 均不裁切标�
   const pages = [
     ['#/', 'page-resources', '资源'],
     ['#/aggregates', 'page-aggregates', '聚合'],
-    ['#/mcp', 'page-mcp', 'MCP 服务'],
+    ['#/mcp', 'page-mcp', 'MCP'],
     ['#/aggregates?kind=mcp', 'page-aggregates', '聚合 MCP 筛选'],
     ['#/settings', 'page-settings', '设置'],
     ['#/ai', 'page-ai', 'AI'],
