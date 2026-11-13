@@ -12,6 +12,16 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.4.1（2026-11-13）
+
+UI 修复补丁：修复 danger 实底按钮文字对比度（WCAG AA）、表格视图加载骨架、空态粒子可见性与动效生命周期；不改 API、数据库 schema、鉴权、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **danger 对比度（P0）**：修复 `tailwind-merge` 把自定义字号 `text-label` 误判为颜色类、以及 `globals.css` 未分层 `button { color: inherit }` 覆盖 `text-on-danger` 的两层问题；danger 按钮真实浏览器四组对比度浅色默认/hover 8.739/6.540、深色 6.127/6.782，均 ≥4.5:1。
+- **列表加载与空态**：资源表格视图 loading 按视图渲染表格骨架（不再先网格后表格）；资源/聚合/MCP 空态粒子宿主提升到页面层，面板 640px 居中、实底可读；MCP 搜索空态不挂粒子。
+- **动效生命周期**：聚光选择器只命中卡片，pointermove 只记坐标、每帧至多一次 `getBoundingClientRect()`；`ResizeObserver` 只调整 backing store，不重建粒子；页面隐藏真正暂停 rAF，卸载复位 `data-sd-motion`/`data-sd-spotlight`。
+- **随修 P2**：`--tap-min` 命中区、Switch 全局串行 pending、骨架 `role=status`、空路径 `title`、CopyButton 读屏名称、左右安全区、左操作组不收缩。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.4.1；`/health` 返回 `{"status":"ok","version":"2.4.1"}`，MCP `serverInfo.version` 同步。
+
 ### 2.4.0（2026-11-13）
 
 卡片尺寸统一与 MCP 并入聚合列表版本：列表页场景头不再被固定控制台带遮挡，资源 / 聚合 / MCP 卡片统一固定外框与三槽位操作区，MCP 聚合从独立列表页并入 `#/aggregates` 同一网格。不改公开链接、API、数据库 schema、鉴权、MCP handler、Token scope、AI 工具注册、配置项与运行时依赖，无数据迁移，客户端公开地址无需改动。

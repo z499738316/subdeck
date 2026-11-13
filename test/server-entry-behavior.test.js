@@ -101,7 +101,7 @@ test.after(async () => {
 test('/health：GET/HEAD 200，非 GET/HEAD 405 且带 Allow', async () => {
   const get = await request('/health', { auth: false });
   assert.equal(get.response.status, 200);
-  assert.deepEqual(get.json, { status: 'ok', version: '2.4.0' });
+  assert.deepEqual(get.json, { status: 'ok', version: '2.4.1' });
   assert.equal(get.response.headers.get('content-type'), 'application/json; charset=utf-8');
   assert.equal(get.response.headers.get('cache-control'), 'no-store');
   assert.equal(get.response.headers.get('x-content-type-options'), 'nosniff');
@@ -158,7 +158,7 @@ test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () 
   const before = await request('/api/auth/me', { auth: false });
   assert.equal(before.response.status, 200);
   assert.equal(before.json.authenticated, false);
-  assert.equal(before.json.version, '2.4.0');
+  assert.equal(before.json.version, '2.4.1');
 
   const login = await request('/api/auth/login', {
     method: 'POST',

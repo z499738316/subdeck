@@ -795,21 +795,21 @@ test('S3 深浅色几何一致，hover 不引起同排卡片位移', async ({ pa
   await expectNoPageOverflow(page);
 });
 
-test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关于页为 2.4.0', async ({ page }) => {
+test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关于页为 2.4.1', async ({ page }) => {
   const health = await page.request.get('/health');
   expect(health.status()).toBe(200);
-  expect((await health.json()).version, '/health 版本').toBe('2.4.0');
+  expect((await health.json()).version, '/health 版本').toBe('2.4.1');
   const me = await page.request.get(`${BASE_PATH}/api/auth/me`);
   expect(me.status()).toBe(200);
-  expect((await me.json()).version, '/api/auth/me 版本').toBe('2.4.0');
+  expect((await me.json()).version, '/api/auth/me 版本').toBe('2.4.1');
 
   await openList(page, { width: 1440, height: 900 }, CORE);
-  await expect(page.getByTestId('shell-footer-version')).toHaveText('v2.4.0');
-  const versionLabels = page.getByText('v2.4.0', { exact: true });
+  await expect(page.getByTestId('shell-footer-version')).toHaveText('v2.4.1');
+  const versionLabels = page.getByText('v2.4.1', { exact: true });
   expect(await versionLabels.count(), '顶栏/侧栏/页脚版本标签').toBeGreaterThanOrEqual(2);
 
   await gotoHash(page, '#/settings?section=about');
   const about = page.getByTestId('panel-about');
   await expect(about).toBeVisible();
-  await expect(about).toContainText('Sub-Deck v2.4.0');
+  await expect(about).toContainText('Sub-Deck v2.4.1');
 });
