@@ -67,8 +67,10 @@ function PageEmptyState({ onCreate }: { onCreate: () => void }) {
   return (
     <div data-testid="state-empty" className="relative isolate">
       <WarmParticles />
-      <div className="relative z-[1]">
+      <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
         <EmptyState
+          className="mx-auto w-full max-w-[640px]"
+          testId="empty-state-panel"
           icon={<Boxes aria-hidden className="size-6" />}
           title="还没有聚合配置"
           description="从一个订阅、规则集或整包配置开始，把它发布成固定公开链接。"
@@ -84,20 +86,31 @@ function PageEmptyState({ onCreate }: { onCreate: () => void }) {
   );
 }
 
-function McpEmptyState({ onCreateMcp }: { onCreateMcp: () => void }) {
+function McpEmptyState({
+  onCreateMcp,
+  showParticles,
+}: {
+  onCreateMcp: () => void;
+  showParticles: boolean;
+}) {
   return (
-    <div data-testid="state-mcp-empty">
-      <EmptyState
-        icon={<Boxes aria-hidden className="size-6" />}
-        title="还没有 MCP 聚合"
-        description="把聚合内自建的多个 MCP 合并成一个地址，用同一个 Token 调用全部工具。"
-        primary={
-          <Button variant="primary" onClick={onCreateMcp}>
-            <Plus aria-hidden className="size-4" />
-            新建聚合
-          </Button>
-        }
-      />
+    <div data-testid="state-mcp-empty" className="relative isolate">
+      {showParticles ? <WarmParticles /> : null}
+      <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
+        <EmptyState
+          className="mx-auto w-full max-w-[640px]"
+          testId="empty-state-panel"
+          icon={<Boxes aria-hidden className="size-6" />}
+          title="还没有 MCP 聚合"
+          description="把聚合内自建的多个 MCP 合并成一个地址，用同一个 Token 调用全部工具。"
+          primary={
+            <Button variant="primary" onClick={onCreateMcp}>
+              <Plus aria-hidden className="size-4" />
+              新建聚合
+            </Button>
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -219,7 +232,7 @@ function GridBody({ props }: { props: AggregateGridProps }) {
       {!showSkeletons && cardCount > 0 ? <GridCards props={props} /> : null}
       {!showSkeletons && cardCount === 0 && !anyError ? (
         props.kind === 'mcp' ? (
-          <McpEmptyState onCreateMcp={props.onCreateMcp} />
+          <McpEmptyState onCreateMcp={props.onCreateMcp} showParticles={!props.search.trim()} />
         ) : filtered ? (
           <FilteredEmptyState onClearFilters={props.onClearFilters} />
         ) : (

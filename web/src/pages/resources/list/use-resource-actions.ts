@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Resource } from '@/lib/api-types';
 import { errorMessage } from '@/lib/errors';
@@ -15,7 +15,15 @@ export interface PendingResourceAction {
 type Mutations = ReturnType<typeof useResourceMutations>;
 type Navigate = ReturnType<typeof useNavigate>;
 
-async function toggleResource(mutations: Mutations, resource: Resource) {
+async function toggleResource(
+  mutations: Mutations,
+  resource: Resource,
+  togglingRef: { current: number | null },
+  setTogglingId: (id: number | null) => void,
+): Promise<void> {
+  if (togglingRef.current !== null) return;
+  togglingRef.current = resource.id;
+  setTogglingId(resource.id);
   try {
     await mutations.update.mutateAsync({
       id: resource.id,
@@ -25,6 +33,9 @@ async function toggleResource(mutations: Mutations, resource: Resource) {
     toast.success(resource.enabled ? '资源已停用' : '资源已启用');
   } catch (err) {
     toast.error(errorMessage(err));
+  } finally {
+    togglingRef.current = null;
+    setTogglingId(null);
   }
 }
 
@@ -60,6 +71,12 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
   const [pending, setPending] = useState<PendingResourceAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+  const togglingRef = useRef<number | null>(null);
+
+  /** Switch 执行中：同一时间只允许一个资源启停，防止重复请求与竞态。 */
+  const enable = (resource: Resource) =>
+    toggleResource(mutations, resource, togglingRef, setTogglingId);
 
   const request = (kind: PendingActionKind, resource: Resource) => {
     setError(null);
@@ -97,7 +114,8 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
     pending,
     busy,
     error,
-    enable: (resource: Resource) => toggleResource(mutations, resource),
+    togglingId,
+    enable,
     duplicate: (resource: Resource) => duplicateResource(mutations, navigate, resource),
     request,
     close,

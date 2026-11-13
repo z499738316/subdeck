@@ -7,6 +7,12 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import type { ProtectedCopyController } from './use-protected-copy';
 
+/** 统一可访问名分隔：标签 + 单个全角冒号 + 对象名（去首尾冒号/空白）。 */
+function copyAriaLabel(label: string, objectLabel?: string): string {
+  const object = objectLabel?.replace(/^[\s:：]+|[\s:：]+$/g, '') ?? '';
+  return object ? `${label}：${object}` : label;
+}
+
 export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'value'> {
   value?: string;
   getValue?: () => string | null | undefined;
@@ -67,7 +73,7 @@ export function CopyButton({
         variant={variant}
         className={className}
         onClick={handleClick}
-        aria-label={objectLabel ? `${label}${objectLabel}` : label}
+        aria-label={copyAriaLabel(label, objectLabel)}
         {...props}
       >
         {copied ? (
@@ -181,7 +187,7 @@ export function ProtectedCopyButton({
         className={cn(className)}
         onClick={retryable ? copy.retry : copy.requestCopy}
         disabled={(copy.disabled && !retryable) || props.disabled}
-        aria-label={iconOnly || objectLabel ? `${label}${objectLabel ?? ''}` : undefined}
+        aria-label={iconOnly || objectLabel ? copyAriaLabel(label, objectLabel) : undefined}
         aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
         title={copy.disabledReason || props.title}
       >

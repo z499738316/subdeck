@@ -167,7 +167,7 @@ describe('AggregationCard 操作区', () => {
 
     const copy = within(actions).getByTestId('action-copy-21');
     expect(copy).toBeEnabled();
-    expect(copy).toHaveAttribute('aria-label', '复制聚合地址聚合 A');
+    expect(copy).toHaveAttribute('aria-label', '复制聚合地址：聚合 A');
     expect(copy).toHaveAttribute('title', '复制聚合地址');
     expect(copy).not.toHaveAttribute('aria-describedby');
 

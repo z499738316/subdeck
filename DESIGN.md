@@ -11,6 +11,7 @@ colors:
   primary: "#e2915f"
   primary-strong: "#f3b58f"
   on-primary: "#1b120c"
+  on-danger: "#1b120c"
   bg: "#0e1013"
   surface: "#15181c"
   surface-raised: "#1c2025"
@@ -128,6 +129,7 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 | primary | #e2915f | #1f5c96 |
 | primary-strong | #f3b58f | #174a7a |
 | on-primary | #1b120c | #f4f9ff |
+| on-danger | #1b120c | #f4f9ff |
 | bg | #0e1013 | #dfeaf6 |
 | surface | #15181c | #e9f1f9 |
 | surface-raised | #1c2025 | #eef4fb |
@@ -159,7 +161,7 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 - 断点固定 `390 / 720 / 900 / 1200`；1440 是宽屏验收视口，不新增断点。390 单列，720 起双列，900 起三列/侧栏，1200 起四列；用 `minmax` + `gap`，不写死列宽。
 - 间距基数 4px，半档 2px；页面 gutter 32/24/16px；卡片内边距 12px（<720）/16px（≥720）。
 - 卡片：<720 高 232px，≥720 高 240px；头部 40px、描述槽 42px、操作槽 49px（<900）/45px（≥900）；场景带叠压 16px（<720）/24px（≥720）。上述几何只允许用 `--sd-*` token。
-- 控件：桌面 28/34/40px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 已在 `tokens.css` 定义但当前 0 处消费，UI 整改任务决定消费或删除。
+- 控件：桌面 28/34/40px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）。
 - `z-sticky: 10`；`z-dialog: 60`。
 
 ## Elevation & Depth
@@ -205,7 +207,7 @@ shadow-modal: 0 24px 64px rgba(0,0,0,.6)
 - 时长：press 100ms、fast 120ms、base 160ms、enter 200ms、exit 160ms、route-progress 320ms；只动 `transform`/`opacity`。
 - 缓动：`ease-out` / `ease-enter` / `ease-exit` / `ease-in-out`；环境循环只允许 `sd-scene-drift` 28s alternate。
 - 四道门槛：浅色 + `min-width: 900px` + `prefers-reduced-motion: no-preference` + 非低端（`hardwareConcurrency<=4`、`deviceMemory<=4`、`saveData` 任一命中即关闭）。
-- 粒子：最多 48，30fps 上限，DPR≤2，页面隐藏暂停，canvas `aria-hidden`，卸载取消 rAF/observer；运行时颜色唯一来源是 `--sd-particle`（当前 `warm-particles.tsx` 仍读 `--color-particle`，UI 整改任务修正）。
+- 粒子：最多 48，30fps 上限，DPR≤2，页面隐藏暂停，canvas `aria-hidden`，卸载取消 rAF/observer；运行时颜色唯一来源是 `--sd-particle`（`warm-particles.tsx` 只读该 token）。
 - 聚光：仅 fine pointer；事件委托 + rAF 写 CSS 变量，不 setState；指针离开/滚动后不得残留干扰阅读的光斑。
 - 深色：不跑粒子/聚光/漂移/视差，只保留静态铜光晕；reduced-motion/低端：全部关闭，保留静态暖色背景，不得出现 canvas 或持续 rAF。
 
@@ -225,12 +227,12 @@ shadow-modal: 0 24px 64px rgba(0,0,0,.6)
 
 - 六个固定槽位：头部（40px，标题 + 类型/状态）、路径（mono 单行）、描述（42px，两行截断）、元信息、操作区（贴底）、可选进度/错误条。
 - 同一网格内卡片等高、等宽；骨架与真实卡同高；卡片高度 232（<720）/240（≥720）。
-- 操作区左右分组：左侧危险/次要操作，右侧主操作/Switch；`flex-wrap: nowrap`，右组贴右边缘；左组需要 `flex-shrink: 0`（当前 `scene.css` 缺失，UI 整改任务补）。
+- 操作区左右分组：左侧危险/次要操作，右侧主操作/Switch；`flex-wrap: nowrap`，右组贴右边缘；左组使用 `flex: 0 0 auto`，不得被右组挤压缩。
 - `overflow: clip` 用于裁切内容，但必须保证 focus-visible 轮廓不被裁掉；`AiCardShell` 与 MCP server 卡不适用本解剖。
 
 ## Accessibility (Extension)
 
-- 正文对比度 ≥4.5:1，大字 ≥3:1；两套主题都测。当前深色实底 danger 按钮白字约 3.01:1，需新增 `--color-on-danger` 并替换 `text-white`（UI 整改任务）。
+- 正文对比度 ≥4.5:1，大字 ≥3:1；两套主题都测。深色实底 danger 按钮用 `--color-on-danger`（#1b120c），两主题四组对比度单测均 ≥4.5:1。
 - 所有图标按钮有 `aria-label`；卡片用 `article` + `aria-label`；错误 `role="alert"`；骨架 `aria-hidden` 或 `role="status"`。
 - 键盘顺序与视觉一致；焦点环用 `focus` token、≥2px，不被 `overflow` 裁掉；`<900` 命中区 ≥40×40，桌面图标按钮 ≥28×28。
 - 动效不承载信息；`prefers-reduced-motion` 下无环境循环；闪烁不超过 3Hz。

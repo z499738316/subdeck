@@ -167,7 +167,7 @@ function CardContentActions({
         copy={copy}
         protectedLabel="复制受保护链接"
         publicLabel="复制链接"
-        objectLabel={`：${aggregate.name}`}
+        objectLabel={aggregate.name}
         iconOnly
         hideReason
         variant="ghost"
@@ -194,6 +194,23 @@ function CardContentActions({
   );
 }
 
+/** 卡片右上启停：40×40 命中区，写操作中禁用。 */
+function AggregateToggle({
+  aggregate,
+  onToggle,
+  toggling,
+}: Pick<AggregateCardProps, 'aggregate' | 'onToggle' | 'toggling'>) {
+  return (
+    <Switch
+      hitArea="card"
+      checked={aggregate.enabled}
+      disabled={toggling}
+      aria-label={`${aggregate.enabled ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
+      onCheckedChange={(checked) => onToggle(aggregate, checked === true)}
+    />
+  );
+}
+
 /** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
 export function AggregateCard({
   aggregate,
@@ -217,18 +234,12 @@ export function AggregateCard({
     >
       <CardHead
         left={<CardTags aggregate={aggregate} />}
-        right={
-          <Switch
-            hitArea="card"
-            checked={aggregate.enabled}
-            disabled={toggling}
-            aria-label={`${aggregate.enabled ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
-            onCheckedChange={(checked) => onToggle(aggregate, checked === true)}
-          />
-        }
+        right={<AggregateToggle aggregate={aggregate} onToggle={onToggle} toggling={toggling} />}
       />
       <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
-      <CardPath title={aggregate.publicPath}>{aggregate.publicPath || '暂无公开路径'}</CardPath>
+      <CardPath title={aggregate.publicPath || '暂无公开路径'}>
+        {aggregate.publicPath || '暂无公开路径'}
+      </CardPath>
       <CardDesc title={desc}>{desc}</CardDesc>
       <CardMeta title={`${status.label} · ${meta}`}>
         <StatusLamp status={status.status} label={status.label} />

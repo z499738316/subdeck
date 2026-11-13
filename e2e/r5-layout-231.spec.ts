@@ -1319,3 +1319,167 @@ test('整包固定保存条：390/800/1440 贴页脚上方、重叠 0、入场�
     expect([200, 204, 404], '清理整包保存条夹具').toContain(response.status());
   }
 });
+
+interface TableLoadingMetrics {
+  headerX: number[];
+  headerWidth: number[];
+  headerHeight: number;
+  firstRowHeight: number;
+  tableWidth: number;
+  regionClientWidth: number;
+  regionScrollWidth: number;
+  mobileSkeletonCount: number;
+  mobileCardHeight: number;
+  mobileGrid: string;
+  mobileGap: string;
+  mobilePadding: string;
+}
+
+function readTableMetrics(root: HTMLElement): TableLoadingMetrics {
+  const table = root.querySelector('table');
+  const headers = table ? [...table.querySelectorAll<HTMLElement>('thead th')] : [];
+  const firstRow = table?.querySelector<HTMLElement>('tbody tr') ?? null;
+  const region = root.querySelector<HTMLElement>('[role="region"]');
+  const firstCard =
+    root.querySelector<HTMLElement>('[data-testid="mobile-skeleton-card"]') ??
+    root.querySelector<HTMLElement>('[data-testid="mobile-card"]');
+  const dl = firstCard?.querySelector<HTMLElement>('dl');
+  const style = dl ? getComputedStyle(dl) : null;
+  return {
+    headerX: headers.map((header) => header.getBoundingClientRect().x),
+    headerWidth: headers.map((header) => header.getBoundingClientRect().width),
+    headerHeight: headers[0]?.getBoundingClientRect().height ?? 0,
+    firstRowHeight: firstRow?.getBoundingClientRect().height ?? 0,
+    tableWidth: table?.getBoundingClientRect().width ?? 0,
+    regionClientWidth: region?.clientWidth ?? 0,
+    regionScrollWidth: region?.scrollWidth ?? 0,
+    mobileSkeletonCount: root.querySelectorAll('[data-testid="mobile-skeleton-card"]').length,
+    mobileCardHeight: firstCard?.getBoundingClientRect().height ?? 0,
+    mobileGrid: style?.gridTemplateColumns ?? '',
+    mobileGap: style ? `${style.rowGap}/${style.columnGap}` : '',
+    mobilePadding: firstCard ? getComputedStyle(firstCard).padding : '',
+  };
+}
+
+async function prepareDelayedTable(page: Page): Promise<void> {
+  await loginApi(page.request);
+  await page.addInitScript(themeInitScript('light'));
+  await page.addInitScript(() => {
+    (window as unknown as { __sdCLS: number }).__sdCLS = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const shift = entry as PerformanceEntry & { value?: number; hadRecentInput?: boolean };
+        if (!shift.hadRecentInput && typeof shift.value === 'number') {
+          (window as unknown as { __sdCLS: number }).__sdCLS += shift.value;
+        }
+      }
+    }).observe({ type: 'layout-shift', buffered: true });
+  });
+  await page.route(/\/deck\/api\/resources(\?.*)?$/, async (route) => {
+    if (route.request().method() === 'GET') {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    await route.continue();
+  });
+}
+
+async function openDelayedTable(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 900 });
+  // 同一 hash 的导航不会重建 React 树，也不清 React Query 缓存；先离开文档再进入，保证每档都是冷启动。
+  await page.goto('about:blank');
+  await gotoHash(page, '#/?view=table');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+}
+
+async function readTableSkeleton(page: Page, width: number): Promise<TableLoadingMetrics> {
+  const skeleton = page.getByTestId('resources-table-skeleton');
+  await expect(skeleton).toBeVisible();
+  await expect(skeleton).toHaveAttribute('role', 'status');
+  await expect(skeleton).toHaveAttribute('aria-busy', 'true');
+  await expect(skeleton).toHaveAttribute('aria-label', '正在加载资源');
+  await expect(page.getByTestId('state-loading')).toHaveCount(0);
+  await expect(page.getByTestId('resources-grid')).toHaveCount(0);
+  await expect(page.locator('.sd-card')).toHaveCount(0);
+  await expect(page.locator('[data-testid="resource-table"] table')).toHaveCount(1);
+
+  const loading = await skeleton.evaluate(readTableMetrics);
+  if (width >= 900) {
+    expect(loading.headerX, `${width} loading 7 列`).toHaveLength(7);
+    expect(loading.headerHeight).toBeGreaterThan(0);
+    expect(loading.firstRowHeight).toBeGreaterThan(0);
+    await expect(page.locator('table thead th')).toHaveCount(7);
+  } else {
+    expect(loading.mobileSkeletonCount, `${width} 移动骨架 3 张`).toBe(3);
+  }
+  return loading;
+}
+
+function expectTableNotShifted(
+  loading: TableLoadingMetrics,
+  loaded: TableLoadingMetrics,
+  width: number,
+): void {
+  if (width >= 900) {
+    expect(loaded.headerX, `${width} 表头 x 不跳版`).toHaveLength(7);
+    for (let index = 0; index < 7; index += 1) {
+      expect(Math.abs(loaded.headerX[index] - loading.headerX[index])).toBeLessThanOrEqual(1);
+      expect(Math.abs(loaded.headerWidth[index] - loading.headerWidth[index])).toBeLessThanOrEqual(
+        1,
+      );
+    }
+    expect(Math.abs(loaded.headerHeight - loading.headerHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(loaded.firstRowHeight - loading.firstRowHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(loaded.tableWidth - loading.tableWidth)).toBeLessThanOrEqual(1);
+    expect(Math.abs(loaded.regionScrollWidth - loading.regionScrollWidth)).toBeLessThanOrEqual(1);
+    expect(Math.abs(loaded.regionClientWidth - loading.regionClientWidth)).toBeLessThanOrEqual(1);
+    return;
+  }
+  expect(loading.mobileGrid).toBe(loaded.mobileGrid);
+  expect(loading.mobileGap).toBe(loaded.mobileGap);
+  expect(loading.mobilePadding).toBe(loaded.mobilePadding);
+  expect(Math.abs(loaded.mobileCardHeight - loading.mobileCardHeight)).toBeLessThanOrEqual(1);
+}
+
+/*
+ * CSS P1-4 / AC-03、AC-04、AC-18：
+ * view=table 的 loading 必须是表格骨架（不是网格骨架），数据到达后表头/列位/行高不跳版。
+ * API 延迟 3000ms；390/900/1440 三档；只读量测，不写业务数据。
+ */
+test('表格视图 loading：表格骨架、无网格、列位与行高不跳版', async ({ page }) => {
+  test.slow();
+  await prepareDelayedTable(page);
+
+  for (const width of [390, 900, 1440]) {
+    await openDelayedTable(page, width);
+    const loading = await readTableSkeleton(page, width);
+
+    await expect(page.getByTestId('resources-table-skeleton')).toHaveCount(0, { timeout: 10_000 });
+    const tableRoot = page.getByTestId('resource-table');
+    await expect(page.locator('table thead th')).toHaveCount(7);
+    if (width >= 900) {
+      await expect(tableRoot.locator('tbody tr').first()).toBeVisible();
+    } else {
+      await expect(page.locator('[data-testid="mobile-card"]').first()).toBeVisible();
+    }
+    const loaded = await tableRoot.evaluate(readTableMetrics);
+    expectTableNotShifted(loading, loaded, width);
+
+    const pageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(pageOverflow, `${width} 页面无横向溢出`).toBeLessThanOrEqual(1);
+    const cls = await page.evaluate(() => (window as unknown as { __sdCLS: number }).__sdCLS);
+    expect(cls, `${width} CLS`).toBeLessThanOrEqual(0.05);
+  }
+
+  // view=grid 仍渲染网格骨架，不得渲染表格骨架。
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await gotoHash(page, '#/?view=grid');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await expect(page.getByTestId('state-loading')).toBeVisible();
+  await expect(page.getByTestId('state-loading')).toHaveAttribute('role', 'status');
+  await expect(page.getByTestId('state-loading')).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByTestId('resources-table-skeleton')).toHaveCount(0);
+  await expect(page.locator('[data-testid="resource-table"]')).toHaveCount(0);
+});

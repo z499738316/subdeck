@@ -84,7 +84,17 @@ input,
 select,
 textarea {
   font: inherit;
-  color: inherit;
+}
+
+/*
+ * 按钮颜色 reset 必须留在 @layer base：未分层声明会无条件压过 Tailwind utilities，
+ * 曾导致 danger 实底按钮的 text-on-danger 被 color: inherit 覆盖（AC-01 失败根因）。
+ * font: inherit 保持未分层，以维持 <720px 表单控件 16px 兜底的既有行为。
+ */
+@layer base {
+  button {
+    color: inherit;
+  }
 }
 
 /*
@@ -143,6 +153,26 @@ pre {
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* ---------- 页面 gutter：与安全区取大值，横屏刘海不裁内容 ---------- */
+.sd-page-gutter {
+  padding-left: max(var(--layout-gutter-sm), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--layout-gutter-sm), env(safe-area-inset-right, 0px));
+}
+
+@media (width >= 720px) {
+  .sd-page-gutter {
+    padding-left: max(var(--layout-gutter-md), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--layout-gutter-md), env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (width >= 1200px) {
+  .sd-page-gutter {
+    padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));
+  }
 }
 
 /* ---------- 网格背景：背景，不是装饰 ---------- */

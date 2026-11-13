@@ -24,7 +24,7 @@ export const Switch = React.forwardRef<
       <SwitchPrimitive.Root
         ref={ref}
         className={cn(
-          'group inline-flex size-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed',
+          'group inline-flex size-[var(--tap-min)] shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed',
           className,
         )}
         {...props}
@@ -33,7 +33,7 @@ export const Switch = React.forwardRef<
           className={cn(
             TRACK_CLASS,
             'group-data-[state=checked]:border-accent-fill group-data-[state=checked]:bg-accent-fill',
-            'group-disabled:border-border group-disabled:bg-surface-active',
+            'group-disabled:border-border group-disabled:bg-surface-active group-disabled:opacity-55',
           )}
         >
           <SwitchPrimitive.Thumb className={THUMB_CLASS} />

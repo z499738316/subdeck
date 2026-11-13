@@ -77,46 +77,69 @@ afterEach(() => {
   while (mounted.length) mounted.pop()?.();
 });
 
-describe('ResourcesPageList states', () => {
-  it('renders six uniform skeleton cards while loading', async () => {
-    const container = await renderList({ loading: true });
-    const loading = container.querySelector('[data-testid="state-loading"]');
-    expect(loading).not.toBeNull();
-    expect(loading?.children).toHaveLength(6);
-    expect(loading?.className).toContain('md:grid-cols-2');
-    expect(loading?.className).toContain('xl:grid-cols-3');
-    expect(loading?.className).not.toContain('grid-cols-12');
-    for (const skeleton of Array.from(loading?.children ?? [])) {
-      expect(skeleton.className).toContain('h-[var(--sd-card-h)]');
-      expect(skeleton.className).not.toContain('min-h-[180px]');
-      expect(skeleton.className).not.toContain('md:min-h-[200px]');
-      expect(skeleton.getAttribute('aria-hidden')).toBe('true');
-    }
-  });
+it('renders six uniform skeleton cards while loading', async () => {
+  const container = await renderList({ loading: true });
+  const loading = container.querySelector('[data-testid="state-loading"]');
+  expect(loading).not.toBeNull();
+  expect(loading?.children).toHaveLength(6);
+  expect(loading?.className).toContain('md:grid-cols-2');
+  expect(loading?.className).toContain('xl:grid-cols-3');
+  expect(loading?.className).not.toContain('grid-cols-12');
+  expect(loading?.getAttribute('role')).toBe('status');
+  expect(loading?.getAttribute('aria-busy')).toBe('true');
+  expect(loading?.getAttribute('aria-label')).toBe('正在加载资源');
+  for (const skeleton of Array.from(loading?.children ?? [])) {
+    expect(skeleton.className).toContain('h-[var(--sd-card-h)]');
+    expect(skeleton.className).not.toContain('min-h-[180px]');
+    expect(skeleton.className).not.toContain('md:min-h-[200px]');
+    expect(skeleton.getAttribute('aria-hidden')).toBe('true');
+  }
+});
 
-  it('renders the segmented error state with retry', async () => {
-    const props = baseProps();
-    const container = await renderList({
-      error: new Error('boom'),
-      onRetry: props.onRetry,
-    });
-    expect(container.querySelector('[data-testid="state-error"]')).not.toBeNull();
-    expect(container.textContent).toContain('资源加载失败');
-    expect(container.textContent).toContain('boom');
+it('renders the segmented error state with retry', async () => {
+  const props = baseProps();
+  const container = await renderList({
+    error: new Error('boom'),
+    onRetry: props.onRetry,
   });
+  expect(container.querySelector('[data-testid="state-error"]')).not.toBeNull();
+  expect(container.textContent).toContain('资源加载失败');
+  expect(container.textContent).toContain('boom');
+});
 
-  it('renders the first-resource empty state when nothing exists', async () => {
-    const container = await renderList();
-    expect(container.querySelector('[data-testid="state-empty"]')).not.toBeNull();
-    expect(container.textContent).toContain('还没有资源');
-    expect(container.querySelector('[data-testid="action-create-first-resource"]')).not.toBeNull();
-  });
+it('renders the first-resource empty state when nothing exists', async () => {
+  const container = await renderList();
+  expect(container.querySelector('[data-testid="state-empty"]')).not.toBeNull();
+  expect(container.textContent).toContain('还没有资源');
+  expect(container.querySelector('[data-testid="action-create-first-resource"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="state-empty"] .sd-particles')).not.toBeNull();
+  const panel = container.querySelector('[data-testid="empty-state-panel"]');
+  expect(panel).not.toBeNull();
+  expect(panel?.className).toContain('max-w-[640px]');
+  expect(panel?.className).toContain('mx-auto');
+  expect(panel?.parentElement?.className).toContain('justify-center');
+});
 
-  it('renders the filtered empty state with clear action', async () => {
-    const container = await renderList({ query: 'zzz' });
-    expect(container.textContent).toContain('没有匹配的资源');
-    expect(container.textContent).toContain('清除筛选');
-  });
+it('renders a table skeleton instead of grid skeletons in table view', async () => {
+  const container = await renderList({ loading: true, view: 'table' });
+  expect(container.querySelector('[data-testid="state-loading"]')).toBeNull();
+  expect(container.querySelector('[data-testid="resources-grid"]')).toBeNull();
+  expect(container.querySelectorAll('[data-testid="card-raw-101"]')).toHaveLength(0);
+  const skeleton = container.querySelector('[data-testid="resources-table-skeleton"]');
+  expect(skeleton).not.toBeNull();
+  expect(skeleton?.getAttribute('role')).toBe('status');
+  expect(skeleton?.getAttribute('aria-busy')).toBe('true');
+  expect(skeleton?.getAttribute('aria-label')).toBe('正在加载资源');
+  expect(skeleton?.querySelector('[data-testid="resource-table"]')).not.toBeNull();
+  expect(skeleton?.querySelector('table')).not.toBeNull();
+  expect(skeleton?.querySelectorAll('tbody tr')).toHaveLength(5);
+  expect(skeleton?.querySelectorAll('td [aria-hidden="true"]').length).toBeGreaterThan(0);
+});
+
+it('renders the filtered empty state with clear action', async () => {
+  const container = await renderList({ query: 'zzz' });
+  expect(container.textContent).toContain('没有匹配的资源');
+  expect(container.textContent).toContain('清除筛选');
 });
 
 describe('ResourcesPageList views', () => {

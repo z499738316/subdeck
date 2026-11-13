@@ -17,7 +17,7 @@ describe('Switch', () => {
     const onCheckedChange = vi.fn();
     render(<Switch hitArea="card" aria-label="卡片开关" onCheckedChange={onCheckedChange} />);
     const root = screen.getByRole('switch', { name: '卡片开关' });
-    expect(root.className).toContain('size-10');
+    expect(root.className).toContain('size-[var(--tap-min)]');
     expect(root.className).not.toContain('h-[20px]');
 
     const track = root.firstElementChild as HTMLElement;

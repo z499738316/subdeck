@@ -26,6 +26,11 @@ function random(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+function wrap(value: number, max: number): number {
+  const size = Math.max(1, max);
+  return ((value % size) + size) % size;
+}
+
 function createParticle(width: number, height: number): Particle {
   return {
     x: random(0, Math.max(1, width)),
@@ -69,6 +74,111 @@ function drawParticles(
   context.globalAlpha = 1;
 }
 
+interface ParticleState {
+  width: number;
+  height: number;
+  dpr: number;
+  particles: Particle[];
+  lastDraw: number;
+}
+
+/** 只调整 backing store；已有粒子按新尺寸回卷，不重建。 */
+function resizeParticles(
+  state: ParticleState,
+  host: HTMLDivElement,
+  canvas: HTMLCanvasElement,
+  count: number,
+): void {
+  const rect = host.getBoundingClientRect();
+  const nextWidth = Math.max(0, rect.width);
+  const nextHeight = Math.max(0, rect.height);
+  const nextDpr = Math.min(2, window.devicePixelRatio || 1);
+  const unchanged =
+    Math.abs(nextWidth - state.width) < 1 &&
+    Math.abs(nextHeight - state.height) < 1 &&
+    Math.abs(nextDpr - state.dpr) < 0.01;
+  if (unchanged) return;
+  state.width = nextWidth;
+  state.height = nextHeight;
+  state.dpr = nextDpr;
+  const backingWidth = Math.max(1, Math.round(nextWidth * nextDpr));
+  const backingHeight = Math.max(1, Math.round(nextHeight * nextDpr));
+  if (canvas.width !== backingWidth) canvas.width = backingWidth;
+  if (canvas.height !== backingHeight) canvas.height = backingHeight;
+  if (!state.particles.length) {
+    if (nextWidth > 0 && nextHeight > 0) {
+      state.particles = Array.from({ length: count }, () => createParticle(nextWidth, nextHeight));
+    }
+  } else {
+    for (const particle of state.particles) {
+      particle.x = wrap(particle.x, nextWidth);
+      particle.y = wrap(particle.y, nextHeight);
+    }
+  }
+  state.lastDraw = 0;
+}
+
+interface ParticleLoop {
+  start: () => void;
+  stop: () => void;
+  onVisibility: () => void;
+}
+
+/** 30fps 上限、隐藏暂停；绘制状态与挂载/清理解耦。 */
+function createParticleLoop(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  state: ParticleState,
+  color: string,
+): ParticleLoop {
+  let frameId = 0;
+  let paused = document.hidden;
+
+  function schedule(): void {
+    if (!paused && !frameId) frameId = window.requestAnimationFrame(draw);
+  }
+
+  function draw(now: number): void {
+    frameId = 0;
+    if (paused) return;
+    if (now - state.lastDraw >= FRAME_INTERVAL) {
+      const delta = state.lastDraw ? Math.min(now - state.lastDraw, 100) : FRAME_INTERVAL;
+      state.lastDraw = now;
+      if (state.width > 0 && state.height > 0 && state.particles.length) {
+        drawParticles(
+          ctx,
+          canvas,
+          state.particles,
+          state.width,
+          state.height,
+          state.dpr,
+          color,
+          delta,
+        );
+      }
+    }
+    schedule();
+  }
+
+  const onVisibility = () => {
+    paused = document.hidden;
+    if (paused) {
+      if (frameId) window.cancelAnimationFrame(frameId);
+      frameId = 0;
+      return;
+    }
+    state.lastDraw = 0;
+    schedule();
+  };
+
+  const stop = () => {
+    if (frameId) window.cancelAnimationFrame(frameId);
+    frameId = 0;
+  };
+
+  return { start: schedule, stop, onVisibility };
+}
+
 /** DPR ≤2、预分配粒子、30fps 上限、页面隐藏暂停；返回卸载清理函数。 */
 function mountParticles(
   host: HTMLDivElement,
@@ -77,49 +187,24 @@ function mountParticles(
 ): () => void {
   const context = canvas.getContext('2d');
   if (!context) return () => {};
+  // 运行时颜色唯一来源：--sd-particle（02-ui §2.10）。深色由 CSS 隐藏画布。
   const color =
-    getComputedStyle(document.documentElement).getPropertyValue('--color-particle').trim() ||
+    getComputedStyle(document.documentElement).getPropertyValue('--sd-particle').trim() ||
     COLOR_FALLBACK;
-  let width = 0;
-  let height = 0;
-  let dpr = 1;
-  let particles: Particle[] = [];
-  let frameId = 0;
-  let lastDraw = 0;
-  let paused = document.hidden;
+  const state: ParticleState = { width: 0, height: 0, dpr: 1, particles: [], lastDraw: 0 };
+  const loop = createParticleLoop(canvas, context, state, color);
 
-  const resize = () => {
-    const rect = host.getBoundingClientRect();
-    width = Math.max(0, rect.width);
-    height = Math.max(0, rect.height);
-    dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
-    particles = Array.from({ length: count }, () => createParticle(width, height));
-  };
-
-  const draw = (now: number) => {
-    frameId = window.requestAnimationFrame(draw);
-    if (paused || now - lastDraw < FRAME_INTERVAL) return;
-    const delta = Math.min(now - lastDraw, 100);
-    lastDraw = now;
-    drawParticles(context, canvas, particles, width, height, dpr, color, delta);
-  };
-
-  const onVisibility = () => {
-    paused = document.hidden;
-  };
-
-  resize();
-  const observer = new ResizeObserver(resize);
+  resizeParticles(state, host, canvas, count);
+  const observer = new ResizeObserver(() => resizeParticles(state, host, canvas, count));
   observer.observe(host);
-  frameId = window.requestAnimationFrame(draw);
-  document.addEventListener('visibilitychange', onVisibility);
+  loop.start();
+  document.addEventListener('visibilitychange', loop.onVisibility);
 
   return () => {
     observer.disconnect();
-    document.removeEventListener('visibilitychange', onVisibility);
-    window.cancelAnimationFrame(frameId);
+    document.removeEventListener('visibilitychange', loop.onVisibility);
+    loop.stop();
+    state.particles = [];
   };
 }
 

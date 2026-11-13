@@ -116,8 +116,8 @@ describe('ResourceCard 受保护复制', () => {
     const button = screen.getByRole('button', { name: '复制公开链接：资源 A' });
     expect(button.className).toContain('h-[28px]');
     expect(button.className).toContain('w-[28px]');
-    expect(button.className).toContain('max-lg:h-10');
-    expect(button.className).toContain('max-lg:w-10');
+    expect(button.className).toContain('max-lg:h-[var(--tap-min)]');
+    expect(button.className).toContain('max-lg:w-[var(--tap-min)]');
     expect(button.className).not.toContain('h-[32px]');
     await user.click(button);
 
@@ -312,7 +312,18 @@ describe('ResourceCard 触控目标', () => {
     renderCard();
     const toggle = screen.getByTestId('action-toggle-101');
     expect(toggle).toHaveAttribute('role', 'switch');
-    expect(toggle.className).toContain('size-10');
+    expect(toggle.className).toContain('size-[var(--tap-min)]');
+    const track = toggle.firstElementChild as HTMLElement;
+    expect(track.className).toContain('h-[20px]');
+    expect(track.className).toContain('w-[36px]');
+  });
+
+  it('启停 pending 时 Switch 禁用并标记 aria-busy，命中区仍为 40', () => {
+    renderCard(baseResource, { ...makeHandlers(), togglingId: 101 });
+    const toggle = screen.getByTestId('action-toggle-101');
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-busy', 'true');
+    expect(toggle.className).toContain('size-[var(--tap-min)]');
     const track = toggle.firstElementChild as HTMLElement;
     expect(track.className).toContain('h-[20px]');
     expect(track.className).toContain('w-[36px]');

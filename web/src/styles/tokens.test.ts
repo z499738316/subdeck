@@ -115,6 +115,7 @@ const DARK_EXPECTED = [
   '--color-success: #63d29a;',
   '--color-warn: #efc25c;',
   '--color-danger: #f2777f;',
+  '--color-on-danger: #1b120c;',
 ];
 
 const LIGHT_EXPECTED = [
@@ -137,6 +138,7 @@ const LIGHT_EXPECTED = [
   '--color-accent-fill: #1f5c96;',
   '--color-accent-strong: #174a7a;',
   '--color-on-accent: #f4f9ff;',
+  '--color-on-danger: #f4f9ff;',
   '--color-accent-soft: rgba(31, 92, 150, 0.09);',
   '--color-accent-border: #4d7aa8;',
   '--color-info: #0b6b70;',
@@ -216,6 +218,8 @@ const LIGHT_TEXT_PAIRS: [string, string][] = [
   ['--color-dim', '--color-surface-active'],
   ['--color-accent', '--color-surface'],
   ['--color-on-accent', '--color-accent-fill'],
+  ['--color-on-danger', '--color-danger-strong'],
+  ['--color-on-danger', '--color-danger'],
   ['--color-info', '--color-surface'],
   ['--color-success', '--color-surface'],
   ['--color-warn', '--color-surface'],
@@ -309,13 +313,45 @@ describe('主题令牌契约', () => {
 });
 
 describe('深色主题零变化', () => {
-  it('深色 :root 保留 59 个 --color-* token，关键值不变', () => {
+  it('深色 :root 保留 60 个 --color-* token，关键值不变', () => {
     const darkColorTokens = [...darkTokens.keys()].filter((name) => name.startsWith('--color-'));
-    expect(darkColorTokens).toHaveLength(59);
+    expect(darkColorTokens).toHaveLength(60);
     expectAll(tokensCss, DARK_EXPECTED);
     expect(darkTokens.get('--color-bg')).toBe('#0e1013');
     expect(darkTokens.get('--color-border')).toBe('#717b86');
     expect(darkTokens.get('--color-accent')).toBe('#e2915f');
+  });
+});
+
+describe('danger 实底对比度（CSS P1-3）', () => {
+  it('深色 on-danger 在 danger-strong / danger 上达到 AA（6.127 / 6.782）', () => {
+    const strong = contrastRatio(
+      token(darkTokens, '--color-on-danger'),
+      token(darkTokens, '--color-danger-strong'),
+    );
+    const hover = contrastRatio(
+      token(darkTokens, '--color-on-danger'),
+      token(darkTokens, '--color-danger'),
+    );
+    expect(strong).toBeCloseTo(6.127, 2);
+    expect(hover).toBeCloseTo(6.782, 2);
+    expect(strong).toBeGreaterThanOrEqual(4.5);
+    expect(hover).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('浅色 on-danger 在 danger-strong / danger 上达到 AA（8.739 / 6.540）', () => {
+    const strong = contrastRatio(
+      token(lightTokens, '--color-on-danger'),
+      token(lightTokens, '--color-danger-strong'),
+    );
+    const hover = contrastRatio(
+      token(lightTokens, '--color-on-danger'),
+      token(lightTokens, '--color-danger'),
+    );
+    expect(strong).toBeCloseTo(8.739, 2);
+    expect(hover).toBeCloseTo(6.54, 2);
+    expect(strong).toBeGreaterThanOrEqual(4.5);
+    expect(hover).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -472,5 +508,61 @@ describe('2.3.0 特效降级契约', () => {
     );
     expect(sceneCss).toContain("[data-theme='light'][data-sd-motion='full'] .sd-scene-parallax");
     expect(sceneCss).toContain('(width >= 900px) and (prefers-reduced-motion: no-preference)');
+  });
+});
+
+describe('UI 整改静态契约（CSS P1/P2 与特效）', () => {
+  const readDesign = () =>
+    readFirst(
+      [path.resolve(process.cwd(), 'DESIGN.md'), path.resolve(process.cwd(), '..', 'DESIGN.md')],
+      'DESIGN.md',
+    );
+
+  it('--tap-min 由 Button/Switch 消费，桌面档位不变', () => {
+    const button = readWeb('src/components/ui/button.tsx');
+    const switchSource = readWeb('src/components/ui/switch.tsx');
+    expect(tokensCss).toContain('--tap-min: 40px;');
+    expect(button).toContain('max-lg:h-[var(--tap-min)]');
+    expect(button).toContain('max-lg:w-[var(--tap-min)]');
+    expect(button).not.toContain('max-lg:h-10');
+    expect(switchSource).toContain('size-[var(--tap-min)]');
+    expect(switchSource).not.toContain('size-10');
+    expect(readDesign()).toContain('由 Button/Switch 消费');
+    expect(readDesign()).not.toContain('当前 0 处消费');
+  });
+
+  it('页面 gutter 与安全区取大值，断点值保持 16/24/32', () => {
+    expectAll(globalsCss, [
+      '.sd-page-gutter',
+      'padding-left: max(var(--layout-gutter-sm), env(safe-area-inset-left, 0px));',
+      'padding-right: max(var(--layout-gutter-sm), env(safe-area-inset-right, 0px));',
+      '@media (width >= 720px)',
+      '@media (width >= 1200px)',
+    ]);
+  });
+
+  it('深色 CSS 兜底、聚光变量开关与左操作组不收缩', () => {
+    expect(sceneCss).toContain(":root[data-theme='dark'] .sd-particles");
+    expect(sceneCss).toContain('display: none;');
+    expect(sceneCss).toContain('opacity: var(--sd-spot-on, 0);');
+    expect(sceneCss).toContain('.sd-card-actions-left {');
+    expect(sceneCss).toContain('flex: 0 0 auto;');
+  });
+
+  it('粒子颜色运行时唯一来源 --sd-particle', () => {
+    const source = readWeb('src/components/effects/warm-particles.tsx');
+    expect(source).toContain("getPropertyValue('--sd-particle')");
+    expect(source).not.toContain('--color-particle');
+    expect(source).toContain('const MAX_PARTICLES = 48;');
+    expect(source).toContain('random(0.9, 2.4)');
+    expect(source).toContain('random(0.25, 0.75)');
+  });
+
+  it('聚光选择器只匹配卡片且排除根元素', () => {
+    const source = readWeb('src/components/effects/use-scene-effects.ts');
+    expect(source).toContain('const SPOTLIGHT_SELECTOR = \'[data-sd-spotlight="true"]\';');
+    expect(source).toContain('card !== root');
+    expect(source).toContain("root.dataset.sdMotion = 'static';");
+    expect(source).toContain("root.dataset.sdSpotlight = 'off';");
   });
 });

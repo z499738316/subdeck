@@ -1,10 +1,16 @@
 import * as React from 'react';
-import { flexRender, type HeaderGroup, type Row, type RowData } from '@tanstack/react-table';
+import {
+  flexRender,
+  type Column,
+  type HeaderGroup,
+  type Row,
+  type RowData,
+} from '@tanstack/react-table';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from './empty-state';
 import { ErrorState } from './error-state';
-import type { dataTableFeatures } from './data-table-features';
+import type { dataTableFeatures, DataTableColumnMeta } from './data-table-features';
 import { cn } from '@/lib/utils';
 
 type Features = typeof dataTableFeatures;
@@ -58,8 +64,49 @@ export function TableHead<T extends RowData>({
   );
 }
 
+function SkeletonRows<T extends RowData>({
+  columns,
+  columnCount,
+  dense,
+}: {
+  columns: Column<Features, T>[];
+  columnCount: number;
+  dense?: boolean;
+}) {
+  return (
+    <>
+      {Array.from({ length: 5 }).map((_, rowIndex) => (
+        <tr key={`skeleton-${rowIndex}`} className="border-b border-border-soft last:border-b-0">
+          {columns.map((column) => {
+            const meta = column.columnDef.meta;
+            return (
+              <td
+                key={column.id}
+                className={cn(
+                  'px-3',
+                  dense ? 'py-1.5' : 'py-2.5',
+                  meta?.align && alignClass[meta.align],
+                  meta?.className,
+                )}
+              >
+                <SkeletonCell meta={meta} />
+              </td>
+            );
+          })}
+          {columns.length < columnCount ? (
+            <td className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
+              <SkeletonCell meta={{ skeleton: 'actions' }} />
+            </td>
+          ) : null}
+        </tr>
+      ))}
+    </>
+  );
+}
+
 export function TableBody<T extends RowData>({
   rows,
+  columns,
   columnCount,
   isLoading,
   error,
@@ -70,6 +117,7 @@ export function TableBody<T extends RowData>({
   dense,
 }: {
   rows: Row<Features, T>[];
+  columns: Column<Features, T>[];
   columnCount: number;
   isLoading?: boolean;
   error?: unknown;
@@ -82,15 +130,7 @@ export function TableBody<T extends RowData>({
   return (
     <tbody aria-busy={isLoading || undefined}>
       {isLoading ? (
-        Array.from({ length: 5 }).map((_, rowIndex) => (
-          <tr key={`skeleton-${rowIndex}`} className="border-b border-border-soft last:border-b-0">
-            {Array.from({ length: columnCount }).map((__, cellIndex) => (
-              <td key={cellIndex} className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
-                <div className="sd-skeleton h-3 rounded-xs bg-surface-active" />
-              </td>
-            ))}
-          </tr>
-        ))
+        <SkeletonRows columns={columns} columnCount={columnCount} dense={dense} />
       ) : error ? (
         <tr>
           <td colSpan={columnCount} className="px-3 py-3">
@@ -160,6 +200,7 @@ function RowAction<T>({
 
 export function MobileCards<T extends RowData>({
   rows,
+  columns,
   isLoading,
   error,
   onRetry,
@@ -168,6 +209,7 @@ export function MobileCards<T extends RowData>({
   rowLabel,
 }: {
   rows: Row<Features, T>[];
+  columns: Column<Features, T>[];
   isLoading?: boolean;
   error?: unknown;
   onRetry?: () => void;
@@ -175,7 +217,7 @@ export function MobileCards<T extends RowData>({
   onRowOpen?: (row: T) => void;
   rowLabel?: (row: T) => string;
 }) {
-  if (isLoading) return <MobileSkeletons />;
+  if (isLoading) return <MobileSkeletons columns={columns} />;
   if (error) {
     return (
       <div className="p-3">
@@ -189,17 +231,65 @@ export function MobileCards<T extends RowData>({
   return <>{rows.map((row) => renderMobileCard(row, onRowOpen, rowLabel))}</>;
 }
 
-function MobileSkeletons() {
+function SkeletonBar({ className }: { className?: string }) {
   return (
-    <>
+    <span aria-hidden className={cn('sd-skeleton h-3 rounded-xs bg-surface-active', className)} />
+  );
+}
+
+function SkeletonCell({ meta }: { meta?: DataTableColumnMeta }) {
+  if (meta?.skeleton === 'two-line') {
+    return (
+      <span aria-hidden className="flex h-[35px] flex-col justify-center gap-1">
+        <SkeletonBar className="w-3/4" />
+        <SkeletonBar className="h-2.5 w-1/2" />
+      </span>
+    );
+  }
+  if (meta?.skeleton === 'actions') {
+    return (
+      <span aria-hidden className="flex h-[28px] items-center justify-end gap-1">
+        <SkeletonBar className="w-12" />
+        <SkeletonBar className="w-8" />
+      </span>
+    );
+  }
+  return (
+    <span aria-hidden className="flex h-5 items-center">
+      <SkeletonBar className={meta?.skeletonWidth ?? 'w-full'} />
+    </span>
+  );
+}
+
+function MobileSkeletons<T extends RowData>({ columns }: { columns: Column<Features, T>[] }) {
+  const visible = columns.filter((column) => !column.columnDef.meta?.hideOnMobile);
+  return (
+    <div aria-hidden="true">
       {Array.from({ length: 3 }).map((_, index) => (
-        <div key={index} className="flex flex-col gap-2 p-3">
-          <div className="sd-skeleton h-4 w-1/2 rounded-xs bg-surface-active" />
-          <div className="sd-skeleton h-3 w-full rounded-xs bg-surface-active" />
-          <div className="sd-skeleton h-3 w-2/3 rounded-xs bg-surface-active" />
+        <div key={index} className="p-3" data-testid="mobile-skeleton-card">
+          <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
+            {visible.map((column) => {
+              const meta = column.columnDef.meta;
+              return (
+                <React.Fragment key={column.id}>
+                  <dt className="text-meta text-dim">{meta?.mobileLabel || column.id}</dt>
+                  <dd className="min-w-0 break-words text-body text-text-soft">
+                    {meta?.skeleton === 'actions' ? (
+                      <span aria-hidden className="flex h-10 items-center justify-end gap-1">
+                        <SkeletonBar className="w-12" />
+                        <SkeletonBar className="w-8" />
+                      </span>
+                    ) : (
+                      <SkeletonCell meta={meta} />
+                    )}
+                  </dd>
+                </React.Fragment>
+              );
+            })}
+          </dl>
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -209,7 +299,7 @@ function renderMobileCard<T extends RowData>(
   rowLabel?: (row: T) => string,
 ) {
   return (
-    <div key={row.id} className="p-3">
+    <div key={row.id} className="p-3" data-testid="mobile-card">
       <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
         {row
           .getAllCells()

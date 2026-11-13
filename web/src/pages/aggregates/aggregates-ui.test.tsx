@@ -392,6 +392,16 @@ describe('AggregateCard', () => {
     click(container.querySelector('[aria-label="删除聚合 演示聚合"]')!);
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }));
   });
+
+  it('空公开路径的 title 回退到可见文案', () => {
+    const emptyPath = mountCard({ publicPath: '' });
+    expect(emptyPath.textContent).toContain('暂无公开路径');
+    expect(emptyPath.querySelector('[title="暂无公开路径"]')).not.toBeNull();
+    expect(emptyPath.querySelector('[title=""]')).toBeNull();
+
+    const withPath = mountCard();
+    expect(withPath.querySelector('[title="/sub/demo"]')).not.toBeNull();
+  });
 });
 
 describe('AggregateCard 密钥识别（N4）', () => {
@@ -842,51 +852,64 @@ describe('AggregateGrid 合并视图错误', () => {
   });
 });
 
-describe('AggregateGrid 空态', () => {
-  it('shows empty and filtered empty states with their own actions', () => {
-    const onCreate = vi.fn();
-    const empty = mount(
-      <MemoryRouter>
-        <AggregateGrid {...gridProps({ onCreate })} />
-      </MemoryRouter>,
-    );
-    expect(empty.querySelector('[data-testid="state-empty"]')).not.toBeNull();
-    click(findButton('新建聚合', empty)!);
-    expect(onCreate).toHaveBeenCalledTimes(1);
+it('shows empty and filtered empty states with their own actions', () => {
+  const onCreate = vi.fn();
+  const empty = mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps({ onCreate })} />
+    </MemoryRouter>,
+  );
+  expect(empty.querySelector('[data-testid="state-empty"]')).not.toBeNull();
+  click(findButton('新建聚合', empty)!);
+  expect(onCreate).toHaveBeenCalledTimes(1);
+  const onCreateMcp = vi.fn();
+  const mcpEmpty = mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps({ kind: 'mcp', onCreateMcp })} />
+    </MemoryRouter>,
+  );
+  expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"]')?.textContent).toContain(
+    '还没有 MCP 聚合',
+  );
+  click(findButton('新建聚合', mcpEmpty)!);
+  expect(onCreateMcp).toHaveBeenCalledTimes(1);
+  const onClearFilters = vi.fn();
+  const panel = empty.querySelector('[data-testid="empty-state-panel"]');
+  expect(panel).not.toBeNull();
+  expect(panel?.className).toContain('max-w-[640px]');
+  expect(panel?.className).toContain('mx-auto');
+  expect(panel?.parentElement?.className).toContain('justify-center');
+  expect(empty.querySelector('[data-testid="state-empty"] .sd-particles')).not.toBeNull();
+  expect(mcpEmpty.querySelector('[data-testid="empty-state-panel"]')).not.toBeNull();
+  expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"] .sd-particles')).not.toBeNull();
 
-    const onCreateMcp = vi.fn();
-    const mcpEmpty = mount(
-      <MemoryRouter>
-        <AggregateGrid {...gridProps({ kind: 'mcp', onCreateMcp })} />
-      </MemoryRouter>,
-    );
-    expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"]')?.textContent).toContain(
-      '还没有 MCP 聚合',
-    );
-    click(findButton('新建聚合', mcpEmpty)!);
-    expect(onCreateMcp).toHaveBeenCalledTimes(1);
+  const searchedMcp = mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps({ kind: 'mcp', search: '不存在' })} />
+    </MemoryRouter>,
+  );
+  expect(searchedMcp.querySelector('[data-testid="empty-state-panel"]')).not.toBeNull();
+  expect(searchedMcp.querySelector('[data-testid="state-mcp-empty"] .sd-particles')).toBeNull();
 
-    const onClearFilters = vi.fn();
-    const filtered = mount(
-      <MemoryRouter>
-        <AggregateGrid {...gridProps({ kind: 'rules', onClearFilters })} />
-      </MemoryRouter>,
-    );
-    const filteredEmpty = filtered.querySelector('[data-testid="state-filtered-empty"]')!;
-    expect(filteredEmpty.textContent).toContain('没有匹配的聚合');
-    click(findButton('清除筛选', filtered)!);
-    expect(onClearFilters).toHaveBeenCalledTimes(1);
-    expect(filteredEmpty.querySelector('a[href="/aggregates"]')?.textContent).toContain(
-      '查看全部聚合',
-    );
+  const filtered = mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps({ kind: 'rules', onClearFilters })} />
+    </MemoryRouter>,
+  );
+  const filteredEmpty = filtered.querySelector('[data-testid="state-filtered-empty"]')!;
+  expect(filteredEmpty.textContent).toContain('没有匹配的聚合');
+  click(findButton('清除筛选', filtered)!);
+  expect(onClearFilters).toHaveBeenCalledTimes(1);
+  expect(filteredEmpty.querySelector('a[href="/aggregates"]')?.textContent).toContain(
+    '查看全部聚合',
+  );
 
-    const searched = mount(
-      <MemoryRouter>
-        <AggregateGrid {...gridProps({ search: '不存在' })} />
-      </MemoryRouter>,
-    );
-    expect(searched.querySelector('[data-testid="state-filtered-empty"]')).not.toBeNull();
-  });
+  const searched = mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps({ search: '不存在' })} />
+    </MemoryRouter>,
+  );
+  expect(searched.querySelector('[data-testid="state-filtered-empty"]')).not.toBeNull();
 });
 
 describe('AggregateGrid 来源警告', () => {

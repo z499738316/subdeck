@@ -155,7 +155,7 @@
   }
 
   :root[data-theme='light'][data-sd-spotlight='on'] .sd-card-paper:hover::before {
-    opacity: 1;
+    opacity: var(--sd-spot-on, 0);
   }
 }
 
@@ -171,6 +171,11 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* 深色零特效 CSS 兜底：即使运行时属性缺失也不显示粒子画布。 */
+:root[data-theme='dark'] .sd-particles {
+  display: none;
 }
 
 /* 章节号 8px 视差：原生 scroll-driven，不劫持滚动；不支持则静态。 */
@@ -315,6 +320,10 @@
   align-items: center;
   gap: var(--space-0-5);
   min-width: 0;
+}
+
+.sd-card-actions-left {
+  flex: 0 0 auto;
 }
 
 .sd-card-actions-right {

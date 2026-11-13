@@ -35,7 +35,7 @@ const ROLES = 'product,ui,dev,test,deploy,assistant'
   .split(',')
   .map((r) => [`.claude/agents/${r === 'assistant' ? 'context/assistant' : r}.md`, r]);
 const COLOR_MAP = pairs(
-  'primary:--color-accent;primary-strong:--color-accent-strong;on-primary:--color-on-accent;bg:--color-bg;surface:--color-surface;surface-raised:--color-surface-raised;surface-sunken:--color-surface-sunken;text:--color-text;text-soft:--color-text-soft;muted:--color-muted;border-soft:--color-border:--sd-border-soft;border-control:--color-border-control;info:--color-info;success:--color-success;warn:--color-warn;danger:--color-danger;danger-strong:--color-danger-strong;focus:--color-focus;particle:--sd-particle;spotlight:--sd-spotlight',
+  'primary:--color-accent;primary-strong:--color-accent-strong;on-primary:--color-on-accent;on-danger:--color-on-danger;bg:--color-bg;surface:--color-surface;surface-raised:--color-surface-raised;surface-sunken:--color-surface-sunken;text:--color-text;text-soft:--color-text-soft;muted:--color-muted;border-soft:--color-border:--sd-border-soft;border-control:--color-border-control;info:--color-info;success:--color-success;warn:--color-warn;danger:--color-danger;danger-strong:--color-danger-strong;focus:--color-focus;particle:--sd-particle;spotlight:--sd-spotlight',
 );
 const TYPE_MAP = pairs(
   'body:--text-body:--text-body-line:--weight-regular:--font-sans;body-lg:--text-body-lg:--text-body-lg-line:--weight-regular:--font-sans;title-sm:--text-title-sm:--text-title-sm-line:--weight-semibold:--font-sans;meta:--text-meta:--text-meta-line:--weight-regular:--font-mono',
@@ -43,7 +43,7 @@ const TYPE_MAP = pairs(
 const SPACE_MAP = pairs(
   'space-1:--space-1:0;space-2:--space-2:0;space-3:--space-3:0;space-4:--space-4:0;control-sm:--control-sm:0;control-md:--control-md:0;control-lg:--control-lg:0;control-mobile:--control-mobile:0;card-h:--sd-card-h:0;card-h-md:--sd-card-h:720;card-desc-h:--sd-card-desc-h:0;card-actions-h:--sd-card-actions-h:0;card-actions-h-lg:--sd-card-actions-h:900;band-overlap:--sd-band-overlap:0;band-overlap-md:--sd-band-overlap:720',
 ).map(([a, b, c]) => [a, b, Number(c)]);
-// 49 个语义 token（02-ui.md §2.2）：20 colors + 4 typography + 15 spacing + 3 radius
+// 50 个语义 token（02-ui.md §2.2）：21 colors + 4 typography + 15 spacing + 3 radius
 // + 2 shadow + 1 z + 4 breakpoint；z-dialog 不在映射内，仅保留在 DESIGN 正文。
 export const DESIGN_TOKEN_MAP = [
   ...COLOR_MAP.map(([n]) => n),
@@ -202,8 +202,8 @@ function checkGeometry(d, css, root, media720, media900, add) {
 function checkDesign(root, add) {
   const files = ['DESIGN.md', 'web/src/styles/tokens.css'].map((f) => path.join(root, f));
   if (files.some((f) => !fs.existsSync(f))) return;
-  if (DESIGN_TOKEN_MAP.length !== 49 || new Set(DESIGN_TOKEN_MAP).size !== 49)
-    add('error', 'D015', 'scripts/check-docs.mjs', 1, 'DESIGN_TOKEN_MAP 应为 49 个唯一 token');
+  if (DESIGN_TOKEN_MAP.length !== 50 || new Set(DESIGN_TOKEN_MAP).size !== 50)
+    add('error', 'D015', 'scripts/check-docs.mjs', 1, 'DESIGN_TOKEN_MAP 应为 50 个唯一 token');
   const [designFile, tokensFile] = files;
   const text = fs.readFileSync(designFile, 'utf8');
   const end = text.indexOf('\n---', 4);

@@ -58,6 +58,8 @@ export interface ResourceCardHandlers {
   onDelete: (resource: Resource) => void;
   onAvailability: (resource: Resource) => void;
   onAccess: (resource: Resource) => void;
+  /** 正在执行启停的资源 id；该卡 Switch 进入 pending。 */
+  togglingId?: number | null;
 }
 
 /**
@@ -262,6 +264,7 @@ export function ResourceCard({
   style?: CSSProperties;
 }) {
   const copy = useResourceCopy(resource, baseUrl);
+  const toggling = handlers.togglingId === resource.id;
   const path = aiDisplayPath(resource);
   const description = resource.sourceError ? (
     <span className="text-warn">{resource.sourceError}</span>
@@ -282,6 +285,8 @@ export function ResourceCard({
           <Switch
             hitArea="card"
             checked={resource.enabled}
+            disabled={toggling}
+            aria-busy={toggling || undefined}
             aria-label={`${resource.enabled ? '停用资源' : '启用资源'} ${resource.name}`}
             onCheckedChange={() => handlers.onToggle(resource)}
             data-testid={`action-toggle-${resource.id}`}

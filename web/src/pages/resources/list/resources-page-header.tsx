@@ -19,7 +19,7 @@ export function ResourcesPageHeader({
       index="01"
       eyebrow="资源配置"
       title="资源配置"
-      description="集中管理规则、TVBox、书源、订阅清单、AI 模型与通用文件；MCP 服务在独立页签维护。"
+      description="集中管理规则、TVBox、书源、订阅清单、AI 模型与通用文件；MCP 聚合并入聚合页，可按类型筛选、启停和检查。"
       pill={typeof counts.all === 'number' ? `${counts.all} 条 · ${resultCount} 个结果` : undefined}
       actions={
         <>

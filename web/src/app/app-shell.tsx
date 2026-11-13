@@ -23,7 +23,7 @@ function shellContentClass(isSettings: boolean): string {
 
 function pageWrapperClass(isEditor: boolean, isSettings: boolean): string {
   return cn(
-    'mx-auto flex w-full flex-1 flex-col px-[var(--layout-gutter-sm)] pt-4 md:px-[var(--layout-gutter-md)] lg:pt-5 xl:px-[var(--layout-gutter)]',
+    'sd-page-gutter mx-auto flex w-full flex-1 flex-col pt-4 lg:pt-5',
     isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
     isSettings && 'min-[1024px]:min-h-0',
   );

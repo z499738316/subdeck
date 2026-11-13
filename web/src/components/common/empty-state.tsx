@@ -9,6 +9,7 @@ export interface EmptyStateProps {
   secondary?: React.ReactNode;
   compact?: boolean;
   className?: string;
+  testId?: string;
 }
 
 export function EmptyState({
@@ -19,9 +20,11 @@ export function EmptyState({
   secondary,
   compact,
   className,
+  testId,
 }: EmptyStateProps) {
   return (
     <div
+      data-testid={testId}
       className={cn(
         'flex flex-col items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface text-center',
         compact ? 'gap-1 px-4 py-5' : 'gap-2 px-6 py-10',

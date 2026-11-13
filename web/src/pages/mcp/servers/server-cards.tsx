@@ -189,7 +189,7 @@ function CompactServerCard({ server, actions, checking, className, style }: Card
   return (
     <article
       className={cn(CARD_SHELL, 'cursor-pointer', className)}
-      data-sd-spotlight
+      data-sd-spotlight="true"
       data-compact="true"
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
@@ -264,7 +264,7 @@ export function McpServerCard({
   return (
     <article
       className={cn(CARD_SHELL, 'cursor-pointer', className)}
-      data-sd-spotlight
+      data-sd-spotlight="true"
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
       onClick={() => actions.onEdit(server)}

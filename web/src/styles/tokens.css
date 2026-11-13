@@ -26,6 +26,7 @@
   --color-accent-fill: #e2915f;
   --color-accent-strong: #f3b58f;
   --color-on-accent: #1b120c;
+  --color-on-danger: #1b120c;
   --color-accent-soft: rgba(226, 145, 95, 0.12);
   --color-accent-border: #9a6244;
   --color-info: #7cb7e8;
@@ -210,7 +211,7 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* 2.3.0「钢蓝冷雾」：浅色全量 token；深色 :root 59 个 --color-* 一行不改。 */
+  /* 2.3.0「钢蓝冷雾」：浅色全量 token；深色 :root 60 个 --color-* 一行不改。 */
   --color-bg: #dfeaf6;
   --color-bg-grid: rgba(64, 98, 132, 0.05);
   --color-surface: #e9f1f9;
@@ -230,6 +231,7 @@
   --color-accent-fill: #1f5c96;
   --color-accent-strong: #174a7a;
   --color-on-accent: #f4f9ff;
+  --color-on-danger: #f4f9ff;
   --color-accent-soft: rgba(31, 92, 150, 0.09);
   --color-accent-border: #4d7aa8;
   --color-info: #0b6b70;
@@ -344,6 +346,7 @@
   --color-accent-fill: var(--color-accent-fill);
   --color-accent-strong: var(--color-accent-strong);
   --color-on-accent: var(--color-on-accent);
+  --color-on-danger: var(--color-on-danger);
   --color-accent-soft: var(--color-accent-soft);
   --color-accent-border: var(--color-accent-border);
   --color-info: var(--color-info);

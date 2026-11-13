@@ -18,7 +18,13 @@ const GRID_CLASS = 'grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3';
 
 function ResourceSkeletons() {
   return (
-    <div className={GRID_CLASS} data-testid="state-loading" aria-label="正在加载资源">
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="正在加载资源"
+      className={GRID_CLASS}
+      data-testid="state-loading"
+    >
       {Array.from({ length: 6 }, (_, index) => (
         <CardSkeleton key={index} />
       ))}
@@ -79,10 +85,12 @@ function ResourcesEmptyState({
           }
         />
       ) : (
-        <div className="relative">
+        <div className="relative isolate">
           <WarmParticles />
-          <div className="relative z-[1]">
+          <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
             <EmptyState
+              className="mx-auto w-full max-w-[640px]"
+              testId="empty-state-panel"
               title="还没有资源"
               description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
               primary={
@@ -130,7 +138,13 @@ export function ResourcesPageList({
   onCreate: (kind?: CreateKind) => void;
 }) {
   if (filter === 'subscriptions') return <SubscriptionChecksPanel />;
-  if (loading) return <ResourceSkeletons />;
+  if (loading) {
+    return view === 'table' ? (
+      <ResourceTable resources={[]} handlers={handlers} loading />
+    ) : (
+      <ResourceSkeletons />
+    );
+  }
   if (error) {
     return (
       <div data-testid="state-error">

@@ -66,6 +66,7 @@ export function ResourcesPageContent() {
       setAvailability(resource);
     },
     onAccess: setAccess,
+    togglingId: actions.togglingId,
   };
   const openCreate = (kind: Resource['kind'] = 'rules') => {
     setNewKind(kind);
