@@ -4,6 +4,7 @@ import {
   openAiToAnthropicRequest,
 } from '../../../shared/ai/protocol/index.js';
 import { HttpError } from '../../../errors.js';
+import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { AiUpstreamError } from '../errors.js';
 import {
   fetchAiUpstream,
@@ -306,7 +307,8 @@ function modelBudgetBlock(resource) {
 
 /** 尝试单个资源；返回 null 表示跳过，否则返回 key 尝试结果 + 命中信息。 */
 async function attemptResource(resource, context) {
-  const { body, stream, clientHeaders, signal, inbound, onUpstream, state } = context;
+  const { body, stream, clientHeaders, signal, inbound, onUpstream, state, candidateIndex } =
+    context;
   if (signal?.aborted) throw new HttpError(499, '客户端已断开');
   const selection = selectUpstreamEndpoint(resource.ai, inbound);
   if (!selection) return null;
@@ -327,6 +329,15 @@ async function attemptResource(resource, context) {
     ai: resource.ai,
     inbound,
     wire,
+  });
+  // 候选即将发请求：先补 model/资源归属，让失败/断开的 499 行也能定位上游。
+  markCandidateSelected(activeAbortTracker(), {
+    candidateIndex,
+    model: resource.ai.model,
+    resource,
+    protocol: wire,
+    endpointType: endpoint.type,
+    includeEndpointType: inbound !== 'anthropic',
   });
   const outcome = await attemptResourceKeys({
     resource,
@@ -365,8 +376,8 @@ export async function requestWithFailover(
   };
   const context = { body, stream, clientHeaders, signal, inbound, onUpstream, state };
 
-  for (const resource of list) {
-    const outcome = await attemptResource(resource, context);
+  for (const [index, resource] of list.entries()) {
+    const outcome = await attemptResource(resource, { ...context, candidateIndex: index + 1 });
     if (outcome?.response) {
       return {
         response: outcome.response,

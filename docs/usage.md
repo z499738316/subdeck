@@ -690,6 +690,19 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当前计费模式估算，不等于上游账单。
 - **兼容**：入站访问密钥、聚合 token、`/cc/<slug>` 鉴权与 `/v1/*` 协议完全不变；回滚 1.29.1 后预算不执行、上游 key 不读取，配置与计数保留。
 
+**AI 网关 499 排障上下文（访问日志）**
+
+客户端在响应写完前断开时，访问日志会合成 `status=499`。AI 网关（`kind=ai`）的 499 行现在额外带 4 个 `detail` 键，用于判断断开发生在哪个阶段；正常完成、非 499、非 AI 行不写这些键，历史 499 行保持无这些键（不回填）：
+
+| 键 | 含义 |
+| --- | --- |
+| `detail.abort_stage` | 断开时阶段：`pre_upstream`（未触达上游）、`awaiting_upstream_headers`（已发出上游请求，等响应头）、`upstream_responded`（已收到上游响应头，尚未写客户端）、`streaming`（已开始写流式响应）、`writing_response`（已开始写非流式响应）、`unknown`（缺少里程碑） |
+| `detail.abort_upstream_status` | 最后一次收到的上游 HTTP 状态（含失败尝试），0 = 未收到任何上游响应头 |
+| `detail.abort_candidate_index` | 当前/最后实际发起上游请求的候选序号（1 起），0 = 未发出任何上游请求 |
+| `detail.abort_upstream_attempts` | 实际发出的上游 HTTP 请求次数（含同模型多 key 轮换与 thinking 重试），0 = 未触达上游 |
+
+阶段判定按最后一次状态转换：进入网关 → `pre_upstream`；每次实际发出上游请求 → `awaiting_upstream_headers`（新尝试重置）；收到上游响应头 → `upstream_responded`；开始向客户端写响应头/首字节 → `streaming`（`is_stream=1`）或 `writing_response`（`is_stream=0`），此后不再回退。`abort_upstream_status` 不因新尝试开始而清零，可看出故障转移前上游给过什么状态。复用已有字段：`duration_ms`、`bytes`、`is_stream`、`first_byte_ms`、`model`、`upstream_model`、`detail.request_id`、`detail.client_model`、`detail.resource_id`/`resource_slug`/`upstream_resource`/`modelName`。其中 `first_byte_ms` 沿用既有列口径，保留上游首数据的真实毫秒（不套用 3 个 `abort_*` 计数的 0–999 上限）。为让断开行可定位，AI 网关在请求体解析后即写 `is_stream`、选定候选时即写 `model` 与资源归属、观测到上游首数据时即写 `first_byte_ms`；这些字段在失败/断开行上的出现属于预期变化（流式请求统计与按模型分组会纳入部分失败/断开样本），公开接口、响应、超时、重试与计费口径不变。
+
 #### 4.6 整包配置（profile）
 
 「聚合配置」新增第六种类型「整包配置」，把本机代理订阅、规则集与策略组组合成一份完整的 mihomo / Nikki YAML：

@@ -174,7 +174,7 @@ async function runOpenAiRoute(gw, handler, extra = {}) {
   }
   const body = await readRequestBody(gw, sendOpenAiError);
   if (body === undefined) return;
-  recordGatewayRequestBody(res, body, ctx.setAccessContext);
+  recordGatewayRequestBody(res, body, ctx.setAccessContext, { stream: body?.stream === true });
 
   const controller = new AbortController();
   res.on('close', () => controller.abort());
@@ -208,6 +208,21 @@ async function runOpenAiRoute(gw, handler, extra = {}) {
   }
 }
 
+/**
+ * messages 入口请求体上下文：count_tokens 是辅助计数（失败回退本地估算），
+ * 不进入 AI 报错通知口径，也没有客户端流式语义；只对 messages 记录流式意图。
+ */
+function recordMessagesBody(res, rest, body, setAccessContext) {
+  const countTokensOnly = rest.endsWith('/count_tokens');
+  recordGatewayRequestBody(
+    res,
+    body,
+    setAccessContext,
+    countTokensOnly ? {} : { stream: body?.stream === true },
+  );
+  return countTokensOnly;
+}
+
 async function runMessagesRoute(gw) {
   const { req, res, aggregate, rest, requestId, ctx } = gw;
   if (req.method !== 'POST') {
@@ -224,7 +239,7 @@ async function runMessagesRoute(gw) {
   }
   const body = await readRequestBody(gw, sendAnthropicError);
   if (body === undefined) return;
-  recordGatewayRequestBody(res, body, ctx.setAccessContext);
+  const countTokensOnly = recordMessagesBody(res, rest, body, ctx.setAccessContext);
 
   const controller = new AbortController();
   res.on('close', () => controller.abort());
@@ -233,8 +248,6 @@ async function runMessagesRoute(gw) {
     upstreamInfo = upstream;
     setUpstreamContext(res, upstream, ctx.setAccessContext, false);
   };
-  // count_tokens 是辅助计数（失败回退本地估算），不进入 AI 报错通知口径。
-  const countTokensOnly = rest.endsWith('/count_tokens');
   const notifyFailure = countTokensOnly
     ? null
     : createAiGatewayFailureReporter({ aggregate, body, requestId, res });

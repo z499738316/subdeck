@@ -1,4 +1,5 @@
 import { AiUpstreamError } from '../errors.js';
+import { activeAbortTracker } from '../abort-tracker.js';
 import {
   ERROR_BODY_LIMIT,
   ERROR_BODY_TIMEOUT_MS,
@@ -40,9 +41,21 @@ function createUpstreamAbort(timeoutMs, signal) {
   return { timer, state, combined };
 }
 
+/** 生命周期观测失败不能影响上游请求本身。 */
+function notifyAbortTracker(notify) {
+  try {
+    const tracker = activeAbortTracker();
+    if (tracker) notify(tracker);
+  } catch {
+    /* 观测失败不影响上游请求 */
+  }
+}
+
 async function fetchWithAbort(url, options, { timer, state, signal }) {
   let response;
   try {
+    // 真正调用 fetch 前记一次尝试；收到响应头即记状态（含失败状态）。
+    notifyAbortTracker((tracker) => tracker.upstreamRequestSent());
     response = await fetch(url, options);
   } catch (err) {
     if (signal?.aborted) throw err;
@@ -59,6 +72,7 @@ async function fetchWithAbort(url, options, { timer, state, signal }) {
   } finally {
     clearTimeout(timer);
   }
+  notifyAbortTracker((tracker) => tracker.upstreamHeadersReceived(response.status));
   return response;
 }
 

@@ -3,6 +3,7 @@ import {
   estimateAnthropicTokens,
   findAiEndpoint,
 } from '../../../shared/ai/protocol/index.js';
+import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { COUNT_TOKENS_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError } from '../errors.js';
 import { fetchAiUpstream, readResponseText, resourceKey } from '../http.js';
@@ -144,7 +145,8 @@ function finishCountTokens({ res, resource, ai, inputTokens, metrics, onUpstream
 
 /** 尝试一个上游；返回 true 表示已写出响应，false 表示换下一个候选。 */
 async function tryCountTokensResource(resource, context) {
-  const { res, body, clientHeaders, signal, metrics, onUpstream, onUsage } = context;
+  const { res, body, clientHeaders, signal, metrics, onUpstream, onUsage, candidateIndex } =
+    context;
   let apiKey;
   try {
     apiKey = resourceKey(resource);
@@ -154,6 +156,15 @@ async function tryCountTokensResource(resource, context) {
   const ai = resource.ai;
   const endpoint = findAiEndpoint(ai, 'anthropic');
   const countBody = buildCountTokensBody(body, ai);
+  // 候选即将发请求：先补 model/资源归属；count_tokens 沿用 messages 入口不写端点类型。
+  markCandidateSelected(activeAbortTracker(), {
+    candidateIndex,
+    model: ai.model,
+    resource,
+    protocol: 'anthropic',
+    endpointType: endpoint?.type || '',
+    includeEndpointType: false,
+  });
   try {
     const response = await fetchCountTokens({
       ai,
@@ -195,7 +206,8 @@ export async function handleCountTokensRequest({
     return;
   }
   const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
-  for (const resource of collectCountTokensCandidates(aggregate, body)) {
+  const candidates = collectCountTokensCandidates(aggregate, body);
+  for (const [index, resource] of candidates.entries()) {
     if (signal?.aborted) return;
     if (isCountTokensUnsupported(resource.id)) continue;
     const done = await tryCountTokensResource(resource, {
@@ -206,6 +218,7 @@ export async function handleCountTokensRequest({
       metrics,
       onUpstream,
       onUsage,
+      candidateIndex: index + 1,
     });
     if (done) return;
   }

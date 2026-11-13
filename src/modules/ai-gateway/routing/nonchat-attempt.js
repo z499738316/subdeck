@@ -1,5 +1,6 @@
 import { HttpError } from '../../../errors.js';
 import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
+import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
 import {
@@ -217,7 +218,7 @@ async function runNonChatKeyAttempts(ctx, resource, endpoint, keyInfo, payload) 
   return { outcome: null, modelFailed };
 }
 
-export async function attemptNonChatResource(ctx, resource) {
+export async function attemptNonChatResource(ctx, resource, candidateIndex = 1) {
   if (ctx.signal?.aborted) throw new HttpError(499, '客户端已断开');
   const ai = resource.ai;
   const endpoint = findEndpointByTypes(ai, ctx.acceptedEndpointTypes);
@@ -237,6 +238,15 @@ export async function attemptNonChatResource(ctx, resource) {
     return null;
   }
 
+  // 候选即将发请求：先补 model/资源归属，失败/断开的 499 行也能定位上游。
+  markCandidateSelected(activeAbortTracker(), {
+    candidateIndex,
+    model: ai.model,
+    resource,
+    protocol: 'openai',
+    endpointType: endpoint.type,
+    includeEndpointType: true,
+  });
   const payload = resolveNonChatBody(ctx, resource);
   const { outcome, modelFailed } = await runNonChatKeyAttempts(
     ctx,

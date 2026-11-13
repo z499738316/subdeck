@@ -14,6 +14,13 @@ import {
   aiDefaultBillingUnitSize,
 } from './shared/ai/protocol/index.js';
 import { loadHolidayCalendar, describeHolidayCalendar } from './infra/holidays.js';
+import {
+  finalizeLogContext,
+  nonNegInt,
+  parseDetail,
+  safeDetail,
+  truncate,
+} from './infra/access-log-detail.js';
 
 /*
  * 访问日志 / 操作日志 / 流量统计。
@@ -64,52 +71,9 @@ const RANGE_MS = {
   '90d': 90 * 24 * 60 * 60 * 1000,
 };
 
-function truncate(value, max) {
-  const text = String(value == null ? '' : value);
-  return text.length > max ? text.slice(0, max) : text;
-}
-
-function safeDetail(detail) {
-  if (!detail || typeof detail !== 'object') return '{}';
-  let json;
-  try {
-    json = JSON.stringify(detail);
-  } catch {
-    return '{}';
-  }
-  if (!json) return '{}';
-  if (json.length <= 8000) return json;
-  /*
-   * 旧逻辑直接 slice JSON 字符串，会写出无法解析的半截 JSON。
-   * 这里降级为合法对象；新明细在 audit-detail 中已按语义裁剪到预算内，
-   * 走到这里的只会是异常的超大旧式 detail。
-   */
-  return JSON.stringify({
-    v: 1,
-    summary: '明细过长，已省略',
-    changes: [],
-    truncated: true,
-    omitted: 1,
-  });
-}
-
-function parseDetail(value) {
-  if (!value) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
 function targetId(value) {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-function nonNegInt(value) {
-  return Math.max(0, Math.round(Number(value) || 0));
 }
 
 /* -------------------------- 访问日志异步写入队列 -------------------------- */
@@ -317,8 +281,14 @@ export function trackAccess(req, res) {
     const written = socket?.bytesWritten ?? socketStart;
     const bytes = Math.max(0, written - socketStart);
     const durationMs = Math.max(0, Number(process.hrtime.bigint() - startedAt) / 1e6);
+    // 仅 AI 网关合成的 499 行补阶段上下文；其余行保持原字段不变。
+    const rowContext = finalizeLogContext(context, {
+      status,
+      lifecycle: state.lifecycle,
+      clientStarted: res.headersSent === true || bytes > 0,
+    });
     recordAccessLog({
-      ...context,
+      ...rowContext,
       createdAt,
       method: req.method || '',
       path: sanitizeAccessPath(req.url),
@@ -347,6 +317,15 @@ export function setAccessContext(res, context = {}) {
     ...context,
     detail: { ...(current.detail || {}), ...(context.detail || {}) },
   };
+}
+
+/**
+ * AI 网关注册请求生命周期快照（仅用于 499 排障上下文）；未 trackAccess 时忽略。
+ */
+export function setAccessLifecycle(res, lifecycle) {
+  const state = res._accessTrack;
+  if (!state) return;
+  state.lifecycle = lifecycle;
 }
 
 function normalizeRange(value, allowed, fallback) {
@@ -567,12 +546,6 @@ const AI_ROW_BILLABLE_INPUT_EXPR = `CASE
     THEN MAX(0, input_tokens - (${AI_ROW_CACHE_READ_EXPR}))
   ELSE input_tokens
 END`;
-
-function envPositiveInt(name, fallback, max = 10_000_000) {
-  const value = Number(process.env[name]);
-  if (!Number.isFinite(value) || value <= 0) return fallback;
-  return Math.min(Math.floor(value), max);
-}
 
 function parseDetailJson(detail) {
   if (!detail) return {};

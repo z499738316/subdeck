@@ -10,6 +10,7 @@
  * import，不重复注入。
  */
 import { HttpError } from '../../../errors.js';
+import { createAbortTracker, runWithAbortTracker } from '../abort-tracker.js';
 import { AI_CORS_HEADERS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError, sendOpenAiError } from '../errors.js';
 import { sanitizeUpstreamError } from '../http.js';
@@ -20,6 +21,7 @@ import {
   applyAiUsage,
   createAiGatewayFailureReporter,
   gatewayFailureFields,
+  recordGatewayCandidate,
   recordGatewayError,
   recordGatewayUsage,
   setUpstreamContext,
@@ -210,9 +212,7 @@ function handleModelRoutes(gw) {
   return true;
 }
 
-async function handleAiGateway(req, res, pathname, query, ctx) {
-  if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
-
+async function dispatchGatewayRequest(req, res, pathname, query, ctx, tracker) {
   // 每个网关请求都带可关联的请求 ID，便于客户端错误上报与服务端排障。
   const requestId = setGatewayRequestId(res);
   for (const [key, value] of Object.entries(AI_CORS_HEADERS)) res.setHeader(key, value);
@@ -223,6 +223,9 @@ async function handleAiGateway(req, res, pathname, query, ctx) {
   }
 
   ctx.trackAccess(req, res);
+  // 生命周期只用于 499 排障：进入网关即建立起点，之后只在里程碑更新内存状态。
+  ctx.setAccessLifecycle(res, tracker);
+  tracker.enter();
   ctx.setAccessContext(res, {
     kind: 'ai',
     targetType: 'aggregate',
@@ -249,6 +252,16 @@ async function handleAiGateway(req, res, pathname, query, ctx) {
   if (await handleChatRoutes(gw)) return true;
   gw.sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
   return true;
+}
+
+async function handleAiGateway(req, res, pathname, query, ctx) {
+  if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
+  const tracker = createAbortTracker({
+    onCandidate: (candidate) => recordGatewayCandidate(res, candidate, ctx.setAccessContext),
+  });
+  return runWithAbortTracker(tracker, () =>
+    dispatchGatewayRequest(req, res, pathname, query, ctx, tracker),
+  );
 }
 
 export function createAiGatewayHandler(deps) {

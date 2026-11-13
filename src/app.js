@@ -4,7 +4,7 @@ import { findResourceById, findResourceBySlug } from './db.js';
 import { findAggregateBySlug, findAggregateBySlugAndKind } from './aggregates.js';
 import { BEHAVIORS } from './resources.js';
 import { RULE_TYPE_PROXY, normalizeRuleType } from './legado-rules.js';
-import { setAccessContext, trackAccess } from './logs.js';
+import { setAccessContext, setAccessLifecycle, trackAccess } from './logs.js';
 import { handleMcpEndpoint } from './mcp-gateway.js';
 import { AI_BODY_LIMIT, ASR_BODY_READ_TIMEOUT_MS } from './infra/config.js';
 import { sendError, sendJson, sendText } from './http/response.js';
@@ -139,6 +139,7 @@ export function createApp() {
     asrBodyReadTimeoutMs: ASR_BODY_READ_TIMEOUT_MS,
     trackAccess,
     setAccessContext,
+    setAccessLifecycle,
     findAggregateBySlugAndKind,
     safeEqual,
   });

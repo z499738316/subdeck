@@ -12,6 +12,16 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.4.2（2026-11-13）
+
+AI 网关 499 访问日志排障上下文版本：客户端在响应写完前断开时，`kind=ai` 的 499 行在既有 `access_logs.detail` JSON 中追加固定阶段与上游尝试信息，便于区分“等上游响应头 / 上游已响应 / 流式传输中 / 写响应中 / 未触达上游”。不改 499 判定、客户端可见响应、超时、重试、计费、鉴权、路由、数据库 schema 与运行时依赖，无数据迁移。
+
+- **新增 detail 键（仅 AI 网关 499 行，恰好 4 个）**：`abort_stage`（6 值固定枚举）、`abort_upstream_status`（最后一次上游 HTTP 状态，0–999）、`abort_candidate_index`（最后一次实际发起请求的候选序号，0–999）、`abort_upstream_attempts`（实际上游 HTTP 尝试次数，0–999）；序列化合计 ≤512 字节，`detail` 仍受既有 8000 字符上限保护。
+- **复用既有字段**：`duration_ms`、`bytes`、`is_stream`、`first_byte_ms`、`model`、`upstream_model` 与 `detail.request_id`/`client_model`/资源归属；`first_byte_ms` 保留上游首帧/完整响应体的真实毫秒，不受 `abort_*` 的 999 上限约束。
+- **不兼容变更（旧 → 新，仅日志/统计口径）**：`is_stream`、`model`、`first_byte_ms` 在 AI 网关请求体解析/候选选定/观测到上游首数据时即写入，失败与断开行也可能有值；历史 499 行不回填 `abort_*`，读取端按未知处理。499 仍不计费、不计入可用性分母、不触发失败通知。
+- **脱敏**：新增字段只有枚举与整数，不记录请求/响应体、prompt、messages、工具参数、Authorization、Cookie、API Key、token、完整 IP、真实 slug/公开链接或上游 URL/host；生命周期状态仅存内存。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.4.2；`/health` 返回 `{"status":"ok","version":"2.4.2"}`，MCP `serverInfo.version` 同步。
+
 ### 2.4.1（2026-11-13）
 
 UI 修复补丁：修复 danger 实底按钮文字对比度（WCAG AA）、表格视图加载骨架、空态粒子可见性与动效生命周期；不改 API、数据库 schema、鉴权、MCP/AI 工具注册、公开链接、配置项与运行时依赖，无数据迁移，客户端无需改动。

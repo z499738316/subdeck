@@ -1,5 +1,14 @@
+import { activeAbortTracker } from '../abort-tracker.js';
+
 function markFirstByte(metrics) {
-  if (!metrics.firstByteAt) metrics.firstByteAt = Date.now();
+  if (metrics.firstByteAt) return;
+  metrics.firstByteAt = Date.now();
+  try {
+    // 499 排障：断开前已观测到上游首数据/完整响应体时保留耗时（只记第一次）。
+    activeAbortTracker()?.upstreamFirstData(firstByteMsOf(metrics));
+  } catch {
+    /* 观测失败不影响指标采集 */
+  }
 }
 
 function firstByteMsOf(metrics) {

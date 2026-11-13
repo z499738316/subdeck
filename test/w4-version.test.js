@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXPECTED_VERSION = '2.4.1';
+const EXPECTED_VERSION = '2.4.2';
 
 function read(...parts) {
   return fs.readFileSync(path.join(root, ...parts), 'utf8');
@@ -161,9 +161,10 @@ test('版本号在 package.json / src/infra/config.js / README / CHANGELOG 中�
   assert.doesNotMatch(server, /const VERSION =/, 'server.js 不得保留第二份版本字面量');
 
   const readme = read('README.md');
-  assert.match(readme, /当前版本：\*\*2\.4\.1\*\*/, 'README 当前版本不正确');
+  assert.match(readme, /当前版本：\*\*2\.4\.2\*\*/, 'README 当前版本不正确');
   // 2026-11-13 文档规范化：版本历史迁至 CHANGELOG.md，README 只保留“当前版本”。
   const changelog = read('CHANGELOG.md');
+  assert.match(changelog, /### 2\.4\.2（2026-11-13）/, 'CHANGELOG 缺少 2.4.2 发布小节');
   assert.match(changelog, /### 2\.4\.1（2026-11-13）/, 'CHANGELOG 缺少 2.4.1 发布小节');
   assert.match(changelog, /### 2\.4\.0（2026-11-13）/, 'CHANGELOG 缺少 2.4.0 发布小节');
   assert.match(changelog, /### 2\.3\.2（2026-11-12）/, 'CHANGELOG 缺少 2.3.2 发布小节');
@@ -184,7 +185,7 @@ test('版本号在 package.json / src/infra/config.js / README / CHANGELOG 中�
 
   // mcp-server 的兜底版本与文档必须同步，避免 MCP initialize 返回旧版本。
   const mcpServer = read('src', 'mcp-server.js');
-  assert.match(mcpServer, /packageInfo\.version \|\| '2\.4\.1'/, 'mcp-server 兜底版本不正确');
+  assert.match(mcpServer, /packageInfo\.version \|\| '2\.4\.2'/, 'mcp-server 兜底版本不正确');
   const doc = read('docs', 'ai-model-types.md');
   assert.match(doc, /# AI 模型类型与全类型网关/, '缺少 AI 模型类型文档');
 });

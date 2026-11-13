@@ -141,11 +141,25 @@ export function createAiGatewayFailureReporter({ aggregate, body, requestId, res
  * 都只进 detail 不落列：access_logs.model 存的是映射后模型，靠 client_model
  * 才能定位分类器回退流量。消毒：截断 120，空则不写键；safeguards 只记布尔、
  * 仅 true 时写键，内容（可能含工具描述/计划摘要）绝不落库。
+ * stream 只在调用方明确传入布尔值时写 is_stream 列（客户端流式意图）；
+ * 非对话入口与 count_tokens 不传，保持旧口径。
  */
-export function recordGatewayRequestBody(res, body, setAccessContext) {
+export function recordGatewayRequestBody(res, body, setAccessContext, { stream } = {}) {
   const clientModel = typeof body?.model === 'string' ? body.model.trim().slice(0, 120) : '';
   const detail = {};
   if (clientModel) detail.client_model = clientModel;
   if (body && typeof body === 'object' && body.safeguards != null) detail.has_safeguards = true;
-  setAccessContext(res, { detail });
+  // 客户端流式意图在请求体解析后即落列：失败/断开的 499 行也能区分流式与否。
+  setAccessContext(res, typeof stream === 'boolean' ? { detail, isStream: stream } : { detail });
+}
+
+/**
+ * 候选项选定即写映射模型与资源归属（499/失败行也能看到“本来要用哪个上游”）。
+ * 字段与 onUpstream 一致；messages/count_tokens 入口不写 endpoint_type。
+ * 只使用候选对象上已有的模型/资源键，不读取上游地址或凭据。
+ */
+export function recordGatewayCandidate(res, candidate, setAccessContext) {
+  if (!candidate?.model) return;
+  setAccessContext(res, { model: candidate.model });
+  setUpstreamContext(res, candidate, setAccessContext, candidate.includeEndpointType !== false);
 }

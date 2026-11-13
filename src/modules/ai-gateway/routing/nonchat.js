@@ -168,8 +168,8 @@ export async function requestNonChatWithFailover(aggregate, options = {}) {
   if (typeof ctx.preflightCandidates === 'function') ctx.preflightCandidates();
 
   ctx.list = resolveNonChatList(ctx);
-  for (const resource of ctx.list) {
-    const outcome = await attemptNonChatResource(ctx, resource);
+  for (const [index, resource] of ctx.list.entries()) {
+    const outcome = await attemptNonChatResource(ctx, resource, index + 1);
     if (outcome) return outcome;
     if (ctx.stopAll) break;
   }
