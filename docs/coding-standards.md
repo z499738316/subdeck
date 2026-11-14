@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-11-14
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -126,7 +126,7 @@ src                  -/->  web              # 后端不得依赖前端源码
 public               # 只存构建产物，不手写页面代码
 ```
 
-- 禁止循环依赖（`import-x/no-cycle` 必须为 0）。
+- 禁止新增循环依赖。`import-x/no-cycle` **当前未纳入门禁**（未安装/启用该插件）；存量 1 个环 `src/tvbox.js` ↔ `src/tvbox-templates.js`，登记在 `docs/tech-debt.md`，S3 解环后再启用并要求为 0。
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 跨模块调用只能通过对方 `service` 的公开函数；不得直接读对方表。
 - 一个模块的 `repository` 只能被本模块 `service` 调用。
@@ -201,10 +201,12 @@ public               # 只存构建产物，不手写页面代码
 | 函数参数 | ≤ 4；更多用 options 对象 | 同上 |
 | 嵌套层级 | ≤ 3（`if/for/try` 合计） | 不再新增第 4 层 |
 | 圈复杂度 | ≤ 15 | 超标函数加注释并登记拆分任务 |
+| 测试文件（`test/**/*.js`、`e2e/**/*.ts`、`web/src/**/*.{test,spec}.{ts,tsx}`、`web/src/test/**`） | 不设行数上限；单函数仍按 ≤ 60 / render ≤ 80 | 同左 |
 
 规则：
 
-- 超过 800 行的文件必须在任务产物或技术债清单登记；拆分前不得新增独立功能。
+- 测试文件规模与 `check:size` 一致：test 类不设文件行数上限，只检查函数行数；`test/**/*.mjs`（fixtures/helpers）当前被 `check:size` 归为 backend 类（400/600 行），口径差异登记在 `docs/tech-debt.md`。
+- 超过 800 行的文件必须在 `docs/tech-debt.md` 或任务产物登记；拆分前不得新增独立功能。
 - 一个函数只做一件事；“校验 + 转换 + 写库 + 发通知”必须拆成四步。
 - 路由 handler 目标 ≤ 30 行：解析参数 → 调 service → 返回响应。
 - 超长 HTML 模板必须拆成 `render<Section>()` 子函数或独立组件文件。
@@ -305,7 +307,8 @@ async function handleCreateResource(req, res) {
 
 ## 10. 日志、审计与敏感信息
 
-- 日志使用统一 `logger`（`src/infra/logger.js`），禁止散落 `console.log`。
+- 运行期（请求处理、后台任务、模块逻辑）日志统一使用 `logger`（`src/infra/logger.js`），禁止散落 `console.log`。
+- 例外：启动横幅（进程启动时打印监听地址/数据目录）与 CLI 脚本（`scripts/`、`tools/`）可直接使用 `console`。存量运行期 `console` 随文件拆分迁移，见 `docs/tech-debt.md`。
 - 日志字段：`level`、`time`、`requestId`、`module`、`message`、`context`。
 - 禁止记录：API Key、token、Cookie、密码、私钥、完整上游请求头/响应体、用户隐私内容。
 - 敏感字段统一脱敏：`api_key`、`authorization`、`token`、`secret`、`password`、`cookie`。
@@ -580,7 +583,7 @@ npm run e2e           # Playwright 真实 Chromium
 - 基线：`.quality/lint-baseline.json`（文件 + 规则计数）、`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 门禁以 base 提交中的 `.quality/lint-baseline.json` 为准，工作区抬高的计数不生效；base 无基线时仅在本次变更新增该文件（或显式 `LINT_BASELINE_BOOTSTRAP=1`）时 bootstrap，并核对存量变更文件基线不高于 base 实际违规。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。
 - 工具类：`tools/**` 作为独立 tooling 分类，新文件 ≤1600 行、函数 ≤90 行（当前全局流水线工具 1459 行）；仍执行阈值跨越与 >1000 行不得增长规则。
-- 已知限制：lint 按计数而非按行抑制，修掉同一规则的旧违规可抵消新违规；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。后续增强（未纳入当前门禁）：导入环、参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
+- 已知限制：lint 按计数而非按行抑制，修掉同一规则的旧违规可抵消新违规；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。后续增强（未纳入当前门禁）：导入环（`import-x/no-cycle`，口径见第 2 节：存量 1 个环 `src/tvbox.js` ↔ `src/tvbox-templates.js`，S3 解环后启用）、参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
 
 ---
 

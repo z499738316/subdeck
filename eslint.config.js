@@ -10,6 +10,7 @@ const NODE_FILES = [
   'scripts/**/*.js',
   'scripts/**/*.mjs',
   'test/**/*.js',
+  'test/**/*.mjs',
   '.claude/hooks/**/*.mjs',
   'tools/**/*.mjs',
 ];
@@ -18,6 +19,7 @@ export default [
   {
     ignores: [
       'node_modules/**',
+      '.deploy-tmp/**',
       'substore/**',
       'substore-data/**',
       'data/**',

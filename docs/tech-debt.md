@@ -1,0 +1,140 @@
+---
+status: current
+owner: dev
+updated: 2026-11-14
+canonical_for: ["tech-debt"]
+supersedes: []
+---
+
+# Subdeck 技术债清单
+
+本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
+
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。
+- 重新统计：
+  - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
+  - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
+  - legacy 根模块：`ls src/*.js`
+  - 改动频率：`git log --oneline -- <file> | wc -l`
+- 负责人：拆分任务立项时由助理指派；未立项前为 `dev`（研发角色）。
+- 状态取值：`待拆分` / `待迁移` / `待处理` / `进行中` / `已完成`（合入后改为已完成，下次复核时删除该行）。
+
+## 1. 拆分顺序
+
+依据：按 git 改动次数从高到低（改动越频繁，拆分收益越大、继续恶化风险越高）；同频次按行数从大到小。仓库可查历史自 2026-11-01 起。
+
+1. `src/db.js`（30 次）→ 2. `src/resources.js`（25）→ 3. `src/aggregates.js`（24）→ 4. `src/logs.js`（17）→ 5. `src/tvbox.js`（10，含导入环，S3 先解环）→ 6. `src/substore.js`（9）→ 7. `src/versions.js`（7）→ 8. `src/notifications.js`（7）→ 9. `src/audit-detail.js`（6）→ 10. `src/book-source-checks.js`（5）→ 11. `src/mcp.js`（5）→ 12. `src/family.js`（4）→ 13. `src/profile.js`（3）→ 14. `src/mcp-gateway.js`（3）→ 15. `src/subscription-checks.js`（2）→ 16. `src/tvbox-checks.js`（1）→ 17. `src/mcp-upstream.js`（1）→ 18. `src/holiday-fetch.js`（1）。
+
+长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
+
+## 2. src 下 >1000 行文件（16 个）
+
+| 文件 | 行数 | 改动次数 | 负责人 | 状态 |
+| --- | ---: | ---: | --- | --- |
+| `src/audit-detail.js` | 2622 | 6 | dev | 待拆分 |
+| `src/book-source-checks.js` | 2554 | 5 | dev | 待拆分 |
+| `src/db.js` | 2031 | 30 | dev | 待拆分 |
+| `src/tvbox-checks.js` | 1903 | 1 | dev | 待拆分 |
+| `src/logs.js` | 1868 | 17 | dev | 待拆分 |
+| `src/resources.js` | 1775 | 25 | dev | 待拆分 |
+| `src/versions.js` | 1741 | 7 | dev | 待拆分 |
+| `src/tvbox.js` | 1741 | 10 | dev | 待拆分 |
+| `src/aggregates.js` | 1735 | 24 | dev | 待拆分 |
+| `src/notifications.js` | 1726 | 7 | dev | 待拆分 |
+| `src/mcp.js` | 1629 | 5 | dev | 待拆分 |
+| `src/subscription-checks.js` | 1497 | 2 | dev | 待拆分 |
+| `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
+| `src/holiday-fetch.js` | 1211 | 1 | dev | 待拆分 |
+| `src/profile.js` | 1165 | 3 | dev | 待拆分 |
+| `src/mcp-gateway.js` | 1096 | 3 | dev | 待拆分 |
+
+## 3. src 下 800–1000 行文件（2 个）
+
+| 文件 | 行数 | 改动次数 | 负责人 | 状态 |
+| --- | ---: | ---: | --- | --- |
+| `src/family.js` | 987 | 4 | dev | 待拆分 |
+| `src/substore.js` | 915 | 9 | dev | 待拆分 |
+
+## 4. src 下 >190 行函数（18 个）
+
+| 文件 | 函数 | 起始行 | 行数 | 负责人 | 状态 |
+| --- | --- | ---: | ---: | --- | --- |
+| `src/logs.js` | `getTrafficStats` | 807 | 578 | dev | 待拆分 |
+| `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 待拆分 |
+| `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 待拆分 |
+| `src/tvbox.js` | `buildTvboxConfig` | 692 | 345 | dev | 待拆分 |
+| `src/resources.js` | `normalizeResourceInput` | 1257 | 283 | dev | 待拆分 |
+| `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 待拆分 |
+| `src/book-source-checks.js` | `fetchWithRedirects` | 429 | 263 | dev | 待拆分 |
+| `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 待拆分 |
+| `src/tvbox-checks.js` | `fetchTvboxWithRedirects` | 573 | 214 | dev | 待拆分 |
+| `src/legado.js` | `parseBookSourceDocument` | 96 | 211 | dev | 待拆分 |
+| `src/notifications.js` | `normalizeChannelInput` | 517 | 210 | dev | 待拆分 |
+| `src/holiday-fetch.js` | `fetchHolidayDocument` | 388 | 201 | dev | 待拆分 |
+| `src/holiday-fetch.js` | `refreshHolidayWindow` | 788 | 200 | dev | 待拆分 |
+| `src/resources.js` | `normalizeAiPricing` | 144 | 197 | dev | 待拆分 |
+| `src/resources.js` | `normalizeAiTypeConfig` | 764 | 197 | dev | 待拆分 |
+| `src/resources.js` | `normalizeAiModelConfig` | 1058 | 197 | dev | 待拆分 |
+| `src/mcp.js` | `normalizeMcpServerInput` | 420 | 193 | dev | 待拆分 |
+| `src/tvbox-checks.js` | `executeRun` | 1337 | 193 | dev | 待拆分 |
+
+## 5. legacy 根模块（`src/*.js`，46 个）
+
+目标是迁入 `src/modules/<domain>/` 或 `src/infra/`；`src/app.js`（装配）、`src/paths.js`、`src/errors.js` 属基础设施，迁移时并入 `src/infra/`。按改动次数降序：
+
+| 文件 | 行数 | 改动次数 | 负责人 | 状态 |
+| --- | ---: | ---: | --- | --- |
+| `src/db.js` | 2031 | 30 | dev | 待迁移 |
+| `src/resources.js` | 1775 | 25 | dev | 待迁移 |
+| `src/aggregates.js` | 1735 | 24 | dev | 待迁移 |
+| `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
+| `src/logs.js` | 1868 | 17 | dev | 待迁移 |
+| `src/tvbox.js` | 1741 | 10 | dev | 待迁移 |
+| `src/substore.js` | 915 | 9 | dev | 待迁移 |
+| `src/settings.js` | 420 | 9 | dev | 待迁移 |
+| `src/versions.js` | 1741 | 7 | dev | 待迁移 |
+| `src/notifications.js` | 1726 | 7 | dev | 待迁移 |
+| `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
+| `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
+| `src/tvbox-aggregates.js` | 590 | 5 | dev | 待迁移 |
+| `src/book-source-checks.js` | 2554 | 5 | dev | 待迁移 |
+| `src/mcp.js` | 1629 | 5 | dev | 待迁移 |
+| `src/family.js` | 987 | 4 | dev | 待迁移 |
+| `src/client-ip.js` | 243 | 4 | dev | 待迁移 |
+| `src/auth.js` | 222 | 4 | dev | 待迁移 |
+| `src/resource-sync.js` | 175 | 4 | dev | 待迁移 |
+| `src/legado.js` | 377 | 3 | dev | 待迁移 |
+| `src/profile.js` | 1165 | 3 | dev | 待迁移 |
+| `src/mcp-gateway.js` | 1096 | 3 | dev | 待迁移 |
+| `src/source-eval.js` | 535 | 2 | dev | 待迁移 |
+| `src/legado-rules.js` | 363 | 2 | dev | 待迁移 |
+| `src/mcp-tokens.js` | 302 | 2 | dev | 待迁移 |
+| `src/slug-input.js` | 158 | 2 | dev | 待迁移 |
+| `src/app.js` | 158 | 2 | dev | 待迁移 |
+| `src/subscription-checks.js` | 1497 | 2 | dev | 待迁移 |
+| `src/crypto.js` | 113 | 2 | dev | 待迁移 |
+| `src/proxy-rules.js` | 577 | 1 | dev | 待迁移 |
+| `src/client-guide.js` | 514 | 1 | dev | 待迁移 |
+| `src/aggregate-versions.js` | 433 | 1 | dev | 待迁移 |
+| `src/rule-formats.js` | 391 | 1 | dev | 待迁移 |
+| `src/opml.js` | 327 | 1 | dev | 待迁移 |
+| `src/substore-embedded.js` | 255 | 1 | dev | 待迁移 |
+| `src/tvbox-templates.js` | 207 | 1 | dev | 待迁移 |
+| `src/tvbox-checks.js` | 1903 | 1 | dev | 待迁移 |
+| `src/public-url.js` | 173 | 1 | dev | 待迁移 |
+| `src/mcp-upstream.js` | 1412 | 1 | dev | 待迁移 |
+| `src/http-conditional.js` | 128 | 1 | dev | 待迁移 |
+| `src/holiday-fetch.js` | 1211 | 1 | dev | 待迁移 |
+| `src/resource-audit.js` | 69 | 1 | dev | 待迁移 |
+| `src/mcp-slugs.js` | 66 | 1 | dev | 待迁移 |
+| `src/family-status-slug.js` | 19 | 1 | dev | 待迁移 |
+| `src/paths.js` | 11 | 1 | dev | 待迁移 |
+| `src/errors.js` | 8 | 1 | dev | 待迁移 |
+
+## 6. 其他门禁缺口
+
+| 项 | 现状 | 计划 | 负责人 | 状态 |
+| --- | --- | --- | --- | --- |
+| 导入环 | `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环；`import-x/no-cycle` 未纳入门禁 | S3 解环后启用并要求为 0 | dev | 待处理 |
+| 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
+| `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |

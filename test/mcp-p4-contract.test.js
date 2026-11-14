@@ -265,6 +265,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/README.md',
   'docs/architecture.md',
   'docs/pipeline-artifacts.md',
+  // S1 门禁整顿：新增技术债清单。
+  'docs/tech-debt.md',
   'docs/reports/ui-audit-2026-11-13.md',
   'docs/usage.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
@@ -324,14 +326,25 @@ const ALLOWED_SCRIPTS = new Set([
   'test:ui',
   'gate:dev',
   'gate:test',
+  // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
+  'test',
 ]);
 
 function assertFrozenPaths() {
   const frozenPaths = ['data', '.testdata', '.quality', 'docker', 'nginx'];
-  const changed = execFileSync('git', ['diff', '--name-only', BASE, '--', ...frozenPaths], {
-    cwd: root,
-    encoding: 'utf8',
-  })
+  // lint/format 基线只能由 lint:baseline / format:baseline 显式重建（S1），不在冻结范围。
+  const rebuildable = [
+    ':(exclude).quality/lint-baseline.json',
+    ':(exclude).quality/format-exempt.json',
+  ];
+  const changed = execFileSync(
+    'git',
+    ['diff', '--name-only', BASE, '--', ...frozenPaths, ...rebuildable],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  )
     .split('\n')
     .filter(Boolean);
   assert.deepEqual(changed, []);

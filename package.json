@@ -18,7 +18,7 @@
     "dev:web": "vite --config web/vite.config.ts",
     "typecheck": "node --no-warnings scripts/typecheck-web.mjs",
     "build:web": "npm run typecheck && vite build --config web/vite.config.ts",
-    "test": "SUB_DECK_HOLIDAY_SCHEDULER=0 node --no-warnings --test --test-concurrency=2 test/*.test.js",
+    "test": "sh -c 't=$(mktemp -d \"${TMPDIR:-/tmp}/subdeck-test-XXXXXX\") || exit 1; DATA_DIR=\"${DATA_DIR:-$t}\" SUB_DECK_HOLIDAY_SCHEDULER=0 node --no-warnings --test --test-concurrency=2 \"$@\" test/*.test.js; rc=$?; rm -rf \"$t\"; exit $rc' sh",
     "test:web": "vitest run --config web/vitest.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts",
     "eval:offline": "node --no-warnings scripts/eval-sources.js --mode offline",

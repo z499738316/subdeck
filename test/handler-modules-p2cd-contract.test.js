@@ -681,6 +681,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/README.md',
   'docs/architecture.md',
   'docs/pipeline-artifacts.md',
+  // S1 门禁整顿：新增技术债清单。
+  'docs/tech-debt.md',
   'docs/reports/ui-audit-2026-11-13.md',
   'docs/usage.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
@@ -740,6 +742,8 @@ const R1_SCRIPTS = new Set([
   'test:ui',
   'gate:dev',
   'gate:test',
+  // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
+  'test',
 ]);
 
 function assertFrontendRemoved() {
