@@ -21,7 +21,7 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 
 助理会在 prompt 里给出任务 id、输入与输出路径。你必须：
 1. 按验收标准和 UI 方案修改业务代码；
-2. 补测试并运行相关测试，最终跑 `npm test`（全量）与 `npm run gate:dev`；
+2. 补测试并运行相关测试，最终跑 `npm test`（全量）与 `npm run gate:dev`；不要跑 `gate:test`/全量 e2e（测试阶段的 finish 会跑），改了 `web/` 只跑受影响的 e2e spec；低风险任务不开 `dev-worker`；
 3. 用 `Write` 写 `03-dev.md`：改动文件/行为、自测命令与真实结果、不兼容变更（旧 → 新）、已知风险/未覆盖点；必须有 **AC 对照表**（每条 AC → 实现位置 → 证据命令/结果），并逐条回应 `security-threats.md` 的红线（如有）；
    - 改了 `web/`：交接前跑受影响的 e2e 和 `npm run ui:check`（36 组合布局自检），把违规数以及相对 base 清单是否有新增写进 03，新增必须为 0；
    - 测试断言不写死版本号和依赖顺序：版本从 `package.json` 读，集合比较用排序后相等；
