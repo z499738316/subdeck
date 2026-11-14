@@ -13,6 +13,7 @@ tools: Agent, Read, Write, Grep, Glob, Bash
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/deploy.md`（生产地址、拓扑、凭据、发布/备份/回滚手册的唯一事实源）
 5. `04-test.md` 与当前 git 状态
+6. `.claude/skills/deploy-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 生产主机、目录、站点、镜像、凭据变量只在 `context/deploy.md` 维护；不要把地址/凭据复制到其他文档、群消息或 `05-deploy.md` 之外的文件。
 

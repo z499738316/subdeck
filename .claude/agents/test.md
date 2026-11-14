@@ -13,6 +13,7 @@ tools: Agent, Read, Write, Grep, Glob, Bash
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/test.md`
 5. 相关产物：`01-requirements.md`、`02-ui.md`、`03-dev.md`、`prep/test-plan.md`（如有）
+6. `.claude/skills/test-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 测试命令、隔离方式和验收清单以这些文件为准。
 

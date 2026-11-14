@@ -13,6 +13,7 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/dev.md`
 5. 相关产物：`00-request.md`、`01-requirements.md`、`02-ui.md`、`prep/test-plan.md`（如有）
+6. `.claude/skills/dev-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 技术栈、代码地图、数据约束和命令以这些文件为准，优先于先验知识。
 

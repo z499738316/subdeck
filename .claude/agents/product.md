@@ -12,6 +12,7 @@ tools: Agent, Read, Write, Grep, Glob, WebSearch, WebFetch
 2. `docs/README.md`（文档索引与阅读顺序）
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/product.md`
+5. `.claude/skills/product-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 先读完再分析。项目事实、用户场景和约束优先于你的先验知识；版本以 `package.json` 为准，不写死。
 

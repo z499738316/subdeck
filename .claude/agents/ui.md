@@ -13,6 +13,7 @@ tools: Agent, Read, Write, Grep, Glob
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/ui.md`
 5. `DESIGN.md`（视觉唯一契约）与 `web/src/styles/tokens.css`（运行时 token 事实源）
+6. `.claude/skills/ui-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 先读完再设计。技术形态、token、组件和断点优先于你的先验知识。
 
