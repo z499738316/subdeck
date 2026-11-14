@@ -45,9 +45,9 @@ export function MobileTopBar({ pageLabel, username }: { pageLabel: string; usern
           to="/"
           end
           aria-label="订阅控制台首页"
-          className="group/hit flex items-center focus-visible:outline-none! max-lg:min-h-[var(--tap-min)]"
+          className="group/hit flex items-center max-lg:focus-visible:outline-none! max-lg:min-h-[var(--tap-min)]"
         >
-          <span className="flex items-center gap-2 group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
+          <span className="flex items-center gap-2 max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus">
             <span
               aria-hidden
               className="grid size-6 grid-cols-3 items-end gap-[2px] rounded-xs border border-accent-border bg-accent-soft p-1"

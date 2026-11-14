@@ -20,7 +20,7 @@ function readWeb(relative: string): string {
   return readFileSync(found, 'utf8');
 }
 
-const INNER_RING = 'group-focus-visible/hit:outline-2';
+const INNER_RING = 'max-lg:group-focus-visible/hit:outline-2';
 
 describe('图表“数据表”按钮', () => {
   it('<900 按钮抬到 --tap-min 并用负 margin 抵消，视觉与焦点环在 32px 内层', () => {
@@ -34,7 +34,7 @@ describe('图表“数据表”按钮', () => {
     const button = screen.getByTestId('chart-data-table');
     expect(button.className).toContain('max-lg:min-h-[var(--tap-min)]');
     expect(button.className).toContain('max-lg:-my-[calc((var(--tap-min)-32px)/2)]');
-    expect(button.className).toContain('focus-visible:outline-none!');
+    expect(button.className).toContain('max-lg:focus-visible:outline-none!');
     expect(button.className).not.toContain('min-h-8');
     const inner = button.firstElementChild as HTMLElement;
     expect(inner.className).toContain('min-h-8');

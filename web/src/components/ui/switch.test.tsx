@@ -13,14 +13,16 @@ describe('Switch', () => {
     expect(root.className).toContain('max-lg:-my-[calc((var(--tap-min)-20px)/2)]');
     expect(root.className).not.toMatch(/(^|\s)(h-\[20px\]|w-\[36px\]|size-)/);
     expect(root.className).toContain('peer');
-    // 根节点不画焦点环；焦点环、底色、边框都在轨道上。
-    expect(root.className).toContain('focus-visible:outline-none!');
+    // ≥900 根节点即轨道外形（rounded-full + 全局焦点环，同修复前）；<900 改直角，焦点环挪到轨道。
+    expect(root.className).toContain('rounded-full');
+    expect(root.className).toContain('max-lg:rounded-none');
+    expect(root.className).toContain('max-lg:focus-visible:outline-none!');
 
     const track = root.firstElementChild as HTMLElement;
     expect(track).toHaveAttribute('data-slot', 'switch-track');
     expect(track.className).toContain('h-[20px]');
     expect(track.className).toContain('w-[36px]');
-    expect(track.className).toContain('group-focus-visible/switch:outline-2');
+    expect(track.className).toContain('max-lg:group-focus-visible/switch:outline-2');
     expect(track.className).toContain('group-data-[state=checked]/switch:bg-accent-fill');
     const thumb = track.firstElementChild as HTMLElement;
     expect(thumb).toHaveAttribute('data-state', 'unchecked');

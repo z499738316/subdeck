@@ -18,12 +18,12 @@ export function ChartDataTable({
       {/* 命中区 = 按钮（<900 抬到 --tap-min，负 margin 抵消）；视觉与焦点环在内层 32px 行。 */}
       <button
         type="button"
-        className="group/hit inline-flex items-center text-label text-muted hover:text-text focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-32px)/2)] max-lg:min-h-[var(--tap-min)]"
+        className="group/hit inline-flex items-center text-label text-muted hover:text-text max-lg:focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-32px)/2)] max-lg:min-h-[var(--tap-min)]"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         data-testid="chart-data-table"
       >
-        <span className="inline-flex min-h-8 items-center gap-1 group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
+        <span className="inline-flex min-h-8 items-center gap-1 max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus">
           <ChevronDown
             aria-hidden
             className={cn('size-3.5 transition-transform', open && 'rotate-180')}

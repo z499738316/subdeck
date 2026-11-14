@@ -9,16 +9,17 @@ const THUMB_CLASS =
 
 /*
  * 默认形态：根节点 = 命中区，内层 span = 36×20 视觉轨道。
- * ≥900 根节点贴合轨道（36×20）；<900 根节点抬到 --tap-min（40×40），
- * 用等量负 margin 抵消，外部布局与视觉位置不变。焦点环画在轨道上，不随命中区变大。
+ * ≥900 根节点贴合轨道（36×20，圆角与焦点环同修复前）；<900 根节点抬到 --tap-min（40×40）、
+ * 改为直角（圆角会把命中区裁成圆形），用等量负 margin 抵消，外部布局与视觉位置不变；
+ * <900 焦点环改画在轨道上，不随命中区变大。
  */
 const DEFAULT_ROOT_CLASS =
-  'peer group/switch relative inline-flex shrink-0 items-center justify-center disabled:cursor-not-allowed focus-visible:outline-none! max-lg:-mx-[calc((var(--tap-min)-36px)/2)] max-lg:-my-[calc((var(--tap-min)-20px)/2)] max-lg:size-[var(--tap-min)]';
+  'peer group/switch relative inline-flex shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed max-lg:focus-visible:outline-none! max-lg:-mx-[calc((var(--tap-min)-36px)/2)] max-lg:-my-[calc((var(--tap-min)-20px)/2)] max-lg:size-[var(--tap-min)] max-lg:rounded-none';
 const DEFAULT_TRACK_CLASS = cn(
   TRACK_CLASS,
   'group-disabled/switch:border-border group-disabled/switch:bg-surface-active',
   'group-data-[state=checked]/switch:border-accent-fill group-data-[state=checked]/switch:bg-accent-fill',
-  'group-focus-visible/switch:outline-2 group-focus-visible/switch:outline-offset-2 group-focus-visible/switch:outline-focus',
+  'max-lg:group-focus-visible/switch:outline-2 max-lg:group-focus-visible/switch:outline-offset-2 max-lg:group-focus-visible/switch:outline-focus',
 );
 
 export interface SwitchProps extends React.ComponentPropsWithoutRef<typeof SwitchPrimitive.Root> {

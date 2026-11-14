@@ -175,10 +175,10 @@ function ManageSubscriptionsButton({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button"
-      className="group/hit inline-flex items-center text-label text-accent underline-offset-4 hover:underline focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-1lh)/2)] max-lg:min-h-[var(--tap-min)]"
+      className="group/hit inline-flex items-center text-label text-accent underline-offset-4 hover:underline max-lg:focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-1lh)/2)] max-lg:min-h-[var(--tap-min)]"
       onClick={onOpen}
     >
-      <span className="group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
+      <span className="max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus">
         管理订阅、密钥与体检
       </span>
     </button>
