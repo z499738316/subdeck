@@ -126,7 +126,7 @@ src                  -/->  web              # 后端不得依赖前端源码
 public               # 只存构建产物，不手写页面代码
 ```
 
-- 禁止新增循环依赖。`import-x/no-cycle` **当前未纳入门禁**（未安装/启用该插件）；存量 1 个环 `src/tvbox.js` ↔ `src/tvbox-templates.js`，登记在 `docs/tech-debt.md`，S3 解环后再启用并要求为 0。
+- 禁止循环依赖，**已纳入门禁**，要求全仓 0 环：未安装 `import-x/no-cycle`，改用零依赖等价脚本 `node scripts/check-import-cycles.mjs`（`npm run lint` 每次先跑、对全图生效，不受变更集限制，进而进入 `gate:dev`）。扫描 `server.js`、`src/`、`scripts/`、`web/src/`；计入静态 `import`、`export ... from`、副作用 `import '…'`、字面量 `import('…')`、`@/` 别名与目录 `index`；不计 `import type`/`export type`、裸包名与非字面量动态 import。
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 跨模块调用只能通过对方 `service` 的公开函数；不得直接读对方表。
 - 一个模块的 `repository` 只能被本模块 `service` 调用。
@@ -587,7 +587,7 @@ npm run e2e           # Playwright 真实 Chromium
 - 基线：`.quality/lint-baseline.json`（文件 + 规则计数）、`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 门禁以 base 提交中的 `.quality/lint-baseline.json` 为准，工作区抬高的计数不生效；base 无基线时仅在本次变更新增该文件（或显式 `LINT_BASELINE_BOOTSTRAP=1`）时 bootstrap，并核对存量变更文件基线不高于 base 实际违规。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。
 - 工具类：`tools/**` 作为独立 tooling 分类，新文件 ≤1600 行、函数 ≤90 行（当前全局流水线工具 1459 行）；仍执行阈值跨越与 >1000 行不得增长规则。
-- 已知限制：lint 按计数而非按行抑制，修掉同一规则的旧违规可抵消新违规；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。后续增强（未纳入当前门禁）：导入环（`import-x/no-cycle`，口径见第 2 节：存量 1 个环 `src/tvbox.js` ↔ `src/tvbox-templates.js`，S3 解环后启用）、参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
+- 已知限制：lint 按计数而非按行抑制，修掉同一规则的旧违规可抵消新违规；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。导入环已纳入门禁（`npm run lint` 内含 `node scripts/check-import-cycles.mjs`，全图 0 环，口径见第 2 节）。后续增强（未纳入当前门禁）：参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
 
 ---
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 变更集 ESLint：新文件 0 error；存量文件按 .quality/lint-baseline.json 的
 // “文件 + 规则”计数抑制，当前计数不得超过基线。warning 只报告不阻断。
+// 导入环检查不受变更集限制：每次先对全图检查，任何环即失败（替代 import-x/no-cycle）。
 import path from 'node:path';
 import { ESLint } from 'eslint';
 import {
@@ -12,6 +13,7 @@ import {
   readJsonStrict,
   resolveBase,
 } from './lib/gate-common.js';
+import { findImportCycles, formatCycleReport } from './lib/import-cycles.js';
 
 const LINTABLE = /\.(js|mjs|cjs|ts|tsx)$/;
 const BASELINE_FILE = '.quality/lint-baseline.json';
@@ -186,7 +188,15 @@ async function verifyBootstrapBaseline(eslint, context) {
   return { touched: touched.length, problems };
 }
 
+function checkImportCycles(cwd) {
+  const report = formatCycleReport(findImportCycles(cwd));
+  if (report.ok) return console.log(report.text);
+  console.error(report.text);
+  process.exit(1);
+}
+
 async function main() {
+  checkImportCycles(process.cwd());
   const context = loadContext(process.cwd());
   if (context.error) {
     console.error(context.error);

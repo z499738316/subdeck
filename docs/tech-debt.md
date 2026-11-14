@@ -23,7 +23,7 @@ supersedes: []
 
 依据：按 git 改动次数从高到低（改动越频繁，拆分收益越大、继续恶化风险越高）；同频次按行数从大到小。仓库可查历史自 2026-11-01 起。
 
-1. `src/db.js`（30 次）→ 2. `src/resources.js`（25）→ 3. `src/aggregates.js`（24）→ 4. `src/logs.js`（17）→ 5. `src/tvbox.js`（10，含导入环，S3 先解环）→ 6. `src/substore.js`（9）→ 7. `src/versions.js`（7）→ 8. `src/notifications.js`（7）→ 9. `src/audit-detail.js`（6）→ 10. `src/book-source-checks.js`（5）→ 11. `src/mcp.js`（5）→ 12. `src/family.js`（4）→ 13. `src/profile.js`（3）→ 14. `src/mcp-gateway.js`（3）→ 15. `src/subscription-checks.js`（2）→ 16. `src/tvbox-checks.js`（1）→ 17. `src/mcp-upstream.js`（1）→ 18. `src/holiday-fetch.js`（1）。
+1. `src/db.js`（30 次）→ 2. `src/resources.js`（25）→ 3. `src/aggregates.js`（24）→ 4. `src/logs.js`（17）→ 5. `src/tvbox.js`（10，导入环已在 S3-1b 解开）→ 6. `src/substore.js`（9）→ 7. `src/versions.js`（7）→ 8. `src/notifications.js`（7）→ 9. `src/audit-detail.js`（6）→ 10. `src/book-source-checks.js`（5）→ 11. `src/mcp.js`（5）→ 12. `src/family.js`（4）→ 13. `src/profile.js`（3）→ 14. `src/mcp-gateway.js`（3）→ 15. `src/subscription-checks.js`（2）→ 16. `src/tvbox-checks.js`（1）→ 17. `src/mcp-upstream.js`（1）→ 18. `src/holiday-fetch.js`（1）。
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
@@ -38,7 +38,7 @@ supersedes: []
 | `src/logs.js` | 1868 | 17 | dev | 待拆分 |
 | `src/resources.js` | 1775 | 25 | dev | 待拆分 |
 | `src/versions.js` | 1741 | 7 | dev | 待拆分 |
-| `src/tvbox.js` | 1741 | 10 | dev | 待拆分 |
+| `src/tvbox.js` | 1684 | 10 | dev | 待拆分 |
 | `src/aggregates.js` | 1735 | 24 | dev | 待拆分 |
 | `src/notifications.js` | 1726 | 7 | dev | 待拆分 |
 | `src/mcp.js` | 1629 | 5 | dev | 待拆分 |
@@ -62,7 +62,7 @@ supersedes: []
 | `src/logs.js` | `getTrafficStats` | 807 | 578 | dev | 待拆分 |
 | `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 待拆分 |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 待拆分 |
-| `src/tvbox.js` | `buildTvboxConfig` | 692 | 345 | dev | 待拆分 |
+| `src/tvbox.js` | `buildTvboxConfig` | 695 | 345 | dev | 待拆分 |
 | `src/resources.js` | `normalizeResourceInput` | 1257 | 283 | dev | 待拆分 |
 | `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 待拆分 |
 | `src/book-source-checks.js` | `fetchWithRedirects` | 429 | 263 | dev | 待拆分 |
@@ -89,7 +89,7 @@ supersedes: []
 | `src/aggregates.js` | 1735 | 24 | dev | 待迁移 |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
 | `src/logs.js` | 1868 | 17 | dev | 待迁移 |
-| `src/tvbox.js` | 1741 | 10 | dev | 待迁移 |
+| `src/tvbox.js` | 1684 | 10 | dev | 待迁移 |
 | `src/substore.js` | 915 | 9 | dev | 待迁移 |
 | `src/settings.js` | 420 | 9 | dev | 待迁移 |
 | `src/versions.js` | 1741 | 7 | dev | 待迁移 |
@@ -135,7 +135,7 @@ supersedes: []
 
 | 项 | 现状 | 计划 | 负责人 | 状态 |
 | --- | --- | --- | --- | --- |
-| 导入环 | `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环；`import-x/no-cycle` 未纳入门禁 | S3 解环后启用并要求为 0 | dev | 待处理 |
+| 导入环（S3-1b） | 原 `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环已解：`isBlockedHostname`/`isPrivateIp` 抽到 `src/shared/net-guard.js`（`tvbox.js` 再导出）；零依赖全图检查 `node scripts/check-import-cycles.mjs` 已接入 `npm run lint`/`gate:dev`，全仓 0 环 | 无 | dev | 已完成 |
 | 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
 | tvbox 两文件 lint 存量（S3-1a） | `src/tvbox-checks.js` 13 条、`src/tvbox.js` 6 条 error 已清零，基线条目删除；`tvbox-checks.js` 通知派发失败的 `console.warn` 已改 `logger`（只带 runId/计数/去 URL 的错误信息）；同文件其余 `console.*` 仍按上一行随拆分处理 | 无（导入环见 S3-1b） | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |
