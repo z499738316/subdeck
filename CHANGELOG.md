@@ -12,6 +12,25 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.1（2026-11-15）
+
+修复与内部质量版本：窄屏下 5 类控件的点击热区扩到 ≥40×40（外观不变）；TVBox/书源体检通知与订阅阈值提醒的派发失败日志改为结构化 JSON；门禁、lint 与发版工具整顿。不改 API、数据库 schema、鉴权、公开链接、路由、配置项与运行时依赖，无数据迁移，客户端无需改动。
+
+- **修复：窄屏触控热区**：390 宽下顶栏 logo、开关（内置 MCP 启用 / MCP 服务启用 / 直连）、MCP 服务卡删除按钮、日志图表「数据表」切换、聚合页文字按钮的可点击区域扩到 ≥40×40；视觉、布局、文案不变，<900 时键盘焦点环画在内层视觉本体上，900/1440 尺寸与焦点环不变。
+- **改进：失败日志结构化**：TVBox 体检通知派发失败、书源体检通知派发失败、订阅阈值提醒派发失败三处由 `console.warn` 纯文本改为 logger warn 级 JSON，带批次 id 或订阅名；错误信息中的 URL 替换为 `[url]`，不记录源地址、webhook 或 token。异常仍被吞掉，体检结果与写库行为不变。
+- **内部：模块与 lint**：主机/IP 拦截判定（`isBlockedHostname` / `isPrivateIp`）迁到共享网络判定模块，原导出名保留，tvbox 订阅/模板输出不变；tvbox 与体检域 4 个文件 lint 存量清零，基线只减不增。
+- **内部：门禁与工具**：lint 新增全图导入环检查（任何环即失败）；新增布局自检 `npm run ui:check`，改了 `web/` 时 gate:dev 追加执行（0 违规）；gate:test 在指纹一致时复用 gate:dev 结果；`npm test` 未设 `DATA_DIR` 时使用临时目录；新增 `scripts/release.mjs` 同步版本位点（默认 dry-run）；lint/format 基线按当前规则重建；流水线工具与角色文档更新。
+- **不兼容变更（旧 → 新）**：
+  - 窄屏控件热区：390 宽下 5 类控件可点击盒子 <40×40 → ≥40×40（外观不变，900/1440 不变）。
+  - 失败日志：3 处 `console.warn` 纯文本（`[tvbox-check]` / `[book-source-check]` / `[subscription-check]` 前缀）→ logger warn 级结构化 JSON；按旧文本 grep 的排障方式改为按字段检索。
+  - `npm run lint` / `gate:dev`：不查导入环 → 全图导入环检查，有环即失败。
+  - `gate:dev`：改 `web/` 时不跑布局自检 → 追加 ui:check，须 0 违规，需本机 Playwright Chromium。
+  - `gate:test`：总是完整跑 gate:dev → 指纹一致时复用 gate:dev 结果（`.tmp-gate-dev.json`）。
+  - `npm test` 未设 `DATA_DIR`：使用默认数据目录 → 使用系统临时目录。
+  - 发版改版本位点：手工修改 → `scripts/release.mjs`（默认 dry-run）。
+  - API、字段、URL、公开链接、配置、数据结构无变化，无需迁移。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.1；`/health` 返回 `{"status":"ok","version":"2.5.1"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.0（2026-11-14）
 
 MCP 网关可观测与工具治理版本：外部 Token 改为工具范围授权，5 分钟巡检记录检查状态并派发失败/工具变更通知，工具弹窗支持前缀分组与只读预设，新增管理员工具试调用 API 与审计。公开 MCP 路径、Bearer 鉴权、内置 Profile 行为与 AI 助手工具注册表不变。
