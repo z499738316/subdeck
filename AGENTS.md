@@ -16,7 +16,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 npm ci                  # 安装依赖
 npm run dev             # 后端开发服务（长驻，后台运行）
 npm run dev:web         # 前端开发服务（长驻，后台运行）
-npm run gate:dev        # 提交前门禁：diff/lint/format/typecheck/build/size/docs
+npm run gate:dev        # 提交前门禁：diff/lint/format/typecheck/build/size/docs；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
 npm test                # 后端单测（node:test，自动发现 test/*.test.js）
 npm run test:web        # 前端单测（Vitest）

@@ -2,6 +2,7 @@
 // 步骤清单是 gate:dev / gate:test 的唯一事实来源；契约测试按本文件导出的数组断言实际步骤。
 import { spawnSync } from 'node:child_process';
 import { computeGateFingerprint, gateRecordPath, writeGateRecord } from './gate-fingerprint.mjs';
+import { decideWebStep } from './gate-web-changes.mjs';
 
 export {
   computeGateFingerprint,
@@ -13,10 +14,15 @@ export {
   GATE_RECORD_FILE,
 } from './gate-fingerprint.mjs';
 
-const step = (name, cmd, args) => Object.freeze({ name, cmd, args: Object.freeze(args) });
+export { decideWebStep, detectWebChanges } from './gate-web-changes.mjs';
 
-// 等价于旧链：git diff --check HEAD && docs:check && lint && format:check && typecheck
-// && build:web && check:size。
+// when: 'web-changed' 表示条件步骤：相对门禁 base 改动了 web/ 才执行，否则跳过并打印原因；
+// 判定不了时照常执行。其余步骤无 when，总是执行。
+const step = (name, cmd, args, when) =>
+  Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
+
+// git diff --check HEAD → docs:check → lint → format:check → typecheck → build:web
+// → check:size → ui:check（仅改了 web/ 时；排在 build:web 之后，检查本次源码的构建结果）。
 export const GATE_DEV_STEPS = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),
@@ -25,6 +31,7 @@ export const GATE_DEV_STEPS = Object.freeze([
   step('typecheck', 'npm', ['run', 'typecheck']),
   step('build:web', 'npm', ['run', 'build:web']),
   step('check:size', 'npm', ['run', 'check:size']),
+  step('ui:check', 'npm', ['run', 'ui:check'], 'web-changed'),
 ]);
 
 // 测试步骤任何情况下都不跳过；npm test 不追加参数，保留其临时 DATA_DIR 行为。
@@ -35,9 +42,16 @@ export const GATE_TEST_STEPS = Object.freeze([
 ]);
 
 // 串行执行；任一步失败立即返回该步退出码（信号/启动失败按 1），后续不跑。
+// 条件步骤合法跳过视为成功，不影响后续步骤与记录写入。
 export function runSteps(steps, { cwd, env = process.env, label = 'gate', log = console.log }) {
   for (const [index, item] of steps.entries()) {
-    log(`[${label}] ${index + 1}/${steps.length} ${item.name}: ${item.cmd} ${item.args.join(' ')}`);
+    const tag = `[${label}] ${index + 1}/${steps.length}`;
+    if (item.when === 'web-changed') {
+      const decision = decideWebStep({ cwd, env, name: item.name });
+      log(`${tag} ${decision.message}`);
+      if (!decision.run) continue;
+    }
+    log(`${tag} ${item.name}: ${item.cmd} ${item.args.join(' ')}`);
     const result = spawnSync(item.cmd, item.args, { cwd, env, stdio: 'inherit' });
     if (result.error || result.status !== 0) {
       const rc = typeof result.status === 'number' && result.status !== 0 ? result.status : 1;

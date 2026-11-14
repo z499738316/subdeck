@@ -15,7 +15,17 @@ const TEST_SCRIPT_TOKENS = [
   'test/*.test.js',
   'mktemp',
 ];
-const DEV_REQUIRED = ['docs:check', 'lint', 'format:check', 'typecheck', 'build:web', 'check:size'];
+const DEV_REQUIRED = [
+  'docs:check',
+  'lint',
+  'format:check',
+  'typecheck',
+  'build:web',
+  'check:size',
+  'ui:check',
+];
+// 条件步骤（S2c）：只在改了 web/ 时执行，必须排在 build:web 之后；其余步骤不得带条件。
+const DEV_CONDITIONAL = { 'ui:check': 'web-changed' };
 const TEST_REQUIRED = ['test', 'test:web', 'e2e'];
 const GATE_SCRIPT_RE = /^node(?:\s+--no-warnings)?\s+scripts\/(gate-dev|gate-test)\.mjs$/;
 
@@ -94,10 +104,26 @@ function assertRunGateDevUsesSteps(root) {
   assert.ok(runs.length > 0, 'runGateDev 必须调用 runSteps 执行步骤');
 }
 
+function assertConditionalSteps(steps) {
+  const keys = steps.map(stepKey);
+  const conditional = Object.fromEntries(
+    steps.filter((item) => item.when).map((item) => [stepKey(item), item.when]),
+  );
+  assert.deepEqual(conditional, DEV_CONDITIONAL, 'gate:dev 条件步骤清单不符');
+  for (const name of Object.keys(DEV_CONDITIONAL)) {
+    assert.ok(keys.indexOf(name) > keys.indexOf('build:web'), `${name} 必须排在 build:web 之后`);
+  }
+}
+
 async function loadSteps(root) {
   const mod = await import(pathToFileURL(path.join(root, STEPS_LIB)).href);
   assert.ok(Array.isArray(mod.GATE_DEV_STEPS), `${STEPS_LIB} 缺少 GATE_DEV_STEPS`);
   assert.ok(Array.isArray(mod.GATE_TEST_STEPS), `${STEPS_LIB} 缺少 GATE_TEST_STEPS`);
+  assert.ok(
+    mod.GATE_TEST_STEPS.every((item) => !item.when),
+    'gate:test 测试步骤任何情况下都不跳过',
+  );
+  assertConditionalSteps(mod.GATE_DEV_STEPS);
   return { dev: mod.GATE_DEV_STEPS.map(stepKey), test: mod.GATE_TEST_STEPS.map(stepKey) };
 }
 
