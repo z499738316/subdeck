@@ -29,7 +29,7 @@ export const EXEMPTIONS: Exemption[] = [];
 const PAGES = [
   { name: 'rules', hash: '#/rules', ready: '[data-testid^="card-"]' },
   { name: 'aggregates', hash: '#/aggregates', ready: '[data-testid^="card-"]' },
-  { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="card-"]' },
+  { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]' },
   { name: 'ai', hash: '#/ai', ready: '' },
   { name: 'logs', hash: '#/logs', ready: '' },
   { name: 'settings', hash: '#/settings', ready: '[data-testid="page-settings"]' },

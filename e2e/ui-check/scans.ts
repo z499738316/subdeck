@@ -89,13 +89,15 @@ function isTouchable(el: HTMLElement): boolean {
     const clipped = style.clipPath.startsWith('inset') || style.clip.startsWith('rect');
     if (Number(style.opacity) === 0 || clipped) return false;
   }
-  if (el.tagName === 'A' && style.display === 'inline') {
-    // 行内文字链接：所在段落为 <p>，或父元素直接含有非空文本节点（链接嵌在一句话里）。
+  if (el.tagName === 'A') {
+    // 正文段落内的文字链接：位于 <p> 内（flex 段落会把 inline 子项 blockify，不看 display），
+    // 或 display 为 inline* 且父元素直接含有非空文本节点（链接嵌在一句话里）。
+    if (el.closest('p')) return false;
     const siblings = Array.from(el.parentElement?.childNodes || []);
     const inText = siblings.some(
       (node) => node !== el && node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
     );
-    if (inText || el.closest('p')) return false;
+    if (inText && style.display.startsWith('inline')) return false;
   }
   return true;
 }
@@ -120,8 +122,10 @@ export const OVERFLOW_CONTAINERS = [
   '[role="region"]',
   '[class*="shadow-panel"]',
   '[class*="rounded-lg"][class*="border"]',
-  '[data-testid^="page-"]',
+  // 不含 [data-testid^="page-"] 页面根：SceneHeader 用负 margin 出血到 gutter（设计意图），
+  // 会让页面根 scrollWidth 恒多出一个 gutter；页面根之外的真实溢出由 main 与 documentElement 覆盖。
   '[data-testid^="card-"]',
+  '[data-testid*="-card"]',
 ].join(', ');
 
 /** 横向溢出：页面级 + 卡片/面板容器级；overflow-x:auto|scroll 的有意横滚容器不算自身溢出。 */
