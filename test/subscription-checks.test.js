@@ -1055,3 +1055,27 @@ test('引擎不可用时概览回退历史，体检返回 503', async () => {
     setSubStoreApiUrl(ENGINE);
   }
 });
+
+test('订阅阈值提醒派发失败走 logger：只带订阅名与错误信息，不含 URL 与 token，体检结果不受影响', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'subscription-check' } });
+  subscriptions = [subscription({ name: 'sub-s3-2', url: 'http://8.8.8.8/FAKE_SUB_PATH/sub.yaml?token=FAKE_SUB_QUERY' })];
+  probe = async () => responseOk('', { 'subscription-userinfo': 'upload=1; download=2; total=8' });
+  const notify = () => {
+    throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
+  };
+  const result = await runSubscriptionCheck('sub-s3-2', { trigger: 'auto', notify, logger });
+  assert.equal(result.ok, true);
+  assert.equal(result.check.status, 'ok');
+  assert.equal(countRows('sub-s3-2'), 1);
+  assert.equal(lines.length, 1);
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.message, '订阅阈值提醒派发失败');
+  assert.equal(record.module, 'subscription-check');
+  assert.deepEqual(record.context, { subscription: 'sub-s3-2', error: 'POST [url] 失败' });
+  for (const secret of ['FAKE_PATH_TOKEN_123', 'FAKE_QUERY_TOKEN_456', 'hook.example.test', 'FAKE_SUB_PATH', 'FAKE_SUB_QUERY', '8.8.8.8']) {
+    assert.equal(lines[0].includes(secret), false, secret);
+  }
+});

@@ -10,6 +10,7 @@ import {
 } from './legado.js';
 import { readBookSourceCheckSettings } from './settings.js';
 import { dispatchEvent } from './notifications.js';
+import { createLogger } from './infra/logger.js';
 
 /*
  * D3 书源可达性体检（1.24.0）
@@ -119,7 +120,7 @@ function isoFrom(ms) {
 }
 
 function clampText(value, max) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max); // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL
 }
 
 function isHtmlType(value) {
@@ -245,7 +246,7 @@ function analyzeL1(urlValue) {
   };
   if (!url) return base;
   if (url.length > MAX_URL_LENGTH) return base;
-  if (/[\u0000-\u001f\u007f]/.test(url)) return base;
+  if (/[\u0000-\u001f\u007f]/.test(url)) return base; // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，拒绝含控制字符的 URL
   if (url.includes('{{') || /@js|<js/i.test(url)) return base;
 
   let parsed;
@@ -287,7 +288,7 @@ function analyzeL2(searchValue) {
   }
   if (
     built.length > MAX_URL_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(built) ||
+    /[\u0000-\u001f\u007f]/.test(built) || // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，拒绝含控制字符的 URL
     (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
     parsed.username ||
     parsed.password
@@ -1256,11 +1257,6 @@ function parseJsonArray(value) {
   }
 }
 
-function publicRunFromDb(runId) {
-  const row = db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(String(runId));
-  return row ? publicRun(row) : null;
-}
-
 function runLimitState(now = Date.now(), trigger = 'manual') {
   const row = db
     .prepare(
@@ -1343,7 +1339,6 @@ function sourceItemResult(entry, probe, elapsedMs, trigger, runId = '') {
 export async function probeBookSourceEntry(entry, options = {}) {
   const started = Date.now();
   const trigger = options.trigger || 'single';
-  const runState = options.runState || null;
   const runId = options.runId || '';
   const signal = options.signal || null;
   const deadlineAt = options.deadlineAt || started + timing.sourceBudgetMs;
@@ -1625,7 +1620,7 @@ export function buildBookSourceNotification({ checked, passed, suspect, collecti
   const names = collectionNames
     .filter(Boolean)
     .slice(0, 3)
-    .map((name) => clampText(String(name).replace(/[\u0000-\u001f\u007f]+/g, ' '), 60));
+    .map((name) => clampText(String(name).replace(/[\u0000-\u001f\u007f]+/g, ' '), 60)); // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，连续控制字符合并为单空格
   return {
     title: '书源大面积失效',
     message: [
@@ -1641,18 +1636,14 @@ export function buildBookSourceNotification({ checked, passed, suspect, collecti
   };
 }
 
-function notifyCompletedRun(state) {
+const notifyLogger = createLogger({ base: { module: 'book-source-check' } }); // 派发失败只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
+function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = notifyLogger } = {}) {
   try {
     if (!shouldNotifyBookSourceRun(state)) return;
-    const payload = buildBookSourceNotification({
-      checked: state.checked,
-      passed: state.passed,
-      suspect: state.suspect,
-      collectionNames: state.suspectCollections,
-    });
-    dispatchEvent(payload);
+    dispatch(buildBookSourceNotification({ ...state, collectionNames: state.suspectCollections }));
   } catch (err) {
-    console.warn(`[book-source-check] 通知派发失败：${err.message}`);
+    const error = clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
+    logger.warn('书源体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error });
   }
 }
 
@@ -1914,7 +1905,7 @@ export async function runSingleBookSourceCheck(hash, { now = Date.now() } = {}) 
 /* 看板、详情、历史                                                    */
 /* ------------------------------------------------------------------ */
 
-function itemFromEntry(entry, health, singleLimit, now) {
+function itemFromEntry(entry, health, singleLimit) {
   if (entry.disabled) {
     return {
       hash: entry.hash,
@@ -2017,12 +2008,12 @@ function buildScopeView({ collectionId = 0, now = Date.now() } = {}) {
     const health = row ? { row, expired: rowIsExpired(row, now) } : null;
     const single = singles.get(entry.hash);
     const singleLimit = single ? singleLimitState(entry.hash, now) : { limited: false, nextAllowedAt: '' };
-    return itemFromEntry(entry, health, singleLimit, now);
+    return itemFromEntry(entry, health, singleLimit);
   });
   return { universe, items, allCollections };
 }
 
-function computeSummary(items, universe, now) {
+function computeSummary(items, universe) {
   const activeItems = items.filter((item) => !item.disabled);
   const counts = { pass: 0, suspect: 0, unknown: 0, unchecked: 0 };
   let expired = 0;
@@ -2094,7 +2085,7 @@ export function getBookSourceCheckOverview({
   now = Date.now(),
 } = {}) {
   const view = buildScopeView({ collectionId, now });
-  const summary = computeSummary(view.items, view.universe, now);
+  const summary = computeSummary(view.items, view.universe);
   const filtered = sortItems(filterItems(view.items, { status, q }));
   const size = Math.min(50, Math.max(1, Number(pageSize) || 50));
   const pageCount = Math.max(1, Math.ceil(filtered.length / size));
@@ -2185,7 +2176,7 @@ function csvCell(value) {
 function exportHost(value) {
   const raw = String(value ?? '').trim();
   if (!raw) return '';
-  let hostname = '';
+  let hostname;
   try {
     const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
     hostname = new URL(candidate).hostname;
@@ -2199,7 +2190,7 @@ function exportHost(value) {
   }
   return String(hostname || '')
     .toLowerCase()
-    .replace(/[\s\u0000-\u001f\u007f]/g, '');
+    .replace(/[\s\u0000-\u001f\u007f]/g, ''); // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL（及空白）
 }
 
 /** 文件名时间戳固定按 Asia/Shanghai（UTC+8）生成。 */
@@ -2369,8 +2360,7 @@ export function getBookSourceCheckDetail(hash, { now = Date.now() } = {}) {
   const item = itemFromEntry(
     entry,
     latest ? { row: latest, expired: rowIsExpired(latest, now) } : null,
-    singleLimit,
-    now
+    singleLimit
   );
   return {
     ...item,
@@ -2551,4 +2541,6 @@ export const __test = {
   latestRows,
   setBookSourceCheckTimingForTest,
   resetBookSourceCheckTimingForTest,
+  notifyCompletedRun,
+  exportHost,
 };

@@ -112,13 +112,6 @@ function textResponse(body = 'ok', { status = 200, headers = {} } = {}) {
   });
 }
 
-function jsonResponse(body = '{}', status = 200) {
-  return new Response(body, {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 function delay(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -1529,4 +1522,57 @@ test('同毫秒平局：单书源预算优先，重复运行结果一致', async
     assert.equal(rows[0].status, 'unknown');
     assert.equal(rows[0].reason_code, 'incomplete');
   }
+});
+
+// S3-2：控制字符正则仅加行尾 disable 注释，正则文本未改；用逐码点参照正则校验新旧语义一致。
+test('lint 清理后的控制字符正则与参照写法逐码点等价', () => {
+  const ch = (code) => String.fromCharCode(code);
+  const reference = new RegExp(`[${ch(0)}-${ch(0x1f)}${ch(0x7f)}]`);
+  for (const code of [0, 1, 9, 31, 127, 32, 65, 128, 0x3000]) {
+    const bad = reference.test(ch(code));
+    const l1 = __test.analyzeL1(`https://a.test/p${ch(code)}x`);
+    assert.equal(l1.ok, !bad, `L1 code ${code}`);
+    const l2 = __test.analyzeL2(`https://a.test/s${ch(code)}x?q={{key}}`);
+    assert.equal(l2.unbuildable, bad, `L2 code ${code}`);
+    if (bad) assert.equal(__test.exportHost(`a${ch(code)}b.test`), 'ab.test', `host code ${code}`);
+  }
+  assert.equal(__test.exportHost('https://user:pw@Example.TEST:8080/p?q=1'), 'example.test');
+  const payload = buildBookSourceNotification({
+    checked: 5,
+    passed: 3,
+    suspect: 2,
+    collectionNames: [`合${ch(1)}${ch(127)}集`, '普通\u3000名'],
+  });
+  assert.match(payload.message, /合 集/);
+  assert.match(payload.message, /普通\u3000名/);
+});
+
+test('书源体检通知派发失败走 logger：只带 runId/计数/错误信息，不含 URL 与 token', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'book-source-check' } });
+  const state = { runId: 'bsc-s3-2-run', checked: 8, passed: 4, suspect: 2, suspectCollections: ['合集 A'] };
+  const dispatch = () => {
+    throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
+  };
+  assert.equal(__test.notifyCompletedRun(state, { dispatch, logger }), undefined);
+  assert.equal(lines.length, 1);
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.message, '书源体检通知派发失败');
+  assert.equal(record.module, 'book-source-check');
+  assert.deepEqual(
+    { runId: record.context.runId, checked: record.context.checked, suspect: record.context.suspect },
+    { runId: 'bsc-s3-2-run', checked: 8, suspect: 2 }
+  );
+  assert.match(record.context.error, /POST \[url\] 失败/);
+  for (const secret of ['FAKE_PATH_TOKEN_123', 'FAKE_QUERY_TOKEN_456', 'hook.example.test', '合集 A']) {
+    assert.equal(lines[0].includes(secret), false, secret);
+  }
+  // 达阈值时派发 payload 与改写前字段一致；未达阈值不派发也不记日志
+  const sent = [];
+  __test.notifyCompletedRun(state, { dispatch: (payload) => sent.push(payload), logger });
+  assert.deepEqual(sent, [buildBookSourceNotification({ checked: 8, passed: 4, suspect: 2, collectionNames: ['合集 A'] })]);
+  __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, { dispatch, logger });
+  assert.equal(lines.length, 1);
 });

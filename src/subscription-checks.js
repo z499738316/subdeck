@@ -4,6 +4,7 @@ import { sha1, randomToken } from './crypto.js';
 import { readCheckSettings, CHECK_INTERVAL_HOURS } from './settings.js';
 import { listSubscriptionDetails } from './substore.js';
 import { assertSafeUrl } from './tvbox.js';
+import { createLogger } from './infra/logger.js';
 import {
   cancelPendingNotifications,
   clearNotificationEventState,
@@ -873,9 +874,8 @@ export async function getSubscriptionCheckOverview({ now = Date.now() } = {}) {
   let engineReady = true;
   try {
     subscriptions = await listSubscriptionDetails();
-  } catch (err) {
+  } catch {
     engineReady = false;
-    subscriptions = [];
   }
 
   const latestMap = new Map(latestRowsByName().map((row) => [row.subscription_name, row]));
@@ -883,7 +883,7 @@ export async function getSubscriptionCheckOverview({ now = Date.now() } = {}) {
   const lastSuccessMap = new Map();
   for (const [name, row] of okMap) lastSuccessMap.set(name, row.checked_at);
 
-  let items = [];
+  let items;
   if (engineReady) {
     items = subscriptions.map((subscription) => {
       const latest = latestMap.get(subscription.name) || null;
@@ -1069,6 +1069,7 @@ function manualLimitError(name, now) {
   });
 }
 
+const notifyLogger = createLogger({ base: { module: 'subscription-check' } });
 function notifyThreshold(name, displayName, check) {
   const settings = readCheckSettings();
   const threshold = evaluateThreshold(check, settings);
@@ -1105,8 +1106,8 @@ export async function runSubscriptionCheck(
     trigger = 'manual',
     timeoutMs = PROBE_TIMEOUT_MS,
     skipNotify = false,
-    // 仅测试注入；HTTP 入口永远使用默认 false，不提供逐订阅放行。
-    allowPrivate = false,
+    // 仅测试注入（allowPrivate/notify/logger）；HTTP 入口永远使用默认值，不提供逐订阅放行。
+    allowPrivate = false, notify = notifyThreshold, logger = notifyLogger,
   } = {}
 ) {
   const key = String(name || '').trim();
@@ -1127,7 +1128,7 @@ export async function runSubscriptionCheck(
     try {
       const list = await listSubscriptionDetails();
       subscription = list.find((item) => item.name === key) || null;
-    } catch (err) {
+    } catch {
       throw new HttpError(503, '订阅引擎未就绪，无法发起体检');
     }
     if (!subscription) throw new HttpError(404, `订阅「${key}」不存在`);
@@ -1167,14 +1168,13 @@ export async function runSubscriptionCheck(
     );
     if (probe.status === 'ok' && !noFlow && !skipNotify) {
       try {
-        notifyThreshold(key, subscription.displayName || key, {
+        notify(key, subscription.displayName || key, {
           ...check,
           status: 'ok',
           noFlow: false,
         });
-      } catch (err) {
-        // 通知入队失败不能影响体检结果。
-        console.warn(`[subscription-check] 阈值提醒派发失败：${err.message}`);
+      } catch (err) { // 通知入队失败不能影响体检结果；只记订阅名与去 URL 的错误信息，防路径 token 入日志。
+        logger.warn('订阅阈值提醒派发失败', { subscription: key, error: String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200) });
       }
     }
     return {
@@ -1324,7 +1324,7 @@ export async function startRunAll({ now = Date.now() } = {}) {
   let subscriptions;
   try {
     subscriptions = await listSubscriptionDetails();
-  } catch (err) {
+  } catch {
     // 引擎不可用不算一次成功发起，恢复原值允许用户重试。
     setSetting(LAST_RUN_ALL_KEY, limit.lastRunAt || '');
     throw new HttpError(503, '订阅引擎未就绪，无法发起体检');

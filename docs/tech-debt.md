@@ -32,7 +32,7 @@ supersedes: []
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待拆分 |
-| `src/book-source-checks.js` | 2554 | 5 | dev | 待拆分 |
+| `src/book-source-checks.js` | 2546 | 5 | dev | 待拆分 |
 | `src/db.js` | 2031 | 30 | dev | 待拆分 |
 | `src/tvbox-checks.js` | 1903 | 1 | dev | 待拆分 |
 | `src/logs.js` | 1868 | 17 | dev | 待拆分 |
@@ -97,7 +97,7 @@ supersedes: []
 | `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
 | `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
 | `src/tvbox-aggregates.js` | 590 | 5 | dev | 待迁移 |
-| `src/book-source-checks.js` | 2554 | 5 | dev | 待迁移 |
+| `src/book-source-checks.js` | 2546 | 5 | dev | 待迁移 |
 | `src/mcp.js` | 1629 | 5 | dev | 待迁移 |
 | `src/family.js` | 987 | 4 | dev | 待迁移 |
 | `src/client-ip.js` | 243 | 4 | dev | 待迁移 |
@@ -138,4 +138,5 @@ supersedes: []
 | 导入环（S3-1b） | 原 `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环已解：`isBlockedHostname`/`isPrivateIp` 抽到 `src/shared/net-guard.js`（`tvbox.js` 再导出）；零依赖全图检查 `node scripts/check-import-cycles.mjs` 已接入 `npm run lint`/`gate:dev`，全仓 0 环 | 无 | dev | 已完成 |
 | 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
 | tvbox 两文件 lint 存量（S3-1a） | `src/tvbox-checks.js` 13 条、`src/tvbox.js` 6 条 error 已清零，基线条目删除；`tvbox-checks.js` 通知派发失败的 `console.warn` 已改 `logger`（只带 runId/计数/去 URL 的错误信息）；同文件其余 `console.*` 仍按上一行随拆分处理 | 无（导入环见 S3-1b） | dev | 已完成 |
+| 体检域两文件 lint 存量（S3-2） | `src/book-source-checks.js` 10 条、`src/subscription-checks.js` 5 条 error 已清零（顺手清 `test/book-source-checks.test.js` 1 条），基线条目删除；书源体检通知派发失败、订阅阈值提醒派发失败两处 `console.warn` 已改注入式 `logger`（只带 runId/计数或订阅名 + 去 URL 的错误信息）；两文件其余 `console.*` 仍按「运行期 console」行随拆分处理 | 无 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |
