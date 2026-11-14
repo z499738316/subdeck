@@ -158,16 +158,7 @@ export default function AggregatesPage() {
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
         <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
-        {/* 命中区 = 按钮（<900 抬到 --tap-min，按一行行高等量负 margin 抵消）；焦点环在内层文字上。 */}
-        <button
-          type="button"
-          className="group/hit inline-flex items-center text-label text-accent underline-offset-4 hover:underline focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-1lh)/2)] max-lg:min-h-[var(--tap-min)]"
-          onClick={() => targets.setSubscriptionsOpen(true)}
-        >
-          <span className="group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
-            管理订阅、密钥与体检
-          </span>
-        </button>
+        <ManageSubscriptionsButton onOpen={() => targets.setSubscriptionsOpen(true)} />
       </div>
       <AggregatesPageDialogs
         data={data}
@@ -176,5 +167,20 @@ export default function AggregatesPage() {
         mcpMutations={mcpMutations}
       />
     </div>
+  );
+}
+
+/** 命中区 = 按钮（<900 抬到 --tap-min，按一行行高等量负 margin 抵消）；焦点环在内层文字上。 */
+function ManageSubscriptionsButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="group/hit inline-flex items-center text-label text-accent underline-offset-4 hover:underline focus-visible:outline-none! max-lg:-my-[calc((var(--tap-min)-1lh)/2)] max-lg:min-h-[var(--tap-min)]"
+      onClick={onOpen}
+    >
+      <span className="group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
+        管理订阅、密钥与体检
+      </span>
+    </button>
   );
 }
