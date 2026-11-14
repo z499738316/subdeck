@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// 布局自检 ui:check 入口：npm run ui:check（= node --no-warnings scripts/ui-check.mjs）。
+// 6 页 × 390/900/1440 × light/dark = 36 组合，检测 overflow / touch / vertical 三类违规。
+// exit code：0 无违规；1 有违规；2 工具自身失败（服务没起来、登录失败、页面未渲染、报告不全）。
+// 工具失败时只打印“运行失败”与原因，绝不打印“违规数 0”。
+// 临时目录（DATA_DIR / 视觉目录 / 报告目录）都在系统临时目录下以 subdeck-uicheck- 开头，结束即删除。
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const CONFIG = path.join('e2e', 'ui-check.config.ts');
+const PAGES = ['#/rules', '#/aggregates', '#/mcp', '#/ai', '#/logs', '#/settings'];
+const WIDTHS = [390, 900, 1440];
+const THEMES = ['light', 'dark'];
+const EXPECTED_COMBOS = PAGES.length * WIDTHS.length * THEMES.length;
+
+function makeTempDir(kind) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-uicheck-${kind}-`));
+}
+
+/** 本进程创建的临时目录：外部显式给出的 E2E_DATA_DIR 不归本工具所有，不删除、不替换。 */
+function prepareDirs() {
+  const owned = { report: makeTempDir('report'), visual: makeTempDir('visual') };
+  if (!process.env.E2E_DATA_DIR) owned.data = makeTempDir('data');
+  return owned;
+}
+
+function cleanup(owned) {
+  for (const dir of Object.values(owned)) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+function runPlaywright(owned) {
+  const bin = path.join(ROOT, 'node_modules', '.bin', 'playwright');
+  const env = {
+    ...process.env,
+    UICHECK_REPORT_DIR: owned.report,
+    UICHECK_VISUAL_DIR: owned.visual,
+  };
+  if (owned.data) env.E2E_DATA_DIR = owned.data;
+  return new Promise((resolve) => {
+    const child = spawn(bin, ['test', '--config', CONFIG], { cwd: ROOT, env, stdio: 'inherit' });
+    const forward = (signal) => child.kill(signal);
+    process.once('SIGINT', forward);
+    process.once('SIGTERM', forward);
+    child.on('error', (error) => resolve({ code: -1, error: error.message }));
+    child.on('exit', (code, signal) => resolve({ code: code ?? -1, signal }));
+  });
+}
+
+/** 读取并校验 36 组合报告；不完整时抛错（由调用方按“运行失败”处理）。 */
+function loadCombos(reportDir) {
+  const files = fs.readdirSync(reportDir).filter((name) => /^combo-.*\.json$/.test(name));
+  const combos = files.map((name) => JSON.parse(fs.readFileSync(path.join(reportDir, name))));
+  const keys = new Set(combos.map((combo) => `${combo.page}|${combo.width}|${combo.theme}`));
+  const missing = [];
+  for (const page of PAGES) {
+    for (const width of WIDTHS) {
+      for (const theme of THEMES) {
+        if (!keys.has(`${page}|${width}|${theme}`)) missing.push(`${page} ${width}×${theme}`);
+      }
+    }
+  }
+  if (combos.length !== EXPECTED_COMBOS || missing.length > 0) {
+    const detail = missing.length ? `；缺少：${missing.slice(0, 6).join('、')}` : '';
+    throw new Error(`组合报告 ${combos.length}/${EXPECTED_COMBOS}${detail}`);
+  }
+  const order = (combo) =>
+    PAGES.indexOf(combo.page) * 100 +
+    WIDTHS.indexOf(combo.width) * 10 +
+    THEMES.indexOf(combo.theme);
+  return combos.sort((a, b) => order(a) - order(b));
+}
+
+/** 同一组合内相同元素（列表重复项按 data-testid 数字归一）合并计数，保留实测尺寸。 */
+function groupHits(hits) {
+  const groups = new Map();
+  for (const hit of hits) {
+    const key = `${hit.type}|${hit.selector.replace(/\d+/g, '#')}`;
+    const group = groups.get(key) || { type: hit.type, selector: hit.selector, sizes: [] };
+    group.sizes.push(hit.size);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+function formatGroup(combo, group) {
+  const count = group.sizes.length > 1 ? ` (×${group.sizes.length})` : '';
+  const sizes = [...new Set(group.sizes)];
+  const shown = sizes.slice(0, 3).join(', ') + (sizes.length > 3 ? ', …' : '');
+  const where = `${combo.width}×${combo.theme}`;
+  return `${combo.page} | ${where} | ${group.type} | ${group.selector}${count} | ${shown}`;
+}
+
+function report(combos, seconds) {
+  const exemptions = combos[0]?.exemptions || [];
+  let violations = 0;
+  let exempted = 0;
+  for (const combo of combos) {
+    const active = combo.hits.filter((hit) => !hit.exemptedBy);
+    exempted += combo.hits.length - active.length;
+    for (const group of groupHits(active)) {
+      violations += group.sizes.length;
+      console.log(formatGroup(combo, group));
+    }
+  }
+  console.log(`\n豁免条目 ${exemptions.length} 条`);
+  for (const item of exemptions)
+    console.log(`  - ${item.type} | ${item.selector} | ${item.reason}`);
+  console.log(
+    `ui:check 汇总：组合数 ${combos.length}，违规数 ${violations}，豁免数 ${exempted}，耗时 ${seconds}s`,
+  );
+  return violations;
+}
+
+function fail(reason, seconds) {
+  console.error(`\nui:check 运行失败：${reason}（耗时 ${seconds}s）`);
+  return 2;
+}
+
+async function main() {
+  const started = Date.now();
+  const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
+  const owned = prepareDirs();
+  try {
+    const result = await runPlaywright(owned);
+    if (result.code !== 0) {
+      const why = result.error || result.signal || `退出码 ${result.code}`;
+      return fail(`Playwright 未成功完成（${why}），见上方输出`, elapsed());
+    }
+    let combos;
+    try {
+      combos = loadCombos(owned.report);
+    } catch (error) {
+      return fail(`报告缺失或不完整：${error.message}`, elapsed());
+    }
+    return report(combos, elapsed()) > 0 ? 1 : 0;
+  } finally {
+    cleanup(owned);
+  }
+}
+
+process.exitCode = await main();

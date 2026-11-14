@@ -586,6 +586,40 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
   const mask = maskSelectors.map((selector) => page.locator(selector));
   await page.screenshot({ path: fullPath, fullPage: true, mask });
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+  withManifestLock(() => appendManifestEntry(fullPath, meta, maskSelectors, sha256));
+}
+
+/*
+ * manifest.json 是读改写：多个 Playwright worker（workers>1）同时截图会互相覆盖条目。
+ * 用 O_EXCL 锁文件串行化读改写，并先写临时文件再 rename，避免读到半截 JSON。
+ * 锁超过 30s 视为上一个进程异常退出遗留，强制回收。
+ */
+function withManifestLock(fn: () => void): void {
+  const lock = path.join(VISUAL_DIR, 'manifest.json.lock');
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (Date.now() > deadline) fs.rmSync(lock, { force: true });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+function appendManifestEntry(
+  fullPath: string,
+  meta: ShotMeta,
+  maskSelectors: string[],
+  sha256: string,
+): void {
   const manifest = readManifest();
   const entries = (manifest.entries as Record<string, unknown>[]) ?? [];
   const relative = path.relative(path.resolve(import.meta.dirname, '..'), fullPath);
@@ -606,10 +640,10 @@ export async function captureShot(page: Page, meta: ShotMeta, name: string): Pro
     capturedAt: new Date().toISOString(),
   });
   manifest.entries = next;
-  fs.writeFileSync(
-    path.join(VISUAL_DIR, 'manifest.json'),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-  );
+  const target = path.join(VISUAL_DIR, 'manifest.json');
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(manifest, null, 2)}\n`);
+  fs.renameSync(tmp, target);
 }
 
 export async function browserVersion(browser: Browser): Promise<string> {
