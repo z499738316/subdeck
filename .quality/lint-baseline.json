@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "base": "b81045fd0905",
-  "generated_at": "2026-11-14T06:07:26.875Z",
+  "base": "b94f8b9b78f7",
+  "generated_at": "2026-11-14T17:29:50.550Z",
   "files": {
     "src/aggregate-versions.js": {
       "@typescript-eslint/no-unused-vars": 2
@@ -76,16 +76,6 @@
     },
     "src/substore.js": {
       "no-dupe-else-if": 1
-    },
-    "src/tvbox-checks.js": {
-      "@typescript-eslint/no-unused-vars": 3,
-      "no-control-regex": 3,
-      "no-irregular-whitespace": 3,
-      "no-useless-assignment": 4
-    },
-    "src/tvbox.js": {
-      "no-irregular-whitespace": 4,
-      "no-useless-assignment": 2
     },
     "src/versions.js": {
       "@typescript-eslint/no-unused-vars": 2,
@@ -187,12 +177,6 @@
     },
     "test/subscription-access-token-api.test.js": {
       "no-useless-assignment": 1
-    },
-    "test/tvbox-checks-api.test.js": {
-      "no-useless-assignment": 1
-    },
-    "test/tvbox-checks.test.js": {
-      "@typescript-eslint/no-unused-vars": 1
     },
     "test/versions-api.test.js": {
       "no-useless-assignment": 1

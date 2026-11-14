@@ -1322,31 +1322,14 @@ export function buildTvboxNotification({ checked, passed, suspect, resourceNames
   };
 }
 
-const URL_IN_TEXT_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
-let notifyLogger = createLogger({ base: { module: 'tvbox-check' } });
-
-// 只带批次 id、计数与错误信息；错误信息中的 URL 整体替换，避免路径里的 token 进入日志。
-function logNotifyFailure(state, err) {
-  const errorMessage = clampText(String(err?.message ?? err).replace(URL_IN_TEXT_PATTERN, '[url]'), 200);
-  notifyLogger.warn('TVBox 体检通知派发失败', {
-    runId: state.runId,
-    checked: Number(state.checked) || 0,
-    suspect: Number(state.suspect) || 0,
-    error: errorMessage,
-  });
-}
-
-function notifyCompletedRun(state, dispatch = dispatchEvent) {
+const notifyLogger = createLogger({ base: { module: 'tvbox-check' } }); // 派发失败只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
+function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = notifyLogger } = {}) {
   try {
     if (!shouldNotifyTvboxRun(state)) return;
-    dispatch(buildTvboxNotification({
-      checked: state.checked,
-      passed: state.passed,
-      suspect: state.suspect,
-      resourceNames: state.suspectNames,
-    }));
+    dispatch(buildTvboxNotification({ ...state, resourceNames: state.suspectNames }));
   } catch (err) {
-    logNotifyFailure(state, err);
+    const error = clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
+    logger.warn('TVBox 体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error });
   }
 }
 
@@ -1917,7 +1900,4 @@ export const __test = {
   probeChannel,
   getResourceChannels,
   notifyCompletedRun,
-  setNotifyLogger(logger) {
-    notifyLogger = logger;
-  },
 };

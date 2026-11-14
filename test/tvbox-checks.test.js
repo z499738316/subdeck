@@ -573,11 +573,12 @@ test('lint 清理改写的正则与旧字面写法逐字符等价', () => {
 test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 URL 与 token', () => {
   const lines = [];
   const { createLogger } = loggerModule;
-  __test.setNotifyLogger(createLogger({ sink: (line) => lines.push(line), base: { module: 'tvbox-check' } }));
+  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'tvbox-check' } });
   const state = { runId: 'tvbox-s3-1a-run', checked: 8, passed: 4, suspect: 2, suspectNames: ['资源 A'] };
-  const result = __test.notifyCompletedRun(state, () => {
+  const dispatch = () => {
     throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
-  });
+  };
+  const result = __test.notifyCompletedRun(state, { dispatch, logger });
   assert.equal(result, undefined);
   assert.equal(lines.length, 1);
   const record = JSON.parse(lines[0]);
@@ -592,8 +593,6 @@ test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 U
     assert.equal(lines[0].includes(secret), false, secret);
   }
   // 未达阈值时不派发也不记日志
-  __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, () => {
-    throw new Error('should not dispatch');
-  });
+  __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, { dispatch, logger });
   assert.equal(lines.length, 1);
 });
