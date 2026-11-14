@@ -4,9 +4,18 @@ import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
-import { checkResultToast, type CheckResult } from './server-model';
+import { checkResultToast } from './server-model';
+import {
+  checkDescriptionWithDiff,
+  normalizeCheckOutcome,
+  type CheckOutcome,
+} from '@/components/mcp/check-model';
 
-export function useServerActions() {
+export function useServerActions(
+  options: {
+    onCheckSuccess?: (server: McpServer, outcome: CheckOutcome) => void;
+  } = {},
+) {
   const queryClient = useQueryClient();
   const invalidate = (id?: number) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
@@ -15,11 +24,17 @@ export function useServerActions() {
   const checkMutation = useMutation({
     mutationFn: (server: McpServer) => api.checkMcpServer(server.id),
     onSuccess: (data, server) => {
-      const result = (data as { result?: CheckResult }).result;
-      const summary = checkResultToast(result);
-      if (summary.kind === 'success') toast.success(summary.title, summary.description);
-      else if (summary.kind === 'warn') toast.warn(summary.title, summary.description);
-      else toast.error(summary.title, summary.description);
+      const outcome = normalizeCheckOutcome(data, {
+        key: `resource:${server.id}`,
+        name: server.name,
+        previousStatus: server.health?.status || server.lastCheckStatus,
+      });
+      const summary = checkResultToast(data.result);
+      const description = checkDescriptionWithDiff(outcome, summary.description);
+      if (summary.kind === 'success') toast.success(summary.title, description);
+      else if (summary.kind === 'warn') toast.warn(summary.title, description);
+      else toast.error(summary.title, description);
+      options.onCheckSuccess?.(server, outcome);
       invalidate(server.id);
     },
     onError: (error) => toast.error('检查失败', errorMessage(error)),

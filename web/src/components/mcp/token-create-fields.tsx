@@ -3,6 +3,8 @@ import { Input, NativeSelect } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import type { McpProfile } from '@/lib/api-types';
 import { isBuiltinEndpoint } from './endpoint';
+import { TokenScopeField } from './token-scope-field';
+import type { ToolEntry } from './tools-model';
 import {
   TOKEN_EXPIRY_OPTIONS,
   TOKEN_RATE_MAX,
@@ -17,6 +19,10 @@ interface TokenFieldsProps {
   errors: Record<string, string>;
   profiles: McpProfile[];
   endpoint: McpEndpointRef;
+  tools: ToolEntry[];
+  toolsLoading: boolean;
+  toolsError: unknown;
+  onRetryTools: () => void;
   patch: (next: Partial<TokenCreateValues>) => void;
 }
 
@@ -72,50 +78,80 @@ function ProfileOptions({
   );
 }
 
+function TokenNameField(props: TokenFieldsProps) {
+  return (
+    <FormField
+      label="名称"
+      required
+      error={props.errors.name}
+      counter={`${props.values.name.length}/64`}
+    >
+      <Input
+        value={props.values.name}
+        maxLength={64}
+        autoFocus
+        placeholder="例如：Claude Code"
+        onChange={(event) => props.patch({ name: event.target.value })}
+      />
+    </FormField>
+  );
+}
+
+function TokenRateField(props: TokenFieldsProps) {
+  return (
+    <FormField
+      label="每分钟限流"
+      required
+      error={props.errors.rateLimit}
+      hint={`${TOKEN_RATE_MIN}–${TOKEN_RATE_MAX}，默认 60`}
+    >
+      <Input
+        type="number"
+        min={TOKEN_RATE_MIN}
+        max={TOKEN_RATE_MAX}
+        value={props.values.rateLimit}
+        onChange={(event) => props.patch({ rateLimit: Number(event.target.value) })}
+      />
+    </FormField>
+  );
+}
+
 function TokenBasicFields(props: TokenFieldsProps) {
+  const builtin = isBuiltinEndpoint(props.endpoint);
   return (
     <>
-      <FormField
-        label="名称"
-        required
-        error={props.errors.name}
-        counter={`${props.values.name.length}/64`}
-      >
-        <Input
-          value={props.values.name}
-          maxLength={64}
-          autoFocus
-          placeholder="例如：Claude Code"
-          onChange={(event) => props.patch({ name: event.target.value })}
-        />
-      </FormField>
-      <FormField label="Profile" error={props.errors.profile}>
-        <ProfileOptions
-          builtin={isBuiltinEndpoint(props.endpoint)}
-          profiles={props.profiles}
-          value={props.values.profile}
-          onChange={(profile) => props.patch({ profile })}
-        />
-      </FormField>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField label="Scope" hint="当前版本只读，固定为 read；写操作仍走网页确认。">
-          <Input value="read" readOnly aria-readonly disabled />
-        </FormField>
-        <FormField
-          label="每分钟限流"
-          required
-          error={props.errors.rateLimit}
-          hint={`${TOKEN_RATE_MIN}–${TOKEN_RATE_MAX}，默认 60`}
-        >
-          <Input
-            type="number"
-            min={TOKEN_RATE_MIN}
-            max={TOKEN_RATE_MAX}
-            value={props.values.rateLimit}
-            onChange={(event) => props.patch({ rateLimit: Number(event.target.value) })}
+      <TokenNameField {...props} />
+      {builtin ? (
+        <>
+          <FormField label="Profile" error={props.errors.profile}>
+            <ProfileOptions
+              builtin
+              profiles={props.profiles}
+              value={props.values.profile}
+              onChange={(profile) => props.patch({ profile })}
+            />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label="Scope" hint="当前版本只读，固定为 read；写操作仍走网页确认。">
+              <Input value="read" readOnly aria-readonly disabled />
+            </FormField>
+            <TokenRateField {...props} />
+          </div>
+        </>
+      ) : (
+        <>
+          <TokenScopeField
+            values={props.values}
+            errors={props.errors}
+            tools={props.tools}
+            loading={props.toolsLoading}
+            error={props.toolsError}
+            onRetry={props.onRetryTools}
+            patch={props.patch}
           />
-        </FormField>
-      </div>
+          <TokenRateField {...props} />
+        </>
+      )}
     </>
   );
 }

@@ -4,6 +4,8 @@ import { HttpError } from './errors.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
 import { readNotificationDedupeMinutes } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
+import { clearNotificationEventState } from './modules/notifications/event-state.js';
+export { clearNotificationEventState } from './modules/notifications/event-state.js';
 
 /*
  * D5 通知底座（1.22.0）
@@ -24,6 +26,8 @@ export const NOTIFICATION_EVENTS = [
   'book_source_check_failed',
   'ai_gateway_error_burst',
   'tvbox_check_failed',
+  'mcp_check_failed',
+  'mcp_tools_changed',
   'ai_budget_alert',
 ];
 export const NOTIFICATION_MAX_CHANNELS = 10;
@@ -58,6 +62,8 @@ const EVENT_LABELS = {
   book_source_check_failed: '书源大面积失效',
   ai_gateway_error_burst: 'AI 网关批量报错',
   tvbox_check_failed: 'TVBox 体检失败',
+  mcp_check_failed: 'MCP 巡检失败',
+  mcp_tools_changed: 'MCP 工具变更',
   ai_budget_alert: 'AI 预算告警',
   test: '测试',
 };
@@ -946,12 +952,6 @@ function markEventDispatched(eventType, eventKey, objectName) {
        object_name = excluded.object_name,
        last_dispatched_at = excluded.last_dispatched_at`
   ).run(eventType, eventKey, clampText(objectName, 200), nowIso());
-}
-
-export function clearNotificationEventState(eventType, eventKey) {
-  db.prepare(
-    'DELETE FROM notification_event_state WHERE event_type = ? AND event_key = ?'
-  ).run(String(eventType), String(eventKey));
 }
 
 /** 删除订阅时清理尚未发送的提醒任务（已入队但还没轮到的）。 */

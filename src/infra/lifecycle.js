@@ -61,7 +61,14 @@ function logBanner(port, ai) {
  * 内嵌订阅引擎 → 代理 socket → TCP 监听与后台任务。
  * 任一步的失败语义与基线保持一致（退出码 1 或降级继续）。
  */
-export async function startApplication({ server, handleRequest, proxySocket, port, host }) {
+export async function startApplication({
+  server,
+  handleRequest,
+  proxySocket,
+  port,
+  host,
+  startMcpBackgroundRefresh,
+}) {
   await ensureAdminPassword((line) => console.log(line));
   // 幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
   ensureMcpProfiles();
@@ -80,7 +87,7 @@ export async function startApplication({ server, handleRequest, proxySocket, por
 
   server.listen(port, host, () => {
     const ai = readAiConfig();
-    startBackgroundTasks();
+    startBackgroundTasks({ startMcpBackgroundRefresh });
     logBanner(port, ai);
   });
 

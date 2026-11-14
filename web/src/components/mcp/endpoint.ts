@@ -113,5 +113,9 @@ export function extractMcpFieldErrors(error: unknown): Record<string, string> {
     if (!isRecord(item) || typeof item.field !== 'string') continue;
     if (typeof item.message === 'string' && !out[item.field]) out[item.field] = item.message;
   }
+  // HttpError 的额外字段直接展开在 error 上（如 toolScope 校验的 code/field/tool）。
+  if (typeof data.error.field === 'string' && typeof data.error.message === 'string') {
+    if (!out[data.error.field]) out[data.error.field] = data.error.message;
+  }
   return out;
 }

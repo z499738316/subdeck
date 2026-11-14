@@ -22,10 +22,11 @@ import {
   nextMcpServerId,
 } from './mcp-slugs.js';
 export { validateMcpSlug } from './mcp-slugs.js';
-import { assertSafeUrl, isPrivateIp } from './tvbox.js';
+import { isPrivateIp } from './tvbox.js';
 import { revokeEndpointTokens } from './mcp-tokens.js';
 import { buildPublicUrl } from './public-url.js';
-import { fetchUpstreamTools, checkUpstream } from './mcp-upstream.js';
+import { fetchUpstreamTools } from './mcp-upstream.js';
+import { clearObjectEventState } from './modules/mcp/events.js';
 
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse', 'ws'];
 export const MCP_EXPORT_FORMATS = ['claude', 'ccswitch'];
@@ -186,10 +187,12 @@ export function serializeMcpResource(row, publicInfo = {}) {
     lastCheckStatus: row.last_check_status || '',
     lastCheckAt: row.last_check_at || '',
     lastError: row.last_error || '',
+    lastErrorCode: row.last_error_code || '',
     health: {
       status: row.last_check_status || 'unknown',
       lastCheckAt: row.last_check_at || '',
       lastError: row.last_error || '',
+      lastErrorCode: row.last_error_code || '',
       toolCount: tools.toolCount,
     },
     toolCount: tools.toolCount,
@@ -700,12 +703,14 @@ export function updateMcpServer(id, input) {
   if (configChanged) {
     db.prepare(
       `UPDATE mcp_servers
-          SET last_check_status = 'unknown', last_check_at = NULL, last_error = ''
+          SET last_check_status = 'unknown', last_check_at = NULL, last_error = '',
+              last_error_code = ''
         WHERE id = ?`
     ).run(Number(id));
     deleteToolCache('resource', Number(id));
     db.prepare('DELETE FROM mcp_tool_prefs WHERE server_id = ?').run(Number(id));
   }
+  if (configChanged || !value.enabled) clearObjectEventState(`resource:${Number(id)}`);
   return getMcpResource(id);
 }
 
@@ -727,6 +732,7 @@ export function deleteMcpServer(id) {
     }
     throw err;
   }
+  clearObjectEventState(`resource:${Number(id)}`);
   return { resource: serializeMcpResource(existing.row), tokenIds };
 }
 
@@ -816,7 +822,7 @@ export function getAggregationServerBySlug(aggregationId, slug) {
   );
 }
 
-function serializeAggregationMember(row) {
+export function serializeAggregationMember(row) {
   const config = decodeMcpConfig(row.config_cipher);
   const cache = getToolCache('aggregation_server', row.id);
   return {
@@ -836,10 +842,12 @@ function serializeAggregationMember(row) {
     lastCheckStatus: row.last_check_status || '',
     lastCheckAt: row.last_check_at || '',
     lastError: row.last_error || '',
+    lastErrorCode: row.last_error_code || '',
     health: {
       status: row.last_check_status || 'unknown',
       lastCheckAt: row.last_check_at || '',
       lastError: row.last_error || '',
+      lastErrorCode: row.last_error_code || '',
       toolCount: cache?.tools?.length || 0,
     },
     toolCount: cache?.tools?.length || 0,
@@ -864,8 +872,9 @@ function aggregationHealth(members) {
     .sort()
     .pop() || '';
   const lastError = enabled.find((item) => item.lastError)?.lastError || '';
+  const lastErrorCode = enabled.find((item) => item.lastErrorCode)?.lastErrorCode || '';
   const toolCount = enabled.reduce((total, item) => total + (item.toolCount || 0), 0);
-  return { status, lastCheckAt, lastError, toolCount };
+  return { status, lastCheckAt, lastError, lastErrorCode, toolCount };
 }
 
 export function serializeAggregation(row, publicInfo = {}) {
@@ -936,6 +945,11 @@ export function updateMcpAggregation(id, input) {
   db.prepare(
     'UPDATE mcp_aggregations SET name = ?, slug = ?, description = ?, enabled = ?, updated_at = ? WHERE id = ?'
   ).run(value.name, value.slug, value.description, value.enabled ? 1 : 0, nowIso(), Number(id));
+  if (!value.enabled) {
+    for (const member of listAggregationServerRows(id)) {
+      clearObjectEventState(`aggregation:${Number(id)}:${Number(member.id)}`);
+    }
+  }
   return getMcpAggregation(id);
 }
 
@@ -961,6 +975,9 @@ export function deleteMcpAggregation(id, { confirm } = {}) {
     }
     throw err;
   }
+  for (const member of members) {
+    clearObjectEventState(`aggregation:${Number(id)}:${Number(member.id)}`);
+  }
   return { aggregation: serializeAggregation(row), tokenIds, memberIds: members.map((item) => Number(item.id)) };
 }
 
@@ -974,7 +991,7 @@ function memberSlugExists(aggregationId, slug, excludeId = null) {
   );
 }
 
-function assertAggregationExists(id) {
+export function assertAggregationExists(id) {
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   return row;
@@ -1057,7 +1074,8 @@ export function updateAggregationServer(aggregationId, serverId, input) {
   if (configChanged) {
     db.prepare(
       `UPDATE mcp_aggregation_servers
-          SET last_check_status = 'unknown', last_check_at = NULL, last_error = ''
+          SET last_check_status = 'unknown', last_check_at = NULL, last_error = '',
+              last_error_code = ''
         WHERE aggregation_id = ? AND id = ?`
     ).run(Number(aggregationId), Number(serverId));
     deleteToolCache('aggregation_server', Number(serverId));
@@ -1065,6 +1083,9 @@ export function updateAggregationServer(aggregationId, serverId, input) {
       Number(aggregationId),
       Number(serverId)
     );
+  }
+  if (configChanged || !value.enabled) {
+    clearObjectEventState(`aggregation:${Number(aggregationId)}:${Number(serverId)}`);
   }
   return serializeAggregationMember(getAggregationServerRow(aggregationId, serverId));
 }
@@ -1093,6 +1114,7 @@ export function deleteAggregationServer(aggregationId, serverId) {
     }
     throw err;
   }
+  clearObjectEventState(`aggregation:${Number(aggregationId)}:${Number(serverId)}`);
   return { server: serializeAggregationMember(row) };
 }
 
@@ -1404,76 +1426,6 @@ export function saveAggregationToolPrefs(id, input = {}) {
     upsert.run(Number(id), Number(serverId), toolName, enabled ? 1 : 0);
   }
   return { changed: changes.size, aggregationId: Number(id), updatedAt: timestamp };
-}
-
-/* ------------------------------ 健康检查 ------------------------------ */
-
-export async function checkMcpServer(id) {
-  const row = getMcpResourceRow(id);
-  if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  const result = await checkUpstream(upstreamRow(row));
-  const now = nowIso();
-  db.prepare(
-    'UPDATE mcp_servers SET last_check_status = ?, last_check_at = ?, last_error = ? WHERE id = ?'
-  ).run(result.status, now, result.error || '', Number(id));
-  if (result.tools) {
-    saveToolCache('resource', Number(id), {
-      tools: result.tools,
-      truncated: result.error === 'tool_limit_exceeded',
-    });
-  }
-  return {
-    server: getMcpResource(id),
-    result: {
-      status: result.status,
-      httpStatus: 0,
-      toolCount: result.toolCount || 0,
-      error: result.error || '',
-      errorCode: result.errorCode || '',
-      durationMs: result.durationMs || 0,
-      checkedAt: now,
-    },
-  };
-}
-
-export async function checkAggregationServer(aggregationId, serverId) {
-  assertAggregationExists(aggregationId);
-  const row = getAggregationServerRow(aggregationId, serverId);
-  if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
-  const result = await checkUpstream(upstreamRow(row));
-  const now = nowIso();
-  db.prepare(
-    `UPDATE mcp_aggregation_servers
-        SET last_check_status = ?, last_check_at = ?, last_error = ?
-      WHERE aggregation_id = ? AND id = ?`
-  ).run(result.status, now, result.error || '', Number(aggregationId), Number(serverId));
-  if (result.tools) {
-    saveToolCache('aggregation_server', Number(serverId), {
-      tools: result.tools,
-      truncated: result.error === 'tool_limit_exceeded',
-    });
-  }
-  return {
-    member: serializeAggregationMember(getAggregationServerRow(aggregationId, serverId)),
-    result: {
-      status: result.status,
-      toolCount: result.toolCount || 0,
-      error: result.error || '',
-      errorCode: result.errorCode || '',
-      durationMs: result.durationMs || 0,
-      checkedAt: now,
-    },
-  };
-}
-
-export async function checkAllAggregationServers(aggregationId) {
-  assertAggregationExists(aggregationId);
-  const members = listAggregationServerRows(aggregationId);
-  const results = [];
-  for (const member of members) {
-    results.push(await checkAggregationServer(aggregationId, member.id));
-  }
-  return { aggregation: getMcpAggregation(aggregationId), results };
 }
 
 /* -------------------------------- 导出 -------------------------------- */

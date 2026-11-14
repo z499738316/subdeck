@@ -6,6 +6,7 @@ import { LoadingState } from '@/components/common/loading-state';
 import { WarmParticles } from '@/components/effects/warm-particles';
 import { useIsExpanded } from '@/hooks/use-ui';
 import type { McpServer, McpServerListResponse } from '@/lib/api-types';
+import type { CheckOutcome } from '@/components/mcp/check-model';
 import { warningText } from '@/lib/warning-text';
 import { BuiltinServerCard, McpServerCard, type ServerCallbacks } from './server-cards';
 
@@ -85,6 +86,8 @@ interface ServerGridProps {
   actions: ServerCallbacks;
   checking: (server: McpServer) => boolean;
   updating: (server: McpServer) => boolean;
+  feedback: Record<number, CheckOutcome>;
+  onDismissFeedback: (serverId: number) => void;
   onCreate: () => void;
   onClearSearch: () => void;
 }
@@ -111,6 +114,8 @@ function ServerGrid(props: ServerGridProps) {
           checking={props.checking(server)}
           updating={props.updating(server)}
           compact={expanded && usesSpans && COMPACT_SPANS.has(index % EXTERNAL_SPANS.length)}
+          feedback={props.feedback[server.id] ?? null}
+          onDismissFeedback={() => props.onDismissFeedback(server.id)}
           className={externalSpanClass(props.visible.length, index)}
           style={{ '--sd-i': index } as CSSProperties}
         />
@@ -139,6 +144,8 @@ interface ServerListSectionProps {
   actions: ServerCallbacks;
   checking: (server: McpServer) => boolean;
   updating: (server: McpServer) => boolean;
+  feedback: Record<number, CheckOutcome>;
+  onDismissFeedback: (serverId: number) => void;
   onCreate: () => void;
   onRetry: () => void;
 }
@@ -166,6 +173,8 @@ export function ServerListSection(props: ServerListSectionProps) {
           actions={props.actions}
           checking={props.checking}
           updating={props.updating}
+          feedback={props.feedback}
+          onDismissFeedback={props.onDismissFeedback}
           onCreate={props.onCreate}
           onClearSearch={() => props.onQueryChange('')}
         />

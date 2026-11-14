@@ -91,7 +91,13 @@ const MODULES = {
   },
 };
 
-const EXPECTED_TOTAL_ROUTES = 152;
+const EXPECTED_TOTAL_ROUTES = 153;
+
+// 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
+// 基线 #21 起的迁移路由整体后移 1 位；其余相对顺序不变。
+const ROUTE_INSERT_INDEX = 21;
+const currentRouteIndex = (baseIndex) =>
+  baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
 
 // 相对 base commit 29c737f 的绝对位置快照：37 条迁移路由不得移动。
 const EXPECTED_ROUTES = [
@@ -395,15 +401,16 @@ function listScriptFiles(dir) {
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 152，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+test('apiRoutes 快照：总数 153，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
   for (const expected of EXPECTED_ROUTES) {
-    const actual = routes[expected.index];
-    assert.ok(actual, `缺少第 ${expected.index} 条路由`);
-    assert.equal(actual.method, expected.method, `#${expected.index} method`);
-    assert.equal(actual.path, expected.path, `#${expected.index} path`);
-    assert.equal(actual.auth, expected.auth, `#${expected.index} auth`);
-    assert.equal(actual.handler, expected.handler, `#${expected.index} handler`);
+    const index = currentRouteIndex(expected.index);
+    const actual = routes[index];
+    assert.ok(actual, `缺少第 ${index} 条路由（基线 #${expected.index}）`);
+    assert.equal(actual.method, expected.method, `#${index} method`);
+    assert.equal(actual.path, expected.path, `#${index} path`);
+    assert.equal(actual.auth, expected.auth, `#${index} auth`);
+    assert.equal(actual.handler, expected.handler, `#${index} handler`);
   }
 });
 

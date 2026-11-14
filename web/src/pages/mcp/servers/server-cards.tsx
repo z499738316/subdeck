@@ -22,10 +22,13 @@ import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { TypeBadge } from '@/components/common/type-badge';
+import { CompactCheckFeedback } from '@/components/mcp/check-feedback';
+import type { CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { McpServer } from '@/lib/api-types';
-import { errorSummary, healthLamp, lastCheckLabel, serverStatus } from './server-model';
+import { healthLamp, serverStatus } from './server-model';
+import { ServerCardHealth } from './server-card-health';
 
 export interface ServerCallbacks {
   onEdit: (server: McpServer) => void;
@@ -45,39 +48,10 @@ interface CardProps {
   updating: boolean;
   /** 3 栅紧凑卡（≥1200）：只留传输/名称/地址/状态与编辑/检查，其余收进「更多」。 */
   compact?: boolean;
+  feedback?: CheckOutcome | null;
+  onDismissFeedback?: () => void;
   className?: string;
   style?: React.CSSProperties;
-}
-
-function ServerCardHealth({ server }: { server: McpServer }) {
-  const [expanded, setExpanded] = React.useState(false);
-  const status = serverStatus(server);
-  const error = errorSummary(server, expanded);
-  return (
-    <div className="mt-2 flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <StatusLamp status={healthLamp(server.health?.status)} label={status.label} />
-        <span className="text-meta text-muted">最近检查 {lastCheckLabel(server)}</span>
-      </div>
-      {error ? (
-        <div className="rounded-sm border border-danger/30 bg-danger-soft/50 px-2 py-1.5">
-          <p className="break-all text-meta text-danger">{error}</p>
-          {(server.health?.lastError || server.lastError || '').length > 200 ? (
-            <button
-              type="button"
-              className="mt-0.5 text-meta text-accent hover:underline"
-              onClick={(event) => {
-                event.stopPropagation();
-                setExpanded((value) => !value);
-              }}
-            >
-              {expanded ? '收起' : '展开全部'}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
@@ -184,7 +158,7 @@ function ServerCardMenu({ server, actions }: { server: McpServer; actions: Serve
   );
 }
 
-function CompactServerCard({ server, actions, checking, className, style }: CardProps) {
+function CompactServerCard({ server, actions, checking, feedback, className, style }: CardProps) {
   const status = serverStatus(server);
   return (
     <article
@@ -216,6 +190,7 @@ function CompactServerCard({ server, actions, checking, className, style }: Card
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <StatusLamp status={healthLamp(server.health?.status)} label={status.label} />
       </div>
+      {feedback ? <CompactCheckFeedback outcome={feedback} /> : null}
       <div className="mt-auto pt-3" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center gap-1 border-t border-border-soft pt-2">
           <Button size="sm" variant="ghost" onClick={() => actions.onEdit(server)}>
@@ -246,6 +221,8 @@ export function McpServerCard({
   checking,
   updating,
   compact,
+  feedback,
+  onDismissFeedback,
   className,
   style,
 }: CardProps) {
@@ -256,6 +233,7 @@ export function McpServerCard({
         actions={actions}
         checking={checking}
         updating={updating}
+        feedback={feedback}
         className={className}
         style={style}
       />
@@ -305,7 +283,7 @@ export function McpServerCard({
           <Copy aria-hidden className="size-3.5 shrink-0 text-dim" />
         )}
       </div>
-      <ServerCardHealth server={server} />
+      <ServerCardHealth server={server} feedback={feedback} onDismissFeedback={onDismissFeedback} />
       <ServerCardFooter server={server} actions={actions} checking={checking} updating={updating} />
     </article>
   );

@@ -277,7 +277,23 @@ test('Token 参数校验：名称/限流/有效期/端点类型/Profile 非法�
   );
   assert.equal(tokens.normalizeMcpRateLimit(1), 1);
   assert.equal(tokens.normalizeMcpRateLimit(600), 600);
+  assert.deepEqual(tokens.normalizeToolScope(undefined), []);
+  assert.deepEqual(tokens.normalizeToolScope(null), []);
+  assert.deepEqual(tokens.normalizeToolScope(''), []);
+  assert.deepEqual(tokens.normalizeToolScope([]), []);
   assert.deepEqual(tokens.normalizeToolScope([' a ', 'a', '']), ['a']);
+  assert.throws(
+    () => tokens.normalizeToolScope([' ', '']),
+    (err) =>
+      err.status === 400 &&
+      err.extra?.code === 'invalid_tool_scope' &&
+      err.extra?.field === 'toolScope',
+    '空白数组不得静默退化为全部已启用'
+  );
+  assert.throws(
+    () => tokens.normalizeToolScope(['a', 1]),
+    (err) => err.status === 400 && err.extra?.code === 'invalid_tool_scope'
+  );
 });
 
 /* ---------------------------- 公开地址解析 ---------------------------- */

@@ -42,7 +42,7 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByText(/已达到 10 个渠道上限/)).toBeInTheDocument();
   });
 
-  it('新增 Webhook 渠道展示类型字段、6 类事件与测试请求', async () => {
+  it('新增 Webhook 渠道展示类型字段、8 类事件与测试请求', async () => {
     const user = userEvent.setup();
     apiMocks.testNotificationDraft.mockResolvedValue({
       result: { ok: true, message: '测试通知已发送' },
@@ -58,7 +58,10 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
     expect(
       screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
-    ).toHaveLength(6);
+    ).toHaveLength(8);
+    expect(screen.getByTestId('notify-mcp-events-hint')).toHaveTextContent(
+      '新增的「MCP 巡检失败」「MCP 工具变更」需手动勾选；新渠道默认全选。',
+    );
 
     await user.type(screen.getByTestId('field-channel-url'), 'https://example.com/hook');
     await user.click(screen.getByTestId('action-test-draft-channel'));
@@ -90,6 +93,41 @@ describe('通知渠道面板 · 校验与编辑', () => {
 
     expect(await screen.findByText('飞书 Webhook 地址不能为空')).toBeInTheDocument();
     expect(apiMocks.createNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it('does not auto-select new MCP events when editing an existing channel', async () => {
+    const user = userEvent.setup();
+    apiMocks.notificationChannels.mockResolvedValue({
+      items: [makeChannel({ events: ['source_sync_failed', 'tvbox_check_failed'] })],
+    });
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-edit-channel-1'));
+
+    const checkboxes = screen
+      .getByTestId('field-channel-events')
+      .querySelectorAll('[role="checkbox"]');
+    expect(checkboxes).toHaveLength(8);
+    expect(screen.getByRole('checkbox', { name: '来源同步失败' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'TVBox 体检失败' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'MCP 巡检失败' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'MCP 工具变更' })).not.toBeChecked();
+  });
+});
+
+describe('通知渠道面板 · 事件布局', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+  });
+
+  it('renders event labels in a single column on narrow screens', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-add-channel'));
+    const grid = screen.getByTestId('field-channel-events').firstElementChild;
+    expect(grid).toHaveClass('grid-cols-1', 'md:grid-cols-2');
+    expect(screen.getByText('MCP 巡检失败')).toBeInTheDocument();
+    expect(screen.getByText('MCP 工具变更')).toBeInTheDocument();
   });
 
   it('编辑已保存渠道清除凭据需确认，保存提交 clearUrl', async () => {

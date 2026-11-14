@@ -1,9 +1,13 @@
 import type {
   JsonObject,
+  McpAggregationCheckResponse,
   McpAggregationListResponse,
   McpAggregationResponse,
+  McpCheckResponse,
   McpServerListResponse,
   McpServerResponse,
+  McpTestCallInput,
+  McpTestCallResponse,
   McpTokenCreateResponse,
   McpTokenListResponse,
   McpToolsResponse,
@@ -22,7 +26,12 @@ export const mcpApi = {
   deleteMcpServer: (id: number | string) =>
     request<{ ok: boolean }>(`/api/mcp/servers/${id}`, { method: 'DELETE' }),
   checkMcpServer: (id: number | string) =>
-    request<JsonObject>(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
+    request<McpCheckResponse>(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
+  testCallMcpServer: (id: number | string, input: McpTestCallInput) =>
+    request<McpTestCallResponse>(`/api/mcp/servers/${id}/test-call`, {
+      method: 'POST',
+      body: input,
+    }),
   exportMcpConfig: (params: JsonObject = {}) =>
     request<JsonObject>(withQuery('/api/mcp/export', params)),
   mcpPublicUrl: () => request<JsonObject>('/api/mcp/public-url'),
@@ -89,9 +98,9 @@ export const mcpApi = {
   removeMcpAggregationServer: (id: number | string, serverId: number | string) =>
     request<JsonObject>(`/api/mcp/aggregations/${id}/servers/${serverId}`, { method: 'DELETE' }),
   checkMcpAggregationServer: (id: number | string, serverId: number | string) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/servers/${serverId}/check`, {
+    request<McpCheckResponse>(`/api/mcp/aggregations/${id}/servers/${serverId}/check`, {
       method: 'POST',
     }),
   checkMcpAggregation: (id: number | string) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/check`, { method: 'POST' }),
+    request<McpAggregationCheckResponse>(`/api/mcp/aggregations/${id}/check`, { method: 'POST' }),
 };

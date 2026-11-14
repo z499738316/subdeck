@@ -11,6 +11,7 @@ import type { NotificationChannel } from '@/lib/api-types';
 import { queryKeys } from '@/lib/query-keys';
 import { ChannelDialog } from './channel-dialog';
 import { ChannelRow } from './channel-row';
+import { NOTIFICATION_EVENTS } from './notify-model';
 
 const MAX_CHANNELS = 10;
 
@@ -53,8 +54,8 @@ function ChannelPanelBody({
   return (
     <>
       <p className="mb-3 text-meta text-muted">
-        最多 {MAX_CHANNELS} 个渠道；每个渠道可订阅 6
-        类事件中的任意组合。凭据加密保存，页面只显示掩码。
+        最多 {MAX_CHANNELS} 个渠道；每个渠道可订阅 {NOTIFICATION_EVENTS.length}
+        类事件中的任意组合。MCP 告警事件需手动勾选。凭据加密保存，页面只显示掩码。
       </p>
       {full ? (
         <p className="mb-3 rounded-sm border border-warning/40 bg-warning-soft px-3 py-2 text-meta text-warning">

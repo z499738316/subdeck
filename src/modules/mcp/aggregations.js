@@ -1,8 +1,6 @@
 import { HttpError } from '../../errors.js';
 import { queryFlag } from '../../http/query-flag.js';
 import {
-  checkAggregationServer,
-  checkAllAggregationServers,
   createAggregationServer,
   createMcpAggregation,
   deleteAggregationServer,
@@ -14,6 +12,8 @@ import {
   updateAggregationServer,
   updateMcpAggregation,
 } from '../../mcp.js';
+import { checkAggregationServer, checkAllAggregationServers } from './check.js';
+import { assertMcpTokenToolScope } from './token-scope.js';
 import { listMcpProfiles } from '../../mcp-server.js';
 import { createMcpToken, getMcpTokenSummary, listMcpTokens } from '../../mcp-tokens.js';
 import {
@@ -276,7 +276,12 @@ async function handleCreateMcpAggregationToken(
   const id = parseMcpId(params[0], '聚合');
   if (!getMcpAggregation(id)) throw new HttpError(404, '聚合不存在');
   const body = await readJson(req);
-  const result = createMcpToken(body, { endpointType: 'aggregation', endpointId: id });
+  const result = createMcpToken(body, {
+    endpointType: 'aggregation',
+    endpointId: id,
+    validateToolScope: (toolScope) =>
+      assertMcpTokenToolScope({ endpointType: 'aggregation', endpointId: id, toolScope }),
+  });
   audit(req, 'mcp.token_create', {
     targetType: 'mcp_token',
     targetId: result.item.id,

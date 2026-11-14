@@ -10,8 +10,9 @@ import { toast } from '@/lib/toast';
 import { useEnumParam, useStringParam } from '@/hooks/use-url-state';
 import { AGGREGATE_KINDS, aggregateMatches, type AggregateFilter } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { filterAggregations } from '@/pages/mcp/aggregations/aggregation-model';
+import { filterAggregations, membersOf } from '@/pages/mcp/aggregations/aggregation-model';
 import { notifyAggregationCheck } from '@/pages/mcp/aggregations/check-notify';
+import { hasCheckFeedback, type CheckOutcome } from '@/components/mcp/check-model';
 
 const FILTERS: AggregateFilter[] = ['all', ...AGGREGATE_KINDS, 'mcp'];
 
@@ -252,10 +253,15 @@ export function useAggregateMutations(
 export function useMcpAggregationMutations(onDeleted: () => void) {
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
+  const [checkResult, setCheckResult] = React.useState<{
+    name: string;
+    outcomes: CheckOutcome[];
+  } | null>(null);
   const checkMutation = useMutation({
     mutationFn: (aggregation: McpAggregation) => api.checkMcpAggregation(aggregation.id),
-    onSuccess: (data) => {
-      notifyAggregationCheck(data);
+    onSuccess: (data, aggregation) => {
+      const outcomes = notifyAggregationCheck(data, membersOf(aggregation));
+      setCheckResult(outcomes.some(hasCheckFeedback) ? { name: aggregation.name, outcomes } : null);
       void invalidate();
     },
     onError: (error) => toast.error('检查失败', errorMessage(error)),
@@ -282,6 +288,8 @@ export function useMcpAggregationMutations(onDeleted: () => void) {
     checkMutation,
     toggleMutation,
     deleteMutation,
+    checkResult,
+    dismissCheckOutcomes: () => setCheckResult(null),
     checkingId: checkMutation.isPending ? (checkMutation.variables?.id ?? null) : null,
     togglingId: toggleMutation.isPending ? (toggleMutation.variables?.id ?? null) : null,
   };

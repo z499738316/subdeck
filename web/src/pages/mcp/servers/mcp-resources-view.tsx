@@ -5,7 +5,9 @@ import type { useResourcePageData } from '@/pages/resources/list/use-resource-pa
 import { ResourcesPageHeader } from '@/pages/resources/list/resources-page-header';
 import { ResourcesPageToolbar } from '@/pages/resources/list/resources-page-toolbar';
 import type { ResourcePageParams } from '@/pages/resources/list/use-resources-page';
+import type { CheckOutcome } from '@/components/mcp/check-model';
 import { filterServers } from './server-model';
+import { McpNotifyHint } from './mcp-notify-hint';
 import type { ServerCallbacks } from './server-cards';
 import { ServerListSection } from './server-list';
 import { McpServerEditorDialog } from './server-editor-dialog';
@@ -34,6 +36,18 @@ function runDelete(
   clear();
 }
 
+function useCheckFeedback() {
+  const [feedback, setFeedback] = React.useState<Record<number, CheckOutcome>>({});
+  const dismissFeedback = (serverId: number) =>
+    setFeedback((prev) => {
+      if (!(serverId in prev)) return prev;
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+  return { feedback, setFeedback, dismissFeedback };
+}
+
 function useMcpResourcesController(params: ResourcePageParams, data: ResourcePageData) {
   const { builtin, external, total } = data.mcpParts;
   const serversQuery = data.mcp;
@@ -43,7 +57,10 @@ function useMcpResourcesController(params: ResourcePageParams, data: ResourcePag
   const [dialogKind, setDialogKind] = React.useState<EndpointDialogKind | null>(null);
   const [endpoint, setEndpoint] = React.useState<McpEndpointRef | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<McpServer | null>(null);
-  const { checkMutation, updateMutation, deleteMutation } = useServerActions();
+  const { feedback, setFeedback, dismissFeedback } = useCheckFeedback();
+  const { checkMutation, updateMutation, deleteMutation } = useServerActions({
+    onCheckSuccess: (server, outcome) => setFeedback((prev) => ({ ...prev, [server.id]: outcome })),
+  });
   const openEditor = (server: McpServer | null) => {
     setEditing(server);
     setEditorOpen(true);
@@ -83,6 +100,8 @@ function useMcpResourcesController(params: ResourcePageParams, data: ResourcePag
     updateMutation,
     deleteMutation,
     openEditor,
+    feedback,
+    dismissFeedback,
     actions,
   };
 }
@@ -133,7 +152,7 @@ export function McpResourcesView({
   data: ResourcePageData;
 }) {
   const controller = useMcpResourcesController(params, data);
-  const { builtin, external, total, serversQuery, visible, actions } = controller;
+  const { builtin, external, total, serversQuery, visible, feedback, actions } = controller;
   const ready = Boolean(serversQuery.data) && !serversQuery.isError;
   return (
     <div className="flex flex-col" data-testid="page-mcp">
@@ -164,6 +183,7 @@ export function McpResourcesView({
         />
       </div>
       <div className="mt-4 flex flex-col gap-3">
+        <McpNotifyHint visible={serversQuery.isSuccess && external.length > 0} />
         <ServerListSection
           query={params.query}
           onQueryChange={params.setQuery}
@@ -175,6 +195,8 @@ export function McpResourcesView({
           actions={actions}
           checking={(server) => pendingFor(controller.checkMutation, server)}
           updating={(server) => pendingFor(controller.updateMutation, server)}
+          feedback={feedback}
+          onDismissFeedback={controller.dismissFeedback}
           onCreate={() => controller.openEditor(null)}
           onRetry={() => void serversQuery.refetch()}
         />

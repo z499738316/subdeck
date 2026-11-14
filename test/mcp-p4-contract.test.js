@@ -1,21 +1,40 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AI_TOOL_REGISTRY } from '../src/modules/ai-tools/service.js';
-import { MCP_PROFILE_DEFS } from '../src/mcp-server.js';
-import { TOOL_CATEGORIES } from '../src/shared/tool-registry.js';
-import { generateToken, MCP_TOKEN_PREFIX_LENGTH } from '../src/mcp-tokens.js';
-import { parseMcpPath } from '../src/mcp-gateway.js';
-import { createMcpHandlers } from '../src/modules/mcp/handlers.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
  * P4 静态契约冻结：路由表、模块边界、删除项、工具/Token 口径。
  * 基线 e923e6a 是唯一对照；本测试不启服务、不触网。
+ *
+ * 隔离：应用模块（mcp-server/mcp-tokens/mcp-gateway/handlers/ai-tools/...）
+ * 会经 src/db.js 打开 DATA_DIR 下的 SQLite。必须先设置临时 DATA_DIR，
+ * 再用动态 import 加载，禁止静态 import 应用模块，避免打开仓库 data/。
+ * test/helpers/route-registry.js 只做源码静态解析，可保持静态。
  */
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-p4-contract-'));
+process.env.DATA_DIR = dataDir;
+
+const { AI_TOOL_REGISTRY } = await import('../src/modules/ai-tools/service.js');
+const { MCP_PROFILE_DEFS } = await import('../src/mcp-server.js');
+const { TOOL_CATEGORIES } = await import('../src/shared/tool-registry.js');
+const { generateToken, MCP_TOKEN_PREFIX_LENGTH } = await import('../src/mcp-tokens.js');
+const { parseMcpPath } = await import('../src/mcp-gateway.js');
+const { createMcpHandlers } = await import('../src/modules/mcp/handlers.js');
+const { db } = await import('../src/db.js');
+
+test.after(() => {
+  try {
+    db.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = 'e923e6a';
@@ -27,6 +46,7 @@ const MODULE_FILES = [
   'tools.js',
   'tokens.js',
   'export.js',
+  'test-call.js',
 ];
 const FROZEN_HANDLERS = [
   'handleListMcpServers',
@@ -41,6 +61,7 @@ const FROZEN_HANDLERS = [
   'handleUpdateMcpServer',
   'handleDeleteMcpServer',
   'handleCheckMcpServer',
+  'handleTestCallMcpServer',
   'handleListMcpAggregations',
   'handleCreateMcpAggregation',
   'handleGetMcpAggregationTools',
@@ -109,22 +130,35 @@ function moduleSource(file) {
   return fs.readFileSync(path.join(root, 'src', 'modules', 'mcp', file), 'utf8');
 }
 
-test('注册表 152 条、MCP 38 条连续位于第 10–47 位且与基线逐条一致', () => {
+const INSERTED_ROUTE_INDEX = 21;
+const INSERTED_ROUTE = [
+  'POST',
+  '/^\\/api\\/mcp\\/servers\\/(\\d+)\\/test-call$/',
+  'true',
+  'handleTestCallMcpServer',
+];
+
+test('注册表 153 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
-  assert.equal(current.length, 152);
-  assert.deepEqual(current, base);
+  assert.equal(current.length, 153);
+  // 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
+  assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
+  assert.deepEqual(
+    current.filter((_, index) => index !== INSERTED_ROUTE_INDEX),
+    base,
+  );
   const positions = current
     .map((route, index) => (isMcpRoute(route) ? index : -1))
     .filter((i) => i >= 0);
-  assert.equal(positions.length, 38);
+  assert.equal(positions.length, 39);
   assert.deepEqual(
     positions,
-    Array.from({ length: 38 }, (_, i) => i + 9),
+    Array.from({ length: 39 }, (_, i) => i + 9),
   );
   const handlers = new Set(positions.map((index) => current[index][3]));
-  assert.equal(handlers.size, 36);
+  assert.equal(handlers.size, 37);
   assert.deepEqual([...handlers].sort(), [...FROZEN_HANDLERS].sort());
   for (const index of positions) {
     assert.equal(current[index][2], 'true', `MCP 路由 ${index} 必须 auth:true`);
@@ -132,7 +166,7 @@ test('注册表 152 条、MCP 38 条连续位于第 10–47 位且与基线逐�
   }
 });
 
-test('35 个删除项从 server.js 清零、工厂 36 个导出且只绑定一次', () => {
+test('35 个删除项从 server.js 清零、工厂 37 个导出且只绑定一次', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
   for (const name of [...FROZEN_HANDLERS, ...REMOVED_HELPERS]) {
@@ -142,7 +176,7 @@ test('35 个删除项从 server.js 清零、工厂 36 个导出且只绑定一�
   assert.equal(appSource.match(/createMcpHandlers\s*\(\s*handlerDeps\s*\)/g)?.length, 1);
   const handlers = createMcpHandlers({});
   assert.deepEqual(Object.keys(handlers).sort(), [...FROZEN_HANDLERS].sort());
-  assert.equal(Object.keys(handlers).length, 36);
+  assert.equal(Object.keys(handlers).length, 37);
 });
 
 test('server.js 仅保留公开网关/后台刷新接线，模块不反向依赖入口', () => {
@@ -167,9 +201,23 @@ test('server.js 仅保留公开网关/后台刷新接线，模块不反向依赖
     assert.doesNotMatch(code, /\bconsole\./, `${file} 不得直接打日志`);
     assert.ok(code.split('\n').length <= 600, `${file} 行数超硬上限`);
   }
-  for (const file of ['servers.js', 'aggregations.js', 'tools.js', 'tokens.js', 'export.js']) {
+  for (const file of [
+    'servers.js',
+    'aggregations.js',
+    'tools.js',
+    'tokens.js',
+    'export.js',
+    'test-call.js',
+  ]) {
     const code = moduleSource(file);
-    for (const sibling of ['servers.js', 'aggregations.js', 'tools.js', 'tokens.js', 'export.js']) {
+    for (const sibling of [
+      'servers.js',
+      'aggregations.js',
+      'tools.js',
+      'tokens.js',
+      'export.js',
+      'test-call.js',
+    ]) {
       if (sibling === file) continue;
       assert.doesNotMatch(
         code,

@@ -1,7 +1,6 @@
 import { HttpError } from '../../errors.js';
 import { recordAuditLog } from '../../logs.js';
 import {
-  checkMcpServer,
   createMcpServer,
   deleteMcpServer,
   getMcpResource,
@@ -10,6 +9,8 @@ import {
   saveResourceToolPrefs,
   updateMcpServer,
 } from '../../mcp.js';
+import { checkMcpServer } from './check.js';
+import { assertMcpTokenToolScope } from './token-scope.js';
 import {
   builtinMcpServerItem,
   getMcpToolConfigForClient,
@@ -295,7 +296,12 @@ async function handleCreateMcpServerToken({ sendJson, readJson, audit }, req, re
   const id = parseEndpointId(params[0]);
   if (id !== 0 && !getMcpResource(id)) throw new HttpError(404, 'MCP 服务器不存在');
   const body = await readJson(req);
-  const result = createMcpToken(body, { endpointType: 'resource', endpointId: id });
+  const result = createMcpToken(body, {
+    endpointType: 'resource',
+    endpointId: id,
+    validateToolScope: (toolScope) =>
+      assertMcpTokenToolScope({ endpointType: 'resource', endpointId: id, toolScope }),
+  });
   audit(req, 'mcp.token_create', {
     targetType: 'mcp_token',
     targetId: result.item.id,

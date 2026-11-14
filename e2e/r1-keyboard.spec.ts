@@ -253,7 +253,7 @@ test('K-09 表格滚动容器可聚焦、行操作 Tab 可达', async ({ page })
   expect(await region.evaluate((element) => document.activeElement === element)).toBe(true);
   await page.keyboard.press('Tab');
   const label = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
-  expect(['轮换 Token', '撤销 Token', '预览工具']).toContain(label);
+  expect(label).toMatch(/^(轮换 Token|撤销 Token|预览工具|查看 .+ 的工具范围)$/);
 });
 
 test('K-10 代码编辑器 Ctrl+S 保存', async ({ page }) => {

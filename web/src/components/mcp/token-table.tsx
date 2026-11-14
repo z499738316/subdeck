@@ -6,6 +6,7 @@ import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table';
 import type { McpProfile, McpToken } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
+import { TokenScopeCell } from './token-scope-cell';
 import {
   TOKEN_STATUS_LABELS,
   canRotateToken,
@@ -78,8 +79,8 @@ function TokenActions({
   );
 }
 
-function basicTokenColumns(profiles: McpProfile[]): TokenColumn[] {
-  return [
+function basicTokenColumns(profiles: McpProfile[], builtin: boolean): TokenColumn[] {
+  const columns: TokenColumn[] = [
     {
       header: '名称',
       meta: { mobileLabel: '名称' },
@@ -101,23 +102,34 @@ function basicTokenColumns(profiles: McpProfile[]): TokenColumn[] {
         </Badge>
       ),
     },
-    {
-      header: 'Profile',
-      meta: { mobileLabel: 'Profile' },
-      cell: ({ row }) => profileName(row.original, profiles),
-    },
-    {
-      header: 'Scope',
-      meta: { mobileLabel: 'Scope' },
-      cell: ({ row }) => (
-        <span className="font-mono text-meta">{String(row.original.scope || 'read')}</span>
-      ),
-    },
   ];
+  if (builtin) {
+    columns.push(
+      {
+        header: 'Profile',
+        meta: { mobileLabel: 'Profile' },
+        cell: ({ row }) => profileName(row.original, profiles),
+      },
+      {
+        header: 'Scope',
+        meta: { mobileLabel: 'Scope' },
+        cell: ({ row }) => (
+          <span className="font-mono text-meta">{String(row.original.scope || 'read')}</span>
+        ),
+      },
+    );
+  } else {
+    columns.push({
+      header: '工具范围',
+      meta: { mobileLabel: '工具范围' },
+      cell: ({ row }) => <TokenScopeCell token={row.original} />,
+    });
+  }
+  return columns;
 }
 
 function usageTokenColumns(builtin: boolean, profileCounts: Record<string, number>): TokenColumn[] {
-  return [
+  const columns: TokenColumn[] = [
     {
       header: '限流',
       meta: { mobileLabel: '限流', align: 'right' },
@@ -140,16 +152,19 @@ function usageTokenColumns(builtin: boolean, profileCounts: Record<string, numbe
         </span>
       ),
     },
-    {
+  ];
+  if (builtin) {
+    columns.push({
       header: '可见工具',
       meta: { mobileLabel: '可见工具', align: 'right' },
       cell: ({ row }) => (
         <span className="font-mono text-meta">
-          {builtin ? tokenToolCountLabel(row.original, profileCounts) : '—'}
+          {tokenToolCountLabel(row.original, profileCounts)}
         </span>
       ),
-    },
-  ];
+    });
+  }
+  return columns;
 }
 
 function actionTokenColumn(props: TokenTableProps): TokenColumn {
@@ -172,7 +187,7 @@ function tokenColumns(props: TokenTableProps): TokenColumn[] {
   const profileCounts: Record<string, number> = {};
   for (const profile of props.profiles) profileCounts[profile.key] = profile.toolCount;
   return [
-    ...basicTokenColumns(props.profiles),
+    ...basicTokenColumns(props.profiles, props.builtin),
     ...usageTokenColumns(props.builtin, profileCounts),
     actionTokenColumn(props),
   ];
@@ -189,6 +204,7 @@ export function TokenTable(props: TokenTableProps) {
       onRetry={props.onRetry}
       empty={<span className="text-meta text-muted">还没有 Token，创建后客户端才能接入。</span>}
       ariaLabel="MCP Token 列表"
+      tableClassName={props.builtin ? undefined : 'min-w-[820px]'}
       testId="mcp-token-table"
     />
   );

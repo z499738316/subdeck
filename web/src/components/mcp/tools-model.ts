@@ -23,7 +23,11 @@ export interface ToolGroup {
   key: string;
   label: string;
   description?: string;
+  kind: 'prefix' | 'other' | 'member' | 'category';
+  /** 过滤后用于渲染。 */
   tools: ToolEntry[];
+  /** 整组全量，用于组头计数与组级开关。 */
+  allTools: ToolEntry[];
 }
 
 export interface ToolsConfigData extends McpToolsResponse {
@@ -95,25 +99,77 @@ export function resetToDefaults(tools: ToolEntry[]): EnabledMap {
   return next;
 }
 
-export function groupTools(
-  endpoint: McpEndpointRef,
-  tools: ToolEntry[],
-  categories: ToolCategoryRow[],
-): ToolGroup[] {
-  if (endpoint.type === 'aggregation') {
-    const map = new Map<string, ToolGroup>();
-    for (const tool of tools) {
-      const key = String(tool.serverId ?? tool.serverSlug ?? 'members');
-      const label = tool.serverName || tool.serverSlug || '成员';
-      const existing = map.get(key) ?? { key, label, tools: [] };
-      existing.tools.push(tool);
-      map.set(key, existing);
+export function externalToolPrefix(name: string): string | null {
+  const index = String(name || '').indexOf('__');
+  if (index <= 0) return null;
+  return String(name).slice(0, index);
+}
+
+function sortByName(tools: ToolEntry[]): ToolEntry[] {
+  return [...tools].sort((a, b) => toolDisplayName(a).localeCompare(toolDisplayName(b)));
+}
+
+function groupByMember(tools: ToolEntry[]): ToolGroup[] {
+  const map = new Map<string, ToolGroup>();
+  for (const tool of tools) {
+    const key = String(tool.serverId ?? tool.serverSlug ?? 'members');
+    const label = tool.serverName || tool.serverSlug || '成员';
+    const existing = map.get(key) ?? {
+      key,
+      label,
+      kind: 'member' as const,
+      tools: [] as ToolEntry[],
+      allTools: [] as ToolEntry[],
+    };
+    existing.tools.push(tool);
+    existing.allTools.push(tool);
+    map.set(key, existing);
+  }
+  return [...map.values()];
+}
+
+function groupByPrefix(tools: ToolEntry[]): ToolGroup[] {
+  const map = new Map<string, ToolEntry[]>();
+  const labels = new Map<string, string>();
+  const other: ToolEntry[] = [];
+  for (const tool of tools) {
+    const prefix = externalToolPrefix(toolDisplayName(tool));
+    if (!prefix) {
+      other.push(tool);
+      continue;
     }
-    return [...map.values()];
+    const key = prefix.toLowerCase();
+    labels.set(key, labels.get(key) ?? prefix);
+    const list = map.get(key) ?? [];
+    list.push(tool);
+    map.set(key, list);
   }
-  if (endpoint.type === 'server' && Number(endpoint.id) !== 0) {
-    return [{ key: 'tools', label: '工具', tools }];
+  const keys = [...map.keys()].sort((a, b) => a.localeCompare(b));
+  const groups: ToolGroup[] = keys.map((key) => {
+    const list = sortByName(map.get(key) ?? []);
+    return {
+      key: `prefix:${key}`,
+      label: labels.get(key) ?? key,
+      kind: 'prefix',
+      tools: list,
+      allTools: list,
+    };
+  });
+  if (other.length) {
+    const list = sortByName(other);
+    groups.push({
+      key: 'other',
+      label: '其他',
+      description: '未按 __ 前缀分组的工具。',
+      kind: 'other',
+      tools: list,
+      allTools: list,
+    });
   }
+  return groups;
+}
+
+function groupByCategory(tools: ToolEntry[], categories: ToolCategoryRow[]): ToolGroup[] {
   const map = new Map<string, ToolEntry[]>();
   for (const tool of tools) {
     const list = map.get(tool.category) ?? [];
@@ -128,13 +184,48 @@ export function groupTools(
   });
   return keys.map((key) => {
     const category = categories.find((item) => item.key === key);
+    const list = map.get(key) ?? [];
     return {
       key,
       label: category?.name || key,
       description: category?.unavailableReason || undefined,
-      tools: map.get(key) ?? [],
+      kind: 'category',
+      tools: list,
+      allTools: list,
     };
   });
+}
+
+export function groupTools(
+  endpoint: McpEndpointRef,
+  tools: ToolEntry[],
+  categories: ToolCategoryRow[],
+): ToolGroup[] {
+  if (endpoint.type === 'aggregation') return groupByMember(tools);
+  if (endpoint.type === 'server' && Number(endpoint.id) !== 0) return groupByPrefix(tools);
+  return groupByCategory(tools, categories);
+}
+
+/** 搜索/仅显示已启用只影响渲染；组级开关始终用 allTools。 */
+export function filterGroups(
+  groups: ToolGroup[],
+  draft: EnabledMap,
+  query: string,
+  onlyEnabled: boolean,
+): ToolGroup[] {
+  const filtered = groups.map((group) => ({
+    ...group,
+    tools: filterTools(group.allTools, query, onlyEnabled, draft),
+  }));
+  return filtered.filter((group) => group.tools.length > 0);
+}
+
+export function isFilterActive(query: string, onlyEnabled: boolean): boolean {
+  return Boolean(query.trim()) || onlyEnabled;
+}
+
+export function groupsAllTools(groups: ToolGroup[]): ToolEntry[] {
+  return groups.flatMap((group) => group.allTools);
 }
 
 export function filterTools(
@@ -158,10 +249,11 @@ export function groupState(
 ): {
   checked: boolean | 'indeterminate';
   enabledCount: number;
+  totalCount: number;
 } {
   let enabledCount = 0;
-  for (const tool of group.tools) if (draft[toolKey(tool)]) enabledCount += 1;
-  const checked =
-    enabledCount === 0 ? false : enabledCount === group.tools.length ? true : 'indeterminate';
-  return { checked, enabledCount };
+  for (const tool of group.allTools) if (draft[toolKey(tool)]) enabledCount += 1;
+  const totalCount = group.allTools.length;
+  const checked = enabledCount === 0 ? false : enabledCount === totalCount ? true : 'indeterminate';
+  return { checked, enabledCount, totalCount };
 }

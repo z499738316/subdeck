@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { safeEqual } from '../src/crypto.js';
-import { collectAccessTokens, requireAccessToken } from '../src/http/middleware/access-token.js';
+/*
+ * 隔离：src/crypto.js → src/paths.js 会在 DATA_DIR 下 mkdir；先设置临时目录
+ * 再动态 import，避免触碰仓库 data/。
+ */
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-http-access-token-'));
+process.env.DATA_DIR = dataDir;
+
+const { safeEqual } = await import('../src/crypto.js');
+const { collectAccessTokens, requireAccessToken } =
+  await import('../src/http/middleware/access-token.js');
+
+test.after(() => {
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
 const EXPECTED = 'expected-token-0123456789';
 const SENTINEL = 'sentinel-token-do-not-echo-42';

@@ -33,7 +33,13 @@ export interface McpServer {
   activeTokenCount: number;
   expiredTokenCount: number;
   revokedTokenCount: number;
-  health: { status: string; lastCheckAt: string; lastError: string; toolCount?: number };
+  health: {
+    status: string;
+    lastCheckAt: string;
+    lastError: string;
+    lastErrorCode?: string;
+    toolCount?: number;
+  };
   envKeys?: string[];
   headerKeys?: string[];
   envCount?: number;
@@ -43,6 +49,7 @@ export interface McpServer {
   lastCheckStatus?: string;
   lastCheckAt?: string;
   lastError?: string;
+  lastErrorCode?: string;
   toolCacheAt?: string;
   urlConfigured?: boolean;
   urlSource?: string;
@@ -75,6 +82,10 @@ export interface McpAggregationMember {
   slug?: string;
   enabled?: boolean;
   prefix?: string;
+  lastCheckStatus?: string;
+  lastCheckAt?: string;
+  lastError?: string;
+  lastErrorCode?: string;
   [key: string]: unknown;
 }
 
@@ -93,7 +104,13 @@ export interface McpAggregation {
   serverCount: number;
   enabledServerCount: number;
   toolCount: number;
-  health: { status: string; lastCheckAt: string; lastError: string; toolCount?: number };
+  health: {
+    status: string;
+    lastCheckAt: string;
+    lastError: string;
+    lastErrorCode?: string;
+    toolCount?: number;
+  };
   tokenCount: number;
   activeTokenCount: number;
   expiredTokenCount: number;
@@ -141,6 +158,11 @@ export interface McpToken {
   createdAt: string;
   lastUsedAt?: string;
   expiresAt?: string;
+  scope?: string;
+  rateLimit?: number;
+  permanent?: boolean;
+  tokenPrefix?: string;
+  toolScope?: string[] | null;
   revokedAt?: string;
   token?: string;
   [key: string]: unknown;
@@ -178,7 +200,95 @@ export interface McpTool {
   unavailableReason: string;
   lastUsedAt: string;
   settingsHash: string;
+  originalName?: string;
+  finalName?: string;
+  toolName?: string;
+  serverId?: number;
+  serverSlug?: string;
+  serverName?: string;
+  memberEnabled?: boolean;
+  inputSchema?: JsonSchemaLike;
+  annotations?: McpToolAnnotations;
 }
+
+export interface JsonSchemaLike {
+  type?: string;
+  properties?: Record<string, JsonSchemaProperty>;
+  required?: string[];
+  additionalProperties?: boolean;
+  [key: string]: unknown;
+}
+
+export interface JsonSchemaProperty {
+  type?: string;
+  title?: string;
+  description?: string;
+  enum?: unknown[];
+  oneOf?: unknown[];
+  anyOf?: unknown[];
+  allOf?: unknown[];
+  $ref?: string;
+  [key: string]: unknown;
+}
+
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  [key: string]: unknown;
+}
+
+export interface McpToolDiff {
+  added: string[];
+  removed: string[];
+  toolCount?: number;
+}
+
+export interface McpCheckResult {
+  status: string;
+  httpStatus?: number;
+  toolCount: number;
+  error?: string;
+  errorCode?: string;
+  durationMs?: number;
+  checkedAt?: string;
+  diff?: McpToolDiff;
+}
+
+export interface McpCheckResponse {
+  server?: McpServer;
+  member?: McpAggregationMember;
+  diff?: McpToolDiff;
+  result?: McpCheckResult;
+}
+
+export interface McpAggregationCheckResponse {
+  aggregation?: McpAggregation;
+  results?: McpCheckResponse[];
+}
+
+export interface McpTestCallInput {
+  tool: string;
+  arguments?: Record<string, unknown>;
+  timeoutMs?: number;
+  confirm?: boolean;
+}
+
+export interface McpTestCallSuccess {
+  ok: true;
+  tool: { name: string; originalName: string };
+  durationMs: number;
+  result?: unknown;
+  resultChars: number;
+  truncated: boolean;
+  notice?: string;
+}
+
+export interface McpTestCallFailure {
+  ok: false;
+  errorCode: string;
+  durationMs: number;
+}
+
+export type McpTestCallResponse = McpTestCallSuccess | McpTestCallFailure;
 
 export interface McpToolsResponse {
   tools: McpTool[];

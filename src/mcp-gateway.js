@@ -45,10 +45,6 @@ export const MCP_NETWORK_TOOL_RATE_PER_MINUTE = 30;
 const MCP_TOOL_RESULT_DEFAULT_CHARS = 20000;
 const MCP_TOOL_RESULT_FETCH_CHARS = 64000;
 
-function nowIso() {
-  return new Date().toISOString();
-}
-
 function clientIp(req) {
   return resolveClientIp(req);
 }
@@ -1097,36 +1093,4 @@ export async function handleMcpEndpoint(req, res, pathname) {
     return;
   }
   sendRpc(res, 200, handled.result);
-}
-
-/* --------------------------- 后台刷新 --------------------------- */
-
-let backgroundTimer = null;
-
-export function startMcpBackgroundRefresh() {
-  if (String(process.env.SUB_DECK_MCP_SCHEDULER || '') === '0') return null;
-  if (backgroundTimer) return backgroundTimer;
-  const run = async () => {
-    const rows = db.prepare('SELECT id FROM mcp_servers WHERE enabled = 1').all();
-    for (const row of rows) {
-      await ensureResourceTools(row.id, { force: true }).catch(() => null);
-    }
-    const members = db
-      .prepare('SELECT aggregation_id, id FROM mcp_aggregation_servers WHERE enabled = 1')
-      .all();
-    for (const member of members) {
-      await ensureAggregationServerTools(member.aggregation_id, member.id, { force: true }).catch(
-        () => null
-      );
-    }
-  };
-  const initial = setTimeout(() => {
-    run().catch(() => null);
-  }, 30_000);
-  if (typeof initial.unref === 'function') initial.unref();
-  backgroundTimer = setInterval(() => {
-    run().catch(() => null);
-  }, 5 * 60 * 1000);
-  if (typeof backgroundTimer.unref === 'function') backgroundTimer.unref();
-  return backgroundTimer;
 }

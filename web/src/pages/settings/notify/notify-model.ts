@@ -19,6 +19,8 @@ export const NOTIFICATION_EVENTS = [
   'book_source_check_failed',
   'ai_gateway_error_burst',
   'tvbox_check_failed',
+  'mcp_check_failed',
+  'mcp_tools_changed',
   'ai_budget_alert',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
@@ -29,6 +31,8 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   book_source_check_failed: '书源大面积失效',
   ai_gateway_error_burst: 'AI 网关批量报错',
   tvbox_check_failed: 'TVBox 体检失败',
+  mcp_check_failed: 'MCP 巡检失败',
+  mcp_tools_changed: 'MCP 工具变更',
   ai_budget_alert: 'AI 预算告警',
 };
 

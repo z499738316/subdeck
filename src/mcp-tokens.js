@@ -63,13 +63,20 @@ export function normalizeMcpExpiry(value, passive = false) {
 
 export function normalizeToolScope(value) {
   if (value === undefined || value === null || value === '') return [];
-  if (!Array.isArray(value)) {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
     throw new HttpError(400, 'toolScope 必须是工具名数组', {
       code: 'invalid_tool_scope',
       field: 'toolScope',
     });
   }
-  const names = [...new Set(value.map((item) => String(item || '').trim()).filter(Boolean))].slice(0, 200);
+  const names = [...new Set(value.map((item) => item.trim()).filter(Boolean))].slice(0, 200);
+  // 非空数组清洗后为空（如 [' ', '']）不得静默退化为“全部已启用”，否则授权范围放宽。
+  if (value.length > 0 && names.length === 0) {
+    throw new HttpError(400, 'toolScope 不能只包含空白工具名', {
+      code: 'invalid_tool_scope',
+      field: 'toolScope',
+    });
+  }
   return names;
 }
 
@@ -159,7 +166,7 @@ export function getMcpToken(id) {
   return row ? publicTokenRow(row) : null;
 }
 
-export function createMcpToken(input = {}, { endpointType, endpointId } = {}) {
+export function createMcpToken(input = {}, { endpointType, endpointId, validateToolScope = null } = {}) {
   const name = String(input.name ?? '').trim();
   if (!name) throw new HttpError(400, 'Token 名称不能为空', { code: 'invalid_name', field: 'name' });
   if (name.length > MCP_TOKEN_NAME_MAX) {
@@ -183,6 +190,8 @@ export function createMcpToken(input = {}, { endpointType, endpointId } = {}) {
   );
   const rateLimit = normalizeMcpRateLimit(input.rateLimit);
   const toolScope = normalizeToolScope(input.toolScope);
+  // 2.5.0：外部资源/聚合的非空工具范围必须存在且已启用；由调用方注入校验器。
+  if (typeof validateToolScope === 'function' && toolScope.length) validateToolScope(toolScope);
   const generated = generateToken();
   const createdAt = nowIso();
   const result = db

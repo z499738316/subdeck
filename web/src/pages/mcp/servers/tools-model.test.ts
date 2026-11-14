@@ -3,8 +3,11 @@ import { buildToolSavePayload } from '@/components/mcp/endpoint';
 import {
   changedTools,
   enabledMap,
+  filterGroups,
   filterTools,
+  groupState,
   groupTools,
+  groupsAllTools,
   isDirty,
   resetToDefaults,
   setAllTools,
@@ -81,7 +84,9 @@ describe('tool draft model', () => {
       github__search: false,
     });
   });
+});
 
+describe('tool filtering and grouping', () => {
   it('filters by query and enabled-only without touching draft', () => {
     const draft = { list_items: true, get_item: false, github__search: true };
     expect(filterTools(visibleTools(tools), '查询', false, draft).map(toolKey)).toEqual([
@@ -105,6 +110,44 @@ describe('tool draft model', () => {
       [],
     );
     expect(aggregation.map((group) => group.key)).toEqual(['members', '2']);
+  });
+});
+
+describe('tool prefix grouping', () => {
+  it('groups external tools by __ prefix with other last and sorted members', () => {
+    const external = [
+      makeTool({ name: 'update__c', enabled: true }),
+      makeTool({ name: 'get__b' }),
+      makeTool({ name: 'plain' }),
+      makeTool({ name: 'get__a' }),
+    ];
+    const groups = groupTools({ type: 'server', id: 2, name: 'ext' }, external, []);
+    expect(groups.map((group) => group.label)).toEqual(['get', 'update', '其他']);
+    expect(groups[0].tools.map(toolKey)).toEqual(['get__a', 'get__b']);
+    expect(groups[2].description).toBe('未按 __ 前缀分组的工具。');
+  });
+
+  it('filters only rendered tools while group toggles keep allTools', () => {
+    const groups = groupTools(
+      { type: 'server', id: 2, name: 'ext' },
+      [
+        makeTool({ name: 'get__a', enabled: true }),
+        makeTool({ name: 'get__b' }),
+        makeTool({ name: 'plain' }),
+      ],
+      [],
+    );
+    const draft = { get__a: true, get__b: false, plain: false };
+    const filtered = filterGroups(groups, draft, 'get__a', false);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].tools.map(toolKey)).toEqual(['get__a']);
+    expect(filtered[0].allTools.map(toolKey)).toEqual(['get__a', 'get__b']);
+    expect(groupState(filtered[0], draft)).toEqual({
+      checked: 'indeterminate',
+      enabledCount: 1,
+      totalCount: 2,
+    });
+    expect(groupsAllTools(groups).map(toolKey)).toEqual(['get__a', 'get__b', 'plain']);
   });
 });
 

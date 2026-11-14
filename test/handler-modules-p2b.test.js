@@ -111,22 +111,28 @@ const EXPECTED_ROUTES = [
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 152，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
-  assert.equal(routes.length, 152);
+// 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
+const ROUTE_INSERT_INDEX = 21;
+const currentRouteIndex = (baseIndex) =>
+  baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
+
+test('apiRoutes 快照：总数 153，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+  assert.equal(routes.length, 153);
   assert.equal(EXPECTED_ROUTES.length, 15);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   for (const expected of EXPECTED_ROUTES) {
-    const actual = routes[expected.index];
-    assert.ok(actual, `缺少第 ${expected.index} 条路由`);
-    assert.equal(actual.method, expected.method, `#${expected.index} method`);
-    assert.equal(actual.path, expected.path, `#${expected.index} path`);
-    assert.equal(actual.auth, true, `#${expected.index} auth`);
+    const index = currentRouteIndex(expected.index);
+    const actual = routes[index];
+    assert.ok(actual, `缺少第 ${index} 条路由（基线 #${expected.index}）`);
+    assert.equal(actual.method, expected.method, `#${index} method`);
+    assert.equal(actual.path, expected.path, `#${index} path`);
+    assert.equal(actual.auth, true, `#${index} auth`);
     const prefix = expected.index < 100 ? 'familyHandlers' : 'settingsHandlers';
-    assert.equal(actual.handler, `${prefix}.${expected.handler}`, `#${expected.index} handler`);
+    assert.equal(actual.handler, `${prefix}.${expected.handler}`, `#${index} handler`);
   }
-  // family 12 条连续占据 47-58，settings 3 条连续占据 136-138。
+  // family 12 条连续占据 48-59，settings 3 条连续占据 137-139。
   assert.deepEqual(
-    routes.slice(47, 59).map((route) => route.method),
+    routes.slice(48, 60).map((route) => route.method),
     ['GET', 'POST', 'GET', 'POST', 'PUT', 'POST', 'POST', 'PUT', 'GET', 'POST', 'PUT', 'DELETE'],
   );
   // literal 路由必须排在能匹配同一路径的正则之前，否则字面量会被正则抢先命中。

@@ -7,6 +7,7 @@ import { AggregateGrid } from './aggregate-grid';
 import { AggregateDialogs } from './aggregate-dialogs';
 import { McpAggregationEditorDialog } from '@/pages/mcp/aggregations/aggregation-editor-dialog';
 import { DeleteAggregationConfirm } from '@/pages/mcp/aggregations/aggregation-dialogs';
+import { CheckResultDialog } from '@/components/mcp/check-result-dialog';
 import {
   useAggregateMutations,
   useAggregateTargets,
@@ -82,6 +83,14 @@ function AggregatesPageDialogs({
           const target = targets.mcpDeleteTarget;
           if (target) mcpMutations.deleteMutation.mutate(target);
         }}
+      />
+      <CheckResultDialog
+        open={Boolean(mcpMutations.checkResult)}
+        onOpenChange={(next) => {
+          if (!next) mcpMutations.dismissCheckOutcomes();
+        }}
+        aggregationName={mcpMutations.checkResult?.name || ''}
+        outcomes={mcpMutations.checkResult?.outcomes ?? []}
       />
     </>
   );

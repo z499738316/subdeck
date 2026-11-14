@@ -37,13 +37,25 @@ export function tokenToolCountLabel(
 }
 
 export type ExpiryMode = '90' | '365' | 'permanent' | 'custom';
+export type TokenScopeMode = 'all' | 'custom';
 
 export interface TokenCreateValues {
   name: string;
+  /** 仅内置端点使用；外部端点不提交。 */
   profile: string;
+  /** 外部端点工具范围：all=全部已启用（缺省 toolScope），custom=仅勾选。 */
+  scopeMode: TokenScopeMode;
+  selectedTools: string[];
   rateLimit: number;
   expiryMode: ExpiryMode;
   customDays: number;
+}
+
+export interface TokenValidateOptions {
+  /** 默认 true，保持既有内置端点校验行为。 */
+  builtin?: boolean;
+  /** 当前已启用工具名；外部自定义范围必须在此集合内。 */
+  enabledToolNames?: string[];
 }
 
 export const TOKEN_EXPIRY_OPTIONS: { value: ExpiryMode; label: string }[] = [
@@ -59,16 +71,44 @@ export const TOKEN_RATE_DEFAULT = 60;
 export const TOKEN_NAME_MAX = 64;
 
 export function defaultTokenValues(profile = 'readonly'): TokenCreateValues {
-  return { name: '', profile, rateLimit: TOKEN_RATE_DEFAULT, expiryMode: '365', customDays: 365 };
+  return {
+    name: '',
+    profile,
+    scopeMode: 'all',
+    selectedTools: [],
+    rateLimit: TOKEN_RATE_DEFAULT,
+    expiryMode: '365',
+    customDays: 365,
+  };
 }
 
-export function validateTokenValues(values: TokenCreateValues): Record<string, string> {
+export function dedupeToolNames(names: string[]): string[] {
+  return [...new Set(names.filter((name) => typeof name === 'string' && name.trim()))];
+}
+
+export function validateTokenValues(
+  values: TokenCreateValues,
+  options: TokenValidateOptions = {},
+): Record<string, string> {
   const errors: Record<string, string> = {};
+  const builtin = options.builtin ?? true;
   const name = values.name.trim();
   if (!name) errors.name = 'Token 名称不能为空';
   else if (name.length > TOKEN_NAME_MAX)
     errors.name = `Token 名称不能超过 ${TOKEN_NAME_MAX} 个字符`;
-  if (!values.profile) errors.profile = '请选择 Profile';
+  if (builtin && !values.profile) errors.profile = '请选择 Profile';
+  if (!builtin && values.scopeMode === 'custom') {
+    const selected = dedupeToolNames(values.selectedTools ?? []);
+    if (!selected.length) {
+      errors.toolScope = '请至少选择 1 个工具';
+    } else if (options.enabledToolNames) {
+      const enabled = new Set(options.enabledToolNames);
+      const stale = selected.filter((tool) => !enabled.has(tool));
+      if (stale.length) {
+        errors.toolScope = `所选工具中有 ${stale.length} 个已不再启用，请重新选择`;
+      }
+    }
+  }
   if (
     !Number.isInteger(values.rateLimit) ||
     values.rateLimit < TOKEN_RATE_MIN ||
@@ -85,12 +125,17 @@ export function validateTokenValues(values: TokenCreateValues): Record<string, s
   return errors;
 }
 
-export function tokenCreatePayload(values: TokenCreateValues): Record<string, unknown> {
+export function tokenCreatePayload(
+  values: TokenCreateValues,
+  options: { builtin?: boolean } = {},
+): Record<string, unknown> {
+  const builtin = options.builtin ?? true;
   const payload: Record<string, unknown> = {
     name: values.name.trim(),
-    profile: values.profile,
     rateLimit: values.rateLimit,
   };
+  if (builtin) payload.profile = values.profile;
+  else if (values.scopeMode === 'custom') payload.toolScope = dedupeToolNames(values.selectedTools);
   if (values.expiryMode === 'permanent') payload.permanent = true;
   else if (values.expiryMode === 'custom') payload.expiresInDays = values.customDays;
   else payload.expiresInDays = Number(values.expiryMode);

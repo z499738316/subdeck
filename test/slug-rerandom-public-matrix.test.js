@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { Database } from 'node:sqlite';
@@ -9,14 +10,30 @@ import test from 'node:test';
 import { freePort, startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
-import { aggregatePublicPath } from '../src/aggregates.js';
-import { resourcePublicPath } from '../src/resources.js';
 
 /*
  * P8-R3 公开链接矩阵：全量重随机后旧 slug 全部 404（无重定向），新 slug 按既有鉴权返回。
  * 覆盖 MCP 旧端点/旧工具名失效、受限 Token toolScope 前缀重写后仍可列出/调用。
  * 使用合成资源/订阅/桩引擎，不读取真实数据；迁移写操作只在临时 DATA_DIR。
+ *
+ * 隔离：aggregates/resources 会经 src/db.js 打开 DATA_DIR 下的 SQLite。
+ * 先设置临时 DATA_DIR 再动态 import，避免打开仓库 data/。
  */
+const moduleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-slug-rerandom-'));
+process.env.DATA_DIR = moduleDataDir;
+const { aggregatePublicPath } = await import('../src/aggregates.js');
+const { resourcePublicPath } = await import('../src/resources.js');
+const { db: moduleDb } = await import('../src/db.js');
+
+test.after(() => {
+  try {
+    moduleDb.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(moduleDataDir, { recursive: true, force: true });
+});
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SLUG_SCRIPT = path.join(root, 'scripts', 'migrate-slug-rerandom.js');
 const MOCK_HTTP = path.join(root, 'test/fixtures/mcp-mock-http.mjs');

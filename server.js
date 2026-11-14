@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createApp } from './src/app.js';
 import { HOST, PORT, PROXY_SOCKET } from './src/infra/config.js';
 import { startApplication } from './src/infra/lifecycle.js';
+import { startMcpBackgroundRefresh } from './src/modules/mcp/patrol.js';
 import { setupGracefulShutdown } from './src/infra/shutdown.js';
 
 /*
@@ -18,6 +19,7 @@ async function main() {
     proxySocket: PROXY_SOCKET,
     port: PORT,
     host: HOST,
+    startMcpBackgroundRefresh,
   });
   setupGracefulShutdown(state);
 }

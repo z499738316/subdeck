@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-11-14
 canonical_for: ["ai-assistant-mcp"]
 supersedes: []
 ---
@@ -154,6 +154,16 @@ supersedes: []
 4. **密钥不进入模型与前端。**
    - MCP Token、AI 上游 Key、资源访问密钥均不出现在工具参数 schema（`additionalProperties: false`）或工具结果中；审计只写摘要。
 
+## 6.1 MCP 工具治理（2.5.0）
+
+- **外部 Token 工具范围**：资源服务器（`id>0`）与聚合 Token 创建时由 `toolScope`（工具名数组）决定可调用工具；缺省或 `[]` 表示“全部已启用工具”，非空时必须逐个匹配已发现且已启用的工具，未知/未启用返回 400（`unknown_tool` / `tool_disabled`，字段 `toolScope`）。内置 `subdeck`（`id=0`）仍使用 Profile；外部端点的 `profile` 不参与工具过滤，UI 不提供 Profile 选择控件（保留一行说明：外部端点不使用 Profile）。
+- **巡检与告警**：现有 5 分钟 `startMcpBackgroundRefresh()` 同时记录资源与聚合成员的 `last_check_status` / `last_check_at` / `last_error` / `last_error_code`，失败派发 `mcp_check_failed`；恢复后清理该对象的事件去重状态，不发恢复通知。`last_error` 先脱敏再落库/返回，最多 200 字符；`last_error_code` 单独保存稳定类别，不受截断影响。单项失败只记录并继续，不影响进程与其他后台任务。
+- **工具变更**：手动检查与巡检只在完整工具列表（`on`、无冲突、未截断、工具数 > 0）时替换缓存并比较工具名集合，响应提供 `diff: { added, removed, toolCount }`（顶层与 `result.diff` 同时存在）；新增工具默认关闭，已删除工具清理对应 `mcp_tool_prefs` / `mcp_aggregation_tools` 开关，不再可调用；变化派发 `mcp_tools_changed`。`warn`/`bad` 保留旧缓存与旧开关，不返回 added/removed。
+- **分组与只读预设**：外部工具按名称首个 `__` 前缀分组，无前缀归入“其他”；组级开关作用于整组已知工具。只读判定优先 `annotations.readOnlyHint === true`；显式 `false` 是权威（不进入预设），仅注解缺失时按名称分段推断并标注“推断·需复核”。预设只改前端草稿，保存仍走既有 `PUT .../tools`，调用侧继续按 `prefs` + `toolScope` 校验。
+- **工具试调用**：`POST /api/mcp/servers/:id/test-call`（管理员 session），body `{ tool, arguments, timeoutMs, confirm }`；仅资源服务器 `id>0` 且工具已保存启用；非 `readOnlyHint === true` 必须 `confirm: true`。请求体 ≤256KB；`timeoutMs` 仅接受 JSON number 整数（字符串、布尔、对象、数组、小数等返回 400 `invalid_params`），夹到 1000–300000，缺省/`null` 默认 60000；结果默认截断到 20,000 字符，`fetch_url` / `fetch_raw`（`name` 或 `originalName`）截断到 64,000 字符，响应返回 `truncated` / `resultChars` / `durationMs`。错误码：`tool_not_found`、`tool_disabled`、`confirmation_required`、`invalid_params`，上游失败以 HTTP 200 `{ ok:false, errorCode }` 返回（`network` / `timeout` / `response_too_large` / `upstream_error` / `unknown`）。结果不持久化、不写通知、不更新 Token 使用时间或限流。
+- **权限与脱敏**：巡检/通知正文只含对象名、稳定错误类别、工具数量与截断后的工具名；试调用审计 `mcp.test_call` 每次尝试记录服务器 id/名称、工具名（解析到时）、耗时、状态（`ok` / `error` / `timeout` / `denied`）、错误码、截断标记与参数键名（最多 12 个、每个 ≤64 字符）。已通过管理员会话鉴权且已定位到有效资源服务器的请求，即使被参数/确认/工具校验拒绝也写 `denied`：`errorCode` 依次取业务错误码（`invalid_params` / `tool_not_found` / `tool_disabled` / `confirmation_required` 等）、413 `payload_too_large`、400 `invalid_json`、兜底 `denied`；401、内置 `id=0` 与未知服务器 404 不写审计。审计只记录键名，不记录参数值、body、URL、Token、header。所有新请求继续走既有 SSRF 校验与上游凭据边界（`assertSafeTarget`、`assertSafeUrl`），不输出上游 URL / host / Authorization / Token / 参数值。
+- **通知事件**：`NOTIFICATION_EVENTS` 由 6 类增为 8 类（`mcp_check_failed`、`mcp_tools_changed`，排在 TVBox 之后、AI 预算之前）；已有渠道保持原勾选，不自动补新事件，新渠道默认全选。
+
 ## 7. 后续建议（本轮不实现）
 
 若要让 AI 助手用 Sub-Deck 自己的 MCP 做调试，必须**单独立项**并升级为风险「**极高**」。最小范围建议：
@@ -178,7 +188,10 @@ supersedes: []
 | 注册表 / MCP schema | `src/shared/tool-registry.js`：`createToolRegistry`、`toOpenAiSpec`、`toMcpTool` |
 | 内置 MCP 工具过滤 | `src/mcp-server.js`：`getEffectiveTools`、`profileAllows`、`isToolEnabled`、`toolDependencyStatus`、`builtinToolStats`、`getMcpToolConfigForClient` |
 | MCP 端点与调用 | `src/mcp-gateway.js`：`parseMcpPath`、`handleMcpEndpoint`、`listBuiltinTools`、`executeBuiltinCall`（调用 `executeAiTool`） |
-| MCP Token | `src/mcp-tokens.js`：`generateToken`、`authenticateMcpRequest`、`normalizeMcpRateLimit`、`MCP_TOKEN_RATE_*` |
+| MCP Token | `src/mcp-tokens.js`：`generateToken`、`authenticateMcpRequest`、`normalizeMcpRateLimit`、`normalizeToolScope`、`MCP_TOKEN_RATE_*` |
+| MCP 巡检 / 工具 diff | `src/mcp.js`：`checkMcpServer`、`checkAggregationServer`、`computeToolDiff`、`assertMcpTokenToolScope`、`checkErrorCategory` |
+| MCP 后台巡检 | `src/modules/mcp/patrol.js`：`runMcpPatrolOnce`、`startMcpBackgroundRefresh`（首跑 30 秒、复用 5 分钟定时器） |
+| 工具试调用 | `src/modules/mcp/test-call.js`：`handleTestCallMcpServer`；路由 `src/http/routes/mcp.js` |
 | AI 聊天路由与会话 | `src/http/routes/ai-admin.js`、`src/http/router.js`、`src/modules/auth/session.js`、`src/auth.js`（`SESSION_COOKIE = 'cd_session'`） |
 | AI 助手任务预算 | `src/modules/ai-assistant/budgets.js`：`AI_TASK_BUDGETS`、`getAiTaskBudget` |
 | 联网工具 SSRF | `src/modules/ai-tools/io.js`（`assertSafeUrl` 来自 `src/tvbox.js`） |
@@ -192,5 +205,9 @@ supersedes: []
 | 2 | 工具数量未按入口区分 | AI 助手 26 个（12 本地只读 + 10 联网只读 + 4 写提案）；MCP 暴露 22 个非写工具，默认可用约 21 | 无行为变化 |
 | 3 | 鉴权 / 计费差异未集中说明 | session vs Bearer、端点绑定、只读 scope、限流 60/min（1–600）、助手不进入网关计费、MCP 不计费 | 无行为变化 |
 | 4 | 后续实现路径未说明 | 若实现需单独立项、风险“极高”，并明确 Token / scope / 端点 / 限流 / 审计 / 写工具边界 | 本轮不实现 |
+| 5 | 外部 Token 只展示不生效的 Profile / Scope | 外部 Token 改为工具范围（全部已启用 / 自定义），`toolScope` 缺失或 `[]` 明确表示全部已启用 | 外部 Token 创建 payload 不再需要 `profile`；已有 Token 范围不变 |
+| 6 | 巡检只刷新工具缓存，无状态/告警 | 巡检记录检查状态与错误码，失败/工具变化派发两个新通知事件 | 已有通知渠道不自动勾选新事件 |
+| 7 | 手动 check 无工具 diff | 完整列表时返回 `diff` 并清理已删除工具开关 | 响应新增 `diff` 字段，旧客户端可忽略 |
+| 8 | 无工具试调用入口 | 新增管理员 `test-call` API 与 UI；真实执行、二次确认、审计脱敏 | 仅资源服务器 `id>0`；内置/聚合不支持 |
 
-**本轮没有 MCP / 鉴权 / 计费的行为变更，也没有需要客户端修改的接口变化。**
+**2.5.0 起外部 Token 的工具范围、巡检告警、工具 diff、分组/只读预设与管理员试调用见 §6.1；MCP 公开路径、Bearer 鉴权与内置 Profile 行为不变。**

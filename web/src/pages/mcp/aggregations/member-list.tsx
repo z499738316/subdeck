@@ -6,6 +6,8 @@ import { Switch } from '@/components/ui/switch';
 import { EmptyState } from '@/components/common/empty-state';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { TypeBadge } from '@/components/common/type-badge';
+import { CheckFeedbackPanel } from '@/components/mcp/check-feedback';
+import { checkCategory, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
 import {
   checkTimeLabel,
@@ -86,17 +88,24 @@ function MemberRow({
   member,
   checking,
   updating,
+  feedback,
+  onDismissFeedback,
   callbacks,
 }: {
   member: AggregationMember;
   checking: boolean;
   updating: boolean;
+  feedback?: CheckOutcome | null;
+  onDismissFeedback: () => void;
   callbacks: MemberCallbacks;
 }) {
   const status = memberStatus(member);
+  const checkStatus = String(member.health?.status || member.lastCheckStatus || '');
+  const category = checkCategory(member.health?.lastErrorCode || member.lastErrorCode);
+  const showPanel = Boolean(feedback && (feedback.recovered || feedback.diff));
   return (
     <div
-      className="rounded-md border border-border-soft bg-surface-sunken p-3"
+      className="min-h-10 rounded-md border border-border-soft bg-surface-sunken p-3"
       data-testid={`mcp-member-row-${member.id}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -107,6 +116,18 @@ function MemberRow({
               {member.enabled ? '已启用' : '已停用'}
             </Badge>
             <StatusLamp status={healthLamp(member.health?.status)} label={status.label} />
+            {checkStatus === 'bad' ? (
+              <>
+                <Badge tone="danger">检查失败</Badge>
+                {category ? <Badge>{category}</Badge> : null}
+              </>
+            ) : null}
+            {checkStatus === 'warn' ? (
+              <>
+                <Badge tone="warn">有警告</Badge>
+                <Badge>{category || '工具列表不完整'}</Badge>
+              </>
+            ) : null}
           </div>
           <h3 className="mt-1 break-all text-body font-semibold text-text">{member.name}</h3>
           <p className="mt-0.5 break-all font-mono text-meta text-muted">
@@ -127,6 +148,12 @@ function MemberRow({
       <div className="mt-2">
         <MemberError message={memberError(member)} />
       </div>
+      {checkStatus === 'warn' ? (
+        <p className="mt-1 text-meta text-warn">工具列表不完整，未计算删除、未清理开关。</p>
+      ) : null}
+      {showPanel && feedback ? (
+        <CheckFeedbackPanel outcome={feedback} onDismiss={onDismissFeedback} />
+      ) : null}
       <div className="mt-2 border-t border-border-soft pt-2">
         <MemberRowActions member={member} checking={checking} callbacks={callbacks} />
       </div>
@@ -139,12 +166,16 @@ export function MemberList({
   callbacks,
   checking,
   updating,
+  feedback,
+  onDismissFeedback,
   onAdd,
 }: {
   members: AggregationMember[];
   callbacks: MemberCallbacks;
   checking: (member: AggregationMember) => boolean;
   updating: (member: AggregationMember) => boolean;
+  feedback: Record<number, CheckOutcome>;
+  onDismissFeedback: (memberId: number) => void;
   onAdd: () => void;
 }) {
   if (!members.length) {
@@ -169,6 +200,8 @@ export function MemberList({
           member={member}
           checking={checking(member)}
           updating={updating(member)}
+          feedback={feedback[member.id] ?? null}
+          onDismissFeedback={() => onDismissFeedback(member.id)}
           callbacks={callbacks}
         />
       ))}

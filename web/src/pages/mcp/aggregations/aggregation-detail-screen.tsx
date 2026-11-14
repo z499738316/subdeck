@@ -2,6 +2,7 @@ import * as React from 'react';
 import { errorMessage } from '@/lib/errors';
 import type { McpAggregation } from '@/lib/api-types';
 import { AggregationDetail, type AggregationDetailActions } from './aggregation-detail';
+import { CheckResultDialog } from '@/components/mcp/check-result-dialog';
 import { McpAggregationEditorDialog } from './aggregation-editor-dialog';
 import { McpMemberEditorDialog } from './member-editor-dialog';
 import {
@@ -93,7 +94,7 @@ function AggregationDetailDialogs(props: DetailDialogsProps) {
 
 export function AggregationDetailScreen({ aggregation }: { aggregation: McpAggregation }) {
   const members = membersOf(aggregation);
-  const aggregate = useAggregateMutations(aggregation.id);
+  const aggregate = useAggregateMutations(aggregation.id, aggregation.name);
   const memberMutations = useMemberMutations(aggregation.id);
   const [dialogs, setDialogs] = React.useState<DetailDialogState>(INITIAL_DIALOGS);
   const onChange = (patch: Partial<DetailDialogState>) =>
@@ -103,7 +104,7 @@ export function AggregationDetailScreen({ aggregation }: { aggregation: McpAggre
     onExport: () => onChange({ endpointKind: 'export' }),
     onEdit: () => onChange({ editorOpen: true, editing: aggregation }),
     onToggleEnabled: (enabled) => aggregate.updateMutation.mutate({ enabled }),
-    onCheck: () => aggregate.checkMutation.mutate(),
+    onCheck: () => aggregate.checkMutation.mutate(members),
     onDelete: () => onChange({ deleteOpen: true }),
     onTools: () => onChange({ endpointKind: 'tools' }),
     onAddMember: () => onChange({ memberEditorOpen: true, editingMember: null }),
@@ -128,7 +129,17 @@ export function AggregationDetailScreen({ aggregation }: { aggregation: McpAggre
           memberMutations.updateMutation.isPending &&
           memberMutations.updateMutation.variables?.member.id === member.id
         }
+        memberFeedback={memberMutations.memberFeedback}
+        onDismissMemberFeedback={memberMutations.dismissMemberFeedback}
         actions={actions}
+      />
+      <CheckResultDialog
+        open={Boolean(aggregate.checkResult)}
+        onOpenChange={(next) => {
+          if (!next) aggregate.dismissCheckOutcomes();
+        }}
+        aggregationName={aggregate.checkResult?.name || aggregation.name}
+        outcomes={aggregate.checkResult?.outcomes ?? []}
       />
       <AggregationDetailDialogs
         aggregation={aggregation}

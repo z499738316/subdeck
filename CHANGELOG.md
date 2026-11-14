@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.0（2026-11-14）
+
+MCP 网关可观测与工具治理版本：外部 Token 改为工具范围授权，5 分钟巡检记录检查状态并派发失败/工具变更通知，工具弹窗支持前缀分组与只读预设，新增管理员工具试调用 API 与审计。公开 MCP 路径、Bearer 鉴权、内置 Profile 行为与 AI 助手工具注册表不变。
+
+- **外部 Token 工具范围**：资源服务器（`id>0`）与聚合 Token 创建支持 `toolScope`（缺省/`[]` 为全部已启用工具）；非空范围逐项校验已发现且已启用，未知/未启用返回 400（`unknown_tool` / `tool_disabled`，字段 `toolScope`）。外部端点不再展示 Profile / Scope；内置 `id=0` 保持原行为。
+- **巡检与告警**：复用现有 5 分钟 `startMcpBackgroundRefresh()`，记录 `last_check_status` / `last_check_at` / `last_error` / 新增 `last_error_code`；失败派发 `mcp_check_failed`，恢复清理去重状态；新增 `mcp_tools_changed`。通知正文只含对象名、错误类别、工具数量与截断工具名。
+- **工具变更检测**：手动 check、成员 check 与批量 check 响应新增 `diff: { added, removed, toolCount }`（顶层与 `result.diff`）；只有完整工具列表时替换缓存并清理已删除工具开关，`warn`/`bad` 保留旧缓存与开关、不返回 added/removed。
+- **分组与只读预设**：外部工具按名称首个 `__` 前缀分组，「其他」最后；组级开关作用于整组已知工具；只读预设优先 `annotations.readOnlyHint === true`，显式 `false` 权威，缺失时按名称分段推断并标注「推断·需复核」。
+- **工具试调用**：新增 `POST /api/mcp/servers/:id/test-call`（管理员 session），仅资源服务器已保存启用的工具；非只读需 `confirm: true`；请求体 ≤256KB、`timeoutMs` 仅接受 JSON number 整数并夹到 1000–300000ms（字符串/布尔等返回 400）；结果默认截断 20,000 字符，`fetch_url` / `fetch_raw` 为 64,000 字符；审计 `mcp.test_call` 只记录参数键名；结果不持久化、不写通知、不计 Token 使用/限流。
+- **通知设置**：`NOTIFICATION_EVENTS` 由 6 类增为 8 类（顺序为 TVBox 之后、AI 预算之前）；已有渠道不自动勾选新事件，新渠道默认全选；MCP 页新增「去设置」轻提示。
+- **不兼容变更（旧 → 新）**：旧「外部 Token 展示 Profile + Scope（均不生效）」→ 新「工具范围（全部已启用 / N 个工具）」；旧「外部工具单一分组」→ 新「前缀分组 + 其他」；旧「6 类通知事件」→ 新「8 类」。已有 Token 的 `toolScope` 与既有通知渠道勾选不变，无数据迁移。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.0；`/health` 返回 `{"status":"ok","version":"2.5.0"}`，MCP `serverInfo.version` 同步。
+
 ### 2.4.4（2026-11-13）
 
 聚合页统计去重版本：聚合配置页页头不再展示统计胶囊，统计信息只保留页头下方控制台带内的四项统计条；页头继续保留标题、说明、刷新与新建聚合按钮。不改统计口径、数据来源、API、数据库 schema、鉴权、MCP handler、公开链接、路由、配置项与运行时依赖，无数据迁移，客户端无需改动。

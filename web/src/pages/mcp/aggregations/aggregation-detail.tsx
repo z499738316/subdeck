@@ -1,6 +1,7 @@
 import { Plus, Trash2, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SectionPanel } from '@/components/common/section-panel';
+import type { CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
 import type { McpAggregation } from '@/lib/api-types';
 import type { AggregationMember } from './aggregation-model';
@@ -33,6 +34,8 @@ export interface AggregationDetailProps {
   updating: boolean;
   memberChecking: (member: AggregationMember) => boolean;
   memberUpdating: (member: AggregationMember) => boolean;
+  memberFeedback: Record<number, CheckOutcome>;
+  onDismissMemberFeedback: (memberId: number) => void;
   actions: AggregationDetailActions;
 }
 
@@ -40,11 +43,15 @@ function AggregationMembersPanel({
   members,
   checking,
   updating,
+  feedback,
+  onDismissFeedback,
   actions,
 }: {
   members: AggregationMember[];
   checking: (member: AggregationMember) => boolean;
   updating: (member: AggregationMember) => boolean;
+  feedback: Record<number, CheckOutcome>;
+  onDismissFeedback: (memberId: number) => void;
   actions: AggregationDetailActions;
 }) {
   const enabled = members.filter((member) => member.enabled).length;
@@ -77,6 +84,8 @@ function AggregationMembersPanel({
         callbacks={callbacks}
         checking={checking}
         updating={updating}
+        feedback={feedback}
+        onDismissFeedback={onDismissFeedback}
         onAdd={actions.onAddMember}
       />
     </SectionPanel>
@@ -127,6 +136,8 @@ export function AggregationDetail(props: AggregationDetailProps) {
         members={props.members}
         checking={props.memberChecking}
         updating={props.memberUpdating}
+        feedback={props.memberFeedback}
+        onDismissFeedback={props.onDismissMemberFeedback}
         actions={props.actions}
       />
       <AggregationDangerPanel

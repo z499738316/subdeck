@@ -100,7 +100,7 @@ test.beforeEach(async () => {
 
 /* ------------------------- 类型与事件扩展 ------------------------- */
 
-test('类型与事件扩展：六种渠道、六个事件，顺序稳定', async () => {
+test('类型与事件扩展：六种渠道、八个事件，顺序稳定', () => {
   assert.deepEqual(NOTIFICATION_TYPES, [
     'feishu',
     'pushplus',
@@ -115,11 +115,16 @@ test('类型与事件扩展：六种渠道、六个事件，顺序稳定', async
     'book_source_check_failed',
     'ai_gateway_error_burst',
   ]);
-  assert.ok(NOTIFICATION_EVENTS.includes('tvbox_check_failed'));
-  assert.ok(NOTIFICATION_EVENTS.includes('ai_budget_alert'));
-  assert.equal(NOTIFICATION_EVENTS.length, 6);
+  assert.deepEqual(NOTIFICATION_EVENTS.slice(4), [
+    'tvbox_check_failed',
+    'mcp_check_failed',
+    'mcp_tools_changed',
+    'ai_budget_alert',
+  ]);
+  assert.equal(NOTIFICATION_EVENTS.length, 8);
+});
 
-  // 已存在的旧订阅（仅四个旧事件）不会被自动追加新事件。
+test('旧订阅事件原样保留，新事件不会被自动追加', () => {
   const oldEvents = [
     'source_sync_failed',
     'subscription_threshold',
@@ -143,8 +148,9 @@ test('类型与事件扩展：六种渠道、六个事件，顺序稳定', async
   });
   assert.equal(ignored.matched, 0);
   assert.equal(ignored.queued, 0);
+});
 
-  // 新建渠道默认订阅全部六个事件，新事件可入队并发送。
+test('新渠道默认订阅全部八个事件，新事件可入队并发送', async () => {
   const server = await startFakeServer((req, res) => sendJson(res, 200, {}));
   try {
     const channel = createChannel({

@@ -59,3 +59,64 @@ describe('token model', () => {
     });
   });
 });
+
+describe('external token scope', () => {
+  it('defaults to all enabled tools without a profile', () => {
+    const values = { ...defaultTokenValues('readonly'), name: 'ex' };
+    expect(values.scopeMode).toBe('all');
+    expect(tokenCreatePayload(values, { builtin: false })).toEqual({
+      name: 'ex',
+      rateLimit: 60,
+      expiresInDays: 365,
+    });
+    expect(validateTokenValues(values, { builtin: false })).toEqual({});
+  });
+
+  it('sends a deduped toolScope for custom mode only', () => {
+    const values = {
+      ...defaultTokenValues(),
+      name: 'ex',
+      scopeMode: 'custom' as const,
+      selectedTools: ['b', 'a', 'b'],
+    };
+    expect(tokenCreatePayload(values, { builtin: false })).toEqual({
+      name: 'ex',
+      rateLimit: 60,
+      expiresInDays: 365,
+      toolScope: ['b', 'a'],
+    });
+    expect(
+      tokenCreatePayload({ ...values, scopeMode: 'all' }, { builtin: false }),
+    ).not.toHaveProperty('toolScope');
+  });
+
+  it('requires at least one selected tool and rejects stale selections', () => {
+    const base = {
+      ...defaultTokenValues(),
+      name: 'ex',
+      scopeMode: 'custom' as const,
+    };
+    expect(validateTokenValues({ ...base, selectedTools: [] }, { builtin: false }).toolScope).toBe(
+      '请至少选择 1 个工具',
+    );
+    expect(
+      validateTokenValues(
+        { ...base, selectedTools: ['a', 'stale'] },
+        { builtin: false, enabledToolNames: ['a', 'b'] },
+      ).toolScope,
+    ).toBe('所选工具中有 1 个已不再启用，请重新选择');
+    expect(
+      validateTokenValues(
+        { ...base, selectedTools: ['a'] },
+        { builtin: false, enabledToolNames: ['a'] },
+      ),
+    ).toEqual({});
+  });
+
+  it('keeps builtin validation and payload behavior unchanged', () => {
+    const values = { ...defaultTokenValues('readonly'), name: 'ci' };
+    expect(validateTokenValues(values)).toEqual({});
+    expect(validateTokenValues({ ...values, profile: '' }).profile).toBe('请选择 Profile');
+    expect(tokenCreatePayload(values)).toMatchObject({ profile: 'readonly' });
+  });
+});

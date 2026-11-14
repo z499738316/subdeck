@@ -1,136 +1,62 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import {
-  enabledMap,
-  groupTools,
-  isDirty,
-  resetToDefaults,
-  setAllTools,
-  toolKey,
-  visibleTools,
-  type EnabledMap,
-  type ToolEntry,
-  type ToolsConfigData,
-} from './tools-model';
-import { listEndpointTools } from './endpoint';
-import { useToolsSave } from './use-tools-save';
 import { ToolsDialogView } from './tools-dialog-view';
 import { ToolsConfirmDialogs } from './tools-confirm-dialogs';
-import type { McpDialogProps, McpEndpointRef } from './types';
-
-function useToolsEditor(
-  endpoint: McpEndpointRef,
-  data: ToolsConfigData | undefined,
-  entries: ToolEntry[],
-  refetch: () => void,
-) {
-  const [draft, setDraft] = React.useState<EnabledMap>({});
-  const [saved, setSaved] = React.useState<EnabledMap>({});
-  const [saveError, setSaveError] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!data) return;
-    const next = enabledMap(visibleTools(data.tools ?? []));
-    setDraft(next);
-    setSaved(next);
-    setSaveError(null);
-  }, [data]);
-  const builtin = endpoint.type === 'server' && Number(endpoint.id) === 0;
-  const { saveMutation, resetMutation } = useToolsSave({
-    endpoint,
-    entries,
-    draft,
-    onSaved: setSaved,
-    onError: setSaveError,
-    onResetDraft: () => {
-      if (builtin) {
-        void refetch();
-        return;
-      }
-      const next = resetToDefaults(entries);
-      setDraft(next);
-      setSaved(next);
-    },
-  });
-  const toggleTool = (tool: ToolEntry, enabled: boolean) =>
-    setDraft((prev) => ({ ...prev, [toolKey(tool)]: enabled }));
-  const toggleGroup = (groupToolsInput: ToolEntry[], enabled: boolean) =>
-    setDraft((prev) => setAllTools(prev, groupToolsInput, enabled));
-  const resetDraft = (next: EnabledMap = enabledMap(entries)) => {
-    setDraft(next);
-    setSaved(next);
-  };
-  return {
-    draft,
-    saved,
-    saveError,
-    builtin,
-    saveMutation,
-    resetMutation,
-    toggleTool,
-    toggleGroup,
-    resetDraft,
-  };
-}
+import { McpToolTestCallDialog } from './tool-test-call-dialog';
+import {
+  useToolsDialogActions,
+  useToolsDialogState,
+  useToolsPresetActions,
+} from './tools-dialog-controller';
+import type { McpDialogProps } from './types';
 
 export function McpToolsDialog({ open, onOpenChange, endpoint }: McpDialogProps) {
-  const [query, setQuery] = React.useState('');
-  const [onlyEnabled, setOnlyEnabled] = React.useState(false);
   const [resetOpen, setResetOpen] = React.useState(false);
   const [discardOpen, setDiscardOpen] = React.useState(false);
-  const toolsQuery = useQuery({
-    queryKey: ['mcp', endpoint.type, String(endpoint.id), 'tools'],
-    queryFn: () => listEndpointTools(endpoint),
-    enabled: open,
+  const state = useToolsDialogState(endpoint, open);
+  const presetActions = useToolsPresetActions(state);
+  const actions = useToolsDialogActions({
+    state,
+    presetActions,
+    onOpenChange,
+    setResetOpen,
+    setDiscardOpen,
   });
-  const data = toolsQuery.data as ToolsConfigData | undefined;
-  const entries = React.useMemo(() => visibleTools(data?.tools ?? []), [data]);
-  const groups = React.useMemo(
-    () => groupTools(endpoint, entries, data?.categories ?? []),
-    [endpoint, entries, data],
-  );
-  const editor = useToolsEditor(endpoint, data, entries, toolsQuery.refetch);
-  const dirty = isDirty(editor.draft, editor.saved);
-  const requestClose = () => (dirty ? setDiscardOpen(true) : onOpenChange(false));
-  const confirmReset = () => {
-    setResetOpen(false);
-    if (editor.builtin) editor.resetMutation.mutate();
-    else {
-      const next = resetToDefaults(entries);
-      editor.resetDraft(next);
-    }
-  };
-  const confirmDiscard = () => {
-    setDiscardOpen(false);
-    editor.resetDraft();
-    onOpenChange(false);
-  };
-  const selectAll = (tools: ToolEntry[], enabled: boolean) => editor.toggleGroup(tools, enabled);
+  const { editor, groups, toolsQuery, data, preset } = state;
   return (
     <>
       <ToolsDialogView
         open={open}
         onOpenChange={onOpenChange}
-        onRequestClose={requestClose}
+        onRequestClose={actions.requestClose}
         name={endpoint.name}
         endpointIsAggregation={endpoint.type === 'aggregation'}
+        builtin={state.builtin}
+        canTestCall={state.canTestCall}
         loading={toolsQuery.isPending}
         error={toolsQuery.isError ? toolsQuery.error : null}
         data={data}
-        query={query}
-        onQueryChange={setQuery}
-        onlyEnabled={onlyEnabled}
-        onOnlyEnabledChange={setOnlyEnabled}
+        query={state.query}
+        onQueryChange={state.setQuery}
+        onlyEnabled={state.onlyEnabled}
+        onOnlyEnabledChange={state.setOnlyEnabled}
         groups={groups}
         draft={editor.draft}
+        saved={editor.saved}
+        preset={preset?.summary ?? null}
         saveError={editor.saveError}
-        dirty={dirty}
+        dirty={state.dirty}
         saving={editor.saveMutation.isPending}
         onRetry={() => void toolsQuery.refetch()}
-        onSelectAll={(tools) => selectAll(tools, true)}
-        onSelectNone={(tools) => selectAll(tools, false)}
+        onSelectAll={(tools) => actions.selectAll(tools, true)}
+        onSelectNone={(tools) => actions.selectAll(tools, false)}
+        onClearFilters={actions.clearFilters}
+        onApplyPreset={presetActions.applyPreset}
+        onUndoPreset={presetActions.undoPreset}
+        onDismissPreset={presetActions.clearPreset}
         onReset={() => setResetOpen(true)}
-        onToggleTool={editor.toggleTool}
-        onToggleGroup={(group, enabled) => selectAll(group.tools, enabled)}
+        onToggleTool={actions.toggleTool}
+        onToggleGroup={(group, enabled) => actions.toggleGroup(group.allTools, enabled)}
+        onTestCall={state.setTestTool}
         onSave={() => editor.saveMutation.mutate()}
       />
       <ToolsConfirmDialogs
@@ -138,10 +64,19 @@ export function McpToolsDialog({ open, onOpenChange, endpoint }: McpDialogProps)
         onResetOpenChange={setResetOpen}
         builtin={editor.builtin}
         resetting={editor.resetMutation.isPending}
-        onConfirmReset={confirmReset}
+        onConfirmReset={actions.confirmReset}
         discardOpen={discardOpen}
         onDiscardOpenChange={setDiscardOpen}
-        onConfirmDiscard={confirmDiscard}
+        onConfirmDiscard={actions.confirmDiscard}
+      />
+      <McpToolTestCallDialog
+        open={Boolean(state.testTool)}
+        onOpenChange={(next) => !next && state.setTestTool(null)}
+        endpoint={endpoint}
+        tool={state.testTool}
+        serverEnabled={Boolean(
+          (data?.server as { enabled?: boolean } | undefined)?.enabled ?? true,
+        )}
       />
     </>
   );

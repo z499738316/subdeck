@@ -1,5 +1,12 @@
-import type { JsonObject, McpAggregation, McpAggregationMember } from '@/lib/api-types';
+import type {
+  JsonObject,
+  McpAggregation,
+  McpAggregationCheckResponse,
+  McpAggregationMember,
+  McpCheckResponse,
+} from '@/lib/api-types';
 import type { LampStatus } from '@/components/common/status-lamp';
+import { normalizeCheckOutcome, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatRelative } from '@/lib/format';
 
 export const AGG_NAME_MAX = 60;
@@ -27,7 +34,14 @@ export interface AggregationMember {
   lastCheckStatus?: string;
   lastCheckAt?: string;
   lastError?: string;
-  health?: { status?: string; lastCheckAt?: string; lastError?: string; toolCount?: number };
+  lastErrorCode?: string;
+  health?: {
+    status?: string;
+    lastCheckAt?: string;
+    lastError?: string;
+    lastErrorCode?: string;
+    toolCount?: number;
+  };
   toolCount?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -39,6 +53,39 @@ export function asMember(member: McpAggregationMember): AggregationMember {
 
 export function membersOf(aggregation: McpAggregation): AggregationMember[] {
   return (aggregation.members ?? []).map(asMember);
+}
+
+function previousStatus(member: AggregationMember | undefined): string {
+  return String(member?.health?.status || member?.lastCheckStatus || '');
+}
+
+/** 单个成员检查响应 → UI 反馈；key 与 02-ui 契约一致。 */
+export function normalizeMemberCheckOutcome(
+  payload: McpCheckResponse | undefined,
+  member: AggregationMember,
+): CheckOutcome {
+  return normalizeCheckOutcome(payload, {
+    key: `aggregation:${member.aggregationId}:${member.id}`,
+    name: member.name,
+    previousStatus: previousStatus(member),
+  });
+}
+
+/** 批量检查响应 → 每个成员一条反馈；previous 用于判断“恢复”。 */
+export function normalizeAggregationCheckOutcomes(
+  payload: McpAggregationCheckResponse | undefined,
+  previous: AggregationMember[] = [],
+): CheckOutcome[] {
+  const previousById = new Map(previous.map((member) => [member.id, member]));
+  return (payload?.results ?? []).map((item, index) => {
+    const member = item.member ? asMember(item.member) : undefined;
+    const id = Number(member?.id ?? item.member?.serverId ?? index);
+    return normalizeCheckOutcome(item, {
+      key: `aggregation:${member?.aggregationId ?? 'x'}:${id}`,
+      name: member?.name || `成员 ${index + 1}`,
+      previousStatus: previousStatus(previousById.get(id)),
+    });
+  });
 }
 
 export function filterAggregations(

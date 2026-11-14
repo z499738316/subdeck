@@ -546,7 +546,7 @@ test('1440 固定页脚：40px 单行贴底、从侧栏右侧开始、六项可�
   await expectFooterItemsInside(page, 1440, [
     '订阅控制台',
     'Sub-Deck',
-    'v2.4.4',
+    'v2.5.0',
     FAKE_ICP,
     FAKE_POLICE,
     '本地部署 · 数据仅在服务器留存',
@@ -621,7 +621,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterItemsInside(page, viewport.width, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.4.4',
+      'v2.5.0',
       FAKE_ICP,
       FAKE_POLICE,
       '本地部署 · 数据仅在服务器留存',
@@ -629,7 +629,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterRows(page, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.4.4',
+      'v2.5.0',
       '本地部署 · 数据仅在服务器留存',
       FAKE_ICP,
       FAKE_POLICE,
@@ -1044,7 +1044,7 @@ async function expectFilingRowsAndBrand(page: Page, label: string, rows: number)
   } else {
     expect(Math.abs(icpTop - brandTop), `${label} 单行`).toBeLessThan(8);
   }
-  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.4.4', '本地部署 · 数据仅在服务器留存']) {
+  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.5.0', '本地部署 · 数据仅在服务器留存']) {
     expect(await textFitsInside(page, brandLabel), `${label} ${brandLabel} 不被挤压`).toBe(true);
   }
 }

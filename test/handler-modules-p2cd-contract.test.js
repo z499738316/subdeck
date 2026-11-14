@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -17,6 +18,21 @@ import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registr
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 动态 import 域 handler 会经 logs.js/mcp-tokens.js 连锁加载 src/db.js；
+// 必须先指向临时 DATA_DIR，避免打开仓库 data/subdeck.db。
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-contract-'));
+process.env.DATA_DIR = dataDir;
+const { db } = await import('../src/db.js');
+test.after(() => {
+  try {
+    db.close();
+  } catch {
+    /* already closed */
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
 const BASE_COMMIT = '83690f4';
 const DOMAIN_MODULES = {
   resourcesHandlers: {
@@ -53,6 +69,7 @@ const MCP_HANDLERS = [
   'handleUpdateMcpServer',
   'handleDeleteMcpServer',
   'handleCheckMcpServer',
+  'handleTestCallMcpServer',
   'handleListMcpAggregations',
   'handleCreateMcpAggregation',
   'handleGetMcpAggregationTools',
@@ -79,8 +96,20 @@ const MCP_HANDLERS = [
   'handleRevokeMcpToken',
 ];
 
-const MCP_ROUTE_INDICES = Array.from({ length: 38 }, (_, index) => index + 9);
-const MCP_INDEX_SET = new Set(MCP_ROUTE_INDICES);
+const MCP_ROUTE_INDICES = Array.from({ length: 39 }, (_, index) => index + 9);
+// 基线 83690f4 的 MCP 块为 #9–#46；域外统计按基线索引排除，避免把后移路由算进去。
+const BASELINE_MCP_INDEX_SET = new Set(Array.from({ length: 38 }, (_, index) => index + 9));
+
+// 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
+const INSERTED_ROUTE_INDEX = 21;
+const INSERTED_ROUTE = {
+  method: 'POST',
+  path: 're:^\\/api\\/mcp\\/servers\\/(\\d+)\\/test-call$',
+  auth: true,
+  handler: 'handleTestCallMcpServer',
+};
+const currentRouteIndex = (baseIndex) =>
+  baseIndex >= INSERTED_ROUTE_INDEX ? baseIndex + 1 : baseIndex;
 
 const DOMAIN_ROUTES = [
   [4, 'GET', '/api/resources', 'resourcesHandlers', 'handleListResources'],
@@ -390,41 +419,50 @@ const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 
-test('152 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
+test('153 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
   assert.equal(baselineRoutes.length, 152);
-  assert.equal(routes.length, 152);
+  assert.equal(routes.length, 153);
   assert.equal(baselineRoutes.filter((route) => route.auth === false).length, 4);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   assert.deepEqual(
     routes.filter((route) => route.auth === false).map((route) => route.index),
     [0, 1, 2, 3],
   );
+  const inserted = routes[INSERTED_ROUTE_INDEX];
+  assert.equal(inserted.method, INSERTED_ROUTE.method, '新增路由 method');
+  assert.equal(inserted.path, INSERTED_ROUTE.path, '新增路由 path');
+  assert.equal(inserted.auth, INSERTED_ROUTE.auth, '新增路由 auth');
+  assert.equal(inserted.handler, INSERTED_ROUTE.handler, '新增路由 handler');
   for (let index = 0; index < baselineRoutes.length; index += 1) {
     const expected = baselineRoutes[index];
-    const actual = routes[index];
-    assert.equal(actual.method, expected.method, `#${index} method`);
-    assert.equal(actual.path, expected.path, `#${index} path`);
-    assert.equal(actual.auth, expected.auth, `#${index} auth`);
+    const actual = routes[currentRouteIndex(index)];
+    assert.equal(actual.method, expected.method, `基线 #${index} method`);
+    assert.equal(actual.path, expected.path, `基线 #${index} path`);
+    assert.equal(actual.auth, expected.auth, `基线 #${index} auth`);
   }
 });
 
-test('68 条域外路由 handler 引用不变，46+38 条域内路由来自对应工厂', () => {
+test('68 条域外路由 handler 引用不变，46+39 条域内路由来自对应工厂', () => {
   const domain = new Map(
     DOMAIN_ROUTES.map(([index, , , prefix, handler]) => [index, { prefix, handler }]),
   );
   let external = 0;
   for (let index = 0; index < baselineRoutes.length; index += 1) {
-    if (domain.has(index) || MCP_INDEX_SET.has(index)) continue;
+    if (domain.has(index) || BASELINE_MCP_INDEX_SET.has(index)) continue;
     external += 1;
-    assert.equal(routes[index].handler, baselineRoutes[index].handler, `#${index} 域外 handler`);
+    assert.equal(
+      routes[currentRouteIndex(index)].handler,
+      baselineRoutes[index].handler,
+      `基线 #${index} 域外 handler`,
+    );
   }
   assert.equal(external, 68);
   for (const [index, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
-    const actual = routes[index];
-    assert.equal(actual.method, method, `#${index} method`);
-    assert.equal(actual.path, routePath, `#${index} path`);
-    assert.equal(actual.auth, true, `#${index} auth`);
-    assert.equal(actual.handler, `${prefix}.${handler}`, `#${index} handler`);
+    const actual = routes[currentRouteIndex(index)];
+    assert.equal(actual.method, method, `基线 #${index} method`);
+    assert.equal(actual.path, routePath, `基线 #${index} path`);
+    assert.equal(actual.auth, true, `基线 #${index} auth`);
+    assert.equal(actual.handler, `${prefix}.${handler}`, `基线 #${index} handler`);
   }
 });
 
@@ -468,7 +506,7 @@ test('三个域工厂各构造一次，模块导出全部 46 个 handler', async
   }
 });
 
-test('38 条 MCP 路由由 mcpHandlers 工厂承接，旧同名定义清零', async () => {
+test('39 条 MCP 路由由 mcpHandlers 工厂承接，旧同名定义清零', async () => {
   assert.equal(
     (appSource.match(new RegExp(`${MCP_MODULE.factory}\\(handlerDeps\\)`, 'g')) || []).length,
     1,
@@ -486,12 +524,17 @@ test('38 条 MCP 路由由 mcpHandlers 工厂承接，旧同名定义清零', as
   const seen = new Set();
   for (const index of MCP_ROUTE_INDICES) {
     const actual = routes[index];
-    assert.equal(actual.handler, baselineRoutes[index].handler, `#${index} handler 标识符`);
+    if (index === INSERTED_ROUTE_INDEX) {
+      assert.equal(actual.handler, INSERTED_ROUTE.handler, '新增路由 handler');
+    } else {
+      const baseline = baselineRoutes[index > INSERTED_ROUTE_INDEX ? index - 1 : index];
+      assert.equal(actual.handler, baseline.handler, `#${index} handler 标识符`);
+    }
     assert.ok(MCP_HANDLERS.includes(actual.handler), `#${index} 不是 MCP 工厂 handler`);
     assert.equal(actual.auth, true, `#${index} auth`);
     seen.add(actual.handler);
   }
-  assert.equal(seen.size, 36, '38 条路由必须命中 36 个唯一 handler');
+  assert.equal(seen.size, 37, '39 条路由必须命中 37 个唯一 handler');
   for (const handler of MCP_HANDLERS) {
     assert.ok(
       !new RegExp(`(?:async\\s+)?function\\s+${handler}\\s*\\(`).test(currentSource),

@@ -1,6 +1,6 @@
 import { authRoute } from './route.js';
 
-// MCP 管理路由 38 条；契约测试按 #10–#47 固定顺序。
+// MCP 管理路由 39 条；契约测试按 #10–#48 固定顺序。
 // 顺序是外部契约的一部分：只能追加，不能重排。按 server/aggregation/工具三段拆分。
 
 export function createMcpServerRoutes(handlers) {
@@ -17,6 +17,7 @@ export function createMcpServerRoutes(handlers) {
     handleUpdateMcpServer,
     handleDeleteMcpServer,
     handleCheckMcpServer,
+    handleTestCallMcpServer,
   } = handlers;
   return [
     authRoute('GET', '/api/mcp/servers', handleListMcpServers),
@@ -31,6 +32,8 @@ export function createMcpServerRoutes(handlers) {
     authRoute('PUT', /^\/api\/mcp\/servers\/(\d+)$/, handleUpdateMcpServer),
     authRoute('DELETE', /^\/api\/mcp\/servers\/(\d+)$/, handleDeleteMcpServer),
     authRoute('POST', /^\/api\/mcp\/servers\/(\d+)\/check$/, handleCheckMcpServer),
+    // 2.5.0 追加：管理员工具试调用（仅资源服务器 id>0）。
+    authRoute('POST', /^\/api\/mcp\/servers\/(\d+)\/test-call$/, handleTestCallMcpServer),
   ];
 }
 
