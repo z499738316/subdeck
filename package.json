@@ -33,8 +33,9 @@
     "design:lint": "npx --yes --ignore-scripts @google/design.md@0.4.0 lint DESIGN.md",
     "check:size": "node --no-warnings scripts/check-size.js",
     "check:size:all": "node --no-warnings scripts/check-size.js --all",
-    "gate:dev": "git diff --check HEAD && npm run docs:check && npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size",
-    "gate:test": "npm run gate:dev && npm test && npm run test:web && npm run e2e"
+    "gate:dev": "node --no-warnings scripts/gate-dev.mjs",
+    "gate:test": "node --no-warnings scripts/gate-test.mjs",
+    "ui:check": "node --no-warnings scripts/ui-check.mjs"
   },
   "devDependencies": {
     "@codemirror/commands": "6.11.1",

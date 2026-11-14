@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import * as espree from 'espree';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -100,7 +101,7 @@ const MCP_ROUTE_INDICES = Array.from({ length: 39 }, (_, index) => index + 9);
 // 基线 83690f4 的 MCP 块为 #9–#46；域外统计按基线索引排除，避免把后移路由算进去。
 const BASELINE_MCP_INDEX_SET = new Set(Array.from({ length: 38 }, (_, index) => index + 9));
 
-// 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
+// 历史版本 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
 const INSERTED_ROUTE_INDEX = 21;
 const INSERTED_ROUTE = {
   method: 'POST',
@@ -745,6 +746,8 @@ const R1_SCRIPTS = new Set([
   // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
   'test',
 ]);
+// 上面放行的是字符串写法；test / gate:dev / gate:test 的实际步骤由
+// assertGateScriptsContract 结构断言（S2a），不得因放行而漏掉 lint、e2e 等步骤。
 
 function assertFrontendRemoved() {
   const changed = execFileSync(
@@ -871,4 +874,8 @@ test('路由优先级与边界探测：字面量、正则、尾斜杠、错误 m
   const alias = await instance.request('/deck/api/resources');
   assert.equal(alias.status, 200, alias.text.slice(0, 200));
   assert.ok(Array.isArray(alias.body?.items));
+});
+
+test('S2a：scripts.test 与 gate:dev / gate:test 实际执行步骤完整', async () => {
+  await assertGateScriptsContract(root);
 });

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -143,7 +144,7 @@ test('注册表 153 条、MCP 39 条连续位于第 10–48 位且与基线逐�
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
   assert.equal(current.length, 153);
-  // 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
+  // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
   assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
   assert.deepEqual(
     current.filter((_, index) => index !== INSERTED_ROUTE_INDEX),
@@ -329,6 +330,8 @@ const ALLOWED_SCRIPTS = new Set([
   // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
   'test',
 ]);
+// 上面放行的是字符串写法；test / gate:dev / gate:test 的实际步骤由
+// assertGateScriptsContract 结构断言（S2a），不得因放行而漏掉 lint、e2e 等步骤。
 
 function assertFrozenPaths() {
   const frozenPaths = ['data', '.testdata', '.quality', 'docker', 'nginx'];
@@ -429,4 +432,8 @@ test('R1：数据/schema/部署基线冻结，旧前端已移除；后端依赖�
   assertLockBaseline();
   assertDockerfileBaseline();
   assertServerReduction();
+});
+
+test('S2a：scripts.test 与 gate:dev / gate:test 实际执行步骤完整', async () => {
+  await assertGateScriptsContract(root);
 });
