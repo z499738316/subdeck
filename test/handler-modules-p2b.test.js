@@ -111,7 +111,7 @@ const EXPECTED_ROUTES = [
 
 const routes = parseApiRoutes(root);
 
-// 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
+// 历史版本 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
 const ROUTE_INSERT_INDEX = 21;
 const currentRouteIndex = (baseIndex) =>
   baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 /*
- * 2.5.0 巡检 / 工具 diff / 通知 / Token 工具范围。
+ * 历史版本 2.5.0 巡检 / 工具 diff / 通知 / Token 工具范围。
  *
  * 全部使用临时 DATA_DIR、127.0.0.1 随机端口上游与本地通知通道；
  * 不访问外网、不写仓库 data/、不真实外发通知。

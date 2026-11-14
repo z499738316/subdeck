@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import {
   BASE_PATH,
@@ -27,6 +29,12 @@ import {
  * 全部夹具使用 R6V-T- 前缀与虚构数据，afterAll 删除并断言零残留。
  */
 
+// 当前应用版本以根 package.json 为唯一来源，不在用例中写死。
+const APP_VERSION = (
+  JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+    version: string;
+  }
+).version;
 const PREFIX = `R6V-T-${uniqueSuffix()}-`;
 const CORE = `${PREFIX}核心-`;
 const BULK = `${PREFIX}批量-`;
@@ -795,21 +803,23 @@ test('S3 深浅色几何一致，hover 不引起同排卡片位移', async ({ pa
   await expectNoPageOverflow(page);
 });
 
-test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关于页为 2.5.0', async ({ page }) => {
+test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关于页为 package.json 当前版本', async ({
+  page,
+}) => {
   const health = await page.request.get('/health');
   expect(health.status()).toBe(200);
-  expect((await health.json()).version, '/health 版本').toBe('2.5.0');
+  expect((await health.json()).version, '/health 版本').toBe(APP_VERSION);
   const me = await page.request.get(`${BASE_PATH}/api/auth/me`);
   expect(me.status()).toBe(200);
-  expect((await me.json()).version, '/api/auth/me 版本').toBe('2.5.0');
+  expect((await me.json()).version, '/api/auth/me 版本').toBe(APP_VERSION);
 
   await openList(page, { width: 1440, height: 900 }, CORE);
-  await expect(page.getByTestId('shell-footer-version')).toHaveText('v2.5.0');
-  const versionLabels = page.getByText('v2.5.0', { exact: true });
+  await expect(page.getByTestId('shell-footer-version')).toHaveText(`v${APP_VERSION}`);
+  const versionLabels = page.getByText(`v${APP_VERSION}`, { exact: true });
   expect(await versionLabels.count(), '顶栏/侧栏/页脚版本标签').toBeGreaterThanOrEqual(2);
 
   await gotoHash(page, '#/settings?section=about');
   const about = page.getByTestId('panel-about');
   await expect(about).toBeVisible();
-  await expect(about).toContainText('Sub-Deck v2.5.0');
+  await expect(about).toContainText(`Sub-Deck v${APP_VERSION}`);
 });

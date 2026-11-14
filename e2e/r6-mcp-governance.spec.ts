@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { BASE_PATH, expectNoFixtureResidue, gotoHash, loginApi, uniqueSuffix } from './r1-helpers';
 
 /*
- * R6 MCP 治理（2.5.0）e2e：只创建临时外部 MCP 服务器，
+ * R6 MCP 治理（2.5.0，历史版本）e2e：只创建临时外部 MCP 服务器，
  * 工具/Token/检查/试调用全部用 page.route mock，不依赖不可达上游、不真实外发。
  * 覆盖：外部 Token 工具范围 payload、非只读试调用二次确认与结果 XSS、检查 diff 反馈。
  */

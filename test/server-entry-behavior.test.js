@@ -18,6 +18,8 @@ import { buildChildEnv } from './helpers/fixture-instance.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-entry-behavior-'));
 const password = crypto.randomBytes(18).toString('base64url');
+// 当前应用版本以 package.json 为唯一来源，不在测试中写死。
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 
 let child = null;
 let base = '';
@@ -101,7 +103,7 @@ test.after(async () => {
 test('/health：GET/HEAD 200，非 GET/HEAD 405 且带 Allow', async () => {
   const get = await request('/health', { auth: false });
   assert.equal(get.response.status, 200);
-  assert.deepEqual(get.json, { status: 'ok', version: '2.5.0' });
+  assert.deepEqual(get.json, { status: 'ok', version: PKG_VERSION });
   assert.equal(get.response.headers.get('content-type'), 'application/json; charset=utf-8');
   assert.equal(get.response.headers.get('cache-control'), 'no-store');
   assert.equal(get.response.headers.get('x-content-type-options'), 'nosniff');
@@ -158,7 +160,7 @@ test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () 
   const before = await request('/api/auth/me', { auth: false });
   assert.equal(before.response.status, 200);
   assert.equal(before.json.authenticated, false);
-  assert.equal(before.json.version, '2.5.0');
+  assert.equal(before.json.version, PKG_VERSION);
 
   const login = await request('/api/auth/login', {
     method: 'POST',

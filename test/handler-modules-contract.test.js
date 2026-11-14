@@ -93,7 +93,7 @@ const MODULES = {
 
 const EXPECTED_TOTAL_ROUTES = 153;
 
-// 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
+// 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
 // 基线 #21 起的迁移路由整体后移 1 位；其余相对顺序不变。
 const ROUTE_INSERT_INDEX = 21;
 const currentRouteIndex = (baseIndex) =>

@@ -1,6 +1,7 @@
 /**
  * W4 版本收尾（AC-V-01）：
- * - package.json / src/infra/config.js / README 当前版本必须一致；
+ * - package.json / src/infra/config.js / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
+ *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.mjs）；
  * - 本地启动 server.js 后 /health 必须返回同一版本；
  * - Vite 构建产物（public/index.html + /deck/assets/*）可加载，旧前端入口 404。
  *
@@ -16,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXPECTED_VERSION = '2.5.0';
+// 当前应用版本以 package.json 为唯一来源；其余位点由 scripts/release.mjs 同步。
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function read(...parts) {
   return fs.readFileSync(path.join(root, ...parts), 'utf8');
@@ -90,7 +93,7 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
   const health = await fetch(`${base}/health`);
   assert.equal(health.status, 200);
   assert.equal(health.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await health.json(), { status: 'ok', version: EXPECTED_VERSION });
+  assert.deepEqual(await health.json(), { status: 'ok', version: PKG_VERSION });
 
   const page = await fetch(`${base}/deck`);
   assert.equal(page.status, 200);
@@ -151,46 +154,88 @@ async function assertApis(base, cookie) {
   }
 }
 
-test('版本号在 package.json / src/infra/config.js / README / CHANGELOG 中一致', async () => {
-  const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, EXPECTED_VERSION, 'package.json 版本不正确');
+const SYNC_HINT = '请用 node scripts/release.mjs <版本> --write 同步全部版本位点';
 
+function syncMessage(site) {
+  return `版本位点未同步：${site} 与 package.json 版本 ${PKG_VERSION} 不一致；${SYNC_HINT}`;
+}
+
+test('版本来源：src/infra/config.js 读取 package.json，server.js 无第二份字面量', async () => {
+  assert.match(PKG_VERSION, /^\d+\.\d+\.\d+$/, 'package.json 版本应为 X.Y.Z');
   const { VERSION } = await import('../src/infra/config.js');
-  assert.equal(VERSION, EXPECTED_VERSION, 'src/infra/config.js VERSION 不正确');
+  assert.equal(VERSION, PKG_VERSION, 'src/infra/config.js VERSION 应等于 package.json 版本');
   const server = read('server.js');
   assert.doesNotMatch(server, /const VERSION =/, 'server.js 不得保留第二份版本字面量');
-
-  const readme = read('README.md');
-  assert.match(readme, /当前版本：\*\*2\.5\.0\*\*/, 'README 当前版本不正确');
-  // 2026-11-13 文档规范化：版本历史迁至 CHANGELOG.md，README 只保留“当前版本”。
-  const changelog = read('CHANGELOG.md');
-  assert.match(changelog, /### 2\.5\.0（2026-11-14）/, 'CHANGELOG 缺少 2.5.0 发布小节');
-  assert.match(changelog, /### 2\.4\.4（2026-11-13）/, 'CHANGELOG 缺少 2.4.4 发布小节');
-  assert.match(changelog, /### 2\.4\.3（2026-11-13）/, 'CHANGELOG 缺少 2.4.3 发布小节');
-  assert.match(changelog, /### 2\.4\.2（2026-11-13）/, 'CHANGELOG 缺少 2.4.2 发布小节');
-  assert.match(changelog, /### 2\.4\.1（2026-11-13）/, 'CHANGELOG 缺少 2.4.1 发布小节');
-  assert.match(changelog, /### 2\.4\.0（2026-11-13）/, 'CHANGELOG 缺少 2.4.0 发布小节');
-  assert.match(changelog, /### 2\.3\.2（2026-11-12）/, 'CHANGELOG 缺少 2.3.2 发布小节');
-  assert.match(changelog, /### 2\.3\.1（2026-11-12）/, 'CHANGELOG 缺少 2.3.1 发布小节');
-  assert.match(changelog, /### 2\.3\.0（2026-11-12）/, 'CHANGELOG 缺少 2.3.0 发布小节');
-  assert.match(changelog, /### 2\.2\.1（2026-11-12）/, 'CHANGELOG 缺少 2.2.1 发布小节');
-  assert.match(changelog, /### 2\.2\.0（2026-11-12）/, 'CHANGELOG 缺少 2.2.0 发布小节');
-  assert.match(changelog, /### 2\.1\.0（2026-11-11）/, 'CHANGELOG 缺少 2.1.0 发布小节');
-  assert.match(changelog, /### 2\.0\.0（2026-11-11）/, 'CHANGELOG 缺少 2.0.0 发布小节');
-  assert.match(changelog, /### 1\.34\.1（2026-11-09）/, 'CHANGELOG 缺少 1.34.1 历史小节');
-  assert.match(changelog, /### 1\.34\.0（2026-11-09）/, 'CHANGELOG 缺少 1.34.0 历史小节');
-  assert.match(changelog, /### 1\.33\.1（2026-11-09）/, 'CHANGELOG 缺少 1.33.1 小节');
-  assert.match(changelog, /### 1\.33\.0（2026-11-08）/, 'CHANGELOG 缺少 1.33.0 历史小节');
-  assert.match(changelog, /### 1\.32\.2（2026-11-08）/, 'CHANGELOG 缺少 1.32.2 历史小节');
-  assert.match(changelog, /### 1\.32\.1（2026-11-08）/, 'CHANGELOG 缺少 1.32.1 历史小节');
-  assert.match(changelog, /### 1\.32\.0（2026-11-08）/, 'CHANGELOG 缺少 1.32.0 历史小节');
-  assert.match(changelog, /### 1\.30\.1（2026-11-07）/, 'CHANGELOG 缺少 1.30.1 历史小节');
-
-  // mcp-server 的兜底版本与文档必须同步，避免 MCP initialize 返回旧版本。
-  const mcpServer = read('src', 'mcp-server.js');
-  assert.match(mcpServer, /packageInfo\.version \|\| '2\.5\.0'/, 'mcp-server 兜底版本不正确');
   const doc = read('docs', 'ai-model-types.md');
   assert.match(doc, /# AI 模型类型与全类型网关/, '缺少 AI 模型类型文档');
+});
+
+test('版本位点一致性：package-lock.json 根与 packages[""]', () => {
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.equal(lock.version, PKG_VERSION, syncMessage('package-lock.json 根 version'));
+  assert.equal(
+    lock.packages[''].version,
+    PKG_VERSION,
+    syncMessage('package-lock.json packages[""].version'),
+  );
+});
+
+test('版本位点一致性：README 当前版本', () => {
+  const pattern = new RegExp(`当前版本：\\*\\*${escapeRe(PKG_VERSION)}\\*\\*`);
+  assert.match(read('README.md'), pattern, syncMessage('README.md「当前版本：**x**」'));
+});
+
+test('版本位点一致性：mcp-server 兜底版本', () => {
+  // mcp-server 的兜底版本必须同步，避免 package.json 读取失败时 MCP initialize 返回旧版本。
+  const pattern = new RegExp(`packageInfo\\.version \\|\\| '${escapeRe(PKG_VERSION)}'`);
+  assert.match(
+    read('src', 'mcp-server.js'),
+    pattern,
+    syncMessage("src/mcp-server.js 兜底 packageInfo.version || 'x'"),
+  );
+});
+
+test('版本位点一致性：CHANGELOG 当前版本段', () => {
+  // 2026-11-13 文档规范化：版本历史迁至 CHANGELOG.md，README 只保留“当前版本”。
+  const pattern = new RegExp(`^### ${escapeRe(PKG_VERSION)}（\\d{4}-\\d{2}-\\d{2}）$`, 'm');
+  assert.match(
+    read('CHANGELOG.md'),
+    pattern,
+    syncMessage('CHANGELOG.md 当前版本段「### x（YYYY-MM-DD）」'),
+  );
+});
+
+test('CHANGELOG 保留历史版本段', () => {
+  const changelog = read('CHANGELOG.md');
+  // 历史版本：以下为已发布版本段，发版后必须保留且不改写。
+  const history = [
+    ['2.4.4', '2026-11-13'], // 历史版本
+    ['2.4.3', '2026-11-13'], // 历史版本
+    ['2.4.2', '2026-11-13'], // 历史版本
+    ['2.4.1', '2026-11-13'], // 历史版本
+    ['2.4.0', '2026-11-13'], // 历史版本
+    ['2.3.2', '2026-11-12'], // 历史版本
+    ['2.3.1', '2026-11-12'], // 历史版本
+    ['2.3.0', '2026-11-12'], // 历史版本
+    ['2.2.1', '2026-11-12'], // 历史版本
+    ['2.2.0', '2026-11-12'], // 历史版本
+    ['2.1.0', '2026-11-11'], // 历史版本
+    ['2.0.0', '2026-11-11'], // 历史版本
+    ['1.34.1', '2026-11-09'], // 历史版本
+    ['1.34.0', '2026-11-09'], // 历史版本
+    ['1.33.1', '2026-11-09'], // 历史版本
+    ['1.33.0', '2026-11-08'], // 历史版本
+    ['1.32.2', '2026-11-08'], // 历史版本
+    ['1.32.1', '2026-11-08'], // 历史版本
+    ['1.32.0', '2026-11-08'], // 历史版本
+    ['1.30.1', '2026-11-07'], // 历史版本
+  ];
+  for (const [version, date] of history) {
+    assert.ok(
+      changelog.includes(`### ${version}（${date}）`),
+      `CHANGELOG 缺少 ${version} 历史小节`,
+    );
+  }
 });
 
 test('本地启动后 /health 与 Vite 前端入口可加载', async () => {

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   BASE_PATH,
@@ -22,6 +24,12 @@ import {
  * 只使用临时 DATA_DIR 与 R5-T- 前缀夹具；备案号写占位文本并在 afterAll 还原。
  */
 
+// 当前应用版本以根 package.json 为唯一来源，不在用例中写死。
+const APP_VERSION = (
+  JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+    version: string;
+  }
+).version;
 const PREFIX = `R5-T-${uniqueSuffix()}-`;
 const GROUP_A = `${PREFIX}A-`;
 const GROUP_B = `${PREFIX}B-`;
@@ -546,7 +554,7 @@ test('1440 固定页脚：40px 单行贴底、从侧栏右侧开始、六项可�
   await expectFooterItemsInside(page, 1440, [
     '订阅控制台',
     'Sub-Deck',
-    'v2.5.0',
+    `v${APP_VERSION}`,
     FAKE_ICP,
     FAKE_POLICE,
     '本地部署 · 数据仅在服务器留存',
@@ -621,7 +629,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterItemsInside(page, viewport.width, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.5.0',
+      `v${APP_VERSION}`,
       FAKE_ICP,
       FAKE_POLICE,
       '本地部署 · 数据仅在服务器留存',
@@ -629,7 +637,7 @@ test('390/800 固定页脚：两行 56px 位于底部导航上方、六项不越
     await expectFooterRows(page, [
       '订阅控制台',
       'Sub-Deck',
-      'v2.5.0',
+      `v${APP_VERSION}`,
       '本地部署 · 数据仅在服务器留存',
       FAKE_ICP,
       FAKE_POLICE,
@@ -1044,7 +1052,12 @@ async function expectFilingRowsAndBrand(page: Page, label: string, rows: number)
   } else {
     expect(Math.abs(icpTop - brandTop), `${label} 单行`).toBeLessThan(8);
   }
-  for (const brandLabel of ['订阅控制台', 'Sub-Deck', 'v2.5.0', '本地部署 · 数据仅在服务器留存']) {
+  for (const brandLabel of [
+    '订阅控制台',
+    'Sub-Deck',
+    `v${APP_VERSION}`,
+    '本地部署 · 数据仅在服务器留存',
+  ]) {
     expect(await textFitsInside(page, brandLabel), `${label} ${brandLabel} 不被挤压`).toBe(true);
   }
 }

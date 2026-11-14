@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// 发版版本号同步：把“应用当前版本”的白名单位点从 package.json 当前版本改为目标版本，
+// 并在 CHANGELOG.md 顶部插入新版本段模板。
+//
+// 用法：
+//   node scripts/release.mjs <X.Y.Z> [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]
+//
+// - 默认与 --dry-run 都只预览，不写任何文件；只有显式 --write 才写盘。
+// - 版本必须是严格的 X.Y.Z，且按 semver 大于 package.json 当前版本。
+// - 每个白名单位点必须恰好匹配 1 处；任何位点失败整体报错，不做部分写入。
+// - --date 覆盖 CHANGELOG 标题日期（默认本地当天）；--root 指定仓库根（默认 cwd，主要供测试夹具使用）。
+// - 不执行 git commit/tag/push、npm install，也不启动任何子进程；写入后请手工检查、commit、打 tag。
+//
+// 不在白名单的说明：src/infra/config.js 的 VERSION 直接读取 package.json，无需同步；
+// 源码/文档中“（2.5.0）/2.5.0 起”等历史注释与 CHANGELOG 已有段一律不碰。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const USAGE = [
+  '用法：node scripts/release.mjs <X.Y.Z> [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]',
+  '  默认/--dry-run：只预览不写盘；--write：写入白名单文件；',
+  '  --date：CHANGELOG 标题日期（默认本地当天）；--root：仓库根目录（默认当前目录，供测试夹具使用）。',
+].join('\n');
+
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// 白名单：每项只改一行，且必须恰好匹配 1 处。
+const SITES = [
+  {
+    // 版本唯一事实来源；config.js 的 VERSION 与 mcp-server 都从这里读取。
+    id: 'package.json version',
+    file: 'package.json',
+    pattern: (cur) => new RegExp(`^  "version": "${escapeRe(cur)}",?$`),
+  },
+  {
+    // lock 根 version 需与 package.json 一致（npm ci 校验）；缩进 2 空格只有根级一处。
+    id: 'package-lock.json 根 version',
+    file: 'package-lock.json',
+    pattern: (cur) => new RegExp(`^  "version": "${escapeRe(cur)}",?$`),
+  },
+  {
+    // lock packages[""] 描述根包自身；只在该块内查找，避免误改同版本号的依赖。
+    id: 'package-lock.json packages[""].version',
+    file: 'package-lock.json',
+    block: { start: /^ {4}"": \{$/, end: /^ {4}\},?$/ },
+    pattern: (cur) => new RegExp(`^ {6}"version": "${escapeRe(cur)}",?$`),
+  },
+  {
+    // README 只保留一行“当前版本”，面向读者展示。
+    id: 'README.md 当前版本',
+    file: 'README.md',
+    pattern: (cur) => new RegExp(`当前版本：\\*\\*${escapeRe(cur)}\\*\\*`),
+  },
+  {
+    // package.json 读取失败时 MCP serverInfo.version 的兜底值，须与当前版本一致。
+    id: 'src/mcp-server.js 兜底版本',
+    file: 'src/mcp-server.js',
+    pattern: (cur) => new RegExp(`packageInfo\\.version \\|\\| '${escapeRe(cur)}'`),
+  },
+];
+
+export class ReleaseError extends Error {}
+
+export function parseVersion(text) {
+  const match = VERSION_RE.exec(String(text ?? ''));
+  if (!match)
+    throw new ReleaseError(`版本格式无效：${text}（必须是 X.Y.Z，不带 v 前缀或预发布后缀）`);
+  return match.slice(1, 4).map(Number);
+}
+
+export function compareVersions(a, b) {
+  const [pa, pb] = [parseVersion(a), parseVersion(b)];
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+export function localDate(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function blockRange(lines, block, siteId) {
+  if (!block) return [0, lines.length];
+  const starts = lines.flatMap((line, i) => (block.start.test(line) ? [i] : []));
+  if (starts.length !== 1) {
+    throw new ReleaseError(`${siteId}：定位块应恰好 1 处，实际 ${starts.length} 处`);
+  }
+  const endOffset = lines.slice(starts[0] + 1).findIndex((line) => block.end.test(line));
+  if (endOffset < 0) throw new ReleaseError(`${siteId}：定位块未闭合`);
+  return [starts[0] + 1, starts[0] + 1 + endOffset];
+}
+
+function planSite(site, lines, versions) {
+  const regex = site.pattern(versions.current);
+  const [from, to] = blockRange(lines, site.block, site.id);
+  const hits = [];
+  for (let i = from; i < to; i += 1) if (regex.test(lines[i])) hits.push(i);
+  if (hits.length !== 1) {
+    throw new ReleaseError(
+      `${site.id}（${site.file}）：应恰好匹配 1 处 ${versions.current}，实际 ${hits.length} 处`,
+    );
+  }
+  const index = hits[0];
+  const before = lines[index];
+  const after = before.replace(regex, (m) => m.replace(versions.current, versions.next));
+  return { file: site.file, line: index + 1, index, before, after };
+}
+
+export function changelogBlock(version, date) {
+  return [
+    `### ${version}（${date}）`,
+    '',
+    '（待补：一句话概述本版本的用户可见变化与影响范围。）',
+    '',
+    '- **（待补：改动要点）**：……',
+    '- **不兼容变更（旧 → 新）**：（待补；无则写“无”）',
+    `- **版本**：\`package.json\`、\`package-lock.json\`、\`src/mcp-server.js\` 兜底、README 统一为 ${version}；\`/health\` 返回 \`{"status":"ok","version":"${version}"}\`，MCP \`serverInfo.version\` 同步。`,
+    '',
+  ];
+}
+
+function planChangelog(lines, version, date) {
+  const exists = new RegExp(`^### ${escapeRe(version)}（`);
+  if (lines.some((line) => exists.test(line))) {
+    throw new ReleaseError(`CHANGELOG.md 已存在 ${version} 版本段，不重复插入`);
+  }
+  const index = lines.findIndex((line) => line.startsWith('### '));
+  if (index < 0) throw new ReleaseError('CHANGELOG.md 未找到任何 `### ` 版本段，无法定位插入点');
+  return { file: 'CHANGELOG.md', line: index + 1, index, insert: changelogBlock(version, date) };
+}
+
+function readLines(root, file, cache) {
+  if (!cache.has(file)) {
+    const full = path.join(root, file);
+    if (!fs.existsSync(full)) throw new ReleaseError(`缺少白名单文件：${file}`);
+    cache.set(file, fs.readFileSync(full, 'utf8').split('\n'));
+  }
+  return cache.get(file);
+}
+
+/** 计算完整改动计划；任何位点失败都抛 ReleaseError，不触碰磁盘。 */
+export function planRelease({ root, version, date = localDate() }) {
+  parseVersion(version);
+  if (!DATE_RE.test(date)) throw new ReleaseError(`日期格式无效：${date}（必须是 YYYY-MM-DD）`);
+  const cache = new Map();
+  const current = JSON.parse(readLines(root, 'package.json', cache).join('\n')).version;
+  parseVersion(current);
+  if (compareVersions(version, current) <= 0) {
+    throw new ReleaseError(`目标版本 ${version} 必须大于当前版本 ${current}`);
+  }
+  const versions = { current, next: version };
+  const edits = SITES.map((site) => planSite(site, readLines(root, site.file, cache), versions));
+  const changelog = planChangelog(readLines(root, 'CHANGELOG.md', cache), version, date);
+  const files = new Map();
+  for (const file of [...new Set([...edits.map((e) => e.file), changelog.file])]) {
+    const lines = [...cache.get(file)];
+    for (const edit of edits.filter((e) => e.file === file)) lines[edit.index] = edit.after;
+    if (file === changelog.file) lines.splice(changelog.index, 0, ...changelog.insert);
+    files.set(file, lines.join('\n'));
+  }
+  return { root, current, version, date, edits, changelog, files };
+}
+
+/** 统一写盘：只在 planRelease 全部成功后调用。返回已写文件列表。 */
+export function applyPlan(plan) {
+  for (const [file, content] of plan.files) fs.writeFileSync(path.join(plan.root, file), content);
+  return [...plan.files.keys()];
+}
+
+export function formatPlan(plan) {
+  const out = [`版本：${plan.current} → ${plan.version}`];
+  for (const e of plan.edits)
+    out.push(`${e.file}:${e.line}  ${e.before.trim()} → ${e.after.trim()}`);
+  out.push(
+    `${plan.changelog.file}:${plan.changelog.line}  插入以下版本段（位于原第一个 ### 段之前）：`,
+  );
+  out.push(...plan.changelog.insert.map((line) => `  | ${line}`));
+  return out.join('\n');
+}
+
+export function parseArgs(argv) {
+  const opts = { mode: 'dry-run', positional: [] };
+  const flags = new Set();
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--dry-run' || arg === '--write') flags.add(arg);
+    else if (arg === '--date' || arg === '--root') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new ReleaseError(`${arg} 缺少参数值`);
+      opts[arg.slice(2)] = argv[(i += 1)];
+    } else if (arg.startsWith('--')) throw new ReleaseError(`未知参数：${arg}`);
+    else opts.positional.push(arg);
+  }
+  if (flags.size > 1) throw new ReleaseError('--dry-run 与 --write 不能同时使用');
+  if (flags.has('--write')) opts.mode = 'write';
+  if (opts.positional.length !== 1) throw new ReleaseError('需要且只能提供一个目标版本');
+  return { ...opts, version: opts.positional[0] };
+}
+
+export function main(argv = process.argv.slice(2)) {
+  if (argv.length === 0) {
+    console.error(USAGE);
+    return 1;
+  }
+  try {
+    const args = parseArgs(argv);
+    const plan = planRelease({
+      root: path.resolve(args.root || process.cwd()),
+      version: args.version,
+      date: args.date || localDate(),
+    });
+    console.log(formatPlan(plan));
+    if (args.mode !== 'write') {
+      console.log('dry-run：未写入任何文件');
+      return 0;
+    }
+    const written = applyPlan(plan);
+    console.log(
+      `已写入：${written.join('、')}；请检查 diff 后手工 commit 并打 tag v${plan.version}`,
+    );
+    return 0;
+  } catch (error) {
+    if (!(error instanceof ReleaseError)) throw error;
+    console.error(`[release] ${error.message}\n${USAGE}`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main();
+}

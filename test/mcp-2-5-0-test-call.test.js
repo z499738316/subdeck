@@ -6,7 +6,7 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 
 /*
- * 2.5.0 工具试调用路由与执行边界。
+ * 历史版本 2.5.0 工具试调用路由与执行边界。
  *
  * 使用临时实例（随机端口、临时 DATA_DIR、随机管理员密码）与 127.0.0.1
  * 上游 mock，只验证会话鉴权、工具校验、确认、超时、截断与审计脱敏。
