@@ -12,10 +12,10 @@ import {
   reasonLabel as bookSourceReasonLabel,
 } from './book-source-checks.js';
 import { dispatchEvent } from './notifications.js';
+import { createLogger } from './infra/logger.js';
 import {
   normalizeTvboxTemplates,
   previewTvboxChannelRows,
-  renderTvboxTemplate,
 } from './tvbox-templates.js';
 
 /*
@@ -131,6 +131,7 @@ function isoFrom(ms) {
 }
 
 function clampText(value, max) {
+  // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 }
 
@@ -292,7 +293,7 @@ function looksLikeHtml(text) {
 }
 
 function parseM3u(text) {
-  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/);
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const channels = [];
   const groups = new Set();
   let pending = null;
@@ -349,7 +350,7 @@ function parseM3u(text) {
 }
 
 function parseTxt(text) {
-  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/);
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const channels = [];
   const groups = new Set();
   let badLines = 0;
@@ -397,7 +398,7 @@ function parseTxt(text) {
  */
 export function parseTvboxLiveList(text) {
   const source = String(text || '');
-  const trimmed = source.replace(/^﻿/, '').trimStart();
+  const trimmed = source.replace(/^\uFEFF/, '').trimStart();
   if (!trimmed) {
     return { channels: [], groupCount: 0, badLines: 0, parseStatus: 'no_channels', format: '' };
   }
@@ -413,6 +414,7 @@ export function analyzeTvboxTargetUrl(value) {
   const url = String(value ?? '').trim();
   const base = { ok: false, reasonCode: 'invalid_url', url: '', host: '' };
   if (!url || url.length > MAX_URL_LENGTH) return base;
+  // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符
   if (/[\u0000-\u001f\u007f]/.test(url)) return base;
   if (url.includes('{{') || /@js|<js/i.test(url)) return base;
   let parsed;
@@ -476,7 +478,7 @@ export function extractTvboxTargets(resource) {
   };
 
   if (isTvboxMultiRepo(config)) {
-    let children = [];
+    let children;
     try {
       children = normalizeTvboxMultiRepoUrls(config.urls, {
         baseUrl,
@@ -522,7 +524,7 @@ function judgeJsonTarget(text) {
   return { status: 'pass', reasonCode: '', parseStatus: 'ok' };
 }
 
-function judgeLiveTarget(text, contentType) {
+function judgeLiveTarget(text) {
   if (looksLikeHtml(text)) {
     return {
       status: 'unknown',
@@ -566,7 +568,7 @@ function judgeTvboxBody(target, { text, contentType, finalUrl }) {
   if (challenge) {
     return { status: 'unknown', reasonCode: challenge, parseStatus: '' };
   }
-  if (target.type === 'live') return judgeLiveTarget(text, contentType);
+  if (target.type === 'live') return judgeLiveTarget(text);
   return judgeJsonTarget(text);
 }
 
@@ -1107,7 +1109,6 @@ export async function startTvboxCheckRun({
   scope = {},
   sampleChannels = false,
   trigger = 'manual',
-  now = Date.now(),
 } = {}) {
   const active = getActiveRunState();
   if (active && !active.finished) {
@@ -1304,6 +1305,7 @@ export function buildTvboxNotification({ checked, passed, suspect, resourceNames
   const names = resourceNames
     .filter(Boolean)
     .slice(0, 3)
+    // eslint-disable-next-line no-control-regex -- 有意把源名中的 C0 控制字符与 DEL 替换为空格
     .map((name) => clampText(String(name).replace(/[\u0000-\u001f\u007f]+/g, ' '), 60));
   return {
     title: 'TVBox 源大面积疑似失效',
@@ -1320,17 +1322,31 @@ export function buildTvboxNotification({ checked, passed, suspect, resourceNames
   };
 }
 
-function notifyCompletedRun(state) {
+const URL_IN_TEXT_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+let notifyLogger = createLogger({ base: { module: 'tvbox-check' } });
+
+// 只带批次 id、计数与错误信息；错误信息中的 URL 整体替换，避免路径里的 token 进入日志。
+function logNotifyFailure(state, err) {
+  const errorMessage = clampText(String(err?.message ?? err).replace(URL_IN_TEXT_PATTERN, '[url]'), 200);
+  notifyLogger.warn('TVBox 体检通知派发失败', {
+    runId: state.runId,
+    checked: Number(state.checked) || 0,
+    suspect: Number(state.suspect) || 0,
+    error: errorMessage,
+  });
+}
+
+function notifyCompletedRun(state, dispatch = dispatchEvent) {
   try {
     if (!shouldNotifyTvboxRun(state)) return;
-    dispatchEvent(buildTvboxNotification({
+    dispatch(buildTvboxNotification({
       checked: state.checked,
       passed: state.passed,
       suspect: state.suspect,
       resourceNames: state.suspectNames,
     }));
   } catch (err) {
-    console.warn(`[tvbox-check] 通知派发失败：${err.message}`);
+    logNotifyFailure(state, err);
   }
 }
 
@@ -1786,9 +1802,9 @@ export async function previewTvboxTemplates(resource, input = {}, { now = Date.n
   }
   const templates = normalized.value;
 
-  let channels = [];
-  let source = 'none';
-  let multiRepo = false;
+  let channels;
+  let source;
+  let multiRepo;
   let warnings = [];
   const cached = getResourceChannels(resource.id, { now });
   if (cached.length) {
@@ -1900,4 +1916,8 @@ export const __test = {
   shouldNotifyTvboxRun,
   probeChannel,
   getResourceChannels,
+  notifyCompletedRun,
+  setNotifyLogger(logger) {
+    notifyLogger = logger;
+  },
 };

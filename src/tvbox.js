@@ -219,7 +219,7 @@ export function parseTvboxSpecContent(content) {
 /** 识别明文 JSON、2423 AES 加密和 Base64 JSON。 */
 export function decodeTvboxPayload(input) {
   const text = String(input ?? '')
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .trim();
   if (!text) throw new HttpError(502, '源返回了空内容');
 
@@ -293,7 +293,7 @@ function repairJsonStringControls(source) {
 /** 解析影视仓 JSON；允许 2423 解密结果中常见的整行 // 或 # 注释。 */
 /** 通用宽松 JSON 解析：允许 BOM、整行注释和字符串内未转义的控制字符。 */
 export function parseJsonDocument(text, label = 'JSON') {
-  const source = String(text ?? '').replace(/^﻿/, '');
+  const source = String(text ?? '').replace(/^\uFEFF/, '');
   const candidates = [];
   const addCandidate = (value) => {
     if (value !== null && value !== undefined && !candidates.includes(value)) {
@@ -594,7 +594,7 @@ function childSourceName(rawName, urlValue, index) {
 function normalizeMultiRepoChildren(rawUrls, baseUrl, parentName, parentHeaders, warnings) {
   const children = [];
   const seen = new Set();
-  let base = null;
+  let base;
   try {
     base = baseUrl ? new URL(baseUrl) : null;
   } catch {
@@ -602,7 +602,7 @@ function normalizeMultiRepoChildren(rawUrls, baseUrl, parentName, parentHeaders,
   }
 
   for (const [index, item] of rawUrls.entries()) {
-    let rawUrl = '';
+    let rawUrl;
     let rawName = '';
     if (typeof item === 'string') {
       rawUrl = item;
@@ -1720,7 +1720,7 @@ function tryDecrypt2423(text) {
     const ivBuffer = Buffer.from((iv + '0'.repeat(16)).slice(0, 16), 'utf8');
     const decipher = crypto.createDecipheriv('aes-128-cbc', keyBuffer, ivBuffer);
     const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-    return plain.replace(/^﻿/, '');
+    return plain.replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -1733,7 +1733,7 @@ function tryDecodeBase64Json(text) {
   const padded = compact.padEnd(compact.length + ((4 - (compact.length % 4)) % 4), '=');
   let decoded;
   try {
-    decoded = Buffer.from(padded, 'base64').toString('utf8').replace(/^﻿/, '').trim();
+    decoded = Buffer.from(padded, 'base64').toString('utf8').replace(/^\uFEFF/, '').trim();
   } catch {
     return null;
   }

@@ -35,6 +35,7 @@ const {
   __test,
 } = await import('../src/tvbox-checks.js');
 const { HttpError } = await import('../src/errors.js');
+const loggerModule = await import('../src/infra/logger.js');
 
 const originalFetch = globalThis.fetch;
 let handler = async () => textResponse('ok');
@@ -390,7 +391,7 @@ test('内网地址默认阻断，不发请求', async () => {
 });
 
 test('频道抽检默认关闭；开启后只标记可达性且不超过 100', async () => {
-  const resource = targetsResource();
+  targetsResource();
   serveTargets();
   const targetHandler = handler;
   handler = async (url, options) => {
@@ -539,4 +540,60 @@ test('资源上限 50 与空范围', async () => {
     startTvboxCheckRun({ scope: { mode: 'all' } }),
     (err) => err instanceof HttpError && err.status === 400
   );
+});
+
+// S3-1a：正则由字面字符改为 \u 转义或单行 disable，旧/新写法匹配结果必须一致。
+test('lint 清理改写的正则与旧字面写法逐字符等价', () => {
+  const bom = String.fromCharCode(0xfeff);
+  const oldBom = new RegExp(`^${bom}`);
+  const newBom = /^\uFEFF/;
+  for (const sample of [`${bom}#EXTM3U`, '#EXTM3U', `a${bom}`, '', `${bom}`]) {
+    assert.equal(sample.replace(newBom, ''), sample.replace(oldBom, ''));
+  }
+  assert.equal(__test.parseM3u(`${bom}#EXTM3U\n#EXTINF:-1,CCTV1\nhttp://a.test/1.m3u8`).channels.length, 1);
+  assert.equal(__test.parseTxt(`${bom}央视,#genre#\nCCTV1,http://a.test/1.m3u8`).channels.length, 1);
+  assert.equal(parseTvboxLiveList(`${bom}#EXTM3U\n#EXTINF:-1,X\nhttp://a.test/x`).format, 'm3u');
+
+  const controls = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`);
+  for (const code of [0, 9, 10, 31, 127, 32, 128, 0x3000]) {
+    const url = `http://a.test/${String.fromCharCode(code)}x`;
+    const expectBad = controls.test(url);
+    assert.equal(__test.analyzeTvboxTargetUrl(url).ok, !expectBad, `code ${code}`);
+  }
+  const payload = buildTvboxNotification({
+    checked: 5,
+    passed: 3,
+    suspect: 2,
+    resourceNames: [`源${String.fromCharCode(1)}${String.fromCharCode(127)}名`, '普通\u3000名'],
+  });
+  assert.match(payload.message, /源 名/);
+  assert.match(payload.message, /普通\u3000名/);
+});
+
+test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 URL 与 token', () => {
+  const lines = [];
+  const { createLogger } = loggerModule;
+  __test.setNotifyLogger(createLogger({ sink: (line) => lines.push(line), base: { module: 'tvbox-check' } }));
+  const state = { runId: 'tvbox-s3-1a-run', checked: 8, passed: 4, suspect: 2, suspectNames: ['资源 A'] };
+  const result = __test.notifyCompletedRun(state, () => {
+    throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
+  });
+  assert.equal(result, undefined);
+  assert.equal(lines.length, 1);
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.message, 'TVBox 体检通知派发失败');
+  assert.equal(record.module, 'tvbox-check');
+  assert.equal(record.context.runId, 'tvbox-s3-1a-run');
+  assert.equal(record.context.checked, 8);
+  assert.equal(record.context.suspect, 2);
+  assert.match(record.context.error, /POST \[url\] 失败/);
+  for (const secret of ['FAKE_PATH_TOKEN_123', 'FAKE_QUERY_TOKEN_456', 'hook.example.test', '资源 A']) {
+    assert.equal(lines[0].includes(secret), false, secret);
+  }
+  // 未达阈值时不派发也不记日志
+  __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, () => {
+    throw new Error('should not dispatch');
+  });
+  assert.equal(lines.length, 1);
 });

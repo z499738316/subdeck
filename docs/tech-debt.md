@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-14
+updated: 2026-11-15
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -137,4 +137,5 @@ supersedes: []
 | --- | --- | --- | --- | --- |
 | 导入环 | `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环；`import-x/no-cycle` 未纳入门禁 | S3 解环后启用并要求为 0 | dev | 待处理 |
 | 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
+| tvbox 两文件 lint 存量（S3-1a） | `src/tvbox-checks.js` 13 条、`src/tvbox.js` 6 条 error 已清零，基线条目删除；`tvbox-checks.js` 通知派发失败的 `console.warn` 已改 `logger`（只带 runId/计数/去 URL 的错误信息）；同文件其余 `console.*` 仍按上一行随拆分处理 | 无（导入环见 S3-1b） | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |
