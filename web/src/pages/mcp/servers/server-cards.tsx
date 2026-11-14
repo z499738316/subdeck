@@ -54,6 +54,16 @@ interface CardProps {
   style?: React.CSSProperties;
 }
 
+/*
+ * 只有图标的 sm ghost 按钮（36 宽）：<900 按钮本身抬到 --tap-min 宽（命中区 40×40），
+ * 等量负 margin 抵消；悬停底色与焦点环改画在内层 36×40 视觉块上，范围与修复前一致。
+ * ≥900 内层只是透明包裹，按钮外观不变。
+ */
+const ICON_SM_HIT =
+  'group/hit max-lg:-mx-[calc((var(--tap-min)-36px)/2)] max-lg:w-[var(--tap-min)] max-lg:rounded-none max-lg:border-0 max-lg:px-0 max-lg:hover:bg-transparent! max-lg:focus-visible:outline-none!';
+const ICON_SM_VISUAL =
+  'inline-flex items-center justify-center max-lg:h-full max-lg:w-[36px] max-lg:rounded-sm max-lg:transition-colors max-lg:duration-[var(--duration-fast)] max-lg:group-hover/hit:bg-surface-hover max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus';
+
 function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   return (
     <div
@@ -105,9 +115,12 @@ function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
           size="sm"
           variant="ghost"
           aria-label={`删除 ${server.name}`}
+          className={ICON_SM_HIT}
           onClick={() => actions.onDelete(server)}
         >
-          <Trash2 aria-hidden className="size-3.5 text-danger" />
+          <span className={ICON_SM_VISUAL}>
+            <Trash2 aria-hidden className="size-3.5 text-danger" />
+          </span>
         </Button>
       </div>
     </div>

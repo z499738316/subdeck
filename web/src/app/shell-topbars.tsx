@@ -40,16 +40,24 @@ export function MobileTopBar({ pageLabel, username }: { pageLabel: string; usern
   return (
     <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end border-b border-border-soft bg-bg/95 pb-0 backdrop-blur lg:hidden">
       <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2.5 px-4">
-        <NavLink to="/" end aria-label="订阅控制台首页" className="flex items-center gap-2">
-          <span
-            aria-hidden
-            className="grid size-6 grid-cols-3 items-end gap-[2px] rounded-xs border border-accent-border bg-accent-soft p-1"
-          >
-            <span className="h-1 w-full bg-accent" />
-            <span className="h-3 w-full bg-accent" />
-            <span className="h-2 w-full bg-accent" />
+        {/* 命中区 = 链接本身（<900 抬到 --tap-min，在 52px 顶栏内居中，不影响布局）；焦点环画在内层品牌标上。 */}
+        <NavLink
+          to="/"
+          end
+          aria-label="订阅控制台首页"
+          className="group/hit flex items-center focus-visible:outline-none! max-lg:min-h-[var(--tap-min)]"
+        >
+          <span className="flex items-center gap-2 group-focus-visible/hit:outline-2 group-focus-visible/hit:outline-offset-2 group-focus-visible/hit:outline-focus">
+            <span
+              aria-hidden
+              className="grid size-6 grid-cols-3 items-end gap-[2px] rounded-xs border border-accent-border bg-accent-soft p-1"
+            >
+              <span className="h-1 w-full bg-accent" />
+              <span className="h-3 w-full bg-accent" />
+              <span className="h-2 w-full bg-accent" />
+            </span>
+            <span className="text-[13px] font-semibold text-text">订阅控制台</span>
           </span>
-          <span className="text-[13px] font-semibold text-text">订阅控制台</span>
         </NavLink>
         <span className="ml-1 truncate text-label text-muted">{pageLabel}</span>
         <div className="ml-auto flex items-center gap-0.5">

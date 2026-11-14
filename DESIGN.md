@@ -161,7 +161,7 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 - 断点固定 `390 / 720 / 900 / 1200`；1440 是宽屏验收视口，不新增断点。390 单列，720 起双列，900 起三列/侧栏，1200 起四列；用 `minmax` + `gap`，不写死列宽。
 - 间距基数 4px，半档 2px；页面 gutter 32/24/16px；卡片内边距 12px（<720）/16px（≥720）。
 - 卡片：<720 高 232px，≥720 高 240px；头部 40px、描述槽 42px、操作槽 49px（<900）/45px（≥900）；场景带叠压 16px（<720）/24px（≥720）。上述几何只允许用 `--sd-*` token。
-- 控件：桌面 28/34/40px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）。
+- 控件：桌面 28/34/40px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）；命中区必须是可点击元素自身的盒子（伪元素不算），增大部分用等量负 margin 抵消，视觉、悬停底色与焦点环留在内层本体上。
 - `z-sticky: 10`；`z-dialog: 60`。
 
 ## Elevation & Depth
@@ -183,7 +183,7 @@ shadow-modal: 0 24px 64px rgba(0,0,0,.6)
 
 - **CardShell**：资源/聚合/MCP 列表卡唯一外框，固定高度、固定槽位、固定操作区；内部结构为 `CardHead` / `CardTitle` / `CardPath` / `CardDesc` / `CardMeta` / `CardActions`。内容可按类型替换，但不得撑高外框；长文本单行/两行截断。
 - **Button**：主按钮实底 `primary`；次按钮表面底 + 边框；危险操作默认红字/红边，实底危险按钮用 `danger-strong`。高度 28/34/40/44 四档，默认 `md` 34px；`<900` 的 sm/md 抬到 40px，lg 为 44px。
-- **Switch**：轨道 36×20，卡片内命中区 40×40（`hitArea="card"`）；视觉尺寸与命中区分离，不得只靠视觉尺寸。
+- **Switch**：轨道 36×20；根节点 = 命中区，默认形态 `<900` 为 40×40（负 margin 抵消，≥900 贴合轨道），卡片内 `hitArea="card"` 在所有宽度为 40×40；焦点环画在轨道上；视觉尺寸与命中区分离，不得只靠视觉尺寸。
 - **Input**：凹面底、1px 边框；聚焦用 `focus` 色 2px 轮廓；错误态用 danger 边框 + 文本，不只变色。
 - **Badge**：6px 方角、mono、uppercase、`text-meta`；用于状态/类型，不堆叠超过 3 个。
 - **Dialog**：raised 面、18px 圆角、modal 阴影；header/body 内边距 20×16，footer 20×12；移动端全宽 + 安全区。
