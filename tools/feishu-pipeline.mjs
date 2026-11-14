@@ -8,7 +8,7 @@
 //   feishu-pipeline interrupt <角色> --reason "原因" [--task <id>]
 //   feishu-pipeline interrupt --running --reason "原因" [--task <id>]
 //   feishu-pipeline skip <角色> --reason "原因" [--task <id>]
-//   feishu-pipeline rework <角色> --reason "原因" [--from <角色>] [--task <id>]
+//   feishu-pipeline rework <角色> --reason "原因" [--from <角色>] [--category 分类] [--task <id>]
 //   feishu-pipeline reject --from ui|dev --to product|ui --reason "原因" [--task <id>]
 //   feishu-pipeline reject --cancel [--task <id>]
 //   feishu-pipeline decide --by assistant|user --decision "裁决" [--rework 角色] [--task <id>]
@@ -16,6 +16,7 @@
 //   feishu-pipeline status [--task <id>]
 //   feishu-pipeline close [--task <id>]
 //   feishu-pipeline list
+//   feishu-pipeline metrics [--last N] [--json]   # Lead Time / 返工 / 阶段耗时统计
 // 完整通道 start dev/test 会打印 prep 并行硬提醒；finish dev 会按任务 base commit 检查风险升级。
 // 项目根存在 .claude/pipeline-gates.json 时，finish dev/test 在原有校验后执行质量门禁；
 // 无配置项目行为完全不变。详见下方“质量门禁（opt-in）”说明。
@@ -549,6 +550,8 @@ function parseArgs(argv) {
     else if (a === '--request-file') out.requestFile = argv[++i] || '';
     else if (a === '--reason') out.reason = argv[++i] || '';
     else if (a === '--from') out.from = argv[++i] || '';
+    else if (a === '--category') out.category = argv[++i] || '';
+    else if (a === '--last') out.last = Number(argv[++i]) || 0;
     else if (a === '--to') out.to = argv[++i] || '';
     else if (a === '--by') out.by = argv[++i] || '';
     else if (a === '--decision') out.decision = argv[++i] || '';
@@ -661,6 +664,20 @@ function stageSkipped(task, role) {
   return re.test(stageTrimOf(task));
 }
 
+// 左移 prep：01 冻结后即可产出，研发开工前必须就位；测试阶段的 security-review 仍是终审。
+function earlyPrepMissing(task, laneRisk) {
+  const want = [['test-plan.md', 'test-planner']];
+  if (/^(高|极高)$/.test(laneRisk.risk))
+    want.push(['security-threats.md', 'security-reviewer（威胁清单模式）']);
+  return want.filter(([file]) => {
+    try {
+      return !fs.statSync(path.join(taskDir(task), 'prep', file)).size;
+    } catch {
+      return true;
+    }
+  });
+}
+
 function git(args) {
   try {
     return execFileSync('git', args, {
@@ -679,7 +696,11 @@ function diffScopeSince(base) {
   const numstat = git(['diff', '--numstat', base, '--']).split('\n').filter(Boolean);
   const untracked = git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
   const all = [...new Set([...names, ...untracked])].filter(
-    (f) => !/^(\.claude\/|docs\/|README|CHANGELOG)|\.md$/.test(f),
+    // 测试、e2e、文档不计入规模：补测试不应把任务推成高风险。
+    (f) =>
+      !/^(\.claude\/|docs\/|README|CHANGELOG|test\/|e2e\/)|\.md$|\.(test|spec)\.[cm]?[jt]sx?$/.test(
+        f,
+      ),
   );
   let files = 0;
   let added = 0;
@@ -707,13 +728,26 @@ function diffScopeSince(base) {
   return { files, added, deleted, highRisk, all };
 }
 
+const RISK_MAX_FILES = 8;
+const RISK_MAX_LINES = 400;
+const REWORK_CATEGORIES = [
+  'AC遗漏',
+  '安全',
+  '视觉',
+  '测试脆弱',
+  '需求变更',
+  '发布杂务',
+  '环境',
+  '其他',
+];
 function riskTriggers(scope) {
   if (!scope) return [];
   const triggers = [];
   if (scope.highRisk.length) triggers.push(`高风险路径 ${scope.highRisk.join('、')}`);
-  if (scope.files > 3) triggers.push(`${scope.files} 个文件（>3）`);
-  if (scope.added + scope.deleted > 200)
-    triggers.push(`+${scope.added}/−${scope.deleted} 行（>200）`);
+  if (scope.files > RISK_MAX_FILES)
+    triggers.push(`${scope.files} 个生产文件（>${RISK_MAX_FILES}）`);
+  if (scope.added + scope.deleted > RISK_MAX_LINES)
+    triggers.push(`生产代码 +${scope.added}/−${scope.deleted} 行（>${RISK_MAX_LINES}）`);
   return triggers;
 }
 
@@ -795,7 +829,7 @@ function validateRequest(task) {
 
 // 把 role 及其后续阶段重置为 pending，旧产物改名留存。
 // from 记录是谁发起的（角色 / assistant / user），用于返工审计。
-function resetFrom(state, task, role, { from = null, reason = '' } = {}) {
+function resetFrom(state, task, role, { from = null, reason = '', category = null } = {}) {
   const target = stageOf(role);
   if (!target) fail(`未知角色：${role}`);
   const idx = STAGES.indexOf(target);
@@ -828,7 +862,7 @@ function resetFrom(state, task, role, { from = null, reason = '' } = {}) {
   }
   state.status = 'active';
   state.rework = state.rework || [];
-  state.rework.push({ role, from, reason, at: now() });
+  state.rework.push({ role, from, reason, ...(category ? { category } : {}), at: now() });
   if (state.pending_rejection?.to === role) state.pending_rejection = null;
   return affected;
 }
@@ -837,7 +871,7 @@ const argv = parseArgs(process.argv.slice(2));
 const cmd = argv._[0];
 if (!cmd)
   fail(
-    '缺少命令。可用：init/check-request/start/finish/interrupt/skip/rework/check/status/close/list',
+    '缺少命令。可用：init/check-request/start/finish/interrupt/skip/rework/check/status/close/list/metrics',
   );
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
   console.log(`feishu-pipeline ${TOOL_VERSION} (gates=1)`);
@@ -980,11 +1014,13 @@ if (cmd === 'start') {
     const scope = diffScopeSince(state.base_commit);
     const triggers = riskTriggers(scope);
     if (role === 'dev') {
+      for (const [file, agent] of earlyPrepMissing(task, laneRisk)) {
+        console.log(
+          `完整通道硬提醒：缺少 prep/${file}。先前台运行 Agent(${agent}) 写完，再启动 Agent(dev)；研发必须按它自测。`,
+        );
+      }
       console.log(
-        '完整通道硬提醒：在同一条 assistant 消息里同时发出 Agent(dev) + Agent(test-planner)；不要先等 dev 返回。',
-      );
-      console.log(
-        'test-planner 只写 prep/test-plan.md；prompt 必须带当前 git 快照（HEAD、origin/main、git status --porcelain），并注明 03-dev.md 的提交状态可能过期。',
+        '研发交接前须在 03-dev.md 写 AC 对照表（AC → 证据 → 命令/结果），改了 web/ 还要附 390/900/1440 布局自检。',
       );
     }
     if (role === 'test') {
@@ -1136,6 +1172,13 @@ if (cmd === 'finish') {
   writeState(task, state);
   console.log(`已完成 ${ROLE_LABEL[role]} 阶段（${runs.length} 次 Agent 运行）`);
   const remaining = nextStages(role).filter((s) => state.stages[s.role].status !== 'skipped');
+  if (role === 'product' && laneRiskOf(task).lane === '完整') {
+    for (const [file, agent] of earlyPrepMissing(task, laneRiskOf(task))) {
+      console.log(
+        `完整通道硬提醒：01 已冻结，与下一阶段同一条消息并行发出 Agent(${agent})，只写 prep/${file}（研发开工前必读）。`,
+      );
+    }
+  }
   if (remaining.length) {
     console.log(`下一步：feishu-pipeline start ${remaining[0].role} --task ${task}`);
   } else {
@@ -1245,11 +1288,16 @@ if (cmd === 'rework') {
   const reason = String(argv.reason || '').trim();
   if (!reason) fail('rework 必须写 --reason "原因"。');
   const from = String(argv.from || '').trim() || null;
+  const category = String(argv.category || '').trim() || null;
+  if (category && !REWORK_CATEGORIES.includes(category))
+    fail(`--category 只能是：${REWORK_CATEGORIES.join('/')}`);
   const task = resolveTask(argv);
   const state = readState(task);
-  resetFrom(state, task, role, { from, reason });
+  resetFrom(state, task, role, { from, reason, category });
   writeState(task, state);
   console.log(`已重置 ${ROLE_LABEL[role]} 及其后续阶段（原因：${reason}）`);
+  if (!category)
+    console.log(`提醒：下次请带 --category（${REWORK_CATEGORIES.join('/')}），便于统计返工原因。`);
   if (from) console.log(`发起：${ROLE_LABEL[from] || from}`);
   console.log(`下一步：feishu-pipeline start ${role} --task ${task}`);
   process.exit(0);
@@ -1490,6 +1538,12 @@ if (cmd === 'close') {
     }
   }
   console.log(`已关闭任务 ${task}（产物保留在 ${taskDir(task)}）`);
+  process.exit(0);
+}
+
+if (cmd === 'metrics') {
+  const { printMetrics } = await import(new URL('./feishu-pipeline-metrics.mjs', import.meta.url));
+  printMetrics(PIPELINE_DIR, { last: argv.last || 30, json: !!argv.json });
   process.exit(0);
 }
 

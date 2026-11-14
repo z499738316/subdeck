@@ -20,7 +20,7 @@ Subdeck 是自托管订阅聚合与 AI 网关管理台：规则、TVBox、Legado
 - 单个父代理最多 5 个子代理，只嵌套一层、前台执行；通常 2–3 个。有共享文件/数据/端口冲突、或存在先后依赖时回退串行。
 - 子代理类型：只读调研 `Explore`；研发 `dev-worker`；测试 `test-worker`；部署预检 `deploy-checker`；助理 prep `test-planner`/`deploy-preflight`/`security-reviewer`（只写 `prep/`）。不要用 `general-purpose` 兜底。
 - 流水线 product → ui → dev → test → deploy 是硬门禁；跨阶段只允许只读 prep 并行，不得提前写 01–05 或部署。契约冻结、集成合并、最终测试结论、生产发布、回滚决策必须串行。
-- 粗测：diff 触碰 DB/认证/MCP/路由/Nginx/计费，或超过 3 文件/200 行，或出现跨模块回归，升级为完整通道并补安全审查。
+- 粗测：diff 触碰 DB/认证/MCP/路由/Nginx/计费，或生产代码超过 8 文件/400 行（测试、e2e、文档不计），或出现跨模块回归，升级为完整通道并补安全审查。
 
 ## 角色与打回
 

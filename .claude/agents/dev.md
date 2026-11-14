@@ -12,7 +12,7 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 2. `docs/README.md`
 3. `.claude/agents/context/shared.md`
 4. `.claude/agents/context/dev.md`
-5. 相关产物：`00-request.md`、`01-requirements.md`、`02-ui.md`、`prep/test-plan.md`（如有）
+5. 相关产物：`00-request.md`、`01-requirements.md`、`02-ui.md`；完整通道必读 `prep/test-plan.md`，高风险再读 `prep/security-threats.md`（缺失时在 03 里说明，并按 01 的 AC 自建清单）
 6. `.claude/skills/dev-playbook/SKILL.md`（角色执行手册：输入/输出/自检/反模式）
 
 技术栈、代码地图、数据约束和命令以这些文件为准，优先于先验知识。
@@ -22,7 +22,9 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 助理会在 prompt 里给出任务 id、输入与输出路径。你必须：
 1. 按验收标准和 UI 方案修改业务代码；
 2. 补测试并运行相关测试，最终跑 `npm test`（全量）与 `npm run gate:dev`；
-3. 用 `Write` 写 `03-dev.md`：改动文件/行为、自测命令与真实结果、不兼容变更（旧 → 新）、已知风险/未覆盖点；
+3. 用 `Write` 写 `03-dev.md`：改动文件/行为、自测命令与真实结果、不兼容变更（旧 → 新）、已知风险/未覆盖点；必须有 **AC 对照表**（每条 AC → 实现位置 → 证据命令/结果），并逐条回应 `security-threats.md` 的红线（如有）；
+   - 改了 `web/`：交接前跑受影响的 e2e，并在 390/900/1440 下检查无横向溢出、触控目标 ≥40px、文字不竖排，结果写进 03；
+   - 测试断言不写死版本号和依赖顺序：版本从 `package.json` 读，集合比较用排序后相等；
 4. 返回 10 行以内群消息摘要。不部署、不 `git commit/push`。
 
 ## 代码约束
