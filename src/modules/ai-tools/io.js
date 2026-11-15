@@ -1,4 +1,5 @@
 import { HttpError } from '../../errors.js';
+import { isFollowableRedirect, stripCrossOriginHeaders } from '../../shared/redirect-headers.js';
 import {
   TVBOX_FETCH_TIMEOUT_MS,
   TVBOX_MAX_BYTES,
@@ -74,13 +75,13 @@ async function fetchRemoteTextWithIo(url, options, io) {
     if (remaining <= 0) throw new HttpError(502, '源请求超时');
     const response = await fetchOnce(current, remaining, userAgent, requestHeaders, io);
 
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
+    if (isFollowableRedirect(response.status)) {
       if (response.body) await response.body.cancel().catch(() => {});
       const location = response.headers.get('location');
       if (!location) throw new HttpError(502, '源返回了无效重定向');
       if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
       const next = await io.assertSafeUrl(new URL(location, current).href);
-      if (next.origin !== current.origin) requestHeaders = {};
+      requestHeaders = stripCrossOriginHeaders(current, next, requestHeaders);
       current = next;
       continue;
     }

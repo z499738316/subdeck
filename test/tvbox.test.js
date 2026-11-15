@@ -15,7 +15,9 @@ const {
   parseTvboxJson,
   resolveRelativeTvboxUrls,
   buildTvboxConfig,
+  fetchRemoteText,
 } = await import('../src/tvbox.js');
+const { createToolIo } = await import('../src/modules/ai-tools/io.js');
 const { normalizeResourceInput, renderPublicContent } = await import('../src/resources.js');
 const { db } = await import('../src/db.js');
 
@@ -158,6 +160,66 @@ test('跨源重定向会丢弃自定义请求头', async () => {
   assert.equal(calls[1].headers.Authorization, undefined);
   assert.equal(calls[1].headers['X-Source'], undefined);
   assert.equal(calls[1].headers.accept, 'application/json,text/plain,*/*');
+});
+
+// SEC P2-7：fetchRemoteText 与 MCP 上游共用跨源剥离纯函数（口径对齐）。
+function redirectChainFetch(chain, calls) {
+  return async (url, init) => {
+    calls.push({ url: String(url), method: init.method, headers: { ...(init.headers || {}) } });
+    const next = chain[calls.length - 1];
+    if (next) return new Response(null, { status: 302, headers: { location: next } });
+    return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } });
+  };
+}
+
+const FAKE_SOURCE_HEADERS = { Authorization: 'Bearer fake-tvbox', 'X-Source': 'fake', Accept: 'fake/custom' };
+
+for (const [label, start, next, cross] of [
+  ['host 不同', 'https://1.1.1.1/a.json', 'https://8.8.8.8/b.json', true],
+  ['port 不同', 'https://1.1.1.1/a.json', 'https://1.1.1.1:8443/b.json', true],
+  ['scheme 不同', 'https://1.1.1.1/a.json', 'http://1.1.1.1/b.json', true],
+  ['同源', 'https://1.1.1.1/a.json', 'https://1.1.1.1:443/b.json', false],
+]) {
+  test(`fetchRemoteText 重定向（${label}）：${cross ? '丢弃' : '保留'}自定义头`, async () => {
+    const calls = [];
+    globalThis.fetch = redirectChainFetch([next], calls);
+    const result = await fetchRemoteText(start, { headers: FAKE_SOURCE_HEADERS });
+    assert.equal(result.text, 'ok');
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((call) => call.method === 'GET'));
+    const second = calls[1].headers;
+    if (cross) {
+      assert.deepEqual(Object.keys(second).sort(), ['accept', 'user-agent']);
+      assert.equal(second.accept, 'application/json,text/plain,*/*');
+      assert.equal(second['user-agent'], 'Sub-Deck TVBoxAggregate');
+    } else {
+      assert.equal(second.Authorization, 'Bearer fake-tvbox');
+      assert.equal(second['X-Source'], 'fake');
+    }
+  });
+}
+
+test('fetchRemoteText A→B→A：回到 A 不恢复自定义头', async () => {
+  const calls = [];
+  globalThis.fetch = redirectChainFetch(['https://8.8.8.8/b.json', 'https://1.1.1.1/c.json'], calls);
+  await fetchRemoteText('https://1.1.1.1/a.json', { headers: FAKE_SOURCE_HEADERS });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].headers.Authorization, 'Bearer fake-tvbox');
+  for (const call of calls.slice(1)) {
+    assert.deepEqual(Object.keys(call.headers).sort(), ['accept', 'user-agent']);
+  }
+});
+
+test('AI 工具 io 注入的 fetchRemoteText 跨源同样丢弃自定义头', async () => {
+  const calls = [];
+  const io = createToolIo({ fetch: redirectChainFetch(['https://8.8.8.8/b.json'], calls) });
+  const result = await io.fetchRemoteText('https://1.1.1.1/a.json', { headers: FAKE_SOURCE_HEADERS });
+  assert.equal(result.text, 'ok');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers.Authorization, 'Bearer fake-tvbox');
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.equal(calls[1].headers['X-Source'], undefined);
+  assert.equal(calls[1].headers.Accept, undefined);
 });
 
 test('相对 jar 路径按重定向后的最终地址解析', async () => {

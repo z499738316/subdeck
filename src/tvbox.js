@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { HttpError } from './errors.js';
 import { isBlockedHostname, isPrivateIp } from './shared/net-guard.js';
+import { isFollowableRedirect, stripCrossOriginHeaders } from './shared/redirect-headers.js';
 import { buildSlug, ensureUnique } from './shared/slug.js';
 import { applyTvboxTemplates } from './tvbox-templates.js';
 
@@ -1465,7 +1466,7 @@ export function resolveRelativeTvboxUrls(config, baseUrl) {
 
 /**
  * 拉取远程文本。TVBox 聚合和资源导入共用：限制大小、超时、重定向次数，
- * 并在每一次跳转时重新做 SSRF 校验；跨源重定向会丢弃自定义请求头。
+ * 每跳重新做 SSRF 校验；跨源重定向丢弃自定义请求头且不恢复（shared/redirect-headers 同一口径）。
  */
 export async function fetchRemoteText(
   url,
@@ -1506,14 +1507,13 @@ export async function fetchRemoteText(
       clearTimeout(timer);
     }
 
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
+    if (isFollowableRedirect(response.status)) {
       if (response.body) await response.body.cancel().catch(() => {});
       const location = response.headers.get('location');
       if (!location) throw new HttpError(502, '源返回了无效重定向');
       if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
       const next = await assertSafeUrl(new URL(location, current).href);
-      // 自定义请求头可能含鉴权信息；跨源重定向时全部丢弃，避免泄露给第三方。
-      if (next.origin !== current.origin) requestHeaders = {};
+      requestHeaders = stripCrossOriginHeaders(current, next, requestHeaders);
       current = next;
       continue;
     }

@@ -10,8 +10,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { DATA_DIR } from './paths.js';
-import { assertSafeUrl } from './tvbox.js';
+import { isSameOrigin, stripCrossOriginHeaders } from './shared/redirect-headers.js';
 import { MCP_PROTOCOL_VERSION, MCP_SERVER_VERSION } from './mcp-server.js';
+import {
+  UpstreamError,
+  assertSafeTarget,
+  discardBody,
+  endpointTimeout,
+  fetchUpstream,
+  isTimeout,
+  sanitizeMessage,
+  systemHeaders,
+  toUpstreamError,
+  withTimeout,
+} from './modules/mcp/upstream-http.js';
+
+export { MCP_REDIRECT_LIMIT, UpstreamError, toUpstreamError } from './modules/mcp/upstream-http.js';
 
 export const MCP_INIT_TIMEOUT_MS = 10_000;
 export const MCP_CALL_TIMEOUT_DEFAULT_MS = 60_000;
@@ -25,86 +39,11 @@ export const MCP_STDIO_MAX_CONCURRENCY = 8;
 export const MCP_STDIO_MAX_RESTARTS = 3;
 /** stdio 连续失败后的冷却时间（毫秒）。 */
 export const MCP_STDIO_RESTART_COOLDOWN_MS = 30_000;
-export const MCP_REDIRECT_LIMIT = 3;
 /** SSE 调用内断线重连上限（次数）与退避。 */
 export const MCP_SSE_MAX_RECONNECTS = 2;
 export const MCP_SSE_RECONNECT_BACKOFF_MS = 100;
 /** 单次重连等待 upstream endpoint 事件的上限（毫秒）。 */
 export const MCP_SSE_ENDPOINT_WAIT_MS = 3000;
-
-export class UpstreamError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.name = 'UpstreamError';
-    this.code = code;
-  }
-}
-
-function sanitizeMessage(value) {
-  return String(value || '')
-    .replace(/([?&](?:token|key|secret|password|access_token)=)[^&\s]+/gi, '$1[REDACTED]')
-    .replace(/\/\/[^/@\s]+@/g, '//[REDACTED]@')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .slice(0, 200);
-}
-
-export function toUpstreamError(err, fallback = 'upstream_unavailable') {
-  if (err instanceof UpstreamError) return err;
-  const aborted = err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
-  return new UpstreamError(aborted ? 'upstream_timeout' : fallback, sanitizeMessage(err?.message));
-}
-
-function isTimeout(err) {
-  return err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || err?.code === 'ETIMEDOUT';
-}
-
-function withTimeout(ms) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1, ms));
-  if (typeof timer.unref === 'function') timer.unref();
-  return { controller, done: () => clearTimeout(timer) };
-}
-
-async function assertSafeTarget(url, { allowPrivate, protocols = ['http:', 'https:'] } = {}) {
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new UpstreamError('upstream_unavailable', '上游 URL 不合法');
-  }
-  if (!protocols.includes(parsed.protocol)) {
-    throw new UpstreamError('upstream_unavailable', '上游 URL 协议不支持');
-  }
-  if (parsed.username || parsed.password) {
-    throw new UpstreamError('upstream_unavailable', '上游 URL 不允许包含账号密码');
-  }
-  const probe =
-    parsed.protocol === 'ws:'
-      ? `http://${parsed.host}${parsed.pathname}${parsed.search}`
-      : parsed.protocol === 'wss:'
-        ? `https://${parsed.host}${parsed.pathname}${parsed.search}`
-        : parsed.toString();
-  try {
-    await assertSafeUrl(probe, { allowPrivate: Boolean(allowPrivate) });
-  } catch {
-    throw new UpstreamError('upstream_unavailable', '上游地址被安全策略拒绝');
-  }
-}
-
-async function followRedirect(url, response, { allowPrivate, method, headers, body, signal }) {
-  let current = url;
-  let nextResponse = response;
-  for (let redirects = 0; redirects < MCP_REDIRECT_LIMIT; redirects += 1) {
-    if (nextResponse.status < 300 || nextResponse.status >= 400) return nextResponse;
-    const location = nextResponse.headers.get('location');
-    if (!location) return nextResponse;
-    const target = new URL(location, current).toString();
-    await assertSafeTarget(target, { allowPrivate });
-    current = target;
-    nextResponse = await fetch(target, { method, headers, body, redirect: 'manual', signal });
-  }
-  throw new UpstreamError('upstream_protocol_error', '上游重定向次数过多');
-}
 
 async function readBodyLimited(response, limit = MCP_UPSTREAM_BODY_LIMIT) {
   if (!response.body) return '';
@@ -177,12 +116,7 @@ function isResponseFor(message, id) {
 }
 
 function requestHeaders(config, extra = {}) {
-  const headers = {
-    'content-type': 'application/json',
-    accept: 'application/json, text/event-stream',
-    'mcp-protocol-version': MCP_PROTOCOL_VERSION,
-    ...extra,
-  };
+  const headers = { ...systemHeaders(), ...extra };
   for (const item of config.headers || []) headers[item.key] = item.value;
   return headers;
 }
@@ -204,21 +138,15 @@ class HttpSession {
     const headers = requestHeaders(this.config, this.sessionId ? { 'mcp-session-id': this.sessionId } : {});
     const timer = withTimeout(timeoutMs);
     try {
-      let response = await fetch(this.target, {
-        method: 'POST',
-        headers,
-        body,
-        redirect: 'manual',
-        signal: timer.controller.signal,
-      });
-      response = await followRedirect(this.target, response, {
+      const { response, crossOrigin } = await fetchUpstream(this.target, {
         allowPrivate: this.config.allowPrivate,
         method: 'POST',
         headers,
         body,
         signal: timer.controller.signal,
       });
-      const session = response.headers.get('mcp-session-id');
+      // 跨源跳转后的响应来自第三方：不采纳其下发的 mcp-session-id，避免会话固定。
+      const session = crossOrigin ? '' : response.headers.get('mcp-session-id');
       if (session) this.sessionId = session;
       if (response.status === 404 || response.status === 400) {
         const err = new UpstreamError('upstream_protocol_error', `上游返回 HTTP ${response.status}`);
@@ -418,13 +346,7 @@ export class SseSession {
       if (err) rejectEndpoint(err);
       else resolveEndpoint();
     };
-    const endpointAborted = new Promise((_, reject) => {
-      controller.signal.addEventListener(
-        'abort',
-        () => reject(new UpstreamError('upstream_timeout', '等待上游 endpoint 事件超时')),
-        { once: true }
-      );
-    });
+    const endpointAborted = endpointTimeout(controller.signal);
     try {
       const headers = requestHeaders(this.config, { accept: 'text/event-stream' });
       if (reconnecting && this.lastEventId) headers['last-event-id'] = this.lastEventId;
@@ -585,9 +507,8 @@ export class SseSession {
     responsePromise.catch(() => null);
     const postUrl = this.postUrl;
     try {
-      const response = await fetch(postUrl, {
-        method: 'POST',
-        headers: requestHeaders(this.config),
+      const { response } = await fetchUpstream(postUrl, {
+        ...this.postOptions(postUrl),
         body: JSON.stringify(message),
         signal: timer.controller.signal,
       });
@@ -632,16 +553,37 @@ export class SseSession {
     return response?.result || {};
   }
 
+  /**
+   * 向 postUrl 发 POST 的公共参数。endpoint 事件可能把 postUrl 指向他源：
+   * 跨源时首跳就按同一套规则剥离凭据/自定义头，后续重定向逐跳校验并保持剥离。
+   */
+  postOptions(postUrl) {
+    const crossOrigin = !isSameOrigin(this.target, postUrl);
+    return {
+      allowPrivate: this.config.allowPrivate,
+      method: 'POST',
+      headers: crossOrigin
+        ? stripCrossOriginHeaders(this.target, postUrl, requestHeaders(this.config), systemHeaders())
+        : requestHeaders(this.config),
+      crossOrigin,
+    };
+  }
+
   async sendNotification(method, params) {
     if (!this.postUrl) return;
+    const postUrl = this.postUrl;
+    const timer = withTimeout(Math.min(this.timeoutMs || MCP_INIT_TIMEOUT_MS, MCP_INIT_TIMEOUT_MS));
     try {
-      await fetch(this.postUrl, {
-        method: 'POST',
-        headers: requestHeaders(this.config),
+      const { response } = await fetchUpstream(postUrl, {
+        ...this.postOptions(postUrl),
         body: JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }),
+        signal: timer.controller.signal,
       });
+      await discardBody(response);
     } catch {
       /* 通知失败不影响调用 */
+    } finally {
+      timer.done();
     }
   }
 
