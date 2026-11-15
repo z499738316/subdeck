@@ -15,6 +15,7 @@ import {
 } from './db.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { HttpError } from './errors.js';
+import { createLogger } from './infra/logger.js';
 import { readVersionRetention } from './settings.js';
 
 /*
@@ -30,6 +31,7 @@ import { readVersionRetention } from './settings.js';
  */
 
 export const VERSION_PAYLOAD_VERSION = 1;
+const versionLogger = createLogger({ base: { module: 'versions' } }); // 只记资源 id/动作/错误类型名，不记 message/内容
 export const VERSIONED_KINDS = new Set([
   'rules',
   'tvbox_json',
@@ -226,7 +228,8 @@ export function aiFlagsForPayload(payload) {
  */
 function pricingRemainder(pricing) {
   if (!pricing || typeof pricing !== 'object') return {};
-  const { mode, expression, ...rest } = pricing;
+  const rest = { ...pricing };
+  for (const key of ['mode', 'expression']) delete rest[key];
   return rest;
 }
 
@@ -543,8 +546,7 @@ function buildLineDisplay(text) {
   let headerDepth = 0;
 
   for (const line of lines) {
-    let display = line;
-    let sensitive = false;
+    let display, sensitive;
 
     if (headerDepth > 0) {
       sensitive = true;
@@ -1117,19 +1119,19 @@ export function recordResourceVersion(resource, {
 }
 
 /** 保存主流程使用：版本写入/清理失败只记录日志并返回 warning，不抛异常。 */
-export function recordVersionSafe(resource, options = {}) {
+export function recordVersionSafe(resource, { logger = versionLogger, ...options } = {}) {
   try {
     const result = recordResourceVersion(resource, options);
     if (result.created) {
       try {
         cleanupResourceVersions(resource.id);
       } catch (err) {
-        logVersionError('清理失败', resource.id, err);
+        logVersionError('清理失败', resource.id, err, logger);
       }
     }
     return result;
   } catch (err) {
-    logVersionError('写入失败', resource.id, err);
+    logVersionError('写入失败', resource.id, err, logger);
     return {
       created: false,
       skipped: 'failed',
@@ -1138,9 +1140,9 @@ export function recordVersionSafe(resource, options = {}) {
   }
 }
 
-function logVersionError(action, resourceId, err) {
-  const name = err && err.name ? err.name : 'Error';
-  console.warn(`[versions] 资源 #${Number(resourceId) || 0} 版本${action}（${name}）`);
+function logVersionError(action, resourceId, err, logger = versionLogger) {
+  const ctx = { resourceId: Number(resourceId) || 0, action, error: err?.name || 'Error' };
+  logger.warn(`[versions] 资源 #${ctx.resourceId} 版本${action}（${ctx.error}）`, ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1558,10 +1560,7 @@ export function restoreResourceVersion(resourceId, versionId, {
    */
   const targetPayload = normalizeRestorePayload(storedTargetPayload);
 
-  let newVersion = null;
-  let updatedAt = now;
-  let warnings = [];
-  let newRevision = null;
+  let newVersion, updatedAt, warnings, newRevision;
 
   try {
     db.exec('BEGIN IMMEDIATE');

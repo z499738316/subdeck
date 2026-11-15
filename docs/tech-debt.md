@@ -37,7 +37,7 @@ supersedes: []
 | `src/tvbox-checks.js` | 1903 | 1 | dev | 待拆分 |
 | `src/logs.js` | 1868 | 17 | dev | 待拆分 |
 | `src/resources.js` | 1775 | 25 | dev | 待拆分 |
-| `src/versions.js` | 1741 | 7 | dev | 待拆分 |
+| `src/versions.js` | 1740 | 7 | dev | 待拆分 |
 | `src/tvbox.js` | 1684 | 10 | dev | 待拆分 |
 | `src/aggregates.js` | 1735 | 24 | dev | 待拆分 |
 | `src/notifications.js` | 1726 | 7 | dev | 待拆分 |
@@ -92,7 +92,7 @@ supersedes: []
 | `src/tvbox.js` | 1684 | 10 | dev | 待迁移 |
 | `src/substore.js` | 915 | 9 | dev | 待迁移 |
 | `src/settings.js` | 420 | 9 | dev | 待迁移 |
-| `src/versions.js` | 1741 | 7 | dev | 待迁移 |
+| `src/versions.js` | 1740 | 7 | dev | 待迁移 |
 | `src/notifications.js` | 1726 | 7 | dev | 待迁移 |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
 | `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
@@ -139,4 +139,5 @@ supersedes: []
 | 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
 | tvbox 两文件 lint 存量（S3-1a） | `src/tvbox-checks.js` 13 条、`src/tvbox.js` 6 条 error 已清零，基线条目删除；`tvbox-checks.js` 通知派发失败的 `console.warn` 已改 `logger`（只带 runId/计数/去 URL 的错误信息）；同文件其余 `console.*` 仍按上一行随拆分处理 | 无（导入环见 S3-1b） | dev | 已完成 |
 | 体检域两文件 lint 存量（S3-2） | `src/book-source-checks.js` 10 条、`src/subscription-checks.js` 5 条 error 已清零（顺手清 `test/book-source-checks.test.js` 1 条），基线条目删除；书源体检通知派发失败、订阅阈值提醒派发失败两处 `console.warn` 已改注入式 `logger`（只带 runId/计数或订阅名 + 去 URL 的错误信息）；两文件其余 `console.*` 仍按「运行期 console」行随拆分处理 | 无 | dev | 已完成 |
+| versions.js lint 存量（S3-3a） | `src/versions.js` 8 条 error 已清零（`no-useless-assignment` 6 条、`no-unused-vars` 2 条，需求单按行计 7 条），基线条目删除；`logVersionError` 的 `console.warn` 已改 `logger`（`recordVersionSafe` 可注入，只带资源 id/动作/错误类型名），该文件已无运行期 `console.*` | 无 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |

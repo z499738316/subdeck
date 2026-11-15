@@ -36,6 +36,7 @@ const {
   validateVersionRetention,
 } = await import('../src/settings.js');
 const { syncDueResources } = await import('../src/resource-sync.js');
+const { createLogger } = await import('../src/infra/logger.js');
 
 test.after(() => {
   try {
@@ -97,6 +98,24 @@ function makeResource(kind = 'raw', overrides = {}) {
 function makeResourceForAi(overrides = {}) {
   const resource = makeResource('ai_model', overrides);
   return { resource, ai: overrides.ai || resource.ai };
+}
+
+function captureLogger() {
+  const lines = [];
+  return {
+    lines,
+    logger: createLogger({ sink: (line) => lines.push(line), base: { module: 'versions' } }),
+  };
+}
+
+function assertVersionWarn(line, resourceId, action) {
+  const record = JSON.parse(line);
+  const id = Number(resourceId);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.module, 'versions');
+  assert.equal(record.message, `[versions] 资源 #${id} 版本${action}（Error）`);
+  assert.deepEqual(record.context, { resourceId: id, action, error: 'Error' });
+  assert.equal(line.includes('stack'), false);
 }
 
 function versionRows(resourceId) {
@@ -1232,11 +1251,9 @@ test('AC-D6-01 版本写入失败不阻断保存并返回 warning，日志不含
        BEFORE INSERT ON resource_versions
      BEGIN
        SELECT RAISE(ABORT, 'TEST_SECRET_SQL_MESSAGE');
-     END;`
+     END;`,
   );
-  const logs = [];
-  const originalWarn = console.warn;
-  console.warn = (...args) => logs.push(args.join(' '));
+  const { lines, logger } = captureLogger();
   try {
     const updated = updateResource(resource.id, {
       ...resource,
@@ -1246,6 +1263,7 @@ test('AC-D6-01 版本写入失败不阻断保存并返回 warning，日志不含
       source: 'manual',
       actor: '管理员',
       previousResource: resource,
+      logger,
     });
     assert.equal(result.created, false);
     assert.equal(result.skipped, 'failed');
@@ -1253,13 +1271,60 @@ test('AC-D6-01 版本写入失败不阻断保存并返回 warning，日志不含
     assert.equal(findResourceById(resource.id).content, 'after\n');
     assert.equal(versionRows(resource.id).length, 1);
   } finally {
-    console.warn = originalWarn;
     db.exec('DROP TRIGGER IF EXISTS fail_resource_version_insert');
   }
-  const logText = logs.join('\n');
+  assert.equal(lines.length, 1);
+  const logText = lines.join('\n');
   assert.equal(logText.includes('TEST_SECRET_SQL_MESSAGE'), false);
   assert.equal(logText.includes('after'), false);
-  assert.ok(logText.includes('版本写入失败'));
+  assertVersionWarn(lines[0], resource.id, '写入失败');
+});
+
+test('S3-3a 版本清理失败走注入 logger：恰好 1 条 warn，只带 id/动作/错误类型名', () => {
+  const resource = makeResource('raw', { content: 'cleanup-before\n' });
+  recordVersionSafe(resource, { source: 'manual', actor: '管理员' });
+  // 把已有版本改到保留期之外，下次写入后的清理一定会删除它。
+  db.prepare(
+    "UPDATE resource_versions SET created_at = '2000-01-01T00:00:00.000Z' WHERE resource_id = ?",
+  ).run(Number(resource.id));
+  db.exec(
+    `CREATE TRIGGER fail_resource_version_cleanup
+       BEFORE DELETE ON resource_versions
+     BEGIN
+       SELECT RAISE(ABORT, 'FAKE_TOKEN_s3a_cleanup https://example.invalid/sub?token=FAKE_TOKEN_s3a');
+     END;`,
+  );
+  const { lines, logger } = captureLogger();
+  let result;
+  try {
+    const updated = updateResource(resource.id, { ...resource, content: 'cleanup-after\n' });
+    result = recordVersionSafe(updated, {
+      source: 'manual',
+      actor: '管理员',
+      previousResource: resource,
+      logger,
+    });
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS fail_resource_version_cleanup');
+  }
+  assert.equal(result.created, true);
+  assert.equal(result.skipped, '');
+  assert.equal(versionRows(resource.id).length, 2);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes('FAKE_TOKEN_s3a'), false);
+  assert.equal(lines[0].includes('example.invalid'), false);
+  assert.equal(lines[0].includes('cleanup-after'), false);
+  assertVersionWarn(lines[0], resource.id, '清理失败');
+});
+
+test('S3-3a 版本写入成功路径不打日志', () => {
+  const resource = makeResource('raw', { content: 'quiet-before\n' });
+  const { lines, logger } = captureLogger();
+  recordVersionSafe(resource, { source: 'manual', actor: '管理员', logger });
+  const updated = updateResource(resource.id, { ...resource, content: 'quiet-after\n' });
+  const result = recordVersionSafe(updated, { previousResource: resource, logger });
+  assert.equal(result.created, true);
+  assert.deepEqual(lines, []);
 });
 
 test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
