@@ -1,24 +1,10 @@
 {
   "version": 1,
-  "base": "44be60702d18",
-  "generated_at": "2026-11-15T06:25:54.662Z",
+  "base": "90e0da21175e",
+  "generated_at": "2026-11-15T06:58:22.255Z",
   "files": {
-    "src/aggregate-versions.js": {
-      "@typescript-eslint/no-unused-vars": 2
-    },
-    "src/audit-detail.js": {
-      "@typescript-eslint/no-unused-vars": 1,
-      "no-control-regex": 1,
-      "no-useless-assignment": 1
-    },
     "src/auth.js": {
       "no-control-regex": 1
-    },
-    "src/family.js": {
-      "no-useless-assignment": 2
-    },
-    "src/holiday-fetch.js": {
-      "@typescript-eslint/no-unused-vars": 3
     },
     "src/legado-rules.js": {
       "no-irregular-whitespace": 1
@@ -35,17 +21,6 @@
       "@typescript-eslint/no-unused-vars": 1,
       "no-useless-assignment": 1
     },
-    "src/notifications.js": {
-      "no-control-regex": 3
-    },
-    "src/opml.js": {
-      "no-useless-assignment": 2,
-      "no-control-regex": 1
-    },
-    "src/profile.js": {
-      "no-control-regex": 2,
-      "no-useless-assignment": 1
-    },
     "src/proxy-rules.js": {
       "no-irregular-whitespace": 2
     },
@@ -54,9 +29,6 @@
     },
     "src/resource-import.js": {
       "no-irregular-whitespace": 1
-    },
-    "src/resources.js": {
-      "no-control-regex": 3
     },
     "src/rule-formats.js": {
       "no-control-regex": 1
