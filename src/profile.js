@@ -133,7 +133,7 @@ function textLength(value) {
 }
 
 function hasForbiddenNameChar(value) {
-  return /[\u0000-\u001f\u007f,]/.test(String(value ?? ''));
+  return /[\u0000-\u001f\u007f,]/.test(String(value ?? '')); // eslint-disable-line no-control-regex -- 有意拒绝名称中的 C0 控制字符、DEL 和逗号
 }
 
 function normalizeBoolean(value, fallback) {
@@ -618,7 +618,7 @@ export function normalizeProfileConfig(rawConfig = {}, {
 
   /* 最终规则 */
   const rawFinal = raw.final !== undefined ? raw.final : before.final;
-  let final = '';
+  let final;
   if (rawFinal === undefined || rawFinal === null || String(rawFinal).trim() === '') {
     final = groupNames.has(PROFILE_DEFAULT_FINAL) ? PROFILE_DEFAULT_FINAL : 'DIRECT';
     if (!groupNames.has(PROFILE_DEFAULT_FINAL)) {
@@ -662,7 +662,7 @@ function quote(value) {
 }
 
 function commentText(value) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ');
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' '); // eslint-disable-line no-control-regex -- 有意把连续 C0 控制字符和 DEL 合并成一个空格
 }
 
 function sanitizeFilePart(value, fallback) {

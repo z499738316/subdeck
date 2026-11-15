@@ -385,7 +385,7 @@ function failure(code, { httpStatus = 0, host = '', durationMs = 0, bytes = 0, n
   return { ok: false, code, httpStatus, host, durationMs, bytes, notPublished };
 }
 
-async function fetchHolidayDocument(source, url, year, { now, deadline, cacheRow = null }) {
+async function fetchHolidayDocument(source, url, year, { deadline, cacheRow = null }) {
   const started = Date.now();
   let target;
   try {
@@ -595,16 +595,6 @@ function safeHostFromUrl(value) {
   }
 }
 
-function entryCount(records) {
-  let holidays = 0;
-  let workdays = 0;
-  for (const item of records) {
-    if (item.offDay) holidays += 1;
-    else workdays += 1;
-  }
-  return { holidays, workdays };
-}
-
 function writeFetchState(source, year, result, { now, refreshHours }) {
   const row = db
     .prepare('SELECT * FROM holiday_fetch_state WHERE source = ? AND year = ?')
@@ -724,7 +714,6 @@ async function fetchForYear(year, { now, deadline, refreshHours }) {
   let primaryResult = null;
   for (const url of sourceUrls(HOLIDAY_PRIMARY_SOURCE, year)) {
     const result = await fetchHolidayDocument(HOLIDAY_PRIMARY_SOURCE, url, year, {
-      now,
       deadline,
       cacheRow: conditional,
     });
@@ -743,7 +732,6 @@ async function fetchForYear(year, { now, deadline, refreshHours }) {
   let backupError = null;
   for (const url of sourceUrls(HOLIDAY_BACKUP_SOURCE, year)) {
     const result = await fetchHolidayDocument(HOLIDAY_BACKUP_SOURCE, url, year, {
-      now,
       deadline,
       cacheRow: conditional,
     });
@@ -1132,7 +1120,6 @@ async function autoRefreshTick(now = Date.now()) {
   const config = readHolidayRemoteConfig();
   if (!config.enabled || refreshState.running) return;
   const states = listHolidayFetchStates();
-  const stateByKey = new Map(states.map((row) => [`${row.source}|${row.year}`, row]));
   const latestAttemptByYear = new Map();
   for (const row of states) {
     const current = latestAttemptByYear.get(row.year);

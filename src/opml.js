@@ -33,7 +33,7 @@ function checkHttpUrl(value, { field, label, errors, errorDetails, index }) {
     errorDetails.push({ field, index, message: `${label}不能超过 ${OPML_MAX_URL} 个字符` });
     return;
   }
-  let parsed = null;
+  let parsed;
   try {
     parsed = new URL(value);
   } catch {
@@ -61,7 +61,7 @@ export function normalizeOpmlContent(raw, { fallbackTitle = '' } = {}) {
   const errorDetails = [];
   const warnings = [];
 
-  let parsed = null;
+  let parsed;
   try {
     parsed = JSON.parse(String(raw ?? ''));
   } catch {
@@ -229,7 +229,7 @@ export function opmlStats(raw) {
 /** 按 XML 1.0 规则去掉非法控制字符；Tab / LF / CR 保留。 */
 export function stripXmlControlCharacters(value) {
   return String(value ?? '').replace(
-    /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g,
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, // eslint-disable-line no-control-regex -- 有意删除 XML 1.0 非法控制字符与 U+FFFE/U+FFFF
     ''
   );
 }

@@ -162,12 +162,12 @@ export function recordAggregateVersionSafe(aggregate, options = {}) {
     if (result.created) {
       try {
         cleanupAggregateVersions(aggregate.id);
-      } catch (err) {
+      } catch {
         console.warn(`[aggregate-versions] 聚合 #${aggregate.id} 版本清理失败`);
       }
     }
     return result;
-  } catch (err) {
+  } catch {
     console.warn(`[aggregate-versions] 聚合 #${aggregate?.id || 0} 版本写入失败`);
     return {
       created: false,

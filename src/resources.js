@@ -517,7 +517,7 @@ function normalizeAiEndpointPath(value) {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path)) {
     return { error: '端点路径不能包含协议' };
   }
-  if (/[\u0000- \u007f]/.test(path)) {
+  if (/[\u0000- \u007f]/.test(path)) { // eslint-disable-line no-control-regex -- 有意拒绝 C0 控制字符、空格和 DEL
     return { error: '端点路径不能包含空白或控制字符' };
   }
   if (path.includes('?') || path.includes('#')) {
@@ -830,7 +830,7 @@ function normalizeAiTypeConfig(
         addError(`${rule.label}不能超过 ${rule.maxLength} 个字符`, itemField);
         continue;
       }
-      if (/[\u0000-\u001f\u007f]/.test(text)) {
+      if (/[\u0000-\u001f\u007f]/.test(text)) { // eslint-disable-line no-control-regex -- 有意拒绝 C0 控制字符和 DEL
         addError(`${rule.label}不能包含控制字符`, itemField);
         continue;
       }
@@ -1133,7 +1133,7 @@ export function normalizeAiModelConfig(
     errors.push('模型名称不能为空');
   } else if (model.length > 200) {
     errors.push('模型名称不能超过 200 个字符');
-  } else if (/[\u0000-\u001f\u007f]/.test(model)) {
+  } else if (/[\u0000-\u001f\u007f]/.test(model)) { // eslint-disable-line no-control-regex -- 有意拒绝模型名中的 C0 控制字符和 DEL
     errors.push('模型名称不能包含换行或控制字符');
   }
 

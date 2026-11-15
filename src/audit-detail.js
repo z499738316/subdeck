@@ -165,10 +165,6 @@ const FIELD_LABELS = {
 
 /* ----------------------------- 基础清洗 ----------------------------- */
 
-function codePointLength(text) {
-  return Array.from(text).length;
-}
-
 function sliceCodePoints(text, max) {
   if (max <= 0) return '';
   const chars = Array.from(text);
@@ -178,7 +174,7 @@ function sliceCodePoints(text, max) {
 function normalizeText(value) {
   return String(value == null ? '' : value)
     .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 有意把 C0 控制字符和 DEL 清洗成空格
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{2,}/g, '\n')
     .trim();
@@ -2573,9 +2569,8 @@ export function settingsUpdateAudit(beforeSettings, afterSettings, {
     });
   }
 
-  let aiKeyChange = '';
   if (typeof input.aiApiKey === 'string') {
-    aiKeyChange = secretStatus(beforeApiKey, afterApiKey);
+    const aiKeyChange = secretStatus(beforeApiKey, afterApiKey);
     pushSecret(changes, { field: 'aiApiKey', label: 'AI 密钥', change: aiKeyChange });
   }
 

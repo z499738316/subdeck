@@ -357,7 +357,7 @@ function readSecretValue(input, key, existingValue, {
     if (value.length < min || value.length > max) {
       return { error: `${label}长度需为 ${min}–${max} 个字符` };
     }
-    if (/\s/.test(value) || /[\u0000-\u001f\u007f]/.test(value)) {
+    if (/\s/.test(value) || /[\u0000-\u001f\u007f]/.test(value)) { // eslint-disable-line no-control-regex -- 有意拒绝 C0 控制字符和 DEL
       return { error: `${label}不能包含空白或控制字符` };
     }
     return { value };
@@ -427,7 +427,7 @@ function readNtfyTags(input, existingValue) {
     if (tag.length < 1 || tag.length > 32) {
       return { error: 'ntfy 单个 tag 长度需为 1–32 个字符' };
     }
-    if (/[\u0000-\u001f\u007f]/.test(tag)) {
+    if (/[\u0000-\u001f\u007f]/.test(tag)) { // eslint-disable-line no-control-regex -- 有意拒绝 tag 中的 C0 控制字符和 DEL
       return { error: 'ntfy tags 不能包含控制字符' };
     }
     tags.push(tag);
@@ -501,7 +501,7 @@ function readPushplusToken(input, existingValue, { clear = false } = {}) {
     if (token.length < 8 || token.length > 256) {
       return { error: 'PushPlus Token 长度需为 8–256 个字符' };
     }
-    if (/\s/.test(token) || /[\u0000-\u001f\u007f]/.test(token)) {
+    if (/\s/.test(token) || /[\u0000-\u001f\u007f]/.test(token)) { // eslint-disable-line no-control-regex -- 有意拒绝 C0 控制字符和 DEL
       return { error: 'PushPlus Token 不能包含空白或控制字符' };
     }
     return { value: token };

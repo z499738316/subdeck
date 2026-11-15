@@ -786,7 +786,7 @@ export function validateFamilyStatusPageToken(slug, providedToken) {
   const config = getFamilyStatusPageConfig();
   if (!config.enabled || !config.slug || !config.hasToken) return false;
   if (!safeEqual(config.slug, String(slug || ''))) return false;
-  let expected = '';
+  let expected;
   try {
     expected = decryptSecret(getSetting(STATUS_PAGE_TOKEN_KEY, '') || '');
   } catch {
@@ -800,7 +800,7 @@ export function getFamilyStatusPageLink() {
   const config = getFamilyStatusPageConfig();
   if (!config.enabled) throw new HttpError(400, '公开状态页未启用');
   if (!config.slug) throw new HttpError(400, '公开状态页缺少路径');
-  let token = '';
+  let token;
   try {
     token = decryptSecret(getSetting(STATUS_PAGE_TOKEN_KEY, '') || '');
   } catch {
