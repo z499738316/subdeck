@@ -1,40 +1,14 @@
 {
   "version": 1,
-  "base": "90e0da21175e",
-  "generated_at": "2026-11-15T06:58:22.255Z",
+  "base": "c833b91e80f9",
+  "generated_at": "2026-11-15T07:25:01.796Z",
   "files": {
     "src/auth.js": {
       "no-control-regex": 1
     },
-    "src/legado-rules.js": {
-      "no-irregular-whitespace": 1
-    },
-    "src/legado.js": {
-      "no-irregular-whitespace": 1,
-      "no-control-regex": 1
-    },
-    "src/logs.js": {
-      "no-control-regex": 1,
-      "no-useless-assignment": 1
-    },
     "src/mcp-upstream.js": {
       "@typescript-eslint/no-unused-vars": 1,
       "no-useless-assignment": 1
-    },
-    "src/proxy-rules.js": {
-      "no-irregular-whitespace": 2
-    },
-    "src/public-url.js": {
-      "no-control-regex": 1
-    },
-    "src/resource-import.js": {
-      "no-irregular-whitespace": 1
-    },
-    "src/rule-formats.js": {
-      "no-control-regex": 1
-    },
-    "src/substore.js": {
-      "no-dupe-else-if": 1
     },
     "test/aggregates.test.js": {
       "no-regex-spaces": 1
