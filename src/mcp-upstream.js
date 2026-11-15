@@ -516,7 +516,7 @@ export class SseSession {
               }
             }
           }
-        } catch (err) {
+        } catch {
           // 读流异常（含 close()/endpoint 非法触发的 abort）：交由 finish 统一收敛。
           if (this.closed) {
             /* close() 已拒绝 pending */
@@ -1352,7 +1352,7 @@ export async function checkUpstream(row, { budgetMs = MCP_INIT_TIMEOUT_MS } = {}
   const summarize = (fields) => ({ durationMs: Date.now() - started, ...fields });
   try {
     return await withStdioSerialization(row, async () => {
-      let session = null;
+      let session;
       try {
         session = await openSession(row, {
           timeoutMs: Math.min(budgetMs, MCP_INIT_TIMEOUT_MS),

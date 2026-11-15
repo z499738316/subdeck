@@ -130,7 +130,7 @@ export function normalizeAdminUsername(value) {
 
 export function isValidAdminUsername(value) {
   const username = normalizeAdminUsername(value);
-  return username.length >= 3 && username.length <= 32 && !/[\s\x00-\x1f]/.test(username);
+  return username.length >= 3 && username.length <= 32 && !/[\s\x00-\x1f]/.test(username); // eslint-disable-line no-control-regex -- 有意匹配空白和 C0 控制字符，用于拒绝管理员用户名中的这类字符
 }
 
 /**
