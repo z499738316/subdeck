@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "base": "48adb54748f4",
-  "generated_at": "2026-11-14T18:21:31.621Z",
+  "base": "96df4f9266ce",
+  "generated_at": "2026-11-15T03:20:37.628Z",
   "files": {
     "src/aggregate-versions.js": {
       "@typescript-eslint/no-unused-vars": 2
@@ -67,10 +67,6 @@
     },
     "src/substore.js": {
       "no-dupe-else-if": 1
-    },
-    "src/versions.js": {
-      "@typescript-eslint/no-unused-vars": 2,
-      "no-useless-assignment": 6
     },
     "test/aggregates.test.js": {
       "no-regex-spaces": 1
