@@ -65,7 +65,7 @@ function nowIso() {
 }
 
 function isControlFree(value) {
-  return !/[\u0000-\u001f\u007f]/.test(String(value ?? ''));
+  return ![...String(value ?? '')].some((ch) => ch < '\u0020' || ch === '\u007f');
 }
 
 /* ------------------------------- Slug ------------------------------- */
@@ -100,7 +100,7 @@ export function decodeMcpConfig(cipher) {
     timeout: MCP_TIMEOUT_DEFAULT,
   };
   if (!cipher) return empty;
-  let parsed = null;
+  let parsed;
   try {
     const raw = decryptSecret(cipher);
     parsed = raw ? JSON.parse(raw) : null;
@@ -235,7 +235,7 @@ export function getMcpResourceBySlug(slug) {
 function normalizePairs(raw, { label, max, keyRe, existing = [], caseInsensitive = false }) {
   const errors = [];
   const errorDetails = [];
-  let source = [];
+  let source;
   if (raw === undefined) {
     source = existing.map((item) => ({ key: item.key, value: item.value }));
   } else if (Array.isArray(raw)) {
@@ -473,7 +473,7 @@ export function normalizeMcpServerInput(input, existing = null, options = {}) {
   let command = oldConfig.command;
   let args = oldConfig.args;
   let url = oldConfig.url;
-  let host = existing?.row?.host || '';
+  let host;
   let cwd = oldConfig.cwd;
   const allowPrivate =
     cfg.allowPrivate === undefined ? Boolean(oldConfig.allowPrivate) : Boolean(cfg.allowPrivate);
@@ -716,7 +716,7 @@ export function updateMcpServer(id, input) {
 
 export function deleteMcpServer(id) {
   const existing = existingResource(id);
-  let tokenIds = [];
+  let tokenIds;
   db.exec('BEGIN IMMEDIATE');
   try {
     tokenIds = revokeEndpointTokens('resource', Number(id));
@@ -958,7 +958,7 @@ export function deleteMcpAggregation(id, { confirm } = {}) {
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const members = listAggregationServerRows(id);
-  let tokenIds = [];
+  let tokenIds;
   db.exec('BEGIN IMMEDIATE');
   try {
     tokenIds = revokeEndpointTokens('aggregation', Number(id));
@@ -1125,7 +1125,7 @@ export function getToolCache(serverKind, serverId) {
     .prepare('SELECT * FROM mcp_tool_cache WHERE server_kind = ? AND server_id = ?')
     .get(serverKind, Number(serverId));
   if (!row) return null;
-  let tools = [];
+  let tools;
   try {
     const parsed = JSON.parse(row.tools_json || '[]');
     tools = Array.isArray(parsed) ? parsed : [];
