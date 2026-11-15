@@ -259,8 +259,6 @@ function normalizeCollectionInput(input, { create = false } = {}) {
     const names = readStringArray(input.subscriptions);
     if (!names) throw new HttpError(400, '订阅列表必须是数组');
     data.subscriptions = names;
-  } else if (create) {
-    data.subscriptions = [];
   }
   if (create || input.process !== undefined) data.process = readProcess(input.process) || [];
   if (create || input.firstSubFlow !== undefined) {

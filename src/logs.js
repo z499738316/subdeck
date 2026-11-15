@@ -255,7 +255,7 @@ function sanitizeAccessPath(url) {
   }
   pathname = pathname.replace(/\/+$/, '') || '/';
   // 解码可能引入控制字符（%0A/%0D/%00），先剥离再脱敏，避免日志伪造。
-  pathname = pathname.replace(/[\u0000-\u001f\u007f]/g, '');
+  pathname = pathname.replace(/[\u0000-\u001f\u007f]/g, ''); // eslint-disable-line no-control-regex -- 有意剥离 C0 控制字符和 DEL，防日志伪造
   return pathname.replace(
     /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content(?:\/|$)|$)/g,
     '/v1/videos/[signed]'
@@ -738,7 +738,7 @@ function channelCostFields({ pricing, group, since, calendar, deadline, maxRows 
       ? pricing.unit
       : aiDefaultBillingUnit(pricing.modelType);
     const unknown = Math.max(0, Number(group.costUnknownRequests) || 0);
-    let quantity = 0;
+    let quantity;
     if (unit === 'requests') quantity = total;
     else if (unit === 'tokens') quantity = Math.max(0, Number(group.unitTokens) || 0);
     else quantity = Math.max(0, Number(group.units?.[unit]) || 0);

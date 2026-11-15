@@ -64,7 +64,7 @@ export function normalizeRuleFormat(value) {
 }
 
 export function normalizeStrategy(value) {
-  const raw = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const raw = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim(); // eslint-disable-line no-control-regex -- 有意剥离策略名中的 C0 控制字符和 DEL
   if (!raw) return DEFAULT_ADGUARD_STRATEGY;
   return raw.slice(0, MAX_STRATEGY_LENGTH);
 }

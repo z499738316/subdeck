@@ -160,7 +160,7 @@ function extractYamlRuleList(lines, headerIndex) {
  */
 export function normalizeRuleProviderYaml(content) {
   const source = String(content ?? '')
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
   const lines = source.split('\n');
   const headerIndexes = [];
@@ -438,7 +438,7 @@ export function analyzeProxyRules(
   const errors = [];
   const warnings = [];
   const source = String(content ?? '')
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
   const lines = source ? source.split('\n') : [];
   const stats = {

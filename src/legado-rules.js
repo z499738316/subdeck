@@ -192,7 +192,7 @@ export function parseLegadoRuleDocument(text, ruleType) {
     throw new HttpError(400, '未知的 Legado 规则类型');
   }
   const label = legadoRuleLabel(ruleType);
-  const source = String(text ?? '').replace(/^﻿/, '').trim();
+  const source = String(text ?? '').replace(/^\uFEFF/, '').trim();
   if (!source) throw new HttpError(400, `${label}内容为空`);
 
   let parsed;

@@ -13,7 +13,7 @@ export const PUBLIC_URL_WARNING = {
   message: '无法生成绝对地址，请使用相对路径或配置对外地址',
 };
 
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 有意拒绝对外地址/主机/前缀中的 C0 控制字符和 DEL
 const HOST_PORT_RE = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
 
 function firstHeader(value) {

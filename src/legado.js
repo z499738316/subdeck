@@ -94,7 +94,7 @@ function extractBookSourceList(parsed, label) {
  * - 同一文档内按 bookSourceUrl 去重，保留第一次出现的书源。
  */
 export function parseBookSourceDocument(text, label = '书源配置') {
-  const source = String(text ?? '').replace(/^﻿/, '').trim();
+  const source = String(text ?? '').replace(/^\uFEFF/, '').trim();
   if (!source) throw new HttpError(400, `${label}为空`);
 
   let parsed;
@@ -142,7 +142,7 @@ export function parseBookSourceDocument(text, label = '书源配置') {
       errors.push(`第 ${index + 1} 个书源的 bookSourceUrl 超过 2048 个字符`);
       continue;
     }
-    if (/[\u0000-\u001f\u007f]/.test(url)) {
+    if (/[\u0000-\u001f\u007f]/.test(url)) { // eslint-disable-line no-control-regex -- 有意拒绝书源 URL 中的 C0 控制字符和 DEL
       errors.push(`第 ${index + 1} 个书源的 bookSourceUrl 包含控制字符`);
       continue;
     }

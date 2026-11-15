@@ -75,7 +75,7 @@ function looksLikeHtml(text) {
  */
 export function convertRuleImportContent(text) {
   const source = String(text ?? '')
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
   if (!source.trim()) throw new HttpError(502, '链接内容为空');
   if (looksLikeHtml(source)) {
