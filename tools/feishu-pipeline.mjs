@@ -696,9 +696,9 @@ function diffScopeSince(base) {
   const numstat = git(['diff', '--numstat', base, '--']).split('\n').filter(Boolean);
   const untracked = git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
   const all = [...new Set([...names, ...untracked])].filter(
-    // 测试、e2e、文档不计入规模：补测试不应把任务推成高风险。
+    // 测试、e2e、文档、门禁基线（.quality/）不计入规模：补测试、收紧基线不应把任务推成高风险。
     (f) =>
-      !/^(\.claude\/|docs\/|README|CHANGELOG|test\/|e2e\/)|\.md$|\.(test|spec)\.[cm]?[jt]sx?$/.test(
+      !/^(\.claude\/|docs\/|README|CHANGELOG|test\/|e2e\/|\.quality\/)|\.md$|\.(test|spec)\.[cm]?[jt]sx?$/.test(
         f,
       ),
   );
