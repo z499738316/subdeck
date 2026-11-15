@@ -1,15 +1,8 @@
 {
   "version": 1,
-  "base": "c833b91e80f9",
-  "generated_at": "2026-11-15T07:25:01.796Z",
+  "base": "bd8e4ca5ed43",
+  "generated_at": "2026-11-15T07:49:27.741Z",
   "files": {
-    "src/auth.js": {
-      "no-control-regex": 1
-    },
-    "src/mcp-upstream.js": {
-      "@typescript-eslint/no-unused-vars": 1,
-      "no-useless-assignment": 1
-    },
     "test/aggregates.test.js": {
       "no-regex-spaces": 1
     },
