@@ -144,7 +144,8 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
         render={({ field }) => (
           <label
             className={cn(
-              'flex items-center justify-between gap-3 text-body text-text',
+              // <900 开关命中区 40 高（上下各出血约 10px）：两行开关间距补到 20px，命中区不重叠（S2-d）。
+              'flex items-center justify-between gap-3 text-body text-text max-lg:mt-3',
               privateSupported ? 'cursor-pointer' : 'cursor-not-allowed text-dim',
             )}
           >

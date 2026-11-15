@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 布局自检 ui:check 入口：npm run ui:check（= node --no-warnings scripts/ui-check.mjs）。
-// 6 页 × 390/900/1440 × light/dark = 36 组合，检测 overflow / touch / vertical 三类违规。
+// 6 页 × 390/900/1440 × light/dark = 36 组合（每组合含默认态 + 登记的交互状态，如日志页数据表展开），
+// 检测 overflow / touch / overlap / vertical 四类违规（touch、overlap 仅 390 宽）。
 // exit code：0 无违规；1 有违规；2 工具自身失败（服务没起来、登录失败、页面未渲染、报告不全）。
 // 工具失败时只打印“运行失败”与原因，绝不打印“违规数 0”。
 // 临时目录（DATA_DIR / 视觉目录 / 报告目录）都在系统临时目录下以 subdeck-uicheck- 开头，结束即删除。
@@ -15,6 +16,8 @@ const PAGES = ['#/rules', '#/aggregates', '#/mcp', '#/ai', '#/logs', '#/settings
 const WIDTHS = [390, 900, 1440];
 const THEMES = ['light', 'dark'];
 const EXPECTED_COMBOS = PAGES.length * WIDTHS.length * THEMES.length;
+// 每个组合必须复测的交互状态（与 e2e/ui-check/layout.uicheck.ts 的 states 保持一致）。
+const EXPECTED_STATES = { '#/logs': ['数据表展开'], '#/settings': ['渠道编辑弹窗'] };
 
 function makeTempDir(kind) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-uicheck-${kind}-`));
@@ -62,6 +65,13 @@ function loadCombos(reportDir) {
       }
     }
   }
+  for (const combo of combos) {
+    for (const state of EXPECTED_STATES[combo.page] || []) {
+      if (!combo.states?.includes(state)) {
+        missing.push(`${combo.page}（${state}）${combo.width}×${combo.theme}`);
+      }
+    }
+  }
   if (combos.length !== EXPECTED_COMBOS || missing.length > 0) {
     const detail = missing.length ? `；缺少：${missing.slice(0, 6).join('、')}` : '';
     throw new Error(`组合报告 ${combos.length}/${EXPECTED_COMBOS}${detail}`);
@@ -77,8 +87,13 @@ function loadCombos(reportDir) {
 function groupHits(hits) {
   const groups = new Map();
   for (const hit of hits) {
-    const key = `${hit.type}|${hit.selector.replace(/\d+/g, '#')}`;
-    const group = groups.get(key) || { type: hit.type, selector: hit.selector, sizes: [] };
+    const key = `${hit.state || ''}|${hit.type}|${hit.selector.replace(/\d+/g, '#')}`;
+    const group = groups.get(key) || {
+      type: hit.type,
+      state: hit.state,
+      selector: hit.selector,
+      sizes: [],
+    };
     group.sizes.push(hit.size);
     groups.set(key, group);
   }
@@ -90,10 +105,26 @@ function formatGroup(combo, group) {
   const sizes = [...new Set(group.sizes)];
   const shown = sizes.slice(0, 3).join(', ') + (sizes.length > 3 ? ', …' : '');
   const where = `${combo.width}×${combo.theme}`;
-  return `${combo.page} | ${where} | ${group.type} | ${group.selector}${count} | ${shown}`;
+  const page = group.state ? `${combo.page}（${group.state}）` : combo.page;
+  return `${page} | ${where} | ${group.type} | ${group.selector}${count} | ${shown}`;
+}
+
+/** 打印实际执行的交互状态与检测项（按页面汇总），用来确认新增状态/检查确实跑过。 */
+function printCoverage(combos) {
+  const states = new Map();
+  const checks = new Set();
+  for (const combo of combos) {
+    for (const state of combo.states || []) {
+      if (state !== '默认') states.set(`${combo.page}（${state}）`, true);
+    }
+    for (const check of combo.checks || []) checks.add(check);
+  }
+  console.log(`检测项：${[...checks].join(' / ')}（touch、overlap 仅 390 宽）`);
+  console.log(`交互状态：${[...states.keys()].join('、') || '无'}（每个组合在默认态之外复测）`);
 }
 
 function report(combos, seconds) {
+  printCoverage(combos);
   const exemptions = combos[0]?.exemptions || [];
   let violations = 0;
   let exempted = 0;

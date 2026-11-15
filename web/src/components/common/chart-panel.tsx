@@ -41,10 +41,15 @@ export function ChartPanel({
   testId,
 }: ChartPanelProps) {
   const chartData = data as Record<string, unknown>[];
+  // min-w-0：面板常作 grid/flex 子项，展开的数据表（min-w-[480px]）只能在自身 sd-scroll-x 里横滚，
+  // 不能把面板和页面撑出横向溢出（S2-d，390 宽日志页）。
   return (
     <section
       aria-label={title}
-      className={cn('rounded-lg border border-border-soft bg-surface p-3 shadow-panel', className)}
+      className={cn(
+        'min-w-0 rounded-lg border border-border-soft bg-surface p-3 shadow-panel',
+        className,
+      )}
       data-testid={testId}
     >
       <ChartHeader title={title} summary={summary} range={range} />

@@ -64,10 +64,14 @@ const ICON_SM_HIT =
 const ICON_SM_VISUAL =
   'inline-flex items-center justify-center max-lg:h-full max-lg:w-[36px] max-lg:rounded-sm max-lg:transition-colors max-lg:duration-[var(--duration-fast)] max-lg:group-hover/hit:bg-surface-hover max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus';
 
+/*
+ * <900「直连」开关命中区 40 高、比 20 高的行下沿多出 10px：行间距补到 10px，
+ * 命中区与下方按钮行贴边不重叠（S2-d）。≥900 不变。
+ */
 function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   return (
     <div
-      className="mt-2 flex flex-col gap-2 border-t border-border-soft pt-2"
+      className="mt-2 flex flex-col gap-2 border-t border-border-soft pt-2 max-lg:gap-2.5"
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
