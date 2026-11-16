@@ -10,6 +10,11 @@ import { HttpError } from '../../../errors.js';
 import { recordAiGatewayFailure } from '../alerts.js';
 import { AiUpstreamError } from '../errors.js';
 import { recordAiUsage } from '../usage/index.js';
+import { createLogger } from '../../../infra/logger.js';
+
+// 通知接入失败只记聚合 id/requestId 与去 URL、截断的错误摘要；logger 可注入（测试用）。
+const scoped = (logger) => logger.child({ module: 'ai-gateway' });
+const gatewayLogger = scoped(createLogger());
 
 /**
  * 网关失败请求的日志标注：detail.error 三件套（1.13.0）。
@@ -111,7 +116,13 @@ export function gatewayFailureFields(err) {
  * 流式中途 error 在 onUsage（响应已结束）里调用；一次客户端请求最多计 1 次，
  * 故障转移/重试不重复计数。所有异常在 recordAiGatewayFailure 内吸收。
  */
-export function createAiGatewayFailureReporter({ aggregate, body, requestId, res }) {
+export function createAiGatewayFailureReporter({
+  aggregate,
+  body,
+  requestId,
+  res,
+  logger = gatewayLogger,
+}) {
   let reported = false;
   const model = typeof body?.model === 'string' ? body.model.trim() : '';
   return (failure) => {
@@ -128,7 +139,13 @@ export function createAiGatewayFailureReporter({ aggregate, body, requestId, res
         ...failure,
       });
     } catch (err) {
-      console.warn(`[ai-gateway] AI 报错通知接入失败：${err.message}`);
+      scoped(logger).warn('AI 报错通知接入失败', {
+        aggregateId: aggregate?.id,
+        requestId,
+        error: String(err?.message ?? err)
+          .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+          .slice(0, 200),
+      });
     }
   };
 }

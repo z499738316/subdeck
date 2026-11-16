@@ -1550,7 +1550,7 @@ test('lint 清理后的控制字符正则与参照写法逐码点等价', () => 
 test('书源体检通知派发失败走 logger：只带 runId/计数/错误信息，不含 URL 与 token', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'book-source-check' } });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const state = { runId: 'bsc-s3-2-run', checked: 8, passed: 4, suspect: 2, suspectCollections: ['合集 A'] };
   const dispatch = () => {
     throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
@@ -1580,9 +1580,7 @@ test('书源体检通知派发失败走 logger：只带 runId/计数/错误信�
 test('S3-6a 自动体检跳过/批次执行失败走注入 logger：级别对应、带 runId，错误信息去 URL', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
-    module: 'book-source-check',
-  });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const records = () => lines.map((line) => JSON.parse(line));
   const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
   addCollection([bookSource('https://11.11.11.36/s36a', { bookSourceName: 'S36A 书源' })]);

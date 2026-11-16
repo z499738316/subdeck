@@ -994,7 +994,7 @@ test('访问日志保留期跟随设置：默认 90、合法值生效、非法�
 
 function captureLogs() {
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'logs' });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   return { lines, logger, records: () => lines.map((line) => JSON.parse(line)) };
 }
 

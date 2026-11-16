@@ -49,8 +49,9 @@ export function isInitialized() {
  * 启动时检查管理员凭据：
  * - 设置了 ADMIN_PASSWORD 环境变量：每次启动同步（可用于找回密码）
  * - 从未初始化：不生成随机密码，等待用户在首次部署页面自行设置账号和密码
+ * - log：启动提示输出，由 infra/lifecycle.js 显式传入 console（启动横幅）；默认 no-op
  */
-export async function ensureAdminPassword(log = console.log) {
+export async function ensureAdminPassword(log = () => {}) {
   let hash = getSetting('password_hash');
   const envPassword = process.env.ADMIN_PASSWORD;
 

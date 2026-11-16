@@ -573,7 +573,7 @@ test('lint 清理改写的正则与旧字面写法逐字符等价', () => {
 test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 URL 与 token', () => {
   const lines = [];
   const { createLogger } = loggerModule;
-  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'tvbox-check' } });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const state = { runId: 'tvbox-s3-1a-run', checked: 8, passed: 4, suspect: 2, suspectNames: ['资源 A'] };
   const dispatch = () => {
     throw new Error('POST https://hook.example.test/send/FAKE_PATH_TOKEN_123?access_token=FAKE_QUERY_TOKEN_456 失败');
@@ -600,7 +600,7 @@ test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 U
 test('S3-6a 批次探测异常/执行失败走注入 logger：级别对应、带 runId，错误信息去 URL', async () => {
   const { createLogger } = loggerModule;
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'tvbox-check' });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
   targetsResource();
   serveTargets();

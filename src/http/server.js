@@ -1,5 +1,6 @@
 import { HttpError } from '../errors.js';
 import { VERSION } from '../infra/config.js';
+import { createLogger } from '../infra/logger.js';
 import { sendError, sendText } from './response.js';
 import { isDeckPath, serveStatic } from './static.js';
 
@@ -31,7 +32,15 @@ async function handleDeckRequest(req, res, deckPath, query, handleApi) {
   sendText(res, 404, 'Not Found');
 }
 
-function handleRequestError(res, err) {
+// 500 只记错误类型名 + 去 URL、截断的 message，不记整个 err（stack/请求信息）；ctx.logger 可注入（测试用）。
+const scoped = (logger) => logger.child({ module: 'server' });
+const serverLogger = scoped(createLogger());
+const errText = (err) =>
+  String(err?.message ?? err)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+    .slice(0, 200);
+
+function handleRequestError(res, err, logger = serverLogger) {
   if (res.headersSent) {
     try {
       res.end();
@@ -44,7 +53,10 @@ function handleRequestError(res, err) {
     sendError(res, err.status, err.message, err.extra);
     return;
   }
-  console.error('[server] 未处理的错误:', err);
+  scoped(logger).error('未处理的错误', {
+    name: typeof err?.name === 'string' ? err.name : 'Error',
+    error: errText(err),
+  });
   sendError(res, 500, '服务器内部错误');
 }
 
@@ -108,7 +120,7 @@ export function createRequestHandler(ctx) {
     try {
       await routeRequest(ctx, req, res, url);
     } catch (err) {
-      handleRequestError(res, err);
+      handleRequestError(res, err, ctx.logger);
     }
   };
 }

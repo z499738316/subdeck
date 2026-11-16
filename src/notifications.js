@@ -1069,7 +1069,7 @@ export function dispatchEvent({
     if (queued > 0) markEventDispatched(type, key, objectName);
     return { matched: channels.length, queued, deduped: false };
   } catch (err) {
-    logger.warn('事件入队失败', { eventType: type, error: errText(err) });
+    scoped(logger).warn('事件入队失败', { eventType: type, error: errText(err) });
     return { matched: 0, queued: 0, deduped: false };
   }
 }
@@ -1077,7 +1077,7 @@ export function dispatchEvent({
 /* ------------------------------------------------------------------ */
 /* 有界队列与发送                                                      */
 /* ------------------------------------------------------------------ */
-const notifyLogger = createLogger({ base: { module: 'notify' } }); // 只记事件类型/渠道 id/去 URL 的错误信息，不记 webhook 地址与正文
+const scoped = (logger) => logger.child({ module: 'notify' }); const notifyLogger = scoped(createLogger()); // 只记事件类型/渠道 id/去 URL 的错误信息，不记 webhook 地址与正文
 const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
 
 function enqueueDelivery(job) {
@@ -1117,7 +1117,7 @@ async function drainQueue() {
       await deliverEventJob(job);
     } catch (err) {
       // deliverEventJob 内部已经记录；这里只兜底，绝不影响主流程。
-      (job.logger || notifyLogger).warn('发送任务异常', { eventType: job.payload.eventType, channelId: job.channelId, error: errText(err) });
+      scoped(job.logger || notifyLogger).warn('发送任务异常', { eventType: job.payload.eventType, channelId: job.channelId, error: errText(err) });
     } finally {
       pendingKeys.delete(pendingKey);
     }

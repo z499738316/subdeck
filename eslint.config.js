@@ -41,6 +41,16 @@ export default [
     },
   },
   {
+    // 运行期日志统一走 src/infra/logger.js（coding-standards 第 10 章）；scripts/tools/test 不受影响。
+    files: ['src/**/*.js'],
+    rules: { 'no-console': 'error' },
+  },
+  {
+    // 允许清单只放启动/退出横幅所在的 infra 三文件，禁止通配扩大；其余例外只能同行 disable + 理由。
+    files: ['src/infra/lifecycle.js', 'src/infra/shutdown.js', 'src/infra/proxy-socket.js'],
+    rules: { 'no-console': 'off' },
+  },
+  {
     files: ['web/public/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',

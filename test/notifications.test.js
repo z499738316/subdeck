@@ -923,7 +923,7 @@ test('只派发给启用且订阅该事件的渠道，删除渠道保留发送�
 test('S3-6a 事件入队失败走注入 logger：warn 级、带事件类型，不抛出且不入队', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'notify' });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   captureFetch(async () => jsonResponse());
   db.exec('ALTER TABLE notification_event_state RENAME TO s36a_event_state');
   let result;

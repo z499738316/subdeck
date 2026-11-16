@@ -1590,7 +1590,7 @@ async function executeRun(state) {
         state.unknown += 1;
         setRunCounts(state);
         if (state.exceptionCount === 0) {
-          state.logger.warn('书源体检单条探测异常', { runId: state.runId, error: errText(err) });
+          scoped(state.logger).warn('书源体检单条探测异常', { runId: state.runId, error: errText(err) });
         }
         state.exceptionCount += 1;
       } finally {
@@ -1636,14 +1636,14 @@ export function buildBookSourceNotification({ checked, passed, suspect, collecti
   };
 }
 
-const checkLogger = createLogger({ base: { module: 'book-source-check' } }); // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
+const scoped = (logger) => logger.child({ module: 'book-source-check' }); const checkLogger = scoped(createLogger()); // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
 const errText = (err) => clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
 function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = state.logger || checkLogger } = {}) {
   try {
     if (!shouldNotifyBookSourceRun(state)) return;
     dispatch(buildBookSourceNotification({ ...state, collectionNames: state.suspectCollections }));
   } catch (err) {
-    logger.warn('书源体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error: errText(err) });
+    scoped(logger).warn('书源体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error: errText(err) });
   }
 }
 
@@ -1790,7 +1790,7 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
   activeRuns.set(state.runId, state);
   activeRunId = state.runId;
   executeRun(state).catch((err) => {
-    logger.error('书源体检批次执行失败', { runId: state.runId, checked: state.checked, error: errText(err) });
+    scoped(logger).error('书源体检批次执行失败', { runId: state.runId, checked: state.checked, error: errText(err) });
     state.timedOut = true;
     state.finished = true;
     activeRuns.delete(state.runId);
@@ -2485,7 +2485,7 @@ async function runAutoTick(now = Date.now(), logger = checkLogger) {
     return { started: true, run };
   } catch (err) {
     if (err instanceof HttpError && err.status === 400) return { skipped: 'empty' };
-    logger.warn('书源自动体检跳过', { error: errText(err) });
+    scoped(logger).warn('书源自动体检跳过', { error: errText(err) });
     return { skipped: 'error' };
   } finally {
     autoTickRunning = false;

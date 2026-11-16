@@ -36,6 +36,7 @@ import {
 } from './mcp.js';
 import { callUpstreamTool, UpstreamError } from './mcp-upstream.js';
 import { executeAiTool, createAiToolContext } from './modules/ai-tools/service.js';
+import { createLogger } from './infra/logger.js';
 
 export const MCP_BODY_LIMIT = 1024 * 1024;
 export const MCP_IP_RATE_PER_MINUTE = 120;
@@ -297,6 +298,11 @@ function rpcError(code, message, errorCode, extra = {}) {
     jsonrpc: '2.0',
     error: { code, message, data: { error_code: errorCode, ...extra } },
   };
+}
+const scoped = (logger) => logger.child({ module: 'mcp-gateway' }); const gatewayLogger = scoped(createLogger()); // 只记方法名与去 URL 的错误摘要，不记参数/Token
+export function rpcInternalError(err, method = '', logger = gatewayLogger) {
+  scoped(logger).error('处理请求失败', { method: String(method ?? '').slice(0, 64), error: String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200) });
+  return { error: rpcError(-32603, 'Internal error', 'internal_error') };
 }
 
 function rpcResult(id, result) {
@@ -1074,13 +1080,7 @@ export async function handleMcpEndpoint(req, res, pathname) {
     return;
   }
 
-  let handled;
-  try {
-    handled = await handleRpcMessage(message, ctx);
-  } catch (err) {
-    console.error('[mcp-gateway] 处理请求失败:', err?.message || err);
-    handled = { error: rpcError(-32603, 'Internal error', 'internal_error') };
-  }
+  const handled = await handleRpcMessage(message, ctx).catch((err) => rpcInternalError(err, message?.method));
   if (handled.notification) {
     res.writeHead(202, { 'Cache-Control': 'no-store' });
     res.end();

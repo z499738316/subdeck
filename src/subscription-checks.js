@@ -1069,7 +1069,7 @@ function manualLimitError(name, now) {
   });
 }
 
-const notifyLogger = createLogger({ base: { module: 'subscription-check' } }); // 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
+const scoped = (logger) => logger.child({ module: 'subscription-check' }); const notifyLogger = scoped(createLogger()); // 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
 const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
 function notifyThreshold(name, displayName, check) {
   const settings = readCheckSettings();
@@ -1175,7 +1175,7 @@ export async function runSubscriptionCheck(
           noFlow: false,
         });
       } catch (err) { // 通知入队失败不能影响体检结果；只记订阅名与去 URL 的错误信息，防路径 token 入日志。
-        logger.warn('订阅阈值提醒派发失败', { subscription: key, error: errText(err) });
+        scoped(logger).warn('订阅阈值提醒派发失败', { subscription: key, error: errText(err) });
       }
     }
     return {
@@ -1360,7 +1360,7 @@ export async function startRunAll({ now = Date.now(), logger = notifyLogger } = 
   ).catch((err) => {
     state.finished = true;
     state.finishedAt = nowIso();
-    logger.warn('全部体检失败', { runId: state.runId, done: state.done, total: state.total, error: errText(err) });
+    scoped(logger).warn('全部体检失败', { runId: state.runId, done: state.done, total: state.total, error: errText(err) });
   });
   return publicRunState(state);
 }
@@ -1451,7 +1451,7 @@ async function autoTick() {
   if (!autoDue(settings, now)) return;
   await runAutoBatch(now);
 }
-const safeAutoTick = (logger) => autoTick().catch((err) => logger.warn('自动体检失败', { error: errText(err) })); // 异常只记日志，不中断定时器
+const safeAutoTick = (logger) => autoTick().catch((err) => scoped(logger).warn('自动体检失败', { error: errText(err) })); // 异常只记日志，不中断定时器
 
 /** 启动自动体检调度：首轮至少延迟 60s，之后每分钟检查一次是否到期。 */
 export function startSubscriptionChecks({ logger = notifyLogger } = {}) {

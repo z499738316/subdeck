@@ -22,6 +22,9 @@ import {
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
 import { parseAiBudget, serializeAiBudget } from './shared/ai/budget-config.js';
+import { createLogger } from './infra/logger.js';
+// 迁移日志只记计数/错误摘要（URL 换 [url] 并截断）；logger 只依赖 node:url，模块加载期即可用。
+const scoped = (logger) => logger.child({ module: 'db' }); const dbLogger = scoped(createLogger()); const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');
@@ -36,7 +39,7 @@ if (!fs.existsSync(DB_PATH) && fs.existsSync(LEGACY_DB_PATH)) {
     }
   }
   fs.renameSync(LEGACY_DB_PATH, DB_PATH);
-  console.log('[db] 已将 configdeck.db 迁移为 subdeck.db');
+  dbLogger.info('已将 configdeck.db 迁移为 subdeck.db');
 }
 
 export const db = new Database(DB_PATH);
@@ -694,7 +697,7 @@ function migrateMcpSchema() {
     }
     throw err;
   }
-  console.info('[db] 已按 1.32.0 重建 MCP 表（旧 MCP 配置与 Token 不迁移）');
+  dbLogger.info('已按 1.32.0 重建 MCP 表（旧 MCP 配置与 Token 不迁移）');
   return { rebuilt: true };
 }
 
@@ -835,7 +838,7 @@ db.exec(
  * anthropic/v1/messages）。迁移只处理端点为空或损坏的旧资源，已经显式
  * 保存的端点保持原样；对旧数据是幂等的，重复执行不会再次变化。
  */
-export function migrateAiEndpoints() {
+export function migrateAiEndpoints({ logger = dbLogger } = {}) {
   const rows = db
     .prepare(
       `SELECT id, ai_protocol, ai_endpoints, ai_base_url, ai_model_type
@@ -920,7 +923,7 @@ export function migrateAiEndpoints() {
   }
 
   if (migrated) {
-    console.info(`[db] 已把 ${migrated} 个 AI 模型的端点配置迁移为显式路径`);
+    scoped(logger).info('已把 AI 模型的端点配置迁移为显式路径', { migrated });
   }
 }
 
@@ -932,7 +935,7 @@ migrateAiEndpoints();
  * 不触碰 id / 名称 / 端点 / baseUrl / Key / 计费 / 预算 / 密钥策略。
  * JSON 损坏按 chat 处理，迁移失败不阻塞启动。
  */
-export function migrateAiModelTypes() {
+export function migrateAiModelTypes({ logger = dbLogger } = {}) {
   let rows;
   try {
     rows = db
@@ -942,7 +945,7 @@ export function migrateAiModelTypes() {
       )
       .all();
   } catch (error) {
-    console.warn('[db] AI 模型类型回填跳过：', error?.message || error);
+    scoped(logger).warn('AI 模型类型回填跳过', { error: errText(error) });
     return;
   }
   const update = db.prepare('UPDATE resources SET ai_model_type = ? WHERE id = ?');
@@ -957,7 +960,7 @@ export function migrateAiModelTypes() {
     migrated += 1;
   }
   if (migrated) {
-    console.info(`[db] 已为 ${migrated} 个 AI 模型回填默认类型`);
+    scoped(logger).info('已为 AI 模型回填默认类型', { migrated });
   }
 }
 
@@ -1033,7 +1036,7 @@ function ttsRawEndpointState(value) {
  * 迁移前备份 subdeck.db（VACUUM INTO 生成一致快照）与 secret.key。
  * 备份失败返回 null，调用方必须零写入中止迁移。
  */
-function backupBeforeTtsMigration() {
+function backupBeforeTtsMigration(logger = dbLogger) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupPath = path.join(DATA_DIR, `subdeck.db.bak-tts-${stamp}`);
   let secretBackup = '';
@@ -1066,10 +1069,7 @@ function backupBeforeTtsMigration() {
     } catch {
       /* 清理失败不影响中止结论 */
     }
-    console.error(
-      '[db] TTS 迁移前备份失败，已中止迁移（未写入任何数据）：',
-      error?.message || error
-    );
+    scoped(logger).error('TTS 迁移前备份失败，已中止迁移（未写入任何数据）', { error: errText(error) });
     return null;
   }
 }
@@ -1079,7 +1079,7 @@ function backupBeforeTtsMigration() {
  * 删除 voices/formats/sampleRates/strictVoices/speaker。幂等、非破坏性，
  * 只改 ai_type_config；不可迁移资源保留原值并计入 failed（请求时 502）。
  */
-export function migrateTtsResources() {
+export function migrateTtsResources({ logger = dbLogger } = {}) {
   const counts = { total: 0, migrated: 0, skipped: 0, failed: 0 };
   let rows;
   try {
@@ -1090,7 +1090,7 @@ export function migrateTtsResources() {
       )
       .all();
   } catch (error) {
-    console.warn('[db] TTS 资源迁移跳过：', error?.message || error);
+    scoped(logger).warn('TTS 资源迁移跳过', { error: errText(error) });
     return counts;
   }
   counts.total = rows.length;
@@ -1163,14 +1163,12 @@ export function migrateTtsResources() {
 
   if (!updates.length) {
     if (counts.failed) {
-      console.warn(
-        `[db] TTS 资源迁移：migrated 0，skipped ${counts.skipped}，failed ${counts.failed}`
-      );
+      scoped(logger).warn('TTS 资源迁移存在不可迁移资源', { migrated: 0, skipped: counts.skipped, failed: counts.failed });
     }
     return counts;
   }
 
-  const backup = backupBeforeTtsMigration();
+  const backup = backupBeforeTtsMigration(logger);
   if (!backup) {
     counts.failed += updates.length;
     counts.aborted = true;
@@ -1199,15 +1197,13 @@ export function migrateTtsResources() {
     } catch {
       /* 事务已回滚 */
     }
-    console.error('[db] TTS 资源迁移写入失败，已回滚：', error?.message || error);
+    scoped(logger).error('TTS 资源迁移写入失败，已回滚', { error: errText(error) });
     counts.migrated = 0;
     counts.failed += updates.length;
     counts.aborted = true;
     return counts;
   }
-  console.info(
-    `[db] TTS 资源迁移：migrated ${counts.migrated}，skipped ${counts.skipped}，failed ${counts.failed}`
-  );
+  scoped(logger).info('TTS 资源迁移完成', { migrated: counts.migrated, skipped: counts.skipped, failed: counts.failed });
   return counts;
 }
 
@@ -1278,7 +1274,7 @@ function migrateLegacyTvboxAggregates() {
     removeResource.run(row.id);
     migrated += 1;
   }
-  console.info(`[db] 已把 ${migrated} 个影视仓聚合资源迁移为聚合配置`);
+  dbLogger.info('已把影视仓聚合资源迁移为聚合配置', { migrated });
 }
 
 migrateLegacyTvboxAggregates();
@@ -1310,7 +1306,7 @@ function migrateAutoSubscriptionLinks() {
     migrated += 1;
   }
   if (migrated) {
-    console.info(`[db] 已将 ${migrated} 个自动订阅链接标记为隐藏聚合`);
+    dbLogger.info('已将自动订阅链接标记为隐藏聚合', { migrated });
   }
 }
 

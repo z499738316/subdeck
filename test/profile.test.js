@@ -355,9 +355,7 @@ test('隐藏订阅链接按名称稳定复用，且不写入 token 到配置', (
 test('S3-6a 聚合版本写入/清理失败走注入 logger：warn 级、只带聚合 id 与错误类型名', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
-    module: 'aggregate-versions',
-  });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const created = createProfile(baseConfig(), { slug: 's36a-profile', name: 'S36A 整包' });
   const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
   db.exec(`CREATE TEMP TRIGGER s36a_block_version BEFORE INSERT ON aggregate_versions

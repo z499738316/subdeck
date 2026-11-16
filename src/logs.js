@@ -118,7 +118,7 @@ function scheduleAccessFlush() {
  * 整批放在一个事务里提交；写失败时回滚并丢弃该批（不重排队，避免坏数据
  * 造成无限重试），只打印错误——日志失败不能影响业务。
  */
-const logsLogger = createLogger({ base: { module: 'logs' } }); // 只写 stdout，不写库，避免日志写失败递归；只记条数与去 URL 的错误信息
+const scoped = (logger) => logger.child({ module: 'logs' }); const logsLogger = scoped(createLogger()); // 只写 stdout，不写库，避免日志写失败递归；只记条数与去 URL 的错误信息
 const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
 export function flushAccessLogs({ limit = Infinity, logger = logsLogger } = {}) {
   if (!accessQueue.length) return 0;
@@ -138,7 +138,7 @@ export function flushAccessLogs({ limit = Infinity, logger = logsLogger } = {}) 
     } catch {
       /* 事务可能已被 SQLite 自动回滚 */
     }
-    logger.error('写入访问日志失败，已丢弃本批', { dropped: batch.length, error: errText(err) });
+    scoped(logger).error('写入访问日志失败，已丢弃本批', { dropped: batch.length, error: errText(err) });
     written = 0;
   }
   if (accessQueue.length) scheduleAccessFlush();
@@ -234,7 +234,7 @@ export function recordAuditLog({
       truncate(userAgent, 300)
     );
   } catch (err) {
-    logger.error('写入操作日志失败', { action: truncate(action, 60), error: errText(err) });
+    scoped(logger).error('写入操作日志失败', { action: truncate(action, 60), error: errText(err) });
   }
 }
 
@@ -1853,13 +1853,13 @@ export function pruneLogs(now = Date.now()) {
 export function startLogRetention({ logger = logsLogger } = {}) {
   const removed = pruneLogs();
   if (removed.access || removed.audit) {
-    logger.info('已清理过期日志', { access: removed.access, audit: removed.audit });
+    scoped(logger).info('已清理过期日志', { access: removed.access, audit: removed.audit });
   }
   const timer = setInterval(() => {
     try {
       pruneLogs();
     } catch (err) {
-      logger.error('清理日志失败', { error: errText(err) });
+      scoped(logger).error('清理日志失败', { error: errText(err) });
     }
   }, 6 * 60 * 60 * 1000);
   timer.unref?.();

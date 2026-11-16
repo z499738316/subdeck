@@ -212,7 +212,7 @@ test('自动更新 Legado 规则时按真实子类型解析并补齐 ID', async 
 test('S3-6a 同步日志走注入 logger：warn/info 带 resourceId，不含 slug、URL 路径与 token', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'resource-sync' });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const failing = makeResource({ slug: 's36a-fake-slug-failing' });
   makeDue(failing);
   globalThis.fetch = async () => {

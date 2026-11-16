@@ -549,7 +549,7 @@ test('来源配置校验：enabled 布尔、refreshHours 6–168', () => {
 test('S3-6a 刷新结果与自动刷新失败走注入 logger：info/warn 级、module=holiday，只带 host 不带 URL', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'holiday' });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const records = () => lines.map((line) => JSON.parse(line));
   fetchHandler = () => jsonResponse(holidayCnDoc(2026, [offDay('2026-01-01', '元旦')]));
   const result = await refreshHolidayWindow({ years: [2026], trigger: 'auto', now: Date.now(), logger });

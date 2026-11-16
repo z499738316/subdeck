@@ -1060,7 +1060,7 @@ test('引擎不可用时概览回退历史，体检返回 503', async () => {
 test('订阅阈值提醒派发失败走 logger：只带订阅名与错误信息，不含 URL 与 token，体检结果不受影响', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'subscription-check' } });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   subscriptions = [subscription({ name: 'sub-s3-2', url: 'http://8.8.8.8/FAKE_SUB_PATH/sub.yaml?token=FAKE_SUB_QUERY' })];
   probe = async () => responseOk('', { 'subscription-userinfo': 'upload=1; download=2; total=8' });
   const notify = () => {
@@ -1084,9 +1084,7 @@ test('订阅阈值提醒派发失败走 logger：只带订阅名与错误信息�
 test('S3-6a 自动体检调度异常走注入 logger：warn 级、module 正确、错误信息去 URL，不抛出', async () => {
   const { createLogger } = await import('../src/infra/logger.js');
   const lines = [];
-  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
-    module: 'subscription-check',
-  });
+  const logger = createLogger({ sink: (line) => lines.push(line) });
   const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
   setSetting('subscription_check_auto', '1');
   subscriptions = [subscription({ name: 'sub-s36a' })];

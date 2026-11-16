@@ -14,6 +14,11 @@ import {
   displayName,
   sanitizeAiGatewayAlertName,
 } from './internal/alerts-text.js';
+import { createLogger } from '../../infra/logger.js';
+
+// 计数/派发失败只记聚合 id 与去 URL、截断的错误摘要，不记请求内容；logger 可注入（测试用）。
+const scoped = (logger) => logger.child({ module: 'ai-gateway-alert' });
+const alertLogger = scoped(createLogger());
 
 /*
  * AI 网关批量报错通知（D7，1.27.0）
@@ -247,16 +252,19 @@ function alertIfThreshold(group, key, category) {
  * 调用方必须在响应写出之后调用，且一次客户端请求只调用一次（server.js 用
  * 每个请求的 one-shot 标记保证），故障转移/重试不会重复计数。
  */
-export function recordAiGatewayFailure({
-  aggregateId,
-  aggregateName = '',
-  model = '',
-  requestId = '',
-  clientStatus = 0,
-  upstreamStatus = 0,
-  errorType = '',
-  streamError = false,
-} = {}) {
+export function recordAiGatewayFailure(
+  {
+    aggregateId,
+    aggregateName = '',
+    model = '',
+    requestId = '',
+    clientStatus = 0,
+    upstreamStatus = 0,
+    errorType = '',
+    streamError = false,
+  } = {},
+  { logger = alertLogger } = {},
+) {
   try {
     const category = categorizeAiGatewayFailure({
       errorType,
@@ -281,7 +289,12 @@ export function recordAiGatewayFailure({
   } catch (err) {
     // 通知计数/派发绝不能影响 AI 请求；日志只记错误消息，不记请求内容。
     try {
-      console.warn(`[ai-gateway-alert] 计数或派发失败：${err.message}`);
+      scoped(logger).warn('计数或派发失败', {
+        aggregateId: Number(aggregateId) || 0,
+        error: String(err?.message ?? err)
+          .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+          .slice(0, 200),
+      });
     } catch {
       /* ignore */
     }

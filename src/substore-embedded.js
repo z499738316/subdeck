@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './paths.js';
+import { createLogger } from './infra/logger.js';
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅转换引擎                                                    */
@@ -50,8 +51,13 @@ function embedHost() {
   return '127.0.0.1';
 }
 
-function log(message) {
-  console.log(`[substore] ${message}`);
+// 当前 logger：startEmbeddedSubStore 可注入（测试用），默认 module=substore；子进程原文先把 URL 换成 [url] 再截断。
+const scoped = (logger) => logger.child({ module: 'substore' });
+let substoreLogger = scoped(createLogger());
+const urlFree = (text) => String(text ?? '').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 500);
+
+function log(message, context) {
+  substoreLogger.info(message, context);
 }
 
 function remember(line) {
@@ -60,7 +66,7 @@ function remember(line) {
   logLines.push(text);
   if (logLines.length > LOG_BUFFER_LINES) logLines.shift();
   if (process.env.SUBSTORE_EMBEDDED_VERBOSE === '1') {
-    console.log(`[substore] ${text}`);
+    substoreLogger.info(urlFree(text), { source: 'engine' });
   }
 }
 
@@ -138,7 +144,7 @@ function spawnEngine(url) {
     if (readyOnce) scheduleRestart();
     else remember('启动未完成，不再自动重启');
   });
-  log(`转换核心已启动：${url}（数据目录 ${dataPath()}）`);
+  log('转换核心已启动', { host: new URL(url).host, dataDir: dataPath() });
   return proc;
 }
 
@@ -146,14 +152,14 @@ function scheduleRestart() {
   if (stopping || restartTimer) return;
   restartAttempts += 1;
   const delayMs = Math.min(30 * 1000, 1000 * 2 ** Math.min(restartAttempts - 1, 5));
-  log(`转换核心异常退出，${Math.round(delayMs / 1000)} 秒后重启`);
+  log('转换核心异常退出，稍后重启', { delaySeconds: Math.round(delayMs / 1000) });
   restartTimer = setTimeout(async () => {
     restartTimer = null;
     if (stopping) return;
     try {
       await startEmbeddedSubStore({ quiet: true });
     } catch (err) {
-      log(`重启失败：${err.message}`);
+      log('转换核心重启失败', { error: urlFree(err?.message ?? err).slice(0, 200) });
       scheduleRestart();
     }
   }, delayMs);
@@ -164,14 +170,15 @@ function scheduleRestart() {
  * 启动内置转换核心。成功时返回内部 API 地址；未启用、缺少 bundle 或
  * 启动失败时返回 null，由调用方决定是否回退到外部 SUBSTORE_API_URL。
  */
-export async function startEmbeddedSubStore({ quiet = false } = {}) {
+export async function startEmbeddedSubStore({ quiet = false, logger } = {}) {
+  if (logger) substoreLogger = scoped(logger);
   if (!enabled()) return null;
   if (child) return childUrl;
 
   const file = bundlePath();
   if (!fs.existsSync(file)) {
     if (!quiet) {
-      log(`未找到转换核心：${file}`);
+      log('未找到转换核心', { bundle: file });
       log('可通过 SUBSTORE_BUNDLE_PATH 指定，或使用 SUBSTORE_EMBEDDED=false 连接外部引擎');
     }
     return null;

@@ -288,3 +288,51 @@ test('迁移：备份失败时零写入并标记 aborted', () => {
   assert.equal(rawTypeConfig(id), before, '备份失败不得写入任何数据');
   assert.equal(backupFiles().length, backupsBefore, '备份失败不得留下半成品备份');
 });
+
+test('S3-6b 迁移日志走注入 logger：备份失败 error 级、module=db、错误信息去 URL；跳过路径 warn 级', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) });
+  const id = insertTts({
+    typeConfig: { provider: 'openai', voices: ['serena'] },
+    slugPrefix: 'mig-s36b-log',
+  });
+  const before = rawTypeConfig(id);
+  const originalPrepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    if (String(sql).includes('VACUUM INTO')) {
+      throw new Error('备份失败 https://evil.s36b.example/p/s36b-path-tok?token=s36b-query-tok');
+    }
+    return originalPrepare(sql);
+  };
+  let counts;
+  try {
+    counts = migrateTtsResources({ logger });
+  } finally {
+    db.prepare = originalPrepare;
+  }
+  assert.equal(counts.aborted, true);
+  assert.equal(rawTypeConfig(id), before);
+  const failed = lines.map((line) => JSON.parse(line)).find((record) => record.level === 'error');
+  assert.equal(failed.module, 'db');
+  assert.equal(failed.message, 'TTS 迁移前备份失败，已中止迁移（未写入任何数据）');
+  assert.deepEqual(Object.keys(failed.context), ['error']);
+  assert.match(failed.context.error, /\[url\]/);
+
+  lines.length = 0;
+  db.prepare = (sql) => {
+    if (String(sql).includes("ai_model_type = 'tts'")) throw new Error('库忙 https://evil.s36b.example/p/s36b-path-tok');
+    return originalPrepare(sql);
+  };
+  try {
+    assert.deepEqual(migrateTtsResources({ logger }), { total: 0, migrated: 0, skipped: 0, failed: 0 });
+  } finally {
+    db.prepare = originalPrepare;
+  }
+  const [skipped] = lines.map((line) => JSON.parse(line));
+  assert.equal(skipped.level, 'warn');
+  assert.equal(skipped.module, 'db');
+  assert.equal(skipped.message, 'TTS 资源迁移跳过');
+  const text = lines.join('\n');
+  assert.ok(!text.includes('s36b-path-tok') && !text.includes('s36b-query-tok'));
+});

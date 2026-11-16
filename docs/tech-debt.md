@@ -136,7 +136,9 @@ supersedes: []
 | 项 | 现状 | 计划 | 负责人 | 状态 |
 | --- | --- | --- | --- | --- |
 | 导入环（S3-1b） | 原 `src/tvbox.js` ↔ `src/tvbox-templates.js` 1 个环已解：`isBlockedHostname`/`isPrivateIp` 抽到 `src/shared/net-guard.js`（`tvbox.js` 再导出）；零依赖全图检查 `node scripts/check-import-cycles.mjs` 已接入 `npm run lint`/`gate:dev`，全仓 0 环 | 无 | dev | 已完成 |
-| 运行期 `console` | `src/` 中仍有运行期 `console.*` 调用（启动横幅/CLI 例外见规范第 10 节） | 随所在文件拆分时改为 `logger` | dev | 待处理 |
+| 运行期 `console`（S3-6a/6b） | S3-6a 改 8 个文件 27 处、S3-6b 改 10 个文件 22 处，均为注入式 `logger`（源码 `logger.child({ module })` 设默认 module，测试只注入 sink），保留 0 处；`src/auth.js` `ensureAdminPassword` 默认参数由 `console.log` 改为 no-op；eslint 对 `src/**/*.js` 开 `no-console: error`，允许清单仅 `src/infra/{lifecycle,shutdown,proxy-socket}.js`（见规范第 10 节） | 无 | dev | 已完成 |
+| infra 三文件运行期 `console` | `src/infra/lifecycle.js`、`shutdown.js`、`proxy-socket.js` 整文件在 no-console 允许清单内，其中除启动/退出横幅外仍有少量运行期 `console`（TRUST_PROXY 刷新失败、代理 socket 失败等） | 改为 `logger` 后把对应文件移出允许清单 | dev | 待处理 |
+| `test/versions.test.js` module 自证 | S3-3a 用例注入 `createLogger({ base: { module: 'versions' } })` 再断言 module，测的是测试自身注入值；`src/versions.js` 尚未用 `child({ module })` 包装注入 logger | 下次改 versions.js 时按 S3-6b 写法修正 | dev | 待处理 |
 | tvbox 两文件 lint 存量（S3-1a） | `src/tvbox-checks.js` 13 条、`src/tvbox.js` 6 条 error 已清零，基线条目删除；`tvbox-checks.js` 通知派发失败的 `console.warn` 已改 `logger`（只带 runId/计数/去 URL 的错误信息）；同文件其余 `console.*` 仍按上一行随拆分处理 | 无（导入环见 S3-1b） | dev | 已完成 |
 | 体检域两文件 lint 存量（S3-2） | `src/book-source-checks.js` 10 条、`src/subscription-checks.js` 5 条 error 已清零（顺手清 `test/book-source-checks.test.js` 1 条），基线条目删除；书源体检通知派发失败、订阅阈值提醒派发失败两处 `console.warn` 已改注入式 `logger`（只带 runId/计数或订阅名 + 去 URL 的错误信息）；两文件其余 `console.*` 仍按「运行期 console」行随拆分处理 | 无 | dev | 已完成 |
 | versions.js lint 存量（S3-3a） | `src/versions.js` 8 条 error 已清零（`no-useless-assignment` 6 条、`no-unused-vars` 2 条，需求单按行计 7 条），基线条目删除；`logVersionError` 的 `console.warn` 已改 `logger`（`recordVersionSafe` 可注入，只带资源 id/动作/错误类型名），该文件已无运行期 `console.*` | 无 | dev | 已完成 |

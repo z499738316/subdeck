@@ -278,3 +278,33 @@ test('请求超时映射 504，下载超时同样映射 504', async (t) => {
     '请求超时',
   );
 });
+
+test('S3-6b 删除订阅时隐藏集合清理失败走注入 logger：warn 级、module=substore、带 aggregateId，不含 URL/token', async (t) => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) });
+  t.after(() => {
+    stub.state.subscriptions = [];
+    stub.state.behavior = null;
+  });
+  seedSubscription('s36b-doomed');
+  await ensureSubscriptionLink('s36b-doomed');
+  const link = findHiddenSubscriptionLink('s36b-doomed');
+  stub.state.behavior = {
+    kind: 'http-error',
+    pathPrefix: '/api/collection/',
+    status: 500,
+    message: 'boom https://evil.s36b.example/p/s36b-path-tok?token=s36b-query-tok',
+  };
+  await deleteSubscription('s36b-doomed', { logger });
+  assert.equal(findHiddenSubscriptionLink('s36b-doomed'), null);
+  const [record] = lines.map((line) => JSON.parse(line));
+  assert.equal(record.level, 'warn');
+  assert.equal(record.module, 'substore');
+  assert.equal(record.message, '清理隐藏订阅链接集合失败');
+  assert.deepEqual(Object.keys(record.context).sort(), ['aggregateId', 'error']);
+  assert.equal(record.context.aggregateId, link.id);
+  const text = lines.join('\n');
+  assert.ok(!text.includes('s36b-path-tok') && !text.includes('s36b-query-tok'));
+  assert.ok(!text.includes('evil.s36b.example/p'));
+});
