@@ -8,6 +8,7 @@ import test from 'node:test';
 import * as espree from 'espree';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
+import { assertSizeExemptPolicy, SIZE_EXEMPT_PATH } from './helpers/size-exempt-policy.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -754,10 +755,21 @@ const R1_SCRIPTS = new Set([
 function assertFrontendRemoved() {
   const changed = execFileSync(
     'git',
-    ['status', '--porcelain', '--', 'data', '.testdata', '.quality', 'docker', 'nginx'],
+    [
+      'status',
+      '--porcelain',
+      '--',
+      'data',
+      '.testdata',
+      '.quality',
+      'docker',
+      'nginx',
+      `:(exclude)${SIZE_EXEMPT_PATH}`,
+    ],
     { cwd: root, encoding: 'utf8' },
   ).trim();
   assert.equal(changed, '');
+  assertSizeExemptPolicy(root);
   // R1 删除全部旧前端源文件；public/ 只保留本地构建产物（已 gitignore）。
   const trackedPublic = execFileSync('git', ['ls-files', 'public'], {
     cwd: root,

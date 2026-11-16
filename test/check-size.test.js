@@ -225,6 +225,93 @@ test('存量文件可以显式豁免，移除豁免后恢复判定', (t) => {
   expectSize(dir, base, 1, '阈值跨越');
 });
 
+function writeExempt(dir, files) {
+  write(dir, '.quality/size-exempt.json', `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
+}
+
+test('maxLines 豁免：未超上限通过、超过上限失败', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(1001) });
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/legacy.js': { maxLines: 1003, baseLines: 1001, task: 't', reason: 't' },
+  });
+  write(dir, 'src/legacy.js', codeLines(1003));
+  expectSize(dir, base, 0);
+  write(dir, 'src/legacy.js', codeLines(1004));
+  expectSize(dir, base, 1, 'file-lines 1004 > maxLines 1003（豁免上限）');
+});
+
+test('maxLines 豁免不放宽函数规模：存量超长函数变长仍失败', (t) => {
+  const legacy = `${codeLines(1000)}${functionSource('legacyFn', 68)}`;
+  const { dir, base } = setupRepo({ 'src/legacy.js': legacy });
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/legacy.js': { maxLines: 2000, baseLines: 1070, task: 't', reason: 't' },
+  });
+  write(dir, 'src/legacy.js', `${codeLines(1000)}${functionSource('legacyFn', 69)}`);
+  expectSize(dir, base, 1, 'legacyFn 71 > 60（存量 70 行）');
+});
+
+test('函数级 maxLines 豁免：存量超长函数不超上限通过、超过上限失败', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy-fn.js': functionSource('legacyFn', 68) });
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/legacy-fn.js': {
+      task: 't',
+      reason: 't',
+      functions: { 'legacyFn#0': { maxLines: 72, baseLines: 70, reason: 't' } },
+    },
+  });
+  write(dir, 'src/legacy-fn.js', functionSource('legacyFn', 70));
+  expectSize(dir, base, 0);
+  write(dir, 'src/legacy-fn.js', functionSource('legacyFn', 71));
+  expectSize(dir, base, 1, 'legacyFn 73 > maxLines 72（legacyFn#0 豁免上限）');
+});
+
+test('函数级豁免只认登记的 key，不放宽同文件其他函数和新增函数', (t) => {
+  const legacy = `${functionSource('legacyFn', 68)}${functionSource('otherFn', 68)}`;
+  const { dir, base } = setupRepo({ 'src/legacy-fn.js': legacy });
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/legacy-fn.js': {
+      task: 't',
+      reason: 't',
+      functions: {
+        'legacyFn#0': { maxLines: 90, baseLines: 70, reason: 't' },
+        'brandNew#0': { maxLines: 90, baseLines: 0, reason: 't' },
+      },
+    },
+  });
+  write(
+    dir,
+    'src/legacy-fn.js',
+    `${functionSource('legacyFn', 68)}${functionSource('otherFn', 69)}`,
+  );
+  expectSize(dir, base, 1, 'otherFn 71 > 60（存量 70 行）');
+  write(dir, 'src/legacy-fn.js', `${legacy}${functionSource('brandNew', 62)}`);
+  expectSize(dir, base, 1, 'brandNew 64 > 60（新增函数）');
+});
+
+test('函数级豁免对新增文件无效', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/fresh.js': { functions: { 'freshFn#0': { maxLines: 90, baseLines: 0, reason: 't' } } },
+  });
+  write(dir, 'src/fresh.js', functionSource('freshFn', 62));
+  const result = expectSize(dir, base, 1, 'freshFn 64 > 60（新文件函数上限）');
+  assert.ok(result.output.includes('忽略豁免（新增文件不得豁免）：src/fresh.js'), result.output);
+});
+
+test('maxLines 豁免对新增文件无效', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/fresh.js': { maxLines: 2000, baseLines: 0, task: 't', reason: 't' } });
+  write(dir, 'src/fresh.js', codeLines(1200));
+  const result = expectSize(dir, base, 1, 'file-lines 1200 > 400（新文件上限）');
+  assert.ok(result.output.includes('忽略豁免（新增文件不得豁免）：src/fresh.js'), result.output);
+});
+
 test('tooling 分类使用独立的新文件与函数上限', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));

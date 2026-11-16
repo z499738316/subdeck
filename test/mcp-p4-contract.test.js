@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
+import { assertSizeExemptPolicy, SIZE_EXEMPT_PATH } from './helpers/size-exempt-policy.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -341,6 +342,8 @@ function assertFrozenPaths() {
   const rebuildable = [
     ':(exclude).quality/lint-baseline.json',
     ':(exclude).quality/format-exempt.json',
+    // size 豁免允许按规范登记（S3-6b2），改为口径校验，见 assertSizeExemptPolicy。
+    `:(exclude)${SIZE_EXEMPT_PATH}`,
   ];
   const changed = execFileSync(
     'git',
@@ -353,6 +356,7 @@ function assertFrozenPaths() {
     .split('\n')
     .filter(Boolean);
   assert.deepEqual(changed, []);
+  assertSizeExemptPolicy(root);
   const trackedPublic = execFileSync('git', ['ls-files', 'public'], {
     cwd: root,
     encoding: 'utf8',

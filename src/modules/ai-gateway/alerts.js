@@ -14,11 +14,11 @@ import {
   displayName,
   sanitizeAiGatewayAlertName,
 } from './internal/alerts-text.js';
-import { createLogger } from '../../infra/logger.js';
+import { errText, moduleLogger } from '../../infra/logger.js';
 
 // 计数/派发失败只记聚合 id 与去 URL、截断的错误摘要，不记请求内容；logger 可注入（测试用）。
-const scoped = (logger) => logger.child({ module: 'ai-gateway-alert' });
-const alertLogger = scoped(createLogger());
+const LOG_MODULE = 'ai-gateway-alert';
+const alertLogger = moduleLogger(LOG_MODULE);
 
 /*
  * AI 网关批量报错通知（D7，1.27.0）
@@ -289,11 +289,9 @@ export function recordAiGatewayFailure(
   } catch (err) {
     // 通知计数/派发绝不能影响 AI 请求；日志只记错误消息，不记请求内容。
     try {
-      scoped(logger).warn('计数或派发失败', {
+      moduleLogger(LOG_MODULE, logger).warn('计数或派发失败', {
         aggregateId: Number(aggregateId) || 0,
-        error: String(err?.message ?? err)
-          .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-          .slice(0, 200),
+        error: errText(err),
       });
     } catch {
       /* ignore */

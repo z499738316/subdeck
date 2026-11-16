@@ -239,3 +239,34 @@ export function createLogger({ level = 'info', sink, base = {} } = {}) {
     },
   };
 }
+
+// 错误摘要专用：任意 scheme 的 URL 整段换成 [url]（路径/query 里可能带 token），各模块共用这一份。
+const SUMMARY_URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+// eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，逐个换成空格
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
+
+/** 纯文本去 URL 并截断；null/undefined 视为空串。 */
+export function redactUrls(text, max = 200) {
+  return String(text ?? '')
+    .replace(SUMMARY_URL_PATTERN, '[url]')
+    .slice(0, max);
+}
+
+/**
+ * 错误摘要：取 message（非 Error 取自身）→ 去 URL → 截断。
+ * stripControl 时顺序为去 URL → 控制字符换空格 → trim → 截断（URL 的 \S+ 会吞掉控制字符，顺序不能换）。
+ */
+export function errText(err, { max = 200, stripControl = false } = {}) {
+  const text = String(err?.message ?? err);
+  if (!stripControl) return redactUrls(text, max);
+  return text
+    .replace(SUMMARY_URL_PATTERN, '[url]')
+    .replace(CONTROL_CHAR_PATTERN, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+/** 模块 logger：未注入时新建默认 logger；module 始终以调用方源码给的 name 为准。 */
+export function moduleLogger(name, logger) {
+  return (logger ?? createLogger()).child({ module: name });
+}

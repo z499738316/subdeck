@@ -11,7 +11,7 @@ import {
   dispatchEvent,
 } from './notifications.js';
 import { recordVersionSafe } from './versions.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 
 const CONTENT_LIMIT = 4 * 1024 * 1024;
 const TICK_MS = 60 * 1000;
@@ -54,9 +54,9 @@ const SYNC_ERROR_LABELS = {
   connect: '网络连接失败',
 };
 
-// 定位键只用资源 id/kind，不写 slug/来源地址；错误信息先把 URL 换成 [url] 再截断。
-const scoped = (logger) => logger.child({ module: 'resource-sync' }); const syncLogger = scoped(createLogger());
-const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+// 定位键只用资源 id/kind，不写 slug/来源地址；错误信息经 errText 去 URL 再截断。
+const LOG_MODULE = 'resource-sync';
+const syncLogger = moduleLogger(LOG_MODULE);
 
 function notifySourceSyncFailure(resource, message, logger = syncLogger) {
   try {
@@ -71,7 +71,10 @@ function notifySourceSyncFailure(resource, message, logger = syncLogger) {
     });
   } catch (err) {
     // 通知底座故障不能影响来源同步，也不能改写 source_error。
-    scoped(logger).warn('失败通知派发异常', { resourceId: resource.id, error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).warn('失败通知派发异常', {
+      resourceId: resource.id,
+      error: errText(err),
+    });
   }
 }
 
@@ -136,7 +139,10 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK,
             previousResource: resource,
           });
           stats.updated += 1;
-          scoped(logger).info('来源同步已更新', { resourceId: resource.id, kind: resource.kind });
+          moduleLogger(LOG_MODULE, logger).info('来源同步已更新', {
+            resourceId: resource.id,
+            kind: resource.kind,
+          });
         } else {
           stats.unchanged += 1;
         }
@@ -146,7 +152,11 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK,
         stats.failed += 1;
         const message = err && err.message ? err.message : '同步失败';
         recordResourceSyncFailure(resource.id, message);
-        scoped(logger).warn('来源同步失败', { resourceId: resource.id, kind: resource.kind, error: errText(message) });
+        moduleLogger(LOG_MODULE, logger).warn('来源同步失败', {
+          resourceId: resource.id,
+          kind: resource.kind,
+          error: errText(message),
+        });
         notifySourceSyncFailure(resource, message, logger);
       }
     }
@@ -161,7 +171,7 @@ export function startResourceSync({ logger = syncLogger } = {}) {
   if (timer) return () => stopResourceSync();
   const tick = () => {
     syncDueResources({ logger }).catch((err) => {
-      scoped(logger).error('轮询失败', { error: errText(err) });
+      moduleLogger(LOG_MODULE, logger).error('轮询失败', { error: errText(err) });
     });
   };
   // 启动后稍等片刻再跑第一轮，不阻塞服务启动。

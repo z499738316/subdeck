@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './paths.js';
-import { createLogger } from './infra/logger.js';
+import { moduleLogger, redactUrls } from './infra/logger.js';
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅转换引擎                                                    */
@@ -51,10 +51,10 @@ function embedHost() {
   return '127.0.0.1';
 }
 
-// 当前 logger：startEmbeddedSubStore 可注入（测试用），默认 module=substore；子进程原文先把 URL 换成 [url] 再截断。
-const scoped = (logger) => logger.child({ module: 'substore' });
-let substoreLogger = scoped(createLogger());
-const urlFree = (text) => String(text ?? '').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 500);
+// 当前 logger：startEmbeddedSubStore 可注入（测试用），默认 module=substore；子进程原文经 redactUrls 去 URL 再截断。
+const LOG_MODULE = 'substore';
+const ENGINE_LOG_MAX = 500;
+let substoreLogger = moduleLogger(LOG_MODULE);
 
 function log(message, context) {
   substoreLogger.info(message, context);
@@ -66,7 +66,7 @@ function remember(line) {
   logLines.push(text);
   if (logLines.length > LOG_BUFFER_LINES) logLines.shift();
   if (process.env.SUBSTORE_EMBEDDED_VERBOSE === '1') {
-    substoreLogger.info(urlFree(text), { source: 'engine' });
+    substoreLogger.info(redactUrls(text, ENGINE_LOG_MAX), { source: 'engine' });
   }
 }
 
@@ -159,7 +159,7 @@ function scheduleRestart() {
     try {
       await startEmbeddedSubStore({ quiet: true });
     } catch (err) {
-      log('转换核心重启失败', { error: urlFree(err?.message ?? err).slice(0, 200) });
+      log('转换核心重启失败', { error: redactUrls(err?.message ?? err, 200) });
       scheduleRestart();
     }
   }, delayMs);
@@ -171,7 +171,7 @@ function scheduleRestart() {
  * 启动失败时返回 null，由调用方决定是否回退到外部 SUBSTORE_API_URL。
  */
 export async function startEmbeddedSubStore({ quiet = false, logger } = {}) {
-  if (logger) substoreLogger = scoped(logger);
+  if (logger) substoreLogger = moduleLogger(LOG_MODULE, logger);
   if (!enabled()) return null;
   if (child) return childUrl;
 

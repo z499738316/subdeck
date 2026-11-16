@@ -10,7 +10,7 @@
  * import，不重复注入。
  */
 import { HttpError } from '../../../errors.js';
-import { createLogger } from '../../../infra/logger.js';
+import { errText, moduleLogger } from '../../../infra/logger.js';
 import { createAbortTracker, runWithAbortTracker } from '../abort-tracker.js';
 import { AI_CORS_HEADERS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError, sendOpenAiError } from '../errors.js';
@@ -54,12 +54,8 @@ function isOpenAiInbound(rest) {
 }
 
 // 未知异常只记兜底文案 + 去 URL、截断的错误摘要，不记请求头/请求体/上游地址；logger 可注入（测试用）。
-const scoped = (logger) => logger.child({ module: 'ai-gateway' });
-const gatewayLogger = scoped(createLogger());
-const errText = (err) =>
-  String(err?.message ?? err)
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .slice(0, 200);
+const LOG_MODULE = 'ai-gateway';
+const gatewayLogger = moduleLogger(LOG_MODULE);
 
 export function createSendGatewayFailure({
   nonChatInbound,
@@ -80,7 +76,7 @@ export function createSendGatewayFailure({
       sendGatewayError(err.status, message, { ...AI_CORS_HEADERS, ...budgetHeaders }, errorExtra);
       return;
     }
-    scoped(logger).error(fallbackMessage, { error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).error(fallbackMessage, { error: errText(err) });
     sendGatewayError(500, fallbackMessage, AI_CORS_HEADERS);
   };
 }

@@ -42,8 +42,12 @@ export default [
   },
   {
     // 运行期日志统一走 src/infra/logger.js（coding-standards 第 10 章）；scripts/tools/test 不受影响。
+    // 一行一条语句（coding-standards 第 5 章）：禁止为规模门禁压行，不得用 disable 绕过。
     files: ['src/**/*.js'],
-    rules: { 'no-console': 'error' },
+    rules: {
+      'no-console': 'error',
+      'max-statements-per-line': ['error', { max: 1 }],
+    },
   },
   {
     // 允许清单只放启动/退出横幅所在的 infra 三文件，禁止通配扩大；其余例外只能同行 disable + 理由。

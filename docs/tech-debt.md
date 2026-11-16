@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新，拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -32,28 +32,28 @@ supersedes: []
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待拆分 |
-| `src/book-source-checks.js` | 2546 | 5 | dev | 待拆分 |
-| `src/db.js` | 2031 | 30 | dev | 待拆分 |
-| `src/tvbox-checks.js` | 1903 | 1 | dev | 待拆分 |
-| `src/logs.js` | 1868 | 17 | dev | 待拆分 |
+| `src/book-source-checks.js` | 2556 | 5 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2556） |
+| `src/db.js` | 2040 | 30 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2040） |
+| `src/tvbox-checks.js` | 1917 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1917） |
+| `src/logs.js` | 1877 | 17 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1877） |
 | `src/resources.js` | 1775 | 25 | dev | 待拆分 |
 | `src/versions.js` | 1740 | 7 | dev | 待拆分 |
 | `src/tvbox.js` | 1684 | 10 | dev | 待拆分 |
 | `src/aggregates.js` | 1735 | 24 | dev | 待拆分 |
-| `src/notifications.js` | 1726 | 7 | dev | 待拆分 |
+| `src/notifications.js` | 1730 | 7 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1730） |
 | `src/mcp.js` | 1629 | 5 | dev | 待拆分 |
-| `src/subscription-checks.js` | 1497 | 2 | dev | 待拆分 |
+| `src/subscription-checks.js` | 1510 | 2 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1510） |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
-| `src/holiday-fetch.js` | 1211 | 1 | dev | 待拆分 |
+| `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
 | `src/profile.js` | 1165 | 3 | dev | 待拆分 |
-| `src/mcp-gateway.js` | 1096 | 3 | dev | 待拆分 |
+| `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
 
 ## 3. src 下 800–1000 行文件（2 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
-| `src/family.js` | 987 | 4 | dev | 待拆分 |
-| `src/substore.js` | 915 | 9 | dev | 待拆分 |
+| `src/family.js` | 990 | 4 | dev | 待拆分 |
+| `src/substore.js` | 918 | 9 | dev | 待拆分 |
 
 ## 4. src 下 >190 行函数（18 个）
 
@@ -76,7 +76,7 @@ supersedes: []
 | `src/resources.js` | `normalizeAiTypeConfig` | 764 | 197 | dev | 待拆分 |
 | `src/resources.js` | `normalizeAiModelConfig` | 1058 | 197 | dev | 待拆分 |
 | `src/mcp.js` | `normalizeMcpServerInput` | 420 | 193 | dev | 待拆分 |
-| `src/tvbox-checks.js` | `executeRun` | 1337 | 193 | dev | 待拆分 |
+| `src/tvbox-checks.js` | `executeRun` | 1343 | 200 | dev | 待拆分 |
 
 ## 5. legacy 根模块（`src/*.js`，46 个）
 
@@ -84,47 +84,47 @@ supersedes: []
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
-| `src/db.js` | 2031 | 30 | dev | 待迁移 |
+| `src/db.js` | 2040 | 30 | dev | 待迁移 |
 | `src/resources.js` | 1775 | 25 | dev | 待迁移 |
 | `src/aggregates.js` | 1735 | 24 | dev | 待迁移 |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
-| `src/logs.js` | 1868 | 17 | dev | 待迁移 |
+| `src/logs.js` | 1877 | 17 | dev | 待迁移 |
 | `src/tvbox.js` | 1684 | 10 | dev | 待迁移 |
-| `src/substore.js` | 915 | 9 | dev | 待迁移 |
-| `src/settings.js` | 420 | 9 | dev | 待迁移 |
+| `src/substore.js` | 918 | 9 | dev | 待迁移 |
+| `src/settings.js` | 421 | 9 | dev | 待迁移 |
 | `src/versions.js` | 1740 | 7 | dev | 待迁移 |
-| `src/notifications.js` | 1726 | 7 | dev | 待迁移 |
+| `src/notifications.js` | 1730 | 7 | dev | 待迁移 |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
 | `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
 | `src/tvbox-aggregates.js` | 590 | 5 | dev | 待迁移 |
-| `src/book-source-checks.js` | 2546 | 5 | dev | 待迁移 |
+| `src/book-source-checks.js` | 2556 | 5 | dev | 待迁移 |
 | `src/mcp.js` | 1629 | 5 | dev | 待迁移 |
-| `src/family.js` | 987 | 4 | dev | 待迁移 |
+| `src/family.js` | 990 | 4 | dev | 待迁移 |
 | `src/client-ip.js` | 243 | 4 | dev | 待迁移 |
 | `src/auth.js` | 222 | 4 | dev | 待迁移 |
-| `src/resource-sync.js` | 175 | 4 | dev | 待迁移 |
+| `src/resource-sync.js` | 190 | 4 | dev | 待迁移 |
 | `src/legado.js` | 377 | 3 | dev | 待迁移 |
 | `src/profile.js` | 1165 | 3 | dev | 待迁移 |
-| `src/mcp-gateway.js` | 1096 | 3 | dev | 待迁移 |
+| `src/mcp-gateway.js` | 1101 | 3 | dev | 待迁移 |
 | `src/source-eval.js` | 535 | 2 | dev | 待迁移 |
 | `src/legado-rules.js` | 363 | 2 | dev | 待迁移 |
 | `src/mcp-tokens.js` | 302 | 2 | dev | 待迁移 |
 | `src/slug-input.js` | 158 | 2 | dev | 待迁移 |
-| `src/app.js` | 158 | 2 | dev | 待迁移 |
-| `src/subscription-checks.js` | 1497 | 2 | dev | 待迁移 |
+| `src/app.js` | 168 | 2 | dev | 待迁移 |
+| `src/subscription-checks.js` | 1510 | 2 | dev | 待迁移 |
 | `src/crypto.js` | 113 | 2 | dev | 待迁移 |
 | `src/proxy-rules.js` | 577 | 1 | dev | 待迁移 |
 | `src/client-guide.js` | 514 | 1 | dev | 待迁移 |
-| `src/aggregate-versions.js` | 433 | 1 | dev | 待迁移 |
+| `src/aggregate-versions.js` | 446 | 1 | dev | 待迁移 |
 | `src/rule-formats.js` | 391 | 1 | dev | 待迁移 |
 | `src/opml.js` | 327 | 1 | dev | 待迁移 |
-| `src/substore-embedded.js` | 255 | 1 | dev | 待迁移 |
+| `src/substore-embedded.js` | 262 | 1 | dev | 待迁移 |
 | `src/tvbox-templates.js` | 207 | 1 | dev | 待迁移 |
-| `src/tvbox-checks.js` | 1903 | 1 | dev | 待迁移 |
+| `src/tvbox-checks.js` | 1917 | 1 | dev | 待迁移 |
 | `src/public-url.js` | 173 | 1 | dev | 待迁移 |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待迁移 |
 | `src/http-conditional.js` | 128 | 1 | dev | 待迁移 |
-| `src/holiday-fetch.js` | 1211 | 1 | dev | 待迁移 |
+| `src/holiday-fetch.js` | 1196 | 1 | dev | 待迁移 |
 | `src/resource-audit.js` | 69 | 1 | dev | 待迁移 |
 | `src/mcp-slugs.js` | 66 | 1 | dev | 待迁移 |
 | `src/family-status-slug.js` | 19 | 1 | dev | 待迁移 |
@@ -152,4 +152,5 @@ supersedes: []
 | AI 助手上游自动跟随重定向 | `src/modules/ai-assistant/upstream.js` `postChatCompletion` 带 `Authorization: Bearer <apiKey>` 发 POST，未设 `redirect: 'manual'`、初始地址也不做 `assertSafeUrl`：运行时跨源会删 Authorization，但不做逐跳 SSRF 校验，307/308 会把对话内容 POST 到任意跳转目标（含内网） | 改为 `redirect: 'manual'` 并像 AI 网关一样拒绝 3xx；属 AI 路径，需单独任务 + 安全审查 | dev | 待处理 |
 | searxng 搜索逐跳 SSRF 缺口 | `src/modules/ai-tools/tools/fetch.js` `searxngSearch` 只校验初始地址，之后由运行时自动跟随，跳转目标不复检（不带凭据，无泄露） | 改为手动跟随并逐跳 `assertSafeUrl` | dev | 待处理 |
 | 通知 webhook 重定向方法口径 | `src/notifications.js` `deliverOnce` 手动跟随时 301/302/303 仍以 POST + body 转发，与 `src/shared/redirect-headers.js` 的 fetch 规范口径不一致（跨源已剥离鉴权/签名头，非 webhook 跨源直接拒绝，无凭据泄露） | 改用 `buildRedirectRequest` 对齐方法改写 | dev | 待处理 |
+| 日志脱敏收敛/压行还原（S3-6b2） | 各文件私有 `scoped`/`errText`/`urlFree` 与内联去 URL 表达式收敛为 `src/infra/logger.js` 导出的 `moduleLogger(name, logger?)`/`errText(err, { max, stripControl })`/`redactUrls(text, max)`，输出逐字节不变；S3-6a/6b 的 12 处压行与 `src/settings.js` 1 处存量一行多语句还原为一行一句；eslint 对 `src/**/*.js` 开 `max-statements-per-line: 1`；`check-size.js` 支持文件级 `maxLines`（只放宽 >1000 行存量增长）与函数级 `functions`（只放宽登记的存量超长函数行数，助理裁决 06-decision-01）。函数级豁免 10 个：book-source `executeRun`/`worker`/`startBookSourceCheckRun`、db `migrateTtsResources`、resource-sync `syncDueResources`、settings `updateSettings`、subscription-checks `runSubscriptionCheck`、tvbox `startTvboxCheckRun`/`executeRun`/`worker#1`。文件级 size 豁免：`src/book-source-checks.js`、`src/db.js`、`src/tvbox-checks.js`、`src/logs.js`、`src/notifications.js`、`src/subscription-checks.js`、`src/holiday-fetch.js`、`src/mcp-gateway.js` | S4 拆分对应文件时删除 `.quality/size-exempt.json` 条目 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |

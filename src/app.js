@@ -34,17 +34,15 @@ import { createSubscriptionsHandlers } from './modules/subscriptions/handlers.js
 import { createSubscriptionsPublicRoutes } from './modules/subscriptions/public-routes.js';
 import { createAiAdminHandlers } from './modules/ai-admin/handlers.js';
 import { createAiGatewayHandler } from './modules/ai-gateway/service.js';
-import { createLogger } from './infra/logger.js';
+import { createLogger, moduleLogger, redactUrls } from './infra/logger.js';
 
-const urlFree = (value) =>
-  String(value ?? '')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .slice(0, 200);
+const LOG_MODULE = 'app';
 
 /* logError 依赖适配器：首参作 message，其余参数去 URL、截断后放进 context.details；默认 module=app。 */
 export function createLogErrorAdapter(logger = createLogger()) {
-  const log = logger.child({ module: 'app' });
-  return (message, ...details) => log.error(urlFree(message), { details: details.map(urlFree) });
+  const log = moduleLogger(LOG_MODULE, logger);
+  return (message, ...details) =>
+    log.error(redactUrls(message), { details: details.map((detail) => redactUrls(detail)) });
 }
 
 /* handler 模块依赖袋：模块只依赖这里注入的既有能力，禁止反向 import 装配根。 */

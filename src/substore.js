@@ -11,9 +11,10 @@ import {
   setSubscriptionEnabled as persistSubscriptionEnabled,
 } from './db.js';
 import { maskSecret } from './crypto.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 // 只记聚合 id 与去 URL 的错误摘要；可注入 logger，默认 module=substore。
-const scoped = (logger) => logger.child({ module: 'substore' }); const substoreLogger = scoped(createLogger()); const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+const LOG_MODULE = 'substore';
+const substoreLogger = moduleLogger(LOG_MODULE);
 
 export const SUBSCRIPTION_ACCESS_TOKEN_MIN = 6;
 export const SUBSCRIPTION_ACCESS_TOKEN_MAX = 128;
@@ -454,7 +455,12 @@ async function deleteHiddenLinkAggregates(name, logger = substoreLogger) {
     if (!names.includes(target)) continue;
     remove.run(row.id);
     // 集合只是生成链接时的内部缓存；清理失败不影响订阅删除本身。
-    await deleteAggregateCollection(aggregateCollectionName(row.id)).catch((err) => scoped(logger).warn('清理隐藏订阅链接集合失败', { aggregateId: row.id, error: errText(err) }));
+    await deleteAggregateCollection(aggregateCollectionName(row.id)).catch((err) =>
+      moduleLogger(LOG_MODULE, logger).warn('清理隐藏订阅链接集合失败', {
+        aggregateId: row.id,
+        error: errText(err),
+      }),
+    );
   }
 }
 

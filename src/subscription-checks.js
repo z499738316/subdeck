@@ -4,7 +4,7 @@ import { sha1, randomToken } from './crypto.js';
 import { readCheckSettings, CHECK_INTERVAL_HOURS } from './settings.js';
 import { listSubscriptionDetails } from './substore.js';
 import { assertSafeUrl } from './tvbox.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 import {
   cancelPendingNotifications,
   clearNotificationEventState,
@@ -1069,8 +1069,9 @@ function manualLimitError(name, now) {
   });
 }
 
-const scoped = (logger) => logger.child({ module: 'subscription-check' }); const notifyLogger = scoped(createLogger()); // 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
-const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+// 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
+const LOG_MODULE = 'subscription-check';
+const notifyLogger = moduleLogger(LOG_MODULE);
 function notifyThreshold(name, displayName, check) {
   const settings = readCheckSettings();
   const threshold = evaluateThreshold(check, settings);
@@ -1175,7 +1176,10 @@ export async function runSubscriptionCheck(
           noFlow: false,
         });
       } catch (err) { // 通知入队失败不能影响体检结果；只记订阅名与去 URL 的错误信息，防路径 token 入日志。
-        scoped(logger).warn('订阅阈值提醒派发失败', { subscription: key, error: errText(err) });
+        moduleLogger(LOG_MODULE, logger).warn('订阅阈值提醒派发失败', {
+          subscription: key,
+          error: errText(err),
+        });
       }
     }
     return {
@@ -1360,7 +1364,12 @@ export async function startRunAll({ now = Date.now(), logger = notifyLogger } = 
   ).catch((err) => {
     state.finished = true;
     state.finishedAt = nowIso();
-    scoped(logger).warn('全部体检失败', { runId: state.runId, done: state.done, total: state.total, error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).warn('全部体检失败', {
+      runId: state.runId,
+      done: state.done,
+      total: state.total,
+      error: errText(err),
+    });
   });
   return publicRunState(state);
 }
@@ -1451,7 +1460,11 @@ async function autoTick() {
   if (!autoDue(settings, now)) return;
   await runAutoBatch(now);
 }
-const safeAutoTick = (logger) => autoTick().catch((err) => scoped(logger).warn('自动体检失败', { error: errText(err) })); // 异常只记日志，不中断定时器
+// 异常只记日志，不中断定时器
+const safeAutoTick = (logger) =>
+  autoTick().catch((err) =>
+    moduleLogger(LOG_MODULE, logger).warn('自动体检失败', { error: errText(err) }),
+  );
 
 /** 启动自动体检调度：首轮至少延迟 60s，之后每分钟检查一次是否到期。 */
 export function startSubscriptionChecks({ logger = notifyLogger } = {}) {

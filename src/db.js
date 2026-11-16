@@ -22,9 +22,10 @@ import {
 import { DATA_DIR } from './paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
 import { parseAiBudget, serializeAiBudget } from './shared/ai/budget-config.js';
-import { createLogger } from './infra/logger.js';
-// 迁移日志只记计数/错误摘要（URL 换 [url] 并截断）；logger 只依赖 node:url，模块加载期即可用。
-const scoped = (logger) => logger.child({ module: 'db' }); const dbLogger = scoped(createLogger()); const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+import { errText, moduleLogger } from './infra/logger.js';
+// 迁移日志只记计数/错误摘要（errText 去 URL 并截断）；logger 只依赖 node:url，模块加载期即可用。
+const LOG_MODULE = 'db';
+const dbLogger = moduleLogger(LOG_MODULE);
 
 export const DB_PATH = path.join(DATA_DIR, 'subdeck.db');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'configdeck.db');
@@ -923,7 +924,7 @@ export function migrateAiEndpoints({ logger = dbLogger } = {}) {
   }
 
   if (migrated) {
-    scoped(logger).info('已把 AI 模型的端点配置迁移为显式路径', { migrated });
+    moduleLogger(LOG_MODULE, logger).info('已把 AI 模型的端点配置迁移为显式路径', { migrated });
   }
 }
 
@@ -945,7 +946,7 @@ export function migrateAiModelTypes({ logger = dbLogger } = {}) {
       )
       .all();
   } catch (error) {
-    scoped(logger).warn('AI 模型类型回填跳过', { error: errText(error) });
+    moduleLogger(LOG_MODULE, logger).warn('AI 模型类型回填跳过', { error: errText(error) });
     return;
   }
   const update = db.prepare('UPDATE resources SET ai_model_type = ? WHERE id = ?');
@@ -960,7 +961,7 @@ export function migrateAiModelTypes({ logger = dbLogger } = {}) {
     migrated += 1;
   }
   if (migrated) {
-    scoped(logger).info('已为 AI 模型回填默认类型', { migrated });
+    moduleLogger(LOG_MODULE, logger).info('已为 AI 模型回填默认类型', { migrated });
   }
 }
 
@@ -1069,7 +1070,9 @@ function backupBeforeTtsMigration(logger = dbLogger) {
     } catch {
       /* 清理失败不影响中止结论 */
     }
-    scoped(logger).error('TTS 迁移前备份失败，已中止迁移（未写入任何数据）', { error: errText(error) });
+    moduleLogger(LOG_MODULE, logger).error('TTS 迁移前备份失败，已中止迁移（未写入任何数据）', {
+      error: errText(error),
+    });
     return null;
   }
 }
@@ -1090,7 +1093,7 @@ export function migrateTtsResources({ logger = dbLogger } = {}) {
       )
       .all();
   } catch (error) {
-    scoped(logger).warn('TTS 资源迁移跳过', { error: errText(error) });
+    moduleLogger(LOG_MODULE, logger).warn('TTS 资源迁移跳过', { error: errText(error) });
     return counts;
   }
   counts.total = rows.length;
@@ -1163,7 +1166,11 @@ export function migrateTtsResources({ logger = dbLogger } = {}) {
 
   if (!updates.length) {
     if (counts.failed) {
-      scoped(logger).warn('TTS 资源迁移存在不可迁移资源', { migrated: 0, skipped: counts.skipped, failed: counts.failed });
+      moduleLogger(LOG_MODULE, logger).warn('TTS 资源迁移存在不可迁移资源', {
+        migrated: 0,
+        skipped: counts.skipped,
+        failed: counts.failed,
+      });
     }
     return counts;
   }
@@ -1197,13 +1204,19 @@ export function migrateTtsResources({ logger = dbLogger } = {}) {
     } catch {
       /* 事务已回滚 */
     }
-    scoped(logger).error('TTS 资源迁移写入失败，已回滚', { error: errText(error) });
+    moduleLogger(LOG_MODULE, logger).error('TTS 资源迁移写入失败，已回滚', {
+      error: errText(error),
+    });
     counts.migrated = 0;
     counts.failed += updates.length;
     counts.aborted = true;
     return counts;
   }
-  scoped(logger).info('TTS 资源迁移完成', { migrated: counts.migrated, skipped: counts.skipped, failed: counts.failed });
+  moduleLogger(LOG_MODULE, logger).info('TTS 资源迁移完成', {
+    migrated: counts.migrated,
+    skipped: counts.skipped,
+    failed: counts.failed,
+  });
   return counts;
 }
 

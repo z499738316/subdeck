@@ -15,7 +15,7 @@ import { db } from './db.js';
 import { getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
 import { assertSafeUrl } from './tvbox.js';
-import { createLogger } from './infra/logger.js';
+import { moduleLogger, redactUrls } from './infra/logger.js';
 
 export const HOLIDAY_PRIMARY_SOURCE = 'holiday-cn';
 export const HOLIDAY_BACKUP_SOURCE = 'timor';
@@ -755,10 +755,12 @@ async function fetchForYear(year, { now, deadline, refreshHours }) {
   return { ...backupError, requestedYear: year, primaryError };
 }
 
-const scoped = (logger) => logger.child({ module: 'holiday' }); const holidayLogger = scoped(createLogger()); // 只记来源/年份/状态/计数/错误码/host，不记完整 URL
+// 只记来源/年份/状态/计数/错误码/host，不记完整 URL
+const LOG_MODULE = 'holiday';
+const holidayLogger = moduleLogger(LOG_MODULE);
 function logRefreshResult(result, logger = holidayLogger) {
   const status = result.ok ? 'ok' : result.notPublished ? 'not_published' : 'error';
-  scoped(logger).info('节假日刷新结果', {
+  moduleLogger(LOG_MODULE, logger).info('节假日刷新结果', {
     source: result.source || 'unknown', year: result.requestedYear ?? result.year ?? '', status,
     http: Number(result.httpStatus) || 0, durationMs: Number(result.durationMs) || 0, bytes: Number(result.bytes) || 0,
     entries: (result.records || []).length, error: result.code || '', host: result.host || '',
@@ -1151,8 +1153,8 @@ async function autoRefreshTick(now = Date.now(), logger = holidayLogger) {
     await refreshHolidayWindow({ years: due, trigger: 'auto', now, logger });
   } catch (err) {
     // 后台失败只记录脱敏原因（错误码优先，message 去 URL），不影响服务运行。
-    const error = String(err?.code || err?.message || 'unknown').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
-    scoped(logger).warn('节假日自动刷新失败', { years: due, error });
+    const error = redactUrls(err?.code || err?.message || 'unknown');
+    moduleLogger(LOG_MODULE, logger).warn('节假日自动刷新失败', { years: due, error });
   }
 }
 

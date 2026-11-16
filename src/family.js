@@ -18,7 +18,7 @@ import { HttpError } from './errors.js';
 import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
 export { STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
 import { assertSafeUrl } from './tvbox.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 
 export const FAMILY_INTERVAL_MIN = 60;
 export const FAMILY_INTERVAL_MAX = 3600;
@@ -657,10 +657,14 @@ export async function runDueFamilyChecks(now = Date.now()) {
 }
 
 // 定时探测失败只记去 URL 的错误摘要；logger/run 仅测试注入，生产走默认值。
-const scoped = (logger) => logger.child({ module: 'family' }); const familyLogger = scoped(createLogger()); const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+const LOG_MODULE = 'family';
+const familyLogger = moduleLogger(LOG_MODULE);
 export function startFamilyChecks({ tickMs = 30_000, logger = familyLogger, run = runDueFamilyChecks } = {}) {
   if (schedulerTimer) return schedulerTimer;
-  const tick = () => run().catch((err) => scoped(logger).error('定时探测失败', { error: errText(err) }));
+  const tick = () =>
+    run().catch((err) =>
+      moduleLogger(LOG_MODULE, logger).error('定时探测失败', { error: errText(err) }),
+    );
   schedulerTimer = setInterval(tick, tickMs);
   if (typeof schedulerTimer.unref === 'function') schedulerTimer.unref();
   return schedulerTimer;

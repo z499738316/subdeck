@@ -12,7 +12,7 @@ import {
   reasonLabel as bookSourceReasonLabel,
 } from './book-source-checks.js';
 import { dispatchEvent } from './notifications.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 import {
   normalizeTvboxTemplates,
   previewTvboxChannelRows,
@@ -1156,7 +1156,11 @@ export async function startTvboxCheckRun({ scope = {}, sampleChannels = false, t
   activeRuns.set(state.runId, state);
   activeRunId = state.runId;
   executeRun(state).catch((err) => {
-    scoped(logger).error('TVBox 体检批次执行失败', { runId: state.runId, checked: state.checked, error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).error('TVBox 体检批次执行失败', {
+      runId: state.runId,
+      checked: state.checked,
+      error: errText(err, { stripControl: true }),
+    });
     state.timedOut = true;
     state.finished = true;
     activeRuns.delete(state.runId);
@@ -1319,14 +1323,20 @@ export function buildTvboxNotification({ checked, passed, suspect, resourceNames
   };
 }
 
-const scoped = (logger) => logger.child({ module: 'tvbox-check' }); const checkLogger = scoped(createLogger()); // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
-const errText = (err) => clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
+// 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志；错误摘要额外把控制字符换空格
+const LOG_MODULE = 'tvbox-check';
+const checkLogger = moduleLogger(LOG_MODULE);
 function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = state.logger || checkLogger } = {}) {
   try {
     if (!shouldNotifyTvboxRun(state)) return;
     dispatch(buildTvboxNotification({ ...state, resourceNames: state.suspectNames }));
   } catch (err) {
-    scoped(logger).warn('TVBox 体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).warn('TVBox 体检通知派发失败', {
+      runId: state.runId,
+      checked: Number(state.checked) || 0,
+      suspect: Number(state.suspect) || 0,
+      error: errText(err, { stripControl: true }),
+    });
   }
 }
 
@@ -1492,7 +1502,11 @@ async function executeRun(state) {
         state.unknown += 1;
         setRunCounts(state);
         if (state.exceptionCount === 0) {
-          scoped(state.logger).warn('TVBox 体检单目标探测异常', { runId: state.runId, resourceId: target.resourceId, error: errText(err) });
+          moduleLogger(LOG_MODULE, state.logger).warn('TVBox 体检单目标探测异常', {
+            runId: state.runId,
+            resourceId: target.resourceId,
+            error: errText(err, { stripControl: true }),
+          });
         }
         state.exceptionCount += 1;
       } finally {
@@ -1515,7 +1529,10 @@ async function executeRun(state) {
     try {
       await runChannelSampling(state);
     } catch (err) {
-      scoped(state.logger).warn('TVBox 频道抽检失败', { runId: state.runId, error: errText(err) });
+      moduleLogger(LOG_MODULE, state.logger).warn('TVBox 频道抽检失败', {
+        runId: state.runId,
+        error: errText(err, { stripControl: true }),
+      });
     }
   }
   finalize();

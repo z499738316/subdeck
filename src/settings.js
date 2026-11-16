@@ -385,7 +385,8 @@ export function updateSettings(input = {}) {
   if (typeof input.aiBudgetEnforcement === 'boolean') {
     // D8 全局执行开关：只控制 429 与告警，不删除预算配置，计数继续。
     setSetting('ai_budget_enforcement', input.aiBudgetEnforcement ? '1' : '0');
-  }  if (input.bookSourceCheckIntervalHours !== undefined) {
+  }
+  if (input.bookSourceCheckIntervalHours !== undefined) {
     // 只接受 24/72/168，非法值直接忽略，保持现有设置不变。
     const value = Number(String(input.bookSourceCheckIntervalHours).trim());
     if (BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(value)) {

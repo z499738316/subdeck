@@ -81,7 +81,26 @@ function loadExemptions() {
   return data.files && typeof data.files === 'object' ? data.files : {};
 }
 
-function checkFileSize({ rel, category, lines, baseLines, isNew, failures, warnings }) {
+// maxLines 只放宽“>1000 行存量不得增长”这一条：上限精确到登记行数，函数规模与阈值跨越照常检查。
+function exemptMaxLines(exemption) {
+  const value = exemption?.maxLines;
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+// functions 只放宽“存量超长函数不得变长”这一条：按函数 key（名称#序号）精确到登记行数；
+// 新增函数、新文件函数、阈值跨越照常严判。
+function exemptFunctionMax(exemption, key) {
+  const value = exemption?.functions?.[key]?.maxLines;
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function hasExemptCaps(exemption) {
+  if (exemptMaxLines(exemption) !== null) return true;
+  const functions = exemption?.functions;
+  return Boolean(functions && typeof functions === 'object' && Object.keys(functions).length);
+}
+
+function checkFileSize({ rel, category, lines, baseLines, isNew, exemption, failures, warnings }) {
   const rule = LIMITS[category];
   if (!rule || !Number.isFinite(rule.existingCap)) return;
   if (isNew || baseLines === null) {
@@ -91,7 +110,12 @@ function checkFileSize({ rel, category, lines, baseLines, isNew, failures, warni
     return;
   }
   if (lines > 1000 && lines > baseLines) {
-    failures.push(`${rel}:1 file-lines ${lines} > ${baseLines}（>1000 行存量文件不得增长）`);
+    const maxLines = exemptMaxLines(exemption);
+    if (maxLines === null) {
+      failures.push(`${rel}:1 file-lines ${lines} > ${baseLines}（>1000 行存量文件不得增长）`);
+    } else if (lines > maxLines) {
+      failures.push(`${rel}:1 file-lines ${lines} > maxLines ${maxLines}（豁免上限）`);
+    }
     return;
   }
   if (baseLines > rule.existingCap) {
@@ -106,7 +130,8 @@ function checkFileSize({ rel, category, lines, baseLines, isNew, failures, warni
   }
 }
 
-function checkFunctions({ rel, category, source, baseSource, isNew, changedRanges, failures }) {
+function checkFunctions(options) {
+  const { rel, category, source, baseSource, isNew, changedRanges, exemption, failures } = options;
   if (!/\.(js|mjs|cjs|ts|tsx)$/.test(rel)) return;
   const parsed = parseFunctions(source, rel);
   if (!parsed.ok) {
@@ -133,12 +158,21 @@ function checkFunctions({ rel, category, source, baseSource, isNew, changedRange
       continue;
     }
     const baseLength = baseLengths.get(fn.key);
-    if (baseLength === undefined || fn.length > baseLength) {
-      const note = baseLength === undefined ? '新增函数' : `存量 ${baseLength} 行`;
-      failures.push(
-        `${rel}:${fn.startLine} function-lines ${fn.name} ${fn.length} > ${limit}（${note}）`,
-      );
+    if (baseLength !== undefined && fn.length <= baseLength) continue;
+    const maxLines = baseLength === undefined ? null : exemptFunctionMax(exemption, fn.key);
+    if (maxLines !== null) {
+      if (fn.length > maxLines) {
+        const note = `${fn.key} 豁免上限`;
+        failures.push(
+          `${rel}:${fn.startLine} function-lines ${fn.name} ${fn.length} > maxLines ${maxLines}（${note}）`,
+        );
+      }
+      continue;
     }
+    const note = baseLength === undefined ? '新增函数' : `存量 ${baseLength} 行`;
+    failures.push(
+      `${rel}:${fn.startLine} function-lines ${fn.name} ${fn.length} > ${limit}（${note}）`,
+    );
   }
 }
 
@@ -174,7 +208,7 @@ function loadContext(allMode) {
   };
 }
 
-function inspectFile(rel, context, failures, warnings) {
+function inspectFile(rel, context, exemption, failures, warnings) {
   const category = classifyFile(rel);
   if (!category) return false;
   const source = readFileSafe(path.join(ROOT, rel));
@@ -187,6 +221,7 @@ function inspectFile(rel, context, failures, warnings) {
     lines: countLines(source),
     baseLines: baseSource === null ? null : countLines(baseSource),
     isNew,
+    exemption,
     failures,
     warnings,
   });
@@ -197,6 +232,7 @@ function inspectFile(rel, context, failures, warnings) {
     baseSource,
     isNew,
     changedRanges: isNew ? [] : addedRanges(rel, context.base),
+    exemption,
     failures,
   });
   return true;
@@ -220,6 +256,10 @@ function main() {
   let checked = 0;
   for (const rel of context.files) {
     const exemption = exemptions[rel];
+    const newWithMaxLines = !context.baseFiles.has(rel) && hasExemptCaps(exemption);
+    if (exemption && !exemption.skip && newWithMaxLines) {
+      console.log(`忽略豁免（新增文件不得豁免）：${rel}`);
+    }
     if (exemption && exemption.skip) {
       // 豁免只对 base 已存在的文件生效；新增文件必须接受新文件严判。
       if (!context.baseFiles.has(rel)) {
@@ -233,7 +273,7 @@ function main() {
         continue;
       }
     }
-    if (inspectFile(rel, context, failures, warnings)) checked += 1;
+    if (inspectFile(rel, context, exemption, failures, warnings)) checked += 1;
   }
   for (const failure of failures) console.log(failure);
   for (const warning of warnings) console.log(`告警：${warning}`);

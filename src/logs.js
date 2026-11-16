@@ -14,7 +14,7 @@ import {
   aiDefaultBillingUnitSize,
 } from './shared/ai/protocol/index.js';
 import { loadHolidayCalendar, describeHolidayCalendar } from './infra/holidays.js';
-import { createLogger } from './infra/logger.js';
+import { errText, moduleLogger } from './infra/logger.js';
 import {
   finalizeLogContext,
   nonNegInt,
@@ -118,8 +118,9 @@ function scheduleAccessFlush() {
  * 整批放在一个事务里提交；写失败时回滚并丢弃该批（不重排队，避免坏数据
  * 造成无限重试），只打印错误——日志失败不能影响业务。
  */
-const scoped = (logger) => logger.child({ module: 'logs' }); const logsLogger = scoped(createLogger()); // 只写 stdout，不写库，避免日志写失败递归；只记条数与去 URL 的错误信息
-const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+// 只写 stdout，不写库，避免日志写失败递归；只记条数与去 URL 的错误信息
+const LOG_MODULE = 'logs';
+const logsLogger = moduleLogger(LOG_MODULE);
 export function flushAccessLogs({ limit = Infinity, logger = logsLogger } = {}) {
   if (!accessQueue.length) return 0;
   const count = Math.max(1, Math.min(accessQueue.length, limit));
@@ -138,7 +139,10 @@ export function flushAccessLogs({ limit = Infinity, logger = logsLogger } = {}) 
     } catch {
       /* 事务可能已被 SQLite 自动回滚 */
     }
-    scoped(logger).error('写入访问日志失败，已丢弃本批', { dropped: batch.length, error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).error('写入访问日志失败，已丢弃本批', {
+      dropped: batch.length,
+      error: errText(err),
+    });
     written = 0;
   }
   if (accessQueue.length) scheduleAccessFlush();
@@ -234,7 +238,10 @@ export function recordAuditLog({
       truncate(userAgent, 300)
     );
   } catch (err) {
-    scoped(logger).error('写入操作日志失败', { action: truncate(action, 60), error: errText(err) });
+    moduleLogger(LOG_MODULE, logger).error('写入操作日志失败', {
+      action: truncate(action, 60),
+      error: errText(err),
+    });
   }
 }
 
@@ -1853,13 +1860,16 @@ export function pruneLogs(now = Date.now()) {
 export function startLogRetention({ logger = logsLogger } = {}) {
   const removed = pruneLogs();
   if (removed.access || removed.audit) {
-    scoped(logger).info('已清理过期日志', { access: removed.access, audit: removed.audit });
+    moduleLogger(LOG_MODULE, logger).info('已清理过期日志', {
+      access: removed.access,
+      audit: removed.audit,
+    });
   }
   const timer = setInterval(() => {
     try {
       pruneLogs();
     } catch (err) {
-      scoped(logger).error('清理日志失败', { error: errText(err) });
+      moduleLogger(LOG_MODULE, logger).error('清理日志失败', { error: errText(err) });
     }
   }, 6 * 60 * 60 * 1000);
   timer.unref?.();

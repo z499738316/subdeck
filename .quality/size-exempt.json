@@ -1,4 +1,123 @@
 {
   "version": 1,
-  "files": {}
+  "files": {
+    "src/book-source-checks.js": {
+      "maxLines": 2556,
+      "baseLines": 2541,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化",
+      "functions": {
+        "executeRun#0": {
+          "maxLines": 140,
+          "baseLines": 137,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        },
+        "worker#0": {
+          "maxLines": 84,
+          "baseLines": 81,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        },
+        "startBookSourceCheckRun#0": {
+          "maxLines": 99,
+          "baseLines": 95,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    },
+    "src/db.js": {
+      "maxLines": 2040,
+      "baseLines": 2027,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化",
+      "functions": {
+        "migrateTtsResources#0": {
+          "maxLines": 137,
+          "baseLines": 127,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    },
+    "src/holiday-fetch.js": {
+      "maxLines": 1196,
+      "baseLines": 1194,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
+    },
+    "src/logs.js": {
+      "maxLines": 1877,
+      "baseLines": 1867,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
+    },
+    "src/mcp-gateway.js": {
+      "maxLines": 1101,
+      "baseLines": 1096,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
+    },
+    "src/notifications.js": {
+      "maxLines": 1730,
+      "baseLines": 1725,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
+    },
+    "src/resource-sync.js": {
+      "task": "S3-6b2",
+      "reason": "只登记函数级豁免，文件行数未超 1000 行不需要 maxLines，由 S4 拆分消化",
+      "functions": {
+        "syncDueResources#0": {
+          "maxLines": 73,
+          "baseLines": 66,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    },
+    "src/settings.js": {
+      "task": "S3-6b2",
+      "reason": "只登记函数级豁免，文件行数未超 1000 行不需要 maxLines，由 S4 拆分消化",
+      "functions": {
+        "updateSettings#0": {
+          "maxLines": 121,
+          "baseLines": 120,
+          "reason": "拆开 `}  if (` 一行两句（max-statements-per-line）必然 +1 行；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    },
+    "src/subscription-checks.js": {
+      "maxLines": 1510,
+      "baseLines": 1497,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化",
+      "functions": {
+        "runSubscriptionCheck#0": {
+          "maxLines": 91,
+          "baseLines": 88,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    },
+    "src/tvbox-checks.js": {
+      "maxLines": 1917,
+      "baseLines": 1900,
+      "task": "S3-6b2",
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化",
+      "functions": {
+        "startTvboxCheckRun#0": {
+          "maxLines": 80,
+          "baseLines": 76,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        },
+        "executeRun#0": {
+          "maxLines": 200,
+          "baseLines": 193,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        },
+        "worker#1": {
+          "maxLines": 125,
+          "baseLines": 121,
+          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
+        }
+      }
+    }
+  }
 }

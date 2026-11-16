@@ -1,6 +1,6 @@
 import { HttpError } from '../errors.js';
 import { VERSION } from '../infra/config.js';
-import { createLogger } from '../infra/logger.js';
+import { errText, moduleLogger } from '../infra/logger.js';
 import { sendError, sendText } from './response.js';
 import { isDeckPath, serveStatic } from './static.js';
 
@@ -33,12 +33,8 @@ async function handleDeckRequest(req, res, deckPath, query, handleApi) {
 }
 
 // 500 只记错误类型名 + 去 URL、截断的 message，不记整个 err（stack/请求信息）；ctx.logger 可注入（测试用）。
-const scoped = (logger) => logger.child({ module: 'server' });
-const serverLogger = scoped(createLogger());
-const errText = (err) =>
-  String(err?.message ?? err)
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .slice(0, 200);
+const LOG_MODULE = 'server';
+const serverLogger = moduleLogger(LOG_MODULE);
 
 function handleRequestError(res, err, logger = serverLogger) {
   if (res.headersSent) {
@@ -53,7 +49,7 @@ function handleRequestError(res, err, logger = serverLogger) {
     sendError(res, err.status, err.message, err.extra);
     return;
   }
-  scoped(logger).error('未处理的错误', {
+  moduleLogger(LOG_MODULE, logger).error('未处理的错误', {
     name: typeof err?.name === 'string' ? err.name : 'Error',
     error: errText(err),
   });

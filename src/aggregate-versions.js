@@ -8,10 +8,11 @@ import {
   summarizeProfileVersion,
 } from './profile.js';
 import { readVersionRetention } from './settings.js';
-import { createLogger } from './infra/logger.js';
+import { moduleLogger } from './infra/logger.js';
 
 // 同 versions.js：只记聚合 id/动作/错误类型名，不记 message/配置内容。
-const scoped = (logger) => logger.child({ module: 'aggregate-versions' }); const aggregateVersionLogger = scoped(createLogger());
+const LOG_MODULE = 'aggregate-versions';
+const aggregateVersionLogger = moduleLogger(LOG_MODULE);
 const errName = (err) => (typeof err?.name === 'string' ? err.name : 'Error');
 
 /*
@@ -168,12 +169,18 @@ export function recordAggregateVersionSafe(aggregate, { logger = aggregateVersio
       try {
         cleanupAggregateVersions(aggregate.id);
       } catch (err) {
-        scoped(logger).warn('聚合版本清理失败', { aggregateId: Number(aggregate.id) || 0, error: errName(err) });
+        moduleLogger(LOG_MODULE, logger).warn('聚合版本清理失败', {
+          aggregateId: Number(aggregate.id) || 0,
+          error: errName(err),
+        });
       }
     }
     return result;
   } catch (err) {
-    scoped(logger).warn('聚合版本写入失败', { aggregateId: Number(aggregate?.id) || 0, error: errName(err) });
+    moduleLogger(LOG_MODULE, logger).warn('聚合版本写入失败', {
+      aggregateId: Number(aggregate?.id) || 0,
+      error: errName(err),
+    });
     return {
       created: false,
       skipped: 'failed',
@@ -403,7 +410,10 @@ export function cleanupAllAggregateVersions(retention = readVersionRetention(), 
       removed += cleanupAggregateVersions(row.aggregate_id, retention);
     } catch (err) {
       failed += 1;
-      scoped(logger).warn('聚合版本清理失败', { aggregateId: Number(row.aggregate_id) || 0, error: errName(err) });
+      moduleLogger(LOG_MODULE, logger).warn('聚合版本清理失败', {
+        aggregateId: Number(row.aggregate_id) || 0,
+        error: errName(err),
+      });
     }
   }
   return { removed, failed };
@@ -417,7 +427,7 @@ export function startAggregateVersionRetention({ now = false, logger = aggregate
     try {
       cleanupAllAggregateVersions(undefined, { logger });
     } catch (err) {
-      scoped(logger).warn('聚合版本全库清理失败', { error: errName(err) });
+      moduleLogger(LOG_MODULE, logger).warn('聚合版本全库清理失败', { error: errName(err) });
     }
   };
   if (now) run();
