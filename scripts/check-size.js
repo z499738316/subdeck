@@ -3,7 +3,8 @@
 // 用法：
 //   node scripts/check-size.js         # 变更集，失败退出 1
 //   node scripts/check-size.js --all   # 全仓只读报告，不阻断
-// base：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD。
+// base：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD；拿不到 base 时失败关闭（exit 2）。
+// 非 --all 模式先做 size-exempt 防放大（scripts/lib/size-exempt-guard.js），不受变更集限制。
 import path from 'node:path';
 import {
   countLines,
@@ -17,6 +18,7 @@ import {
   runGit,
 } from './lib/gate-common.js';
 import { overlaps, parseAddedRanges, parseFunctions } from './lib/function-size.js';
+import { checkExemptGrowth } from './lib/size-exempt-guard.js';
 
 const ROOT = process.cwd();
 const FUNCTION_MAX = 60;
@@ -238,6 +240,19 @@ function inspectFile(rel, context, exemption, failures, warnings) {
   return true;
 }
 
+function guardExemptGrowth(base) {
+  const result = checkExemptGrowth(ROOT, base);
+  if (result.error) {
+    console.error(result.error);
+    process.exit(2);
+  }
+  if (!result.failures.length) return;
+  for (const failure of result.failures) console.log(failure);
+  const code = result.taskCode ? `当前任务短码 ${result.taskCode}` : '无当前任务短码';
+  console.log(`规模检查：size-exempt 防放大 ${result.failures.length} 个失败（${code}）`);
+  process.exit(1);
+}
+
 function main() {
   const allMode = process.argv.includes('--all');
   const context = loadContext(allMode);
@@ -245,6 +260,7 @@ function main() {
     console.error(context.error);
     process.exit(2);
   }
+  if (!allMode) guardExemptGrowth(context.base);
   if (!context.files.length) {
     const base = context.base.slice(0, 12);
     console.log(`无变更文件（base ${base}，来源 ${context.source}）`);

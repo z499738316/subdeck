@@ -61,11 +61,13 @@ function cleanup(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-function runSize(dir, base, args = []) {
+function runSize(dir, base, args = [], extraEnv = {}) {
+  const env = { ...process.env, GATE_BASE_REF: base, ...extraEnv };
+  if (!('SIZE_EXEMPT_TASK' in extraEnv)) delete env.SIZE_EXEMPT_TASK;
   const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, GATE_BASE_REF: base },
+    env,
   });
   return {
     status: result.status,
@@ -73,8 +75,8 @@ function runSize(dir, base, args = []) {
   };
 }
 
-function expectSize(dir, base, status, needle) {
-  const result = runSize(dir, base);
+function expectSize(dir, base, status, needle, env = {}) {
+  const result = runSize(dir, base, [], env);
   assert.equal(result.status, status, result.output);
   if (needle) assert.ok(result.output.includes(needle), `缺少输出：${needle}\n${result.output}`);
   return result;
@@ -195,16 +197,19 @@ test('生成目录与构建产物不参与规模检查，但非根目录同名�
   expectSize(dir, base, 1, 'src/data/generated.js:1 file-lines 401 > 400');
 });
 
+// 新增 skip 条目须带当前任务短码（S3-6c 防放大），此处以覆盖变量提供。
+const SKIP_ENV = { SIZE_EXEMPT_TASK: 'S3-6c' };
+
 test('新增文件写进 size-exempt 仍必须被检查并阻断', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(
     dir,
     '.quality/size-exempt.json',
-    `${JSON.stringify({ version: 1, files: { 'src/legacy-tool.js': { skip: true, reason: 'test' } } }, null, 2)}\n`,
+    `${JSON.stringify({ version: 1, files: { 'src/legacy-tool.js': { skip: true, task: 'S3-6c', reason: 'test' } } }, null, 2)}\n`,
   );
   write(dir, 'src/legacy-tool.js', codeLines(800));
-  const result = expectSize(dir, base, 1, 'file-lines 800 > 400');
+  const result = expectSize(dir, base, 1, 'file-lines 800 > 400', SKIP_ENV);
   assert.ok(
     result.output.includes('忽略豁免（新增文件不得豁免）：src/legacy-tool.js'),
     result.output,
@@ -217,24 +222,35 @@ test('存量文件可以显式豁免，移除豁免后恢复判定', (t) => {
   write(
     dir,
     '.quality/size-exempt.json',
-    `${JSON.stringify({ version: 1, files: { 'src/medium.js': { skip: true, reason: 'test' } } }, null, 2)}\n`,
+    `${JSON.stringify({ version: 1, files: { 'src/medium.js': { skip: true, task: 'S3-6c', reason: 'test' } } }, null, 2)}\n`,
   );
   write(dir, 'src/medium.js', codeLines(601));
-  expectSize(dir, base, 0);
+  expectSize(dir, base, 0, undefined, SKIP_ENV);
   fs.rmSync(path.join(dir, '.quality/size-exempt.json'));
   expectSize(dir, base, 1, '阈值跨越');
 });
 
+function exemptJson(files) {
+  return `${JSON.stringify({ version: 1, files }, null, 2)}\n`;
+}
+
 function writeExempt(dir, files) {
-  write(dir, '.quality/size-exempt.json', `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
+  write(dir, '.quality/size-exempt.json', exemptJson(files));
+}
+
+// 豁免语义用例：条目随 base 提交，避免触发 S3-6c 的“新增/放大须带当前任务短码”校验。
+function setupExemptRepo(files, exempt) {
+  return setupRepo({ ...files, '.quality/size-exempt.json': exemptJson(exempt) });
 }
 
 test('maxLines 豁免：未超上限通过、超过上限失败', (t) => {
-  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(1001) });
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy.js': codeLines(1001) },
+    {
+      'src/legacy.js': { maxLines: 1003, baseLines: 1001, task: 't', reason: 't' },
+    },
+  );
   t.after(() => cleanup(dir));
-  writeExempt(dir, {
-    'src/legacy.js': { maxLines: 1003, baseLines: 1001, task: 't', reason: 't' },
-  });
   write(dir, 'src/legacy.js', codeLines(1003));
   expectSize(dir, base, 0);
   write(dir, 'src/legacy.js', codeLines(1004));
@@ -243,25 +259,29 @@ test('maxLines 豁免：未超上限通过、超过上限失败', (t) => {
 
 test('maxLines 豁免不放宽函数规模：存量超长函数变长仍失败', (t) => {
   const legacy = `${codeLines(1000)}${functionSource('legacyFn', 68)}`;
-  const { dir, base } = setupRepo({ 'src/legacy.js': legacy });
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy.js': legacy },
+    {
+      'src/legacy.js': { maxLines: 2000, baseLines: 1070, task: 't', reason: 't' },
+    },
+  );
   t.after(() => cleanup(dir));
-  writeExempt(dir, {
-    'src/legacy.js': { maxLines: 2000, baseLines: 1070, task: 't', reason: 't' },
-  });
   write(dir, 'src/legacy.js', `${codeLines(1000)}${functionSource('legacyFn', 69)}`);
   expectSize(dir, base, 1, 'legacyFn 71 > 60（存量 70 行）');
 });
 
 test('函数级 maxLines 豁免：存量超长函数不超上限通过、超过上限失败', (t) => {
-  const { dir, base } = setupRepo({ 'src/legacy-fn.js': functionSource('legacyFn', 68) });
-  t.after(() => cleanup(dir));
-  writeExempt(dir, {
-    'src/legacy-fn.js': {
-      task: 't',
-      reason: 't',
-      functions: { 'legacyFn#0': { maxLines: 72, baseLines: 70, reason: 't' } },
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy-fn.js': functionSource('legacyFn', 68) },
+    {
+      'src/legacy-fn.js': {
+        task: 't',
+        reason: 't',
+        functions: { 'legacyFn#0': { maxLines: 72, baseLines: 70, reason: 't' } },
+      },
     },
-  });
+  );
+  t.after(() => cleanup(dir));
   write(dir, 'src/legacy-fn.js', functionSource('legacyFn', 70));
   expectSize(dir, base, 0);
   write(dir, 'src/legacy-fn.js', functionSource('legacyFn', 71));
@@ -270,18 +290,20 @@ test('函数级 maxLines 豁免：存量超长函数不超上限通过、超过�
 
 test('函数级豁免只认登记的 key，不放宽同文件其他函数和新增函数', (t) => {
   const legacy = `${functionSource('legacyFn', 68)}${functionSource('otherFn', 68)}`;
-  const { dir, base } = setupRepo({ 'src/legacy-fn.js': legacy });
-  t.after(() => cleanup(dir));
-  writeExempt(dir, {
-    'src/legacy-fn.js': {
-      task: 't',
-      reason: 't',
-      functions: {
-        'legacyFn#0': { maxLines: 90, baseLines: 70, reason: 't' },
-        'brandNew#0': { maxLines: 90, baseLines: 0, reason: 't' },
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy-fn.js': legacy },
+    {
+      'src/legacy-fn.js': {
+        task: 't',
+        reason: 't',
+        functions: {
+          'legacyFn#0': { maxLines: 90, baseLines: 70, reason: 't' },
+          'brandNew#0': { maxLines: 90, baseLines: 0, reason: 't' },
+        },
       },
     },
-  });
+  );
+  t.after(() => cleanup(dir));
   write(
     dir,
     'src/legacy-fn.js',
@@ -293,20 +315,24 @@ test('函数级豁免只认登记的 key，不放宽同文件其他函数和新�
 });
 
 test('函数级豁免对新增文件无效', (t) => {
-  const { dir, base } = setupRepo();
+  const { dir, base } = setupExemptRepo(
+    {},
+    {
+      'src/fresh.js': { functions: { 'freshFn#0': { maxLines: 90, baseLines: 0, reason: 't' } } },
+    },
+  );
   t.after(() => cleanup(dir));
-  writeExempt(dir, {
-    'src/fresh.js': { functions: { 'freshFn#0': { maxLines: 90, baseLines: 0, reason: 't' } } },
-  });
   write(dir, 'src/fresh.js', functionSource('freshFn', 62));
   const result = expectSize(dir, base, 1, 'freshFn 64 > 60（新文件函数上限）');
   assert.ok(result.output.includes('忽略豁免（新增文件不得豁免）：src/fresh.js'), result.output);
 });
 
 test('maxLines 豁免对新增文件无效', (t) => {
-  const { dir, base } = setupRepo();
+  const { dir, base } = setupExemptRepo(
+    {},
+    { 'src/fresh.js': { maxLines: 2000, baseLines: 0, task: 't', reason: 't' } },
+  );
   t.after(() => cleanup(dir));
-  writeExempt(dir, { 'src/fresh.js': { maxLines: 2000, baseLines: 0, task: 't', reason: 't' } });
   write(dir, 'src/fresh.js', codeLines(1200));
   const result = expectSize(dir, base, 1, 'file-lines 1200 > 400（新文件上限）');
   assert.ok(result.output.includes('忽略豁免（新增文件不得豁免）：src/fresh.js'), result.output);
@@ -341,4 +367,199 @@ test('check:size:all 只读报告不阻断', (t) => {
   const all = runSize(dir, base, ['--all']);
   assert.equal(all.status, 0, all.output);
   assert.ok(all.output.includes('file-lines 401 > 400'), all.output);
+});
+
+// ---- S3-6c：size-exempt 防放大（只减不增；新增/放大须带当前任务短码且等于实际行数） ----
+
+const LEGACY_EXEMPT = { maxLines: 1010, baseLines: 1001, task: 'S3-6b2', reason: 't' };
+
+function legacyRepo(exempt = { 'src/legacy.js': LEGACY_EXEMPT }) {
+  return setupExemptRepo({ 'src/legacy.js': codeLines(1001) }, exempt);
+}
+
+function expectGuard(dir, base, env, status, needle) {
+  const result = runSize(dir, base, [], env);
+  assert.equal(result.status, status, result.output);
+  if (needle) assert.ok(result.output.includes(needle), `缺少输出：${needle}\n${result.output}`);
+  return result;
+}
+
+function writePipeline(dir, state) {
+  write(dir, '.claude/pipeline/current', 'demo-task\n');
+  write(dir, '.claude/pipeline/demo-task/state.json', `${JSON.stringify(state)}\n`);
+}
+
+test('size-exempt 减少或删除条目通过（无当前任务也通过）', (t) => {
+  const { dir, base } = legacyRepo();
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1005 } });
+  expectGuard(dir, base, {}, 0);
+  writeExempt(dir, {});
+  expectGuard(dir, base, {}, 0);
+});
+
+test('size-exempt 放大且 task 非当前任务失败，输出旧值与新值', (t) => {
+  const { dir, base } = legacyRepo();
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1020 } });
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  const result = expectGuard(dir, base, env, 1, 'src/legacy.js maxLines（1010 → 1020）');
+  assert.ok(result.output.includes('task "S3-6b2" 不等于当前任务短码 "S3-6c"'), result.output);
+});
+
+test('size-exempt 放大带当前任务但 maxLines 不等于实际行数失败；精确等于才通过', (t) => {
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy.js': codeLines(1001) },
+    { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1002 } },
+  );
+  t.after(() => cleanup(dir));
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  write(dir, 'src/legacy.js', codeLines(1003));
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1009, task: 'S3-6c' } });
+  expectGuard(dir, base, env, 1, 'maxLines 必须等于实际行数 1003');
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1003, task: 'S3-6c' } });
+  expectGuard(dir, base, env, 0);
+});
+
+test('size-exempt task 只认精确短码：完整流水线 id、大小写不同都失败', (t) => {
+  const { dir, base } = legacyRepo({});
+  t.after(() => cleanup(dir));
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  for (const task of ['20261116072814-s3-6c-依赖方向修正-分层检查门禁', 's3-6c', 'S3-6']) {
+    writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1001, task } });
+    expectGuard(dir, base, env, 1, `task "${task}" 不等于当前任务短码 "S3-6c"`);
+  }
+});
+
+test('size-exempt 函数级 maxLines 放大或新增同样受约束', (t) => {
+  const exempt = {
+    'src/legacy-fn.js': {
+      task: 'S3-6b2',
+      reason: 't',
+      functions: { 'legacyFn#0': { maxLines: 72, baseLines: 70, reason: 't' } },
+    },
+  };
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy-fn.js': functionSource('legacyFn', 68) },
+    exempt,
+  );
+  t.after(() => cleanup(dir));
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  const grown = structuredClone(exempt);
+  grown['src/legacy-fn.js'].functions['legacyFn#0'].maxLines = 80;
+  writeExempt(dir, grown);
+  expectGuard(dir, base, env, 1, 'functions["legacyFn#0"].maxLines（72 → 80）');
+  // 函数级 task 优先于文件级；带当前任务且等于实际函数行数（70）时通过。
+  grown['src/legacy-fn.js'].functions['legacyFn#0'] = { maxLines: 70, task: 'S3-6c', reason: 't' };
+  writeExempt(dir, grown);
+  expectGuard(dir, base, env, 0);
+});
+
+test('size-exempt 新增远大于实际行数的条目失败', (t) => {
+  const { dir, base } = legacyRepo();
+  t.after(() => cleanup(dir));
+  writeExempt(dir, {
+    'src/legacy.js': LEGACY_EXEMPT,
+    'src/other.js': { maxLines: 5000, baseLines: 1, task: 'S3-6c', reason: 't' },
+  });
+  expectGuard(dir, base, { SIZE_EXEMPT_TASK: 'S3-6c' }, 1, 'src/other.js maxLines（新增 5000）');
+});
+
+test('size-exempt 当前任务短码：覆盖变量优先于 active 任务 title 首段', (t) => {
+  const { dir, base } = legacyRepo({});
+  t.after(() => cleanup(dir));
+  writePipeline(dir, { status: 'active', title: 'S3-6c 依赖方向修正 + 分层检查门禁' });
+  const entry = { ...LEGACY_EXEMPT, maxLines: 1001 };
+  writeExempt(dir, { 'src/legacy.js': { ...entry, task: 'S3-6c' } });
+  expectGuard(dir, base, {}, 0);
+  expectGuard(dir, base, { SIZE_EXEMPT_TASK: 'S3-6x' }, 1, '不等于当前任务短码 "S3-6x"');
+  writeExempt(dir, { 'src/legacy.js': { ...entry, task: 'S3-6x' } });
+  expectGuard(dir, base, { SIZE_EXEMPT_TASK: 'S3-6x' }, 0);
+});
+
+test('size-exempt 无当前任务（无 current / 非 active / title 为空）时新增放大一律失败', (t) => {
+  const { dir, base } = legacyRepo({});
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1001, task: 'S3-6c' } });
+  const needle = '无当前任务短码';
+  expectGuard(dir, base, {}, 1, 'SIZE_EXEMPT_TASK=<任务短码>');
+  writePipeline(dir, { status: 'done', title: 'S3-6c 依赖方向修正' });
+  expectGuard(dir, base, {}, 1, needle);
+  writePipeline(dir, { status: 'active', title: '  ' });
+  expectGuard(dir, base, {}, 1, needle);
+  writePipeline(dir, { status: 'active', title: 'S3-6c 依赖方向修正' });
+  expectGuard(dir, base, {}, 0);
+});
+
+test('size-exempt base 无该文件时所有条目按新增处理', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(1001) });
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1001 } });
+  expectGuard(dir, base, { SIZE_EXEMPT_TASK: 'S3-6c' }, 1, 'src/legacy.js maxLines（新增 1001）');
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, maxLines: 1001, task: 'S3-6c' } });
+  expectGuard(dir, base, { SIZE_EXEMPT_TASK: 'S3-6c' }, 0);
+});
+
+test('size-exempt 新增 skip 条目不带当前任务短码失败；带正确短码通过', (t) => {
+  const { dir, base } = legacyRepo();
+  t.after(() => cleanup(dir));
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  const skipEntry = { skip: true, reason: 't' };
+  writeExempt(dir, { 'src/legacy.js': LEGACY_EXEMPT, 'src/other.js': skipEntry });
+  const result = expectGuard(dir, base, env, 1, 'src/other.js skip:true（新增整文件豁免）');
+  assert.ok(result.output.includes('task "" 不等于当前任务短码 "S3-6c"'), result.output);
+  writeExempt(dir, {
+    'src/legacy.js': LEGACY_EXEMPT,
+    'src/other.js': { ...skipEntry, task: 'S3-6x' },
+  });
+  expectGuard(dir, base, env, 1, 'task "S3-6x" 不等于当前任务短码 "S3-6c"');
+  writeExempt(dir, {
+    'src/legacy.js': LEGACY_EXEMPT,
+    'src/other.js': { ...skipEntry, task: 'S3-6c' },
+  });
+  expectGuard(dir, base, env, 0);
+  writeExempt(dir, {
+    'src/legacy.js': LEGACY_EXEMPT,
+    'src/other.js': { ...skipEntry, task: 'S3-6c' },
+  });
+  expectGuard(dir, base, {}, 1, '无当前任务短码');
+});
+
+test('size-exempt 已有条目改为 skip 不带当前短码失败；带正确短码通过', (t) => {
+  const { dir, base } = legacyRepo();
+  t.after(() => cleanup(dir));
+  const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, skip: true } });
+  const needle = 'src/legacy.js skip:true（新增整文件豁免，原 maxLines 1010）';
+  const result = expectGuard(dir, base, env, 1, needle);
+  assert.ok(result.output.includes('task "S3-6b2" 不等于当前任务短码 "S3-6c"'), result.output);
+  writeExempt(dir, { 'src/legacy.js': { skip: true, reason: 't' } });
+  expectGuard(dir, base, env, 1, 'task "" 不等于当前任务短码 "S3-6c"');
+  writeExempt(dir, { 'src/legacy.js': { ...LEGACY_EXEMPT, skip: true, task: 'S3-6c' } });
+  expectGuard(dir, base, env, 0);
+});
+
+test('size-exempt 删除 skip 条目或去掉 skip 标记通过（无当前任务也通过）', (t) => {
+  const skipped = { 'src/legacy.js': { ...LEGACY_EXEMPT, skip: true } };
+  const { dir, base } = legacyRepo(skipped);
+  t.after(() => cleanup(dir));
+  expectGuard(dir, base, {}, 0);
+  writeExempt(dir, { 'src/legacy.js': LEGACY_EXEMPT });
+  expectGuard(dir, base, {}, 0);
+  writeExempt(dir, {});
+  expectGuard(dir, base, {}, 0);
+});
+
+test('size-exempt 拿不到 base 时失败关闭：非 git 目录、GATE_BASE_REF 无效', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-size-nogit-'));
+  t.after(() => cleanup(dir));
+  writeExempt(dir, { 'src/legacy.js': LEGACY_EXEMPT });
+  const noGit = runSize(dir, '');
+  assert.equal(noGit.status, 2, noGit.output);
+  assert.ok(noGit.output.includes('不是 git 仓库'), noGit.output);
+  const repo = legacyRepo();
+  t.after(() => cleanup(repo.dir));
+  const invalid = runSize(repo.dir, 'no-such-ref-s36c');
+  assert.equal(invalid.status, 2, invalid.output);
+  assert.ok(invalid.output.includes('GATE_BASE_REF 无效：no-such-ref-s36c'), invalid.output);
 });

@@ -765,6 +765,8 @@ function assertFrontendRemoved() {
       'docker',
       'nginx',
       `:(exclude)${SIZE_EXEMPT_PATH}`,
+      // 分层白名单由 lint 的分层检查约束（只减不增、过期即失败，S3-6c），不在本冻结范围内。
+      ':(exclude).quality/layer-allowlist.json',
     ],
     { cwd: root, encoding: 'utf8' },
   ).trim();

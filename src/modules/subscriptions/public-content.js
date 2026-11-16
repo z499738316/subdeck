@@ -7,7 +7,7 @@ import {
 import { safeEqual } from '../../crypto.js';
 import { HttpError } from '../../errors.js';
 import { sendPublicContent } from '../../http/public-content.js';
-import { queryFlag } from '../../http/query-flag.js';
+import { queryFlag } from '../../shared/query-flag.js';
 import { getPublicAggregate, publicToken } from './public-access.js';
 
 /*

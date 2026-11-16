@@ -76,19 +76,26 @@ export function resolveSpecifier(cwd, fromFile, spec, files) {
   return resolveCandidate(base.split('?')[0], files);
 }
 
-export function buildImportGraph(cwd, roots = DEFAULT_ROOTS) {
-  const list = listSourceFiles(cwd, roots);
+// sources：绝对路径 -> 源码文本；分层检查用它从 base 版本（git 对象）建图。
+export function buildGraphFromSources(cwd, sources) {
+  const list = [...sources.keys()].sort();
   const files = new Set(list);
   const graph = new Map();
   for (const file of list) {
     const deps = new Set();
-    for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+    for (const spec of extractSpecifiers(sources.get(file))) {
       const target = resolveSpecifier(cwd, file, spec, files);
       if (target) deps.add(target);
     }
     graph.set(file, [...deps].sort());
   }
   return graph;
+}
+
+export function buildImportGraph(cwd, roots = DEFAULT_ROOTS) {
+  const sources = new Map();
+  for (const file of listSourceFiles(cwd, roots)) sources.set(file, fs.readFileSync(file, 'utf8'));
+  return buildGraphFromSources(cwd, sources);
 }
 
 // Tarjan 强连通分量（迭代实现，避免深图爆栈）。

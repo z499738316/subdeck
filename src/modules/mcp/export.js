@@ -1,5 +1,5 @@
 import { HttpError } from '../../errors.js';
-import { queryFlag } from '../../http/query-flag.js';
+import { queryFlag } from '../../shared/query-flag.js';
 import { exportMcpConfig } from '../../mcp.js';
 import { auditExportTarget } from './helpers.js';
 

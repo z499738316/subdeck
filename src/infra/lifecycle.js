@@ -8,7 +8,7 @@ import { readAiConfig } from '../settings.js';
 import { DATA_DIR } from '../paths.js';
 import { VERSION } from './config.js';
 import { startProxySocket } from './proxy-socket.js';
-import { startBackgroundTasks } from './background-tasks.js';
+import { assertBackgroundTasks, startBackgroundTasks } from './background-tasks.js';
 
 async function startEmbeddedEngine() {
   // 启动容器内的订阅转换核心；失败时仍保留工作台的其他功能。
@@ -60,6 +60,7 @@ function logBanner(port, ai) {
  * 启动编排：凭据 → MCP Profile → 本地密钥校验 → 可信代理解析 →
  * 内嵌订阅引擎 → 代理 socket → TCP 监听与后台任务。
  * 任一步的失败语义与基线保持一致（退出码 1 或降级继续）。
+ * backgroundTasks 由组装根 server.js 注入，这里只校验并透传给 startBackgroundTasks。
  */
 export async function startApplication({
   server,
@@ -67,8 +68,9 @@ export async function startApplication({
   proxySocket,
   port,
   host,
-  startMcpBackgroundRefresh,
+  backgroundTasks,
 }) {
+  assertBackgroundTasks(backgroundTasks);
   await ensureAdminPassword((line) => console.log(line));
   // 幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
   ensureMcpProfiles();
@@ -87,7 +89,7 @@ export async function startApplication({
 
   server.listen(port, host, () => {
     const ai = readAiConfig();
-    startBackgroundTasks({ startMcpBackgroundRefresh });
+    startBackgroundTasks(backgroundTasks);
     logBanner(port, ai);
   });
 

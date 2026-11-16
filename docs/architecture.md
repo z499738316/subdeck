@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-11-16
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -19,7 +19,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 - 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
-- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册，关闭时停止。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
 - 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。
 
 ## 3. 目录与数据

@@ -131,7 +131,20 @@ supersedes: []
 | `src/paths.js` | 11 | 1 | dev | 待迁移 |
 | `src/errors.js` | 8 | 1 | dev | 待迁移 |
 
-## 6. 其他门禁缺口
+## 6. infra→legacy 分层白名单（留给 S4，18 条）
+
+S3-6c 起分层检查纳入 `npm run lint`（规则见 coding-standards 2.2）。以下存量边登记在 `.quality/layer-allowlist.json`（`task: "S4"`），只减不增；S4 迁移（db/paths/crypto/settings 归 infra、启动/关闭步骤改注入、假日域迁入 modules）消化一条删一条，违规消失而条目未删会被判“过期”失败。
+
+| 源文件 | 依赖的 legacy 模块 | 条数 | 状态 |
+| --- | --- | ---: | --- |
+| `src/infra/lifecycle.js` | `auth`、`client-ip`、`crypto`、`mcp-server`、`paths`、`settings`、`substore-embedded`、`substore` | 8 | 待迁移 |
+| `src/infra/shutdown.js` | `db`、`family`、`logs`、`substore-embedded` | 4 | 待迁移 |
+| `src/infra/holidays.js` | `db`、`holiday-fetch` | 2 | 待迁移 |
+| `src/infra/holiday-calendar.js` | `db`、`holiday-fetch` | 2 | 待迁移 |
+| `src/infra/holiday-describe.js` | `holiday-fetch` | 1 | 待迁移 |
+| `src/infra/proxy-socket.js` | `client-ip` | 1 | 待迁移 |
+
+## 7. 其他门禁缺口
 
 | 项 | 现状 | 计划 | 负责人 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -153,4 +166,5 @@ supersedes: []
 | searxng 搜索逐跳 SSRF 缺口 | `src/modules/ai-tools/tools/fetch.js` `searxngSearch` 只校验初始地址，之后由运行时自动跟随，跳转目标不复检（不带凭据，无泄露） | 改为手动跟随并逐跳 `assertSafeUrl` | dev | 待处理 |
 | 通知 webhook 重定向方法口径 | `src/notifications.js` `deliverOnce` 手动跟随时 301/302/303 仍以 POST + body 转发，与 `src/shared/redirect-headers.js` 的 fetch 规范口径不一致（跨源已剥离鉴权/签名头，非 webhook 跨源直接拒绝，无凭据泄露） | 改用 `buildRedirectRequest` 对齐方法改写 | dev | 待处理 |
 | 日志脱敏收敛/压行还原（S3-6b2） | 各文件私有 `scoped`/`errText`/`urlFree` 与内联去 URL 表达式收敛为 `src/infra/logger.js` 导出的 `moduleLogger(name, logger?)`/`errText(err, { max, stripControl })`/`redactUrls(text, max)`，输出逐字节不变；S3-6a/6b 的 12 处压行与 `src/settings.js` 1 处存量一行多语句还原为一行一句；eslint 对 `src/**/*.js` 开 `max-statements-per-line: 1`；`check-size.js` 支持文件级 `maxLines`（只放宽 >1000 行存量增长）与函数级 `functions`（只放宽登记的存量超长函数行数，助理裁决 06-decision-01）。函数级豁免 10 个：book-source `executeRun`/`worker`/`startBookSourceCheckRun`、db `migrateTtsResources`、resource-sync `syncDueResources`、settings `updateSettings`、subscription-checks `runSubscriptionCheck`、tvbox `startTvboxCheckRun`/`executeRun`/`worker#1`。文件级 size 豁免：`src/book-source-checks.js`、`src/db.js`、`src/tvbox-checks.js`、`src/logs.js`、`src/notifications.js`、`src/subscription-checks.js`、`src/holiday-fetch.js`、`src/mcp-gateway.js` | S4 拆分对应文件时删除 `.quality/size-exempt.json` 条目 | dev | 已完成 |
+| 依赖方向 + 分层门禁（S3-6c） | `src/http/query-flag.js` 移到 `src/shared/query-flag.js`（直接改 3 处引用，不保留 re-export）；`src/http/public-content.js` 含 `res.writeHead/end`，留在 http 作为 2.2 永久例外；`src/infra/background-tasks.js` 不再 import 9 个业务模块，改由 `server.js` → `startApplication({ backgroundTasks })` → `startBackgroundTasks` 注入（顺序/间隔/日志不变，漏注入启动即报错）；`npm run lint` 新增全图分层检查（白名单 18 条，见第 6 节）与 `src/**` 关键规则禁用注释拦截；`check:size` 新增 size-exempt 只减不增（新增/放大须带当前任务短码 `SIZE_EXEMPT_TASK` → active 任务 title 首段，拿不到 base 失败关闭） | 第 6 节 18 条随 S4 消化 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |

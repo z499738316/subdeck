@@ -2,10 +2,13 @@
 // 变更集 ESLint：相对门禁 base 的新增/修改/未跟踪文件一律 0 error，warning 只报告不阻断。
 // 全仓 0 error 由 gate:dev 的 lint:all（eslint .）兜底；S3-5b 起不再有 lint 基线豁免。
 // 导入环检查不受变更集限制：每次先对全图检查，任何环即失败（替代 import-x/no-cycle）。
+// S3-6c 起同样全图生效：分层检查（.quality/layer-allowlist.json 只减不增）与关键规则禁用注释拦截。
 import path from 'node:path';
 import { ESLint } from 'eslint';
 import { isExcludedPath, listChangedFiles, resolveBase } from './lib/gate-common.js';
 import { findImportCycles, formatCycleReport } from './lib/import-cycles.js';
+import { checkLayers, formatLayerReport } from './lib/layer-check.js';
+import { findDisableViolations, formatDisableReport } from './lib/disable-comments.js';
 
 const LINTABLE = /\.(js|mjs|cjs|ts|tsx)$/;
 const SAMPLE_LIMIT = 5;
@@ -57,6 +60,20 @@ function checkImportCycles(cwd) {
   process.exit(1);
 }
 
+function checkLayerRules(cwd, base) {
+  const result = checkLayers(cwd, base);
+  if (result.ok) return console.log(formatLayerReport(result));
+  console.error(formatLayerReport(result));
+  process.exit(1);
+}
+
+function checkDisableComments(cwd) {
+  const report = formatDisableReport(findDisableViolations(cwd));
+  if (report.ok) return console.log(report.text);
+  console.error(report.text);
+  process.exit(1);
+}
+
 async function main() {
   checkImportCycles(process.cwd());
   const context = loadContext(process.cwd());
@@ -64,6 +81,8 @@ async function main() {
     console.error(context.error);
     process.exit(2);
   }
+  checkLayerRules(context.cwd, context.base);
+  checkDisableComments(context.cwd);
   if (!context.files.length) {
     console.log(`无变更文件（无需 lint，base ${context.base.slice(0, 12)}）`);
     process.exit(0);
