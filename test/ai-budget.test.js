@@ -9,7 +9,6 @@ process.env.DATA_DIR = dataDir;
 
 const {
   db,
-  findResourceById,
   insertResource,
   setSetting,
 } = await import('../src/db.js');

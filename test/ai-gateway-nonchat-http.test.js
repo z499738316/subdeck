@@ -201,7 +201,7 @@ async function api(pathname, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -220,7 +220,7 @@ async function gateway(slug, pathname, { method = 'POST', headers = {}, body, ra
     body: rawBody !== undefined ? rawBody : body === undefined ? undefined : JSON.stringify(body),
   });
   const buffer = Buffer.from(await response.arrayBuffer());
-  let json = null;
+  let json;
   try {
     json = buffer.length ? JSON.parse(buffer.toString('utf8')) : null;
   } catch {

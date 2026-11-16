@@ -79,7 +79,7 @@ async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -97,7 +97,7 @@ async function gateway(pathname, { method = 'GET', headers = {}, body, slug = 'h
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -113,7 +113,7 @@ test.before(async () => {
       raw += chunk;
     });
     req.on('end', () => {
-      let body = null;
+      let body;
       try {
         body = raw ? JSON.parse(raw) : null;
       } catch {
@@ -2612,7 +2612,7 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
   let r = await post(largeBody);
   assert.equal(r.response.status, 200, r.text);
   assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
-  r = await post(smallBody);
+  await post(smallBody);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '基线小预算应注入');
 
   // 每资源策略资源：never / always，用来验证策略仍压过设置页的模式/阈值。

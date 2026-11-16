@@ -655,7 +655,8 @@ test('读取归一：库中旧值 / 空值 / NULL / 未知值返回 auto，none 
       assert.equal(rowToResource({ ...row, ai_auth: null }).ai.auth, 'auto');
     } else if (stored === undefined) {
       const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(resource.id);
-      const { ai_auth: omitted, ...rest } = row;
+      const rest = { ...row };
+      delete rest.ai_auth;
       assert.equal(rowToResource(rest).ai.auth, 'auto');
     } else {
       db.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run(stored, resource.id);

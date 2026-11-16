@@ -12,7 +12,6 @@ delete process.env.AI_THINKING_MODE;
 const {
   AiUpstreamError,
   collectGatewayTokens,
-  gatewayModelList,
   handleCountTokensRequest,
   handleChatCompletionsRequest,
   handleMessagesRequest,
@@ -28,7 +27,6 @@ const {
   sanitizeOpenAiErrorChunk,
   sanitizeSseErrorBlock,
   sanitizeUpstreamError,
-  selectUpstreamEndpoint,
   sendAnthropicError,
   sendGatewayInfo,
   sendModel,
@@ -1205,7 +1203,6 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
   assert.deepEqual(captured.at(-1).body.messages[1].content[0], replayedThinking);
 
   // count_tokens 转发前会删掉 max_tokens，拿不到预算，仍然注入。
-  const countRes = mockResponse();
   const messageFetch = async (url, init) => {
     captured.push({ url: String(url), body: JSON.parse(init.body) });
     return jsonResponse({ type: 'message', content: [] });

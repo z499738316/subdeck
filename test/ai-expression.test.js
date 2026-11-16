@@ -10,10 +10,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-expression-tes
 process.env.DATA_DIR = dataDir;
 
 const {
-  parseExpression,
   validateExpression,
   previewPricingExpression,
-  evaluateAst,
   buildRequestVariables,
   billableInputTokens,
   normalizeBillingProtocol,
@@ -21,7 +19,6 @@ const {
 } = await import('../src/shared/ai/pricing/index.js');
 const {
   BUILTIN_HOLIDAYS,
-  BUILTIN_HOLIDAYS: builtin,
   BUILTIN_HOLIDAY_VERSION,
   BUILTIN_HOLIDAY_SOURCE,
   validateHolidayOverrides,

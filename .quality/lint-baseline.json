@@ -1,51 +1,10 @@
 {
   "version": 1,
-  "base": "bd8e4ca5ed43",
-  "generated_at": "2026-11-15T07:49:27.741Z",
+  "base": "6774d6aa741e",
+  "generated_at": "2026-11-16T00:08:32.893Z",
   "files": {
     "test/aggregates.test.js": {
       "no-regex-spaces": 1
-    },
-    "test/ai-budget-e2e.test.js": {
-      "no-useless-assignment": 3
-    },
-    "test/ai-budget.test.js": {
-      "@typescript-eslint/no-unused-vars": 1
-    },
-    "test/ai-endpoints-multi-http.test.js": {
-      "no-useless-assignment": 1
-    },
-    "test/ai-expression.test.js": {
-      "@typescript-eslint/no-unused-vars": 3
-    },
-    "test/ai-gateway-alerts-e2e.test.js": {
-      "no-useless-assignment": 1,
-      "@typescript-eslint/no-unused-vars": 1
-    },
-    "test/ai-gateway-alerts.test.js": {
-      "no-control-regex": 1
-    },
-    "test/ai-gateway-http.test.js": {
-      "no-useless-assignment": 4
-    },
-    "test/ai-gateway-nonchat-http.test.js": {
-      "no-useless-assignment": 2
-    },
-    "test/ai-gateway.test.js": {
-      "@typescript-eslint/no-unused-vars": 3
-    },
-    "test/ai-legacy-migration-http.test.js": {
-      "no-useless-assignment": 1
-    },
-    "test/ai-nonchat-gateway.test.js": {
-      "@typescript-eslint/no-unused-vars": 1
-    },
-    "test/ai-pricing-api.test.js": {
-      "no-useless-assignment": 1,
-      "@typescript-eslint/no-unused-vars": 1
-    },
-    "test/ai-resource.test.js": {
-      "@typescript-eslint/no-unused-vars": 1
     },
     "test/audit-detail-api.test.js": {
       "no-useless-assignment": 1

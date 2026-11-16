@@ -336,7 +336,7 @@ test('失败口径：客户端错误、499、status 0、成功均不计入', () 
 test('名称清理控制字符/换行并截断；正文与标题不超限', () => {
   const raw = `聚合\u0000A\n第二行  ${'长'.repeat(120)}`;
   const cleaned = sanitizeAiGatewayAlertName(raw);
-  assert.ok(!/[\u0000-\u001f]/.test(cleaned));
+  assert.ok(!/[\u0000-\u001f]/.test(cleaned)); // eslint-disable-line no-control-regex -- 断言清洗后的告警名不含 C0 控制字符，正则必须匹配控制字符
   assert.ok(!cleaned.includes('\n'));
   assert.ok(cleaned.length <= 60);
 

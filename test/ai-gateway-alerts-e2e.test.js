@@ -88,7 +88,7 @@ async function api(pathname, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -125,10 +125,8 @@ async function waitForReceived(expected, timeoutMs = 5000) {
 
 test.before(async () => {
   upstream = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
+    // 请求体内容不用，但要读完才会触发 end。
+    req.on('data', () => {});
     req.on('end', () => {
       if (req.url === '/v1/messages/count_tokens') {
         if (upstreamMode === 'count-invalid') {

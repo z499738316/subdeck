@@ -95,7 +95,7 @@ async function api(pathname, { method = 'GET', body, auth = true } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let data = null;
+  let data;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
@@ -148,10 +148,8 @@ function assertNoBillingFields(value, at = '$') {
 
 test.before(async () => {
   mock = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
+    // 请求体内容不用，但要读完才会触发 end。
+    req.on('data', () => {});
     req.on('end', () => {
       const text = JSON.stringify({
         id: 'mock-completion',

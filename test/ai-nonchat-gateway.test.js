@@ -136,7 +136,7 @@ function stubFetch(handler) {
   return calls;
 }
 
-const embeddings = (resource) => [
+const embeddings = () => [
   { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
 ];
 

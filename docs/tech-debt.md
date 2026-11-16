@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-15
+updated: 2026-11-16
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -144,6 +144,7 @@ supersedes: []
 | src lint 第一组（S3-4a） | `src/audit-detail.js`、`src/holiday-fetch.js`、`src/notifications.js`、`src/opml.js`、`src/profile.js`、`src/resources.js`（各 3 条）与 `src/aggregate-versions.js`、`src/family.js`（各 2 条）共 22 条 error 已清零，`lint:all` error 86 → 64：未用绑定/死初值直接删（右侧无副作用丢失）；10 处 `no-control-regex` 正则不改，原行加行尾 `eslint-disable-line` 并写明理由（超 1000 行文件行数不增），`test/control-char-validation.test.js` 遍历 BMP 冻结拒绝集合与剥离语义；基线条目删除 | 无 | dev | 已完成 |
 | src lint 第二组（S3-4b） | `src/legado.js`、`src/logs.js`、`src/proxy-rules.js`（各 2 条）与 `src/legado-rules.js`、`src/public-url.js`、`src/resource-import.js`、`src/rule-formats.js`、`src/substore.js`（各 1 条）共 11 条 error 已清零，`lint:all` error 64 → 53：5 处 BOM 剥离正则的字面 U+FEFF 改为 `\uFEFF` 转义；4 处 `no-control-regex` 正则不改，原行加行尾 `eslint-disable-line` 并写明理由（logs.js 行数不增）；logs `quantity` 死初值去掉；substore `normalizeCollectionInput` 删除被前一条件覆盖的 `else if (create)` 死分支；`test/control-char-bom-validation.test.js` 冻结 BOM 三态、拒绝集合与剥离语义；基线条目删除 | 无 | dev | 已完成 |
 | src lint 收尾（S3-4c） | `src/auth.js` 1 条、`src/mcp-upstream.js` 2 条 error 已清零，**src/ 全目录 lint 0 error**，`lint:all` error 53 → 50（剩余 50 条全在 test/，warning 32 不变）：auth `isValidAdminUsername` 的 `/[\s\x00-\x1f]/` 正则不改，原行加行尾 `eslint-disable-line no-control-regex` 并写明理由；mcp-upstream 读流 catch 去掉未用绑定、`checkUpstream` 的 `session` 去掉未读初值（行数不增）；`test/admin-username-validation.test.js` 冻结 BMP 全码点拒绝集合（C0 + Unicode 空白，0x7f 现状不拒）；基线条目删除 | 无 | dev | 已完成 |
+| AI 域测试 lint（S3-5a） | `test/ai-*.test.js` 13 个文件共 25 条 error 已清零，`lint:all` error 50 → 25（剩余 25 条全在 test/，留给 S3-5b；warning 32 不变）：辅助函数里被覆盖的 `null` 初值去掉、未用 import/变量/参数删除（有副作用的请求调用保留，只删绑定）；两处 mock 上游未读的请求体累加改为空 `data` 监听，仍把请求体读完以触发 `end`；`ai-resource` 去掉未用解构名改为拷贝后 `delete`；`ai-gateway-alerts` 断言里的控制字符正则不改，原行加行尾 `eslint-disable-line no-control-regex` 并写明理由；断言与用例数不变；基线条目删除 | 无 | dev | 已完成 |
 | MCP 上游跨源重定向凭据泄露（P2-7） | `src/mcp-upstream.js` 重定向跟随每跳复用原请求头，跨源第二跳收到 `Authorization`/`mcp-session-id`/自定义头；SSE 消息/通知 POST 由运行时自动跟随。已改为共享纯函数 `src/shared/redirect-headers.js` + `src/modules/mcp/upstream-http.js` 手动逐跳校验、跨源剥离且不恢复、按 fetch 规范改写方法，并不采纳跨源响应的 `mcp-session-id` | 无 | dev | 已关闭（2.5.3） |
 | AI 助手上游自动跟随重定向 | `src/modules/ai-assistant/upstream.js` `postChatCompletion` 带 `Authorization: Bearer <apiKey>` 发 POST，未设 `redirect: 'manual'`、初始地址也不做 `assertSafeUrl`：运行时跨源会删 Authorization，但不做逐跳 SSRF 校验，307/308 会把对话内容 POST 到任意跳转目标（含内网） | 改为 `redirect: 'manual'` 并像 AI 网关一样拒绝 3xx；属 AI 路径，需单独任务 + 安全审查 | dev | 待处理 |
 | searxng 搜索逐跳 SSRF 缺口 | `src/modules/ai-tools/tools/fetch.js` `searxngSearch` 只校验初始地址，之后由运行时自动跟随，跳转目标不复检（不带凭据，无泄露） | 改为手动跟随并逐跳 `assertSafeUrl` | dev | 待处理 |
