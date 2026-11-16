@@ -356,7 +356,7 @@ test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', (
     config: { behavior: 'classical', format: 'yaml' },
   });
   assert.equal(yaml.contentType, 'text/yaml; charset=utf-8');
-  assert.match(yaml.content, /payload:\n  - "DOMAIN-SUFFIX,a\.example,PROXY"/);
+  assert.match(yaml.content, /payload:\n {2}- "DOMAIN-SUFFIX,a\.example,PROXY"/);
 
   assert.throws(
     () =>

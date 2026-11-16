@@ -18,6 +18,8 @@ const TEST_SCRIPT_TOKENS = [
 const DEV_REQUIRED = [
   'docs:check',
   'lint',
+  // S3-5b：全量 eslint . 0 error，替代已移除的 lint 基线。
+  'lint:all',
   'format:check',
   'typecheck',
   'build:web',

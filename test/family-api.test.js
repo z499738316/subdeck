@@ -58,7 +58,7 @@ async function api(pathname, { method = 'GET', body, auth = true, headers = {} }
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -149,21 +149,27 @@ test.before(async () => {
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
 });
 
+// 临时 DATA_DIR 必须在 finally 里删除：原先等待 slowServer.close 回调（挂起连接未断开时永不触发），
+// 后续的 rmSync 不执行，每次运行都在系统临时目录留下 subdeck-family-test-*。
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, 3000);
-      child.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
+  try {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
       });
-    });
-    if (child.exitCode === null) child.kill('SIGKILL');
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }
+    await fake?.close();
+    // 不等待 close 回调：挂起连接未断开时回调不会触发，等待会让后续清理永不执行。
+    slowServer?.close(() => {});
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
-  await fake?.close();
-  await new Promise((resolve) => slowServer?.close(resolve));
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 async function createService(overrides = {}) {
@@ -364,7 +370,7 @@ test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用',
     group: '<b>注入分组</b>',
     url: `${fake.url}/ok`,
   });
-  const hidden = await createService({
+  await createService({
     name: '停用服务',
     group: '隐藏分组',
     url: `${fake.url}/ok`,

@@ -59,7 +59,7 @@ async function api(pathname, { method = 'GET', body, auth = true, headers = {} }
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -294,7 +294,6 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   // 版本、diff、恢复。
   const getCurrent = await api(`/api/aggregates/${aggregate.id}`);
   const currentRevision = getCurrent.json.aggregate.revision;
-  const firstVersionId = versionList.json.items[0].id;
   const updateOne = await api(`/api/aggregates/${aggregate.id}`, {
     method: 'PUT',
     body: {

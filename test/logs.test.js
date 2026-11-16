@@ -470,7 +470,7 @@ test('访问日志脱敏：视频签名 ID 的编码写法与尾斜杠也不得�
   for (const item of logged.items) {
     assert.ok(!item.path.includes('sdv1.'), `日志泄漏签名 ID：${item.path}`);
     assert.ok(!item.path.includes('eyJyIjox'), `日志泄漏 payload：${item.path}`);
-    assert.ok(!/[\u0000-\u001f\u007f]/.test(item.path), `日志含控制字符：${item.path}`);
+    assert.ok(!/[\u0000-\u001f\u007f]/.test(item.path), `日志含控制字符：${item.path}`); // eslint-disable-line no-control-regex -- 断言日志路径已剥离 C0 控制字符与 DEL，正则必须匹配控制字符
   }
   assert.deepEqual(
     logged.items.map((item) => item.path).sort(),

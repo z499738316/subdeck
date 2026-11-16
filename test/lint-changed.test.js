@@ -48,57 +48,52 @@ function runLint(dir, base, env = {}) {
   };
 }
 
-test('base 基线优先：同一变更抬高工作区基线仍拦截新增 lint error', (t) => {
+// S3-5b 起移除 lint 基线：变更集内的存量文件与新文件一样要求 0 error，遗留的基线文件不再豁免。
+test('存量文件新增 lint error 即拦截，无基线豁免', (t) => {
   const { dir, base } = setupRepo(t, {
     'eslint.config.js': ESLINT_CONFIG,
     'src/legacy.js': CLEAN_SOURCE,
-    '.quality/lint-baseline.json': `${JSON.stringify({ version: 1, files: {} }, null, 2)}\n`,
   });
   write(dir, 'src/legacy.js', `${CLEAN_SOURCE}const unusedValue = 1;\n`);
-  write(
-    dir,
-    '.quality/lint-baseline.json',
-    `${JSON.stringify({ version: 1, files: { 'src/legacy.js': { 'no-unused-vars': 1 } } }, null, 2)}\n`,
-  );
   const result = runLint(dir, base);
   assert.equal(result.status, 1, result.output);
   assert.ok(result.output.includes('no-unused-vars'), result.output);
-  assert.ok(result.output.includes('抬高'), result.output);
+  assert.ok(result.output.includes('lint 未通过'), result.output);
 });
 
-test('base 无基线时仅对本次新增的基线文件做 bootstrap，并输出审计提示', (t) => {
+test('遗留的 .quality/lint-baseline.json 不再豁免存量 error', (t) => {
   const { dir, base } = setupRepo(t, {
     'eslint.config.js': ESLINT_CONFIG,
-    'src/legacy.js': CLEAN_SOURCE,
+    'src/legacy.js': `${CLEAN_SOURCE}const unusedValue = 1;\n`,
+    '.quality/lint-baseline.json': `${JSON.stringify(
+      { version: 1, files: { 'src/legacy.js': { 'no-unused-vars': 1 } } },
+      null,
+      2,
+    )}\n`,
   });
-  write(dir, 'src/legacy.js', 'export function ok() {\n  return 2;\n}\n');
-  write(dir, '.quality/lint-baseline.json', `${JSON.stringify({ version: 1, files: {} })}\n`);
+  write(dir, 'src/legacy.js', `${CLEAN_SOURCE}const unusedValue = 2;\n`);
   const result = runLint(dir, base);
-  assert.equal(result.status, 0, result.output);
-  assert.ok(result.output.includes('基线引导（bootstrap）'), result.output);
-  assert.ok(result.output.includes('基线引导校验通过'), result.output);
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.output.includes('no-unused-vars'), result.output);
 });
 
-test('bootstrap 基线高于 base 实际违规时 fail-closed', (t) => {
+test('变更文件 0 error 时通过，warning 不阻断', (t) => {
   const { dir, base } = setupRepo(t, {
-    'eslint.config.js': ESLINT_CONFIG,
+    'eslint.config.js': "export default [{ rules: { 'no-unused-vars': 'warn' } }];\n",
     'src/legacy.js': CLEAN_SOURCE,
   });
   write(dir, 'src/legacy.js', `${CLEAN_SOURCE}const unusedValue = 1;\n`);
-  write(
-    dir,
-    '.quality/lint-baseline.json',
-    `${JSON.stringify({ version: 1, files: { 'src/legacy.js': { 'no-unused-vars': 1 } } }, null, 2)}\n`,
-  );
+  write(dir, 'src/fresh.js', CLEAN_SOURCE);
   const result = runLint(dir, base);
-  assert.equal(result.status, 2, result.output);
-  assert.ok(result.output.includes('基线引导校验失败'), result.output);
+  assert.equal(result.status, 0, result.output);
+  assert.ok(result.output.includes('lint 通过：2 个文件，0 error'), result.output);
+  assert.ok(result.output.includes('lint 警告：1 条'), result.output);
 });
 
-test('base 无基线且工作区无基线时退出 2', (t) => {
-  const { dir, base } = setupRepo(t, { 'src/legacy.js': CLEAN_SOURCE });
-  write(dir, 'src/legacy.js', 'export function ok() {\n  return 3;\n}\n');
+test('无可 lint 的变更文件时直接通过', (t) => {
+  const { dir, base } = setupRepo(t, { 'src/legacy.js': CLEAN_SOURCE, 'README.md': 'a\n' });
+  write(dir, 'README.md', 'b\n');
   const result = runLint(dir, base);
-  assert.equal(result.status, 2, result.output);
-  assert.ok(result.output.includes('lint 基线不可用'), result.output);
+  assert.equal(result.status, 0, result.output);
+  assert.ok(result.output.includes('无变更文件'), result.output);
 });

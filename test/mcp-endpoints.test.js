@@ -70,7 +70,7 @@ async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -90,7 +90,7 @@ async function rpc(payload, { token, pathName = '/mcp', headers = {} } = {}) {
     body: typeof payload === 'string' ? payload : JSON.stringify(payload),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {

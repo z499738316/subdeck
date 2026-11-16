@@ -53,7 +53,7 @@ async function api(pathname, { method = 'GET', body, auth = true, headers = {} }
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  let json = null;
+  let json;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
@@ -651,7 +651,7 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
 });
 
 test('D9 健康检查：默认拒绝私网、显式允许后可达、非 MCP/stdio 失败不阻塞', async () => {
-  const fake = await startFakeServer((req, res, body, entry) => {
+  const fake = await startFakeServer((req, res) => {
     if (req.url === '/redirect-loop') {
       res.writeHead(302, { location: '/redirect-loop' });
       res.end();

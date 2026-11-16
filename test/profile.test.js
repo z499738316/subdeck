@@ -32,7 +32,7 @@ function createProfile(config, overrides = {}) {
     config,
     ...overrides,
   };
-  const { errors, warnings, value } = aggregates.normalizeAggregateInput(input);
+  const { errors, value } = aggregates.normalizeAggregateInput(input);
   if (errors.length) {
     const error = new Error(errors[0]);
     error.errors = errors;

@@ -25,7 +25,6 @@
     "eval:live": "node --no-warnings scripts/eval-sources.js --mode live",
     "lint": "node --no-warnings scripts/lint-changed.js",
     "lint:all": "eslint .",
-    "lint:baseline": "node --no-warnings scripts/lint-baseline.js",
     "format": "node --no-warnings scripts/format-changed.js",
     "format:check": "node --no-warnings scripts/check-format.js",
     "format:baseline": "node --no-warnings scripts/format-baseline.js",

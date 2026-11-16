@@ -745,6 +745,8 @@ const R1_SCRIPTS = new Set([
   'gate:test',
   // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
   'test',
+  // S3-5b：lint 基线机制移除，lint:baseline 必须删除（下方单独断言）。
+  'lint:baseline',
 ]);
 // 上面放行的是字符串写法；test / gate:dev / gate:test 的实际步骤由
 // assertGateScriptsContract 结构断言（S2a），不得因放行而漏掉 lint、e2e 等步骤。
@@ -782,6 +784,7 @@ function assertPackageBaseline() {
     assert.equal(typeof currentPackage.scripts[name], 'string', `缺少 scripts.${name}`);
   }
   assert.equal(currentPackage.scripts['test:ui'], undefined, '旧 test:ui 脚本应移除');
+  assert.equal(currentPackage.scripts['lint:baseline'], undefined, 'lint:baseline 脚本应移除');
   assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
   for (const [name, version] of Object.entries(basePackage.devDependencies ?? {})) {
     assert.equal(

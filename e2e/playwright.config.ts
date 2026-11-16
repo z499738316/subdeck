@@ -13,9 +13,15 @@ const root = path.resolve(import.meta.dirname, '..');
 // 配置会在 runner 与 worker 进程中各自加载；复用父进程已生成的目录，
 // 避免每个进程创建一份无人清理的临时 DATA_DIR。外部覆盖只允许系统临时目录子目录，
 // 防止误把测试夹具写进仓库、家目录或生产 DATA_DIR。
+const createdDataDir = !process.env.E2E_DATA_DIR;
 const dataDir = process.env.E2E_DATA_DIR
   ? assertTempDataDir(process.env.E2E_DATA_DIR)
   : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-r1-e2e-'));
+// --list 等不执行 globalTeardown 的模式也要清理：创建目录的进程退出时兜底删除
+// （正常运行时 global-teardown 已删，这里 force 删除为空操作；外部传入的目录不删）。
+if (createdDataDir) {
+  process.once('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
+}
 const port = Number(process.env.E2E_PORT || 18787);
 // 未显式覆盖时生成本次运行唯一的密码；注入 process.env 后再 fork worker，
 // 保证 runner / worker / webServer 使用同一密码。密码不写日志、不进报告。

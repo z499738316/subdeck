@@ -21,12 +21,13 @@ export { decideWebStep, detectWebChanges } from './gate-web-changes.mjs';
 const step = (name, cmd, args, when) =>
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
-// git diff --check HEAD → docs:check → lint → format:check → typecheck → build:web
+// git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check → typecheck → build:web
 // → check:size → ui:check（仅改了 web/ 时；排在 build:web 之后，检查本次源码的构建结果）。
 export const GATE_DEV_STEPS = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),
   step('lint', 'npm', ['run', 'lint']),
+  step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
   step('typecheck', 'npm', ['run', 'typecheck']),
   step('build:web', 'npm', ['run', 'build:web']),

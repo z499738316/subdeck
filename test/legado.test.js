@@ -356,14 +356,14 @@ test('书源订阅输出纯 JSON 数组并跳过停用资源', async () => {
 test('书源订阅自动包含全部启用中的书源合集', () => {
   // 自动模式读取全库书源合集，先清掉前面用例留下的数据，保证断言稳定。
   db.prepare('DELETE FROM resources WHERE kind = ?').run(LEGADO_BOOK_SOURCE_KIND);
-  const first = addBookResource({
+  addBookResource({
     name: '自动合集一',
     content: stringifyBookSources([
       bookSource({ bookSourceUrl: 'https://auto-a.example', bookSourceName: '自动 A' }),
       bookSource({ bookSourceUrl: 'https://auto-b.example', bookSourceName: '自动 B' }),
     ]),
   });
-  const second = addBookResource({
+  addBookResource({
     name: '自动合集二',
     content: stringifyBookSources([
       bookSource({ bookSourceUrl: 'https://auto-b.example', bookSourceName: '重复 B' }),

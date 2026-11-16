@@ -112,17 +112,6 @@ export function readJsonSafe(file, fallback) {
   }
 }
 
-// 从 base 快照读取并解析 JSON；missing=true 表示 base 中不存在该文件（而非内容非法）。
-export function readBaseJson(cwd, base, rel) {
-  const text = readBaseFile(cwd, base, rel);
-  if (text === null) return { ok: false, missing: true, error: `${rel} 在 base 中不存在` };
-  try {
-    return { ok: true, data: JSON.parse(text) };
-  } catch (e) {
-    return { ok: false, missing: false, error: `${rel} 在 base 中 JSON 非法：${e.message}` };
-  }
-}
-
 export function readJsonStrict(file) {
   const text = readFileSafe(file);
   if (text === null) return { ok: false, error: `无法读取 ${file}` };
