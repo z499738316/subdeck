@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
 import { assertSizeExemptPolicy, SIZE_EXEMPT_PATH } from './helpers/size-exempt-policy.js';
+import { checkLayers, formatLayerReport, LAYER_ALLOWLIST } from '../scripts/lib/layer-check.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -344,6 +345,8 @@ function assertFrozenPaths() {
     ':(exclude).quality/format-exempt.json',
     // size 豁免允许按规范登记（S3-6b2），改为口径校验，见 assertSizeExemptPolicy。
     `:(exclude)${SIZE_EXEMPT_PATH}`,
+    // S3-6c 分层检查白名单：只减不增、过期即失败，口径由 checkLayers 约束（下方调用）。
+    `:(exclude)${LAYER_ALLOWLIST}`,
   ];
   const changed = execFileSync(
     'git',
@@ -357,6 +360,10 @@ function assertFrozenPaths() {
     .filter(Boolean);
   assert.deepEqual(changed, []);
   assertSizeExemptPolicy(root);
+  // BASE 早于 S3-6c 的目录迁移，不能作白名单增长基线；这里对 HEAD 校验口径（无未登记违规、
+  // 无过期条目、工作区不得扩大白名单），相对任务 base 的增长由 gate:dev 的分层检查约束。
+  const layers = checkLayers(root, 'HEAD');
+  assert.ok(layers.ok, formatLayerReport(layers));
   const trackedPublic = execFileSync('git', ['ls-files', 'public'], {
     cwd: root,
     encoding: 'utf8',
