@@ -919,3 +919,28 @@ test('只派发给启用且订阅该事件的渠道，删除渠道保留发送�
   assert.equal(deliveries[0].channelName, '只订阅阈值');
   assert.equal(deliveries[0].result, 'success');
 });
+
+test('S3-6a 事件入队失败走注入 logger：warn 级、带事件类型，不抛出且不入队', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'notify' });
+  captureFetch(async () => jsonResponse());
+  db.exec('ALTER TABLE notification_event_state RENAME TO s36a_event_state');
+  let result;
+  try {
+    result = dispatchEvent(payload({ eventKey: 's36a-key' }), { logger });
+  } finally {
+    db.exec('ALTER TABLE s36a_event_state RENAME TO notification_event_state');
+  }
+  assert.deepEqual(result, { matched: 0, queued: 0, deduped: false });
+  await waitForNotificationsIdle();
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(lines.length, 1);
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.module, 'notify');
+  assert.equal(record.message, '事件入队失败');
+  assert.equal(record.context.eventType, 'source_sync_failed');
+  assert.match(record.context.error, /notification_event_state/);
+  assert.equal(lines[0].includes('s36a-key'), false);
+});

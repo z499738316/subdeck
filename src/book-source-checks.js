@@ -1590,7 +1590,7 @@ async function executeRun(state) {
         state.unknown += 1;
         setRunCounts(state);
         if (state.exceptionCount === 0) {
-          console.warn(`[book-source-check] 批次 ${state.runId} 单条探测异常：${err.message}`);
+          state.logger.warn('书源体检单条探测异常', { runId: state.runId, error: errText(err) });
         }
         state.exceptionCount += 1;
       } finally {
@@ -1636,14 +1636,14 @@ export function buildBookSourceNotification({ checked, passed, suspect, collecti
   };
 }
 
-const notifyLogger = createLogger({ base: { module: 'book-source-check' } }); // 派发失败只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
-function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = notifyLogger } = {}) {
+const checkLogger = createLogger({ base: { module: 'book-source-check' } }); // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志
+const errText = (err) => clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
+function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = state.logger || checkLogger } = {}) {
   try {
     if (!shouldNotifyBookSourceRun(state)) return;
     dispatch(buildBookSourceNotification({ ...state, collectionNames: state.suspectCollections }));
   } catch (err) {
-    const error = clampText(String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]'), 200);
-    logger.warn('书源体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error });
+    logger.warn('书源体检通知派发失败', { runId: state.runId, checked: Number(state.checked) || 0, suspect: Number(state.suspect) || 0, error: errText(err) });
   }
 }
 
@@ -1724,7 +1724,7 @@ export function estimateBookSourceCheckScope(inputScope = {}, { now = Date.now()
 }
 
 /** 手动/自动发起一批体检；立即返回，后台执行。 */
-export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', now = Date.now() } = {}) {
+export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', now = Date.now(), logger = checkLogger } = {}) {
   const active = getActiveRunState();
   if (active && !active.finished) {
     throw new HttpError(409, '已有体检批次在运行，请稍后再试');
@@ -1741,10 +1741,8 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
   if (trigger !== 'auto') {
     const limit = runLimitState(now, 'manual');
     if (limit.limited) {
-      throw new HttpError(429, '手动体检每 5 分钟只能发起一次', {
-        retryAfterSeconds: limit.retryAfterSeconds,
-        nextAllowedAt: limit.nextAllowedAt,
-      });
+      const { retryAfterSeconds, nextAllowedAt } = limit;
+      throw new HttpError(429, '手动体检每 5 分钟只能发起一次', { retryAfterSeconds, nextAllowedAt });
     }
   }
 
@@ -1755,6 +1753,7 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
 
   const state = {
     runId: `${Date.now().toString(36)}-${randomToken(4)}`,
+    logger,
     trigger,
     scopeMode: normalized.mode,
     scopeNames: universe.collections.map((collection) => collection.name).slice(0, 50),
@@ -1791,7 +1790,7 @@ export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', 
   activeRuns.set(state.runId, state);
   activeRunId = state.runId;
   executeRun(state).catch((err) => {
-    console.error(`[book-source-check] 批次 ${state.runId} 执行失败：${err.message}`);
+    logger.error('书源体检批次执行失败', { runId: state.runId, checked: state.checked, error: errText(err) });
     state.timedOut = true;
     state.finished = true;
     activeRuns.delete(state.runId);
@@ -2463,11 +2462,11 @@ function latestAutoRun() {
     .get();
 }
 
-export async function runBookSourceAutoTickForTest({ now = Date.now() } = {}) {
-  return runAutoTick(now);
+export async function runBookSourceAutoTickForTest({ now = Date.now(), logger } = {}) {
+  return runAutoTick(now, logger);
 }
 
-async function runAutoTick(now = Date.now()) {
+async function runAutoTick(now = Date.now(), logger = checkLogger) {
   if (autoTickRunning) return { skipped: 'busy' };
   autoTickRunning = true;
   try {
@@ -2482,15 +2481,11 @@ async function runAutoTick(now = Date.now()) {
         return { skipped: 'interval' };
       }
     }
-    const run = await startBookSourceCheckRun({
-      scope: { mode: 'all' },
-      trigger: 'auto',
-      now,
-    });
+    const run = await startBookSourceCheckRun({ scope: { mode: 'all' }, trigger: 'auto', now, logger });
     return { started: true, run };
   } catch (err) {
     if (err instanceof HttpError && err.status === 400) return { skipped: 'empty' };
-    console.warn(`[book-source-check] 自动体检跳过：${err.message}`);
+    logger.warn('书源自动体检跳过', { error: errText(err) });
     return { skipped: 'error' };
   } finally {
     autoTickRunning = false;

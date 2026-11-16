@@ -21,8 +21,10 @@ const {
   recordAccessLog,
   recordAuditLog,
   setAccessContext,
+  startLogRetention,
   trackAccess,
 } = await import('../src/logs.js');
+const { createLogger } = await import('../src/infra/logger.js');
 const { db, setSetting } = await import('../src/db.js');
 const {
   readLogRetentionDays,
@@ -988,4 +990,57 @@ test('访问日志保留期跟随设置：默认 90、合法值生效、非法�
   } finally {
     setSetting('log_retention_days', '');
   }
+});
+
+function captureLogs() {
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'logs' });
+  return { lines, logger, records: () => lines.map((line) => JSON.parse(line)) };
+}
+
+const S36A_RAISE = "blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a";
+
+test('S3-6a 访问/操作日志写库失败走注入 logger：error 级、带条数与动作，错误信息去 URL', () => {
+  resetLogs();
+  const { lines, logger, records } = captureLogs();
+  db.exec(`CREATE TEMP TRIGGER s36a_block_access BEFORE INSERT ON access_logs
+    BEGIN SELECT RAISE(ABORT, '${S36A_RAISE}'); END;
+    CREATE TEMP TRIGGER s36a_block_audit BEFORE INSERT ON audit_logs
+    BEGIN SELECT RAISE(ABORT, '${S36A_RAISE}'); END;`);
+  try {
+    recordAccessLog(accessRow());
+    recordAccessLog(accessRow());
+    assert.equal(flushAccessLogs({ logger }), 0, '写失败时丢弃本批、返回 0');
+    assert.doesNotThrow(() => recordAuditLog({ action: 's36a.audit' }, { logger }));
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_access; DROP TRIGGER IF EXISTS s36a_block_audit;');
+  }
+  const [access, audit] = records();
+  assert.equal(access.level, 'error');
+  assert.equal(access.module, 'logs');
+  assert.equal(access.context.dropped, 2);
+  assert.match(access.context.error, /\[url\]/);
+  assert.equal(audit.level, 'error');
+  assert.equal(audit.module, 'logs');
+  assert.equal(audit.context.action, 's36a.audit');
+  const joined = lines.join('\n');
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.ok(!joined.includes(leaked), `日志不应包含 ${leaked}`);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n, 0);
+});
+
+test('S3-6a 启动清理过期日志走注入 logger：info 级、只带清理条数', () => {
+  resetLogs();
+  const old = new Date(Date.now() - (AUDIT_RETENTION_DAYS + 5) * 86400_000).toISOString();
+  db.prepare("INSERT INTO audit_logs (created_at, action) VALUES (?, 's36a.old')").run(old);
+  const { logger, records } = captureLogs();
+  const timer = startLogRetention({ logger });
+  clearInterval(timer);
+  const [record] = records();
+  assert.equal(record.level, 'info');
+  assert.equal(record.module, 'logs');
+  assert.equal(record.message, '已清理过期日志');
+  assert.deepEqual(record.context, { access: 0, audit: 1 });
 });

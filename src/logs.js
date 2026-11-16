@@ -14,6 +14,7 @@ import {
   aiDefaultBillingUnitSize,
 } from './shared/ai/protocol/index.js';
 import { loadHolidayCalendar, describeHolidayCalendar } from './infra/holidays.js';
+import { createLogger } from './infra/logger.js';
 import {
   finalizeLogContext,
   nonNegInt,
@@ -117,7 +118,9 @@ function scheduleAccessFlush() {
  * 整批放在一个事务里提交；写失败时回滚并丢弃该批（不重排队，避免坏数据
  * 造成无限重试），只打印错误——日志失败不能影响业务。
  */
-export function flushAccessLogs({ limit = Infinity } = {}) {
+const logsLogger = createLogger({ base: { module: 'logs' } }); // 只写 stdout，不写库，避免日志写失败递归；只记条数与去 URL 的错误信息
+const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+export function flushAccessLogs({ limit = Infinity, logger = logsLogger } = {}) {
   if (!accessQueue.length) return 0;
   const count = Math.max(1, Math.min(accessQueue.length, limit));
   const batch = accessQueue.splice(0, count);
@@ -135,7 +138,7 @@ export function flushAccessLogs({ limit = Infinity } = {}) {
     } catch {
       /* 事务可能已被 SQLite 自动回滚 */
     }
-    console.error(`[logs] 写入访问日志失败，已丢弃 ${batch.length} 条:`, err.message);
+    logger.error('写入访问日志失败，已丢弃本批', { dropped: batch.length, error: errText(err) });
     written = 0;
   }
   if (accessQueue.length) scheduleAccessFlush();
@@ -170,9 +173,7 @@ export function recordAccessLog({
     accessDropped += 1;
     // 只在第一次和每 1000 条时提示，避免刷屏。
     if (accessDropped === 1 || accessDropped % 1000 === 0) {
-      console.error(
-        `[logs] 访问日志队列已满（上限 ${ACCESS_QUEUE_LIMIT}），累计丢弃 ${accessDropped} 条`
-      );
+      logsLogger.error('访问日志队列已满', { limit: ACCESS_QUEUE_LIMIT, dropped: accessDropped });
     }
     return;
   }
@@ -213,7 +214,7 @@ export function recordAuditLog({
   username = '',
   ip = '',
   userAgent = '',
-} = {}) {
+} = {}, { logger = logsLogger } = {}) {
   if (!action) return;
   try {
     db.prepare(
@@ -233,7 +234,7 @@ export function recordAuditLog({
       truncate(userAgent, 300)
     );
   } catch (err) {
-    console.error('[logs] 写入操作日志失败:', err.message);
+    logger.error('写入操作日志失败', { action: truncate(action, 60), error: errText(err) });
   }
 }
 
@@ -1849,18 +1850,16 @@ export function pruneLogs(now = Date.now()) {
   return { access: Number(access) || 0, audit: Number(audit) || 0 };
 }
 
-export function startLogRetention() {
+export function startLogRetention({ logger = logsLogger } = {}) {
   const removed = pruneLogs();
   if (removed.access || removed.audit) {
-    console.log(
-      `[logs] 已清理过期日志：访问 ${removed.access} 条，操作 ${removed.audit} 条`
-    );
+    logger.info('已清理过期日志', { access: removed.access, audit: removed.audit });
   }
   const timer = setInterval(() => {
     try {
       pruneLogs();
     } catch (err) {
-      console.error('[logs] 清理日志失败:', err.message);
+      logger.error('清理日志失败', { error: errText(err) });
     }
   }, 6 * 60 * 60 * 1000);
   timer.unref?.();

@@ -208,3 +208,39 @@ test('自动更新 Legado 规则时按真实子类型解析并补齐 ID', async 
   assert.equal(parsed[0].isRegex, true);
   assert.ok(parsed[0].id >= 9000000000000);
 });
+
+test('S3-6a 同步日志走注入 logger：warn/info 带 resourceId，不含 slug、URL 路径与 token', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'resource-sync' });
+  const failing = makeResource({ slug: 's36a-fake-slug-failing' });
+  makeDue(failing);
+  globalThis.fetch = async () => {
+    throw new Error('connect failed https://evil.example/p/tok-path-s36a?token=tok-query-s36a');
+  };
+  const stats = await syncDueResources({ logger });
+  assert.equal(stats.failed, 1);
+  assert.equal(findResourceById(failing.id).content, 'old content\n');
+  const records = lines.map((line) => JSON.parse(line));
+  const warn = records.find((record) => record.message === '来源同步失败');
+  assert.equal(warn.level, 'warn');
+  assert.equal(warn.module, 'resource-sync');
+  assert.equal(warn.context.resourceId, failing.id);
+  assert.equal(warn.context.kind, 'raw');
+  assert.match(warn.context.error, /\[url\]/);
+  const joined = lines.join('\n');
+  for (const leaked of ['s36a-fake-slug', 'tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.ok(!joined.includes(leaked), `日志不应包含 ${leaked}`);
+  }
+
+  lines.length = 0;
+  const updating = makeResource({ slug: 's36a-fake-slug-updating' });
+  makeDue(updating);
+  globalThis.fetch = async () => textResponse('new content\n');
+  assert.equal((await syncDueResources({ logger })).updated, 1);
+  const info = lines.map((line) => JSON.parse(line)).find((record) => record.message === '来源同步已更新');
+  assert.equal(info.level, 'info');
+  assert.equal(info.module, 'resource-sync');
+  assert.equal(info.context.resourceId, updating.id);
+  assert.ok(!lines.join('\n').includes('s36a-fake-slug'));
+});

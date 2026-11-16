@@ -351,3 +351,47 @@ test('隐藏订阅链接按名称稳定复用，且不写入 token 到配置', (
   assert.equal(second.created, false);
   assert.match(first.publicPath, /^\/sub\/[A-Za-z0-9._-]+\.yaml$/);
 });
+
+test('S3-6a 聚合版本写入/清理失败走注入 logger：warn 级、只带聚合 id 与错误类型名', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
+    module: 'aggregate-versions',
+  });
+  const created = createProfile(baseConfig(), { slug: 's36a-profile', name: 'S36A 整包' });
+  const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
+  db.exec(`CREATE TEMP TRIGGER s36a_block_version BEFORE INSERT ON aggregate_versions
+    BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  let result;
+  try {
+    const current = aggregates.findAggregateById(created.id);
+    const changed = { ...current, config: { ...current.config, settings: { ...current.config.settings, 'mixed-port': 7999 } } };
+    result = versions.recordAggregateVersionSafe(changed, { source: 'manual', actor: 'test', logger });
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_version;');
+  }
+  assert.deepEqual(result, { created: false, skipped: 'failed', warning: '本次保存未生成版本' });
+
+  const throwingRetention = {
+    get count() {
+      throw new Error(raise);
+    },
+  };
+  const cleaned = versions.cleanupAllAggregateVersions(throwingRetention, { logger });
+  assert.equal(cleaned.removed, 0);
+  assert.ok(cleaned.failed >= 1);
+
+  const records = lines.map((line) => JSON.parse(line));
+  const write = records.find((record) => record.message === '聚合版本写入失败');
+  assert.equal(write.level, 'warn');
+  assert.equal(write.module, 'aggregate-versions');
+  assert.deepEqual(write.context, { aggregateId: created.id, error: 'Error' });
+  const cleanup = records.filter((record) => record.message === '聚合版本清理失败');
+  assert.equal(cleanup.length, cleaned.failed);
+  assert.ok(cleanup.every((record) => record.level === 'warn' && record.module === 'aggregate-versions'));
+  assert.ok(cleanup.some((record) => record.context.aggregateId === created.id));
+  const joined = lines.join('\n');
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example', 's36a-profile']) {
+    assert.ok(!joined.includes(leaked), `日志不应包含 ${leaked}`);
+  }
+});

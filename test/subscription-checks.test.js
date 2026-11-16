@@ -24,6 +24,7 @@ const {
   probeSubscriptionUrl,
   purgeSubscriptionCheckData,
   renameSubscriptionCheckData,
+  runAutoTickForTest,
   runSubscriptionCheck,
   startRunAll,
 } = await import('../src/subscription-checks.js');
@@ -1077,5 +1078,34 @@ test('订阅阈值提醒派发失败走 logger：只带订阅名与错误信息�
   assert.deepEqual(record.context, { subscription: 'sub-s3-2', error: 'POST [url] 失败' });
   for (const secret of ['FAKE_PATH_TOKEN_123', 'FAKE_QUERY_TOKEN_456', 'hook.example.test', 'FAKE_SUB_PATH', 'FAKE_SUB_QUERY', '8.8.8.8']) {
     assert.equal(lines[0].includes(secret), false, secret);
+  }
+});
+
+test('S3-6a 自动体检调度异常走注入 logger：warn 级、module 正确、错误信息去 URL，不抛出', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
+    module: 'subscription-check',
+  });
+  const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
+  setSetting('subscription_check_auto', '1');
+  subscriptions = [subscription({ name: 'sub-s36a' })];
+  db.exec(`CREATE TEMP TRIGGER s36a_block_last BEFORE INSERT ON settings
+    WHEN NEW.key = 'subscription_check_auto_last_at' BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  try {
+    await assert.doesNotReject(() => runAutoTickForTest({ logger }));
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_last;');
+    setSetting('subscription_check_auto', '0');
+  }
+  assert.equal(countRows('sub-s36a'), 0);
+  assert.equal(lines.length, 1);
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.level, 'warn');
+  assert.equal(record.module, 'subscription-check');
+  assert.equal(record.message, '自动体检失败');
+  assert.match(record.context.error, /\[url\]/);
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.equal(lines[0].includes(leaked), false, leaked);
   }
 });

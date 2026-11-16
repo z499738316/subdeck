@@ -8,6 +8,11 @@ import {
   summarizeProfileVersion,
 } from './profile.js';
 import { readVersionRetention } from './settings.js';
+import { createLogger } from './infra/logger.js';
+
+// 同 versions.js：只记聚合 id/动作/错误类型名，不记 message/配置内容。
+const aggregateVersionLogger = createLogger({ base: { module: 'aggregate-versions' } });
+const errName = (err) => (typeof err?.name === 'string' ? err.name : 'Error');
 
 /*
  * W3-D1：整包配置（kind=profile）版本历史。
@@ -156,19 +161,19 @@ export function recordAggregateVersion(aggregate, {
 }
 
 /** 保存主流程使用：版本写入/清理失败只返回 warning，不影响聚合保存。 */
-export function recordAggregateVersionSafe(aggregate, options = {}) {
+export function recordAggregateVersionSafe(aggregate, { logger = aggregateVersionLogger, ...options } = {}) {
   try {
     const result = recordAggregateVersion(aggregate, options);
     if (result.created) {
       try {
         cleanupAggregateVersions(aggregate.id);
-      } catch {
-        console.warn(`[aggregate-versions] 聚合 #${aggregate.id} 版本清理失败`);
+      } catch (err) {
+        logger.warn('聚合版本清理失败', { aggregateId: Number(aggregate.id) || 0, error: errName(err) });
       }
     }
     return result;
-  } catch {
-    console.warn(`[aggregate-versions] 聚合 #${aggregate?.id || 0} 版本写入失败`);
+  } catch (err) {
+    logger.warn('聚合版本写入失败', { aggregateId: Number(aggregate?.id) || 0, error: errName(err) });
     return {
       created: false,
       skipped: 'failed',
@@ -387,7 +392,7 @@ export function cleanupAggregateVersions(aggregateId, retention = readVersionRet
   return removed;
 }
 
-export function cleanupAllAggregateVersions(retention = readVersionRetention()) {
+export function cleanupAllAggregateVersions(retention = readVersionRetention(), { logger = aggregateVersionLogger } = {}) {
   let removed = 0;
   let failed = 0;
   const rows = db
@@ -396,11 +401,9 @@ export function cleanupAllAggregateVersions(retention = readVersionRetention()) 
   for (const row of rows) {
     try {
       removed += cleanupAggregateVersions(row.aggregate_id, retention);
-    } catch {
+    } catch (err) {
       failed += 1;
-      console.warn(
-        `[aggregate-versions] 聚合 #${row.aggregate_id} 版本清理失败`
-      );
+      logger.warn('聚合版本清理失败', { aggregateId: Number(row.aggregate_id) || 0, error: errName(err) });
     }
   }
   return { removed, failed };
@@ -408,13 +411,13 @@ export function cleanupAllAggregateVersions(retention = readVersionRetention()) 
 
 let retentionTimer = null;
 
-export function startAggregateVersionRetention({ now = false } = {}) {
+export function startAggregateVersionRetention({ now = false, logger = aggregateVersionLogger } = {}) {
   if (retentionTimer) return;
   const run = () => {
     try {
-      cleanupAllAggregateVersions();
-    } catch {
-      console.warn('[aggregate-versions] 全库清理失败');
+      cleanupAllAggregateVersions(undefined, { logger });
+    } catch (err) {
+      logger.warn('聚合版本全库清理失败', { error: errName(err) });
     }
   };
   if (now) run();

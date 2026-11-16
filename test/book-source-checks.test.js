@@ -1576,3 +1576,49 @@ test('书源体检通知派发失败走 logger：只带 runId/计数/错误信�
   __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, { dispatch, logger });
   assert.equal(lines.length, 1);
 });
+
+test('S3-6a 自动体检跳过/批次执行失败走注入 logger：级别对应、带 runId，错误信息去 URL', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({
+    module: 'book-source-check',
+  });
+  const records = () => lines.map((line) => JSON.parse(line));
+  const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
+  addCollection([bookSource('https://11.11.11.36/s36a', { bookSourceName: 'S36A 书源' })]);
+  setSetting('book_source_check_auto', '1');
+
+  db.exec(`CREATE TEMP TRIGGER s36a_block_run BEFORE INSERT ON book_source_check_runs
+    BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  let skipped;
+  try {
+    skipped = await runBookSourceAutoTickForTest({ now: Date.now(), logger });
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_run;');
+  }
+  assert.deepEqual(skipped, { skipped: 'error' });
+  const warn = records().find((record) => record.message === '书源自动体检跳过');
+  assert.equal(warn.level, 'warn');
+  assert.equal(warn.module, 'book-source-check');
+  assert.match(warn.context.error, /\[url\]/);
+
+  db.exec(`CREATE TEMP TRIGGER s36a_block_check BEFORE INSERT ON book_source_checks
+    BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  let started;
+  try {
+    started = await runBookSourceAutoTickForTest({ now: Date.now(), logger });
+    assert.equal(started.started, true);
+    await waitRun(started.run.runId);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_check;');
+  }
+  const failed = records().find((record) => record.message === '书源体检批次执行失败');
+  assert.equal(failed.level, 'error');
+  assert.equal(failed.module, 'book-source-check');
+  assert.equal(failed.context.runId, started.run.runId);
+  assert.match(failed.context.error, /\[url\]/);
+  const joined = lines.join('\n');
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.ok(!joined.includes(leaked), `日志不应包含 ${leaked}`);
+  }
+});

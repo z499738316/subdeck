@@ -15,6 +15,7 @@ import { db } from './db.js';
 import { getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
 import { assertSafeUrl } from './tvbox.js';
+import { createLogger } from './infra/logger.js';
 
 export const HOLIDAY_PRIMARY_SOURCE = 'holiday-cn';
 export const HOLIDAY_BACKUP_SOURCE = 'timor';
@@ -754,19 +755,14 @@ async function fetchForYear(year, { now, deadline, refreshHours }) {
   return { ...backupError, requestedYear: year, primaryError };
 }
 
-function logRefreshResult(result) {
-  const fields = [
-    `source=${result.source || (result.ok ? 'unknown' : 'unknown')}`,
-    `year=${result.requestedYear ?? result.year ?? ''}`,
-    `status=${result.ok ? 'ok' : result.notPublished ? 'not_published' : 'error'}`,
-    `http=${Number(result.httpStatus) || 0}`,
-    `durationMs=${Number(result.durationMs) || 0}`,
-    `bytes=${Number(result.bytes) || 0}`,
-    `entries=${(result.records || []).length}`,
-    `error=${result.code || ''}`,
-    `host=${result.host || ''}`,
-  ];
-  console.info(`[holiday] ${fields.join(' ')}`);
+const holidayLogger = createLogger({ base: { module: 'holiday' } }); // 只记来源/年份/状态/计数/错误码/host，不记完整 URL
+function logRefreshResult(result, logger = holidayLogger) {
+  const status = result.ok ? 'ok' : result.notPublished ? 'not_published' : 'error';
+  logger.info('节假日刷新结果', {
+    source: result.source || 'unknown', year: result.requestedYear ?? result.year ?? '', status,
+    http: Number(result.httpStatus) || 0, durationMs: Number(result.durationMs) || 0, bytes: Number(result.bytes) || 0,
+    entries: (result.records || []).length, error: result.code || '', host: result.host || '',
+  });
 }
 
 /**
@@ -777,6 +773,7 @@ export async function refreshHolidayWindow({
   years = holidayWindowYears(),
   trigger = 'manual',
   now = Date.now(),
+  logger = holidayLogger,
 } = {}) {
   const config = readHolidayRemoteConfig();
   if (!config.enabled) {
@@ -812,11 +809,9 @@ export async function refreshHolidayWindow({
   const deadline = now + HOLIDAY_REFRESH_TOTAL_MS;
   try {
     const fetched = await Promise.all(
-      requested.map((year) =>
-        fetchForYear(year, { now, deadline, refreshHours: config.refreshHours })
-      )
+      requested.map((year) => fetchForYear(year, { now, deadline, refreshHours: config.refreshHours }))
     );
-    for (const result of fetched) logRefreshResult(result);
+    for (const result of fetched) logRefreshResult(result, logger);
 
     // 跨年冲突检测：同一天在两个年份文件里 offDay 相反时，该日期所属年份
     // 的远程数据整体作废；不做猜测、不静默纠正。
@@ -1116,7 +1111,7 @@ export function clearHolidayRemoteCache() {
 /* 后台计划任务                                                        */
 /* ------------------------------------------------------------------ */
 
-async function autoRefreshTick(now = Date.now()) {
+async function autoRefreshTick(now = Date.now(), logger = holidayLogger) {
   const config = readHolidayRemoteConfig();
   if (!config.enabled || refreshState.running) return;
   const states = listHolidayFetchStates();
@@ -1153,10 +1148,11 @@ async function autoRefreshTick(now = Date.now()) {
   }
   if (!due.length) return;
   try {
-    await refreshHolidayWindow({ years: due, trigger: 'auto', now });
+    await refreshHolidayWindow({ years: due, trigger: 'auto', now, logger });
   } catch (err) {
-    // 后台失败只记录脱敏原因，不影响服务运行。
-    console.warn(`[holiday] 自动刷新失败：${err?.code || err?.message || 'unknown'}`);
+    // 后台失败只记录脱敏原因（错误码优先，message 去 URL），不影响服务运行。
+    const error = String(err?.code || err?.message || 'unknown').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+    logger.warn('节假日自动刷新失败', { years: due, error });
   }
 }
 

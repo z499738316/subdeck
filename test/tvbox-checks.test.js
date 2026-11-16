@@ -596,3 +596,49 @@ test('通知派发失败走 logger：只带 runId/计数/错误信息，不含 U
   __test.notifyCompletedRun({ ...state, passed: 3, suspect: 1 }, { dispatch, logger });
   assert.equal(lines.length, 1);
 });
+
+test('S3-6a 批次探测异常/执行失败走注入 logger：级别对应、带 runId，错误信息去 URL', async () => {
+  const { createLogger } = loggerModule;
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'tvbox-check' });
+  const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
+  targetsResource();
+  serveTargets();
+  // 只拦截 pass 行：单目标进入异常分支，兜底写入的 unknown 行放行，批次照常完成。
+  db.exec(`CREATE TEMP TRIGGER s36a_block_pass BEFORE INSERT ON tvbox_checks
+    WHEN NEW.status = 'pass' BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  let run;
+  let started;
+  try {
+    started = await startTvboxCheckRun({ scope: { mode: 'all' }, logger });
+    run = await waitForRun(started.runId);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_pass;');
+  }
+  assert.equal(run.checked, 4);
+  assert.ok(run.unknown >= 1);
+  const warns = lines.map((line) => JSON.parse(line)).filter((r) => r.message === 'TVBox 体检单目标探测异常');
+  assert.equal(warns.length, 1, '同批次只记首个异常');
+  assert.equal(warns[0].level, 'warn');
+  assert.equal(warns[0].module, 'tvbox-check');
+  assert.equal(warns[0].context.runId, started.runId);
+  assert.match(warns[0].context.error, /\[url\]/);
+
+  db.exec(`CREATE TEMP TRIGGER s36a_block_all BEFORE INSERT ON tvbox_checks
+    BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  try {
+    started = await startTvboxCheckRun({ scope: { mode: 'all' }, logger });
+    await waitForRun(started.runId);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_all;');
+  }
+  const failed = lines.map((line) => JSON.parse(line)).find((r) => r.message === 'TVBox 体检批次执行失败');
+  assert.equal(failed.level, 'error');
+  assert.equal(failed.module, 'tvbox-check');
+  assert.equal(failed.context.runId, started.runId);
+  assert.match(failed.context.error, /\[url\]/);
+  const joined = lines.join('\n');
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.ok(!joined.includes(leaked), `日志不应包含 ${leaked}`);
+  }
+});

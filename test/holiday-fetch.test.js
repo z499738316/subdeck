@@ -545,3 +545,41 @@ test('来源配置校验：enabled 布尔、refreshHours 6–168', () => {
   );
   assert.equal(readHolidayRemoteConfig().refreshHours, 24);
 });
+
+test('S3-6a 刷新结果与自动刷新失败走注入 logger：info/warn 级、module=holiday，只带 host 不带 URL', async () => {
+  const { createLogger } = await import('../src/infra/logger.js');
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line) }).child({ module: 'holiday' });
+  const records = () => lines.map((line) => JSON.parse(line));
+  fetchHandler = () => jsonResponse(holidayCnDoc(2026, [offDay('2026-01-01', '元旦')]));
+  const result = await refreshHolidayWindow({ years: [2026], trigger: 'auto', now: Date.now(), logger });
+  assert.equal(result.ok, true);
+  const info = records().find((record) => record.message === '节假日刷新结果');
+  assert.equal(info.level, 'info');
+  assert.equal(info.module, 'holiday');
+  assert.equal(info.context.year, 2026);
+  assert.equal(info.context.status, 'ok');
+  assert.equal(info.context.http, 200);
+  assert.equal(info.context.entries, 1);
+  assert.ok(HOLIDAY_PRIMARY_HOSTS.includes(info.context.host));
+  assert.equal(lines.join('\n').includes('holiday-cn@master'), false, '不记完整 URL 路径');
+
+  lines.length = 0;
+  clearHolidayRemoteCache();
+  const raise = 'blocked https://evil.example/p/tok-path-s36a?token=tok-query-s36a';
+  db.exec(`CREATE TEMP TRIGGER s36a_block_cache BEFORE INSERT ON holiday_cache
+    BEGIN SELECT RAISE(ABORT, '${raise}'); END;`);
+  try {
+    await assert.doesNotReject(() => __holidayFetchTest.autoRefreshTick(Date.now(), logger));
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS s36a_block_cache;');
+  }
+  const warn = records().find((record) => record.message === '节假日自动刷新失败');
+  assert.equal(warn.level, 'warn');
+  assert.equal(warn.module, 'holiday');
+  assert.ok(Array.isArray(warn.context.years) && warn.context.years.length > 0);
+  assert.equal(warn.context.error, 'ERR_SQLITE_ERROR', '错误码优先，不落原始 message');
+  for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example/p']) {
+    assert.equal(lines.join('\n').includes(leaked), false, leaked);
+  }
+});

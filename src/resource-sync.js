@@ -11,6 +11,7 @@ import {
   dispatchEvent,
 } from './notifications.js';
 import { recordVersionSafe } from './versions.js';
+import { createLogger } from './infra/logger.js';
 
 const CONTENT_LIMIT = 4 * 1024 * 1024;
 const TICK_MS = 60 * 1000;
@@ -53,7 +54,11 @@ const SYNC_ERROR_LABELS = {
   connect: '网络连接失败',
 };
 
-function notifySourceSyncFailure(resource, message) {
+// 定位键只用资源 id/kind，不写 slug/来源地址；错误信息先把 URL 换成 [url] 再截断。
+const syncLogger = createLogger({ base: { module: 'resource-sync' } });
+const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
+
+function notifySourceSyncFailure(resource, message, logger = syncLogger) {
   try {
     // 通知正文只带稳定错误类别，不透传可能含地址/查询串的原始异常信息。
     const kind = syncErrorKind(message);
@@ -66,7 +71,7 @@ function notifySourceSyncFailure(resource, message) {
     });
   } catch (err) {
     // 通知底座故障不能影响来源同步，也不能改写 source_error。
-    console.warn(`[resource-sync] 失败通知派发异常：${err.message}`);
+    logger.warn('失败通知派发异常', { resourceId: resource.id, error: errText(err) });
   }
 }
 
@@ -84,7 +89,7 @@ function clearSourceSyncFailureState(resource) {
  * 拉取失败不会覆盖已有内容，只记录错误；内容没有变化时不增加 revision，
  * 避免客户端和编辑器因为每次轮询都误以为资源被修改。
  */
-export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK } = {}) {
+export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK, logger = syncLogger } = {}) {
   if (running) return { skipped: true, checked: 0, updated: 0, unchanged: 0, failed: 0 };
   running = true;
   const stats = { skipped: false, checked: 0, updated: 0, unchanged: 0, failed: 0 };
@@ -131,7 +136,7 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
             previousResource: resource,
           });
           stats.updated += 1;
-          console.info(`[resource-sync] 已更新 ${resource.slug}`);
+          logger.info('来源同步已更新', { resourceId: resource.id, kind: resource.kind });
         } else {
           stats.unchanged += 1;
         }
@@ -141,8 +146,8 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
         stats.failed += 1;
         const message = err && err.message ? err.message : '同步失败';
         recordResourceSyncFailure(resource.id, message);
-        console.warn(`[resource-sync] ${resource.slug} 同步失败：${message}`);
-        notifySourceSyncFailure(resource, message);
+        logger.warn('来源同步失败', { resourceId: resource.id, kind: resource.kind, error: errText(message) });
+        notifySourceSyncFailure(resource, message, logger);
       }
     }
     return stats;
@@ -152,11 +157,11 @@ export async function syncDueResources({ now = Date.now(), limit = MAX_PER_TICK 
 }
 
 /** 启动后台轮询；返回停止函数。 */
-export function startResourceSync() {
+export function startResourceSync({ logger = syncLogger } = {}) {
   if (timer) return () => stopResourceSync();
   const tick = () => {
-    syncDueResources().catch((err) => {
-      console.error('[resource-sync] 轮询失败:', err);
+    syncDueResources({ logger }).catch((err) => {
+      logger.error('轮询失败', { error: errText(err) });
     });
   };
   // 启动后稍等片刻再跑第一轮，不阻塞服务启动。

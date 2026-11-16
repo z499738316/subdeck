@@ -5,6 +5,7 @@ import { encryptSecret, decryptSecret } from './crypto.js';
 import { readNotificationDedupeMinutes } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
 import { clearNotificationEventState } from './modules/notifications/event-state.js';
+import { createLogger } from './infra/logger.js';
 export { clearNotificationEventState } from './modules/notifications/event-state.js';
 
 /*
@@ -1001,7 +1002,7 @@ export function dispatchEvent({
   title,
   message,
   minIntervalMinutes = 24 * 60,
-} = {}) {
+} = {}, { logger = notifyLogger } = {}) {
   const type = String(eventType || '');
   const key = String(eventKey || '');
   if (!NOTIFICATION_EVENTS.includes(type) || !key) {
@@ -1061,18 +1062,14 @@ export function dispatchEvent({
         continue;
       }
       pendingKeys.add(pendingKey);
-      const accepted = enqueueDelivery({
-        channelId: channel.id,
-        channelName: channel.name,
-        payload,
-      });
+      const accepted = enqueueDelivery({ channelId: channel.id, channelName: channel.name, payload, logger });
       if (!accepted) pendingKeys.delete(pendingKey);
       else queued += 1;
     }
     if (queued > 0) markEventDispatched(type, key, objectName);
     return { matched: channels.length, queued, deduped: false };
   } catch (err) {
-    console.warn(`[notify] 事件入队失败：${err.message}`);
+    logger.warn('事件入队失败', { eventType: type, error: errText(err) });
     return { matched: 0, queued: 0, deduped: false };
   }
 }
@@ -1080,6 +1077,8 @@ export function dispatchEvent({
 /* ------------------------------------------------------------------ */
 /* 有界队列与发送                                                      */
 /* ------------------------------------------------------------------ */
+const notifyLogger = createLogger({ base: { module: 'notify' } }); // 只记事件类型/渠道 id/去 URL 的错误信息，不记 webhook 地址与正文
+const errText = (err) => String(err?.message ?? err).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]').slice(0, 200);
 
 function enqueueDelivery(job) {
   if (queue.length >= QUEUE_LIMIT) {
@@ -1103,7 +1102,7 @@ function kickWorker() {
   workerRunning = true;
   Promise.resolve()
     .then(drainQueue)
-    .catch((err) => console.warn(`[notify] 队列处理失败：${err.message}`))
+    .catch((err) => notifyLogger.warn('队列处理失败', { error: errText(err) }))
     .finally(() => {
       workerRunning = false;
       if (queue.length) kickWorker();
@@ -1118,7 +1117,7 @@ async function drainQueue() {
       await deliverEventJob(job);
     } catch (err) {
       // deliverEventJob 内部已经记录；这里只兜底，绝不影响主流程。
-      console.warn(`[notify] 发送任务异常：${err.message}`);
+      (job.logger || notifyLogger).warn('发送任务异常', { eventType: job.payload.eventType, channelId: job.channelId, error: errText(err) });
     } finally {
       pendingKeys.delete(pendingKey);
     }
