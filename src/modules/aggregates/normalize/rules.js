@@ -1,0 +1,96 @@
+/*
+ * 规则聚合（rules）归一化分支（S4-3 从 src/aggregates.js 搬移）：
+ * 子类型创建后不可变；config 只取 input.config（不回落 existing.config）；
+ * ruleIds 过滤/去重并逐个检查资源。
+ */
+import { findResourceById } from '../../../db.js';
+import {
+  RULE_TYPES,
+  RULE_TYPE_PROXY,
+  legadoRuleLabel,
+  normalizeRuleType,
+} from '../../../legado-rules.js';
+import { BEHAVIORS, FORMATS } from '../../../resources.js';
+import { DEFAULT_RULES_AGGREGATE_CONFIG } from './constants.js';
+
+function readRulesConfig(input, existing, ctx) {
+  const { errors, warnings } = ctx;
+  const rawConfig = input.config ?? {};
+  if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+    errors.push('规则聚合配置格式不正确');
+  }
+  const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  // 规则子类型创建后不可变更；旧聚合没有 ruleType，按代理规则处理。
+  const ruleType = normalizeRuleType(existing ? existing.config?.ruleType : sourceConfig.ruleType);
+  if (
+    !existing &&
+    sourceConfig.ruleType !== undefined &&
+    sourceConfig.ruleType !== null &&
+    !RULE_TYPES.includes(String(sourceConfig.ruleType))
+  ) {
+    warnings.push('未知的规则子类型，已使用代理规则');
+  }
+  const typeLabel = legadoRuleLabel(ruleType);
+  let behavior = DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
+  let format = DEFAULT_RULES_AGGREGATE_CONFIG.format;
+  if (ruleType === RULE_TYPE_PROXY) {
+    behavior = BEHAVIORS.includes(String(sourceConfig.behavior))
+      ? String(sourceConfig.behavior)
+      : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
+    format = FORMATS.includes(String(sourceConfig.format))
+      ? String(sourceConfig.format)
+      : DEFAULT_RULES_AGGREGATE_CONFIG.format;
+    if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
+      warnings.push('规则 behavior 不合法，已使用 classical');
+    }
+    if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
+      warnings.push('规则输出格式不合法，已使用 text');
+    }
+  }
+  return { ruleType, typeLabel, behavior, format };
+}
+
+function collectRuleIds(input, existing, ctx, { ruleType, typeLabel, behavior }) {
+  const { errors, warnings } = ctx;
+  const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
+  if (!Array.isArray(rawRuleIds)) errors.push('规则资源列表格式不正确');
+  const seen = new Set();
+  const ruleIds = [];
+  for (const raw of Array.isArray(rawRuleIds) ? rawRuleIds : []) {
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    const resource = findResourceById(id);
+    if (!resource) {
+      warnings.push(`规则资源 #${id} 不存在，已忽略`);
+      continue;
+    }
+    if (resource.kind !== 'rules') {
+      warnings.push(`「${resource.name}」不是规则资源，已忽略`);
+      continue;
+    }
+    if (resource.ruleType !== ruleType) {
+      warnings.push(`「${resource.name}」不是${typeLabel}资源，已忽略`);
+      continue;
+    }
+    if (!resource.enabled) {
+      warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+    } else if (ruleType === RULE_TYPE_PROXY && resource.behavior !== behavior) {
+      warnings.push(
+        `「${resource.name}」的 behavior 为 ${resource.behavior}，与聚合输出 ${behavior} 不一致，生成时会跳过`,
+      );
+    }
+    ruleIds.push(id);
+  }
+  if (!ruleIds.length) errors.push(`请至少选择一个${typeLabel}资源`);
+  return ruleIds;
+}
+
+export function normalizeRules(input, existing, ctx) {
+  const rulesConfig = readRulesConfig(input, existing, ctx);
+  const { ruleType, behavior, format } = rulesConfig;
+  ctx.ruleIds = collectRuleIds(input, existing, ctx, rulesConfig);
+  ctx.rulePolicies = {};
+  ctx.options = {};
+  ctx.config = ruleType === RULE_TYPE_PROXY ? { ruleType, behavior, format } : { ruleType };
+}

@@ -4,16 +4,10 @@ import {
   isSubscriptionEnabled,
   listResourcesByKind,
 } from './db.js';
-import { randomToken, sha1 } from './crypto.js';
+import { sha1 } from './crypto.js';
 import { HttpError } from './errors.js';
 import { budgetHasConfig, normalizeAiBudget } from './shared/ai/budget-config.js';
-import {
-  AI_AGGREGATE_SCENES,
-  aiModelTypeInfo,
-  aiSceneAcceptsModelType,
-  aiSceneInfo,
-  normalizeAiScene,
-} from './shared/ai/protocol/index.js';
+import { normalizeAiScene } from './shared/ai/protocol/index.js';
 import {
   BEHAVIORS,
   FORMATS,
@@ -22,7 +16,6 @@ import {
   normalizeInterval,
   splitLines,
 } from './resources.js';
-import { resolveAggregateSlugInput } from './slug-input.js';
 import { normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
   aggregateCollectionName,
@@ -40,14 +33,12 @@ import {
   previewBookSourceHealthAggregate,
 } from './book-source-checks.js';
 import {
-  RULE_TYPES,
   RULE_TYPE_PROXY,
   isLegadoRuleType,
   legadoRuleLabel,
   mergeLegadoRules,
   normalizeRuleType,
 } from './legado-rules.js';
-import { normalizeTvboxSpec } from './tvbox.js';
 import {
   clearTvboxCache,
   getTvboxCacheInfo,
@@ -57,99 +48,29 @@ import {
   buildProfileContent,
   normalizeProfileConfig,
 } from './profile.js';
+import {
+  AGGREGATE_KINDS,
+  DEFAULT_AGGREGATE_OPTIONS,
+  DEFAULT_AI_MODEL_WEIGHT,
+  DEFAULT_RULES_AGGREGATE_CONFIG,
+} from './modules/aggregates/normalize/constants.js';
+import {
+  normalizeAiModelWeights,
+  normalizeAiStrategy,
+} from './modules/aggregates/normalize/ai-weights.js';
+import { normalizeAggregateInput } from './modules/aggregates/normalize/index.js';
 
 /* ------------------------------------------------------------------ */
 /* 常量                                                                */
 /* ------------------------------------------------------------------ */
 
-export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile'];
-
-// 切换策略保留「首个生效」「权重」「常规」三个值；random / round_robin 仅用于
-// 兼容旧数据，读取和写入都会归一化为 weighted。
-// normal（常规）按客户端请求的 model 在聚合内精确匹配同名资源，权重不参与路由。
-const AI_STRATEGIES = new Set(['first', 'weighted', 'normal']);
-const LEGACY_AI_STRATEGIES = new Set(['random', 'round_robin']);
-const LEGACY_AI_STRATEGY_LABELS = {
-  random: '随机切换',
-  round_robin: '轮询',
+export {
+  AGGREGATE_KINDS,
+  DEFAULT_AGGREGATE_OPTIONS,
+  DEFAULT_RULES_AGGREGATE_CONFIG,
+  normalizeAggregateInput,
+  normalizeAiStrategy,
 };
-const DEFAULT_AI_MODEL_WEIGHT = 10;
-const MIN_AI_MODEL_WEIGHT = 1;
-const MAX_AI_MODEL_WEIGHT = 100;
-
-export function normalizeAiStrategy(value, fallback = 'weighted') {
-  if (AI_STRATEGIES.has(value)) return value;
-  if (LEGACY_AI_STRATEGIES.has(value)) return 'weighted';
-  return fallback;
-}
-
-function isLegacyAiStrategy(value) {
-  return LEGACY_AI_STRATEGIES.has(value);
-}
-
-/**
- * 解析单个模型权重。空值（未配置 / null / 空字符串）按默认 10 处理且不告警；
- * 其余不合法的数字（0、负数、小数、>100、非数字、布尔、对象等）同样回退 10，
- * 但会标记 invalid 供写入路径生成 warning。
- */
-function readAiModelWeight(value) {
-  if (value === undefined || value === null) {
-    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: false };
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: false };
-    const parsed = Number(trimmed);
-    if (
-      Number.isInteger(parsed) &&
-      parsed >= MIN_AI_MODEL_WEIGHT &&
-      parsed <= MAX_AI_MODEL_WEIGHT
-    ) {
-      return { weight: parsed, invalid: false };
-    }
-    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
-  }
-  if (typeof value === 'number') {
-    if (
-      Number.isInteger(value) &&
-      value >= MIN_AI_MODEL_WEIGHT &&
-      value <= MAX_AI_MODEL_WEIGHT
-    ) {
-      return { weight: value, invalid: false };
-    }
-    return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
-  }
-  // 布尔、数组、对象等不能隐式转成有效权重。
-  return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
-}
-
-/**
- * 按 modelIds 生成有效权重表：
- * - 只为已选模型保留条目，未选中的权重静默丢弃；
- * - 缺省 / 空值按 10，非法值回退 10；
- * - 传入 warn 时才输出 warning，读取路径保持静默。
- */
-function normalizeAiModelWeights(modelIds, rawWeights, { modelNames = null, warn = null } = {}) {
-  const weights = {};
-  let source = {};
-  if (rawWeights !== undefined && rawWeights !== null) {
-    if (typeof rawWeights !== 'object' || Array.isArray(rawWeights)) {
-      if (warn) warn('模型权重格式不正确，已使用默认权重 10');
-    } else {
-      source = rawWeights;
-    }
-  }
-  for (const id of modelIds) {
-    const key = String(id);
-    const parsed = readAiModelWeight(source[key]);
-    weights[key] = parsed.weight;
-    if (parsed.invalid && warn) {
-      const name = modelNames?.get(id) || `#${id}`;
-      warn(`「${name}」的权重不合法，已使用默认权重 10`);
-    }
-  }
-  return weights;
-}
 
 export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;
@@ -165,12 +86,6 @@ export function aggregatePublicPath(aggregate) {
   return `/sub/${aggregate?.slug || ''}.yaml`;
 }
 
-export const DEFAULT_RULES_AGGREGATE_CONFIG = {
-  ruleType: RULE_TYPE_PROXY,
-  behavior: 'classical',
-  format: 'text',
-};
-
 export const AGGREGATE_GROUPS = {
   proxy: '🚀 节点选择',
   auto: '♻️ 自动选择',
@@ -185,13 +100,6 @@ export const AGGREGATE_POLICIES = [
   'DIRECT',
   'REJECT',
 ];
-
-export const DEFAULT_AGGREGATE_OPTIONS = {
-  mixedPort: 7890,
-  allowLan: false,
-  ipv6: true,
-  dns: 'fake-ip',
-};
 
 /**
  * 对外订阅格式。顺序与 Sub-Store 的「预览/拷贝订阅」保持一致。
@@ -635,448 +543,6 @@ export function findAggregateBySlugAndKind(slug, kind) {
       .prepare('SELECT * FROM aggregates WHERE slug = ? AND kind = ?')
       .get(String(slug), String(kind))
   );
-}
-
-/* ------------------------------------------------------------------ */
-/* 校验                                                                */
-/* ------------------------------------------------------------------ */
-
-function readSubscriptionNames(value, errors) {
-  if (value === undefined || value === null) return null;
-  if (!Array.isArray(value)) {
-    errors.push('代理订阅列表格式不正确');
-    return null;
-  }
-  const names = [];
-  for (const raw of value) {
-    const name = String(raw ?? '').trim();
-    if (!name) continue;
-    if (name.includes('/')) {
-      errors.push('代理订阅名称不能包含 /');
-      continue;
-    }
-    if (name.length > 128) {
-      errors.push('代理订阅名称不能超过 128 个字符');
-      continue;
-    }
-    if (!names.includes(name)) names.push(name);
-  }
-  if (names.length > 100) errors.push('订阅聚合最多选择 100 条代理订阅');
-  return names;
-}
-
-export function normalizeAggregateInput(input = {}, existing = null) {
-  const errors = [];
-  const warnings = [];
-  const fieldErrors = [];
-
-  const name = String(input.name ?? existing?.name ?? '').trim();
-  // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
-  const kind = String(existing ? existing.kind : (input.kind ?? 'substore'));
-  const enabled =
-    input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
-  let accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
-  const hidden =
-    input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden);
-  const collectionInput = String(input.collection ?? existing?.collection ?? '').trim();
-  const subscriptions = readSubscriptionNames(
-    input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
-    errors
-  );
-
-  if (!name) errors.push('名称不能为空');
-  if (name.length > 80) errors.push('名称不能超过 80 个字符');
-
-  const slug = resolveAggregateSlugInput(input, existing, kind, errors, AGGREGATE_KINDS);
-  if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
-  if (accessToken && accessToken.length < 6) errors.push('访问密钥至少需要 6 个字符');
-
-  let collection = existing?.collection || '';
-  let ruleIds = Array.isArray(existing?.ruleIds) ? existing.ruleIds : [];
-  let rulePolicies = existing?.rulePolicies || {};
-  let options = existing?.options ? { ...DEFAULT_AGGREGATE_OPTIONS, ...existing.options } : {};
-  let config = existing?.config && typeof existing.config === 'object' ? existing.config : {};
-
-  if (kind === 'substore') {
-    if (subscriptions !== null) {
-      if (!subscriptions.length) errors.push('请至少选择一个代理订阅');
-      // 新流程把订阅列表直接保存在聚合配置中，不再依赖用户维护的组合订阅。
-      collection = '';
-      config = { subscriptions };
-    } else if (collectionInput) {
-      // 兼容旧版 API：仍允许直接引用已有组合订阅，但界面不再提供该入口。
-      collection = collectionInput;
-      if (collection.length > 200) errors.push('组合订阅名称过长');
-      config = {};
-    } else {
-      errors.push('请至少选择一个代理订阅');
-    }
-
-    const rawOptions = input.options ?? existing?.options ?? {};
-    const sourceOptions =
-      rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions) ? rawOptions : {};
-    const mixedPortRaw = Number(sourceOptions.mixedPort ?? DEFAULT_AGGREGATE_OPTIONS.mixedPort);
-    const mixedPort =
-      Number.isInteger(mixedPortRaw) && mixedPortRaw >= 1 && mixedPortRaw <= 65535
-        ? mixedPortRaw
-        : DEFAULT_AGGREGATE_OPTIONS.mixedPort;
-    if (
-      sourceOptions.mixedPort !== undefined &&
-      (!Number.isInteger(mixedPortRaw) || mixedPortRaw < 1 || mixedPortRaw > 65535)
-    ) {
-      warnings.push('混合端口不合法，已使用 7890');
-    }
-    options = {
-      mixedPort,
-      allowLan:
-        sourceOptions.allowLan === undefined
-          ? DEFAULT_AGGREGATE_OPTIONS.allowLan
-          : Boolean(sourceOptions.allowLan),
-      ipv6:
-        sourceOptions.ipv6 === undefined
-          ? DEFAULT_AGGREGATE_OPTIONS.ipv6
-          : Boolean(sourceOptions.ipv6),
-      dns: sourceOptions.dns === 'system' ? 'system' : 'fake-ip',
-    };
-  } else if (kind === 'rules') {
-    const rawConfig = input.config ?? {};
-    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('规则聚合配置格式不正确');
-    }
-    const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
-    // 规则子类型创建后不可变更；旧聚合没有 ruleType，按代理规则处理。
-    const ruleType = normalizeRuleType(existing ? existing.config?.ruleType : sourceConfig.ruleType);
-    if (
-      !existing &&
-      sourceConfig.ruleType !== undefined &&
-      sourceConfig.ruleType !== null &&
-      !RULE_TYPES.includes(String(sourceConfig.ruleType))
-    ) {
-      warnings.push('未知的规则子类型，已使用代理规则');
-    }
-    const typeLabel = legadoRuleLabel(ruleType);
-    let behavior = DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
-    let format = DEFAULT_RULES_AGGREGATE_CONFIG.format;
-    if (ruleType === RULE_TYPE_PROXY) {
-      behavior = BEHAVIORS.includes(String(sourceConfig.behavior))
-        ? String(sourceConfig.behavior)
-        : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
-      format = FORMATS.includes(String(sourceConfig.format))
-        ? String(sourceConfig.format)
-        : DEFAULT_RULES_AGGREGATE_CONFIG.format;
-      if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
-        warnings.push('规则 behavior 不合法，已使用 classical');
-      }
-      if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
-        warnings.push('规则输出格式不合法，已使用 text');
-      }
-    }
-
-    const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
-    if (!Array.isArray(rawRuleIds)) errors.push('规则资源列表格式不正确');
-    const seen = new Set();
-    ruleIds = [];
-    for (const raw of Array.isArray(rawRuleIds) ? rawRuleIds : []) {
-      const id = Number(raw);
-      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
-      seen.add(id);
-      const resource = findResourceById(id);
-      if (!resource) {
-        warnings.push(`规则资源 #${id} 不存在，已忽略`);
-        continue;
-      }
-      if (resource.kind !== 'rules') {
-        warnings.push(`「${resource.name}」不是规则资源，已忽略`);
-        continue;
-      }
-      if (resource.ruleType !== ruleType) {
-        warnings.push(`「${resource.name}」不是${typeLabel}资源，已忽略`);
-        continue;
-      }
-      if (!resource.enabled) {
-        warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
-      } else if (ruleType === RULE_TYPE_PROXY && resource.behavior !== behavior) {
-        warnings.push(
-          `「${resource.name}」的 behavior 为 ${resource.behavior}，与聚合输出 ${behavior} 不一致，生成时会跳过`
-        );
-      }
-      ruleIds.push(id);
-    }
-    if (!ruleIds.length) errors.push(`请至少选择一个${typeLabel}资源`);
-    rulePolicies = {};
-    options = {};
-    config =
-      ruleType === RULE_TYPE_PROXY
-        ? { ruleType, behavior, format }
-        : { ruleType };
-  } else if (kind === 'tvbox') {
-    let rawConfig = input.config ?? input.content ?? existing?.config ?? {};
-    if (typeof rawConfig === 'string') {
-      try {
-        rawConfig = JSON.parse(rawConfig);
-      } catch (err) {
-        errors.push(`TVBox 聚合配置不是合法 JSON：${err.message}`);
-        rawConfig = {};
-      }
-    }
-    if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
-      errors.push('TVBox 聚合配置必须是一个 JSON 对象');
-      rawConfig = {};
-    }
-    const parsed = normalizeTvboxSpec(rawConfig);
-    errors.push(...parsed.errors);
-    warnings.push(...parsed.warnings);
-    config = parsed.value;
-    for (const id of config.customResourceIds || []) {
-      const resource = findResourceById(id);
-      if (!resource) {
-        warnings.push(`TVBox 源 #${id} 不存在`);
-      } else if (resource.kind !== 'tvbox_json') {
-        warnings.push(`「${resource.name}」不是 TVBox 源`);
-      } else if (!resource.enabled) {
-        warnings.push(`TVBox 源「${resource.name}」已停用，暂不参与聚合`);
-      }
-    }
-    ruleIds = [];
-    rulePolicies = {};
-    options = {};
-    collection = existing?.collection || '';
-  } else if (kind === 'ai') {
-    const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});
-    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('AI 聚合配置格式不正确');
-    }
-    const sourceConfig =
-      rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
-    const rawModelIds = input.modelIds
-      ?? sourceConfig.modelIds
-      ?? (existing?.kind === 'ai' ? existing.config?.modelIds : []);
-    if (!Array.isArray(rawModelIds)) errors.push('AI 模型列表格式不正确');
-    const seenModels = new Set();
-    const modelIds = [];
-    const modelNames = new Map();
-    for (const raw of Array.isArray(rawModelIds) ? rawModelIds : []) {
-      const id = Number(raw);
-      if (!Number.isInteger(id) || id <= 0 || seenModels.has(id)) continue;
-      seenModels.add(id);
-      const resource = findResourceById(id);
-      if (!resource) {
-        warnings.push(`AI 模型 #${id} 不存在，已忽略`);
-        continue;
-      }
-      if (resource.kind !== 'ai_model') {
-        warnings.push(`「${resource.name}」不是 AI 模型资源，已忽略`);
-        continue;
-      }
-      if (!resource.enabled) {
-        warnings.push(`「${resource.name}」已停用，暂不参与网关`);
-      } else if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
-        warnings.push(`「${resource.name}」还没有配置 API Key，请求时会跳过`);
-      }
-      modelNames.set(id, resource.name);
-      modelIds.push(id);
-    }
-    if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
-
-    /*
-     * 网关场景（1.33.0）：新建默认 chat，旧聚合缺失按 chat。服务端强校验，
-     * 不依赖前端过滤；语音场景同时接受 TTS 与 ASR，其余场景只接受对应类型。
-     */
-    const rawScene =
-      input.scene ??
-      sourceConfig.scene ??
-      (existing?.kind === 'ai' ? existing.config?.scene : undefined);
-    let scene = normalizeAiScene(rawScene);
-    if (rawScene !== undefined && rawScene !== null && rawScene !== '') {
-      const candidate = String(rawScene).trim().toLowerCase();
-      if (!AI_AGGREGATE_SCENES.includes(candidate)) {
-        errors.push(`网关场景必须是 ${AI_AGGREGATE_SCENES.join(' / ')} 之一`);
-      } else {
-        scene = candidate;
-      }
-    }
-    for (const id of modelIds) {
-      const resource = findResourceById(id);
-      const modelType = resource?.ai?.modelType || 'chat';
-      if (aiSceneAcceptsModelType(scene, modelType)) continue;
-      const typeLabel = aiModelTypeInfo(modelType)?.label || modelType;
-      const sceneLabel = aiSceneInfo(scene)?.label || scene;
-      errors.push(
-        `模型「${modelNames.get(id) || resource?.name || `#${id}`}」是「${typeLabel}」，不能加入${sceneLabel}`
-      );
-    }
-
-    // 新写入产生 first / weighted / normal；旧 random / round_robin 升级为 weighted 并提示，
-    // 未知值同样回退 weighted，但不让已有脚本直接 400。
-    const rawStrategy = sourceConfig.strategy;
-    let strategy = 'weighted';
-    if (AI_STRATEGIES.has(rawStrategy)) {
-      strategy = rawStrategy;
-    } else if (isLegacyAiStrategy(rawStrategy)) {
-      warnings.push(
-        `切换策略「${LEGACY_AI_STRATEGY_LABELS[rawStrategy]}」已升级为「权重」`
-      );
-    } else if (rawStrategy !== undefined && rawStrategy !== null) {
-      warnings.push('切换策略不合法，已使用权重');
-    }
-    // 「首个生效」也可以开启故障转移：正常从第 1 个开始，失败后按顺序尝试下一个。
-    const failover =
-      sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
-    const modelWeights = normalizeAiModelWeights(modelIds, sourceConfig.modelWeights, {
-      modelNames,
-      // 常规策略不使用权重：权重错误既不阻塞保存也不提示；值仍按 modelIds
-      // 归一化后原样保存，切回「权重」后继续使用。
-      warn: strategy === 'normal' ? null : (message) => warnings.push(message),
-    });
-
-    // D8：预算未提交时保留已有配置；提交空对象视为清空。
-    let budget = existing?.kind === 'ai' ? existing.config?.budget || null : null;
-    if (sourceConfig.budget !== undefined) {
-      if (
-        sourceConfig.budget === null ||
-        sourceConfig.budget === '' ||
-        (typeof sourceConfig.budget === 'object' &&
-          !Array.isArray(sourceConfig.budget) &&
-          Object.keys(sourceConfig.budget).length === 0)
-      ) {
-        budget = null;
-      } else if (typeof sourceConfig.budget !== 'object' || Array.isArray(sourceConfig.budget)) {
-        errors.push('预算配置格式不正确');
-      } else {
-        const budgetResult = normalizeAiBudget(sourceConfig.budget);
-        errors.push(...budgetResult.errors);
-        budget = budgetResult.value;
-      }
-    }
-
-    collection = '';
-    ruleIds = [];
-    rulePolicies = {};
-    options = {};
-    config = {
-      scene,
-      modelIds,
-      strategy,
-      failover,
-      modelWeights,
-      ...(budget ? { budget } : {}),
-    };
-    // 网关 token 与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
-    if (!accessToken) {
-      accessToken = randomToken(24);
-      warnings.push('AI 网关必须启用访问密钥，已自动生成');
-    }
-  } else if (kind === 'book_source') {
-    const rawConfig = input.config ?? {};
-    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('书源订阅配置格式不正确');
-    }
-    const sourceConfig =
-      rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
-    const rawMode =
-      input.mode
-      ?? sourceConfig.mode
-      ?? (existing?.kind === 'book_source' ? existing.config?.mode : undefined);
-    const mode = rawMode === 'all' ? 'all' : 'selected';
-    if (rawMode !== undefined && rawMode !== 'all' && rawMode !== 'selected') {
-      warnings.push('书源订阅成员模式不合法，已使用手动选择');
-    }
-    const resourceIds = [];
-    if (mode === 'all') {
-      // 自动模式不需要预先勾选：公开链接生成时动态读取全部书源合集。
-      if (!listResourcesByKind(LEGADO_BOOK_SOURCE_KIND).length) {
-        warnings.push('当前还没有书源合集，添加后会自动加入订阅');
-      }
-    } else {
-      const rawIds =
-        input.resourceIds
-        ?? sourceConfig.resourceIds
-        ?? (existing?.kind === 'book_source' ? existing.config?.resourceIds : []);
-      if (!Array.isArray(rawIds)) errors.push('书源合集列表格式不正确');
-      const seenSources = new Set();
-      for (const raw of Array.isArray(rawIds) ? rawIds : []) {
-        const id = Number(raw);
-        if (!Number.isInteger(id) || id <= 0 || seenSources.has(id)) continue;
-        seenSources.add(id);
-        const resource = findResourceById(id);
-        if (!resource) {
-          warnings.push(`书源合集 #${id} 不存在，已忽略`);
-          continue;
-        }
-        if (resource.kind !== LEGADO_BOOK_SOURCE_KIND) {
-          warnings.push(`「${resource.name}」不是书源合集，已忽略`);
-          continue;
-        }
-        if (!resource.enabled) {
-          warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
-        }
-        resourceIds.push(id);
-      }
-      if (!resourceIds.length) errors.push('请至少选择一个书源合集');
-    }
-
-    const rawHealthFilter =
-      input.healthFilter
-      ?? sourceConfig.healthFilter
-      ?? (existing?.kind === 'book_source' ? existing.config?.healthFilter : undefined);
-    const healthFilter = rawHealthFilter === 'reachable' ? 'reachable' : 'all';
-    if (rawHealthFilter !== undefined && rawHealthFilter !== 'all' && rawHealthFilter !== 'reachable') {
-      warnings.push('健康过滤参数不合法，已使用「全部书源」');
-    }
-
-    collection = '';
-    ruleIds = [];
-    rulePolicies = {};
-    options = {};
-    config = { mode, resourceIds, healthFilter };
-  } else if (kind === 'profile') {
-    let rawConfig = input.config;
-    if (rawConfig === undefined) rawConfig = existing?.config ?? {};
-    if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
-      errors.push('整包配置格式不正确');
-      fieldErrors.push({ field: 'config', message: '整包配置格式不正确' });
-      rawConfig = existing?.config ?? {};
-    }
-    const normalized = normalizeProfileConfig(rawConfig, {
-      previous: existing?.kind === 'profile' ? existing.config : null,
-      warnings,
-      errors,
-      fieldErrors,
-    });
-    config = normalized.config;
-    collection = '';
-    ruleIds = [];
-    rulePolicies = {};
-    options = {};
-    // 整包配置天然包含订阅 token，必须启用访问密钥且不提供关闭入口。
-    if (!accessToken) {
-      if (existing?.accessToken) {
-        accessToken = existing.accessToken;
-      } else {
-        accessToken = randomToken(24);
-        warnings.push('整包配置必须启用访问密钥，已自动生成');
-      }
-    }
-  }
-
-  return {
-    errors,
-    warnings,
-    fieldErrors,
-    value: {
-      slug,
-      name,
-      kind,
-      collection,
-      config,
-      ruleIds,
-      rulePolicies,
-      options,
-      accessToken,
-      enabled,
-      hidden,
-    },
-  };
 }
 
 /* ------------------------------------------------------------------ */
