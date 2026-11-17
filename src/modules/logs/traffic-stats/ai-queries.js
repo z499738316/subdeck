@@ -72,8 +72,10 @@ const AI_CHANNELS_SQL = `WITH ai AS (
                     )
                   ELSE ''
                 END AS channel_key,
-                COALESCE(json_extract(detail, '$.upstream_resource'), '') AS hist_name,
-                COALESCE(json_extract(detail, '$.modelName'), '') AS hist_model_name,
+                COALESCE(CASE WHEN json_valid(detail)
+                              THEN json_extract(detail, '$.upstream_resource') END, '') AS hist_name,
+                COALESCE(CASE WHEN json_valid(detail)
+                              THEN json_extract(detail, '$.modelName') END, '') AS hist_model_name,
                 method, path, input_tokens, output_tokens, status, first_byte_ms, is_stream, detail
            FROM access_logs
           WHERE created_at >= ? AND kind = 'ai'

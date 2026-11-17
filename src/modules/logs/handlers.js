@@ -2,7 +2,8 @@ import { getTrafficStats, listAccessLogs, listAuditLogs } from '../../logs.js';
 
 /*
  * 流量统计与日志查询 handler。
- * 只做参数解析与响应编排，查询逻辑全部留在 src/logs.js。
+ * 只做参数解析与响应编排；查询逻辑在 src/logs.js（getTrafficStats 实现已拆至
+ * src/modules/logs/traffic-stats/，经 src/logs.js 转出）。
  */
 export function createLogsHandlers({ sendJson }) {
   async function handleTrafficStats(req, res, { query }) {

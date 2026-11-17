@@ -314,10 +314,10 @@ function seedRichUnitRows(deps, ids) {
 }
 
 /*
- * 一条 detail 非 JSON 的历史脏行。现状：aiChannels 的 hist_name 列没有 json_valid 守卫，
- * 这类行会让 getTrafficStats 抛 malformed JSON。特征测试只锁住现状，不在本任务修复。
+ * 一条 detail 非 JSON 的历史脏行（默认 'not-json'；传 '{}' 作缺字段对照）。
+ * FIX-1 起非法 detail 按缺字段统计，两者输出必须一致。
  */
-export function insertDirtyAiRow({ db }) {
+export function insertDirtyAiRow({ db }, detail = 'not-json') {
   db.prepare(
     `INSERT INTO access_logs
       (created_at, kind, target_type, target_id, target_name, slug, variant,
@@ -325,8 +325,8 @@ export function insertDirtyAiRow({ db }) {
        model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
        detail)
      VALUES (?, 'ai', 'ai', NULL, 's41-聚合', 's41-agg', '', 'POST', ?, 200, 10, 5, '', '',
-             'model-dirty', '', 8, 2, 0, 50, 'not-json')`,
-  ).run('2026-02-28T13:00:00.000Z', '/cc/s41-agg/v1/messages');
+             'model-dirty', '', 8, 2, 0, 50, ?)`,
+  ).run('2026-02-28T13:00:00.000Z', '/cc/s41-agg/v1/messages', detail);
 }
 
 function seedRich(deps) {

@@ -202,8 +202,26 @@ test('表达式计费：内置节假日日历下确定性求值', (t) => {
   assert.equal(r['expression/30d/0'].ai.channels[0].costEvaluatedRequests, 3);
 });
 
-test('现状：detail 非 JSON 的历史 AI 行让统计抛 malformed JSON（只锁定，不修复）', (t) => {
-  seedDataset('rich');
-  insertDirtyAiRow(deps);
-  assert.throws(() => statsAt(t, '24h', 0), /malformed JSON/);
+test('detail 非 JSON 的历史 AI 行按缺字段统计：与 detail={} 输出一致（FIX-1）', (t) => {
+  const cases = [
+    ['24h', 0],
+    ['7d', 480],
+    ['30d', -300],
+  ];
+  const withDetail = (detail) => {
+    seedDataset('rich');
+    insertDirtyAiRow(deps, detail);
+    return cases.map(([range, tz]) => statsAt(t, range, tz));
+  };
+  const dirty = withDetail('not-json');
+  const empty = withDetail('{}');
+  cases.forEach(([range, tz], i) => {
+    const label = `${range}/${tz}`;
+    assert.deepStrictEqual(dirty[i], empty[i], label);
+    assert.equal(JSON.stringify(dirty[i]), JSON.stringify(empty[i]), `${label} 字段顺序/字面值`);
+    // 该行计入请求数，渠道归入「未记录渠道」。
+    const base = EXPECTED[`rich/${range}/${tz}`];
+    assert.equal(dirty[i].totals.aiRequests, base.totals.aiRequests + 1, label);
+    assert.equal(dirty[i].ai.unattributedRequests, base.ai.unattributedRequests + 1, label);
+  });
 });
