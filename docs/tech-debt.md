@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；拆分顺序与优先级不变。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -27,7 +27,7 @@ supersedes: []
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（15 个）
+## 2. src 下 >1000 行文件（14 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
@@ -44,7 +44,6 @@ supersedes: []
 | `src/subscription-checks.js` | 1510 | 2 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1510） |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
 | `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
-| `src/profile.js` | 1165 | 3 | dev | 待拆分 |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
 
 ## 3. src 下 800–1000 行文件（3 个）
@@ -60,11 +59,11 @@ supersedes: []
 | 文件 | 函数 | 起始行 | 行数 | 负责人 | 状态 |
 | --- | --- | ---: | ---: | --- | --- |
 | `src/logs.js` | `getTrafficStats` | 815 | 578 | dev | 已完成（S4-1：实现移至 `src/modules/logs/traffic-stats/` 6 个文件、最长函数 49 行，`logs.js` 保留同名薄包装） |
-| `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 待拆分 |
+| `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 已完成（S4-2：实现移至 `src/modules/profile/normalize/` 6 个文件、最长函数 55 行，`profile.js` 保留同名导出） |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 待拆分 |
 | `src/tvbox.js` | `buildTvboxConfig` | 695 | 345 | dev | 待拆分 |
 | `src/resources.js` | `normalizeResourceInput` | 1257 | 283 | dev | 待拆分 |
-| `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 待拆分 |
+| `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 已完成（S4-2：实现移至 `src/modules/profile/content/` 6 个文件、最长函数 44 行，`profile.js` 保留同名导出） |
 | `src/book-source-checks.js` | `fetchWithRedirects` | 429 | 263 | dev | 待拆分 |
 | `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 待拆分 |
 | `src/tvbox-checks.js` | `fetchTvboxWithRedirects` | 573 | 214 | dev | 待拆分 |
@@ -104,7 +103,7 @@ supersedes: []
 | `src/auth.js` | 222 | 4 | dev | 待迁移 |
 | `src/resource-sync.js` | 190 | 4 | dev | 待迁移 |
 | `src/legado.js` | 377 | 3 | dev | 待迁移 |
-| `src/profile.js` | 1165 | 3 | dev | 待迁移 |
+| `src/profile.js` | 124 | 3 | dev | 待迁移（S4-2 已把常量、校验、生成与隐藏链接移至 `src/modules/profile/`，剩余默认配置、`{{BASE}}` 替换与版本快照） |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待迁移 |
 | `src/source-eval.js` | 535 | 2 | dev | 待迁移 |
 | `src/legado-rules.js` | 363 | 2 | dev | 待迁移 |
