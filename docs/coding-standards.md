@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-16
+updated: 2026-11-18
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -130,6 +130,7 @@ public               # 只存构建产物，不手写页面代码
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 分层检查（S3-6c 起，**已纳入门禁**）：`npm run lint` 每次对 `server.js` + `src/` 全图执行（`scripts/lib/layer-check.js`，与导入环同口径计边，不受变更集限制，不提供行内忽略注释）。
   - 分层：`src/shared/**`=shared、`src/infra/**`=infra、`src/http/**`=http、`src/modules/**`=modules；legacy 根模块 `src/*.js` 按 modules 层检查；组装根 `server.js`（进程入口）与 `src/app.js`（路由/handler 装配）不受限制。
+  - 目录私有（S4-4 起）：拆分出的实现目录只能被各自入口文件和目录内部引用，`src/modules/aggregates/normalize/**` 只给 `src/aggregates.js`，`src/modules/resources/ai-config/**` 只给 `src/resources.js`；组装根同样受限，`test/` 不在检查图内。清单是 `scripts/lib/layer-check.js` 的 `PRIVATE_DIRS`（目录以 `/` 结尾，同前缀兄弟目录不算内部）；该类违规不能登记白名单。
   - 规则：shared 不得依赖 infra/modules/http；modules（含 legacy）不得依赖 http；infra 不得依赖 modules（含 legacy）。infra 需要业务能力时由组装根注入（例：后台任务函数由 `server.js` 经 `startApplication({ backgroundTasks })` 透传给 `src/infra/background-tasks.js`，漏注入启动即报错）。
   - 永久例外（不进白名单）：`src/modules/**` 的 handler（`handlers.js`/`*-handler(s).js`/`handlers/**`）与 `public-*` 文件可以引用 http 的**响应发送 helper**（含 `res` 写出逻辑），当前只有 `src/http/public-content.js`；纯函数工具一律放 `src/shared/`（如 `src/shared/query-flag.js`）。
   - 白名单：存量违规按边登记在 `.quality/layer-allowlist.json`（`from`/`to`/`reason`/`task`），是临时债务（清单见 `docs/tech-debt.md`）：未登记的违规失败；条目对应的违规已消失（过期）失败，必须删除；与门禁 base 版本对比只减不增，base 无该文件时条目必须是 base 代码实测违规的子集。

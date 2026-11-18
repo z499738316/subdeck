@@ -1,8 +1,10 @@
 // 分层依赖检查（coding-standards 2.2）：全图生效，不受变更集限制，不提供行内忽略注释。
 // 分层：src/shared=shared、src/infra=infra、src/http=http、src/modules 与 legacy 根模块 src/*.js=modules；
-// 组装根 server.js（进程入口）与 src/app.js（路由/handler 装配）不受限制。
+// 组装根 server.js（进程入口）与 src/app.js（路由/handler 装配）不受分层限制（目录私有规则除外）。
 // 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http（响应 helper 例外）；
 // infra 不得依赖 modules。存量违规登记在 .quality/layer-allowlist.json：只减不增、过期即失败。
+// 目录私有（S4-4）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
+// 且该类违规不可登记白名单（evaluateLayers 对 private 违规始终报错）。
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { readBaseFile, readFileSafe, runGit, toPosix } from './gate-common.js';
@@ -23,6 +25,21 @@ const FORBIDDEN = {
 };
 
 export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js']);
+
+// dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
+export const PRIVATE_DIRS = [
+  { dir: 'src/modules/aggregates/normalize/', owner: 'src/aggregates.js' },
+  { dir: 'src/modules/resources/ai-config/', owner: 'src/resources.js' },
+];
+
+export function privateDirViolation(from, to) {
+  for (const { dir, owner } of PRIVATE_DIRS) {
+    if (!to.startsWith(dir)) continue;
+    if (from === owner || from.startsWith(dir)) return null;
+    return { from, to, rule: `private ${dir}`, private: true };
+  }
+  return null;
+}
 
 export function layerOf(rel) {
   if (COMPOSITION_ROOTS.has(rel)) return null;
@@ -51,11 +68,12 @@ export function findLayerViolations(cwd, graph) {
   for (const [file, deps] of graph) {
     const from = rel(file);
     const forbidden = FORBIDDEN[layerOf(from)];
-    if (!forbidden) continue;
     for (const dep of deps) {
       const to = rel(dep);
+      const privateViolation = privateDirViolation(from, to);
+      if (privateViolation) violations.push(privateViolation);
       const target = layerOf(to);
-      if (!forbidden.has(target) || isLayerException(from, to)) continue;
+      if (!forbidden?.has(target) || isLayerException(from, to)) continue;
       violations.push({ from, to, rule: `${layerOf(from)} -> ${target}` });
     }
   }
@@ -108,7 +126,7 @@ export function evaluateLayers({ violations, allowlist, baseAllowlist, baseViola
   const allowed = new Set(entries.map(edgeKey));
   const current = new Set(violations.map(edgeKey));
   for (const violation of violations) {
-    if (!allowed.has(edgeKey(violation))) {
+    if (violation.private || !allowed.has(edgeKey(violation))) {
       errors.push(`分层违规（${violation.rule}）：${edgeKey(violation)}`);
     }
   }

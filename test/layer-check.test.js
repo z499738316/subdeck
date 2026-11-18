@@ -13,6 +13,7 @@ import {
   findLayerViolations,
   isLayerException,
   layerOf,
+  privateDirViolation,
 } from '../scripts/lib/layer-check.js';
 import {
   findDisableViolations,
@@ -177,6 +178,108 @@ test('checkLayers 读 git base：白名单增条失败、删条（违规仍在�
   );
   const missingBase = checkLayers(dir, 'deadbeef');
   assert.equal(missingBase.ok, false);
+});
+
+const PRIVATE_FILES = {
+  'src/aggregates.js': "import './modules/aggregates/normalize/index.js';\n",
+  'src/resources.js':
+    "import './modules/resources/ai-config/model-config.js';\nexport { x } from './modules/resources/ai-config/common.js';\n",
+  'src/modules/aggregates/normalize/index.js': "import './common.js';\n",
+  'src/modules/aggregates/normalize/common.js': 'export const c = 1;\n',
+  'src/modules/resources/ai-config/model-config.js':
+    "import './pricing.js';\nimport '../ai-config/common.js';\n",
+  'src/modules/resources/ai-config/pricing.js': "import './common.js';\n",
+  'src/modules/resources/ai-config/common.js': 'export const x = 1;\n',
+  'src/modules/resources/ai-config-extra/x.js': 'export const y = 1;\n',
+  'src/modules/resources/crud.js':
+    "import '../../resources.js';\nimport './ai-config-extra/x.js';\n",
+};
+
+function privateDir(t, extra = {}) {
+  const dir = tempDir(t, 'subdeck-layer-private-');
+  for (const [rel, content] of Object.entries({ ...BASE_FILES, ...PRIVATE_FILES, ...extra })) {
+    write(dir, rel, content);
+  }
+  return dir;
+}
+
+const NORMALIZE_RULE = 'private src/modules/aggregates/normalize/';
+const AI_CONFIG_RULE = 'private src/modules/resources/ai-config/';
+
+test('目录私有：入口文件与目录内部互引通过，同前缀的兄弟目录不受限', (t) => {
+  assert.deepEqual(violationsOf(privateDir(t)), []);
+  assert.equal(
+    privateDirViolation('src/resources.js', 'src/modules/resources/ai-config/x.js'),
+    null,
+  );
+  assert.equal(
+    privateDirViolation(
+      'src/modules/aggregates/normalize/a.js',
+      'src/modules/aggregates/normalize/b.js',
+    ),
+    null,
+  );
+  assert.equal(
+    privateDirViolation('src/foo.js', 'src/modules/resources/ai-config-extra/x.js'),
+    null,
+  );
+});
+
+test('目录私有：其他模块、legacy、handlers、交叉入口引用都被拦截', (t) => {
+  const dir = privateDir(t, {
+    'src/modules/other/x.js': "import '../resources/ai-config/pricing.js';\n",
+    'src/modules/ai-admin/handlers.js': "import '../aggregates/normalize/index.js';\n",
+    'src/foo.js': "import './modules/aggregates/normalize/common.js';\n",
+    'src/aggregates.js':
+      "import './modules/aggregates/normalize/index.js';\nimport './modules/resources/ai-config/common.js';\n",
+    'src/resources.js':
+      "import './modules/resources/ai-config/model-config.js';\nimport './modules/aggregates/normalize/index.js';\n",
+  });
+  assert.deepEqual(
+    violationsOf(dir).sort(),
+    [
+      `${AI_CONFIG_RULE}: src/aggregates.js -> src/modules/resources/ai-config/common.js`,
+      `${AI_CONFIG_RULE}: src/modules/other/x.js -> src/modules/resources/ai-config/pricing.js`,
+      `${NORMALIZE_RULE}: src/foo.js -> src/modules/aggregates/normalize/common.js`,
+      `${NORMALIZE_RULE}: src/modules/ai-admin/handlers.js -> src/modules/aggregates/normalize/index.js`,
+      `${NORMALIZE_RULE}: src/resources.js -> src/modules/aggregates/normalize/index.js`,
+    ].sort(),
+  );
+});
+
+test('目录私有：组装根、同前缀目录、路径变体与 shared 引用都被拦截', (t) => {
+  const dir = privateDir(t, {
+    'server.js': "import './src/modules/resources/ai-config/common.js';\n",
+    'src/app.js': "import './modules/aggregates/normalize/index.js';\n",
+    'src/modules/resources/ai-config-extra/x.js':
+      "import '../ai-config/common.js';\nexport const y = 1;\n",
+    'src/modules/resources/crud.js': "import '../resources/./ai-config/../ai-config/pricing.js';\n",
+    'src/shared/flag.js':
+      "import '../modules/resources/ai-config/common.js';\nexport const flag = 1;\n",
+  });
+  assert.deepEqual(
+    violationsOf(dir).sort(),
+    [
+      `${AI_CONFIG_RULE}: server.js -> src/modules/resources/ai-config/common.js`,
+      `${AI_CONFIG_RULE}: src/modules/resources/ai-config-extra/x.js -> src/modules/resources/ai-config/common.js`,
+      `${AI_CONFIG_RULE}: src/modules/resources/crud.js -> src/modules/resources/ai-config/pricing.js`,
+      `${AI_CONFIG_RULE}: src/shared/flag.js -> src/modules/resources/ai-config/common.js`,
+      `${NORMALIZE_RULE}: src/app.js -> src/modules/aggregates/normalize/index.js`,
+      'shared -> modules: src/shared/flag.js -> src/modules/resources/ai-config/common.js',
+    ].sort(),
+  );
+});
+
+test('目录私有违规不能被白名单吞掉', () => {
+  const edge = privateDirViolation('src/foo.js', 'src/modules/resources/ai-config/pricing.js');
+  assert.equal(edge.private, true);
+  const allow = [entry(edge)];
+  const result = evaluateLayers({ violations: [edge], allowlist: allow, baseAllowlist: allow });
+  assert.equal(result.ok, false);
+  assert.match(
+    result.errors.join('\n'),
+    /分层违规（private src\/modules\/resources\/ai-config\/）：src\/foo\.js -> /,
+  );
 });
 
 test('仓库现状：白名单 18 条且与实测违规一致；background-tasks 无违规；modules→http 只剩响应 helper', () => {
