@@ -282,6 +282,105 @@ test('目录私有违规不能被白名单吞掉', () => {
   );
 });
 
+const RES_NORMALIZE_RULE = 'private src/modules/resources/normalize/';
+const RES_NORMALIZE_FILES = {
+  'src/resources.js':
+    "import './modules/resources/ai-config/model-config.js';\nimport './modules/resources/normalize/index.js';\n",
+  'src/legado.js': 'export const l = 1;\n',
+  'src/modules/resources/normalize/index.js':
+    "import './fields.js';\nimport '../normalize/tvbox.js';\nimport '../../../legado.js';\n",
+  'src/modules/resources/normalize/fields.js': 'export const f = 1;\n',
+  'src/modules/resources/normalize/tvbox.js': "import './fields.js';\n",
+  'src/modules/resources/normalize-x/a.js': 'export const a = 1;\n',
+  'src/modules/resources/crud.js':
+    "import '../../resources.js';\nimport './normalize-x/a.js';\nimport './ai-config-extra/x.js';\n",
+};
+
+test('资源归一化目录私有（S4-5）：resources.js 与目录内部引用通过，normalize-x/ 不受限', (t) => {
+  assert.deepEqual(violationsOf(privateDir(t, RES_NORMALIZE_FILES)), []);
+  assert.equal(
+    privateDirViolation('src/resources.js', 'src/modules/resources/normalize/index.js'),
+    null,
+  );
+  assert.equal(
+    privateDirViolation(
+      'src/modules/resources/normalize/tvbox.js',
+      'src/modules/resources/normalize/fields.js',
+    ),
+    null,
+  );
+  assert.equal(privateDirViolation('src/foo.js', 'src/modules/resources/normalize-x/a.js'), null);
+});
+
+test('资源归一化目录私有（S4-5）：同级模块、ai-tools、legacy、组装根、交叉入口、路径变体都被拦截', (t) => {
+  const dir = privateDir(t, {
+    ...RES_NORMALIZE_FILES,
+    'server.js': "import './src/modules/resources/normalize/index.js';\n",
+    'src/app.js': "import './modules/resources/normalize/fields.js';\n",
+    'src/aggregates.js':
+      "import './modules/aggregates/normalize/index.js';\nimport './modules/resources/normalize/index.js';\n",
+    'src/resource-audit.js': "import './modules/resources/normalize/index.js';\n",
+    'src/modules/ai-tools/tools/admin.js': "import '../../resources/normalize/index.js';\n",
+    'src/modules/resources/crud.js':
+      "import '../resources/./normalize/../normalize/fields.js';\nimport './normalize-x/a.js';\n",
+    'src/modules/resources/normalize-x/a.js': "import '../normalize/tvbox.js';\n",
+  });
+  const to = (file) => `src/modules/resources/normalize/${file}`;
+  assert.deepEqual(
+    violationsOf(dir).sort(),
+    [
+      `${RES_NORMALIZE_RULE}: server.js -> ${to('index.js')}`,
+      `${RES_NORMALIZE_RULE}: src/aggregates.js -> ${to('index.js')}`,
+      `${RES_NORMALIZE_RULE}: src/app.js -> ${to('fields.js')}`,
+      `${RES_NORMALIZE_RULE}: src/modules/ai-tools/tools/admin.js -> ${to('index.js')}`,
+      `${RES_NORMALIZE_RULE}: src/modules/resources/crud.js -> ${to('fields.js')}`,
+      `${RES_NORMALIZE_RULE}: src/modules/resources/normalize-x/a.js -> ${to('tvbox.js')}`,
+      `${RES_NORMALIZE_RULE}: src/resource-audit.js -> ${to('index.js')}`,
+    ].sort(),
+  );
+});
+
+test('资源归一化目录私有（S4-5）：normalize/ 直接引用 ai-config/ 被拦截且不能登记白名单', (t) => {
+  const dir = privateDir(t, {
+    ...RES_NORMALIZE_FILES,
+    'src/modules/resources/normalize/fields.js':
+      "import '../ai-config/model-config.js';\nexport const f = 1;\n",
+  });
+  assert.deepEqual(violationsOf(dir), [
+    `${AI_CONFIG_RULE}: src/modules/resources/normalize/fields.js -> src/modules/resources/ai-config/model-config.js`,
+  ]);
+  const edge = privateDirViolation('src/foo.js', 'src/modules/resources/normalize/index.js');
+  assert.equal(edge.rule, RES_NORMALIZE_RULE);
+  assert.notEqual(edge.rule, NORMALIZE_RULE);
+  const allow = [entry(edge)];
+  const result = evaluateLayers({ violations: [edge], allowlist: allow, baseAllowlist: allow });
+  assert.equal(result.ok, false);
+  assert.match(
+    result.errors.join('\n'),
+    /分层违规（private src\/modules\/resources\/normalize\/）/,
+  );
+});
+
+test('仓库现状（S4-5）：只有 src/resources.js 引用 normalize/，normalize/ 不引用 resources.js 与 ai-config/', () => {
+  const rel = (file) => path.relative(root, file).split(path.sep).join('/');
+  const importers = new Set();
+  const outgoing = new Set();
+  for (const [file, deps] of buildImportGraph(root, LAYER_ROOTS)) {
+    const from = rel(file);
+    for (const to of deps.map(rel)) {
+      const inside = from.startsWith('src/modules/resources/normalize/');
+      if (to.startsWith('src/modules/resources/normalize/') && !inside) importers.add(from);
+      if (inside && !to.startsWith('src/modules/resources/normalize/')) outgoing.add(to);
+    }
+  }
+  assert.deepEqual([...importers], ['src/resources.js']);
+  assert.ok(!outgoing.has('src/resources.js'));
+  assert.deepEqual(
+    [...outgoing].filter((to) => to.startsWith('src/modules/resources/ai-config/')),
+    [],
+  );
+});
+
 test('仓库现状：白名单 18 条且与实测违规一致；background-tasks 无违规；modules→http 只剩响应 helper', () => {
   const allowlist = JSON.parse(fs.readFileSync(path.join(root, LAYER_ALLOWLIST), 'utf8')).entries;
   const violations = findLayerViolations(root, buildImportGraph(root, LAYER_ROOTS));

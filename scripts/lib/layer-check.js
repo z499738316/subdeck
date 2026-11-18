@@ -3,7 +3,7 @@
 // 组装根 server.js（进程入口）与 src/app.js（路由/handler 装配）不受分层限制（目录私有规则除外）。
 // 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http（响应 helper 例外）；
 // infra 不得依赖 modules。存量违规登记在 .quality/layer-allowlist.json：只减不增、过期即失败。
-// 目录私有（S4-4）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
+// 目录私有（S4-4/S4-5）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
 // 且该类违规不可登记白名单（evaluateLayers 对 private 违规始终报错）。
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -30,6 +30,7 @@ export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js']);
 export const PRIVATE_DIRS = [
   { dir: 'src/modules/aggregates/normalize/', owner: 'src/aggregates.js' },
   { dir: 'src/modules/resources/ai-config/', owner: 'src/resources.js' },
+  { dir: 'src/modules/resources/normalize/', owner: 'src/resources.js' },
 ];
 
 export function privateDirViolation(from, to) {
