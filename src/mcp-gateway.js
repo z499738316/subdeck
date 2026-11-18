@@ -6,7 +6,7 @@
  */
 import { db } from './db.js';
 import { recordAuditLog } from './logs.js';
-import { resolveClientIp } from './client-ip.js';
+import { resolveClientIp } from './infra/client-ip.js';
 import {
   BUILTIN_SERVER_ID,
   MCP_PROTOCOL_VERSION,

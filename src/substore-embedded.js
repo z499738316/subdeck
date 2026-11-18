@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 import { moduleLogger, redactUrls } from './infra/logger.js';
 
 /* ------------------------------------------------------------------ */

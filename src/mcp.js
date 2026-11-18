@@ -13,7 +13,7 @@ import path from 'node:path';
 import { db } from './db.js';
 import { HttpError } from './errors.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 import {
   assertMcpSlug,
   generateMcpSlug,

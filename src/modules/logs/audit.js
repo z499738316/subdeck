@@ -1,6 +1,6 @@
 import { recordAuditLog } from '../../logs.js';
 import { getAdminUsername } from '../../auth.js';
-import { resolveClientIp } from '../../client-ip.js';
+import { resolveClientIp } from '../../infra/client-ip.js';
 
 /**
  * 记录后台操作审计。detail 只放结构化摘要，不能放密码、API Key、

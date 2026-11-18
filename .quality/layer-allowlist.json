@@ -40,12 +40,6 @@
     },
     {
       "from": "src/infra/lifecycle.js",
-      "to": "src/client-ip.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
       "to": "src/crypto.js",
       "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
       "task": "S4"
@@ -53,12 +47,6 @@
     {
       "from": "src/infra/lifecycle.js",
       "to": "src/mcp-server.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
-      "to": "src/paths.js",
       "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
       "task": "S4"
     },
@@ -78,12 +66,6 @@
       "from": "src/infra/lifecycle.js",
       "to": "src/substore.js",
       "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/proxy-socket.js",
-      "to": "src/client-ip.js",
-      "reason": "代理 socket 依赖 legacy client-ip，S4 目录迁移后消化",
       "task": "S4"
     },
     {

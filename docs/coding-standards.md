@@ -52,7 +52,7 @@ module.exports = { ... };
 
 ### 2.1 目标结构（目标；当前部分迁移中）
 
-> 下面是目标结构，不是当前完整现状。当前 `src/*.js` 仍有 46 个迁移中的 legacy 根模块（含 `app.js`、`db.js`、`aggregates.js`、`mcp*.js` 等），新代码优先进入 `src/http/`、`src/infra/`、`src/modules/`；迁移时不得把“目标结构”当成已全部落地。
+> 下面是目标结构，不是当前完整现状。当前 `src/*.js` 仍有 44 个迁移中的 legacy 根模块（含 `app.js`、`db.js`、`aggregates.js`、`mcp*.js` 等），新代码优先进入 `src/http/`、`src/infra/`、`src/modules/`；迁移时不得把“目标结构”当成已全部落地。
 
 ```text
 server.js                 # 组装根：读配置、装配、启动、优雅退出（≤300 行）

@@ -6,7 +6,7 @@ import {
   refreshTrustProxyHosts,
   resolveClientIp,
   TRUSTED_PROXY_SOCKET,
-} from '../src/client-ip.js';
+} from '../src/infra/client-ip.js';
 
 function request({ socket = '127.0.0.1', xff, realIp, trustedSocket = false, proxyToken } = {}) {
   const headers = {};

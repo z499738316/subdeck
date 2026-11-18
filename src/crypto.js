@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 
 const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
 let cachedSecret = null;

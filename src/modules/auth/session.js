@@ -1,6 +1,6 @@
 import { SESSION_COOKIE, SESSION_MAX_AGE, getSession } from '../../auth.js';
 import { COOKIE_DOMAIN } from '../../infra/config.js';
-import { resolveClientIp } from '../../client-ip.js';
+import { resolveClientIp } from '../../infra/client-ip.js';
 
 export function parseCookies(req) {
   const header = req.headers.cookie || '';

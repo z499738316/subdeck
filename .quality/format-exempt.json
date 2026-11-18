@@ -10,7 +10,6 @@
     "src/audit-detail.js": "base 已不干净；v1 不检查其新增行格式",
     "src/book-source-checks.js": "base 已不干净；v1 不检查其新增行格式",
     "src/client-guide.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/client-ip.js": "base 已不干净；v1 不检查其新增行格式",
     "src/crypto.js": "base 已不干净；v1 不检查其新增行格式",
     "src/db.js": "base 已不干净；v1 不检查其新增行格式",
     "src/family.js": "base 已不干净；v1 不检查其新增行格式",

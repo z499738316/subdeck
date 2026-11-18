@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 /*
  * 迁移脚本共用只读/文件工具。
  *
- * 本文件不 import src/ 下的模块：src/paths.js 会在 import 时创建 DATA_DIR，
+ * 本文件不 import src/ 下的模块：src/infra/paths.js 会在 import 时创建 DATA_DIR，
  * 迁移脚本的 --dry-run 必须保证零文件写入，因此数据库路径与密钥路径全部
  * 由调用方显式传入。
  */

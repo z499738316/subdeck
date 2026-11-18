@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PUBLIC_DIR } from '../paths.js';
+import { PUBLIC_DIR } from '../infra/paths.js';
 
 /* 静态资源 MIME 与 CSP：工作台与公开页面共用同一套头部口径。 */
 export const MIME = {

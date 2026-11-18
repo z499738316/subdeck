@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 import { getSetting, setSetting } from './db.js';
 import { hashPassword, verifyPassword, randomToken } from './crypto.js';
 

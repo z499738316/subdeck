@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { resolveClientIp } from './client-ip.js';
+import { resolveClientIp } from './infra/client-ip.js';
 import { readLogRetentionDays } from './settings.js';
 import { errText, moduleLogger } from './infra/logger.js';
 import {

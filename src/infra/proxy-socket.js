@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { TRUSTED_PROXY_SOCKET } from '../client-ip.js';
+import { TRUSTED_PROXY_SOCKET } from './client-ip.js';
 
 /*
  * 独立的 Unix socket 入口，只给反向代理使用。连接上带可信标记后，

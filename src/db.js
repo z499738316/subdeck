@@ -19,7 +19,7 @@ import {
   AI_TTS_RESAVE_MESSAGE,
   ttsResaveReasons,
 } from './shared/ai/protocol/index.js';
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
 import { parseAiBudget, serializeAiBudget } from './shared/ai/budget-config.js';
 import { errText, moduleLogger } from './infra/logger.js';

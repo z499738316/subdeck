@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DATA_DIR } from './paths.js';
+import { DATA_DIR } from './infra/paths.js';
 import { isSameOrigin, stripCrossOriginHeaders } from './shared/redirect-headers.js';
 import { MCP_PROTOCOL_VERSION, MCP_SERVER_VERSION } from './mcp-server.js';
 import {

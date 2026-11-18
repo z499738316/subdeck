@@ -43,7 +43,7 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（W
 | --- | --- |
 | `server.js` | 进程入口：创建 HTTP server、启动编排、优雅退出 |
 | `src/http/` | 路由表、handler、中间件、静态文件、公开响应 |
-| `src/infra/` | 配置、生命周期、后台任务、日志、代理 socket、关闭 |
+| `src/infra/` | 配置、路径、客户端 IP、生命周期、后台任务、日志、代理 socket、关闭 |
 | `src/modules/` | 领域模块（resources/aggregates/mcp/ai-*/auth/…） |
 | `src/*.js` | 迁移中的 legacy 领域模块（数量以实际树为准） |
 | `web/src/` | 前端源码（app/pages/components/styles/lib/hooks） |
