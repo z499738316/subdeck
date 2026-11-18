@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；拆分顺序与优先级不变。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -27,7 +27,7 @@ supersedes: []
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（14 个）
+## 2. src 下 >1000 行文件（13 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
@@ -35,7 +35,6 @@ supersedes: []
 | `src/book-source-checks.js` | 2556 | 5 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2556） |
 | `src/db.js` | 2040 | 30 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2040） |
 | `src/tvbox-checks.js` | 1917 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1917） |
-| `src/resources.js` | 1775 | 25 | dev | 待拆分 |
 | `src/versions.js` | 1740 | 7 | dev | 待拆分 |
 | `src/tvbox.js` | 1684 | 10 | dev | 待拆分 |
 | `src/notifications.js` | 1730 | 7 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1730） |
@@ -62,7 +61,7 @@ supersedes: []
 | `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 已完成（S4-2：实现移至 `src/modules/profile/normalize/` 6 个文件、最长函数 55 行，`profile.js` 保留同名导出） |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 已完成（S4-3：实现移至 `src/modules/aggregates/normalize/` 10 个文件、最长函数 44 行，`aggregates.js` 保留同名导出） |
 | `src/tvbox.js` | `buildTvboxConfig` | 695 | 345 | dev | 待拆分 |
-| `src/resources.js` | `normalizeResourceInput` | 1257 | 283 | dev | 待拆分 |
+| `src/resources.js` | `normalizeResourceInput` | 201 | 283 | dev | 待拆分 |
 | `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 已完成（S4-2：实现移至 `src/modules/profile/content/` 6 个文件、最长函数 44 行，`profile.js` 保留同名导出） |
 | `src/book-source-checks.js` | `fetchWithRedirects` | 429 | 263 | dev | 待拆分 |
 | `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 待拆分 |
@@ -71,9 +70,9 @@ supersedes: []
 | `src/notifications.js` | `normalizeChannelInput` | 517 | 210 | dev | 待拆分 |
 | `src/holiday-fetch.js` | `fetchHolidayDocument` | 388 | 201 | dev | 待拆分 |
 | `src/holiday-fetch.js` | `refreshHolidayWindow` | 788 | 200 | dev | 待拆分 |
-| `src/resources.js` | `normalizeAiPricing` | 144 | 197 | dev | 待拆分 |
-| `src/resources.js` | `normalizeAiTypeConfig` | 764 | 197 | dev | 待拆分 |
-| `src/resources.js` | `normalizeAiModelConfig` | 1058 | 197 | dev | 待拆分 |
+| `src/resources.js` | `normalizeAiPricing` | 144 | 197 | dev | 已完成（S4-4：实现移至 `src/modules/resources/ai-config/` 8 个文件、最长函数 58 行，`resources.js` 保留同名导出） |
+| `src/resources.js` | `normalizeAiTypeConfig` | 764 | 197 | dev | 已完成（S4-4：实现移至 `src/modules/resources/ai-config/` 8 个文件、最长函数 58 行，`resources.js` 保留同名导出） |
+| `src/resources.js` | `normalizeAiModelConfig` | 1058 | 197 | dev | 已完成（S4-4：实现移至 `src/modules/resources/ai-config/` 8 个文件、最长函数 58 行，`resources.js` 保留同名导出） |
 | `src/mcp.js` | `normalizeMcpServerInput` | 420 | 193 | dev | 待拆分 |
 | `src/tvbox-checks.js` | `executeRun` | 1343 | 200 | dev | 待拆分 |
 
@@ -84,7 +83,7 @@ supersedes: []
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/db.js` | 2040 | 30 | dev | 待迁移 |
-| `src/resources.js` | 1775 | 25 | dev | 待迁移 |
+| `src/resources.js` | 719 | 25 | dev | 待迁移（S4-4 已把 AI 模型配置归一化与专用 helper/常量移至 `src/modules/resources/ai-config/`） |
 | `src/aggregates.js` | 1201 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
 | `src/logs.js` | 846 | 17 | dev | 待迁移 |
