@@ -94,7 +94,7 @@ function parseTrustEntry(item) {
  */
 export async function refreshTrustProxyHosts(
   value = process.env.TRUST_PROXY,
-  { lookup = dns.promises.lookup } = {}
+  { lookup = dns.promises.lookup } = {},
 ) {
   const hosts = new Set();
   for (const item of splitTrustEntries(value)) {
@@ -117,7 +117,9 @@ export async function refreshTrustProxyHosts(
       try {
         const result = await lookup(host, { all: true, verbatim: true });
         const list = Array.isArray(result) ? result : [result];
-        addresses = [...new Set(list.map((entry) => normalizeIp(entry?.address)).filter(Boolean))].sort();
+        addresses = [
+          ...new Set(list.map((entry) => normalizeIp(entry?.address)).filter(Boolean)),
+        ].sort();
       } catch {
         unresolved.push(host);
       }
@@ -128,7 +130,7 @@ export async function refreshTrustProxyHosts(
       if (!same) changed = true;
       if (addresses.length) hostAddresses.set(host, addresses);
       else hostAddresses.delete(host);
-    })
+    }),
   );
   unresolved.sort();
 
@@ -180,11 +182,9 @@ function isTrusted(list, address) {
  */
 export function isTrustedProxyRequest(
   req,
-  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {}
+  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {},
 ) {
-  const socketIp = normalizeIp(
-    req?.socket?.remoteAddress || req?.connection?.remoteAddress || ''
-  );
+  const socketIp = normalizeIp(req?.socket?.remoteAddress || req?.connection?.remoteAddress || '');
   if (req?.socket?.[TRUSTED_PROXY_SOCKET]) return true;
   if (matchesProxySecret(req, proxySecret)) return true;
   const list = buildTrustList(trustProxy);
@@ -211,11 +211,9 @@ export function isTrustedProxyRequest(
  */
 export function resolveClientIp(
   req,
-  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {}
+  { trustProxy = process.env.TRUST_PROXY, proxySecret = process.env.PROXY_SECRET } = {},
 ) {
-  const socketIp = normalizeIp(
-    req?.socket?.remoteAddress || req?.connection?.remoteAddress || ''
-  );
+  const socketIp = normalizeIp(req?.socket?.remoteAddress || req?.connection?.remoteAddress || '');
   const trustedSocket = Boolean(req?.socket?.[TRUSTED_PROXY_SOCKET]);
   const trustedSecret = matchesProxySecret(req, proxySecret);
   const list = buildTrustList(trustProxy);
