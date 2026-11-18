@@ -3,12 +3,7 @@ import {
   aiEndpointInfo,
   defaultAiEndpoints,
 } from './shared/ai/protocol/index.js';
-import {
-  allocateResourceSlug,
-  nextResourceId,
-  resolveResourceSlugInput,
-  resourceSlugTaken,
-} from './slug-input.js';
+import { allocateResourceSlug, nextResourceId, resourceSlugTaken } from './slug-input.js';
 import { HttpError } from './errors.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
@@ -28,22 +23,17 @@ import {
   parseLegadoRuleDocument,
   stringifyLegadoRules,
 } from './legado-rules.js';
-import { analyzeProxyRules, normalizeRuleProviderYaml } from './proxy-rules.js';
+import { normalizeRuleProviderYaml } from './proxy-rules.js';
 import {
   OPML_CONTENT_TYPE,
   OPML_KIND,
-  normalizeOpmlContent,
   opmlStats,
   renderOpmlXml,
 } from './opml.js';
-import {
-  collectTvboxWarnings,
-  normalizeTvboxMultiRepoUrls,
-  parseTvboxJson,
-  resolveRelativeTvboxUrls,
-} from './tvbox.js';
+import { parseTvboxJson, resolveRelativeTvboxUrls } from './tvbox.js';
 import { applyTvboxTemplates } from './tvbox-templates.js';
 import { normalizeAiModelConfig } from './modules/resources/ai-config/model-config.js';
+import { normalizeResourceFields } from './modules/resources/normalize/index.js';
 export const KINDS = [
   'rules',
   'tvbox_json',
@@ -197,289 +187,22 @@ export function normalizeSourceInterval(value, fallback = SOURCE_SYNC_DEFAULT_IN
   return Math.round(Math.min(SOURCE_SYNC_MAX_INTERVAL, Math.max(SOURCE_SYNC_MIN_INTERVAL, n)));
 }
 
-/** 归一化并校验用户提交的资源字段；返回 { errors, warnings, value }。 */
+const NORMALIZE_DEPS = {
+  KINDS,
+  BEHAVIORS,
+  FORMATS,
+  normalizeInterval,
+  normalizeSourceInterval,
+  SOURCE_SYNC_DEFAULT_INTERVAL,
+  normalizeAiModelConfig,
+};
+
+/**
+ * 归一化并校验用户提交的资源字段；返回 { errors, errorDetails, warnings, value }。
+ * 实现在 modules/resources/normalize/（S4-5），常量与 AI 配置归一化由本文件注入。
+ */
 export function normalizeResourceInput(input, existing = null) {
-  const errors = [];
-  const errorDetails = [];
-  const warnings = [];
-
-  const name = String(input.name ?? existing?.name ?? '').trim();
-  // 资源类型创建后不可变更；更新时忽略客户端传来的 kind，避免用另一种
-  // 类型的校验规则绕过当前类型的校验（例如把聚合内容按 tvbox_json 校验）。
-  // mihomo_rules 是 1.19 之前的旧类型名，读入时统一迁移为 rules + proxy。
-  const rawKind = String(existing ? existing.kind : (input.kind ?? 'raw'));
-  const kind = rawKind === 'mihomo_rules' ? 'rules' : rawKind;
-  let ruleType = '';
-  if (kind === 'rules') {
-    // 规则子类型创建后同样不可变更，否则公开链接会随子类型改变。
-    const rawRuleType = existing
-      ? existing.ruleType
-      : (input.ruleType ?? input.rule_type ?? RULE_TYPE_PROXY);
-    ruleType = normalizeRuleType(String(rawRuleType ?? ''));
-    if (!existing && rawRuleType !== undefined && rawRuleType !== null && !RULE_TYPES.includes(String(rawRuleType))) {
-      warnings.push('未知的规则子类型，已使用代理规则');
-    }
-  }
-
-  if (!name) errors.push('名称不能为空');
-  if (name.length > 80) errors.push('名称不能超过 80 个字符');
-
-  /*
-   * 显式提交的 slug 必须符合统一规则（小写/数字/连字符，1-56）且非保留字；
-   * 未提交（undefined/null/空串）时：更新沿用 existing.slug，新建随机生成 `<prefix>-<8 位 base36>`。
-   */
-  const slug = resolveResourceSlugInput(input, existing, kind, ruleType, errors, KINDS);
-  if (!KINDS.includes(kind)) errors.push('未知的资源类型');
-
-  const rawBehavior = String(input.behavior ?? existing?.behavior ?? 'classical');
-  let behavior = rawBehavior;
-  if (!BEHAVIORS.includes(behavior)) behavior = 'classical';
-  const rawFormat = String(input.format ?? existing?.format ?? 'text');
-  let format = rawFormat;
-  if (!FORMATS.includes(format)) format = 'text';
-  // 规则行为/输出格式是枚举值；以前静默回退会让客户端拿到与预期不同的格式。
-  // 只对代理规则提示（Legado 规则固定为 classical / text，属有意归一化）。
-  if (kind === 'rules' && ruleType === RULE_TYPE_PROXY) {
-    if (!BEHAVIORS.includes(rawBehavior)) {
-      warnings.push(`未知的规则 behavior「${rawBehavior}」，已使用 classical`);
-    }
-    if (!FORMATS.includes(rawFormat)) {
-      warnings.push(`未知的规则输出格式「${rawFormat}」，已使用 text`);
-    }
-  }
-
-  let interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
-  const description = String(input.description ?? existing?.description ?? '').slice(0, 500);
-  let content = String(input.content ?? existing?.content ?? '');
-  let accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
-  let sourceUrl = String(input.sourceUrl ?? existing?.sourceUrl ?? '').trim();
-  let sourceAutoUpdate =
-    input.sourceAutoUpdate === undefined
-      ? existing
-        ? existing.sourceAutoUpdate !== false
-        : true
-      : Boolean(input.sourceAutoUpdate);
-  let sourceInterval = normalizeSourceInterval(
-    input.sourceInterval ?? existing?.sourceInterval ?? SOURCE_SYNC_DEFAULT_INTERVAL
-  );
-  const enabled = input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
-
-  let ai = null;
-  if (kind === 'ai_model') {
-    // AI 模型资源是一份上游连接配置，不保存文本内容、来源链接或访问密钥。
-    content = '';
-    sourceUrl = '';
-    sourceAutoUpdate = false;
-    sourceInterval = SOURCE_SYNC_DEFAULT_INTERVAL;
-    accessToken = '';
-    behavior = 'classical';
-    format = 'text';
-    interval = 86400;
-    const aiResult = normalizeAiModelConfig(input.ai, existing?.ai, {
-      requireKey: !existing?.ai?.hasKey,
-    });
-    errors.push(...aiResult.errors);
-    errorDetails.push(...(aiResult.errorDetails || []));
-    warnings.push(...aiResult.warnings);
-    ai = aiResult.value;
-  }
-
-  if (kind !== 'ai_model' && accessToken && accessToken.length < 6) {
-    errors.push('访问密钥至少需要 6 个字符');
-  }
-  if (kind !== 'ai_model' && sourceUrl) {
-    if (sourceUrl.length > 2048) {
-      errors.push('来源链接不能超过 2048 个字符');
-    } else {
-      let parsedSource = null;
-      try {
-        parsedSource = new URL(sourceUrl);
-      } catch {
-        errors.push('来源链接不是合法的 URL');
-      }
-      if (parsedSource) {
-        if (parsedSource.protocol !== 'http:' && parsedSource.protocol !== 'https:') {
-          errors.push('来源链接只支持 http/https 地址');
-        }
-        if (parsedSource.username || parsedSource.password) {
-          errors.push('来源链接不能包含账号密码');
-        }
-      }
-    }
-  }
-  if (kind === 'tvbox_json' && content.trim()) {
-    let parsed = null;
-    let needsNormalize = false;
-    try {
-      try {
-        JSON.parse(content);
-      } catch {
-        // 宽松解析只用于兼容字符串内未转义的控制字符与整行注释；
-        // 能解析时保留用户原来的排版，不主动重写内容。
-        needsNormalize = true;
-      }
-      parsed = parseTvboxJson(content, 'TVBox 配置');
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        errors.push('TVBox 配置必须是一个 JSON 对象');
-      } else if (parsed.urls !== undefined && !Array.isArray(parsed.urls)) {
-        errors.push('urls 字段必须是数组');
-      } else if (Array.isArray(parsed.urls) && parsed.urls.length) {
-        /*
-         * 多仓索引可以直接保存为 TVBox 源；TVBox 聚合勾选该资源后，
-         * 会把 urls 展开成多仓索引输出。相对子地址按来源链接解析。
-         */
-        const childWarnings = [];
-        const urls = normalizeTvboxMultiRepoUrls(parsed.urls, {
-          baseUrl: sourceUrl,
-          label: `TVBox 多仓「${name}」`,
-          warnings: childWarnings,
-        });
-        warnings.push(...childWarnings);
-        if (!urls.length) {
-          errors.push('TVBox 多仓中没有可用的单资源地址');
-        } else {
-          parsed.urls = urls;
-          content = `${JSON.stringify(parsed, null, 2)}\n`;
-          warnings.push(`TVBox 多仓包含 ${urls.length} 个单资源，聚合输出时会展开为 urls`);
-        }
-      } else {
-        if (parsed.sites !== undefined && !Array.isArray(parsed.sites)) {
-          errors.push('sites 字段必须是数组');
-        }
-        if (parsed.lives !== undefined && !Array.isArray(parsed.lives)) {
-          errors.push('lives 字段必须是数组');
-        }
-        if (!parsed.sites && !parsed.lives) {
-          warnings.push('配置中既没有 sites 也没有 lives，TVBox 客户端可能无法加载任何内容');
-        }
-        collectTvboxWarnings(parsed, `TVBox 配置「${name || '未命名'}」`, warnings);
-        if (sourceUrl) {
-          /*
-           * 配置被重新托管后，客户端会以 Sub-Deck 地址解析相对路径，
-           * 原站的 py/js/json/jar/logo 等文件并不在这里。保存时按来源
-           * 地址转成绝对路径，公开链接和 TVBox 聚合才能正常加载。
-           */
-          const resolvedCount = resolveRelativeTvboxUrls(parsed, sourceUrl);
-          if (resolvedCount) {
-            content = `${JSON.stringify(parsed, null, 2)}\n`;
-            warnings.push(
-              `已将 ${resolvedCount} 个相对资源路径按来源地址转换为绝对地址`
-            );
-          }
-        }
-      }
-    } catch (err) {
-      errors.push(`JSON 解析失败：${err.message}`);
-    }
-    if (
-      needsNormalize &&
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed)
-    ) {
-      // 原始内容无法被标准 JSON.parse 接受，保存前统一转成合法 JSON，
-      // 避免公开地址继续输出带未转义控制字符的内容。
-      content = `${JSON.stringify(parsed, null, 2)}\n`;
-    }
-  }
-
-  if (kind === LEGADO_BOOK_SOURCE_KIND) {
-    behavior = 'classical';
-    format = 'text';
-    interval = 86400;
-    if (content.trim()) {
-      try {
-        const parsed = parseBookSourceDocument(
-          content,
-          `书源「${name || '未命名'}」`
-        );
-        errors.push(...parsed.errors);
-        warnings.push(...parsed.warnings);
-        // 统一保存为 JSON 数组，公开订阅和聚合输出可直接被 Legado 导入。
-        content = stringifyBookSources(parsed.items);
-      } catch (err) {
-        errors.push(err.message);
-      }
-    }
-  }
-
-  if (kind === OPML_KIND) {
-    behavior = 'classical';
-    format = 'text';
-    interval = 86400;
-    if (content.trim()) {
-      const result = normalizeOpmlContent(content, { fallbackTitle: name });
-      errors.push(...result.errors);
-      errorDetails.push(...(result.errorDetails || []));
-      warnings.push(...result.warnings);
-      if (result.value) content = result.value;
-    } else if (existing) {
-      // 已存在的清单被清空时拒绝保存；新建资源允许空内容以便进入编辑器。
-      errors.push('订阅清单至少需要 1 个 feed');
-      errorDetails.push({ field: 'feeds', message: '订阅清单至少需要 1 个 feed' });
-    }
-  }
-
-  if (kind === 'rules' && isLegadoRuleType(ruleType)) {
-    behavior = 'classical';
-    format = 'text';
-    interval = 86400;
-    if (content.trim()) {
-      try {
-        const parsed = parseLegadoRuleDocument(content, ruleType);
-        errors.push(...parsed.errors);
-        warnings.push(...parsed.warnings);
-        // 统一保存为带唯一 ID 的 JSON 数组，公开订阅和聚合输出可直接导入。
-        content = stringifyLegadoRules(parsed.items);
-      } catch (err) {
-        errors.push(err.message);
-      }
-    }
-  }
-
-  if (kind === 'rules' && ruleType === RULE_TYPE_PROXY) {
-    // 第三方 rule-provider 常直接给 YAML payload。编辑器统一保存逐行内容，
-    // 输出时再按 format 生成 text / YAML，避免公开内容被二次包裹成非法 YAML。
-    const yamlResult = normalizeRuleProviderYaml(content);
-    if (yamlResult.converted) {
-      content = yamlResult.content;
-      warnings.push(`已将 YAML 规则集转换为逐行格式（${yamlResult.rules} 条规则）`);
-    } else if (yamlResult.detected) {
-      warnings.push('检测到 YAML 规则集，但没有解析出规则，请检查 payload / rules 列表');
-    }
-    const analysis = analyzeProxyRules(content, { behavior, format });
-    errors.push(...analysis.errors);
-    warnings.push(...analysis.warnings);
-  }
-
-  // 限制的是最终保存 / 发布的内容：YAML 规则集在归一化后可能明显变小，
-  // 因此不能按原始输入长度提前拒绝。
-  if (kind !== 'ai_model' && Buffer.byteLength(content, 'utf8') > 4 * 1024 * 1024) {
-    errors.push('内容不能超过 4 MB');
-  }
-
-  return {
-    errors,
-    errorDetails,
-    warnings,
-    value: {
-      slug,
-      name,
-      kind,
-      ruleType,
-      behavior,
-      format,
-      interval,
-      description,
-      content,
-      sourceUrl,
-      sourceAutoUpdate,
-      sourceInterval,
-      accessToken,
-      enabled,
-      ai,
-    },
-  };
+  return normalizeResourceFields(input, existing, NORMALIZE_DEPS);
 }
 
 export function splitLines(content) {
