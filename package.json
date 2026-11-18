@@ -1,6 +1,6 @@
 {
   "name": "sub-deck",
-  "version": "2.5.4",
+  "version": "2.5.5",
   "description": "订阅控制台（Sub-Deck）— 自托管配置管理：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
