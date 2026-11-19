@@ -27,13 +27,12 @@ supersedes: []
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（13 个）
+## 2. src 下 >1000 行文件（12 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待拆分 |
 | `src/book-source-checks.js` | 2556 | 5 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2556） |
-| `src/db.js` | 2040 | 30 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2040） |
 | `src/tvbox-checks.js` | 1917 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1917） |
 | `src/versions.js` | 1740 | 7 | dev | 待拆分 |
 | `src/notifications.js` | 1730 | 7 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1730） |
@@ -57,6 +56,7 @@ supersedes: []
 
 | 文件 | 函数 | 起始行 | 行数 | 负责人 | 状态 |
 | --- | --- | ---: | ---: | --- | --- |
+| `src/db.js` | `migrateTtsResources` | — | — | dev | 已完成（S4-8：与连接、settings/订阅及其余迁移归位 `src/db/`；行归一、备份与 CAS 分入内部 helper，最长函数满足新文件 60 行上限；查询半边仍留待 S4-9） |
 | `src/logs.js` | `getTrafficStats` | 815 | 578 | dev | 已完成（S4-1：实现移至 `src/modules/logs/traffic-stats/` 6 个文件、最长函数 49 行，`logs.js` 保留同名薄包装） |
 | `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 已完成（S4-2：实现移至 `src/modules/profile/normalize/` 6 个文件、最长函数 55 行，`profile.js` 保留同名导出） |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 已完成（S4-3：实现移至 `src/modules/aggregates/normalize/` 10 个文件、最长函数 44 行，`aggregates.js` 保留同名导出） |
@@ -82,7 +82,7 @@ supersedes: []
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
-| `src/db.js` | 2040 | 30 | dev | 待迁移 |
+| `src/db.js` | 642 | 30 | dev | 待迁移（S4-8 第一批：连接、主 DDL、settings/订阅与迁移归位 `src/db/`，门面仅余查询半边；S4-9 查询半边待处理） |
 | `src/resources.js` | 442 | 25 | dev | 待迁移（S4-4 已把 AI 模型配置归一化与专用 helper/常量移至 `src/modules/resources/ai-config/`；S4-5 已把资源输入归一化移至 `src/modules/resources/normalize/`） |
 | `src/aggregates.js` | 1201 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |

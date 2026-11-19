@@ -28,6 +28,7 @@ export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js']);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 export const PRIVATE_DIRS = [
+  { dir: 'src/db/', owner: 'src/db.js' },
   { dir: 'src/modules/aggregates/normalize/', owner: 'src/aggregates.js' },
   { dir: 'src/modules/resources/ai-config/', owner: 'src/resources.js' },
   { dir: 'src/modules/resources/normalize/', owner: 'src/resources.js' },
