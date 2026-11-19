@@ -381,6 +381,108 @@ test('仓库现状（S4-5）：只有 src/resources.js 引用 normalize/，norma
   );
 });
 
+const TVBOX_CONFIG_RULE = 'private src/modules/tvbox/config/';
+const TVBOX_INDEX_RULE = 'private src/modules/tvbox/index/';
+const TVBOX_FILES = {
+  'src/errors.js': 'export const e = 1;\n',
+  'src/tvbox.js': "import './errors.js';\nimport './modules/tvbox/config/build.js';\n",
+  'src/tvbox-aggregates.js': "import './tvbox.js';\nimport './modules/tvbox/index/build.js';\n",
+  'src/modules/tvbox/config/build.js':
+    "import './load.js';\nimport '../config/context.js';\nimport '../../../errors.js';\n",
+  'src/modules/tvbox/config/load.js': "import './context.js';\n",
+  'src/modules/tvbox/config/context.js': 'export const c = 1;\n',
+  'src/modules/tvbox/index/build.js': "import './entries.js';\nimport '../../../tvbox.js';\n",
+  'src/modules/tvbox/index/entries.js': 'export const n = 1;\n',
+  'src/modules/tvbox/config-x/a.js': 'export const a = 1;\n',
+  'src/modules/tvbox-checks/handlers.js': "import '../tvbox/config-x/a.js';\n",
+};
+
+test('TVBox 构建目录私有（S4-7）：入口文件与目录内部引用通过，config-x/、tvbox-checks/ 不受限', (t) => {
+  assert.deepEqual(violationsOf(privateDir(t, TVBOX_FILES)), []);
+  const cases = [
+    ['src/tvbox.js', 'src/modules/tvbox/config/build.js'],
+    ['src/tvbox-aggregates.js', 'src/modules/tvbox/index/build.js'],
+    ['src/modules/tvbox/config/build.js', 'src/modules/tvbox/config/context.js'],
+    ['src/modules/tvbox/index/build.js', 'src/modules/tvbox/index/entries.js'],
+    ['src/foo.js', 'src/modules/tvbox/config-x/a.js'],
+    ['src/foo.js', 'src/modules/tvbox-checks/handlers.js'],
+  ];
+  for (const [from, to] of cases)
+    assert.equal(privateDirViolation(from, to), null, `${from} -> ${to}`);
+});
+
+test('TVBox 构建目录私有（S4-7）：config/ 只允许 src/tvbox.js，交叉入口、组装根、路径变体都被拦截', (t) => {
+  const dir = privateDir(t, {
+    ...TVBOX_FILES,
+    'server.js': "import './src/modules/tvbox/config/build.js';\n",
+    'src/app.js': "import './modules/tvbox/config/context.js';\n",
+    'src/tvbox-aggregates.js': "import './modules/tvbox/config/build.js';\n",
+    'src/modules/subscriptions/public-tvbox.js': "import '../tvbox/config/build.js';\n",
+    'src/modules/tvbox-checks/handlers.js': "import '../tvbox/./config/../config/load.js';\n",
+    'src/modules/tvbox/index/build.js': "import '../config/build.js';\n",
+  });
+  const to = (file) => `src/modules/tvbox/config/${file}`;
+  assert.deepEqual(
+    violationsOf(dir).sort(),
+    [
+      `${TVBOX_CONFIG_RULE}: server.js -> ${to('build.js')}`,
+      `${TVBOX_CONFIG_RULE}: src/app.js -> ${to('context.js')}`,
+      `${TVBOX_CONFIG_RULE}: src/modules/subscriptions/public-tvbox.js -> ${to('build.js')}`,
+      `${TVBOX_CONFIG_RULE}: src/modules/tvbox-checks/handlers.js -> ${to('load.js')}`,
+      `${TVBOX_CONFIG_RULE}: src/modules/tvbox/index/build.js -> ${to('build.js')}`,
+      `${TVBOX_CONFIG_RULE}: src/tvbox-aggregates.js -> ${to('build.js')}`,
+    ].sort(),
+  );
+});
+
+test('TVBox 构建目录私有（S4-7）：index/ 只允许 src/tvbox-aggregates.js，且不能登记白名单', (t) => {
+  const dir = privateDir(t, {
+    ...TVBOX_FILES,
+    'src/tvbox.js': "import './modules/tvbox/index/entries.js';\n",
+    'src/aggregates.js': "import './modules/tvbox/index/build.js';\n",
+    'src/modules/tvbox/config/load.js': "import '../index/entries.js';\n",
+    'src/modules/tvbox-checks/handlers.js': "import '../tvbox/index/build.js';\n",
+  });
+  const to = (file) => `src/modules/tvbox/index/${file}`;
+  assert.deepEqual(
+    violationsOf(dir).sort(),
+    [
+      `${TVBOX_INDEX_RULE}: src/aggregates.js -> ${to('build.js')}`,
+      `${TVBOX_INDEX_RULE}: src/modules/tvbox-checks/handlers.js -> ${to('build.js')}`,
+      `${TVBOX_INDEX_RULE}: src/modules/tvbox/config/load.js -> ${to('entries.js')}`,
+      `${TVBOX_INDEX_RULE}: src/tvbox.js -> ${to('entries.js')}`,
+    ].sort(),
+  );
+  const edge = privateDirViolation('src/foo.js', to('build.js'));
+  assert.equal(edge.rule, TVBOX_INDEX_RULE);
+  const allow = [entry(edge)];
+  const result = evaluateLayers({ violations: [edge], allowlist: allow, baseAllowlist: allow });
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /分层违规（private src\/modules\/tvbox\/index\/）/);
+});
+
+test('仓库现状（S4-7）：config/ 只被 src/tvbox.js 引用且不反向引用入口；index/ 只被 tvbox-aggregates.js 引用', () => {
+  const rel = (file) => path.relative(root, file).split(path.sep).join('/');
+  const importers = { config: new Set(), index: new Set() };
+  const outgoing = { config: new Set(), index: new Set() };
+  for (const [file, deps] of buildImportGraph(root, LAYER_ROOTS)) {
+    const from = rel(file);
+    for (const to of deps.map(rel)) {
+      for (const name of ['config', 'index']) {
+        const prefix = `src/modules/tvbox/${name}/`;
+        const inside = from.startsWith(prefix);
+        if (to.startsWith(prefix) && !inside) importers[name].add(from);
+        if (inside && !to.startsWith(prefix)) outgoing[name].add(to);
+      }
+    }
+  }
+  assert.deepEqual([...importers.config], ['src/tvbox.js']);
+  assert.deepEqual([...importers.index], ['src/tvbox-aggregates.js']);
+  assert.ok(!outgoing.config.has('src/tvbox.js'));
+  assert.ok(!outgoing.config.has('src/tvbox-aggregates.js'));
+  assert.ok(!outgoing.index.has('src/tvbox-aggregates.js'));
+});
+
 test('仓库现状：白名单 18 条且与实测违规一致；background-tasks 无违规；modules→http 只剩响应 helper', () => {
   const allowlist = JSON.parse(fs.readFileSync(path.join(root, LAYER_ALLOWLIST), 'utf8')).entries;
   const violations = findLayerViolations(root, buildImportGraph(root, LAYER_ROOTS));

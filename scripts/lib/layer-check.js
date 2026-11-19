@@ -31,6 +31,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/aggregates/normalize/', owner: 'src/aggregates.js' },
   { dir: 'src/modules/resources/ai-config/', owner: 'src/resources.js' },
   { dir: 'src/modules/resources/normalize/', owner: 'src/resources.js' },
+  { dir: 'src/modules/tvbox/config/', owner: 'src/tvbox.js' },
+  { dir: 'src/modules/tvbox/index/', owner: 'src/tvbox-aggregates.js' },
 ];
 
 export function privateDirViolation(from, to) {

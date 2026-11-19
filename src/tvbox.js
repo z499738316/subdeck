@@ -5,7 +5,7 @@ import { HttpError } from './errors.js';
 import { isBlockedHostname, isPrivateIp } from './shared/net-guard.js';
 import { isFollowableRedirect, stripCrossOriginHeaders } from './shared/redirect-headers.js';
 import { buildSlug, ensureUnique } from './shared/slug.js';
-import { applyTvboxTemplates } from './tvbox-templates.js';
+import { buildConfigFromSpec } from './modules/tvbox/config/build.js';
 
 export { isBlockedHostname, isPrivateIp };
 
@@ -568,10 +568,6 @@ export function collectTvboxWarnings(config, label = 'TVBox 配置', warnings = 
   return warnings;
 }
 
-function sourceErrorMessage(err) {
-  return err instanceof Error ? err.message : String(err);
-}
-
 function childSourceName(rawName, urlValue, index) {
   const provided = String(rawName ?? '').trim().slice(0, 80);
   if (provided) return provided;
@@ -689,354 +685,35 @@ async function mapWithConcurrency(items, limit, worker) {
   return results;
 }
 
+/*
+ * buildTvboxConfig 实现在 modules/tvbox/config/（S4-7）。本文件的私有依赖以冻结对象注入，
+ * 新目录不反向引用本文件；fetchRemoteText 及其 SSRF/超时/重定向/大小上限安全链只在本文件。
+ */
+const CONFIG_DEPS = Object.freeze({
+  normalizeTvboxSpec,
+  isTvboxMultiRepo,
+  validateTvboxConfig,
+  resolveRelativeTvboxUrls,
+  normalizeMultiRepoChildren,
+  mapWithConcurrency,
+  fetchRemoteText,
+  decodeTvboxPayload,
+  parseTvboxJson,
+  uniqueSourceSlug,
+  prepareSource,
+  mergeSites,
+  mergeTopLevel,
+  sourceOrigin,
+  MULTI_REPO_CONCURRENCY,
+  TVBOX_MAX_EXPANDED_SOURCES,
+});
+
 /**
  * 拉取并合并所有源。
  * resolveResource 用于读取 Sub-Deck 内已有的 tvbox_json 自定义资源。
  */
 export async function buildTvboxConfig(spec, { resolveResource } = {}) {
-  const normalized = normalizeTvboxSpec(spec);
-  if (normalized.errors.length) {
-    throw new HttpError(400, normalized.errors[0], {
-      errors: normalized.errors,
-      warnings: normalized.warnings,
-    });
-  }
-
-  const value = normalized.value;
-  const warnings = [...normalized.warnings];
-  const sourceErrors = [];
-  // 子源部分失败仍可发布最新结果；只有整个配置源没有任何可用线路时才计入关键错误，
-  // 用于决定是否回退旧缓存，避免多仓中少量死链导致缓存永远无法刷新。
-  const criticalErrors = [];
-  const configs = [];
-  const seenRemoteUrls = new Set();
-  const budget = { remaining: TVBOX_MAX_EXPANDED_SOURCES };
-
-  const pushCriticalError = (error) => {
-    sourceErrors.push(error);
-    criticalErrors.push(error);
-  };
-
-  const addBranchResult = (branch) => {
-    configs.push(...branch.configs);
-    if (branch.configs.length) {
-      sourceErrors.push(...branch.errors);
-      return;
-    }
-    for (const error of branch.errors) pushCriticalError(error);
-  };
-
-  const claimRemoteUrl = (urlValue, label) => {
-    let key;
-    try {
-      const parsed = new URL(urlValue);
-      parsed.hash = '';
-      key = parsed.href;
-    } catch {
-      return true;
-    }
-    if (seenRemoteUrls.has(key)) {
-      warnings.push(`${label}地址重复，已跳过`);
-      return false;
-    }
-    seenRemoteUrls.add(key);
-    return true;
-  };
-
-  /** 将一个配置作为 TVBox 单资源加入合并结果。 */
-  const loadSingleConfig = (loaded) => {
-    if (isTvboxMultiRepo(loaded.config)) {
-      const label = loaded.multiRepo ? `多仓单资源「${loaded.name}」` : `源「${loaded.name}」`;
-      throw new HttpError(
-        502,
-        `${label}返回了 urls 多仓；多仓 urls 中的 url 必须是 TVBox 单资源地址`
-      );
-    }
-
-    validateTvboxConfig(loaded.config, `源「${loaded.name}」`);
-    if (loaded.baseUrl) resolveRelativeTvboxUrls(loaded.config, loaded.baseUrl);
-    if (loaded.kind === 'remote') {
-      if (budget.remaining <= 0) {
-        throw new HttpError(502, `多仓展开后的 TVBox 单资源超过 ${TVBOX_MAX_EXPANDED_SOURCES} 个`);
-      }
-      budget.remaining -= 1;
-    }
-    return {
-      configs: [
-        {
-          name: loaded.name,
-          kind: loaded.kind,
-          url: loaded.url,
-          resourceId: loaded.resourceId,
-          slug: loaded.slug,
-          decodedKind: loaded.decodedKind || '',
-          bytes: loaded.bytes,
-          config: loaded.config,
-          multiRepo: Boolean(loaded.multiRepo),
-          parentName: loaded.parentName || '',
-        },
-      ],
-      errors: [],
-    };
-  };
-
-  /**
-   * 返回一个分支内的配置和错误。多仓索引本身不进入输出，只展开一层：
-   * urls[].url 是 TVBox 单资源地址，urls[].name 是该单资源的名称。
-   * 单个子源失败不会中断其他子源，最终由 buildTvboxConfig 决定是否部分成功。
-   */
-  const loadConfigTree = async (loaded) => {
-    if (!isTvboxMultiRepo(loaded.config)) return loadSingleConfig(loaded);
-
-    const children = normalizeMultiRepoChildren(
-      loaded.config.urls,
-      loaded.baseUrl,
-      loaded.name,
-      loaded.headers || {},
-      warnings
-    );
-    if (!children.length) {
-      throw new HttpError(502, `多仓「${loaded.name}」中没有可用的 TVBox 单资源`);
-    }
-
-    const branches = await mapWithConcurrency(
-      children,
-      MULTI_REPO_CONCURRENCY,
-      async (child) => {
-        if (!claimRemoteUrl(child.url, `TVBox 单资源「${child.name}」`)) {
-          return { configs: [], errors: [] };
-        }
-        try {
-          const payload = await fetchRemoteText(child.url, { headers: child.headers });
-          const decoded = decodeTvboxPayload(payload.text);
-          const childConfig = parseTvboxJson(decoded.text, `TVBox 单资源「${child.name}」`);
-          return loadSingleConfig({
-            name: child.name,
-            kind: 'remote',
-            url: child.url,
-            headers: child.headers,
-            config: childConfig,
-            baseUrl: payload.finalUrl || child.url,
-            bytes: payload.bytes,
-            decodedKind: decoded.kind,
-            multiRepo: true,
-            parentName: loaded.name,
-          });
-        } catch (err) {
-          return {
-            configs: [],
-            errors: [{ name: child.name, message: sourceErrorMessage(err) }],
-          };
-        }
-      }
-    );
-
-    const childConfigs = [];
-    const childErrors = [];
-    for (const branch of branches) {
-      if (!branch) continue;
-      childConfigs.push(...branch.configs);
-      childErrors.push(...branch.errors);
-    }
-    return { configs: childConfigs, errors: childErrors };
-  };
-
-  for (const id of value.customResourceIds) {
-    if (typeof resolveResource !== 'function') {
-      pushCriticalError({ name: `自定义资源 #${id}`, message: '当前环境无法读取本地资源' });
-      continue;
-    }
-    let resource;
-    try {
-      resource = resolveResource(id);
-    } catch (err) {
-      pushCriticalError({
-        name: `自定义资源 #${id}`,
-        message: sourceErrorMessage(err),
-      });
-      continue;
-    }
-    if (!resource) {
-      pushCriticalError({ name: `自定义资源 #${id}`, message: '资源不存在' });
-      continue;
-    }
-    if (resource.kind !== 'tvbox_json') {
-      pushCriticalError({ name: resource.name, message: '引用的资源不是 TVBox 源' });
-      continue;
-    }
-    if (!resource.enabled) {
-      pushCriticalError({ name: resource.name, message: '引用的资源已停用' });
-      continue;
-    }
-    try {
-      const config = parseTvboxJson(resource.content, `自定义资源「${resource.name}」`);
-      // W2-D4：单配置聚合同样应用资源级 EPG / 台标模板；多仓不修改子内容。
-      if (!isTvboxMultiRepo(config)) {
-        applyTvboxTemplates(config, resource.tvbox || {});
-      }
-      const branch = await loadConfigTree({
-        name: resource.name,
-        kind: 'resource',
-        resourceId: resource.id,
-        slug: resource.slug,
-        bytes: Buffer.byteLength(resource.content || '', 'utf8'),
-        config,
-        // 本机资源可能由第三方链接导入，保留来源地址用于解析多仓中的相对子地址。
-        baseUrl: resource.sourceUrl || '',
-        multiRepo: false,
-        parentName: '',
-      });
-      addBranchResult(branch);
-    } catch (err) {
-      pushCriticalError({
-        name: resource.name,
-        message: sourceErrorMessage(err),
-      });
-    }
-  }
-
-  if (value.custom) {
-    try {
-      validateTvboxConfig(value.custom, '自定义配置 custom');
-      configs.push({
-        name: '自定义配置',
-        kind: 'inline',
-        bytes: Buffer.byteLength(JSON.stringify(value.custom), 'utf8'),
-        config: structuredClone(value.custom),
-        multiRepo: false,
-        parentName: '',
-      });
-    } catch (err) {
-      pushCriticalError({
-        name: '自定义配置',
-        message: sourceErrorMessage(err),
-      });
-    }
-  }
-
-  const enabledSources = value.sources.filter((source) => source.enabled);
-  if (enabledSources.length) {
-    const results = await Promise.allSettled(
-      enabledSources.map(async (source) => {
-        if (!claimRemoteUrl(source.url, `源「${source.name}」`)) {
-          return { configs: [], errors: [] };
-        }
-        try {
-          const payload = await fetchRemoteText(source.url, { headers: source.headers });
-          const decoded = decodeTvboxPayload(payload.text);
-          const config = parseTvboxJson(decoded.text, `源「${source.name}」`);
-          return await loadConfigTree({
-            name: source.name,
-            kind: 'remote',
-            url: source.url,
-            headers: source.headers,
-            config,
-            baseUrl: payload.finalUrl || source.url,
-            bytes: payload.bytes,
-            decodedKind: decoded.kind,
-            multiRepo: false,
-            parentName: '',
-          });
-        } catch (err) {
-          throw new HttpError(
-            502,
-            `源「${source.name}」加载失败：${sourceErrorMessage(err)}`
-          );
-        }
-      })
-    );
-    for (const [index, result] of results.entries()) {
-      if (result.status === 'fulfilled') {
-        addBranchResult(result.value);
-      } else {
-        const source = enabledSources[index];
-        pushCriticalError({
-          name: source.name,
-          message: sourceErrorMessage(result.reason),
-        });
-      }
-    }
-  }
-
-  for (const error of sourceErrors) {
-    warnings.push(`${error.name}：${error.message}`);
-  }
-
-  if (!configs.length) {
-    const message = sourceErrors.length ? '所有 TVBox 源都加载失败' : '没有启用的 TVBox 源';
-    throw new HttpError(502, message, {
-      errors: [message],
-      warnings,
-      sourceErrors,
-    });
-  }
-
-  const usedSlugs = new Set();
-  const prepared = configs.map((source, index) => {
-    const slug = uniqueSourceSlug(source.slug || source.name, index, usedSlugs);
-    return prepareSource({ ...source, slug }, index, warnings);
-  });
-
-  const siteResult = mergeSites(prepared, value.options, warnings);
-  const topResult = mergeTopLevel(prepared, siteResult.sites, value.options, warnings);
-  const outputConfig = topResult.config;
-  const uniqueWarnings = [...new Set(warnings)];
-
-  const stats = {
-    configuredSources: value.sources.length,
-    sources: prepared.length,
-    remoteSources: prepared.filter((source) => source.kind === 'remote').length,
-    multiRepoChildren: prepared.filter((source) => source.multiRepo).length,
-    customResources: prepared.filter((source) => source.kind === 'resource').length,
-    inlineCustom: prepared.filter((source) => source.kind === 'inline').length,
-    sitesInput: siteResult.stats.input,
-    sites: Array.isArray(outputConfig.sites) ? outputConfig.sites.length : 0,
-    duplicatesMerged: siteResult.stats.duplicatesMerged,
-    duplicatesKept: siteResult.stats.duplicatesKept,
-    keyCollisionsRenamed: siteResult.stats.keyCollisionsRenamed,
-    jarInjected: prepared.reduce((sum, source) => sum + source.stats.jarInjected, 0),
-    jarFilledFromDuplicate:
-      siteResult.stats.jarFilledFromDuplicate + siteResult.stats.jarPreferredFromDuplicate,
-    jarPreferredFromDuplicate: siteResult.stats.jarPreferredFromDuplicate,
-    jarConflicts: siteResult.stats.jarConflicts,
-    sitesWithoutJar: siteResult.stats.sitesWithoutJar,
-    lives: topResult.stats.lives,
-    parses: topResult.stats.parses,
-    rules: topResult.stats.rules,
-    doh: topResult.stats.doh,
-    ads: topResult.stats.ads,
-    proxy: topResult.stats.proxy,
-    bytes: Buffer.byteLength(JSON.stringify(outputConfig), 'utf8'),
-    warnings: uniqueWarnings.length,
-    sourceErrors: sourceErrors.length,
-    criticalErrors: criticalErrors.length,
-    renamed: siteResult.stats.renamed,
-    conflicts: topResult.conflicts,
-  };
-
-  const sources = prepared.map((source) => ({
-    name: source.name,
-    kind: source.kind,
-    origin: source.url ? sourceOrigin(source.url) : '',
-    resourceId: source.resourceId,
-    decodedKind: source.decodedKind || '',
-    bytes: source.bytes,
-    sites: source.stats.validSites,
-    lives: Array.isArray(source.config.lives) ? source.config.lives.length : 0,
-    parses: Array.isArray(source.config.parses) ? source.config.parses.length : 0,
-    jarInjected: source.stats.jarInjected,
-    multiRepo: Boolean(source.multiRepo),
-    parentName: source.parentName || '',
-  }));
-
-  return {
-    config: outputConfig,
-    stats,
-    warnings: uniqueWarnings,
-    sourceErrors,
-    criticalErrors,
-    sources,
-  };
+  return buildConfigFromSpec(spec, resolveResource, CONFIG_DEPS);
 }
 
 /* ------------------------------------------------------------------ */

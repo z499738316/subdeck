@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-18
+updated: 2026-11-19
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；拆分顺序与优先级不变。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -36,11 +36,11 @@ supersedes: []
 | `src/db.js` | 2040 | 30 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2040） |
 | `src/tvbox-checks.js` | 1917 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1917） |
 | `src/versions.js` | 1740 | 7 | dev | 待拆分 |
-| `src/tvbox.js` | 1684 | 10 | dev | 待拆分 |
 | `src/notifications.js` | 1730 | 7 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1730） |
 | `src/mcp.js` | 1629 | 5 | dev | 待拆分 |
 | `src/subscription-checks.js` | 1510 | 2 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1510） |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
+| `src/tvbox.js` | 1361 | 10 | dev | 待拆分（S4-7 已拆出 `buildTvboxConfig`） |
 | `src/aggregates.js` | 1201 | 24 | dev | 待拆分（S4-3 已拆出 `normalizeAggregateInput`） |
 | `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
@@ -60,11 +60,11 @@ supersedes: []
 | `src/logs.js` | `getTrafficStats` | 815 | 578 | dev | 已完成（S4-1：实现移至 `src/modules/logs/traffic-stats/` 6 个文件、最长函数 49 行，`logs.js` 保留同名薄包装） |
 | `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 已完成（S4-2：实现移至 `src/modules/profile/normalize/` 6 个文件、最长函数 55 行，`profile.js` 保留同名导出） |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 已完成（S4-3：实现移至 `src/modules/aggregates/normalize/` 10 个文件、最长函数 44 行，`aggregates.js` 保留同名导出） |
-| `src/tvbox.js` | `buildTvboxConfig` | 695 | 345 | dev | 待拆分 |
+| `src/tvbox.js` | `buildTvboxConfig` | 695 | 345 | dev | 已完成（S4-7：实现移至 `src/modules/tvbox/config/` 3 个文件、最长函数 46 行，`tvbox.js` 保留同名导出并以冻结 deps 注入私有依赖；`fetchRemoteText` 安全链留在原处零改动） |
 | `src/resources.js` | `normalizeResourceInput` | 201 | 283 | dev | 已完成（S4-5：实现移至 `src/modules/resources/normalize/` 6 个文件、最长函数 30 行，`resources.js` 保留同名导出） |
 | `src/profile.js` | `buildProfileContent` | 821 | 269 | dev | 已完成（S4-2：实现移至 `src/modules/profile/content/` 6 个文件、最长函数 44 行，`profile.js` 保留同名导出） |
 | `src/book-source-checks.js` | `fetchWithRedirects` | 429 | 263 | dev | 待拆分 |
-| `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 待拆分 |
+| `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 已完成（S4-7：实现移至 `src/modules/tvbox/index/` 3 个文件、最长函数 41 行，`tvbox-aggregates.js` 保留同名导出） |
 | `src/tvbox-checks.js` | `fetchTvboxWithRedirects` | 573 | 214 | dev | 待拆分 |
 | `src/legado.js` | `parseBookSourceDocument` | 96 | 211 | dev | 待拆分 |
 | `src/notifications.js` | `normalizeChannelInput` | 517 | 210 | dev | 待拆分 |
@@ -87,14 +87,14 @@ supersedes: []
 | `src/aggregates.js` | 1201 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
 | `src/logs.js` | 846 | 17 | dev | 待迁移 |
-| `src/tvbox.js` | 1684 | 10 | dev | 待迁移 |
+| `src/tvbox.js` | 1361 | 10 | dev | 待迁移（S4-7 已把聚合构建移至 `src/modules/tvbox/config/`） |
 | `src/substore.js` | 918 | 9 | dev | 待迁移 |
 | `src/settings.js` | 421 | 9 | dev | 待迁移 |
 | `src/versions.js` | 1740 | 7 | dev | 待迁移 |
 | `src/notifications.js` | 1730 | 7 | dev | 待迁移 |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
 | `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
-| `src/tvbox-aggregates.js` | 590 | 5 | dev | 待迁移 |
+| `src/tvbox-aggregates.js` | 323 | 5 | dev | 待迁移（S4-7 已把多仓索引构建移至 `src/modules/tvbox/index/`） |
 | `src/book-source-checks.js` | 2556 | 5 | dev | 待迁移 |
 | `src/mcp.js` | 1629 | 5 | dev | 待迁移 |
 | `src/family.js` | 990 | 4 | dev | 待迁移 |
