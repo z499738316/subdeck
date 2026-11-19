@@ -23,7 +23,7 @@ supersedes: []
 
 依据：按 git 改动次数从高到低（改动越频繁，拆分收益越大、继续恶化风险越高）；同频次按行数从大到小。仓库可查历史自 2026-11-01 起。
 
-1. `src/db.js`（30 次）→ 2. `src/resources.js`（25）→ 3. `src/aggregates.js`（24）→ 4. `src/logs.js`（17）→ 5. `src/tvbox.js`（10，导入环已在 S3-1b 解开）→ 6. `src/substore.js`（9）→ 7. `src/versions.js`（7）→ 8. `src/notifications.js`（7）→ 9. `src/audit-detail.js`（6）→ 10. `src/book-source-checks.js`（5）→ 11. `src/mcp.js`（5）→ 12. `src/family.js`（4）→ 13. `src/profile.js`（3）→ 14. `src/mcp-gateway.js`（3）→ 15. `src/subscription-checks.js`（2）→ 16. `src/tvbox-checks.js`（1）→ 17. `src/mcp-upstream.js`（1）→ 18. `src/holiday-fetch.js`（1）。
+1. `src/db.js`（30 次，**已完成**：S4-8/S4-9 两批归位 `src/db/`，门面 51 行）→ 2. `src/resources.js`（25）→ 3. `src/aggregates.js`（24）→ 4. `src/logs.js`（17）→ 5. `src/tvbox.js`（10，导入环已在 S3-1b 解开）→ 6. `src/substore.js`（9）→ 7. `src/versions.js`（7）→ 8. `src/notifications.js`（7）→ 9. `src/audit-detail.js`（6）→ 10. `src/book-source-checks.js`（5）→ 11. `src/mcp.js`（5）→ 12. `src/family.js`（4）→ 13. `src/profile.js`（3）→ 14. `src/mcp-gateway.js`（3）→ 15. `src/subscription-checks.js`（2）→ 16. `src/tvbox-checks.js`（1）→ 17. `src/mcp-upstream.js`（1）→ 18. `src/holiday-fetch.js`（1）。
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
@@ -56,7 +56,7 @@ supersedes: []
 
 | 文件 | 函数 | 起始行 | 行数 | 负责人 | 状态 |
 | --- | --- | ---: | ---: | --- | --- |
-| `src/db.js` | `migrateTtsResources` | — | — | dev | 已完成（S4-8：与连接、settings/订阅及其余迁移归位 `src/db/`；行归一、备份与 CAS 分入内部 helper，最长函数满足新文件 60 行上限；查询半边仍留待 S4-9） |
+| `src/db.js` | `migrateTtsResources` | — | — | dev | 已完成（S4-8：与连接、settings/订阅及其余迁移归位 `src/db/`；行归一、备份与 CAS 分入内部 helper，最长函数满足新文件 60 行上限。S4-9 查询半边同批收官：`rowToResource`/`insertResource`/`updateResource` 以内部 helper 分段承接，查询函数归位 `src/db/ai-mapping.js`/`resources.js`/`resource-sync.js`，门面 51 行） |
 | `src/logs.js` | `getTrafficStats` | 815 | 578 | dev | 已完成（S4-1：实现移至 `src/modules/logs/traffic-stats/` 6 个文件、最长函数 49 行，`logs.js` 保留同名薄包装） |
 | `src/profile.js` | `normalizeProfileConfig` | 221 | 434 | dev | 已完成（S4-2：实现移至 `src/modules/profile/normalize/` 6 个文件、最长函数 55 行，`profile.js` 保留同名导出） |
 | `src/aggregates.js` | `normalizeAggregateInput` | 668 | 413 | dev | 已完成（S4-3：实现移至 `src/modules/aggregates/normalize/` 10 个文件、最长函数 44 行，`aggregates.js` 保留同名导出） |
@@ -78,11 +78,10 @@ supersedes: []
 
 ## 5. legacy 根模块（`src/*.js`，44 个）
 
-目标是迁入 `src/modules/<domain>/` 或 `src/infra/`；`src/app.js`（装配）、`src/errors.js` 属基础设施，迁移时并入 `src/infra/`（S4-6 已把 `paths.js`、`client-ip.js` 移至 `src/infra/`，移出本表）。按改动次数降序：
+目标是迁入 `src/modules/<domain>/` 或 `src/infra/`；`src/app.js`（装配）、`src/errors.js` 属基础设施，迁移时并入 `src/infra/`（S4-6 已把 `paths.js`、`client-ip.js` 移至 `src/infra/`；S4-8/S4-9 已把 `db.js` 两批归位 `src/db/` 并收成 51 行纯门面，均移出本表）。按改动次数降序：
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
-| `src/db.js` | 642 | 30 | dev | 待迁移（S4-8 第一批：连接、主 DDL、settings/订阅与迁移归位 `src/db/`，门面仅余查询半边；S4-9 查询半边待处理） |
 | `src/resources.js` | 442 | 25 | dev | 待迁移（S4-4 已把 AI 模型配置归一化与专用 helper/常量移至 `src/modules/resources/ai-config/`；S4-5 已把资源输入归一化移至 `src/modules/resources/normalize/`） |
 | `src/aggregates.js` | 1201 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |

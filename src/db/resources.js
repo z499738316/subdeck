@@ -1,0 +1,363 @@
+import { db } from './connection.js';
+import {
+  parseAiCapabilities,
+  parseAiJsonObject,
+  isPlainObject,
+  serializeAiModelType,
+  normalizeBillingMode,
+  serializeAiBillingUnit,
+  serializeAiBillingUnitSize,
+  rowToResource,
+} from './ai-mapping.js';
+import { normalizeAiAuthMode } from '../shared/ai/protocol/index.js';
+import { serializeAiBudget } from '../shared/ai/budget-config.js';
+
+export function listResourceRows({ withContent = true } = {}) {
+  const cols = withContent
+    ? '*'
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
+  return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
+}
+
+export function listResourcesByKind(kind) {
+  return db
+    .prepare('SELECT * FROM resources WHERE kind = ? ORDER BY id ASC')
+    .all(String(kind))
+    .map(rowToResource);
+}
+
+export function findResourceById(id) {
+  return rowToResource(db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id)));
+}
+
+export function findResourceRowById(id) {
+  return db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id));
+}
+
+export function findResourceBySlug(slug) {
+  return rowToResource(db.prepare('SELECT * FROM resources WHERE slug = ?').get(String(slug)));
+}
+
+function insertResourceValues(resource, fields) {
+  const { now, sourceUrl, ai, pricing, aiModelType, billingUnit, billingUnitSize } = fields;
+  return [
+    resource.slug,
+    resource.name,
+    resource.kind,
+    resource.ruleType || '',
+    resource.behavior,
+    resource.format,
+    resource.interval,
+    resource.description,
+    resource.content,
+    sourceUrl,
+    resource.sourceAutoUpdate === false ? 0 : 1,
+    Number(resource.sourceInterval) || 21600,
+    sourceUrl ? now : null,
+    sourceUrl ? now : null,
+    ai.protocol || '',
+    JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
+    ai.baseUrl || '',
+    ai.model || '',
+    aiModelType,
+    resource.kind === 'ai_model'
+      ? JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : [])
+      : '[]',
+    resource.kind === 'ai_model'
+      ? JSON.stringify(isPlainObject(ai.typeConfig) ? ai.typeConfig : {})
+      : '{}',
+    resource.kind === 'ai_model' ? JSON.stringify(isPlainObject(ai.limits) ? ai.limits : {}) : '{}',
+    resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
+    resource.aiKeyCipher || '',
+    ai.allowPrivate ? 1 : 0,
+    ai.thinkingPolicy || 'auto',
+    Number(pricing.input) || 0,
+    Number(pricing.output) || 0,
+    Number(pricing.cacheWrite) || 0,
+    Number(pricing.cacheRead) || 0,
+    Number(pricing.request) || 0,
+    pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
+    pricing.configured ? 1 : 0,
+    normalizeBillingMode(pricing.mode),
+    typeof pricing.expression === 'string' ? pricing.expression : '',
+    billingUnit,
+    billingUnitSize,
+    Number(pricing.unitPrice) || 0,
+    resource.kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
+    ai.keyStrategy === 'first' ? 'first' : 'rotate',
+    resource.accessToken || null,
+    resource.enabled ? 1 : 0,
+    now,
+    now,
+  ];
+}
+
+export function insertResource(resource) {
+  const now = new Date().toISOString();
+  const sourceUrl = resource.sourceUrl || '';
+  const ai = resource.ai || {};
+  const pricing = ai.pricing || {};
+  const aiModelType = resource.kind === 'ai_model' ? serializeAiModelType(ai.modelType) : '';
+  const billingUnit = serializeAiBillingUnit(pricing, aiModelType || 'chat');
+  const billingUnitSize = serializeAiBillingUnitSize(pricing, aiModelType || 'chat', billingUnit);
+  const result = db
+    .prepare(
+      `INSERT INTO resources
+        (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
+         source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
+         ai_protocol, ai_endpoints, ai_base_url, ai_model,
+         ai_model_type, ai_capabilities, ai_type_config, ai_limits,
+         ai_auth, ai_key, ai_allow_private,
+         ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
+         ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured,
+         ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size,
+         ai_billing_unit_price, ai_budget, ai_key_strategy,
+         access_token, enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, '',
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?,
+               ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, 1, ?, ?)`,
+    )
+    .run(
+      ...insertResourceValues(resource, {
+        now,
+        sourceUrl,
+        ai,
+        pricing,
+        aiModelType,
+        billingUnit,
+        billingUnitSize,
+      }),
+    );
+  return findResourceById(result.lastInsertRowid);
+}
+
+function preservedResourceFields(id, resource) {
+  /*
+   * AI 密钥列只在显式传入 aiKeyCipher 时改写。普通保存（例如切换启停）
+   * 不会把已保存的密钥清空；需要清除时应传 null。
+   */
+  const ai = resource.ai || {};
+  const pricing = ai.pricing || {};
+  let aiKeyCipher = resource.aiKeyCipher;
+  if (aiKeyCipher === undefined) {
+    aiKeyCipher =
+      db.prepare('SELECT ai_key FROM resources WHERE id = ?').get(Number(id))?.ai_key || '';
+  }
+  // D8 预算/策略同样只在 AI 资源提交了值或显式保留时写入；普通旧调用不丢配置。
+  const existingAiBudget =
+    ai.budget === undefined
+      ? db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(Number(id))?.ai_budget || ''
+      : serializeAiBudget(ai.budget);
+  const existingKeyStrategy =
+    ai.keyStrategy === undefined
+      ? db.prepare('SELECT ai_key_strategy FROM resources WHERE id = ?').get(Number(id))
+          ?.ai_key_strategy || 'rotate'
+      : ai.keyStrategy === 'first'
+        ? 'first'
+        : 'rotate';
+  /*
+   * 1.33.0 的四个类型字段同样只在提交了值或显式保留时写入；toggle/旧调用
+   * 不携带 ai.modelType 时不能清空已有类型、能力、类型配置与通用限制。
+   */
+  const existingAiTypeColumns =
+    ai.modelType === undefined ||
+    ai.capabilities === undefined ||
+    ai.typeConfig === undefined ||
+    ai.limits === undefined
+      ? db
+          .prepare(
+            'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits FROM resources WHERE id = ?',
+          )
+          .get(Number(id)) || {}
+      : {};
+  return {
+    ai,
+    pricing,
+    aiKeyCipher,
+    existingAiBudget,
+    existingKeyStrategy,
+    existingAiTypeColumns,
+  };
+}
+
+function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns }) {
+  const nextModelType =
+    resource.kind === 'ai_model'
+      ? ai.modelType === undefined
+        ? serializeAiModelType(existingAiTypeColumns.ai_model_type)
+        : serializeAiModelType(ai.modelType)
+      : '';
+  const nextCapabilities =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          Array.isArray(ai.capabilities)
+            ? ai.capabilities
+            : parseAiCapabilities(existingAiTypeColumns.ai_capabilities),
+        )
+      : '[]';
+  const nextTypeConfig =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          ai.typeConfig === undefined
+            ? parseAiJsonObject(existingAiTypeColumns.ai_type_config)
+            : isPlainObject(ai.typeConfig)
+              ? ai.typeConfig
+              : {},
+        )
+      : '{}';
+  const nextLimits =
+    resource.kind === 'ai_model'
+      ? JSON.stringify(
+          ai.limits === undefined
+            ? parseAiJsonObject(existingAiTypeColumns.ai_limits)
+            : isPlainObject(ai.limits)
+              ? ai.limits
+              : {},
+        )
+      : '{}';
+  const nextBillingUnit = serializeAiBillingUnit(pricing, nextModelType || 'chat');
+  const nextBillingUnitSize = serializeAiBillingUnitSize(
+    pricing,
+    nextModelType || 'chat',
+    nextBillingUnit,
+  );
+  return {
+    nextModelType,
+    nextCapabilities,
+    nextTypeConfig,
+    nextLimits,
+    nextBillingUnit,
+    nextBillingUnitSize,
+  };
+}
+
+function updateResourceValues(
+  resource,
+  now,
+  id,
+  { ai, pricing, aiKeyCipher, existingAiBudget, existingKeyStrategy },
+  {
+    nextModelType,
+    nextCapabilities,
+    nextTypeConfig,
+    nextLimits,
+    nextBillingUnit,
+    nextBillingUnitSize,
+  },
+) {
+  return [
+    resource.slug,
+    resource.name,
+    resource.kind,
+    resource.ruleType || '',
+    resource.behavior,
+    resource.format,
+    resource.interval,
+    resource.description,
+    resource.content,
+    resource.sourceUrl || '',
+    resource.sourceAutoUpdate === false ? 0 : 1,
+    Number(resource.sourceInterval) || 21600,
+    ai.protocol || '',
+    JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
+    ai.baseUrl || '',
+    ai.model || '',
+    nextModelType,
+    nextCapabilities,
+    nextTypeConfig,
+    nextLimits,
+    resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
+    aiKeyCipher || '',
+    ai.allowPrivate ? 1 : 0,
+    ai.thinkingPolicy || 'auto',
+    Number(pricing.input) || 0,
+    Number(pricing.output) || 0,
+    Number(pricing.cacheWrite) || 0,
+    Number(pricing.cacheRead) || 0,
+    Number(pricing.request) || 0,
+    pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
+    pricing.configured ? 1 : 0,
+    normalizeBillingMode(pricing.mode),
+    typeof pricing.expression === 'string' ? pricing.expression : '',
+    nextBillingUnit,
+    nextBillingUnitSize,
+    Number(pricing.unitPrice) || 0,
+    existingAiBudget,
+    existingKeyStrategy,
+    resource.accessToken || null,
+    resource.enabled ? 1 : 0,
+    now,
+    Number(id),
+  ];
+}
+
+export function updateResource(id, resource, { resetSourceSync = false } = {}) {
+  const now = new Date().toISOString();
+  if (resetSourceSync) {
+    db.prepare(
+      `UPDATE resources SET source_synced_at = NULL, source_checked_at = NULL, source_error = ''
+       WHERE id = ?`,
+    ).run(Number(id));
+  }
+  const preserved = preservedResourceFields(id, resource);
+  const next = nextResourceAiColumns(resource, preserved);
+  db.prepare(
+    `UPDATE resources SET
+      slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
+      description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
+      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?,
+      ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
+      ai_auth = ?, ai_key = ?,
+      ai_allow_private = ?, ai_thinking_policy = ?,
+      ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
+      ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
+      ai_billing_mode = ?, ai_billing_expression = ?, ai_billing_unit = ?,
+      ai_billing_unit_size = ?, ai_billing_unit_price = ?, ai_budget = ?, ai_key_strategy = ?,
+      access_token = ?, enabled = ?,
+      revision = revision + 1, updated_at = ?
+     WHERE id = ?`,
+  ).run(...updateResourceValues(resource, now, id, preserved, next));
+  return findResourceById(id);
+}
+
+export function deleteResource(id) {
+  return db.prepare('DELETE FROM resources WHERE id = ?').run(Number(id)).changes > 0;
+}
+
+/** D8：只更新 AI 模型预算，不触碰内容、密钥或计费字段。 */
+export function updateResourceAiBudget(id, budget) {
+  const now = new Date().toISOString();
+  const serialized = serializeAiBudget(budget);
+  const result = db
+    .prepare(
+      `UPDATE resources SET ai_budget = ?, revision = revision + 1, updated_at = ? WHERE id = ?`,
+    )
+    .run(serialized, now, Number(id));
+  return result.changes > 0 ? findResourceById(id) : null;
+}
+
+/** D8：只更新上游 key 策略（rotate / first）。 */
+export function updateResourceAiKeyStrategy(id, strategy) {
+  const value = strategy === 'first' ? 'first' : 'rotate';
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE resources SET ai_key_strategy = ?, revision = revision + 1, updated_at = ? WHERE id = ?`,
+  ).run(value, now, Number(id));
+  return findResourceById(id);
+}
+
+/** W2-D4：只更新 TVBox EPG / 台标模板，不触碰内容或其他字段。 */
+export function updateResourceTvboxTemplates(id, { epgTemplate = '', logoTemplate = '' } = {}) {
+  const now = new Date().toISOString();
+  const result = db
+    .prepare(
+      `UPDATE resources SET tvbox_epg_template = ?, tvbox_logo_template = ?,
+         revision = revision + 1, updated_at = ? WHERE id = ?`,
+    )
+    .run(String(epgTemplate || ''), String(logoTemplate || ''), now, Number(id));
+  return result.changes > 0 ? findResourceById(id) : null;
+}
