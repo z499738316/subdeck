@@ -12,6 +12,17 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.9（2026-11-20）
+
+内部重构版本：聚合配置生成与统计、日志查询过滤、TVBox 归一化与多仓合并三域实现拆分为独立模块，`src/aggregates.js`（402 行）、`src/logs.js`（365 行）、`src/tvbox.js`（503 行）收敛为统一门面，行为不变。界面、API 结构、数据库 schema、鉴权、会话、MCP 工具暴露、公开链接、订阅输出、路由、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
+
+- **内部：聚合配置生成与统计拆分（S4-10）**：聚合配置生成域与统计/行映射归位 `src/modules/aggregates/config-build/` 与 `src/modules/aggregates/stats/`；既有导出契约、参数化 SQL、token 编码与错误文案不变。
+- **内部：日志查询过滤拆分（S4-11）**：访问/审计/可用性日志查询与过滤构造归位 `src/modules/logs/queries/`；where 固定子句拼接、用户输入全走 params、LIKE 与 ESCAPE 成对、写入域与 sanitizeAccessPath 脱敏链留守门面不变。
+- **内部：TVBox 归一化与合并拆分（S4-11）**：TVBox 规格归一化、警告、多仓与 URL 还原归位 `src/modules/tvbox/normalize/`，站点与顶层合并归位 `src/modules/tvbox/merge/`；SSRF 安全链七函数与 MAX_REDIRECTS 继续留守 `src/tvbox.js`，公开订阅输出不变。
+- **内部：测试**：三域拆分前均已补特征测试（配置生成/统计/CRUD、查询过滤、归一化/合并快照），搬移前后同一份测试都通过；字面量与导出契约双向求差为空。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.9；`/health` 返回 `{"status":"ok","version":"2.5.9"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.8（2026-11-20）
 
 内部重构版本：加密模块（secret.key 读取/生成/缓存、AES-GCM 加解密、口令哈希与比较）从 `src/crypto.js` 归位 `src/infra/crypto.js`，行为不变；S4 计划承诺批次至此全部完成。界面、API 结构、数据库 schema、鉴权、会话、MCP 工具暴露、公开链接、订阅输出、路由、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
