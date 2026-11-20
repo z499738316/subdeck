@@ -40,6 +40,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/tvbox/merge/', owner: 'src/tvbox.js' },
   { dir: 'src/modules/tvbox/index/', owner: 'src/tvbox-aggregates.js' },
   { dir: 'src/modules/mcp-server/profiles/', owner: 'src/mcp-server.js' },
+  { dir: 'src/modules/substore/hidden-links/', owner: 'src/substore.js' },
+  { dir: 'src/modules/settings/update/', owner: 'src/settings.js' },
 ];
 
 export function privateDirViolation(from, to) {

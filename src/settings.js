@@ -1,7 +1,6 @@
 import { getSetting, setSetting } from './db.js';
-import { encryptSecret, decryptSecret, maskSecret } from './infra/crypto.js';
-import { HttpError } from './errors.js';
-import { normalizePublicBaseUrl } from './public-url.js';
+import { decryptSecret, maskSecret } from './infra/crypto.js';
+import { updateSettingsWithDeps } from './modules/settings/update/update.js';
 
 export const DEFAULT_AI_BASE_URL = 'https://api.openai.com/v1';
 
@@ -297,125 +296,30 @@ export function getSettingsForClient() {
  * - undefined 或未提供：保持不变
  * - 空字符串：清除
  * - 其他：加密保存
+ *
+ * S4-13：实现按原字段顺序无重排分段移入 src/modules/settings/update/；
+ * 读取 helper/常量经下方冻结 deps 对象首参注入（不复制、不反向 import），
+ * 写入顺序、非法值忽略、AI Key 加密与返回 getSettingsForClient() 语义不变。
  */
+const UPDATE_SETTINGS_DEPS = Object.freeze({
+  AI_THINKING_MODES,
+  AI_THINKING_OVERRIDES,
+  BOOK_SOURCE_CHECK_INTERVAL_HOURS,
+  CHECK_INTERVAL_HOURS,
+  DEFAULT_AI_BASE_URL,
+  VERSION_RETENTION_COUNT_MAX,
+  VERSION_RETENTION_COUNT_MIN,
+  VERSION_RETENTION_DAYS_MAX,
+  VERSION_RETENTION_DAYS_MIN,
+  getSettingsForClient,
+  normalizeFilingNumber,
+  parseBoundedInt,
+  parseLogRetentionDays,
+  parseRetentionValue,
+  parseThinkingThreshold,
+  setSetting,
+});
+
 export function updateSettings(input = {}) {
-  if (typeof input.aiBaseUrl === 'string') {
-    const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
-    setSetting('ai_base_url', value.replace(/\/+$/, ''));
-  }
-  if (typeof input.aiModel === 'string') {
-    setSetting('ai_model', input.aiModel.trim());
-  }
-  if (typeof input.publicBaseUrl === 'string') {
-    const raw = input.publicBaseUrl.trim();
-    if (!raw) {
-      setSetting('public_base_url', '');
-    } else {
-      const value = normalizePublicBaseUrl(raw);
-      if (!value) {
-        throw new HttpError(400, '对外地址必须是完整的 http(s) 地址，且不能包含查询参数、锚点或账号密码', {
-          code: 'invalid_public_base_url',
-          field: 'publicBaseUrl',
-        });
-      }
-      setSetting('public_base_url', value);
-    }
-  }
-  if (typeof input.icpNumber === 'string') {
-    setSetting('icp_number', normalizeFilingNumber(input.icpNumber));
-  }
-  if (typeof input.policeNumber === 'string') {
-    setSetting('police_number', normalizeFilingNumber(input.policeNumber));
-  }
-  if (typeof input.aiThinkingOverride === 'string') {
-    const value = input.aiThinkingOverride.trim();
-    // 白名单外的值直接忽略，保持现有设置不变（与其他字段的宽松风格一致）。
-    if (AI_THINKING_OVERRIDES.includes(value)) {
-      setSetting('ai_thinking_override', value);
-    }
-  }
-  if (typeof input.aiThinkingMode === 'string') {
-    const value = input.aiThinkingMode.trim();
-    // 空串 = 清除 DB 设置（回落 env）；白名单外的值直接忽略。
-    if (value === '' || AI_THINKING_MODES.includes(value)) {
-      setSetting('ai_thinking_mode', value);
-    }
-  }
-  if (typeof input.aiThinkingMinMaxTokens === 'string') {
-    const value = input.aiThinkingMinMaxTokens.trim();
-    // 空串 = 清除 DB 设置（回落 env/默认）；只接受非负整数字符串（'0' 合法，
-    // 语义 = 从不注入），其余（含超出安全整数范围的数字串）直接忽略。
-    if (value === '' || parseThinkingThreshold(value) !== null) {
-      setSetting('ai_thinking_min_max_tokens', value);
-    }
-  }
-  if (typeof input.logRetentionDays === 'string') {
-    const value = input.logRetentionDays.trim();
-    // 空串 = 清除 DB 设置（回落默认 90 天）；只接受 7-365 的整数字符串，
-    // 越界或非法值直接忽略，保持现有设置不变（与其他白名单字段风格一致）。
-    if (value === '' || parseLogRetentionDays(value) !== null) {
-      setSetting('log_retention_days', value);
-    }
-  }
-  if (typeof input.checkAutoEnabled === 'boolean') {
-    setSetting('subscription_check_auto', input.checkAutoEnabled ? '1' : '0');
-  }
-  if (input.checkIntervalHours !== undefined) {
-    // 只接受 6/12/24，非法值直接忽略，保持现有设置不变。
-    const value = Number(String(input.checkIntervalHours).trim());
-    if (CHECK_INTERVAL_HOURS.includes(value)) {
-      setSetting('subscription_check_interval_hours', String(value));
-    }
-  }
-  if (input.checkFlowThreshold !== undefined) {
-    const value = parseBoundedInt(input.checkFlowThreshold, 50, 95);
-    if (value !== null) setSetting('subscription_check_flow_threshold', String(value));
-  }
-  if (input.checkExpireDays !== undefined) {
-    const value = parseBoundedInt(input.checkExpireDays, 1, 30);
-    if (value !== null) setSetting('subscription_check_expire_days', String(value));
-  }
-  if (input.notificationDedupeMinutes !== undefined) {
-    const value = parseBoundedInt(input.notificationDedupeMinutes, 1, 60);
-    if (value !== null) setSetting('notification_dedupe_minutes', String(value));
-  }
-  if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
-    setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
-  }
-  if (typeof input.aiBudgetEnforcement === 'boolean') {
-    // D8 全局执行开关：只控制 429 与告警，不删除预算配置，计数继续。
-    setSetting('ai_budget_enforcement', input.aiBudgetEnforcement ? '1' : '0');
-  }
-  if (input.bookSourceCheckIntervalHours !== undefined) {
-    // 只接受 24/72/168，非法值直接忽略，保持现有设置不变。
-    const value = Number(String(input.bookSourceCheckIntervalHours).trim());
-    if (BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(value)) {
-      setSetting('book_source_check_interval_hours', String(value));
-    }
-  }
-  if (typeof input.aiApiKey === 'string') {
-    const key = input.aiApiKey.trim();
-    setSetting('ai_api_key', key ? encryptSecret(key) : '');
-  }
-  /*
-   * 保留策略由接口层先用 validateVersionRetention 校验；这里只写入合法值，
-   * 保持 updateSettings 对其他调用方的宽松风格。
-   */
-  if (input.versionRetentionCount !== undefined) {
-    const value = parseRetentionValue(
-      input.versionRetentionCount,
-      VERSION_RETENTION_COUNT_MIN,
-      VERSION_RETENTION_COUNT_MAX
-    );
-    if (value !== null) setSetting('version_retention_count', String(value));
-  }
-  if (input.versionRetentionDays !== undefined) {
-    const value = parseRetentionValue(
-      input.versionRetentionDays,
-      VERSION_RETENTION_DAYS_MIN,
-      VERSION_RETENTION_DAYS_MAX
-    );
-    if (value !== null) setSetting('version_retention_days', String(value));
-  }
-  return getSettingsForClient();
+  return updateSettingsWithDeps(UPDATE_SETTINGS_DEPS, input);
 }

@@ -1,23 +1,40 @@
 import { HttpError } from './errors.js';
 import {
-  db,
   deleteSubscriptionAccessToken,
   deleteSubscriptionState,
-  getSubscriptionAccessToken,
   listSubscriptionStates,
   renameSubscriptionAccessToken,
   renameSubscriptionState,
-  setSubscriptionAccessToken,
   setSubscriptionEnabled as persistSubscriptionEnabled,
 } from './db.js';
-import { maskSecret } from './infra/crypto.js';
-import { errText, moduleLogger } from './infra/logger.js';
-// 只记聚合 id 与去 URL 的错误摘要；可注入 logger，默认 module=substore。
-const LOG_MODULE = 'substore';
-const substoreLogger = moduleLogger(LOG_MODULE);
+import {
+  SUBSCRIPTION_ACCESS_TOKEN_MAX,
+  SUBSCRIPTION_ACCESS_TOKEN_MIN,
+  applyAccessTokenChange,
+  deleteHiddenLinkAggregates,
+  findHiddenSubscriptionLink,
+  hiddenSubscriptionLinks,
+  hostOf,
+  readAccessTokenChange,
+  subscriptionAccessInfo,
+  subscriptionAccessTokenForLink,
+  syncHiddenLinkAccessToken,
+  updateHiddenLinkSubscriptionName,
+} from './modules/substore/hidden-links/hidden-links.js';
 
-export const SUBSCRIPTION_ACCESS_TOKEN_MIN = 6;
-export const SUBSCRIPTION_ACCESS_TOKEN_MAX = 128;
+/* 隐藏链接/访问令牌域（S4-13 移至 src/modules/substore/hidden-links/）：
+ * base 281–465 的 11 函数与 token 长度常量随域落位（readAccessTokenChange 引用
+ * 常量、删除容错日志默认 logger 属本域），经下方本地具名 export 保持原导出面；
+ * deleteAggregateCollection/aggregateCollectionName 留守本文件，删除时以 cleanup
+ * 闭包注入，禁止私有目录反向 import 门面。 */
+export {
+  SUBSCRIPTION_ACCESS_TOKEN_MAX,
+  SUBSCRIPTION_ACCESS_TOKEN_MIN,
+  findHiddenSubscriptionLink,
+  subscriptionAccessInfo,
+  subscriptionAccessTokenForLink,
+  syncHiddenLinkAccessToken,
+};
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅引擎连接                                                    */
@@ -278,192 +295,6 @@ function normalizeCollectionInput(input, { create = false } = {}) {
 /* 订阅与组合订阅                                                      */
 /* ------------------------------------------------------------------ */
 
-function hostOf(url) {
-  const first = String(url || '')
-    .split(/[\r\n]+/)
-    .map((line) => line.trim())
-    .find(Boolean);
-  if (!first) return '';
-  try {
-    return new URL(first).host;
-  } catch {
-    return '';
-  }
-}
-
-/** 单订阅链接复用隐藏聚合存储，这里按订阅名汇总给列表接口使用。 */
-function hiddenSubscriptionLinks() {
-  const rows = db
-    .prepare(
-      `SELECT id, name, slug, config, access_token, enabled
-         FROM aggregates
-        WHERE kind = 'substore' AND hidden = 1`
-    )
-    .all();
-  const links = new Map();
-  for (const row of rows) {
-    let config;
-    try {
-      config = JSON.parse(row.config || '{}');
-    } catch {
-      continue;
-    }
-    const names = Array.isArray(config?.subscriptions)
-      ? config.subscriptions.map(String)
-      : [];
-    if (names.length !== 1) continue;
-    const token = row.access_token || '';
-    links.set(names[0], {
-      id: Number(row.id),
-      kind: 'substore',
-      name: row.name,
-      slug: row.slug,
-      // 读取接口只暴露状态与掩码，绝不返回明文 token。
-      hasAccessToken: Boolean(token),
-      accessTokenMask: maskSecret(token),
-      enabled: Boolean(row.enabled),
-      hidden: true,
-      publicPath: `/sub/${row.slug}.yaml`,
-    });
-  }
-  return links;
-}
-
-/**
- * 解析订阅当前生效的访问密钥：优先使用 1.26.0 加密表；
- * 兼容旧隐藏聚合上可能已设置的 access_token。
- * 仅供服务端鉴权/复制接口使用，不得直接透传给前端。
- */
-function resolveSubscriptionAccessToken(name) {
-  const key = String(name);
-  const stored = getSubscriptionAccessToken(key);
-  if (stored) return stored;
-  const rows = db
-    .prepare(
-      `SELECT config, access_token FROM aggregates
-        WHERE kind = 'substore' AND hidden = 1 AND access_token IS NOT NULL AND access_token != ''`
-    )
-    .all();
-  for (const row of rows) {
-    let config;
-    try {
-      config = JSON.parse(row.config || '{}');
-    } catch {
-      continue;
-    }
-    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-    if (names.length === 1 && String(names[0]) === key) return row.access_token || '';
-  }
-  return '';
-}
-
-export function subscriptionAccessInfo(name) {
-  const token = resolveSubscriptionAccessToken(name);
-  return {
-    hasAccessToken: Boolean(token),
-    accessTokenMask: maskSecret(token),
-  };
-}
-
-/** 供复制链接接口在服务端拼一次完整链接；绝不写日志或响应缓存。 */
-export function subscriptionAccessTokenForLink(name) {
-  return resolveSubscriptionAccessToken(name);
-}
-
-export function findHiddenSubscriptionLink(name) {
-  return hiddenSubscriptionLinks().get(String(name)) || null;
-}
-
-/** 把订阅密钥镜像到已存在的隐藏聚合，公开 /sub 路由沿用现有 access_token 校验。 */
-export function syncHiddenLinkAccessToken(name, token) {
-  const target = String(name);
-  const rows = db
-    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
-    .all();
-  const update = db.prepare(
-    'UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?'
-  );
-  for (const row of rows) {
-    let config;
-    try {
-      config = JSON.parse(row.config || '{}');
-    } catch {
-      continue;
-    }
-    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-    if (names.length !== 1 || String(names[0]) !== target) continue;
-    update.run(token || null, new Date().toISOString(), row.id);
-  }
-}
-
-function readAccessTokenChange(input = {}) {
-  if (input.clearAccessToken) return { clear: true };
-  if (input.accessToken === undefined || input.accessToken === null) return null;
-  const token = String(input.accessToken).trim();
-  if (!token) return null;
-  if (token.length < SUBSCRIPTION_ACCESS_TOKEN_MIN || token.length > SUBSCRIPTION_ACCESS_TOKEN_MAX) {
-    throw new HttpError(
-      400,
-      `访问密钥需为 ${SUBSCRIPTION_ACCESS_TOKEN_MIN}–${SUBSCRIPTION_ACCESS_TOKEN_MAX} 个字符`
-    );
-  }
-  return { token };
-}
-
-function applyAccessTokenChange(name, change) {
-  if (!change) return;
-  const token = change.clear ? '' : change.token || '';
-  setSubscriptionAccessToken(name, token);
-  syncHiddenLinkAccessToken(name, token);
-}
-
-function updateHiddenLinkSubscriptionName(oldName, newName) {
-  const from = String(oldName);
-  const to = String(newName);
-  if (!from || !to || from === to) return;
-  const rows = db
-    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
-    .all();
-  const update = db.prepare('UPDATE aggregates SET config = ? WHERE id = ?');
-  for (const row of rows) {
-    let config;
-    try {
-      config = JSON.parse(row.config || '{}');
-    } catch {
-      continue;
-    }
-    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-    if (names.length !== 1 || names[0] !== from) continue;
-    update.run(JSON.stringify({ ...config, subscriptions: [to] }), row.id);
-  }
-}
-
-async function deleteHiddenLinkAggregates(name, logger = substoreLogger) {
-  const target = String(name);
-  const rows = db
-    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
-    .all();
-  const remove = db.prepare('DELETE FROM aggregates WHERE id = ?');
-  for (const row of rows) {
-    let config;
-    try {
-      config = JSON.parse(row.config || '{}');
-    } catch {
-      continue;
-    }
-    const names = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-    if (!names.includes(target)) continue;
-    remove.run(row.id);
-    // 集合只是生成链接时的内部缓存；清理失败不影响订阅删除本身。
-    await deleteAggregateCollection(aggregateCollectionName(row.id)).catch((err) =>
-      moduleLogger(LOG_MODULE, logger).warn('清理隐藏订阅链接集合失败', {
-        aggregateId: row.id,
-        error: errText(err),
-      }),
-    );
-  }
-}
-
 export async function listSubscriptions() {
   const data = parseList(await request('/api/subs'), '订阅');
   const states = listSubscriptionStates();
@@ -627,7 +458,10 @@ export async function deleteSubscription(name, { logger } = {}) {
   await requestJson(`/api/sub/${encodeURIComponent(key)}`, { method: 'DELETE' }, '订阅');
   deleteSubscriptionState(key);
   deleteSubscriptionAccessToken(key);
-  await deleteHiddenLinkAggregates(key, logger);
+  // 留守的集合命名/删除能力以闭包注入，避免私有目录反向 import 门面。
+  const cleanup = (aggregateId) =>
+    deleteAggregateCollection(aggregateCollectionName(aggregateId));
+  await deleteHiddenLinkAggregates(key, logger, cleanup);
 }
 
 /** 停用/启用订阅；停用后该订阅不参与任何聚合输出。 */

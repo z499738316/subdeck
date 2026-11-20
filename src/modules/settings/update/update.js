@@ -1,0 +1,199 @@
+/*
+ * settings 更新域（S4-13 自 src/settings.js updateSettings 原样移出）。
+ *
+ * 字段处理顺序与 base 完全一致（无重排、无新增事务、非法值忽略语义不变）：
+ *   aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber →
+ *   aiThinkingOverride → aiThinkingMode → aiThinkingMinMaxTokens →
+ *   logRetentionDays → checkAutoEnabled → checkIntervalHours →
+ *   checkFlowThreshold → checkExpireDays → notificationDedupeMinutes →
+ *   bookSourceCheckAutoEnabled → aiBudgetEnforcement →
+ *   bookSourceCheckIntervalHours → aiApiKey → versionRetentionCount →
+ *   versionRetentionDays → 返回 deps.getSettingsForClient()。
+ *
+ * 为满足新函数 ≤60 行，按上述原顺序做无重排分段（01 §3.2 已冻结授权）：
+ *   applyPublicSettings → applyThinkingAndLogSettings → applyCheckSettings →
+ *   applyAiKeyAndRetention；每段只消费原函数的连续字段区间，写入顺序不变。
+ *
+ * 无环接线（01 §3.2 / test-plan §0.3）：
+ * - HttpError / encryptSecret / normalizePublicBaseUrl 为无环叶依赖，直接 import；
+ * - 读取域 helper 与常量（parseLogRetentionDays / parseThinkingThreshold /
+ *   parseBoundedInt / parseRetentionValue / normalizeFilingNumber /
+ *   getSettingsForClient / setSetting / 白名单与默认常量）由根门面组装为同一
+ *   deps 对象、作为各段函数首参传入；deps 由门面 Object.freeze 冻结，
+ *   不复制读取实现、不反向 import src/settings.js。
+ * - AI Key 语义不变：undefined/未提供保持；空串（含纯空白 trim 后）清除；
+ *   其他 trim 后 encryptSecret 保存；非法 publicBaseUrl 抛出前已写字段不回滚。
+ */
+import { HttpError } from '../../../errors.js';
+import { encryptSecret } from '../../../infra/crypto.js';
+import { normalizePublicBaseUrl } from '../../../public-url.js';
+
+// aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber。
+function applyPublicSettings(deps, input) {
+  const { DEFAULT_AI_BASE_URL, normalizeFilingNumber, setSetting } = deps;
+  if (typeof input.aiBaseUrl === 'string') {
+    const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
+    setSetting('ai_base_url', value.replace(/\/+$/, ''));
+  }
+  if (typeof input.aiModel === 'string') {
+    setSetting('ai_model', input.aiModel.trim());
+  }
+  if (typeof input.publicBaseUrl === 'string') {
+    const raw = input.publicBaseUrl.trim();
+    if (!raw) {
+      setSetting('public_base_url', '');
+    } else {
+      const value = normalizePublicBaseUrl(raw);
+      if (!value) {
+        throw new HttpError(
+          400,
+          '对外地址必须是完整的 http(s) 地址，且不能包含查询参数、锚点或账号密码',
+          {
+            code: 'invalid_public_base_url',
+            field: 'publicBaseUrl',
+          },
+        );
+      }
+      setSetting('public_base_url', value);
+    }
+  }
+  if (typeof input.icpNumber === 'string') {
+    setSetting('icp_number', normalizeFilingNumber(input.icpNumber));
+  }
+  if (typeof input.policeNumber === 'string') {
+    setSetting('police_number', normalizeFilingNumber(input.policeNumber));
+  }
+}
+
+// aiThinkingOverride → aiThinkingMode → aiThinkingMinMaxTokens → logRetentionDays。
+function applyThinkingAndLogSettings(deps, input) {
+  const {
+    AI_THINKING_MODES,
+    AI_THINKING_OVERRIDES,
+    parseLogRetentionDays,
+    parseThinkingThreshold,
+    setSetting,
+  } = deps;
+  if (typeof input.aiThinkingOverride === 'string') {
+    const value = input.aiThinkingOverride.trim();
+    // 白名单外的值直接忽略，保持现有设置不变（与其他字段的宽松风格一致）。
+    if (AI_THINKING_OVERRIDES.includes(value)) {
+      setSetting('ai_thinking_override', value);
+    }
+  }
+  if (typeof input.aiThinkingMode === 'string') {
+    const value = input.aiThinkingMode.trim();
+    // 空串 = 清除 DB 设置（回落 env）；白名单外的值直接忽略。
+    if (value === '' || AI_THINKING_MODES.includes(value)) {
+      setSetting('ai_thinking_mode', value);
+    }
+  }
+  if (typeof input.aiThinkingMinMaxTokens === 'string') {
+    const value = input.aiThinkingMinMaxTokens.trim();
+    // 空串 = 清除 DB 设置（回落 env/默认）；只接受非负整数字符串（'0' 合法，
+    // 语义 = 从不注入），其余（含超出安全整数范围的数字串）直接忽略。
+    if (value === '' || parseThinkingThreshold(value) !== null) {
+      setSetting('ai_thinking_min_max_tokens', value);
+    }
+  }
+  if (typeof input.logRetentionDays === 'string') {
+    const value = input.logRetentionDays.trim();
+    // 空串 = 清除 DB 设置（回落默认 90 天）；只接受 7-365 的整数字符串，
+    // 越界或非法值直接忽略，保持现有设置不变（与其他白名单字段风格一致）。
+    if (value === '' || parseLogRetentionDays(value) !== null) {
+      setSetting('log_retention_days', value);
+    }
+  }
+}
+
+// checkAutoEnabled → … → bookSourceCheckIntervalHours（原顺序的体检/预算区间）。
+function applyCheckSettings(deps, input) {
+  const { BOOK_SOURCE_CHECK_INTERVAL_HOURS, CHECK_INTERVAL_HOURS, parseBoundedInt, setSetting } =
+    deps;
+  if (typeof input.checkAutoEnabled === 'boolean') {
+    setSetting('subscription_check_auto', input.checkAutoEnabled ? '1' : '0');
+  }
+  if (input.checkIntervalHours !== undefined) {
+    // 只接受 6/12/24，非法值直接忽略，保持现有设置不变。
+    const value = Number(String(input.checkIntervalHours).trim());
+    if (CHECK_INTERVAL_HOURS.includes(value)) {
+      setSetting('subscription_check_interval_hours', String(value));
+    }
+  }
+  if (input.checkFlowThreshold !== undefined) {
+    const value = parseBoundedInt(input.checkFlowThreshold, 50, 95);
+    if (value !== null) setSetting('subscription_check_flow_threshold', String(value));
+  }
+  if (input.checkExpireDays !== undefined) {
+    const value = parseBoundedInt(input.checkExpireDays, 1, 30);
+    if (value !== null) setSetting('subscription_check_expire_days', String(value));
+  }
+  if (input.notificationDedupeMinutes !== undefined) {
+    const value = parseBoundedInt(input.notificationDedupeMinutes, 1, 60);
+    if (value !== null) setSetting('notification_dedupe_minutes', String(value));
+  }
+  if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
+    setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
+  }
+  if (typeof input.aiBudgetEnforcement === 'boolean') {
+    // D8 全局执行开关：只控制 429 与告警，不删除预算配置，计数继续。
+    setSetting('ai_budget_enforcement', input.aiBudgetEnforcement ? '1' : '0');
+  }
+  if (input.bookSourceCheckIntervalHours !== undefined) {
+    // 只接受 24/72/168，非法值直接忽略，保持现有设置不变。
+    const value = Number(String(input.bookSourceCheckIntervalHours).trim());
+    if (BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(value)) {
+      setSetting('book_source_check_interval_hours', String(value));
+    }
+  }
+}
+
+// aiApiKey → versionRetentionCount → versionRetentionDays（原顺序尾段）。
+function applyAiKeyAndRetention(deps, input) {
+  const {
+    VERSION_RETENTION_COUNT_MAX,
+    VERSION_RETENTION_COUNT_MIN,
+    VERSION_RETENTION_DAYS_MAX,
+    VERSION_RETENTION_DAYS_MIN,
+    parseRetentionValue,
+    setSetting,
+  } = deps;
+  if (typeof input.aiApiKey === 'string') {
+    const key = input.aiApiKey.trim();
+    setSetting('ai_api_key', key ? encryptSecret(key) : '');
+  }
+  /*
+   * 保留策略由接口层先用 validateVersionRetention 校验；这里只写入合法值，
+   * 保持 updateSettings 对其他调用方的宽松风格。
+   */
+  if (input.versionRetentionCount !== undefined) {
+    const value = parseRetentionValue(
+      input.versionRetentionCount,
+      VERSION_RETENTION_COUNT_MIN,
+      VERSION_RETENTION_COUNT_MAX,
+    );
+    if (value !== null) setSetting('version_retention_count', String(value));
+  }
+  if (input.versionRetentionDays !== undefined) {
+    const value = parseRetentionValue(
+      input.versionRetentionDays,
+      VERSION_RETENTION_DAYS_MIN,
+      VERSION_RETENTION_DAYS_MAX,
+    );
+    if (value !== null) setSetting('version_retention_days', String(value));
+  }
+}
+
+/**
+ * aiApiKey：
+ * - undefined 或未提供：保持不变
+ * - 空字符串：清除
+ * - 其他：加密保存
+ */
+export function updateSettingsWithDeps(deps, input = {}) {
+  applyPublicSettings(deps, input);
+  applyThinkingAndLogSettings(deps, input);
+  applyCheckSettings(deps, input);
+  applyAiKeyAndRetention(deps, input);
+  return deps.getSettingsForClient();
+}

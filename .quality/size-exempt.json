@@ -53,17 +53,6 @@
         }
       }
     },
-    "src/settings.js": {
-      "task": "S3-6b2",
-      "reason": "只登记函数级豁免，文件行数未超 1000 行不需要 maxLines，由 S4 拆分消化",
-      "functions": {
-        "updateSettings#0": {
-          "maxLines": 121,
-          "baseLines": 120,
-          "reason": "拆开 `}  if (` 一行两句（max-statements-per-line）必然 +1 行；只放宽该函数行数上限，S4 拆分该函数时删除本条"
-        }
-      }
-    },
     "src/subscription-checks.js": {
       "maxLines": 1510,
       "baseLines": 1497,
