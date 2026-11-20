@@ -8,7 +8,7 @@ import fs from 'node:fs';
 
 import { db, getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
-import { AI_TOOL_REGISTRY } from './modules/ai-tools/service.js';
+// AI_TOOL_REGISTRY 改经下方 profiles.js 再导出引入（保持到 ai-tools 闭包的 import 边恰一条）。
 import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from './shared/tool-registry.js';
 
 const packageInfo = JSON.parse(
@@ -22,230 +22,49 @@ export const MCP_TOOLS_PAGE_SIZE = 100;
 export const MCP_TOOL_CALL_TIMEOUT_MS = 60_000;
 export const MCP_TOOL_CALL_MAX_TIMEOUT_MS = 300_000;
 
-export const BUILTIN_SERVER_ID = 0;
+/* Profile/工具开关/风险标注域（S4-12 移出至 src/modules/mcp-server/profiles/）：
+ * import 置于常量区之后，保持上方 release.mjs 版本位点（19 行）行号不变。 */
+import {
+  AI_TOOL_REGISTRY,
+  BUILTIN_SERVER_ID,
+  CATEGORY_PREF_PREFIX,
+  MCP_PROFILE_DEFS,
+  PROFILE_KEYS,
+  TOOL_RISK_LEVELS,
+  TOOL_RISK_NOTES,
+  builtinToolDisabledReason,
+  builtinToolStats,
+  ensureMcpProfiles,
+  getCategoryPrefs,
+  getEffectiveTools,
+  lastToolUseMap,
+  getToolPrefs,
+  isToolEnabled,
+  listMcpProfiles,
+  nowIso,
+  profileAllows,
+  profileExists,
+  profileToolNames,
+  toolDefaultEnabled,
+  toolDependencyAvailable,
+  toolDependencyStatus,
+  toolPermission,
+} from './modules/mcp-server/profiles/profiles.js';
 
-export const MCP_PROFILE_DEFS = [
-  {
-    key: 'readonly',
-    name: '只读',
-    description: '只能读取本地数据，不发起外部网络请求。',
-    readonly: true,
-  },
-  {
-    key: 'builder',
-    name: '构建',
-    description: '读取数据，并允许抓取网页、搜索、探测与实测。',
-    readonly: true,
-  },
-  {
-    key: 'full',
-    name: '完整',
-    description: '全部非写工具（P0 与构建档相同，写操作仍走网页确认）。',
-    readonly: true,
-  },
-  {
-    key: 'admin',
-    name: '管理',
-    description: 'P0 与完整档相同；不会获得 propose_* 或任何写工具。',
-    readonly: true,
-  },
-];
-
-const PROFILE_KEYS = new Set(MCP_PROFILE_DEFS.map((item) => item.key));
-const CATEGORY_PREF_PREFIX = 'category:';
-
-function nowIso() {
-  return new Date().toISOString();
-}
-
-function profileAllows(profileKey, tool) {
-  if (!tool.mcpExposed || tool.risk === 'write') return false;
-  const definition = MCP_PROFILE_DEFS.find((item) => item.key === profileKey);
-  if (!definition) return false;
-  if (profileKey === 'readonly') return tool.risk === 'read';
-  return true;
-}
-
-/* ------------------------------ Profile ------------------------------ */
-
-export function ensureMcpProfiles() {
-  const timestamp = nowIso();
-  const insertProfile = db.prepare(
-    `INSERT OR IGNORE INTO mcp_profiles (key, name, description, readonly, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
-  const insertTool = db.prepare(
-    `INSERT OR IGNORE INTO mcp_profile_tools (profile_key, tool_name, enabled) VALUES (?, ?, 1)`
-  );
-  for (const definition of MCP_PROFILE_DEFS) {
-    insertProfile.run(
-      definition.key,
-      definition.name,
-      definition.description,
-      definition.readonly ? 1 : 0,
-      timestamp,
-      timestamp
-    );
-    for (const tool of AI_TOOL_REGISTRY) {
-      if (profileAllows(definition.key, tool)) insertTool.run(definition.key, tool.name);
-    }
-  }
-}
-
-function profileToolNames(profileKey) {
-  return db
-    .prepare('SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? AND enabled = 1')
-    .all(profileKey)
-    .map((row) => row.tool_name);
-}
-
-export function profileExists(profileKey) {
-  return PROFILE_KEYS.has(String(profileKey || ''));
-}
-
-export function listMcpProfiles() {
-  return db
-    .prepare('SELECT * FROM mcp_profiles ORDER BY id ASC')
-    .all()
-    .map((row) => ({
-      key: row.key,
-      name: row.name,
-      description: row.description,
-      readonly: Boolean(row.readonly),
-      toolCount: profileToolNames(row.key).length,
-      scopes: ['read'],
-      available: true,
-    }));
-}
-
-/* ------------------------------- 工具开关 ------------------------------- */
-
-export function getToolPrefs(serverId = BUILTIN_SERVER_ID) {
-  const map = new Map();
-  for (const row of db
-    .prepare('SELECT tool_name, enabled FROM mcp_tool_prefs WHERE server_id = ?')
-    .all(serverId)) {
-    map.set(row.tool_name, Boolean(row.enabled));
-  }
-  return map;
-}
-
-function toolDefaultEnabled(tool) {
-  return tool.defaultEnabled !== false;
-}
-
-function getCategoryPrefs() {
-  const map = new Map();
-  for (const row of db
-    .prepare("SELECT tool_name, enabled FROM mcp_tool_prefs WHERE server_id = ? AND tool_name LIKE 'category:%'")
-    .all(BUILTIN_SERVER_ID)) {
-    map.set(row.tool_name.slice(CATEGORY_PREF_PREFIX.length), Boolean(row.enabled));
-  }
-  return map;
-}
-
-function categoryEnabled(category, categories) {
-  if (categories.has(category)) return categories.get(category);
-  return category !== 'admin';
-}
-
-function isToolEnabled(tool, prefs, categories) {
-  if (!tool.mcpExposed || tool.risk === 'write') return false;
-  const categoryOn = categoryEnabled(tool.category, categories);
-  const selfOn = prefs.has(tool.name) ? prefs.get(tool.name) : toolDefaultEnabled(tool);
-  return categoryOn && selfOn;
-}
-
-/** web_search 需要已配置 Provider；依赖不可用时不出现在 tools/list。 */
-export function toolDependencyStatus(tool) {
-  if (tool.name !== 'web_search') return { available: true, reason: '' };
-  const provider = String(getSetting('web_search_provider', '') || '').trim();
-  if (!provider) {
-    return { available: false, reason: '未配置搜索 Provider（P0 仅接口，真实搜索为 P1）' };
-  }
-  if (provider === 'searxng') {
-    return String(getSetting('web_search_endpoint', '') || '').trim()
-      ? { available: true, reason: '' }
-      : { available: false, reason: '搜索 Provider 未配置端点地址' };
-  }
-  return { available: false, reason: `搜索 Provider ${provider} 不可用` };
-}
-
-export function toolDependencyAvailable(tool) {
-  return toolDependencyStatus(tool).available;
-}
-
-/** 工具消失/依赖不可用时的原因分类，审计用。 */
-export function builtinToolDisabledReason(tool, prefs, categories, profile, toolScope) {
-  if (!profileAllows(profile, tool)) return 'profile';
-  if (Array.isArray(toolScope) && toolScope.length && !toolScope.includes(tool.name)) {
-    return 'token_scope';
-  }
-  if (!isToolEnabled(tool, prefs, categories)) return 'endpoint_switch';
-  if (!toolDependencyAvailable(tool)) return 'dependency';
-  return '';
-}
-
-export function getEffectiveTools({ profile = 'readonly', toolScope } = {}) {
-  const prefs = getToolPrefs(BUILTIN_SERVER_ID);
-  const categories = getCategoryPrefs();
-  const allowed = new Set(profileToolNames(profile));
-  const scope = Array.isArray(toolScope) && toolScope.length ? new Set(toolScope) : null;
-  return AI_TOOL_REGISTRY.filter(
-    (tool) =>
-      tool.mcpExposed &&
-      tool.risk !== 'write' &&
-      allowed.has(tool.name) &&
-      isToolEnabled(tool, prefs, categories) &&
-      toolDependencyAvailable(tool) &&
-      (!scope || scope.has(tool.name))
-  );
-}
-
-/** 26 总工具 / 可暴露 22 / readonly 12 / 当前可用 21（依赖可用时由代码派生）。 */
-export function builtinToolStats() {
-  const total = AI_TOOL_REGISTRY.length;
-  const exposed = AI_TOOL_REGISTRY.filter(
-    (tool) => tool.mcpExposed && tool.risk !== 'write'
-  ).length;
-  const readonly = AI_TOOL_REGISTRY.filter(
-    (tool) => tool.mcpExposed && tool.risk === 'read'
-  ).length;
-  const available = getEffectiveTools({ profile: 'full' }).length;
-  return { total, exposed, readonly, available };
-}
-
-function lastToolUseMap() {
-  const map = new Map();
-  try {
-    const rows = db
-      .prepare(
-        `SELECT json_extract(detail, '$.tool') AS tool, MAX(created_at) AS usedAt
-           FROM audit_logs
-          WHERE action = 'mcp.call'
-          GROUP BY tool`
-      )
-      .all();
-    for (const row of rows) {
-      if (row.tool) map.set(row.tool, row.usedAt);
-    }
-  } catch {
-    /* 旧库或 JSON 函数不可用时不影响工具配置 */
-  }
-  return map;
-}
-
-function toolPermission(tool) {
-  if (tool.name.startsWith('propose_')) return 'propose';
-  if (tool.category === 'admin') return 'admin';
-  return 'read';
-}
-
-const TOOL_RISK_LEVELS = { read: 'low', network: 'medium', write: 'high' };
-const TOOL_RISK_NOTES = {
-  low: '只读取本地数据，不访问外部网络。',
-  medium: '会访问外部网络；已做 SSRF 拦截、重定向逐跳校验和结果截断。',
-  high: '会修改数据；P0 不通过 MCP 暴露，只能在网页 AI 中生成提案。',
+export {
+  BUILTIN_SERVER_ID,
+  MCP_PROFILE_DEFS,
+  PROFILE_KEYS,
+  builtinToolDisabledReason,
+  builtinToolStats,
+  ensureMcpProfiles,
+  getEffectiveTools,
+  getToolPrefs,
+  listMcpProfiles,
+  profileAllows,
+  profileExists,
+  toolDependencyAvailable,
+  toolDependencyStatus,
 };
 
 function toolConfigRow(tool, { prefs, categories, lastUsed }) {
@@ -445,8 +264,6 @@ export function resetMcpToolPrefs({ serverId = BUILTIN_SERVER_ID } = {}) {
   };
 }
 
-/* ------------------------------- 内置开关 ------------------------------- */
-
 export function getMcpBuiltinEnabled() {
   return String(getSetting('mcp_builtin_enabled', '1')) !== '0';
 }
@@ -532,10 +349,7 @@ export function builtinMcpServerItem(publicInfo = {}) {
   };
 }
 
-/*
- * 延迟读取 Token 辅助函数，避免 mcp-server 与 mcp-tokens 形成循环依赖
- * （mcp-tokens 需要本模块的 Profile 定义）。
- */
+/* mcp-tokens 需要本模块的 Profile 定义，为避免循环依赖不由这里 import。 */
 
 export function builtinToolDescriptor(tool) {
   return {
@@ -566,7 +380,5 @@ export function getBuiltinToolState(name, { profile = 'readonly', toolScope } = 
     reason: builtinToolDisabledReason(tool, prefs, categories, profile, toolScope),
   };
 }
-
-export { profileAllows, PROFILE_KEYS };
 
 ensureMcpProfiles();
