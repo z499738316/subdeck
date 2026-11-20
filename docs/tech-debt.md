@@ -43,13 +43,12 @@ supersedes: []
 | `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
 
-## 3. src 下 800–1000 行文件（3 个）
+## 3. src 下 800–1000 行文件（2 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/family.js` | 990 | 4 | dev | 待拆分 |
 | `src/substore.js` | 918 | 9 | dev | 待拆分 |
-| `src/logs.js` | 846 | 17 | dev | 待拆分（S4-1 已拆出 `getTrafficStats`，size 豁免条目已删除） |
 
 ## 4. src 下 >190 行函数（18 个）
 
@@ -84,7 +83,7 @@ supersedes: []
 | `src/resources.js` | 442 | 25 | dev | 待迁移（S4-4 已把 AI 模型配置归一化与专用 helper/常量移至 `src/modules/resources/ai-config/`；S4-5 已把资源输入归一化移至 `src/modules/resources/normalize/`） |
 | `src/aggregates.js` | 402 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`；S4-10 已把配置生成域移至 `src/modules/aggregates/config-build/`、统计与行映射移至 `src/modules/aggregates/stats/`，保留薄门面与 CRUD 尾段） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
-| `src/logs.js` | 846 | 17 | dev | 待迁移 |
+| `src/logs.js` | 364 | 17 | dev | 待迁移（S4-1 已把流量统计移至 `src/modules/logs/traffic-stats/`；S4-11 已把查询过滤域移至 `src/modules/logs/queries/`，保留写入域与薄门面） |
 | `src/tvbox.js` | 1361 | 10 | dev | 待迁移（S4-7 已把聚合构建移至 `src/modules/tvbox/config/`） |
 | `src/substore.js` | 918 | 9 | dev | 待迁移 |
 | `src/settings.js` | 421 | 9 | dev | 待迁移 |

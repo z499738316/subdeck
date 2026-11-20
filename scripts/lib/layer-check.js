@@ -34,6 +34,7 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/aggregates/stats/', owner: 'src/aggregates.js' },
   { dir: 'src/modules/resources/ai-config/', owner: 'src/resources.js' },
   { dir: 'src/modules/resources/normalize/', owner: 'src/resources.js' },
+  { dir: 'src/modules/logs/queries/', owner: 'src/logs.js' },
   { dir: 'src/modules/tvbox/config/', owner: 'src/tvbox.js' },
   { dir: 'src/modules/tvbox/index/', owner: 'src/tvbox-aggregates.js' },
 ];
