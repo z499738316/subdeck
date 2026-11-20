@@ -27,7 +27,7 @@ export function getSecretKey() {
      */
     throw new Error(
       `本地密钥文件 ${SECRET_FILE} 长度异常（${existing.length} 字节，应为 32 字节）；` +
-        '为避免覆盖后导致已保存的 AI Key 与视频链接失效，服务已停止初始化，请恢复备份或人工处理'
+        '为避免覆盖后导致已保存的 AI Key 与视频链接失效，服务已停止初始化，请恢复备份或人工处理',
     );
   }
   const key = crypto.randomBytes(32);
@@ -48,7 +48,9 @@ export function sha1(text) {
 export async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
   const hash = await new Promise((resolve, reject) => {
-    crypto.scrypt(String(password), salt, 64, (err, derived) => (err ? reject(err) : resolve(derived)));
+    crypto.scrypt(String(password), salt, 64, (err, derived) =>
+      err ? reject(err) : resolve(derived),
+    );
   });
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
@@ -62,7 +64,7 @@ export async function verifyPassword(password, stored) {
   if (expected.length === 0) return false;
   const actual = await new Promise((resolve, reject) => {
     crypto.scrypt(String(password), salt, expected.length, (err, derived) =>
-      err ? reject(err) : resolve(derived)
+      err ? reject(err) : resolve(derived),
     );
   });
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
@@ -85,7 +87,7 @@ export function decryptSecret(payload) {
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
       getSecretKey(),
-      Buffer.from(ivB64, 'base64url')
+      Buffer.from(ivB64, 'base64url'),
     );
     decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
     const out = Buffer.concat([
