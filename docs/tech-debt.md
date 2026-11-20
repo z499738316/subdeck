@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；S4-11（2026-11-20）拆出 logs 查询过滤域与 tvbox 归一化/合并域后 `src/logs.js` 按改后 `wc -l` 更新为 365 行（移出第 3 节，第 5 节同步）、`src/tvbox.js` 更新为 503 行（移出第 2 节，第 5 节同步）；同日 P1 修正补回两文件拆分时丢失的末换行，行数口径统一为 `wc -l`；S4-12（2026-11-20）拆出 profile/偏好与风险标注域后 `src/mcp-server.js` 按改后 `wc -l` 更新为 384 行（第 5 节同步）；S4-13（2026-11-20）拆出隐藏链接/访问令牌域与 settings 更新域后 `src/substore.js` 按改后 `wc -l` 更新为 752 行（移出第 3 节，第 5 节同步）、`src/settings.js` 更新为 325 行（第 5 节同步，`updateSettings#0` 函数豁免已消化删除）；拆分顺序与优先级不变；S4-14（2026-11-21）拆出版本 diff 与恢复域后 `src/versions.js` 按改后 `wc -l` 更新为 1321 行（仍在第 2 节，按行数重排，第 5 节同步），共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计、清理/保留策略留根门面。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；S4-11（2026-11-20）拆出 logs 查询过滤域与 tvbox 归一化/合并域后 `src/logs.js` 按改后 `wc -l` 更新为 365 行（移出第 3 节，第 5 节同步）、`src/tvbox.js` 更新为 503 行（移出第 2 节，第 5 节同步）；同日 P1 修正补回两文件拆分时丢失的末换行，行数口径统一为 `wc -l`；S4-12（2026-11-20）拆出 profile/偏好与风险标注域后 `src/mcp-server.js` 按改后 `wc -l` 更新为 384 行（第 5 节同步）；S4-13（2026-11-20）拆出隐藏链接/访问令牌域与 settings 更新域后 `src/substore.js` 按改后 `wc -l` 更新为 752 行（移出第 3 节，第 5 节同步）、`src/settings.js` 更新为 325 行（第 5 节同步，`updateSettings#0` 函数豁免已消化删除）；拆分顺序与优先级不变；S4-14（2026-11-21）拆出版本 diff 与恢复域后 `src/versions.js` 按改后 `wc -l` 更新为 1321 行（仍在第 2 节，按行数重排，第 5 节同步），共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计、清理/保留策略留根门面；S4-15（2026-11-21）拆出渠道归一化域与事件派发/投递域后 `src/notifications.js` 按改后 `wc -l` 更新为 695 行（移出第 2 节，第 4、5 节同步），CRUD/公开投影/审计/发送记录/测试通知留根门面，原 S3-6b2 文件级 size 豁免条目已删除。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -27,14 +27,13 @@ supersedes: []
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（10 个）
+## 2. src 下 >1000 行文件（9 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待拆分 |
 | `src/book-source-checks.js` | 2556 | 5 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=2556） |
 | `src/tvbox-checks.js` | 1917 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1917） |
-| `src/notifications.js` | 1730 | 7 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1730） |
 | `src/mcp.js` | 1629 | 5 | dev | 待拆分 |
 | `src/subscription-checks.js` | 1510 | 2 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1510） |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
@@ -65,7 +64,7 @@ supersedes: []
 | `src/tvbox-aggregates.js` | `buildTvboxIndex` | 150 | 231 | dev | 已完成（S4-7：实现移至 `src/modules/tvbox/index/` 3 个文件、最长函数 41 行，`tvbox-aggregates.js` 保留同名导出） |
 | `src/tvbox-checks.js` | `fetchTvboxWithRedirects` | 573 | 214 | dev | 待拆分 |
 | `src/legado.js` | `parseBookSourceDocument` | 96 | 211 | dev | 待拆分 |
-| `src/notifications.js` | `normalizeChannelInput` | 517 | 210 | dev | 待拆分 |
+| `src/notifications.js` | `normalizeChannelInput` | — | — | dev | 已完成（S4-15：实现按原字段顺序无重排分段移至 `src/modules/notifications/normalize/` 2 个文件、最长函数 41 行，`notifications.js` 保留同名导出；同批 `dispatchEvent`/`buildChannelRequest`/`deliverOnce` 及投递队列移至 `delivery/` 5 个文件、最长函数 50 行，公共导出名/typeof/arity 不变） |
 | `src/holiday-fetch.js` | `fetchHolidayDocument` | 388 | 201 | dev | 待拆分 |
 | `src/holiday-fetch.js` | `refreshHolidayWindow` | 788 | 200 | dev | 待拆分 |
 | `src/resources.js` | `normalizeAiPricing` | 144 | 197 | dev | 已完成（S4-4：实现移至 `src/modules/resources/ai-config/` 8 个文件、最长函数 58 行，`resources.js` 保留同名导出） |
@@ -88,7 +87,7 @@ supersedes: []
 | `src/substore.js` | 752 | 9 | dev | 待迁移（S4-13 已把隐藏链接/访问令牌域 11 函数移至 `src/modules/substore/hidden-links/`，保留 request/归一化/CRUD/聚合组合与输出门面） |
 | `src/settings.js` | 325 | 9 | dev | 待迁移（S4-13 已把更新域按原字段顺序无重排分段移至 `src/modules/settings/update/`，读取域与 `getSettingsForClient` 留根门面；原 `updateSettings#0` 函数豁免已删除） |
 | `src/versions.js` | 1321 | 7 | dev | 待迁移（S4-14 已把 diff/LCS 与恢复域移至 `src/modules/versions/`，共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计及清理/保留策略留根门面） |
-| `src/notifications.js` | 1730 | 7 | dev | 待迁移 |
+| `src/notifications.js` | 695 | 7 | dev | 待迁移（S4-15 已把渠道归一化移至 `src/modules/notifications/normalize/`、事件派发/请求构造/单次投递及队列状态移至 `src/modules/notifications/delivery/`，保留 CRUD/公开投影/审计/发送记录/测试通知门面） |
 | `src/audit-detail.js` | 2622 | 6 | dev | 待迁移 |
 | `src/resource-import.js` | 221 | 6 | dev | 待迁移 |
 | `src/tvbox-aggregates.js` | 323 | 5 | dev | 待迁移（S4-7 已把多仓索引构建移至 `src/modules/tvbox/index/`） |
@@ -155,7 +154,7 @@ S3-6c 起分层检查纳入 `npm run lint`（规则见 coding-standards 2.2）�
 | MCP 上游跨源重定向凭据泄露（P2-7） | `src/mcp-upstream.js` 重定向跟随每跳复用原请求头，跨源第二跳收到 `Authorization`/`mcp-session-id`/自定义头；SSE 消息/通知 POST 由运行时自动跟随。已改为共享纯函数 `src/shared/redirect-headers.js` + `src/modules/mcp/upstream-http.js` 手动逐跳校验、跨源剥离且不恢复、按 fetch 规范改写方法，并不采纳跨源响应的 `mcp-session-id` | 无 | dev | 已关闭（2.5.3） |
 | AI 助手上游自动跟随重定向 | `src/modules/ai-assistant/upstream.js` `postChatCompletion` 带 `Authorization: Bearer <apiKey>` 发 POST，未设 `redirect: 'manual'`、初始地址也不做 `assertSafeUrl`：运行时跨源会删 Authorization，但不做逐跳 SSRF 校验，307/308 会把对话内容 POST 到任意跳转目标（含内网） | 改为 `redirect: 'manual'` 并像 AI 网关一样拒绝 3xx；属 AI 路径，需单独任务 + 安全审查 | dev | 待处理 |
 | searxng 搜索逐跳 SSRF 缺口 | `src/modules/ai-tools/tools/fetch.js` `searxngSearch` 只校验初始地址，之后由运行时自动跟随，跳转目标不复检（不带凭据，无泄露） | 改为手动跟随并逐跳 `assertSafeUrl` | dev | 待处理 |
-| 通知 webhook 重定向方法口径 | `src/notifications.js` `deliverOnce` 手动跟随时 301/302/303 仍以 POST + body 转发，与 `src/shared/redirect-headers.js` 的 fetch 规范口径不一致（跨源已剥离鉴权/签名头，非 webhook 跨源直接拒绝，无凭据泄露） | 改用 `buildRedirectRequest` 对齐方法改写 | dev | 待处理 |
-| 日志脱敏收敛/压行还原（S3-6b2） | 各文件私有 `scoped`/`errText`/`urlFree` 与内联去 URL 表达式收敛为 `src/infra/logger.js` 导出的 `moduleLogger(name, logger?)`/`errText(err, { max, stripControl })`/`redactUrls(text, max)`，输出逐字节不变；S3-6a/6b 的 12 处压行与 `src/settings.js` 1 处存量一行多语句还原为一行一句；eslint 对 `src/**/*.js` 开 `max-statements-per-line: 1`；`check-size.js` 支持文件级 `maxLines`（只放宽 >1000 行存量增长）与函数级 `functions`（只放宽登记的存量超长函数行数，助理裁决 06-decision-01）。函数级豁免 10 个：book-source `executeRun`/`worker`/`startBookSourceCheckRun`、db `migrateTtsResources`、resource-sync `syncDueResources`、settings `updateSettings`、subscription-checks `runSubscriptionCheck`、tvbox `startTvboxCheckRun`/`executeRun`/`worker#1`。文件级 size 豁免：`src/book-source-checks.js`、`src/db.js`、`src/tvbox-checks.js`、`src/logs.js`、`src/notifications.js`、`src/subscription-checks.js`、`src/holiday-fetch.js`、`src/mcp-gateway.js` | S4 拆分对应文件时删除 `.quality/size-exempt.json` 条目 | dev | 已完成 |
+| 通知 webhook 重定向方法口径 | `src/modules/notifications/delivery/deliver.js` `deliverOnceWithDeps`（S4-15 自 `src/notifications.js` 移出）手动跟随时 301/302/303 仍以 POST + body 转发，与 `src/shared/redirect-headers.js` 的 fetch 规范口径不一致（跨源已剥离鉴权/签名头，非 webhook 跨源直接拒绝，无凭据泄露） | 改用 `buildRedirectRequest` 对齐方法改写 | dev | 待处理 |
+| 日志脱敏收敛/压行还原（S3-6b2） | 各文件私有 `scoped`/`errText`/`urlFree` 与内联去 URL 表达式收敛为 `src/infra/logger.js` 导出的 `moduleLogger(name, logger?)`/`errText(err, { max, stripControl })`/`redactUrls(text, max)`，输出逐字节不变；S3-6a/6b 的 12 处压行与 `src/settings.js` 1 处存量一行多语句还原为一行一句；eslint 对 `src/**/*.js` 开 `max-statements-per-line: 1`；`check-size.js` 支持文件级 `maxLines`（只放宽 >1000 行存量增长）与函数级 `functions`（只放宽登记的存量超长函数行数，助理裁决 06-decision-01）。函数级豁免 10 个：book-source `executeRun`/`worker`/`startBookSourceCheckRun`、db `migrateTtsResources`、resource-sync `syncDueResources`、settings `updateSettings`、subscription-checks `runSubscriptionCheck`、tvbox `startTvboxCheckRun`/`executeRun`/`worker#1`。文件级 size 豁免：`src/book-source-checks.js`、`src/db.js`、`src/tvbox-checks.js`、`src/logs.js`、`src/subscription-checks.js`、`src/holiday-fetch.js`、`src/mcp-gateway.js`（`src/notifications.js` 条目已随 S4-15 拆分删除） | S4 拆分对应文件时删除 `.quality/size-exempt.json` 条目 | dev | 已完成 |
 | 依赖方向 + 分层门禁（S3-6c） | `src/http/query-flag.js` 移到 `src/shared/query-flag.js`（直接改 3 处引用，不保留 re-export）；`src/http/public-content.js` 含 `res.writeHead/end`，留在 http 作为 2.2 永久例外；`src/infra/background-tasks.js` 不再 import 9 个业务模块，改由 `server.js` → `startApplication({ backgroundTasks })` → `startBackgroundTasks` 注入（顺序/间隔/日志不变，漏注入启动即报错）；`npm run lint` 新增全图分层检查（白名单 18 条，见第 6 节）与 `src/**` 关键规则禁用注释拦截；`check:size` 新增 size-exempt 只减不增（新增/放大须带当前任务短码 `SIZE_EXEMPT_TASK` → active 任务 title 首段，拿不到 base 失败关闭） | 第 6 节 18 条随 S4 消化 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |

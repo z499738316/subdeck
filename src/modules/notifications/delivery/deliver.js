@@ -1,0 +1,279 @@
+/*
+ * 通知单次投递域（S4-15 自 src/notifications.js 原样移出）。
+ * 最多 5 次重定向、逐跳 SSRF 校验、Webhook 跨源剥离鉴权/签名头、非 Webhook
+ * 跨源直接失败、单次尝试共享 deadline、响应体两道 64KB 上限均逐字保持；
+ * 为满足新函数 ≤60 行，把每跳 fetch 抽为 fetchHop、3xx 处理抽为 resolveRedirectHop、
+ * 终态响应解释抽为 interpretFinalResponse，控制流与返回值顺序不变。
+ * 301/302/303/307/308 保持 POST + 原 body 的既有口径（技术债另登记，不在本批修）。
+ */
+import { assertSafeUrl } from '../../../tvbox.js';
+import { timing } from './timing.js';
+import { ERROR_MESSAGES, classifyFetchError, classifySafeUrlError, errorReason } from './errors.js';
+import { buildChannelRequestWithDeps } from './request.js';
+
+const REDIRECT_LIMIT = 5;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+async function readResponseLimited(response) {
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > MAX_RESPONSE_BYTES) {
+    if (response.body) await response.body.cancel().catch(() => {});
+    return { tooLarge: true, text: '' };
+  }
+  if (!response.body) return { tooLarge: false, text: '' };
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value?.byteLength || 0;
+      if (total > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { tooLarge: true, text: '' };
+      }
+      if (value?.byteLength) chunks.push(Buffer.from(value));
+    }
+  } finally {
+    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+  }
+  return { tooLarge: false, text: Buffer.concat(chunks).toString('utf8') };
+}
+
+function parseJsonObject(text) {
+  try {
+    const parsed = JSON.parse(String(text || ''));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const FEISHU_ERROR_MESSAGES = {
+  9499: '飞书请求体格式错误，请检查配置。',
+  19021: '飞书签名校验失败：本版本暂不支持签名校验，请改用『自定义关键词』并填写 Sub-Deck。',
+  19022: '飞书 IP 白名单拦截：请把服务器出口 IP 加入白名单或关闭 IP 白名单。',
+  19024: '飞书关键词不匹配：请把机器人关键词设为 Sub-Deck。',
+  11232: '飞书限流（100 次/分钟、5 次/秒），请稍后重试。',
+};
+
+const PUSHPLUS_ERROR_MESSAGES = {
+  903: 'PushPlus token 无效，请重新复制；不要连续重试，以免 IP 被限制。',
+  905: 'PushPlus 账号未实名认证，请完成实名后再试。',
+  900: 'PushPlus 账号触发限额/限制，请稍后再试。',
+  888: 'PushPlus 积分不足，请充值或稍后再试。',
+  999: 'PushPlus 服务端校验失败，请稍后重试。',
+  401: 'PushPlus 未授权：请检查 token 或 IP 白名单。',
+  403: 'PushPlus 未授权：请检查 token 或 IP 白名单。',
+  500: 'PushPlus 系统异常，请稍后重试。',
+};
+
+function invalidResponse(status) {
+  return {
+    ok: false,
+    kind: 'invalid_response',
+    status,
+    retryable: false,
+    message: ERROR_MESSAGES.invalid_response,
+  };
+}
+
+/** 飞书：HTTP 2xx 且响应 JSON code === 0（兼容旧字段 StatusCode）。 */
+function interpretFeishuResponse(status, text) {
+  const parsed = parseJsonObject(text);
+  if (!parsed) return invalidResponse(status);
+  const hasCode = Object.prototype.hasOwnProperty.call(parsed, 'code');
+  const raw = hasCode ? parsed.code : parsed.StatusCode;
+  if (raw === undefined || raw === null || raw === '') return invalidResponse(status);
+  const code = Number(raw);
+  if (!Number.isFinite(code)) return invalidResponse(status);
+  if (code === 0) return { ok: true, kind: '', status, message: '' };
+  return {
+    ok: false,
+    kind: 'business',
+    status,
+    retryable: false,
+    code,
+    message: FEISHU_ERROR_MESSAGES[code] || `飞书返回错误 ${code}`,
+  };
+}
+
+/** PushPlus：HTTP 2xx 且响应 JSON code === 200；500 按可重试处理。 */
+function interpretPushplusResponse(status, text) {
+  const parsed = parseJsonObject(text);
+  if (!parsed) return invalidResponse(status);
+  if (parsed.code === undefined || parsed.code === null || parsed.code === '') {
+    return invalidResponse(status);
+  }
+  const code = Number(parsed.code);
+  if (!Number.isFinite(code)) return invalidResponse(status);
+  if (code === 200) return { ok: true, kind: '', status, message: '' };
+  return {
+    ok: false,
+    kind: 'business',
+    status,
+    retryable: code === 500,
+    code,
+    message: PUSHPLUS_ERROR_MESSAGES[code] || `PushPlus 返回错误 ${code}`,
+  };
+}
+
+function interpretFinalResponse(channel, status, text) {
+  if (status >= 200 && status < 300) {
+    if (channel.type === 'feishu') return interpretFeishuResponse(status, text);
+    if (channel.type === 'pushplus') return interpretPushplusResponse(status, text);
+    return { ok: true, kind: '', status, message: '' };
+  }
+  const kind = status >= 500 ? 'http_5xx' : 'http_4xx';
+  return {
+    ok: false,
+    kind,
+    status,
+    message: errorReason(kind, { status }),
+  };
+}
+
+/** 单跳 fetch：共享本次投递的剩余 deadline，超时/网络异常归类后原样返回。 */
+async function fetchHop({ url, headers, body, deadline }) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    return { error: { ok: false, kind: 'timeout', status: 0, message: ERROR_MESSAGES.timeout } };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), remaining);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    const kind = classifyFetchError(err);
+    return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
+  } finally {
+    clearTimeout(timer);
+  }
+  return { response };
+}
+
+/** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
+async function resolveRedirectHop({
+  channel,
+  request,
+  headers,
+  current,
+  response,
+  attempt,
+  allowPrivate,
+}) {
+  if (response.body) await response.body.cancel().catch(() => {});
+  const location = response.headers.get('location');
+  if (!location || attempt >= REDIRECT_LIMIT) {
+    return {
+      error: {
+        ok: false,
+        kind: 'redirects',
+        status: response.status,
+        message: ERROR_MESSAGES.redirects,
+      },
+    };
+  }
+  let next;
+  try {
+    next = await assertSafeUrl(new URL(location, current).href, { allowPrivate });
+  } catch (err) {
+    const kind = classifySafeUrlError(err);
+    return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
+  }
+  if (next.origin !== current.origin) {
+    if (channel.type !== 'webhook') {
+      return {
+        error: {
+          ok: false,
+          kind: 'redirects',
+          status: response.status,
+          message: '跨源重定向已阻止',
+        },
+      };
+    }
+    // 鉴权头与签名头可能只对原站有效，跨源重定向一律丢弃，避免泄露。
+    headers = { ...headers };
+    for (const name of request.authHeaders) delete headers[name];
+    for (const name of request.signatureHeaders) delete headers[name];
+  }
+  return { next, headers };
+}
+
+/** 官方 host 的渠道强制禁止内网，忽略数据库中的历史 allow_private 值。 */
+function resolveAllowPrivate(deps, channel, url) {
+  const { NEW_CHANNEL_TYPES, isOfficialChannelHost } = deps;
+  if (channel.type === 'webhook') {
+    return Boolean(channel.allowPrivate);
+  }
+  if (NEW_CHANNEL_TYPES.has(channel.type)) {
+    return isOfficialChannelHost(channel.type, url) ? false : Boolean(channel.allowPrivate);
+  }
+  return false;
+}
+
+/**
+ * 发送一次通知（S4-15 起实现移入本域）；公共入口由根门面保持。
+ * 最多 5 次重定向，逐跳做 SSRF 校验；Webhook 跨源重定向丢弃自定义鉴权头；
+ * 飞书/PushPlus/ntfy/Bark/Gotify 遇到跨源重定向直接失败，避免把 URL 或请求体
+ * 中的 token 发到新 host；单次尝试 10s 超时；响应体最多读 64KB。
+ */
+export async function deliverOnceWithDeps(deps, { channel, payload }) {
+  const request = buildChannelRequestWithDeps(deps, channel, payload);
+  if (!request.url) {
+    return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
+  }
+  const allowPrivate = resolveAllowPrivate(deps, channel, request.url);
+  const deadline = Date.now() + timing.timeoutMs;
+  let current;
+  try {
+    current = await assertSafeUrl(request.url, { allowPrivate });
+  } catch (err) {
+    const kind = classifySafeUrlError(err);
+    return { ok: false, kind, status: 0, message: errorReason(kind) };
+  }
+
+  let headers = { ...request.headers };
+  for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
+    const hop = await fetchHop({ url: current.href, headers, body: request.body, deadline });
+    if (hop.error) return hop.error;
+    const response = hop.response;
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const redirect = await resolveRedirectHop({
+        channel,
+        request,
+        headers,
+        current,
+        response,
+        attempt,
+        allowPrivate,
+      });
+      if (redirect.error) return redirect.error;
+      current = redirect.next;
+      headers = redirect.headers;
+      continue;
+    }
+
+    const limited = await readResponseLimited(response);
+    if (limited.tooLarge) {
+      return {
+        ok: false,
+        kind: 'too_large',
+        status: response.status,
+        message: ERROR_MESSAGES.too_large,
+      };
+    }
+    return interpretFinalResponse(channel, response.status, limited.text);
+  }
+  return { ok: false, kind: 'redirects', status: 0, message: ERROR_MESSAGES.redirects };
+}

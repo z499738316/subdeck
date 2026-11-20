@@ -36,12 +36,6 @@
       "task": "S3-6b2",
       "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
     },
-    "src/notifications.js": {
-      "maxLines": 1730,
-      "baseLines": 1725,
-      "task": "S3-6b2",
-      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
-    },
     "src/resource-sync.js": {
       "task": "S3-6b2",
       "reason": "只登记函数级豁免，文件行数未超 1000 行不需要 maxLines，由 S4 拆分消化",

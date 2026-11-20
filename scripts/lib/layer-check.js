@@ -43,6 +43,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/substore/hidden-links/', owner: 'src/substore.js' },
   { dir: 'src/modules/settings/update/', owner: 'src/settings.js' },
   { dir: 'src/modules/versions/', owner: 'src/versions.js' },
+  { dir: 'src/modules/notifications/normalize/', owner: 'src/notifications.js' },
+  { dir: 'src/modules/notifications/delivery/', owner: 'src/notifications.js' },
 ];
 
 export function privateDirViolation(from, to) {
