@@ -1,22 +1,15 @@
 import crypto from 'node:crypto';
 import {
-  aiBillingUnitCompatible,
-  aiDefaultBillingUnit,
-  aiDefaultBillingUnitSize,
   normalizeAiAuthMode,
-  normalizeAiBillingUnit,
   normalizeAiModelType,
 } from './shared/ai/protocol/index.js';
-import {
-  db,
-  findResourceById,
-  findResourceRowById,
-  rowToResource,
-} from './db.js';
+import { db, findResourceById } from './db.js';
 import { decryptSecret, encryptSecret } from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { createLogger } from './infra/logger.js';
 import { readVersionRetention } from './settings.js';
+import { createDiffLinesForPayload, lcsOps } from './modules/versions/diff.js';
+import { createRestoreResourceVersion } from './modules/versions/restore.js';
 
 /*
  * D6 资源配置版本历史（1.27.0）。
@@ -89,9 +82,6 @@ const AI_FIELD_KEYS = [
   'pricing',
 ];
 const RULE_FIELD_KEYS = ['behavior', 'format'];
-
-const MAX_DIFF_ROWS = 600;
-const MAX_LCS_CELLS = 4_000_000;
 
 /* ------------------------------------------------------------------ */
 /* payload、哈希与摘要                                                 */
@@ -280,117 +270,6 @@ function splitLines(text) {
   const lines = normalized.split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   return lines;
-}
-
-function lcsOps(a, b, maxCells = MAX_LCS_CELLS) {
-  let prefix = 0;
-  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < a.length - prefix &&
-    suffix < b.length - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-
-  const aMid = a.slice(prefix, a.length - suffix);
-  const bMid = b.slice(prefix, b.length - suffix);
-  const ops = [];
-  for (let i = 0; i < prefix; i += 1) {
-    ops.push({ type: 'equal', line: a[i], oldIndex: i, newIndex: i });
-  }
-
-  let adds = 0;
-  let dels = 0;
-  let truncated = false;
-
-  if (aMid.length * bMid.length <= maxCells) {
-    const n = aMid.length;
-    const m = bMid.length;
-    const width = m + 1;
-    const dp = new Uint32Array((n + 1) * width);
-    for (let i = n - 1; i >= 0; i -= 1) {
-      for (let j = m - 1; j >= 0; j -= 1) {
-        dp[i * width + j] =
-          aMid[i] === bMid[j]
-            ? dp[(i + 1) * width + (j + 1)] + 1
-            : Math.max(dp[(i + 1) * width + j], dp[i * width + (j + 1)]);
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-      if (aMid[i] === bMid[j]) {
-        ops.push({
-          type: 'equal',
-          line: aMid[i],
-          oldIndex: prefix + i,
-          newIndex: prefix + j,
-        });
-        i += 1;
-        j += 1;
-      } else if (dp[(i + 1) * width + j] >= dp[i * width + (j + 1)]) {
-        ops.push({ type: 'del', line: aMid[i], oldIndex: prefix + i, newIndex: null });
-        dels += 1;
-        i += 1;
-      } else {
-        ops.push({ type: 'add', line: bMid[j], oldIndex: null, newIndex: prefix + j });
-        adds += 1;
-        j += 1;
-      }
-    }
-    while (i < n) {
-      ops.push({ type: 'del', line: aMid[i], oldIndex: prefix + i, newIndex: null });
-      dels += 1;
-      i += 1;
-    }
-    while (j < m) {
-      ops.push({ type: 'add', line: bMid[j], oldIndex: null, newIndex: prefix + j });
-      adds += 1;
-      j += 1;
-    }
-  } else {
-    truncated = true;
-    for (let i = 0; i < aMid.length; i += 1) {
-      ops.push({ type: 'del', line: aMid[i], oldIndex: prefix + i, newIndex: null });
-      dels += 1;
-    }
-    for (let j = 0; j < bMid.length; j += 1) {
-      ops.push({ type: 'add', line: bMid[j], oldIndex: null, newIndex: prefix + j });
-      adds += 1;
-    }
-  }
-
-  for (let i = a.length - suffix; i < a.length; i += 1) {
-    ops.push({ type: 'equal', line: a[i], oldIndex: i, newIndex: b.length - (a.length - i) });
-  }
-
-  return { ops, adds, dels, truncated, changed: adds + dels > 0 };
-}
-
-function collapseOps(ops) {
-  const rows = [];
-  let i = 0;
-  while (i < ops.length) {
-    if (ops[i].type !== 'equal') {
-      rows.push(ops[i]);
-      i += 1;
-      continue;
-    }
-    let j = i;
-    while (j < ops.length && ops[j].type === 'equal') j += 1;
-    const run = ops.slice(i, j);
-    if (run.length > 8) {
-      rows.push(run[0], run[1]);
-      rows.push({ type: 'gap', count: run.length - 4 });
-      rows.push(run[run.length - 2], run[run.length - 1]);
-    } else {
-      rows.push(...run);
-    }
-    i = j;
-  }
-  return rows;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1259,90 +1138,7 @@ function buildFieldDiff(fromPayload, toPayload) {
   return { fields, redacted };
 }
 
-function diffLinesForPayload(fromPayload, toPayload) {
-  const fromLines = splitLines(fromPayload?.content || '');
-  const toLines = splitLines(toPayload?.content || '');
-  const diff = lcsOps(fromLines, toLines);
-  if (!diff.changed) {
-    return {
-      lines: [],
-      addedLines: 0,
-      removedLines: 0,
-      truncated: diff.truncated,
-      sensitive: false,
-    };
-  }
-
-  const fromDisplay = buildLineDisplay(fromPayload?.content || '');
-  const toDisplay = buildLineDisplay(toPayload?.content || '');
-  const rows = collapseOps(diff.ops);
-  const lines = [];
-  let oldNo = 1;
-  let newNo = 1;
-  let shown = 0;
-  let limited = false;
-  let sensitive = false;
-
-  for (const row of rows) {
-    if (row.type === 'gap') {
-      oldNo += row.count;
-      newNo += row.count;
-      lines.push({ type: 'gap', count: row.count });
-      continue;
-    }
-    if (shown >= MAX_DIFF_ROWS) {
-      limited = true;
-      break;
-    }
-    if (row.type === 'equal') {
-      const display = toDisplay[row.newIndex] || { text: row.line, sensitive: false };
-      sensitive = sensitive || display.sensitive;
-      lines.push({
-        type: 'equal',
-        oldNo,
-        newNo,
-        text: display.text,
-        sensitive: display.sensitive,
-      });
-      oldNo += 1;
-      newNo += 1;
-    } else if (row.type === 'del') {
-      const display = fromDisplay[row.oldIndex] || { text: row.line, sensitive: false };
-      sensitive = sensitive || display.sensitive;
-      lines.push({
-        type: 'del',
-        oldNo,
-        newNo: null,
-        text: display.text,
-        sensitive: display.sensitive,
-      });
-      oldNo += 1;
-    } else {
-      const display = toDisplay[row.newIndex] || { text: row.line, sensitive: false };
-      sensitive = sensitive || display.sensitive;
-      lines.push({
-        type: 'add',
-        oldNo: null,
-        newNo,
-        text: display.text,
-        sensitive: display.sensitive,
-      });
-      newNo += 1;
-    }
-    shown += 1;
-  }
-
-  const truncated = diff.truncated || limited;
-  if (truncated) lines.push({ type: 'gap', count: 0 });
-
-  return {
-    lines,
-    addedLines: diff.adds,
-    removedLines: diff.dels,
-    truncated,
-    sensitive,
-  };
-}
+const diffLinesForPayload = createDiffLinesForPayload({ splitLines, buildLineDisplay });
 
 export function diffResourceVersions(resourceId, fromId, toId) {
   const resource = requireResource(resourceId);
@@ -1407,240 +1203,25 @@ export function diffResourceVersions(resourceId, fromId, toId) {
 /* 恢复                                                                */
 /* ------------------------------------------------------------------ */
 
-function restoreWarnings(targetPayload, currentResource) {
-  const warnings = [];
-  if (!targetPayload || targetPayload.kind !== 'ai_model') return warnings;
-  const flags = aiFlagsForPayload(targetPayload);
-  const currentAi = currentResource?.ai || {};
-  if (flags.requiresAuth && !currentAi.hasKey) {
-    warnings.push('当前没有 API Key，恢复后需重新填写才能调用');
-  }
-  if (flags.allowPrivate && !currentAi.allowPrivate) {
-    warnings.push('该版本允许访问本机/局域网，恢复后会重新开启');
-  }
-  const pricing = targetPayload.ai?.pricing;
-  if (
-    !pricing ||
-    typeof pricing !== 'object' ||
-    pricing.mode === undefined ||
-    pricing.expression === undefined
-  ) {
-    warnings.push('该版本早于表达式计费，计费方式已恢复为按量，表达式已清空');
-  }
-  return warnings;
-}
-
-function restoreNonAiResource(resource, payload, now) {
-  if (payload.kind === 'rules') {
-    db.prepare(
-      `UPDATE resources
-          SET content = ?, behavior = ?, format = ?,
-              revision = revision + 1, updated_at = ?
-        WHERE id = ?`
-    ).run(
-      String(payload.content ?? ''),
-      String(payload.behavior || 'classical'),
-      String(payload.format || 'text'),
-      now,
-      resource.id
-    );
-    return;
-  }
-  db.prepare(
-    `UPDATE resources
-        SET content = ?, revision = revision + 1, updated_at = ?
-      WHERE id = ?`
-  ).run(String(payload.content ?? ''), now, resource.id);
-}
-
-/**
- * 恢复旧快照时归一 AI 鉴权方式：旧值 / 缺失 / 空 / 未知值 → auto，none 保持。
- * 只作用于本次恢复写入的资源行与新建快照，不修改被恢复的旧版本行。
- */
-function normalizeRestorePayload(payload) {
-  if (!payload || payload.kind !== 'ai_model' || !payload.ai) return payload;
-  const auth = normalizeAiAuthMode(payload.ai.auth);
-  if (payload.ai.auth === auth) return payload;
-  return { ...payload, ai: { ...payload.ai, auth } };
-}
-
-function restoreAiResource(resource, payload, now) {
-  const ai = payload.ai || {};
-  const pricing = ai.pricing || {};
-  const modelType = normalizeAiModelType(ai.modelType);
-  const defaultUnit = aiDefaultBillingUnit(modelType);
-  const restoredUnit = normalizeAiBillingUnit(pricing.unit, defaultUnit);
-  const billingUnit = aiBillingUnitCompatible(modelType, restoredUnit)
-    ? restoredUnit
-    : defaultUnit;
-  const restoredSize = Number(pricing.unitSize);
-  const billingUnitSize =
-    Number.isSafeInteger(restoredSize) && restoredSize > 0
-      ? restoredSize
-      : aiDefaultBillingUnitSize(modelType, billingUnit);
-  db.prepare(
-    `UPDATE resources SET
-       ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_auth = ?,
-       ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
-       ai_allow_private = ?, ai_thinking_policy = ?,
-       ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
-       ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
-       ai_billing_mode = ?, ai_billing_expression = ?,
-       ai_billing_unit = ?, ai_billing_unit_size = ?, ai_billing_unit_price = ?,
-       revision = revision + 1, updated_at = ?
-     WHERE id = ?`
-  ).run(
-    String(ai.protocol || 'anthropic'),
-    JSON.stringify(Array.isArray(ai.endpoints) ? ai.endpoints : []),
-    String(ai.baseUrl || ''),
-    String(ai.model || ''),
-    normalizeAiAuthMode(ai.auth),
-    // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置恢复。
-    modelType,
-    JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : []),
-    JSON.stringify(clonePlainObject(ai.typeConfig)),
-    JSON.stringify(clonePlainObject(ai.limits)),
-    ai.allowPrivate ? 1 : 0,
-    String(ai.thinkingPolicy || 'auto'),
-    Number(pricing.input) || 0,
-    Number(pricing.output) || 0,
-    Number(pricing.cacheWrite) || 0,
-    Number(pricing.cacheRead) || 0,
-    Number(pricing.request) || 0,
-    pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
-    pricing.configured ? 1 : 0,
-    // 1.27 / 1.33.0 之前的快照没有这些字段：按量 + 空表达式 + 默认单位。
-    pricing.mode === 'per_request' ||
-    pricing.mode === 'per_unit' ||
-    pricing.mode === 'expression'
-      ? pricing.mode
-      : 'usage',
-    typeof pricing.expression === 'string' ? pricing.expression : '',
-    billingUnit,
-    billingUnitSize,
-    Number(pricing.unitPrice) || 0,
-    now,
-    resource.id
-  );
-}
-
-export function restoreResourceVersion(resourceId, versionId, {
-  revision,
-  actor = 'admin',
-  now = new Date().toISOString(),
-} = {}) {
-  const resource = requireResource(resourceId);
-  const versionValue = parsePositiveInt(versionId);
-  const revisionValue = parsePositiveInt(revision);
-  if (versionValue === null || revisionValue === null) {
-    throw versionError(400, 'invalid_parameter', '请求参数无效');
-  }
-
-  const targetRow = db
-    .prepare('SELECT * FROM resource_versions WHERE id = ? AND resource_id = ?')
-    .get(versionValue, resource.id);
-  if (!targetRow) {
-    throw versionError(404, 'version_not_found', '该版本不存在或已被保留策略清理');
-  }
-  const storedTargetPayload = decryptVersionPayload(targetRow);
-  if (
-    !storedTargetPayload ||
-    storedTargetPayload.kind !== normalizePayloadKind(resource) ||
-    !VERSIONED_KINDS.has(storedTargetPayload.kind)
-  ) {
-    throw versionError(422, 'payload_invalid', '版本内容校验失败，当前内容未改变');
-  }
-  if (storedTargetPayload.kind === 'ai_model' && !storedTargetPayload.ai) {
-    throw versionError(422, 'payload_invalid', '版本内容校验失败，当前内容未改变');
-  }
-  /*
-   * no_change 用旧快照的原始内容比较：旧快照里的 x-api-key / bearer 与当前
-   * auto 在原始内容上不同，仍视为一次有效恢复并归一后写入；真正相同的快照
-   * 依旧返回 409。
-   */
-  const targetPayload = normalizeRestorePayload(storedTargetPayload);
-
-  let newVersion, updatedAt, warnings, newRevision;
-
-  try {
-    db.exec('BEGIN IMMEDIATE');
-    const currentRow = findResourceRowById(resource.id);
-    if (!currentRow) {
-      throw versionError(404, 'resource_not_found', '资源不存在或已删除');
-    }
-    const currentResource = rowToResource(currentRow);
-    if (Number(currentRow.revision) !== revisionValue) {
-      throw versionError(409, 'revision_conflict', '资源已在其他地方被修改，请刷新后重新操作');
-    }
-
-    const currentPayload = buildVersionPayload(currentResource);
-    if (versionPayloadHash(currentPayload) === versionPayloadHash(storedTargetPayload)) {
-      throw versionError(409, 'no_change', '该版本与当前内容一致，无需恢复');
-    }
-    warnings = restoreWarnings(targetPayload, currentResource);
-
-    if (targetPayload.kind === 'ai_model') {
-      restoreAiResource(currentResource, targetPayload, now);
-    } else {
-      restoreNonAiResource(currentResource, targetPayload, now);
-    }
-
-    const latest = latestVersionRow(resource.id);
-    const versionNo = latest ? Number(latest.version_no) + 1 : 1;
-    const summary = computeVersionSummary(currentPayload, targetPayload);
-    const row = buildVersionRow({
-      resourceId: resource.id,
-      versionNo,
-      createdAt: now,
-      actor,
-      source: 'restore',
-      payload: targetPayload,
-      summary,
-      restoredFromVersionNo: Number(targetRow.version_no),
-    });
-    const id = insertVersionRow(row);
-    const updatedRow = db.prepare('SELECT revision, updated_at FROM resources WHERE id = ?').get(resource.id);
-    newRevision = Number(updatedRow.revision);
-    updatedAt = updatedRow.updated_at;
-    newVersion = rowToVersionMeta({ ...row, id, is_current: true });
-    db.exec('COMMIT');
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      /* 事务未开始或已结束 */
-    }
-    if (err instanceof HttpError) throw err;
-    logVersionError('恢复失败', resource.id, err);
-    throw versionError(500, 'restore_failed', '恢复失败，当前内容未改变，请稍后重试');
-  }
-
-  try {
-    cleanupResourceVersions(resource.id);
-  } catch (err) {
-    logVersionError('清理失败', resource.id, err);
-  }
-
-  return {
-    resourceId: resource.id,
-    revision: newRevision,
-    updatedAt,
-    version: {
-      id: newVersion.id,
-      versionNo: newVersion.versionNo,
-      createdAt: newVersion.createdAt,
-      source: newVersion.source,
-      actor: newVersion.actor,
-      contentBytes: newVersion.contentBytes,
-      contentHash: newVersion.contentHash,
-      restoredFromVersionNo: newVersion.restoredFromVersionNo,
-      payloadVersion: newVersion.payloadVersion,
-      isCurrent: true,
-      aiFlags: newVersion.aiFlags,
-    },
-    warnings,
-  };
-}
+export const restoreResourceVersion = createRestoreResourceVersion(Object.freeze({
+  requireResource,
+  parsePositiveInt,
+  versionError,
+  decryptVersionPayload,
+  normalizePayloadKind,
+  VERSIONED_KINDS,
+  buildVersionPayload,
+  versionPayloadHash,
+  aiFlagsForPayload,
+  clonePlainObject,
+  latestVersionRow,
+  computeVersionSummary,
+  buildVersionRow,
+  insertVersionRow,
+  rowToVersionMeta,
+  logVersionError,
+  cleanupResourceVersions,
+}));
 
 /* ------------------------------------------------------------------ */
 /* 保留策略清理                                                        */
