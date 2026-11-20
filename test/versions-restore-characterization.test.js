@@ -18,6 +18,7 @@ import {
   encryptSecret,
   expectSnapshot,
   failOn,
+  failOnReadAfterInsert,
   findResourceById,
   historyState,
   recordPair,
@@ -414,12 +415,12 @@ test('T9 UPDATE/INSERT/提交后读取失败整体回滚；日志固定脱敏', 
   for (const [id, table, operation, trigger] of [
     ['update', 'resources', 'UPDATE', 's414_fail_update'],
     ['insert-after-update', 'resource_versions', 'INSERT', 's414_fail_insert'],
-    ['select-after-insert', 'resources', 'UPDATE', 's414_fail_update'],
+    ['select-after-insert', null, null, null],
   ]) {
     const pair = makeHistoryPair();
     captureVersionLogs(t);
-    if (id === 'select-after-insert') installSelectFailure();
-    else failOn(table, operation, trigger);
+    const restorePrepare = id === 'select-after-insert' ? failOnReadAfterInsert() : null;
+    if (trigger) failOn(table, operation, trigger);
     try {
       expectFailedRestore(
         `t9/${id}`,
@@ -431,15 +432,11 @@ test('T9 UPDATE/INSERT/提交后读取失败整体回滚；日志固定脱敏', 
       );
       expectSnapshot(`t9/${id}-logs`, safeLogSnapshot().map(safeFailureLog));
     } finally {
-      dropTrigger(id === 'select-after-insert' ? 's414_fail_select' : trigger);
+      if (restorePrepare) restorePrepare();
+      else dropTrigger(trigger);
     }
   }
 });
-
-function installSelectFailure() {
-  db.exec(`CREATE TRIGGER s414_fail_select AFTER UPDATE ON resources
-    BEGIN SELECT RAISE(ABORT, 's414-payload-trigger-message'); END;`);
-}
 
 function safeFailureLog(entry) {
   return { level: entry.level, module: entry.module, context: entry.context, leaked: entry.leaked };

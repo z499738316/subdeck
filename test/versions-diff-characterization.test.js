@@ -191,19 +191,22 @@ test(
   { timeout: 120_000 },
   (t) => {
     withCleanWorld(t);
-    const equal = diffPair(
-      'raw',
-      ['s414-shared', ...numbered('s414-A', 1, 1999), 's414-tail'].join('\n'),
-      ['s414-shared', ...numbered('s414-B', 1, 1999), 's414-tail'].join('\n'),
-    );
-    expectSnapshot('d7/exact-cells', safeLargeDiff(equal));
+    // 剥离 4 行前后缀后，中段为 2000×2000；平移的匹配序列使 DP 与退化路径可见地区分。
     const prefix = numbered('s414-P', 1, 4);
     const suffix = numbered('s414-S', 1, 4);
     const from = [...prefix, ...cellLines(2000), ...suffix];
-    const to = [...prefix, ...cellLines(2001, 2000), ...suffix];
-    const limited = diffPair('raw', from.join('\n'), to.join('\n'));
-    assert.equal(limited.counts.removedLines, 2000);
-    assert.equal(limited.counts.addedLines, 2001);
+    const exact = diffPair(
+      'raw',
+      from.join('\n'),
+      [...prefix, ...cellLines(1999, 1), 's414-B01', ...suffix].join('\n'),
+    );
+    expectSnapshot('d7/exact-cells', safeLargeDiff(exact));
+    // 中段全不相似时为 2000×2001，走全删后全增；adds/dels 不受 600 展示上限影响。
+    const limited = diffPair(
+      'raw',
+      from.join('\n'),
+      [...prefix, ...cellLines(2001, 2000, 's414-B'), ...suffix].join('\n'),
+    );
     expectSnapshot('d7/over-cells-with-affixes', safeLargeDiff(limited));
   },
 );
@@ -216,6 +219,7 @@ function safeLargeDiff(diff) {
     counts: diff.counts,
     lineCount: lines.length,
     nonGapCount: lines.filter((line) => line.type !== 'gap').length,
+    dpRows: lines.filter((row) => row.type !== 'gap').map(largeSafeLine),
     first: lines.slice(0, 8).map(largeSafeLine),
     last: lines.slice(-8).map(largeSafeLine),
     typeRuns: lines.reduce((runs, line) => {
@@ -232,11 +236,12 @@ function largeSafeLine(line) {
   return { type: line.type, oldNo: line.oldNo, newNo: line.newNo, sensitive: line.sensitive };
 }
 
-test('D8 600/601 非 gap 展示行与前后 gap 的精确边界', (t) => {
+test('D8 300/301 互异替换精确形成 600/601 展示项，gap 仅标记展示截断', (t) => {
   withCleanWorld(t);
-  for (const count of [596, 597, 620]) {
-    const from = [...numbered('s414-P', 1, 9), ...numbered('s414-A', 1, count)];
-    const to = [...numbered('s414-P', 1, 9), ...numbered('s414-B', 1, count)];
+  // 每组替换各有 del/add，无公共前后缀；300/301 个互异替换精确产生 600/601 展示项。
+  for (const count of [300, 301, 320]) {
+    const from = numbered('s414-A', 1, count);
+    const to = numbered('s414-B', 1, count);
     expectSnapshot(
       `d8/replacements-${count}`,
       safeLargeDiff(diffPair('raw', from.join('\n'), to.join('\n'))),

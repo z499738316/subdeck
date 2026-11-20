@@ -319,6 +319,22 @@ export function failOn(table, operation, trigger) {
     BEGIN SELECT RAISE(ABORT, 's414-payload-trigger-message'); END;`);
 }
 
+export function failOnReadAfterInsert() {
+  const originalPrepare = db.prepare;
+  let readAttempted = false;
+  db.prepare = function (sql, ...args) {
+    if (sql === 'SELECT revision, updated_at FROM resources WHERE id = ?') {
+      readAttempted = true;
+      throw new Error('s414-select-after-insert');
+    }
+    return originalPrepare.call(this, sql, ...args);
+  };
+  return () => {
+    db.prepare = originalPrepare;
+    assert.equal(readAttempted, true, '未执行到 INSERT 后的 revision/updated_at 读取');
+  };
+}
+
 export function dropTrigger(trigger) {
   db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
 }
