@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；拆分顺序与优先级不变。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -27,7 +27,7 @@ supersedes: []
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`、`src/legado.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（12 个）
+## 2. src 下 >1000 行文件（11 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
@@ -40,7 +40,6 @@ supersedes: []
 | `src/subscription-checks.js` | 1510 | 2 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1510） |
 | `src/mcp-upstream.js` | 1412 | 1 | dev | 待拆分 |
 | `src/tvbox.js` | 1361 | 10 | dev | 待拆分（S4-7 已拆出 `buildTvboxConfig`） |
-| `src/aggregates.js` | 1201 | 24 | dev | 待拆分（S4-3 已拆出 `normalizeAggregateInput`） |
 | `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
 
@@ -83,7 +82,7 @@ supersedes: []
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/resources.js` | 442 | 25 | dev | 待迁移（S4-4 已把 AI 模型配置归一化与专用 helper/常量移至 `src/modules/resources/ai-config/`；S4-5 已把资源输入归一化移至 `src/modules/resources/normalize/`） |
-| `src/aggregates.js` | 1201 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`） |
+| `src/aggregates.js` | 402 | 24 | dev | 待迁移（S4-3 已把归一化校验与共享常量、AI 策略/权重 helper 移至 `src/modules/aggregates/normalize/`；S4-10 已把配置生成域移至 `src/modules/aggregates/config-build/`、统计与行映射移至 `src/modules/aggregates/stats/`，保留薄门面与 CRUD 尾段） |
 | `src/mcp-server.js` | 572 | 22 | dev | 待迁移 |
 | `src/logs.js` | 846 | 17 | dev | 待迁移 |
 | `src/tvbox.js` | 1361 | 10 | dev | 待迁移（S4-7 已把聚合构建移至 `src/modules/tvbox/config/`） |
