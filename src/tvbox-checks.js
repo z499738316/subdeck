@@ -1,6 +1,6 @@
 import { db, findResourceById, listResourcesByKind } from './db.js';
 import { HttpError } from './errors.js';
-import { randomToken, sha1 } from './crypto.js';
+import { randomToken, sha1 } from './infra/crypto.js';
 import {
   assertSafeUrl,
   isTvboxMultiRepo,

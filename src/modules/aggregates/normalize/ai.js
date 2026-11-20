@@ -4,7 +4,7 @@
  * 访问密钥自动生成。资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey /
  * ai.modelType，不进入返回值。
  */
-import { randomToken } from '../../../crypto.js';
+import { randomToken } from '../../../infra/crypto.js';
 import { findResourceById } from '../../../db.js';
 import { normalizeAiBudget } from '../../../shared/ai/budget-config.js';
 import {

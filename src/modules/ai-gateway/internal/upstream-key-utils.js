@@ -1,4 +1,4 @@
-import { decryptSecret, maskSecret } from '../../../crypto.js';
+import { decryptSecret, maskSecret } from '../../../infra/crypto.js';
 import { db, findResourceRowById } from '../../../db.js';
 import { TTS_CONTROL_RE } from '../constants.js';
 

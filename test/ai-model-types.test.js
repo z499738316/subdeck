@@ -48,7 +48,7 @@ const {
   aiFlagsForPayload,
 } = await import('../src/versions.js');
 const { resourceUpdateAudit } = await import('../src/audit-detail.js');
-const { decryptSecret, encryptSecret } = await import('../src/crypto.js');
+const { decryptSecret, encryptSecret } = await import('../src/infra/crypto.js');
 
 test.after(() => {
   try {

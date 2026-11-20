@@ -15,7 +15,7 @@ const {
   testAiUpstream,
 } = await import('../src/modules/ai-gateway/service.js');
 const { db, insertResource } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 
 const UPSTREAM_KEY = 'audition-upstream-key-not-real';

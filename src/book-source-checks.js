@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db, findResourceById, listResourcesByKind } from './db.js';
 import { HttpError } from './errors.js';
-import { sha1, randomToken } from './crypto.js';
+import { sha1, randomToken } from './infra/crypto.js';
 import { assertSafeUrl } from './tvbox.js';
 import {
   LEGADO_BOOK_SOURCE_KIND,

@@ -1,6 +1,6 @@
 import { db, getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
-import { sha1, randomToken } from './crypto.js';
+import { sha1, randomToken } from './infra/crypto.js';
 import { readCheckSettings, CHECK_INTERVAL_HOURS } from './settings.js';
 import { listSubscriptionDetails } from './substore.js';
 import { assertSafeUrl } from './tvbox.js';

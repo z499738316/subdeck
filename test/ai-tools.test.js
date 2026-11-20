@@ -30,7 +30,7 @@ function uniqueSlug(base) {
   );
 }
 const { recordAccessLog } = await import('../src/logs.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 
 const originalFetch = globalThis.fetch;
 test.after(() => {

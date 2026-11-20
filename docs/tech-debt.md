@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-19
+updated: 2026-11-20
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
 
-- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；拆分顺序与优先级不变。
+- 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；拆分顺序与优先级不变。
 - 重新统计：
   - 文件行数：`find src -name '*.js' | xargs wc -l | sort -rn`
   - 函数行数：`npm run check:size:all`（函数长度口径与 `scripts/lib/function-size.js` 一致）
@@ -76,9 +76,9 @@ supersedes: []
 | `src/mcp.js` | `normalizeMcpServerInput` | 420 | 193 | dev | 待拆分 |
 | `src/tvbox-checks.js` | `executeRun` | 1343 | 200 | dev | 待拆分 |
 
-## 5. legacy 根模块（`src/*.js`，44 个）
+## 5. legacy 根模块（`src/*.js`，43 个）
 
-目标是迁入 `src/modules/<domain>/` 或 `src/infra/`；`src/app.js`（装配）、`src/errors.js` 属基础设施，迁移时并入 `src/infra/`（S4-6 已把 `paths.js`、`client-ip.js` 移至 `src/infra/`；S4-8/S4-9 已把 `db.js` 两批归位 `src/db/` 并收成 51 行纯门面，均移出本表）。按改动次数降序：
+目标是迁入 `src/modules/<domain>/` 或 `src/infra/`；`src/app.js`（装配）、`src/errors.js` 属基础设施，迁移时并入 `src/infra/`（S4-6 已把 `paths.js`、`client-ip.js` 移至 `src/infra/`；S4-8/S4-9 已把 `db.js` 两批归位 `src/db/` 并收成 51 行纯门面；S4-5b 已把 `crypto.js` 移至 `src/infra/`，均移出本表）。按改动次数降序：
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
@@ -108,7 +108,6 @@ supersedes: []
 | `src/slug-input.js` | 158 | 2 | dev | 待迁移 |
 | `src/app.js` | 168 | 2 | dev | 待迁移 |
 | `src/subscription-checks.js` | 1510 | 2 | dev | 待迁移 |
-| `src/crypto.js` | 113 | 2 | dev | 待迁移 |
 | `src/proxy-rules.js` | 577 | 1 | dev | 待迁移 |
 | `src/client-guide.js` | 514 | 1 | dev | 待迁移 |
 | `src/aggregate-versions.js` | 446 | 1 | dev | 待迁移 |
@@ -126,13 +125,13 @@ supersedes: []
 | `src/family-status-slug.js` | 19 | 1 | dev | 待迁移 |
 | `src/errors.js` | 8 | 1 | dev | 待迁移 |
 
-## 6. infra→legacy 分层白名单（留给 S4，15 条）
+## 6. infra→legacy 分层白名单（留给 S4，14 条）
 
 S3-6c 起分层检查纳入 `npm run lint`（规则见 coding-standards 2.2）。以下存量边登记在 `.quality/layer-allowlist.json`（`task: "S4"`），只减不增；S4 迁移（db/paths/crypto/settings 归 infra、启动/关闭步骤改注入、假日域迁入 modules）消化一条删一条，违规消失而条目未删会被判“过期”失败。
 
 | 源文件 | 依赖的 legacy 模块 | 条数 | 状态 |
 | --- | --- | ---: | --- |
-| `src/infra/lifecycle.js` | `auth`、`crypto`、`mcp-server`、`settings`、`substore-embedded`、`substore` | 6 | 待迁移（S4-6 已消化 `client-ip`、`paths`） |
+| `src/infra/lifecycle.js` | `auth`、`mcp-server`、`settings`、`substore-embedded`、`substore` | 5 | 待迁移（S4-6 已消化 `client-ip`、`paths`；S4-5b 已消化 `crypto`） |
 | `src/infra/shutdown.js` | `db`、`family`、`logs`、`substore-embedded` | 4 | 待迁移 |
 | `src/infra/holidays.js` | `db`、`holiday-fetch` | 2 | 待迁移 |
 | `src/infra/holiday-calendar.js` | `db`、`holiday-fetch` | 2 | 待迁移 |

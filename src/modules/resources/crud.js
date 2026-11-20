@@ -8,7 +8,7 @@ import {
   updateResource,
 } from '../../db.js';
 import { allocateResourceSlug, normalizeResourceInput } from '../../resources.js';
-import { decryptSecret, encryptSecret } from '../../crypto.js';
+import { decryptSecret, encryptSecret } from '../../infra/crypto.js';
 import { getAdminUsername } from '../../auth.js';
 import { getResourceAvailability } from '../../logs.js';
 import { invalidateTvboxLiveChannels } from '../../tvbox-checks.js';

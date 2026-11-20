@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { getSecretKey } from '../../../crypto.js';
+import { getSecretKey } from '../../../infra/crypto.js';
 import { findResourceById } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { findAiEndpoint } from '../../../shared/ai/protocol/index.js';

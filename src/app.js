@@ -1,5 +1,5 @@
 import { HttpError } from './errors.js';
-import { safeEqual } from './crypto.js';
+import { safeEqual } from './infra/crypto.js';
 import { findResourceById, findResourceBySlug } from './db.js';
 import { findAggregateBySlug, findAggregateBySlugAndKind } from './aggregates.js';
 import { BEHAVIORS } from './resources.js';

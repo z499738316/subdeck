@@ -20,7 +20,7 @@ const {
   verifyVideoId,
 } = await import('../src/modules/ai-gateway/service.js');
 const { db, insertResource } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 
 const originalFetch = globalThis.fetch;

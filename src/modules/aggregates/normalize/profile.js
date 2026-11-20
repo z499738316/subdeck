@@ -3,7 +3,7 @@
  * 非对象 config 同时写 errors 与 fieldErrors 并回落 existing.config；
  * previous 只在 existing 同为 profile 时传入；访问密钥先回落 existing 再自动生成。
  */
-import { randomToken } from '../../../crypto.js';
+import { randomToken } from '../../../infra/crypto.js';
 import { normalizeProfileConfig } from '../../../profile.js';
 
 export function normalizeProfile(input, existing, ctx) {

@@ -14,7 +14,7 @@ const {
   insertResource,
   updateResource,
 } = await import('../src/db.js');
-const { decryptSecret, encryptSecret } = await import('../src/crypto.js');
+const { decryptSecret, encryptSecret } = await import('../src/infra/crypto.js');
 const {
   aiFlagsForPayload,
   buildVersionPayload,

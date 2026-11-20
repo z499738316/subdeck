@@ -1,4 +1,4 @@
-// 独立的 AES-256-GCM 实现，显式接收密钥，避免依赖 src/crypto.js 的 DATA_DIR 单例。
+// 独立的 AES-256-GCM 实现，显式接收密钥，避免依赖 src/infra/crypto.js 的 DATA_DIR 单例。
 // 密文格式必须与生产一致：v1.<iv>.<tag>.<data>（base64url）。
 import crypto from 'node:crypto';
 

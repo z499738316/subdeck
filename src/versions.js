@@ -13,7 +13,7 @@ import {
   findResourceRowById,
   rowToResource,
 } from './db.js';
-import { decryptSecret, encryptSecret } from './crypto.js';
+import { decryptSecret, encryptSecret } from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { createLogger } from './infra/logger.js';
 import { readVersionRetention } from './settings.js';

@@ -1,4 +1,4 @@
-import { decryptSecret, encryptSecret, maskSecret } from '../../crypto.js';
+import { decryptSecret, encryptSecret, maskSecret } from '../../infra/crypto.js';
 import { db, findResourceById, findResourceRowById } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import {

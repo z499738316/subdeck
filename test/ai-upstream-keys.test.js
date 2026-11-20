@@ -12,7 +12,7 @@ const {
   findResourceById,
   insertResource,
 } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const {
   AI_UPSTREAM_KEY_MAX,
   AI_UPSTREAM_KEY_MAX_ATTEMPTS,

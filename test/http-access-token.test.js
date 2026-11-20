@@ -5,13 +5,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 /*
- * 隔离：src/crypto.js → src/infra/paths.js 会在 DATA_DIR 下 mkdir；先设置临时目录
+ * 隔离：src/infra/crypto.js → src/infra/paths.js 会在 DATA_DIR 下 mkdir；先设置临时目录
  * 再动态 import，避免触碰仓库 data/。
  */
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-http-access-token-'));
 process.env.DATA_DIR = dataDir;
 
-const { safeEqual } = await import('../src/crypto.js');
+const { safeEqual } = await import('../src/infra/crypto.js');
 const { collectAccessTokens, requireAccessToken } =
   await import('../src/http/middleware/access-token.js');
 

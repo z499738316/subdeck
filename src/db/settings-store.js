@@ -1,5 +1,5 @@
 import { db } from './connection.js';
-import { encryptSecret, decryptSecret } from '../crypto.js';
+import { encryptSecret, decryptSecret } from '../infra/crypto.js';
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

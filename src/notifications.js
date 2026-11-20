@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { db } from './db.js';
 import { HttpError } from './errors.js';
-import { encryptSecret, decryptSecret } from './crypto.js';
+import { encryptSecret, decryptSecret } from './infra/crypto.js';
 import { readNotificationDedupeMinutes } from './settings.js';
 import { assertSafeUrl } from './tvbox.js';
 import { clearNotificationEventState } from './modules/notifications/event-state.js';

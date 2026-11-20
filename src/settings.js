@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from './db.js';
-import { encryptSecret, decryptSecret, maskSecret } from './crypto.js';
+import { encryptSecret, decryptSecret, maskSecret } from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { normalizePublicBaseUrl } from './public-url.js';
 

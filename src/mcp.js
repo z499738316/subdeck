@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import { db } from './db.js';
 import { HttpError } from './errors.js';
-import { decryptSecret, encryptSecret } from './crypto.js';
+import { decryptSecret, encryptSecret } from './infra/crypto.js';
 import { DATA_DIR } from './infra/paths.js';
 import {
   assertMcpSlug,

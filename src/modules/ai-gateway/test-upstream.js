@@ -13,7 +13,7 @@ import {
   resolveTtsProvider,
   resolveTtsRequest,
 } from './providers/tts/index.js';
-import { decryptSecret } from '../../crypto.js';
+import { decryptSecret } from '../../infra/crypto.js';
 import { findResourceRowById } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import {

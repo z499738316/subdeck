@@ -165,7 +165,7 @@ async function withRealCrypto(fn) {
   const previous = process.env.DATA_DIR;
   process.env.DATA_DIR = tempDataDir;
   try {
-    const { decryptSecret } = await import('../src/crypto.js');
+    const { decryptSecret } = await import('../src/infra/crypto.js');
     return fn(decryptSecret);
   } finally {
     if (previous === undefined) delete process.env.DATA_DIR;

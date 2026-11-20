@@ -4,7 +4,7 @@ import {
   isSubscriptionEnabled,
   listResourcesByKind,
 } from './db.js';
-import { sha1 } from './crypto.js';
+import { sha1 } from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { budgetHasConfig, normalizeAiBudget } from './shared/ai/budget-config.js';
 import { normalizeAiScene } from './shared/ai/protocol/index.js';

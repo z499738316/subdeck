@@ -1,5 +1,5 @@
 import { db, findResourceById } from './db.js';
-import { sha1 } from './crypto.js';
+import { sha1 } from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { buildTvboxConfig, normalizeTvboxSpec, parseTvboxSpecContent } from './tvbox.js';
 import { buildTvboxIndex } from './modules/tvbox/index/build.js';

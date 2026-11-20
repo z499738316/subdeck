@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './infra/paths.js';
 import { getSetting, setSetting } from './db.js';
-import { hashPassword, verifyPassword, randomToken } from './crypto.js';
+import { hashPassword, verifyPassword, randomToken } from './infra/crypto.js';
 
 const SESSION_TTL = 7 * 24 * 3600 * 1000;
 const sessions = new Map();

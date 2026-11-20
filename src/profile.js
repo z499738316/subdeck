@@ -1,4 +1,4 @@
-import { sha1 } from './crypto.js';
+import { sha1 } from './infra/crypto.js';
 import {
   defaultProfileGroups,
   defaultProfileSettings,

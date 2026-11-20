@@ -4,7 +4,7 @@ import {
   updateResourceAiBudget,
   updateResourceAiKeyStrategy,
 } from '../../db.js';
-import { decryptSecret } from '../../crypto.js';
+import { decryptSecret } from '../../infra/crypto.js';
 import { budgetHasConfig, normalizeAiBudget } from '../../shared/ai/budget-config.js';
 import {
   AI_UPSTREAM_KEY_MAX,

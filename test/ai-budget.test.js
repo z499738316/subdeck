@@ -13,7 +13,7 @@ const {
   setSetting,
 } = await import('../src/db.js');
 const { insertAggregate } = await import('../src/aggregates.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const {
   budgetBlockMessage,
   budgetHttpError,

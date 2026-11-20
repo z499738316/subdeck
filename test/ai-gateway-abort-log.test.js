@@ -24,7 +24,7 @@ const {
   trackAccess,
 } = await import('../src/logs.js');
 const { db, insertResource } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const { ABORT_STAGES, createAbortTracker, markCandidateSelected, runWithAbortTracker } =
   await import('../src/modules/ai-gateway/abort-tracker.js');
 const { finalizeLogContext } = await import('../src/infra/access-log-detail.js');

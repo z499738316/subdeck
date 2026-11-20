@@ -4,7 +4,7 @@ import {
   defaultAnthropicVersion,
   normalizeAiAuthMode,
 } from '../../../shared/ai/protocol/index.js';
-import { decryptSecret } from '../../../crypto.js';
+import { decryptSecret } from '../../../infra/crypto.js';
 import { findResourceRowById } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { assertSafeUrl } from '../../../tvbox.js';

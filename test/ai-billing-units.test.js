@@ -33,7 +33,7 @@ const {
   recordResourceVersion,
   restoreResourceVersion,
 } = await import('../src/versions.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 
 const MODEL_KEY = 'sk-billing-units-test-key-0001';
 const NOW = Date.parse('2026-11-05T12:00:00.000Z');

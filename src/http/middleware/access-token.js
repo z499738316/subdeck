@@ -1,4 +1,4 @@
-import { safeEqual } from '../../crypto.js';
+import { safeEqual } from '../../infra/crypto.js';
 import { sendJson, sendText } from '../response.js';
 
 const URL_BASE = 'http://localhost';

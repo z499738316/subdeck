@@ -48,7 +48,7 @@ const {
   selectUpstreamKeys,
 } = await import('../src/modules/ai-gateway/upstream-keys.js');
 const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 const {
   getIcpNumber,

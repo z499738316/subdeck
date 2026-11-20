@@ -4,7 +4,7 @@ import {
   findAggregateBySlugAndKind,
   resolveAggregateFormat,
 } from '../../aggregates.js';
-import { safeEqual } from '../../crypto.js';
+import { safeEqual } from '../../infra/crypto.js';
 import { HttpError } from '../../errors.js';
 import { sendPublicContent } from '../../http/public-content.js';
 import { queryFlag } from '../../shared/query-flag.js';

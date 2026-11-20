@@ -8,7 +8,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tts-migration-'))
 process.env.DATA_DIR = dataDir;
 
 const { db, insertResource, migrateTtsResources, findResourceById } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 
 test.after(() => {
   try {

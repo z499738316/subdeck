@@ -16,7 +16,7 @@ const {
   rowToResource,
   updateResource,
 } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 
 test.after(() => {
   try {

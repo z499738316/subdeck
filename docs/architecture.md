@@ -53,10 +53,10 @@ src/app.js                应用装配、路由挂载
 src/http/                 路由表、handler、中间件、静态文件、公开响应
   routes/                 按领域拆分的绝对路由表
   middleware/             访问 token、错误处理
-src/infra/                配置、路径、客户端 IP、生命周期、后台任务、日志、代理 socket、关闭
+src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、生命周期、后台任务、日志、代理 socket、关闭
 src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/...
 src/shared/               跨模块共享的纯函数/类型
-src/*.js                  44 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
+src/*.js                  43 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
   app/ pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）

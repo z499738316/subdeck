@@ -1,5 +1,5 @@
 import { findAggregateBySlug, findAggregateBySlugAndKind } from '../../aggregates.js';
-import { safeEqual } from '../../crypto.js';
+import { safeEqual } from '../../infra/crypto.js';
 
 /*
  * 公开内容鉴权（订阅/规则/TVBox/书源/profile/status/资源共用）。

@@ -1,7 +1,7 @@
 import { refreshTrustProxyHosts, TRUST_PROXY_HOST_REFRESH_MS } from './client-ip.js';
 import { ensureAdminPassword } from '../auth.js';
 import { ensureMcpProfiles } from '../mcp-server.js';
-import { getSecretKey } from '../crypto.js';
+import { getSecretKey } from './crypto.js';
 import { getEmbeddedSubStoreStatus, startEmbeddedSubStore } from '../substore-embedded.js';
 import { isSubStoreConfigured, setSubStoreApiUrl } from '../substore.js';
 import { readAiConfig } from '../settings.js';

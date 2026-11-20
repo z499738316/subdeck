@@ -10,7 +10,7 @@ import {
   setSubscriptionAccessToken,
   setSubscriptionEnabled as persistSubscriptionEnabled,
 } from './db.js';
-import { maskSecret } from './crypto.js';
+import { maskSecret } from './infra/crypto.js';
 import { errText, moduleLogger } from './infra/logger.js';
 // 只记聚合 id 与去 URL 的错误摘要；可注入 logger，默认 module=substore。
 const LOG_MODULE = 'substore';

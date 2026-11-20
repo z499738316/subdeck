@@ -9,7 +9,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-notify-test-'));
 process.env.DATA_DIR = dataDir;
 
 const { db, setSetting } = await import('../src/db.js');
-const { encryptSecret } = await import('../src/crypto.js');
+const { encryptSecret } = await import('../src/infra/crypto.js');
 const {
   buildChannelRequest,
   clearNotificationEventState,

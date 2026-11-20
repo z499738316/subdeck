@@ -13,7 +13,7 @@ import {
   maskSecret,
   randomToken,
   safeEqual,
-} from './crypto.js';
+} from './infra/crypto.js';
 import { HttpError } from './errors.js';
 import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
 export { STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
