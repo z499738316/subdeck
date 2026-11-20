@@ -1,0 +1,824 @@
+{
+  "S1a-null-row": null,
+  "S1b-unknown-kind": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "substore",
+    "collection": "s410c-col",
+    "config": {},
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1c-profile-loose": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "profile",
+    "collection": "s410c-col",
+    "config": {
+      "subscriptions": [],
+      "rules": [
+        {
+          "type": "aggregate",
+          "id": 1,
+          "name": "s410c 代理规则统计",
+          "interval": 86400
+        }
+      ],
+      "groups": [],
+      "settings": {
+        "mixed-port": 7890,
+        "allow-lan": false,
+        "mode": "rule",
+        "log-level": "info",
+        "ipv6": false,
+        "unified-delay": true,
+        "tcp-concurrent": true
+      },
+      "final": "REJECT"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1d-rules-legado": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "rules",
+    "collection": "s410c-col",
+    "config": {
+      "ruleType": "toc"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1d2-rules-proxy-defaults": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "rules",
+    "collection": "s410c-col",
+    "config": {
+      "ruleType": "proxy",
+      "behavior": "classical",
+      "format": "text"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1e-ai-legacy": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "ai",
+    "collection": "s410c-col",
+    "config": {
+      "scene": "chat",
+      "modelIds": [
+        5,
+        6
+      ],
+      "strategy": "weighted",
+      "failover": false,
+      "modelWeights": {
+        "5": 10,
+        "6": 10
+      }
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1e2-ai-budget": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "ai",
+    "collection": "s410c-col",
+    "config": {
+      "scene": "chat",
+      "modelIds": [
+        5
+      ],
+      "strategy": "first",
+      "failover": true,
+      "modelWeights": {
+        "5": 10
+      },
+      "budget": {
+        "enabled": true,
+        "dailyTokens": 1000,
+        "monthlyTokens": null,
+        "dailyCost": null,
+        "monthlyCost": null,
+        "softPercent": 80,
+        "hardAction": "reject"
+      }
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1f-book-source": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "book_source",
+    "collection": "s410c-col",
+    "config": {
+      "mode": "all",
+      "resourceIds": [
+        2,
+        7
+      ],
+      "healthFilter": "reachable"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1g-bad-json-columns": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "substore",
+    "collection": "s410c-col",
+    "config": {},
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1h-options-merge": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "substore",
+    "collection": "s410c-col",
+    "config": {},
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": true,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S1i-rule-ids-non-array": {
+    "id": 901,
+    "slug": "s410c-row",
+    "name": "s410c 合成行",
+    "kind": "substore",
+    "collection": "s410c-col",
+    "config": {},
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 7,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-02T00:00:01.000Z",
+    "updatedAt": "2026-11-02T00:00:02.000Z"
+  },
+  "S3-stats-rules-proxy": {
+    "id": 1,
+    "slug": "s410c-stat-rules-ok",
+    "name": "s410c 代理规则统计",
+    "kind": "rules",
+    "collection": "",
+    "config": {
+      "ruleType": "proxy",
+      "behavior": "classical",
+      "format": "text"
+    },
+    "ruleIds": [
+      1,
+      2
+    ],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:21.000Z",
+    "updatedAt": "2026-11-01T00:00:21.000Z",
+    "subscriptions": [],
+    "publicPath": "/rules/proxy/s410c-stat-rules-ok.list",
+    "stats": {
+      "ruleType": "proxy",
+      "ruleTypeLabel": "代理规则",
+      "rules": 2,
+      "enabledRules": 1,
+      "behavior": "classical",
+      "format": "text"
+    },
+    "ruleCount": 2,
+    "cachedBytes": 0
+  },
+  "S3-stats-rules-legado": {
+    "id": 2,
+    "slug": "s410c-stat-rules-toc",
+    "name": "s410c 目录规则统计",
+    "kind": "rules",
+    "collection": "",
+    "config": {
+      "ruleType": "toc"
+    },
+    "ruleIds": [
+      3
+    ],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:22.000Z",
+    "updatedAt": "2026-11-01T00:00:22.000Z",
+    "subscriptions": [],
+    "publicPath": "/rules/tocrule/s410c-stat-rules-toc.json",
+    "stats": {
+      "ruleType": "toc",
+      "ruleTypeLabel": "书源目录规则",
+      "rules": 1,
+      "enabledRules": 1
+    },
+    "ruleCount": 1,
+    "cachedBytes": 0
+  },
+  "S3-stats-profile": {
+    "id": 4,
+    "slug": "s410c-stat-profile",
+    "name": "s410c 整包统计",
+    "kind": "profile",
+    "collection": "",
+    "config": {
+      "subscriptions": [
+        {
+          "name": "s410c-stat-sub-a",
+          "interval": 3600
+        },
+        {
+          "name": "s410c-stat-sub-b",
+          "interval": 3600
+        }
+      ],
+      "rules": [
+        {
+          "type": "aggregate",
+          "id": 1,
+          "name": "s410c 代理规则统计",
+          "interval": 86400
+        },
+        {
+          "type": "aggregate",
+          "id": 3,
+          "name": "s410c 停用规则统计",
+          "interval": 86400
+        },
+        {
+          "type": "resource",
+          "id": 1,
+          "name": "s410c 规则",
+          "interval": 86400
+        }
+      ],
+      "groups": [
+        {
+          "name": "s410c 策略组",
+          "type": "select",
+          "builtin": false,
+          "members": [
+            {
+              "type": "builtin",
+              "name": "DIRECT"
+            }
+          ],
+          "testUrl": "https://www.gstatic.com/generate_204",
+          "interval": 300
+        }
+      ],
+      "settings": {
+        "mixed-port": 7890,
+        "allow-lan": false,
+        "mode": "rule",
+        "log-level": "info",
+        "ipv6": false,
+        "unified-delay": true,
+        "tcp-concurrent": true
+      },
+      "final": "REJECT"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "s410c-stat-tok",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:24.000Z",
+    "updatedAt": "2026-11-01T00:00:24.000Z",
+    "subscriptions": [
+      "s410c-stat-sub-a",
+      "s410c-stat-sub-b"
+    ],
+    "publicPath": "/profile/s410c-stat-profile.yaml",
+    "stats": {
+      "subscriptions": 2,
+      "enabledSubscriptions": 1,
+      "rules": 3,
+      "enabledRules": 2,
+      "groups": 1,
+      "final": "REJECT",
+      "hasAccessToken": true
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0
+  },
+  "S3-stats-profile-plain": {
+    "id": 5,
+    "slug": "s410c-stat-profile-plain",
+    "name": "s410c 空整包统计",
+    "kind": "profile",
+    "collection": "",
+    "config": {
+      "subscriptions": [],
+      "rules": [],
+      "groups": [],
+      "settings": {
+        "mixed-port": 7890,
+        "allow-lan": false,
+        "mode": "rule",
+        "log-level": "info",
+        "ipv6": false,
+        "unified-delay": true,
+        "tcp-concurrent": true
+      },
+      "final": "DIRECT"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:25.000Z",
+    "updatedAt": "2026-11-01T00:00:25.000Z",
+    "subscriptions": [],
+    "publicPath": "/profile/s410c-stat-profile-plain.yaml",
+    "stats": {
+      "subscriptions": 0,
+      "enabledSubscriptions": 0,
+      "rules": 0,
+      "enabledRules": 0,
+      "groups": 0,
+      "final": "DIRECT",
+      "hasAccessToken": false
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0
+  },
+  "S3-stats-tvbox": {
+    "id": 6,
+    "slug": "s410c-stat-tvbox",
+    "name": "s410c TVBox统计",
+    "kind": "tvbox",
+    "collection": "",
+    "config": {
+      "sources": [
+        {
+          "name": "s410c 源一",
+          "url": "https://s410.example.test/a.json"
+        },
+        {
+          "name": "s410c 停用源",
+          "url": "https://s410.example.test/b.json",
+          "enabled": false
+        },
+        "not-an-object"
+      ],
+      "customResourceIds": [
+        4,
+        1,
+        999999
+      ]
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:26.000Z",
+    "updatedAt": "2026-11-01T00:00:26.000Z",
+    "subscriptions": [],
+    "publicPath": "/tvbox/s410c-stat-tvbox.json",
+    "stats": {
+      "sources": 3,
+      "enabledSources": 2,
+      "customResources": 3,
+      "enabledCustomResources": 1
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0,
+    "cache": null
+  },
+  "S3-stats-book-source": {
+    "id": 7,
+    "slug": "s410c-stat-book",
+    "name": "s410c 书源统计",
+    "kind": "book_source",
+    "collection": "",
+    "config": {
+      "mode": "selected",
+      "resourceIds": [
+        5,
+        6
+      ],
+      "healthFilter": "all"
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:27.000Z",
+    "updatedAt": "2026-11-01T00:00:27.000Z",
+    "subscriptions": [],
+    "publicPath": "/booksource/s410c-stat-book.json",
+    "stats": {
+      "mode": "selected",
+      "healthFilter": "all",
+      "resources": 2,
+      "enabledResources": 1
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0
+  },
+  "S3-stats-ai": {
+    "id": 8,
+    "slug": "s410c-stat-ai",
+    "name": "s410c AI统计",
+    "kind": "ai",
+    "collection": "",
+    "config": {
+      "scene": "chat",
+      "modelIds": [
+        7,
+        8,
+        9,
+        10,
+        1
+      ],
+      "strategy": "weighted",
+      "failover": true,
+      "modelWeights": {
+        "1": 10,
+        "7": 10,
+        "8": 10,
+        "9": 10,
+        "10": 10
+      }
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "s410c-stat-aitok",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:28.000Z",
+    "updatedAt": "2026-11-01T00:00:28.000Z",
+    "subscriptions": [],
+    "publicPath": "/cc/s410c-stat-ai",
+    "stats": {
+      "models": 5,
+      "enabledModels": 3,
+      "readyModels": 2,
+      "strategy": "weighted",
+      "failover": true
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0
+  },
+  "S3-stats-substore": {
+    "id": 9,
+    "slug": "s410c-stat-substore",
+    "name": "s410c 订阅统计",
+    "kind": "substore",
+    "collection": "",
+    "config": {
+      "subscriptions": [
+        "s410c-stat-sub-x",
+        "s410c-stat-sub-y",
+        "s410c-stat-sub-x"
+      ]
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:29.000Z",
+    "updatedAt": "2026-11-01T00:00:29.000Z",
+    "subscriptions": [
+      "s410c-stat-sub-x",
+      "s410c-stat-sub-y"
+    ],
+    "publicPath": "/sub/s410c-stat-substore.yaml",
+    "stats": {
+      "formats": 14,
+      "subscriptions": 2
+    },
+    "ruleCount": 0,
+    "cachedBytes": 0
+  },
+  "S2-roundtrip": {
+    "id": 10,
+    "slug": "s410c-s2-round",
+    "name": "s410c 往返聚合",
+    "kind": "substore",
+    "collection": "",
+    "config": {
+      "subscriptions": [
+        "s410c-s2-sub"
+      ]
+    },
+    "ruleIds": [
+      11,
+      12
+    ],
+    "rulePolicies": {
+      "11": "DIRECT"
+    },
+    "options": {
+      "mixedPort": 7891,
+      "allowLan": true,
+      "ipv6": false,
+      "dns": "system"
+    },
+    "accessToken": "s410c-s2-tok",
+    "enabled": true,
+    "hidden": false,
+    "revision": 1,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:31.000Z",
+    "updatedAt": "2026-11-01T00:00:31.000Z"
+  },
+  "S4-insert-raw-row": {
+    "id": 11,
+    "slug": "s410c-s4-insert",
+    "name": "s410c 写入效果聚合",
+    "collection": "s410c-s4-col",
+    "rule_ids": "[21]",
+    "rule_policies": "{\"21\":\"REJECT\"}",
+    "options": "{}",
+    "access_token": "s410c-s4-tok",
+    "enabled": 0,
+    "revision": 1,
+    "cached_content": null,
+    "cached_at": null,
+    "created_at": "<now>",
+    "updated_at": "<now>",
+    "kind": "substore",
+    "config": "{\"subscriptions\":[\"s410c-s4-sub\"]}",
+    "hidden": 1
+  },
+  "S5-update-raw-row": {
+    "id": 12,
+    "slug": "s410c-s5-tvbox",
+    "name": "s410c 更新后TVBox",
+    "collection": "",
+    "rule_ids": "[]",
+    "rule_policies": "{}",
+    "options": "{}",
+    "access_token": "s410c-s5-tok",
+    "enabled": 0,
+    "revision": 2,
+    "cached_content": null,
+    "cached_at": null,
+    "created_at": "2026-11-01T00:00:33.000Z",
+    "updated_at": "<now>",
+    "kind": "tvbox",
+    "config": "{\"sources\":[{\"name\":\"s410c 源一\",\"url\":\"https://s410.example.test/a.json\"}]}",
+    "hidden": 0
+  },
+  "S5-update-returned": {
+    "id": 12,
+    "slug": "s410c-s5-tvbox",
+    "name": "s410c 更新后TVBox",
+    "kind": "tvbox",
+    "collection": "",
+    "config": {
+      "sources": [
+        {
+          "name": "s410c 源一",
+          "url": "https://s410.example.test/a.json"
+        }
+      ]
+    },
+    "ruleIds": [],
+    "rulePolicies": {},
+    "options": {
+      "mixedPort": 7890,
+      "allowLan": false,
+      "ipv6": true,
+      "dns": "fake-ip"
+    },
+    "accessToken": "s410c-s5-tok",
+    "enabled": false,
+    "hidden": false,
+    "revision": 2,
+    "cachedContent": "",
+    "cachedAt": "",
+    "createdAt": "2026-11-01T00:00:33.000Z",
+    "updatedAt": "<now>"
+  },
+  "S5-tvbox-cache-row": null,
+  "S5-serialize-cache": null,
+  "S6-delete-existing": true,
+  "S6-delete-missing": false,
+  "S6-rows-left": 0,
+  "S6-cache-left": 0
+}

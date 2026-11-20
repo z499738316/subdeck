@@ -1,0 +1,543 @@
+{
+  "G1-generate-default": {
+    "content": "# Sub-Deck 聚合配置\n# 节点来源：代理订阅 「s410c-sub-a」、「s410c-sub-b」\n# 节点数量：5\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: true\n\nproxies:\n  - {\"name\":\"s410c-node-a\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18100,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"s410c-node-a 2\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18101,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"🚀 节点选择 (节点)\",\"type\":\"trojan\",\"server\":\"127.0.0.1\",\"port\":18102}\n  - {\"name\":\"s410c-node-b\",\"type\":\"vmess\",\"server\":\"127.0.0.1\",\"port\":18104}\n  - {\"name\":\"s410c-node-base\",\"type\":\"ss\",\"server\":\"{{BASE}}\",\"port\":18105}\n\nproxy-groups:\n  - name: \"🚀 节点选择\"\n    type: select\n    proxies:\n      - \"♻️ 自动选择\"\n      - \"DIRECT\"\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"♻️ 自动选择\"\n    type: url-test\n    url: \"http://www.gstatic.com/generate_204\"\n    interval: 300\n    tolerance: 50\n    lazy: true\n    proxies:\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"🎯 全球直连\"\n    type: select\n    proxies:\n      - \"DIRECT\"\n      - \"🚀 节点选择\"\n  - name: \"🐟 漏网之鱼\"\n    type: select\n    proxies:\n      - \"🚀 节点选择\"\n      - \"DIRECT\"\n\n# 规则集「s410c 停用规则」未发布，已跳过\n\nrule-providers:\n  \"rules_s410c-rules_alpha\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"{{BASE}}/rules/proxy/s410c-rules.alpha.list\"\n    interval: 86400\n    path: \"./rules/rules_s410c-rules_alpha.yaml\"\n  \"rules_s410c-rules_alpha_2\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"{{BASE}}/rules/proxy/s410c-rules+alpha.list\"\n    interval: 86400\n    path: \"./rules/rules_s410c-rules_alpha_2.yaml\"\n  \"rules_s410c-rules-token\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"{{BASE}}/rules/proxy/s410c-rules-token.list?token=s410c-restok\"\n    interval: 3600\n    path: \"./rules/rules_s410c-rules-token.yaml\"\n  \"rules_s410c-rules-weird\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"{{BASE}}/rules/proxy/s410c-rules-weird.list\"\n    interval: 7200\n    path: \"./rules/rules_s410c-rules-weird.yaml\"\n  \"rules_s410c-rules-yaml\":\n    type: http\n    behavior: domain\n    format: yaml\n    url: \"{{BASE}}/rules/proxy/s410c-rules-yaml.list\"\n    interval: 86400\n    path: \"./rules/rules_s410c-rules-yaml.yaml\"\n\nrules:\n  - \"RULE-SET,rules_s410c-rules_alpha,DIRECT\"\n  - \"RULE-SET,rules_s410c-rules_alpha_2,🚀 节点选择\"\n  - \"RULE-SET,rules_s410c-rules-token,🚀 节点选择\"\n  - \"RULE-SET,rules_s410c-rules-weird,🚀 节点选择\"\n  - \"RULE-SET,rules_s410c-rules-yaml,🚀 节点选择\"\n  - \"MATCH,🐟 漏网之鱼\"\n",
+    "stats": {
+      "proxies": 5,
+      "providers": 5,
+      "rules": 6,
+      "skipped": 1
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/collections",
+        "query": "",
+        "body": {
+          "name": "__subdeck_agg_1",
+          "displayName": "s410c 订阅聚合一",
+          "remark": "",
+          "subscriptions": [
+            "s410c-sub-a",
+            "s410c-sub-b"
+          ],
+          "process": [],
+          "firstSubFlow": false,
+          "noFlow": false,
+          "tag": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/download/collection/__subdeck_agg_1",
+        "query": "target=ClashMeta",
+        "body": null
+      }
+    ]
+  },
+  "G2-generate-fakeip": {
+    "content": "# Sub-Deck 聚合配置\n# 节点来源：代理订阅 「s410c-sub-c」\n# 节点数量：5\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7891\nallow-lan: true\nmode: rule\nlog-level: info\nipv6: true\n\ndns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  fake-ip-filter:\n    - \"*.lan\"\n    - \"*.local\"\n  nameserver:\n    - \"223.5.5.5\"\n    - \"119.29.29.29\"\n  fallback:\n    - \"https://1.1.1.1/dns-query\"\n    - \"https://8.8.8.8/dns-query\"\n\nproxies:\n  - {\"name\":\"s410c-node-a\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18100,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"s410c-node-a 2\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18101,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"🚀 节点选择 (节点)\",\"type\":\"trojan\",\"server\":\"127.0.0.1\",\"port\":18102}\n  - {\"name\":\"s410c-node-b\",\"type\":\"vmess\",\"server\":\"127.0.0.1\",\"port\":18104}\n  - {\"name\":\"s410c-node-base\",\"type\":\"ss\",\"server\":\"{{BASE}}\",\"port\":18105}\n\nproxy-groups:\n  - name: \"🚀 节点选择\"\n    type: select\n    proxies:\n      - \"♻️ 自动选择\"\n      - \"DIRECT\"\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"♻️ 自动选择\"\n    type: url-test\n    url: \"http://www.gstatic.com/generate_204\"\n    interval: 300\n    tolerance: 50\n    lazy: true\n    proxies:\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"🎯 全球直连\"\n    type: select\n    proxies:\n      - \"DIRECT\"\n      - \"🚀 节点选择\"\n  - name: \"🐟 漏网之鱼\"\n    type: select\n    proxies:\n      - \"🚀 节点选择\"\n      - \"DIRECT\"\n\nrules:\n  - \"MATCH,🐟 漏网之鱼\"\n",
+    "stats": {
+      "proxies": 5,
+      "providers": 0,
+      "rules": 1,
+      "skipped": 0
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/collections",
+        "query": "",
+        "body": {
+          "name": "__subdeck_agg_2",
+          "displayName": "s410c 订阅聚合二",
+          "remark": "",
+          "subscriptions": [
+            "s410c-sub-c"
+          ],
+          "process": [],
+          "firstSubFlow": false,
+          "noFlow": false,
+          "tag": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/download/collection/__subdeck_agg_2",
+        "query": "target=ClashMeta",
+        "body": null
+      }
+    ]
+  },
+  "G3a-generate-empty-nodes": {
+    "thrown": true,
+    "status": 502,
+    "message": "订阅聚合「s410c 空节点聚合」中没有可用节点",
+    "extra": {}
+  },
+  "G3b-generate-all-disabled": {
+    "thrown": true,
+    "status": 503,
+    "message": "订阅聚合「s410c 全停用聚合」中的代理订阅均已停用",
+    "extra": {}
+  },
+  "G3c-generate-no-subscription": {
+    "thrown": true,
+    "status": 400,
+    "message": "请至少选择一个代理订阅",
+    "extra": {}
+  },
+  "G5-rules-text": {
+    "content": "# Sub-Deck 代理规则聚合\n# 规则来源：s410c 规则 alpha、s410c 规则重名、s410c 旧YAML\n# 规则数量：4\n# 已跳过「s410c 停用规则」：已停用\n# 已跳过「s410c 域名规则」：behavior 为 domain\nDOMAIN-SUFFIX,alpha.example,PROXY\nDOMAIN,alpha-direct.example,DIRECT\nDOMAIN-SUFFIX,alpha2.example,PROXY\nDOMAIN-SUFFIX,payload.example,PROXY\n",
+    "contentType": "text/plain; charset=utf-8",
+    "lastModified": "2026-11-01T00:00:30.000Z",
+    "stats": {
+      "resources": 3,
+      "rules": 4,
+      "duplicates": 1,
+      "skipped": 2,
+      "behavior": "classical",
+      "format": "text"
+    },
+    "skipped": [
+      {
+        "name": "s410c 停用规则",
+        "reason": "已停用"
+      },
+      {
+        "name": "s410c 域名规则",
+        "reason": "behavior 为 domain"
+      }
+    ],
+    "warnings": [
+      "「s410c 停用规则」已停用，已跳过",
+      "「s410c 域名规则」behavior 为 domain，已跳过"
+    ]
+  },
+  "G5-rules-yaml": {
+    "content": "# Sub-Deck 代理规则聚合\n# 规则来源：s410c 规则 alpha、s410c 规则重名、s410c 旧YAML\n# 规则数量：4\n# 已跳过「s410c 停用规则」：已停用\n# 已跳过「s410c 域名规则」：behavior 为 domain\npayload:\n  - \"DOMAIN-SUFFIX,alpha.example,PROXY\"\n  - \"DOMAIN,alpha-direct.example,DIRECT\"\n  - \"DOMAIN-SUFFIX,alpha2.example,PROXY\"\n  - \"DOMAIN-SUFFIX,payload.example,PROXY\"\n",
+    "contentType": "text/yaml; charset=utf-8",
+    "lastModified": "2026-11-01T00:00:30.000Z",
+    "stats": {
+      "resources": 3,
+      "rules": 4,
+      "duplicates": 1,
+      "skipped": 2,
+      "behavior": "classical",
+      "format": "yaml"
+    },
+    "skipped": [
+      {
+        "name": "s410c 停用规则",
+        "reason": "已停用"
+      },
+      {
+        "name": "s410c 域名规则",
+        "reason": "behavior 为 domain"
+      }
+    ],
+    "warnings": [
+      "「s410c 停用规则」已停用，已跳过",
+      "「s410c 域名规则」behavior 为 domain，已跳过"
+    ]
+  },
+  "G6a-rules-all-skipped": {
+    "thrown": true,
+    "status": 502,
+    "message": "没有可用的代理规则：s410c 停用规则（已停用）、s410c 域名规则（behavior 为 domain）",
+    "extra": {
+      "skipped": [
+        {
+          "name": "s410c 停用规则",
+          "reason": "已停用"
+        },
+        {
+          "name": "s410c 域名规则",
+          "reason": "behavior 为 domain"
+        }
+      ]
+    }
+  },
+  "G6b-rules-empty": {
+    "thrown": true,
+    "status": 502,
+    "message": "代理规则聚合中没有启用中的规则",
+    "extra": {
+      "skipped": []
+    }
+  },
+  "G7-rules-legado-toc": {
+    "content": "[\n  {\n    \"id\": 2001,\n    \"name\": \"s410c 章节\",\n    \"rule\": \"第\\\\S+章\",\n    \"volumeRule\": \"\",\n    \"example\": \"第一章\",\n    \"serialNumber\": -1,\n    \"enable\": true\n  }\n]\n",
+    "contentType": "application/json; charset=utf-8",
+    "lastModified": "2026-11-01T00:00:31.000Z",
+    "stats": {
+      "resources": 1,
+      "rules": 1,
+      "duplicates": 0,
+      "skipped": 0,
+      "ruleType": "toc"
+    },
+    "skipped": [],
+    "warnings": []
+  },
+  "G8-preview-substore": {
+    "result": {
+      "kind": "substore",
+      "content": "# Sub-Deck 聚合配置\n# 节点来源：代理订阅 「s410c-prev-subname」\n# 节点数量：5\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: true\n\ndns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  fake-ip-filter:\n    - \"*.lan\"\n    - \"*.local\"\n  nameserver:\n    - \"223.5.5.5\"\n    - \"119.29.29.29\"\n  fallback:\n    - \"https://1.1.1.1/dns-query\"\n    - \"https://8.8.8.8/dns-query\"\n\nproxies:\n  - {\"name\":\"s410c-node-a\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18100,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"s410c-node-a 2\",\"type\":\"ss\",\"server\":\"127.0.0.1\",\"port\":18101,\"cipher\":\"aes-128-gcm\"}\n  - {\"name\":\"🚀 节点选择 (节点)\",\"type\":\"trojan\",\"server\":\"127.0.0.1\",\"port\":18102}\n  - {\"name\":\"s410c-node-b\",\"type\":\"vmess\",\"server\":\"127.0.0.1\",\"port\":18104}\n  - {\"name\":\"s410c-node-base\",\"type\":\"ss\",\"server\":\"https://s410.example.test\",\"port\":18105}\n\nproxy-groups:\n  - name: \"🚀 节点选择\"\n    type: select\n    proxies:\n      - \"♻️ 自动选择\"\n      - \"DIRECT\"\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"♻️ 自动选择\"\n    type: url-test\n    url: \"http://www.gstatic.com/generate_204\"\n    interval: 300\n    tolerance: 50\n    lazy: true\n    proxies:\n      - \"s410c-node-a\"\n      - \"s410c-node-a 2\"\n      - \"🚀 节点选择 (节点)\"\n      - \"s410c-node-b\"\n      - \"s410c-node-base\"\n  - name: \"🎯 全球直连\"\n    type: select\n    proxies:\n      - \"DIRECT\"\n      - \"🚀 节点选择\"\n  - name: \"🐟 漏网之鱼\"\n    type: select\n    proxies:\n      - \"🚀 节点选择\"\n      - \"DIRECT\"\n\nrules:\n  - \"MATCH,🐟 漏网之鱼\"\n",
+      "stats": {
+        "proxies": 5,
+        "providers": 0,
+        "rules": 1,
+        "skipped": 0
+      },
+      "warnings": []
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/collections",
+        "query": "",
+        "body": {
+          "name": "__subdeck_preview",
+          "displayName": "s410c 预览订阅",
+          "remark": "",
+          "subscriptions": [
+            "s410c-prev-subname"
+          ],
+          "process": [],
+          "firstSubFlow": false,
+          "noFlow": false,
+          "tag": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/download/collection/__subdeck_preview",
+        "query": "target=ClashMeta",
+        "body": null
+      }
+    ]
+  },
+  "G8-preview-rules": {
+    "kind": "rules",
+    "ruleType": "proxy",
+    "content": "# Sub-Deck 代理规则聚合\n# 规则来源：s410c 规则 alpha\n# 规则数量：2\n# 已跳过「s410c 停用规则」：已停用\nDOMAIN-SUFFIX,alpha.example,PROXY\nDOMAIN,alpha-direct.example,DIRECT\n",
+    "contentType": "text/plain; charset=utf-8",
+    "stats": {
+      "resources": 1,
+      "rules": 2,
+      "duplicates": 0,
+      "skipped": 1,
+      "behavior": "classical",
+      "format": "text"
+    },
+    "skipped": [
+      {
+        "name": "s410c 停用规则",
+        "reason": "已停用"
+      }
+    ],
+    "warnings": [
+      "「s410c 停用规则」已停用，暂不参与聚合",
+      "「s410c 停用规则」已停用，已跳过"
+    ]
+  },
+  "G8-preview-book-source": {
+    "kind": "book_source",
+    "content": "[\n  {\n    \"bookSourceUrl\": \"https://s410.example.test\",\n    \"bookSourceName\": \"s410c 书源\",\n    \"bookSourceType\": 0,\n    \"enabled\": true\n  }\n]\n",
+    "contentType": "application/json; charset=utf-8",
+    "stats": {
+      "resources": 1,
+      "bookSources": 1,
+      "duplicates": 0,
+      "skipped": 0,
+      "health": {
+        "healthFilter": "all",
+        "stats": {
+          "merged": 1,
+          "excluded": 0,
+          "retained": 1,
+          "unknown": 0,
+          "unchecked": 1,
+          "expired": 0,
+          "resources": 1
+        },
+        "warnings": [
+          "尚无体检结果，链接会包含全部书源；建议先体检。"
+        ]
+      }
+    },
+    "skipped": [],
+    "warnings": [
+      "尚无体检结果，链接会包含全部书源；建议先体检。"
+    ]
+  },
+  "G8-preview-book-source-degraded": {
+    "kind": "book_source",
+    "content": "[]\n",
+    "contentType": "application/json; charset=utf-8",
+    "stats": {
+      "resources": 0,
+      "bookSources": 0,
+      "duplicates": 0,
+      "skipped": 0,
+      "health": {
+        "healthFilter": "reachable",
+        "stats": {
+          "merged": 0,
+          "excluded": 0,
+          "retained": 0,
+          "unknown": 0,
+          "unchecked": 0,
+          "expired": 0,
+          "resources": 1
+        },
+        "warnings": [
+          "尚无体检结果，链接会包含全部书源；建议先体检。"
+        ]
+      }
+    },
+    "skipped": [],
+    "warnings": [
+      "书源订阅「s410c 预览空书源」中没有启用中的书源",
+      "尚无体检结果，链接会包含全部书源；建议先体检。"
+    ]
+  },
+  "G8-preview-tvbox": {
+    "kind": "tvbox",
+    "config": {
+      "urls": [
+        {
+          "name": "s410c TVBox 源",
+          "url": "https://s410.example.test/tvbox/s410c-tv.json"
+        }
+      ]
+    },
+    "urls": [
+      {
+        "name": "s410c TVBox 源",
+        "url": "https://s410.example.test/tvbox/s410c-tv.json",
+        "resourceName": "s410c TVBox 源",
+        "multiRepo": false
+      }
+    ],
+    "stats": {
+      "sources": 1,
+      "resources": 1,
+      "enabledResources": 1,
+      "singleResources": 1,
+      "multiRepoResources": 0,
+      "multiRepoChildren": 0,
+      "urls": 1,
+      "bytes": 91,
+      "sourceErrors": 0
+    },
+    "warnings": [],
+    "sourceErrors": [],
+    "sources": [
+      {
+        "name": "s410c TVBox 源",
+        "kind": "resource",
+        "enabled": true,
+        "multiRepo": false,
+        "urls": 1,
+        "bytes": 96
+      }
+    ],
+    "bytes": 91
+  },
+  "G8-preview-ai": {
+    "kind": "ai",
+    "content": "{\n  \"gateway\": \"https://s410.example.test/cc/s410c-prev-ai\",\n  \"strategy\": \"weighted\",\n  \"failover\": true,\n  \"models\": [\n    {\n      \"id\": 14,\n      \"name\": \"s410c 有密钥\",\n      \"model\": \"s410c-upstream-model\",\n      \"protocol\": \"anthropic\",\n      \"endpointTypes\": [\n        \"anthropic\"\n      ],\n      \"enabled\": true,\n      \"hasKey\": true,\n      \"auth\": \"auto\",\n      \"weight\": 25\n    },\n    {\n      \"id\": 15,\n      \"name\": \"s410c 无密钥\",\n      \"model\": \"s410c-upstream-model\",\n      \"protocol\": \"anthropic\",\n      \"endpointTypes\": [\n        \"anthropic\"\n      ],\n      \"enabled\": true,\n      \"hasKey\": false,\n      \"auth\": \"auto\",\n      \"weight\": 10\n    },\n    {\n      \"id\": 16,\n      \"name\": \"s410c 免鉴权\",\n      \"model\": \"s410c-upstream-model\",\n      \"protocol\": \"anthropic\",\n      \"endpointTypes\": [\n        \"anthropic\"\n      ],\n      \"enabled\": true,\n      \"hasKey\": false,\n      \"auth\": \"none\",\n      \"weight\": 10\n    },\n    {\n      \"id\": 17,\n      \"name\": \"s410c 停用模型\",\n      \"model\": \"s410c-upstream-model\",\n      \"protocol\": \"anthropic\",\n      \"endpointTypes\": [\n        \"anthropic\"\n      ],\n      \"enabled\": false,\n      \"hasKey\": true,\n      \"auth\": \"auto\",\n      \"weight\": 10\n    }\n  ]\n}",
+    "contentType": "application/json; charset=utf-8",
+    "stats": {
+      "models": 4,
+      "enabledModels": 3,
+      "readyModels": 2,
+      "strategy": "weighted",
+      "failover": true
+    },
+    "warnings": [
+      "「s410c 无密钥」还没有配置 API Key，请求时会跳过",
+      "「s410c 停用模型」已停用，暂不参与网关",
+      "「s410c 规则 alpha」不是 AI 模型资源，已忽略"
+    ]
+  },
+  "G8-preview-profile": {
+    "kind": "profile",
+    "content": "# Sub-Deck 整包配置\n# 名称：s410c 预览整包\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\nunified-delay: true\ntcp-concurrent: true\n\nproxy-providers:\n  \"s410c-prof-sub\":\n    type: http\n    url: \"https://s410.example.test/sub/<sub-link>.yaml\"\n    interval: 3600\n    path: \"./proxy-providers/s410c-prof-sub.yaml\"\n    health-check:\n      enable: true\n      url: \"https://www.gstatic.com/generate_204\"\n      interval: 300\n\nrule-providers:\n  \"rules_s410c-rules_alpha\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"https://s410.example.test/rules/proxy/s410c-rules.alpha.list\"\n    interval: 86400\n    path: \"./rules/rules_s410c-rules_alpha.yaml\"\n\nrules:\n  - \"RULE-SET,rules_s410c-rules_alpha,DIRECT\"\n  - \"MATCH,REJECT\"\n",
+    "contentType": "text/yaml; charset=utf-8",
+    "stats": {
+      "subscriptions": 1,
+      "enabledSubscriptions": 1,
+      "rules": 1,
+      "enabledRules": 1,
+      "groups": 0,
+      "emittedGroups": 0,
+      "providers": 1,
+      "ruleProviders": 1,
+      "skipped": 0,
+      "bytes": 822
+    },
+    "skipped": [],
+    "warnings": [],
+    "tokensMasked": true
+  },
+  "G9-preview-error": {
+    "thrown": true,
+    "status": 400,
+    "message": "名称不能为空",
+    "extra": {
+      "errors": [
+        "名称不能为空"
+      ]
+    }
+  },
+  "G10a-fetch-with-options": {
+    "result": {
+      "content": "s410c surge body",
+      "contentType": "text/plain; charset=utf-8",
+      "passthrough": true
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/collections",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/collections",
+        "query": "",
+        "body": {
+          "name": "__subdeck_agg_9",
+          "displayName": "s410c 格式转换聚合",
+          "remark": "",
+          "subscriptions": [
+            "s410c-fmt-sub"
+          ],
+          "process": [],
+          "firstSubFlow": false,
+          "noFlow": false,
+          "tag": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/download/collection/__subdeck_agg_9",
+        "query": "target=Surge&includeUnsupportedProxy=true&prettyYaml=true&noFlow=true",
+        "body": null
+      }
+    ]
+  },
+  "G10b-fetch-default": {
+    "result": {
+      "content": "s410c stash body",
+      "contentType": "text/yaml; charset=utf-8",
+      "passthrough": true
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/download/collection/__subdeck_agg_9",
+        "query": "target=Stash",
+        "body": null
+      }
+    ]
+  },
+  "G10c-fetch-empty-content": {
+    "thrown": true,
+    "status": 502,
+    "message": "订阅引擎格式「Loon」没有返回内容",
+    "extra": {}
+  },
+  "G10d-fetch-non-substore": {
+    "thrown": true,
+    "status": 400,
+    "message": "只有订阅聚合支持订阅格式转换",
+    "extra": {}
+  },
+  "G10e-fetch-null-format": {
+    "thrown": true,
+    "status": 400,
+    "message": "订阅格式不正确",
+    "extra": {}
+  },
+  "G10f-fetch-string-format": {
+    "thrown": true,
+    "status": 400,
+    "message": "订阅格式不正确",
+    "extra": {}
+  },
+  "G11-export-names": [
+    "AGGREGATE_FORMATS",
+    "AGGREGATE_GROUPS",
+    "AGGREGATE_KINDS",
+    "AGGREGATE_POLICIES",
+    "DEFAULT_AGGREGATE_OPTIONS",
+    "DEFAULT_RULES_AGGREGATE_CONFIG",
+    "aggregatePublicPath",
+    "aggregateSubscriptionNames",
+    "buildBookSourceAggregateContent",
+    "buildRulesAggregateContent",
+    "deleteAggregate",
+    "fetchAggregateFormat",
+    "findAggregateById",
+    "findAggregateBySlug",
+    "findAggregateBySlugAndKind",
+    "generateAggregateConfig",
+    "getAggregateFormats",
+    "insertAggregate",
+    "listAggregates",
+    "normalizeAggregateInput",
+    "normalizeAiStrategy",
+    "previewAggregateConfig",
+    "renderAggregateContent",
+    "resolveAggregateFormat",
+    "rowToAggregate",
+    "serializeAggregate",
+    "updateAggregate"
+  ]
+}
