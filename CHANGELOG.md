@@ -12,6 +12,17 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.10（2026-11-21）
+
+内部重构版本：MCP profile/偏好、Sub-Store 隐藏链接、settings 更新三域实现拆分为独立模块，`src/mcp-server.js`（384 行）、`src/substore.js`（752 行）、`src/settings.js`（325 行）收敛为统一门面，纯搬移、行为不变。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
+
+- **内部：MCP profile/偏好域拆分（S4-12）**：Profile 定义、工具偏好与风险标注归位 `src/modules/mcp-server/profiles/`；工具集合、Profile 默认开关、scope 收窄、鉴权与 list/call 判定链不变。
+- **内部：Sub-Store 隐藏链接域拆分（S4-13）**：隐藏链接查询、token 同步与聚合清理归位 `src/modules/substore/hidden-links/`；token 选择/回退、掩码边界、改名/删除顺序不变。
+- **内部：settings 更新域拆分（S4-13）**：设置字段更新归位 `src/modules/settings/update/`；字段写入顺序、部分写入、AI Key 加密/清除与返回掩码不变。
+- **内部：测试**：三域拆分前均已补特征测试，搬移前后同一份测试都通过；字面量与导出契约双向求差为空。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.10；`/health` 返回 `{"status":"ok","version":"2.5.10"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.9（2026-11-20）
 
 内部重构版本：聚合配置生成与统计、日志查询过滤、TVBox 归一化与多仓合并三域实现拆分为独立模块，`src/aggregates.js`（402 行）、`src/logs.js`（365 行）、`src/tvbox.js`（503 行）收敛为统一门面，行为不变。界面、API 结构、数据库 schema、鉴权、会话、MCP 工具暴露、公开链接、订阅输出、路由、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
