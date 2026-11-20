@@ -131,10 +131,7 @@
     "collection": "s410c-col",
     "config": {
       "scene": "chat",
-      "modelIds": [
-        5,
-        6
-      ],
+      "modelIds": [5, 6],
       "strategy": "weighted",
       "failover": false,
       "modelWeights": {
@@ -167,9 +164,7 @@
     "collection": "s410c-col",
     "config": {
       "scene": "chat",
-      "modelIds": [
-        5
-      ],
+      "modelIds": [5],
       "strategy": "first",
       "failover": true,
       "modelWeights": {
@@ -210,10 +205,7 @@
     "collection": "s410c-col",
     "config": {
       "mode": "all",
-      "resourceIds": [
-        2,
-        7
-      ],
+      "resourceIds": [2, 7],
       "healthFilter": "reachable"
     },
     "ruleIds": [],
@@ -316,10 +308,7 @@
       "behavior": "classical",
       "format": "text"
     },
-    "ruleIds": [
-      1,
-      2
-    ],
+    "ruleIds": [1, 2],
     "rulePolicies": {},
     "options": {
       "mixedPort": 7890,
@@ -356,9 +345,7 @@
     "config": {
       "ruleType": "toc"
     },
-    "ruleIds": [
-      3
-    ],
+    "ruleIds": [3],
     "rulePolicies": {},
     "options": {
       "mixedPort": 7890,
@@ -462,10 +449,7 @@
     "cachedAt": "",
     "createdAt": "2026-11-01T00:00:24.000Z",
     "updatedAt": "2026-11-01T00:00:24.000Z",
-    "subscriptions": [
-      "s410c-stat-sub-a",
-      "s410c-stat-sub-b"
-    ],
+    "subscriptions": ["s410c-stat-sub-a", "s410c-stat-sub-b"],
     "publicPath": "/profile/s410c-stat-profile.yaml",
     "stats": {
       "subscriptions": 2,
@@ -548,11 +532,7 @@
         },
         "not-an-object"
       ],
-      "customResourceIds": [
-        4,
-        1,
-        999999
-      ]
+      "customResourceIds": [4, 1, 999999]
     },
     "ruleIds": [],
     "rulePolicies": {},
@@ -589,10 +569,7 @@
     "collection": "",
     "config": {
       "mode": "selected",
-      "resourceIds": [
-        5,
-        6
-      ],
+      "resourceIds": [5, 6],
       "healthFilter": "all"
     },
     "ruleIds": [],
@@ -629,13 +606,7 @@
     "collection": "",
     "config": {
       "scene": "chat",
-      "modelIds": [
-        7,
-        8,
-        9,
-        10,
-        1
-      ],
+      "modelIds": [7, 8, 9, 10, 1],
       "strategy": "weighted",
       "failover": true,
       "modelWeights": {
@@ -680,11 +651,7 @@
     "kind": "substore",
     "collection": "",
     "config": {
-      "subscriptions": [
-        "s410c-stat-sub-x",
-        "s410c-stat-sub-y",
-        "s410c-stat-sub-x"
-      ]
+      "subscriptions": ["s410c-stat-sub-x", "s410c-stat-sub-y", "s410c-stat-sub-x"]
     },
     "ruleIds": [],
     "rulePolicies": {},
@@ -701,10 +668,7 @@
     "cachedAt": "",
     "createdAt": "2026-11-01T00:00:29.000Z",
     "updatedAt": "2026-11-01T00:00:29.000Z",
-    "subscriptions": [
-      "s410c-stat-sub-x",
-      "s410c-stat-sub-y"
-    ],
+    "subscriptions": ["s410c-stat-sub-x", "s410c-stat-sub-y"],
     "publicPath": "/sub/s410c-stat-substore.yaml",
     "stats": {
       "formats": 14,
@@ -720,14 +684,9 @@
     "kind": "substore",
     "collection": "",
     "config": {
-      "subscriptions": [
-        "s410c-s2-sub"
-      ]
+      "subscriptions": ["s410c-s2-sub"]
     },
-    "ruleIds": [
-      11,
-      12
-    ],
+    "ruleIds": [11, 12],
     "rulePolicies": {
       "11": "DIRECT"
     },

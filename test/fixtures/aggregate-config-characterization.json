@@ -28,10 +28,7 @@
           "name": "__subdeck_agg_1",
           "displayName": "s410c 订阅聚合一",
           "remark": "",
-          "subscriptions": [
-            "s410c-sub-a",
-            "s410c-sub-b"
-          ],
+          "subscriptions": ["s410c-sub-a", "s410c-sub-b"],
           "process": [],
           "firstSubFlow": false,
           "noFlow": false,
@@ -75,9 +72,7 @@
           "name": "__subdeck_agg_2",
           "displayName": "s410c 订阅聚合二",
           "remark": "",
-          "subscriptions": [
-            "s410c-sub-c"
-          ],
+          "subscriptions": ["s410c-sub-c"],
           "process": [],
           "firstSubFlow": false,
           "noFlow": false,
@@ -132,10 +127,7 @@
         "reason": "behavior 为 domain"
       }
     ],
-    "warnings": [
-      "「s410c 停用规则」已停用，已跳过",
-      "「s410c 域名规则」behavior 为 domain，已跳过"
-    ]
+    "warnings": ["「s410c 停用规则」已停用，已跳过", "「s410c 域名规则」behavior 为 domain，已跳过"]
   },
   "G5-rules-yaml": {
     "content": "# Sub-Deck 代理规则聚合\n# 规则来源：s410c 规则 alpha、s410c 规则重名、s410c 旧YAML\n# 规则数量：4\n# 已跳过「s410c 停用规则」：已停用\n# 已跳过「s410c 域名规则」：behavior 为 domain\npayload:\n  - \"DOMAIN-SUFFIX,alpha.example,PROXY\"\n  - \"DOMAIN,alpha-direct.example,DIRECT\"\n  - \"DOMAIN-SUFFIX,alpha2.example,PROXY\"\n  - \"DOMAIN-SUFFIX,payload.example,PROXY\"\n",
@@ -159,10 +151,7 @@
         "reason": "behavior 为 domain"
       }
     ],
-    "warnings": [
-      "「s410c 停用规则」已停用，已跳过",
-      "「s410c 域名规则」behavior 为 domain，已跳过"
-    ]
+    "warnings": ["「s410c 停用规则」已停用，已跳过", "「s410c 域名规则」behavior 为 domain，已跳过"]
   },
   "G6a-rules-all-skipped": {
     "thrown": true,
@@ -236,9 +225,7 @@
           "name": "__subdeck_preview",
           "displayName": "s410c 预览订阅",
           "remark": "",
-          "subscriptions": [
-            "s410c-prev-subname"
-          ],
+          "subscriptions": ["s410c-prev-subname"],
           "process": [],
           "firstSubFlow": false,
           "noFlow": false,
@@ -272,10 +259,7 @@
         "reason": "已停用"
       }
     ],
-    "warnings": [
-      "「s410c 停用规则」已停用，暂不参与聚合",
-      "「s410c 停用规则」已停用，已跳过"
-    ]
+    "warnings": ["「s410c 停用规则」已停用，暂不参与聚合", "「s410c 停用规则」已停用，已跳过"]
   },
   "G8-preview-book-source": {
     "kind": "book_source",
@@ -297,15 +281,11 @@
           "expired": 0,
           "resources": 1
         },
-        "warnings": [
-          "尚无体检结果，链接会包含全部书源；建议先体检。"
-        ]
+        "warnings": ["尚无体检结果，链接会包含全部书源；建议先体检。"]
       }
     },
     "skipped": [],
-    "warnings": [
-      "尚无体检结果，链接会包含全部书源；建议先体检。"
-    ]
+    "warnings": ["尚无体检结果，链接会包含全部书源；建议先体检。"]
   },
   "G8-preview-book-source-degraded": {
     "kind": "book_source",
@@ -327,9 +307,7 @@
           "expired": 0,
           "resources": 1
         },
-        "warnings": [
-          "尚无体检结果，链接会包含全部书源；建议先体检。"
-        ]
+        "warnings": ["尚无体检结果，链接会包含全部书源；建议先体检。"]
       }
     },
     "skipped": [],
@@ -423,9 +401,7 @@
     "status": 400,
     "message": "名称不能为空",
     "extra": {
-      "errors": [
-        "名称不能为空"
-      ]
+      "errors": ["名称不能为空"]
     }
   },
   "G10a-fetch-with-options": {
@@ -455,9 +431,7 @@
           "name": "__subdeck_agg_9",
           "displayName": "s410c 格式转换聚合",
           "remark": "",
-          "subscriptions": [
-            "s410c-fmt-sub"
-          ],
+          "subscriptions": ["s410c-fmt-sub"],
           "process": [],
           "firstSubFlow": false,
           "noFlow": false,
