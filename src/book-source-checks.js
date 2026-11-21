@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto';
 import { db, findResourceById, listResourcesByKind } from './db.js';
 import { HttpError } from './errors.js';
-import { sha1, randomToken } from './infra/crypto.js';
-import { assertSafeUrl } from './tvbox.js';
+import { sha1 } from './infra/crypto.js';
 import {
   LEGADO_BOOK_SOURCE_KIND,
   mergeBookSources,
   parseBookSourceDocument,
 } from './legado.js';
 import { readBookSourceCheckSettings } from './settings.js';
-import { dispatchEvent } from './notifications.js';
 import { errText, moduleLogger } from './infra/logger.js';
+import { sleep } from './modules/book-source-checks/fetch/outcome.js';
+import { createBookSourceFetch } from './modules/book-source-checks/fetch/redirects.js';
+import { createBookSourceRunDomain } from './modules/book-source-checks/run/start.js';
 
 /*
  * D3 书源可达性体检（1.24.0）
@@ -23,6 +24,12 @@ import { errText, moduleLogger } from './infra/logger.js';
  * - 只发送 User-Agent，不发送 Cookie/Authorization/Referer 或其他 header；
  * - 数据库只存 source_hash、host、名称、状态与指标，不存完整 URL/header/正文；
  * - 响应正文最多读取 2 MB 用于字节计数与前 64 KB 特征嗅探，随后丢弃。
+ *
+ * S4-17：单地址重定向探测内核（fetchWithRedirects 及专属 helper）移至
+ * src/modules/book-source-checks/fetch/，探测组合与批次执行/启动/取消/单条复检
+ * （executeRun/startBookSourceCheckRun/probe 组合）移至 run/；两个私有目录只被
+ * 本门面引用。本文件保留常量、timing 单例（set/reset ForTest）、L1/L2 构造、
+ * 全集与 DB、看板/详情/导出、自动体检及 __test 门面；公共导出名/typeof/arity 不变。
  */
 
 export const BOOK_SOURCE_CHECK_STATUSES = ['pass', 'suspect', 'unknown'];
@@ -35,9 +42,6 @@ export const DEFAULT_BOOK_SOURCE_UA = 'Sub-Deck-HealthCheck/1.0';
 export const BOOK_SOURCE_KEY_PLACEHOLDER = '%E6%B5%8B%E8%AF%95';
 const MAX_URL_LENGTH = 2048;
 const MAX_UA_LENGTH = 512;
-const BODY_LIMIT = 2 * 1024 * 1024;
-const SNIFF_LIMIT = 64 * 1024;
-const MAX_REDIRECTS = 5;
 const STATUS_LABELS = {
   pass: '通过',
   suspect: '疑似失效',
@@ -134,65 +138,6 @@ function safeHost(value) {
   } catch {
     return '';
   }
-}
-
-function sleep(ms, signal) {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      cleanup();
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      cleanup();
-      const err = new Error('aborted');
-      err.name = 'AbortError';
-      reject(err);
-    };
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    };
-    if (signal?.aborted) return onAbort();
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function classifySafeUrlError(err) {
-  const message = String(err?.message || '');
-  if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
-  if (message.includes('无法解析')) return 'dns_error';
-  return 'invalid_url';
-}
-
-function classifyFetchError(err) {
-  const cause = err?.cause || err;
-  const code = String(cause?.code || err?.code || '').toUpperCase();
-  if (code.includes('ENOTFOUND') || code.includes('EAI_AGAIN')) return 'dns_error';
-  if (
-    code.includes('CERT') ||
-    code.includes('TLS') ||
-    code.includes('SSL') ||
-    code === 'EPROTO' ||
-    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
-    code === 'DEPTH_ZERO_SELF_SIGNED_CERT'
-  ) {
-    return 'tls_error';
-  }
-  if (code.includes('TIMEOUT') || code === 'ETIMEDOUT') return 'connect_timeout';
-  return 'connect_error';
-}
-
-function httpReason(status) {
-  const code = Number(status) || 0;
-  if (code === 401) return { status: 'unknown', reasonCode: 'http_401' };
-  if (code === 403) return { status: 'unknown', reasonCode: 'http_403' };
-  if (code === 429) return { status: 'unknown', reasonCode: 'rate_limited' };
-  if (code === 404) return { status: 'suspect', reasonCode: 'http_404' };
-  if (code === 410) return { status: 'suspect', reasonCode: 'http_410' };
-  if (code >= 500 && code <= 599) return { status: 'suspect', reasonCode: 'http_5xx' };
-  if (code >= 300 && code <= 399) return { status: 'unknown', reasonCode: 'http_3xx' };
-  return { status: 'unknown', reasonCode: 'http_4xx' };
 }
 
 function isRetryable(result) {
@@ -318,52 +263,8 @@ export function analyzeBookSourceTarget(item) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 响应体读取与挑战特征                                                */
+/* 挑战特征                                                            */
 /* ------------------------------------------------------------------ */
-
-async function readBodyLimited(response, { deadlineAt = 0, signal } = {}) {
-  if (!response.body) {
-    return { bytes: 0, truncated: false, sample: '' };
-  }
-  const reader = response.body.getReader();
-  const sampleParts = [];
-  let sampleBytes = 0;
-  let total = 0;
-  let truncated = false;
-  try {
-    while (true) {
-      if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      if (deadlineAt && Date.now() >= deadlineAt) {
-        throw Object.assign(new Error('deadline'), { name: 'AbortError', deadline: true });
-      }
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = Buffer.from(value);
-      total += chunk.length;
-      if (sampleBytes < SNIFF_LIMIT) {
-        const part = chunk.subarray(0, SNIFF_LIMIT - sampleBytes);
-        sampleParts.push(part);
-        sampleBytes += part.length;
-      }
-      if (total >= BODY_LIMIT) {
-        truncated = true;
-        await reader.cancel().catch(() => {});
-        break;
-      }
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* ignore */
-    }
-  }
-  return {
-    bytes: total,
-    truncated,
-    sample: Buffer.concat(sampleParts).toString('utf8').slice(0, SNIFF_LIMIT),
-  };
-}
 
 export function detectBookSourceChallenge(sample, finalUrl, contentType) {
   if (!isHtmlType(contentType) || !sample) return '';
@@ -405,453 +306,6 @@ export function detectBookSourceChallenge(sample, finalUrl, contentType) {
   const shell = !titleText && visible.length < 50 && /<script/i.test(sample);
   if (jsChallenge.some((item) => lower.includes(item)) || shell) return 'js_challenge';
   return '';
-}
-
-/* ------------------------------------------------------------------ */
-/* 单地址探测                                                          */
-/* ------------------------------------------------------------------ */
-
-function abortOutcome({ cancelled, incomplete, sourceTimedOut, runTimedOut, hopTimedOut }) {
-  if (cancelled) return { kind: 'unknown', reasonCode: 'cancelled', httpStatus: 0 };
-  if (incomplete || sourceTimedOut || runTimedOut) {
-    return { kind: 'unknown', reasonCode: 'incomplete', httpStatus: 0 };
-  }
-  if (hopTimedOut) return { kind: 'suspect', reasonCode: 'connect_timeout', httpStatus: 0 };
-  return { kind: 'suspect', reasonCode: 'connect_error', httpStatus: 0 };
-}
-
-// 单请求定时器可能先于单条/批次预算定时器 1–2ms 触发；由“谁先到期”决定分类会漂移，
-// 因此预算受限的 hop 超时一律按预算中止记录，只有真正的 requestTimeout 才是 connect_timeout。
-function hopAbortOutcome(url, redirects, budgetBound) {
-  const abort = budgetBound ? { incomplete: true } : { hopTimedOut: true };
-  return { ...abortOutcome(abort), redirects, host: safeHost(url), attempts: 1 };
-}
-
-async function fetchWithRedirects(url, options) {
-  const {
-    userAgent,
-    deadlineAt,
-    signal,
-    state,
-    isCancelled,
-    isRunTimedOut,
-    isSourceTimedOut,
-  } = options;
-  let current = url;
-  let redirects = 0;
-  // deadlineAt 可能是单条预算，也可能是批次预算（两者取小）。
-  // 只有命中批次预算时才标记 timedOut，单条超时仍按 incomplete/suspect 记录。
-  const runDeadlineAt = Number(state?.runDeadlineAt) || 0;
-  const deadlineMarksRun = Boolean(runDeadlineAt && deadlineAt && deadlineAt >= runDeadlineAt);
-  const markRunDeadline = () => {
-    if (deadlineMarksRun && state) state.timedOut = true;
-  };
-
-  while (true) {
-    if (isCancelled()) return { ...abortOutcome({ cancelled: true }), redirects };
-    if (isRunTimedOut() || isSourceTimedOut()) {
-      return { ...abortOutcome({ incomplete: true }), redirects };
-    }
-    if (deadlineAt && Date.now() >= deadlineAt) {
-      markRunDeadline();
-      return { ...abortOutcome({ incomplete: true }), redirects };
-    }
-    if (state && state.requestCount >= state.requestLimit) {
-      state.capReached = true;
-      return { ...abortOutcome({ incomplete: true }), redirects };
-    }
-
-    let safe;
-    try {
-      safe = await assertSafeUrl(current, { allowPrivate: false });
-    } catch (err) {
-      const reasonCode = classifySafeUrlError(err);
-      return {
-        kind: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
-        reasonCode,
-        httpStatus: 0,
-        redirects,
-        host: safeHost(current),
-        attempts: 0,
-      };
-    }
-
-    if (state) {
-      state.requestCount += 1;
-      try {
-        await reserveHostSlot(safe.hostname, state, signal);
-      } catch {
-        return { ...abortOutcome({ cancelled: isCancelled(), incomplete: true }), redirects };
-      }
-    } else {
-      try {
-        await reserveHostSlot(safe.hostname, options.pacing || new Map(), signal, options.hostIntervalMs);
-      } catch {
-        return { ...abortOutcome({ cancelled: isCancelled(), incomplete: true }), redirects };
-      }
-    }
-
-    const remaining = deadlineAt ? deadlineAt - Date.now() : timing.requestTimeoutMs;
-    if (remaining <= 0) {
-      markRunDeadline();
-      return { ...abortOutcome({ incomplete: true }), redirects };
-    }
-    const controller = new AbortController();
-    let hopTimedOut = false;
-    const timeoutMs = Math.max(1, Math.min(timing.requestTimeoutMs, remaining));
-    // 定时器被预算截短时，到期原因只能是预算，而不是单请求超时。
-    const budgetBound = remaining <= timing.requestTimeoutMs;
-    const timer = setTimeout(() => {
-      hopTimedOut = true;
-      markRunDeadline();
-      controller.abort();
-    }, timeoutMs);
-    const onAbort = () => controller.abort();
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-
-    let response;
-    try {
-      response = await fetch(current, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { 'user-agent': userAgent },
-        signal: controller.signal,
-      });
-    } catch (err) {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (hopTimedOut) return hopAbortOutcome(current, redirects, budgetBound);
-      const outcome = abortOutcome({
-        cancelled: isCancelled(),
-        incomplete: isRunTimedOut() || isSourceTimedOut(),
-      });
-      if (outcome.reasonCode === 'cancelled' || outcome.reasonCode === 'incomplete') {
-        return { ...outcome, redirects, host: safeHost(current), attempts: 1 };
-      }
-      const reasonCode = classifyFetchError(err);
-      return {
-        kind: ['dns_error', 'tls_error', 'connect_error', 'connect_timeout'].includes(reasonCode)
-          ? 'suspect'
-          : 'suspect',
-        reasonCode,
-        httpStatus: 0,
-        redirects,
-        host: safeHost(current),
-        attempts: 1,
-      };
-    }
-
-    try {
-      const status = Number(response.status) || 0;
-      const contentType = response.headers.get('content-type') || '';
-
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        if (response.body) await response.body.cancel().catch(() => {});
-        if (redirects >= MAX_REDIRECTS) {
-          return {
-            kind: 'suspect',
-            reasonCode: 'redirects',
-            httpStatus: status,
-            redirects,
-            host: safeHost(current),
-            attempts: 1,
-          };
-        }
-        const location = response.headers.get('location');
-        if (!location) {
-          return {
-            kind: 'unknown',
-            reasonCode: 'redirect_error',
-            httpStatus: status,
-            redirects,
-            host: safeHost(current),
-            attempts: 1,
-          };
-        }
-        let nextUrl;
-        try {
-          nextUrl = new URL(location, current).href;
-        } catch {
-          return {
-            kind: 'unknown',
-            reasonCode: 'redirect_error',
-            httpStatus: status,
-            redirects,
-            host: safeHost(current),
-            attempts: 1,
-          };
-        }
-        try {
-          await assertSafeUrl(nextUrl, { allowPrivate: false });
-        } catch (err) {
-          const reasonCode = classifySafeUrlError(err);
-          return {
-            kind: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
-            reasonCode,
-            httpStatus: status,
-            redirects,
-            host: safeHost(current),
-            attempts: 1,
-          };
-        }
-        current = nextUrl;
-        redirects += 1;
-        continue;
-      }
-
-      const body = await readBodyLimited(response, { deadlineAt, signal: controller.signal });
-      const finalHost = safeHost(current);
-      const challenge = detectBookSourceChallenge(body.sample, current, contentType);
-      if (challenge) {
-        return {
-          kind: 'unknown',
-          reasonCode: challenge,
-          httpStatus: status,
-          redirects,
-          host: finalHost,
-          bodyBytes: body.bytes,
-          truncated: body.truncated,
-          attempts: 1,
-        };
-      }
-      if (status >= 200 && status < 300) {
-        if (body.bytes < 1) {
-          return {
-            kind: 'unknown',
-            reasonCode: 'empty_body',
-            httpStatus: status,
-            redirects,
-            host: finalHost,
-            bodyBytes: 0,
-            truncated: false,
-            attempts: 1,
-          };
-        }
-        return {
-          kind: 'pass',
-          reasonCode: '',
-          httpStatus: status,
-          redirects,
-          host: finalHost,
-          bodyBytes: body.bytes,
-          truncated: body.truncated,
-          attempts: 1,
-        };
-      }
-      if (status >= 300 && status < 400) {
-        // 不可跟随的 3xx（300/304/305/306 等）按 §4.3.2“其他 3xx”归 http_3xx；
-        // 301/302/303/307/308 缺 Location 或 Location 无效已在上面归 redirect_error。
-        const judged = httpReason(status);
-        return {
-          kind: judged.status,
-          reasonCode: judged.reasonCode,
-          httpStatus: status,
-          redirects,
-          host: finalHost,
-          bodyBytes: body.bytes,
-          truncated: body.truncated,
-          attempts: 1,
-        };
-      }
-      const judged = httpReason(status);
-      return {
-        kind: judged.status,
-        reasonCode: judged.reasonCode,
-        httpStatus: status,
-        redirects,
-        host: finalHost,
-        bodyBytes: body.bytes,
-        truncated: body.truncated,
-        attempts: 1,
-      };
-    } catch (err) {
-      if (hopTimedOut) return hopAbortOutcome(current, redirects, budgetBound);
-      const outcome = abortOutcome({
-        cancelled: isCancelled(),
-        incomplete: isRunTimedOut() || isSourceTimedOut(),
-        sourceTimedOut: Boolean(err?.deadline),
-      });
-      if (outcome.reasonCode === 'cancelled' || outcome.reasonCode === 'incomplete') {
-        return { ...outcome, redirects, host: safeHost(current), attempts: 1 };
-      }
-      const reasonCode = classifyFetchError(err);
-      return {
-        kind: 'suspect',
-        reasonCode,
-        httpStatus: 0,
-        redirects,
-        host: safeHost(current),
-        attempts: 1,
-      };
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    }
-  }
-}
-
-async function reserveHostSlot(host, state, signal, intervalMs = timing.hostIntervalMs) {
-  const key = String(host || '').toLowerCase();
-  if (!key) return;
-  const now = Date.now();
-  const next = Math.max(now, state.hostNext?.get(key) || 0);
-  if (state.hostNext) state.hostNext.set(key, next + intervalMs);
-  const wait = next - now;
-  if (wait > 0) await sleep(wait, signal);
-}
-
-/**
- * 探测一条已构造的地址。失败按 §4.3 判定并最多重试 1 次。
- * 返回值不包含完整 URL。
- */
-export async function probeBookSourceUrl(url, options = {}) {
-  const userAgent = options.userAgent || DEFAULT_BOOK_SOURCE_UA;
-  const started = Date.now();
-  const deadlineAt = options.deadlineAt || started + timing.sourceBudgetMs;
-  const signal = options.signal || null;
-  const state = options.state || null;
-  const pacing = options.pacing || new Map();
-  const isCancelled = () => Boolean(options.isCancelled?.());
-  const isRunTimedOut = () => Boolean(options.isRunTimedOut?.());
-  const isSourceTimedOut = () => Boolean(options.isSourceTimedOut?.());
-
-  let attempts = 0;
-  let last = null;
-  while (attempts < 2) {
-    attempts += 1;
-    last = await fetchWithRedirects(url, {
-      userAgent,
-      deadlineAt,
-      signal,
-      state,
-      pacing,
-      isCancelled,
-      isRunTimedOut,
-      isSourceTimedOut,
-    });
-    last.attempts = attempts;
-    if (!isRetryable(last)) break;
-    if (attempts >= 2) break;
-    if (isCancelled() || isRunTimedOut() || isSourceTimedOut()) break;
-    const wait = Math.min(timing.retryDelayMs, Math.max(0, deadlineAt - Date.now()));
-    if (wait <= 0) break;
-    try {
-      await sleep(wait, signal);
-    } catch {
-      break;
-    }
-  }
-  return last;
-}
-
-/**
- * L1 × L2 组合判定（§4.3.4）。传入 probeBookSourceUrl 的结果。
- */
-export function combineBookSourceProbes({ l1, l2, l2Applicable = false, l2Unbuildable = false }) {
-  const base = {
-    status: 'unknown',
-    reasonCode: 'no_probe_target',
-    stage: 'l1',
-    probeLevel: 'site',
-    httpStatusL1: 0,
-    httpStatusL2: 0,
-    attemptsL1: 0,
-    attemptsL2: 0,
-    redirects: 0,
-    bodyBytes: 0,
-    truncated: false,
-    host: '',
-    l2Host: '',
-  };
-  if (!l1) return base;
-
-  const l1Host = l1.host || '';
-  const level = l2Applicable || l2Unbuildable ? 'site_search' : 'site';
-  const merged = {
-    ...base,
-    host: l1Host,
-    probeLevel: level,
-    httpStatusL1: Number(l1.httpStatus) || 0,
-    attemptsL1: Number(l1.attempts) || 0,
-    redirects: Number(l1.redirects) || 0,
-    bodyBytes: Number(l1.bodyBytes) || 0,
-    truncated: Boolean(l1.truncated),
-    status: l1.kind,
-    reasonCode: l1.reasonCode || '',
-    stage: 'l1',
-  };
-  if (l1.kind === 'pass') {
-    if (l2Unbuildable) {
-      return { ...merged, status: 'unknown', reasonCode: 'l2_unbuildable', stage: 'l2' };
-    }
-    if (!l2Applicable) {
-      return { ...merged, status: 'pass', reasonCode: '', stage: 'l1', probeLevel: 'site' };
-    }
-    if (!l2) {
-      return { ...merged, status: 'unknown', reasonCode: 'incomplete', stage: 'l2' };
-    }
-    return {
-      ...merged,
-      status: l2.kind,
-      reasonCode: l2.reasonCode || '',
-      stage: 'l2',
-      httpStatusL2: Number(l2.httpStatus) || 0,
-      attemptsL2: Number(l2.attempts) || 0,
-      redirects: Number(l2.redirects) || 0,
-      bodyBytes: Number(l2.bodyBytes) || 0,
-      truncated: Boolean(l2.truncated),
-      l2Host: l2.host || '',
-    };
-  }
-
-  if (l1.kind === 'suspect') {
-    const hardHttp = ['http_404', 'http_410', 'http_5xx'].includes(l1.reasonCode);
-    if (hardHttp && l2Unbuildable) {
-      return { ...merged, status: 'unknown', reasonCode: 'l2_unbuildable', stage: 'l2', probeLevel: 'site_search' };
-    }
-    if (hardHttp && l2Applicable && l2) {
-      if (l2.kind === 'pass') {
-        return {
-          ...merged,
-          status: 'unknown',
-          reasonCode: 'l1_failed_l2_ok',
-          stage: 'l2',
-          probeLevel: 'site_search',
-          httpStatusL2: Number(l2.httpStatus) || 0,
-          attemptsL2: Number(l2.attempts) || 0,
-          l2Host: l2.host || '',
-        };
-      }
-      if (l2.kind === 'suspect') {
-        return {
-          ...merged,
-          status: 'suspect',
-          reasonCode: l1.reasonCode,
-          stage: 'l1',
-          probeLevel: 'site_search',
-          httpStatusL2: Number(l2.httpStatus) || 0,
-          attemptsL2: Number(l2.attempts) || 0,
-          l2Host: l2.host || '',
-        };
-      }
-      return {
-        ...merged,
-        status: 'unknown',
-        reasonCode: l2.reasonCode || 'unknown',
-        stage: 'l2',
-        probeLevel: 'site_search',
-        httpStatusL2: Number(l2.httpStatus) || 0,
-        attemptsL2: Number(l2.attempts) || 0,
-        bodyBytes: Number(l2.bodyBytes) || 0,
-        truncated: Boolean(l2.truncated),
-        l2Host: l2.host || '',
-      };
-    }
-    return { ...merged, status: 'suspect', reasonCode: l1.reasonCode, stage: 'l1' };
-  }
-
-  return { ...merged, status: 'unknown', reasonCode: l1.reasonCode || 'incomplete', stage: 'l1' };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1209,709 +663,81 @@ export function markInterruptedBookSourceRuns(now = Date.now()) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 运行状态                                                            */
+/* fetch/run 域接线（S4-17）                                           */
 /* ------------------------------------------------------------------ */
-
-const activeRuns = new Map();
-let activeRunId = '';
-
-function getActiveRunState() {
-  return activeRunId ? activeRuns.get(activeRunId) || null : null;
-}
-
-function publicRun(row, state = null) {
-  if (!row && !state) return null;
-  const checked = Number(row?.checked ?? state?.checked ?? 0) || 0;
-  const total = Number(row?.total ?? state?.total ?? 0) || 0;
-  return {
-    runId: row?.run_id || state?.runId || '',
-    trigger: row?.trigger || state?.trigger || 'manual',
-    scopeMode: row?.scope_mode || state?.scopeMode || 'all',
-    scopeNames: parseJsonArray(row?.scope_names ?? state?.scopeNames),
-    startedAt: row?.started_at || state?.startedAt || '',
-    finishedAt: row?.finished_at || state?.finishedAt || '',
-    finished: Boolean(row?.finished_at || state?.finished),
-    total,
-    checked,
-    done: checked,
-    passed: Number(row?.passed ?? state?.passed ?? 0) || 0,
-    suspect: Number(row?.suspect ?? state?.suspect ?? 0) || 0,
-    unknown: Number(row?.unknown ?? state?.unknown ?? 0) || 0,
-    notStarted: Number(row?.not_started ?? Math.max(0, total - checked)) || 0,
-    remaining: Math.max(0, total - checked),
-    cancelled: Boolean(row?.cancelled ?? state?.cancelled),
-    timedOut: Boolean(row?.timed_out ?? state?.timedOut),
-    interrupted: Boolean(row?.interrupted),
-    requestCount: Number(row?.request_count ?? state?.requestCount ?? 0) || 0,
-    durationMs: Number(row?.duration_ms ?? 0) || 0,
-  };
-}
-
-function parseJsonArray(value) {
-  if (Array.isArray(value)) return value;
-  try {
-    const parsed = JSON.parse(String(value ?? '[]'));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function runLimitState(now = Date.now(), trigger = 'manual') {
-  const row = db
-    .prepare(
-      `SELECT started_at FROM book_source_check_runs
-       WHERE trigger = ? ORDER BY started_at DESC LIMIT 1`
-    )
-    .get(trigger);
-  if (!row) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const started = Date.parse(row.started_at);
-  if (!Number.isFinite(started)) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const next = started + timing.manualCooldownMs;
-  if (now >= next) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  return {
-    limited: true,
-    retryAfterSeconds: Math.ceil((next - now) / 1000),
-    nextAllowedAt: isoFrom(next),
-  };
-}
-
-function singleLimitState(hash, now = Date.now()) {
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM book_source_checks
-       WHERE source_hash = ? AND trigger = 'single'
-       ORDER BY id DESC LIMIT 1`
-    )
-    .get(String(hash));
-  if (!row) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const checked = Date.parse(row.checked_at);
-  if (!Number.isFinite(checked)) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const next = checked + timing.singleCooldownMs;
-  if (now >= next) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  return {
-    limited: true,
-    retryAfterSeconds: Math.ceil((next - now) / 1000),
-    nextAllowedAt: isoFrom(next),
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* 探测执行                                                            */
-/* ------------------------------------------------------------------ */
-
-function createProbeState({ requestLimit = 4, requestCount = 0 } = {}) {
-  return {
-    requestCount,
-    requestLimit,
-    hostNext: new Map(),
-    capReached: false,
-  };
-}
-
-function sourceItemResult(entry, probe, elapsedMs, trigger, runId = '') {
-  return {
-    runId,
-    hash: entry.hash,
-    name: entry.name,
-    group: entry.group,
-    status: probe.status,
-    reasonCode: probe.reasonCode,
-    stage: probe.stage,
-    probeLevel: probe.probeLevel,
-    host: entry.host || probe.host || safeHost(entry.url),
-    l2Host: probe.l2Host,
-    httpStatusL1: probe.httpStatusL1,
-    httpStatusL2: probe.httpStatusL2,
-    attemptsL1: probe.attemptsL1,
-    attemptsL2: probe.attemptsL2,
-    redirects: probe.redirects,
-    elapsedMs,
-    bodyBytes: probe.bodyBytes,
-    truncated: probe.truncated,
-    trigger,
-  };
-}
-
-/**
- * 探测一条书源（L1 + 可选 L2）。不做限频/批次管理，供单条复检与批次共用。
- */
-export async function probeBookSourceEntry(entry, options = {}) {
-  const started = Date.now();
-  const trigger = options.trigger || 'single';
-  const runId = options.runId || '';
-  const signal = options.signal || null;
-  const deadlineAt = options.deadlineAt || started + timing.sourceBudgetMs;
-  const isCancelled = () => Boolean(options.isCancelled?.());
-  const isRunTimedOut = () => Boolean(options.isRunTimedOut?.());
-  let sourceTimedOut = false;
-  const probeState = options.probeState || createProbeState();
-
-  const target = analyzeBookSourceTarget(entry.item);
-  if (!target.l1.ok) {
-    const combined = combineBookSourceProbes({
-      l1: { kind: 'unknown', reasonCode: target.reasonCode, host: safeHost(entry.url), attempts: 0 },
-      l2Applicable: false,
-      l2Unbuildable: false,
-    });
-    return {
-      ...sourceItemResult(entry, combined, Date.now() - started, trigger, runId),
-      host: safeHost(entry.url),
-    };
-  }
-
-  const userAgent = parseBookSourceUserAgent(entry.item);
-  const isSourceTimedOut = () => sourceTimedOut;
-  const l1 = await probeBookSourceUrl(target.l1.url, {
-    userAgent,
-    deadlineAt,
-    signal,
-    state: probeState,
-    isCancelled,
-    isRunTimedOut,
-    isSourceTimedOut,
-  });
-  if (l1?.reasonCode === 'cancelled' || l1?.reasonCode === 'incomplete') {
-    const combined = combineBookSourceProbes({ l1, l2Applicable: false });
-    return sourceItemResult(entry, combined, Date.now() - started, trigger, runId);
-  }
-
-  const l2Configured = target.l2.applicable || target.l2.unbuildable;
-  const shouldRunL2 =
-    l2Configured &&
-    (l1.kind === 'pass' ||
-      (l1.kind === 'suspect' && ['http_404', 'http_410', 'http_5xx'].includes(l1.reasonCode)));
-
-  let l2 = null;
-  if (shouldRunL2 && !target.l2.unbuildable) {
-    l2 = await probeBookSourceUrl(target.l2.url, {
-      userAgent,
-      deadlineAt,
-      signal,
-      state: probeState,
-      isCancelled,
-      isRunTimedOut,
-      isSourceTimedOut,
-    });
-  }
-
-  const combined = combineBookSourceProbes({
-    l1,
-    l2,
-    l2Applicable: target.l2.applicable,
-    l2Unbuildable: target.l2.unbuildable,
-  });
-  return sourceItemResult(entry, combined, Date.now() - started, trigger, runId);
-}
-
-function finalizeSourceTimeout(entry, stage, elapsedMs, trigger, runId, cancelled) {
-  return {
-    runId,
-    hash: entry.hash,
-    name: entry.name,
-    group: entry.group,
-    status: 'unknown',
-    reasonCode: cancelled ? 'cancelled' : 'incomplete',
-    stage: stage || 'l1',
-    probeLevel: 'site',
-    host: safeHost(entry.url),
-    l2Host: '',
-    httpStatusL1: 0,
-    httpStatusL2: 0,
-    attemptsL1: 0,
-    attemptsL2: 0,
-    redirects: 0,
-    elapsedMs,
-    bodyBytes: 0,
-    truncated: false,
-    trigger,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* 批次执行                                                            */
-/* ------------------------------------------------------------------ */
-
-function setRunCounts(state) {
-  db.prepare(
-    `UPDATE book_source_check_runs
-     SET checked = ?, passed = ?, suspect = ?, unknown = ?, not_started = ?,
-         request_count = ?
-     WHERE run_id = ?`
-  ).run(
-    state.checked,
-    state.passed,
-    state.suspect,
-    state.unknown,
-    Math.max(0, state.total - state.checked),
-    state.requestCount,
-    state.runId
-  );
-}
-
-function insertRunRow(state, run) {
-  db.prepare(
-    `INSERT INTO book_source_check_runs
-      (run_id, trigger, scope_mode, scope_resource_ids, scope_names, started_at,
-       total, checked, passed, suspect, unknown, not_started, cancelled, timed_out,
-       interrupted, request_count, duration_ms, skipped_resources, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, 0, 0, 0, 0, 0, ?, ?)`
-  ).run(
-    state.runId,
-    state.trigger,
-    run.scopeMode,
-    JSON.stringify(run.resourceIds || []),
-    JSON.stringify(run.scopeNames || []),
-    state.startedAt,
-    state.total,
-    state.total,
-    JSON.stringify(run.skippedResources || []),
-    state.startedAt
-  );
-}
-
-async function executeRun(state) {
-  const queue = state.queue.slice();
-  const workers = Math.min(4, Math.max(1, queue.length));
-  const startedAtMs = Date.parse(state.startedAt);
-  // 批次预算与单条探测预算可能同时到期；用绝对时间判定是否属于批次超时，
-  // 避免单条超时先触发后 finalize 把 deadlineTimer 清掉，导致批次未标记超时。
-  const runDeadlineAt = startedAtMs + timing.runBudgetMs;
-  state.runDeadlineAt = runDeadlineAt;
-
-  const finalize = () => {
-    clearTimeout(state.deadlineTimer);
-    for (const timer of state.sourceTimers.values()) clearTimeout(timer);
-    state.sourceTimers.clear();
-    if (state.finished) return;
-    state.finished = true;
-    state.finishedAt = nowIso();
-    state.notStarted = Math.max(0, state.total - state.checked);
-    const duration = Date.now() - startedAtMs;
-    db.prepare(
-      `UPDATE book_source_check_runs
-       SET finished_at = ?, checked = ?, passed = ?, suspect = ?, unknown = ?,
-           not_started = ?, cancelled = ?, timed_out = ?, interrupted = 0,
-           request_count = ?, duration_ms = ?
-       WHERE run_id = ?`
-    ).run(
-      state.finishedAt,
-      state.checked,
-      state.passed,
-      state.suspect,
-      state.unknown,
-      state.notStarted,
-      state.cancelled ? 1 : 0,
-      state.timedOut ? 1 : 0,
-      state.requestCount,
-      duration,
-      state.runId
-    );
-    purgeBookSourceCheckData();
-    if (activeRunId === state.runId) activeRunId = '';
-    activeRuns.delete(state.runId);
-  };
-
-  state.deadlineTimer = setTimeout(() => {
-    if (state.finished) return;
-    state.timedOut = true;
-    state.controller.abort();
-  }, Math.max(0, runDeadlineAt - Date.now()));
-  state.deadlineTimer.unref?.();
-
-  const worker = async () => {
-    while (queue.length) {
-      if (state.finished) return;
-      if (state.cancelled || state.timedOut || state.capReached) {
-        state.notStarted += queue.length;
-        queue.length = 0;
-        return;
-      }
-      const entry = queue.shift();
-      if (!entry) return;
-
-      const sourceCtrl = new AbortController();
-      let sourceTimedOut = false;
-      let stage = 'l1';
-      const onGlobalAbort = () => sourceCtrl.abort();
-      state.controller.signal.addEventListener('abort', onGlobalAbort, { once: true });
-      const sourceStart = Date.now();
-      const sourceTimer = setTimeout(() => {
-        sourceTimedOut = true;
-        sourceCtrl.abort();
-      }, Math.max(1, timing.sourceBudgetMs));
-      sourceTimer.unref?.();
-      state.sourceTimers.set(entry.hash, sourceTimer);
-
-      try {
-        const result = await probeBookSourceEntry(entry, {
-          trigger: state.trigger === 'auto' ? 'auto' : 'batch',
-          runState: state,
-          runId: state.runId,
-          signal: sourceCtrl.signal,
-          deadlineAt: Math.min(
-            sourceStart + timing.sourceBudgetMs,
-            startedAtMs + timing.runBudgetMs
-          ),
-          probeState: state,
-          isCancelled: () => state.cancelled,
-          isRunTimedOut: () => state.timedOut,
-          isSourceTimedOut: () => sourceTimedOut,
-        });
-        if (state.cancelled || sourceTimedOut || state.timedOut) {
-          result.status = 'unknown';
-          result.reasonCode = state.cancelled ? 'cancelled' : 'incomplete';
-        }
-        insertCheckRow(result);
-        state.checked += 1;
-        if (result.status === 'pass') state.passed += 1;
-        else if (result.status === 'suspect') state.suspect += 1;
-        else state.unknown += 1;
-        if (result.status === 'suspect') {
-          for (const collection of entry.collections) {
-            if (!state.suspectCollections.includes(collection.name)) {
-              state.suspectCollections.push(collection.name);
-            }
-          }
-        }
-        setRunCounts(state);
-      } catch (err) {
-        const result = finalizeSourceTimeout(
-          entry,
-          stage,
-          Date.now() - sourceStart,
-          state.trigger === 'auto' ? 'auto' : 'batch',
-          state.runId,
-          state.cancelled
-        );
-        result.reasonCode = state.cancelled ? 'cancelled' : 'incomplete';
-        insertCheckRow(result);
-        state.checked += 1;
-        state.unknown += 1;
-        setRunCounts(state);
-        if (state.exceptionCount === 0) {
-          moduleLogger(LOG_MODULE, state.logger).warn('书源体检单条探测异常', {
-            runId: state.runId,
-            error: errText(err, { stripControl: true }),
-          });
-        }
-        state.exceptionCount += 1;
-      } finally {
-        clearTimeout(sourceTimer);
-        state.sourceTimers.delete(entry.hash);
-        state.controller.signal.removeEventListener('abort', onGlobalAbort);
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: workers }, () => worker()));
-  finalize();
-  if (!state.cancelled && !state.timedOut && !state.capReached && !state.notStarted) {
-    notifyCompletedRun(state);
-  }
-}
-
-function shouldNotifyBookSourceRun({ passed = 0, suspect = 0 } = {}) {
-  const resolved = Number(passed) + Number(suspect);
-  if (resolved < 5) return false;
-  return Number(suspect) / resolved >= 0.3;
-}
-
-export function buildBookSourceNotification({ checked, passed, suspect, collectionNames = [] }) {
-  const resolved = Number(passed) + Number(suspect);
-  const percent = resolved ? Math.round((Number(suspect) / resolved) * 100) : 0;
-  const names = collectionNames
-    .filter(Boolean)
-    .slice(0, 3)
-    .map((name) => clampText(String(name).replace(/[\u0000-\u001f\u007f]+/g, ' '), 60)); // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，连续控制字符合并为单空格
-  return {
-    title: '书源大面积失效',
-    message: [
-      `本次体检 ${Number(checked) || 0} 条，通过 ${Number(passed) || 0} 条，疑似失效 ${Number(suspect) || 0} 条（${percent}%）。`,
-      names.length ? `受影响合集：${names.join('、')}。` : '',
-      '请到「书源体检」看板查看。通过只代表网络可达，不代表内容可用。',
-    ]
-      .filter(Boolean)
-      .join(''),
-    eventType: 'book_source_check_failed',
-    eventKey: 'book_source_check',
-    objectName: '书源体检',
-  };
-}
 
 // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志；错误摘要额外把控制字符换空格
 const LOG_MODULE = 'book-source-check';
 const checkLogger = moduleLogger(LOG_MODULE);
-function notifyCompletedRun(state, { dispatch = dispatchEvent, logger = state.logger || checkLogger } = {}) {
-  try {
-    if (!shouldNotifyBookSourceRun(state)) return;
-    dispatch(buildBookSourceNotification({ ...state, collectionNames: state.suspectCollections }));
-  } catch (err) {
-    moduleLogger(LOG_MODULE, logger).warn('书源体检通知派发失败', {
-      runId: state.runId,
-      checked: Number(state.checked) || 0,
-      suspect: Number(state.suspect) || 0,
-      error: errText(err, { stripControl: true }),
-    });
-  }
-}
 
-/* ------------------------------------------------------------------ */
-/* 范围、启动、取消                                                    */
-/* ------------------------------------------------------------------ */
+// timing 是根门面唯一单主状态；fetch/run 域经 getTiming 活引用读取，
+// set/resetBookSourceCheckTimingForTest 替换对象后域内立即生效（禁止 import 期快照）。
+const FETCH_DEPS = Object.freeze({
+  safeHost,
+  detectBookSourceChallenge,
+  getTiming: () => timing,
+});
+const { fetchWithRedirects } = createBookSourceFetch(FETCH_DEPS);
 
-function normalizeScopeInput(scope = {}) {
-  const mode = scope.mode === 'selected' ? 'selected' : 'all';
-  const resourceIds = Array.isArray(scope.resourceIds)
-    ? [
-        ...new Set(
-          scope.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-        ),
-      ]
-    : [];
-  return { mode, resourceIds };
-}
+// run 域不 import fetch/ 私有目录、不反向 import 本门面：fetchWithRedirects/sleep
+// 与共享 helper、单例活引用统一经 RUN_DEPS 注入（S4-7 冻结 deps 模式）。
+const RUN_DEPS = Object.freeze({
+  safeHost,
+  isRetryable,
+  nowIso,
+  isoFrom,
+  clampText,
+  statusLabel,
+  analyzeBookSourceTarget,
+  parseBookSourceUserAgent,
+  DEFAULT_BOOK_SOURCE_UA,
+  BOOK_SOURCE_CHECK_MAX_SOURCES,
+  BOOK_SOURCE_CHECK_MAX_REQUESTS,
+  buildBookSourceUniverse,
+  insertCheckRow,
+  latestRows,
+  purgeBookSourceCheckData,
+  rowToCheck,
+  getTiming: () => timing,
+  LOG_MODULE,
+  checkLogger,
+  fetchWithRedirects,
+  sleep,
+});
+const {
+  probeBookSourceUrl,
+  probeBookSourceEntry,
+  combineBookSourceProbes,
+  shouldNotifyBookSourceRun,
+  buildBookSourceNotification,
+  runLimitState,
+  singleLimitState,
+  finalizeSourceTimeout,
+  notifyCompletedRun,
+  latestMap,
+  estimateBookSourceCheckScope,
+  startBookSourceCheckRun,
+  getBookSourceCheckRun,
+  cancelBookSourceCheckRun,
+  runSingleBookSourceCheck,
+  getActiveRunState,
+  publicRun,
+  parseJsonArray,
+  activeRuns,
+} = createBookSourceRunDomain(RUN_DEPS);
 
-function universeForScope(scope) {
-  if (scope.mode === 'selected') {
-    // 显式空选择不能回退成“全部启用合集”，否则会绕过前端空范围禁用并误建批次。
-    if (!scope.resourceIds.length) {
-      return {
-        universe: {
-          sources: [],
-          resources: [],
-          collections: [],
-          parseErrorCount: 0,
-          disabledResourceCount: 0,
-        },
-        resources: [],
-      };
-    }
-    return { universe: buildBookSourceUniverse({ resourceIds: scope.resourceIds }), resources: null };
-  }
-  return { universe: buildBookSourceUniverse({ resourceIds: null }), resources: null };
-}
+export {
+  probeBookSourceUrl,
+  probeBookSourceEntry,
+  combineBookSourceProbes,
+  buildBookSourceNotification,
+  estimateBookSourceCheckScope,
+  startBookSourceCheckRun,
+  getBookSourceCheckRun,
+  cancelBookSourceCheckRun,
+  runSingleBookSourceCheck,
+};
 
-function checkableEntries(universe) {
-  return universe.sources.filter((entry) => !entry.disabled);
-}
-
-function sortForCheck(entries, latestMap) {
-  return [...entries].sort((a, b) => {
-    const aAt = Date.parse(latestMap.get(a.hash)?.checked_at || '') || 0;
-    const bAt = Date.parse(latestMap.get(b.hash)?.checked_at || '') || 0;
-    if (aAt !== bAt) return aAt - bAt;
-    const nameCompare = String(a.name).localeCompare(String(b.name), 'zh-Hans-CN');
-    if (nameCompare !== 0) return nameCompare;
-    return a.hash.localeCompare(b.hash);
-  });
-}
-
-function latestMap() {
-  const map = new Map();
-  for (const row of latestRows()) map.set(row.source_hash, row);
-  return map;
-}
-
-export function estimateBookSourceCheckScope(inputScope = {}, { now = Date.now() } = {}) {
-  const scope = normalizeScopeInput(inputScope);
-  const { universe } = universeForScope(scope);
-  const entries = checkableEntries(universe);
-  const active = getActiveRunState();
-  return {
-    mode: scope.mode,
-    resourceIds: scope.resourceIds,
-    collections: universe.collections,
-    total: entries.length,
-    remaining: Math.max(0, entries.length - BOOK_SOURCE_CHECK_MAX_SOURCES),
-    limitedTo: BOOK_SOURCE_CHECK_MAX_SOURCES,
-    disabledSources: universe.sources.filter((entry) => entry.disabled).length,
-    parseErrorCount: universe.parseErrorCount,
-    rateLimit: runLimitState(now),
-    activeRun: active && !active.finished ? publicRun(null, active) : null,
-  };
-}
-
-/** 手动/自动发起一批体检；立即返回，后台执行。 */
-export async function startBookSourceCheckRun({ scope = {}, trigger = 'manual', now = Date.now(), logger = checkLogger } = {}) {
-  const active = getActiveRunState();
-  if (active && !active.finished) {
-    throw new HttpError(409, '已有体检批次在运行，请稍后再试');
-  }
-
-  // 先校验范围是否为空：0 条可体检书源必须返回 400，且不创建批次、不消耗手动限频。
-  const normalized = normalizeScopeInput(scope);
-  const { universe } = universeForScope(normalized);
-  const entries = checkableEntries(universe);
-  if (!entries.length) {
-    throw new HttpError(400, '所选合集没有可体检的书源');
-  }
-
-  if (trigger !== 'auto') {
-    const limit = runLimitState(now, 'manual');
-    if (limit.limited) {
-      const { retryAfterSeconds, nextAllowedAt } = limit;
-      throw new HttpError(429, '手动体检每 5 分钟只能发起一次', { retryAfterSeconds, nextAllowedAt });
-    }
-  }
-
-  const latest = latestMap();
-  const sorted = sortForCheck(entries, latest);
-  const selected = sorted.slice(0, BOOK_SOURCE_CHECK_MAX_SOURCES);
-  const remaining = Math.max(0, sorted.length - selected.length);
-
-  const state = {
-    runId: `${Date.now().toString(36)}-${randomToken(4)}`,
-    logger,
-    trigger,
-    scopeMode: normalized.mode,
-    scopeNames: universe.collections.map((collection) => collection.name).slice(0, 50),
-    startedAt: nowIso(),
-    finishedAt: '',
-    finished: false,
-    total: selected.length,
-    checked: 0,
-    passed: 0,
-    suspect: 0,
-    unknown: 0,
-    notStarted: 0,
-    cancelled: false,
-    timedOut: false,
-    capReached: false,
-    requestCount: 0,
-    requestLimit: BOOK_SOURCE_CHECK_MAX_REQUESTS,
-    suspectCollections: [],
-    exceptionCount: 0,
-    hostNext: new Map(),
-    sourceTimers: new Map(),
-    controller: new AbortController(),
-    queue: selected,
-  };
-
-  insertRunRow(state, {
-    scopeMode: normalized.mode,
-    resourceIds: normalized.resourceIds,
-    scopeNames: state.scopeNames,
-    skippedResources: universe.collections
-      .filter((collection) => collection.parseError)
-      .map((collection) => ({ name: collection.name, reason: 'resource_parse_error' })),
-  });
-  activeRuns.set(state.runId, state);
-  activeRunId = state.runId;
-  executeRun(state).catch((err) => {
-    moduleLogger(LOG_MODULE, logger).error('书源体检批次执行失败', {
-      runId: state.runId,
-      checked: state.checked,
-      error: errText(err, { stripControl: true }),
-    });
-    state.timedOut = true;
-    state.finished = true;
-    activeRuns.delete(state.runId);
-    if (activeRunId === state.runId) activeRunId = '';
-    try {
-      db.prepare(
-        `UPDATE book_source_check_runs
-         SET finished_at = ?, interrupted = 1, not_started = MAX(0, total - checked),
-             duration_ms = ?
-         WHERE run_id = ?`
-      ).run(
-        nowIso(),
-        Math.max(0, Date.now() - Date.parse(state.startedAt)),
-        state.runId
-      );
-    } catch {
-      /* ignore */
-    }
-  });
-
-  return {
-    runId: state.runId,
-    total: selected.length,
-    remaining,
-    limit: BOOK_SOURCE_CHECK_MAX_SOURCES,
-    startedAt: state.startedAt,
-  };
-}
-
-export function getBookSourceCheckRun(runId) {
-  const id = String(runId || '');
-  const state = activeRuns.get(id);
-  const row = db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(id);
-  if (!row) throw new HttpError(404, '体检批次不存在或已过期');
-  return publicRun(row, state || null);
-}
-
-export function cancelBookSourceCheckRun(runId) {
-  const id = String(runId || '');
-  const state = activeRuns.get(id);
-  if (!state || state.finished) {
-    const row = db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(id);
-    if (!row) throw new HttpError(404, '体检批次不存在或已过期');
-    if (row.finished_at) throw new HttpError(409, '体检批次已结束');
-    throw new HttpError(409, '体检批次已中断，请重新发起');
-  }
-  if (state.cancelled) return { runId: id, cancelled: true };
-  state.cancelled = true;
-  db.prepare('UPDATE book_source_check_runs SET cancelled = 1 WHERE run_id = ?').run(id);
-  state.controller.abort();
-  return { runId: id, cancelled: true };
-}
-
-/* ------------------------------------------------------------------ */
-/* 单条复检                                                            */
-/* ------------------------------------------------------------------ */
-
-export async function runSingleBookSourceCheck(hash, { now = Date.now() } = {}) {
-  const active = getActiveRunState();
-  if (active && !active.finished) {
-    throw new HttpError(409, '体检批次进行中，请稍后再试');
-  }
-  const universe = buildBookSourceUniverse({ resourceIds: null, includeDisabledResources: true });
-  const entry = universe.sources.find((candidate) => candidate.hash === String(hash));
-  if (!entry) throw new HttpError(404, '书源不存在或已从合集移除');
-  if (entry.disabled) throw new HttpError(400, '该书源已停用，不参与体检');
-
-  const limit = singleLimitState(entry.hash, now);
-  if (limit.limited) {
-    throw new HttpError(429, '同一书源 5 分钟内只能复检一次', {
-      retryAfterSeconds: limit.retryAfterSeconds,
-      nextAllowedAt: limit.nextAllowedAt,
-    });
-  }
-
-  const started = Date.now();
-  const controller = new AbortController();
-  let sourceTimedOut = false;
-  const timer = setTimeout(() => {
-    sourceTimedOut = true;
-    controller.abort();
-  }, timing.sourceBudgetMs);
-  timer.unref?.();
-  let result;
-  try {
-    result = await probeBookSourceEntry(entry, {
-      trigger: 'single',
-      signal: controller.signal,
-      deadlineAt: started + timing.sourceBudgetMs,
-      probeState: createProbeState({ requestLimit: 4 }),
-      isCancelled: () => false,
-      isRunTimedOut: () => false,
-      isSourceTimedOut: () => sourceTimedOut,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-  if (sourceTimedOut) {
-    result.status = 'unknown';
-    result.reasonCode = 'incomplete';
-  }
-  insertCheckRow(result);
-  purgeBookSourceCheckData();
-  const row = db
-    .prepare('SELECT * FROM book_source_checks WHERE id = last_insert_rowid()')
-    .get();
-  return { check: rowToCheck(row), statusLabel: statusLabel(result.status) };
-}
 
 /* ------------------------------------------------------------------ */
 /* 看板、详情、历史                                                    */
