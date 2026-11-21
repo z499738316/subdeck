@@ -40,10 +40,11 @@ supersedes: []
 | `src/holiday-fetch.js` | 1196 | 1 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1196） |
 | `src/mcp-gateway.js` | 1101 | 3 | dev | 待拆分（含 S3-6b2 size 豁免 maxLines=1101） |
 
-## 3. src 下 800–1000 行文件（1 个）
+## 3. src 下 800–1000 行文件（2 个）
 
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
+| `src/audit-detail.js` | 998 | 6 | dev | 待迁移（S4-16 已按五类审计对象归位 `src/modules/audit-detail/`，构建内核/预算常量/共享清洗与掩码及设置/凭据/初始化留根门面；全部改后函数 ≤60 行） |
 | `src/family.js` | 990 | 4 | dev | 待拆分 |
 
 （`src/substore.js` 已于 S4-13 拆出隐藏链接/访问令牌域后降至 752 行，移出本表，见第 5 节。）
