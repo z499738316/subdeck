@@ -6,10 +6,6 @@
  * - 聚合层：聚合内自建 MCP，slug 仅在聚合内唯一，工具名 `<slug>__<tool>`。
  * - 两层完全独立；配置整体 AES-GCM 加密，列表只暴露键名与数量。
  */
-import fs from 'node:fs';
-import net from 'node:net';
-import path from 'node:path';
-
 import { db } from './db.js';
 import { HttpError } from './errors.js';
 import { decryptSecret, encryptSecret } from './infra/crypto.js';
@@ -27,6 +23,8 @@ import { revokeEndpointTokens } from './mcp-tokens.js';
 import { buildPublicUrl } from './public-url.js';
 import { fetchUpstreamTools } from './mcp-upstream.js';
 import { clearObjectEventState } from './modules/mcp/events.js';
+import { createMcpServerNormalize } from './modules/mcp-server/normalize/index.js';
+import { createMcpConfigExport } from './modules/mcp-server/export/index.js';
 
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse', 'ws'];
 export const MCP_EXPORT_FORMATS = ['claude', 'ccswitch'];
@@ -45,27 +43,8 @@ export const MCP_TIMEOUT_MAX = 300;
 export const MCP_CACHE_TTL_MS = 5 * 60 * 1000;
 export const MCP_CACHE_BUDGET_MS = 10_000;
 
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
-const SHELL_COMMANDS = new Set([
-  'sh',
-  'bash',
-  'dash',
-  'zsh',
-  'ksh',
-  'fish',
-  'cmd',
-  'cmd.exe',
-  'powershell',
-  'pwsh',
-]);
-
 function nowIso() {
   return new Date().toISOString();
-}
-
-function isControlFree(value) {
-  return ![...String(value ?? '')].some((ch) => ch < '\u0020' || ch === '\u007f');
 }
 
 /* ------------------------------- Slug ------------------------------- */
@@ -231,384 +210,36 @@ export function getMcpResourceBySlug(slug) {
 }
 
 /* --------------------------- 输入校验 --------------------------- */
-
-function normalizePairs(raw, { label, max, keyRe, existing = [], caseInsensitive = false }) {
-  const errors = [];
-  const errorDetails = [];
-  let source;
-  if (raw === undefined) {
-    source = existing.map((item) => ({ key: item.key, value: item.value }));
-  } else if (Array.isArray(raw)) {
-    source = raw;
-  } else if (raw && typeof raw === 'object') {
-    source = Object.entries(raw).map(([key, value]) => ({ key, value }));
-  } else {
-    errors.push(`${label}格式不正确`);
-    errorDetails.push({ field: label, message: `${label}格式不正确` });
-    return { errors, errorDetails, value: [] };
-  }
-  if (source.length > max) {
-    errors.push(`${label}最多支持 ${max} 对`);
-    errorDetails.push({ field: label, message: `${label}最多支持 ${max} 对` });
-  }
-  const existingMap = new Map();
-  for (const item of existing) {
-    existingMap.set(caseInsensitive ? item.key.toLowerCase() : item.key, item.value);
-  }
-  const seen = new Set();
-  const pairs = [];
-  source.forEach((item, index) => {
-    const field = `${label}[${index}]`;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      errors.push(`${label}第 ${index + 1} 项格式不正确`);
-      errorDetails.push({ field, index, message: '格式不正确' });
-      return;
-    }
-    if (item.remove === true) return;
-    const key = String(item.key ?? '').trim();
-    if (!key) {
-      errors.push(`${label}第 ${index + 1} 项的键名不能为空`);
-      errorDetails.push({ field: `${field}.key`, index, message: '键名不能为空' });
-      return;
-    }
-    if (!keyRe.test(key)) {
-      errors.push(`${label}键名「${key}」格式不合法`);
-      errorDetails.push({ field: `${field}.key`, index, message: '键名格式不合法' });
-      return;
-    }
-    const compareKey = caseInsensitive ? key.toLowerCase() : key;
-    if (seen.has(compareKey)) {
-      errors.push(`${label}键名「${key}」重复`);
-      errorDetails.push({ field: `${field}.key`, index, message: '键名重复' });
-      return;
-    }
-    seen.add(compareKey);
-    let value;
-    if (item.value === undefined || item.value === null || item.value === '') {
-      if (existingMap.has(compareKey)) value = existingMap.get(compareKey);
-      else {
-        errors.push(`${label}键名「${key}」的值不能为空`);
-        errorDetails.push({ field: `${field}.value`, index, message: '值不能为空' });
-        return;
-      }
-    } else if (typeof item.value === 'string') {
-      value = item.value;
-    } else if (typeof item.value === 'number' || typeof item.value === 'boolean') {
-      value = String(item.value);
-    } else {
-      errors.push(`${label}键名「${key}」的值必须是字符串`);
-      errorDetails.push({ field: `${field}.value`, index, message: '值必须是字符串' });
-      return;
-    }
-    if (value.length > MCP_VALUE_MAX) {
-      errors.push(`${label}键名「${key}」的值不能超过 ${MCP_VALUE_MAX} 个字符`);
-      errorDetails.push({
-        field: `${field}.value`,
-        index,
-        message: `值不能超过 ${MCP_VALUE_MAX} 个字符`,
-      });
-      return;
-    }
-    pairs.push({ key, value });
-  });
-  return { errors, errorDetails, value: pairs };
-}
-
-function checkStdioCommand(command, args) {
-  const base = path.basename(String(command || '').trim()).toLowerCase();
-  if (SHELL_COMMANDS.has(base)) {
-    return { code: 'unsafe_command', message: '不允许使用 shell 作为 stdio 命令' };
-  }
-  if (args.some((arg) => /(^|\/)(sh|bash|dash|zsh|ksh|fish|cmd|powershell|pwsh)$/i.test(arg))) {
-    return { code: 'unsafe_command', message: '参数中不允许间接启动 shell' };
-  }
-  if (args.includes('-c') || args.includes('/c')) {
-    return { code: 'unsafe_command', message: '不允许通过 -c 参数执行命令' };
-  }
-  return null;
-}
-
-function validateStdioCwd(raw) {
-  const value = String(raw ?? '').trim();
-  if (!value) return { ok: true, value: '' };
-  if (!path.isAbsolute(value)) return { ok: false, message: 'cwd 必须是绝对路径' };
-  if (value.includes('\0') || value.split(path.sep).includes('..')) {
-    return { ok: false, message: 'cwd 不允许包含 .. 或控制字符' };
-  }
-  let real;
-  try {
-    real = fs.realpathSync(value);
-  } catch {
-    return { ok: false, message: 'cwd 不存在' };
-  }
-  let dataReal;
-  try {
-    dataReal = fs.realpathSync(DATA_DIR);
-  } catch {
-    dataReal = path.resolve(DATA_DIR);
-  }
-  if (real !== dataReal && !real.startsWith(`${dataReal}${path.sep}`)) {
-    return { ok: false, message: 'cwd 必须位于数据目录内' };
-  }
-  try {
-    if (!fs.statSync(real).isDirectory()) return { ok: false, message: 'cwd 不是目录' };
-  } catch {
-    return { ok: false, message: 'cwd 不存在' };
-  }
-  return { ok: true, value: real };
-}
-
-function validateUpstreamUrl(transport, rawUrl, allowPrivate) {
-  const errors = [];
-  const errorDetails = [];
-  const url = String(rawUrl ?? '').trim();
-  if (!url) {
-    errors.push('http / sse / ws 服务器必须填写 URL');
-    errorDetails.push({ field: 'url', message: 'URL 不能为空' });
-    return { errors, errorDetails, url: '', host: '' };
-  }
-  if (url.length > MCP_URL_MAX) {
-    errors.push(`URL 不能超过 ${MCP_URL_MAX} 个字符`);
-    errorDetails.push({ field: 'url', message: 'URL 过长' });
-    return { errors, errorDetails, url: '', host: '' };
-  }
-  if (!isControlFree(url) || /[\s]/.test(url)) {
-    errors.push('URL 不能包含空白或控制字符');
-    errorDetails.push({ field: 'url', message: 'URL 包含非法字符' });
-    return { errors, errorDetails, url: '', host: '' };
-  }
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    errors.push('URL 不是合法的地址');
-    errorDetails.push({ field: 'url', message: 'URL 不是合法的地址' });
-    return { errors, errorDetails, url: '', host: '' };
-  }
-  const allowed =
-    transport === 'ws' ? ['ws:', 'wss:'] : ['http:', 'https:'];
-  if (!allowed.includes(parsed.protocol)) {
-    errors.push(
-      transport === 'ws' ? 'ws 传输只支持 ws/wss' : 'http/sse 传输只支持 http/https'
-    );
-    errorDetails.push({ field: 'url', message: '不支持的 URL 协议' });
-  }
-  if (parsed.username || parsed.password) {
-    errors.push('URL 不能包含账号密码');
-    errorDetails.push({ field: 'url', message: 'URL 不能包含账号密码' });
-  }
-  const isIpLiteral = parsed.hostname.startsWith('[')
-    ? parsed.hostname.slice(1, -1)
-    : parsed.hostname;
-  // 只有字面量 IP/localhost 在这里判断；域名留给 assertSafeUrl 在连接时
-  // 解析并复核，避免因 DNS 尚未解析就把正常域名误判为私网。
-  if (
-    !allowPrivate &&
-    (isIpLiteral.toLowerCase() === 'localhost' ||
-      (net.isIP(isIpLiteral) > 0 && isPrivateIp(isIpLiteral)))
-  ) {
-    errors.push('该地址属于私网/回环地址；如确需使用请显式允许私网');
-    errorDetails.push({ field: 'url', message: '私网地址被拒绝' });
-  }
-  return { errors, errorDetails, url, host: parsed.host || '' };
-}
-
-/**
- * 归一化资源输入（也用于聚合内成员）。
- * existing 为 { row, config }；成员模式通过 options.kind='member'。
+/*
+ * 归一化域（S4-18 移至 src/modules/mcp-server/normalize/）：normalizePairs、
+ * checkStdioCommand、validateStdioCwd、validateUpstreamUrl、normalizeMcpServerInput
+ * 及 ENV_KEY_RE 等私有项按原顺序分段归位；共享项（decodeMcpConfig、MCP_* 公共
+ * 常量、isPrivateIp、DATA_DIR）留根单主，经冻结 deps 注入，目录不反向 import
+ * 本门面。公共签名保持 (input, existing = null, options = {})，arity=1。
  */
+const MCP_NORMALIZE_DEPS = Object.freeze({
+  decodeMcpConfig,
+  MCP_TRANSPORTS,
+  MCP_NAME_MAX,
+  MCP_COMMAND_MAX,
+  MCP_ARGS_MAX,
+  MCP_ARGS_TOTAL_MAX,
+  MCP_ARG_MAX,
+  MCP_URL_MAX,
+  MCP_ENV_MAX,
+  MCP_HEADER_MAX,
+  MCP_VALUE_MAX,
+  MCP_TIMEOUT_DEFAULT,
+  MCP_TIMEOUT_MIN,
+  MCP_TIMEOUT_MAX,
+  isPrivateIp,
+  DATA_DIR,
+});
+const { normalizeMcpServerInput: normalizeMcpServerInputImpl } =
+  createMcpServerNormalize(MCP_NORMALIZE_DEPS);
+
 export function normalizeMcpServerInput(input, existing = null, options = {}) {
-  const errors = [];
-  const errorDetails = [];
-  const source = input && typeof input === 'object' ? input : {};
-  const kind = options.kind === 'member' ? 'member' : 'resource';
-  // 资源层与成员层各自拒绝对方的关联字段，避免静默忽略跨层配置。
-  // 资源层的 directEnabled/direct_enabled 是合法字段，不在拒绝列表内。
-  const crossLayerFields =
-    kind === 'member'
-      ? ['resourceId', 'resource_id', 'aggregationId', 'aggregation_id', 'directEnabled', 'direct_enabled']
-      : [
-          'aggregationId',
-          'aggregation_id',
-          'aggregationServerId',
-          'aggregation_server_id',
-          'serverId',
-          'server_id',
-          'memberId',
-          'member_id',
-        ];
-  for (const field of crossLayerFields) {
-    if (source[field] !== undefined) {
-      throw new HttpError(
-        400,
-        kind === 'member' ? '聚合内 MCP 不接受跨层字段' : 'MCP 服务器不接受跨层字段',
-        {
-          code: 'invalid_field',
-          field,
-        }
-      );
-    }
-  }
-
-  const name = String(source.name ?? existing?.row?.name ?? '').trim();
-  if (!name) {
-    errors.push('名称不能为空');
-    errorDetails.push({ field: 'name', message: '名称不能为空' });
-  } else if (name.length > MCP_NAME_MAX) {
-    errors.push(`名称不能超过 ${MCP_NAME_MAX} 个字符`);
-    errorDetails.push({ field: 'name', message: `名称不能超过 ${MCP_NAME_MAX} 个字符` });
-  }
-
-  const transport = String(source.transport ?? existing?.row?.transport ?? 'stdio').trim();
-  if (!MCP_TRANSPORTS.includes(transport)) {
-    errors.push('transport 只支持 stdio / http / sse / ws');
-    errorDetails.push({ field: 'transport', message: '不支持的 transport' });
-  }
-
-  const cfg =
-    source.config && typeof source.config === 'object' && !Array.isArray(source.config)
-      ? { ...source.config }
-      : source;
-  const oldConfig = existing?.config || decodeMcpConfig('');
-  let command = oldConfig.command;
-  let args = oldConfig.args;
-  let url = oldConfig.url;
-  let host;
-  let cwd = oldConfig.cwd;
-  const allowPrivate =
-    cfg.allowPrivate === undefined ? Boolean(oldConfig.allowPrivate) : Boolean(cfg.allowPrivate);
-
-  if (transport === 'stdio') {
-    command = cfg.command !== undefined ? String(cfg.command ?? '') : command;
-    if (!String(command || '').trim()) {
-      errors.push('stdio 服务器必须填写命令');
-      errorDetails.push({ field: 'command', message: '命令不能为空' });
-    } else if (String(command).length > MCP_COMMAND_MAX) {
-      errors.push(`命令不能超过 ${MCP_COMMAND_MAX} 个字符`);
-      errorDetails.push({ field: 'command', message: '命令过长' });
-    }
-    if (cfg.args !== undefined) {
-      if (!Array.isArray(cfg.args)) {
-        errors.push('参数必须是数组');
-        errorDetails.push({ field: 'args', message: '参数必须是数组' });
-      } else if (cfg.args.length > MCP_ARGS_MAX) {
-        errors.push(`参数最多 ${MCP_ARGS_MAX} 个`);
-        errorDetails.push({ field: 'args', message: '参数过多' });
-      } else {
-        let total = 0;
-        for (let index = 0; index < cfg.args.length; index += 1) {
-          const arg = cfg.args[index];
-          if (typeof arg !== 'string') {
-            errors.push(`第 ${index + 1} 个参数必须是字符串`);
-            errorDetails.push({ field: `args[${index}]`, index, message: '参数必须是字符串' });
-            continue;
-          }
-          if (arg.length > MCP_ARG_MAX) {
-            errors.push(`第 ${index + 1} 个参数不能超过 ${MCP_ARG_MAX} 个字符`);
-            errorDetails.push({ field: `args[${index}]`, index, message: '参数过长' });
-          }
-          if (!isControlFree(arg)) {
-            errors.push(`第 ${index + 1} 个参数包含控制字符`);
-            errorDetails.push({ field: `args[${index}]`, index, message: '参数包含控制字符' });
-          }
-          total += arg.length;
-        }
-        if (total > MCP_ARGS_TOTAL_MAX) {
-          errors.push('参数总长度不能超过 8 KB');
-          errorDetails.push({ field: 'args', message: '参数总长度过长' });
-        }
-        args = cfg.args.filter((item) => typeof item === 'string');
-      }
-    } else {
-      args = oldConfig.args;
-    }
-    if (cfg.cwd !== undefined) cwd = String(cfg.cwd ?? '');
-    const cwdResult = validateStdioCwd(cwd);
-    if (!cwdResult.ok) {
-      errors.push(cwdResult.message);
-      errorDetails.push({ field: 'cwd', message: cwdResult.message });
-    } else {
-      cwd = cwdResult.value;
-    }
-    const unsafe = checkStdioCommand(command, args);
-    if (unsafe) {
-      throw new HttpError(400, unsafe.message, { code: unsafe.code, field: 'command' });
-    }
-    url = '';
-    host = '';
-  } else {
-    if (cfg.url !== undefined) url = String(cfg.url ?? '').trim();
-    const urlResult = validateUpstreamUrl(transport, url, allowPrivate);
-    errors.push(...urlResult.errors);
-    errorDetails.push(...urlResult.errorDetails);
-    url = urlResult.url;
-    host = urlResult.host;
-    command = '';
-    args = [];
-    cwd = '';
-  }
-
-  const env = normalizePairs(cfg.env, {
-    label: '环境变量',
-    max: MCP_ENV_MAX,
-    keyRe: ENV_KEY_RE,
-    existing: oldConfig.env,
-  });
-  errors.push(...env.errors);
-  errorDetails.push(...env.errorDetails);
-  const headers = normalizePairs(cfg.headers, {
-    label: '请求头',
-    max: MCP_HEADER_MAX,
-    keyRe: HEADER_KEY_RE,
-    existing: oldConfig.headers,
-    caseInsensitive: true,
-  });
-  errors.push(...headers.errors);
-  errorDetails.push(...headers.errorDetails);
-
-  let timeout = cfg.timeout !== undefined ? Number(cfg.timeout) : oldConfig.timeout;
-  if (!Number.isInteger(timeout) || timeout < MCP_TIMEOUT_MIN || timeout > MCP_TIMEOUT_MAX) {
-    errors.push(`调用超时必须是 ${MCP_TIMEOUT_MIN}–${MCP_TIMEOUT_MAX} 秒`);
-    errorDetails.push({ field: 'timeout', message: '超时范围不正确' });
-    timeout = MCP_TIMEOUT_DEFAULT;
-  }
-
-  const enabled =
-    source.enabled === undefined
-      ? existing
-        ? Boolean(existing.row.enabled)
-        : true
-      : Boolean(source.enabled);
-  const directEnabled =
-    kind === 'member'
-      ? false
-      : source.directEnabled === undefined
-        ? existing
-          ? Boolean(existing.row.direct_enabled)
-          : false
-        : Boolean(source.directEnabled);
-
-  return {
-    errors,
-    errorDetails,
-    value: {
-      name,
-      transport,
-      host,
-      enabled,
-      directEnabled,
-      config: {
-        command,
-        args,
-        url,
-        env: env.value,
-        headers: headers.value,
-        allowPrivate: transport === 'stdio' ? false : allowPrivate,
-        cwd: transport === 'stdio' ? cwd : '',
-        timeout,
-      },
-    },
-  };
+  return normalizeMcpServerInputImpl(input, existing, options);
 }
 
 function failInput(result) {
@@ -1429,201 +1060,23 @@ export function saveAggregationToolPrefs(id, input = {}) {
 }
 
 /* -------------------------------- 导出 -------------------------------- */
-
-function gatewayExportEntry({ name, pathName, baseUrl, transport = 'http', description = '' }) {
-  const url = buildPublicUrl(baseUrl, pathName);
-  return {
-    name,
-    entry: {
-      type: transport,
-      url,
-      headers: { Authorization: 'Bearer ${SUBDECK_MCP_TOKEN}' },
-      ...(description ? { description } : {}),
-    },
-    variable: {
-      name: 'SUBDECK_MCP_TOKEN',
-      serverId: 0,
-      serverName: name,
-      key: 'Authorization',
-      kind: 'builtin',
-    },
-  };
-}
-
-function placeholderToken(value) {
-  return (
-    String(value || '')
-      .toUpperCase()
-      .replace(/[^A-Z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'VALUE'
-  );
-}
-
-function placeholderName(serverName, serverId, key) {
-  const server =
-    placeholderToken(serverName) === 'VALUE' ? `SERVER_${serverId}` : placeholderToken(serverName);
-  return `SUB_DECK_MCP_${server}_${placeholderToken(key)}`;
-}
-
-function buildUpstreamExportEntry(row, { format, plaintext }) {
-  const config = decodeMcpConfig(row.config_cipher);
-  const variables = [];
-  const entry = {};
-  if (row.transport === 'stdio') {
-    if (format === 'ccswitch') entry.type = 'stdio';
-    entry.command = config.command;
-    if (config.args.length) entry.args = [...config.args];
-    if (config.cwd) entry.cwd = config.cwd;
-  } else {
-    entry.type = row.transport;
-    entry.url = config.url;
-  }
-  const env = {};
-  for (const item of config.env) {
-    if (plaintext) env[item.key] = item.value;
-    else {
-      const name = placeholderName(row.name, row.id, item.key);
-      env[item.key] = `\${${name}}`;
-      variables.push({
-        name,
-        serverId: Number(row.id),
-        serverName: row.name,
-        key: item.key,
-        kind: 'env',
-      });
-    }
-  }
-  if (Object.keys(env).length) entry.env = env;
-  if (row.transport !== 'stdio') {
-    const headers = {};
-    for (const item of config.headers) {
-      if (plaintext) headers[item.key] = item.value;
-      else {
-        const name = placeholderName(row.name, row.id, item.key);
-        headers[item.key] = `\${${name}}`;
-        variables.push({
-          name,
-          serverId: Number(row.id),
-          serverName: row.name,
-          key: item.key,
-          kind: 'header',
-        });
-      }
-    }
-    if (Object.keys(headers).length) entry.headers = headers;
-  }
-  return { entry, variables };
-}
-
-/**
- * 导出 MCP 客户端配置。
- * - target=resource&id=0：内置网关端点；
- * - target=resource&id>0：外部资源保持 1.31.0 的上游配置导出；
- * - target=aggregation&id>0：聚合网关端点；
- * - 不传 target：旧行为（内置 + 全部外部资源）。
+/*
+ * 导出域（S4-18 移至 src/modules/mcp-server/export/）：gatewayExportEntry、
+ * placeholderToken、placeholderName、buildUpstreamExportEntry、exportMcpConfig
+ * 整域搬迁；decodeMcpConfig、buildPublicUrl、DB 行查询与 MCP_EXPORT_FORMATS
+ * 留根单主、经冻结 deps 注入。公共签名保持 exportMcpConfig({...} = {})，arity=0。
  */
-export function exportMcpConfig({
-  target = '',
-  id,
-  format = 'claude',
-  plaintext = false,
-  confirm = false,
-  publicInfo = {},
-} = {}) {
-  const exportFormat = String(format || 'claude').toLowerCase();
-  if (!MCP_EXPORT_FORMATS.includes(exportFormat)) {
-    throw new HttpError(400, '导出格式只支持 claude / ccswitch', {
-      code: 'invalid_format',
-      field: 'format',
-    });
-  }
-  const includePlaintext = plaintext === true || plaintext === '1' || plaintext === 1;
-  if (includePlaintext && confirm !== true && confirm !== '1' && confirm !== 1) {
-    throw new HttpError(400, '明文导出需要二次确认', {
-      code: 'confirmation_required',
-      field: 'confirm',
-    });
-  }
-  const baseUrl = publicInfo.baseUrl || '';
-  const warnings = [];
-  const mcpServers = {};
-  const variables = [];
-  let targetName = 'all';
-  let targetId = null;
+const MCP_EXPORT_DEPS = Object.freeze({
+  decodeMcpConfig,
+  buildPublicUrl,
+  getAggregationRow,
+  listAggregationServerRows,
+  getMcpResourceRow,
+  listMcpResourceRows,
+  MCP_EXPORT_FORMATS,
+});
+const { exportMcpConfig: exportMcpConfigImpl } = createMcpConfigExport(MCP_EXPORT_DEPS);
 
-  const addGateway = (name, pathName) => {
-    const built = gatewayExportEntry({ name, pathName, baseUrl });
-    mcpServers[name] = built.entry;
-    variables.push(built.variable);
-  };
-
-  if (target === 'aggregation') {
-    const aggregation = getAggregationRow(id);
-    if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
-    targetName = 'aggregation';
-    targetId = Number(aggregation.id);
-    addGateway(aggregation.name, `/mcp/g/${aggregation.slug}`);
-    if (!aggregation.enabled) warnings.push({ code: 'endpoint_disabled', message: '聚合当前已停用' });
-    if (!listAggregationServerRows(aggregation.id).length) {
-      warnings.push({ code: 'empty_aggregation', message: '聚合内还没有 MCP，tools/list 为空' });
-    }
-  } else if (target === 'resource') {
-    targetName = 'resource';
-    targetId = Number(id ?? 0);
-    if (Number.isInteger(targetId) && targetId === 0) {
-      addGateway('subdeck', '/mcp/s/subdeck');
-    } else {
-      const row = getMcpResourceRow(targetId);
-      if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-      const built = buildUpstreamExportEntry(row, {
-        format: exportFormat,
-        plaintext: includePlaintext,
-      });
-      mcpServers[row.name] = built.entry;
-      variables.push(...built.variables);
-      if (!row.direct_enabled) {
-        warnings.push({ code: 'endpoint_disabled', message: '该资源未开启直连' });
-      }
-    }
-  } else if (target) {
-    throw new HttpError(400, 'target 只支持 resource / aggregation', {
-      code: 'invalid_target',
-      field: 'target',
-    });
-  } else {
-    addGateway('subdeck', '/mcp/s/subdeck');
-    for (const row of listMcpResourceRows()) {
-      const built = buildUpstreamExportEntry(row, {
-        format: exportFormat,
-        plaintext: includePlaintext,
-      });
-      mcpServers[row.name] = built.entry;
-      variables.push(...built.variables);
-    }
-  }
-
-  if (!baseUrl) {
-    warnings.unshift({
-      code: 'public_url_unavailable',
-      message: '无法生成绝对地址，已使用相对路径；请配置对外地址或通过域名访问',
-    });
-  }
-
-  return {
-    target: targetName,
-    id: targetId,
-    format: exportFormat,
-    plaintext: includePlaintext,
-    baseUrl,
-    urlSource: publicInfo.urlSource || 'relative',
-    publicUrlAvailable: Boolean(publicInfo.publicUrlAvailable),
-    warning: publicInfo.warning || null,
-    serverCount: Object.keys(mcpServers).length,
-    variables,
-    warnings,
-    config: { mcpServers },
-    content: { mcpServers },
-    notice:
-      '内置/聚合端点使用 ${SUBDECK_MCP_TOKEN} 占位；MCP Token 永不导出明文。',
-  };
+export function exportMcpConfig(options = {}) {
+  return exportMcpConfigImpl(options);
 }
