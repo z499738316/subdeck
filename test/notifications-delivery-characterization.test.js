@@ -4,6 +4,7 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's415-d-'));
@@ -437,23 +438,33 @@ test('D3：HTTP/网络异常重试表与分类', async () => {
   }
 });
 
+// D4 计时口径（任务 20261121013737）：请求时间采样改用 performance.now()
+// （单调、亚毫秒浮点），消除 Date.now() 挂钟毫秒截断与回拨造成的测量误差；
+// 但 Node 定时器到期按整数毫秒时钟判定，sleep(15) 仍可提前不足 1ms 触发：
+// 本机探针 20000 次 sleep(15) 实测最小 14.082ms（0.48% 低于 15），与 S4-15
+// 探针 2000 次 19 次测得 14ms（最大负偏差 1ms）一致。首个间隔下界按
+// 「S4-15 探针最大负偏差 1ms × 2」登记 2ms 定时器容差；严格递增与总间隔
+// 下界 25 不放宽：sleep(10)/sleep(20) 探针最小 9.152/19.170ms，两段总下限
+// 约 28ms，对 25 仍有 3ms 以上余量。
+const D4_TIMER_TOLERANCE_MS = 2;
+
 test('D4：重试间隔顺序、失败后成功与最终记录', async () => {
   makeDeliveryWebhook();
   setNotificationTimingForTest({ retryDelaysMs: [15, 25] });
   const times = [];
   const { delivery: recovered, calls: recoveredCalls } = await dispatchDelivery(async () => {
-    times.push(Date.now());
+    times.push(performance.now());
     if (fetchCalls.length === 1) return jsonResponse(500, {});
     return jsonResponse(200, {});
   }, 'recover');
   assert.equal(recovered.result, 'success', 'D4 第二次成功');
   assert.equal(recovered.attempts, 2, 'D4 成功即停止');
   assert.equal(recoveredCalls, 2, 'D4 两次外呼');
-  assert.ok(times[1] - times[0] >= 15, 'D4 首个间隔下界');
+  assert.ok(times[1] - times[0] >= 15 - D4_TIMER_TOLERANCE_MS, 'D4 首个间隔下界');
   times.length = 0;
   setNotificationTimingForTest({ retryDelaysMs: [10, 20] });
   const { delivery: exhausted, calls: exhaustedCalls } = await dispatchDelivery(async () => {
-    times.push(Date.now());
+    times.push(performance.now());
     return jsonResponse(503, {});
   }, 'exhaust');
   assert.equal(exhausted.result, 'failed', 'D4 最终失败');
