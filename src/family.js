@@ -19,6 +19,9 @@ import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.j
 export { STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
 import { assertSafeUrl } from './tvbox.js';
 import { errText, moduleLogger } from './infra/logger.js';
+import { createFamilyNormalize } from './modules/family/normalize/index.js';
+import { createFamilyProbe } from './modules/family/probe/index.js';
+import { createFamilyRender } from './modules/family/render/index.js';
 
 export const FAMILY_INTERVAL_MIN = 60;
 export const FAMILY_INTERVAL_MAX = 3600;
@@ -70,14 +73,6 @@ function startOfDaysAgo(days) {
   return new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
 }
 
-function hostOf(url) {
-  try {
-    return new URL(String(url)).host || '';
-  } catch {
-    return '';
-  }
-}
-
 /** 去掉 IPv6 方括号并忽略大小写，用于元数据地址比较。 */
 function normalizedHostname(parsed) {
   return String(parsed.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
@@ -118,96 +113,27 @@ async function assertFamilyUrl(value, { allowPrivate = false } = {}) {
   return parsed;
 }
 
+/*
+ * 输入归一化域（S4-19 移至 src/modules/family/normalize/）：
+ * normalizeFamilyServiceInput 与私有 hostOf 按原顺序分段归位；FAMILY_* 常量
+ * 与 normalizedHostname/isMetadataHost 留根单主，经冻结 deps 注入，目录不
+ * 反向 import 本门面。公共签名保持 (input, existing = null)。
+ */
+const FAMILY_NORMALIZE_DEPS = Object.freeze({
+  FAMILY_NAME_MAX,
+  FAMILY_GROUP_MAX,
+  FAMILY_URL_MAX,
+  FAMILY_INTERVAL_MIN,
+  FAMILY_INTERVAL_MAX,
+  FAMILY_INTERVAL_DEFAULT,
+  normalizedHostname,
+  isMetadataHost,
+});
+const { normalizeFamilyServiceInput: normalizeFamilyServiceInputImpl } =
+  createFamilyNormalize(FAMILY_NORMALIZE_DEPS);
+
 export function normalizeFamilyServiceInput(input, existing = null) {
-  const errors = [];
-  const errorDetails = [];
-  const source = input && typeof input === 'object' ? input : {};
-
-  const name = String(source.name ?? existing?.name ?? '').trim();
-  if (!name) {
-    errors.push('名称不能为空');
-    errorDetails.push({ field: 'name', message: '名称不能为空' });
-  } else if (name.length > FAMILY_NAME_MAX) {
-    errors.push(`名称不能超过 ${FAMILY_NAME_MAX} 个字符`);
-    errorDetails.push({ field: 'name', message: `名称不能超过 ${FAMILY_NAME_MAX} 个字符` });
-  }
-
-  const group = String(source.group ?? existing?.group ?? '').trim();
-  if (group.length > FAMILY_GROUP_MAX) {
-    errors.push(`分组不能超过 ${FAMILY_GROUP_MAX} 个字符`);
-    errorDetails.push({ field: 'group', message: `分组不能超过 ${FAMILY_GROUP_MAX} 个字符` });
-  }
-
-  let url = existing?.url || '';
-  if (source.url !== undefined) {
-    url = typeof source.url === 'string' ? source.url.trim() : '';
-  }
-  if (!url && !existing) {
-    errors.push('服务 URL 不能为空');
-    errorDetails.push({ field: 'url', message: '服务 URL 不能为空' });
-  } else if (url.length > FAMILY_URL_MAX) {
-    errors.push(`服务 URL 不能超过 ${FAMILY_URL_MAX} 个字符`);
-    errorDetails.push({ field: 'url', message: `服务 URL 不能超过 ${FAMILY_URL_MAX} 个字符` });
-  } else if (url) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        errors.push('服务 URL 只支持 http/https 地址');
-        errorDetails.push({ field: 'url', message: '只支持 http/https 地址' });
-      }
-      if (parsed.username || parsed.password) {
-        errors.push('服务 URL 不能包含账号密码');
-        errorDetails.push({ field: 'url', message: '不能包含账号密码' });
-      }
-      if (isMetadataHost(normalizedHostname(parsed))) {
-        errors.push('云元数据地址不允许探测');
-        errorDetails.push({ field: 'url', message: '云元数据地址不允许探测' });
-      }
-    } catch {
-      errors.push('服务 URL 不合法');
-      errorDetails.push({ field: 'url', message: '服务 URL 不合法' });
-    }
-  }
-
-  let intervalSeconds;
-  if (source.intervalSeconds === undefined) {
-    intervalSeconds = existing?.intervalSeconds ?? FAMILY_INTERVAL_DEFAULT;
-  } else {
-    const num = Number(source.intervalSeconds);
-    if (!Number.isInteger(num) || num < FAMILY_INTERVAL_MIN || num > FAMILY_INTERVAL_MAX) {
-      errors.push(`检查间隔需在 ${FAMILY_INTERVAL_MIN}–${FAMILY_INTERVAL_MAX} 秒之间`);
-      errorDetails.push({
-        field: 'intervalSeconds',
-        message: `检查间隔需在 ${FAMILY_INTERVAL_MIN}–${FAMILY_INTERVAL_MAX} 秒之间`,
-      });
-      intervalSeconds = FAMILY_INTERVAL_DEFAULT;
-    } else {
-      intervalSeconds = num;
-    }
-  }
-
-  const enabled =
-    source.enabled === undefined
-      ? (existing ? Boolean(existing.enabled) : true)
-      : Boolean(source.enabled);
-  const allowPrivate =
-    source.allowPrivate === undefined
-      ? (existing ? Boolean(existing.allowPrivate) : false)
-      : Boolean(source.allowPrivate);
-
-  return {
-    errors,
-    errorDetails,
-    value: {
-      name,
-      group,
-      url,
-      intervalSeconds,
-      enabled,
-      allowPrivate,
-      host: url ? hostOf(url) : existing?.host || '',
-    },
-  };
+  return normalizeFamilyServiceInputImpl(input, existing);
 }
 
 function latestCheckSubquery() {
@@ -346,151 +272,22 @@ export function deleteFamilyService(id) {
   return Number(info.changes) > 0;
 }
 
-function classifyStatusCode(statusCode) {
-  if (statusCode >= 200 && statusCode < 400) return 'online';
-  if (statusCode === 401 || statusCode === 403) return 'auth';
-  return 'error';
-}
-
-function classifyFetchError(err, aborted) {
-  if (aborted) return 'timeout';
-  const code = String(err?.cause?.code || err?.code || '');
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'dns';
-  if (
-    code.startsWith('ERR_TLS') ||
-    code.includes('CERT_') ||
-    code.includes('UNABLE_TO_VERIFY') ||
-    code.includes('SELF_SIGNED')
-  ) {
-    return 'tls';
-  }
-  return 'network';
-}
-
-async function readCappedBody(response) {
-  let bytes = 0;
-  try {
-    if (!response.body) return 0;
-    const reader = response.body.getReader();
-    while (bytes < FAMILY_CHECK_MAX_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes = Math.min(bytes + (value?.byteLength || 0), FAMILY_CHECK_MAX_BYTES);
-    }
-    if (bytes >= FAMILY_CHECK_MAX_BYTES) {
-      try {
-        await reader.cancel();
-      } catch {
-        /* 忽略取消失败 */
-      }
-    }
-  } catch {
-    /* 响应体读取失败不影响状态判断 */
-  }
-  return bytes;
-}
-
-/**
- * 只读探测单个 URL。返回 status / httpStatus / elapsedMs / errorCode，
- * 不保存任何响应体、地址或请求头。
+/*
+ * 探测域（S4-19 移至 src/modules/family/probe/）：probeFamilyUrl 与私有
+ * classifyStatusCode/classifyFetchError/readCappedBody 按原顺序分段归位；
+ * FAMILY_CHECK_* 常量与 assertFamilyUrl 留根单主，经冻结 deps 注入。
+ * 只读 GET、manual 重定向、每跳重验、3 跳/5s/64KB 上限与仅 UA 头零改动。
  */
+const FAMILY_PROBE_DEPS = Object.freeze({
+  FAMILY_CHECK_TIMEOUT_MS,
+  FAMILY_CHECK_MAX_BYTES,
+  FAMILY_CHECK_MAX_REDIRECTS,
+  assertFamilyUrl,
+});
+const { probeFamilyUrl: probeFamilyUrlImpl } = createFamilyProbe(FAMILY_PROBE_DEPS);
+
 export async function probeFamilyUrl(url, { allowPrivate = false } = {}) {
-  const startedAt = Date.now();
-  const deadline = startedAt + FAMILY_CHECK_TIMEOUT_MS;
-  let current = String(url);
-
-  try {
-    await assertFamilyUrl(current, { allowPrivate });
-  } catch {
-    return {
-      status: 'offline',
-      httpStatus: 0,
-      elapsedMs: 0,
-      errorCode: 'target_blocked',
-    };
-  }
-
-  for (let redirects = 0; ; redirects += 1) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return {
-        status: 'offline',
-        httpStatus: 0,
-        elapsedMs: Date.now() - startedAt,
-        errorCode: 'timeout',
-      };
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), remaining);
-    let response;
-    try {
-      response = await fetch(current, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: { 'user-agent': 'Sub-Deck-StatusProbe/1.0' },
-      });
-    } catch (err) {
-      clearTimeout(timer);
-      return {
-        status: 'offline',
-        httpStatus: 0,
-        elapsedMs: Date.now() - startedAt,
-        errorCode: classifyFetchError(err, controller.signal.aborted),
-      };
-    }
-
-    const location = response.headers.get('location');
-    if (response.status >= 300 && response.status < 400 && location) {
-      clearTimeout(timer);
-      // 未消费的响应体需要主动取消，避免连接挂起。
-      try {
-        await response.body?.cancel();
-      } catch {
-        /* 忽略取消失败 */
-      }
-      if (redirects >= FAMILY_CHECK_MAX_REDIRECTS) {
-        return {
-          status: 'offline',
-          httpStatus: 0,
-          elapsedMs: Date.now() - startedAt,
-          errorCode: 'redirect_limit',
-        };
-      }
-      let next;
-      try {
-        next = new URL(location, current).toString();
-      } catch {
-        return {
-          status: 'offline',
-          httpStatus: 0,
-          elapsedMs: Date.now() - startedAt,
-          errorCode: 'redirect_blocked',
-        };
-      }
-      try {
-        await assertFamilyUrl(next, { allowPrivate });
-      } catch {
-        return {
-          status: 'offline',
-          httpStatus: 0,
-          elapsedMs: Date.now() - startedAt,
-          errorCode: 'redirect_blocked',
-        };
-      }
-      current = next;
-      continue;
-    }
-
-    await readCappedBody(response);
-    clearTimeout(timer);
-    return {
-      status: classifyStatusCode(response.status),
-      httpStatus: response.status,
-      elapsedMs: Date.now() - startedAt,
-      errorCode: '',
-    };
-  }
+  return probeFamilyUrlImpl(url, { allowPrivate });
 }
 
 function pruneFamilyChecks(serviceId, now = nowIso()) {
@@ -816,34 +613,6 @@ export function getFamilyStatusPageLink() {
   };
 }
 
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function formatPublicTime(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 16).replace('T', ' ');
-  }
-}
-
 function overallStatus(services) {
   if (!services.length) return 'unknown';
   const statuses = services.map((item) => item.lastStatus);
@@ -873,105 +642,22 @@ export function familyStatusPageData() {
   };
 }
 
-export function renderFamilyStatusPageHtml() {
-  const data = familyStatusPageData();
-  const updated = data.updatedAt ? formatPublicTime(data.updatedAt) : '尚未检查';
-  const groupsHtml = data.groups.length
-    ? data.groups
-        .map(
-          (group) => `
-        <section class="group">
-          <h2>${escapeHtml(group.name)}</h2>
-          <div class="cards">
-            ${group.items
-              .map((service) => {
-                const status = FAMILY_STATUSES.includes(service.lastStatus)
-                  ? service.lastStatus
-                  : 'unknown';
-                const label = FAMILY_STATUS_LABELS[status];
-                const checked = service.lastCheckedAt
-                  ? formatPublicTime(service.lastCheckedAt)
-                  : '尚未检查';
-                const elapsed =
-                  status !== 'unknown' && service.lastElapsedMs
-                    ? `<span class="meta">耗时 ${service.lastElapsedMs} ms</span>`
-                    : '';
-                return `
-              <article class="card">
-                <div class="card-head">
-                  <span class="name">${escapeHtml(service.name)}</span>
-                  <span class="pill pill-${status}">${label}</span>
-                </div>
-                <div class="meta">${escapeHtml(checked)}</div>
-                ${elapsed}
-              </article>`;
-              })
-              .join('')}
-          </div>
-        </section>`
-        )
-        .join('')
-    : '<p class="empty">暂无已启用的家庭服务</p>';
+/*
+ * 渲染域（S4-19 移至 src/modules/family/render/）：renderFamilyStatusPageHtml
+ * 拆 renderGroupSection/renderServiceCard/renderDocument 分段，模板逐字节
+ * 等价；escapeHtml/formatPublicTime 随域私有。familyStatusPageData 与
+ * FAMILY_STATUSES/FAMILY_STATUS_LABELS 留根单主，经冻结 deps 注入。
+ */
+const FAMILY_RENDER_DEPS = Object.freeze({
+  familyStatusPageData,
+  FAMILY_STATUSES,
+  FAMILY_STATUS_LABELS,
+});
+const { renderFamilyStatusPageHtml: renderFamilyStatusPageHtmlImpl } =
+  createFamilyRender(FAMILY_RENDER_DEPS);
 
-  const overallLabel = FAMILY_STATUS_LABELS[data.overall] || '未检查';
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>家庭服务状态</title>
-<style>
-  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#64708a; --line:#e3e7ee;
-          --online:#178a4c; --auth:#9a6200; --error:#c43131; --offline:#6b7280; --unknown:#64708a; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#14171c; --card:#1d222a; --text:#e8ecf2; --muted:#98a3b5; --line:#2d3440;
-            --online:#3ddc84; --auth:#f2b544; --error:#ff6b6b; --offline:#9aa4b2; --unknown:#98a3b5; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text);
-         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-         line-height:1.5; }
-  main { max-width:960px; margin:0 auto; padding:32px 20px 48px; }
-  header { margin-bottom:24px; }
-  h1 { font-size:22px; margin:0 0 6px; }
-  .brand { font-size:12px; letter-spacing:.08em; color:var(--muted); margin-bottom:8px; } .brand-sub { margin-left:8px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace; font-size:10px; letter-spacing:.08em; color:var(--muted); }
-  .summary { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; color:var(--muted); font-size:14px; }
-  .overall { font-weight:600; color:var(--text); }
-  section.group { margin-top:24px; }
-  h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; }
-  .cards { display:grid; gap:10px; grid-template-columns:1fr; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
-  .card-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-  .name { font-weight:600; word-break:break-word; }
-  .meta { color:var(--muted); font-size:13px; margin-top:4px; }
-  .pill { border-radius:999px; padding:2px 10px; font-size:12px; white-space:nowrap; border:1px solid currentColor; }
-  .pill-online { color:var(--online); }
-  .pill-auth { color:var(--auth); }
-  .pill-error { color:var(--error); }
-  .pill-offline { color:var(--offline); }
-  .pill-unknown { color:var(--unknown); }
-  .empty { color:var(--muted); }
-  footer { margin-top:32px; color:var(--muted); font-size:12px; }
-  @media (min-width:720px) { .cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-  @media (max-width:390px) { main { padding:20px 14px 36px; } h1 { font-size:19px; } }
-</style>
-</head>
-<body>
-<main>
-  <header>
-    <div class="brand">订阅控制台<span class="brand-sub">Sub-Deck</span></div>
-    <h1>家庭服务状态</h1>
-    <div class="summary">
-      <span class="overall">整体：${overallLabel}</span>
-      <span>更新于 ${escapeHtml(updated)}</span>
-    </div>
-  </header>
-  ${groupsHtml}
-  <footer>只读状态页 · 不包含服务地址、密钥或错误详情</footer>
-</main>
-</body>
-</html>`;
+export function renderFamilyStatusPageHtml() {
+  return renderFamilyStatusPageHtmlImpl();
 }
 
 /** 公开入口：禁用、路径不匹配或 token 错误一律返回 null（调用方回 404）。 */
