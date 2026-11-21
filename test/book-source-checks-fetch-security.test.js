@@ -136,8 +136,13 @@ test('A2b 书源携带 Cookie/Authorization/Referer：跨源与回同源每跳�
     assert.equal('body' in call.options, false);
   }
   const requests = JSON.stringify(fetchStub.log);
-  for (const secret of ['secret-cookie', 's417-secret-auth', 's417-referrer.example.test']) {
-    assert.equal(requests.includes(secret), false, secret);
+  const forbiddenFragments = [
+    ['A2b-COOKIE', 'secret-cookie'],
+    ['A2b-AUTHORIZATION', 's417-secret-auth'],
+    ['A2b-REFERER', 's417-referrer.example.test'],
+  ];
+  for (const [caseId, fragment] of forbiddenFragments) {
+    assert.equal(requests.includes(fragment), false, caseId);
   }
 });
 
