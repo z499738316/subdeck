@@ -23,7 +23,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-upstream-resi
 process.env.DATA_DIR = dataDir;
 process.env.SUB_DECK_HOLIDAY_SCHEDULER = '0';
 
-const stdioFixture = path.join(root, 'test/fixtures/mcp-mock-stdio.mjs');
+const stdioFixture = path.join(dataDir, 'mcp-mock-stdio.mjs');
+fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
 
 const {
   checkUpstream,
@@ -49,7 +50,7 @@ test.after(() => {
     try {
       const listing = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
       for (const line of listing.split('\n')) {
-        if (!line.includes(marker)) continue;
+        if (!line.includes(stdioFixture) || !line.includes(marker)) continue;
         const pid = Number(line.trim().split(/\s+/)[0]);
         if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
           try {

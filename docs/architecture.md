@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-16
+updated: 2026-11-22
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -55,6 +55,7 @@ src/http/                 路由表、handler、中间件、静态文件、公�
   middleware/             访问 token、错误处理
 src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、生命周期、后台任务、日志、代理 socket、关闭
 src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/...
+  mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查（owner=src/mcp-upstream.js）
 src/shared/               跨模块共享的纯函数/类型
 src/*.js                  43 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4

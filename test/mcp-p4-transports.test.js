@@ -26,10 +26,11 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const stdioFixture = path.join(root, 'test/fixtures/mcp-mock-stdio.mjs');
 const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
 const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
 const scriptsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-p4-scripts-'));
+const stdioFixture = path.join(scriptsDir, 'mcp-mock-stdio.mjs');
+fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 let instance = null;

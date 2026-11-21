@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-endpoints-'));
-const stdioFixture = path.join(root, 'test/fixtures/mcp-mock-stdio.mjs');
+const stdioFixture = path.join(dataDir, 'mcp-mock-stdio.mjs');
+fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
 const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
 const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
 
