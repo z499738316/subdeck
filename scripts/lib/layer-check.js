@@ -45,6 +45,11 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/versions/', owner: 'src/versions.js' },
   { dir: 'src/modules/notifications/normalize/', owner: 'src/notifications.js' },
   { dir: 'src/modules/notifications/delivery/', owner: 'src/notifications.js' },
+  { dir: 'src/modules/audit-detail/resources/', owner: 'src/audit-detail.js' },
+  { dir: 'src/modules/audit-detail/aggregates/', owner: 'src/audit-detail.js' },
+  { dir: 'src/modules/audit-detail/subscriptions/', owner: 'src/audit-detail.js' },
+  { dir: 'src/modules/audit-detail/notifications/', owner: 'src/audit-detail.js' },
+  { dir: 'src/modules/audit-detail/ai/', owner: 'src/audit-detail.js' },
 ];
 
 export function privateDirViolation(from, to) {

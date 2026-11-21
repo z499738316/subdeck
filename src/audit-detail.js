@@ -1,11 +1,9 @@
-import { db } from './db.js';
-import {
-  AI_CAPABILITY_INFO,
-  aiSceneInfo,
-  normalizeAiModelType,
-  normalizeAiScene,
-  aiModelTypeInfo,
-} from './shared/ai/protocol/index.js';
+import { createResourceAudit } from './modules/audit-detail/resources/index.js';
+import { createBookSourceHeaderAudit } from './modules/audit-detail/resources/headers.js';
+import { createAggregateAudit } from './modules/audit-detail/aggregates/index.js';
+import { createSubscriptionAudit } from './modules/audit-detail/subscriptions/index.js';
+import { createNotificationAudit } from './modules/audit-detail/notifications/index.js';
+import { createAiAudit } from './modules/audit-detail/ai/index.js';
 
 /*
  * 操作日志字段级明细（1.27.0）。
@@ -303,6 +301,13 @@ function sanitizeEntry(raw) {
   const entry = { field, label, type };
   let truncated = Boolean(raw.truncated);
 
+  truncated = sanitizeEntryValues(raw, entry, truncated);
+  if (truncated) entry.truncated = true;
+  return { entry, truncated };
+}
+
+function sanitizeEntryValues(raw, entry, truncated) {
+  const type = entry.type;
   if (type === 'members') {
     const from = asFiniteInt(raw.from, { min: 0 });
     const to = asFiniteInt(raw.to, { min: 0 });
@@ -345,9 +350,7 @@ function sanitizeEntry(raw) {
       if (value.truncated) truncated = true;
     }
   }
-
-  if (truncated) entry.truncated = true;
-  return { entry, truncated };
+  return truncated;
 }
 
 function sanitizeContent(raw) {
@@ -424,7 +427,16 @@ function deriveSummary(changes, content) {
   return unique.slice(0, 6).join('、');
 }
 
-function materialize({ summary, snapshot, changes, content, extra, omitted, summaryCap, truncated }) {
+function materialize({
+  summary,
+  snapshot,
+  changes,
+  content,
+  extra,
+  omitted,
+  summaryCap,
+  truncated,
+}) {
   const fullText = `${summary}${omitted > 0 ? ` · 等 ${omitted} 项` : ''}`;
   const clipped = sliceCodePoints(fullText, summaryCap);
   const summaryClipped = clipped !== fullText;
@@ -434,7 +446,7 @@ function materialize({ summary, snapshot, changes, content, extra, omitted, summ
   if (content) detail.content = content;
   if (omitted > 0) detail.omitted = omitted;
   detail.truncated = Boolean(
-    truncated || omitted > 0 || summaryClipped || changes.some((entry) => entry.truncated)
+    truncated || omitted > 0 || summaryClipped || changes.some((entry) => entry.truncated),
   );
   Object.assign(detail, extra);
   return { detail, json: JSON.stringify(detail), summaryClipped };
@@ -531,17 +543,10 @@ export function buildAuditDetail({
   extra = {},
   budget = AUDIT_DETAIL_BUDGET,
 } = {}) {
-  const changes = [];
-  let truncated = false;
-  for (const raw of Array.isArray(rawChanges) ? rawChanges : []) {
-    const sanitized = sanitizeEntry(raw);
-    if (!sanitized) continue;
-    changes.push(sanitized.entry);
-    if (sanitized.truncated) truncated = true;
-  }
-  let content = sanitizeContent(rawContent);
-  if (rawContent && !content) truncated = true;
-  const extras = sanitizeExtra(extra);
+  const state = createAuditState({ rawChanges, rawContent, extra });
+  const { changes, extras } = state;
+  let { truncated } = state;
+  const { content } = state;
   const totalChanges = changes.length;
   let omitted = 0;
   let summaryCap = 200;
@@ -549,46 +554,30 @@ export function buildAuditDetail({
 
   const customSummary = clampText(summary, 200).value;
 
-  const render = () =>
+  const render = (state) =>
     materialize({
       summary: customSummary || deriveSummary(changes, content),
       snapshot,
       changes,
       content,
       extra: extras,
-      omitted,
-      summaryCap,
-      truncated,
+      omitted: state.omitted,
+      summaryCap: state.summaryCap,
+      truncated: state.truncated,
     });
 
-  let built = render();
-  while (built.json.length > budget) {
-    const dropIndex = findDropIndex(changes);
-    if (dropIndex >= 0) {
-      changes.splice(dropIndex, 1);
-      omitted += 1;
-      built = render();
-      continue;
-    }
-    if (compressContentStep(content)) {
-      truncated = true;
-      built = render();
-      continue;
-    }
-    if (summaryCap > 40) {
-      summaryCap = Math.max(40, summaryCap - 40);
-      built = render();
-      continue;
-    }
-    if (valueStep < VALUE_STEPS.length) {
-      const changed = shrinkValuesStep(changes, valueStep);
-      valueStep += 1;
-      if (changed) truncated = true;
-      built = render();
-      continue;
-    }
-    break;
-  }
+  let built = render({ omitted, summaryCap, truncated });
+  ({ built, omitted } = compressWithinBudget({
+    built,
+    render,
+    changes,
+    content,
+    budget,
+    omitted,
+    summaryCap,
+    valueStep,
+    truncated,
+  }));
 
   if (built.json.length > AUDIT_DETAIL_MAX) {
     // 理论上不可达：上面的裁剪已把结构压到预算内。这里仍保证落库是合法 JSON。
@@ -602,6 +591,53 @@ export function buildAuditDetail({
     return emergency;
   }
   return built.detail;
+}
+
+function createAuditState({ rawChanges, rawContent, extra }) {
+  const changes = [];
+  let truncated = false;
+  for (const raw of Array.isArray(rawChanges) ? rawChanges : []) {
+    const sanitized = sanitizeEntry(raw);
+    if (!sanitized) continue;
+    changes.push(sanitized.entry);
+    if (sanitized.truncated) truncated = true;
+  }
+  const content = sanitizeContent(rawContent);
+  if (rawContent && !content) truncated = true;
+  return { changes, content, truncated, extras: sanitizeExtra(extra) };
+}
+
+function compressWithinBudget(state) {
+  let { built, omitted, summaryCap, valueStep, truncated } = state;
+  const { render, changes, content, budget } = state;
+  while (built.json.length > budget) {
+    const dropIndex = findDropIndex(changes);
+    if (dropIndex >= 0) {
+      changes.splice(dropIndex, 1);
+      omitted += 1;
+      built = render({ omitted, summaryCap, truncated });
+      continue;
+    }
+    if (compressContentStep(content)) {
+      truncated = true;
+      built = render({ omitted, summaryCap, truncated });
+      continue;
+    }
+    if (summaryCap > 40) {
+      summaryCap = Math.max(40, summaryCap - 40);
+      built = render({ omitted, summaryCap, truncated });
+      continue;
+    }
+    if (valueStep < VALUE_STEPS.length) {
+      const changed = shrinkValuesStep(changes, valueStep);
+      valueStep += 1;
+      if (changed) truncated = true;
+      built = render({ omitted, summaryCap, truncated });
+      continue;
+    }
+    break;
+  }
+  return { built, omitted, summaryCap, valueStep, truncated };
 }
 
 /* ----------------------------- 小工具 ----------------------------- */
@@ -697,7 +733,10 @@ function memberIdentityList(items, resolver = null) {
   return out;
 }
 
-function memberChange(changes, { field, label, beforeList, afterList, snapshot = false, side = 'to' }) {
+function memberChange(
+  changes,
+  { field, label, beforeList, afterList, snapshot = false, side = 'to' },
+) {
   const before = Array.isArray(beforeList) ? beforeList : [];
   const after = Array.isArray(afterList) ? afterList : [];
   if (snapshot) {
@@ -760,1739 +799,82 @@ function listChange(changes, { field, label, before, after, snapshot = false, si
   });
 }
 
-/* ----------------------------- 资源 ----------------------------- */
+const { auditPlainObject, pushAiSnapshot, pushAiChanges, aiSceneLabel } = createAiAudit({
+  pushSecret,
+  pushValue,
+  pushUrlChange,
+  listChange,
+  maskUrl,
+});
+const resourceAudits = createResourceAudit({
+  buildAuditDetail,
+  maskUrl,
+  maskHost,
+  pushValue,
+  pushLength,
+  pushSecret,
+  secretStatus,
+  pushUrlChange,
+  auditPlainObject,
+  pushAiSnapshot,
+  pushAiChanges,
+  pushBookSourceHeaderChanges: createBookSourceHeaderAudit({ pushSecret })
+    .pushBookSourceHeaderChanges,
+});
+const aggregateAudits = createAggregateAudit({
+  buildAuditDetail,
+  maskHost,
+  pushValue,
+  pushSecret,
+  secretStatus,
+  memberIdentityList,
+  memberChange,
+  aiSceneLabel,
+});
+const subscriptionAudits = createSubscriptionAudit({
+  buildAuditDetail,
+  maskHostList,
+  pushValue,
+  pushLength,
+  pushSecret,
+  secretStatus,
+  listChange,
+});
+const notificationAudits = createNotificationAudit({
+  buildAuditDetail,
+  pushValue,
+  pushSecret,
+  secretStatus,
+  listChange,
+});
 
-/** 审计快照里的 JSON 对象字段：只保留普通对象并深拷贝，避免引用外部可变值。 */
-function auditPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  try {
-    const cloned = JSON.parse(JSON.stringify(value));
-    return cloned && typeof cloned === 'object' && !Array.isArray(cloned) ? cloned : {};
-  } catch {
-    return {};
-  }
-}
-
-function resourceState(resource) {
-  const source = resource || {};
-  const ai = source.ai && typeof source.ai === 'object' ? source.ai : null;
-  return {
-    id: Number(source.id) || null,
-    name: String(source.name || ''),
-    slug: String(source.slug || ''),
-    kind: String(source.kind || ''),
-    ruleType: String(source.ruleType || ''),
-    behavior: String(source.behavior || ''),
-    format: String(source.format || ''),
-    enabled: Boolean(source.enabled),
-    descriptionLength: String(source.description || '').length,
-    interval: Number(source.interval) || 0,
-    sourceUrl: String(source.sourceUrl || ''),
-    sourceAutoUpdate: source.sourceAutoUpdate !== false,
-    sourceInterval: Number(source.sourceInterval) || 0,
-    accessToken: String(source.accessToken || ''),
-    content: String(source.content || ''),
-    contentBytes: Buffer.byteLength(String(source.content || ''), 'utf8'),
-    ai: ai
-      ? {
-          protocol: String(ai.protocol || ''),
-          baseUrl: String(ai.baseUrl || ''),
-          model: String(ai.model || ''),
-          modelType: normalizeAiModelType(ai.modelType),
-          capabilities: Array.isArray(ai.capabilities)
-            ? ai.capabilities.map((item) => String(item))
-            : [],
-          typeConfig: auditPlainObject(ai.typeConfig),
-          limits: auditPlainObject(ai.limits),
-          auth: String(ai.auth || ''),
-          thinkingPolicy: String(ai.thinkingPolicy || ''),
-          allowPrivate: Boolean(ai.allowPrivate),
-          endpoints: Array.isArray(ai.endpoints) ? ai.endpoints.map((item) => String(item)) : [],
-          pricing: {
-            mode:
-              ai.pricing?.mode === 'per_request' ||
-              ai.pricing?.mode === 'per_unit' ||
-              ai.pricing?.mode === 'expression'
-                ? ai.pricing.mode
-                : 'usage',
-            expression:
-              typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '',
-            input: Number(ai.pricing?.input) || 0,
-            output: Number(ai.pricing?.output) || 0,
-            cacheWrite: Number(ai.pricing?.cacheWrite) || 0,
-            cacheRead: Number(ai.pricing?.cacheRead) || 0,
-            request: Number(ai.pricing?.request) || 0,
-            multiplier:
-              ai.pricing?.multiplier === undefined ? 1 : Number(ai.pricing?.multiplier) || 0,
-            unit: typeof ai.pricing?.unit === 'string' ? ai.pricing.unit : '',
-            unitSize: Number(ai.pricing?.unitSize) || 0,
-            unitPrice: Number(ai.pricing?.unitPrice) || 0,
-            configured: Boolean(ai.pricing?.configured),
-          },
-          hasKey: Boolean(ai.hasKey),
-        }
-      : null,
-  };
-}
-
-function versionContent(version, { bytes, sourceHost, previousVersionNo } = {}) {
-  if (!version || typeof version !== 'object') {
-    const content = { bytes: Number(bytes) || 0, bytesDelta: 0 };
-    if (sourceHost) content.sourceHost = sourceHost;
-    return content;
-  }
-  const summary = version.summary && typeof version.summary === 'object' ? version.summary : {};
-  const content = {
-    bytes: Number(version.contentBytes) || Number(bytes) || 0,
-  };
-  if (summary.bytesDelta !== undefined && Number.isFinite(Number(summary.bytesDelta))) {
-    content.bytesDelta = Number(summary.bytesDelta);
-  }
-  if (version.contentHash) content.hash = String(version.contentHash);
-  if (version.versionNo) content.versionNo = Number(version.versionNo);
-  const previous =
-    previousVersionNo !== undefined
-      ? Number(previousVersionNo)
-      : version.versionNo > 1
-        ? Number(version.versionNo) - 1
-        : undefined;
-  if (previous > 0) content.previousVersionNo = previous;
-  if (Array.isArray(summary.changedFields)) content.changedFields = summary.changedFields;
-  for (const key of ['added', 'removed', 'modified']) {
-    if (summary[key] !== undefined) content[key] = Number(summary[key]);
-  }
-  if (summary.truncated === true) content.truncated = true;
-  if (sourceHost) content.sourceHost = sourceHost;
-  return content;
-}
-
-function pushResourceCommonSnapshot(changes, state, side, { includeDescription = false } = {}) {
-  changes.push({ field: 'name', label: '名称', type: 'text', [side]: state.name });
-  changes.push({ field: 'slug', label: '公开路径', type: 'text', [side]: state.slug });
-  changes.push({ field: 'kind', label: '类型', type: 'enum', [side]: state.kind });
-  if (state.kind === 'rules') {
-    changes.push({ field: 'ruleType', label: '规则子类型', type: 'enum', [side]: state.ruleType });
-    changes.push({ field: 'behavior', label: '规则行为', type: 'enum', [side]: state.behavior });
-    changes.push({ field: 'format', label: '输出格式', type: 'enum', [side]: state.format });
-  }
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', [side]: state.enabled });
-  if (includeDescription) {
-    changes.push({
-      field: 'description',
-      label: '描述',
-      type: 'length',
-      [side]: state.descriptionLength,
-    });
-    changes.push({ field: 'interval', label: '更新间隔', type: 'number', [side]: state.interval });
-  }
-}
-
-const BILLING_MODE_LABELS = {
-  usage: '按量',
-  per_request: '按次',
-  per_unit: '按单位',
-  expression: '表达式',
-};
-
-/** P2 的 6 种计量单位；用于审计值中文化。 */
-const AI_PRICING_UNIT_LABELS = {
-  tokens: 'tokens',
-  characters: '字符',
-  audio_seconds: '音频秒',
-  images: '张',
-  video_seconds: '视频秒',
-  requests: '请求（次）',
-};
-
-function billingModeLabel(value) {
-  return BILLING_MODE_LABELS[value] || BILLING_MODE_LABELS.usage;
-}
-
-const AI_TYPE_CONFIG_KEY_LABELS = {
-  dimensions: '向量维度',
-  maxInputTokens: '最大输入 tokens',
-  maxDocuments: '最大文档数',
-  voices: '音色',
-  formats: '支持格式',
-  sampleRates: '采样率',
-  strictVoices: '严格音色',
-  languages: '支持语言',
-  diarization: '说话人分离',
-  timestamps: '时间戳',
-  sizes: '尺寸',
-  maxImages: '最大图片数',
-  durations: '时长（秒）',
-  categories: '审核分类',
-};
-
-const AI_LIMITS_KEY_LABELS = {
-  contextWindow: '上下文窗口',
-  maxOutputTokens: '最大输出 tokens',
-};
-
-/** 类型配置/通用限制在审计里用中文键值文本展示，空对象返回空串。 */
-function aiConfigDetailText(value, labels) {
-  const object = auditPlainObject(value);
-  const parts = [];
-  for (const key of Object.keys(object)) {
-    const item = object[key];
-    if (item === undefined || item === null) continue;
-    let text;
-    if (Array.isArray(item)) text = item.map((entry) => String(entry)).join(' / ');
-    else if (typeof item === 'boolean') text = item ? '是' : '否';
-    else if (typeof item === 'object') text = JSON.stringify(item);
-    else text = String(item);
-    if (!text) continue;
-    parts.push(`${labels[key] || key}：${text}`);
-  }
-  return parts.join('；');
-}
-
-function aiModelTypeLabel(value) {
-  const info = aiModelTypeInfo(value);
-  return info ? info.label : normalizeAiModelType(value);
-}
-
-function aiCapabilityLabelList(values) {
-  if (!Array.isArray(values)) return [];
-  return values.map((item) => AI_CAPABILITY_INFO[item]?.label || String(item));
-}
-
-function aiSceneLabel(value) {
-  const info = aiSceneInfo(value);
-  return info ? info.label : normalizeAiScene(value);
-}
-
-function pushAiSnapshot(changes, ai, side, { keyStatus } = {}) {
-  if (!ai) return;
-  changes.push({ field: 'ai.protocol', label: '协议', type: 'enum', [side]: ai.protocol });
-  if (ai.baseUrl) {
-    changes.push({ field: 'ai.baseUrl', label: '接口地址', type: 'url', [side]: maskUrl(ai.baseUrl) });
-  }
-  changes.push({ field: 'ai.model', label: '模型', type: 'text', [side]: ai.model });
-  changes.push({
-    field: 'ai.modelType',
-    label: '模型类型',
-    type: 'enum',
-    [side]: aiModelTypeLabel(ai.modelType),
-  });
-  if (ai.capabilities.length) {
-    changes.push({
-      field: 'ai.capabilities',
-      label: '能力',
-      type: 'list',
-      [side]: aiCapabilityLabelList(ai.capabilities),
-    });
-  }
-  const typeConfigText = aiConfigDetailText(ai.typeConfig, AI_TYPE_CONFIG_KEY_LABELS);
-  if (typeConfigText) {
-    changes.push({ field: 'ai.typeConfig', label: '类型专属配置', type: 'text', [side]: typeConfigText });
-  }
-  const limitsText = aiConfigDetailText(ai.limits, AI_LIMITS_KEY_LABELS);
-  if (limitsText) {
-    changes.push({ field: 'ai.limits', label: '通用限制', type: 'text', [side]: limitsText });
-  }
-  changes.push({ field: 'ai.auth', label: '鉴权方式', type: 'enum', [side]: ai.auth });
-  changes.push({ field: 'ai.thinkingPolicy', label: '思考策略', type: 'enum', [side]: ai.thinkingPolicy });
-  changes.push({ field: 'ai.allowPrivate', label: '允许内网', type: 'bool', [side]: ai.allowPrivate });
-  if (ai.endpoints.length) {
-    changes.push({ field: 'ai.endpoints', label: '端点类型', type: 'list', [side]: ai.endpoints });
-  }
-  changes.push({
-    field: 'ai.pricing.mode',
-    label: '计费方式',
-    type: 'enum',
-    [side]: billingModeLabel(ai.pricing.mode),
-  });
-  if (ai.pricing.expression) {
-    changes.push({
-      field: 'ai.pricing.expression',
-      label: '计费表达式',
-      type: 'code',
-      [side]: ai.pricing.expression,
-    });
-  }
-  changes.push({ field: 'ai.pricing.input', label: '输入价格', type: 'number', [side]: ai.pricing.input });
-  changes.push({ field: 'ai.pricing.output', label: '输出价格', type: 'number', [side]: ai.pricing.output });
-  changes.push({
-    field: 'ai.pricing.cacheWrite',
-    label: '缓存写入价格',
-    type: 'number',
-    [side]: ai.pricing.cacheWrite,
-  });
-  changes.push({
-    field: 'ai.pricing.cacheRead',
-    label: '缓存读取价格',
-    type: 'number',
-    [side]: ai.pricing.cacheRead,
-  });
-  changes.push({
-    field: 'ai.pricing.request',
-    label: '每次请求价格',
-    type: 'number',
-    [side]: ai.pricing.request,
-  });
-  changes.push({
-    field: 'ai.pricing.multiplier',
-    label: '计费倍率',
-    type: 'number',
-    [side]: ai.pricing.multiplier,
-  });
-  // P2 按单位计费字段：本段仅透传展示，未配置时不产生审计行。
-  if (ai.pricing.unit) {
-    changes.push({
-      field: 'ai.pricing.unit',
-      label: '计费单位',
-      type: 'enum',
-      [side]: AI_PRICING_UNIT_LABELS[ai.pricing.unit] || ai.pricing.unit,
-    });
-  }
-  if (ai.pricing.unitSize) {
-    changes.push({
-      field: 'ai.pricing.unitSize',
-      label: '单位数量',
-      type: 'number',
-      [side]: ai.pricing.unitSize,
-    });
-  }
-  if (ai.pricing.unitPrice) {
-    changes.push({
-      field: 'ai.pricing.unitPrice',
-      label: '单位单价',
-      type: 'number',
-      [side]: ai.pricing.unitPrice,
-    });
-  }
-  changes.push({
-    field: 'ai.pricing.configured',
-    label: '启用计费',
-    type: 'bool',
-    [side]: ai.pricing.configured,
-  });
-  if (keyStatus) pushSecret(changes, { field: 'ai.apiKey', label: 'AI 密钥', change: keyStatus });
-}
-
-function pushAiChanges(changes, before, after, { aiKeyStatus } = {}) {
-  if (!before || !after) return;
-  pushValue(changes, { field: 'ai.protocol', label: '协议', type: 'enum', from: before.protocol, to: after.protocol });
-  pushUrlChange(changes, {
-    field: 'ai.baseUrl',
-    label: '接口地址',
-    beforeRaw: before.baseUrl,
-    afterRaw: after.baseUrl,
-  });
-  pushValue(changes, { field: 'ai.model', label: '模型', from: before.model, to: after.model });
-  pushValue(changes, {
-    field: 'ai.modelType',
-    label: '模型类型',
-    type: 'enum',
-    from: aiModelTypeLabel(before.modelType),
-    to: aiModelTypeLabel(after.modelType),
-  });
-  listChange(changes, {
-    field: 'ai.capabilities',
-    label: '能力',
-    before: aiCapabilityLabelList(before.capabilities),
-    after: aiCapabilityLabelList(after.capabilities),
-  });
-  pushValue(changes, {
-    field: 'ai.typeConfig',
-    label: '类型专属配置',
-    from: aiConfigDetailText(before.typeConfig, AI_TYPE_CONFIG_KEY_LABELS),
-    to: aiConfigDetailText(after.typeConfig, AI_TYPE_CONFIG_KEY_LABELS),
-  });
-  pushValue(changes, {
-    field: 'ai.limits',
-    label: '通用限制',
-    from: aiConfigDetailText(before.limits, AI_LIMITS_KEY_LABELS),
-    to: aiConfigDetailText(after.limits, AI_LIMITS_KEY_LABELS),
-  });
-  pushValue(changes, { field: 'ai.auth', label: '鉴权方式', type: 'enum', from: before.auth, to: after.auth });
-  pushValue(changes, {
-    field: 'ai.thinkingPolicy',
-    label: '思考策略',
-    type: 'enum',
-    from: before.thinkingPolicy,
-    to: after.thinkingPolicy,
-  });
-  pushValue(changes, {
-    field: 'ai.allowPrivate',
-    label: '允许内网',
-    type: 'bool',
-    from: before.allowPrivate,
-    to: after.allowPrivate,
-  });
-  listChange(changes, {
-    field: 'ai.endpoints',
-    label: '端点类型',
-    before: before.endpoints,
-    after: after.endpoints,
-  });
-  pushValue(changes, {
-    field: 'ai.pricing.mode',
-    label: '计费方式',
-    type: 'enum',
-    from: billingModeLabel(before.pricing.mode),
-    to: billingModeLabel(after.pricing.mode),
-  });
-  pushValue(changes, {
-    field: 'ai.pricing.expression',
-    label: '计费表达式',
-    type: 'code',
-    from: before.pricing.expression,
-    to: after.pricing.expression,
-  });
-  const pricingFields = [
-    ['input', '输入价格'],
-    ['output', '输出价格'],
-    ['cacheWrite', '缓存写入价格'],
-    ['cacheRead', '缓存读取价格'],
-    ['request', '每次请求价格'],
-    ['multiplier', '计费倍率'],
-  ];
-  for (const [key, label] of pricingFields) {
-    pushValue(changes, {
-      field: `ai.pricing.${key}`,
-      label,
-      type: 'number',
-      from: before.pricing[key],
-      to: after.pricing[key],
-    });
-  }
-  pushValue(changes, {
-    field: 'ai.pricing.unit',
-    label: '计费单位',
-    type: 'enum',
-    from: AI_PRICING_UNIT_LABELS[before.pricing.unit] || before.pricing.unit || '',
-    to: AI_PRICING_UNIT_LABELS[after.pricing.unit] || after.pricing.unit || '',
-  });
-  pushValue(changes, {
-    field: 'ai.pricing.unitSize',
-    label: '单位数量',
-    type: 'number',
-    from: before.pricing.unitSize,
-    to: after.pricing.unitSize,
-  });
-  pushValue(changes, {
-    field: 'ai.pricing.unitPrice',
-    label: '单位单价',
-    type: 'number',
-    from: before.pricing.unitPrice,
-    to: after.pricing.unitPrice,
-  });
-  pushValue(changes, {
-    field: 'ai.pricing.configured',
-    label: '启用计费',
-    type: 'bool',
-    from: before.pricing.configured,
-    to: after.pricing.configured,
-  });
-  pushSecret(changes, { field: 'ai.apiKey', label: 'AI 密钥', change: aiKeyStatus });
-}
-
-function bookSourceHeaderInfo(content) {
-  const info = { keys: new Set(), signature: '', parsed: false };
-  let parsed;
-  try {
-    parsed = JSON.parse(String(content || ''));
-  } catch {
-    return info;
-  }
-  if (!Array.isArray(parsed)) return info;
-  info.parsed = true;
-  const parts = [];
-  for (const item of parsed) {
-    if (!item || typeof item !== 'object') continue;
-    const header = item.header;
-    if (typeof header === 'string' && header.trim()) {
-      let headerValue;
-      try {
-        headerValue = JSON.parse(header);
-      } catch {
-        parts.push(`raw:${header}`);
-        continue;
-      }
-      if (headerValue && typeof headerValue === 'object' && !Array.isArray(headerValue)) {
-        for (const key of Object.keys(headerValue).sort()) info.keys.add(key);
-        parts.push(
-          Object.keys(headerValue)
-            .sort()
-            .map((key) => `${key}=${JSON.stringify(headerValue[key])}`)
-            .join('&')
-        );
-      }
-    } else if (header && typeof header === 'object' && !Array.isArray(header)) {
-      for (const key of Object.keys(header).sort()) info.keys.add(key);
-      parts.push(
-        Object.keys(header)
-          .sort()
-          .map((key) => `${key}=${JSON.stringify(header[key])}`)
-          .join('&')
-      );
-    }
-  }
-  info.signature = parts.join('|');
-  return info;
-}
-
-function pushBookSourceHeaderChanges(changes, beforeContent, afterContent) {
-  const before = bookSourceHeaderInfo(beforeContent);
-  const after = bookSourceHeaderInfo(afterContent);
-  const beforeKeys = [...before.keys].sort();
-  const afterKeys = [...after.keys].sort();
-  if (before.signature === after.signature) return;
-  const keysEqual =
-    beforeKeys.length === afterKeys.length &&
-    beforeKeys.every((key, index) => key === afterKeys[index]);
-  if (!keysEqual) {
-    changes.push({
-      field: 'bookSourceHeaders',
-      label: '书源请求头',
-      type: 'headers',
-      from: beforeKeys.slice(0, 20),
-      to: afterKeys.slice(0, 20),
-    });
-    return;
-  }
-  // 键名相同、仅值变化：只记状态，绝不落值。
-  pushSecret(changes, { field: 'bookSourceHeaders', label: '书源请求头', change: 'updated' });
-}
-
-export function resourceCreateAudit(resource, { version = null } = {}) {
-  const state = resourceState(resource);
-  const changes = [];
-  pushResourceCommonSnapshot(changes, state, 'to', { includeDescription: true });
-  if (state.sourceUrl) {
-    changes.push({
-      field: 'sourceUrl',
-      label: '来源地址',
-      type: 'url',
-      to: maskUrl(state.sourceUrl),
-    });
-  }
-  changes.push({
-    field: 'sourceAutoUpdate',
-    label: '自动更新来源',
-    type: 'bool',
-    to: state.sourceAutoUpdate,
-  });
-  changes.push({
-    field: 'sourceInterval',
-    label: '来源更新间隔',
-    type: 'number',
-    to: state.sourceInterval,
-  });
-  if (state.accessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  pushAiSnapshot(changes, state.ai, 'to', { keyStatus: state.ai?.hasKey ? 'set' : '' });
-  const content =
-    state.kind === 'ai_model'
-      ? null
-      : versionContent(version, { bytes: state.contentBytes });
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    content,
-    extra: { kind: state.kind, source: state.sourceUrl ? 'remote' : 'manual' },
-  });
-}
-
-export function resourceUpdateAudit(
-  beforeResource,
-  afterResource,
-  { version = null, aiKeyStatus = '', aiKeyChanged = false } = {}
-) {
-  const before = resourceState(beforeResource);
-  const after = resourceState(afterResource);
-  const changes = [];
-  pushValue(changes, { field: 'name', label: '名称', from: before.name, to: after.name });
-  pushValue(changes, { field: 'slug', label: '公开路径', from: before.slug, to: after.slug });
-  if (after.kind === 'rules') {
-    pushValue(changes, {
-      field: 'behavior',
-      label: '规则行为',
-      type: 'enum',
-      from: before.behavior,
-      to: after.behavior,
-    });
-    pushValue(changes, {
-      field: 'format',
-      label: '输出格式',
-      type: 'enum',
-      from: before.format,
-      to: after.format,
-    });
-  }
-  pushLength(changes, {
-    field: 'description',
-    label: '描述',
-    from: before.descriptionLength,
-    to: after.descriptionLength,
-  });
-  pushValue(changes, {
-    field: 'interval',
-    label: '更新间隔',
-    type: 'number',
-    from: before.interval,
-    to: after.interval,
-  });
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: before.enabled,
-    to: after.enabled,
-  });
-  pushUrlChange(changes, {
-    field: 'sourceUrl',
-    label: '来源地址',
-    beforeRaw: before.sourceUrl,
-    afterRaw: after.sourceUrl,
-  });
-  pushValue(changes, {
-    field: 'sourceAutoUpdate',
-    label: '自动更新来源',
-    type: 'bool',
-    from: before.sourceAutoUpdate,
-    to: after.sourceAutoUpdate,
-  });
-  pushValue(changes, {
-    field: 'sourceInterval',
-    label: '来源更新间隔',
-    type: 'number',
-    from: before.sourceInterval,
-    to: after.sourceInterval,
-  });
-  pushSecret(changes, {
-    field: 'accessToken',
-    label: '访问密钥',
-    change: secretStatus(before.accessToken, after.accessToken),
-  });
-  if (after.kind === 'ai_model') {
-    pushAiChanges(changes, before.ai, after.ai, { aiKeyStatus });
-  }
-  if (after.kind === 'legado_book_source' && before.content !== after.content) {
-    pushBookSourceHeaderChanges(changes, before.content, after.content);
-  }
-  let content = null;
-  if (after.kind !== 'ai_model' && before.content !== after.content) {
-    content = versionContent(version, {
-      bytes: after.contentBytes,
-    });
-    if (!version) content.bytesDelta = after.contentBytes - before.contentBytes;
-  }
-  return buildAuditDetail({
-    changes,
-    content,
-    extra: {
-      kind: after.kind,
-      sourceChanged: before.sourceUrl !== after.sourceUrl,
-      aiKeyChanged: Boolean(aiKeyChanged),
-    },
-  });
-}
-
-export function resourceDeleteAudit(resource, { versionMeta = null } = {}) {
-  const state = resourceState(resource);
-  const changes = [];
-  pushResourceCommonSnapshot(changes, state, 'from');
-  if (state.sourceUrl) {
-    changes.push({
-      field: 'sourceUrl',
-      label: '来源地址',
-      type: 'url',
-      from: maskUrl(state.sourceUrl),
-    });
-  }
-  if (state.accessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  pushAiSnapshot(changes, state.ai, 'from', { keyStatus: state.ai?.hasKey ? 'set' : '' });
-  let content = null;
-  if (state.kind !== 'ai_model') {
-    content = {
-      bytes: versionMeta?.contentBytes ?? state.contentBytes,
-    };
-    if (versionMeta?.versionNo) content.versionNo = Number(versionMeta.versionNo);
-    if (versionMeta?.contentHash) content.hash = String(versionMeta.contentHash);
-  }
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    content,
-    extra: { kind: state.kind },
-  });
-}
-
-export function resourceDuplicateAudit(created, source, { version = null } = {}) {
-  const state = resourceState(created);
-  const sourceState = resourceState(source);
-  const changes = [];
-  pushResourceCommonSnapshot(changes, state, 'to');
-  changes.push({
-    field: 'copiedFrom',
-    label: '复制来源',
-    type: 'text',
-    to: `#${sourceState.id || 0} ${sourceState.name}`,
-  });
-  if (state.accessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'copied' });
-  }
-  pushAiSnapshot(changes, state.ai, 'to', {
-    keyStatus: sourceState.ai?.hasKey ? 'copied' : '',
-  });
-  const content =
-    state.kind === 'ai_model' ? null : versionContent(version, { bytes: state.contentBytes });
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    content,
-    extra: { kind: state.kind, copiedFrom: sourceState.id || 0 },
-  });
-}
-
-export function resourceImportAudit(result, { sourceUrl = '' } = {}) {
-  const changes = [];
-  changes.push({ field: 'kind', label: '类型', type: 'enum', to: String(result?.kind || '') });
-  if (result?.ruleType) {
-    changes.push({
-      field: 'ruleType',
-      label: '规则子类型',
-      type: 'enum',
-      to: String(result.ruleType),
-    });
-  }
-  const bytes = Number(result?.bytes) || 0;
-  changes.push({ field: 'content.bytes', label: '内容大小', type: 'number', to: bytes });
-  const sourceHost = maskHost(sourceUrl);
-  if (sourceHost) {
-    changes.push({ field: 'sourceHost', label: '来源主机', type: 'url', to: sourceHost });
-  }
-  return buildAuditDetail({
-    changes,
-    extra: {
-      kind: result?.kind || '',
-      ...(result?.ruleType ? { rule_type: result.ruleType } : {}),
-      bytes,
-    },
-  });
-}
-
-export function resourceRestoreAudit(beforeResource, afterResource, { version = null } = {}) {
-  const before = resourceState(beforeResource);
-  const after = resourceState(afterResource);
-  const changes = [];
-  if (after.kind === 'rules') {
-    pushValue(changes, {
-      field: 'behavior',
-      label: '规则行为',
-      type: 'enum',
-      from: before.behavior,
-      to: after.behavior,
-    });
-    pushValue(changes, {
-      field: 'format',
-      label: '输出格式',
-      type: 'enum',
-      from: before.format,
-      to: after.format,
-    });
-  }
-  if (after.kind === 'ai_model') {
-    // 恢复不会改动 AI Key；这里只比较安全的连接与计费字段。
-    pushAiChanges(changes, before.ai, after.ai, { aiKeyStatus: '' });
-  }
-  const content =
-    after.kind === 'ai_model'
-      ? null
-      : versionContent(version, { bytes: after.contentBytes });
-  return buildAuditDetail({
-    changes,
-    content,
-    extra: {
-      targetVersionNo: version?.restoredFromVersionNo ?? null,
-      newVersionNo: version?.versionNo ?? null,
-    },
-  });
-}
-
-export function resourceSyncAudit(beforeResource, afterResource, { version = null } = {}) {
-  const before = resourceState(beforeResource);
-  const after = resourceState(afterResource);
-  const content =
-    after.kind === 'ai_model'
-      ? null
-      : versionContent(version, {
-          bytes: after.contentBytes,
-          sourceHost: maskHost(before.sourceUrl),
-        });
-  return buildAuditDetail({
-    changes: [],
-    content,
-    extra: { kind: after.kind, changed: true },
-  });
-}
-
-/* ----------------------------- 聚合 ----------------------------- */
-
-function resourceNameResolver(ids) {
-  const numeric = [
-    ...new Set(
-      (Array.isArray(ids) ? ids : []).map(Number).filter((id) => Number.isInteger(id) && id > 0)
-    ),
-  ];
-  const names = new Map();
-  for (let offset = 0; offset < numeric.length; offset += 400) {
-    const chunk = numeric.slice(offset, offset + 400);
-    try {
-      const rows = db
-        .prepare(
-          `SELECT id, name FROM resources WHERE id IN (${chunk.map(() => '?').join(',')})`
-        )
-        .all(...chunk);
-      for (const row of rows) names.set(Number(row.id), String(row.name || ''));
-    } catch {
-      /* 名称解析失败时用 #id 兜底 */
-    }
-  }
-  return (id) => {
-    const number = Number(id);
-    return names.get(number) || `#${number}`;
-  };
-}
-
-function aggregateSubscriptionNames(aggregate) {
-  const raw = aggregate?.config?.subscriptions;
-  if (!Array.isArray(raw)) return [];
-  return [...new Set(raw.map((item) => String(item ?? '').trim()).filter(Boolean))];
-}
-
-function aggregateMemberLists(aggregate) {
-  const kind = String(aggregate?.kind || '');
-  const config = aggregate?.config && typeof aggregate.config === 'object' ? aggregate.config : {};
-  if (kind === 'substore') {
-    return {
-      subscriptions: aggregateSubscriptionNames(aggregate),
-      ruleIds: [],
-      sourceNames: [],
-      modelNames: [],
-      bookNames: [],
-      tvSources: [],
-      tvCustom: [],
-    };
-  }
-  if (kind === 'rules') {
-    const ids = Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [];
-    const nameOf = resourceNameResolver(ids);
-    return {
-      subscriptions: [],
-      ruleIds: ids.map((id) => nameOf(id)),
-      sourceNames: [],
-      modelNames: [],
-      bookNames: [],
-      tvSources: [],
-      tvCustom: [],
-    };
-  }
-  if (kind === 'ai') {
-    const ids = Array.isArray(config.modelIds) ? config.modelIds : [];
-    const nameOf = resourceNameResolver(ids);
-    return {
-      subscriptions: [],
-      ruleIds: [],
-      sourceNames: [],
-      modelNames: ids.map((id) => nameOf(id)),
-      bookNames: [],
-      tvSources: [],
-      tvCustom: [],
-    };
-  }
-  if (kind === 'book_source') {
-    const ids = Array.isArray(config.resourceIds) ? config.resourceIds : [];
-    const nameOf = resourceNameResolver(ids);
-    return {
-      subscriptions: [],
-      ruleIds: [],
-      sourceNames: [],
-      modelNames: [],
-      bookNames: ids.map((id) => nameOf(id)),
-      tvSources: [],
-      tvCustom: [],
-    };
-  }
-  if (kind === 'tvbox') {
-    const ids = Array.isArray(config.customResourceIds) ? config.customResourceIds : [];
-    const nameOf = resourceNameResolver(ids);
-    const sources = Array.isArray(config.sources) ? config.sources : [];
-    return {
-      subscriptions: [],
-      ruleIds: [],
-      sourceNames: [],
-      modelNames: [],
-      bookNames: [],
-      tvSources: memberIdentityList(sources, (source) => maskHost(source.url) || ''),
-      tvCustom: ids.map((id) => nameOf(id)),
-    };
-  }
-  return {
-    subscriptions: [],
-    ruleIds: [],
-    sourceNames: [],
-    modelNames: [],
-    bookNames: [],
-    tvSources: [],
-    tvCustom: [],
-  };
-}
-
-const DEFAULT_AI_MODEL_WEIGHT = 10;
-
-function auditModelWeight(value) {
-  if (value === undefined || value === null || value === '') return DEFAULT_AI_MODEL_WEIGHT;
-  const number = Number(value);
-  return Number.isInteger(number) && number >= 1 && number <= 100
-    ? number
-    : DEFAULT_AI_MODEL_WEIGHT;
-}
-
-/**
- * AI 聚合的有效权重，按模型资源名称输出。权重不是密钥，可明文记录；
- * 旧数据缺失 / 非法值按默认 10 处理，与读取归一化保持一致。
- */
-function aggregateModelWeights(aggregate) {
-  const config = aggregate?.config && typeof aggregate.config === 'object' ? aggregate.config : {};
-  const ids = Array.isArray(config.modelIds) ? config.modelIds : [];
-  if (!ids.length) return [];
-  const nameOf = resourceNameResolver(ids);
-  const weights =
-    config.modelWeights &&
-    typeof config.modelWeights === 'object' &&
-    !Array.isArray(config.modelWeights)
-      ? config.modelWeights
-      : {};
-  const seen = new Set();
-  const items = [];
-  for (const rawId of ids) {
-    const id = Number(rawId);
-    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
-    seen.add(id);
-    items.push({ id, name: nameOf(id), weight: auditModelWeight(weights[String(id)]) });
-  }
-  return items;
-}
-
-function pushAggregateMembers(changes, aggregate, members, { snapshot = false, side = 'to' } = {}) {
-  const kind = String(aggregate?.kind || '');
-  if (kind === 'substore') {
-    memberChange(changes, {
-      field: 'config.subscriptions',
-      label: '代理订阅成员',
-      beforeList: members.subscriptions,
-      afterList: members.subscriptions,
-      snapshot,
-      side,
-    });
-    return;
-  }
-  if (kind === 'rules') {
-    memberChange(changes, {
-      field: 'ruleIds',
-      label: '规则资源成员',
-      beforeList: members.ruleIds,
-      afterList: members.ruleIds,
-      snapshot,
-      side,
-    });
-    return;
-  }
-  if (kind === 'ai') {
-    memberChange(changes, {
-      field: 'config.modelIds',
-      label: 'AI 模型成员',
-      beforeList: members.modelNames,
-      afterList: members.modelNames,
-      snapshot,
-      side,
-    });
-    return;
-  }
-  if (kind === 'book_source') {
-    memberChange(changes, {
-      field: 'config.resourceIds',
-      label: '书源成员',
-      beforeList: members.bookNames,
-      afterList: members.bookNames,
-      snapshot,
-      side,
-    });
-    return;
-  }
-  if (kind === 'tvbox') {
-    memberChange(changes, {
-      field: 'config.sources',
-      label: 'TVBox 源',
-      beforeList: members.tvSources,
-      afterList: members.tvSources,
-      snapshot,
-      side,
-    });
-    memberChange(changes, {
-      field: 'config.customResourceIds',
-      label: '自定义 TVBox 源',
-      beforeList: members.tvCustom,
-      afterList: members.tvCustom,
-      snapshot,
-      side,
-    });
-  }
-}
-
-function pushAggregateConfigSnapshot(changes, aggregate, side) {
-  const kind = String(aggregate?.kind || '');
-  const config = aggregate?.config && typeof aggregate.config === 'object' ? aggregate.config : {};
-  if (kind === 'rules') {
-    changes.push({
-      field: 'config.ruleType',
-      label: '规则子类型',
-      type: 'enum',
-      [side]: String(config.ruleType || 'proxy'),
-    });
-    changes.push({
-      field: 'config.behavior',
-      label: '规则行为',
-      type: 'enum',
-      [side]: String(config.behavior || 'classical'),
-    });
-    changes.push({
-      field: 'config.format',
-      label: '输出格式',
-      type: 'enum',
-      [side]: String(config.format || 'text'),
-    });
-  } else if (kind === 'ai') {
-    changes.push({
-      field: 'config.scene',
-      label: '网关场景',
-      type: 'enum',
-      [side]: aiSceneLabel(config.scene),
-    });
-    changes.push({
-      field: 'config.strategy',
-      label: '切换策略',
-      type: 'enum',
-      [side]: String(config.strategy || ''),
-    });
-    changes.push({
-      field: 'config.failover',
-      label: '故障转移',
-      type: 'bool',
-      [side]: Boolean(config.failover),
-    });
-    for (const model of aggregateModelWeights(aggregate)) {
-      changes.push({
-        field: 'config.modelWeights',
-        label: `模型权重 · ${model.name}`,
-        type: 'number',
-        [side]: model.weight,
-      });
-    }
-  } else if (kind === 'book_source') {
-    changes.push({
-      field: 'config.mode',
-      label: '成员模式',
-      type: 'enum',
-      [side]: config.mode === 'selected' ? 'selected' : 'all',
-    });
-    changes.push({
-      field: 'config.healthFilter',
-      label: '健康过滤',
-      type: 'enum',
-      [side]: config.healthFilter === 'reachable' ? 'reachable' : 'all',
-    });
-  }
-}
-
-function pushAggregateOptions(changes, aggregate, side) {
-  const options = aggregate?.options && typeof aggregate.options === 'object' ? aggregate.options : null;
-  if (!options) return;
-  const fields = [
-    ['mixedPort', '混合端口', 'number'],
-    ['allowLan', '允许局域网', 'bool'],
-    ['ipv6', 'IPv6', 'bool'],
-    ['dns', 'DNS 模式', 'enum'],
-  ];
-  for (const [key, label, type] of fields) {
-    if (options[key] === undefined) continue;
-    changes.push({
-      field: `options.${key}`,
-      label,
-      type,
-      [side]: options[key],
-    });
-  }
-}
-
-export function aggregateCreateAudit(aggregate) {
-  const members = aggregateMemberLists(aggregate);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', to: String(aggregate?.name || '') });
-  changes.push({ field: 'slug', label: '公开路径', type: 'text', to: String(aggregate?.slug || '') });
-  changes.push({ field: 'kind', label: '类型', type: 'enum', to: String(aggregate?.kind || '') });
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', to: Boolean(aggregate?.enabled) });
-  if (aggregate?.collection) {
-    changes.push({ field: 'collection', label: '组合订阅', type: 'text', to: String(aggregate.collection) });
-  }
-  if (aggregate?.accessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  pushAggregateMembers(changes, aggregate, members, { snapshot: true, side: 'to' });
-  pushAggregateConfigSnapshot(changes, aggregate, 'to');
-  pushAggregateOptions(changes, aggregate, 'to');
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    extra: {
-      kind: String(aggregate?.kind || ''),
-      subscriptions: members.subscriptions.length,
-    },
-  });
-}
-
-export function aggregateUpdateAudit(beforeAggregate, afterAggregate) {
-  const beforeMembers = aggregateMemberLists(beforeAggregate);
-  const afterMembers = aggregateMemberLists(afterAggregate);
-  const changes = [];
-  pushValue(changes, {
-    field: 'name',
-    label: '名称',
-    from: String(beforeAggregate?.name || ''),
-    to: String(afterAggregate?.name || ''),
-  });
-  pushValue(changes, {
-    field: 'slug',
-    label: '公开路径',
-    from: String(beforeAggregate?.slug || ''),
-    to: String(afterAggregate?.slug || ''),
-  });
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: Boolean(beforeAggregate?.enabled),
-    to: Boolean(afterAggregate?.enabled),
-  });
-  pushValue(changes, {
-    field: 'collection',
-    label: '组合订阅',
-    from: String(beforeAggregate?.collection || ''),
-    to: String(afterAggregate?.collection || ''),
-  });
-  pushSecret(changes, {
-    field: 'accessToken',
-    label: '访问密钥',
-    change: secretStatus(beforeAggregate?.accessToken, afterAggregate?.accessToken),
-  });
-  const kind = String(afterAggregate?.kind || '');
-  if (kind === 'substore') {
-    memberChange(changes, {
-      field: 'config.subscriptions',
-      label: '代理订阅成员',
-      beforeList: beforeMembers.subscriptions,
-      afterList: afterMembers.subscriptions,
-    });
-  } else if (kind === 'rules') {
-    memberChange(changes, {
-      field: 'ruleIds',
-      label: '规则资源成员',
-      beforeList: beforeMembers.ruleIds,
-      afterList: afterMembers.ruleIds,
-    });
-    const beforeConfig = beforeAggregate?.config || {};
-    const afterConfig = afterAggregate?.config || {};
-    pushValue(changes, {
-      field: 'config.behavior',
-      label: '规则行为',
-      type: 'enum',
-      from: String(beforeConfig.behavior || ''),
-      to: String(afterConfig.behavior || ''),
-    });
-    pushValue(changes, {
-      field: 'config.format',
-      label: '输出格式',
-      type: 'enum',
-      from: String(beforeConfig.format || ''),
-      to: String(afterConfig.format || ''),
-    });
-  } else if (kind === 'ai') {
-    memberChange(changes, {
-      field: 'config.modelIds',
-      label: 'AI 模型成员',
-      beforeList: beforeMembers.modelNames,
-      afterList: afterMembers.modelNames,
-    });
-    const beforeConfig = beforeAggregate?.config || {};
-    const afterConfig = afterAggregate?.config || {};
-    pushValue(changes, {
-      field: 'config.scene',
-      label: '网关场景',
-      type: 'enum',
-      from: aiSceneLabel(beforeConfig.scene),
-      to: aiSceneLabel(afterConfig.scene),
-    });
-    pushValue(changes, {
-      field: 'config.strategy',
-      label: '切换策略',
-      type: 'enum',
-      from: String(beforeConfig.strategy || ''),
-      to: String(afterConfig.strategy || ''),
-    });
-    pushValue(changes, {
-      field: 'config.failover',
-      label: '故障转移',
-      type: 'bool',
-      from: Boolean(beforeConfig.failover),
-      to: Boolean(afterConfig.failover),
-    });
-    const beforeWeights = new Map(
-      aggregateModelWeights(beforeAggregate).map((model) => [model.id, model])
-    );
-    const afterWeights = new Map(
-      aggregateModelWeights(afterAggregate).map((model) => [model.id, model])
-    );
-    const weightIds = [...beforeWeights.keys()];
-    for (const id of afterWeights.keys()) {
-      if (!beforeWeights.has(id)) weightIds.push(id);
-    }
-    for (const id of weightIds) {
-      const beforeModel = beforeWeights.get(id);
-      const afterModel = afterWeights.get(id);
-      if (beforeModel && afterModel && beforeModel.weight === afterModel.weight) continue;
-      const entry = {
-        field: 'config.modelWeights',
-        label: `模型权重 · ${afterModel?.name || beforeModel?.name || `#${id}`}`,
-        type: 'number',
-      };
-      if (beforeModel) entry.from = beforeModel.weight;
-      if (afterModel) entry.to = afterModel.weight;
-      changes.push(entry);
-    }
-  } else if (kind === 'book_source') {
-    memberChange(changes, {
-      field: 'config.resourceIds',
-      label: '书源成员',
-      beforeList: beforeMembers.bookNames,
-      afterList: afterMembers.bookNames,
-    });
-    const beforeConfig = beforeAggregate?.config || {};
-    const afterConfig = afterAggregate?.config || {};
-    pushValue(changes, {
-      field: 'config.mode',
-      label: '成员模式',
-      type: 'enum',
-      from: beforeConfig.mode === 'selected' ? 'selected' : 'all',
-      to: afterConfig.mode === 'selected' ? 'selected' : 'all',
-    });
-    pushValue(changes, {
-      field: 'config.healthFilter',
-      label: '健康过滤',
-      type: 'enum',
-      from: beforeConfig.healthFilter === 'reachable' ? 'reachable' : 'all',
-      to: afterConfig.healthFilter === 'reachable' ? 'reachable' : 'all',
-    });
-  } else if (kind === 'tvbox') {
-    memberChange(changes, {
-      field: 'config.sources',
-      label: 'TVBox 源',
-      beforeList: beforeMembers.tvSources,
-      afterList: afterMembers.tvSources,
-    });
-    memberChange(changes, {
-      field: 'config.customResourceIds',
-      label: '自定义 TVBox 源',
-      beforeList: beforeMembers.tvCustom,
-      afterList: afterMembers.tvCustom,
-    });
-  }
-  if (kind === 'substore') {
-    const beforeOptions = beforeAggregate?.options || {};
-    const afterOptions = afterAggregate?.options || {};
-    for (const [key, label, type] of [
-      ['mixedPort', '混合端口', 'number'],
-      ['allowLan', '允许局域网', 'bool'],
-      ['ipv6', 'IPv6', 'bool'],
-      ['dns', 'DNS 模式', 'enum'],
-    ]) {
-      pushValue(changes, {
-        field: `options.${key}`,
-        label,
-        type,
-        from: beforeOptions[key],
-        to: afterOptions[key],
-      });
-    }
-  }
-  return buildAuditDetail({
-    changes,
-    extra: { kind, enabled: Boolean(afterAggregate?.enabled) },
-  });
-}
-
-export function aggregateToggleAudit(beforeAggregate, afterAggregate) {
-  const changes = [];
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: Boolean(beforeAggregate?.enabled),
-    to: Boolean(afterAggregate?.enabled),
-  });
-  return buildAuditDetail({
-    changes,
-    extra: { kind: String(afterAggregate?.kind || '') },
-  });
-}
-
-export function aggregateDeleteAudit(aggregate) {
-  const members = aggregateMemberLists(aggregate);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', from: String(aggregate?.name || '') });
-  changes.push({ field: 'slug', label: '公开路径', type: 'text', from: String(aggregate?.slug || '') });
-  changes.push({ field: 'kind', label: '类型', type: 'enum', from: String(aggregate?.kind || '') });
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', from: Boolean(aggregate?.enabled) });
-  if (aggregate?.accessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  if (aggregate?.collection) {
-    changes.push({
-      field: 'collection',
-      label: '组合订阅',
-      type: 'text',
-      from: String(aggregate.collection),
-    });
-  }
-  pushAggregateMembers(changes, aggregate, members, { snapshot: true, side: 'from' });
-  pushAggregateConfigSnapshot(changes, aggregate, 'from');
-  pushAggregateOptions(changes, aggregate, 'from');
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    extra: { kind: String(aggregate?.kind || '') },
-  });
-}
-
-/* ----------------------------- 代理订阅 ----------------------------- */
-
-function subscriptionState(item) {
-  const source = item && typeof item === 'object' ? item : {};
-  const url = String(source.url || '');
-  const sourceType =
-    source.source === 'local' ? 'local' : source.source === 'remote' ? 'remote' : url ? 'remote' : 'local';
-  return {
-    name: String(source.name || ''),
-    displayName: String(source.displayName ?? source['display-name'] ?? ''),
-    remark: String(source.remark || ''),
-    source: sourceType,
-    url,
-    sourceHost: maskHostList(url),
-    ua: String(source.ua || ''),
-    subUserinfo: String(source.subUserinfo || ''),
-    noCache: Boolean(source.noCache),
-    noFlow: Boolean(source.noFlow),
-    mergeSources: ['localFirst', 'remoteFirst'].includes(source.mergeSources)
-      ? source.mergeSources
-      : '',
-    tag: Array.isArray(source.tag) ? source.tag.map((tag) => String(tag)) : [],
-    processCount: Array.isArray(source.process) ? source.process.length : 0,
-    contentBytes: Buffer.byteLength(String(source.content || ''), 'utf8'),
-  };
-}
-
-export function subscriptionCreateAudit(subscription, { enabled = true, hasAccessToken = false } = {}) {
-  const state = subscriptionState(subscription);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', to: state.name });
-  changes.push({ field: 'displayName', label: '显示名称', type: 'text', to: state.displayName });
-  changes.push({ field: 'source', label: '来源类型', type: 'enum', to: state.source });
-  if (state.sourceHost) {
-    changes.push({ field: 'sourceHost', label: '来源主机', type: 'url', to: state.sourceHost });
-  }
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', to: Boolean(enabled) });
-  if (state.tag.length) {
-    changes.push({ field: 'tag', label: '标签', type: 'list', to: state.tag.slice(0, 10) });
-  }
-  if (state.processCount) {
-    changes.push({ field: 'process', label: '处理链', type: 'number', to: state.processCount });
-  }
-  if (hasAccessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    content: { bytes: state.contentBytes },
-  });
-}
-
-export function subscriptionUpdateAudit(
-  beforeSubscription,
-  afterSubscription,
-  { accessTokenChange = '', accessTokenRequested = false } = {}
-) {
-  const before = subscriptionState(beforeSubscription);
-  const after = subscriptionState(afterSubscription);
-  const changes = [];
-  pushValue(changes, { field: 'name', label: '名称', from: before.name, to: after.name });
-  pushValue(changes, {
-    field: 'displayName',
-    label: '显示名称',
-    from: before.displayName,
-    to: after.displayName,
-  });
-  pushLength(changes, {
-    field: 'remark',
-    label: '备注',
-    from: before.remark.length,
-    to: after.remark.length,
-  });
-  pushValue(changes, {
-    field: 'source',
-    label: '来源类型',
-    type: 'enum',
-    from: before.source,
-    to: after.source,
-  });
-  if (before.url !== after.url) {
-    if (before.sourceHost && after.sourceHost && before.sourceHost === after.sourceHost) {
-      pushSecret(changes, { field: 'sourceHost', label: '来源主机', change: 'updated' });
-    } else {
-      changes.push({
-        field: 'sourceHost',
-        label: '来源主机',
-        type: 'url',
-        from: before.sourceHost,
-        to: after.sourceHost,
-      });
-    }
-  }
-  pushSecret(changes, {
-    field: 'ua',
-    label: 'User-Agent',
-    change: secretStatus(before.ua, after.ua),
-  });
-  pushSecret(changes, {
-    field: 'subUserinfo',
-    label: '订阅用户信息',
-    change: secretStatus(before.subUserinfo, after.subUserinfo),
-  });
-  pushValue(changes, {
-    field: 'noCache',
-    label: '禁用缓存',
-    type: 'bool',
-    from: before.noCache,
-    to: after.noCache,
-  });
-  pushValue(changes, {
-    field: 'noFlow',
-    label: '流量信息',
-    type: 'bool',
-    from: before.noFlow,
-    to: after.noFlow,
-  });
-  pushValue(changes, {
-    field: 'mergeSources',
-    label: '合并来源',
-    type: 'enum',
-    from: before.mergeSources,
-    to: after.mergeSources,
-  });
-  listChange(changes, {
-    field: 'tag',
-    label: '标签',
-    before: before.tag,
-    after: after.tag,
-  });
-  pushValue(changes, {
-    field: 'process',
-    label: '处理链',
-    type: 'number',
-    from: before.processCount,
-    to: after.processCount,
-  });
-  pushSecret(changes, {
-    field: 'accessToken',
-    label: '访问密钥',
-    change: accessTokenChange,
-  });
-  const bytesDelta = after.contentBytes - before.contentBytes;
-  const content = bytesDelta !== 0 ? { bytes: after.contentBytes, bytesDelta } : null;
-  return buildAuditDetail({
-    changes,
-    content,
-    extra: {
-      renamed: Boolean(before.name && after.name && before.name !== after.name),
-      accessTokenChanged: Boolean(accessTokenRequested),
-    },
-  });
-}
-
-export function subscriptionToggleAudit(name, beforeEnabled, afterEnabled) {
-  const changes = [];
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: Boolean(beforeEnabled),
-    to: Boolean(afterEnabled),
-  });
-  return buildAuditDetail({ changes });
-}
-
-export function subscriptionDeleteAudit(subscription, { enabled = true, hasAccessToken = false } = {}) {
-  const state = subscriptionState(subscription);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', from: state.name });
-  changes.push({ field: 'source', label: '来源类型', type: 'enum', from: state.source });
-  if (state.sourceHost) {
-    changes.push({ field: 'sourceHost', label: '来源主机', type: 'url', from: state.sourceHost });
-  }
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', from: Boolean(enabled) });
-  if (state.tag.length) {
-    changes.push({ field: 'tag', label: '标签', type: 'list', from: state.tag.slice(0, 10) });
-  }
-  if (hasAccessToken) {
-    pushSecret(changes, { field: 'accessToken', label: '访问密钥', change: 'set' });
-  }
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    content: { bytes: state.contentBytes },
-  });
-}
-
-/* ----------------------------- 通知渠道 ----------------------------- */
-
-function channelState(input) {
-  const state = input && typeof input === 'object' ? input : {};
-  return {
-    name: String(state.name || ''),
-    type: String(state.type || ''),
-    enabled: Boolean(state.enabled),
-    events: Array.isArray(state.events) ? state.events.map((event) => String(event)) : [],
-    allowPrivate: Boolean(state.allowPrivate),
-    configAvailable: Boolean(state.configAvailable),
-    targetMask: String(state.targetMask || ''),
-    targetRaw: String(state.targetRaw || ''),
-    headerName: String(state.headerName || ''),
-    tokenRaw: String(state.tokenRaw || ''),
-    headerValueRaw: String(state.headerValueRaw || ''),
-    signingSecretRaw: String(state.signingSecretRaw || ''),
-    ntfyTokenRaw: String(state.ntfyTokenRaw || ''),
-    barkKeyRaw: String(state.barkKeyRaw || ''),
-    gotifyTokenRaw: String(state.gotifyTokenRaw || ''),
-  };
-}
-
-function pushChannelSecrets(changes, state, { snapshot = false } = {}) {
-  const entries = [
-    ['token', 'PushPlus Token', state.tokenRaw],
-    ['headerValue', '鉴权头值', state.headerValueRaw],
-    ['signingSecret', '签名密钥', state.signingSecretRaw],
-    ['ntfyToken', 'ntfy Token', state.ntfyTokenRaw],
-    ['barkKey', 'Bark device key', state.barkKeyRaw],
-    ['gotifyToken', 'Gotify app token', state.gotifyTokenRaw],
-  ];
-  for (const [field, label, raw] of entries) {
-    if (snapshot) {
-      if (raw) pushSecret(changes, { field, label, change: 'set' });
-    }
-  }
-}
-
-export function notificationCreateAudit(input) {
-  const state = channelState(input);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', to: state.name });
-  changes.push({ field: 'type', label: '类型', type: 'enum', to: state.type });
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', to: state.enabled });
-  if (state.events.length) {
-    changes.push({ field: 'events', label: '事件订阅', type: 'list', to: state.events });
-  }
-  changes.push({ field: 'allowPrivate', label: '允许内网', type: 'bool', to: state.allowPrivate });
-  if (state.targetMask) {
-    changes.push({ field: 'target', label: '目标地址', type: 'url', to: state.targetMask });
-  }
-  if (state.headerName) {
-    changes.push({ field: 'headerName', label: '鉴权头名称', type: 'text', to: state.headerName });
-  }
-  pushChannelSecrets(changes, state, { snapshot: true });
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    extra: {
-      type: state.type,
-      enabled: state.enabled,
-      events: state.events,
-      allowPrivate: state.allowPrivate,
-      configAvailable: state.configAvailable,
-    },
-  });
-}
-
-function pushTargetChange(changes, before, after) {
-  if (before.targetRaw === after.targetRaw && before.targetMask === after.targetMask) return;
-  if (
-    before.targetRaw &&
-    after.targetRaw &&
-    before.targetMask === after.targetMask
-  ) {
-    pushSecret(changes, { field: 'target', label: '目标地址', change: 'updated' });
-    return;
-  }
-  // 任一地址无法安全展示（有原值但没有掩码）时只记状态。
-  if (
-    (before.targetRaw && !before.targetMask) ||
-    (after.targetRaw && !after.targetMask)
-  ) {
-    pushSecret(changes, { field: 'target', label: '目标地址', change: 'updated' });
-    return;
-  }
-  changes.push({
-    field: 'target',
-    label: '目标地址',
-    type: 'url',
-    from: before.targetMask,
-    to: after.targetMask,
-  });
-}
-
-export function notificationUpdateAudit(beforeInput, afterInput) {
-  const before = channelState(beforeInput);
-  const after = channelState(afterInput);
-  const changes = [];
-  pushValue(changes, { field: 'name', label: '名称', from: before.name, to: after.name });
-  pushValue(changes, {
-    field: 'type',
-    label: '类型',
-    type: 'enum',
-    from: before.type,
-    to: after.type,
-  });
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: before.enabled,
-    to: after.enabled,
-  });
-  listChange(changes, {
-    field: 'events',
-    label: '事件订阅',
-    before: before.events,
-    after: after.events,
-  });
-  pushValue(changes, {
-    field: 'allowPrivate',
-    label: '允许内网',
-    type: 'bool',
-    from: before.allowPrivate,
-    to: after.allowPrivate,
-  });
-  pushValue(changes, {
-    field: 'configAvailable',
-    label: '配置可用',
-    type: 'bool',
-    from: before.configAvailable,
-    to: after.configAvailable,
-  });
-  pushTargetChange(changes, before, after);
-  pushValue(changes, {
-    field: 'headerName',
-    label: '鉴权头名称',
-    from: before.headerName,
-    to: after.headerName,
-  });
-  pushSecret(changes, {
-    field: 'headerValue',
-    label: '鉴权头值',
-    change: secretStatus(before.headerValueRaw, after.headerValueRaw),
-  });
-  pushSecret(changes, {
-    field: 'token',
-    label: 'PushPlus Token',
-    change: secretStatus(before.tokenRaw, after.tokenRaw),
-  });
-  pushSecret(changes, {
-    field: 'signingSecret',
-    label: '签名密钥',
-    change: secretStatus(before.signingSecretRaw, after.signingSecretRaw),
-  });
-  pushSecret(changes, {
-    field: 'ntfyToken',
-    label: 'ntfy Token',
-    change: secretStatus(before.ntfyTokenRaw, after.ntfyTokenRaw),
-  });
-  pushSecret(changes, {
-    field: 'barkKey',
-    label: 'Bark device key',
-    change: secretStatus(before.barkKeyRaw, after.barkKeyRaw),
-  });
-  pushSecret(changes, {
-    field: 'gotifyToken',
-    label: 'Gotify app token',
-    change: secretStatus(before.gotifyTokenRaw, after.gotifyTokenRaw),
-  });
-  return buildAuditDetail({
-    changes,
-    extra: {
-      type: after.type,
-      enabled: after.enabled,
-      events: after.events,
-      allowPrivate: after.allowPrivate,
-      configAvailable: after.configAvailable,
-    },
-  });
-}
-
-export function notificationToggleAudit(beforeInput, afterInput) {
-  const before = channelState(beforeInput);
-  const after = channelState(afterInput);
-  const changes = [];
-  pushValue(changes, {
-    field: 'enabled',
-    label: '启用状态',
-    type: 'bool',
-    from: before.enabled,
-    to: after.enabled,
-  });
-  return buildAuditDetail({
-    changes,
-    extra: { type: after.type },
-  });
-}
-
-export function notificationDeleteAudit(input) {
-  const state = channelState(input);
-  const changes = [];
-  changes.push({ field: 'name', label: '名称', type: 'text', from: state.name });
-  changes.push({ field: 'type', label: '类型', type: 'enum', from: state.type });
-  changes.push({ field: 'enabled', label: '启用状态', type: 'bool', from: state.enabled });
-  if (state.events.length) {
-    changes.push({ field: 'events', label: '事件订阅', type: 'list', from: state.events });
-  }
-  changes.push({ field: 'allowPrivate', label: '允许内网', type: 'bool', from: state.allowPrivate });
-  if (state.targetMask) {
-    changes.push({ field: 'target', label: '目标地址', type: 'url', from: state.targetMask });
-  }
-  if (state.headerName) {
-    changes.push({ field: 'headerName', label: '鉴权头名称', type: 'text', from: state.headerName });
-  }
-  return buildAuditDetail({
-    snapshot: true,
-    changes,
-    extra: { type: state.type },
-  });
-}
+export const {
+  resourceCreateAudit,
+  resourceUpdateAudit,
+  resourceDeleteAudit,
+  resourceDuplicateAudit,
+  resourceImportAudit,
+  resourceRestoreAudit,
+  resourceSyncAudit,
+} = resourceAudits;
+export const {
+  aggregateCreateAudit,
+  aggregateUpdateAudit,
+  aggregateToggleAudit,
+  aggregateDeleteAudit,
+} = aggregateAudits;
+export const {
+  subscriptionCreateAudit,
+  subscriptionUpdateAudit,
+  subscriptionToggleAudit,
+  subscriptionDeleteAudit,
+} = subscriptionAudits;
+export const {
+  notificationCreateAudit,
+  notificationUpdateAudit,
+  notificationToggleAudit,
+  notificationDeleteAudit,
+} = notificationAudits;
 
 /* ----------------------------- 系统设置 ----------------------------- */
 
@@ -2537,16 +919,13 @@ const SETTINGS_FIELDS = [
   ['versionRetentionDays', '版本保留天数', 'number'],
 ];
 
-const SETTINGS_REQUEST_FIELDS = new Set([
-  ...SETTINGS_FIELDS.map(([field]) => field),
-  'aiApiKey',
-]);
+const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);
 
-export function settingsUpdateAudit(beforeSettings, afterSettings, {
-  input = {},
-  beforeApiKey = '',
-  afterApiKey = '',
-} = {}) {
+export function settingsUpdateAudit(
+  beforeSettings,
+  afterSettings,
+  { input = {}, beforeApiKey = '', afterApiKey = '' } = {},
+) {
   const before = beforeSettings && typeof beforeSettings === 'object' ? beforeSettings : {};
   const after = afterSettings && typeof afterSettings === 'object' ? afterSettings : {};
   const changes = [];
@@ -2575,7 +954,7 @@ export function settingsUpdateAudit(beforeSettings, afterSettings, {
   }
 
   const fields = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) =>
-    SETTINGS_REQUEST_FIELDS.has(key)
+    SETTINGS_REQUEST_FIELDS.has(key),
   );
   return buildAuditDetail({
     changes,
@@ -2589,7 +968,11 @@ export function settingsUpdateAudit(beforeSettings, afterSettings, {
 
 /* ----------------------------- 账号与初始化 ----------------------------- */
 
-export function credentialsUpdateAudit({ oldUsername = '', newUsername = '', passwordChanged = false } = {}) {
+export function credentialsUpdateAudit({
+  oldUsername = '',
+  newUsername = '',
+  passwordChanged = false,
+} = {}) {
   const changes = [];
   pushValue(changes, {
     field: 'username',
@@ -2610,8 +993,6 @@ export function credentialsUpdateAudit({ oldUsername = '', newUsername = '', pas
 }
 
 export function setupAudit({ username = '' } = {}) {
-  const changes = [
-    { field: 'username', label: '账号', type: 'text', to: String(username || '') },
-  ];
+  const changes = [{ field: 'username', label: '账号', type: 'text', to: String(username || '') }];
   return buildAuditDetail({ snapshot: true, changes });
 }
