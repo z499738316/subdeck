@@ -11,8 +11,8 @@ const INDEX_FILES = ['index.js', 'index.mjs', 'index.ts', 'index.tsx'];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage']);
 const ALIASES = [{ prefix: '@/', target: 'web/src/' }];
 
-const STATIC_FROM = /^[ \t]*(import|export)\b([^;'"`]*?)\bfrom\s*(['"])([^'"\n]+)\3/gm;
-const SIDE_EFFECT = /^[ \t]*import\s*(['"])([^'"\n]+)\1/gm;
+const STATIC_FROM = /^[ \t]*(import|export)\b([^;'"]*?)\bfrom\s*(['"])([^'"\n]+)\3/gm;
+const SIDE_EFFECT = /(?:^|[;\n])[ \t]*import\s*(['"])([^'"\n]+)\1/g;
 const DYNAMIC = /\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g;
 
 function toPosix(value) {

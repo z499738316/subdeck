@@ -43,6 +43,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/mcp-server/normalize/', owner: 'src/mcp.js' },
   { dir: 'src/modules/mcp-server/export/', owner: 'src/mcp.js' },
   { dir: 'src/modules/mcp/upstream/', owner: 'src/mcp-upstream.js' },
+  { dir: 'src/modules/mcp/gateway/', owner: 'src/mcp-gateway.js' },
+  { dir: 'src/modules/mcp/token-store/', owner: 'src/mcp-tokens.js' },
   { dir: 'src/modules/substore/hidden-links/', owner: 'src/substore.js' },
   { dir: 'src/modules/settings/update/', owner: 'src/settings.js' },
   { dir: 'src/modules/versions/', owner: 'src/versions.js' },

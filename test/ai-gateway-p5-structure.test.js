@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findImportCycles } from '../scripts/lib/import-cycles.js';
 
 /*
  * P5 模块结构契约：旧单体文件已删除、外部只经 service.js 进入各模块、
@@ -135,37 +136,6 @@ function buildImportGraph() {
   return { files, byPath };
 }
 
-/** 枚举全部简单环；每个环以最小（字典序）节点为起点只记录一次。 */
-function findElementaryCycles(files, byPath) {
-  const cycles = [];
-  const seen = new Set();
-  const visit = (start, node, stackSet, stack) => {
-    for (const next of byPath.get(node) || []) {
-      if (next === start) {
-        const cycle = [...stack, next].map(relative);
-        const key = [...cycle].sort().join('|');
-        if (!seen.has(key)) {
-          seen.add(key);
-          cycles.push(cycle);
-        }
-        continue;
-      }
-      if (stackSet.has(next) || next < start) continue;
-      stackSet.add(next);
-      stack.push(next);
-      visit(start, next, stackSet, stack);
-      stack.pop();
-      stackSet.delete(next);
-    }
-  };
-  for (const file of files) visit(file, file, new Set([file]), [file]);
-  return cycles;
-}
-
-function cycleKey(cycle) {
-  return [...new Set(cycle)].sort().join('|');
-}
-
 function isPureForwarder(source) {
   const body = stripComments(source).replace(/\s+/g, ' ').trim();
   if (!body) return false;
@@ -241,12 +211,19 @@ function toStartsOutsideShared(target) {
 }
 
 test('P5 结构：全仓 import 图无新增环（仅允许基线既有 tvbox 环）', () => {
-  const { files, byPath } = buildImportGraph();
-  const cycles = findElementaryCycles(files, byPath);
-  const allowed = new Set(BASELINE_CYCLES.map(cycleKey));
-  const unexpected = cycles.filter((cycle) => !allowed.has(cycleKey(cycle)));
+  const { fileCount, cycles } = findImportCycles(root, ['server.js', 'src']);
+  const { files } = buildImportGraph();
+  assert.equal(fileCount, files.length, '环检测必须覆盖 server.js 与 src/** 的全部 JS 文件');
+  const unexpected = cycles.filter(
+    (cycle) =>
+      !BASELINE_CYCLES.some(
+        (baseline) =>
+          cycle.files.length === baseline.length &&
+          baseline.every((file) => cycle.files.includes(file)),
+      ),
+  );
   assert.deepEqual(
-    unexpected.map((cycle) => cycle.join(' -> ')),
+    unexpected.map((cycle) => cycle.files.join(' -> ')),
     [],
     'P5 新增循环依赖，必须消除（modules → infra → shared 不得反向）',
   );
