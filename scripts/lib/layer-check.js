@@ -57,6 +57,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/audit-detail/ai/', owner: 'src/audit-detail.js' },
   { dir: 'src/modules/book-source-checks/fetch/', owner: 'src/book-source-checks.js' },
   { dir: 'src/modules/book-source-checks/run/', owner: 'src/book-source-checks.js' },
+  { dir: 'src/modules/tvbox-checks/fetch/', owner: 'src/tvbox-checks.js' },
+  { dir: 'src/modules/tvbox-checks/run/', owner: 'src/tvbox-checks.js' },
   { dir: 'src/modules/subscription-checks/probe/', owner: 'src/subscription-checks.js' },
   { dir: 'src/modules/subscription-checks/run/', owner: 'src/subscription-checks.js' },
   { dir: 'src/modules/family/normalize/', owner: 'src/family.js' },
