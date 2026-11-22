@@ -41,6 +41,7 @@ supersedes: []
 | 文件 | 行数 | 改动次数 | 负责人 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `src/audit-detail.js` | 998 | 6 | dev | 待迁移（S4-16 已按五类审计对象归位 `src/modules/audit-detail/`，构建内核/预算常量/共享清洗与掩码及设置/凭据/初始化留根门面；全部改后函数 ≤60 行） |
+| `src/subscription-checks.js` | 808 | 2 | dev | 待迁移（S4-21 已拆出探测/错误/userinfo 至 `src/modules/subscription-checks/probe/`，单条/批次/run/自动与清理至 `run/`；active/runs/auto 六状态唯一，DB/阈值/通知构造与共享时间常量留根门面；全部随迁/新函数 ≤60 行，文件级 size 豁免 maxLines 收敛为 808） |
 
 （`src/substore.js` 已于 S4-13 拆出隐藏链接/访问令牌域后降至 752 行、`src/family.js` 已于 S4-19 拆出归一化/探测/渲染三域后降至 676 行，移出本表，见第 5 节。）
 

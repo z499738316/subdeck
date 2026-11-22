@@ -226,10 +226,33 @@ test('R08 通知同步异常只产生一条完整脱敏 warn，不改成功结�
   assert.equal(JSON.stringify(lines).includes('s421-value'), false, 'R08 不得泄漏合成值');
 });
 
-test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/noFlow', async () => {
+test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/noFlow', async (t) => {
   const target = subscription({ ua: ' custom ' });
   world.subscriptions = [target];
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
   const observedSignals = [];
+  const probeTimers = [];
+  // 短预算可能在 DNS/异步分派时被宿主调度耗尽；只固定探测计时，不延迟任务。
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (![1, 10000].includes(ms)) return originalSetTimeout(fn, ms, ...args);
+    const timer = {
+      ref: () => timer,
+      unref: () => timer,
+      hasRef: () => true,
+      refresh: () => timer,
+      [Symbol.toPrimitive]: () => -1,
+    };
+    probeTimers.push({ ms, timer, abort: () => fn(...args) });
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => {
+    if (!probeTimers.some((entry) => entry.timer === timer)) originalClearTimeout(timer);
+  };
+  t.after(() => {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  });
   world.probeHandler = async (url, options) => {
     observedSignals.push(options.signal);
     return response();
@@ -238,6 +261,17 @@ test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/n
     await runSubscriptionCheck(target.name, { trigger: 'auto', timeoutMs });
   }
   assert.equal(observedSignals.length, 4);
+  assert.deepEqual(
+    probeTimers.map((entry) => entry.ms),
+    [1, 1, 1, 10000],
+  );
+  assert.ok(observedSignals.every((signal) => signal instanceof AbortSignal));
+  assert.equal(
+    observedSignals.some((signal) => signal.aborted),
+    false,
+  );
+  for (const entry of probeTimers) entry.abort();
+  assert.ok(observedSignals.every((signal) => signal.aborted));
   const baseSignature = checks.__test.signatureOf(target);
   assert.equal(
     baseSignature,
