@@ -14,17 +14,10 @@
       "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化"
     },
     "src/subscription-checks.js": {
-      "maxLines": 1510,
+      "maxLines": 808,
       "baseLines": 1497,
       "task": "S3-6b2",
-      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化",
-      "functions": {
-        "runSubscriptionCheck#0": {
-          "maxLines": 91,
-          "baseLines": 88,
-          "reason": "还原 S3-6a/6b 压行时被触及的日志调用按 Prettier 折行（一行一句）导致存量超长函数变长；只放宽该函数行数上限，S4 拆分该函数时删除本条"
-        }
-      }
+      "reason": "还原 S3-6a/6b 压行（scoped/默认 logger/errText 拆为一行一句，被触及的日志调用按 Prettier 折行），由 S4 拆分消化；S4-21 拆出 probe/run 域后收敛为拆后实际行数，runSubscriptionCheck 函数豁免随迁出删除"
     },
     "src/tvbox-checks.js": {
       "maxLines": 1917,

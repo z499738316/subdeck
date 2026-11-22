@@ -1,15 +1,15 @@
 import { db, getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
-import { sha1, randomToken } from './infra/crypto.js';
+import { sha1 } from './infra/crypto.js';
 import { readCheckSettings, CHECK_INTERVAL_HOURS } from './settings.js';
 import { listSubscriptionDetails } from './substore.js';
-import { assertSafeUrl } from './tvbox.js';
-import { errText, moduleLogger } from './infra/logger.js';
+import { PROBE_ERROR_CODES, classifyProbeError } from './modules/subscription-checks/probe/errors.js';
+import { probeSubscriptionUrlWithDeps } from './modules/subscription-checks/probe/probe.js';
+import { parseSubscriptionUserInfo } from './modules/subscription-checks/probe/userinfo.js';
+import { createSubscriptionRunDomain } from './modules/subscription-checks/run/index.js';
+import { moduleLogger } from './infra/logger.js';
 import {
-  cancelPendingNotifications,
-  clearNotificationEventState,
   dispatchEvent,
-  renameNotificationEventState,
 } from './notifications.js';
 
 /*
@@ -31,7 +31,6 @@ const AUTO_TICK_MS = 60 * 1000;
 const CONCURRENCY = 3;
 const HISTORY_LIMIT = 100;
 const HISTORY_DAYS = 90;
-const MAX_REDIRECTS = 5;
 const RUN_STATE_TTL_MS = 10 * 60 * 1000;
 const LAST_RUN_ALL_KEY = 'subscription_check_all_started_at';
 const LAST_AUTO_KEY = 'subscription_check_auto_last_at';
@@ -59,80 +58,6 @@ const ERROR_KIND_LABELS = {
   secret_unavailable: '配置不可用',
 };
 
-/*
- * 脱敏错误码白名单（1.25.0）。
- * 只允许把下面这些底层网络/TLS 码写进 subscription_checks.error_code；
- * 其它异常码、异常 message、URL、路径、查询串与 token 一律不落库。
- * 分类可以读取更多原始码（只用于判断阶段），但落库值必须命中白名单。
- */
-const TLS_ERROR_CODES = new Set([
-  'CERT_HAS_EXPIRED',
-  'CERT_NOT_YET_VALID',
-  'CERT_UNTRUSTED',
-  'DEPTH_ZERO_SELF_SIGNED_CERT',
-  'SELF_SIGNED_CERT_IN_CHAIN',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-  'UNABLE_TO_GET_ISSUER_CERT',
-  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
-  'ERR_TLS_CERT_ALTNAME_INVALID',
-  'ERR_TLS_HANDSHAKE_TIMEOUT',
-  'ERR_TLS_INVALID_PROTOCOL_VERSION',
-  'ERR_TLS_PROTOCOL_VERSION_CONFLICT',
-  'ERR_SSL_WRONG_VERSION_NUMBER',
-  'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION',
-  'ERR_SSL_TLSV1_ALERT_UNKNOWN_CA',
-  'ERR_SSL_PACKET_LENGTH_TOO_LONG',
-  'EPROTO',
-]);
-
-const DNS_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN']);
-
-const NETWORK_ERROR_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'ETIMEDOUT',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'ENETDOWN',
-  'ENETRESET',
-  'EPIPE',
-  'EADDRNOTAVAIL',
-  'UND_ERR_SOCKET',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-  'UND_ERR_CLOSED',
-  'UND_ERR_ABORTED',
-]);
-
-export const PROBE_ERROR_CODES = new Set([
-  ...TLS_ERROR_CODES,
-  ...DNS_ERROR_CODES,
-  ...NETWORK_ERROR_CODES,
-]);
-
-/* 具体连接错误优先于 undici 的包装码，便于测试与用户定位阶段。 */
-const SPECIFIC_NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'ETIMEDOUT',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'ENETDOWN',
-  'ENETRESET',
-  'EPIPE',
-  'EADDRNOTAVAIL',
-]);
-
-const activeNames = new Set();
-const runs = new Map();
-let autoTimer = null;
-let autoInitialTimer = null;
-let autoRunning = false;
-let lastAutoAttemptAt = 0;
-
 export function statusLabel(value) {
   return STATUS_LABELS[value] || '未知';
 }
@@ -143,10 +68,6 @@ export function errorKindLabel(value) {
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function clampText(value, max) {
-  return String(value ?? '').trim().slice(0, max);
 }
 
 function firstUrlLine(value) {
@@ -183,280 +104,17 @@ function signatureOf({ url, ua, noFlow }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* subscription-userinfo 解析                                          */
-/* ------------------------------------------------------------------ */
+export {
+  PROBE_ERROR_CODES,
+  classifyProbeError,
+  parseSubscriptionUserInfo,
+};
 
-function parseNonNegativeInt(value) {
-  const text = String(value ?? '').trim();
-  if (!/^\d+$/.test(text)) return null;
-  const parsed = Number.parseInt(text, 10);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+function probeSubscriptionUrl(url, options = {}) {
+  return probeSubscriptionUrlWithDeps(probeDeps, url, options);
 }
 
-/**
- * 解析 subscription-userinfo。缺失/非法字段返回 null，绝不补 0。
- * expire: 秒级时间戳；13 位按毫秒处理；0 表示无到期时间。
- */
-export function parseSubscriptionUserInfo(raw) {
-  const text = String(raw || '').trim();
-  const result = {
-    upload: null,
-    download: null,
-    total: null,
-    expire: null,
-    userinfoPresent: Boolean(text),
-  };
-  if (!text) return result;
-
-  const fields = new Map();
-  for (const part of text.split(/[;,]/)) {
-    const index = part.indexOf('=');
-    if (index <= 0) continue;
-    const key = part.slice(0, index).trim().toLowerCase();
-    const value = part.slice(index + 1).trim();
-    if (key) fields.set(key, value);
-  }
-
-  result.upload = parseNonNegativeInt(fields.get('upload'));
-  result.download = parseNonNegativeInt(fields.get('download'));
-  result.total = parseNonNegativeInt(fields.get('total'));
-  const rawExpire = parseNonNegativeInt(fields.get('expire'));
-  if (rawExpire !== null) {
-    if (rawExpire === 0) result.expire = 0;
-    else if (String(rawExpire).length >= 13) result.expire = rawExpire;
-    else result.expire = rawExpire * 1000;
-  }
-  return result;
-}
-
-/* ------------------------------------------------------------------ */
-/* 探测                                                                */
-/* ------------------------------------------------------------------ */
-
-function classifySafeUrlError(err) {
-  const message = String(err?.message || '');
-  if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
-  if (message.includes('无法解析')) return 'dns';
-  if (message.includes('不合法') || message.includes('只支持') || message.includes('账号密码')) {
-    return 'invalid_url';
-  }
-  return 'invalid_url';
-}
-
-/** 收集异常链里的原始错误码，只用于分类，绝不直接落库。 */
-function collectRawErrorCodes(err, out = [], depth = 0) {
-  if (!err || depth > 4) return out;
-  const code = String(err.code || '').toUpperCase();
-  if (code) out.push(code);
-  if (Array.isArray(err.errors)) {
-    for (const nested of err.errors) collectRawErrorCodes(nested, out, depth + 1);
-  }
-  const cause = err.cause;
-  if (cause && cause !== err) collectRawErrorCodes(cause, out, depth + 1);
-  return out;
-}
-
-function isTlsCode(code) {
-  if (TLS_ERROR_CODES.has(code)) return true;
-  // 未列入白名单的同类错误码仍按 TLS 阶段归类，但不会落库。
-  return (
-    code.includes('CERT') ||
-    code.includes('TLS') ||
-    code.includes('SSL') ||
-    code.startsWith('UNABLE_TO_')
-  );
-}
-
-function pickStoredErrorCode(kind, rawCodes) {
-  const whitelisted = rawCodes.filter((code) => PROBE_ERROR_CODES.has(code));
-  if (!whitelisted.length) return '';
-  if (kind === 'dns') {
-    return whitelisted.find((code) => DNS_ERROR_CODES.has(code)) || '';
-  }
-  if (kind === 'tls') {
-    return (
-      whitelisted.find((code) => TLS_ERROR_CODES.has(code)) ||
-      whitelisted.find((code) => isTlsCode(code)) ||
-      ''
-    );
-  }
-  // connect：优先记录具体的底层码，其次才是 undici 包装码。
-  return (
-    whitelisted.find((code) => SPECIFIC_NETWORK_CODES.has(code)) ||
-    whitelisted.find((code) => NETWORK_ERROR_CODES.has(code)) ||
-    ''
-  );
-}
-
-/**
- * 把 fetch 异常映射到稳定 errorKind + 白名单 errorCode。
- * 分类边界（与 1.24.0 语义一致）：
- * - AbortError / TimeoutError（体检预算耗尽、未收到响应头）→ timeout；
- * - DNS 解析失败 → dns；
- * - 证书/握手类（CERT_*、ERR_TLS_*、ERR_SSL_*、UNABLE_TO_*、EPROTO）→ tls；
- * - ETIMEDOUT / UND_ERR_CONNECT_TIMEOUT 属于 TCP 连接阶段超时 → connect，
- *   由 errorCode 让界面细分「连接超时」，不归入整次体检预算超时的 timeout；
- * - 其它连接阶段失败 → connect，未知错误同样不得显示为正常。
- */
-export function classifyProbeError(err) {
-  const rawCodes = collectRawErrorCodes(err);
-  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
-    return { kind: 'timeout', errorCode: pickStoredErrorCode('timeout', rawCodes) };
-  }
-  if (rawCodes.some((code) => DNS_ERROR_CODES.has(code))) {
-    return { kind: 'dns', errorCode: pickStoredErrorCode('dns', rawCodes) };
-  }
-  if (rawCodes.some(isTlsCode)) {
-    return { kind: 'tls', errorCode: pickStoredErrorCode('tls', rawCodes) };
-  }
-  return { kind: 'connect', errorCode: pickStoredErrorCode('connect', rawCodes) };
-}
-
-/**
- * 对单个订阅地址做只读探测。
- * 返回 status = ok | failed，失败时 kind 为稳定错误枚举。
- */
-export async function probeSubscriptionUrl(
-  url,
-  { ua = '', allowPrivate = false, timeoutMs = PROBE_TIMEOUT_MS } = {}
-) {
-  const initial = firstUrlLine(url);
-  const started = Date.now();
-  const deadline = started + Math.max(1, Number(timeoutMs) || PROBE_TIMEOUT_MS);
-  const host = hostOf(initial);
-  const userAgent = sanitizeUserAgent(ua) || DEFAULT_SUBSCRIPTION_UA;
-
-  let current;
-  try {
-    current = await assertSafeUrl(initial, { allowPrivate });
-  } catch (err) {
-    return {
-      status: 'failed',
-      kind: classifySafeUrlError(err),
-      errorCode: '',
-      httpStatus: 0,
-      ttfbMs: 0,
-      host,
-      contentType: '',
-      userinfo: parseSubscriptionUserInfo(''),
-      redirects: 0,
-    };
-  }
-
-  let redirects = 0;
-  while (true) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return {
-        status: 'failed',
-        kind: 'timeout',
-        errorCode: '',
-        httpStatus: 0,
-        ttfbMs: 0,
-        host,
-        contentType: '',
-        userinfo: parseSubscriptionUserInfo(''),
-        redirects,
-      };
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), remaining);
-    let response;
-    try {
-      response = await fetch(current.href, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { 'user-agent': userAgent },
-        signal: controller.signal,
-      });
-    } catch (err) {
-      clearTimeout(timer);
-      const classification = classifyProbeError(err);
-      return {
-        status: 'failed',
-        kind: classification.kind,
-        errorCode: classification.errorCode,
-        httpStatus: 0,
-        ttfbMs: 0,
-        host,
-        contentType: '',
-        userinfo: parseSubscriptionUserInfo(''),
-        redirects,
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const ttfbMs = Date.now() - started;
-    const contentType = clampText(response.headers.get('content-type'), 200);
-
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      if (response.body) await response.body.cancel().catch(() => {});
-      if (redirects >= MAX_REDIRECTS) {
-        return {
-          status: 'failed',
-          kind: 'redirects',
-          errorCode: '',
-          httpStatus: response.status,
-          ttfbMs,
-          host,
-          contentType,
-          userinfo: parseSubscriptionUserInfo(''),
-          redirects,
-        };
-      }
-      const location = response.headers.get('location');
-      if (!location) {
-        return {
-          status: 'failed',
-          kind: 'redirects',
-          errorCode: '',
-          httpStatus: response.status,
-          ttfbMs,
-          host,
-          contentType,
-          userinfo: parseSubscriptionUserInfo(''),
-          redirects,
-        };
-      }
-      try {
-        current = await assertSafeUrl(new URL(location, current).href, { allowPrivate });
-      } catch (err) {
-        return {
-          status: 'failed',
-          kind: classifySafeUrlError(err),
-          errorCode: '',
-          httpStatus: response.status,
-          ttfbMs,
-          host,
-          contentType,
-          userinfo: parseSubscriptionUserInfo(''),
-          redirects,
-        };
-      }
-      redirects += 1;
-      continue;
-    }
-
-    // 收到最终响应头即取消正文，不下载订阅内容。
-    if (response.body) await response.body.cancel().catch(() => {});
-    const ok = response.status >= 200 && response.status < 300;
-    return {
-      status: ok ? 'ok' : 'failed',
-      kind: ok ? '' : response.status >= 500 ? 'http_5xx' : 'http_4xx',
-      errorCode: '',
-      httpStatus: response.status,
-      ttfbMs,
-      host,
-      contentType,
-      userinfo: parseSubscriptionUserInfo(
-        ok ? response.headers.get('subscription-userinfo') : ''
-      ),
-      redirects,
-    };
-  }
-}
+export { probeSubscriptionUrl };
 
 /* ------------------------------------------------------------------ */
 /* 数据读写                                                            */
@@ -1054,21 +712,6 @@ export async function getSubscriptionCheckDetail(name, { now = Date.now() } = {}
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* 单条体检                                                            */
-/* ------------------------------------------------------------------ */
-
-function manualLimitError(name, now) {
-  const at = latestManualCheckAt(name);
-  if (!at) return null;
-  const remaining = MANUAL_COOLDOWN_MS - (now - Date.parse(at));
-  if (remaining <= 0) return null;
-  return new HttpError(429, '该订阅 5 分钟内只能手动体检一次', {
-    retryAfterSeconds: Math.ceil(remaining / 1000),
-    nextAllowedAt: new Date(Date.parse(at) + MANUAL_COOLDOWN_MS).toISOString(),
-  });
-}
-
 // 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
 const LOG_MODULE = 'subscription-check';
 const notifyLogger = moduleLogger(LOG_MODULE);
@@ -1098,403 +741,58 @@ function notifyThreshold(name, displayName, check) {
   });
 }
 
-/**
- * 执行一次体检并落库。trigger: manual | all | auto。
- * 手动 5 分钟限频只对 manual/all 生效；自动不占用手动额度。
- */
-export async function runSubscriptionCheck(
-  name,
-  {
-    trigger = 'manual',
-    timeoutMs = PROBE_TIMEOUT_MS,
-    skipNotify = false,
-    // 仅测试注入（allowPrivate/notify/logger）；HTTP 入口永远使用默认值，不提供逐订阅放行。
-    allowPrivate = false, notify = notifyThreshold, logger = notifyLogger,
-  } = {}
-) {
-  const key = String(name || '').trim();
-  if (!key) throw new HttpError(400, '订阅名称不能为空');
-  const now = Date.now();
-  if (trigger === 'manual' || trigger === 'all') {
-    const limited = manualLimitError(key, now);
-    if (limited) throw limited;
-  }
-  if (activeNames.has(key)) {
-    throw new HttpError(409, `订阅「${key}」正在体检中，请稍后再试`);
-  }
+const runDomain = createSubscriptionRunDomain(
+  Object.freeze({
+    nowIso,
+    firstUrlLine,
+    hostOf,
+    signatureOf,
+    latestManualCheckAt,
+    latestUserManualCheckAt,
+    insertCheckRow,
+    latestRowsByName,
+    readCheckSettings,
+    listSubscriptionDetails,
+    getSetting,
+    setSetting,
+    probeSubscriptionUrl,
+    parseSubscriptionUserInfo,
+    rowToCheck,
+    notifyThreshold,
+    notifyLogger,
+    LOG_MODULE,
+    CHECK_INTERVAL_HOURS,
+    PROBE_TIMEOUT_MS,
+    MANUAL_COOLDOWN_MS,
+    RUN_ALL_BUDGET_MS,
+    AUTO_INITIAL_DELAY_MS,
+    AUTO_TICK_MS,
+    CONCURRENCY,
+    RUN_STATE_TTL_MS,
+    LAST_RUN_ALL_KEY,
+    LAST_AUTO_KEY,
+    runAllLimitState,
+  })
+);
+const { activeNames, latestActiveRun, publicRunState } = runDomain;
+export const {
+  runSubscriptionCheck,
+  startRunAll,
+  getRun,
+  purgeSubscriptionCheckData,
+  renameSubscriptionCheckData,
+  startSubscriptionChecks,
+  stopSubscriptionChecks,
+  runAutoTickForTest,
+} = runDomain;
 
-  // 先占位再 await，确保同一订阅的并发请求只有一次能进入探测。
-  activeNames.add(key);
-  try {
-    let subscription = null;
-    try {
-      const list = await listSubscriptionDetails();
-      subscription = list.find((item) => item.name === key) || null;
-    } catch {
-      throw new HttpError(503, '订阅引擎未就绪，无法发起体检');
-    }
-    if (!subscription) throw new HttpError(404, `订阅「${key}」不存在`);
-    if (subscription.source === 'local') {
-      throw new HttpError(400, '本地订阅没有上游地址，无需体检');
-    }
-
-    const url = firstUrlLine(subscription.url);
-    const signature = signatureOf(subscription);
-    const probe = await probeSubscriptionUrl(url, {
-      ua: subscription.ua,
-      allowPrivate: Boolean(allowPrivate),
-      timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, timeoutMs)),
-    });
-    const noFlow = Boolean(subscription.noFlow);
-    if (noFlow) {
-      // noFlow：不解析 userinfo、不触发阈值，TTFB/可用性照常记录。
-      probe.userinfo = parseSubscriptionUserInfo('');
-    }
-    const id = insertCheckRow({
-      name: key,
-      displayName: subscription.displayName || key,
-      trigger,
-      status: probe.status,
-      httpStatus: probe.httpStatus,
-      ttfbMs: probe.ttfbMs,
-      errorKind: probe.kind,
-      errorCode: probe.errorCode,
-      host: probe.host || hostOf(url),
-      contentType: probe.contentType,
-      userinfo: probe.userinfo,
-      noFlow,
-      signature,
-    });
-    const check = rowToCheck(
-      db.prepare('SELECT * FROM subscription_checks WHERE id = ?').get(id)
-    );
-    if (probe.status === 'ok' && !noFlow && !skipNotify) {
-      try {
-        notify(key, subscription.displayName || key, {
-          ...check,
-          status: 'ok',
-          noFlow: false,
-        });
-      } catch (err) { // 通知入队失败不能影响体检结果；只记订阅名与去 URL 的错误信息，防路径 token 入日志。
-        moduleLogger(LOG_MODULE, logger).warn('订阅阈值提醒派发失败', {
-          subscription: key,
-          error: errText(err),
-        });
-      }
-    }
-    return {
-      ok: probe.status === 'ok',
-      check,
-      notice: subscription.enabled === false ? '该订阅已停用，仅执行了手动体检' : '',
-      multiAddress:
-        String(subscription.url || '').split(/\r?\n/).filter((line) => line.trim()).length > 1,
-    };
-  } finally {
-    activeNames.delete(key);
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* 全部体检 / 自动体检                                                  */
-/* ------------------------------------------------------------------ */
-
-function publicRunState(state) {
-  if (!state) return null;
-  return {
-    runId: state.runId,
-    trigger: state.trigger,
-    startedAt: state.startedAt,
-    finishedAt: state.finishedAt,
-    finished: state.finished,
-    total: state.total,
-    done: state.done,
-    ok: state.ok,
-    failed: state.failed,
-    incomplete: state.incomplete,
-    skippedRecent: state.skippedRecent,
-    items: state.items.map((item) => ({ ...item })),
-  };
-}
-
-function latestActiveRun() {
-  let latest = null;
-  for (const state of runs.values()) {
-    if (!latest || Date.parse(state.startedAt) > Date.parse(latest.startedAt)) latest = state;
-  }
-  return latest;
-}
-
-function pruneRuns(now = Date.now()) {
-  for (const [runId, state] of runs) {
-    if (state.finished && now - Date.parse(state.finishedAt || state.startedAt) > RUN_STATE_TTL_MS) {
-      runs.delete(runId);
-    }
-  }
-}
-
-function createRunState(trigger, total, extra = {}) {
-  const startedAt = nowIso();
-  return {
-    runId: `${Date.now().toString(36)}-${randomToken(4)}`,
-    trigger,
-    startedAt,
-    finishedAt: '',
-    finished: false,
-    total,
-    done: 0,
-    ok: 0,
-    failed: 0,
-    incomplete: 0,
-    skippedRecent: extra.skippedRecent || 0,
-    items: extra.items || [],
-  };
-}
-
-async function runBatch(nameList, { trigger, deadlineAt, state = null }) {
-  const queue = [...nameList];
-  const worker = async () => {
-    while (queue.length) {
-      if (Date.now() >= deadlineAt) break;
-      const entry = queue.shift();
-      const item = state?.items.find((candidate) => candidate.name === entry.name);
-      if (item) item.status = 'running';
-      const remaining = deadlineAt - Date.now();
-      if (remaining < 200) {
-        if (item) item.status = 'incomplete';
-        if (state) {
-          state.incomplete += 1;
-          state.done += 1;
-        }
-        continue;
-      }
-      try {
-        const result = await runSubscriptionCheck(entry.name, {
-          trigger,
-          timeoutMs: Math.min(PROBE_TIMEOUT_MS, remaining),
-          skipNotify: false,
-        });
-        if (item) {
-          item.status = result.ok ? 'ok' : 'failed';
-          item.errorKind = result.check?.errorKind || '';
-          item.errorCode = result.check?.errorCode || '';
-        }
-        if (state) {
-          state.done += 1;
-          if (result.ok) state.ok += 1;
-          else state.failed += 1;
-        }
-      } catch (err) {
-        const skipped = err instanceof HttpError && (err.status === 409 || err.status === 404);
-        if (item) {
-          item.status = skipped ? 'skipped' : 'failed';
-          item.reason = skipped ? err.message : '体检异常';
-        }
-        if (state) {
-          state.done += 1;
-          if (skipped) state.incomplete += 1;
-          else state.failed += 1;
-        }
-      }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(CONCURRENCY, Math.max(1, nameList.length)) }, () => worker())
-  );
-  while (queue.length) {
-    const entry = queue.shift();
-    const item = state?.items.find((candidate) => candidate.name === entry.name);
-    if (item) item.status = 'incomplete';
-    if (state) {
-      state.incomplete += 1;
-      state.done += 1;
-    }
-  }
-  if (state) {
-    state.finished = true;
-    state.finishedAt = nowIso();
-  }
-}
-
-/** 手动“全部体检”：立即返回 runId，后台并发 3、总预算 90s。 */
-export async function startRunAll({ now = Date.now(), logger = notifyLogger } = {}) {
-  const limit = runAllLimitState(now);
-  if (limit.limited) {
-    throw new HttpError(429, '全部体检 5 分钟内只能发起一次', {
-      retryAfterSeconds: limit.retryAfterSeconds,
-      nextAllowedAt: limit.nextAllowedAt,
-    });
-  }
-  // 先写入 5 分钟限频键再 await，避免并发请求同时通过检查。
-  setSetting(LAST_RUN_ALL_KEY, new Date(now).toISOString());
-  let subscriptions;
-  try {
-    subscriptions = await listSubscriptionDetails();
-  } catch {
-    // 引擎不可用不算一次成功发起，恢复原值允许用户重试。
-    setSetting(LAST_RUN_ALL_KEY, limit.lastRunAt || '');
-    throw new HttpError(503, '订阅引擎未就绪，无法发起体检');
-  }
-
-  const items = [];
-  let skippedRecent = 0;
-  for (const subscription of subscriptions) {
-    if (subscription.source === 'local' || !subscription.enabled) continue;
-    const manualAt = latestUserManualCheckAt(subscription.name);
-    if (manualAt && now - Date.parse(manualAt) < MANUAL_COOLDOWN_MS) {
-      skippedRecent += 1;
-      continue;
-    }
-    items.push({
-      name: subscription.name,
-      displayName: subscription.displayName || subscription.name,
-      status: 'pending',
-      errorKind: '',
-      errorCode: '',
-      reason: '',
-    });
-  }
-
-  pruneRuns(now);
-  const state = createRunState('all', items.length, { skippedRecent, items });
-  runs.set(state.runId, state);
-  const deadlineAt = now + RUN_ALL_BUDGET_MS;
-  runBatch(
-    items.map((item) => ({ name: item.name })),
-    { trigger: 'all', deadlineAt, state }
-  ).catch((err) => {
-    state.finished = true;
-    state.finishedAt = nowIso();
-    moduleLogger(LOG_MODULE, logger).warn('全部体检失败', {
-      runId: state.runId,
-      done: state.done,
-      total: state.total,
-      error: errText(err),
-    });
-  });
-  return publicRunState(state);
-}
-
-export function getRun(runId) {
-  pruneRuns();
-  const state = runs.get(String(runId));
-  if (!state) throw new HttpError(404, '体检任务不存在或已过期');
-  return publicRunState(state);
-}
-
-/* ------------------------------------------------------------------ */
-/* 生命周期：删除/重命名清理、自动调度                                  */
-/* ------------------------------------------------------------------ */
-
-export function purgeSubscriptionCheckData(name) {
-  const key = String(name || '').trim();
-  if (!key) return;
-  db.prepare('DELETE FROM subscription_checks WHERE subscription_name = ?').run(key);
-  clearNotificationEventState('subscription_threshold', key);
-  cancelPendingNotifications('subscription_threshold', key);
-}
-
-export function renameSubscriptionCheckData(oldName, newName) {
-  const from = String(oldName || '').trim();
-  const to = String(newName || '').trim();
-  if (!from || !to || from === to) return;
-  db.prepare(
-    'UPDATE subscription_checks SET subscription_name = ? WHERE subscription_name = ?'
-  ).run(to, from);
-  renameNotificationEventState('subscription_threshold', from, to, to);
-}
-
-function autoDue(settings, now) {
-  if (!settings.autoEnabled) return false;
-  const stored = String(getSetting(LAST_AUTO_KEY, '') || '');
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM subscription_checks
-        WHERE trigger = 'auto' ORDER BY id DESC LIMIT 1`
-    )
-    .get();
-  const last = Math.max(Date.parse(stored) || 0, Date.parse(row?.checked_at || '') || 0);
-  if (!last) return now - lastAutoAttemptAt >= AUTO_INITIAL_DELAY_MS;
-  return now - last >= settings.intervalHours * 3600_000;
-}
-
-async function runAutoBatch(now) {
-  if (autoRunning) return;
-  autoRunning = true;
-  lastAutoAttemptAt = now;
-  try {
-    const settings = readCheckSettings();
-    if (!settings.autoEnabled) return;
-    let subscriptions;
-    try {
-      subscriptions = await listSubscriptionDetails();
-    } catch {
-      return; // 引擎未就绪：跳过，下轮再试。
-    }
-    const latestMap = new Map(latestRowsByName().map((row) => [row.subscription_name, row]));
-    const candidates = subscriptions
-      .filter(
-        (subscription) =>
-          subscription.source === 'remote' &&
-          subscription.enabled &&
-          !activeNames.has(subscription.name)
-      )
-      .sort((a, b) => {
-        const aAt = Date.parse(latestMap.get(a.name)?.checked_at || '') || 0;
-        const bAt = Date.parse(latestMap.get(b.name)?.checked_at || '') || 0;
-        return aAt - bAt;
-      });
-    if (!candidates.length) return;
-    setSetting(LAST_AUTO_KEY, new Date(now).toISOString());
-    await runBatch(
-      candidates.map((item) => ({ name: item.name })),
-      { trigger: 'auto', deadlineAt: Date.now() + RUN_ALL_BUDGET_MS }
-    );
-  } finally {
-    autoRunning = false;
-  }
-}
-
-async function autoTick() {
-  const now = Date.now();
-  const settings = readCheckSettings();
-  if (!autoDue(settings, now)) return;
-  await runAutoBatch(now);
-}
-// 异常只记日志，不中断定时器
-const safeAutoTick = (logger) =>
-  autoTick().catch((err) =>
-    moduleLogger(LOG_MODULE, logger).warn('自动体检失败', { error: errText(err) }),
-  );
-
-/** 启动自动体检调度：首轮至少延迟 60s，之后每分钟检查一次是否到期。 */
-export function startSubscriptionChecks({ logger = notifyLogger } = {}) {
-  if (autoTimer) return () => stopSubscriptionChecks();
-  lastAutoAttemptAt = 0;
-  autoInitialTimer = setTimeout(() => {
-    autoInitialTimer = null;
-    safeAutoTick(logger);
-  }, AUTO_INITIAL_DELAY_MS);
-  if (typeof autoInitialTimer.unref === 'function') autoInitialTimer.unref();
-  autoTimer = setInterval(() => safeAutoTick(logger), AUTO_TICK_MS);
-  if (typeof autoTimer.unref === 'function') autoTimer.unref();
-  return () => stopSubscriptionChecks();
-}
-
-export function stopSubscriptionChecks() {
-  if (autoInitialTimer) {
-    clearTimeout(autoInitialTimer);
-    autoInitialTimer = null;
-  }
-  if (autoTimer) {
-    clearInterval(autoTimer);
-    autoTimer = null;
-  }
-}
-
-/** 测试辅助：按调度入口同样的方式执行一次自动体检判定（生产代码不调用）。 */
-export async function runAutoTickForTest({ logger = notifyLogger } = {}) {
-  await safeAutoTick(logger);
-}
+const probeDeps = Object.freeze({
+  firstUrlLine,
+  hostOf,
+  sanitizeUserAgent,
+  DEFAULT_SUBSCRIPTION_UA,
+  PROBE_TIMEOUT_MS,
+});
 
 export const __test = {
   CONCURRENCY,
