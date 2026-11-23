@@ -4,7 +4,7 @@ import {
   loadHolidayCalendar,
   resetHolidayOverrides,
   saveHolidayOverrides,
-} from '../../infra/holidays.js';
+} from '../holidays/service.js';
 import {
   clearHolidayRemoteCache,
   readHolidayRemoteConfig,

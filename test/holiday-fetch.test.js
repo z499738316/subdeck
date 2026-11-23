@@ -32,7 +32,7 @@ const {
   invalidateHolidayCalendarCache,
   loadHolidayCalendar,
   saveHolidayOverrides,
-} = await import('../src/infra/holidays.js');
+} = await import('../src/modules/holidays/service.js');
 
 const originalFetch = globalThis.fetch;
 const originalLookup = dns.lookup;

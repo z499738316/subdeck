@@ -8,7 +8,7 @@ import {
   usageModeCost,
 } from '../../../shared/ai/pricing/index.js';
 import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
-import { loadHolidayCalendar } from '../../../infra/holidays.js';
+import { loadHolidayCalendar } from '../../holidays/service.js';
 import { finiteNonNegative } from './budget.js';
 
 /**

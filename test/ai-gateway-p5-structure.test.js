@@ -43,9 +43,9 @@ const AI_DIRS = [
   'src/shared/ai',
 ];
 const AI_EXTRA_FILES = [
-  'src/infra/holiday-calendar.js',
-  'src/infra/holiday-describe.js',
-  'src/infra/holidays.js',
+  'src/modules/holidays/calendar.js',
+  'src/modules/holidays/describe.js',
+  'src/modules/holidays/service.js',
   'src/shared/tool-registry.js',
 ];
 const AI_FILE_LINE_LIMIT = 600;

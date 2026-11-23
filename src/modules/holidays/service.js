@@ -1,15 +1,15 @@
-import { setSetting } from '../db.js';
+import { setSetting } from '../../db.js';
 import {
   HOLIDAY_OVERRIDES_SETTING,
   parseBeijingTime,
   resolveHolidayDay,
   validateHolidayOverrides,
-} from '../shared/ai/holidays/index.js';
-import { getHolidayCacheVersion } from '../holiday-fetch.js';
-import { buildHolidayCalendar } from './holiday-calendar.js';
-import { describeHolidayCalendar } from './holiday-describe.js';
+} from '../../shared/ai/holidays/index.js';
+import { getHolidayCacheVersion } from '../../holiday-fetch.js';
+import { buildHolidayCalendar } from './calendar.js';
+import { describeHolidayCalendar } from './describe.js';
 
-export { buildHolidayCalendar, readHolidayOverrides } from './holiday-calendar.js';
+export { buildHolidayCalendar, readHolidayOverrides } from './calendar.js';
 
 let calendarMemo = null;
 let calendarMemoKey = '';
@@ -66,7 +66,7 @@ export function resetHolidayOverrides() {
   return describeHolidayCalendar();
 }
 
-export { describeHolidayCalendar } from './holiday-describe.js';
+export { describeHolidayCalendar } from './describe.js';
 
 export {
   BUILTIN_HOLIDAYS,
@@ -82,4 +82,4 @@ export {
   parseBeijingTime,
   resolveHolidayDay,
   validateHolidayOverrides,
-} from '../shared/ai/holidays/index.js';
+} from '../../shared/ai/holidays/index.js';

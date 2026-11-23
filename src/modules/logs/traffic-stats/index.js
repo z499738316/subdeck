@@ -6,7 +6,7 @@
  * 只读查询，不写库；返回结构（含字段顺序）与拆分前逐字节一致。
  */
 import { db } from '../../../db.js';
-import { describeHolidayCalendar } from '../../../infra/holidays.js';
+import { describeHolidayCalendar } from '../../holidays/service.js';
 import { nonNegInt } from '../../../infra/access-log-detail.js';
 import {
   TRAFFIC_RANGES,

@@ -16,7 +16,7 @@ import {
   isValidBillingMode,
   validateExpression,
 } from '../../../shared/ai/pricing/index.js';
-import { loadHolidayCalendar } from '../../../infra/holidays.js';
+import { loadHolidayCalendar } from '../../holidays/service.js';
 import {
   AI_MULTIPLIER_MAX,
   AI_MULTIPLIER_MAX_DECIMALS,

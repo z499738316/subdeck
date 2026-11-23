@@ -6,7 +6,7 @@
  * pricingById 内部使用，不出现在返回值中。
  */
 import { aiDefaultBillingUnitSize } from '../../../shared/ai/protocol/index.js';
-import { loadHolidayCalendar } from '../../../infra/holidays.js';
+import { loadHolidayCalendar } from '../../holidays/service.js';
 import {
   EXPRESSION_MAX_ROWS_ENV,
   EXPRESSION_TIME_BUDGET_ENV,

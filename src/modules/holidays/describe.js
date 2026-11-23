@@ -2,8 +2,8 @@ import {
   BUILTIN_HOLIDAY_SOURCE,
   BUILTIN_HOLIDAY_VERSION,
   BUILTIN_HOLIDAY_YEARS,
-} from '../shared/ai/holidays/index.js';
-import { MAX_YEAR, MIN_YEAR } from '../shared/ai/holidays/dates.js';
+} from '../../shared/ai/holidays/index.js';
+import { MAX_YEAR, MIN_YEAR } from '../../shared/ai/holidays/dates.js';
 import {
   HOLIDAY_BACKUP_HOST,
   HOLIDAY_BACKUP_SOURCE,
@@ -12,8 +12,8 @@ import {
   holidayWindowYears,
   listHolidayFetchStates,
   readHolidayRemoteConfig,
-} from '../holiday-fetch.js';
-import { buildHolidayCalendar, readHolidayOverrides } from './holiday-calendar.js';
+} from '../../holiday-fetch.js';
+import { buildHolidayCalendar, readHolidayOverrides } from './calendar.js';
 
 function yearRangeText(years) {
   if (!years.length) return '';

@@ -31,7 +31,7 @@ const {
   describeHolidayCalendar,
   saveHolidayOverrides,
   resetHolidayOverrides,
-} = await import('../src/infra/holidays.js');
+} = await import('../src/modules/holidays/service.js');
 const { db } = await import('../src/db.js');
 
 test.after(() => {

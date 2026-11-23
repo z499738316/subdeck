@@ -4,15 +4,15 @@
  * holidays（写入/缓存 memo）与 holiday-describe（描述输出）都消费本模块；
  * 下沉到叶子模块后，两者之间不再互相 import。
  */
-import { getSetting } from '../db.js';
+import { getSetting } from '../../db.js';
 import {
   HOLIDAY_MAX_DATES_PER_KIND,
   HOLIDAY_OVERRIDES_SETTING,
   validateHolidayOverrides,
-} from '../shared/ai/holidays/index.js';
-import { BUILTIN_SETS } from '../shared/ai/holidays/builtin.js';
-import { dateFromString } from '../shared/ai/holidays/dates.js';
-import { readHolidayCacheSnapshot } from '../holiday-fetch.js';
+} from '../../shared/ai/holidays/index.js';
+import { BUILTIN_SETS } from '../../shared/ai/holidays/builtin.js';
+import { dateFromString } from '../../shared/ai/holidays/dates.js';
+import { readHolidayCacheSnapshot } from '../../holiday-fetch.js';
 
 /** 读取并校验 DB 中的覆盖表；脏数据忽略并给出 warning，不影响内置表。 */
 export function readHolidayOverrides() {
