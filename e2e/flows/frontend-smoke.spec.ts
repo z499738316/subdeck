@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
-import { ADMIN_PASSWORD, E2E_SCREENSHOT_DIR } from './r1-helpers';
+import { ADMIN_PASSWORD, E2E_SCREENSHOT_DIR } from '../helpers/e2e-helpers';
 
 const screenshotDir = E2E_SCREENSHOT_DIR;
 

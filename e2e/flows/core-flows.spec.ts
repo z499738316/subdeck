@@ -7,7 +7,7 @@ import {
   seedFixtures,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.4 关键交互路径。F01 登录/初始化由 r1-routes 覆盖，F06 MCP 由

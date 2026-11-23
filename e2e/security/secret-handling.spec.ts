@@ -11,7 +11,7 @@ import {
   seedFixtures,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.5 安全项（SEC-01…SEC-12）。所有对象均为 R1-T- 前缀的测试自建对象；

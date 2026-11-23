@@ -14,7 +14,7 @@ import {
   uniqueSuffix,
   type AggregateFixture,
   type ResourceFixture,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 2.4.0 测试阶段补充验证（01 §5/§6 中 dev spec 未逐项覆盖的 P0 缺口）：
@@ -31,7 +31,9 @@ import {
 
 // 当前应用版本以根 package.json 为唯一来源，不在用例中写死。
 const APP_VERSION = (
-  JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+  JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf8'),
+  ) as {
     version: string;
   }
 ).version;

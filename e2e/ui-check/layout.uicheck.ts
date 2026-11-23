@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { gotoHash, loginApi, themeInitScript } from '../r1-helpers';
+import { gotoHash, loginApi, themeInitScript } from '../helpers/e2e-helpers';
 import {
   HEADING_TARGETS,
   OVERFLOW_CONTAINERS,

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { VISUAL_DIR } from './r1-helpers';
+import { VISUAL_DIR } from './helpers/e2e-helpers';
 import { assertSafeVisualDir } from './path-safety';
 
 /*

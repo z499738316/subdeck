@@ -28,7 +28,8 @@ export function requireAdminPassword(): string {
 
 export const ADMIN_PASSWORD = requireAdminPassword();
 export const VISUAL_DIR =
-  process.env.E2E_VISUAL_DIR || path.resolve(import.meta.dirname, '..', '.claude/pipeline/visual');
+  process.env.E2E_VISUAL_DIR ||
+  path.resolve(import.meta.dirname, '..', '..', '.claude/pipeline/visual');
 export const E2E_SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR || path.join(VISUAL_DIR, 'e2e');
 const VISUAL_TASK = path.basename(VISUAL_DIR) || 'e2e-visual';
 
@@ -551,7 +552,7 @@ export function ensureVisualDir(): void {
 
 function gitHead(): { commit: string; dirty: boolean } {
   try {
-    const cwd = path.resolve(import.meta.dirname, '..');
+    const cwd = path.resolve(import.meta.dirname, '..', '..');
     const commit = execSync('git rev-parse HEAD', { cwd, encoding: 'utf8' }).trim();
     const status = execSync('git status --porcelain', { cwd, encoding: 'utf8' });
     return { commit, dirty: status.trim().length > 0 };
@@ -622,7 +623,7 @@ function appendManifestEntry(
 ): void {
   const manifest = readManifest();
   const entries = (manifest.entries as Record<string, unknown>[]) ?? [];
-  const relative = path.relative(path.resolve(import.meta.dirname, '..'), fullPath);
+  const relative = path.relative(path.resolve(import.meta.dirname, '..', '..'), fullPath);
   // 同一文件重拍时覆盖旧条目，避免重复跑 e2e 后 manifest 条目数翻倍、与 PNG 数量不一致。
   const next = entries.filter((entry) => entry.file !== relative);
   next.push({

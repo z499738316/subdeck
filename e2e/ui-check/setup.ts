@@ -1,6 +1,6 @@
 import { request } from '@playwright/test';
 import e2eGlobalSetup from '../global-setup';
-import { loginApi, seedFixtures } from '../r1-helpers';
+import { loginApi, seedFixtures } from '../helpers/e2e-helpers';
 
 /*
  * ui:check 全局准备：先复用 e2e global-setup（视觉目录已被配置改到系统临时目录），

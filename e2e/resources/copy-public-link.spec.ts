@@ -7,7 +7,7 @@ import {
   loginApi,
   uniqueSuffix,
   type ResourceFixture,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * P2-1 / P3-2 浏览器腿：无访问密钥的资源点击“复制公开地址”必须把公开 URL

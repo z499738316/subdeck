@@ -8,7 +8,7 @@ import {
   seedFixtures,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §7.2 / §9.5 键盘 12 项（K-01…K-12）。

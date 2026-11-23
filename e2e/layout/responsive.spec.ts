@@ -8,7 +8,7 @@ import {
   seedFixtures,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.5 响应式 12 项：6 个页面组 × 390/900。

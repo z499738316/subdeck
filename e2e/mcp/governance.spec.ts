@@ -1,5 +1,11 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { BASE_PATH, expectNoFixtureResidue, gotoHash, loginApi, uniqueSuffix } from './r1-helpers';
+import {
+  BASE_PATH,
+  expectNoFixtureResidue,
+  gotoHash,
+  loginApi,
+  uniqueSuffix,
+} from '../helpers/e2e-helpers';
 
 /*
  * R6 MCP 治理（2.5.0，历史版本）e2e：只创建临时外部 MCP 服务器，

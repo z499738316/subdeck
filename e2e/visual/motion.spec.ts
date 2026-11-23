@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { BASE_PATH, createResource, gotoHash, loginApi, uniqueSuffix } from './r1-helpers';
+import {
+  BASE_PATH,
+  createResource,
+  gotoHash,
+  loginApi,
+  uniqueSuffix,
+} from '../helpers/e2e-helpers';
 
 /*
  * R3 动效系统（02-ui §6）：

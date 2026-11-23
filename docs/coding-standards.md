@@ -555,6 +555,42 @@ public/                  # Vite 构建产物（index.html、assets/）
 - `tsc --noEmit` 与 `vite build` 必须通过；构建产物不得包含旧 `public/js`/`public/css`。
 - 关键页面保留截图基线（390/900/1440，深/浅色）；无 Chromium 时明确 skip 或失败，不静默通过。
 
+### 23.1 e2e 目录结构与命名
+
+`e2e/` 按功能域分目录，文件名描述被测主题：
+
+```text
+e2e/
+  a11y/            键盘、焦点、可达性
+  aggregates/      聚合标准卡网格与聚合 AC 复核
+  flows/           跨域主流程与前端冒烟
+  layout/          响应式、页面壳/页脚、卡片网格、UI 打磨
+  mcp/             MCP 治理
+  navigation/      路由矩阵/回落/canonical
+  resources/       资源公开链接
+  security/        密钥/token/访问密钥
+  states/          空/错/草稿/冲突态
+  visual/          截图基线、动效、场景头
+  helpers/         共享夹具与 UI 工具（e2e-helpers.ts）
+  path-safety.ts   临时 DATA_DIR 安全校验（留根）
+  global-setup.ts / global-teardown.ts / playwright.config.ts / ui-check.config.ts
+  ui-check/        布局自检（*.uicheck.ts，不被主配置收集）
+```
+
+规则：
+
+1. 目录名 = 功能域，单数、小写；新 spec 必须放入对应域目录，不在 `e2e/` 根新增 `*.spec.ts`。
+2. 文件名 = `<主题>.spec.ts`，kebab-case，描述被测对象/行为；禁止 rN/轮次/日期/工单号前缀。
+3. 跨域关键流程放 `flows/`；纯几何/响应式放 `layout/`；截图/动效等视觉表现放 `visual/`；空/错/冲突态放 `states/`。
+4. 共享工具只放 `helpers/`；配置与生命周期文件留在 `e2e/` 根；`ui-check/**` 与 `*.uicheck.ts` 命名不变（避免被主配置 `testMatch` 收集）。
+5. `e2e/path-safety.ts` 留根：被 `playwright.config.ts`、`ui-check.config.ts`、`global-setup.ts` 与后端单测 `test/e2e-path-safety.test.js` 直接 import，移入 `helpers/` 会跨出 e2e 边界。
+
+### 23.2 e2e 清单基线与并发判定
+
+- 用例零丢失校验：移动/改名前后各执行一次 `npx playwright test --config e2e/playwright.config.ts --list`，按「describe 链 + 用例标题」截取用例全名（忽略文件路径与行号），排序（保留重复）后比较 sha256；同时逐文件比对用例数。两者一致才算零丢失；用例总数以每次实测为准，不写死。
+- 并发与重试以 `e2e/playwright.config.ts` 的现行值为准（当前口径见 §24.1）。调高 `workers` 前，须在同一工作区连续 3 次全量 `npm run e2e` 全绿（failed/flaky 0、skipped 不高于基线、用例总数与基线一致）。
+- 并行失败只允许夹具数据唯一性前缀修正（最多 2 轮，每轮后重新计 3 连跑）；禁止删用例、加 skip/fixme、加 retries、放宽断言、改超时或改共享初始化语义。全局态冲突（访问密钥、状态页 token、全局设置、页面级精确计数）直接回退 `workers: 1`。
+
 ---
 
 ## 24. 质量门禁

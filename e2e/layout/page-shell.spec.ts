@@ -8,7 +8,7 @@ import {
   themeInitScript,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * P8-R2 AC-R2-01/02/03/04：登录单列结构、壳高度对齐、sticky 与路由滚动。

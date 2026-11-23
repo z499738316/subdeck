@@ -7,7 +7,7 @@ import {
   loginApi,
   themeInitScript,
   uniqueSuffix,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * R4 场景层（02-ui §2、§2.11）：

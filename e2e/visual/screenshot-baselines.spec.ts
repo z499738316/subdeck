@@ -11,7 +11,7 @@ import {
   ensureVisualDir,
   browserVersion,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.2 截图基线：16 个页面组 × 3 视口 × 2 主题 >= 96 张，

@@ -11,7 +11,7 @@ import {
   themeInitScript,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.2 的 12 张状态图：空态 / 错误态 / 禁用态 / 编辑器草稿与冲突。

@@ -8,7 +8,7 @@ import {
   seedFixtures,
   uniqueSuffix,
   type Fixtures,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 02 §9.3 路由矩阵：26 种形态 + 未知 hash。

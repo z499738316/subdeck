@@ -12,7 +12,7 @@ import {
   loginApi,
   themeInitScript,
   uniqueSuffix,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 2.3.1 布局修复回归（01-requirements / 02-ui §1–§3）：
@@ -26,7 +26,9 @@ import {
 
 // 当前应用版本以根 package.json 为唯一来源，不在用例中写死。
 const APP_VERSION = (
-  JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+  JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf8'),
+  ) as {
     version: string;
   }
 ).version;

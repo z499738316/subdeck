@@ -12,7 +12,7 @@ import {
   uniqueSuffix,
   type AggregateFixture,
   type ResourceFixture,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * 2.4.0 聚合页统一卡片 + MCP 并入回归（01 §5 / 02 §1–§7）：

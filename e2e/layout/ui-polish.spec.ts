@@ -7,7 +7,7 @@ import {
   loginApi,
   themeInitScript,
   uniqueSuffix,
-} from './r1-helpers';
+} from '../helpers/e2e-helpers';
 
 /*
  * UI 整改回归（20261113030403）：
