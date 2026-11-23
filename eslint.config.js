@@ -1,8 +1,21 @@
 import js from '@eslint/js';
 import globals from 'globals';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
+
+/*
+ * S5-3：jsx-a11y 推荐集默认 severity 是 error，而门禁要求 warn 起步（存量违规只登记不修）。
+ * 这里枚举 flatConfigs.recommended 的每一条规则并显式设为 warn（保留推荐集自带的选项），
+ * 不 off、不取子集、不按文件豁免；清理批次完成后才转 error（docs/coding-standards.md §24）。
+ */
+const JSX_A11Y_WARN_RULES = Object.fromEntries(
+  Object.entries(jsxA11y.flatConfigs.recommended.rules).map(([name, value]) => {
+    const options = Array.isArray(value) ? value.slice(1) : [];
+    return [name, ['warn', ...options]];
+  }),
+);
 
 const NODE_FILES = [
   'server.js',
@@ -85,6 +98,13 @@ export default [
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
       '@typescript-eslint/no-explicit-any': 'warn',
     },
+  },
+  {
+    // S5-3：前端 TSX（含 *.test.tsx）启用 jsx-a11y 全量推荐集，逐条 warn。
+    // 范围只到 web/src 的 TSX；web/*.ts 与 e2e/** 不纳入。
+    files: ['web/src/**/*.tsx'],
+    plugins: { 'jsx-a11y': jsxA11y },
+    rules: JSX_A11Y_WARN_RULES,
   },
   {
     files: ['web/src/**/*.test.{ts,tsx}', 'web/src/test/**/*.{ts,tsx}', 'e2e/**/*.ts'],

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-23
+updated: 2026-11-24
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -561,7 +561,7 @@ public/                  # Vite 构建产物（index.html、assets/）
 
 ```text
 e2e/
-  a11y/            键盘、焦点、可达性
+  a11y/            键盘、焦点、可达性、axe 冒烟
   aggregates/      聚合标准卡网格与聚合 AC 复核
   flows/           跨域主流程与前端冒烟
   layout/          响应式、页面壳/页脚、卡片网格、UI 打磨
@@ -617,6 +617,8 @@ npm run e2e           # Playwright 真实 Chromium
 - 无未转义用户数据；无密钥明文进入日志/响应/仓库。
 - 所有公开端点匿名访问返回 401/404。
 - Token 轮换后旧 Token 立即失效。
+- 前端 a11y lint：`web/src/**/*.tsx` 启用 `eslint-plugin-jsx-a11y` 全量推荐集且逐条为 `warn`——不 `off`、不取子集、不按文件豁免、不加 `eslint-disable`；不做存量修复，存量按 rule id × 文件分布登记在 `docs/tech-debt.md` §8，清理完成后才转 `error`。warn 不影响退出码，`lint:all` 仍必须 0 error。
+- 前端 a11y 冒烟：`e2e/a11y/axe-smoke.spec.ts` 对六个核心页（`#/login`、`#/`、`#/aggregates`、`#/settings`、`#/logs`、`#/mcp`）做 page 级扫描；`critical` + `serious` 按精确基线判定——新增键、节点数超出、未收敛、条目过期、`impact` 与登记不一致均失败，基线只减不增且与 tech-debt 双向可检索；`moderate`/`minor` 只输出“页面 × rule id × impact × 数量”清单，不阻断。口径见 §24.1。
 - 涉及 DB/认证/MCP/路由/计费/Nginx 的改动必须走完整流程并做安全审查。
 - 生产发布前工作区干净、已推送；破坏性数据变更先备份并获用户确认。
 - PR/产物必须包含：改动摘要、不兼容变更、测试证据、回滚方式。
@@ -631,12 +633,14 @@ npm run e2e           # Playwright 真实 Chromium
 - 布局自检 `npm run ui:check`（`scripts/ui-check.mjs` + `e2e/ui-check.config.ts`）：资源 `#/rules`、聚合 `#/aggregates`、MCP `#/mcp`、AI 助手 `#/ai`、日志 `#/logs`、设置 `#/settings` × 390/900/1440 × 浅/深色共 36 组合，每个组合在默认态之外复测登记的交互状态（日志页“数据表展开”、设置页“渠道编辑弹窗”，缺状态按工具失败处理）；检测横向溢出（页面与卡片/面板，容差 1px）、触控目标 <40×40（仅 390 宽；被关联 `<label>` 包住的控件按两者外包矩形计）、相邻可点控件命中区重叠 overlap（仅 390 宽：矩形相交，或上下两行控件纵向交叠且水平间距 <40px；忽略祖先/后代、label 与其控件、不同 fixed/sticky 层、不可见与 pointer-events:none，禁用控件参与；只被非公共 overflow 祖先裁剪）、标题/徽标文字竖排。每条违规一行 `页面（状态） | 宽×主题 | 类型 | 选择器 | 尺寸`，汇总前打印已执行的检测项与交互状态，末尾汇总组合数/违规数/豁免数/耗时。exit 0 无违规、1 有违规、2 工具自身失败（输出“运行失败”）。临时 DATA_DIR/视觉/报告目录均为系统临时目录 `subdeck-uicheck-*`，默认端口 18797，不清空 e2e 的 `.claude/pipeline/visual`；豁免只能登记在 `e2e/ui-check/layout.uicheck.ts` 的 `EXEMPTIONS` 并写理由。门禁口径（S2c）：gate:dev 相对门禁 base（与指纹同序：`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`）检测 `web/` 改动，集合 = base..HEAD 已提交 ∪ 工作区 ∪ 暂存区 ∪ 未跟踪且未忽略文件，重命名源/目标任一在 `web/` 下都算；有改动时在 `build:web` 之后执行 ui:check，打印“相对 base `<短 hash>`（来源）检测到 N 个 web/ 改动”，标准为违规 0、豁免 0，rc 非 0（含 2=Chromium 缺失等工具失败）即阻断且不写复用记录；没改 web 时打印“ui:check 跳过：相对 base `<短 hash>`（来源）未改动 web/”；base 或 git 判定失败时照常执行并打印原因。触发集只看 `web/`，`e2e/ui-check/**`、`scripts/ui-check.mjs` 的改动靠评审把关。指纹定义不变，gate:test 复用记录即视为 ui:check 已按同一口径完成。
 - 发版 `node scripts/release.mjs <X.Y.Z> [--dry-run|--write]`：默认与 `--dry-run` 只预览（`路径:行号 旧 → 新`），显式 `--write` 才写盘；白名单 = `package.json` version、`package-lock.json` 根与 `packages[""]` version、README“当前版本”、`src/mcp-server.js` 兜底版本，外加 CHANGELOG 顶部插入 `### <版本>（YYYY-MM-DD）` 模板段。每个位点必须恰好 1 处，任一失败整体不写；版本须严格大于当前；不碰“x.y.z 起”等历史注释与已有 CHANGELOG 段；不执行 git/npm 命令。测试断言当前版本一律读 `package.json`，有意断言历史版本的行标注 `历史版本`。
 - e2e 并发：`e2e/playwright.config.ts` 维持 `workers: 1`、`retries: 0`（S2a 评估结论与数据见该任务 03）。
+- 前端 a11y（S5-3 起）：`eslint-plugin-jsx-a11y@6.10.2` 在 `eslint.config.js` 只作用于 `web/src/**/*.tsx`（含 `*.test.tsx`），规则集 = `flatConfigs.recommended` 全量规则（6.10.2 为 34 条）逐条显式降为 `warn`；`web/*.ts` 与 `e2e/**` 不纳入。存量违规只登记（`docs/tech-debt.md` §8），新代码从本批起按 warn 提示。`@axe-core/playwright@4.14.0` 的六页冒烟 `e2e/a11y/axe-smoke.spec.ts`：1440×900、页面默认主题、每页只扫默认态一次、page 级扫描（不用 `include`/`exclude`/`withTags` 收窄，不隐藏节点，不加 `retries`/`skip`），复用 `e2e/helpers/e2e-helpers.ts` 的单次夹具；critical/serious 只用入库静态精确基线（当前 7 条，只减不增，条目与 tech-debt 双向可检索），moderate/minor 只出清单；随 `npm run e2e` 自动进入 `gate:test`。已知限制：只扫桌面单主题，390px 与深色主题未覆盖（见 `docs/tech-debt.md` §8.4）。
+- a11y 依赖兼容裁决（S5-3）：`eslint-plugin-jsx-a11y@6.10.2` 的 peerDependencies 只声明 `eslint ^3–^9`，项目为 ESLint 10.14.0，靠既有 `.npmrc` 的 `legacy-peer-deps=true` 解析，属**有条件接受**：已在真实 TSX 上验证规则命中（warn）且全量 `lint:all` 0 error、未出现插件级崩溃；升级 ESLint 或该插件时必须复查兼容并重跑负向自证。不降级 ESLint、不改 `.npmrc`、不引入运行时依赖；出现插件级崩溃或误报即停止并升级裁决，不得关规则或降级绕过。
 - 构建：`vite build` 输出到 `public/`，运行镜像只含后端源码与构建产物；Dockerfile 多阶段构建，前端依赖不进入运行镜像。
 - 变更口径：format/size 只检查相对任务 base 的新增/修改文件与未跟踪文件；新文件严判，存量文件按基线/阈值判定，不要求一次性清理历史违规。lint 不分新旧：变更集 0 error，且全仓 `eslint .` 0 error（S3-5b 起），任何新增 error 直接阻断 gate:dev。
 - 基线：`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。size 豁免两种：`skip`（整文件跳过，含函数规模，存量用法）与 `maxLines`（S3-6b2 起，只把“>1000 行存量不得增长”放宽到登记行数，超出输出 `> maxLines（豁免上限）`；函数规模与阈值跨越照常检查；须同时写 `baseLines`/`task`/`reason`，拆分后删除条目），以及函数级 `functions`（S3-6b2 起，按 `名称#序号` 只把该存量超长函数“不得变长”放宽到登记行数，超出输出 `> maxLines（<key> 豁免上限）`）。新条目禁止 `skip`。S3-6c 起 `maxLines`（文件级与函数级）只减不增，新增/放大须带当前任务短码（`SIZE_EXEMPT_TASK` → active 任务 title 首段）且等于实际行数；新增 `skip`（含已有条目改为 skip）同样须带当前任务短码，口径见第 5 章。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 已无基线（S3-5b 删除 `.quality/lint-baseline.json` 与 `lint:baseline`，不再支持用基线豁免存量 error；确需例外只能用带 `--` 理由的同行 `eslint-disable-line`，且不得针对 `max-statements-per-line`/`no-console`，见第 2.2 节）。分层白名单 `.quality/layer-allowlist.json` 只减不增、过期即失败。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。
 - 工具类：`tools/**` 作为独立 tooling 分类，新文件 ≤1600 行、函数 ≤90 行（当前全局流水线工具 1459 行）；仍执行阈值跨越与 >1000 行不得增长规则。
-- 已知限制：全量 lint 只拦 error，warning（当前 32 条）只报告；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。导入环已纳入门禁（`npm run lint` 内含 `node scripts/check-import-cycles.mjs`，全图 0 环，口径见第 2 节）。后续增强（未纳入当前门禁）：参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
+- 已知限制：全量 lint 只拦 error，warning 只报告（数量以 `lint:all` 输出为准；S5-3 起含 jsx-a11y 存量提示，登记见 `docs/tech-debt.md` §8）；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。导入环已纳入门禁（`npm run lint` 内含 `node scripts/check-import-cycles.mjs`，全图 0 环，口径见第 2 节）。后续增强（未纳入当前门禁）：参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
 
 ### 24.2 产物衔接检查（2026-11-23 起，strict）
 

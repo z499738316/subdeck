@@ -37,6 +37,7 @@
     "ui:check": "node --no-warnings scripts/ui-check.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-json": "6.0.2",
     "@codemirror/lang-xml": "6.1.0",
@@ -80,6 +81,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "eslint": "10.14.0",
+    "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.7",
     "espree": "11.2.0",

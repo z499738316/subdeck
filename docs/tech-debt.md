@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-23
+updated: 2026-11-24
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
 
 # Subdeck 技术债清单
 
-本页登记后端规模类技术债（大文件、长函数、legacy 根模块、导入环），给出拆分顺序。规则本身见 `docs/coding-standards.md` 第 2、5、24 节；本页只记录现状与计划。
+本页登记规模类技术债（大文件、长函数、legacy 根模块、导入环）与前端可访问性（a11y）存量债务，给出拆分/清理顺序。规则本身见 `docs/coding-standards.md` 第 2、5、19、24 节；本页只记录现状与计划。
 
 - 统计快照：2026-11-14，提交 `f6205f6`；以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；S4-11（2026-11-20）拆出 logs 查询过滤域与 tvbox 归一化/合并域后 `src/logs.js` 按改后 `wc -l` 更新为 365 行（移出第 3 节，第 5 节同步）、`src/tvbox.js` 更新为 503 行（移出第 2 节，第 5 节同步）；同日 P1 修正补回两文件拆分时丢失的末换行，行数口径统一为 `wc -l`；S4-12（2026-11-20）拆出 profile/偏好与风险标注域后 `src/mcp-server.js` 按改后 `wc -l` 更新为 384 行（第 5 节同步）；S4-13（2026-11-20）拆出隐藏链接/访问令牌域与 settings 更新域后 `src/substore.js` 按改后 `wc -l` 更新为 752 行（移出第 3 节，第 5 节同步）、`src/settings.js` 更新为 325 行（第 5 节同步，`updateSettings#0` 函数豁免已消化删除）；拆分顺序与优先级不变；S4-14（2026-11-21）拆出版本 diff 与恢复域后 `src/versions.js` 按改后 `wc -l` 更新为 1321 行（仍在第 2 节，按行数重排，第 5 节同步），共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计、清理/保留策略留根门面；S4-15（2026-11-21）拆出渠道归一化域与事件派发/投递域后 `src/notifications.js` 按改后 `wc -l` 更新为 695 行（移出第 2 节，第 4、5 节同步），CRUD/公开投影/审计/发送记录/测试通知留根门面，原 S3-6b2 文件级 size 豁免条目已删除；S4-16（2026-11-21）按五类审计对象拆出 `src/modules/audit-detail/{resources,aggregates,subscriptions,notifications,ai}/` 后 `src/audit-detail.js` 按改后 `wc -l` 更新为 998 行（移出第 2 节，第 5 节同步），构建内核、预算常量与共享清洗/掩码、设置/凭据/初始化留根门面；S4-17（2026-11-21）拆出单地址重定向探测内核与探测组合/批次执行/启动/取消/单条复检域后 `src/book-source-checks.js` 按改后 `wc -l` 更新为 1382 行（移出第 2 节，第 4、5 节同步），常量/timing 单例/L1-L2 构造/全集与 DB/看板/详情/导出/自动体检留根门面，SSRF/重定向/超时/取消语义零改动；S4-18（2026-11-21）拆出输入归一化域与客户端配置导出域后 `src/mcp.js` 按改后 `wc -l` 更新为 1082 行（仍在第 2 节，第 4、5 节同步），`decodeMcpConfig`/`nowIso`/`failInput`、公共常量、DB 行查询与 CRUD/序列化/缓存/工具开关留根门面，归一化/导出语义零改动；S4-19（2026-11-21）拆出 family 归一化/探测/渲染三域后 `src/family.js` 按改后 `wc -l` 更新为 676 行（移出第 3 节，第 5 节同步），全部导出常量、安全链（`METADATA_HOSTS`/`normalizedHostname`/`isMetadataHost`/`assertFamilyUrl`）、checks 编排、状态页 token 与 `familyStatusPageData`/`overallStatus` 留根门面，探测 SSRF/重定向/超时语义与渲染输出零改动；同批 commit 2 把 `src/auth.js`/`src/resource-import.js`/`src/resource-sync.js` 实现整迁 `src/modules/auth/core/` 与 `src/modules/resources/{import,sync}/`（sessions/attempts/interval、running/timer 单例随实现唯一；`importResourceFromUrl`/`syncDueResources` 按原顺序分段 ≤60 行；`sync/` 经根门面取 `importResourceFromUrl`），三根收敛纯 re-export 门面 30/15/14 行，四根合计 735 行（任务 ≤1000 口径达成），原 `syncDueResources#0` 函数豁免随分段删除；S4-20（2026-11-22）把 `src/mcp-upstream.js`、`src/mcp-gateway.js`、`src/mcp-tokens.js` 分别整迁 `src/modules/mcp/{upstream,gateway,token-store}/`，三根按 `wc -l` 实测 49/22/31 行（合计 102），mcp-gateway 文件级 size 豁免删除；mcp-upstream 的 13 个常量字面留根，其余公开常量随实现归位；单例、SQL/审计与分段求值顺序不变；S4-21（2026-11-22）拆出订阅体检探测/错误/userinfo 与单条/批次/自动/清理域，`src/subscription-checks.js` 按 `wc -l` 更新为 808 行（移出第 2 节、移入第 3 节，第 5 节同步），active/runs/auto 六状态只在 `run/state.js`，DB 行映射/统计/阈值/通知构造及共享时间常量留根，原 `runSubscriptionCheck#0` 函数豁免随迁出删除；S4-22（2026-11-22）拆出 TVBox 体检探测安全链/预览与 run 生命周期域，`src/tvbox-checks.js` 按 `wc -l` 更新为 400 行（移出第 2 节，第 4、5 节同步），`activeRuns`/`activeRunId` 唯一于 `run/state.js`（改 `activeRunState.id` 容器），timing 单例与 `LOG_MODULE`/`checkLogger` 留根经 `RUN_DEPS` 注入（S4-17 同款），`rowToCheck`/`rowToChannel`/`invalidateTvboxLiveChannels` 留根查询侧、`insertCheckRow`/`replaceCachedChannels` 单副本随迁 `run/rows.js`，fetch/run 域零互引零反引根，原 `startTvboxCheckRun#0`/`executeRun#0`/`worker#1` 三条函数豁免与文件级 size 豁免条目随本批删除；S4-23（2026-11-23）拆出假日解析/拉取/窗口缓存域并把 `src/infra/{holiday-calendar,holiday-describe,holidays}.js` 整迁 `src/modules/holidays/`，`src/holiday-fetch.js` 按 `wc -l` 收敛为 276 行（移出第 2 节，第 4、5 节同步），19 个公共常量、`refreshState`/`cacheVersion`、设置/清缓存/调度与测试钩子留根，parse/fetch/window 三私有目录 owner 均为根门面，五条 holiday allowlist（14→9）与文件级 size 豁免条目随本批删除；S4-24（2026-11-23）拆出 Legado 书源解析域与规则归一化域，`src/legado.js` 按 `wc -l` 收敛为 88 行、`src/legado-rules.js` 收敛为 114 行（第 4 节拆行 14→13、第 5 节同步），`parseBookSourceDocument` 211 行长函数按 6 段（最长 50 行）归位 `src/modules/legado/parse/`，规则域归位 `src/modules/legado/rules/`（最长 56 行），merge/stringify 四函数与 3 个字面常量留根门面，`sourceKey` 对 owner 导出单副本，PRIVATE_DIRS 42→44，解析/去重/ID 唯一化语义零改动。S4-25（2026-11-23）把 proxy-rules、client-guide、source-eval 三个 legacy 根模块整迁 `src/modules/{proxy,clients,resources}/`（proxy 域新建、域公共入口即 service.js；无门面、importer 直连，除 import 白名单行与 source-eval 的 REPO_ROOT 相对深度行外零改动），三文件 format 豁免条目随路径 re-key，第 5 节 43→40 个；aggregate-versions 归位延期（用户裁决 D2 终：db 私有目录 + p2cd 双锁，待 db 域扩展后归位，见第 5 节该行）。S4-26（2026-11-23）把 rule-formats、opml、tvbox-templates、public-url、http-conditional、substore-embedded、resource-audit、mcp-slugs、slug-input、family-status-slug 十个无注记 legacy 根模块整迁各归位层（rule-formats、slug 新建域且公共入口即 service.js；opml 归 shared、public-url/substore-embedded 归 infra、http-conditional 归 http；importer 直连无门面，除 import 白名单行与 substore-embedded 的 APP_ROOT 相对深度行外零改动），六条 format 豁免条目随路径 re-key，第 5 节 40→30 个；substore-embedded 归位 infra 后 lifecycle/shutdown 两条 infra→legacy 白名单边随迁移删除（9→7）。
 - 重新统计：
@@ -131,3 +131,72 @@ S3-6c 起分层检查纳入 `npm run lint`（规则见 coding-standards 2.2）�
 | 日志脱敏收敛/压行还原（S3-6b2） | 各文件私有 `scoped`/`errText`/`urlFree` 与内联去 URL 表达式收敛为 `src/infra/logger.js` 导出的 `moduleLogger(name, logger?)`/`errText(err, { max, stripControl })`/`redactUrls(text, max)`，输出逐字节不变；S3-6a/6b 的 12 处压行与 `src/settings.js` 1 处存量一行多语句还原为一行一句；eslint 对 `src/**/*.js` 开 `max-statements-per-line: 1`；`check-size.js` 支持文件级 `maxLines`（只放宽 >1000 行存量增长）与函数级 `functions`（只放宽登记的存量超长函数行数，助理裁决 06-decision-01）。函数级豁免 10 个：book-source `executeRun`/`worker`/`startBookSourceCheckRun`、db `migrateTtsResources`、resource-sync `syncDueResources`、settings `updateSettings`、subscription-checks `runSubscriptionCheck`、tvbox `startTvboxCheckRun`/`executeRun`/`worker#1`（resource-sync `syncDueResources` 条目已随 S4-19 拆分删除；tvbox 三函数条目已随 S4-22 拆分删除）。文件级 size 豁免：`src/book-source-checks.js`、`src/db.js`、`src/logs.js`、`src/subscription-checks.js`（`src/notifications.js` 条目已随 S4-15 拆分删除；`src/mcp-gateway.js` 条目已随 S4-20 整迁删除；`src/tvbox-checks.js` 条目已随 S4-22 拆分删除；`src/holiday-fetch.js` 条目已随 S4-23 拆分删除） | S4 拆分对应文件时删除 `.quality/size-exempt.json` 条目 | dev | 已完成 |
 | 依赖方向 + 分层门禁（S3-6c） | `src/http/query-flag.js` 移到 `src/shared/query-flag.js`（直接改 3 处引用，不保留 re-export）；`src/http/public-content.js` 含 `res.writeHead/end`，留在 http 作为 2.2 永久例外；`src/infra/background-tasks.js` 不再 import 9 个业务模块，改由 `server.js` → `startApplication({ backgroundTasks })` → `startBackgroundTasks` 注入（顺序/间隔/日志不变，漏注入启动即报错）；`npm run lint` 新增全图分层检查（白名单 18 条，见第 6 节）与 `src/**` 关键规则禁用注释拦截；`check:size` 新增 size-exempt 只减不增（新增/放大须带当前任务短码 `SIZE_EXEMPT_TASK` → active 任务 title 首段，拿不到 base 失败关闭） | 第 6 节 18 条随 S4 消化 | dev | 已完成 |
 | `test/**/*.mjs` 规模分类 | `check:size` 把 fixtures/helpers 的 `.mjs` 归为 backend 类（400/600 行），与 `test/**/*.js` 的 test 类不一致 | 门禁脚本修正留给后续任务 | dev | 待处理 |
+
+## 8. 前端可访问性（a11y）债务（S5-3 起）
+
+S5-3 起前端 a11y 由两条机器检查把守：`web/src/**/*.tsx`（含 `*.test.tsx`）的 jsx-a11y（warn 起步、不修存量）与 `e2e/a11y/axe-smoke.spec.ts` 六页 axe 冒烟（critical/serious 精确基线，moderate/minor 只登记）。规则与判定口径见 `docs/coding-standards.md` 第 24 节；本节只登记、不修复，清理顺序另立项。
+
+- 测量快照：2026-11-24，基线 `88e356f` + S5-3 工作区改动。命令：`npx eslint . -f json`（jsx-a11y 聚合）与 `npx playwright test --config e2e/playwright.config.ts e2e/a11y/axe-smoke.spec.ts`（六页 impact 分布）。**数字以重新测量为准**，不作为门禁阈值；只写可核对的具体计数。
+- 维护：只减不增。jsx-a11y 存量清理完成后才把规则转 error；axe 基线条目删除/收敛须与 `e2e/a11y/axe-smoke.spec.ts` 的 `BASELINE` 同一提交修改，本节编号（A11Y-NN）与基线条目 `debt` 字段双向可检索。
+
+### 8.1 jsx-a11y（ESLint warn，0 error）
+
+本轮全量 `npm run lint:all` 共 106 条 jsx-a11y 警告、0 error（总 warning 数含非 a11y 存量，以命令输出为准），覆盖 9 条规则、48 个文件（含 `*.test.tsx`）；`web/*.ts` 与 `e2e/**` 不纳入、0 条。
+
+| 检查项（rule id） | 来源 | 级别 | 数量 | 样例（文件:行） | 负责人 | 计划批次 | 状态 |
+| --- | --- | --- | ---: | --- | --- | --- | --- |
+| `jsx-a11y/label-has-for` | `web/src/**/*.tsx` | warn | 52（34 文件） | `web/src/components/common/form-field.tsx:49` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/label-has-associated-control` | `web/src/**/*.tsx` | warn | 24（19 文件） | `web/src/components/mcp/export-dialog.tsx:60` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/no-autofocus` | `web/src/**/*.tsx` | warn | 12（11 文件） | `web/src/components/common/confirm-dialog.tsx:76` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/click-events-have-key-events` | `web/src/**/*.tsx` | warn | 7（3 文件） | `web/src/components/mcp/check-feedback.test.tsx:63` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/no-static-element-interactions` | `web/src/**/*.tsx` | warn | 4（2 文件） | `web/src/components/mcp/check-feedback.test.tsx:63` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/no-noninteractive-element-interactions` | `web/src/**/*.tsx` | warn | 3（2 文件） | `web/src/components/mcp/check-feedback.tsx:78` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/no-noninteractive-tabindex` | `web/src/**/*.tsx` | warn | 2（2 文件） | `web/src/components/common/data-table.tsx:127` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/heading-has-content` | `web/src/**/*.tsx` | warn | 1（1 文件） | `web/src/components/ui/card.tsx:23` | dev | 后续清理批次（未立项） | 待处理 |
+| `jsx-a11y/media-has-caption` | `web/src/**/*.tsx` | warn | 1（1 文件） | `web/src/pages/resources/ai-model/test-result-panel.tsx:58` | dev | 后续清理批次（未立项） | 待处理 |
+
+文件分布（rule id → 文件:数量；路径相对 `web/src/`）：
+
+- `jsx-a11y/label-has-for`（52，34 文件）：`components/mcp/export-dialog.tsx` 3、`pages/aggregates/aggregate-link-dialog.tsx` 3、`pages/aggregates/subscription-editor-form.tsx` 3、`pages/settings/notify/channel-fields.tsx` 3、`components/mcp/token-scope-status.tsx` 2、`pages/aggregates/kind-fields-ai.tsx` 2、`pages/aggregates/profile-sections.tsx` 2、`pages/aggregates/subscription-link-dialog.tsx` 2、`pages/ai/ai-compose.tsx` 2、`pages/login/login-fields.tsx` 2、`pages/resources/ai-model/upstream-keys-panel.tsx` 2、`pages/services/family-service-dialog.tsx` 2、`pages/services/status-page-panel.tsx` 2、`pages/settings/ai-billing/holiday-remote-panel.tsx` 2、`components/common/form-field.tsx` 1、`components/common/search-input.tsx` 1、`components/mcp/token-create-fields.tsx` 1、`components/mcp/token-scope-field.tsx` 1、`components/mcp/tools-dialog-body.tsx` 1、`components/mcp/tools-dialog-parts.tsx` 1、`pages/aggregates/aggregate-editor-parts.tsx` 1、`pages/aggregates/aggregate-token-field.tsx` 1、`pages/aggregates/budget-fields.tsx` 1、`pages/aggregates/kind-fields-tvbox.tsx` 1、`pages/aggregates/selector-list.tsx` 1、`pages/logs/access-filters.tsx` 1、`pages/mcp/aggregations/aggregation-detail-header.tsx` 1、`pages/resources/ai-model/model-type-grid.tsx` 1、`pages/resources/ai-model/sections/billing-section.tsx` 1、`pages/resources/ai-model/sections/upstream-section.tsx` 1、`pages/resources/editor/editor-bar.tsx` 1、`pages/services/client-rename-dialog.tsx` 1、`pages/services/family-toolbar.tsx` 1、`pages/settings/appearance/password-panel.tsx` 1
+- `jsx-a11y/label-has-associated-control`（24，19 文件）：`components/mcp/export-dialog.tsx` 3、`pages/aggregates/kind-fields-ai.tsx` 2、`pages/services/family-service-dialog.tsx` 2、`pages/settings/notify/channel-fields.tsx` 2、`components/mcp/token-create-fields.tsx` 1、`components/mcp/token-scope-status.tsx` 1、`components/mcp/tools-dialog-body.tsx` 1、`pages/aggregates/aggregate-link-dialog.tsx` 1、`pages/aggregates/aggregate-token-field.tsx` 1、`pages/aggregates/budget-fields.tsx` 1、`pages/aggregates/kind-fields-tvbox.tsx` 1、`pages/aggregates/profile-sections.tsx` 1、`pages/aggregates/subscription-editor-form.tsx` 1、`pages/mcp/aggregations/aggregation-detail-header.tsx` 1、`pages/resources/editor/editor-bar.tsx` 1、`pages/services/client-rename-dialog.tsx` 1、`pages/services/family-toolbar.tsx` 1、`pages/services/status-page-panel.tsx` 1、`pages/settings/ai-billing/holiday-remote-panel.tsx` 1
+- `jsx-a11y/no-autofocus`（12，11 文件）：`pages/login/login-forms.tsx` 2、`components/common/confirm-dialog.tsx` 1、`components/common/dirty-guard-dialog.tsx` 1、`components/mcp/token-create-fields.tsx` 1、`pages/aggregates/aggregate-editor-parts.tsx` 1、`pages/aggregates/subscription-editor-form.tsx` 1、`pages/login/login-fields.tsx` 1、`pages/mcp/aggregations/aggregation-editor-dialog.tsx` 1、`pages/mcp/aggregations/member-editor-fields.tsx` 1、`pages/mcp/servers/server-editor-fields.tsx` 1、`pages/resources/list/new-resource-fields.tsx` 1
+- `jsx-a11y/click-events-have-key-events`（7，3 文件）：`pages/mcp/servers/server-cards.tsx` 5、`components/mcp/check-feedback.test.tsx` 1、`components/mcp/check-feedback.tsx` 1
+- `jsx-a11y/no-static-element-interactions`（4，2 文件）：`pages/mcp/servers/server-cards.tsx` 3、`components/mcp/check-feedback.test.tsx` 1
+- `jsx-a11y/no-noninteractive-element-interactions`（3，2 文件）：`pages/mcp/servers/server-cards.tsx` 2、`components/mcp/check-feedback.tsx` 1
+- `jsx-a11y/no-noninteractive-tabindex`（2，2 文件）：`components/common/data-table.tsx` 1、`components/mcp/tool-test-call-result.tsx` 1
+- `jsx-a11y/heading-has-content`（1，1 文件）：`components/ui/card.tsx` 1
+- `jsx-a11y/media-has-caption`（1，1 文件）：`pages/resources/ai-model/test-result-panel.tsx` 1
+
+### 8.2 axe 六页 critical/serious（精确基线，7 条）
+
+六页实测 critical 0、serious 7（合计 7）。基线条目与 `e2e/a11y/axe-smoke.spec.ts` 的 `BASELINE` 一一对应：按 `(页面, rule id, target)` 精确比对节点数，新增键、节点数超出、未收敛、条目过期、impact 不一致均失败；只减不增。
+
+| 编号 | 检查项（rule id） | 来源（页面） | 级别 | 数量 | 样例（页面 + target + 根因） | 负责人 | 计划批次 | 状态 |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- |
+| A11Y-01 | `label-content-name-mismatch` | `#/` | serious | 1 | `#/` + `.xl\:px-4`（壳品牌链接 aria-label 未含可见文本 Sub-Deck） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-02 | `label-content-name-mismatch` | `#/aggregates` | serious | 1 | `#/aggregates` + `.xl\:px-4`（同上） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-03 | `label-content-name-mismatch` | `#/settings` | serious | 1 | `#/settings` + `.xl\:px-4`（同上） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-04 | `label-content-name-mismatch` | `#/settings` | serious | 1 | `#/settings` + `button[aria-label="关闭设置迁移提示"]`（aria-label 未含可见文本「知道了」） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-05 | `label-content-name-mismatch` | `#/logs` | serious | 1 | `#/logs` + `.xl\:px-4`（同 A11Y-01） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-06 | `label-content-name-mismatch` | `#/mcp` | serious | 1 | `#/mcp` + `.px-3`（同 A11Y-01） | dev | 后续清理批次（未立项） | 待处理 |
+| A11Y-07 | `label-content-name-mismatch` | `#/mcp` | serious | 1 | `#/mcp` + `.hover\:underline`（通知提示「去设置」链接 aria-label 未含可见文本「去设置」） | dev | 后续清理批次（未立项） | 待处理 |
+
+### 8.3 axe 六页 moderate/minor（只登记，不阻断）
+
+| 检查项（rule id） | 来源（页面） | 级别 | 数量 | 样例（页面 + rule id） | 负责人 | 计划批次 | 状态 |
+| --- | --- | --- | ---: | --- | --- | --- | --- |
+| `region` | `#/` | moderate | 2 | `#/` + `region` | dev | 后续清理批次（未立项） | 待处理 |
+| `region` | `#/aggregates` | moderate | 2 | `#/aggregates` + `region` | dev | 后续清理批次（未立项） | 待处理 |
+| `region` | `#/settings` | moderate | 2 | `#/settings` + `region` | dev | 后续清理批次（未立项） | 待处理 |
+| `region` | `#/logs` | moderate | 2 | `#/logs` + `region` | dev | 后续清理批次（未立项） | 待处理 |
+| `heading-order` | `#/logs` | moderate | 1 | `#/logs` + `heading-order` | dev | 后续清理批次（未立项） | 待处理 |
+| `region` | `#/mcp` | moderate | 2 | `#/mcp` + `region` | dev | 后续清理批次（未立项） | 待处理 |
+
+minor 本轮 0 条。
+
+### 8.4 已知限制
+
+- axe 只扫桌面 1440×900 + 页面默认主题；390px 与深色主题未纳入本批（后续候选）。
+- 六页只扫各自默认态（不打开弹窗、不切 Tab、不进详情）；axe `incomplete`（needs review）不计入失败，也不在本节登记。
+- jsx-a11y 现为 warn，不阻断门禁；转 error 前必须先清空本节 8.1 存量，否则 `lint:all` 会直接打红。
+- 基线 target 是 axe 生成的 CSS 选择器串，页面结构调整时可能漂移；只允许在同一页面、同一 rule id、同一本节条目下更新 target，不得借“更新指纹”扩大抑制范围。

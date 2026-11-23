@@ -38,7 +38,7 @@ supersedes: []
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
-| `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/legacy 根模块/导入环清单与拆分顺序 |
+| `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/legacy 根模块/导入环清单与拆分顺序；前端 a11y 存量登记（§8） |
 
 ## 时点报告（非规范）
 
