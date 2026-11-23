@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-11-23
 canonical_for: ["pipeline-artifacts"]
 supersedes: []
 ---
@@ -26,6 +26,59 @@ supersedes: []
 - 任务产物按阶段追加，不回写成“现行文档”；已发布事实迁入 `CHANGELOG.md` 或长期文档。
 - 截图、manifest、临时日志放任务 `prep/`，不提交仓库；不得含生产地址、真实 slug、密钥或真实用户数据。
 - `docs:check` 只校验本文件存在，不把 `.claude/pipeline/**` 与本文当作长期文档做链接/索引扫描。`docs:check` 的密钥规则只扫描 Markdown 文本（不覆盖 `.html`/`.bak`），不能替代全仓库凭据扫描。
+
+## 产物衔接检查（2026-11-23 起，strict）
+
+```bash
+node scripts/check-pipeline-artifacts.mjs [--task <task-id>] [--stage dev|test|deploy|all] [--strict] [--json]
+```
+
+- 默认任务取 `.claude/pipeline/current`；默认 `--stage all`；检查只读，不修改任何产物。
+- `--strict` 只决定 FAIL 是否阻断：strict 且存在 FAIL → 退出 1；WARN 在任何模式下都不影响退出码。不带 `--strict` 时即使有 FAIL 也只报告、退出 0。
+- 门禁接入：`.claude/pipeline-gates.json` 的 `dev`/`test` 命令末尾分别带 `--stage dev --strict`、`--stage test --strict`，`finish dev/test` 时关键缺项直接阻断。
+
+### 检查范围（按 stage）
+
+| `--stage` | 检查文件 |
+| --- | --- |
+| `dev` | 01、02、03 |
+| `test` | 01、02、04 |
+| `deploy` | 01、02、05 |
+| `all` | 01、02、03、04、05 |
+
+01 与 02 的检查对所有 stage 生效；未列出的阶段产物不参与该 stage 的判定。
+
+### FAIL 清单（strict 下阻断）
+
+| stage | 触发条件 | `ac` |
+| --- | --- | --- |
+| product | 缺 `01-requirements.md`；01 无任何 `AC-NN` 编号 | null |
+| ui | `ui.status` 非 `skipped`/`pending` 且缺 `02-ui.md` | null |
+| dev | 缺 `03-dev.md`；缺 `## 2. AC 覆盖对照` 章节；未提及任一 AC（逐条） | 后者为 AC 号 |
+| test | 缺 `04-test.md`；未提及任一 AC（逐条） | 后者为 AC 号 |
+| deploy | 缺 `05-deploy.md`（任何 deploy 状态均不豁免）；release 路径缺「回滚/备份/冒烟/不兼容变更/镜像 digest」任一项；skip 路径缺「跳过原因/回滚/不兼容变更」任一项 | null |
+
+### 保留的 WARN（不阻断）
+
+- `test`：04 提及某 AC，但该行没有明确结论词（通过/失败/阻塞/跳过/PASS/FAIL/BLOCKED/SKIP）。
+- `deploy` skip 路径：未部署时语义不适用的「备份/冒烟/镜像 digest」缺失（建议写「不适用」清零）。
+
+### 05-deploy.md 规则
+
+- 所有任务关闭前必须有非空 `05-deploy.md`；缺文件在任何 deploy 状态（`done`/`running`/`pending`/`unknown`/`skipped`）下都是 FAIL。
+- release 路径（`stages.deploy.status` 非显式 `skipped`）：05 必须含「回滚」「备份」「冒烟」「不兼容变更」「镜像 digest」五项内容。
+- skip 路径（显式 `skipped`）：05 必须含跳过原因（匹配 `/跳过|不发布|未部署|skipped/i`）、「回滚」、「不兼容变更」；建议同时写「备份/冒烟/镜像 digest：不适用」。
+
+### findings 与输出
+
+- JSON 顶层：`task`、`stage`、`strict`、`fails`、`warns`、`findings`。
+- 每条 finding：`level`（FAIL/WARN）、`stage`（product/ui/dev/test/deploy）、`file`、`message`、`fix`（一句话修复指引）、`ac`（AC 号为整数，否则 `null`）。`level`/`file`/`message` 语义与旧版一致，新增字段只增不改。
+- 人读输出每条含 `stage`、AC 号（适用时）与「修复：」指引；末尾汇总 `N FAIL / M WARN`。
+- 退出码：`0` 通过或仅 WARN；`1` `--strict` 且存在 FAIL；`2` 无效 `--stage` 或任务目录不存在。
+
+### 历史存量缺项登记
+
+S4-24、S4-25、S4-26 三个任务关闭时未写 `05-deploy.md`（deploy 分别为 skipped/pending/pending），手动执行 `--stage all --strict` 会报 1 条「缺少部署产物」FAIL，属预期存量。按“不动历史任务产物”原则不补齐、不改写、不重检为门禁项；脚本不按任务 id 或 deploy 状态新增任何缺 05 豁免。
 
 ## 保留策略
 

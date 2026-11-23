@@ -6,6 +6,7 @@
 //
 // 默认任务取 .claude/pipeline/current 的内容；默认阶段 all、WARN 模式（退出码 0）。
 // --strict 时存在 FAIL 才退出 1；WARN 始终不影响退出码。
+// 每条 finding 含 level/stage/file/message/fix/ac（ac 为 AC 号或 null），人读输出带修复指引。
 // 检查只读，不修改任何产物。
 
 import fs from 'node:fs';
@@ -99,8 +100,21 @@ function findAcLine(text, n) {
 }
 
 const findings = [];
-function add(level, file, message) {
-  findings.push({ level, file, message });
+
+function add(level, stageName, file, message, fix, ac = null) {
+  findings.push({ level, stage: stageName, file, message, fix, ac });
+}
+
+function fail(stageName, file, message, fix, ac = null) {
+  add('FAIL', stageName, file, message, fix, ac);
+}
+
+function warn(stageName, file, message, fix, ac = null) {
+  add('WARN', stageName, file, message, fix, ac);
+}
+
+function padAc(n) {
+  return String(n).padStart(2, '0');
 }
 
 const state = readState();
@@ -122,66 +136,135 @@ const test = read('04-test.md');
 const deploy = read('05-deploy.md');
 const acs = acNumbers(req);
 
-// 01：必须有 AC 编号（没有编号则无法做下游映射，只警告）
+// 01：必须有 AC 编号（没有编号则无法做下游映射）
 if (!req) {
-  add('FAIL', '01-requirements.md', '缺少需求产物');
+  fail(
+    'product',
+    '01-requirements.md',
+    '缺少需求产物',
+    '补 01-requirements.md（需求、范围与验收标准）',
+  );
 } else if (acs.size === 0) {
-  add('WARN', '01-requirements.md', '没有 AC-NN 编号，跳过 AC 映射检查（建议按模板补编号）');
+  fail(
+    'product',
+    '01-requirements.md',
+    '没有 AC-NN 编号，无法做 AC 映射检查',
+    '在 01-requirements.md 按模板补 AC-01 等编号条目',
+  );
 }
 
-// 02：UI 阶段存在时产物应存在（skipped 不要求）
+// 02：UI 阶段存在时产物应存在（skipped/pending 不要求）
 if (!stageSkipped('ui') && stageStatus('ui') !== 'pending' && !read('02-ui.md')) {
-  add('WARN', '02-ui.md', 'UI 阶段非 skipped 但缺少产物');
+  fail(
+    'ui',
+    '02-ui.md',
+    'UI 阶段非 skipped/pending 但缺少产物',
+    '补 02-ui.md，或在 state.json 将 ui 阶段置为 skipped',
+  );
 }
 
-// dev：03 必须存在，且逐条 AC 有提及
+// dev：03 必须存在，且逐条 AC 有提及、有覆盖对照章节
 if (checkDev) {
   if (!dev) {
-    add('FAIL', '03-dev.md', '缺少研发产物');
+    fail(
+      'dev',
+      '03-dev.md',
+      '缺少研发产物',
+      '补 03-dev.md（改动、自测证据与「## 2. AC 覆盖对照」）',
+    );
   } else if (acs.size > 0) {
     const missing = [...acs].filter((n) => !acPattern(n).test(dev));
     for (const n of missing)
-      add('WARN', `03-dev.md`, `AC-${String(n).padStart(2, '0')} 未在研发产物中提及`);
-    const table = /##\s*2\.\s*AC 覆盖对照/i.test(dev);
-    if (!table) add('WARN', '03-dev.md', '缺少「AC 覆盖对照」章节');
+      fail(
+        'dev',
+        '03-dev.md',
+        `AC-${padAc(n)} 未在研发产物中提及`,
+        `在 03-dev.md 的「## 2. AC 覆盖对照」补 AC-${padAc(n)} 的实现与证据`,
+        n,
+      );
+    if (!/##\s*2\.\s*AC 覆盖对照/i.test(dev))
+      fail(
+        'dev',
+        '03-dev.md',
+        '缺少「AC 覆盖对照」章节',
+        '在 03-dev.md 增加「## 2. AC 覆盖对照」章节并逐条映射 AC',
+      );
   }
 }
 
-// test：04 必须存在，每条 AC 有结论
+// test：04 必须存在，每条 AC 提及且有结论
 if (checkTest) {
   if (!test) {
-    add('FAIL', '04-test.md', '缺少测试产物');
+    fail('test', '04-test.md', '缺少测试产物', '补 04-test.md 并逐条记录 AC 结论与证据');
   } else if (acs.size > 0) {
     for (const n of acs) {
       const line = findAcLine(test, n);
       if (!line) {
-        add('WARN', '04-test.md', `AC-${String(n).padStart(2, '0')} 未在测试结论中提及`);
-      } else if (!lineHasConclusion(line)) {
-        add(
-          'WARN',
+        fail(
+          'test',
           '04-test.md',
-          `AC-${String(n).padStart(2, '0')} 所在行没有明确结论（通过/失败/阻塞/跳过）`,
+          `AC-${padAc(n)} 未在测试结论中提及`,
+          `在 04-test.md 逐条补充 AC-${padAc(n)} 的验证结论与证据`,
+          n,
+        );
+      } else if (!lineHasConclusion(line)) {
+        warn(
+          'test',
+          '04-test.md',
+          `AC-${padAc(n)} 所在行没有明确结论（通过/失败/阻塞/跳过）`,
+          `在 04-test.md AC-${padAc(n)} 所在行补明确结论词（通过/失败/阻塞/跳过）`,
+          n,
         );
       }
     }
   }
 }
 
-// deploy：05 必须存在，且包含关键章节
+// deploy：05 必须存在（任何 deploy 状态都不豁免）；标签按 deploy 是否显式 skipped 分两套
+const RELEASE_LABELS = [
+  [/回滚/, '回滚', '补回滚方式（命令/目标版本/步骤）'],
+  [/备份/, '备份', '补备份范围与位置（或写「不适用」）'],
+  [/冒烟/, '冒烟', '补冒烟检查项与结果（或写「不适用」）'],
+  [/不兼容变更/, '不兼容变更', '补不兼容变更（旧 → 新）或写「无」'],
+  [/digest/i, '镜像 digest', '补镜像 digest 记录（或写「不适用」）'],
+];
+
+const SKIP_FAIL_LABELS = [
+  [
+    /跳过|不发布|未部署|skipped/i,
+    '跳过原因',
+    '写明跳过原因（含「跳过/不发布/未部署/skipped」字样）',
+  ],
+  [/回滚/, '回滚', '补回滚方式（命令/目标版本/步骤）'],
+  [/不兼容变更/, '不兼容变更', '补不兼容变更（旧 → 新）或写「无」'],
+];
+
+const SKIP_WARN_LABELS = [
+  [/备份/, '备份', '补备份范围与位置（或写「不适用」）'],
+  [/冒烟/, '冒烟', '补冒烟检查项与结果（或写「不适用」）'],
+  [/digest/i, '镜像 digest', '补镜像 digest 记录（或写「不适用」）'],
+];
+
+function applyLabels(labels, level) {
+  for (const [re, label, fix] of labels) {
+    if (!re.test(deploy))
+      add(level, 'deploy', '05-deploy.md', `缺少「${label}」相关内容`, `在 05-deploy.md ${fix}`);
+  }
+}
+
 if (checkDeploy) {
   if (!deploy) {
-    add('FAIL', '05-deploy.md', '缺少部署产物');
+    fail(
+      'deploy',
+      '05-deploy.md',
+      '缺少部署产物',
+      '补 05-deploy.md；部署跳过也要写跳过原因、回滚与不兼容变更',
+    );
+  } else if (stageSkipped('deploy')) {
+    applyLabels(SKIP_FAIL_LABELS, 'FAIL');
+    applyLabels(SKIP_WARN_LABELS, 'WARN');
   } else {
-    const required = [
-      [/回滚/, '回滚'],
-      [/备份/, '备份'],
-      [/冒烟/, '冒烟'],
-      [/不兼容变更/, '不兼容变更'],
-      [/digest/i, '镜像 digest'],
-    ];
-    for (const [re, label] of required) {
-      if (!re.test(deploy)) add('WARN', '05-deploy.md', `缺少「${label}」相关内容`);
-    }
+    applyLabels(RELEASE_LABELS, 'FAIL');
   }
 }
 
@@ -200,7 +283,12 @@ if (json) {
 } else {
   console.log(`[check-pipeline] task=${task} stage=${stage} strict=${strict}`);
   if (findings.length === 0) console.log('  [OK] 产物衔接检查通过');
-  for (const f of findings) console.log(`  [${f.level}] ${f.file}: ${f.message}`);
+  for (const f of findings) {
+    const acLabel = f.ac === null ? '' : ` AC-${padAc(f.ac)}`;
+    console.log(
+      `  [${f.level}] stage=${f.stage}${acLabel} ${f.file}: ${f.message}｜修复：${f.fix}`,
+    );
+  }
   console.log(
     `  结果: ${fails.length} FAIL / ${warns.length} WARN${strict ? '（strict）' : '（WARN 模式，不阻断）'}`,
   );

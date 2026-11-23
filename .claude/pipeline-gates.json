@@ -2,11 +2,11 @@
   "version": 1,
   "gates": {
     "dev": {
-      "command": "npm run gate:dev && node scripts/check-pipeline-artifacts.mjs --stage dev",
+      "command": "npm run gate:dev && node scripts/check-pipeline-artifacts.mjs --stage dev --strict",
       "timeout_seconds": 600
     },
     "test": {
-      "command": "npm run gate:test && node scripts/check-pipeline-artifacts.mjs --stage test",
+      "command": "npm run gate:test && node scripts/check-pipeline-artifacts.mjs --stage test --strict",
       "timeout_seconds": 2400
     }
   }
