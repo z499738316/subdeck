@@ -54,14 +54,14 @@ src/http/                 路由表、handler、中间件、静态文件、公�
   routes/                 按领域拆分的绝对路由表
   middleware/             访问 token、错误处理
 src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、生命周期、后台任务、日志、代理 socket、关闭
-src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/...
+src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/proxy/...
   mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查（owner=src/mcp-upstream.js）
   mcp/gateway/           MCP 路由/鉴权/限流/审计/SSE（owner=src/mcp-gateway.js）
   mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
   subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=src/subscription-checks.js）
   subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=src/subscription-checks.js）
 src/shared/               跨模块共享的纯函数/类型
-src/*.js                  43 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
+src/*.js                  40 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
   app/ pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）

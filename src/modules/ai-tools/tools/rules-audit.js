@@ -1,4 +1,4 @@
-import { normalizeRuleProviderYaml, splitRuleFields } from '../../../proxy-rules.js';
+import { normalizeRuleProviderYaml, splitRuleFields } from '../../proxy/service.js';
 import { clipText } from './text.js';
 
 const COMPLEX_RULE_TYPES = new Set(['AND', 'OR', 'NOT', 'SUB-RULE']);

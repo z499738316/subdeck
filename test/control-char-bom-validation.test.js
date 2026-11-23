@@ -22,7 +22,8 @@ process.env.DATA_DIR = dataDir;
 const { db } = await import('../src/db.js');
 const { parseBookSourceDocument } = await import('../src/legado.js');
 const { parseLegadoRuleDocument } = await import('../src/legado-rules.js');
-const { normalizeRuleProviderYaml, analyzeProxyRules } = await import('../src/proxy-rules.js');
+const { normalizeRuleProviderYaml, analyzeProxyRules } =
+  await import('../src/modules/proxy/service.js');
 const { convertRuleImportContent } = await import('../src/resource-import.js');
 const { normalizePrefix, normalizePublicBaseUrl } = await import('../src/public-url.js');
 const { normalizeStrategy } = await import('../src/rule-formats.js');

@@ -5,7 +5,7 @@ import {
   getClientLabels,
   getClientStatus,
   saveClientLabels,
-} from '../../client-guide.js';
+} from './client-guide.js';
 
 /*
  * D7 设备接入向导与客户端状态 handler。

@@ -22,7 +22,7 @@ const {
   runOfflineEvaluation,
   validateDataset,
   validateOfflineFixtures,
-} = await import('../src/source-eval.js');
+} = await import('../src/modules/resources/source-eval.js');
 const { db } = await import('../src/db.js');
 
 const originalFetch = globalThis.fetch;

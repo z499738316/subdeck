@@ -5,11 +5,11 @@
  * 不做设备指纹。完整链接或 token 只在“复制”接口一次性返回给剪贴板，
  * 向导响应只有掩码；客户端状态接口不返回 IP 与完整 User-Agent。
  */
-import { db, findResourceById, getSetting, setSetting } from './db.js';
-import { HttpError } from './errors.js';
-import { aggregatePublicPath, findAggregateById } from './aggregates.js';
-import { resourcePublicPath } from './resources.js';
-import { flushAccessLogs } from './logs.js';
+import { db, findResourceById, getSetting, setSetting } from '../../db.js';
+import { HttpError } from '../../errors.js';
+import { aggregatePublicPath, findAggregateById } from '../../aggregates.js';
+import { resourcePublicPath } from '../../resources.js';
+import { flushAccessLogs } from '../../logs.js';
 
 export const CLIENT_FAMILIES = [
   { id: 'mihomo', label: 'mihomo / Clash' },

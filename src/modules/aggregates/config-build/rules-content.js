@@ -6,7 +6,7 @@
  */
 import { findResourceById } from '../../../db.js';
 import { BEHAVIORS, FORMATS, isRuleLine, splitLines } from '../../../resources.js';
-import { normalizeRuleProviderYaml } from '../../../proxy-rules.js';
+import { normalizeRuleProviderYaml } from '../../proxy/service.js';
 import {
   RULE_TYPE_PROXY,
   isLegadoRuleType,

@@ -8,7 +8,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-proxy-rules-test-
 process.env.DATA_DIR = dataDir;
 
 const { analyzeProxyRules, normalizeRuleProviderYaml, splitRuleFields } = await import(
-  '../src/proxy-rules.js'
+  '../src/modules/proxy/service.js'
 );
 const { normalizeResourceInput, renderPublicContent } = await import('../src/resources.js');
 const { db } = await import('../src/db.js');

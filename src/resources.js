@@ -23,7 +23,7 @@ import {
   parseLegadoRuleDocument,
   stringifyLegadoRules,
 } from './legado-rules.js';
-import { normalizeRuleProviderYaml } from './proxy-rules.js';
+import { normalizeRuleProviderYaml } from './modules/proxy/service.js';
 import {
   OPML_CONTENT_TYPE,
   OPML_KIND,

@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAiToolContext, executeAiTool } from './modules/ai-tools/service.js';
+import { createAiToolContext, executeAiTool } from '../ai-tools/service.js';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 export const EVAL_DATASET_PATH = path.join(REPO_ROOT, 'eval', 'dataset-1.31.0.json');
 export const EVAL_OFFLINE_FIXTURES_PATH = path.join(

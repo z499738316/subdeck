@@ -85,7 +85,7 @@ async function main() {
   process.env.SUB_DECK_HOLIDAY_SCHEDULER = process.env.SUB_DECK_HOLIDAY_SCHEDULER || '0';
 
   try {
-    const mod = await import('../src/source-eval.js');
+    const mod = await import('../src/modules/resources/source-eval.js');
     const result =
       options.mode === 'offline'
         ? await mod.runOfflineEvaluation({

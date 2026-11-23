@@ -23,7 +23,7 @@ import {
   parseLegadoRuleDocument,
   stringifyLegadoRules,
 } from '../../../legado-rules.js';
-import { normalizeRuleProviderYaml } from '../../../proxy-rules.js';
+import { normalizeRuleProviderYaml } from '../../proxy/service.js';
 import { KINDS } from '../../../resources.js';
 import {
   collectTvboxWarnings,

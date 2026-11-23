@@ -4,7 +4,7 @@
  * 纯函数模块，不访问网络、不读写数据库；旧 .list 输出不经过这里。
  * 转换矩阵见 01-requirements §5.9；无法等价表达的规则显式跳过并给出原因。
  */
-import { normalizeRuleProviderYaml, splitRuleFields } from './proxy-rules.js';
+import { normalizeRuleProviderYaml, splitRuleFields } from './modules/proxy/service.js';
 
 export const RULE_FORMAT_SING_BOX = 'sing-box';
 export const RULE_FORMAT_ADGUARD = 'adguard';
