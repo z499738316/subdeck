@@ -553,7 +553,7 @@ public/                  # Vite 构建产物（index.html、assets/）
 - 组件测试覆盖：默认态、loading、empty、error、disabled、键盘操作。
 - 表单测试覆盖：校验失败、错误定位、保存成功、dirty guard；密钥测试覆盖不回显、轮换后旧 token 失效、复制链接提示。
 - `tsc --noEmit` 与 `vite build` 必须通过；构建产物不得包含旧 `public/js`/`public/css`。
-- 关键页面保留截图基线（390/900/1440，深/浅色）；无 Chromium 时明确 skip 或失败，不静默通过。
+- 关键页面保留证据截图（390/900/1440，深/浅色；写入 gitignored 的 `.claude/pipeline/visual`，只作证据、不做断言、不入库）；入库断言型像素锚点见 §24.3；无 Chromium 时明确 skip 或失败，不静默通过。
 
 ### 23.1 e2e 目录结构与命名
 
@@ -650,7 +650,22 @@ npm run e2e           # Playwright 真实 Chromium
 - 保留 WARN：04 提及 AC 但同行无明确结论；skip 路径缺备份/冒烟/镜像 digest。
 - findings 含 `level/stage/file/message/fix/ac`；退出码 0=通过或仅 WARN、1=strict 且有 FAIL、2=参数或任务目录错误。细节见 `docs/pipeline-artifacts.md`。
 
+### 24.3 像素锚点基线（2026-11-24 起，S5-4）
+
+入库 + 断言的视觉回归最小锚点；与 §23 的 `captureShot` 证据截图是两套并存机制，互不写入。
+
+- 范围（冻结）：2 页 × 2 视口 × 2 主题 = 8 张。登录页 `#/login`（未登录态）与设置页 `#/settings`（默认 service 分区）；视口 1280×800、390×844；主题 light/dark。不扩大页面/断点/主题，不增加第 9 张；错误态、设置其他分区、900/1024/1200/1440 不在范围。
+- 断言与阈值：全部由 Playwright `toHaveScreenshot` 做真实比较；`e2e/playwright.config.ts` 的 `expect.toHaveScreenshot.maxDiffPixelRatio: 0.01` 是唯一阈值来源，**不可放宽**，不追加 `maxDiffPixels`、不改 `threshold`；`retries: 0`、`workers: 1`、`timeout: 90s` 保持原值，不 skip/fixme、不删断言、不为截图改写业务代码或共享初始化语义。
+- 路径与命名：`snapshotPathTemplate: 'visual/snapshots/{arg}{ext}'`（相对 `e2e/`）固定到 `e2e/visual/snapshots/`，平铺无子目录；`<page>-<W>x<H>-<theme>.png`，`page ∈ {login, settings-service}`、`theme ∈ {light, dark}`，全小写，无日期/版本/浏览器/平台后缀。spec 为 `e2e/visual/pixel-anchors.spec.ts`，8 个独立 test（一测一张，标题 `像素锚点 <页面> <WxH> <theme>`）。
+- 截图稳定口径：viewport 截图（`fullPage: false`，CSS 像素，PNG 尺寸=视口）；截图前 `window.scrollTo(0, 0)`，设置页另置 `settings-pane.scrollTop = 0` 并断言为 0；等 `document.fonts.ready`；登录页终态为“登录按钮可见 + 截图前 blur 自动聚焦、不聚焦任何输入框”；设置页终态为 `page-settings`/`settings-pane`/`section-service` 可见、订阅引擎无“检查中”且“重新检查”可用、侧栏计数不为 `—`、`.sd-route-progress` 已移除；断言 `html[data-theme]`；spec 级 `reducedMotion: 'reduce'`；每次截图 `animations: 'disabled'`、`caret: 'hide'`。禁止 `networkidle`、固定 sleep、等待随机文案；不 seed 夹具（不 import `seedFixtures`/`uniqueSuffix`），设置页数据取临时库默认值。
+- mask 清单与规则：仅登录页 `footer`（唯一例外：版本号文本宽度随构建变化，居中 flex 会带动同排兄弟元素位移，只遮版本片段不足以稳定）与 `input[type="password"]`（隐私防御），设置页默认 service 首屏无 mask。每个 mask 必须在 spec 常量中写选择器与理由、静态断言命中数（命中 0 即失败，不得静默跳过），并在本节登记。只允许遮动态时间/版本/提示条/计数及其布局耦合的最小容器；禁止遮 `body`/`main`/面板/卡片/导航/按钮/静态文案/整页。新增 mask 必须同时具备：真实 flaky 证据（04 记录）、spec 常量与理由、本节登记；不得用 mask 掩盖真实视觉差异。
+- 更新流程：`--update-snapshots` 只允许两种情况——首次生成；有意 UI/视觉变更且经人工审查。更新必须在任务或 PR 说明变更点与原因、附前后图，PNG diff 必须人工查看；不允许“失败了就 update”。日常 `npm run e2e`/`gate:test` 一律不带 update，运行后基线文件不得变化。更新后重新满足“同一工作区连续 3 次全量 e2e 全绿 + 基线 sha256 零漂移”。
+- flaky 处置：任一失败先按合法手段修稳定性（补窄 mask/稳定终态等待），mask 须按上一条登记；仍不稳定则把该页整体（4 张）移出范围，在 04 与本节写明失败输出、已尝试手段与运行次数。禁止放宽阈值、加 retries、skip/fixme、删断言、改超时、加任意 sleep、改共享初始化语义或 gate 本体。
+- §23 区分：§23 的 390/900/1440 截图是 `.claude/pipeline/visual` 下的证据截图（gitignored、每轮清空、无断言）；§24.3 的 1280×800/390×844 是入库断言基线。二者并存，前者不能替代后者，反之亦然。
+- 已知限制：只在单机单 Chromium（`deviceScaleFactor=1`）上运行，无跨机器字体差异承诺；`reducedMotion: 'reduce'` 下不覆盖粒子/漂移/聚光等动效（由 `e2e/visual/motion.spec.ts` 与 DESIGN 契约覆盖）；不覆盖错误态与设置页其他分区；设置页基线依赖默认 e2e host/port（`127.0.0.1:18787`）与空临时库默认数据，“当前解析”URL 与侧栏计数随环境变化；页脚/侧栏版本号来自 `package.json`，发版导致的文本变化属有意变更，需按更新流程审查后更新 4 张设置页基线；1% 阈值会放过局部小面积色差，负向自证应使用覆盖面积超过 1% 视口的可见 token（如按钮主色 `--color-accent-fill`），装饰性小面积 token 单独变化可能不触发。
+
 ---
+
 
 ## 25. AI 研发约定
 

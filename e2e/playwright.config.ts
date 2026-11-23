@@ -35,7 +35,15 @@ process.env.E2E_ADMIN_PASSWORD = password;
 export default defineConfig({
   testDir: import.meta.dirname,
   timeout: 90_000,
-  expect: { timeout: 15_000 },
+  expect: {
+    timeout: 15_000,
+    // S5-4 像素锚点：入库 baseline 的唯一比较阈值（1% 像素比），不得放宽、不得再叠加
+    // maxDiffPixels。任何新的 toHaveScreenshot 用法都按 docs/coding-standards.md §24.3 登记。
+    toHaveScreenshot: { maxDiffPixelRatio: 0.01 },
+  },
+  // 像素锚点基线固定到 e2e/visual/snapshots/（平铺、无子目录）；相对 configDir（e2e/）解析。
+  // {arg} 为 toHaveScreenshot 的名称（不含扩展名），{ext} 为 .png。
+  snapshotPathTemplate: 'visual/snapshots/{arg}{ext}',
   fullyParallel: false,
   workers: 1,
   retries: 0,
