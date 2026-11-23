@@ -563,3 +563,93 @@ test('size-exempt 拿不到 base 时失败关闭：非 git 目录、GATE_BASE_RE
   assert.equal(invalid.status, 2, invalid.output);
   assert.ok(invalid.output.includes('GATE_BASE_REF 无效：no-such-ref-s36c'), invalid.output);
 });
+
+// ---- S4-25 第 0 步：rename 归属按存量判定（--find-renames=90% 显式阈值，01 §5 裁决方案 1） ----
+// rename 映射内的新路径按存量判定（baseSource/baseLines 读旧路径）；未搬移/非 rename/低相似
+// 高仿/纯 copy/未 stage 的新路径一律仍按新文件严判，新文件严判本身不放宽。
+
+// git mv 自动 stage；目标目录不存在时 git mv 失败，先建目录。
+function gitMv(dir, from, to) {
+  fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
+  git(dir, ['mv', from, to]);
+}
+
+// 500 行 + 70 行超限函数：按新文件严判必红（570 > 400、函数 70 > 60），按存量判定必绿。
+const RENAME_LEGACY = `${codeLines(500)}${functionSource('legacyFn', 68)}`;
+
+test('纯 rename 按存量判定：git mv 后不再按新文件严判', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  gitMv(dir, 'src/legacy.js', 'src/modules/legacy/service.js');
+  const result = expectSize(dir, base, 0, '规模检查：1 个文件');
+  assert.ok(!result.output.includes('新文件上限'), result.output);
+  assert.ok(!result.output.includes('新文件函数上限'), result.output);
+  assert.ok(!result.output.includes('忽略豁免（新增文件不得豁免）'), result.output);
+});
+
+test('rename 后函数变长仍按存量拦截（被检查且按存量的探针）', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  gitMv(dir, 'src/legacy.js', 'src/modules/legacy/service.js');
+  const grown = `${codeLines(500)}${functionSource('legacyFn', 69)}`;
+  write(dir, 'src/modules/legacy/service.js', grown);
+  expectSize(dir, base, 1, 'legacyFn 71 > 60（存量 70 行）');
+});
+
+test('rename 后 >1000 行存量文件不得增长仍拦截', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(1001) });
+  t.after(() => cleanup(dir));
+  gitMv(dir, 'src/legacy.js', 'src/modules/legacy/service.js');
+  write(dir, 'src/modules/legacy/service.js', codeLines(1002));
+  expectSize(dir, base, 1, '>1000 行存量文件不得增长');
+});
+
+test('同仓库未搬移的新增文件仍按新文件严判', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  gitMv(dir, 'src/legacy.js', 'src/modules/legacy/service.js');
+  write(dir, 'src/new-module.js', codeLines(401));
+  expectSize(dir, base, 1, 'file-lines 401 > 400（新文件上限）');
+});
+
+test('低于阈值的高仿新文件不进 rename 映射，仍按新文件严判', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': codeLines(400) });
+  t.after(() => cleanup(dir));
+  git(dir, ['rm', '-q', 'src/legacy.js']);
+  // 保留前 240 行 + 换 161 行 ≈ 60% 相似：git 默认 50% 阈值会判 R（洗白路径），90% 不得配对。
+  const lookalike = `${codeLines(240)}${fillLines(161, (i) => `const moved${i} = ${i};`)}`;
+  write(dir, 'src/legacy-lookalike.js', lookalike);
+  git(dir, ['add', 'src/legacy-lookalike.js']);
+  expectSize(dir, base, 1, 'file-lines 401 > 400（新文件上限）');
+});
+
+test('纯 copy（旧路径未删）不进 rename 映射，新路径仍按新文件严判', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  fs.mkdirSync(path.join(dir, 'src/modules/legacy'), { recursive: true });
+  fs.copyFileSync(path.join(dir, 'src/legacy.js'), path.join(dir, 'src/modules/legacy/service.js'));
+  git(dir, ['add', 'src/modules/legacy/service.js']);
+  expectSize(dir, base, 1, 'file-lines 570 > 400（新文件上限）');
+});
+
+test('未 stage 的搬移（untracked 新路径）仍按新文件严判', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  fs.mkdirSync(path.join(dir, 'src/modules/legacy'), { recursive: true });
+  fs.renameSync(path.join(dir, 'src/legacy.js'), path.join(dir, 'src/modules/legacy/service.js'));
+  expectSize(dir, base, 1, 'file-lines 570 > 400（新文件上限）');
+});
+
+test('size-exempt 条目随 rename re-key 后豁免按存量生效', (t) => {
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy.js': codeLines(500) },
+    { 'src/legacy.js': { skip: true, task: 'S3-6c', reason: 't' } },
+  );
+  t.after(() => cleanup(dir));
+  gitMv(dir, 'src/legacy.js', 'src/modules/legacy/service.js');
+  writeExempt(dir, {
+    'src/modules/legacy/service.js': { skip: true, task: 'S3-6c', reason: 't' },
+  });
+  const result = expectSize(dir, base, 0, '规模检查：0 个文件', SKIP_ENV);
+  assert.ok(!result.output.includes('忽略豁免（新增文件不得豁免）'), result.output);
+});

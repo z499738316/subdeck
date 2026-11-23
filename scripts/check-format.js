@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   listBaseFiles,
   listChangedFiles,
+  listRenames,
   readBaseFile,
   readFileSafe,
   readJsonStrict,
@@ -30,12 +31,14 @@ async function inspectCandidate(rel, context) {
   const absolute = path.join(context.cwd, rel);
   const source = readFileSafe(absolute);
   if (source === null) return null;
-  const isNew = !context.baseFiles.has(rel);
+  // rename 归属同口径（S4-25 第 0 步）：映射内新路径按存量判定，base 内容从旧路径读；
+  // 豁免按新路径查（format-exempt 条目 re-key 后生效）。
+  const isNew = !context.baseFiles.has(rel) && !context.renames.has(rel);
   const currentClean = await isFormatted(source, absolute);
   if (isNew) {
     return currentClean ? null : { failure: `${rel}: 新文件未通过 Prettier` };
   }
-  const baseSource = readBaseFile(context.cwd, context.base, rel);
+  const baseSource = readBaseFile(context.cwd, context.base, context.renames.get(rel) ?? rel);
   if (baseSource === null) {
     return currentClean ? null : { failure: `${rel}: 新文件未通过 Prettier` };
   }
@@ -67,6 +70,11 @@ async function main() {
     console.error(`format:check 无法读取 base 文件列表：${baseFilesResult.error}`);
     process.exit(2);
   }
+  const renamesResult = listRenames(cwd, baseResult.base);
+  if (!renamesResult.ok) {
+    console.error(`format:check 无法读取 rename 映射：${renamesResult.error}`);
+    process.exit(2);
+  }
   const changed = listChangedFiles(cwd, baseResult.base);
   if (!changed.ok) {
     console.error(`format:check 无法读取变更集：${changed.error}`);
@@ -87,6 +95,7 @@ async function main() {
     cwd,
     base: baseResult.base,
     baseFiles: baseFilesResult.files,
+    renames: renamesResult.renames,
     exemptions: exemptions.files,
   };
   const failures = [];

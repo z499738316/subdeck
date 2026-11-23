@@ -75,6 +75,32 @@ export function listBaseFiles(cwd, base) {
   return { ok: true, files: new Set(result.stdout.split('\n').filter(Boolean).map(toPosix)) };
 }
 
+// rename 映射（S4-25 第 0 步）：显式 --find-renames=90%，禁用 git 默认 50%——默认阈值下
+// 「删除存量 + 新路径 ≥50% 相似高仿重建」会被判 R、按存量判定、逃过新文件严判。
+// 返回 Map<新路径, 旧路径>；只配对 git diff 可见的 tracked 变更（untracked 不构成 R），
+// 文件放行与 EXCLUDED_PREFIXES 无关（映射按路径原样返回，调用方自查）。
+// --diff-filter=R 已按相似度过滤；解析 R 分数（001-100）再校验一次 ≥90 是双保险，防御 git 配置差异。
+export function listRenames(cwd, base) {
+  const result = runGit(cwd, [
+    'diff',
+    '--name-status',
+    '--find-renames=90%',
+    '--diff-filter=R',
+    base,
+    '--',
+  ]);
+  if (!result.ok) return { ok: false, error: result.stderr.trim() || 'git diff 失败' };
+  const renames = new Map();
+  for (const line of result.stdout.split('\n')) {
+    const parts = line.trim().split('\t');
+    const match = /^R(\d{3})$/.exec(parts[0] || '');
+    if (!match || parts.length !== 3) continue;
+    if (Number(match[1]) < 90) continue;
+    renames.set(toPosix(parts[2]), toPosix(parts[1]));
+  }
+  return { ok: true, renames };
+}
+
 export function readBaseFile(cwd, base, file) {
   const result = spawnSync('git', ['show', `${base}:${file}`], { cwd, encoding: 'buffer' });
   if (result.error || result.status !== 0) return null;

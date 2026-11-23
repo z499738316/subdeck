@@ -11,6 +11,7 @@ import {
   isExcludedPath,
   listBaseFiles,
   listChangedFiles,
+  listRenames,
   readBaseFile,
   readFileSafe,
   readJsonSafe,
@@ -200,12 +201,17 @@ function loadContext(allMode) {
   if (!baseFilesResult.ok) {
     return { error: `规模检查无法读取 base 文件列表：${baseFilesResult.error}` };
   }
+  const renamesResult = listRenames(ROOT, baseResult.base);
+  if (!renamesResult.ok) {
+    return { error: `规模检查无法读取 rename 映射：${renamesResult.error}` };
+  }
   const filesResult = allMode ? listAllFiles() : listChangedFiles(ROOT, baseResult.base);
   if (!filesResult.ok) return { error: `规模检查无法读取变更集：${filesResult.error}` };
   return {
     base: baseResult.base,
     source: baseResult.source,
     baseFiles: baseFilesResult.files,
+    renames: renamesResult.renames,
     files: filesResult.files,
   };
 }
@@ -215,8 +221,12 @@ function inspectFile(rel, context, exemption, failures, warnings) {
   if (!category) return false;
   const source = readFileSafe(path.join(ROOT, rel));
   if (source === null) return false;
-  const isNew = !context.baseFiles.has(rel);
-  const baseSource = isNew ? null : readBaseFile(ROOT, context.base, rel);
+  // rename 归属（S4-25 第 0 步）：映射内新路径按存量判定，base 内容从旧路径读；
+  // 新文件严判逻辑本身不变。豁免按新路径查（条目 re-key 后生效）。
+  const isNew = !context.baseFiles.has(rel) && !context.renames.has(rel);
+  const baseSource = isNew
+    ? null
+    : readBaseFile(ROOT, context.base, context.renames.get(rel) ?? rel);
   checkFileSize({
     rel,
     category,
@@ -233,6 +243,7 @@ function inspectFile(rel, context, exemption, failures, warnings) {
     source,
     baseSource,
     isNew,
+    // rename 文件的改动行仍按新路径 diff（旧路径不在 pathspec 内，整文件视为改动，判定从严）。
     changedRanges: isNew ? [] : addedRanges(rel, context.base),
     exemption,
     failures,
@@ -272,13 +283,15 @@ function main() {
   let checked = 0;
   for (const rel of context.files) {
     const exemption = exemptions[rel];
-    const newWithMaxLines = !context.baseFiles.has(rel) && hasExemptCaps(exemption);
+    // rename 归属存量：映射内新路径同样可享豁免（size-exempt 条目按新路径 re-key 后生效）。
+    const newWithMaxLines =
+      !context.baseFiles.has(rel) && !context.renames.has(rel) && hasExemptCaps(exemption);
     if (exemption && !exemption.skip && newWithMaxLines) {
       console.log(`忽略豁免（新增文件不得豁免）：${rel}`);
     }
     if (exemption && exemption.skip) {
-      // 豁免只对 base 已存在的文件生效；新增文件必须接受新文件严判。
-      if (!context.baseFiles.has(rel)) {
+      // 豁免只对 base 已存在（含 rename 归属存量）的文件生效；新增文件必须接受新文件严判。
+      if (!context.baseFiles.has(rel) && !context.renames.has(rel)) {
         console.log(`忽略豁免（新增文件不得豁免）：${rel}`);
       } else {
         if (allMode) {
