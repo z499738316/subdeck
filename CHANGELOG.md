@@ -12,6 +12,67 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.11（2026-11-23）
+
+内部重构版本：S4 整改总包收官（S4-14～S4-26 十三批纯结构搬移与门禁修正合班），legacy 根模块实现按域归位 `src/modules/`、`src/infra/`、`src/shared/` 与 `src/http/`，纯搬移、零行为变更。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
+
+- **内部：versions diff/恢复域归位（S4-14）**：版本 diff/LCS 与恢复域归位 `src/modules/versions/`；共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计与清理/保留策略留根门面，公共导出与调用语义不变。
+- **内部：notifications 归一化/投递域归位（S4-15）**：渠道归一化与事件派发/投递归位 `src/modules/notifications/{normalize,delivery}/`；CRUD/公开投影/审计/发送记录留根门面；投递重试时序断言改单调时钟为测试侧稳定性修正，实现语义不变。
+- **内部：audit-detail 五类审计域归位（S4-16）**：按资源/聚合/订阅/通知/AI 五类审计对象归位 `src/modules/audit-detail/`；构建内核、预算常量与共享清洗/掩码、设置/凭据/初始化留根门面。
+- **内部：book-source-checks fetch/run 域归位（S4-17）**：单地址重定向探测内核归位 `src/modules/book-source-checks/fetch/`，探测组合与批次执行/启动/取消/单条复检归位 `run/`；SSRF/重定向/超时/取消语义零改动。
+- **内部：mcp 归一化/导出域归位（S4-18）**：输入归一化域归位 `src/modules/mcp-server/normalize/`，客户端配置导出域归位 `export/`；共享项、DB 行查询与 CRUD/序列化/缓存/工具开关留根门面，归一化/导出语义零改动。
+- **内部：family/auth/resources 三域归位（S4-19）**：family 归一化/探测/渲染归位 `src/modules/family/{normalize,probe,render}/`，auth 实现归位 `src/modules/auth/core/`，资源导入/同步归位 `src/modules/resources/{import,sync}/`；auth/导入/同步三根收敛纯 re-export 门面，sessions/attempts/interval 与 running/timer 单例随实现唯一，探测 SSRF 语义与渲染输出零改动。
+- **内部：MCP 三件套整迁（S4-20）**：`src/mcp-upstream.js`、`src/mcp-gateway.js`、`src/mcp-tokens.js` 实现整迁 `src/modules/mcp/{upstream,gateway,token-store}/`；锁、冷却与并发计数、限流、SSE 注册表、token 哈希存储/轮换/撤销与鉴权单例、SQL 与审计语义不变。
+- **内部：subscription-checks probe/run 域归位（S4-21）**：探测/错误/userinfo 归位 `src/modules/subscription-checks/probe/`，单条/批次/自动与清理归位 `run/`；active/runs/auto 六状态唯一于 `run/state.js`，DB 行映射/统计/阈值/通知构造留根门面；短预算计时竞争为测试侧修正。
+- **内部：tvbox-checks fetch/run 域归位（S4-22）**：探测安全链/预览归位 `src/modules/tvbox-checks/fetch/`，run 生命周期归位 `run/`；公共导出/键序/错误文案不变。
+- **内部：holidays 假日域归位与 infra 三文件整迁（S4-23）**：假日解析/拉取/窗口缓存归位 `src/modules/holidays/{parse,fetch,window}/`，`src/infra/holiday-calendar.js`、`src/infra/holiday-describe.js`、`src/infra/holidays.js` 三个非根文件整迁 `src/modules/holidays/`（`calendar.js`、`describe.js`、公共入口 `service.js`）；19 个公共常量、`refreshState`/`cacheVersion`、设置/清缓存/调度与测试钩子留根门面。
+- **内部：legado parse/rules 域归位（S4-24）**：书源解析域按 6 段归位 `src/modules/legado/parse/`，规则解析/归一化域归位 `rules/`；merge/stringify 四函数与 KIND/CONTENT_TYPE 字面常量留根门面，解析/去重/ID 唯一化语义零改动。
+- **内部：proxy/clients/resources 三域整迁（S4-25）**：`src/proxy-rules.js`、`src/client-guide.js`、`src/source-eval.js` 整迁 `src/modules/{proxy,clients,resources}/`（proxy 域公共入口即 `service.js`，importer 直连无门面）；`src/aggregate-versions.js` 归位经用户裁决延期（db 私有目录 + p2cd 双锁），未随本版迁移、仍留守 `src/` 根。
+- **内部：十文件整迁（S4-26）**：`rule-formats`、`opml`、`tvbox-templates`、`public-url`、`http-conditional`、`substore-embedded`、`resource-audit`、`mcp-slugs`、`slug-input`、`family-status-slug` 十个根模块整迁各归位层（rule-formats/slug 新建域且公共入口即 `service.js`，opml 归 `src/shared/`，public-url/substore-embedded 归 `src/infra/`，http-conditional 归 `src/http/`，其余归位对应域）；importer 直连无门面。
+
+**十三批行数前后对照**（30 个 legacy 根模块，一文件一行；迁移前 = `v2.5.10` 检出版 `wc -l` 实测，迁移后 = 2.5.11 发版提交 `wc -l` 实测；整迁无门面填「—（根路径移除）」，归位去向附新路径实测行数）：
+
+| 文件（迁移前路径） | 批次 | 迁移前行数 | 迁移后行数 | 归位去向 | 属性 |
+| --- | --- | ---: | ---: | --- | --- |
+| `src/versions.js` | S4-14 | 1740 | 1321 | `src/modules/versions/` | 门面收敛 |
+| `src/notifications.js` | S4-15 | 1730 | 695 | `src/modules/notifications/{normalize,delivery}/` | 门面收敛 |
+| `src/audit-detail.js` | S4-16 | 2617 | 998 | `src/modules/audit-detail/` | 门面收敛 |
+| `src/book-source-checks.js` | S4-17 | 2556 | 1382 | `src/modules/book-source-checks/{fetch,run}/` | 门面收敛 |
+| `src/mcp.js` | S4-18 | 1629 | 1082 | `src/modules/mcp-server/{normalize,export}/` | 门面收敛 |
+| `src/family.js` | S4-19 | 990 | 676 | `src/modules/family/{normalize,probe,render}/` | 门面收敛 |
+| `src/auth.js` | S4-19 | 223 | 30 | `src/modules/auth/core/` | 纯 re-export |
+| `src/resource-import.js` | S4-19 | 221 | 15 | `src/modules/resources/import/` | 纯 re-export |
+| `src/resource-sync.js` | S4-19 | 190 | 14 | `src/modules/resources/sync/` | 纯 re-export |
+| `src/mcp-upstream.js` | S4-20 | 1354 | 49 | `src/modules/mcp/upstream/` | 门面收敛 |
+| `src/mcp-gateway.js` | S4-20 | 1101 | 22 | `src/modules/mcp/gateway/` | 纯 re-export |
+| `src/mcp-tokens.js` | S4-20 | 302 | 31 | `src/modules/mcp/token-store/` | 纯 re-export |
+| `src/subscription-checks.js` | S4-21 | 1510 | 808 | `src/modules/subscription-checks/{probe,run}/` | 门面收敛 |
+| `src/tvbox-checks.js` | S4-22 | 1917 | 400 | `src/modules/tvbox-checks/{fetch,run}/` | 门面收敛 |
+| `src/holiday-fetch.js` | S4-23 | 1196 | 276 | `src/modules/holidays/{parse,fetch,window}/` | 门面收敛 |
+| `src/legado.js` | S4-24 | 377 | 88 | `src/modules/legado/parse/` | 门面收敛 |
+| `src/legado-rules.js` | S4-24 | 363 | 114 | `src/modules/legado/rules/` | 门面收敛 |
+| `src/proxy-rules.js` | S4-25 | 577 | —（根路径移除） | `src/modules/proxy/service.js`（577 行） | 整迁无门面 |
+| `src/client-guide.js` | S4-25 | 514 | —（根路径移除） | `src/modules/clients/client-guide.js`（514 行） | 整迁无门面 |
+| `src/source-eval.js` | S4-25 | 535 | —（根路径移除） | `src/modules/resources/source-eval.js`（535 行） | 整迁无门面 |
+| `src/rule-formats.js` | S4-26 | 391 | —（根路径移除） | `src/modules/rule-formats/service.js`（391 行） | 整迁无门面 |
+| `src/opml.js` | S4-26 | 327 | —（根路径移除） | `src/shared/opml.js`（327 行） | 整迁无门面 |
+| `src/tvbox-templates.js` | S4-26 | 207 | —（根路径移除） | `src/modules/tvbox/service.js`（207 行） | 整迁无门面 |
+| `src/public-url.js` | S4-26 | 173 | —（根路径移除） | `src/infra/public-url.js`（173 行） | 整迁无门面 |
+| `src/slug-input.js` | S4-26 | 158 | —（根路径移除） | `src/modules/slug/service.js`（158 行） | 整迁无门面 |
+| `src/http-conditional.js` | S4-26 | 128 | —（根路径移除） | `src/http/http-conditional.js`（128 行） | 整迁无门面 |
+| `src/substore-embedded.js` | S4-26 | 262 | —（根路径移除） | `src/infra/substore-embedded.js`（262 行） | 整迁无门面 |
+| `src/resource-audit.js` | S4-26 | 69 | —（根路径移除） | `src/modules/resources/resource-audit.js`（69 行） | 整迁无门面 |
+| `src/mcp-slugs.js` | S4-26 | 66 | —（根路径移除） | `src/modules/mcp/mcp-slugs.js`（66 行） | 整迁无门面 |
+| `src/family-status-slug.js` | S4-26 | 19 | —（根路径移除） | `src/modules/family/family-status-slug.js`（19 行） | 整迁无门面 |
+
+注：S4-23 的三个非根文件（`src/infra/holiday-calendar.js` 107 行 → `src/modules/holidays/calendar.js`、`src/infra/holiday-describe.js` 295 行 → `src/modules/holidays/describe.js`、`src/infra/holidays.js` 85 行 → `src/modules/holidays/service.js`，行数不变）非 legacy 根模块，不入上表，整迁事实见 S4-23 条目；`src/aggregate-versions.js`（446 行）按用户裁决延期未迁移，不入上表（见 S4-25 条目）。
+
+- **内部：门禁与架构修正**：变更集 rename 归属改按存量判定（`--find-renames=90%` 显式阈值 + R 分数 ≥90 二次校验，纯搬移 diff 不再误判为新文件严判）；infra→legacy 分层白名单 14→9→7（S4-23 删五条 holiday 边、S4-26 删两条 substore-embedded 边，只减不增）；size/format 豁免台账随各批拆分与整迁清理或按新路径 re-key。
+- **内部：助理会话卫生规则**：`.claude/agents/context/assistant.md` 补充会话卫生规则（docs 类提交，不涉及代码）。
+- **内部：测试**：十三批拆分前均已补特征测试先行，搬移前后同一份测试都通过；各批字面量/导出契约双向求差为空；合并 HEAD 以 `GATE_BASE_REF=v2.5.10` 全量门禁复跑通过。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.11；`/health` 返回 `{"status":"ok","version":"2.5.11"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.10（2026-11-21）
 
 内部重构版本：MCP profile/偏好、Sub-Store 隐藏链接、settings 更新三域实现拆分为独立模块，`src/mcp-server.js`（384 行）、`src/substore.js`（752 行）、`src/settings.js`（325 行）收敛为统一门面，纯搬移、行为不变。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
