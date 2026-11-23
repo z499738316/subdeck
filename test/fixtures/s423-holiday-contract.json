@@ -1,0 +1,102 @@
+{
+  "exportNames": [
+    "HOLIDAY_BACKUP_HOST",
+    "HOLIDAY_BACKUP_SOURCE",
+    "HOLIDAY_FETCH_TIMEOUT_MS",
+    "HOLIDAY_LAST_MANUAL_SETTING",
+    "HOLIDAY_MANUAL_COOLDOWN_MS",
+    "HOLIDAY_MAX_BYTES",
+    "HOLIDAY_MAX_REDIRECTS",
+    "HOLIDAY_PRIMARY_HOSTS",
+    "HOLIDAY_PRIMARY_SOURCE",
+    "HOLIDAY_REFRESH_HOURS_DEFAULT",
+    "HOLIDAY_REFRESH_HOURS_MAX",
+    "HOLIDAY_REFRESH_HOURS_MIN",
+    "HOLIDAY_REFRESH_HOURS_SETTING",
+    "HOLIDAY_REFRESH_TOTAL_MS",
+    "HOLIDAY_REMOTE_ENABLED_SETTING",
+    "HOLIDAY_RETRY_MS",
+    "HOLIDAY_UA",
+    "HOLIDAY_WINDOW_AFTER",
+    "HOLIDAY_WINDOW_BEFORE",
+    "__holidayFetchTest",
+    "clearHolidayRemoteCache",
+    "getHolidayCacheVersion",
+    "holidayWindowYears",
+    "listHolidayFetchStates",
+    "readHolidayCacheSnapshot",
+    "readHolidayRemoteConfig",
+    "refreshHolidayCalendar",
+    "refreshHolidayWindow",
+    "saveHolidayRemoteConfig",
+    "startHolidayRefreshScheduler",
+    "stopHolidayRefreshScheduler"
+  ],
+  "constants": [
+    { "name": "HOLIDAY_PRIMARY_SOURCE", "type": "string", "value": "holiday-cn" },
+    { "name": "HOLIDAY_BACKUP_SOURCE", "type": "string", "value": "timor" },
+    {
+      "name": "HOLIDAY_PRIMARY_HOSTS",
+      "type": "object",
+      "value": ["cdn.jsdelivr.net", "raw.githubusercontent.com"]
+    },
+    { "name": "HOLIDAY_BACKUP_HOST", "type": "string", "value": "timor.tech" },
+    { "name": "HOLIDAY_FETCH_TIMEOUT_MS", "type": "number", "value": 10000 },
+    { "name": "HOLIDAY_MAX_BYTES", "type": "number", "value": 1048576 },
+    { "name": "HOLIDAY_MAX_REDIRECTS", "type": "number", "value": 3 },
+    { "name": "HOLIDAY_REFRESH_HOURS_DEFAULT", "type": "number", "value": 24 },
+    { "name": "HOLIDAY_REFRESH_HOURS_MIN", "type": "number", "value": 6 },
+    { "name": "HOLIDAY_REFRESH_HOURS_MAX", "type": "number", "value": 168 },
+    { "name": "HOLIDAY_MANUAL_COOLDOWN_MS", "type": "number", "value": 60000 },
+    { "name": "HOLIDAY_REFRESH_TOTAL_MS", "type": "number", "value": 30000 },
+    { "name": "HOLIDAY_RETRY_MS", "type": "number", "value": 3600000 },
+    { "name": "HOLIDAY_WINDOW_BEFORE", "type": "number", "value": 1 },
+    { "name": "HOLIDAY_WINDOW_AFTER", "type": "number", "value": 2 },
+    {
+      "name": "HOLIDAY_REMOTE_ENABLED_SETTING",
+      "type": "string",
+      "value": "ai_holiday_remote_enabled"
+    },
+    {
+      "name": "HOLIDAY_REFRESH_HOURS_SETTING",
+      "type": "string",
+      "value": "ai_holiday_refresh_hours"
+    },
+    {
+      "name": "HOLIDAY_LAST_MANUAL_SETTING",
+      "type": "string",
+      "value": "ai_holiday_last_manual_refresh_at"
+    },
+    { "name": "HOLIDAY_UA", "type": "string", "value": "Sub-Deck-HolidayFetcher/1.0" }
+  ],
+  "functions": [
+    { "name": "getHolidayCacheVersion", "type": "function", "length": 0 },
+    { "name": "holidayWindowYears", "type": "function", "length": 0 },
+    { "name": "readHolidayRemoteConfig", "type": "function", "length": 0 },
+    { "name": "saveHolidayRemoteConfig", "type": "function", "length": 0 },
+    { "name": "refreshHolidayWindow", "type": "function", "length": 0 },
+    { "name": "refreshHolidayCalendar", "type": "function", "length": 0 },
+    { "name": "readHolidayCacheSnapshot", "type": "function", "length": 0 },
+    { "name": "listHolidayFetchStates", "type": "function", "length": 0 },
+    { "name": "clearHolidayRemoteCache", "type": "function", "length": 0 },
+    { "name": "startHolidayRefreshScheduler", "type": "function", "length": 0 },
+    { "name": "stopHolidayRefreshScheduler", "type": "function", "length": 0 }
+  ],
+  "testHook": {
+    "type": "object",
+    "keys": [
+      "parseDateText",
+      "validateFetchedDocument",
+      "sourceUrls",
+      "autoRefreshTick",
+      "resetState"
+    ],
+    "members": [
+      { "name": "parseDateText", "type": "function", "length": 1 },
+      { "name": "validateFetchedDocument", "type": "function", "length": 3 },
+      { "name": "sourceUrls", "type": "function", "length": 2 },
+      { "name": "autoRefreshTick", "type": "function", "length": 0 },
+      { "name": "resetState", "type": "function", "length": 0 }
+    ]
+  }
+}
