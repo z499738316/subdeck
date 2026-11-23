@@ -15,8 +15,8 @@ import {
   safeEqual,
 } from './infra/crypto.js';
 import { HttpError } from './errors.js';
-import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
-export { STATUS_PAGE_DEFAULT_SLUG } from './family-status-slug.js';
+import { statusPageSlug, STATUS_PAGE_DEFAULT_SLUG } from './modules/family/family-status-slug.js';
+export { STATUS_PAGE_DEFAULT_SLUG } from './modules/family/family-status-slug.js';
 import { assertSafeUrl } from './tvbox.js';
 import { errText, moduleLogger } from './infra/logger.js';
 import { createFamilyNormalize } from './modules/family/normalize/index.js';

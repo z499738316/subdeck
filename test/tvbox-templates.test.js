@@ -15,7 +15,7 @@ const {
   previewTvboxChannelRows,
   renderTvboxTemplate,
   validateTvboxTemplate,
-} = await import('../src/tvbox-templates.js');
+} = await import('../src/modules/tvbox/service.js');
 
 test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });

@@ -3,7 +3,7 @@ import {
   aiEndpointInfo,
   defaultAiEndpoints,
 } from './shared/ai/protocol/index.js';
-import { allocateResourceSlug, nextResourceId, resourceSlugTaken } from './slug-input.js';
+import { allocateResourceSlug, nextResourceId, resourceSlugTaken } from './modules/slug/service.js';
 import { HttpError } from './errors.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
@@ -29,9 +29,9 @@ import {
   OPML_KIND,
   opmlStats,
   renderOpmlXml,
-} from './opml.js';
+} from './shared/opml.js';
 import { parseTvboxJson, resolveRelativeTvboxUrls } from './tvbox.js';
-import { applyTvboxTemplates } from './tvbox-templates.js';
+import { applyTvboxTemplates } from './modules/tvbox/service.js';
 import { normalizeAiModelConfig } from './modules/resources/ai-config/model-config.js';
 import { normalizeResourceFields } from './modules/resources/normalize/index.js';
 export const KINDS = [

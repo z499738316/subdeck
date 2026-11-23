@@ -13,7 +13,7 @@ import { getAdminUsername } from '../../auth.js';
 import { getResourceAvailability } from '../../logs.js';
 import { invalidateTvboxLiveChannels } from '../../tvbox-checks.js';
 import { importResourceFromUrl } from '../../resource-import.js';
-import { auditResources } from '../../resource-audit.js';
+import { auditResources } from './resource-audit.js';
 import { listResourceVersions, recordVersionSafe } from '../../versions.js';
 import {
   resourceCreateAudit,

@@ -16,11 +16,11 @@ import {
   nextAggregationMemberId,
   nextMcpAggregationId,
   nextMcpServerId,
-} from './mcp-slugs.js';
-export { validateMcpSlug } from './mcp-slugs.js';
+} from './modules/mcp/mcp-slugs.js';
+export { validateMcpSlug } from './modules/mcp/mcp-slugs.js';
 import { isPrivateIp } from './tvbox.js';
 import { revokeEndpointTokens } from './mcp-tokens.js';
-import { buildPublicUrl } from './public-url.js';
+import { buildPublicUrl } from './infra/public-url.js';
 import { fetchUpstreamTools } from './mcp-upstream.js';
 import { clearObjectEventState } from './modules/mcp/events.js';
 import { createMcpServerNormalize } from './modules/mcp-server/normalize/index.js';

@@ -6,7 +6,7 @@
  * ctx.collection / config / ruleIds / rulePolicies / options / accessToken，
  * errors / warnings / fieldErrors 始终是同一组数组；buildNormalizeResult 是 value 的唯一出口。
  */
-import { resolveAggregateSlugInput } from '../../../slug-input.js';
+import { resolveAggregateSlugInput } from '../../slug/service.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
 
 export function readSubscriptionNames(value, errors) {

@@ -1,5 +1,5 @@
-import { HttpError } from './errors.js';
-import { isReservedSlug, isValidSlug } from './shared/slug.js';
+import { HttpError } from '../../errors.js';
+import { isReservedSlug, isValidSlug } from '../../shared/slug.js';
 
 export const STATUS_PAGE_DEFAULT_SLUG = 'status';
 

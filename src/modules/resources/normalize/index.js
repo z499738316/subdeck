@@ -10,8 +10,8 @@
  */
 import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado.js';
 import { RULE_TYPE_PROXY, isLegadoRuleType } from '../../../legado-rules.js';
-import { OPML_KIND } from '../../../opml.js';
-import { resolveResourceSlugInput } from '../../../slug-input.js';
+import { OPML_KIND } from '../../../shared/opml.js';
+import { resolveResourceSlugInput } from '../../slug/service.js';
 import { applyAiModel } from './ai-model.js';
 import { checkAccessToken, checkSourceUrl } from './checks.js';
 import { applyBookSource, applyLegadoRules, applyOpml, applyProxyRules } from './documents.js';

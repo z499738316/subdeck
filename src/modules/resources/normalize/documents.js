@@ -4,7 +4,7 @@
  */
 import { parseBookSourceDocument, stringifyBookSources } from '../../../legado.js';
 import { parseLegadoRuleDocument, stringifyLegadoRules } from '../../../legado-rules.js';
-import { normalizeOpmlContent } from '../../../opml.js';
+import { normalizeOpmlContent } from '../../../shared/opml.js';
 import { analyzeProxyRules, normalizeRuleProviderYaml } from '../../proxy/service.js';
 
 export function applyBookSource(state, { errors, warnings }) {

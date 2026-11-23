@@ -9,7 +9,7 @@ import {
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_SING_BOX,
   normalizeStrategy,
-} from '../../rule-formats.js';
+} from '../rule-formats/service.js';
 import { getPublicAggregate } from './public-access.js';
 import { createPublicBookSourceHandlers } from './public-booksource.js';
 import { createPublicContentHandlers } from './public-content.js';

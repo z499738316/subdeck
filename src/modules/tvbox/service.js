@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { isBlockedHostname, isPrivateIp } from './shared/net-guard.js';
+import { isBlockedHostname, isPrivateIp } from '../../shared/net-guard.js';
 
 /*
  * W2-D4 · TVBox EPG / 台标模板（1.30.0）

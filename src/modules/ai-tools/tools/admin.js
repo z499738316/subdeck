@@ -8,7 +8,7 @@ import {
   computeStats,
   normalizeResourceInput,
 } from '../../../resources.js';
-import { assertSubmittedResourceSlug } from '../../../slug-input.js';
+import { assertSubmittedResourceSlug } from '../../slug/service.js';
 import { resolveTargetResource, sourceSyncWarnings, tvboxStats, yamlSafeName } from './shared.js';
 
 export function resourceTypeLabel(kind, ruleType) {

@@ -1,7 +1,7 @@
 import { findResourceBySlug } from '../../db.js';
 import { renderPublicContent } from '../../resources.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado-rules.js';
-import { convertRuleSources } from '../../rule-formats.js';
+import { convertRuleSources } from '../rule-formats/service.js';
 import { safeEqual } from '../../infra/crypto.js';
 import { sendPublicContent } from '../../http/public-content.js';
 import { publicToken } from './public-access.js';

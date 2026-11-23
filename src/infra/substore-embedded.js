@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR } from './infra/paths.js';
-import { moduleLogger, redactUrls } from './infra/logger.js';
+import { DATA_DIR } from './paths.js';
+import { moduleLogger, redactUrls } from './logger.js';
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅转换引擎                                                    */
@@ -13,7 +13,7 @@ import { moduleLogger, redactUrls } from './infra/logger.js';
 /* 解析器与客户端输出格式。                                            */
 /* ------------------------------------------------------------------ */
 
-const APP_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const APP_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const DEFAULT_BUNDLE_PATH = path.join(APP_ROOT, 'substore', 'sub-store.bundle.cjs');
 const READY_TIMEOUT = 30 * 1000;
 const READY_POLL_INTERVAL = 200;

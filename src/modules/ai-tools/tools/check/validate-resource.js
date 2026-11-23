@@ -1,7 +1,7 @@
 import { HttpError } from '../../../../errors.js';
 import { normalizeRuleType, parseLegadoRuleDocument } from '../../../../legado-rules.js';
-import { normalizeOpmlContent } from '../../../../opml.js';
-import { parseRuleSource } from '../../../../rule-formats.js';
+import { normalizeOpmlContent } from '../../../../shared/opml.js';
+import { parseRuleSource } from '../../../rule-formats/service.js';
 import { getDomainPack } from '../../domain-packs.js';
 import { toolError } from '../fetch.js';
 

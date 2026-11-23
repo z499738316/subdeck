@@ -6,7 +6,7 @@
  * 数据库只保存配置值，不保存每次请求推导出的绝对 URL。
  */
 import net from 'node:net';
-import { isTrustedProxyRequest } from './infra/client-ip.js';
+import { isTrustedProxyRequest } from './client-ip.js';
 
 export const PUBLIC_URL_WARNING = {
   code: 'public_url_unavailable',

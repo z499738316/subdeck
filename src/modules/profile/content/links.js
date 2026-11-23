@@ -1,5 +1,5 @@
 import { db, isSubscriptionEnabled } from '../../../db.js';
-import { allocateSlugOrConflict } from '../../../slug-input.js';
+import { allocateSlugOrConflict } from '../../slug/service.js';
 import { findHiddenSubscriptionLink, subscriptionAccessTokenForLink } from '../../../substore.js';
 
 /*

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { db } from '../db.js';
 import { flushAccessLogs } from '../logs.js';
 import { stopFamilyChecks } from '../family.js';
-import { stopEmbeddedSubStore } from '../substore-embedded.js';
+import { stopEmbeddedSubStore } from './substore-embedded.js';
 
 /*
  * 优雅退出：先停定时任务，再关闭监听与代理 socket，最后刷访问日志、关库。

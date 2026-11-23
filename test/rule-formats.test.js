@@ -5,7 +5,7 @@ import {
   parseRuleSource,
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_SING_BOX,
-} from '../src/rule-formats.js';
+} from '../src/modules/rule-formats/service.js';
 
 const MATRIX = [
   'DOMAIN,example.com,REJECT',

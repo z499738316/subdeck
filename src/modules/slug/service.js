@@ -1,13 +1,13 @@
-import { db } from './db.js';
-import { HttpError } from './errors.js';
-import { normalizeRuleType } from './legado-rules.js';
+import { db } from '../../db.js';
+import { HttpError } from '../../errors.js';
+import { normalizeRuleType } from '../../legado-rules.js';
 import {
   aggregateSlugPrefix,
   allocateSlug,
   isReservedSlug,
   isValidSlug,
   resourceSlugPrefix,
-} from './shared/slug.js';
+} from '../../shared/slug.js';
 
 /*
  * 资源/聚合/家庭状态页共用的 slug 生成与输入校验。

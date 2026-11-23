@@ -1,6 +1,6 @@
 import { buildRulesAggregateContent } from '../../aggregates.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado-rules.js';
-import { convertRuleSources } from '../../rule-formats.js';
+import { convertRuleSources } from '../rule-formats/service.js';
 import { sendPublicContent } from '../../http/public-content.js';
 
 /*

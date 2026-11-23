@@ -26,7 +26,7 @@
  */
 import { HttpError } from '../../../errors.js';
 import { encryptSecret } from '../../../infra/crypto.js';
-import { normalizePublicBaseUrl } from '../../../public-url.js';
+import { normalizePublicBaseUrl } from '../../../infra/public-url.js';
 
 // aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber。
 function applyPublicSettings(deps, input) {

@@ -5,7 +5,7 @@ import {
   opmlStats,
   renderOpmlXml,
   stripXmlControlCharacters,
-} from '../src/opml.js';
+} from '../src/shared/opml.js';
 
 function feed(title, xmlUrl, extra = {}) {
   return { title, xmlUrl, ...extra };

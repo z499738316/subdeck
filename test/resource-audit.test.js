@@ -7,7 +7,7 @@ import test from 'node:test';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-resource-audit-test-'));
 process.env.DATA_DIR = dataDir;
 
-const { auditResources } = await import('../src/resource-audit.js');
+const { auditResources } = await import('../src/modules/resources/resource-audit.js');
 const { db } = await import('../src/db.js');
 
 test.after(() => {

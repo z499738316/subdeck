@@ -11,7 +11,7 @@ import {
   RULE_FORMAT_MIHOMO_YAML,
   RULE_FORMAT_SING_BOX,
   RULE_FORMAT_INFO,
-} from '../../rule-formats.js';
+} from '../rule-formats/service.js';
 import { renderPublicContent } from '../../resources.js';
 import { buildRulesAggregateContent, findAggregateById } from '../../aggregates.js';
 import { HttpError } from '../../errors.js';

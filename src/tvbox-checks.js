@@ -4,7 +4,7 @@ import { reasonLabel as bookSourceReasonLabel } from './book-source-checks.js';
 import { moduleLogger } from './infra/logger.js';
 import { createTvboxFetchDomain } from './modules/tvbox-checks/fetch/index.js';
 import { createTvboxRunDomain } from './modules/tvbox-checks/run/index.js';
-import { previewTvboxChannelRows } from './tvbox-templates.js';
+import { previewTvboxChannelRows } from './modules/tvbox/service.js';
 
 /*
  * W2-D4 · TVBox / 直播源体检（1.30.0）

@@ -25,8 +25,8 @@ const { parseLegadoRuleDocument } = await import('../src/legado-rules.js');
 const { normalizeRuleProviderYaml, analyzeProxyRules } =
   await import('../src/modules/proxy/service.js');
 const { convertRuleImportContent } = await import('../src/resource-import.js');
-const { normalizePrefix, normalizePublicBaseUrl } = await import('../src/public-url.js');
-const { normalizeStrategy } = await import('../src/rule-formats.js');
+const { normalizePrefix, normalizePublicBaseUrl } = await import('../src/infra/public-url.js');
+const { normalizeStrategy } = await import('../src/modules/rule-formats/service.js');
 const { flushAccessLogs, listAccessLogs, setAccessContext, trackAccess } =
   await import('../src/logs.js');
 const { createCollection } = await import('../src/substore.js');

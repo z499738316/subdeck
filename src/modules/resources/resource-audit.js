@@ -1,4 +1,4 @@
-import { normalizeResourceInput } from './resources.js';
+import { normalizeResourceInput } from '../../resources.js';
 
 /**
  * 对已保存的资源重新执行一遍保存时的校验。

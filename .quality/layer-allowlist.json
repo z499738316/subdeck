@@ -22,12 +22,6 @@
     },
     {
       "from": "src/infra/lifecycle.js",
-      "to": "src/substore-embedded.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
       "to": "src/substore.js",
       "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
       "task": "S4"
@@ -47,12 +41,6 @@
     {
       "from": "src/infra/shutdown.js",
       "to": "src/logs.js",
-      "reason": "优雅退出依赖 legacy db/family/logs/订阅引擎，S4 关闭步骤改注入后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/shutdown.js",
-      "to": "src/substore-embedded.js",
       "reason": "优雅退出依赖 legacy db/family/logs/订阅引擎，S4 关闭步骤改注入后消化",
       "task": "S4"
     }

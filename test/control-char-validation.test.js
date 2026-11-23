@@ -22,7 +22,7 @@ const { normalizeChannelInput } = await import('../src/notifications.js');
 const { normalizeAiModelConfig } = await import('../src/resources.js');
 const { normalizeProfileConfig, buildProfileContent } = await import('../src/profile.js');
 const { setupAudit } = await import('../src/audit-detail.js');
-const { stripXmlControlCharacters } = await import('../src/opml.js');
+const { stripXmlControlCharacters } = await import('../src/shared/opml.js');
 
 test.after(() => {
   try {

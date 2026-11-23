@@ -1,5 +1,5 @@
 import { findResourceById, updateResourceTvboxTemplates } from '../../db.js';
-import { normalizeTvboxTemplates } from '../../tvbox-templates.js';
+import { normalizeTvboxTemplates } from '../tvbox/service.js';
 import { previewTvboxTemplates } from '../../tvbox-checks.js';
 import { HttpError } from '../../errors.js';
 import { serializeResource } from './helpers.js';

@@ -1,4 +1,4 @@
-import { resolvePublicUrl } from '../public-url.js';
+import { resolvePublicUrl } from '../infra/public-url.js';
 import { getPublicBaseUrl } from '../settings.js';
 
 /* 公开地址推导：管理端与 MCP 响应共用，配置非法时由 resolvePublicUrl 给出警告。 */

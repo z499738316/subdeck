@@ -1,6 +1,6 @@
 /* S4-22 C2：直播预览拉取与模板预览组合（自 src/tvbox-checks.js 随迁，语义零改动）。 */
 import { HttpError } from '../../../errors.js';
-import { normalizeTvboxTemplates, previewTvboxChannelRows } from '../../../tvbox-templates.js';
+import { normalizeTvboxTemplates, previewTvboxChannelRows } from '../../tvbox/service.js';
 
 // FP1：预览 worker（独立 state；warnings 键序 targetName/reasonCode/reasonLabel 冻结）。
 function createPreviewWorker(

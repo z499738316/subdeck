@@ -5,7 +5,7 @@ import {
   allocateResourceSlug,
   normalizeRuleType,
 } from '../../resources.js';
-import { assertSubmittedResourceSlug } from '../../slug-input.js';
+import { assertSubmittedResourceSlug } from '../slug/service.js';
 import { composeBudgetNotice } from './budgets.js';
 
 export function extractJson(text) {

@@ -5,7 +5,7 @@
  * 发起请求前同步完成，两者之间没有 await。
  */
 import { HttpError } from '../../../errors.js';
-import { applyTvboxTemplates } from '../../../tvbox-templates.js';
+import { applyTvboxTemplates } from '../../tvbox/service.js';
 import { claimRemoteUrl, pushCriticalError, sourceErrorMessage } from './context.js';
 
 /** 将一个配置作为 TVBox 单资源加入合并结果。 */

@@ -12,7 +12,7 @@ process.env.ADMIN_PASSWORD = '';
 const mcpServer = await import('../src/mcp-server.js');
 const tokens = await import('../src/mcp-tokens.js');
 const gateway = await import('../src/mcp-gateway.js');
-const publicUrl = await import('../src/public-url.js');
+const publicUrl = await import('../src/infra/public-url.js');
 const { db } = await import('../src/db.js');
 
 test.before(() => {

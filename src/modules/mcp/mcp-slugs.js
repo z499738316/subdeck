@@ -1,6 +1,6 @@
-import { db } from './db.js';
-import { HttpError } from './errors.js';
-import { buildSlug, ensureUnique, isReservedSlug, isValidSlug } from './shared/slug.js';
+import { db } from '../../db.js';
+import { HttpError } from '../../errors.js';
+import { buildSlug, ensureUnique, isReservedSlug, isValidSlug } from '../../shared/slug.js';
 
 /*
  * MCP 三类对象的 slug 生成：资源、聚合、聚合成员各自独立命名空间。
