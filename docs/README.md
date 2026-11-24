@@ -46,6 +46,7 @@ supersedes: []
 
 - `docs/reports/ui-audit-2026-11-13.md`
 - `docs/reports/s6-closing-2026-11-25.md`
+- `docs/reports/s6-opt-1-baseline-2026-11-25.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 

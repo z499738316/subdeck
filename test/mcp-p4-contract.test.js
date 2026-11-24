@@ -41,6 +41,13 @@ test.after(() => {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = 'e923e6a';
+// S6-Opt-1 显式授权升级表（任务 20261124214821-s6-opt-1-依赖健康与性能基线-含-opt，00/01 §4）：
+// 只列 BASE 冻结集内本批升级的 2 项；from 必须等于 BASE 版本，to 必须等于 package.json 当前版本。
+// 未列出的 devDependency 仍严格等于 BASE，不得降级、不得漂移。
+const DEV_DEPENDENCY_UPGRADES = {
+  eslint: { from: '10.14.0', to: '10.15.0' },
+  prettier: { from: '3.9.10', to: '3.10.1' },
+};
 const MODULE_FILES = [
   'handlers.js',
   'helpers.js',
@@ -273,6 +280,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/reports/ui-audit-2026-11-13.md',
   // S6-8 收官核验：新增时点收官报告（任务 20261124210201-s6-8-收官核验与报告 授权）。
   'docs/reports/s6-closing-2026-11-25.md',
+  // S6-Opt-1 依赖健康与性能基线：新增时点基线报告（任务 20261124214821-s6-opt-1-依赖健康与性能基线-含-opt 授权）。
+  'docs/reports/s6-opt-1-baseline-2026-11-25.md',
   'docs/usage.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
   'docs/archive/product-mcp-gateway-next.md',
@@ -388,6 +397,16 @@ function assertPackageBaseline() {
   assert.equal(currentPackage.scripts['lint:baseline'], undefined, 'lint:baseline 脚本应移除');
   assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
   for (const [name, version] of Object.entries(basePackage.devDependencies ?? {})) {
+    const upgrade = DEV_DEPENDENCY_UPGRADES[name];
+    if (upgrade) {
+      assert.equal(version, upgrade.from, `devDependencies.${name} 基线版本与升级表 from 不一致`);
+      assert.equal(
+        currentPackage.devDependencies?.[name],
+        upgrade.to,
+        `devDependencies.${name} 必须等于显式授权升级版本`,
+      );
+      continue;
+    }
     assert.equal(
       currentPackage.devDependencies?.[name],
       version,
@@ -406,6 +425,20 @@ function assertLockBaseline() {
     baseLock.packages[''].dependencies ?? {},
   );
   for (const [name, version] of Object.entries(baseLock.packages[''].devDependencies ?? {})) {
+    const upgrade = DEV_DEPENDENCY_UPGRADES[name];
+    if (upgrade) {
+      assert.equal(
+        version,
+        upgrade.from,
+        `锁文件 devDependencies.${name} 基线版本与升级表 from 不一致`,
+      );
+      assert.equal(
+        currentLock.packages[''].devDependencies?.[name],
+        upgrade.to,
+        `锁文件 devDependencies.${name} 必须等于显式授权升级版本`,
+      );
+      continue;
+    }
     assert.equal(
       currentLock.packages[''].devDependencies?.[name],
       version,

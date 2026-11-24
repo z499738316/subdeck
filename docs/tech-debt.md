@@ -450,7 +450,7 @@ minor 本轮 0 条。
 | 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 已完成（124 文件 / 154 个 render 长函数全部 ≤60，web >60 = 0；§0.2 338→184、§4.2 331/185→177/61 已同步） |
 | 12 | S6-7c | test/scripts/e2e 长函数清零（61–190 + 7 个 >190） | 适用上限 0 | — | 已完成（184→0；test 178→0、tools 6→0；>190 7→0；全仓 >60 = 0） |
 | 13 | S6-8 | 收官核验 + 报告 | 四表 0 + 五条规模目标 + 逐项销项 | — | 已完成（2026-11-25：完成标准 1–8 全部达标、四表 0 待办；报告 `docs/reports/s6-closing-2026-11-25.md`；四表外残余单列） |
-| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | S6-0~8 后 |
+| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | Opt-1/Opt-2 完成，Opt-3~6 待做（报告 `docs/reports/s6-opt-1-baseline-2026-11-25.md`） |
 
 说明：
 
@@ -507,3 +507,13 @@ minor 本轮 0 条。
 - 四表状态：§2 0、§3 0、§4.1 0、§4.2 0 / 0 文件、§5 30 行全部销项完成/免债保留、0 待处理。
 - 四表外残余（不属四表、不阻塞收官，只登记）：§7 6 项（infra 三文件运行期 console；`test/versions.test.js` module 自证；AI 助手上游自动跟随重定向；searxng 逐跳 SSRF；通知 webhook 重定向方法口径；`test/**/*.mjs` 规模分类）；§8.3 axe moderate 11 条（`region` 10、`heading-order` 1）。安全类 3 项（AI 助手上游重定向、searxng 逐跳 SSRF、通知 webhook 方法口径）建议 S6-Opt 或后续专项优先。
 - 报告：`docs/reports/s6-closing-2026-11-25.md`；新增守门测试 `test/s6-closing-invariants.test.js`（3 用例：30 根门面纯度、`src` >800=0 + `.quality` 两文件 0、导入环 0）。
+
+### 10.5 S6-Opt-1 依赖健康与性能基线（2026-11-25）
+
+- 依赖：20 个同 major devDependencies 升级（含安全修复 `eslint` 10.14.0→10.15.0、`typescript-eslint` 8.72.2→8.74.0）；`npm audit` 由 0 high / 9 moderate 降为 **total 0**；`@testing-library/jest-dom` 8.0.0 major 延期；运行时依赖仍为空。
+- 启动：空库冷启动 5 次 `[222, 214, 213, 212, 214]` ms，p50 **214 ms** / p95 **222 ms**（Node v26.13.0、临时 DATA_DIR、仅 127.0.0.1、holiday scheduler 关闭）。
+- bundle：升级后 64 文件、原始 **2,675,687 B** / gzip **809,749 B**（升级前 00 快照 2,619,878 B / 793,579 B；原始 +2.13%，gzip 口径不一致仅作参考）。
+- SQLite：生产 `access_logs` 245,088 行（实际约 21.2 天）、DB 209,506,304 B、4 个索引；`kind+created_at` 排序在生产与本地均为 `USE TEMP B-TREE FOR LAST TERM OF ORDER BY`。
+- 生产 TOP 慢路由首位 `POST /cc/:slug/v1/messages` n=225,074 / p95 23,731 ms / max 809,112 ms；AI 首字节整体 p50 377 ms / p95 4,316 ms（流式 p50 334 / 非流式 p50 940）。
+- 报告（数字唯一出处、复现命令、只读声明与数据局限）：`docs/reports/s6-opt-1-baseline-2026-11-25.md`；S6-Opt-3/4 改进清单见报告第 7 节，本批不实施。
+- 基线工具：`scripts/perf-baseline.mjs`（startup / bundle / db 三模式，只读）+ `test/perf-baseline.test.js`；本地 `db` 模式内存聚合上限 200,000 行（超出 `degraded=true`）。
