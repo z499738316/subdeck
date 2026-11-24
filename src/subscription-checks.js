@@ -1,4 +1,4 @@
-import { db, getSetting, setSetting } from './db.js';
+import { getSetting, setSetting } from './db.js';
 import { HttpError } from './errors.js';
 import { sha1 } from './infra/crypto.js';
 import { readCheckSettings, CHECK_INTERVAL_HOURS } from './settings.js';
@@ -7,6 +7,8 @@ import { PROBE_ERROR_CODES, classifyProbeError } from './modules/subscription-ch
 import { probeSubscriptionUrlWithDeps } from './modules/subscription-checks/probe/probe.js';
 import { parseSubscriptionUserInfo } from './modules/subscription-checks/probe/userinfo.js';
 import { createSubscriptionRunDomain } from './modules/subscription-checks/run/index.js';
+import { createSubscriptionRows } from './modules/subscription-checks/core/rows.js';
+import { createSubscriptionOverview } from './modules/subscription-checks/core/overview.js';
 import { moduleLogger } from './infra/logger.js';
 import {
   dispatchEvent,
@@ -117,159 +119,31 @@ function probeSubscriptionUrl(url, options = {}) {
 export { probeSubscriptionUrl };
 
 /* ------------------------------------------------------------------ */
-/* 数据读写                                                            */
+/* 数据读写（实现见 modules/subscription-checks/core/rows.js）          */
 /* ------------------------------------------------------------------ */
 
-function insertCheckRow({
-  name,
-  displayName,
-  trigger,
-  status,
-  httpStatus,
-  ttfbMs,
-  errorKind,
-  errorCode,
-  host,
-  contentType,
-  userinfo,
-  noFlow,
-  signature,
-}) {
-  const at = nowIso();
-  const info = db
-    .prepare(
-      `INSERT INTO subscription_checks
-        (subscription_name, display_name, trigger, status, http_status, ttfb_ms,
-         error_kind, error_code, host, content_type, upload, download, total, expire,
-         userinfo_present, no_flow, config_signature, checked_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      name,
-      displayName,
-      trigger,
-      status,
-      Number(httpStatus) || 0,
-      Number(ttfbMs) || 0,
-      errorKind,
-      errorCode || '',
-      host,
-      contentType,
-      userinfo.upload,
-      userinfo.download,
-      userinfo.total,
-      userinfo.expire,
-      userinfo.userinfoPresent ? 1 : 0,
-      noFlow ? 1 : 0,
-      signature,
-      at,
-      at
-    );
-  pruneHistory(name);
-  return Number(info.lastInsertRowid);
-}
-
-function rowToCheck(row) {
-  if (!row) return null;
-  return {
-    id: Number(row.id),
-    name: row.subscription_name,
-    displayName: row.display_name,
-    trigger: row.trigger,
-    status: row.status,
-    statusLabel: statusLabel(row.status),
-    httpStatus: Number(row.http_status),
-    ttfbMs: Number(row.ttfb_ms),
-    errorKind: row.error_kind,
-    errorLabel: errorKindLabel(row.error_kind),
-    errorCode: row.error_code || '',
-    host: row.host,
-    contentType: row.content_type,
-    upload: row.upload === null ? null : Number(row.upload),
-    download: row.download === null ? null : Number(row.download),
-    total: row.total === null ? null : Number(row.total),
-    expire: row.expire === null ? null : Number(row.expire),
-    userinfoPresent: Boolean(row.userinfo_present),
-    noFlow: Boolean(row.no_flow),
-    configSignature: row.config_signature,
-    checkedAt: row.checked_at,
-  };
-}
-
-function latestRow(name) {
-  return (
-    db
-      .prepare(
-        'SELECT * FROM subscription_checks WHERE subscription_name = ? ORDER BY id DESC LIMIT 1'
-      )
-      .get(String(name)) || null
-  );
-}
-
-function latestOkRow(name) {
-  return (
-    db
-      .prepare(
-        `SELECT * FROM subscription_checks
-          WHERE subscription_name = ? AND status = 'ok'
-          ORDER BY id DESC LIMIT 1`
-      )
-      .get(String(name)) || null
-  );
-}
-
-function recentOkRows(name, limit = 10) {
-  return db
-    .prepare(
-      `SELECT ttfb_ms FROM subscription_checks
-        WHERE subscription_name = ? AND status = 'ok'
-        ORDER BY id DESC LIMIT ?`
-    )
-    .all(String(name), limit);
-}
-
-function pruneHistory(name) {
-  const cutoff = new Date(Date.now() - HISTORY_DAYS * 86400_000).toISOString();
-  db.prepare(
-    `DELETE FROM subscription_checks
-      WHERE subscription_name = ?
-        AND id NOT IN (
-          SELECT id FROM subscription_checks
-           WHERE subscription_name = ? ORDER BY id DESC LIMIT ?
-        )`
-  ).run(String(name), String(name), HISTORY_LIMIT);
-  db.prepare(
-    `DELETE FROM subscription_checks
-      WHERE subscription_name = ?
-        AND checked_at < ?
-        AND id <> (
-          SELECT id FROM subscription_checks
-           WHERE subscription_name = ? ORDER BY id DESC LIMIT 1
-        )`
-  ).run(String(name), cutoff, String(name));
-}
-
-function latestManualCheckAt(name) {
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM subscription_checks
-        WHERE subscription_name = ? AND trigger IN ('manual', 'all')
-        ORDER BY id DESC LIMIT 1`
-    )
-    .get(String(name));
-  return row ? row.checked_at : '';
-}
-
-function latestUserManualCheckAt(name) {
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM subscription_checks
-        WHERE subscription_name = ? AND trigger = 'manual'
-        ORDER BY id DESC LIMIT 1`
-    )
-    .get(String(name));
-  return row ? row.checked_at : '';
-}
+const rows = createSubscriptionRows(
+  Object.freeze({
+    nowIso,
+    statusLabel,
+    errorKindLabel,
+    HISTORY_LIMIT,
+    HISTORY_DAYS,
+  }),
+);
+const {
+  insertCheckRow,
+  rowToCheck,
+  latestRow,
+  latestOkRow,
+  recentOkRows,
+  latestManualCheckAt,
+  latestUserManualCheckAt,
+  latestRowsByName,
+  latestOkRowsByName,
+  latestAnyCheckAt,
+  recentCheckRows,
+} = rows;
 
 /* ------------------------------------------------------------------ */
 /* 阈值与展示                                                          */
@@ -464,254 +338,6 @@ export function runAllLimitState(now = Date.now()) {
   };
 }
 
-function autoState(settings, now) {
-  const stored = String(getSetting(LAST_AUTO_KEY, '') || '');
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM subscription_checks
-        WHERE trigger = 'auto' ORDER BY id DESC LIMIT 1`
-    )
-    .get();
-  const last = Math.max(Date.parse(stored) || 0, Date.parse(row?.checked_at || '') || 0);
-  const intervalMs = settings.intervalHours * 3600_000;
-  return {
-    enabled: settings.autoEnabled,
-    intervalHours: settings.intervalHours,
-    lastRunAt: last ? new Date(last).toISOString() : '',
-    nextRunAt: settings.autoEnabled && last ? new Date(last + intervalMs).toISOString() : '',
-    dueInSeconds: settings.autoEnabled
-      ? last
-        ? Math.max(0, Math.ceil((last + intervalMs - now) / 1000))
-        : AUTO_INITIAL_DELAY_MS / 1000
-      : null,
-  };
-}
-
-function latestRowsByName() {
-  return db
-    .prepare(
-      `SELECT c.* FROM subscription_checks c
-        JOIN (
-          SELECT subscription_name, MAX(id) AS max_id
-            FROM subscription_checks
-           GROUP BY subscription_name
-        ) latest ON latest.max_id = c.id
-       ORDER BY c.subscription_name COLLATE NOCASE ASC`
-    )
-    .all();
-}
-
-function latestOkRowsByName() {
-  const rows = db
-    .prepare(
-      `SELECT c.* FROM subscription_checks c
-        JOIN (
-          SELECT subscription_name, MAX(id) AS max_id
-            FROM subscription_checks
-           WHERE status = 'ok'
-           GROUP BY subscription_name
-        ) latest ON latest.max_id = c.id`
-    )
-    .all();
-  return new Map(rows.map((row) => [row.subscription_name, row]));
-}
-
-function latestAnyCheckAt() {
-  const row = db
-    .prepare('SELECT checked_at FROM subscription_checks ORDER BY id DESC LIMIT 1')
-    .get();
-  return row?.checked_at || '';
-}
-
-/**
- * 体检看板数据。引擎不可用时回退到最近一次落库结果，页面仍可查看历史。
- */
-export async function getSubscriptionCheckOverview({ now = Date.now() } = {}) {
-  const settings = readCheckSettings();
-  let subscriptions = [];
-  let engineReady = true;
-  try {
-    subscriptions = await listSubscriptionDetails();
-  } catch {
-    engineReady = false;
-  }
-
-  const latestMap = new Map(latestRowsByName().map((row) => [row.subscription_name, row]));
-  const okMap = latestOkRowsByName();
-  const lastSuccessMap = new Map();
-  for (const [name, row] of okMap) lastSuccessMap.set(name, row.checked_at);
-
-  let items;
-  if (engineReady) {
-    items = subscriptions.map((subscription) => {
-      const latest = latestMap.get(subscription.name) || null;
-      const lastOk = okMap.get(subscription.name) || null;
-      return buildItem({
-        subscription,
-        latest,
-        lastOk,
-        settings,
-        engineReady: true,
-        now,
-        running: activeNames.has(subscription.name),
-        lastSuccessAt: lastSuccessMap.get(subscription.name) || '',
-      });
-    });
-  } else {
-    // 引擎不可用时按历史记录列出，保证失败/历史不清空。
-    items = latestRowsByName().map((latest) => {
-      const name = latest.subscription_name;
-      return buildItem({
-        subscription: {
-          name,
-          displayName: latest.display_name,
-          source: 'remote',
-          url: '',
-          ua: '',
-          noFlow: Boolean(latest.no_flow),
-          enabled: true,
-        },
-        latest,
-        lastOk: okMap.get(name) || null,
-        settings,
-        engineReady: false,
-        now,
-        running: activeNames.has(name),
-        lastSuccessAt: lastSuccessMap.get(name) || '',
-      });
-    });
-  }
-
-  // 6 个对外计数（总数/正常/失败/流量预警/即将到期/未体检）+ 既有字段全部保留，
-  // 前端旧版本读 summary.attention 仍可用；新字段仅附加，不改旧口径。
-  const summary = {
-    total: items.length,
-    ok: 0,
-    failed: 0,
-    unknown: 0,
-    local: 0,
-    attention: 0,
-    flowWarn: 0,
-    expireWarn: 0,
-    never: 0,
-    configChanged: 0,
-    running: 0,
-  };
-  for (const item of items) {
-    if (item.status === 'local') summary.local += 1;
-    else if (item.status === 'ok') summary.ok += 1;
-    else if (item.status === 'failed') summary.failed += 1;
-    else summary.unknown += 1;
-    if (item.attention.any) summary.attention += 1;
-    if (item.attention.flowHit) summary.flowWarn += 1;
-    if (item.attention.expireHit) summary.expireWarn += 1;
-    if (item.checkState === 'never') summary.never += 1;
-    if (item.checkState === 'config_changed') summary.configChanged += 1;
-    if (item.running) summary.running += 1;
-  }
-
-  return {
-    engineReady,
-    items,
-    summary,
-    lastCheckedAt: latestAnyCheckAt(),
-    settings: {
-      autoEnabled: settings.autoEnabled,
-      intervalHours: settings.intervalHours,
-      flowThreshold: settings.flowThreshold,
-      expireDays: settings.expireDays,
-    },
-    auto: autoState(settings, now),
-    runAllLimit: runAllLimitState(now),
-    activeRun: publicRunState(latestActiveRun()),
-    generatedAt: new Date(now).toISOString(),
-  };
-}
-
-/** 最近 10 条历史与当前订阅配置，供详情抽屉使用。 */
-export async function getSubscriptionCheckDetail(name, { now = Date.now() } = {}) {
-  const key = String(name || '').trim();
-  if (!key) throw new HttpError(400, '订阅名称不能为空');
-  const settings = readCheckSettings();
-  let subscription = null;
-  let engineReady = true;
-  try {
-    const list = await listSubscriptionDetails();
-    subscription = list.find((item) => item.name === key) || null;
-    if (!subscription) throw new HttpError(404, `订阅「${key}」不存在`);
-  } catch (err) {
-    if (err instanceof HttpError && err.status === 404) throw err;
-    engineReady = false;
-  }
-
-  const latest = latestRow(key);
-  if (!subscription && !latest) {
-    throw new HttpError(404, `订阅「${key}」不存在`);
-  }
-  const lastOk = latestOkRow(key);
-  const item = buildItem({
-    subscription: subscription || {
-      name: key,
-      displayName: latest?.display_name || key,
-      source: 'remote',
-      url: '',
-      ua: '',
-      noFlow: Boolean(latest?.no_flow),
-      enabled: true,
-    },
-    latest,
-    lastOk,
-    settings,
-    engineReady,
-    now,
-    running: activeNames.has(key),
-    lastSuccessAt: lastOk?.checked_at || '',
-  });
-
-  const historyRows = db
-    .prepare(
-      `SELECT * FROM subscription_checks
-        WHERE subscription_name = ?
-        ORDER BY id DESC LIMIT 10`
-    )
-    .all(key);
-  const currentSignature = subscription
-    ? signatureOf({
-        url: subscription.url,
-        ua: subscription.ua,
-        noFlow: subscription.noFlow,
-      })
-    : '';
-
-  return {
-    engineReady,
-    item: {
-      ...item,
-      multiAddress: subscription
-        ? String(subscription.url || '').split(/\r?\n/).filter((line) => line.trim()).length > 1
-        : item.multiAddress,
-      firstHost: hostOf(firstUrlLine(subscription?.url || '')),
-      htmlWarning: Boolean(
-        lastOk?.status === 'ok' &&
-          String(lastOk?.content_type || '').toLowerCase().includes('text/html')
-      ),
-    },
-    history: historyRows.map((row) => ({
-      ...rowToCheck(row),
-      configChanged: Boolean(
-        engineReady && currentSignature && row.config_signature !== currentSignature
-      ),
-    })),
-    settings: {
-      flowThreshold: settings.flowThreshold,
-      expireDays: settings.expireDays,
-      autoEnabled: settings.autoEnabled,
-      intervalHours: settings.intervalHours,
-    },
-    hint: '正常只代表可拉取，不代表节点可用。',
-  };
-}
-
 // 体检/调度/派发日志只记 runId/计数/去 URL 的错误信息
 const LOG_MODULE = 'subscription-check';
 const notifyLogger = moduleLogger(LOG_MODULE);
@@ -785,6 +411,33 @@ export const {
   stopSubscriptionChecks,
   runAutoTickForTest,
 } = runDomain;
+
+const overviewDomain = createSubscriptionOverview(
+  Object.freeze({
+    getSetting,
+    readCheckSettings,
+    listSubscriptionDetails,
+    buildItem,
+    activeNames,
+    latestActiveRun,
+    publicRunState,
+    runAllLimitState,
+    HttpError,
+    signatureOf,
+    hostOf,
+    firstUrlLine,
+    AUTO_INITIAL_DELAY_MS,
+    LAST_AUTO_KEY,
+    latestRowsByName,
+    latestOkRowsByName,
+    latestAnyCheckAt,
+    latestRow,
+    latestOkRow,
+    rowToCheck,
+    recentCheckRows,
+  }),
+);
+export const { getSubscriptionCheckOverview, getSubscriptionCheckDetail } = overviewDomain;
 
 const probeDeps = Object.freeze({
   firstUrlLine,

@@ -1,0 +1,135 @@
+/**
+ * 系统设置/账号/初始化审计（S6-4 自 src/audit-detail.js 原样移出，owner=src/audit-detail.js）。
+ *
+ * 只经 createSettingsAudit(deps) 注入 buildAuditDetail/pushValue/pushUrlChange/pushSecret/
+ * secretStatus；本文件不 import 根门面，保证 core 单向依赖。
+ */
+let buildAuditDetail;
+let pushValue;
+let pushUrlChange;
+let pushSecret;
+let secretStatus;
+
+export function createSettingsAudit(deps) {
+  ({ buildAuditDetail, pushValue, pushUrlChange, pushSecret, secretStatus } = deps);
+  return { settingsUpdateAudit, credentialsUpdateAudit, setupAudit };
+}
+
+/*
+ * 订阅体检：getSettingsForClient() 为兼容 1.25.0 前端，读取端仍返回
+ * autoEnabled/intervalHours/flowThreshold/expireDays（无 check 前缀）；
+ * 审计字段矩阵使用 checkAutoEnabled 等规范键名。这里只做审计侧只读归一化，
+ * 不改变对外返回键名。规范键优先，缺失时回落到短键。
+ */
+const SETTINGS_FIELD_ALIASES = {
+  checkAutoEnabled: 'autoEnabled',
+  checkIntervalHours: 'intervalHours',
+  checkFlowThreshold: 'flowThreshold',
+  checkExpireDays: 'expireDays',
+};
+
+function settingValue(settings, field) {
+  const value = settings[field];
+  if (value !== undefined) return value;
+  const alias = SETTINGS_FIELD_ALIASES[field];
+  return alias ? settings[alias] : undefined;
+}
+
+const SETTINGS_FIELDS = [
+  ['aiBaseUrl', 'AI 接口地址', 'url'],
+  ['aiModel', 'AI 模型', 'text'],
+  ['publicBaseUrl', '公开地址', 'url'],
+  ['icpNumber', 'ICP 备案号', 'text'],
+  ['policeNumber', '公安备案号', 'text'],
+  ['aiThinkingOverride', '思考覆盖', 'enum'],
+  ['aiThinkingMode', '思考模式', 'enum'],
+  ['aiThinkingMinMaxTokens', '思考阈值', 'number'],
+  ['logRetentionDays', '访问日志保留天数', 'number'],
+  ['checkAutoEnabled', '订阅自动体检', 'bool'],
+  ['checkIntervalHours', '订阅体检间隔', 'number'],
+  ['checkFlowThreshold', '订阅流量阈值', 'number'],
+  ['checkExpireDays', '订阅到期提醒天数', 'number'],
+  ['bookSourceCheckAutoEnabled', '书源自动体检', 'bool'],
+  ['bookSourceCheckIntervalHours', '书源体检间隔', 'number'],
+  ['notificationDedupeMinutes', '通知去重分钟数', 'number'],
+  ['versionRetentionCount', '版本保留数量', 'number'],
+  ['versionRetentionDays', '版本保留天数', 'number'],
+];
+
+const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);
+
+function settingsUpdateAudit(
+  beforeSettings,
+  afterSettings,
+  { input = {}, beforeApiKey = '', afterApiKey = '' } = {},
+) {
+  const before = beforeSettings && typeof beforeSettings === 'object' ? beforeSettings : {};
+  const after = afterSettings && typeof afterSettings === 'object' ? afterSettings : {};
+  const changes = [];
+  for (const [field, label, type] of SETTINGS_FIELDS) {
+    if (type === 'url') {
+      pushUrlChange(changes, {
+        field,
+        label,
+        beforeRaw: settingValue(before, field),
+        afterRaw: settingValue(after, field),
+      });
+      continue;
+    }
+    pushValue(changes, {
+      field,
+      label,
+      type,
+      from: settingValue(before, field),
+      to: settingValue(after, field),
+    });
+  }
+
+  if (typeof input.aiApiKey === 'string') {
+    const aiKeyChange = secretStatus(beforeApiKey, afterApiKey);
+    pushSecret(changes, { field: 'aiApiKey', label: 'AI 密钥', change: aiKeyChange });
+  }
+
+  const fields = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) =>
+    SETTINGS_REQUEST_FIELDS.has(key),
+  );
+  return buildAuditDetail({
+    changes,
+    extra: {
+      fields,
+      // 旧版语义：只要请求里带了 aiApiKey 字段就为 true。
+      aiKeyChanged: typeof input.aiApiKey === 'string',
+    },
+  });
+}
+
+/* ----------------------------- 账号与初始化 ----------------------------- */
+
+function credentialsUpdateAudit({
+  oldUsername = '',
+  newUsername = '',
+  passwordChanged = false,
+} = {}) {
+  const changes = [];
+  pushValue(changes, {
+    field: 'username',
+    label: '账号',
+    from: String(oldUsername || ''),
+    to: String(newUsername || ''),
+  });
+  if (passwordChanged) {
+    pushSecret(changes, { field: 'password', label: '密码', change: 'updated' });
+  }
+  return buildAuditDetail({
+    changes,
+    extra: {
+      usernameChanged: Boolean(oldUsername && newUsername && oldUsername !== newUsername),
+      passwordChanged: Boolean(passwordChanged),
+    },
+  });
+}
+
+function setupAudit({ username = '' } = {}) {
+  const changes = [{ field: 'username', label: '账号', type: 'text', to: String(username || '') }];
+  return buildAuditDetail({ snapshot: true, changes });
+}
