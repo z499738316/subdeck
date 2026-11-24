@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.12（2026-11-24）
+
+内部质量版本：S5 测试与门禁总包（S5-1～S5-4）与设计/动效 skills 文档合班，改动全部落在测试工具链、门禁判定与文档。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
+
+- **内部：产物衔接检查 strict（S5-1）**：`scripts/check-pipeline-artifacts.mjs` 的 `--strict` 接入 dev/test 门禁，关键缺项 FAIL 阻断、WARN 不阻断（口径见 `docs/coding-standards.md` §24.2）；只影响流水线判定，不影响运行时行为。
+- **内部：e2e 按功能域重组（S5-2）**：原有 17 个 Playwright spec 按功能域归入 `e2e/` 各子目录、helper 归位 `e2e/helpers/`；重组前后按用例全名 sha256 对照零丢失（用例总数以测试报告实测为准），断言与用法不变。
+- **内部：前端 a11y 机器化（S5-3）**：新增 devDependencies `eslint-plugin-jsx-a11y@6.10.2`、`@axe-core/playwright@4.14.0`（精确版本、dev-only）；`web/src/**/*.tsx` 按推荐集 34 条规则逐条 `warn`——不 `off`、不取子集、不按文件豁免、不加 `eslint-disable`，存量违规只登记在 `docs/tech-debt.md` §8；新增 `e2e/a11y/axe-smoke.spec.ts` 六页冒烟，critical/serious 走入库精确基线（7 条，只减不增），moderate/minor 只出清单。运行镜像不含前端依赖，后端运行时依赖仍为 0；jsx-a11y 与 ESLint 10 的 peer 兼容属有条件接受（靠既有 `.npmrc` 的 `legacy-peer-deps`，不升级 ESLint、不改 `.npmrc`）。
+- **内部：像素锚点基线（S5-4）**：登录页与设置页 × 1280×800 / 390×844 × 浅/深色共 8 张入库基线（`e2e/visual/snapshots/`），一测一张、`maxDiffPixelRatio 0.01` 为唯一阈值且不可放宽。本次版本号文本变化使设置页 4 张基线按 §24.3 更新流程重生成：前后图人工审查差异仅落在页脚/顶栏/侧栏的 `v2.5.11 → v2.5.12` 文本区域（1280 三处、390 一处），阈值、mask、断言与登录页 4 张基线均未改动。
+- **内部：设计/动效 skills 合班（S7）**：引入 apple-design、improve-animations、review-animations、find-animation-opportunities、animation-vocabulary、learn-taste 六个 skill（仅 `.claude/skills/**` 文档）；apple-design 拆分满足 200 行上限并修复 `docs:check` D008。
+- **内部：合并回归**：合并 HEAD 以 `GATE_BASE_REF=v2.5.11` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.12；`/health` 返回 `{"status":"ok","version":"2.5.12"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.11（2026-11-23）
 
 内部重构版本：S4 整改总包收官（S4-14～S4-26 十三批纯结构搬移与门禁修正合班），legacy 根模块实现按域归位 `src/modules/`、`src/infra/`、`src/shared/` 与 `src/http/`，纯搬移、零行为变更。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
