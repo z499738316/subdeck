@@ -59,12 +59,19 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查（owner=src/mcp-upstream.js）
   mcp/gateway/           MCP 路由/鉴权/限流/审计/SSE（owner=src/mcp-gateway.js）
   mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
-  mcp/core/              配置解析/行查询/序列化/工具缓存/资源与聚合 CRUD/工具开关 8 文件私有域（owner=src/mcp.js）
-  audit-detail/core/     审计白名单常量/清洗与掩码/结构构建/设置与账号审计 3 文件私有域（owner=src/audit-detail.js）
-  subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=src/subscription-checks.js）
-  subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=src/subscription-checks.js）
-  subscription-checks/core/  体检 DB 行读写与查询/看板概览与详情 2 文件私有域（owner=src/subscription-checks.js）
-  book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（看板、CSV 导出、详情/历史/聚合预览、保留策略、自动体检）（owner=src/book-source-checks.js）
+  tvbox/core/            TVBox 解析/校验/远程拉取/构建编排（S6-6b-2；owner=src/tvbox.js；shared-deps.js 承接 config/normalize/merge owner）
+  book-source-checks/core/  书源体检常量/分析/全集/健康查询/域接线（S6-6b-2；owner=src/book-source-checks.js；shared-deps.js 承接 7 个既有目录 owner）
+  versions/core/         版本列表/diff/恢复装配（S6-6b-2；父条目 src/modules/versions/ 覆盖，owner=src/versions.js）
+  mcp/core/              MCP 配置解析/行查询/序列化/工具缓存/资源与聚合 CRUD/工具开关（S6-3 8 文件；S6-6b-2 增补 wiring/shared-deps/index；owner=src/mcp.js）
+  mcp-server/service.js  MCP 归一化/导出域纯转发桥（S6-6b-2；p5 跨模块唯一入口；owner 指向 normalize/export 两私有目录）
+  audit-detail/core/     审计白名单常量/清洗与掩码/结构构建/预算压缩/字段推送/工厂装配（S6-4 3 文件 + S6-6b-2 detail-builder/push/audits；owner=src/audit-detail.js）
+  subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=subscription-checks/core/shared-deps.js，S6-6b-2 起）
+  subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=subscription-checks/core/shared-deps.js，S6-6b-2 起）
+  subscription-checks/core/  体检 DB 行读写/看板概览与详情 + 常量/标签/阈值/条目组装/域接线（S6-4 + S6-6b-2；owner=src/subscription-checks.js）
+  book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（owner=book-source-checks/core/shared-deps.js，S6-6b-2 起）
+  tvbox-checks/core/     TVBox 体检常量/标签/timing 单例/行映射/频道查询/看板/详情/域接线（S6-6b-2；owner=src/tvbox-checks.js；fetch/run owner 归 core/shared-deps.js）
+  tvbox-aggregates/core/ TVBox 聚合规格解析/缓存/多仓与单仓构建/预览（S6-6b-2；owner=src/tvbox-aggregates.js）
+  tvbox-aggregates/index/ 多仓索引构建 3 文件（S4-7 原 modules/tvbox/index/，S6-6b-2 整目录迁入；owner=tvbox-aggregates/core/shared-deps.js）
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
   {mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/  根门面化实现域（S6-6b-1；owner=对应根门面；core/shared-deps.js 承接同域既有私有目录的 owner 与桥接，只做 import/re-export）
 src/shared/               跨模块共享的纯函数/类型

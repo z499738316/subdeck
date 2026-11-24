@@ -5,7 +5,7 @@
  * - 导出名称/typeof/arity 与 base 冻结表一致；src/db.js 仅新增 7 个聚合行级 re-export；
  * - src/db/aggregates.js 恰 7 处 SQL，归一化文本与 base 逐字一致；
  * - resources/aggregates 域 0 SQL / 0 fetch / 0 console / 0 跨域 / 0 反向 server.js；
- * - PRIVATE_DIRS 60 条（7 个 core 目录 owner 根门面、11 个既有目录 owner 移交桥接）；
+ * - PRIVATE_DIRS 64 条（S6-6b-2 后；本批 7 个 core 目录 owner 根门面、11 个既有目录 owner 移交桥接不变）；
  * - 新 core 目录只被 owner 与目录内部引用；桥接文件只有 import/re-export；
  * - 本批新目录函数 ≤60；启动副作用/单例/版部位点唯一。
  *
@@ -537,8 +537,8 @@ test('AC-06：resources/aggregates 域 0 SQL/0 fetch/0 console/0 跨域/0 反向
   }
 });
 
-test('AC-07/H-4：PRIVATE_DIRS 60 条，7 个 core 目录与 11 个移交 owner 正确', () => {
-  assert.equal(PRIVATE_DIRS.length, 60);
+test('AC-07/H-4：PRIVATE_DIRS 64 条，7 个 core 目录与 11 个移交 owner 正确', () => {
+  assert.equal(PRIVATE_DIRS.length, 64);
   const byDir = new Map(PRIVATE_DIRS.map((item) => [item.dir, item.owner]));
   for (const [dir, owner] of NEW_CORE_DIRS) {
     assert.equal(byDir.get(dir), owner, `${dir} owner`);

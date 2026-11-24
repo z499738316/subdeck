@@ -232,17 +232,30 @@ test('P5 结构：全仓 import 图无新增环（仅允许基线既有 tvbox �
 // S6-6b-1（06-decision-02 D2-1）域内入口/依赖桥：按设计只做 re-export，目标是同域既有
 // 私有目录（PRIVATE_DIRS owner 模型）或共享底层，不是为已删除实现保留的兼容转发层。
 // 只放行下列精确文件，其余纯转发文件仍全量拦截。
+// S6-6b-2 追加：8 个根门面化的域入口/依赖桥（core/index.js 与 core/shared-deps.js）
+// 及 versions 域入口，按设计只做 re-export，目标为同域既有私有目录、父目录私有域
+// 或共享底层（tvbox core/index.js 的 net-guard），不是兼容转发层；逐条精确放行。
 const MODULE_ENTRY_FORWARDERS = new Set([
   'src/modules/aggregates/core/shared-deps.js',
+  'src/modules/audit-detail/core/shared-deps.js',
+  'src/modules/book-source-checks/core/shared-deps.js',
   'src/modules/logs/core/index.js',
   'src/modules/logs/core/shared-deps.js',
   'src/modules/mcp-server/core/shared-deps.js',
+  'src/modules/mcp/core/index.js',
+  'src/modules/mcp/core/shared-deps.js',
   'src/modules/notifications/core/index.js',
   'src/modules/notifications/core/shared-deps.js',
   'src/modules/resources/core/index.js',
   'src/modules/resources/core/shared-deps.js',
   'src/modules/settings/core/shared-deps.js',
   'src/modules/substore/core/shared-deps.js',
+  'src/modules/subscription-checks/core/shared-deps.js',
+  'src/modules/tvbox-aggregates/core/shared-deps.js',
+  'src/modules/tvbox-checks/core/shared-deps.js',
+  'src/modules/tvbox/core/index.js',
+  'src/modules/tvbox/core/shared-deps.js',
+  'src/modules/versions/core/index.js',
 ]);
 
 test('P5 结构：不存在兼容转发层（纯 re-export 指向自身目录之外）', () => {
