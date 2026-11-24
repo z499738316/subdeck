@@ -1,17 +1,15 @@
-import { createHash } from 'node:crypto';
-import { db, findResourceById, listResourcesByKind } from './db.js';
-import { HttpError } from './errors.js';
+import { db, listResourcesByKind } from './db.js';
 import { sha1 } from './infra/crypto.js';
-import {
-  LEGADO_BOOK_SOURCE_KIND,
-  mergeBookSources,
-  parseBookSourceDocument,
-} from './legado.js';
-import { readBookSourceCheckSettings } from './settings.js';
-import { errText, moduleLogger } from './infra/logger.js';
+import { LEGADO_BOOK_SOURCE_KIND, parseBookSourceDocument } from './legado.js';
+import { moduleLogger } from './infra/logger.js';
 import { sleep } from './modules/book-source-checks/fetch/outcome.js';
 import { createBookSourceFetch } from './modules/book-source-checks/fetch/redirects.js';
+import { createBookSourceMaintenanceDomain } from './modules/book-source-checks/maintenance/index.js';
 import { createBookSourceRunDomain } from './modules/book-source-checks/run/start.js';
+import { createBookSourceOverviewDomain } from './modules/book-source-checks/overview/index.js';
+import { createBookSourceDetailDomain } from './modules/book-source-checks/detail/index.js';
+import { createBookSourceExportDomain } from './modules/book-source-checks/export/index.js';
+import { createBookSourceAutoDomain } from './modules/book-source-checks/auto/index.js';
 
 /*
  * D3 书源可达性体检（1.24.0）
@@ -30,6 +28,10 @@ import { createBookSourceRunDomain } from './modules/book-source-checks/run/star
  * （executeRun/startBookSourceCheckRun/probe 组合）移至 run/；两个私有目录只被
  * 本门面引用。本文件保留常量、timing 单例（set/reset ForTest）、L1/L2 构造、
  * 全集与 DB、看板/详情/导出、自动体检及 __test 门面；公共导出名/typeof/arity 不变。
+ *
+ * S6-1：看板概览、CSV 导出、详情/历史/聚合预览、保留策略、自动体检五域移至
+ * src/modules/book-source-checks/{overview,export,detail,maintenance,auto}/；本文件
+ * 保留常量、timing 单例、L1/L2 构造、全集与 DB、fetch/run 接线与公共门面。
  */
 
 export const BOOK_SOURCE_CHECK_STATUSES = ['pass', 'suspect', 'unknown'];
@@ -548,134 +550,27 @@ export function summarizeBookSourceHealthForUrls(entries, now = Date.now()) {
   return { merged: seen.size, excluded, retained: seen.size - excluded, unknown, unchecked, expired };
 }
 
-/**
- * 按聚合配置还原公开链接使用的合并后书源条目（与 buildBookSourceAggregateContent 同序同去重）。
- * 只用于预览统计；解析失败时返回空数组。
- */
-function mergedBookSourceItems(mode, resourceIds) {
-  let resources;
-  if (mode === 'selected') {
-    resources = [];
-    const seen = new Set();
-    for (const raw of Array.isArray(resourceIds) ? resourceIds : []) {
-      const id = Number(raw);
-      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
-      seen.add(id);
-      const resource = findResourceById(id);
-      if (resource && resource.kind === LEGADO_BOOK_SOURCE_KIND) resources.push(resource);
-    }
-  } else {
-    resources = listResourcesByKind(LEGADO_BOOK_SOURCE_KIND);
-  }
-  try {
-    return JSON.parse(mergeBookSources(resources, { label: '书源订阅' }).content);
-  } catch {
-    return [];
-  }
-}
-
 /* ------------------------------------------------------------------ */
-/* 保留策略                                                            */
-/* ------------------------------------------------------------------ */
-
-export function purgeBookSourceCheckData(now = Date.now()) {
-  const cutoff90 = isoFrom(now - 90 * 24 * 3600 * 1000);
-  const cutoff180 = isoFrom(now - 180 * 24 * 3600 * 1000);
-  let deleted = 0;
-
-  const oldRows = db
-    .prepare('SELECT id FROM book_source_checks WHERE checked_at < ? LIMIT 500')
-    .all(cutoff180);
-  if (oldRows.length) {
-    deleteIds('book_source_checks', oldRows.map((row) => row.id));
-    deleted += oldRows.length;
-  }
-
-  if (deleted < 500) {
-    const extra = db
-      .prepare(
-        `SELECT id FROM (
-           SELECT id, checked_at,
-             ROW_NUMBER() OVER (PARTITION BY source_hash ORDER BY id DESC) AS rn
-           FROM book_source_checks
-         )
-         WHERE rn > 10 OR (rn > 1 AND checked_at < ?)
-         LIMIT ?`
-      )
-      .all(cutoff90, 500 - deleted);
-    if (extra.length) {
-      deleteIds('book_source_checks', extra.map((row) => row.id));
-      deleted += extra.length;
-    }
-  }
-
-  let deletedRuns = 0;
-  const oldRuns = db
-    .prepare('SELECT run_id FROM book_source_check_runs WHERE started_at < ? LIMIT 500')
-    .all(cutoff180);
-  if (oldRuns.length) {
-    const stmt = db.prepare('DELETE FROM book_source_check_runs WHERE run_id = ?');
-    for (const row of oldRuns) stmt.run(row.run_id);
-    deletedRuns += oldRuns.length;
-  }
-  if (deletedRuns < 500) {
-    const extraRuns = db
-      .prepare(
-        `SELECT run_id FROM (
-           SELECT run_id, ROW_NUMBER() OVER (ORDER BY started_at DESC, run_id DESC) AS rn
-           FROM book_source_check_runs
-         )
-         WHERE rn > 50
-         LIMIT ?`
-      )
-      .all(500 - deletedRuns);
-    if (extraRuns.length) {
-      const stmt = db.prepare('DELETE FROM book_source_check_runs WHERE run_id = ?');
-      for (const row of extraRuns) stmt.run(row.run_id);
-      deletedRuns += extraRuns.length;
-    }
-  }
-  return { checks: deleted, runs: deletedRuns };
-}
-
-function deleteIds(table, ids) {
-  if (!ids.length) return;
-  const stmt = db.prepare(`DELETE FROM ${table} WHERE id = ?`);
-  for (const id of ids) stmt.run(id);
-}
-
-/** 进程重启：把未完成批次标记为中断，不自动续跑。 */
-export function markInterruptedBookSourceRuns(now = Date.now()) {
-  const info = db
-    .prepare(
-      `UPDATE book_source_check_runs
-       SET interrupted = 1,
-           finished_at = ?,
-           not_started = MAX(0, total - checked),
-           duration_ms = CASE
-             WHEN started_at IS NULL THEN 0
-             ELSE ? - CAST(strftime('%s', started_at) AS INTEGER) * 1000
-           END
-       WHERE finished_at IS NULL`
-    )
-    .run(isoFrom(now), now);
-  return Number(info.changes) || 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* fetch/run 域接线（S4-17）                                           */
+/* 域接线（S4-17 fetch/run；S6-1 五外围域）                            */
 /* ------------------------------------------------------------------ */
 
 // 批次/派发日志只记 runId/计数/去 URL 的错误信息，防路径 token 入日志；错误摘要额外把控制字符换空格
 const LOG_MODULE = 'book-source-check';
 const checkLogger = moduleLogger(LOG_MODULE);
 
-// timing 是根门面唯一单主状态；fetch/run 域经 getTiming 活引用读取，
+// timing 是根门面唯一单主状态；各域经 getTiming 活引用读取，
 // set/resetBookSourceCheckTimingForTest 替换对象后域内立即生效（禁止 import 期快照）。
+const getTiming = () => timing;
+
+// 初始化顺序冻结（S6-1）：maintenance → fetch → run → overview → detail → export → auto。
+// 跨域能力只经本门面最小集合注入；五个私有目录不 import 根/兄弟目录/fetch/run。
+const { purgeBookSourceCheckData, markInterruptedBookSourceRuns } =
+  createBookSourceMaintenanceDomain({ isoFrom });
+
 const FETCH_DEPS = Object.freeze({
   safeHost,
   detectBookSourceChallenge,
-  getTiming: () => timing,
+  getTiming,
 });
 const { fetchWithRedirects } = createBookSourceFetch(FETCH_DEPS);
 
@@ -698,7 +593,7 @@ const RUN_DEPS = Object.freeze({
   latestRows,
   purgeBookSourceCheckData,
   rowToCheck,
-  getTiming: () => timing,
+  getTiming,
   LOG_MODULE,
   checkLogger,
   fetchWithRedirects,
@@ -738,626 +633,73 @@ export {
   runSingleBookSourceCheck,
 };
 
+const { getBookSourceCheckOverview, itemFromEntry } = createBookSourceOverviewDomain({
+  buildBookSourceUniverse,
+  latestSingleRows,
+  rowIsExpired,
+  rowToCheck,
+  statusLabel,
+  reasonLabel,
+  safeHost,
+  analyzeBookSourceTarget,
+  latestMap,
+  singleLimitState,
+  runLimitState,
+  getActiveRunState,
+  publicRun,
+  BOOK_SOURCE_CHECK_MAX_SOURCES,
+  BOOK_SOURCE_CHECK_MAX_REQUESTS,
+  getTiming,
+});
 
-/* ------------------------------------------------------------------ */
-/* 看板、详情、历史                                                    */
-/* ------------------------------------------------------------------ */
+const {
+  getBookSourceCheckDetail,
+  listBookSourceCheckRuns,
+  previewBookSourceHealthAggregate,
+  collectBookSourceUrls,
+} = createBookSourceDetailDomain({
+  buildBookSourceUniverse,
+  rowToCheck,
+  rowIsExpired,
+  statusLabel,
+  singleLimitState,
+  publicRun,
+  parseJsonArray,
+  summarizeBookSourceHealthForUrls,
+  itemFromEntry,
+});
 
-function itemFromEntry(entry, health, singleLimit) {
-  if (entry.disabled) {
-    return {
-      hash: entry.hash,
-      name: entry.name,
-      group: entry.group,
-      host: safeHost(entry.url),
-      collections: entry.collections,
-      disabled: true,
-      status: 'disabled',
-      statusLabel: '不参与',
-      reasonCode: '',
-      reasonLabel: '',
-      stage: '',
-      probeLevel: 'site',
-      httpStatusL1: 0,
-      httpStatusL2: 0,
-      attemptsL1: 0,
-      attemptsL2: 0,
-      redirects: 0,
-      elapsedMs: 0,
-      bodyBytes: 0,
-      truncated: false,
-      checkedAt: '',
-      trigger: '',
-      expired: false,
-      probeable: false,
-      singleLimited: false,
-      singleCheckNextAllowedAt: '',
-    };
-  }
-  const target = analyzeBookSourceTarget(entry.item);
-  if (!health) {
-    return {
-      hash: entry.hash,
-      name: entry.name,
-      group: entry.group,
-      host: safeHost(entry.url),
-      collections: entry.collections,
-      disabled: false,
-      status: 'unchecked',
-      statusLabel: '未体检',
-      reasonCode: '',
-      reasonLabel: '',
-      stage: '',
-      probeLevel: target.probeLevel,
-      httpStatusL1: 0,
-      httpStatusL2: 0,
-      attemptsL1: 0,
-      attemptsL2: 0,
-      redirects: 0,
-      elapsedMs: 0,
-      bodyBytes: 0,
-      truncated: false,
-      checkedAt: '',
-      trigger: '',
-      expired: false,
-      probeable: target.probeable,
-      singleLimited: singleLimit.limited,
-      singleCheckNextAllowedAt: singleLimit.limited ? singleLimit.nextAllowedAt : '',
-    };
-  }
-  const check = rowToCheck(health.row);
-  return {
-    ...check,
-    hash: entry.hash,
-    name: entry.name,
-    group: entry.group,
-    host: health.row.host || safeHost(entry.url),
-    collections: entry.collections,
-    disabled: false,
-    statusLabel: statusLabel(check.status),
-    reasonLabel: reasonLabel(check.reasonCode),
-    expired: health.expired,
-    probeable: target.probeable,
-    singleLimited: singleLimit.limited,
-    singleCheckNextAllowedAt: singleLimit.limited ? singleLimit.nextAllowedAt : '',
-  };
-}
+const { exportBookSourceCheckCsv, exportHost } = createBookSourceExportDomain({
+  getBookSourceCheckOverview,
+  statusLabel,
+  BOOK_SOURCE_CHECK_MAX_SOURCES,
+});
 
-function buildScopeView({ collectionId = 0, now = Date.now() } = {}) {
-  const resources = listResourcesByKind(LEGADO_BOOK_SOURCE_KIND);
-  const allCollections = [];
-  for (const resource of resources) {
-    allCollections.push({
-      id: resource.id,
-      name: resource.name,
-      enabled: Boolean(resource.enabled),
-    });
-  }
-  const selectedIds = collectionId ? [Number(collectionId)] : [];
-  const universe = buildBookSourceUniverse({
-    resourceIds: selectedIds.length ? selectedIds : null,
-    includeDisabledResources: selectedIds.length > 0,
+const { runBookSourceAutoTickForTest, startBookSourceChecks, stopBookSourceChecks } =
+  createBookSourceAutoDomain({
+    getActiveRunState,
+    startBookSourceCheckRun,
+    purgeBookSourceCheckData,
+    markInterruptedBookSourceRuns,
+    activeRuns,
+    LOG_MODULE,
+    checkLogger,
+    getTiming,
   });
-  const latest = latestMap();
-  const singles = new Map();
-  for (const row of latestSingleRows()) singles.set(row.source_hash, rowIsExpired(row) ? null : row);
-  const items = universe.sources.map((entry) => {
-    const row = latest.get(entry.hash);
-    const health = row ? { row, expired: rowIsExpired(row, now) } : null;
-    const single = singles.get(entry.hash);
-    const singleLimit = single ? singleLimitState(entry.hash, now) : { limited: false, nextAllowedAt: '' };
-    return itemFromEntry(entry, health, singleLimit);
-  });
-  return { universe, items, allCollections };
-}
 
-function computeSummary(items, universe) {
-  const activeItems = items.filter((item) => !item.disabled);
-  const counts = { pass: 0, suspect: 0, unknown: 0, unchecked: 0 };
-  let expired = 0;
-  let lastCheckedAt = '';
-  for (const item of activeItems) {
-    if (item.status === 'unchecked') counts.unchecked += 1;
-    else counts[item.status] = (counts[item.status] || 0) + 1;
-    if (item.checkedAt) {
-      if (!lastCheckedAt || Date.parse(item.checkedAt) > Date.parse(lastCheckedAt)) {
-        lastCheckedAt = item.checkedAt;
-      }
-    }
-    if (item.expired) expired += 1;
-  }
-  const collections = universe.collections;
-  return {
-    collections: collections.length,
-    enabledCollections: collections.filter((collection) => collection.enabled).length,
-    sourceTotal: activeItems.length,
-    probeableTotal: activeItems.filter((item) => item.probeable).length,
-    disabledSources: items.length - activeItems.length,
-    passed: counts.pass,
-    suspect: counts.suspect,
-    unknown: counts.unknown,
-    unchecked: counts.unchecked,
-    expired,
-    lastCheckedAt,
-    parseErrorCount: universe.parseErrorCount,
-    parseErrors: collections
-      .filter((collection) => collection.parseError)
-      .map((collection) => ({ id: collection.id, name: collection.name, reason: 'resource_parse_error' })),
-  };
-}
-
-function filterItems(items, { status = 'all', q = '' } = {}) {
-  const keyword = String(q || '').trim().toLowerCase();
-  const wanted = ['pass', 'suspect', 'unknown', 'unchecked'].includes(status) ? status : 'all';
-  return items.filter((item) => {
-    if (item.disabled) {
-      if (wanted !== 'all') return false;
-    } else if (wanted !== 'all' && item.status !== wanted) {
-      return false;
-    }
-    if (keyword) {
-      const haystack = [item.name, item.host, ...(item.collections || []).map((collection) => collection.name)]
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(keyword)) return false;
-    }
-    return true;
-  });
-}
-
-function sortItems(items) {
-  return [...items].sort((a, b) => {
-    const aAt = Date.parse(a.checkedAt || '') || 0;
-    const bAt = Date.parse(b.checkedAt || '') || 0;
-    if (aAt !== bAt) return aAt - bAt;
-    return String(a.name).localeCompare(String(b.name), 'zh-Hans-CN');
-  });
-}
-
-export function getBookSourceCheckOverview({
-  status = 'all',
-  collectionId = 0,
-  q = '',
-  page = 1,
-  pageSize = 50,
-  now = Date.now(),
-} = {}) {
-  const view = buildScopeView({ collectionId, now });
-  const summary = computeSummary(view.items, view.universe);
-  const filtered = sortItems(filterItems(view.items, { status, q }));
-  const size = Math.min(50, Math.max(1, Number(pageSize) || 50));
-  const pageCount = Math.max(1, Math.ceil(filtered.length / size));
-  const current = Math.min(pageCount, Math.max(1, Number(page) || 1));
-  const start = (current - 1) * size;
-  const settings = readBookSourceCheckSettings();
-  const active = getActiveRunState();
-  const lastRun = db
-    .prepare('SELECT * FROM book_source_check_runs ORDER BY started_at DESC LIMIT 1')
-    .get();
-  const lastFinishedRun = db
-    .prepare(
-      'SELECT * FROM book_source_check_runs WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1'
-    )
-    .get();
-  return {
-    summary: {
-      ...summary,
-      scope: { mode: collectionId ? 'collection' : 'all', collectionId: Number(collectionId) || 0 },
-      autoEnabled: settings.bookSourceCheckAutoEnabled,
-      autoIntervalHours: settings.bookSourceCheckIntervalHours,
-      lastRun: lastRun ? publicRun(lastRun) : null,
-      lastFinishedRun: lastFinishedRun ? publicRun(lastFinishedRun) : null,
-    },
-    items: filtered.slice(start, start + size),
-    page: current,
-    pageSize: size,
-    total: filtered.length,
-    pageCount,
-    collections: view.allCollections,
-    activeRun: active && !active.finished ? publicRun(null, active) : null,
-    rateLimit: runLimitState(now),
-    limits: {
-      maxSources: BOOK_SOURCE_CHECK_MAX_SOURCES,
-      maxRequests: BOOK_SOURCE_CHECK_MAX_REQUESTS,
-      concurrency: 4,
-      hostIntervalMs: timing.hostIntervalMs,
-      requestTimeoutMs: timing.requestTimeoutMs,
-      sourceBudgetMs: timing.sourceBudgetMs,
-      runBudgetMs: timing.runBudgetMs,
-    },
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* 清单导出（D3 CSV）                                                  */
-/* ------------------------------------------------------------------ */
-
-/*
- * 导出与弹窗列表同源：行数据是“每书源最新结果”，不是某个 run 的历史快照，
- * 因此不按 run_id 过滤；runId 只用于校验批次存在、文件名与审计。
- * 导出只读数据库，不写结果、不写日志正文，最多 200 行。
- */
-const EXPORT_COLUMNS = [
-  '合集',
-  '书源名称',
-  'host',
-  '状态',
-  '原因码',
-  '原因说明',
-  '探测级别',
-  'L1 HTTP',
-  'L2 HTTP',
-  '耗时(ms)',
-  '最近检查时间',
-];
-const EXPORT_STATUS_VALUES = new Set(['all', 'pass', 'suspect', 'unknown', 'unchecked']);
-const EXPORT_FORMULA_TRIGGERS = new Set(['=', '+', '-', '@', '\t', '\r']);
-
-function normalizeExportStatus(value) {
-  const text = String(value ?? '');
-  return EXPORT_STATUS_VALUES.has(text) ? text : 'all';
-}
-
-function normalizeExportCollectionId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : 0;
-}
-
-/** CSV 单元格：整格双引号、内部引号翻倍、公式注入前置单引号。 */
-function csvCell(value) {
-  let text = String(value ?? '');
-  if (text && EXPORT_FORMULA_TRIGGERS.has(text.charAt(0))) text = `'${text}`;
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-/** host 列只输出小写 hostname：防御性去掉协议、userinfo、端口、路径与 query。 */
-function exportHost(value) {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '';
-  let hostname;
-  try {
-    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
-    hostname = new URL(candidate).hostname;
-  } catch {
-    hostname = raw
-      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-      .replace(/^[^/@]*@/, '')
-      .split(/[/?#]/)[0]
-      .replace(/:\d+$/, '')
-      .replace(/^\[|\]$/g, '');
-  }
-  return String(hostname || '')
-    .toLowerCase()
-    .replace(/[\s\u0000-\u001f\u007f]/g, ''); // eslint-disable-line no-control-regex -- 有意匹配 C0 控制字符与 DEL（及空白）
-}
-
-/** 文件名时间戳固定按 Asia/Shanghai（UTC+8）生成。 */
-function exportShanghaiStamp(now) {
-  const ms = Number(now);
-  const date = new Date(Number.isFinite(ms) ? ms : Date.now());
-  const shifted = new Date(date.getTime() + 8 * 3600 * 1000);
-  const pad = (value) => String(value).padStart(2, '0');
-  return (
-    `${shifted.getUTCFullYear()}${pad(shifted.getUTCMonth() + 1)}${pad(shifted.getUTCDate())}` +
-    `-${pad(shifted.getUTCHours())}${pad(shifted.getUTCMinutes())}`
-  );
-}
-
-function safeRunIdForFile(runId) {
-  return String(runId ?? '').replace(/[^A-Za-z0-9._-]/g, '') || 'run';
-}
-
-function exportFilterHash(filter) {
-  return createHash('sha256').update(JSON.stringify(filter)).digest('hex').slice(0, 16);
-}
-
-function exportRowCells(item) {
-  const collectionNames = (item.collections || [])
-    .map((collection) => collection.name)
-    .filter(Boolean);
-  return [
-    collectionNames.length ? collectionNames.join('、') : item.group || '',
-    item.name || '',
-    exportHost(item.host),
-    item.disabled ? '已停用' : item.statusLabel || statusLabel(item.status),
-    item.reasonCode || '',
-    item.reasonLabel || '',
-    item.probeLevel === 'site_search' ? '站点+搜索' : '仅站点',
-    // HTTP 0 表示没拿到状态码，输出空串避免与真实状态混淆。
-    Number(item.httpStatusL1) ? String(Number(item.httpStatusL1)) : '',
-    Number(item.httpStatusL2) ? String(Number(item.httpStatusL2)) : '',
-    String(Number(item.elapsedMs) || 0),
-    item.checkedAt || '',
-  ];
-}
-
-/**
- * 复用 overview 的筛选/排序结果。overview 的 pageSize 上限是 50（列表分页契约），
- * 因此这里按页收集到 200 行上限，保证导出行与列表筛选一致且不丢行。
- */
-function collectExportItems({ status, collectionId, q, now }) {
-  const first = getBookSourceCheckOverview({
-    status,
-    collectionId,
-    q,
-    page: 1,
-    pageSize: BOOK_SOURCE_CHECK_MAX_SOURCES,
-    now,
-  });
-  const total = Number(first.total) || 0;
-  if (total <= 0) return [];
-  const limit = Math.min(total, BOOK_SOURCE_CHECK_MAX_SOURCES);
-  const items = [];
-  const seen = new Set();
-  const append = (list) => {
-    for (const item of list || []) {
-      if (items.length >= limit) return;
-      const key = item.hash || `${item.name}|${item.host}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(item);
-    }
-  };
-  append(first.items);
-  let page = Number(first.page) || 1;
-  const pageCount = Math.max(1, Number(first.pageCount) || 1);
-  while (items.length < limit && page < pageCount) {
-    page += 1;
-    const next = getBookSourceCheckOverview({
-      status,
-      collectionId,
-      q,
-      page,
-      pageSize: BOOK_SOURCE_CHECK_MAX_SOURCES,
-      now,
-    });
-    if (!next.items?.length) break;
-    append(next.items);
-  }
-  return items;
-}
-
-/**
- * D3 导出当前筛选结果为 CSV。
- * 失败：批次不存在 404 run_not_found；无行 409 export_empty。
- */
-export function exportBookSourceCheckCsv({
-  runId,
-  status = 'all',
-  collectionId = 0,
-  q = '',
-  now = Date.now(),
-} = {}) {
-  const id = String(runId ?? '').trim();
-  if (!id) throw new HttpError(404, '体检批次不存在', { code: 'run_not_found' });
-  const run = db.prepare('SELECT run_id FROM book_source_check_runs WHERE run_id = ?').get(id);
-  if (!run) throw new HttpError(404, '体检批次不存在', { code: 'run_not_found' });
-
-  const normalizedStatus = normalizeExportStatus(status);
-  const normalizedCollectionId = normalizeExportCollectionId(collectionId);
-  const keyword = String(q ?? '');
-  const items = collectExportItems({
-    status: normalizedStatus,
-    collectionId: normalizedCollectionId,
-    q: keyword,
-    now,
-  });
-  if (!items.length) {
-    throw new HttpError(409, '当前筛选没有可导出的结果', { code: 'export_empty' });
-  }
-
-  const lines = [EXPORT_COLUMNS.map(csvCell).join(',')];
-  for (const item of items) lines.push(exportRowCells(item).map(csvCell).join(','));
-  const stamp = exportShanghaiStamp(now);
-  return {
-    runId: id,
-    rowCount: items.length,
-    filename: `book-source-checks-${safeRunIdForFile(id)}-${stamp}.csv`,
-    csv: `\uFEFF${lines.join('\r\n')}\r\n`,
-    filterHash: exportFilterHash({
-      status: normalizedStatus,
-      collectionId: normalizedCollectionId,
-      q: keyword,
-    }),
-  };
-}
-
-export function getBookSourceCheckDetail(hash, { now = Date.now() } = {}) {
-  const universe = buildBookSourceUniverse({ resourceIds: null, includeDisabledResources: true });
-  const entry = universe.sources.find((candidate) => candidate.hash === String(hash));
-  if (!entry) throw new HttpError(404, '书源不存在或已从合集移除');
-  const rows = db
-    .prepare('SELECT * FROM book_source_checks WHERE source_hash = ? ORDER BY id DESC LIMIT 10')
-    .all(String(hash));
-  const latest = rows[0] || null;
-  const single = db
-    .prepare(
-      `SELECT * FROM book_source_checks WHERE source_hash = ? AND trigger = 'single'
-       ORDER BY id DESC LIMIT 1`
-    )
-    .get(String(hash));
-  const singleLimit = single
-    ? singleLimitState(entry.hash, now)
-    : { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const history = rows.map((row) => {
-    const check = rowToCheck(row);
-    return {
-      id: check.id,
-      status: check.status,
-      statusLabel: statusLabel(check.status),
-      reasonCode: check.reasonCode,
-      reasonLabel: check.reasonLabel,
-      probeLevel: check.probeLevel,
-      elapsedMs: check.elapsedMs,
-      checkedAt: check.checkedAt,
-      trigger: check.trigger,
-      httpStatusL1: check.httpStatusL1,
-      httpStatusL2: check.httpStatusL2,
-    };
-  });
-  const item = itemFromEntry(
-    entry,
-    latest ? { row: latest, expired: rowIsExpired(latest, now) } : null,
-    singleLimit
-  );
-  return {
-    ...item,
-    history,
-    singleRateLimit: singleLimit,
-  };
-}
-
-export function listBookSourceCheckRuns(limit = 10) {
-  const size = Math.min(50, Math.max(1, Number(limit) || 10));
-  return db
-    .prepare('SELECT * FROM book_source_check_runs ORDER BY started_at DESC LIMIT ?')
-    .all(size)
-    .map((row) => {
-      const run = publicRun(row);
-      return {
-        ...run,
-        scopeResourceIds: parseJsonArray(row.scope_resource_ids),
-        skippedResources: parseJsonArray(row.skipped_resources),
-        statusLabel: row.interrupted
-          ? '中断'
-          : row.timed_out
-            ? '超时'
-            : row.cancelled
-              ? '已取消'
-              : row.not_started > 0
-                ? '部分完成'
-                : '已完成',
-      };
-    });
-}
-
-/* ------------------------------------------------------------------ */
-/* 聚合健康过滤                                                        */
-/* ------------------------------------------------------------------ */
-
-/** 供聚合预览/保存警告使用；不抛错。 */
-export function previewBookSourceHealthAggregate({ mode = 'all', resourceIds = [], healthFilter = 'all' } = {}) {
-  try {
-    const normalizedFilter = healthFilter === 'reachable' ? 'reachable' : 'all';
-    if (mode === 'selected' && (!Array.isArray(resourceIds) || resourceIds.length === 0)) {
-      return {
-        healthFilter: normalizedFilter,
-        stats: { merged: 0, excluded: 0, retained: 0, unknown: 0, unchecked: 0, expired: 0, resources: 0 },
-        warnings: ['所选合集没有可体检的书源。'],
-      };
-    }
-    const universe = buildBookSourceUniverse({
-      resourceIds: mode === 'selected' ? resourceIds : null,
-      includeDisabledResources: false,
-    });
-    // 与公开正文使用同一份合并结果，保证 excluded/retained 统计一致。
-    const items = mergedBookSourceItems(mode, resourceIds);
-    const result = summarizeBookSourceHealthForUrls(items);
-    const warnings = [];
-    const checked = items.length - result.unchecked;
-    if (!checked) warnings.push('尚无体检结果，链接会包含全部书源；建议先体检。');
-    if (normalizedFilter === 'reachable' && result.retained === 0 && items.length > 0) {
-      warnings.push('过滤后 0 条；保存后公开链接返回 502（不会返回空数组）。');
-    }
-    if (universe.parseErrorCount) {
-      warnings.push(`${universe.parseErrorCount} 个合集内容无法解析，已跳过。`);
-    }
-    return {
-      healthFilter: normalizedFilter,
-      stats: { ...result, resources: universe.collections.length },
-      warnings,
-    };
-  } catch {
-    return {
-      healthFilter: healthFilter === 'reachable' ? 'reachable' : 'all',
-      stats: { merged: 0, excluded: 0, retained: 0, unknown: 0, unchecked: 0, expired: 0, resources: 0 },
-      warnings: ['无法预估聚合内容，仍可保存。'],
-    };
-  }
-}
-
-/** 从聚合配置提取当前范围内合并后的书源地址（供预览）。 */
-export function collectBookSourceUrls(mode, resourceIds) {
-  const universe = buildBookSourceUniverse({
-    resourceIds: mode === 'selected' ? resourceIds : null,
-    includeDisabledResources: false,
-  });
-  return universe.sources.filter((entry) => !entry.disabled).map((entry) => entry.url);
-}
-
-/* ------------------------------------------------------------------ */
-/* 自动体检                                                            */
-/* ------------------------------------------------------------------ */
-
-let autoTimer = null;
-let autoInitialTimer = null;
-let autoTickRunning = false;
-
-function latestAutoRun() {
-  return db
-    .prepare(
-      "SELECT * FROM book_source_check_runs WHERE trigger = 'auto' ORDER BY started_at DESC LIMIT 1"
-    )
-    .get();
-}
-
-export async function runBookSourceAutoTickForTest({ now = Date.now(), logger } = {}) {
-  return runAutoTick(now, logger);
-}
-
-async function runAutoTick(now = Date.now(), logger = checkLogger) {
-  if (autoTickRunning) return { skipped: 'busy' };
-  autoTickRunning = true;
-  try {
-    const settings = readBookSourceCheckSettings();
-    if (!settings.bookSourceCheckAutoEnabled) return { skipped: 'disabled' };
-    const active = getActiveRunState();
-    if (active && !active.finished) return { skipped: 'active' };
-    const last = latestAutoRun();
-    if (last) {
-      const started = Date.parse(last.started_at) || 0;
-      if (now - started < settings.bookSourceCheckIntervalHours * 3600 * 1000) {
-        return { skipped: 'interval' };
-      }
-    }
-    const run = await startBookSourceCheckRun({ scope: { mode: 'all' }, trigger: 'auto', now, logger });
-    return { started: true, run };
-  } catch (err) {
-    if (err instanceof HttpError && err.status === 400) return { skipped: 'empty' };
-    moduleLogger(LOG_MODULE, logger).warn('书源自动体检跳过', {
-      error: errText(err, { stripControl: true }),
-    });
-    return { skipped: 'error' };
-  } finally {
-    autoTickRunning = false;
-  }
-}
-
-export function startBookSourceChecks() {
-  markInterruptedBookSourceRuns();
-  purgeBookSourceCheckData();
-  if (autoInitialTimer || autoTimer) return;
-  autoInitialTimer = setTimeout(() => {
-    autoInitialTimer = null;
-    runAutoTick().catch(() => {});
-    autoTimer = setInterval(() => {
-      runAutoTick().catch(() => {});
-    }, timing.autoTickMs);
-    autoTimer.unref?.();
-  }, timing.autoInitialDelayMs);
-  autoInitialTimer.unref?.();
-}
-
-export function stopBookSourceChecks() {
-  if (autoInitialTimer) clearTimeout(autoInitialTimer);
-  if (autoTimer) clearInterval(autoTimer);
-  autoInitialTimer = null;
-  autoTimer = null;
-  for (const state of activeRuns.values()) {
-    state.cancelled = true;
-    state.controller.abort();
-  }
-}
+export {
+  getBookSourceCheckOverview,
+  getBookSourceCheckDetail,
+  listBookSourceCheckRuns,
+  previewBookSourceHealthAggregate,
+  collectBookSourceUrls,
+  exportBookSourceCheckCsv,
+  purgeBookSourceCheckData,
+  markInterruptedBookSourceRuns,
+  runBookSourceAutoTickForTest,
+  startBookSourceChecks,
+  stopBookSourceChecks,
+};
 
 export const __test = {
   analyzeL1,

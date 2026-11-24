@@ -60,6 +60,7 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
   subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=src/subscription-checks.js）
   subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=src/subscription-checks.js）
+  book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（看板、CSV 导出、详情/历史/聚合预览、保留策略、自动体检）（owner=src/book-source-checks.js）
 src/shared/               跨模块共享的纯函数/类型
 src/*.js                  30 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4

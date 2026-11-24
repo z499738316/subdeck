@@ -11,7 +11,7 @@ supersedes: []
 本页登记规模类技术债（大文件、长函数、legacy 根模块、导入环）、豁免/白名单与前端可访问性（a11y）存量债务，给出「什么算债」的口径、统计复现命令与拆分/清理顺序。规则本身见 `docs/coding-standards.md` 第 2、5、19、24 节；债务判定与批次目标以本页 §0 与 §9 为准。
 
 - 统计快照（S6-0 刷新）：2026-11-24；HEAD `6096953`（S6-Opt-6b）；最近发版 tag `v2.5.12` = `b28822b`（`git rev-list -n1 v2.5.12`）；`origin/main` 落后 3 个未推送提交（`fee5fd2`、`985a567`、`6096953`）；工作区 clean；`package.json.version` = 2.5.12（以文件为准）。上一快照为 2026-11-14 提交 `f6205f6`。
-- 历史变更记录（2026-11-14 快照原文，保留追溯）：以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；S4-11（2026-11-20）拆出 logs 查询过滤域与 tvbox 归一化/合并域后 `src/logs.js` 按改后 `wc -l` 更新为 365 行（移出第 3 节，第 5 节同步）、`src/tvbox.js` 更新为 503 行（移出第 2 节，第 5 节同步）；同日 P1 修正补回两文件拆分时丢失的末换行，行数口径统一为 `wc -l`；S4-12（2026-11-20）拆出 profile/偏好与风险标注域后 `src/mcp-server.js` 按改后 `wc -l` 更新为 384 行（第 5 节同步）；S4-13（2026-11-20）拆出隐藏链接/访问令牌域与 settings 更新域后 `src/substore.js` 按改后 `wc -l` 更新为 752 行（移出第 3 节，第 5 节同步）、`src/settings.js` 更新为 325 行（第 5 节同步，`updateSettings#0` 函数豁免已消化删除）；拆分顺序与优先级不变；S4-14（2026-11-21）拆出版本 diff 与恢复域后 `src/versions.js` 按改后 `wc -l` 更新为 1321 行（仍在第 2 节，按行数重排，第 5 节同步），共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计、清理/保留策略留根门面；S4-15（2026-11-21）拆出渠道归一化域与事件派发/投递域后 `src/notifications.js` 按改后 `wc -l` 更新为 695 行（移出第 2 节，第 4、5 节同步），CRUD/公开投影/审计/发送记录/测试通知留根门面，原 S3-6b2 文件级 size 豁免条目已删除；S4-16（2026-11-21）按五类审计对象拆出 `src/modules/audit-detail/{resources,aggregates,subscriptions,notifications,ai}/` 后 `src/audit-detail.js` 按改后 `wc -l` 更新为 998 行（移出第 2 节，第 5 节同步），构建内核、预算常量与共享清洗/掩码、设置/凭据/初始化留根门面；S4-17（2026-11-21）拆出单地址重定向探测内核与探测组合/批次执行/启动/取消/单条复检域后 `src/book-source-checks.js` 按改后 `wc -l` 更新为 1382 行（移出第 2 节，第 4、5 节同步），常量/timing 单例/L1-L2 构造/全集与 DB/看板/详情/导出/自动体检留根门面，SSRF/重定向/超时/取消语义零改动；S4-18（2026-11-21）拆出输入归一化域与客户端配置导出域后 `src/mcp.js` 按改后 `wc -l` 更新为 1082 行（仍在第 2 节，第 4、5 节同步），`decodeMcpConfig`/`nowIso`/`failInput`、公共常量、DB 行查询与 CRUD/序列化/缓存/工具开关留根门面，归一化/导出语义零改动；S4-19（2026-11-21）拆出 family 归一化/探测/渲染三域后 `src/family.js` 按改后 `wc -l` 更新为 676 行（移出第 3 节，第 5 节同步），全部导出常量、安全链（`METADATA_HOSTS`/`normalizedHostname`/`isMetadataHost`/`assertFamilyUrl`）、checks 编排、状态页 token 与 `familyStatusPageData`/`overallStatus` 留根门面，探测 SSRF/重定向/超时语义与渲染输出零改动；同批 commit 2 把 `src/auth.js`/`src/resource-import.js`/`src/resource-sync.js` 实现整迁 `src/modules/auth/core/` 与 `src/modules/resources/{import,sync}/`（sessions/attempts/interval、running/timer 单例随实现唯一；`importResourceFromUrl`/`syncDueResources` 按原顺序分段 ≤60 行；`sync/` 经根门面取 `importResourceFromUrl`），三根收敛纯 re-export 门面 30/15/14 行，四根合计 735 行（任务 ≤1000 口径达成），原 `syncDueResources#0` 函数豁免随分段删除；S4-20（2026-11-22）把 `src/mcp-upstream.js`、`src/mcp-gateway.js`、`src/mcp-tokens.js` 分别整迁 `src/modules/mcp/{upstream,gateway,token-store}/`，三根按 `wc -l` 实测 49/22/31 行（合计 102），mcp-gateway 文件级 size 豁免删除；mcp-upstream 的 13 个常量字面留根，其余公开常量随实现归位；单例、SQL/审计与分段求值顺序不变；S4-21（2026-11-22）拆出订阅体检探测/错误/userinfo 与单条/批次/自动/清理域，`src/subscription-checks.js` 按 `wc -l` 更新为 808 行（移出第 2 节、移入第 3 节，第 5 节同步），active/runs/auto 六状态只在 `run/state.js`，DB 行映射/统计/阈值/通知构造及共享时间常量留根，原 `runSubscriptionCheck#0` 函数豁免随迁出删除；S4-22（2026-11-22）拆出 TVBox 体检探测安全链/预览与 run 生命周期域，`src/tvbox-checks.js` 按 `wc -l` 更新为 400 行（移出第 2 节，第 4、5 节同步），`activeRuns`/`activeRunId` 唯一于 `run/state.js`（改 `activeRunState.id` 容器），timing 单例与 `LOG_MODULE`/`checkLogger` 留根经 `RUN_DEPS` 注入（S4-17 同款），`rowToCheck`/`rowToChannel`/`invalidateTvboxLiveChannels` 留根查询侧、`insertCheckRow`/`replaceCachedChannels` 单副本随迁 `run/rows.js`，fetch/run 域零互引零反引根，原 `startTvboxCheckRun#0`/`executeRun#0`/`worker#1` 三条函数豁免与文件级 size 豁免条目随本批删除；S4-23（2026-11-23）拆出假日解析/拉取/窗口缓存域并把 `src/infra/{holiday-calendar,holiday-describe,holidays}.js` 整迁 `src/modules/holidays/`，`src/holiday-fetch.js` 按 `wc -l` 收敛为 276 行（移出第 2 节，第 4、5 节同步），19 个公共常量、`refreshState`/`cacheVersion`、设置/清缓存/调度与测试钩子留根，parse/fetch/window 三私有目录 owner 均为根门面，五条 holiday allowlist（14→9）与文件级 size 豁免条目随本批删除；S4-24（2026-11-23）拆出 Legado 书源解析域与规则归一化域，`src/legado.js` 按 `wc -l` 收敛为 88 行、`src/legado-rules.js` 收敛为 114 行（第 4 节拆行 14→13、第 5 节同步），`parseBookSourceDocument` 211 行长函数按 6 段（最长 50 行）归位 `src/modules/legado/parse/`，规则域归位 `src/modules/legado/rules/`（最长 56 行），merge/stringify 四函数与 3 个字面常量留根门面，`sourceKey` 对 owner 导出单副本，PRIVATE_DIRS 42→44，解析/去重/ID 唯一化语义零改动。S4-25（2026-11-23）把 proxy-rules、client-guide、source-eval 三个 legacy 根模块整迁 `src/modules/{proxy,clients,resources}/`（proxy 域新建、域公共入口即 service.js；无门面、importer 直连，除 import 白名单行与 source-eval 的 REPO_ROOT 相对深度行外零改动），三文件 format 豁免条目随路径 re-key，第 5 节 43→40 个；aggregate-versions 归位延期（用户裁决 D2 终：db 私有目录 + p2cd 双锁，待 db 域扩展后归位，见第 5 节该行）。S4-26（2026-11-23）把 rule-formats、opml、tvbox-templates、public-url、http-conditional、substore-embedded、resource-audit、mcp-slugs、slug-input、family-status-slug 十个无注记 legacy 根模块整迁各归位层（rule-formats、slug 新建域且公共入口即 service.js；opml 归 shared、public-url/substore-embedded 归 infra、http-conditional 归 http；importer 直连无门面，除 import 白名单行与 substore-embedded 的 APP_ROOT 相对深度行外零改动），六条 format 豁免条目随路径 re-key，第 5 节 40→30 个；substore-embedded 归位 infra 后 lifecycle/shutdown 两条 infra→legacy 白名单边随迁移删除（9→7）。
+- 历史变更记录（2026-11-14 快照原文，保留追溯）：以下数字是该快照的实测值，**以重新统计为准**，不作为门禁阈值。S3-6b2（2026-11-16）改到的文件行数已按改后 `wc -l` 更新；S4-1（2026-11-17）拆出 `getTrafficStats` 后 `src/logs.js` 按改后 `wc -l` 更新为 846 行（移入第 3 节）；S4-2（2026-11-17）拆出 `normalizeProfileConfig`/`buildProfileContent` 后 `src/profile.js` 按改后 `wc -l` 更新为 124 行（移出第 2 节，第 5 节同步）；S4-3（2026-11-18）拆出 `normalizeAggregateInput` 后 `src/aggregates.js` 按改后 `wc -l` 更新为 1201 行（仍在第 2 节，按行数重排，第 5 节同步）；S4-4（2026-11-18）拆出 `normalizeAiPricing`/`normalizeAiTypeConfig`/`normalizeAiModelConfig` 及其专用 helper 后 `src/resources.js` 按改后 `wc -l` 更新为 719 行（移出第 2 节，第 4、5 节同步）；S4-5（2026-11-18）拆出 `normalizeResourceInput` 后 `src/resources.js` 按改后 `wc -l` 更新为 442 行（第 4、5 节同步）；S4-6（2026-11-18）把 `paths.js`、`client-ip.js` 从 `src/` 根移至 `src/infra/` 后第 5 节 46→44 个、第 6 节白名单 18→15 条（`proxy-socket` 行消化完毕）；S4-7（2026-11-19）拆出 `buildTvboxConfig`/`buildTvboxIndex` 后 `src/tvbox.js` 按改后 `wc -l` 更新为 1361 行（仍在第 2 节，按行数重排）、`src/tvbox-aggregates.js` 更新为 323 行（第 4、5 节同步）；S4-5b（2026-11-20）把 `crypto.js` 从 `src/` 根归位 `src/infra/`（纯搬移，保 git 历史）后第 5 节 44→43 个、第 6 节白名单 15→14 条（`crypto` 边消化完毕）——S4 计划承诺批次至此全部完成、S4 收官；S4-10（2026-11-20）拆出配置生成域与统计/行映射后 `src/aggregates.js` 按改后 `wc -l` 更新为 402 行（移出第 2 节，第 5 节同步）；S4-11（2026-11-20）拆出 logs 查询过滤域与 tvbox 归一化/合并域后 `src/logs.js` 按改后 `wc -l` 更新为 365 行（移出第 3 节，第 5 节同步）、`src/tvbox.js` 更新为 503 行（移出第 2 节，第 5 节同步）；同日 P1 修正补回两文件拆分时丢失的末换行，行数口径统一为 `wc -l`；S4-12（2026-11-20）拆出 profile/偏好与风险标注域后 `src/mcp-server.js` 按改后 `wc -l` 更新为 384 行（第 5 节同步）；S4-13（2026-11-20）拆出隐藏链接/访问令牌域与 settings 更新域后 `src/substore.js` 按改后 `wc -l` 更新为 752 行（移出第 3 节，第 5 节同步）、`src/settings.js` 更新为 325 行（第 5 节同步，`updateSettings#0` 函数豁免已消化删除）；拆分顺序与优先级不变；S4-14（2026-11-21）拆出版本 diff 与恢复域后 `src/versions.js` 按改后 `wc -l` 更新为 1321 行（仍在第 2 节，按行数重排，第 5 节同步），共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计、清理/保留策略留根门面；S4-15（2026-11-21）拆出渠道归一化域与事件派发/投递域后 `src/notifications.js` 按改后 `wc -l` 更新为 695 行（移出第 2 节，第 4、5 节同步），CRUD/公开投影/审计/发送记录/测试通知留根门面，原 S3-6b2 文件级 size 豁免条目已删除；S4-16（2026-11-21）按五类审计对象拆出 `src/modules/audit-detail/{resources,aggregates,subscriptions,notifications,ai}/` 后 `src/audit-detail.js` 按改后 `wc -l` 更新为 998 行（移出第 2 节，第 5 节同步），构建内核、预算常量与共享清洗/掩码、设置/凭据/初始化留根门面；S4-17（2026-11-21）拆出单地址重定向探测内核与探测组合/批次执行/启动/取消/单条复检域后 `src/book-source-checks.js` 按改后 `wc -l` 更新为 1382 行（移出第 2 节，第 4、5 节同步），常量/timing 单例/L1-L2 构造/全集与 DB/看板/详情/导出/自动体检留根门面，SSRF/重定向/超时/取消语义零改动；S4-18（2026-11-21）拆出输入归一化域与客户端配置导出域后 `src/mcp.js` 按改后 `wc -l` 更新为 1082 行（仍在第 2 节，第 4、5 节同步），`decodeMcpConfig`/`nowIso`/`failInput`、公共常量、DB 行查询与 CRUD/序列化/缓存/工具开关留根门面，归一化/导出语义零改动；S4-19（2026-11-21）拆出 family 归一化/探测/渲染三域后 `src/family.js` 按改后 `wc -l` 更新为 676 行（移出第 3 节，第 5 节同步），全部导出常量、安全链（`METADATA_HOSTS`/`normalizedHostname`/`isMetadataHost`/`assertFamilyUrl`）、checks 编排、状态页 token 与 `familyStatusPageData`/`overallStatus` 留根门面，探测 SSRF/重定向/超时语义与渲染输出零改动；同批 commit 2 把 `src/auth.js`/`src/resource-import.js`/`src/resource-sync.js` 实现整迁 `src/modules/auth/core/` 与 `src/modules/resources/{import,sync}/`（sessions/attempts/interval、running/timer 单例随实现唯一；`importResourceFromUrl`/`syncDueResources` 按原顺序分段 ≤60 行；`sync/` 经根门面取 `importResourceFromUrl`），三根收敛纯 re-export 门面 30/15/14 行，四根合计 735 行（任务 ≤1000 口径达成），原 `syncDueResources#0` 函数豁免随分段删除；S4-20（2026-11-22）把 `src/mcp-upstream.js`、`src/mcp-gateway.js`、`src/mcp-tokens.js` 分别整迁 `src/modules/mcp/{upstream,gateway,token-store}/`，三根按 `wc -l` 实测 49/22/31 行（合计 102），mcp-gateway 文件级 size 豁免删除；mcp-upstream 的 13 个常量字面留根，其余公开常量随实现归位；单例、SQL/审计与分段求值顺序不变；S4-21（2026-11-22）拆出订阅体检探测/错误/userinfo 与单条/批次/自动/清理域，`src/subscription-checks.js` 按 `wc -l` 更新为 808 行（移出第 2 节、移入第 3 节，第 5 节同步），active/runs/auto 六状态只在 `run/state.js`，DB 行映射/统计/阈值/通知构造及共享时间常量留根，原 `runSubscriptionCheck#0` 函数豁免随迁出删除；S4-22（2026-11-22）拆出 TVBox 体检探测安全链/预览与 run 生命周期域，`src/tvbox-checks.js` 按 `wc -l` 更新为 400 行（移出第 2 节，第 4、5 节同步），`activeRuns`/`activeRunId` 唯一于 `run/state.js`（改 `activeRunState.id` 容器），timing 单例与 `LOG_MODULE`/`checkLogger` 留根经 `RUN_DEPS` 注入（S4-17 同款），`rowToCheck`/`rowToChannel`/`invalidateTvboxLiveChannels` 留根查询侧、`insertCheckRow`/`replaceCachedChannels` 单副本随迁 `run/rows.js`，fetch/run 域零互引零反引根，原 `startTvboxCheckRun#0`/`executeRun#0`/`worker#1` 三条函数豁免与文件级 size 豁免条目随本批删除；S4-23（2026-11-23）拆出假日解析/拉取/窗口缓存域并把 `src/infra/{holiday-calendar,holiday-describe,holidays}.js` 整迁 `src/modules/holidays/`，`src/holiday-fetch.js` 按 `wc -l` 收敛为 276 行（移出第 2 节，第 4、5 节同步），19 个公共常量、`refreshState`/`cacheVersion`、设置/清缓存/调度与测试钩子留根，parse/fetch/window 三私有目录 owner 均为根门面，五条 holiday allowlist（14→9）与文件级 size 豁免条目随本批删除；S4-24（2026-11-23）拆出 Legado 书源解析域与规则归一化域，`src/legado.js` 按 `wc -l` 收敛为 88 行、`src/legado-rules.js` 收敛为 114 行（第 4 节拆行 14→13、第 5 节同步），`parseBookSourceDocument` 211 行长函数按 6 段（最长 50 行）归位 `src/modules/legado/parse/`，规则域归位 `src/modules/legado/rules/`（最长 56 行），merge/stringify 四函数与 3 个字面常量留根门面，`sourceKey` 对 owner 导出单副本，PRIVATE_DIRS 42→44，解析/去重/ID 唯一化语义零改动。S4-25（2026-11-23）把 proxy-rules、client-guide、source-eval 三个 legacy 根模块整迁 `src/modules/{proxy,clients,resources}/`（proxy 域新建、域公共入口即 service.js；无门面、importer 直连，除 import 白名单行与 source-eval 的 REPO_ROOT 相对深度行外零改动），三文件 format 豁免条目随路径 re-key，第 5 节 43→40 个；aggregate-versions 归位延期（用户裁决 D2 终：db 私有目录 + p2cd 双锁，待 db 域扩展后归位，见第 5 节该行）。S4-26（2026-11-23）把 rule-formats、opml、tvbox-templates、public-url、http-conditional、substore-embedded、resource-audit、mcp-slugs、slug-input、family-status-slug 十个无注记 legacy 根模块整迁各归位层（rule-formats、slug 新建域且公共入口即 service.js；opml 归 shared、public-url/substore-embedded 归 infra、http-conditional 归 http；importer 直连无门面，除 import 白名单行与 substore-embedded 的 APP_ROOT 相对深度行外零改动），六条 format 豁免条目随路径 re-key，第 5 节 40→30 个；substore-embedded 归位 infra 后 lifecycle/shutdown 两条 infra→legacy 白名单边随迁移删除（9→7）。S6-1（2026-11-24）拆出看板概览/CSV 导出/详情历史与聚合预览/保留策略/自动体检五域至 `src/modules/book-source-checks/{overview,export,detail,maintenance,auto}/` 后，`src/book-source-checks.js` 按 `wc -l` 收敛为 724 行（移出第 2 节，第 4、5 节同步；≤780 中间门槛达成），`itemFromEntry` 迁入 overview 并分段（最长 30 行），`buildBookSourceUniverse` 73 行留根不变，文件级 size 豁免条目随本批删除、PRIVATE_DIRS 44→49。
 - 重新统计：按 §0.7 的冻结命令复跑；数字以本页表格为准，不作为门禁阈值。`npm run check:size:all` 只判相对 base 的改动行，工作区 clean 时不产出全仓函数清单，不能作为第 4 节来源。
 - 负责人：拆分任务立项时由助理指派；未立项前为 `dev`（研发角色）。
 - 状态取值：`待拆分` / `待迁移` / `待处理` / `进行中` / `已完成` / `免债保留`。
@@ -49,8 +49,8 @@ supersedes: []
 
 - >60 行即债，全仓口径：`src/**`、`web/**`、`test/**`（含测试辅助/夹具）、`scripts/**`、`e2e/**`；不因测试辅助豁免。>190 行单独逐条列表。
 - 61–190 行按文件聚合登记（文件 → 个数、最长函数、域、批次）；完整逐条清单由 §0.7 的冻结命令复现，不逐条入库。
-- 当前基线：362 个（>190 的 7 个 + 61–190 的 355 个；非 test 184（src 25、web 153、tools 6）、test 171）；解析失败 0。
-- Q2 未裁决前按方案 A（统一 >60）：`.tsx` render 61–80 行共 153 个（全部为 web 域），按方案 A 计入债、按方案 B 不计债；该数不改变 flat 362。方案 A 与 `docs/coding-standards.md` §5「单 render 函数 ≤80」存在阈值冲突，待 S6-7 前统一（建议同批把 §5 render 上限收紧为 60，保持单一事实源）；本文档不擅自修改 §5。
+- 当前基线：361 个（>190 的 7 个 + 61–190 的 354 个；非 test 183（src 24、web 153、tools 6）、test 171）；解析失败 0。
+- Q2 未裁决前按方案 A（统一 >60）：`.tsx` render 61–80 行共 153 个（全部为 web 域），按方案 A 计入债、按方案 B 不计债；该数不改变 flat 361。方案 A 与 `docs/coding-standards.md` §5「单 render 函数 ≤80」存在阈值冲突，待 S6-7 前统一（建议同批把 §5 render 上限收紧为 60，保持单一事实源）；本文档不擅自修改 §5。
 - 不为达标删测试、压行或放阈值；拆分保持公共导出名/typeof/arity 与行为不变。
 
 ### 0.3 口径三：a11y
@@ -243,13 +243,12 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 
 长函数随所在文件一起拆；不在上表中的文件（`src/tvbox-aggregates.js`）的长函数在改动该文件时先拆。
 
-## 2. src 下 >1000 行文件（3 个）
+## 2. src 下 >1000 行文件（2 个）
 
 数字由 §0.7「文件行数」命令复现；行数 = `wc -l`，改动次数 = `git log --oneline -- <file> | wc -l`。S6-1~3 的 ≤800 是行数中间门槛；根表销项仍以 ≤100 纯门面或整迁为准（见 §9）。
 
 | 文件 | 行数 | 改动次数 | 负责人 | 批次 | 状态（目标 ≤800） |
 | --- | ---: | ---: | --- | --- | --- |
-| `src/book-source-checks.js` | 1382 | 11 | dev | S6-1 | 待拆分（S4-17 已把单地址重定向探测内核移至 `src/modules/book-source-checks/fetch/`、探测组合与批次执行/启动/取消/单条复检移至 `run/`；常量/timing 单例/L1-L2 构造/全集与 DB/看板/详情/导出/自动体检留根门面；文件级 size 豁免 maxLines 1382 待删除） |
 | `src/versions.js` | 1321 | 10 | dev | S6-2 | 待拆分（S4-14 已拆出 diff/LCS 与恢复域；共享 `splitLines`、脱敏、摘要、历史/快照、列表、集合统计及清理/保留策略留根门面） |
 | `src/mcp.js` | 1082 | 10 | dev | S6-3 | 待拆分（S4-18 已把输入归一化域移至 `src/modules/mcp-server/normalize/`、客户端配置导出域移至 `src/modules/mcp-server/export/`；共享项/DB 查询/CRUD/缓存/工具开关留根门面） |
 
@@ -260,9 +259,9 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 | `src/audit-detail.js` | 998 | 8 | dev | S6-4 | 待迁移（S4-16 已按五类审计对象归位 `src/modules/audit-detail/`，构建内核/预算常量/共享清洗与掩码及设置/凭据/初始化留根门面；目标 ≤800） |
 | `src/subscription-checks.js` | 808 | 8 | dev | S6-4 | 待迁移（S4-21 已拆出探测/错误/userinfo 至 `src/modules/subscription-checks/probe/`，单条/批次/run/自动与清理至 `run/`；active/runs/auto 六状态唯一，DB/阈值/通知构造与共享时间常量留根门面；目标 ≤600（取严），文件级 size 豁免 maxLines 808 待删除） |
 
-## 4. 长函数（全仓 >60 行，362 个）
+## 4. 长函数（全仓 >60 行，361 个）
 
-统计口径见 §0.2/§0.7：`git ls-files` 枚举 1497 个 `.js/.mjs/.cjs/.ts/.tsx`，`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 362 基线。
+统计口径见 §0.2/§0.7：`git ls-files` 枚举 1497 个 `.js/.mjs/.cjs/.ts/.tsx`，`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 361 基线。S6-1 把 `itemFromEntry#0`（79 行）迁入 `src/modules/book-source-checks/overview/` 并分段（最长 30 行），>60 计数 362→361。
 
 ### 4.1 >190 行函数（7 个，全部在 test/）
 
@@ -278,7 +277,7 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 
 > 7 条均为测试辅助匿名回调（`(anonymous)#序号`）：5 条为 `node:test` 用例回调，`test/ai-gateway-http.test.js` 的 `#6`、`#8` 分别为 `http.createServer` 与 `req.on('end')` 回调。分布：`test/ai-gateway-http.test.js` 4 条（1061/829/823/238）、`test/ai-gateway-nonchat-http.test.js` 1 条（330）、`test/profile-api.test.js` 1 条（207）、`test/versions.test.js` 1 条（201）。>190 域汇总：test 7；合计 7。
 
-### 4.2 61–190 行函数（355 个 / 200 个文件，按文件聚合）
+### 4.2 61–190 行函数（354 个 / 200 个文件，按文件聚合）
 
 每个有 >60 行函数的文件一行；最长函数取该文件 61–190 区间内的最长者。完整逐条清单用 §0.7 的冻结命令复现，不逐条入库。批次：src → S6-6c、web → S6-7b、test/tools → S6-7c（tools/ 属脚本类，归 S6-7c）。
 
@@ -329,7 +328,6 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 | `web/src/components/mcp/token-dialog.tsx` | 2 | `McpTokenDialog#0` 80 | web | S6-7b |
 | `web/src/pages/ai/ai-action-card.tsx` | 2 | `AiActionCard#0` 80 | web | S6-7b |
 | `web/src/pages/resources/editor/resource-settings-dialog.tsx` | 2 | `SourceFields#0` 80 | web | S6-7b |
-| `src/book-source-checks.js` | 2 | `itemFromEntry#0` 79 | src | S6-6c |
 | `web/src/pages/aggregates/aggregate-card.tsx` | 2 | `AggregateTypeAction#0` 79 | web | S6-7b |
 | `src/mcp-server.js` | 2 | `updateMcpToolPrefs#0` 78 | src | S6-6c |
 | `web/src/components/mcp/export-dialog.tsx` | 2 | `McpExportDialog#0` 77 | web | S6-7b |
@@ -389,6 +387,7 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 | `web/src/components/mcp/tool-test-call-dialog.tsx` | 1 | `McpToolTestCallDialog#0` 74 | web | S6-7b |
 | `web/src/pages/resources/ai-model/billing/pricing-preview-panel.tsx` | 1 | `ExpressionPreview#0` 74 | web | S6-7b |
 | `web/src/pages/services/clients-section.tsx` | 1 | `ClientsSection#0` 74 | web | S6-7b |
+| `src/book-source-checks.js` | 1 | `buildBookSourceUniverse#0` 73 | src | S6-6c |
 | `src/legado-rules.js` | 1 | `mergeLegadoRules#0` 73 | src | S6-6c |
 | `web/src/pages/logs/logs-page.tsx` | 1 | `LogsPage#0` 73 | web | S6-7b |
 | `web/src/pages/resources/editor/tvbox/tvbox-detail-dialog.tsx` | 1 | `ChecksTable#0` 73 | web | S6-7b |
@@ -485,7 +484,7 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 | `web/src/pages/resources/editor/editor-page-dialogs.tsx` | 1 | `EditorSettingsDialogs#0` 61 | web | S6-7b |
 | `web/src/pages/settings/service/validation-panel.tsx` | 1 | `ValidationPanel#0` 61 | web | S6-7b |
 
-> 61–190 域汇总：src 25、web 153、tools 6、test 171；非 test 184 + test 171 = 355；聚合文件数 200；>60 合计 362（7 + 355）；解析失败 0。`.tsx` render 61–80 共 153 个（全部为 web 域，Q2 参考；Q2=A 计入债、Q2=B 不计债，flat 362 不变）。
+> 61–190 域汇总：src 24、web 153、tools 6、test 171；非 test 183 + test 171 = 354；聚合文件数 200；>60 合计 361（7 + 354）；解析失败 0。`.tsx` render 61–80 共 153 个（全部为 web 域，Q2 参考；Q2=A 计入债、Q2=B 不计债，flat 361 不变）。
 
 ## 5. legacy 根模块（`src/*.js`，30 个）
 
@@ -504,7 +503,7 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 | `src/substore.js` | 752 | 14 | 债（>100） | dev | S6-6b | 待迁移（S4-13 已移隐藏链接/访问令牌域，保留 request/归一化/CRUD/聚合组合与输出门面） |
 | `src/notifications.js` | 695 | 13 | 债（>100） | dev | S6-6b | 待迁移（S4-15 已移渠道归一化与事件派发/投递，保留 CRUD/公开投影/审计/发送记录/测试通知门面） |
 | `src/settings.js` | 325 | 12 | 债（>100） | dev | S6-6b | 待迁移（S4-13 已移更新域；读取域与 `getSettingsForClient` 留根门面） |
-| `src/book-source-checks.js` | 1382 | 11 | 债（>100） | dev | S6-1 | 待拆分（≤800 中间门槛；见 §2） |
+| `src/book-source-checks.js` | 724 | 11 | 债（>100） | dev | S6-1 | S6-1 已拆 5 外围域至 `src/modules/book-source-checks/{overview,export,detail,maintenance,auto}/`，≤780 中间门槛达成，待 S6-6b 门面化/整迁 |
 | `src/versions.js` | 1321 | 10 | 债（>100） | dev | S6-2 | 待拆分（≤800 中间门槛；见 §2） |
 | `src/mcp.js` | 1082 | 10 | 债（>100） | dev | S6-3 | 待拆分（≤800 中间门槛；见 §2） |
 | `src/family.js` | 676 | 10 | 债（>100） | dev | S6-6b | 待迁移（S4-19 已移归一化/探测/渲染三域，常量、安全链、CRUD/序列化、checks 编排、状态页 token 留根门面） |
@@ -528,11 +527,10 @@ grep -c '\.prepare(' src/aggregate-versions.js   # 11
 
 ## 6. size 豁免与 layer 白名单
 
-### 6.1 size 豁免（`.quality/size-exempt.json`，2 条）
+### 6.1 size 豁免（`.quality/size-exempt.json`，1 条）
 
 | 文件 | maxLines | baseLines | task | 状态 |
 | --- | ---: | ---: | --- | --- |
-| `src/book-source-checks.js` | 1382 | 2541 | S3-6b2 | 待删除（S6-1 拆到 ≤800 后删条目） |
 | `src/subscription-checks.js` | 808 | 1497 | S3-6b2 | 待删除（S6-4 拆到 ≤600 后删条目） |
 
 只放宽「>1000 行存量文件不得增长」这一条，函数规模不豁免；只减不增，新增/放大需当前任务短码且 maxLines 等于实际行数。S6 目标 0 条（§0.4）。
@@ -654,8 +652,8 @@ minor 本轮 0 条。
 
 | 顺序 | 批 | 内容 | 冻结目标（一次冻结） | 根表销项终态 | 状态 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | S6-0 | 本任务：四表刷新 + 口径定稿 | 四表 0 偏差、口径四条、遗留三条 | — | 进行中 |
-| 2 | S6-1 | `book-source-checks` 1382 | 根文件 ≤800 | ≤100 纯门面或整迁；未达转 S6-6b | S6-plan |
+| 1 | S6-0 | 本任务：四表刷新 + 口径定稿 | 四表 0 偏差、口径四条、遗留三条 | — | 已完成（60a2381） |
+| 2 | S6-1 | `book-source-checks` 1382 | 根文件 ≤800 | ≤100 纯门面或整迁；未达转 S6-6b | 已完成（724 行 ≤780，size 豁免已删） |
 | 3 | S6-2 | `versions` 1321 | 根文件 ≤800 | 同上 | S6-plan |
 | 4 | S6-3 | `mcp` 1082 | 根文件 ≤800 | 同上 | S6-plan |
 | 5 | S6-4 | `audit-detail` 998 + `subscription-checks` 808 | ≤800 / ≤600（取严） | 同上；size 豁免 2→0 | S6-plan |
