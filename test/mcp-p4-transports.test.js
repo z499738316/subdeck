@@ -1261,7 +1261,7 @@ test('stdio 上游：连续 3 次启动失败后进入 30s 冷却，冷却期不
   const starts = fs.readFileSync(logPath, 'utf8').trim().split('\n');
   assert.equal(starts.length, 3, '冷却期不得再 spawn');
   // 不 import src/mcp-upstream.js（会打开生产 DB），只读源码确认常量。
-  const source = fs.readFileSync(path.join(root, 'src/mcp-upstream.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/modules/mcp/upstream/constants.js'), 'utf8');
   assert.match(source, /MCP_STDIO_MAX_RESTARTS\s*=\s*3\s*;/);
   assert.match(source, /MCP_STDIO_RESTART_COOLDOWN_MS\s*=\s*30_000\s*;/);
 });

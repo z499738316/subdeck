@@ -22,7 +22,7 @@ import { parseApiRoutes } from './helpers/route-registry.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverPath = path.join(root, 'server.js');
 const serverSource = fs.readFileSync(serverPath, 'utf8');
-const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
 
 const MODULES = {
   familyHandlers: {

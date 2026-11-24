@@ -537,8 +537,8 @@ test('AC-06：resources/aggregates 域 0 SQL/0 fetch/0 console/0 跨域/0 反向
   }
 });
 
-test('AC-07/H-4：PRIVATE_DIRS 64 条，7 个 core 目录与 11 个移交 owner 正确', () => {
-  assert.equal(PRIVATE_DIRS.length, 64);
+test('AC-07/H-4：PRIVATE_DIRS 69 条，7 个 core 目录与 11 个移交 owner 正确', () => {
+  assert.equal(PRIVATE_DIRS.length, 69);
   const byDir = new Map(PRIVATE_DIRS.map((item) => [item.dir, item.owner]));
   for (const [dir, owner] of NEW_CORE_DIRS) {
     assert.equal(byDir.get(dir), owner, `${dir} owner`);

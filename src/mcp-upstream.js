@@ -1,27 +1,18 @@
 /**
- * MCP 上游传输（http / sse / ws / stdio）。
- * 常量字面留根并经冻结 deps 注入，目录不反向引用门面。
+ * MCP 上游传输门面（S6-6b-3）。
+ *
+ * 限额常量单一定义在 src/modules/mcp/upstream/constants.js；冻结 deps、导入期
+ * createMcpUpstream 调用与解构导出位于同目录 bind.js；HTTP/SSE/WS/stdio 实现仍在
+ * src/modules/mcp/upstream/。根文件只做 re-export，21 项导出面不变。
  */
-import { MCP_PROTOCOL_VERSION, MCP_SERVER_VERSION } from './mcp-server.js';
-import { createMcpUpstream } from './modules/mcp/upstream/index.js';
-
-export { MCP_REDIRECT_LIMIT, UpstreamError, toUpstreamError } from './modules/mcp/upstream-http.js';
-
-export const MCP_INIT_TIMEOUT_MS = 10_000;
-export const MCP_CALL_TIMEOUT_DEFAULT_MS = 60_000;
-export const MCP_CALL_TIMEOUT_MAX_MS = 300_000;
-export const MCP_UPSTREAM_BODY_LIMIT = 4 * 1024 * 1024;
-export const MCP_UPSTREAM_SSE_EVENT_LIMIT = 1024 * 1024;
-export const MCP_UPSTREAM_MAX_TOOLS = 1000;
-export const MCP_STDIO_OUTPUT_LIMIT = 1024 * 1024;
-export const MCP_STDIO_MAX_CONCURRENCY = 8;
-export const MCP_STDIO_MAX_RESTARTS = 3;
-export const MCP_STDIO_RESTART_COOLDOWN_MS = 30_000;
-export const MCP_SSE_MAX_RECONNECTS = 2;
-export const MCP_SSE_RECONNECT_BACKOFF_MS = 100;
-export const MCP_SSE_ENDPOINT_WAIT_MS = 3000;
-
-const MCP_UPSTREAM_DEPS = Object.freeze({
+export {
+  SseSession,
+  normalizeUpstreamTools,
+  fetchUpstreamTools,
+  callUpstreamTool,
+  checkUpstream,
+} from './modules/mcp/upstream/bind.js';
+export {
   MCP_INIT_TIMEOUT_MS,
   MCP_CALL_TIMEOUT_DEFAULT_MS,
   MCP_CALL_TIMEOUT_MAX_MS,
@@ -35,15 +26,5 @@ const MCP_UPSTREAM_DEPS = Object.freeze({
   MCP_SSE_MAX_RECONNECTS,
   MCP_SSE_RECONNECT_BACKOFF_MS,
   MCP_SSE_ENDPOINT_WAIT_MS,
-  MCP_PROTOCOL_VERSION,
-  MCP_SERVER_VERSION,
-});
-const upstreamImpl = createMcpUpstream(MCP_UPSTREAM_DEPS);
-
-export const {
-  SseSession,
-  normalizeUpstreamTools,
-  fetchUpstreamTools,
-  callUpstreamTool,
-  checkUpstream,
-} = upstreamImpl;
+} from './modules/mcp/upstream/constants.js';
+export { MCP_REDIRECT_LIMIT, UpstreamError, toUpstreamError } from './modules/mcp/upstream-http.js';

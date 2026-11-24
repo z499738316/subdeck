@@ -17,7 +17,7 @@ import { parseApiRoutes } from './helpers/route-registry.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverPath = path.join(root, 'server.js');
 const serverSource = fs.readFileSync(serverPath, 'utf8');
-const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
 
 const MODULES = {
   logsHandlers: {
@@ -486,7 +486,7 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
   );
   assert.match(
     appSource,
-    /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\/http\/route-params\.js['"]/,
+    /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\.\/http\/route-params\.js['"]/,
     'src/app.js 必须从共享 helper 导入 decodeName',
   );
 

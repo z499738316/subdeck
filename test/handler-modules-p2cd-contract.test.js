@@ -417,7 +417,7 @@ const baselineSource = execFileSync('git', ['show', `${BASE_COMMIT}:server.js`],
   maxBuffer: 32 * 1024 * 1024,
 });
 const currentSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 

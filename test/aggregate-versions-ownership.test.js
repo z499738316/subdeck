@@ -179,8 +179,8 @@ test('PRIVATE_DIRS 含新域条目（owner 根门面）且 src/db/ owner 不变'
     dir: 'src/modules/aggregate-versions/',
     owner: 'src/aggregate-versions.js',
   });
-  // S6-6 实测 52→53；S6-6b-1 53→60；S6-6b-2 新增 4 个 core 目录后 60→64（后续批次同步更新本断言）。
-  assert.equal(PRIVATE_DIRS.length, 64);
+  // S6-6 实测 52→53；S6-6b-1 53→60；S6-6b-2 60→64；S6-6b-3 新增 5 个目录后 64→69（后续批次同步更新本断言）。
+  assert.equal(PRIVATE_DIRS.length, 69);
   assert.equal(PRIVATE_DIRS.find((item) => item.dir === 'src/db/')?.owner, 'src/db.js');
   assert.equal(
     privateDirViolation('src/aggregate-versions.js', 'src/modules/aggregate-versions/shared.js'),

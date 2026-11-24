@@ -24,7 +24,7 @@ const FORBIDDEN = {
   infra: new Set(['modules']),
 };
 
-export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js']);
+export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js', 'src/composition/app.js']);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 export const PRIVATE_DIRS = [
@@ -124,17 +124,21 @@ export const PRIVATE_DIRS = [
     owner: 'src/modules/subscription-checks/core/shared-deps.js',
   },
   { dir: 'src/modules/subscription-checks/core/', owner: 'src/subscription-checks.js' },
-  { dir: 'src/modules/holidays/parse/', owner: 'src/holiday-fetch.js' },
-  { dir: 'src/modules/holidays/fetch/', owner: 'src/holiday-fetch.js' },
-  { dir: 'src/modules/holidays/window/', owner: 'src/holiday-fetch.js' },
-  { dir: 'src/modules/family/normalize/', owner: 'src/family.js' },
-  { dir: 'src/modules/family/probe/', owner: 'src/family.js' },
-  { dir: 'src/modules/family/render/', owner: 'src/family.js' },
+  { dir: 'src/modules/holidays/core/', owner: 'src/holiday-fetch.js' },
+  { dir: 'src/modules/holidays/parse/', owner: 'src/modules/holidays/core/shared-deps.js' },
+  { dir: 'src/modules/holidays/fetch/', owner: 'src/modules/holidays/core/shared-deps.js' },
+  { dir: 'src/modules/holidays/window/', owner: 'src/modules/holidays/core/shared-deps.js' },
+  { dir: 'src/modules/family/core/', owner: 'src/family.js' },
+  { dir: 'src/modules/family/normalize/', owner: 'src/modules/family/core/shared-deps.js' },
+  { dir: 'src/modules/family/probe/', owner: 'src/modules/family/core/shared-deps.js' },
+  { dir: 'src/modules/family/render/', owner: 'src/modules/family/core/shared-deps.js' },
   { dir: 'src/modules/auth/core/', owner: 'src/auth.js' },
   { dir: 'src/modules/resources/import/', owner: 'src/resource-import.js' },
   { dir: 'src/modules/resources/sync/', owner: 'src/resource-sync.js' },
-  { dir: 'src/modules/legado/parse/', owner: 'src/legado.js' },
+  { dir: 'src/modules/legado/core/', owner: 'src/legado.js' },
+  { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.js' },
   { dir: 'src/modules/legado/rules/', owner: 'src/legado-rules.js' },
+  { dir: 'src/modules/profile/core/', owner: 'src/profile.js' },
   { dir: 'src/modules/aggregate-versions/', owner: 'src/aggregate-versions.js' },
   { dir: 'src/modules/mcp-server/core/', owner: 'src/mcp-server.js' },
   { dir: 'src/modules/resources/core/', owner: 'src/resources.js' },
@@ -143,6 +147,7 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/substore/core/', owner: 'src/substore.js' },
   { dir: 'src/modules/settings/core/', owner: 'src/settings.js' },
   { dir: 'src/modules/notifications/core/', owner: 'src/notifications.js' },
+  { dir: 'src/composition/', owner: 'src/app.js' },
 ];
 
 export function privateDirViolation(from, to) {

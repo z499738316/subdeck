@@ -171,7 +171,7 @@ test('注册表 153 条、MCP 39 条连续位于第 10–48 位且与基线逐�
 
 test('35 个删除项从 server.js 清零、工厂 37 个导出且只绑定一次', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  const appSource = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
+  const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
   for (const name of [...FROZEN_HANDLERS, ...REMOVED_HELPERS]) {
     const definition = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
     assert.doesNotMatch(source, definition, `server.js 仍定义 ${name}`);

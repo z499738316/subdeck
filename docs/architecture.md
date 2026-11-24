@@ -50,13 +50,14 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 ```text
 server.js                 进程入口
-src/app.js                应用装配、路由挂载
+src/app.js                应用装配门面（S6-6b-3 起只做 re-export）
+src/composition/          路由/handler 装配实现（S6-6b-3；owner=src/app.js；COMPOSITION_ROOTS 登记 app.js）
 src/http/                 路由表、handler、中间件、静态文件、公开响应
   routes/                 按领域拆分的绝对路由表
   middleware/             访问 token、错误处理
-src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、生命周期、后台任务、日志、代理 socket、关闭、内置订阅转换引擎子进程
+src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、错误类型（HttpError）、生命周期、后台任务、日志、代理 socket、关闭、内置订阅转换引擎子进程
 src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/proxy/rule-formats/slug/...
-  mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查（owner=src/mcp-upstream.js）
+  mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查 + 限额常量/冻结 deps 工厂绑定（S4-20；S6-6b-3 增补 constants.js/bind.js；owner=src/mcp-upstream.js）
   mcp/gateway/           MCP 路由/鉴权/限流/审计/SSE（owner=src/mcp-gateway.js）
   mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
   tvbox/core/            TVBox 解析/校验/远程拉取/构建编排（S6-6b-2；owner=src/tvbox.js；shared-deps.js 承接 config/normalize/merge owner）
@@ -73,9 +74,14 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   tvbox-aggregates/core/ TVBox 聚合规格解析/缓存/多仓与单仓构建/预览（S6-6b-2；owner=src/tvbox-aggregates.js）
   tvbox-aggregates/index/ 多仓索引构建 3 文件（S4-7 原 modules/tvbox/index/，S6-6b-2 整目录迁入；owner=tvbox-aggregates/core/shared-deps.js）
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
+  family/core/           家庭服务常量/URL 安全链/CRUD/探测编排与调度/状态页 token 与公开页（S6-6b-3；owner=src/family.js；shared-deps.js 承接 normalize/probe/render owner）
+  holidays/core/         节假日常量/远程配置/刷新编排/缓存版本/清缓存/调度/测试钩子（S6-6b-3；owner=src/holiday-fetch.js；shared-deps.js 承接 parse/fetch/window owner）
+  profile/core/          整包配置默认值/{{BASE}} 回调替换/版本快照摘要（S6-6b-3；owner=src/profile.js）
+  legado/core/           书源 stringify/merge（mergeBookSources 分段）与 parse 桥（S6-6b-3；owner=src/legado.js；shared-deps.js 承接 parse owner）
+  legado/rules/          规则解析/归一化/ID 唯一化 + merge/stringify（S4-24；S6-6b-3 增补 merge.js；owner=src/legado-rules.js）
   {mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/  根门面化实现域（S6-6b-1；owner=对应根门面；core/shared-deps.js 承接同域既有私有目录的 owner 与桥接，只做 import/re-export）
 src/shared/               跨模块共享的纯函数/类型
-src/*.js                  30 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
+src/*.js                  30 个 legacy 根模块（S6-6b-3 起全部为 ≤100 行纯 re-export 门面）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
   app/ pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）
