@@ -53,6 +53,7 @@ export function TestCallResult({
       {result.detail ? <p className="text-meta text-text-soft">{result.detail}</p> : null}
       {result.resultText ? (
         <pre
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的只读调用结果区域：键盘用户必须能聚焦后滚动查看（WCAG 2.1.1）；无点击语义。
           tabIndex={0}
           aria-label="调用结果"
           className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta text-code-text"

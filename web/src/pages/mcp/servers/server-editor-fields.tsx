@@ -54,7 +54,6 @@ export function IdentityFields({
         <Input
           value={form.name}
           maxLength={MCP_NAME_MAX}
-          autoFocus
           placeholder="例如：GitHub MCP"
           onChange={(event) => onNameInput(event.target.value)}
         />

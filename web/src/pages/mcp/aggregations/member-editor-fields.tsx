@@ -50,7 +50,6 @@ export function MemberIdentityFields(props: MemberFieldProps) {
         <Input
           value={form.name}
           maxLength={AGG_NAME_MAX}
-          autoFocus
           placeholder="例如：GitHub 工具"
           onChange={(event) => onNameInput(event.target.value)}
         />

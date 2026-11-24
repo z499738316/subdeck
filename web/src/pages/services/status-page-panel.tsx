@@ -275,7 +275,10 @@ function StatusPageConfigFields({
 }) {
   return (
     <>
-      <label className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2">
+      <label
+        htmlFor="status-page-enabled"
+        className="flex items-center justify-between gap-3 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2"
+      >
         <span>
           <span className="block text-label font-medium text-text-soft">启用公开状态页</span>
           <span className="mt-0.5 block text-meta text-muted">
@@ -283,6 +286,7 @@ function StatusPageConfigFields({
           </span>
         </span>
         <Switch
+          id="status-page-enabled"
           checked={enabled}
           disabled={disabled}
           aria-label="启用公开状态页"

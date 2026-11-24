@@ -124,6 +124,7 @@ export function DataTable<T extends RowData>({
     <div className={cn('flex flex-col gap-2', className)} data-testid={testId}>
       <div
         role="region"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可横向滚动的数据表区域：键盘用户必须能聚焦后用方向键滚动（WCAG 2.1.1）；role=region 无点击语义，不构成控件。
         tabIndex={0}
         aria-label={`${ariaLabel}，可横向滚动`}
         className="sd-scroll-x rounded-lg border border-border-soft bg-surface"

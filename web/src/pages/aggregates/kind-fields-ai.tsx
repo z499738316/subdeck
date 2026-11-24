@@ -85,9 +85,13 @@ function AiModelRow({
           {resource ? modelTypeOf(resource) : 'chat'}
         </span>
       </span>
-      <label className="flex items-center gap-1 text-meta text-muted">
+      <label
+        htmlFor={`ai-model-weight-${id}`}
+        className="flex items-center gap-1 text-meta text-muted"
+      >
         权重
         <Input
+          id={`ai-model-weight-${id}`}
           aria-label={`模型 ${index + 1} 权重`}
           className="w-16"
           inputMode="numeric"
@@ -171,7 +175,10 @@ function buildOptions(compatible: Resource[]): SelectorOption[] {
 
 function AiFailoverField({ form, patch }: { form: AggregateFormState; patch: Patch }) {
   return (
-    <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
+    <label
+      htmlFor="ai-failover-enabled"
+      className="flex min-h-10 items-center justify-between gap-3 text-body text-text"
+    >
       <span>
         失败时按顺序故障转移
         <span className="block text-meta text-muted">
@@ -179,6 +186,7 @@ function AiFailoverField({ form, patch }: { form: AggregateFormState; patch: Pat
         </span>
       </span>
       <Switch
+        id="ai-failover-enabled"
         checked={form.aiFailover}
         onCheckedChange={(checked) => patch({ aiFailover: checked === true })}
         aria-label="启用故障转移"

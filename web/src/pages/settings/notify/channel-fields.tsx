@@ -128,9 +128,13 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
         control={form.control}
         name="enabled"
         render={({ field }) => (
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-body text-text">
+          <label
+            htmlFor="channel-enabled"
+            className="flex cursor-pointer items-center justify-between gap-3 text-body text-text"
+          >
             启用该渠道
             <Switch
+              id="channel-enabled"
               checked={field.value}
               onCheckedChange={field.onChange}
               data-testid="field-channel-enabled"
@@ -143,6 +147,7 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
         name="allowPrivate"
         render={({ field }) => (
           <label
+            htmlFor="channel-allow-private"
             className={cn(
               // <900 开关命中区 40 高（上下各出血约 10px）：两行开关间距补到 20px，命中区不重叠（S2-d）。
               'flex items-center justify-between gap-3 text-body text-text max-lg:mt-3',
@@ -151,6 +156,7 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
           >
             允许内网 / 本机地址
             <Switch
+              id="channel-allow-private"
               checked={field.value && privateSupported}
               disabled={!privateSupported}
               onCheckedChange={field.onChange}

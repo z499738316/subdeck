@@ -44,7 +44,7 @@ export function MobileTopBar({ pageLabel, username }: { pageLabel: string; usern
         <NavLink
           to="/"
           end
-          aria-label="订阅控制台首页"
+          aria-label="订阅控制台 Sub-Deck 首页"
           className="group/hit flex items-center max-lg:focus-visible:outline-none! max-lg:min-h-[var(--tap-min)]"
         >
           <span className="flex items-center gap-2 max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus">

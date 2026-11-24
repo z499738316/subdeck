@@ -53,7 +53,6 @@ export function PasswordField({
   error,
   hint,
   busy,
-  autoFocus,
   registration,
 }: {
   id: string;
@@ -62,7 +61,6 @@ export function PasswordField({
   error?: string;
   hint?: string;
   busy?: boolean;
-  autoFocus?: boolean;
   registration: UseFormRegisterReturn;
 }) {
   const [visible, setVisible] = useState(false);
@@ -89,7 +87,6 @@ export function PasswordField({
           id={id}
           type={visible ? 'text' : 'password'}
           autoComplete={autoComplete}
-          autoFocus={autoFocus}
           aria-describedby={describedBy}
           aria-invalid={Boolean(error) || undefined}
           className="h-10 pr-12 max-lg:h-11"

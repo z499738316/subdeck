@@ -139,3 +139,14 @@ describe('设置页历史导航与回落', () => {
     expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
   });
 });
+
+describe('设置页迁移提示可访问名称', () => {
+  it('关闭按钮的可访问名称包含可见文本「知道了」且可关闭提示', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />, { route: '/settings' });
+    const close = await screen.findByRole('button', { name: '知道了，关闭设置迁移提示' });
+    expect(close).toHaveTextContent('知道了');
+    await user.click(close);
+    expect(screen.queryByTestId('settings-migration-notice')).toBeNull();
+  });
+});

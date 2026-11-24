@@ -24,9 +24,13 @@ export function FamilyToolbar({
   const cooling = cooldownRemaining > 0;
   return (
     <Toolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
-      <label className="flex h-10 items-center gap-2 text-label text-text-soft max-[390px]:justify-between">
+      <label
+        htmlFor="family-global-probe"
+        className="flex h-10 items-center gap-2 text-label text-text-soft max-[390px]:justify-between"
+      >
         <span>全局探测</span>
         <Switch
+          id="family-global-probe"
           checked={probeEnabled}
           disabled={probePending}
           aria-label="全局探测"

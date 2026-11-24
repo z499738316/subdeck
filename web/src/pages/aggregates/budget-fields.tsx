@@ -94,9 +94,13 @@ export function BudgetFields({
   const patch = (next: Partial<BudgetForm>) => onChange({ ...value, ...next });
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
+      <label
+        htmlFor={`${idPrefix}-enabled`}
+        className="flex min-h-10 items-center justify-between gap-3 text-body text-text"
+      >
         <span>启用预算</span>
         <Switch
+          id={`${idPrefix}-enabled`}
           checked={value.enabled}
           disabled={disabled}
           onCheckedChange={(checked) => patch({ enabled: checked === true })}

@@ -27,7 +27,7 @@ export function DirtyGuardDialog({
           <p className="text-body text-muted">离开后当前修改会丢失，且无法恢复。</p>
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" autoFocus onClick={onStay}>
+          <Button variant="secondary" onClick={onStay}>
             继续编辑
           </Button>
           <Button variant="danger" onClick={onDiscard}>

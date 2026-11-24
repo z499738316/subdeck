@@ -55,23 +55,19 @@ describe('检查反馈面板', () => {
 });
 
 describe('检查恢复与紧凑反馈', () => {
-  it('renders recovery copy and closes without bubbling to the card', async () => {
+  it('renders recovery copy and closes via the dismiss button', async () => {
     const user = userEvent.setup();
     const onDismiss = vi.fn();
-    const onCardClick = vi.fn();
     renderWithProviders(
-      <div onClick={onCardClick}>
-        <CheckFeedbackPanel
-          outcome={{ ...base, recovered: true, diff: undefined }}
-          onDismiss={onDismiss}
-        />
-      </div>,
+      <CheckFeedbackPanel
+        outcome={{ ...base, recovered: true, diff: undefined }}
+        onDismiss={onDismiss}
+      />,
     );
     expect(screen.getByText('检查已恢复')).toBeInTheDocument();
     expect(screen.getByText('上游已恢复，工具缓存已更新。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '关闭检查结果' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(onCardClick).not.toHaveBeenCalled();
   });
 
   it('shows a single-line summary for compact cards', () => {

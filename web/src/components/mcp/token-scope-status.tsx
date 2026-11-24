@@ -20,12 +20,13 @@ export function ScopeModeChoices(props: ScopeModeChoicesProps) {
         <input
           type="radio"
           name="mcp-token-scope"
+          aria-labelledby="mcp-token-scope-label-all"
           className="mt-1"
           value="all"
           checked={values.scopeMode === 'all'}
           onChange={() => patch({ scopeMode: 'all' })}
         />
-        <span className="min-w-0">
+        <span className="min-w-0" id="mcp-token-scope-label-all">
           <span className="block text-label font-medium text-text">全部已启用工具</span>
           <span className="block text-meta text-muted">
             包含当前已启用的 {enabledCount} 个工具，以及之后新启用的工具

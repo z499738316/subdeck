@@ -234,3 +234,21 @@ describe('MCP 工具弹窗 · 试调用入口', () => {
     expect(screen.queryByRole('button', { name: /试调用/ })).toBeNull();
   });
 });
+
+describe('工具弹窗 label 关联', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.mcpServerTools.mockResolvedValue({
+      server: { enabled: true },
+      tools,
+      categories: [],
+    });
+  });
+
+  it('「仅显示已启用」复选框可被 label 定位', async () => {
+    renderDialog();
+    const onlyEnabled = await screen.findByLabelText('仅显示已启用');
+    expect(onlyEnabled).toHaveAttribute('id', 'mcp-tools-only-enabled');
+    expect(onlyEnabled).toHaveAttribute('role', 'checkbox');
+  });
+});

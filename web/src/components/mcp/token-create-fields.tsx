@@ -62,12 +62,13 @@ function ProfileOptions({
           <input
             type="radio"
             name="mcp-token-profile"
+            aria-labelledby={`mcp-token-profile-label-${profile.key}`}
             className="mt-1"
             value={profile.key}
             checked={value === profile.key}
             onChange={() => onChange(profile.key)}
           />
-          <span className="min-w-0">
+          <span className="min-w-0" id={`mcp-token-profile-label-${profile.key}`}>
             <span className="block text-label font-medium text-text">{profile.name}</span>
             <span className="block text-meta text-muted">{profile.description}</span>
             <span className="block text-meta text-dim">{profile.toolCount} 个工具</span>
@@ -89,7 +90,6 @@ function TokenNameField(props: TokenFieldsProps) {
       <Input
         value={props.values.name}
         maxLength={64}
-        autoFocus
         placeholder="例如：Claude Code"
         onChange={(event) => props.patch({ name: event.target.value })}
       />

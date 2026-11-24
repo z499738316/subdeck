@@ -55,6 +55,7 @@ function AudioPreview({
   if (!url) return null;
   return (
     <div className="flex flex-col gap-1">
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- TTS 试听为运行时生成的单次内存 Blob（≤2MB），无字幕轨道来源；试听文本与状态已由结果面板正文提供，本批仅此 1 处。 */}
       <audio controls src={url} className="w-full max-w-[420px]" />
       <span className="text-meta text-muted">
         <Volume2 aria-hidden className="mr-1 inline size-3.5" />

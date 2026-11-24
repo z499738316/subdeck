@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { waitFor } from '@testing-library/react';
+import { waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate, McpAggregation } from '@/lib/api-types';
 import { api } from '@/lib/api';
@@ -15,6 +15,7 @@ import { AggregateCard } from './aggregate-card';
 import { AiGatewayDialog } from './ai-gateway-dialog';
 import { createAggregateForm } from './aggregate-model';
 import { AggregateTokenField } from './aggregate-token-field';
+import { BudgetFields } from './budget-fields';
 import { ProfileBaseSection } from './profile-sections';
 import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
 
@@ -1014,6 +1015,8 @@ describe('AggregateTokenField', () => {
     );
     const toggle = container.querySelector('[role="switch"]')!;
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('#aggregate-token-enabled')).not.toBeNull();
+    expect(container.querySelector('label[for="aggregate-token-enabled"]')).not.toBeNull();
     expect(container.textContent).toContain('已保存的访问密钥');
     expect(container.textContent).toContain('轮换');
     expect(container.textContent).toContain('清除');
@@ -1262,7 +1265,32 @@ describe('ProfileBaseSection', () => {
     expect(container.textContent).toContain(
       '公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。',
     );
+    expect(within(container).getByLabelText(/发布到公开链接/)).toHaveAttribute(
+      'id',
+      'profile-publish-enabled',
+    );
     expect(container.textContent).toContain('复制公开地址（不含密钥）');
     expect(container.textContent).not.toContain('token=');
+  });
+});
+
+describe('BudgetFields label 关联', () => {
+  it('预算开关与硬上限动作可被 label 定位', () => {
+    const container = mount(
+      <BudgetFields
+        value={{
+          enabled: true,
+          dailyTokens: '',
+          monthlyTokens: '',
+          dailyCost: '',
+          monthlyCost: '',
+          softPercent: '',
+          hardAction: 'reject',
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(within(container).getByLabelText('启用预算')).toHaveAttribute('id', 'budget-enabled');
+    expect(within(container).getByLabelText('硬上限动作')).toHaveAttribute('id', 'budget-hard');
   });
 });

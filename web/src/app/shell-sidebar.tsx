@@ -18,7 +18,7 @@ export function ShellSidebar({
         to="/"
         end
         className="flex h-[var(--layout-appbar)] shrink-0 items-center gap-2.5 border-b border-border-soft px-3 xl:px-4"
-        aria-label="订阅控制台首页"
+        aria-label="订阅控制台 Sub-Deck 首页"
       >
         <span
           aria-hidden

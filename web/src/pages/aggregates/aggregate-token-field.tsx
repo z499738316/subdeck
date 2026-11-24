@@ -152,7 +152,10 @@ export function AggregateTokenField({
   const enabled = forced || form.tokenEnabled;
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
+      <label
+        htmlFor="aggregate-token-enabled"
+        className="flex min-h-10 items-center justify-between gap-3 text-body text-text"
+      >
         <span>
           访问密钥
           <span className="block text-meta text-muted">
@@ -162,6 +165,7 @@ export function AggregateTokenField({
           </span>
         </span>
         <Switch
+          id="aggregate-token-enabled"
           checked={enabled}
           disabled={forced}
           aria-label="启用访问密钥"

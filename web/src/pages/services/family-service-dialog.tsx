@@ -206,8 +206,9 @@ function FamilyServiceToggles({
 }) {
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
-      <label className="flex items-start gap-2">
+      <label htmlFor="family-allow-private" className="flex items-start gap-2">
         <Checkbox
+          id="family-allow-private"
           checked={values.allowPrivate}
           onCheckedChange={(checked) => patch({ allowPrivate: checked === true })}
         />
@@ -218,8 +219,9 @@ function FamilyServiceToggles({
           </span>
         </span>
       </label>
-      <label className="flex items-start gap-2">
+      <label htmlFor="family-enabled" className="flex items-start gap-2">
         <Checkbox
+          id="family-enabled"
           checked={values.enabled}
           onCheckedChange={(checked) => patch({ enabled: checked === true })}
         />

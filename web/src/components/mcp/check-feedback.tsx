@@ -79,7 +79,6 @@ export function CheckFeedbackPanel({
       role="status"
       aria-live="polite"
       className={`mt-2 rounded-sm border px-2.5 py-2 text-meta ${toneClasses(outcome)}`}
-      onClick={(event) => event.stopPropagation()}
       data-testid={`check-feedback-${outcome.key}`}
     >
       <div className="flex items-start gap-2">

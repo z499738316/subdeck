@@ -211,9 +211,13 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
             ))}
           </NativeSelect>
         </label>
-        <label className="flex flex-col gap-1 text-label">
+        <label htmlFor="aggregate-merge-strategy" className="flex flex-col gap-1 text-label">
           合并策略
-          <NativeSelect value={strategy} onChange={(event) => setStrategy(event.target.value)}>
+          <NativeSelect
+            id="aggregate-merge-strategy"
+            value={strategy}
+            onChange={(event) => setStrategy(event.target.value)}
+          >
             <option value="merge">合并</option>
             <option value="dedupe">去重</option>
           </NativeSelect>

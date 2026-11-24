@@ -118,6 +118,7 @@ describe('aggregation detail rendering', () => {
     renderDetail();
     expect(await screen.findByTestId('mcp-member-row-7')).toBeInTheDocument();
     expect(screen.getAllByText('工具聚合').length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('启用')).toHaveAttribute('id', 'aggregation-enabled');
     expect(screen.getByText('https://deck.example.com/mcp/g/tools')).toBeInTheDocument();
     expect(screen.getByTestId('mcp-member-row-7')).toBeInTheDocument();
     expect(screen.getByText(/工具前缀 github__/)).toBeInTheDocument();

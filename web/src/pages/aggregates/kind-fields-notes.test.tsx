@@ -81,6 +81,13 @@ describe('资源选择器关联说明与 #id', () => {
     expect(screen.getByTestId('aggregate-tvbox-resources').textContent).toContain('#21');
   });
 
+  it('TVBox 远程源开关与 label 程序化关联', () => {
+    const form = createAggregateForm(null);
+    form.tvboxSources = [{ name: '源甲', url: '', enabled: true }];
+    render(<TvboxFields form={form} patch={vi.fn()} resources={[tvbox]} />);
+    expect(screen.getByLabelText('启用')).toHaveAttribute('id', 'tvbox-source-enabled-0');
+  });
+
   it('书源：按内部 ID 关联，重命名不影响成员', () => {
     const form = createAggregateForm(null);
     form.bookSourceMode = 'selected';
@@ -99,6 +106,11 @@ describe('AI 与 Sub-Store 关联说明', () => {
     render(<AiFields form={form} patch={vi.fn()} resources={[aiModel]} />);
     expect(screen.getByText('按资源内部 ID 关联；模型改名不影响引用。')).not.toBeNull();
     expect(screen.getByTestId('aggregate-ai-models').textContent).toContain('#41');
+    expect(screen.getByLabelText('权重')).toHaveAttribute('id', 'ai-model-weight-41');
+    expect(screen.getByLabelText(/失败时按顺序故障转移/)).toHaveAttribute(
+      'id',
+      'ai-failover-enabled',
+    );
   });
 
   it('Sub-Store：按名称关联，chip 不显示内部 ID', () => {

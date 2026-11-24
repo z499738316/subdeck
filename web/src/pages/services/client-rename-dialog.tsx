@@ -149,8 +149,12 @@ function ClientRenameFields({
           恢复默认
         </Button>
       </div>
-      <label className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
+      <label
+        htmlFor="client-rename-confirm"
+        className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5"
+      >
         <Checkbox
+          id="client-rename-confirm"
           checked={confirmed}
           onCheckedChange={(checked) => onConfirmed(checked === true)}
         />

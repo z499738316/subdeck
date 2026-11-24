@@ -14,7 +14,7 @@ export function McpNotifyHint({ visible }: { visible: boolean }) {
       <span>「MCP 巡检失败」「MCP 工具变更」。</span>
       <Link
         to="/settings?section=notify"
-        aria-label="前往通知设置勾选 MCP 告警事件"
+        aria-label="去设置：前往通知设置勾选 MCP 告警事件"
         className="inline-flex min-h-10 items-center text-accent hover:underline"
       >
         去设置

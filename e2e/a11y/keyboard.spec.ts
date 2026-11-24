@@ -64,7 +64,7 @@ test('K-01 首 Tab 进入壳控件且焦点可见，导航可达', async ({ page
   for (let index = 0; index < 10; index += 1) {
     await page.keyboard.press('Tab');
     const focused = await focusedInfo(page);
-    if (focused.label === '订阅控制台首页') {
+    if (focused.label === '订阅控制台 Sub-Deck 首页') {
       reachedNav = true;
       break;
     }
@@ -78,7 +78,7 @@ test('K-02 390 首 Tab 到品牌，底栏 6 项可达', async ({ page }) => {
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await page.keyboard.press('Tab');
-  expect((await focusedInfo(page)).label).toBe('订阅控制台首页');
+  expect((await focusedInfo(page)).label).toBe('订阅控制台 Sub-Deck 首页');
   let reachedMobileNav = false;
   for (let index = 0; index < 200; index += 1) {
     await page.keyboard.press('Tab');

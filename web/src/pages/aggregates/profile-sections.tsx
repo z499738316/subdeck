@@ -64,12 +64,16 @@ export function ProfileBaseSection({
           size="sm"
         />
       </div>
-      <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
+      <label
+        htmlFor="profile-publish-enabled"
+        className="flex min-h-10 items-center justify-between gap-3 text-body text-text"
+      >
         <span>
           发布到公开链接
           <span className="block text-meta text-muted">关闭后链接返回 404，配置与密钥保留。</span>
         </span>
         <Switch
+          id="profile-publish-enabled"
           checked={enabled}
           aria-label="发布整包配置"
           onCheckedChange={(value) => onEnabled(value === true)}

@@ -57,7 +57,6 @@ function AggregationEditorFields({ editor, editing }: { editor: Editor; editing:
           <Input
             value={form.name}
             maxLength={AGG_NAME_MAX}
-            autoFocus
             placeholder="例如：团队工具聚合"
             onChange={(event) => nameInput(event.target.value)}
           />

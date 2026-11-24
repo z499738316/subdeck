@@ -73,7 +73,7 @@ export function ConfirmDialog({
         ) : null}
         <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <AlertDialogCancel asChild>
-            <Button variant="secondary" autoFocus disabled={loading}>
+            <Button variant="secondary" disabled={loading}>
               {cancelLabel}
             </Button>
           </AlertDialogCancel>

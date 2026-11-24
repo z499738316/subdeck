@@ -56,8 +56,12 @@ function ToolsToolbar(props: ToolsToolbarProps) {
           label="搜索工具"
           className="min-w-[200px]"
         />
-        <label className="flex min-h-10 items-center gap-1.5 text-meta text-text-soft">
+        <label
+          htmlFor="mcp-tools-only-enabled"
+          className="flex min-h-10 items-center gap-1.5 text-meta text-text-soft"
+        >
           <Checkbox
+            id="mcp-tools-only-enabled"
             checked={props.onlyEnabled}
             onCheckedChange={(value) => props.onOnlyEnabledChange(value === true)}
           />

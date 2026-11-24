@@ -65,9 +65,13 @@ function AggregationHeaderActions({
         <RefreshCw aria-hidden className="size-3.5" />
         检查聚合
       </Button>
-      <label className="flex h-10 items-center gap-2 rounded-sm border border-border-soft px-2 text-meta text-muted">
+      <label
+        htmlFor="aggregation-enabled"
+        className="flex h-10 items-center gap-2 rounded-sm border border-border-soft px-2 text-meta text-muted"
+      >
         启用
         <Switch
+          id="aggregation-enabled"
           checked={aggregation.enabled}
           aria-label="启用该聚合"
           onCheckedChange={onToggleEnabled}

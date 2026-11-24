@@ -68,6 +68,7 @@ describe('编辑器 sticky 偏移与高度', () => {
     const bar = screen.getByTestId('editor-bar');
 
     expect(bar.className).toContain('sticky');
+    expect(screen.getByLabelText('启用')).toHaveAttribute('id', 'resource-enabled');
     expect(bar.className).toContain('top-[calc(var(--layout-appbar)+env(safe-area-inset-top))]');
     expect(bar.className).toContain('lg:top-[var(--layout-appbar)]');
     expect(bar.className).not.toMatch(/\btop-0\b/);

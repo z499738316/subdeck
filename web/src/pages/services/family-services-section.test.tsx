@@ -139,6 +139,10 @@ describe('家庭服务 · 表单与删除', () => {
     renderWithProviders(<FamilyServicesSection />);
     await user.click(await screen.findByTestId('action-create-family-service'));
     expect(await screen.findByTestId('dialog-family-service')).toBeInTheDocument();
+    expect(screen.getByLabelText(/允许内网/)).toHaveAttribute('id', 'family-allow-private');
+    expect(screen.getByLabelText('启用定时探测')).toHaveAttribute('id', 'family-enabled');
+    expect(screen.getByLabelText('全局探测')).toHaveAttribute('id', 'family-global-probe');
+    expect(screen.getByLabelText(/启用公开状态页/)).toHaveAttribute('id', 'status-page-enabled');
     await user.type(screen.getByLabelText(/^名称/), '新服务');
     await user.type(screen.getByLabelText(/^分组/), '测试');
     await user.type(screen.getByLabelText(/^服务 URL/), 'https://example.com/health');

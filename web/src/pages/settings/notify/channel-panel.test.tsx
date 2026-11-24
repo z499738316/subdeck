@@ -51,6 +51,11 @@ describe('通知渠道面板 · 上限与新增', () => {
     await user.click(await screen.findByTestId('action-add-channel'));
     await user.type(screen.getByTestId('field-channel-name'), '监控 Webhook');
     await user.selectOptions(screen.getByTestId('field-channel-type'), 'webhook');
+    expect(screen.getByLabelText('启用该渠道')).toHaveAttribute('id', 'channel-enabled');
+    expect(screen.getByLabelText('允许内网 / 本机地址')).toHaveAttribute(
+      'id',
+      'channel-allow-private',
+    );
 
     expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
     expect(screen.getByTestId('field-channel-header-name')).toBeInTheDocument();

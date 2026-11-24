@@ -67,9 +67,13 @@ export function EditorBar({
       </Button>
       <EditorIdentity resource={resource} dirty={dirty} />
       <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-        <label className="flex h-8 items-center gap-1.5 rounded-sm border border-border-soft bg-surface px-2 text-meta text-muted max-lg:hidden">
+        <label
+          htmlFor="resource-enabled"
+          className="flex h-8 items-center gap-1.5 rounded-sm border border-border-soft bg-surface px-2 text-meta text-muted max-lg:hidden"
+        >
           启用
           <Switch
+            id="resource-enabled"
             checked={enabled}
             onCheckedChange={onToggleEnabled}
             aria-label="启用资源"

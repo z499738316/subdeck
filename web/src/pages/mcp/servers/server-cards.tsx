@@ -70,10 +70,7 @@ const ICON_SM_VISUAL =
  */
 function ServerCardFooter({ server, actions, checking, updating }: CardProps) {
   return (
-    <div
-      className="mt-2 flex flex-col gap-2 border-t border-border-soft pt-2 max-lg:gap-2.5"
-      onClick={(event) => event.stopPropagation()}
-    >
+    <div className="mt-2 flex flex-col gap-2 border-t border-border-soft pt-2 max-lg:gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
         <span className="font-mono">
           工具 {formatNumber(server.toolCount)} · Token {formatNumber(server.activeTokenCount)}/
@@ -179,12 +176,11 @@ function CompactServerCard({ server, actions, checking, feedback, className, sty
   const status = serverStatus(server);
   return (
     <article
-      className={cn(CARD_SHELL, 'cursor-pointer', className)}
+      className={cn(CARD_SHELL, className)}
       data-sd-spotlight="true"
       data-compact="true"
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
-      onClick={() => actions.onEdit(server)}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <TypeBadge code={server.transport} />
@@ -208,7 +204,7 @@ function CompactServerCard({ server, actions, checking, feedback, className, sty
         <StatusLamp status={healthLamp(server.health?.status)} label={status.label} />
       </div>
       {feedback ? <CompactCheckFeedback outcome={feedback} /> : null}
-      <div className="mt-auto pt-3" onClick={(event) => event.stopPropagation()}>
+      <div className="mt-auto pt-3">
         <div className="flex items-center gap-1 border-t border-border-soft pt-2">
           <Button size="sm" variant="ghost" onClick={() => actions.onEdit(server)}>
             <Pencil aria-hidden className="size-3.5" />
@@ -258,11 +254,10 @@ export function McpServerCard({
   }
   return (
     <article
-      className={cn(CARD_SHELL, 'cursor-pointer', className)}
+      className={cn(CARD_SHELL, className)}
       data-sd-spotlight="true"
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
-      onClick={() => actions.onEdit(server)}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -275,7 +270,7 @@ export function McpServerCard({
           <h3 className="mt-1 break-all text-title-sm font-semibold text-text">{server.name}</h3>
           <div className="break-all font-mono text-meta text-muted">/mcp/s/{server.slug}</div>
         </div>
-        <div onClick={(event) => event.stopPropagation()}>
+        <div>
           <Switch
             checked={server.enabled}
             disabled={updating}

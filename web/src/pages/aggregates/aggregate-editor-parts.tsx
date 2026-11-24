@@ -69,6 +69,7 @@ export function EditorBody({
             id="aggregate-name"
             value={form.name}
             maxLength={80}
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意的初始焦点：聚合编辑器打开即聚焦名称；Radix Dialog 默认聚焦首个可 Tab 元素（聚合类型单选），移除会把焦点移到类型单选并改变原有输入路径。AC-14 已登记。
             autoFocus
             placeholder="例如：家庭聚合"
             onChange={(event) => patch({ name: event.target.value })}

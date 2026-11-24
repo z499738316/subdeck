@@ -1,9 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { McpServer } from '@/lib/api-types';
+import type { CheckOutcome } from '@/components/mcp/check-model';
 import ResourcesPage from '@/pages/resources/resources-page';
 import { renderWithProviders } from '@/test/utils';
+import { McpServerCard } from './server-cards';
 
 const apiMocks = vi.hoisted(() => ({
   resources: vi.fn(),
@@ -346,5 +348,113 @@ describe('MCP 资源子视图·列表与操作', () => {
     apiMocks.mcpServers.mockResolvedValue(listPayload);
     await userEvent.setup().click(screen.getByText('重试'));
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+  });
+});
+
+function serverCardCallbacks() {
+  return {
+    onEdit: vi.fn(),
+    onDelete: vi.fn(),
+    onCheck: vi.fn(),
+    onToggleEnabled: vi.fn(),
+    onToggleDirect: vi.fn(),
+    onTools: vi.fn(),
+    onTokens: vi.fn(),
+    onExport: vi.fn(),
+  };
+}
+
+const recoveredFeedback: CheckOutcome = {
+  key: 'mcp:2',
+  name: 'GitHub MCP',
+  status: 'on',
+  toolCount: 4,
+  recovered: true,
+};
+
+function renderServerCard(
+  actions: ReturnType<typeof serverCardCallbacks>,
+  onDismissFeedback = vi.fn(),
+) {
+  renderWithProviders(
+    <McpServerCard
+      server={github}
+      actions={actions}
+      checking={false}
+      updating={false}
+      feedback={recoveredFeedback}
+      onDismissFeedback={onDismissFeedback}
+    />,
+  );
+  return { card: screen.getByTestId('mcp-server-card-2'), onDismissFeedback };
+}
+
+describe('MCP 服务器卡片·键盘编辑入口', () => {
+  it('card stays non-interactive and the edit button handles Enter/Space once', async () => {
+    const user = userEvent.setup();
+    const actions = serverCardCallbacks();
+    const { card } = renderServerCard(actions);
+
+    expect(card.tagName).toBe('ARTICLE');
+    expect(card).not.toHaveAttribute('role');
+    expect(card).not.toHaveAttribute('tabindex');
+    expect(card.className).not.toContain('cursor-pointer');
+
+    const edit = within(card).getByRole('button', { name: '编辑' });
+    await user.click(edit);
+    expect(actions.onEdit).toHaveBeenCalledTimes(1);
+
+    edit.focus();
+    await user.keyboard('{Enter}');
+    expect(actions.onEdit).toHaveBeenCalledTimes(2);
+
+    edit.focus();
+    await user.keyboard(' ');
+    expect(actions.onEdit).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('MCP 服务器卡片·不误触', () => {
+  it('blank area and feedback panel do not open edit; dismiss stays isolated', async () => {
+    const user = userEvent.setup();
+    const actions = serverCardCallbacks();
+    const { card, onDismissFeedback } = renderServerCard(actions);
+
+    await user.click(within(card).getByRole('heading', { name: 'GitHub MCP' }));
+    expect(actions.onEdit).not.toHaveBeenCalled();
+
+    await user.click(within(card).getByText('检查已恢复'));
+    expect(actions.onEdit).not.toHaveBeenCalled();
+
+    await user.click(within(card).getByRole('button', { name: '关闭检查结果' }));
+    expect(onDismissFeedback).toHaveBeenCalledTimes(1);
+    expect(actions.onEdit).not.toHaveBeenCalled();
+  });
+});
+
+describe('MCP 资源子视图·a11y 可访问名称与 label 关联', () => {
+  beforeEach(resetDefaults);
+
+  it('通知提示「去设置」链接的可访问名称包含可见文本', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+    const link = screen.getByRole('link', { name: '去设置：前往通知设置勾选 MCP 告警事件' });
+    expect(link).toHaveTextContent('去设置');
+  });
+
+  it('导出弹窗格式单选通过 label 关联且可见文本包含在名称中', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    const card = await screen.findByTestId('mcp-server-card-2');
+    await user.click(within(card).getByRole('button', { name: '导出' }));
+    const dialog = await screen.findByTestId('dialog-mcp-export');
+    expect(within(dialog).getByLabelText(/Claude Code JSON/)).toHaveAttribute(
+      'id',
+      'mcp-export-format-claude',
+    );
+    const ccswitch = within(dialog).getByLabelText(/CC Switch JSON/);
+    expect(ccswitch).toHaveAttribute('id', 'mcp-export-format-ccswitch');
+    await user.click(within(dialog).getByText('CC Switch JSON'));
+    await waitFor(() => expect(ccswitch).toBeChecked());
   });
 });

@@ -28,6 +28,7 @@ export function NewResourceFields({
           {...form.register('name')}
           data-testid="field-name"
           maxLength={80}
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意的初始焦点：新建资源打开即聚焦名称；Radix Dialog 默认聚焦首个可 Tab 元素（资源类型按钮），移除会把焦点移到类型按钮并改变原有输入路径。AC-14 已登记。
           autoFocus
           autoComplete="off"
           placeholder="例如：私人代理规则"

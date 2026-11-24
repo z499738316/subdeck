@@ -39,7 +39,7 @@ export function SettingsMigrationNotice() {
           新的设置页按分区组织；旧设置弹层已下线，旧链接会直接进入对应分区。此提示只在本次会话中隐藏。
         </p>
       </div>
-      <Button variant="ghost" size="sm" aria-label="关闭设置迁移提示" onClick={dismiss}>
+      <Button variant="ghost" size="sm" aria-label="知道了，关闭设置迁移提示" onClick={dismiss}>
         知道了
       </Button>
     </div>

@@ -159,3 +159,14 @@ describe('AppShell 底栏高度', () => {
     );
   });
 });
+
+describe('壳品牌链接可访问名称', () => {
+  it('侧栏与移动顶栏品牌链接的 aria-label 均包含可见文本', () => {
+    renderShell();
+    const links = screen.getAllByRole('link', { name: '订阅控制台 Sub-Deck 首页' });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute('aria-label', '订阅控制台 Sub-Deck 首页');
+    }
+  });
+});

@@ -78,9 +78,13 @@ function RemoteControls({
   const working = busy !== null;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3">
-      <label className="flex items-center gap-2 text-meta text-text">
+      <label
+        htmlFor="holiday-remote-enabled"
+        className="flex items-center gap-2 text-meta text-text"
+      >
         远程拉取
         <Switch
+          id="holiday-remote-enabled"
           checked={remote.enabled}
           disabled={working}
           onCheckedChange={onToggle}

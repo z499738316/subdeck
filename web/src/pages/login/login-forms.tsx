@@ -161,6 +161,7 @@ export function LoginForm({
             id={id}
             className="h-10 max-lg:h-11"
             autoComplete="username"
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入登录页即聚焦账号输入；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
             autoFocus={autoFocus}
             aria-describedby={describedBy}
             aria-invalid={Boolean(form.formState.errors.username) || undefined}
@@ -225,6 +226,7 @@ export function SetupForm({
             id={id}
             className="h-10 max-lg:h-11"
             autoComplete="username"
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入初始化页即聚焦管理员账号；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
             autoFocus={autoFocus}
             aria-describedby={describedBy}
             aria-invalid={Boolean(form.formState.errors.username) || undefined}

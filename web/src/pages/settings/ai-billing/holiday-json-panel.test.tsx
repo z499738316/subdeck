@@ -5,6 +5,7 @@ import { ApiError } from '@/lib/errors';
 import { renderWithProviders } from '@/test/utils';
 import { makeHolidayCalendar } from './holiday-fixtures';
 import { HolidayJsonPanel } from './holiday-json-panel';
+import { HolidayRemotePanel } from './holiday-remote-panel';
 import { validateHolidayDraft } from './holiday-model';
 
 const apiMocks = vi.hoisted(() => ({
@@ -110,5 +111,15 @@ describe('节假日 JSON 面板', () => {
       expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ json: saved.json })),
     );
     expect(toastMocks.success).toHaveBeenCalled();
+  });
+});
+
+describe('远程节假日拉取开关', () => {
+  it('「远程拉取」开关与 label 程序化关联', () => {
+    const calendar = makeHolidayCalendar();
+    renderWithProviders(<HolidayRemotePanel remote={calendar.remote} onChanged={vi.fn()} />);
+    const toggle = screen.getByLabelText('远程拉取');
+    expect(toggle).toHaveAttribute('id', 'holiday-remote-enabled');
+    expect(toggle).toHaveAttribute('role', 'switch');
   });
 });

@@ -34,6 +34,13 @@ import {
 } from './export-model';
 import type { McpExportDialogProps } from './types';
 
+const EXPORT_CARD =
+  'flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-control';
+const EXPORT_CARD_WARN =
+  'flex cursor-pointer items-start gap-2 rounded-sm border border-warn/50 bg-warn-soft/40 p-2.5';
+const PLACEHOLDER_ID = 'mcp-export-plaintext-placeholder';
+const PLAINTEXT_ID = 'mcp-export-plaintext-plaintext';
+
 function ExportControls({
   format,
   onFormatChange,
@@ -56,18 +63,18 @@ function ExportControls({
           onValueChange={(value) => onFormatChange(value as ExportFormat)}
           className="sm:grid-cols-2"
         >
-          {MCP_EXPORT_FORMATS.map((item) => (
-            <label
-              key={item.value}
-              className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-control"
-            >
-              <RadioGroupItem value={item.value} className="mt-0.5" />
-              <span className="min-w-0">
-                <span className="block text-body font-medium text-text">{item.label}</span>
-                <span className="mt-0.5 block text-meta text-muted">{item.hint}</span>
-              </span>
-            </label>
-          ))}
+          {MCP_EXPORT_FORMATS.map((item) => {
+            const id = `mcp-export-format-${item.value}`;
+            return (
+              <label key={item.value} htmlFor={id} className={EXPORT_CARD}>
+                <RadioGroupItem id={id} value={item.value} className="mt-0.5" />
+                <span className="min-w-0">
+                  <span className="block text-body font-medium text-text">{item.label}</span>
+                  <span className="mt-0.5 block text-meta text-muted">{item.hint}</span>
+                </span>
+              </label>
+            );
+          })}
         </RadioGroup>
       </div>
       <div>
@@ -77,8 +84,8 @@ function ExportControls({
           onValueChange={(value) => onPlaintextChange(value === 'plaintext')}
           className="sm:grid-cols-2"
         >
-          <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-surface p-2.5 hover:border-border-control">
-            <RadioGroupItem value="placeholder" className="mt-0.5" />
+          <label htmlFor={PLACEHOLDER_ID} className={EXPORT_CARD}>
+            <RadioGroupItem id={PLACEHOLDER_ID} value="placeholder" className="mt-0.5" />
             <span>
               <span className="block text-body font-medium text-text">占位符（默认）</span>
               <span className="mt-0.5 block text-meta text-muted">
@@ -86,8 +93,8 @@ function ExportControls({
               </span>
             </span>
           </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-warn/50 bg-warn-soft/40 p-2.5">
-            <RadioGroupItem value="plaintext" className="mt-0.5" />
+          <label htmlFor={PLAINTEXT_ID} className={EXPORT_CARD_WARN}>
+            <RadioGroupItem id={PLAINTEXT_ID} value="plaintext" className="mt-0.5" />
             <span>
               <span className="flex items-center gap-1 text-body font-medium text-warn">
                 <ShieldAlert aria-hidden className="size-3.5" />

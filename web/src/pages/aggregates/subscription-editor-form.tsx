@@ -29,7 +29,6 @@ function SubscriptionIdentityFields({
           id="subscription-name"
           value={form.name}
           maxLength={128}
-          autoFocus
           placeholder="例如：家庭机场"
           onChange={(event) => patch({ name: event.target.value })}
         />
@@ -229,12 +228,16 @@ function SubscriptionTokenFields({
   const clear = () => patch({ tokenEnabled: false, tokenKind: 'clear', tokenValue: '' });
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex min-h-10 items-center justify-between gap-3 text-body">
+      <label
+        htmlFor="subscription-token-enabled"
+        className="flex min-h-10 items-center justify-between gap-3 text-body"
+      >
         <span>
           访问密钥
           <span className="block text-meta text-muted">6–128 个字符；关闭开关会在保存时清除。</span>
         </span>
         <Switch
+          id="subscription-token-enabled"
           checked={form.tokenEnabled}
           aria-label="启用订阅访问密钥"
           onCheckedChange={(checked) =>

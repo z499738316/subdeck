@@ -70,8 +70,12 @@ function TvboxSourceRow({
         onName={(name) => onChange({ name })}
         onUrl={(url) => onChange({ url })}
       />
-      <label className="flex min-h-10 items-center gap-2 text-meta text-muted">
+      <label
+        htmlFor={`tvbox-source-enabled-${index}`}
+        className="flex min-h-10 items-center gap-2 text-meta text-muted"
+      >
         <Switch
+          id={`tvbox-source-enabled-${index}`}
           checked={source.enabled}
           onCheckedChange={(checked) => onChange({ enabled: checked === true })}
           aria-label="启用该源"

@@ -31,72 +31,8 @@ interface BaselineEntry {
   note: string;
 }
 
-/** 存量 critical/serious 精确基线；只减不增，修改须同步 docs/tech-debt.md §8。 */
-const BASELINE: readonly BaselineEntry[] = [
-  {
-    page: '#/',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.xl\\:px-4',
-    count: 1,
-    debt: 'A11Y-01',
-    note: '壳品牌链接 aria-label「订阅控制台首页」未包含可见文本 Sub-Deck',
-  },
-  {
-    page: '#/aggregates',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.xl\\:px-4',
-    count: 1,
-    debt: 'A11Y-02',
-    note: '壳品牌链接 aria-label「订阅控制台首页」未包含可见文本 Sub-Deck',
-  },
-  {
-    page: '#/settings',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.xl\\:px-4',
-    count: 1,
-    debt: 'A11Y-03',
-    note: '壳品牌链接 aria-label「订阅控制台首页」未包含可见文本 Sub-Deck',
-  },
-  {
-    page: '#/settings',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: 'button[aria-label="关闭设置迁移提示"]',
-    count: 1,
-    debt: 'A11Y-04',
-    note: '迁移提示关闭按钮 aria-label「关闭设置迁移提示」未包含可见文本「知道了」',
-  },
-  {
-    page: '#/logs',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.xl\\:px-4',
-    count: 1,
-    debt: 'A11Y-05',
-    note: '壳品牌链接 aria-label「订阅控制台首页」未包含可见文本 Sub-Deck',
-  },
-  {
-    page: '#/mcp',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.px-3',
-    count: 1,
-    debt: 'A11Y-06',
-    note: '壳品牌链接 aria-label「订阅控制台首页」未包含可见文本 Sub-Deck',
-  },
-  {
-    page: '#/mcp',
-    ruleId: 'label-content-name-mismatch',
-    impact: 'serious',
-    target: '.hover\\:underline',
-    count: 1,
-    debt: 'A11Y-07',
-    note: '通知提示「去设置」链接 aria-label「前往通知设置勾选 MCP 告警事件」未包含可见文本「去设置」',
-  },
-];
+/** S6-7 起 critical/serious 基线必须为 0；新增违规直接失败，不再登记存量。 */
+const BASELINE: readonly BaselineEntry[] = [];
 
 interface AxeViolationLike {
   id: string;

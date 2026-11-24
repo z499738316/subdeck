@@ -153,3 +153,47 @@ describe('外部 Token 创建 · 工具范围边界', () => {
     expect(screen.getByRole('radio', { name: /自定义工具/ })).toBeDisabled();
   });
 });
+
+describe('Token 创建表单 a11y', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.mcpServerTools.mockResolvedValue({ tools });
+  });
+
+  it('工具范围单选可被 label 定位且切换生效', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const all = await screen.findByLabelText(/全部已启用工具/);
+    expect(all).toHaveAttribute('value', 'all');
+    expect(all).toBeChecked();
+    const custom = screen.getByLabelText(/自定义工具/);
+    await user.click(custom);
+    expect(custom).toBeChecked();
+    expect(all).not.toBeChecked();
+  });
+
+  it('内置端点 Profile 单选的可访问名称包含可见文本', async () => {
+    renderWithProviders(
+      <TokenCreateDialog
+        open
+        onOpenChange={() => {}}
+        endpoint={{ type: 'server', id: 0, name: 'subdeck' }}
+        profiles={[
+          {
+            key: 'readonly',
+            name: '只读工具',
+            description: '仅只读工具',
+            readonly: true,
+            toolCount: 2,
+            scopes: [],
+            available: true,
+          },
+        ]}
+        onCreated={() => {}}
+      />,
+      { route: '/mcp' },
+    );
+    const profile = await screen.findByLabelText(/只读工具/);
+    expect(profile).toHaveAttribute('value', 'readonly');
+  });
+});
