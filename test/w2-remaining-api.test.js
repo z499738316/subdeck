@@ -138,7 +138,7 @@ const RULE_CONTENT = [
   'MATCH,REJECT',
 ].join('\n');
 
-test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list 不变', async () => {
+async function assertConvertedRuleFormats() {
   const resource = await createResource({
     name: 'D12 规则',
     slug: 'd12-rules',
@@ -188,7 +188,10 @@ test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list �
   const directOnly = await publicGet('/rules/proxy/d12-rules.adguard.txt?strategy=DIRECT');
   assert.equal(directOnly.response.status, 200);
   assert.match(directOnly.text, /合法的空过滤器/);
+  return resource;
+}
 
+async function assertLegacyListFormats() {
   // 旧 .list text / yaml 输出保持既有契约（输出格式由资源自身 format 决定）。
   const text = await publicGet('/rules/proxy/d12-rules.list');
   assert.equal(text.response.status, 200);
@@ -211,7 +214,10 @@ test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list �
       .join('\n')}\n`
   );
   assert.equal(yamlResource.format, 'yaml');
+  return yaml;
+}
 
+async function assertRuleFormatPreview(resource, yaml) {
   // 预览 API：统计与跳过行号/原因，旧格式也可预览。
   const preview = await api(
     `/api/rule-formats/preview?resourceId=${resource.id}&format=adguard&strategy=REJECT`
@@ -226,9 +232,15 @@ test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list �
   );
   assert.equal(oldPreview.response.status, 200, oldPreview.text);
   assert.equal(oldPreview.json.content, yaml.text);
+}
+
+test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list 不变', async () => {
+  const resource = await assertConvertedRuleFormats();
+  const yaml = await assertLegacyListFormats();
+  await assertRuleFormatPreview(resource, yaml);
 });
 
-test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async () => {
+async function assertProtectedRuleAccess() {
   const protectedRule = await createResource({
     name: 'D12 密钥规则',
     slug: 'd12-token',
@@ -253,7 +265,10 @@ test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async (
     'x-access-token': 'd12-secret-token',
   });
   assert.equal(withHeader.response.status, 200);
+  return protectedRule;
+}
 
+async function assertEmptyRuleSet() {
   const empty = await createResource({
     name: 'D12 空规则',
     slug: 'd12-empty',
@@ -267,7 +282,10 @@ test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async (
   const emptyAdg = await publicGet('/rules/proxy/d12-empty.adguard.txt');
   assert.equal(emptyAdg.response.status, 200);
   assert.match(emptyAdg.text, /合法的空过滤器/);
+  return empty;
+}
 
+async function assertRuleAggregate(protectedRule, empty) {
   const aggregate = await api('/api/aggregates', {
     method: 'POST',
     body: {
@@ -295,7 +313,9 @@ test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async (
   );
   assert.equal(aggPreview.response.status, 200, aggPreview.text);
   assert.equal(aggPreview.json.stats.converted, 1);
+}
 
+async function assertDisabledRuleAccess(protectedRule) {
   const disabled = await api(`/api/resources/${protectedRule.id}`, {
     method: 'PUT',
     body: { enabled: false },
@@ -313,6 +333,13 @@ test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async (
     ).response.status,
     404
   );
+}
+
+test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async () => {
+  const protectedRule = await assertProtectedRuleAccess();
+  const empty = await assertEmptyRuleSet();
+  await assertRuleAggregate(protectedRule, empty);
+  await assertDisabledRuleAccess(protectedRule);
 });
 
 /* ------------------------------ D10 OPML ------------------------------ */
@@ -333,7 +360,7 @@ const OPML_CONTENT = {
   ],
 };
 
-test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', async () => {
+async function createOpmlResource() {
   const resource = await createResource({
     name: '家庭订阅',
     slug: 'home-opml',
@@ -347,7 +374,10 @@ test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', asyn
   assert.equal(resource.stats.feeds, 3);
   assert.equal(resource.stats.categories, 2);
   assert.match(resource.content, /^\{/);
+  return resource;
+}
 
+async function assertOpmlPublicXml() {
   const pub = await publicGet('/opml/home-opml.xml');
   assert.equal(pub.response.status, 200);
   assert.match(pub.response.headers.get('content-type'), /application\/xml/);
@@ -362,7 +392,9 @@ test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', asyn
   const etag = pub.response.headers.get('etag');
   const notModified = await publicGet('/opml/home-opml.xml', { 'if-none-match': etag });
   assert.equal(notModified.response.status, 304);
+}
 
+async function assertOpmlValidationWarnings(resource) {
   const warnings = [];
   const duplicateSave = await api(`/api/resources/${resource.id}`, {
     method: 'PUT',
@@ -398,7 +430,9 @@ test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', asyn
     },
   });
   assert.equal(badUrl.response.status, 400, badUrl.text);
+}
 
+async function assertOpmlTokenAndVersions(resource) {
   const tokenUpdated = await api(`/api/resources/${resource.id}`, {
     method: 'PUT',
     body: { accessToken: 'opml-secret-token' },
@@ -434,7 +468,9 @@ test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', asyn
   );
   assert.equal(restoredPublic.response.status, 200);
   assert.ok(!restoredPublic.text.includes('无分类'));
+}
 
+async function assertOpmlDisabled(resource) {
   const disabled = await api(`/api/resources/${resource.id}`, {
     method: 'PUT',
     body: { enabled: false },
@@ -444,6 +480,14 @@ test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', asyn
     (await publicGet('/opml/home-opml.xml?token=opml-secret-token')).response.status,
     404
   );
+}
+
+test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', async () => {
+  const resource = await createOpmlResource();
+  await assertOpmlPublicXml();
+  await assertOpmlValidationWarnings(resource);
+  await assertOpmlTokenAndVersions(resource);
+  await assertOpmlDisabled(resource);
 });
 
 test('D10 非法清单在创建时返回 400，空内容允许进入编辑器', async () => {
@@ -485,7 +529,7 @@ test('D10 非法清单在创建时返回 400，空内容允许进入编辑器', 
 
 /* ------------------------------- D9 MCP ------------------------------- */
 
-test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏', async () => {
+async function createMcpStdioServer() {
   const stdio = await api('/api/mcp/servers', {
     method: 'POST',
     body: {
@@ -503,7 +547,10 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
   assert.equal(stdio.json.server.envCount, 2);
   assert.ok(!stdio.text.includes('stdio-secret-value'));
   assert.ok(!stdio.text.includes('npx'));
+  return stdio;
+}
 
+async function assertMcpValidationErrors(stdio) {
   const missingCommand = await api('/api/mcp/servers', {
     method: 'POST',
     body: { name: 'bad-stdio', transport: 'stdio' },
@@ -531,7 +578,9 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
     method: 'DELETE',
   });
   assert.equal(duplicateDeleted.response.status, 200, duplicateDeleted.text);
+}
 
+async function createMcpRemoteServers() {
   const remote = await api('/api/mcp/servers', {
     method: 'POST',
     body: {
@@ -558,7 +607,10 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
     body: { name: 'ws-server', transport: 'ws', url: 'wss://ws.example/mcp' },
   });
   assert.equal(ws.response.status, 201, ws.text);
+  return ws;
+}
 
+async function assertMcpListAndClaudeExport() {
   const list = await api('/api/mcp/servers');
   assert.equal(list.response.status, 200, list.text);
   // 1.31.0：内置虚拟服务 id=0 置顶，外部 4 个紧随其后。
@@ -594,7 +646,9 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
   assert.equal(claude.json.variables.length, 6);
   assert.ok(!claude.text.includes('stdio-secret-value'));
   assert.ok(!claude.text.includes('header-secret-value'));
+}
 
+async function assertMcpPlaintextExportAndAudit() {
   const ccswitch = await api('/api/mcp/export?format=ccswitch');
   assert.equal(ccswitch.response.status, 200, ccswitch.text);
   assert.equal(ccswitch.json.config.mcpServers['family-files'].type, 'stdio');
@@ -618,7 +672,9 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
   assert.ok(audit.text.includes('mcp.export'));
   assert.ok(!audit.text.includes('stdio-secret-value'));
   assert.ok(!audit.text.includes('header-secret-value'));
+}
 
+async function assertMcpEnvKeepAndRemove(stdio) {
   // 已有值留空保持不变，显式 remove 才删除。
   const keep = await api(`/api/mcp/servers/${stdio.json.server.id}`, {
     method: 'PUT',
@@ -642,13 +698,110 @@ test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏
   assert.deepEqual(removed.json.server.envKeys, []);
   const afterRemove = await api('/api/mcp/export?format=claude');
   assert.equal(afterRemove.json.config.mcpServers['family-files'].env, undefined);
+}
 
+async function deleteMcpServer(ws) {
   assert.equal((await api('/api/mcp/export', { auth: false })).response.status, 401);
 
   const deleted = await api(`/api/mcp/servers/${ws.json.server.id}`, { method: 'DELETE' });
   assert.equal(deleted.response.status, 200, deleted.text);
   assert.equal((await api(`/api/mcp/servers/${ws.json.server.id}`)).response.status, 404);
+}
+
+test('D9 MCP CRUD、掩码、占位符导出、明文二次确认与审计脱敏', async () => {
+  const stdio = await createMcpStdioServer();
+  await assertMcpValidationErrors(stdio);
+  const ws = await createMcpRemoteServers();
+  await assertMcpListAndClaudeExport();
+  await assertMcpPlaintextExportAndAudit();
+  await assertMcpEnvKeepAndRemove(stdio);
+  await deleteMcpServer(ws);
 });
+
+async function createMcpHealthServer(fake) {
+  // 1.32.0：保存私网地址必须显式 allowPrivate，默认直接 400 且不发起请求。
+  const blockedCreate = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: {
+      name: 'local-http',
+      transport: 'http',
+      url: `${fake.url}/ok`,
+      headers: [{ key: 'Authorization', value: 'Bearer should-not-be-sent' }],
+      env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
+    },
+  });
+  assert.equal(blockedCreate.response.status, 400, blockedCreate.text);
+  assert.equal(blockedCreate.json.error.code, 'invalid_config');
+  assert.equal(blockedCreate.json.error.field, 'url');
+  assert.equal(fake.requests.length, 0);
+
+  const created = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: {
+      name: 'local-http',
+      transport: 'http',
+      url: `${fake.url}/ok`,
+      allowPrivate: true,
+      headers: [{ key: 'Authorization', value: 'Bearer should-not-be-sent' }],
+      env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
+    },
+  });
+  assert.equal(created.response.status, 201, created.text);
+  const id = created.json.server.id;
+  assert.equal(created.json.server.allowPrivate, true);
+  return id;
+}
+
+async function assertMcpHealthOk(fake, id) {
+  const ok = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
+  assert.equal(ok.response.status, 200, ok.text);
+  assert.equal(ok.json.result.status, 'on');
+  assert.equal(ok.json.result.error, '');
+  assert.equal(ok.json.server.lastCheckStatus, 'on');
+  assert.ok(ok.json.server.lastCheckAt);
+  const hit = fake.requests.at(-1);
+  assert.equal(hit.method, 'POST');
+  assert.equal(hit.url, '/ok');
+  // 管理员配置的上游 header 会用于健康检查；env 不会转成请求 header。
+  assert.equal(hit.headers.authorization, 'Bearer should-not-be-sent');
+  assert.equal(hit.headers['x-secret'], undefined);
+}
+
+async function assertMcpHealthProtocolErrors(fake, id) {
+  const big = await api(`/api/mcp/servers/${id}`, {
+    method: 'PUT',
+    body: { url: `${fake.url}/big` },
+  });
+  assert.equal(big.response.status, 200, big.text);
+  const bigCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
+  assert.equal(bigCheck.response.status, 200, bigCheck.text);
+  // 1.32.0 健康检查要求真实 MCP JSON-RPC；普通 JSON 响应判为协议错误。
+  assert.equal(bigCheck.json.result.status, 'bad');
+  assert.equal(bigCheck.json.result.errorCode, 'upstream_protocol_error');
+
+  const loop = await api(`/api/mcp/servers/${id}`, {
+    method: 'PUT',
+    body: { url: `${fake.url}/redirect-loop` },
+  });
+  assert.equal(loop.response.status, 200, loop.text);
+  const loopCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
+  assert.equal(loopCheck.response.status, 200, loopCheck.text);
+  assert.equal(loopCheck.json.result.status, 'bad');
+  assert.equal(loopCheck.json.result.errorCode, 'upstream_protocol_error');
+  assert.match(loopCheck.json.result.error, /重定向次数过多/);
+
+  const stdio = await api('/api/mcp/servers', {
+    method: 'POST',
+    body: { name: 'check-stdio', transport: 'stdio', command: 'echo' },
+  });
+  const stdioCheck = await api(`/api/mcp/servers/${stdio.json.server.id}/check`, {
+    method: 'POST',
+  });
+  // 1.32.0 对 stdio 也执行真实 initialize；echo 不是 MCP，返回 bad 而不是 400/崩溃。
+  assert.equal(stdioCheck.response.status, 200, stdioCheck.text);
+  assert.equal(stdioCheck.json.result.status, 'bad');
+  assert.ok(stdioCheck.json.result.errorCode);
+}
 
 test('D9 健康检查：默认拒绝私网、显式允许后可达、非 MCP/stdio 失败不阻塞', async () => {
   const fake = await startFakeServer((req, res) => {
@@ -668,83 +821,9 @@ test('D9 健康检查：默认拒绝私网、显式允许后可达、非 MCP/std
     sendJson(res, 200, { ok: true, ua: req.headers['user-agent'] || '' });
   });
   try {
-    // 1.32.0：保存私网地址必须显式 allowPrivate，默认直接 400 且不发起请求。
-    const blockedCreate = await api('/api/mcp/servers', {
-      method: 'POST',
-      body: {
-        name: 'local-http',
-        transport: 'http',
-        url: `${fake.url}/ok`,
-        headers: [{ key: 'Authorization', value: 'Bearer should-not-be-sent' }],
-        env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
-      },
-    });
-    assert.equal(blockedCreate.response.status, 400, blockedCreate.text);
-    assert.equal(blockedCreate.json.error.code, 'invalid_config');
-    assert.equal(blockedCreate.json.error.field, 'url');
-    assert.equal(fake.requests.length, 0);
-
-    const created = await api('/api/mcp/servers', {
-      method: 'POST',
-      body: {
-        name: 'local-http',
-        transport: 'http',
-        url: `${fake.url}/ok`,
-        allowPrivate: true,
-        headers: [{ key: 'Authorization', value: 'Bearer should-not-be-sent' }],
-        env: [{ key: 'SECRET', value: 'should-not-be-sent' }],
-      },
-    });
-    assert.equal(created.response.status, 201, created.text);
-    const id = created.json.server.id;
-    assert.equal(created.json.server.allowPrivate, true);
-
-    const ok = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
-    assert.equal(ok.response.status, 200, ok.text);
-    assert.equal(ok.json.result.status, 'on');
-    assert.equal(ok.json.result.error, '');
-    assert.equal(ok.json.server.lastCheckStatus, 'on');
-    assert.ok(ok.json.server.lastCheckAt);
-    const hit = fake.requests.at(-1);
-    assert.equal(hit.method, 'POST');
-    assert.equal(hit.url, '/ok');
-    // 管理员配置的上游 header 会用于健康检查；env 不会转成请求 header。
-    assert.equal(hit.headers.authorization, 'Bearer should-not-be-sent');
-    assert.equal(hit.headers['x-secret'], undefined);
-
-    const big = await api(`/api/mcp/servers/${id}`, {
-      method: 'PUT',
-      body: { url: `${fake.url}/big` },
-    });
-    assert.equal(big.response.status, 200, big.text);
-    const bigCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
-    assert.equal(bigCheck.response.status, 200, bigCheck.text);
-    // 1.32.0 健康检查要求真实 MCP JSON-RPC；普通 JSON 响应判为协议错误。
-    assert.equal(bigCheck.json.result.status, 'bad');
-    assert.equal(bigCheck.json.result.errorCode, 'upstream_protocol_error');
-
-    const loop = await api(`/api/mcp/servers/${id}`, {
-      method: 'PUT',
-      body: { url: `${fake.url}/redirect-loop` },
-    });
-    assert.equal(loop.response.status, 200, loop.text);
-    const loopCheck = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
-    assert.equal(loopCheck.response.status, 200, loopCheck.text);
-    assert.equal(loopCheck.json.result.status, 'bad');
-    assert.equal(loopCheck.json.result.errorCode, 'upstream_protocol_error');
-    assert.match(loopCheck.json.result.error, /重定向次数过多/);
-
-    const stdio = await api('/api/mcp/servers', {
-      method: 'POST',
-      body: { name: 'check-stdio', transport: 'stdio', command: 'echo' },
-    });
-    const stdioCheck = await api(`/api/mcp/servers/${stdio.json.server.id}/check`, {
-      method: 'POST',
-    });
-    // 1.32.0 对 stdio 也执行真实 initialize；echo 不是 MCP，返回 bad 而不是 400/崩溃。
-    assert.equal(stdioCheck.response.status, 200, stdioCheck.text);
-    assert.equal(stdioCheck.json.result.status, 'bad');
-    assert.ok(stdioCheck.json.result.errorCode);
+    const id = await createMcpHealthServer(fake);
+    await assertMcpHealthOk(fake, id);
+    await assertMcpHealthProtocolErrors(fake, id);
   } finally {
     await fake.close();
   }

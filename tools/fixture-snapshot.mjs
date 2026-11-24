@@ -311,65 +311,82 @@ export function generateFixture(options) {
     if (!options.force) throw new FixtureError('输出目录已存在', EXIT_OUTPUT_EXISTS);
     assertForceable(out);
   }
-  const quiet = Boolean(options.quiet);
-  const profile = process.env.FIXTURE_PROFILE === '1';
-  const logger = options.logger || ((line) => process.stdout.write(`${line}\n`));
-  const sourceShaBefore = fileDigest(sourcePath).sha256;
-  const sourceDb = openSource(sourcePath);
-  let staging = null;
+  return generateFixtureStaging(options, { sourcePath, out, manifestPath, relative });
+}
+
+function generateFixtureStaging(options, { sourcePath, out, manifestPath, relative }) {
+  const ctx = {
+    sourcePath,
+    out,
+    manifestPath,
+    relative,
+    quiet: Boolean(options.quiet),
+    profile: process.env.FIXTURE_PROFILE === '1',
+    logger: options.logger || ((line) => process.stdout.write(`${line}\n`)),
+    sourceShaBefore: fileDigest(sourcePath).sha256,
+    sourceDb: openSource(sourcePath),
+    staging: null,
+    force: Boolean(options.force),
+  };
   try {
-    let sourceRowCounts;
-    try {
-      sourceRowCounts = precheckSource(sourceDb);
-    } catch (err) {
-      throw err instanceof FixtureError ? err : new FixtureError(err.message, EXIT_USAGE);
-    }
-    staging = createToolTmpDir('staging');
-    const dbPath = path.join(staging, 'subdeck.db');
-    fs.copyFileSync(sourcePath, dbPath);
-    fs.chmodSync(dbPath, 0o600);
-    const outputDb = new Database(dbPath);
-    try {
-      const { masking, report } = buildAndVerify({
-        sourcePath,
-        staging,
-        sourceDb,
-        outputDb,
-        sourceRowCounts,
-        sourceShaBefore,
-        logger,
-        quiet,
-        profile,
-      });
-      for (const table of TABLE_NAMES) logTable(logger, table, report.row_counts[table], quiet);
-      outputDb.exec('PRAGMA journal_mode=DELETE');
-      outputDb.close();
-      cleanupDatabaseSidecars(staging);
-      const manifest = writeFixtureManifest({
-        staging,
-        sourcePath,
-        out,
-        masking,
-        report,
-        relative,
-      });
-      publishStaging(staging, out, Boolean(options.force));
-      logger(
-        quiet
-          ? `fixture generated: tables=${TABLE_NAMES.length} scan_hits=${report.scan.hits} equality_hits=${report.sensitive_equality_hits}`
-          : `fixture generated: out=${path.basename(out)} tables=${TABLE_NAMES.length} scan_hits=${report.scan.hits} equality_hits=${report.sensitive_equality_hits}`,
-      );
-      return { out, manifest, report, manifestPath };
-    } finally {
-      try {
-        outputDb.close();
-      } catch {
-        /* 已关闭 */
-      }
-    }
+    return runFixtureBuild(ctx);
   } finally {
-    sourceDb.close();
-    if (staging) removeToolTmpDir(staging);
+    ctx.sourceDb.close();
+    if (ctx.staging) removeToolTmpDir(ctx.staging);
+  }
+}
+
+function runFixtureBuild(ctx) {
+  const { sourcePath, sourceDb, sourceShaBefore, logger, quiet, profile } = ctx;
+  let sourceRowCounts;
+  try {
+    sourceRowCounts = precheckSource(sourceDb);
+  } catch (err) {
+    throw err instanceof FixtureError ? err : new FixtureError(err.message, EXIT_USAGE);
+  }
+  const staging = createToolTmpDir('staging');
+  ctx.staging = staging;
+  const dbPath = path.join(staging, 'subdeck.db');
+  fs.copyFileSync(sourcePath, dbPath);
+  fs.chmodSync(dbPath, 0o600);
+  const outputDb = new Database(dbPath);
+  try {
+    const { masking, report } = buildAndVerify({
+      sourcePath,
+      staging,
+      sourceDb,
+      outputDb,
+      sourceRowCounts,
+      sourceShaBefore,
+      logger,
+      quiet,
+      profile,
+    });
+    for (const table of TABLE_NAMES) logTable(logger, table, report.row_counts[table], quiet);
+    outputDb.exec('PRAGMA journal_mode=DELETE');
+    outputDb.close();
+    cleanupDatabaseSidecars(staging);
+    const manifest = writeFixtureManifest({
+      staging,
+      sourcePath,
+      out: ctx.out,
+      masking,
+      report,
+      relative: ctx.relative,
+    });
+    publishStaging(staging, ctx.out, ctx.force);
+    logger(
+      quiet
+        ? `fixture generated: tables=${TABLE_NAMES.length} scan_hits=${report.scan.hits} equality_hits=${report.sensitive_equality_hits}`
+        : `fixture generated: out=${path.basename(ctx.out)} tables=${TABLE_NAMES.length} scan_hits=${report.scan.hits} equality_hits=${report.sensitive_equality_hits}`,
+    );
+    return { out: ctx.out, manifest, report, manifestPath: ctx.manifestPath };
+  } finally {
+    try {
+      outputDb.close();
+    } catch {
+      /* 已关闭 */
+    }
   }
 }
 

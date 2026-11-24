@@ -123,72 +123,80 @@ async function waitForReceived(expected, timeoutMs = 5000) {
   return received.length;
 }
 
-test.before(async () => {
-  upstream = http.createServer((req, res) => {
-    // 请求体内容不用，但要读完才会触发 end。
-    req.on('data', () => {});
-    req.on('end', () => {
-      if (req.url === '/v1/messages/count_tokens') {
-        if (upstreamMode === 'count-invalid') {
-          sendJson(res, 200, { input_tokens: null });
-          return;
-        }
-        sendJson(res, 200, { input_tokens: 10 });
+function handleAlertsUpstream(req, res) {
+  // 请求体内容不用，但要读完才会触发 end。
+  req.on('data', () => {});
+  req.on('end', () => {
+    if (req.url === '/v1/messages/count_tokens') {
+      if (upstreamMode === 'count-invalid') {
+        sendJson(res, 200, { input_tokens: null });
         return;
       }
-      if (req.url === '/v1/messages') {
-        if (upstreamMode === 'error500') {
-          sendJson(res, 500, {
-            error: {
-              message: `${SECRET_MARKER} upstream failure at http://127.0.0.1:${upstreamPort}/v1/messages?token=${UPSTREAM_KEY}`,
-            },
-          });
-          return;
-        }
-        if (upstreamMode === 'sse-error') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: error\ndata: ${JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `${SECRET_MARKER} stream failure at http://127.0.0.1:${upstreamPort}`,
-              },
-            })}\n\n`
-          );
-          return;
-        }
-        sendJson(res, 200, {
-          id: 'msg_e2e',
-          type: 'message',
-          role: 'assistant',
-          model: 'mock-model',
-          content: [{ type: 'text', text: 'pong' }],
-          stop_reason: 'end_turn',
-          stop_sequence: null,
-          usage: { input_tokens: 5, output_tokens: 1 },
+      sendJson(res, 200, { input_tokens: 10 });
+      return;
+    }
+    if (req.url === '/v1/messages') {
+      if (upstreamMode === 'error500') {
+        sendJson(res, 500, {
+          error: {
+            message: `${SECRET_MARKER} upstream failure at http://127.0.0.1:${upstreamPort}/v1/messages?token=${UPSTREAM_KEY}`,
+          },
         });
         return;
       }
-      sendJson(res, 404, { error: { message: 'not found' } });
-    });
+      if (upstreamMode === 'sse-error') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(
+          `event: error\ndata: ${JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'api_error',
+              message: `${SECRET_MARKER} stream failure at http://127.0.0.1:${upstreamPort}`,
+            },
+          })}\n\n`
+        );
+        return;
+      }
+      sendJson(res, 200, {
+        id: 'msg_e2e',
+        type: 'message',
+        role: 'assistant',
+        model: 'mock-model',
+        content: [{ type: 'text', text: 'pong' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 5, output_tokens: 1 },
+      });
+      return;
+    }
+    sendJson(res, 404, { error: { message: 'not found' } });
   });
+}
+
+async function setupAlertsUpstream() {
+  upstream = http.createServer(handleAlertsUpstream);
   await listen(upstream);
   upstreamPort = upstream.address().port;
+}
 
-  receiver = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
-    req.on('end', () => {
-      received.push({ body: raw });
-      sendJson(res, 200, { ok: true });
-    });
+function handleAlertsReceiver(req, res) {
+  let raw = '';
+  req.on('data', (chunk) => {
+    raw += chunk;
   });
+  req.on('end', () => {
+    received.push({ body: raw });
+    sendJson(res, 200, { ok: true });
+  });
+}
+
+async function setupAlertsReceiver() {
+  receiver = http.createServer(handleAlertsReceiver);
   await listen(receiver);
   receiverPort = receiver.address().port;
+}
 
+async function startAlertsE2eServer() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -221,7 +229,9 @@ test.before(async () => {
   });
   assert.equal(setup.response.status, 201, setup.text);
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+}
 
+async function createAlertsFixtures() {
   const resource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -266,6 +276,13 @@ test.before(async () => {
     },
   });
   assert.equal(channel.response.status, 201, channel.text);
+}
+
+test.before(async () => {
+  await setupAlertsUpstream();
+  await setupAlertsReceiver();
+  await startAlertsE2eServer();
+  await createAlertsFixtures();
 });
 
 test.after(async () => {

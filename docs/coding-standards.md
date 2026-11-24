@@ -6,7 +6,7 @@ canonical_for: ["coding-standards"]
 supersedes: []
 ---
 
-# Sub-Deck 代码规范 v3.2
+# Sub-Deck 代码规范 v3.3
 
 - 生效日期：2026-11-11
 - 适用范围：`server.js`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
@@ -15,6 +15,7 @@ supersedes: []
 - v3 变更：前端改为 Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui；新增前端构建/类型/测试门禁；删除原生 `public/js`、`public/css` 规范
 - v3.1 变更（2026-11-11）：新增第 26 节「AI 工具注册与双入口暴露」硬规则
 - v3.2 变更（2026-11-25）：S6-7b 把单 render 函数上限由 80 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js` 同批；第 5 节）
+- v3.3 变更（2026-11-25）：S6-7c 把 `tools/**` 单函数上限由 90 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js`、`test/function-size-s6-7b.test.js` 同批；第 5 节）
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -642,7 +643,7 @@ npm run e2e           # Playwright 真实 Chromium
 - 变更口径：format/size 只检查相对任务 base 的新增/修改文件与未跟踪文件；新文件严判，存量文件按基线/阈值判定，不要求一次性清理历史违规。lint 不分新旧：变更集 0 error，且全仓 `eslint .` 0 error（S3-5b 起），任何新增 error 直接阻断 gate:dev。
 - 基线：`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。size 豁免两种：`skip`（整文件跳过，含函数规模，存量用法）与 `maxLines`（S3-6b2 起，只把“>1000 行存量不得增长”放宽到登记行数，超出输出 `> maxLines（豁免上限）`；函数规模与阈值跨越照常检查；须同时写 `baseLines`/`task`/`reason`，拆分后删除条目），以及函数级 `functions`（S3-6b2 起，按 `名称#序号` 只把该存量超长函数“不得变长”放宽到登记行数，超出输出 `> maxLines（<key> 豁免上限）`）。新条目禁止 `skip`。S3-6c 起 `maxLines`（文件级与函数级）只减不增，新增/放大须带当前任务短码（`SIZE_EXEMPT_TASK` → active 任务 title 首段）且等于实际行数；新增 `skip`（含已有条目改为 skip）同样须带当前任务短码，口径见第 5 章。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 已无基线（S3-5b 删除 `.quality/lint-baseline.json` 与 `lint:baseline`，不再支持用基线豁免存量 error；确需例外只能用带 `--` 理由的同行 `eslint-disable-line`，且不得针对 `max-statements-per-line`/`no-console`，见第 2.2 节）。分层白名单 `.quality/layer-allowlist.json` 只减不增、过期即失败。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。
-- 工具类：`tools/**` 作为独立 tooling 分类，新文件 ≤1600 行、函数 ≤90 行（当前全局流水线工具 1459 行）；仍执行阈值跨越与 >1000 行不得增长规则。
+- 工具类：`tools/**` 作为独立 tooling 分类，新文件 ≤1600 行、函数 ≤60 行（当前全局流水线工具 1573 行）；仍执行阈值跨越与 >1000 行不得增长规则。
 - 已知限制：全量 lint 只拦 error，warning 只报告（数量以 `lint:all` 输出为准；S5-3 起含 jsx-a11y 存量提示，登记见 `docs/tech-debt.md` §8）；脏格式存量文件的新增行不做逐行格式拦截（空白错误仍由 `git diff --check` 覆盖）；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。导入环已纳入门禁（`npm run lint` 内含 `node scripts/check-import-cycles.mjs`，全图 0 环，口径见第 2 节）。后续增强（未纳入当前门禁）：参数个数、嵌套层级、圈复杂度、HTML/Markdown 格式。
 
 ### 24.2 产物衔接检查（2026-11-23 起，strict）

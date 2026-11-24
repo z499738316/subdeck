@@ -493,6 +493,11 @@ test('volcengine-v1：非法 Key、未配置 voice 与业务错误映射', async
 });
 
 test('volcengine-v3 new-console：X-Api-Key、请求体纯净与 NDJSON 字节拼接', async () => {
+  const result = await runVolcengineV3NewConsole();
+  assertVolcengineV3NewConsole(result);
+});
+
+async function runVolcengineV3NewConsole() {
   const resource = providerResource('volcengine-v3', {
     authMode: 'new-console',
     resourceId: 'seed-tts-2.0',
@@ -530,7 +535,10 @@ test('volcengine-v3 new-console：X-Api-Key、请求体纯净与 NDJSON 字节�
     },
     onUsage: (value) => usage.push(value),
   });
+  return { calls, res, usage, first, second };
+}
 
+function assertVolcengineV3NewConsole({ calls, res, usage, first, second }) {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://1.1.1.1/api/v3/tts/unidirectional');
   const headers = calls[0].init.headers;
@@ -553,7 +561,7 @@ test('volcengine-v3 new-console：X-Api-Key、请求体纯净与 NDJSON 字节�
   });
   assertAudioResponse(res, Buffer.concat([first, second]));
   assert.equal(usageOf(usage).detail.units.characters, 3);
-});
+}
 
 test('volcengine-v3：legacy 双头、组合 Key 取第二段、opus 映射与请求体无 OpenAI 字段', async () => {
   const legacy = providerResource('volcengine-v3', { authMode: 'legacy' }, { key: VOLC_KEY });
@@ -614,9 +622,19 @@ test('volcengine-v3：legacy 双头、组合 Key 取第二段、opus 映射与�
 });
 
 test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回落与 1.0 映射', () => {
+  const resolve = createVolcV3VoiceResolver();
+  assertVolcV3VoicePriority(resolve);
+  assertVolcV3AliasFallbacks(resolve);
+  assertVolcV1VoiceAliases(resolve);
+});
+
+function createVolcV3VoiceResolver() {
   const resolve = (typeConfig, body) =>
     resolveTtsRequest({ ai: { model: 'volc-v3-model', typeConfig } }, body);
+  return resolve;
+}
 
+function assertVolcV3VoicePriority(resolve) {
   assert.equal(
     resolve({ provider: 'volcengine-v3' }, { input: 'hi', voice: 'zh_male_other_bigtts' }).voice,
     'zh_male_other_bigtts'
@@ -632,6 +650,9 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
     resolve({ provider: 'volcengine-v3' }, { input: 'hi' }).voice,
     TTS_DEFAULT_VOICE
   );
+}
+
+function assertVolcV3AliasFallbacks(resolve) {
   assert.equal(
     resolve({ provider: 'volcengine-v3' }, { input: 'hi', voice: 'alloy' }).voice,
     TTS_DEFAULT_VOICE,
@@ -674,7 +695,9 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
     ).voice,
     'zh_female_unknown_uranus_bigtts'
   );
+}
 
+function assertVolcV1VoiceAliases(resolve) {
   // v1 的六个别名始终映射；未知音色原样透传。
   assert.equal(
     resolve({ provider: 'volcengine-v1' }, { input: 'hi', voice: 'nova' }).voice,
@@ -709,9 +732,14 @@ test('volcengine-v3 音色：请求优先、defaultVoice 回退、2.0 别名回�
     resolve({ provider: 'volcengine-v3' }, { input: 'hi' }).voice,
     TTS_DEFAULT_VOICE
   );
-});
+}
 
 test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', async () => {
+  await runMinimaxSuccessAndInflatedUsage();
+  await assertMinimaxFallbackAndMissingVoice();
+});
+
+async function runMinimaxSuccessAndInflatedUsage() {
   const resource = providerResource('minimax', {
     defaultVoice: 'female-shaonv',
     format: 'mp3',
@@ -768,7 +796,9 @@ test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', 
     onUsage: (value) => inflatedUsage.push(value),
   });
   assert.equal(usageOf(inflatedUsage).detail.units.characters, TTS_MAX_INPUT_CODEPOINTS);
+}
 
+async function assertMinimaxFallbackAndMissingVoice() {
   // usage_characters 缺失/非正数回退输入码点；format=pcm 时 content-type 跟随。
   const fallback = providerResource('minimax', { defaultVoice: 'female-shaonv', format: 'pcm' });
   const fallbackCalls = stubFetch(() =>
@@ -793,9 +823,14 @@ test('minimax：Bearer、请求映射、hex 响应与 usage_characters 计费', 
     (err) => err instanceof HttpError && err.status === 400
   );
   assert.equal(missingCalls.length, 0);
-});
+}
 
 test('minimax：URL 返回 502、base_resp 错误映射与非法 hex', async () => {
+  const resource = await assertMinimaxUrlRejected();
+  await assertMinimaxErrorCodeMapping(resource);
+});
+
+async function assertMinimaxUrlRejected() {
   const resource = providerResource('minimax', { defaultVoice: 'female-shaonv' });
   const audioUrl = 'https://cdn.example.com/audio/1.mp3?sig=abc';
   stubFetch(() => textResponse({ data: { audio: audioUrl } }));
@@ -830,7 +865,10 @@ test('minimax：URL 返回 502、base_resp 错误映射与非法 hex', async () 
       JSON.stringify(badUrl)
     );
   }
+  return resource;
+}
 
+async function assertMinimaxErrorCodeMapping(resource) {
   const cases = [
     [{ base_resp: { status_code: 1004, status_msg: 'invalid api key' } }, 502],
     [{ base_resp: { status_code: 1002, status_msg: 'rate limit exceeded' } }, 429],
@@ -855,7 +893,7 @@ test('minimax：URL 返回 502、base_resp 错误映射与非法 hex', async () 
     assert.equal(failureRes.status, 0);
     assert.equal(failureUsage.length, 0);
   }
-});
+}
 
 test('volcengine-v3：NDJSON 失败、错误码与 HTTP 错误均不返回半截音频', async () => {
   const agg = aggregate([providerResource('volcengine-v3')]);
@@ -1010,6 +1048,11 @@ test('连接测试：上游错误体回显组合 Key 的 token 时必须脱敏',
 });
 
 test('统一上限：300 码点、空输入、音频/原始/单行上限与超时', async () => {
+  await assertTtsUnifiedLimits();
+  await assertTtsCollectLimits();
+});
+
+async function assertTtsUnifiedLimits() {
   assert.equal(TTS_MAX_INPUT_CODEPOINTS, 300);
   assert.equal(TTS_MAX_AUDIO_BYTES, 32 * 1024 * 1024);
   assert.equal(TTS_MAX_RESPONSE_BYTES, 48 * 1024 * 1024);
@@ -1043,7 +1086,9 @@ test('统一上限：300 码点、空输入、音频/原始/单行上限与超�
     );
     assert.equal(calls.length, before, '非法入参不得触达上游');
   }
+}
 
+async function assertTtsCollectLimits() {
   const line = ndjsonLine(Buffer.alloc(9, 1));
   for (const options of [
     { maxAudioBytes: 8 },
@@ -1071,7 +1116,7 @@ test('统一上限：300 码点、空输入、音频/原始/单行上限与超�
     (err) => err instanceof AiUpstreamError && err.status === 504 && /超时/.test(err.message)
   );
   assert.ok(Date.now() - started < 2000);
-});
+}
 
 test('统一 300 码点：openai 300 放行，301/空/空白 400 且 0 次上游', async () => {
   const resource = providerResource('openai');
@@ -1099,6 +1144,12 @@ test('统一 300 码点：openai 300 放行，301/空/空白 400 且 0 次上游
 });
 
 test('azure：客户端断开 0 计费/不写响应，200 JSON 视为 502 且 0 计费，截断与音频上限 502', async () => {
+  await assertAzureDisconnectAndJsonError();
+  await assertAzureUpstream4xxStatus();
+  await assertAzureTruncatedAndEmptyAudio();
+});
+
+async function assertAzureDisconnectAndJsonError() {
   const resource = providerResource('azure');
   const controller = new AbortController();
   stubFetch(() => {
@@ -1138,7 +1189,9 @@ test('azure：客户端断开 0 计费/不写响应，200 JSON 视为 502 且 0 
   assert.equal(jsonRes.status, 0, '200 JSON 不得透传给客户端');
   assert.equal(jsonRes.chunks.length, 0);
   assert.equal(jsonUsage.length, 0, 'azure 200 JSON 不得计费');
+}
 
+async function assertAzureUpstream4xxStatus() {
   // 4xx 保留上游状态码（裁决-06），失败不计费。
   const errorResource = providerResource('azure', {}, { model: 'azure-error' });
   const errorCalls = stubFetch(() => textResponse({ error: 'invalid key' }, 401));
@@ -1153,7 +1206,9 @@ test('azure：客户端断开 0 计费/不写响应，200 JSON 视为 502 且 0 
   );
   assert.equal(errorCalls.length, 1, '4xx 只调用上游 1 次');
   assert.equal(errorUsage.length, 0, 'azure 4xx 不得计费');
+}
 
+async function assertAzureTruncatedAndEmptyAudio() {
   // 上游截断：不写响应、不返回半截音频、不计费。
   const truncResource = providerResource('azure', {}, { model: 'azure-trunc' });
   stubFetch(
@@ -1192,7 +1247,7 @@ test('azure：客户端断开 0 计费/不写响应，200 JSON 视为 502 且 0 
     collectTtsProviderResponse({ provider: 'azure', response: binaryResponse(Buffer.alloc(0)), resolved }),
     (err) => err instanceof AiUpstreamError && err.status === 502 && /未返回音频数据/.test(err.message)
   );
-});
+}
 
 test('统一上限：客户端中断返回 499 且不计费、不写响应', async () => {
   const agg = aggregate([providerResource('volcengine-v3')]);
@@ -1239,7 +1294,13 @@ test('故障转移：首个模型失败后只对成功音频计费一次', async
 });
 
 test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', async () => {
-  const cases = [
+  const cases = buildTtsConnectCases();
+  await assertTtsConnectSuccess(cases);
+  await assertTtsConnectFailureMasked();
+});
+
+function buildTtsConnectCases() {
+  return [
     {
       provider: 'openai',
       response: () => binaryResponse(),
@@ -1294,7 +1355,9 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
       },
     },
   ];
+}
 
+async function assertTtsConnectSuccess(cases) {
   for (const item of cases) {
     const resource = providerResource(
       item.provider,
@@ -1312,7 +1375,9 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
     assert.equal(result.ok, true, item.provider);
     assert.equal(result.results[0].audioBytes, AUDIO.length, item.provider);
   }
+}
 
+async function assertTtsConnectFailureMasked() {
   const broken = providerResource('volcengine-v3');
   stubFetch(() => ndjson([ndjsonLine(AUDIO)]));
   await assert.rejects(
@@ -1324,7 +1389,7 @@ test('连接测试：openai/azure/v1/v3/minimax 成功判定与失败脱敏', as
       !err.message.includes('token-test') &&
       /测试失败/.test(err.message)
   );
-});
+}
 
 test('resolveTtsProvider：provider 唯一来源，缺失/未知/旧 volc-tts 均 502 重存', () => {
   assert.equal(resolveTtsProvider({ typeConfig: { provider: 'minimax' } }), 'minimax');

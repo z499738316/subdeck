@@ -488,12 +488,14 @@ test('类型切换不继承旧类型字段', () => {
 
 /* ------------------------ 请求构造（纯函数） ------------------------ */
 
-test('buildChannelRequest：ntfy/Bark/Gotify 的路径、JSON 字段与鉴权位置', () => {
-  const longPayload = eventPayload({
+function buildLongEventPayload() {
+  return eventPayload({
     title: '标'.repeat(150),
     message: '文'.repeat(1200),
   });
+}
 
+function assertNtfyChannelRequest(longPayload) {
   const ntfy = buildChannelRequest(
     {
       type: 'ntfy',
@@ -524,7 +526,9 @@ test('buildChannelRequest：ntfy/Bark/Gotify 的路径、JSON 字段与鉴权位
   assert.deepEqual(ntfyDefaults.parsedBody.tags, []);
   assert.equal(ntfyDefaults.headers.Authorization, undefined);
   assert.equal(ntfyDefaults.authHeaders.length, 0);
+}
 
+function assertBarkChannelRequest(longPayload) {
   const bark = buildChannelRequest(
     {
       type: 'bark',
@@ -553,7 +557,9 @@ test('buildChannelRequest：ntfy/Bark/Gotify 的路径、JSON 字段与鉴权位
   assert.equal(barkDefault.parsedBody.level, 'active');
   assert.equal(barkDefault.parsedBody.group, '');
   assert.equal(barkDefault.parsedBody.sound, '');
+}
 
+function assertGotifyChannelRequest(longPayload) {
   const gotify = buildChannelRequest(
     {
       type: 'gotify',
@@ -573,9 +579,80 @@ test('buildChannelRequest：ntfy/Bark/Gotify 的路径、JSON 字段与鉴权位
     eventPayload()
   );
   assert.equal(gotifyDefault.parsedBody.priority, 5);
+}
+
+test('buildChannelRequest：ntfy/Bark/Gotify 的路径、JSON 字段与鉴权位置', () => {
+  const longPayload = buildLongEventPayload();
+  assertNtfyChannelRequest(longPayload);
+  assertBarkChannelRequest(longPayload);
+  assertGotifyChannelRequest(longPayload);
 });
 
 /* ---------------------- deliverOnce 本地假服务器 ---------------------- */
+
+async function deliverThreeChannelsToFakeServer(server) {
+  const ntfy = await deliverOnce({
+    channel: {
+      type: 'ntfy',
+      allowPrivate: true,
+      config: {
+        url: server.url,
+        topic: 'alerts',
+        token: 'ntfy-secret',
+        priority: 2,
+        tags: ['x'],
+      },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(ntfy.ok, true);
+  assert.equal(ntfy.status, 200);
+
+  const bark = await deliverOnce({
+    channel: {
+      type: 'bark',
+      allowPrivate: true,
+      config: { url: server.url, key: 'bark-secret', level: 'active' },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(bark.ok, true);
+
+  const gotify = await deliverOnce({
+    channel: {
+      type: 'gotify',
+      allowPrivate: true,
+      config: { url: server.url, token: 'gotify-secret', priority: 6 },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(gotify.ok, true);
+  assert.equal(gotify.status, 201);
+}
+
+function assertFakeServerDeliveryRequests(server) {
+  assert.equal(server.requests.length, 3);
+  const [ntfyRequest, barkRequest, gotifyRequest] = server.requests;
+  assert.equal(ntfyRequest.method, 'POST');
+  assert.equal(ntfyRequest.url, '/alerts');
+  assert.equal(ntfyRequest.headers.authorization, 'Bearer ntfy-secret');
+  const ntfyBody = JSON.parse(ntfyRequest.body);
+  assert.equal(ntfyBody.priority, 2);
+  assert.deepEqual(ntfyBody.tags, ['x']);
+  assert.ok(ntfyBody.title && ntfyBody.message);
+
+  assert.equal(barkRequest.method, 'POST');
+  assert.equal(barkRequest.url, '/bark-secret');
+  assert.equal(barkRequest.headers.authorization, undefined);
+  const barkBody = JSON.parse(barkRequest.body);
+  assert.equal(barkBody.level, 'active');
+  assert.ok('body' in barkBody);
+
+  assert.equal(gotifyRequest.method, 'POST');
+  assert.equal(gotifyRequest.url, '/message?token=gotify-secret');
+  assert.equal(gotifyRequest.headers.authorization, undefined);
+  assert.equal(JSON.parse(gotifyRequest.body).priority, 6);
+}
 
 test('三类渠道向 127.0.0.1 假服务器发送：方法/路径/JSON/鉴权，2xx 成功', async () => {
   const server = await startFakeServer((req, res, body, entry) => {
@@ -584,65 +661,8 @@ test('三类渠道向 127.0.0.1 假服务器发送：方法/路径/JSON/鉴权�
     return sendJson(res, 200, { code: 200 });
   });
   try {
-    const ntfy = await deliverOnce({
-      channel: {
-        type: 'ntfy',
-        allowPrivate: true,
-        config: {
-          url: server.url,
-          topic: 'alerts',
-          token: 'ntfy-secret',
-          priority: 2,
-          tags: ['x'],
-        },
-      },
-      payload: eventPayload(),
-    });
-    assert.equal(ntfy.ok, true);
-    assert.equal(ntfy.status, 200);
-
-    const bark = await deliverOnce({
-      channel: {
-        type: 'bark',
-        allowPrivate: true,
-        config: { url: server.url, key: 'bark-secret', level: 'active' },
-      },
-      payload: eventPayload(),
-    });
-    assert.equal(bark.ok, true);
-
-    const gotify = await deliverOnce({
-      channel: {
-        type: 'gotify',
-        allowPrivate: true,
-        config: { url: server.url, token: 'gotify-secret', priority: 6 },
-      },
-      payload: eventPayload(),
-    });
-    assert.equal(gotify.ok, true);
-    assert.equal(gotify.status, 201);
-
-    assert.equal(server.requests.length, 3);
-    const [ntfyRequest, barkRequest, gotifyRequest] = server.requests;
-    assert.equal(ntfyRequest.method, 'POST');
-    assert.equal(ntfyRequest.url, '/alerts');
-    assert.equal(ntfyRequest.headers.authorization, 'Bearer ntfy-secret');
-    const ntfyBody = JSON.parse(ntfyRequest.body);
-    assert.equal(ntfyBody.priority, 2);
-    assert.deepEqual(ntfyBody.tags, ['x']);
-    assert.ok(ntfyBody.title && ntfyBody.message);
-
-    assert.equal(barkRequest.method, 'POST');
-    assert.equal(barkRequest.url, '/bark-secret');
-    assert.equal(barkRequest.headers.authorization, undefined);
-    const barkBody = JSON.parse(barkRequest.body);
-    assert.equal(barkBody.level, 'active');
-    assert.ok('body' in barkBody);
-
-    assert.equal(gotifyRequest.method, 'POST');
-    assert.equal(gotifyRequest.url, '/message?token=gotify-secret');
-    assert.equal(gotifyRequest.headers.authorization, undefined);
-    assert.equal(JSON.parse(gotifyRequest.body).priority, 6);
+    await deliverThreeChannelsToFakeServer(server);
+    assertFakeServerDeliveryRequests(server);
   } finally {
     await server.close();
   }
@@ -811,7 +831,7 @@ test('新渠道复用 64KB 响应上限与超时配置', async () => {
 
 /* -------------------- 既有飞书 / PushPlus / Webhook -------------------- */
 
-test('既有三渠道行为不变：类型、掩码、允许内网与请求构造', () => {
+function assertLegacyChannelMasks() {
   const feishu = createChannel({
     name: '飞书旧渠道',
     type: 'feishu',
@@ -848,7 +868,9 @@ test('既有三渠道行为不变：类型、掩码、允许内网与请求构�
   assert.equal(webhook.allowPrivate, true);
   assert.equal(webhook.hasSecret, true);
   assert.ok(!JSON.stringify(webhook).includes('header-secret'));
+}
 
+function assertLegacyChannelRequests() {
   const feishuRequest = buildChannelRequest(
     { type: 'feishu', config: { url: 'https://open.feishu.cn/open-apis/bot/v2/hook/t' } },
     eventPayload()
@@ -878,11 +900,16 @@ test('既有三渠道行为不变：类型、掩码、允许内网与请求构�
   assert.equal(webhookRequest.headers['X-Auth'], 'header-secret');
   assert.equal(webhookRequest.parsedBody.event, 'source_sync_failed');
   assert.equal(webhookRequest.parsedBody.object, '资源 A');
+}
+
+test('既有三渠道行为不变：类型、掩码、允许内网与请求构造', () => {
+  assertLegacyChannelMasks();
+  assertLegacyChannelRequests();
 });
 
 /* ------------------------------ 审计 ------------------------------ */
 
-test('审计：ntfy/Bark/Gotify secret 只记 set/updated/cleared，不落原文', () => {
+function assertCreateAuditEntries() {
   const ntfy = createChannel({
     name: '审计 ntfy',
     type: 'ntfy',
@@ -919,7 +946,10 @@ test('审计：ntfy/Bark/Gotify secret 只记 set/updated/cleared，不落原文
     assert.ok(!JSON.stringify(detail).includes('audit-topic'));
     assert.equal(getChannel(channel.id).maskedTarget.includes('****'), true);
   }
+  return ntfy;
+}
 
+function assertUpdateClearAndLegacyAudit(ntfy) {
   // updated
   const beforeUpdate = channelAuditState(ntfy.id);
   updateChannel(ntfy.id, {
@@ -951,6 +981,11 @@ test('审计：ntfy/Bark/Gotify secret 只记 set/updated/cleared，不落原文
   assert.equal(pushplusEntry.label, 'PushPlus Token');
   assert.equal(pushplusEntry.change, 'set');
   assert.ok(!JSON.stringify(pushplusDetail).includes('pushplus-token-1234'));
+}
+
+test('审计：ntfy/Bark/Gotify secret 只记 set/updated/cleared，不落原文', () => {
+  const ntfy = assertCreateAuditEntries();
+  assertUpdateClearAndLegacyAudit(ntfy);
 });
 
 test('渠道公开列表不包含审计原始字段与完整目标地址', () => {

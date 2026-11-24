@@ -451,7 +451,7 @@ function buildMultipartAudio({ model, wav, boundary, extraFields = {} }) {
   return Buffer.concat(parts);
 }
 
-test('ASR：multipart boundary、原始字节与字段原样到达上游，响应 JSON 透传', async () => {
+function createAsrMultipartFixture() {
   const resource = addResource({
     modelType: 'asr',
     model: 'fun-asr',
@@ -468,6 +468,10 @@ test('ASR：multipart boundary、原始字节与字段原样到达上游，响�
     boundary,
     extraFields: { language: 'zh', response_format: 'json' },
   });
+  return { agg, boundary, rawBody };
+}
+
+async function assertAsrMultipartForwarding(agg, boundary, rawBody) {
   let upstreamRaw = null;
   let upstreamContentType = '';
   const calls = stubFetch(({ init }) => {
@@ -511,6 +515,11 @@ test('ASR：multipart boundary、原始字节与字段原样到达上游，响�
   assert.equal(payload.speakers[0].speaker_id, 'spk-1');
   assert.equal(Math.round(usage[0].detail.units.audio_seconds), 14);
   assert.equal(usage[0].detail.usage_estimated, undefined);
+}
+
+test('ASR：multipart boundary、原始字节与字段原样到达上游，响应 JSON 透传', async () => {
+  const { agg, boundary, rawBody } = createAsrMultipartFixture();
+  await assertAsrMultipartForwarding(agg, boundary, rawBody);
 });
 
 test('ASR：WAV 头可精确读时长，上游 usage.seconds 优先', () => {
@@ -1016,7 +1025,7 @@ test('ASR：Content-Type 严格解析 boundary，拒绝歧义参数并重建 can
   }
 });
 
-test('ASR：Content-Type 歧义 400/415 且不触达上游，合法变体转发 canonical 头', async () => {
+async function assertAsrAmbiguousContentTypes() {
   const agg = aggregate([asrResource()]);
   const boundary = '----subdeck-content-type';
   const wav = buildSilentWav(1, 8000);
@@ -1056,7 +1065,10 @@ test('ASR：Content-Type 歧义 400/415 且不触达上游，合法变体转发 
     );
     assert.equal(calls.length, 0, contentType);
   }
+  return { agg, boundary, wav, rawBody };
+}
 
+async function assertAsrCanonicalContentType(agg, boundary, wav, rawBody) {
   let upstreamContentType = '';
   let upstreamRaw = null;
   const calls = stubFetch(({ init }) => {
@@ -1079,6 +1091,11 @@ test('ASR：Content-Type 歧义 400/415 且不触达上游，合法变体转发 
   assert.equal(extractMultipartFields(upstreamRaw, boundary, ['model']).model, 'fun-asr');
   assert.ok(!upstreamRaw.includes(Buffer.from('client-model')));
   assert.deepEqual(extractMultipartFileBuffer(upstreamRaw, boundary), wav);
+}
+
+test('ASR：Content-Type 歧义 400/415 且不触达上游，合法变体转发 canonical 头', async () => {
+  const { agg, boundary, wav, rawBody } = await assertAsrAmbiguousContentTypes();
+  await assertAsrCanonicalContentType(agg, boundary, wav, rawBody);
 });
 
 test('ASR：body 与 boundary 不匹配、缺结束标记、preamble/epilogue 一律 400', async () => {
@@ -1162,7 +1179,7 @@ test('ASR：model 字段名大小写/空白/编码变体与 filename* 一律 400
   }
 });
 
-test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退本地或标记未知', async () => {
+function createForgedWavFixture() {
   const resource = addResource({
     modelType: 'asr',
     model: 'fun-asr',
@@ -1188,7 +1205,10 @@ test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退
   const underclaimedDataSize = buildSilentWav(2, 8000);
   underclaimedDataSize.writeUInt32LE(1, 40); // data 只声明 1 字节，实际仍带 2 秒音频
   assert.equal(estimateWavSeconds(underclaimedDataSize), 0, 'dataSize 小于实际字节时按未知处理');
+  return { agg, boundary, forgedByteRate, underclaimedDataSize };
+}
 
+async function assertUnderclaimedWavUsage(agg, boundary, underclaimedDataSize) {
   // 小 dataSize 不能让本地时长变精确；上游返回 2 秒时仍按 2 秒计费。
   stubFetch(() =>
     new Response(JSON.stringify({ text: 'ok', usage: { seconds: 2 } }), {
@@ -1211,7 +1231,9 @@ test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退
   });
   assert.equal(underclaimUsage[0].detail.units.audio_seconds, 2);
   assert.equal(underclaimUsage[0].detail.usage_estimated, undefined);
+}
 
+async function assertForgedWavUsage(agg, boundary, forgedByteRate) {
   // 头部伪造 + 上游返回 1e300：不得计任何 audio_seconds，只记 requests 并标未知。
   stubFetch(() =>
     new Response(JSON.stringify({ text: 'ok', usage: { seconds: 1e300 } }), {
@@ -1260,7 +1282,9 @@ test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退
   assert.equal(fallbackUsage[0].detail.units.audio_seconds, 2);
   assert.equal(fallbackUsage[0].detail.usage_estimated, undefined);
   assert.equal(fallbackUsage[0].detail.cost_unknown, undefined);
+}
 
+async function assertTrustedWavSeconds(agg, boundary) {
   // 上游 1.5 秒在本地 2 秒的容差内，优先采用上游值。
   stubFetch(() =>
     new Response(JSON.stringify({ text: 'ok', usage: { seconds: 1.5 } }), {
@@ -1282,6 +1306,13 @@ test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退
     onUsage: (value) => trustedUsage.push(value),
   });
   assert.equal(trustedUsage[0].detail.units.audio_seconds, 1.5);
+}
+
+test('ASR：伪造 WAV 头不自洽时不计时长；上游超范围秒数回退本地或标记未知', async () => {
+  const { agg, boundary, forgedByteRate, underclaimedDataSize } = createForgedWavFixture();
+  await assertUnderclaimedWavUsage(agg, boundary, underclaimedDataSize);
+  await assertForgedWavUsage(agg, boundary, forgedByteRate);
+  await assertTrustedWavSeconds(agg, boundary);
 });
 
 test('ASR 准入：并发与在途字节上限，release 可幂等释放', () => {

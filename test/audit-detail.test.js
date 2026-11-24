@@ -168,7 +168,7 @@ test('资源更新记录字段级 old→new 与内容版本，不泄漏正文', 
   assert.ok(!serialized.includes('SOURCE_TOKEN_SECRET'));
 });
 
-test('AI Key 相同不记录变更；无权展示的 URL 只记状态', () => {
+function assertAiKeyUnchangedAudit() {
   const before = resource({
     kind: 'ai_model',
     content: '',
@@ -199,7 +199,10 @@ test('AI Key 相同不记录变更；无权展示的 URL 只记状态', () => {
   assert.equal(changeOf(detail, 'ai.apiKey'), undefined);
   assert.deepEqual(detail.changes, []);
   assert.equal(detail.aiKeyChanged, true, '旧版 aiKeyChanged 保留请求语义');
+  return before;
+}
 
+function assertAiPricingAuditChanges(before) {
   const aiChanged = resourceUpdateAudit(
     before,
     {
@@ -234,16 +237,24 @@ test('AI Key 相同不记录变更；无权展示的 URL 只记状态', () => {
   );
   assert.equal(changeOf(aiSnapshot, 'ai.pricing.request').label, '每次请求价格');
   assert.equal(changeOf(aiSnapshot, 'ai.pricing.request').to, 0.75);
+}
 
+function assertSettingsNoChangeAudit() {
   const settings = settingsUpdateAudit(
     { publicBaseUrl: 'https://same.example.com' },
     { publicBaseUrl: 'https://same.example.com' },
     { input: { publicBaseUrl: 'https://same.example.com' } }
   );
   assert.deepEqual(settings.changes, []);
+}
+
+test('AI Key 相同不记录变更；无权展示的 URL 只记状态', () => {
+  const before = assertAiKeyUnchangedAudit();
+  assertAiPricingAuditChanges(before);
+  assertSettingsNoChangeAudit();
 });
 
-test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁剪优先级', () => {
+function buildPricingAuditFixture() {
   const aiPricing = (pricing = {}) => ({
     protocol: 'openai',
     baseUrl: 'https://api.example.com/v1',
@@ -275,7 +286,10 @@ test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁�
       expression: 'tier("peak", fixed(0.01))',
     }),
   });
+  return { before, after, aiPricing };
+}
 
+function assertPricingModeAudit(before, after) {
   const detail = resourceUpdateAudit(before, after);
   const mode = changeOf(detail, 'ai.pricing.mode');
   assert.equal(mode.label, '计费方式');
@@ -299,7 +313,9 @@ test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁�
   assert.equal(changeOf(duplicate, 'ai.pricing.mode').to, '表达式');
   assert.equal(changeOf(duplicate, 'ai.pricing.expression').to, 'tier("peak", fixed(0.01))');
   assert.equal(changeOf(duplicate, 'copiedFrom').to, '#1 旧名称');
+}
 
+function assertLongExpressionAudit(aiPricing) {
   // 超长表达式：整体仍为合法 JSON 且不超过 8KB；模式条目优先级最高，不能被裁掉。
   const longExpression = `fixed(0.01)${'+0'.repeat(900)}`;
   const longDetail = resourceCreateAudit(
@@ -311,9 +327,15 @@ test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁�
   );
   assert.ok(Buffer.byteLength(JSON.stringify(longDetail), 'utf8') <= AUDIT_DETAIL_MAX);
   assert.equal(changeOf(longDetail, 'ai.pricing.mode').to, '表达式');
+}
+
+test('计费方式/表达式写入审计：变更、快照、复制与 8KB 裁剪优先级', () => {
+  const { before, after, aiPricing } = buildPricingAuditFixture();
+  assertPricingModeAudit(before, after);
+  assertLongExpressionAudit(aiPricing);
 });
 
-test('历史鉴权方式在审计快照与已落库记录中原样保留', () => {
+function assertLegacyAuthSnapshot() {
   const aiBase = {
     protocol: 'anthropic',
     baseUrl: 'https://api.example.com',
@@ -358,7 +380,10 @@ test('历史鉴权方式在审计快照与已落库记录中原样保留', () =>
     stored.detail.changes.find((entry) => entry.field === 'ai.auth').to,
     'bearer'
   );
+  return legacy;
+}
 
+function assertModernAuthAudit(legacy) {
   // 新记录只出现 auto / none；从旧值变更到 auto 时旧值仍可追溯。
   const modern = resource({
     ...legacy,
@@ -378,6 +403,11 @@ test('历史鉴权方式在审计快照与已落库记录中原样保留', () =>
   });
   const noneUpdate = resourceUpdateAudit(modern, none);
   assert.equal(changeOf(noneUpdate, 'ai.auth').to, 'none');
+}
+
+test('历史鉴权方式在审计快照与已落库记录中原样保留', () => {
+  const legacy = assertLegacyAuthSnapshot();
+  assertModernAuthAudit(legacy);
 });
 
 test('书源请求头只记录键名/状态，绝不记录 header 值', () => {
@@ -526,7 +556,7 @@ test('聚合只记录白名单配置、成员名称与密钥状态', () => {
   assert.ok(!JSON.stringify(deleted).includes('AGG_TOKEN_SECRET_VALUE'));
 });
 
-test('AI 聚合审计按模型名记录权重快照与变化', () => {
+function seedAuditAiModelsAB() {
   const modelA = insertResource({
     slug: 'audit-ai-model-a',
     name: '审计模型 A',
@@ -565,6 +595,10 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
       endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
     },
   });
+  return { modelA, modelB };
+}
+
+function seedAuditAiModelC() {
   const modelC = insertResource({
     slug: 'audit-ai-model-c',
     name: '审计模型 C',
@@ -584,7 +618,10 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
       endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
     },
   });
+  return modelC;
+}
 
+function buildAiAggregateAuditBefore(modelA, modelB) {
   const before = {
     id: 21,
     name: 'AI 审计聚合',
@@ -601,7 +638,10 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
       baseUrl: 'https://secret-upstream.example/v1?token=SECRET',
     },
   };
+  return before;
+}
 
+function assertAiAggregateCreateAudit(before) {
   const created = aggregateCreateAudit(before);
   assertValidDetail(created);
   const createdWeights = changesOf(created, 'config.modelWeights');
@@ -615,7 +655,9 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
   assert.ok(!createdText.includes('AI_AGG_TOKEN_SECRET'));
   assert.ok(!createdText.includes('secret-upstream.example'));
   assert.ok(!createdText.includes('SECRET'));
+}
 
+function assertAiAggregateUpdateAudit(before, modelA, modelC) {
   const after = {
     ...before,
     config: {
@@ -641,7 +683,9 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
   assert.equal(strategy.to, 'weighted');
   assert.equal(changeOf(updated, 'config.failover').to, false);
   assert.ok(!JSON.stringify(updated).includes('CONFIG_API_KEY_SECRET'));
+}
 
+function assertAiAggregateDeleteAndLegacyAudit(before, modelA) {
   const deleted = aggregateDeleteAudit(before);
   const deletedWeights = changesOf(deleted, 'config.modelWeights');
   assert.equal(deletedWeights.length, 2);
@@ -658,7 +702,9 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
   assert.equal(legacyWeights[0].label, '模型权重 · 审计模型 A');
   assert.equal(legacyWeights[0].to, 10);
   assert.equal(changeOf(legacyCreated, 'config.strategy').to, 'random');
+}
 
+function assertAiAggregateWeightBudget(before) {
   // 权重条目很多时仍按现有 8KB 预算裁剪，结构合法且不报错。
   const manyIds = Array.from({ length: 400 }, (_, index) => 10000 + index);
   const many = aggregateCreateAudit({
@@ -674,9 +720,19 @@ test('AI 聚合审计按模型名记录权重快照与变化', () => {
   assert.ok(JSON.stringify(many).length <= AUDIT_DETAIL_MAX);
   assert.equal(many.truncated, true);
   assert.ok(many.omitted > 0);
+}
+
+test('AI 聚合审计按模型名记录权重快照与变化', () => {
+  const { modelA, modelB } = seedAuditAiModelsAB();
+  const modelC = seedAuditAiModelC();
+  const before = buildAiAggregateAuditBefore(modelA, modelB);
+  assertAiAggregateCreateAudit(before);
+  assertAiAggregateUpdateAudit(before, modelA, modelC);
+  assertAiAggregateDeleteAndLegacyAudit(before, modelA);
+  assertAiAggregateWeightBudget(before);
 });
 
-test('代理订阅只记录 host、密钥状态与内容字节', () => {
+function buildSubscriptionUpdatePair() {
   const before = {
     name: '订阅旧名',
     displayName: '旧显示名',
@@ -705,6 +761,10 @@ test('代理订阅只记录 host、密钥状态与内容字节', () => {
     process: [{ type: 'script' }],
     content: 'x'.repeat(120),
   };
+  return { before, after };
+}
+
+function assertSubscriptionUpdateAudit(before, after) {
   const detail = subscriptionUpdateAudit(before, after, {
     accessTokenChange: 'cleared',
     accessTokenRequested: true,
@@ -730,7 +790,9 @@ test('代理订阅只记录 host、密钥状态与内容字节', () => {
   for (const marker of ['SUB_URL_SECRET_ONE', 'SUB_URL_SECRET_TWO', 'UA_SECRET_ONE', 'SUBINFO_SECRET_ONE']) {
     assert.ok(!serialized.includes(marker));
   }
+}
 
+function assertSubscriptionCreateToggleDeleteAudit() {
   const created = subscriptionCreateAudit(
     {
       name: '新订阅',
@@ -760,6 +822,12 @@ test('代理订阅只记录 host、密钥状态与内容字节', () => {
   assert.equal(deleted.snapshot, true);
   assert.equal(changeOf(deleted, 'accessToken').change, 'set');
   assert.ok(!JSON.stringify(deleted).includes('DELETE_SECRET'));
+}
+
+test('代理订阅只记录 host、密钥状态与内容字节', () => {
+  const { before, after } = buildSubscriptionUpdatePair();
+  assertSubscriptionUpdateAudit(before, after);
+  assertSubscriptionCreateToggleDeleteAudit();
 });
 
 test('通知渠道只记录掩码目标与密钥状态', () => {
@@ -870,7 +938,7 @@ test('系统设置旧值→新值、AI Key 仅状态、URL 掩码', () => {
   assert.equal(unchanged.aiKeyChanged, true, '旧版 aiKeyChanged 保留请求语义');
 });
 
-test('订阅体检短键名在审计侧归一化为 check*，未变化不写条目', () => {
+function assertCheckKeyNormalization() {
   // getSettingsForClient() 为兼容旧前端返回 autoEnabled/intervalHours/
   // flowThreshold/expireDays，审计字段矩阵要求 check* 键名。
   const before = {
@@ -912,7 +980,10 @@ test('订阅体检短键名在审计侧归一化为 check*，未变化不写条�
   for (const label of ['订阅自动体检', '订阅体检间隔', '订阅流量阈值', '订阅到期提醒天数']) {
     assert.ok(detail.summary.includes(label), `摘要缺少标签：${label}`);
   }
+  return before;
+}
 
+function assertCanonicalAndPartialCheckKeys(before) {
   // 已经是规范键的调用方保持可用，规范键优先于短键。
   const canonical = settingsUpdateAudit(
     { checkAutoEnabled: true, checkIntervalHours: 6, checkFlowThreshold: 80, checkExpireDays: 7 },
@@ -931,6 +1002,11 @@ test('订阅体检短键名在审计侧归一化为 check*，未变化不写条�
     input: { checkExpireDays: 3 },
   });
   assert.deepEqual(partial.changes.map((entry) => entry.field), ['checkExpireDays']);
+}
+
+test('订阅体检短键名在审计侧归一化为 check*，未变化不写条目', () => {
+  const before = assertCheckKeyNormalization();
+  assertCanonicalAndPartialCheckKeys(before);
 });
 
 test('账号凭据只记录用户名变化与密码已更新', () => {

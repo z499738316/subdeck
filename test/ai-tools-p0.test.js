@@ -220,6 +220,12 @@ test('read_resource_content：按 id/slug 读取，脱敏密钥并按 max_chars 
 });
 
 test('read_resource_content / inspect_page_structure：未加引号 Authorization/Bearer/Basic/Cookie 整段脱敏，无尾部残留', async () => {
+  const assertNoResidue = createResidueAsserter();
+  await assertReadResourceRedaction(assertNoResidue);
+  await assertInspectPageRedaction(assertNoResidue);
+});
+
+function createResidueAsserter() {
   const secrets = [
     'TEST_API_KEY_123456',
     'TEST_BEARER_VALUE_123456',
@@ -252,7 +258,10 @@ test('read_resource_content / inspect_page_structure：未加引号 Authorizatio
       }
     }
   };
+  return assertNoResidue;
+}
 
+async function assertReadResourceRedaction(assertNoResidue) {
   const resource = seedRawResource(
     [
       'api_key: TEST_API_KEY_123456',
@@ -270,7 +279,9 @@ test('read_resource_content / inspect_page_structure：未加引号 Authorizatio
   assert.match(read.content, /Authorization: \[REDACTED\]/);
   assert.match(read.content, /Cookie: \[REDACTED\]/);
   assertNoResidue(read, 'read_resource_content');
+}
 
+async function assertInspectPageRedaction(assertNoResidue) {
   const html =
     '<title>Authorization: Bearer TEST_TITLE_BEARER_123456</title>' +
     '<h1>Cookie: session=TEST_HEADING_COOKIE_123456</h1>' +
@@ -292,9 +303,13 @@ test('read_resource_content / inspect_page_structure：未加引号 Authorizatio
   assert.ok(inspect.selectors.ids.some((id) => id.includes('[REDACTED]')));
   assert.ok(inspect.selectors.classes.some((item) => item.selector.includes('[REDACTED]')));
   assertNoResidue(inspect, 'inspect_page_structure');
-});
+}
 
 test('validate_resource：Legado 静态扫描 @js/@xpath/<js/javascript，不联网且合法书源通过', async () => {
+  await runLegadoStaticValidation();
+});
+
+function createLegadoValidationFixture() {
   const base = {
     bookSourceName: '静态校验书源',
     bookSourceUrl: PUBLIC,
@@ -325,13 +340,26 @@ test('validate_resource：Legado 静态扫描 @js/@xpath/<js/javascript，不联
     ['header', 'javascript:void(0)'],
     ['headers', { Authorization: '@js:return {};' }],
   ];
+  return { base, unsupportedCases };
+}
 
+async function runLegadoStaticValidation() {
+  const { base, unsupportedCases } = createLegadoValidationFixture();
   let fetchCalls = 0;
   globalThis.fetch = async () => {
     fetchCalls += 1;
     throw new Error('静态校验不允许联网');
   };
   try {
+    await assertUnsupportedLegadoRules(base, unsupportedCases);
+    await assertLegalLegadoSources(base);
+    assert.equal(fetchCalls, 0, '静态校验不得发起网络请求');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function assertUnsupportedLegadoRules(base, unsupportedCases) {
     for (const [field, value] of unsupportedCases) {
       const source = structuredClone(base);
       if (field === 'headers') source.headers = value;
@@ -354,7 +382,9 @@ test('validate_resource：Legado 静态扫描 @js/@xpath/<js/javascript，不联
         `${field} 错误应定位到字段：${JSON.stringify(result.errors)}`
       );
     }
+}
 
+async function assertLegalLegadoSources(base) {
     const legal = await executeAiTool(
       'validate_resource',
       { kind: 'legado_book_source', content: JSON.stringify(base) },
@@ -386,11 +416,7 @@ test('validate_resource：Legado 静态扫描 @js/@xpath/<js/javascript，不联
     );
     assert.equal(legalJson.ok, true);
     assert.deepEqual(legalJson.errors, []);
-    assert.equal(fetchCalls, 0, '静态校验不得发起网络请求');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+}
 
 test('validate_resource：规则/TVBox/OPML 本地校验与不支持类型', async () => {
   const rules = await executeAiTool(
@@ -481,7 +507,15 @@ test('test_tvbox_site：type=1/3 明确不支持，type=0 逐段实测', async (
   assert.ok(result.stages.every((stage) => stage.ok));
 });
 
-test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_rule', async () => {  const source = {
+test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_rule', async () => {
+  const source = createLegadoBookSource();
+  stubLegadoBookFetch();
+  await assertLegadoBookTestPass(source);
+  await assertLegadoBookTestUnsupported(source);
+});
+
+function createLegadoBookSource() {
+  return {
     bookSourceUrl: PUBLIC,
     searchUrl: `${PUBLIC}/search?q={{key}}`,
     ruleSearch: {
@@ -502,6 +536,9 @@ test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_
     },
     ruleContent: { content: '@css:.content@text' },
   };
+}
+
+function stubLegadoBookFetch() {
   globalThis.fetch = async (rawUrl) => {
     const url = new URL(String(rawUrl));
     if (url.pathname === '/search') {
@@ -528,7 +565,9 @@ test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_
     }
     return new Response('not found', { status: 404 });
   };
+}
 
+async function assertLegadoBookTestPass(source) {
   const result = await executeAiTool(
     'test_legado_book_source',
     { book_source: source, keyword: '测试', max_items: 2 },
@@ -546,7 +585,9 @@ test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_
   assert.equal(tocStage.item_count, 2);
   assert.deepEqual(tocStage.sample, ['第一章', '第二章']);
   assert.ok(result.matched_selectors.includes('@css:.book-item'));
+}
 
+async function assertLegadoBookTestUnsupported(source) {
   const unsupported = await executeAiTool(
     'test_legado_book_source',
     { book_source: { ...source, searchUrl: `${PUBLIC}/search?q=@js:doit()` } },
@@ -568,9 +609,14 @@ test('test_legado_book_source：CSS 四段实测通过；@js 返回 unsupported_
   assert.equal(unsupportedRule.ok, true);
   assert.equal(unsupportedRule.verdict, 'unsupported');
   assert.equal(unsupportedRule.unsupported_rule, '@js:return []');
-});
+}
 
 test('领域包：TVBox/Legado 已注册；新增最小领域包只需注册即可被 validate_resource 分派', async () => {
+  await assertDomainPacksRegistered();
+  await assertDomainPackDispatch();
+});
+
+async function assertDomainPacksRegistered() {
   const packs = listDomainPacks();
   assert.deepEqual(
     packs.map((pack) => pack.kind).sort(),
@@ -595,7 +641,9 @@ test('领域包：TVBox/Legado 已注册；新增最小领域包只需注册即�
   });
   assert.equal(registered.kind, 'demo_domain');
   assert.equal(getDomainPack('demo_domain').label, '演示领域');
+}
 
+async function assertDomainPackDispatch() {
   const viaTool = await executeAiTool(
     'validate_resource',
     { kind: 'demo_domain', content: 'hello' },
@@ -633,4 +681,4 @@ test('领域包：TVBox/Legado 已注册；新增最小领域包只需注册即�
     () => registerDomainPack({ kind: 'bad_domain', label: '缺方法', templates: [] }),
     /缺少 validate/
   );
-});
+}

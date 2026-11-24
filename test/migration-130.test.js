@@ -146,132 +146,153 @@ test('已有 1.29.1 库升级：补齐 1.30.0 表/列且不破坏旧数据，重
     createLegacyDatabase(dataDir);
 
     // 升级前：1.30.0 的表与列不应存在（直接读库，不加载当前 db.js）。
-    withDb(dataDir, (db) => {
-      const tables = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map((row) => row.name);
-      for (const table of NEW_TABLES) {
-        assert.ok(!tables.includes(table), `升级前不应存在表 ${table}`);
-      }
-      const resourceColumns = db
-        .prepare('PRAGMA table_info(resources)')
-        .all()
-        .map((row) => row.name);
-      for (const column of NEW_RESOURCE_COLUMNS) {
-        assert.ok(!resourceColumns.includes(column), `升级前不应存在列 resources.${column}`);
-      }
-    });
+    assertLegacySchemaBeforeUpgrade(dataDir);
 
     const first = await runProbe(dataDir);
-
-    for (const table of NEW_TABLES) {
-      assert.ok(first.tables.includes(table), `升级后缺少表 ${table}`);
-    }
-    for (const column of NEW_RESOURCE_COLUMNS) {
-      assert.ok(first.columns.resources.includes(column), `升级后缺少列 resources.${column}`);
-    }
-
-    withDb(dataDir, (db) => {
-      assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-
-      const resource = {
-        ...db
-          .prepare(
-            `SELECT slug, name, content, revision, enabled, rule_type, ai_key,
-                    ai_billing_mode, ai_budget, ai_key_strategy,
-                    tvbox_epg_template, tvbox_logo_template
-               FROM resources WHERE id = 1`
-          )
-          .get(),
-      };
-      assert.deepEqual(resource, {
-        slug: 'legacy-rule',
-        name: '旧版规则',
-        content: 'legacy-content-payload',
-        revision: 7,
-        enabled: 1,
-        rule_type: 'proxy',
-        ai_key: '',
-        ai_billing_mode: 'usage',
-        ai_budget: '',
-        ai_key_strategy: 'rotate',
-        tvbox_epg_template: '',
-        tvbox_logo_template: '',
-      });
-
-      const version = {
-        ...db
-          .prepare('SELECT resource_id, version_no, source, content_hash FROM resource_versions')
-          .get(),
-      };
-      assert.deepEqual(version, {
-        resource_id: 1,
-        version_no: 7,
-        source: 'manual',
-        content_hash: 'legacy-hash',
-      });
-
-      const aggregate = db
-        .prepare('SELECT slug, revision, config, hidden, cached_content FROM aggregates')
-        .get();
-      assert.equal(aggregate.slug, 'legacy-sub');
-      assert.equal(aggregate.revision, 2);
-      assert.equal(aggregate.hidden, 0);
-      assert.equal(aggregate.cached_content, 'cached');
-      assert.deepEqual(JSON.parse(aggregate.config), { subscriptions: ['旧订阅'] });
-
-      assert.equal(
-        db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
-        'legacy-value'
-      );
-      assert.equal(
-        db.prepare("SELECT enabled FROM subscription_states WHERE name = '旧订阅'").get().enabled,
-        0
-      );
-      assert.equal(
-        db.prepare("SELECT model FROM access_logs WHERE slug = 'legacy-rule'").get().model,
-        ''
-      );
-      assert.equal(countRows(db, 'resources'), 1);
-      assert.equal(countRows(db, 'resource_versions'), 1);
-      assert.equal(countRows(db, 'aggregates'), 1);
-      // 1.32.0 的 MCP schema 迁移会写入 marker，settings 从 1 行变 2 行；
-      // 旧键 legacy_setting 已在上方断言仍然保留。
-      assert.equal(
-        db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
-        '2'
-      );
-      assert.equal(countRows(db, 'settings'), 2);
-    });
+    assertUpgradedSchema(first);
+    assertLegacyDataPreserved(dataDir);
 
     const second = await runProbe(dataDir);
     assert.deepEqual(second, first, '第二次加载不应改变 schema');
 
-    withDb(dataDir, (db) => {
-      assert.equal(countRows(db, 'resources'), 1);
-      assert.equal(countRows(db, 'resource_versions'), 1);
-      assert.equal(countRows(db, 'aggregates'), 1);
-      assert.equal(countRows(db, 'settings'), 2);
-      assert.equal(
-        db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
-        'legacy-value'
-      );
-      assert.equal(
-        db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
-        '2'
-      );
-      assert.equal(countRows(db, 'subscription_states'), 1);
-      assert.equal(countRows(db, 'access_logs'), 1);
-      for (const table of NEW_TABLES) {
-        assert.equal(countRows(db, table), 0, `新表 ${table} 不应凭空产生数据`);
-      }
-    });
+    assertPostUpgradeDataStable(dataDir);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+function assertLegacySchemaBeforeUpgrade(dataDir) {
+  withDb(dataDir, (db) => {
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name);
+    for (const table of NEW_TABLES) {
+      assert.ok(!tables.includes(table), `升级前不应存在表 ${table}`);
+    }
+    const resourceColumns = db
+      .prepare('PRAGMA table_info(resources)')
+      .all()
+      .map((row) => row.name);
+    for (const column of NEW_RESOURCE_COLUMNS) {
+      assert.ok(!resourceColumns.includes(column), `升级前不应存在列 resources.${column}`);
+    }
+  });
+}
+
+function assertUpgradedSchema(first) {
+  for (const table of NEW_TABLES) {
+    assert.ok(first.tables.includes(table), `升级后缺少表 ${table}`);
+  }
+  for (const column of NEW_RESOURCE_COLUMNS) {
+    assert.ok(first.columns.resources.includes(column), `升级后缺少列 resources.${column}`);
+  }
+}
+
+function assertLegacyDataPreserved(dataDir) {
+  withDb(dataDir, (db) => {
+    assertLegacyIntegrityAndResource(db);
+    assertLegacyAggregateAndSettings(db);
+  });
+}
+
+function assertLegacyIntegrityAndResource(db) {
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+
+  const resource = {
+    ...db
+      .prepare(
+        `SELECT slug, name, content, revision, enabled, rule_type, ai_key,
+                    ai_billing_mode, ai_budget, ai_key_strategy,
+                    tvbox_epg_template, tvbox_logo_template
+               FROM resources WHERE id = 1`
+      )
+      .get(),
+  };
+  assert.deepEqual(resource, {
+    slug: 'legacy-rule',
+    name: '旧版规则',
+    content: 'legacy-content-payload',
+    revision: 7,
+    enabled: 1,
+    rule_type: 'proxy',
+    ai_key: '',
+    ai_billing_mode: 'usage',
+    ai_budget: '',
+    ai_key_strategy: 'rotate',
+    tvbox_epg_template: '',
+    tvbox_logo_template: '',
+  });
+
+  const version = {
+    ...db
+      .prepare('SELECT resource_id, version_no, source, content_hash FROM resource_versions')
+      .get(),
+  };
+  assert.deepEqual(version, {
+    resource_id: 1,
+    version_no: 7,
+    source: 'manual',
+    content_hash: 'legacy-hash',
+  });
+}
+
+function assertLegacyAggregateAndSettings(db) {
+  const aggregate = db
+    .prepare('SELECT slug, revision, config, hidden, cached_content FROM aggregates')
+    .get();
+  assert.equal(aggregate.slug, 'legacy-sub');
+  assert.equal(aggregate.revision, 2);
+  assert.equal(aggregate.hidden, 0);
+  assert.equal(aggregate.cached_content, 'cached');
+  assert.deepEqual(JSON.parse(aggregate.config), { subscriptions: ['旧订阅'] });
+
+  assert.equal(
+    db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
+    'legacy-value'
+  );
+  assert.equal(
+    db.prepare("SELECT enabled FROM subscription_states WHERE name = '旧订阅'").get().enabled,
+    0
+  );
+  assert.equal(
+    db.prepare("SELECT model FROM access_logs WHERE slug = 'legacy-rule'").get().model,
+    ''
+  );
+  assert.equal(countRows(db, 'resources'), 1);
+  assert.equal(countRows(db, 'resource_versions'), 1);
+  assert.equal(countRows(db, 'aggregates'), 1);
+  // 1.32.0 的 MCP schema 迁移会写入 marker，settings 从 1 行变 2 行；
+  // 旧键 legacy_setting 已在上方断言仍然保留。
+  assert.equal(
+    db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
+    '2'
+  );
+  assert.equal(countRows(db, 'settings'), 2);
+}
+
+function assertPostUpgradeDataStable(dataDir) {
+  withDb(dataDir, (db) => {
+    assert.equal(countRows(db, 'resources'), 1);
+    assert.equal(countRows(db, 'resource_versions'), 1);
+    assert.equal(countRows(db, 'aggregates'), 1);
+    assert.equal(countRows(db, 'settings'), 2);
+    assert.equal(
+      db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
+      'legacy-value'
+    );
+    assert.equal(
+      db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
+      '2'
+    );
+    assert.equal(countRows(db, 'subscription_states'), 1);
+    assert.equal(countRows(db, 'access_logs'), 1);
+    for (const table of NEW_TABLES) {
+      assert.equal(countRows(db, table), 0, `新表 ${table} 不应凭空产生数据`);
+    }
+  });
+}
 
 test('空库初始化：1.30.0 表/列完整，连续两次加载 schema 一致', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-130-empty-'));

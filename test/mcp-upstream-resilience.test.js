@@ -195,7 +195,21 @@ test('D-02 工具名冲突：按原始名升序保留首个，冲突写入 confl
     { name: 'normal', description: 'normal', inputSchema: { type: 'object', properties: {} } },
     { name: 'a b', description: 'space', inputSchema: { type: 'object', properties: {} } },
   ];
-  const mock = await startHttpServer(async (req, res) => {
+  const mock = await startHttpServer(conflictUpstreamHandler(tools));
+  try {
+    const result = await checkUpstream(httpRow(`${mock.url}/mcp`));
+    assertConflictCheckResult(result);
+
+    const fetched = await fetchUpstreamTools(httpRow(`${mock.url}/mcp`));
+    assertConflictFetchResult(fetched);
+  } finally {
+    await mock.close();
+  }
+  assertNormalizeOrderStable();
+});
+
+function conflictUpstreamHandler(tools) {
+  return async (req, res) => {
     const message = JSON.parse(await readBody(req));
     if (message.method === 'initialize') {
       sendJson(res, rpcResult(message.id, {
@@ -210,39 +224,40 @@ test('D-02 工具名冲突：按原始名升序保留首个，冲突写入 confl
       return;
     }
     res.writeHead(202).end();
+  };
+}
+
+function assertConflictCheckResult(result) {
+  assert.equal(result.status, 'warn', JSON.stringify(result));
+  assert.equal(result.error, 'tool_name_conflict');
+  assert.equal(result.toolCount, 2);
+  assert.deepEqual(
+    result.tools.map((tool) => tool.name),
+    ['a_b', 'normal']
+  );
+  const kept = result.tools.find((tool) => tool.name === 'a_b');
+  assert.equal(kept.originalName, 'a b', '应保留原始名升序第一个（a b 早于 a.b）');
+  assert.equal(result.tools.some((tool) => tool.originalName === 'a.b'), false);
+  assert.equal(result.conflicts.length, 1);
+  assert.deepEqual(result.conflicts[0], {
+    name: 'a_b',
+    originalName: 'a.b',
+    keptOriginalName: 'a b',
   });
-  try {
-    const result = await checkUpstream(httpRow(`${mock.url}/mcp`));
-    assert.equal(result.status, 'warn', JSON.stringify(result));
-    assert.equal(result.error, 'tool_name_conflict');
-    assert.equal(result.toolCount, 2);
-    assert.deepEqual(
-      result.tools.map((tool) => tool.name),
-      ['a_b', 'normal']
-    );
-    const kept = result.tools.find((tool) => tool.name === 'a_b');
-    assert.equal(kept.originalName, 'a b', '应保留原始名升序第一个（a b 早于 a.b）');
-    assert.equal(result.tools.some((tool) => tool.originalName === 'a.b'), false);
-    assert.equal(result.conflicts.length, 1);
-    assert.deepEqual(result.conflicts[0], {
-      name: 'a_b',
-      originalName: 'a.b',
-      keptOriginalName: 'a b',
-    });
+}
 
-    const fetched = await fetchUpstreamTools(httpRow(`${mock.url}/mcp`));
-    assert.deepEqual(
-      fetched.tools.map((tool) => [tool.name, tool.originalName]),
-      [
-        ['a_b', 'a b'],
-        ['normal', 'normal'],
-      ]
-    );
-    assert.equal(fetched.conflicts.length, 1);
-  } finally {
-    await mock.close();
-  }
+function assertConflictFetchResult(fetched) {
+  assert.deepEqual(
+    fetched.tools.map((tool) => [tool.name, tool.originalName]),
+    [
+      ['a_b', 'a b'],
+      ['normal', 'normal'],
+    ]
+  );
+  assert.equal(fetched.conflicts.length, 1);
+}
 
+function assertNormalizeOrderStable() {
   // 打乱输入顺序，结果（含冲突顺序）必须一致。
   const orderA = normalizeUpstreamTools([
     { name: 'a.b' },
@@ -262,7 +277,7 @@ test('D-02 工具名冲突：按原始名升序保留首个，冲突写入 confl
   assert.deepEqual(orderA.conflicts, [
     { name: 'a_b', originalName: 'a.b', keptOriginalName: 'a b' },
   ]);
-});
+}
 
 /* ------------------------------- D-06 -------------------------------- */
 
@@ -281,59 +296,9 @@ async function startSseUpstream({ getEndpoint, onMessage, onConnection } = {}) {
     posts: [],
     sessions: new Map(),
   };
-  let sessionSeq = 0;
+  const ctx = { state, getEndpoint, onMessage, onConnection, sessionSeq: 0 };
   const server = http.createServer(async (req, res) => {
-    try {
-      if (req.method === 'GET') {
-        state.connections += 1;
-        const connectionIndex = state.connections;
-        const sessionId = String(++sessionSeq);
-        const lastEventId = String(req.headers['last-event-id'] || '');
-        state.lastEventIdHeaders.push(lastEventId);
-        res.writeHead(200, {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-store',
-          connection: 'keep-alive',
-        });
-        const endpointPath =
-          typeof getEndpoint === 'function'
-            ? getEndpoint({ req, sessionId, connectionIndex, lastEventId })
-            : `/messages?session=${sessionId}`;
-        res.write(`event: endpoint\ndata: ${endpointPath}\n\n`);
-        state.sessions.set(sessionId, { res, sessionId, connectionIndex });
-        req.on('close', () => state.sessions.delete(sessionId));
-        if (typeof onConnection === 'function') {
-          await onConnection({ req, res, sessionId, connectionIndex, lastEventId, state });
-        }
-        return;
-      }
-      if (req.method === 'POST') {
-        const raw = await readBody(req);
-        let message = null;
-        try {
-          message = JSON.parse(raw);
-        } catch {
-          message = null;
-        }
-        const url = new URL(req.url, 'http://127.0.0.1');
-        const sessionId = url.searchParams.get('session') || '';
-        const session =
-          state.sessions.get(sessionId) || [...state.sessions.values()].at(-1) || null;
-        state.posts.push({ message, url: req.url, sessionId });
-        res.writeHead(202).end();
-        if (typeof onMessage === 'function') {
-          await onMessage({ message, session, state, url, sessionId });
-        }
-        return;
-      }
-      res.writeHead(405).end();
-    } catch {
-      try {
-        res.destroy();
-      } catch {
-        /* ignore */
-      }
-    }
+    await handleSseUpstreamRequest(ctx, req, res);
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -357,6 +322,61 @@ async function startSseUpstream({ getEndpoint, onMessage, onConnection } = {}) {
       await new Promise((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+async function handleSseUpstreamRequest(ctx, req, res) {
+  const { state, getEndpoint, onConnection, onMessage } = ctx;
+  try {
+    if (req.method === 'GET') {
+      state.connections += 1;
+      const connectionIndex = state.connections;
+      const sessionId = String(++ctx.sessionSeq);
+      const lastEventId = String(req.headers['last-event-id'] || '');
+      state.lastEventIdHeaders.push(lastEventId);
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+      });
+      const endpointPath =
+        typeof getEndpoint === 'function'
+          ? getEndpoint({ req, sessionId, connectionIndex, lastEventId })
+          : `/messages?session=${sessionId}`;
+      res.write(`event: endpoint\ndata: ${endpointPath}\n\n`);
+      state.sessions.set(sessionId, { res, sessionId, connectionIndex });
+      req.on('close', () => state.sessions.delete(sessionId));
+      if (typeof onConnection === 'function') {
+        await onConnection({ req, res, sessionId, connectionIndex, lastEventId, state });
+      }
+      return;
+    }
+    if (req.method === 'POST') {
+      const raw = await readBody(req);
+      let message = null;
+      try {
+        message = JSON.parse(raw);
+      } catch {
+        message = null;
+      }
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const sessionId = url.searchParams.get('session') || '';
+      const session =
+        state.sessions.get(sessionId) || [...state.sessions.values()].at(-1) || null;
+      state.posts.push({ message, url: req.url, sessionId });
+      res.writeHead(202).end();
+      if (typeof onMessage === 'function') {
+        await onMessage({ message, session, state, url, sessionId });
+      }
+      return;
+    }
+    res.writeHead(405).end();
+  } catch {
+    try {
+      res.destroy();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 test('D-06 SSE 调用内断线：带 Last-Event-ID 有界重连并续传 pending 响应', async () => {

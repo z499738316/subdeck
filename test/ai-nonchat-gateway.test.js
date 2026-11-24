@@ -344,36 +344,7 @@ test('模型解析：first/weighted 忽略 model，无兼容模型 404', () => {
   );
 });
 
-test('上游错误：保留 4xx 状态码与脱敏错误体，5xx 统一 502', async () => {
-  const resource = addResource({
-    modelType: 'embedding',
-    model: 'bge-m3',
-    endpoints: embeddings(),
-  });
-  const agg = aggregate([resource]);
-
-  stubFetch(() =>
-    new Response(JSON.stringify({ error: { message: 'bad input test-upstream-key' } }), {
-      status: 404,
-      headers: { 'content-type': 'application/json' },
-    })
-  );
-  await assert.rejects(
-    handleEmbeddingsRequest({
-      res: fakeRes(),
-      aggregate: agg,
-      body: { model: 'bge-m3', input: 'x' },
-      clientHeaders: {},
-    }),
-    (err) => {
-      assert.ok(err instanceof AiUpstreamError);
-      assert.equal(err.status, 404);
-      assert.equal(err.upstreamStatus, 404);
-      assert.ok(!err.detail.includes('test-upstream-key'));
-      return true;
-    }
-  );
-
+async function runEmbeddingsUpstream500And429(agg) {
   stubFetch(() =>
     new Response(JSON.stringify({ error: { message: 'boom' } }), {
       status: 500,
@@ -405,6 +376,39 @@ test('上游错误：保留 4xx 状态码与脱敏错误体，5xx 统一 502', a
     }),
     (err) => err instanceof AiUpstreamError && err.status === 429
   );
+}
+
+test('上游错误：保留 4xx 状态码与脱敏错误体，5xx 统一 502', async () => {
+  const resource = addResource({
+    modelType: 'embedding',
+    model: 'bge-m3',
+    endpoints: embeddings(),
+  });
+  const agg = aggregate([resource]);
+
+  stubFetch(() =>
+    new Response(JSON.stringify({ error: { message: 'bad input test-upstream-key' } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+  await assert.rejects(
+    handleEmbeddingsRequest({
+      res: fakeRes(),
+      aggregate: agg,
+      body: { model: 'bge-m3', input: 'x' },
+      clientHeaders: {},
+    }),
+    (err) => {
+      assert.ok(err instanceof AiUpstreamError);
+      assert.equal(err.status, 404);
+      assert.equal(err.upstreamStatus, 404);
+      assert.ok(!err.detail.includes('test-upstream-key'));
+      return true;
+    }
+  );
+
+  await runEmbeddingsUpstream500And429(agg);
 });
 
 test('视频签名 ID：可解码、篡改与跨聚合/停用/旧前缀均无效', () => {

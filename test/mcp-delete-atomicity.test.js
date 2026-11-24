@@ -97,6 +97,30 @@ test('资源删除失败：Token 撤销随事务一起回滚，成功后 Token �
 /* ----------------------------- 聚合删除 ----------------------------- */
 
 test('聚合删除失败：成员/缓存/工具开关/Token 全部回滚，成功后级联清空并撤销 Token', () => {
+  const { aggregation, member } = createAggregationWithMemberAndCache();
+  const tokenId = createAggregationToken(aggregation.id);
+  assertTokenActive(tokenId, '删除前');
+  assertAggregationRowsBeforeDelete(aggregation, member);
+
+  db.exec(`
+    CREATE TRIGGER fail_mcp_aggregation_delete
+    BEFORE DELETE ON mcp_aggregations
+    BEGIN
+      SELECT RAISE(ABORT, 'forced_aggregation_delete_failure');
+    END;
+  `);
+
+  try {
+    assertAggregationDeleteRollback(aggregation, member, tokenId);
+  } finally {
+    db.exec('DROP TRIGGER fail_mcp_aggregation_delete');
+  }
+
+  const result = mcp.deleteMcpAggregation(aggregation.id, { confirm: true });
+  assertAggregationDeleted(aggregation, member, tokenId, result);
+});
+
+function createAggregationWithMemberAndCache() {
   const aggregation = mcp.createMcpAggregation({ name: '原子性聚合', slug: 'atomic-agg' });
   const member = mcp.createAggregationServer(aggregation.id, {
     name: '原子性成员',
@@ -109,14 +133,18 @@ test('聚合删除失败：成员/缓存/工具开关/Token 全部回滚，成�
     tools: [{ name: 'echo', description: 'echo', inputSchema: { type: 'object' } }],
   });
   mcp.saveAggregationToolPrefs(aggregation.id, { tools: { 'atomic-member__echo': true } });
+  return { aggregation, member };
+}
 
+function createAggregationToken(aggregationId) {
   const created = tokens.createMcpToken(
     { name: '原子性聚合 Token', profile: 'full' },
-    { endpointType: 'aggregation', endpointId: aggregation.id }
+    { endpointType: 'aggregation', endpointId: aggregationId }
   );
-  const tokenId = created.item.id;
-  assertTokenActive(tokenId, '删除前');
+  return created.item.id;
+}
 
+function assertAggregationRowsBeforeDelete(aggregation, member) {
   const before = {
     aggregation: Boolean(db.prepare('SELECT id FROM mcp_aggregations WHERE id = ?').get(aggregation.id)),
     member: Boolean(
@@ -138,51 +166,42 @@ test('聚合删除失败：成员/缓存/工具开关/Token 全部回滚，成�
     ),
   };
   assert.deepEqual(before, { aggregation: true, member: true, cache: true, toolPref: true });
+}
 
-  db.exec(`
-    CREATE TRIGGER fail_mcp_aggregation_delete
-    BEFORE DELETE ON mcp_aggregations
-    BEGIN
-      SELECT RAISE(ABORT, 'forced_aggregation_delete_failure');
-    END;
-  `);
+function assertAggregationDeleteRollback(aggregation, member, tokenId) {
+  assert.throws(
+    () => mcp.deleteMcpAggregation(aggregation.id, { confirm: true }),
+    /forced_aggregation_delete_failure/
+  );
 
-  try {
-    assert.throws(
-      () => mcp.deleteMcpAggregation(aggregation.id, { confirm: true }),
-      /forced_aggregation_delete_failure/
-    );
+  assert.ok(
+    db.prepare('SELECT id FROM mcp_aggregations WHERE id = ?').get(aggregation.id),
+    '删除失败后聚合行必须保留'
+  );
+  assert.ok(
+    db
+      .prepare('SELECT id FROM mcp_aggregation_servers WHERE aggregation_id = ? AND id = ?')
+      .get(aggregation.id, member.id),
+    '删除失败后成员行必须保留'
+  );
+  assert.ok(
+    db
+      .prepare('SELECT server_id FROM mcp_tool_cache WHERE server_kind = ? AND server_id = ?')
+      .get('aggregation_server', member.id),
+    '删除失败后成员工具缓存必须保留'
+  );
+  assert.ok(
+    db
+      .prepare(
+        'SELECT tool_name FROM mcp_aggregation_tools WHERE aggregation_id = ? AND server_id = ? AND tool_name = ?'
+      )
+      .get(aggregation.id, member.id, 'echo'),
+    '删除失败后聚合工具开关必须保留'
+  );
+  assertTokenActive(tokenId, '删除失败后');
+}
 
-    assert.ok(
-      db.prepare('SELECT id FROM mcp_aggregations WHERE id = ?').get(aggregation.id),
-      '删除失败后聚合行必须保留'
-    );
-    assert.ok(
-      db
-        .prepare('SELECT id FROM mcp_aggregation_servers WHERE aggregation_id = ? AND id = ?')
-        .get(aggregation.id, member.id),
-      '删除失败后成员行必须保留'
-    );
-    assert.ok(
-      db
-        .prepare('SELECT server_id FROM mcp_tool_cache WHERE server_kind = ? AND server_id = ?')
-        .get('aggregation_server', member.id),
-      '删除失败后成员工具缓存必须保留'
-    );
-    assert.ok(
-      db
-        .prepare(
-          'SELECT tool_name FROM mcp_aggregation_tools WHERE aggregation_id = ? AND server_id = ? AND tool_name = ?'
-        )
-        .get(aggregation.id, member.id, 'echo'),
-      '删除失败后聚合工具开关必须保留'
-    );
-    assertTokenActive(tokenId, '删除失败后');
-  } finally {
-    db.exec('DROP TRIGGER fail_mcp_aggregation_delete');
-  }
-
-  const result = mcp.deleteMcpAggregation(aggregation.id, { confirm: true });
+function assertAggregationDeleted(aggregation, member, tokenId, result) {
   assert.deepEqual(result.tokenIds, [tokenId]);
   assert.deepEqual(result.memberIds, [Number(member.id)]);
   assert.equal(
@@ -212,4 +231,4 @@ test('聚合删除失败：成员/缓存/工具开关/Token 全部回滚，成�
     '删除成功后聚合工具开关应清空'
   );
   assertTokenRevoked(tokenId, '删除成功后');
-});
+}

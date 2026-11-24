@@ -264,11 +264,9 @@ test('模型硬限额独立于聚合；warn 模式只告警不拒绝', () => {
   );
 });
 
-test('告警每作用域每周期最多一次，正文不含密钥和提示词', async () => {
-  const server = await startFakeServer((req, res) => sendJson(res, 200, { ok: true }));
-  try {
-    createChannel({
-      name: '预算告警 Webhook',
+async function assertBudgetAlertThrottled(server) {
+  createChannel({
+    name: '预算告警 Webhook',
       type: 'webhook',
       events: ['ai_budget_alert'],
       enabled: true,
@@ -324,6 +322,12 @@ test('告警每作用域每周期最多一次，正文不含密钥和提示词',
     const report = getAiUsageReport({ scope: 'aggregate', period: 'day' });
     assert.equal(report.items.length, 1);
     assert.equal(report.items[0].lastAlertAt, rowAfterFirst.soft_alert_at);
+}
+
+test('告警每作用域每周期最多一次，正文不含密钥和提示词', async () => {
+  const server = await startFakeServer((req, res) => sendJson(res, 200, { ok: true }));
+  try {
+    await assertBudgetAlertThrottled(server);
   } finally {
     await server.close();
   }
@@ -473,7 +477,7 @@ test('计数清理只删除 13 个月前的周期行；查询结果保留日/月
   assert.equal(usageNow.tokens, 2);
 });
 
-test('北京时间跨日/跨月惰性重置：新周期从 0 开始，旧周期行保留', () => {
+function assertDailyBudgetReset() {
   const dayModel = makeModel({
     budget: modelBudget({ dailyTokens: 10, monthlyTokens: 1000 }),
   });
@@ -522,7 +526,9 @@ test('北京时间跨日/跨月惰性重置：新周期从 0 开始，旧周期�
     6,
     '旧周期行必须保留'
   );
+}
 
+function assertMonthlyBudgetReset() {
   const monthModel = makeModel({
     budget: modelBudget({ monthlyTokens: 10 }),
   });
@@ -570,4 +576,9 @@ test('北京时间跨日/跨月惰性重置：新周期从 0 开始，旧周期�
     6,
     '旧月份行必须保留'
   );
+}
+
+test('北京时间跨日/跨月惰性重置：新周期从 0 开始，旧周期行保留', () => {
+  assertDailyBudgetReset();
+  assertMonthlyBudgetReset();
 });

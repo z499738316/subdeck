@@ -277,7 +277,7 @@ test('AC-T16-04 窗口切换：24h 380；7d/30d 720/200/90/400/30', () => {
   }
 });
 
-test('AC-T16-05 趋势与明细：卡片 735/210/95/400/30，逐桶与逐行同口径', () => {
+function seedT16Stats() {
   reset();
   aiRow({ ...ANTHROPIC_ROW, model: 't16-a' });
   aiRow({
@@ -314,6 +314,10 @@ test('AC-T16-05 趋势与明细：卡片 735/210/95/400/30，逐桶与逐行同�
       `桶 ${point.label} 的四项之和必须等于 total`
     );
   }
+  return ai;
+}
+
+function assertT16ChannelRows(ai) {
   const rows = new Map(ai.channels.map((row) => [row.model, row]));
   const a = rows.get('t16-a');
   assert.deepEqual(
@@ -355,6 +359,10 @@ test('AC-T16-05 趋势与明细：卡片 735/210/95/400/30，逐桶与逐行同�
     0
   );
   assert.equal(rowSum, 735, '三行四项之和必须等于卡片总量');
+}
+
+test('AC-T16-05 趋势与明细：卡片 735/210/95/400/30，逐桶与逐行同口径', () => {
+  assertT16ChannelRows(seedT16Stats());
 });
 
 test('历史行无缓存字段：按 0 聚合且旧字段语义不变', () => {

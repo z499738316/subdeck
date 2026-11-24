@@ -100,7 +100,7 @@ test('预算归一化：空值不限、0 合法、非法范围报错', () => {
   assert.equal(parseAiBudget('{"enabled":true,"dailyTokens":100}').dailyTokens, 100);
 });
 
-test('预算评估：软阈值、硬限额、0 额度与费用未知不计入', () => {
+function seedBudgetEvaluation() {
   const budget = normalizeAiBudget({
     enabled: true,
     dailyTokens: 1000,
@@ -138,7 +138,10 @@ test('预算评估：软阈值、硬限额、0 额度与费用未知不计入', 
   );
   assert.equal(zero.status, 'limit');
   assert.equal(zero.exhausted, true);
+  return budget;
+}
 
+function assertBudgetThresholds(budget) {
   // warn 模式与全局关闭只影响执行，不影响用量结果展示。
   const alert = budgetAlertLevel(
     budget,
@@ -173,4 +176,8 @@ test('预算评估：软阈值、硬限额、0 额度与费用未知不计入', 
     }).status,
     'ok'
   );
+}
+
+test('预算评估：软阈值、硬限额、0 额度与费用未知不计入', () => {
+  assertBudgetThresholds(seedBudgetEvaluation());
 });

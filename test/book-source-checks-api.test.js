@@ -213,16 +213,11 @@ async function createBookAggregate({
 }
 
 test('体检 API 需要登录，总览筛选/分页、详情与估算可用', async () => {
-  for (const [pathname, init] of [
-    ['/api/book-source-checks', {}],
-    ['/api/book-source-checks/estimate?mode=all', {}],
-    ['/api/book-source-checks/runs?limit=10', {}],
-    ['/api/book-source-checks/aggregate-preview?mode=all', {}],
-    ['/api/book-source-checks/runs', { method: 'POST', body: { mode: 'all' } }],
-  ]) {
-    const result = await api(pathname, { ...init, auth: false });
-    assert.equal(result.response.status, 401, pathname);
-  }
+  await runBookSourceChecksAccessTest();
+});
+
+async function runBookSourceChecksAccessTest() {
+  await assertBookSourceChecksRequiresAuth();
 
   const collection = insertBookCollection([
     { bookSourceUrl: 'https://11.11.11.201/a', bookSourceName: '通过 API 书源', enabled: true },
@@ -239,6 +234,24 @@ test('体检 API 需要登录，总览筛选/分页、详情与估算可用', as
     reasonCode: 'dns_error',
   });
 
+  await assertBookSourceChecksOverviewAndDetail(passHash, suspectHash);
+  await assertBookSourceChecksEstimateAndPreview(collection);
+}
+
+async function assertBookSourceChecksRequiresAuth() {
+  for (const [pathname, init] of [
+    ['/api/book-source-checks', {}],
+    ['/api/book-source-checks/estimate?mode=all', {}],
+    ['/api/book-source-checks/runs?limit=10', {}],
+    ['/api/book-source-checks/aggregate-preview?mode=all', {}],
+    ['/api/book-source-checks/runs', { method: 'POST', body: { mode: 'all' } }],
+  ]) {
+    const result = await api(pathname, { ...init, auth: false });
+    assert.equal(result.response.status, 401, pathname);
+  }
+}
+
+async function assertBookSourceChecksOverviewAndDetail(passHash, suspectHash) {
   const overview = await api('/api/book-source-checks');
   assert.equal(overview.response.status, 200, overview.text);
   assert.equal(overview.json.summary.sourceTotal, 3);
@@ -269,7 +282,9 @@ test('体检 API 需要登录，总览筛选/分页、详情与估算可用', as
   const missing = await api(`/api/book-source-checks/${'0'.repeat(40)}`);
   assert.equal(missing.response.status, 404, missing.text);
   assert.equal(missing.json.error.message, '书源不存在或已从合集移除');
+}
 
+async function assertBookSourceChecksEstimateAndPreview(collection) {
   const estimate = await api(
     `/api/book-source-checks/estimate?mode=selected&resourceIds=${collection.id}`
   );
@@ -287,7 +302,7 @@ test('体检 API 需要登录，总览筛选/分页、详情与估算可用', as
   assert.equal(preview.json.stats.excluded, 1);
   assert.equal(preview.json.stats.retained, 2);
   assert.equal(preview.json.stats.unchecked, 1);
-});
+}
 
 test('批次启动/轮询/历史/取消与单条复检限频走 HTTP', async () => {
   const collection = insertBookCollection([
@@ -346,6 +361,10 @@ test('批次启动/轮询/历史/取消与单条复检限频走 HTTP', async () 
 });
 
 test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only 与审计脱敏', async () => {
+  await runBookSourceChecksExportTest();
+});
+
+async function runBookSourceChecksExportTest() {
   const runId = 'export-run-1';
   insertExportRun(runId);
   insertBookCollection([
@@ -369,11 +388,20 @@ test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only
     reasonCode: 'dns_error',
   });
 
+  await assertBookSourceChecksExportRequiresAuth(runId);
+  await assertBookSourceChecksExportAll(runId);
+  await assertBookSourceChecksExportFilters(runId);
+  assertBookSourceChecksExportAudit(runId);
+}
+
+async function assertBookSourceChecksExportRequiresAuth(runId) {
   const unauth = await fetch(
     `${base}/api/book-source-checks/runs/${encodeURIComponent(runId)}/export`
   );
   assert.equal(unauth.status, 401);
+}
 
+async function assertBookSourceChecksExportAll(runId) {
   const all = await apiRaw(
     `/api/book-source-checks/runs/${encodeURIComponent(runId)}/export?status=all&q=11.11.11.204`
   );
@@ -390,7 +418,9 @@ test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only
   assert.ok(all.text.includes('"\'=SUM(A1)"'), '公式触发字符必须前置单引号');
   assert.equal(all.text.includes('https://'), false, '导出不得包含完整 URL');
   assert.equal(all.text.includes('token='), false);
+}
 
+async function assertBookSourceChecksExportFilters(runId) {
   const filtered = await apiRaw(
     `/api/book-source-checks/runs/${encodeURIComponent(runId)}/export?status=suspect&q=${encodeURIComponent('导出唯一B')}`
   );
@@ -408,7 +438,9 @@ test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only
   const missing = await api('/api/book-source-checks/runs/not-exist/export');
   assert.equal(missing.response.status, 404, missing.text);
   assert.equal(missing.json.error.code, 'run_not_found');
+}
 
+function assertBookSourceChecksExportAudit(runId) {
   const auditRow = db
     .prepare("SELECT detail, target_name FROM audit_logs WHERE action = 'book_source.export' ORDER BY id DESC LIMIT 1")
     .get();
@@ -418,9 +450,13 @@ test('CSV 导出：登录态、筛选一致、BOM/公式注入防护、host-only
   assert.ok(auditRow.detail.includes('"rows"'));
   assert.equal(auditRow.detail.includes('https://'), false, '审计不得写入导出内容或完整 URL');
   assert.equal(auditRow.detail.includes('书源名称'), false);
-});
+}
 
 test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETag/304 正常', async () => {
+  await runBookSourceAggregatePublicLinkTest();
+});
+
+async function runBookSourceAggregatePublicLinkTest() {
   const collection = insertBookCollection([
     { bookSourceUrl: 'https://11.11.11.203/a', bookSourceName: '可达 A', enabled: true },
     { bookSourceUrl: 'https://11.11.11.203/b', bookSourceName: '疑似 B', enabled: true },
@@ -438,6 +474,14 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
     reasonCode: 'http_404',
   });
 
+  await createBookSourceAggregateFixtures(collection);
+
+  await assertBookSourceAggregateAllLink();
+  await assertBookSourceAggregateReachableLink(collection);
+  await assertBookSourceAggregateTokenLink();
+}
+
+async function createBookSourceAggregateFixtures(collection) {
   await createBookAggregate({
     slug: 'api-book-all',
     name: '旧书源聚合',
@@ -457,7 +501,9 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
     healthFilter: 'reachable',
     accessToken: 'api-secret-token-123',
   });
+}
 
+async function assertBookSourceAggregateAllLink() {
   const old = await fetch(`${base}/booksource/api-book-all.json`);
   assert.equal(old.status, 200);
   assert.equal(old.headers.get('content-type'), 'application/json; charset=utf-8');
@@ -478,7 +524,9 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
   });
   assert.equal(cached.status, 304);
   assert.equal(await cached.text(), '');
+}
 
+async function assertBookSourceAggregateReachableLink(collection) {
   const reachable = await fetch(`${base}/booksource/api-book-reachable.json`);
   assert.equal(reachable.status, 200);
   assert.equal(reachable.headers.get('x-subdeck-book-sources'), '3');
@@ -499,7 +547,9 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
   assert.equal(preview.json.stats.merged, 4);
   assert.equal(preview.json.stats.excluded, 1);
   assert.equal(preview.json.stats.retained, 3);
+}
 
+async function assertBookSourceAggregateTokenLink() {
   const noToken = await fetch(`${base}/booksource/api-book-token.json`);
   assert.equal(noToken.status, 404);
   const tokenOk = await fetch(
@@ -510,7 +560,7 @@ test('旧书源聚合公开链接保持原样，reachable 仅排除疑似且 ETa
 
   const missing = await fetch(`${base}/booksource/api-book-missing.json`);
   assert.equal(missing.status, 404);
-});
+}
 
 test('reachable 过滤后为空时公开链接返回 502，旧聚合仍正常', async () => {
   const collection = insertBookCollection([

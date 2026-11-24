@@ -184,6 +184,21 @@ test('AC-D6-09 版本接口需登录、no-store，公开访问密钥不能访问
 });
 
 test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
+  await runGenericResourceVersionFlowTest();
+});
+
+async function runGenericResourceVersionFlowTest() {
+  const etag1 = await assertRawVersionCreateAndPublicLink();
+  const v1 = await assertRawVersionInitialList();
+  const same = await assertRawVersionUnchangedSave();
+  const { changed, v2 } = await assertRawVersionChangedSave(same, etag1);
+  await assertRawVersionDiff(v1, v2);
+  const restored = await assertRawVersionRestoreFlow(v1, changed);
+  await assertRawVersionRestoredPublicAndNoChange(v1, restored, etag1);
+  await assertRawVersionFinalListAndDelete();
+}
+
+async function assertRawVersionCreateAndPublicLink() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -207,7 +222,10 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   assert.equal(firstPublic.text, 'alpha\nbeta\n');
   const etag1 = firstPublic.response.headers.get('etag');
   assert.ok(etag1);
+  return etag1;
+}
 
+async function assertRawVersionInitialList() {
   const list1 = await api(`/api/resources/${rawResource.id}/versions`);
   assert.equal(list1.response.status, 200, list1.text);
   assert.equal(list1.response.headers.get('cache-control'), 'no-store');
@@ -223,7 +241,10 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   const v1 = rawVersions.items[0];
   assert.equal(list1.text.includes('alpha'), false);
   assert.equal(list1.text.includes('payloadEncrypted'), false);
+  return v1;
+}
 
+async function assertRawVersionUnchangedSave() {
   // 相同内容 + 伪造 origin=sync：不生成版本，来源不会被客户端伪造。
   const same = await api(`/api/resources/${rawResource.id}`, {
     method: 'PUT',
@@ -239,7 +260,10 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   const listSame = await api(`/api/resources/${rawResource.id}/versions`);
   assert.equal(listSame.data.total, 1);
   assert.equal(listSame.data.items[0].source, 'manual');
+  return same;
+}
 
+async function assertRawVersionChangedSave(same, etag1) {
   const changed = await api(`/api/resources/${rawResource.id}`, {
     method: 'PUT',
     body: {
@@ -264,7 +288,10 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
     headers: { 'if-none-match': etag2 },
   });
   assert.equal(notModified.status, 304);
+  return { changed, v2 };
+}
 
+async function assertRawVersionDiff(v1, v2) {
   const diff = await api(
     `/api/resources/${rawResource.id}/versions/diff?from=${v1.id}&to=${v2.id}`
   );
@@ -287,7 +314,9 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   );
   assert.equal(crossDiff.response.status, 404);
   assert.equal(crossDiff.data.error.code, 'version_not_found');
+}
 
+async function assertRawVersionRestoreFlow(v1, changed) {
   const conflict = await api(`/api/resources/${rawResource.id}/versions/${v1.id}/restore`, {
     method: 'POST',
     body: { revision: rawResource.revision },
@@ -316,7 +345,10 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   assert.equal(restored.text.includes('sourceUrl'), false);
   assert.equal(restored.text.includes('accessToken'), false);
   assert.equal(restored.response.headers.get('cache-control'), 'no-store');
+  return restored;
+}
 
+async function assertRawVersionRestoredPublicAndNoChange(v1, restored, etag1) {
   const restoredPublic = await publicGet('/raw/api-raw.txt?token=raw-access-secret');
   assert.equal(restoredPublic.text, 'alpha\nbeta\n');
   assert.equal(restoredPublic.response.headers.get('etag'), etag1);
@@ -329,7 +361,9 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   });
   assert.equal(noChange.response.status, 409);
   assert.equal(noChange.data.error.code, 'no_change');
+}
 
+async function assertRawVersionFinalListAndDelete() {
   const list3 = await api(`/api/resources/${rawResource.id}/versions`);
   assert.equal(list3.data.total, 3);
   assert.equal(list3.data.currentVersionNo, 3);
@@ -342,9 +376,21 @@ test('AC-D6-01/03/04/05/06/08 通用资源版本 API 全流程', async () => {
   const afterDelete = await api(`/api/resources/${rawResource.id}/versions`);
   assert.equal(afterDelete.response.status, 404);
   assert.equal((await publicGet('/raw/api-raw.txt?token=raw-access-secret')).response.status, 404);
-});
+}
 
 test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本，伪造来源按 manual', async () => {
+  await runManualSyncSourceTest();
+});
+
+async function runManualSyncSourceTest() {
+  await createSyncResourceFixture();
+  await assertSyncConflictNoVersion();
+  await assertSyncNoSourceRejected();
+  await assertSyncMissingResourceAndUnauthRejected();
+  await assertSyncForgedOriginStaysManual();
+}
+
+async function createSyncResourceFixture() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -362,7 +408,9 @@ test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本
   const first = await api(`/api/resources/${syncResource.id}/versions`);
   assert.equal(first.data.total, 1);
   assert.equal(first.data.items[0].source, 'manual');
+}
 
+async function assertSyncConflictNoVersion() {
   // revision 冲突在拉取来源前返回，不产生版本。
   const conflict = await api(`/api/resources/${syncResource.id}/sync`, {
     method: 'POST',
@@ -371,7 +419,9 @@ test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本
   assert.equal(conflict.response.status, 409, conflict.text);
   assert.equal(conflict.data.error.code, 'revision_conflict');
   assert.equal((await api(`/api/resources/${syncResource.id}/versions`)).data.total, 1);
+}
 
+async function assertSyncNoSourceRejected() {
   const noSource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -388,7 +438,9 @@ test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本
   });
   assert.equal(noSourceSync.response.status, 400, noSourceSync.text);
   assert.equal((await api(`/api/resources/${noSource.data.resource.id}/versions`)).data.total, 1);
+}
 
+async function assertSyncMissingResourceAndUnauthRejected() {
   const missing = await api('/api/resources/999999/sync', { method: 'POST', body: {} });
   assert.equal(missing.response.status, 404);
   assert.equal(missing.data.error.code, 'resource_not_found');
@@ -399,7 +451,9 @@ test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本
     body: {},
   });
   assert.equal(unauth.response.status, 401);
+}
 
+async function assertSyncForgedOriginStaysManual() {
   // 手动保存伪造 origin=sync：按 manual 记录。
   const forged = await api(`/api/resources/${syncResource.id}`, {
     method: 'PUT',
@@ -425,9 +479,20 @@ test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本
   assert.equal(forgedRestore.response.status, 200, forgedRestore.text);
   const list3 = await api(`/api/resources/${syncResource.id}/versions`);
   assert.equal(list3.data.items[0].source, 'manual');
-});
+}
 
 test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async () => {
+  await runAiOriginVersionTest();
+});
+
+async function runAiOriginVersionTest() {
+  await createAiResourceFixture();
+  const { saved, list2 } = await assertAiOriginSaveStampedAi();
+  const list3 = await assertNonAiOriginSaveStaysManual(saved);
+  await assertAiOriginDiff(list2, list3);
+}
+
+async function createAiResourceFixture() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -453,7 +518,9 @@ test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async
   assert.deepEqual(list1.data.items[0].aiFlags, { allowPrivate: false, requiresAuth: true });
   assert.equal(list1.text.includes('sk-api-secret-key'), false);
   assert.equal(list1.text.includes('x-api-key'), false);
+}
 
+async function assertAiOriginSaveStampedAi() {
   // AI 面板直接保存：显式 origin=ai，只改模型名，不提交 Key。
   const saved = await api(`/api/resources/${aiResource.id}`, {
     method: 'PUT',
@@ -469,7 +536,10 @@ test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async
   assert.equal(list2.data.items[0].source, 'ai');
   assert.equal(list2.data.currentVersionNo, 2);
   assert.equal(list2.text.includes('sk-api-secret-key'), false);
+  return { saved, list2 };
+}
 
+async function assertNonAiOriginSaveStaysManual(saved) {
   // 非 AI 来源保存按 manual。
   const manual = await api(`/api/resources/${aiResource.id}`, {
     method: 'PUT',
@@ -483,7 +553,10 @@ test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async
   const list3 = await api(`/api/resources/${aiResource.id}/versions`);
   assert.equal(list3.data.total, 3);
   assert.equal(list3.data.items[0].source, 'manual');
+  return list3;
+}
 
+async function assertAiOriginDiff(list2, list3) {
   const diff = await api(
     `/api/resources/${aiResource.id}/versions/diff?from=${list2.data.items[1].id}&to=${list3.data.items[0].id}`
   );
@@ -491,7 +564,7 @@ test('AC-D6-02/03 AI 创建/保存来源与 aiFlags，列表不含密钥', async
   assert.deepEqual(diff.data.fields.map((field) => field.key), ['model']);
   assert.deepEqual(diff.data.lines, []);
   assert.equal(diff.data.redaction.applied, false);
-});
+}
 
 test('AC-D6-01 版本写入失败时保存仍成功并返回 warning，日志无敏感内容', async () => {
   const conn = new Database(dbPath);
@@ -528,6 +601,10 @@ test('AC-D6-01 版本写入失败时保存仍成功并返回 warning，日志无
 });
 
 test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整体脱敏', async () => {
+  await runUrlUserInfoRedactionTest();
+});
+
+async function runUrlUserInfoRedactionTest() {
   const secrets = {
     user1: 'TEST_USERINFO_USER_1',
     pass1: 'TEST_USERINFO_PASSWORD_1',
@@ -562,6 +639,14 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   }
   const allSecrets = Object.values(secrets);
 
+  const { resourceId, updated, v1, v2 } = await createUserInfoResourceFixture(bookContent, allSecrets);
+  await assertUserInfoDiffRedacted(resourceId, v1, v2, allSecrets);
+  await assertUserInfoRestoreConflictRedacted(resourceId, v1, updated, allSecrets);
+  await assertUserInfoRestoreMissingRedacted(resourceId, updated, allSecrets);
+  await assertUserInfoCorruptPayloadRedacted(resourceId, v1, updated, allSecrets);
+}
+
+async function createUserInfoResourceFixture(bookContent, allSecrets) {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -588,7 +673,10 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   const v1 = list.data.items.find((item) => item.versionNo === 1);
   const v2 = list.data.items.find((item) => item.versionNo === 2);
   assert.ok(v1 && v2);
+  return { resourceId, updated, v1, v2 };
+}
 
+async function assertUserInfoDiffRedacted(resourceId, v1, v2, allSecrets) {
   const diff = await api(
     `/api/resources/${resourceId}/versions/diff?from=${v1.id}&to=${v2.id}`
   );
@@ -601,7 +689,9 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
     diff.text
   );
   assert.ok(diff.text.includes('https://••••@second.example.com/feed?key=••••'), diff.text);
+}
 
+async function assertUserInfoRestoreConflictRedacted(resourceId, v1, updated, allSecrets) {
   // 恢复错误响应也不能带出 JSON 值内的 URL userinfo/查询参数。
   const stale = await api(`/api/resources/${resourceId}/versions/${v1.id}/restore`, {
     method: 'POST',
@@ -612,7 +702,9 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   for (const secret of allSecrets) {
     assert.equal(stale.text.includes(secret), false, `409 恢复错误响应泄漏 ${secret}`);
   }
+}
 
+async function assertUserInfoRestoreMissingRedacted(resourceId, updated, allSecrets) {
   const missing = await api(`/api/resources/${resourceId}/versions/999999/restore`, {
     method: 'POST',
     body: { revision: updated.data.resource.revision },
@@ -622,7 +714,9 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   for (const secret of allSecrets) {
     assert.equal(missing.text.includes(secret), false, `404 恢复错误响应泄漏 ${secret}`);
   }
+}
 
+async function assertUserInfoCorruptPayloadRedacted(resourceId, v1, updated, allSecrets) {
   // 密文损坏：422 响应同样不得回显 payload 中的 URL。
   const conn = new Database(dbPath);
   conn.prepare('UPDATE resource_versions SET payload_encrypted = ? WHERE id = ?').run('broken', v1.id);
@@ -636,7 +730,7 @@ test('AC-D6-04/09 URL 用户信息在列表/diff/恢复错误原始响应中整�
   for (const secret of allSecrets) {
     assert.equal(corrupt.text.includes(secret), false, `422 恢复错误响应泄漏 ${secret}`);
   }
-});
+}
 
 test('AC-D6-06 非数字资源/版本 ID 返回 400 invalid_parameter，数字不存在仍 404', async () => {
   const created = await api('/api/resources', {
@@ -677,14 +771,25 @@ test('AC-D6-06 非数字资源/版本 ID 返回 400 invalid_parameter，数字�
 });
 
 test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/纯元数据不重复', async () => {
+  await runRevertedContentVersionTest();
+});
+
+async function runRevertedContentVersionTest() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: { name: 'API 回退资源', slug: 'api-revert', kind: 'raw', content: 'revert-a\n' },
   });
   assert.equal(created.response.status, 201, created.text);
   const resourceId = created.data.resource.id;
-  let revision = created.data.resource.revision;
+  const revision = created.data.resource.revision;
 
+  const afterFailedSave = await assertFailedVersionSaveKeepsContent(resourceId, revision);
+  const afterSameB = await assertUnchangedResaveNoDuplicate(resourceId, afterFailedSave);
+  const afterReverted = await assertRevertedContentCreatesVersion(resourceId, afterSameB);
+  await assertMetadataOnlyRenameNoVersion(resourceId, afterReverted);
+}
+
+async function assertFailedVersionSaveKeepsContent(resourceId, revision) {
   const conn = new Database(dbPath);
   conn.exec(
     `CREATE TRIGGER fail_api_revert_insert
@@ -708,9 +813,12 @@ test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/�
     drop.exec('DROP TRIGGER IF EXISTS fail_api_revert_insert');
     drop.close();
   }
-  revision = savedB.data.resource.revision;
+  const afterRevision = savedB.data.resource.revision;
   assert.equal((await api(`/api/resources/${resourceId}/versions`)).data.total, 1);
+  return afterRevision;
+}
 
+async function assertUnchangedResaveNoDuplicate(resourceId, revision) {
   // B 未变化地再次保存：不生成重复版本。
   const sameB = await api(`/api/resources/${resourceId}`, {
     method: 'PUT',
@@ -718,22 +826,28 @@ test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/�
   });
   assert.equal(sameB.response.status, 200, sameB.text);
   assert.deepEqual(sameB.data.warnings, []);
-  revision = sameB.data.resource.revision;
+  const afterRevision = sameB.data.resource.revision;
   assert.equal((await api(`/api/resources/${resourceId}/versions`)).data.total, 1);
+  return afterRevision;
+}
 
+async function assertRevertedContentCreatesVersion(resourceId, revision) {
   // 回退到 A：与更新前 B 比较属于真实内容变化，必须补记 v2。
   const reverted = await api(`/api/resources/${resourceId}`, {
     method: 'PUT',
     body: { revision, content: 'revert-a\n' },
   });
   assert.equal(reverted.response.status, 200, reverted.text);
-  revision = reverted.data.resource.revision;
+  const afterRevision = reverted.data.resource.revision;
   const list = await api(`/api/resources/${resourceId}/versions?pageSize=200`);
   assert.equal(list.data.total, 2);
   assert.equal(list.data.currentVersionNo, 2);
   assert.equal(list.data.items[0].versionNo, 2);
   assert.equal(list.data.items[0].summary.mode, 'lines');
+  return afterRevision;
+}
 
+async function assertMetadataOnlyRenameNoVersion(resourceId, revision) {
   // 仅元数据（名称）变化：版本化 payload 未变，不生成版本。
   const renamed = await api(`/api/resources/${resourceId}`, {
     method: 'PUT',
@@ -742,9 +856,21 @@ test('AC-D6-01 版本写入失败后内容回退仍生成新版本；无变化/�
   assert.equal(renamed.response.status, 200, renamed.text);
   const listAfterRename = await api(`/api/resources/${resourceId}/versions?pageSize=200`);
   assert.equal(listAfterRename.data.total, 2);
-});
+}
 
 test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () => {
+  await runVersionRetentionSettingsTest();
+});
+
+async function runVersionRetentionSettingsTest() {
+  await assertRetentionSettingValidation();
+  await assertRetentionSettingUpdate();
+  await createRetentionResourceWithVersions();
+  await assertRetentionCleanupAfterLowering();
+  await assertRetentionDefaultsRestored();
+}
+
+async function assertRetentionSettingValidation() {
   const initial = await api('/api/settings');
   assert.equal(initial.response.status, 200, initial.text);
   assert.equal(initial.data.settings.versionRetentionCount, 50);
@@ -768,7 +894,9 @@ test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () =
   });
   assert.equal(invalidDays.response.status, 400);
   assert.equal(invalidDays.data.error.message, '保留天数需为 30–365 的整数');
+}
 
+async function assertRetentionSettingUpdate() {
   const updated = await api('/api/settings', {
     method: 'PUT',
     body: { versionRetentionCount: 20, versionRetentionDays: 30 },
@@ -783,7 +911,9 @@ test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () =
   assert.equal(partial.response.status, 200, partial.text);
   assert.equal(partial.data.settings.versionRetentionCount, 15);
   assert.equal(partial.data.settings.versionRetentionDays, 30);
+}
 
+async function createRetentionResourceWithVersions() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -808,7 +938,9 @@ test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () =
   // 当前保留策略是 15，第 16 个版本创建时已自动清掉最旧一条。
   assert.equal(beforeCleanup.data.total, 15);
   assert.equal(beforeCleanup.data.items[0].versionNo, 16);
+}
 
+async function assertRetentionCleanupAfterLowering() {
   const lowered = await api('/api/settings', {
     method: 'PUT',
     body: { versionRetentionCount: 10 },
@@ -823,7 +955,9 @@ test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () =
   const publicContent = await publicGet('/raw/api-retention.txt');
   assert.equal(publicContent.response.status, 200);
   assert.equal(publicContent.text, 'content-16\n');
+}
 
+async function assertRetentionDefaultsRestored() {
   const defaults = await api('/api/settings', {
     method: 'PUT',
     body: { versionRetentionCount: 50, versionRetentionDays: 180 },
@@ -831,7 +965,7 @@ test('AC-D6-07 保留设置 API、非法值回滚与保存后清理', async () =
   assert.equal(defaults.response.status, 200, defaults.text);
   assert.equal(defaults.data.settings.versionRetentionCount, 50);
   assert.equal(defaults.data.settings.versionRetentionDays, 180);
-});
+}
 
 test('AC-D6-08 重复启动幂等，版本与保留设置保留', async () => {
   const aiBefore = await api(`/api/resources/${aiResource.id}/versions`);

@@ -112,6 +112,12 @@ function near(actual, expected, epsilon = 1e-9) {
 }
 
 test('计费字段默认未配置，合法值归一化为数字，开关显式控制 configured', () => {
+  assertPricingDefaultsNormalized();
+  assertPricingValidAndMaximum();
+  assertPricingDisabledAndBlank();
+});
+
+function assertPricingDefaultsNormalized() {
   reset();
 
   const defaults = normalizeResourceInput({
@@ -135,7 +141,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
     unitPrice: 0,
     configured: false,
   });
+}
 
+function assertPricingValidAndMaximum() {
   const valid = normalizeResourceInput({
     name: '合法模型',
     slug: 'pricing-valid',
@@ -179,7 +187,9 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
   assert.deepEqual(maximum.errors, []);
   assert.equal(maximum.value.pricing.input, 1_000_000);
   assert.equal(maximum.value.pricing.multiplier, 100);
+}
 
+function assertPricingDisabledAndBlank() {
   const disabled = normalizeAiModelConfig(
     aiInput({
       enabled: false,
@@ -235,7 +245,7 @@ test('计费字段默认未配置，合法值归一化为数字，开关显式�
     unitPrice: 0,
     configured: true,
   });
-});
+}
 
 test('非法计费输入被拒绝，错误可读且不依赖前端', () => {
   reset();
@@ -357,6 +367,12 @@ test('未提交计费时保留旧值，测试连接不校验计费', () => {
 });
 
 test('新建、读取、列表、更新与复制都会保存计费字段', () => {
+  const { created, read } = assertPricingPersistCreateRead();
+  const changedRow = assertPricingPersistUpdateAndCopy(created, read);
+  assertPricingPersistClearedAndLegacy(created, changedRow);
+});
+
+function assertPricingPersistCreateRead() {
   reset();
 
   const created = createAiResource('pricing-persist', '持久化模型', {
@@ -385,7 +401,10 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
     .map(rowToResource)
     .find((item) => item.id === created.id);
   assert.deepEqual(listed.ai.pricing, read.ai.pricing, '列表接口不能丢计费字段');
+  return { created, read };
+}
 
+function assertPricingPersistUpdateAndCopy(created, read) {
   const updateNormalized = normalizeResourceInput(
     {
       name: '持久化模型改名',
@@ -434,7 +453,10 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
 
   const copy = insertResource({ ...changedRow, slug: 'pricing-persist-copy', name: '副本' });
   assert.deepEqual(copy.ai.pricing, changedRow.ai.pricing, '复制资源应复制计费配置');
+  return changedRow;
+}
 
+function assertPricingPersistClearedAndLegacy(created, changedRow) {
   // 显式提交空白才把请求价格归零；未提交继续保留。
   const cleared = normalizeResourceInput(
     { name: '持久化模型改名', slug: 'pricing-persist', kind: 'ai_model', ai: { pricing: { requestPrice: '   ' } } },
@@ -466,9 +488,15 @@ test('新建、读取、列表、更新与复制都会保存计费字段', () =>
     multiplier: 1,
     configured: false,
   });
-});
+}
 
 test('按渠道与模型回算预估费用：四项价格、倍率、缓存、count_tokens 与未归属', () => {
+  const a = seedPricingChannelRows();
+  assertPricingChannelStats();
+  assertPricingRepriceRecalculation(a);
+});
+
+function seedPricingChannelRows() {
   reset();
 
   const a = createAiResource('pricing-a', 'A 渠道', {
@@ -521,7 +549,10 @@ test('按渠道与模型回算预估费用：四项价格、倍率、缓存、co
   });
   // 未归属请求不进入 channels，但调用数与 token 总量仍包含。
   aiRow({ index: 5, inputTokens: 50, outputTokens: 60, model: 'unattributed-model' });
+  return a;
+}
 
+function assertPricingChannelStats() {
   const stats = statsNow();
   const ai = stats.ai;
   assert.equal(ai.requests, 6);
@@ -560,14 +591,16 @@ test('按渠道与模型回算预估费用：四项价格、倍率、缓存、co
   assert.equal(accessUnattributed.requests, 1);
   assert.ok(!('estimatedCost' in accessUnattributed));
   assert.ok(!('pricingConfigured' in accessUnattributed));
+}
 
+function assertPricingRepriceRecalculation(a) {
   // 改价后历史窗口立即按当前价格重算，不做价格快照。
   db.prepare('UPDATE resources SET ai_price_input = 2 WHERE id = ?').run(a.id);
   const repriced = statsNow();
   const repricedA = repriced.ai.channels.find((item) => item.channel === 'A 渠道');
   near(repricedA.estimatedCost, 5.66);
   near(repriced.ai.estimatedCost, 5.66);
-});
+}
 
 test('仅按请求计费：只计成功推理 POST，排除失败/499/0/流式中断/count_tokens/模型查询', () => {
   reset();
@@ -800,7 +833,12 @@ test('总预估费用汇总全部已配置分组，不受前端 12 行展示截�
 
 test('计费方式与表达式：默认值、枚举校验、空表达式、未提交保留', () => {
   reset();
+  const expressionMode = assertPricingModeNormalization();
+  const base = assertPricingModeRetention(expressionMode);
+  assertPricingModeClearDraft(base);
+});
 
+function assertPricingModeNormalization() {
   const create = (pricing) =>
     normalizeResourceInput(resourceInput('mode-normalize', pricing));
   const expressionMode = create({ enabled: true, mode: 'expression', expression: ' p * 2 ' });
@@ -841,7 +879,10 @@ test('计费方式与表达式：默认值、枚举校验、空表达式、未�
     badDraft.errors.some((message) => message.includes('属性访问')),
     '非表达式模式、未启用计费时，非空坏表达式也必须校验'
   );
+  return expressionMode;
+}
 
+function assertPricingModeRetention(expressionMode) {
   const base = expressionMode.value;
   const kept = normalizeResourceInput(
     {
@@ -870,7 +911,10 @@ test('计费方式与表达式：默认值、枚举校验、空表达式、未�
     clearedEnabled.errors.some((message) => message.includes('必须填写表达式')),
     '启用表达式计费时显式清空应报错'
   );
+  return base;
+}
 
+function assertPricingModeClearDraft(base) {
   // 关闭计费后允许清空表达式草稿，mode 仍保留。
   const disabledBase = normalizeResourceInput(
     {
@@ -893,7 +937,7 @@ test('计费方式与表达式：默认值、枚举校验、空表达式、未�
   assert.deepEqual(cleared.errors, []);
   assert.equal(cleared.value.ai.pricing.expression, '', '显式空串清空表达式');
   assert.equal(cleared.value.ai.pricing.mode, 'expression', '清空表达式不改变 mode');
-});
+}
 
 test('按次模式：只按计费请求数 × 每次价，不乘倍率、不叠加 token 价', () => {
   reset();
@@ -1100,6 +1144,12 @@ test('未知年份：表达式 normal 降级、费用照算，并汇总缺失年
 });
 
 test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次；Anthropic 不扣减', () => {
+  assertOpenAiCacheBilling();
+  assertAnthropicCacheBilling();
+  assertCacheOverflowBilling();
+});
+
+function assertOpenAiCacheBilling() {
   reset();
   const openai = createAiResource('cache-openai', 'OpenAI 缓存渠道', {
     enabled: true,
@@ -1130,7 +1180,9 @@ test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次
   near(openaiRow.estimatedCost, 13.134, 1e-9);
   assert.equal(openaiAi.tokens.input, 1_200_000, '原始输入仍保留');
   assert.equal(openaiAi.tokens.billableInput, 1_000_000);
+}
 
+function assertAnthropicCacheBilling() {
   reset();
   const anthropic = createAiResource('cache-anthropic', 'Anthropic 缓存渠道', {
     enabled: true,
@@ -1158,7 +1210,9 @@ test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次
   assert.equal(anthropicRow.billableInputTokens, 1_200_000, 'Anthropic 不扣缓存');
   // (1.2M×3 + 500k×15 + 200k×0.3 + 100k×3.75)/1e6 + 0.01 = 11.545；×1.2 = 13.854。
   near(anthropicRow.estimatedCost, 13.854, 1e-9);
+}
 
+function assertCacheOverflowBilling() {
   reset();
   const overflow = createAiResource('cache-overflow', '缓存超输入', {
     enabled: true,
@@ -1176,7 +1230,7 @@ test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次
   assert.equal(overflowRow.billableInputTokens, 0, '缓存读 > 输入时未命中输入按 0');
   // 200 缓存读取 tokens × ¥1,000,000 / 百万 = ¥200；未命中输入 0。
   near(overflowRow.estimatedCost, 200, 1e-12, '缓存读取仍按上报值计一次');
-});
+}
 
 test('未知计费方式读取按 usage 并标记 modeUnknown', () => {
   reset();

@@ -256,7 +256,7 @@ test('D7 客户端显示名可配置，数量与长度受限，审计不记录�
   }
 });
 
-test('D7 接入向导按实体类型映射客户端，地址掩码且 token 不进入向导响应', async () => {
+async function createClientGuideFixtures() {
   const rules = await createResource({
     name: '代理规则',
     slug: 'guide-rules',
@@ -287,7 +287,10 @@ test('D7 接入向导按实体类型映射客户端，地址掩码且 token 不�
       allowPrivate: false,
     },
   });
+  return { rules, raw, model };
+}
 
+async function assertClientGuideResponses(rules, raw, model) {
   const rulesGuide = await api(`/api/clients/guide?type=resource&id=${rules.id}`);
   assert.equal(rulesGuide.response.status, 200, rulesGuide.text);
   assert.equal(rulesGuide.json.guide.clientType, 'mihomo');
@@ -335,6 +338,11 @@ test('D7 接入向导按实体类型映射客户端，地址掩码且 token 不�
   assert.equal(missing.response.status, 404, missing.text);
   const badType = await api('/api/clients/guide?type=other&id=1');
   assert.equal(badType.response.status, 400, badType.text);
+}
+
+test('D7 接入向导按实体类型映射客户端，地址掩码且 token 不进入向导响应', async () => {
+  const { rules, raw, model } = await createClientGuideFixtures();
+  await assertClientGuideResponses(rules, raw, model);
 });
 
 test('D7 一次性复制返回完整链接 / token / 片段，且不进入审计', async () => {

@@ -171,7 +171,7 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变化', async () => {
+async function createTvboxPublicOutputResource() {
   const content = `{\n  "sites": [\n    {"name": "站点", "api": "https://api.example/config"}\n  ],\n  "lives": [\n    {"name": "CCTV1", "url": "https://live.example/1.m3u8", "epg": "", "logo": ""},\n    {"name": "CCTV2", "url": "https://live.example/2.m3u8", "epg": "https://old.example/epg.xml"}\n  ]\n}`;
   const resource = insertTvbox(content, { name: '公开输出测试' });
 
@@ -181,7 +181,10 @@ test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变�
   const etag1 = first.response.headers.get('etag');
   assert.ok(etag1);
   assert.equal(etag1, `"${sha1(content)}"`);
+  return { resource, etag1 };
+}
 
+async function assertTvboxTemplateValidationAndSave(resource) {
   const invalidCases = [
     { epgTemplate: 'ftp://epg.example/{name}.xml', field: 'epgTemplate' },
     { epgTemplate: 'https://epg.example/fixed.xml', field: 'epgTemplate' },
@@ -207,7 +210,9 @@ test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变�
   assert.equal(saved.response.status, 200, saved.text);
   assert.equal(saved.json.resource.tvbox.epgTemplate, 'https://epg.example/{name}.xml?token=secret');
   assert.equal(saved.json.resource.tvbox.logoTemplate, 'https://logo.example/{name}.png');
+}
 
+async function assertTvboxTemplateApplied(resource, etag1) {
   const second = await publicGet(`/tvbox/${resource.slug}.json`);
   assert.equal(second.response.status, 200);
   const parsed = JSON.parse(second.text);
@@ -238,6 +243,12 @@ test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变�
     body: { epgTemplate: 'https://epg.example/{name}.xml' },
   });
   assert.equal(wrong.response.status, 400);
+}
+
+test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变化', async () => {
+  const { resource, etag1 } = await createTvboxPublicOutputResource();
+  await assertTvboxTemplateValidationAndSave(resource);
+  await assertTvboxTemplateApplied(resource, etag1);
 });
 
 test('多仓索引设置模板后公开内容不变', async () => {
@@ -304,7 +315,7 @@ test('体检 API：summary、启动、取消与详情', async () => {
   assert.equal(cancelMissing.response.status, 404);
 });
 
-test('详情与模板预览使用频道缓存并脱敏', async () => {
+async function seedTvboxChannelCache() {
   const content = JSON.stringify({
     lives: [{ name: '直播', url: 'https://live.example/list.m3u' }],
   });
@@ -340,7 +351,10 @@ test('详情与模板预览使用频道缓存并脱敏', async () => {
   for (let index = 0; index < 25; index += 1) {
     stmt.run(resource.id, runId, index, `频道${index + 1}`, `c${index + 1}`, now, now);
   }
+  return { resource, runId };
+}
 
+async function assertTvboxDetailUsesChannelCache(resource, runId) {
   const detail = await api(`/api/tvbox-checks/runs/${runId}`);
   assert.equal(detail.response.status, 200, detail.text);
   assert.equal(detail.json.liveLists.length, 1);
@@ -371,4 +385,9 @@ test('详情与模板预览使用频道缓存并脱敏', async () => {
     body: { epgTemplate: 'javascript:alert(1)' },
   });
   assert.equal(invalidPreview.response.status, 400);
+}
+
+test('详情与模板预览使用频道缓存并脱敏', async () => {
+  const { resource, runId } = await seedTvboxChannelCache();
+  await assertTvboxDetailUsesChannelCache(resource, runId);
 });

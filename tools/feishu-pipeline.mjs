@@ -765,21 +765,26 @@ function validateRequest(task) {
     errors.push(`缺少 ${file}`);
     return { errors, warnings };
   }
+  validateRequestBasics(text, errors);
+  validateRequestDetails(text, errors, warnings);
+  return { errors, warnings };
+}
 
+function validateRequestBasics(text, errors) {
   const req = sectionOf(text, '需求原文');
   if (!req || /待助理补充/.test(req)) errors.push('“需求原文”还是空的');
-
   const clarify = sectionOf(text, '澄清与约束');
   if (!clarify || /助理补充：|待补充/.test(clarify)) {
     errors.push('“澄清与约束”未填写（没有就写“无”）');
   }
-
   const scope = sectionOf(text, '目标与范围');
   if (!/(^|\n)[ \t]*[-*]?[ \t]*做[ \t]*[:：][ \t]*\S/.test(scope))
     errors.push('“目标与范围”缺少“做：”内容');
   if (!/(^|\n)[ \t]*[-*]?[ \t]*不做[ \t]*[:：][ \t]*\S/.test(scope))
     errors.push('“目标与范围”缺少“不做：”内容');
+}
 
+function validateRequestDetails(text, errors, warnings) {
   const laneRisk = sectionOf(text, '车道与风险');
   if (!laneRisk) {
     warnings.push('缺少“车道与风险”（新任务请写清 快速/完整、低/中/高/极高）');
@@ -793,13 +798,11 @@ function validateRequest(task) {
       warnings.push('快速通道不能承载高风险任务；请改为完整通道');
     }
   }
-
   const accept = sectionOf(text, '验收人 / 验收方式');
   if (!/验收人[ \t]*[:：][ \t]*\S/.test(accept)) errors.push('缺少“验收人”');
   if (!/验收方式[ \t]*[:：][ \t]*\S/.test(accept) || /待产品补充/.test(accept)) {
     errors.push('缺少“验收方式”（不能留“待产品补充”）');
   }
-
   const trim = sectionOf(text, '阶段裁剪');
   if (!/产品[ \t]*[:：][ \t]*必做/.test(trim)) errors.push('“阶段裁剪”里 产品 必须写“必做”');
   if (!/测试[ \t]*[:：][ \t]*必做/.test(trim)) errors.push('“阶段裁剪”里 测试 必须写“必做”');
@@ -821,12 +824,9 @@ function validateRequest(task) {
       }
     }
   }
-
   const risk = sectionOf(text, '风险与回滚');
   if (!risk || /待助理补充/.test(risk)) warnings.push('“风险与回滚”还没填（没有就写“无”）');
-  return { errors, warnings };
 }
-
 // 把 role 及其后续阶段重置为 pending，旧产物改名留存。
 // from 记录是谁发起的（角色 / assistant / user），用于返工审计。
 function resetFrom(state, task, role, { from = null, reason = '', category = null } = {}) {

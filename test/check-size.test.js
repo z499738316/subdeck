@@ -338,17 +338,18 @@ test('maxLines 豁免对新增文件无效', (t) => {
   assert.ok(result.output.includes('忽略豁免（新增文件不得豁免）：src/fresh.js'), result.output);
 });
 
-test('tooling 分类使用独立的新文件与函数上限', (t) => {
+test('tooling 分类使用独立的新文件 1600 行与函数 60 行上限', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(dir, 'tools/feishu-pipeline.mjs', codeLines(1600));
   expectSize(dir, base, 0);
   write(dir, 'tools/feishu-pipeline.mjs', codeLines(1601));
   expectSize(dir, base, 1, 'file-lines 1601 > 1600');
-  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 88));
+  // functionSource(name, N) 产出 N + 2 行（声明 + 闭合），58/59 → 物理 60/61 行。
+  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 58));
   expectSize(dir, base, 0);
-  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 89));
-  expectSize(dir, base, 1, 'validateRequest 91 > 90');
+  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 59));
+  expectSize(dir, base, 1, 'validateRequest 61 > 60');
 });
 
 test('无变更文件与非法 base 的退出码', (t) => {

@@ -173,12 +173,42 @@ function openAuditedDb(dbPath) {
 
 function buildChecks(db, context) {
   const { dbPath, manifestPath, outDir, manifest, deps, allowManifestOutside } = context;
-  const structure = {
+  const structure = buildStructureChecks(db, manifest);
+  const { binding, manifestCheck } = buildManifestChecks({
+    manifest,
+    dbPath,
+    manifestPath,
+    outDir,
+    allowManifestOutside,
+  });
+  const permissions = checkPermissions({ dbPath, manifestPath, outDir, manifest });
+  const { git, tmp } = collect(deps, outDir);
+  const ciphertext = binding.key
+    ? { ...checkCiphertexts(db, binding.key), skipped: false }
+    : { ok: false, skipped: true, reason: binding.reason || 'secret_key_missing' };
+  const content = buildContentAudit(db);
+  const checks = assembleChecks({
+    structure,
+    manifestCheck,
+    permissions,
+    git,
+    tmp,
+    ciphertext,
+    ...content,
+  });
+  return { checks, unknownKeys: content.unknownKeys };
+}
+
+function buildStructureChecks(db, manifest) {
+  return {
     tables: checkTables(db),
     rows: checkRowCounts(db, manifest),
     integrity: checkIntegrity(db),
     undeclared: checkUndeclared(db),
   };
+}
+
+function buildManifestChecks({ manifest, dbPath, manifestPath, outDir, allowManifestOutside }) {
   const binding = checkManifestBinding({
     manifest,
     dbPath,
@@ -193,11 +223,10 @@ function buildChecks(db, context) {
   manifestCheck.fields = { ...manifestCheck.fields, ...binding.fields };
   manifestCheck.ok = manifestCheck.ok && binding.ok;
   manifestCheck.binding_error = binding.reason;
-  const permissions = checkPermissions({ dbPath, manifestPath, outDir, manifest });
-  const { git, tmp } = collect(deps, outDir);
-  const ciphertext = binding.key
-    ? { ...checkCiphertexts(db, binding.key), skipped: false }
-    : { ok: false, skipped: true, reason: binding.reason || 'secret_key_missing' };
+  return { binding, manifestCheck };
+}
+
+function buildContentAudit(db) {
   const raw = auditRawContent(db);
   const json = auditJsonContent(db);
   const endpoints = auditAiEndpoints(db);
@@ -209,6 +238,41 @@ function buildChecks(db, context) {
   const preservedViolations = aggregateViolations(preserved.violations);
   const settingsValueViolations = aggregateViolations(settingsValues.violations);
   const unknownKeys = aggregateKeys([...raw.keys, ...json.keys]);
+  return {
+    raw,
+    json,
+    endpoints,
+    shapes,
+    preserved,
+    settingsValues,
+    rawViolations,
+    jsonViolations,
+    preservedViolations,
+    settingsValueViolations,
+    unknownKeys,
+  };
+}
+
+function assembleChecks(parts) {
+  const {
+    structure,
+    manifestCheck,
+    permissions,
+    git,
+    tmp,
+    ciphertext,
+    raw,
+    json,
+    endpoints,
+    shapes,
+    preserved,
+    settingsValues,
+    rawViolations,
+    jsonViolations,
+    preservedViolations,
+    settingsValueViolations,
+    unknownKeys,
+  } = parts;
   const checks = {
     structure: recordStructure(structure),
     manifest: manifestCheck,
@@ -244,7 +308,7 @@ function buildChecks(db, context) {
     key_names: recordKeyNames(unknownKeys),
     fixture_shapes: { ok: shapes.hits === 0, hits: shapes.hits, entries: shapes.entries },
   };
-  return { checks, unknownKeys };
+  return checks;
 }
 
 function recordStructure(structure) {
@@ -291,6 +355,14 @@ export function auditFixture(options) {
 function summarizeChecks(checks) {
   const violations = [];
   const add = (check, category, extra = {}) => violations.push({ check, category, ...extra });
+  summarizeStructureViolations(checks, add);
+  summarizeManifestViolations(checks, add);
+  summarizeAuxViolations(checks, add);
+  summarizeContentViolations(checks, add);
+  return violations;
+}
+
+function summarizeStructureViolations(checks, add) {
   if (!checks.structure.ok) {
     const { tables, rows, integrity } = checks.structure;
     if (!tables.ok) add('structure', 'tables', { missing: tables.missing, extra: tables.extra });
@@ -308,6 +380,9 @@ function summarizeChecks(checks) {
       undeclared_dirty: checks.structure.undeclared.undeclared_dirty,
     });
   }
+}
+
+function summarizeManifestViolations(checks, add) {
   if (!checks.manifest.ok) {
     add('manifest', 'fields', {
       failed: Object.entries(checks.manifest.fields || {})
@@ -316,6 +391,9 @@ function summarizeChecks(checks) {
       binding_error: checks.manifest.binding_error || undefined,
     });
   }
+}
+
+function summarizeAuxViolations(checks, add) {
   if (!checks.permissions.ok) {
     add('permissions', 'modes', {
       dir_mode: checks.permissions.dir_mode,
@@ -332,6 +410,9 @@ function summarizeChecks(checks) {
       tools: checks.tmp_dirs.tools,
       siblings: checks.tmp_dirs.siblings,
     });
+}
+
+function summarizeContentViolations(checks, add) {
   if (!checks.ciphertext.ok) {
     add('ciphertext', checks.ciphertext.skipped ? 'skipped' : 'decrypt', {
       reason: checks.ciphertext.reason || undefined,
@@ -354,7 +435,6 @@ function summarizeChecks(checks) {
   if (!checks.key_names.ok) add('key_names', 'unknown', { count: checks.key_names.count });
   if (!checks.fixture_shapes.ok)
     add('fixture_shapes', 'hits', { count: checks.fixture_shapes.hits });
-  return violations;
 }
 
 function parseArgs(argv) {

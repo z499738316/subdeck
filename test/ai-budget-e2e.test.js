@@ -210,6 +210,11 @@ async function stopServer() {
 }
 
 test.before(async () => {
+  await startBudgetMockServer();
+  await seedBudgetE2eEntities();
+});
+
+async function startBudgetMockServer() {
   mock = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => {
@@ -253,7 +258,9 @@ test.before(async () => {
     mock.listen(0, '127.0.0.1', resolve);
   });
   mockPort = mock.address().port;
+}
 
+async function seedBudgetE2eEntities() {
   await startServer();
 
   const setup = await api('/api/auth/setup', {
@@ -284,7 +291,7 @@ test.before(async () => {
   await createAggregate('d8-failover', 'd8-failover-token', [allBad.id, fallback.id], {
     failover: true,
   });
-});
+}
 
 test.after(async () => {
   await stopServer();
@@ -331,6 +338,11 @@ test('未配置预算：响应状态/头与 1.29.1 一致，用量统计为空�
 });
 
 test('聚合硬限额：第二次请求 429，带 Retry-After、resetAt；全局关闭后放行，重新打开立即恢复', async () => {
+  await assertAggregateHardLimit();
+  await assertBudgetEnforcementToggle();
+});
+
+async function assertAggregateHardLimit() {
   const updated = await api(`/api/aggregates/${budgetAggregate.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1 } },
@@ -373,7 +385,9 @@ test('聚合硬限额：第二次请求 429，带 Retry-After、resetAt；全局
   assert.equal(usage.json.items[0].status, 'limit');
   assert.equal(usage.json.items[0].limits.tokens, 1);
   assert.ok(!JSON.stringify(usage.json).includes('sk-budget-upstream-key'));
+}
 
+async function assertBudgetEnforcementToggle() {
   const off = await api('/api/settings', {
     method: 'PUT',
     body: { aiBudgetEnforcement: false },
@@ -400,7 +414,7 @@ test('聚合硬限额：第二次请求 429，带 Retry-After、resetAt；全局
   });
   assert.equal(blockedAgain.response.status, 429, blockedAgain.text);
   assert.equal(upstreamRequests.length, 2);
-});
+}
 
 test('模型预算 API：非法值 400，0 额度可保存并回读', async () => {
   const invalid = await api(`/api/resources/${plain.id}/ai-budget`, {
@@ -516,6 +530,11 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
 });
 
 test('上游多 key：默认 key 失败后自动切备用；冷却期内不再打默认 key', async () => {
+  await assertMultiKeyFailover();
+  await assertMultiKeyAuditAndInbound();
+});
+
+async function assertMultiKeyFailover() {
   const strategy = await api(`/api/resources/${multi.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: null, keyStrategy: 'first' },
@@ -548,7 +567,9 @@ test('上游多 key：默认 key 失败后自动切备用；冷却期内不再�
     upstreamRequests.map((request) => request.key),
     ['sk-bad-default-key', 'sk-good-extra-key']
   );
+}
 
+async function assertMultiKeyAuditAndInbound() {
   // 默认 key 进入 401 冷却，后续请求直接命中备用 key。
   upstreamRequests.length = 0;
   const second = await gateway('d8-multi', '/v1/messages', {
@@ -579,7 +600,7 @@ test('上游多 key：默认 key 失败后自动切备用；冷却期内不再�
     token: 'd8-multi-token',
   });
   assert.equal(resourceKeys.response.status, 404, resourceKeys.text);
-});
+}
 
 test('3 个 key 全失败/全冷却：跳过该模型走既有故障转移，客户端只看到 200', async () => {
   const first = await gateway('d8-failover', '/v1/messages', {

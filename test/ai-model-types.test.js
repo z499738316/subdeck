@@ -466,7 +466,7 @@ test('typeConfig 范围校验、去重与旧 TTS 字段拒绝', () => {
   assert.ok(missingProvider.errors.some((message) => message.includes('请选择上游供应商')));
 });
 
-test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒绝', () => {
+function createTtsConfigNormalizer() {
   const speechEndpoints = [
     { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
   ];
@@ -479,7 +479,10 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒�
       endpoints,
       typeConfig,
     });
+  return normalizeTts;
+}
 
+function assertTtsProviderDefaults(normalizeTts) {
   // 每个 provider 只补自己的默认值；不再注入 strictVoices。
   const expectedDefaults = {
     openai: { provider: 'openai', format: 'mp3' },
@@ -514,7 +517,9 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒�
     assert.deepEqual(result.errors, [], `${provider} 不应有校验错误`);
     assert.deepEqual(result.value.typeConfig, expected, `${provider} 默认值不正确`);
   }
+}
 
+function assertTtsCustomAndUnknown(normalizeTts) {
   const custom = normalizeTts({
     provider: 'volcengine-v3',
     defaultVoice: 'zh_male_custom_bigtts',
@@ -559,7 +564,9 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒�
   const unknown = normalizeTts({ provider: 'unknown-vendor' });
   assert.ok(unknown.errors.some((message) => message.includes('不受支持')));
   assert.deepEqual(unknown.value.typeConfig, {});
+}
 
+function assertTtsLegacyRejected(normalizeTts) {
   // 旧单厂商 volc-tts/speaker 资源不做保存归一：必须由启动迁移处理，
   // 未迁移时保存请求同时报旧字段 + 旧端点错误，不能悄悄转成 v3。
   const legacy = normalizeTts(
@@ -574,6 +581,13 @@ test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒�
   assert.ok(legacy.errors.some((message) => message.includes('已停用')));
   assert.ok(legacy.errors.some((message) => message.includes('已废弃')));
   assert.ok(!legacy.value.typeConfig.provider);
+}
+
+test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒绝', () => {
+  const normalizeTts = createTtsConfigNormalizer();
+  assertTtsProviderDefaults(normalizeTts);
+  assertTtsCustomAndUnknown(normalizeTts);
+  assertTtsLegacyRejected(normalizeTts);
 });
 
 test('limits 只接受非负整数并返回字段级错误', () => {

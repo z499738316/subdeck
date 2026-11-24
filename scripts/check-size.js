@@ -37,10 +37,10 @@ const LIMITS = {
   tooling: { newCap: 1600, existingCap: 1600 },
   test: { newCap: Infinity, existingCap: Infinity },
 };
-// 函数上限按分类覆盖；tooling 的请求校验函数较长，允许 90 行但仍受增长限制。
-// tooling 90 行保留不动（tools/ 属脚本类，归 S6-7c 评估），不在 S6-7b 的 render 收紧范围内。
+// 函数上限按分类覆盖；S6-7c（2026-11-25）起 tooling 与单函数统一取严为 60，
+// 不再保留 90 行的脚本类例外（tools/ 长函数已同步清零）。
 const FUNCTION_CAPS = {
-  tooling: { functionCap: 90, renderCap: 90 },
+  tooling: { functionCap: 60, renderCap: 60 },
 };
 
 function limitsFor(category) {

@@ -41,80 +41,7 @@ async function readBody(req) {
 
 function startFakeEngine() {
   return new Promise((resolve, reject) => {
-    const server = http.createServer(async (req, res) => {
-      const url = new URL(req.url, 'http://127.0.0.1');
-      const pathname = decodeURIComponent(url.pathname);
-      engineState.requests.push({ method: req.method, path: pathname });
-      try {
-        if (req.method === 'GET' && pathname === '/api/subs') {
-          json(res, 200, { status: 'success', data: engineState.subscriptions });
-          return;
-        }
-        if (req.method === 'POST' && pathname === '/api/subs') {
-          const body = await readBody(req);
-          engineState.subscriptions.push(body);
-          json(res, 200, { status: 'success', data: body });
-          return;
-        }
-        if (req.method === 'PATCH' && pathname.startsWith('/api/sub/')) {
-          const oldName = pathname.slice('/api/sub/'.length);
-          const body = await readBody(req);
-          const item = engineState.subscriptions.find((entry) => entry.name === oldName);
-          if (!item) {
-            json(res, 404, { status: 'failed', error: { message: 'not found' } });
-            return;
-          }
-          Object.assign(item, body);
-          if (body.name) item.name = body.name;
-          json(res, 200, { status: 'success', data: item });
-          return;
-        }
-        if (req.method === 'DELETE' && pathname.startsWith('/api/sub/')) {
-          const name = pathname.slice('/api/sub/'.length);
-          engineState.subscriptions = engineState.subscriptions.filter((entry) => entry.name !== name);
-          json(res, 200, { status: 'success', data: {} });
-          return;
-        }
-        if (req.method === 'GET' && pathname === '/api/collections') {
-          json(res, 200, { status: 'success', data: engineState.collections });
-          return;
-        }
-        if (req.method === 'POST' && pathname === '/api/collections') {
-          const body = await readBody(req);
-          if (!engineState.collections.some((entry) => entry.name === body.name)) {
-            engineState.collections.push(body);
-          }
-          json(res, 200, { status: 'success', data: body });
-          return;
-        }
-        if (req.method === 'PATCH' && pathname.startsWith('/api/collection/')) {
-          const name = pathname.slice('/api/collection/'.length);
-          const body = await readBody(req);
-          const item = engineState.collections.find((entry) => entry.name === name);
-          if (!item) {
-            json(res, 404, { status: 'failed', error: { message: 'not found' } });
-            return;
-          }
-          Object.assign(item, body);
-          json(res, 200, { status: 'success', data: item });
-          return;
-        }
-        if (req.method === 'DELETE' && pathname.startsWith('/api/collection/')) {
-          const name = pathname.slice('/api/collection/'.length);
-          engineState.collections = engineState.collections.filter((entry) => entry.name !== name);
-          json(res, 200, { status: 'success', data: {} });
-          return;
-        }
-        if (req.method === 'GET' && pathname.startsWith('/download/collection/')) {
-          res.writeHead(200, { 'content-type': 'text/yaml; charset=utf-8' });
-          res.end('proxies: []\n');
-          return;
-        }
-        json(res, 404, { status: 'failed', error: { message: `unhandled ${req.method} ${pathname}` } });
-      } catch (err) {
-        json(res, 500, { status: 'failed', error: { message: err.message } });
-      }
-    });
+    const server = http.createServer(handleFakeEngineRequest);
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       engine = server;
@@ -123,6 +50,91 @@ function startFakeEngine() {
       resolve();
     });
   });
+}
+
+async function handleFakeEngineRequest(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const pathname = decodeURIComponent(url.pathname);
+  engineState.requests.push({ method: req.method, path: pathname });
+  try {
+    if (await routeFakeEngineSubscription(req, res, pathname)) return;
+    if (await routeFakeEngineCollection(req, res, pathname)) return;
+    if (req.method === 'GET' && pathname.startsWith('/download/collection/')) {
+      res.writeHead(200, { 'content-type': 'text/yaml; charset=utf-8' });
+      res.end('proxies: []\n');
+      return;
+    }
+    json(res, 404, { status: 'failed', error: { message: `unhandled ${req.method} ${pathname}` } });
+  } catch (err) {
+    json(res, 500, { status: 'failed', error: { message: err.message } });
+  }
+}
+
+async function routeFakeEngineSubscription(req, res, pathname) {
+  if (req.method === 'GET' && pathname === '/api/subs') {
+    json(res, 200, { status: 'success', data: engineState.subscriptions });
+    return true;
+  }
+  if (req.method === 'POST' && pathname === '/api/subs') {
+    const body = await readBody(req);
+    engineState.subscriptions.push(body);
+    json(res, 200, { status: 'success', data: body });
+    return true;
+  }
+  if (req.method === 'PATCH' && pathname.startsWith('/api/sub/')) {
+    const oldName = pathname.slice('/api/sub/'.length);
+    const body = await readBody(req);
+    const item = engineState.subscriptions.find((entry) => entry.name === oldName);
+    if (!item) {
+      json(res, 404, { status: 'failed', error: { message: 'not found' } });
+      return true;
+    }
+    Object.assign(item, body);
+    if (body.name) item.name = body.name;
+    json(res, 200, { status: 'success', data: item });
+    return true;
+  }
+  if (req.method === 'DELETE' && pathname.startsWith('/api/sub/')) {
+    const name = pathname.slice('/api/sub/'.length);
+    engineState.subscriptions = engineState.subscriptions.filter((entry) => entry.name !== name);
+    json(res, 200, { status: 'success', data: {} });
+    return true;
+  }
+  return false;
+}
+
+async function routeFakeEngineCollection(req, res, pathname) {
+  if (req.method === 'GET' && pathname === '/api/collections') {
+    json(res, 200, { status: 'success', data: engineState.collections });
+    return true;
+  }
+  if (req.method === 'POST' && pathname === '/api/collections') {
+    const body = await readBody(req);
+    if (!engineState.collections.some((entry) => entry.name === body.name)) {
+      engineState.collections.push(body);
+    }
+    json(res, 200, { status: 'success', data: body });
+    return true;
+  }
+  if (req.method === 'PATCH' && pathname.startsWith('/api/collection/')) {
+    const name = pathname.slice('/api/collection/'.length);
+    const body = await readBody(req);
+    const item = engineState.collections.find((entry) => entry.name === name);
+    if (!item) {
+      json(res, 404, { status: 'failed', error: { message: 'not found' } });
+      return true;
+    }
+    Object.assign(item, body);
+    json(res, 200, { status: 'success', data: item });
+    return true;
+  }
+  if (req.method === 'DELETE' && pathname.startsWith('/api/collection/')) {
+    const name = pathname.slice('/api/collection/'.length);
+    engineState.collections = engineState.collections.filter((entry) => entry.name !== name);
+    json(res, 200, { status: 'success', data: {} });
+    return true;
+  }
+  return false;
 }
 
 function freePort() {

@@ -298,7 +298,7 @@ test('相对 api、ext、logo 等资源路径会按来源地址解析', () => {
   assert.ok(resolvedCount >= 10);
 });
 
-test('多线路合并保留不同线路、合并真重复并给冲突 key 改名', async () => {
+async function buildMultiSourceMergeConfig() {
   const sourceA = {
     spider: 'https://example.com/a.jar',
     sites: [
@@ -343,7 +343,10 @@ test('多线路合并保留不同线路、合并真重复并给冲突 key 改名
     ],
   };
   const result = await buildTvboxConfig(spec);
+  return result;
+}
 
+function assertMultiSourceMergeResult(result) {
   assert.equal(result.stats.sitesInput, 6);
   assert.equal(result.stats.sites, 5);
   assert.equal(result.stats.duplicatesMerged, 1);
@@ -364,6 +367,11 @@ test('多线路合并保留不同线路、合并真重复并给冲突 key 改名
     result.stats.renamed,
     [{ from: 'sharedKey', to: 'sharedKey__b', source: 'b' }]
   );
+}
+
+test('多线路合并保留不同线路、合并真重复并给冲突 key 改名', async () => {
+  const result = await buildMultiSourceMergeConfig();
+  assertMultiSourceMergeResult(result);
 });
 
 test('多仓索引会展开 TVBox 单资源，并使用 urls 中的 name 作为名称', async () => {

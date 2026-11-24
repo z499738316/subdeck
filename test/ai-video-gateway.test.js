@@ -360,7 +360,7 @@ test('视频内容：32MB–512MB 可达，100MB 声明长度流式转发且只�
   assert.equal(res.ended, true);
 });
 
-test('视频创建：客户端 seconds 必须是有限正数，且不超过类型配置/硬上限', async () => {
+async function assertInvalidSecondsRejected() {
   const resource = addVideoResource();
   const agg = aggregate([resource], 'video-seconds-bound');
   const calls = stubFetch(() => {
@@ -415,7 +415,10 @@ test('视频创建：客户端 seconds 必须是有限正数，且不超过类�
     (err) => err instanceof HttpError && err.status === 400 && /最多 10 秒/.test(err.message)
   );
   assert.equal(limitedCalls.length, 0);
+  return limited;
+}
 
+async function assertSecondsFallbackUsage(limited) {
   // 上游无时长时回退客户端请求值，并标记 estimated；上游超范围时同样回退。
   stubFetch(() =>
     jsonResponse({ id: 'upstream-seconds-1', status: 'queued' })
@@ -456,6 +459,10 @@ test('视频创建：客户端 seconds 必须是有限正数，且不超过类�
   });
   assert.equal(upstreamUsage[0].detail.units.video_seconds, 5);
   assert.equal(upstreamUsage[0].detail.usage_estimated, undefined);
+}
+
+test('视频创建：客户端 seconds 必须是有限正数，且不超过类型配置/硬上限', async () => {
+  await assertSecondsFallbackUsage(await assertInvalidSecondsRejected());
 });
 
 test('视频创建：嵌套 data/result 中的 URL 也改写为签名内容地址', async () => {

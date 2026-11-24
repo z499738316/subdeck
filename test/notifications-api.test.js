@@ -339,7 +339,7 @@ test('非法飞书 URL / PushPlus token 返回字段错误', async () => {
   assert.match(pushplus.json.error.message, /PushPlus Token/);
 });
 
-test('发送记录 API：字段、30 天窗口、limit 与删除渠道后保留', async () => {
+async function seedNotificationDeliveryHistory() {
   const channel = await api('/api/notification-channels', {
     method: 'POST',
     body: {
@@ -383,7 +383,10 @@ test('发送记录 API：字段、30 天窗口、limit 与删除渠道后保留'
     channelName: '待删除渠道',
     result: 'success',
   });
+  return channelId;
+}
 
+async function assertNotificationDeliveryList(channelId) {
   const list = await api('/api/notification-deliveries');
   assert.equal(list.response.status, 200, list.text);
   assert.equal(list.json.days, 30);
@@ -425,7 +428,93 @@ test('发送记录 API：字段、30 天窗口、limit 与删除渠道后保留'
   assert.equal(after.response.status, 200, after.text);
   assert.equal(after.json.items.length, 3);
   assert.ok(after.json.items.some((item) => item.channelName === '待删除渠道'));
+}
+
+test('发送记录 API：字段、30 天窗口、limit 与删除渠道后保留', async () => {
+  const channelId = await seedNotificationDeliveryHistory();
+  await assertNotificationDeliveryList(channelId);
 });
+
+function buildNotificationChannelFixtures(server, secrets) {
+  return [
+    {
+      type: 'ntfy',
+      name: 'ntfy API',
+      body: { type: 'ntfy', url: server.url, topic: 'api-alerts', token: secrets.ntfy },
+      expectedMask: `${server.url}/****`,
+      expectedPath: '/api-alerts',
+    },
+    {
+      type: 'bark',
+      name: 'Bark API',
+      body: { type: 'bark', url: server.url, key: secrets.bark },
+      expectedMask: `${server.url}/****`,
+      expectedPath: `/${secrets.bark}`,
+    },
+    {
+      type: 'gotify',
+      name: 'Gotify API',
+      body: { type: 'gotify', url: server.url, token: secrets.gotify, priority: 4 },
+      expectedMask: `${server.url}/****`,
+      expectedPath: '/message',
+    },
+  ];
+}
+
+async function assertNotificationChannelCrud(server, secrets, fixtures) {
+  const ids = [];
+  for (const fixture of fixtures) {
+    const created = await api('/api/notification-channels', {
+      method: 'POST',
+      body: { name: fixture.name, allowPrivate: true, ...fixture.body },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    assert.equal(created.json.channel.type, fixture.type);
+    assert.equal(created.json.channel.maskedTarget, fixture.expectedMask);
+    assert.equal(created.json.channel.allowPrivate, true);
+    assert.equal(created.json.channel.hasSecret, true);
+    const serialized = JSON.stringify(created.json);
+    assert.equal(serialized.includes(secrets[fixture.type]), false);
+    ids.push(created.json.channel.id);
+
+    const before = server.requests.length;
+    const tested = await api(`/api/notification-channels/${created.json.channel.id}/test`, {
+      method: 'POST',
+    });
+    assert.equal(tested.response.status, 200, tested.text);
+    assert.equal(tested.json.result.ok, true);
+    assert.equal(server.requests.length, before + 1);
+    const request = server.requests.at(-1);
+    assert.equal(request.method, 'POST');
+    assert.ok(request.url.startsWith(fixture.expectedPath));
+    if (fixture.type === 'ntfy') {
+      assert.equal(request.headers.authorization, `Bearer ${secrets.ntfy}`);
+    }
+    if (fixture.type === 'gotify') {
+      assert.match(request.url, new RegExp(`\\?token=${secrets.gotify}$`));
+      assert.equal(request.headers.authorization, undefined);
+    }
+  }
+
+  const list = await api('/api/notification-channels');
+  assert.equal(list.response.status, 200, list.text);
+  assert.equal(list.json.items.length, 3);
+  const listText = JSON.stringify(list.json);
+  for (const secret of Object.values(secrets)) {
+    assert.equal(listText.includes(secret), false, '列表不得返回完整 secret');
+  }
+  assert.ok(listText.includes(`${server.url}/****`), '列表应返回掩码后的目标');
+  assert.equal(listText.includes('/api-alerts'), false);
+
+  const audit = await api('/api/logs/audit?q=notification&pageSize=100');
+  assert.equal(audit.response.status, 200, audit.text);
+  const auditText = JSON.stringify(audit.json);
+  for (const secret of Object.values(secrets)) {
+    assert.equal(auditText.includes(secret), false, '审计不得记录完整 secret');
+  }
+  assert.equal(auditText.includes('/api-alerts'), false);
+  return ids;
+}
 
 test('D5 新渠道 API：CRUD、掩码、测试发送走本地假服务器且审计不泄漏 secret', async () => {
   const server = await startFakeServer((req, res) => sendJson(res, 200, { ok: true }));
@@ -435,81 +524,8 @@ test('D5 新渠道 API：CRUD、掩码、测试发送走本地假服务器且审
     gotify: 'gotify-api-secret-0001',
   };
   try {
-    const fixtures = [
-      {
-        type: 'ntfy',
-        name: 'ntfy API',
-        body: { type: 'ntfy', url: server.url, topic: 'api-alerts', token: secrets.ntfy },
-        expectedMask: `${server.url}/****`,
-        expectedPath: '/api-alerts',
-      },
-      {
-        type: 'bark',
-        name: 'Bark API',
-        body: { type: 'bark', url: server.url, key: secrets.bark },
-        expectedMask: `${server.url}/****`,
-        expectedPath: `/${secrets.bark}`,
-      },
-      {
-        type: 'gotify',
-        name: 'Gotify API',
-        body: { type: 'gotify', url: server.url, token: secrets.gotify, priority: 4 },
-        expectedMask: `${server.url}/****`,
-        expectedPath: '/message',
-      },
-    ];
-
-    const ids = [];
-    for (const fixture of fixtures) {
-      const created = await api('/api/notification-channels', {
-        method: 'POST',
-        body: { name: fixture.name, allowPrivate: true, ...fixture.body },
-      });
-      assert.equal(created.response.status, 201, created.text);
-      assert.equal(created.json.channel.type, fixture.type);
-      assert.equal(created.json.channel.maskedTarget, fixture.expectedMask);
-      assert.equal(created.json.channel.allowPrivate, true);
-      assert.equal(created.json.channel.hasSecret, true);
-      const serialized = JSON.stringify(created.json);
-      assert.equal(serialized.includes(secrets[fixture.type]), false);
-      ids.push(created.json.channel.id);
-
-      const before = server.requests.length;
-      const tested = await api(`/api/notification-channels/${created.json.channel.id}/test`, {
-        method: 'POST',
-      });
-      assert.equal(tested.response.status, 200, tested.text);
-      assert.equal(tested.json.result.ok, true);
-      assert.equal(server.requests.length, before + 1);
-      const request = server.requests.at(-1);
-      assert.equal(request.method, 'POST');
-      assert.ok(request.url.startsWith(fixture.expectedPath));
-      if (fixture.type === 'ntfy') {
-        assert.equal(request.headers.authorization, `Bearer ${secrets.ntfy}`);
-      }
-      if (fixture.type === 'gotify') {
-        assert.match(request.url, new RegExp(`\\?token=${secrets.gotify}$`));
-        assert.equal(request.headers.authorization, undefined);
-      }
-    }
-
-    const list = await api('/api/notification-channels');
-    assert.equal(list.response.status, 200, list.text);
-    assert.equal(list.json.items.length, 3);
-    const listText = JSON.stringify(list.json);
-    for (const secret of Object.values(secrets)) {
-      assert.equal(listText.includes(secret), false, '列表不得返回完整 secret');
-    }
-    assert.ok(listText.includes(`${server.url}/****`), '列表应返回掩码后的目标');
-    assert.equal(listText.includes('/api-alerts'), false);
-
-    const audit = await api('/api/logs/audit?q=notification&pageSize=100');
-    assert.equal(audit.response.status, 200, audit.text);
-    const auditText = JSON.stringify(audit.json);
-    for (const secret of Object.values(secrets)) {
-      assert.equal(auditText.includes(secret), false, '审计不得记录完整 secret');
-    }
-    assert.equal(auditText.includes('/api-alerts'), false);
+    const fixtures = buildNotificationChannelFixtures(server, secrets);
+    const ids = await assertNotificationChannelCrud(server, secrets, fixtures);
 
     for (const id of ids) {
       const removed = await api(`/api/notification-channels/${id}`, { method: 'DELETE' });

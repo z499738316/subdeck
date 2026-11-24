@@ -238,6 +238,10 @@ function buildStandardDataset() {
 }
 
 test('导出筛选 CSV：BOM、CRLF、固定列序、行数与 overview 一致', () => {
+  runExportCsvFilterTest();
+});
+
+function runExportCsvFilterTest() {
   const collection = buildStandardDataset();
   const overview = getBookSourceCheckOverview({
     status: 'suspect',
@@ -273,6 +277,14 @@ test('导出筛选 CSV：BOM、CRLF、固定列序、行数与 overview 一致',
   assert.equal((body.match(/\r\n/g) || []).length, rows.length);
   assert.ok(body.split('\r\n').every((line) => line === '' || line.startsWith('"')));
 
+  assertExportCsvSuspectRows(rows);
+
+  assertExportCsvSanitized(result);
+
+  assertExportCsvAllStatus(collection);
+}
+
+function assertExportCsvSuspectRows(rows) {
   for (const row of rows.slice(1)) {
     assert.equal(row.length, HEADER.length);
     assert.equal(row[3], '疑似失效');
@@ -296,7 +308,9 @@ test('导出筛选 CSV：BOM、CRLF、固定列序、行数与 overview 一致',
   assert.equal(formulaRow[2], 'formula.example.com', 'host 只保留小写 hostname');
   assert.equal(formulaRow[6], '站点+搜索');
   assert.equal(formulaRow[9], '50');
+}
 
+function assertExportCsvSanitized(result) {
   // 脱敏：不得出现完整 URL、协议、userinfo、token、l2 host、header 关键字。
   for (const forbidden of [
     'https://',
@@ -311,7 +325,9 @@ test('导出筛选 CSV：BOM、CRLF、固定列序、行数与 overview 一致',
   ]) {
     assert.ok(!result.csv.includes(forbidden), `CSV 不应包含 ${forbidden}`);
   }
+}
 
+function assertExportCsvAllStatus(collection) {
   // 非公式名称里的逗号/引号按 RFC 4180 转义，解析后还原。
   const allResult = exportBookSourceCheckCsv({
     runId: RUN_ID,
@@ -326,7 +342,7 @@ test('导出筛选 CSV：BOM、CRLF、固定列序、行数与 overview 一致',
   const quoteRow = rowByName(allRows, '逗号,引号"测试');
   assert.ok(quoteRow);
   assert.equal(quoteRow[0], '合集A,带"引号"\n第二行');
-});
+}
 
 test('导出按当前状态与关键词筛选，并与列表 total 一致', () => {
   const collection = buildStandardDataset();

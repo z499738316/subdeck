@@ -147,6 +147,12 @@ function assertNoBillingFields(value, at = '$') {
 }
 
 test.before(async () => {
+  await startPricingApiMock();
+  await seedPricingApiResource();
+  await seedPricingApiAggregate();
+});
+
+async function startPricingApiMock() {
   mock = http.createServer((req, res) => {
     // 请求体内容不用，但要读完才会触发 end。
     req.on('data', () => {});
@@ -167,7 +173,9 @@ test.before(async () => {
   });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   mockPort = mock.address().port;
+}
 
+async function seedPricingApiResource() {
   await startServer();
   const setup = await api('/api/auth/setup', {
     method: 'POST',
@@ -216,7 +224,9 @@ test.before(async () => {
     multiplier: 2,
     configured: true,
   });
+}
 
+async function seedPricingApiAggregate() {
   const aggregate = await api('/api/aggregates', {
     method: 'POST',
     body: {
@@ -229,7 +239,7 @@ test.before(async () => {
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
-});
+}
 
 test.after(async () => {
   await stopServer();
@@ -339,6 +349,13 @@ const EXPRESSION = [
 ].join(' ');
 
 test('计费方式与表达式保存、读取、未提交保留与非法输入 400', async () => {
+  await createExpressionPricingResource();
+  await assertExpressionPricingUpdates();
+  await assertExpressionPricingErrors();
+  await assertExpressionPricingInjection();
+});
+
+async function createExpressionPricingResource() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -389,7 +406,9 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
   assert.equal(read.response.status, 200, read.text);
   assert.equal(read.data.resource.ai.pricing.mode, 'expression');
   assert.equal(read.data.resource.ai.pricing.expression, EXPRESSION);
+}
 
+async function assertExpressionPricingUpdates() {
   // 未提交 mode / expression 时保留；只提交价格也不丢失。
   let saved = await api(`/api/resources/${expressionResourceId}`, {
     method: 'PUT',
@@ -419,7 +438,9 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
   });
   assert.equal(saved.response.status, 200, saved.text);
   assert.equal(saved.data.resource.ai.pricing.mode, 'expression');
+}
 
+async function assertExpressionPricingErrors() {
   // 非法 mode：字段可定位，且不改动已保存值。
   const badMode = await api(`/api/resources/${expressionResourceId}`, {
     method: 'PUT',
@@ -446,7 +467,9 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
   assert.match(badDetail.message, /未知变量/);
   after = await api(`/api/resources/${expressionResourceId}`);
   assert.equal(after.data.resource.ai.pricing.expression, EXPRESSION);
+}
 
+async function assertExpressionPricingInjection() {
   // 表达式模式下启用计费却填空表达式：拒绝。
   const emptyExpression = await api(`/api/resources/${expressionResourceId}`, {
     method: 'PUT',
@@ -485,7 +508,7 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
   }
 
   // 收尾：恢复表达式与按次价格，供重启持久化断言。
-  saved = await api(`/api/resources/${expressionResourceId}`, {
+  const saved = await api(`/api/resources/${expressionResourceId}`, {
     method: 'PUT',
     body: {
       ai: {
@@ -499,9 +522,15 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
     },
   });
   assert.equal(saved.response.status, 200, saved.text);
-});
+}
 
 test('表达式试算接口：成功、错误定位、不落库', async () => {
+  const beforeCount = await assertPricingPreviewSuccess();
+  await assertPricingPreviewWarningsAndProtocols();
+  await assertPricingPreviewInvalid(beforeCount);
+});
+
+async function assertPricingPreviewSuccess() {
   const before = await api('/api/resources');
   const beforeCount = before.data.items.length;
 
@@ -538,7 +567,10 @@ test('表达式试算接口：成功、错误定位、不落库', async () => {
     '2026 试算不应带出保存校验内部样例的 2028 缺失年份 warning'
   );
   assert.equal(preview.data.usage.billableInput, 1000);
+  return beforeCount;
+}
 
+async function assertPricingPreviewWarningsAndProtocols() {
   // 2027 已知年份同样不应出现 2028 缺失提示；只有实际使用 2028 时才提示。
   const preview2027 = await api('/api/ai/pricing/preview', {
     method: 'POST',
@@ -589,7 +621,9 @@ test('表达式试算接口：成功、错误定位、不落库', async () => {
   assert.equal(unknown.data.error.field, 'ai.pricing.expression');
   assert.equal(unknown.data.error.index, 0);
   assert.equal(unknown.data.error.length, 3);
+}
 
+async function assertPricingPreviewInvalid(beforeCount) {
   for (const body of [
     { expression: 'p * 2', usage: { input: -1 } },
     { expression: 'p * 2', usage: { input: 1.5 } },
@@ -604,9 +638,16 @@ test('表达式试算接口：成功、错误定位、不落库', async () => {
 
   const after = await api('/api/resources');
   assert.equal(after.data.items.length, beforeCount, '试算不得创建资源');
-});
+}
 
 test('节假日管理接口：读取、校验、保存、错误不覆盖、恢复内置', async () => {
+  await assertHolidayAdminSave();
+  const holidayAt = createHolidayPreviewCaller();
+  await assertHolidayOverrideActive(holidayAt);
+  await assertHolidayOverrideLimits(holidayAt);
+});
+
+async function assertHolidayAdminSave() {
   const initial = await api('/api/settings/ai-holidays');
   assert.equal(initial.response.status, 200, initial.text);
   assert.equal(initial.data.builtin.version, 'builtin-2026-2027.1');
@@ -647,13 +688,19 @@ test('节假日管理接口：读取、校验、保存、错误不覆盖、恢�
   assert.deepEqual(saved.data.overrides.years, [2028]);
   assert.equal(saved.data.overrides.version, 'custom-2028.1');
   assert.match(saved.data.json, /custom-2028\.1/);
+}
 
+function createHolidayPreviewCaller() {
   const expression = 'holiday ? fixed(1) : fixed(2)';
   const holidayAt = (time) =>
     api('/api/ai/pricing/preview', {
       method: 'POST',
       body: { expression, time },
     });
+  return holidayAt;
+}
+
+async function assertHolidayOverrideActive(holidayAt) {
   const jan1 = await holidayAt('2028-01-01 10:00');
   assert.equal(jan1.data.cost, 1);
   assert.equal(jan1.data.holiday, true);
@@ -663,7 +710,9 @@ test('节假日管理接口：读取、校验、保存、错误不覆盖、恢�
   assert.equal(jan3.data.holiday, false);
   assert.equal(jan3.data.workday, true);
   assert.equal(jan3.data.weekday, 1);
+}
 
+async function assertHolidayOverrideLimits(holidayAt) {
   // 非法覆盖不能覆盖已保存的自定义表。
   const overlapping = {
     version: 'broken',
@@ -711,7 +760,7 @@ test('节假日管理接口：读取、校验、保存、错误不覆盖、恢�
     missing.data.warnings.some((message) => message.includes('2028 年节假日数据缺失')),
     missing.text
   );
-});
+}
 
 test('公开网关不泄露表达式内容与新增计费字段', async () => {
   const marker = 'BILLING_SECRET_MARKER_9f31';

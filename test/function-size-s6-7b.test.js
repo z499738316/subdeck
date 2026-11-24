@@ -5,7 +5,8 @@
  *   枚举 `web/**\/*.{js,mjs,cjs,ts,tsx}`，全量 `parseFunctions`：>60 = 0、解析失败 0、
  *   >190 = 0；render 类上限 60（S6-7b 起与单函数统一取严）；
  * - 读 `scripts/check-size.js` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
- *   `isRenderFunction` 保留、`FUNCTION_CAPS.tooling` 90 仍归 S6-7c（不误收紧也不放宽）；
+ *   `isRenderFunction` 保留；`FUNCTION_CAPS.tooling` 自 S6-7c 起统一收紧为 60
+ *   （不误收紧也不放宽，见 7c 守护测试）；
  * - 抽样五组关键组件导出仍在（每组 ≥2 个）；
  * - 本测试自身函数 ≤60。
  *
@@ -113,17 +114,19 @@ test('web 全域 >60 行函数为 0，解析失败 0，>190 仍 0（AC-01/AC-07�
   assert.deepEqual(big, []);
 });
 
-test('render 上限为 60，tooling 90 保留并归 S6-7c（AC-02）', () => {
+test('render 上限为 60，tooling 已收紧为 60（AC-02/AC-03）', () => {
   const source = fs.readFileSync(path.join(ROOT, 'scripts/check-size.js'), 'utf8');
   assert.match(source, /const FUNCTION_MAX = 60;/);
   assert.match(source, /const RENDER_MAX = 60;/);
   assert.match(source, /export function isRenderFunction\(/);
   assert.match(source, /name\.startsWith\('render'\)/);
-  assert.match(source, /tooling: \{ functionCap: 90, renderCap: 90 \}/);
+  assert.match(source, /tooling: \{ functionCap: 60, renderCap: 60 \}/);
   assert.match(source, /S6-7c/);
   // 反向守护：阈值不得回到旧值（用拼接避免把旧阈值写成本文件的第二个事实源）。
   const staleCap = ['RENDER_MAX', '=', '80'].join(' ');
   assert.ok(!source.includes(staleCap), 'RENDER_MAX 不得回到旧阈值');
+  const staleTooling = ['functionCap', '90'].join(': ');
+  assert.ok(!source.includes(staleTooling), 'tooling 函数上限不得回到旧阈值');
 });
 
 test('负向样本：61 行 render/组件/helper 判违规，60 行不违规（AC-02/AC-07）', () => {

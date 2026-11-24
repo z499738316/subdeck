@@ -145,7 +145,7 @@ test('迁移：保留已有 provider，只清理旧字段；非 TTS 资源完全
   });
 });
 
-test('迁移：不可迁移资源保留原值并暴露固定 ttsResave 原因', () => {
+function setupUnmigratableResources() {
   const invalidJson = insertTts({
     typeConfig: { voices: ['x'] },
     slugPrefix: 'mig-bad-json',
@@ -177,6 +177,11 @@ test('迁移：不可迁移资源保留原值并暴露固定 ttsResave 原因', 
     slugPrefix: 'mig-speaker',
   });
 
+  return { invalidJson, noProviderKey, noBase, unknownProvider, legacyEndpoint, speaker };
+}
+
+function assertUnmigratableResources(ids) {
+  const { invalidJson, noProviderKey, noBase, unknownProvider, legacyEndpoint, speaker } = ids;
   const counts = migrateTtsResources();
   assert.equal(counts.failed, 6);
   assert.equal(counts.migrated, 0);
@@ -208,6 +213,10 @@ test('迁移：不可迁移资源保留原值并暴露固定 ttsResave 原因', 
   const broken = findResourceById(invalidJson);
   assert.equal(broken.ai.ttsResave.needed, true);
   assert.ok(broken.ai.ttsResave.reasons.includes('missing_provider'));
+}
+
+test('迁移：不可迁移资源保留原值并暴露固定 ttsResave 原因', () => {
+  assertUnmigratableResources(setupUnmigratableResources());
 });
 
 test('迁移：非字符串 provider 保留原值，标记 invalid_provider 而不是回填 openai', () => {

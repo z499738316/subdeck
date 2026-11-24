@@ -150,7 +150,7 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('清除访问密钥：停用、删除密文、保留 slug、审计一次、旧链接 404', async () => {
+async function prepareStatusPageClearScenario() {
   const serviceA = await createService({ name: '家庭服务 A', group: '家里' });
   const serviceB = await createService({ name: '家庭服务 B', group: '办公室' });
   const servicesBefore = await api('/api/family/services');
@@ -195,6 +195,21 @@ test('清除访问密钥：停用、删除密文、保留 slug、审计一次、
 
   const updatesBefore = await updateAuditCount();
 
+  return {
+    serviceA,
+    serviceB,
+    serviceIdsBefore,
+    historyBeforeCount,
+    otherPublicPath,
+    otherBody,
+    otherEtag,
+    oldToken,
+    oldMask,
+    updatesBefore,
+  };
+}
+
+async function assertStatusPageCleared({ oldToken, oldMask, updatesBefore }) {
   const cleared = await api('/api/family/status-page/clear', { method: 'POST' });
   assert.equal(cleared.response.status, 200, cleared.text);
   assert.equal(cleared.json.ok, true);
@@ -237,7 +252,18 @@ test('清除访问密钥：停用、删除密文、保留 slug、审计一次、
   assert.ok(!auditDump.includes(oldToken), '审计不得包含 token 明文');
   assert.ok(!auditDump.includes(oldMask), '审计不得包含 token 掩码');
   assert.equal(await updateAuditCount(), updatesBefore, '清除不得产生重复 update 审计');
+}
 
+async function assertStatusPageClearIdempotent({
+  oldToken,
+  serviceA,
+  serviceB,
+  serviceIdsBefore,
+  historyBeforeCount,
+  otherPublicPath,
+  otherBody,
+  otherEtag,
+}) {
   // 重复清除幂等，不新增审计。
   const again = await api('/api/family/status-page/clear', { method: 'POST' });
   assert.equal(again.response.status, 200, again.text);
@@ -285,6 +311,12 @@ test('清除访问密钥：停用、删除密文、保留 slug、审计一次、
   assert.equal(otherAfter.status, 200);
   assert.equal(await otherAfter.text(), otherBody);
   assert.equal(otherAfter.headers.get('etag'), otherEtag);
+}
+
+test('清除访问密钥：停用、删除密文、保留 slug、审计一次、旧链接 404', async () => {
+  const state = await prepareStatusPageClearScenario();
+  await assertStatusPageCleared(state);
+  await assertStatusPageClearIdempotent(state);
 });
 
 test('停用状态下清除：cleared=true，审计记录清除前已停用，旧 token 仍 404', async () => {

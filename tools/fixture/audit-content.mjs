@@ -182,6 +182,13 @@ export function auditSettingsValues(db) {
       );
       continue;
     }
+    settingsAuditHelpers.auditClientLabels(parsed, row, result);
+  }
+  return result;
+}
+
+const settingsAuditHelpers = {
+  auditClientLabels(parsed, row, result) {
     parsed.forEach((item, index) => {
       const prefix = `client_labels[${index}]`;
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -227,9 +234,8 @@ export function auditSettingsValues(db) {
         );
       }
     });
-  }
-  return result;
-}
+  },
+};
 
 export function auditAiEndpoints(db) {
   const result = { rows_checked: 0, violations: [] };

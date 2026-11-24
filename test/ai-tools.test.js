@@ -403,6 +403,11 @@ test('资源总览只返回摘要并按类型过滤', async () => {
 });
 
 test('聚合总览与详情不泄露访问密钥', async () => {
+  const { rulesAggregate, ai, aiAggregate, ctx } = seedAggregateOverview();
+  await assertAggregateOverviewNoSecrets({ rulesAggregate, ai, aiAggregate, ctx });
+});
+
+function seedAggregateOverview() {
   const rules = insertResource(
     normalizeResourceInput({
       name: '聚合规则源',
@@ -447,6 +452,10 @@ test('聚合总览与详情不泄露访问密钥', async () => {
   assert.ok(aiAggregate.accessToken.length >= 6);
 
   const ctx = createAiToolContext();
+  return { rulesAggregate, ai, aiAggregate, ctx };
+}
+
+async function assertAggregateOverviewNoSecrets({ rulesAggregate, ai, aiAggregate, ctx }) {
   const list = await executeAiTool('list_aggregates', {}, ctx);
   assert.equal(list.ok, true);
   assert.ok(list.aggregates.some((item) => item.id === rulesAggregate.id));
@@ -465,7 +474,7 @@ test('聚合总览与详情不泄露访问密钥', async () => {
   assert.equal(detail.strategy, 'weighted');
   assert.equal(detail.models.find((item) => item.id === ai.id).weight, 35);
   assert.ok(!JSON.stringify(detail).includes(aiAggregate.accessToken));
-});
+}
 
 test('规则审计识别重复、策略冲突和格式错误', async () => {
   const result = await executeAiTool(
@@ -541,7 +550,14 @@ test('TVBox 源体检会并发探测可用站点并跳过 Spider', async () => {
     return new Response('boom', { status: 502 });
   };
   try {
-    const result = await executeAiTool(
+    await assertTvBoxHealthResult(resource);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+async function assertTvBoxHealthResult(resource) {
+  const result = await executeAiTool(
       'inspect_tvbox_resource',
       { resource_id: resource.id, limit: 12 },
       createAiToolContext()
@@ -558,12 +574,14 @@ test('TVBox 源体检会并发探测可用站点并跳过 Spider', async () => {
 
     const stored = findResourceById(resource.id);
     assert.equal(stored.revision, resource.revision);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+}
 
 test('清理提案按 key 删除站点且不写库', async () => {
+  const resource = createCleanupTvBoxResource();
+  await assertRemoveTvBoxSitesProposal(resource);
+});
+
+function createCleanupTvBoxResource() {
   const resource = insertResource(
     normalizeResourceInput({
       name: '待清理源',
@@ -598,6 +616,10 @@ test('清理提案按 key 删除站点且不写库', async () => {
       enabled: true,
     }).value
   );
+  return resource;
+}
+
+async function assertRemoveTvBoxSitesProposal(resource) {
   const ctx = createAiToolContext({ resource });
 
   const result = await executeAiTool(
@@ -626,7 +648,7 @@ test('清理提案按 key 删除站点且不写库', async () => {
   assert.equal(rejected.ok, false);
   assert.match(rejected.error, /全部站点/);
   assert.equal(ctx.actions.length, 1);
-});
+}
 
 test('AI 模型测试复用已保存密钥且结果不含密钥', async () => {
   const resource = seedAiModel({ withKey: true });
@@ -713,6 +735,10 @@ test('订阅摘要和功能说明在未配置时也能安全返回', async () =>
 });
 
 test('agent loop 会执行工具、回填结果并返回创建提案', async () => {
+  await runAgentLoopScenario();
+});
+
+async function runAgentLoopScenario() {
   updateSettings({
     aiBaseUrl: 'http://93.184.216.34/v1',
     aiModel: 'mock-model',
@@ -767,17 +793,21 @@ test('agent loop 会执行工具、回填结果并返回创建提案', async () 
       desiredKind: 'rules',
     });
     assert.equal(calls, 2);
-    assert.equal(result.reply, '已生成规则提案，请确认。');
-    assert.equal(result.actions.length, 1);
-    assert.equal(result.actions[0].type, 'create');
-    assert.equal(result.newResource.slug, 'agent-rules');
-    assert.equal(result.steps.length, 1);
-    assert.equal(result.steps[0].name, 'propose_create_resource');
-    assert.equal(result.steps[0].ok, true);
+    assertAgentLoopResult(result);
   } finally {
     globalThis.fetch = originalFetch;
   }
-});
+}
+
+function assertAgentLoopResult(result) {
+  assert.equal(result.reply, '已生成规则提案，请确认。');
+  assert.equal(result.actions.length, 1);
+  assert.equal(result.actions[0].type, 'create');
+  assert.equal(result.newResource.slug, 'agent-rules');
+  assert.equal(result.steps.length, 1);
+  assert.equal(result.steps[0].name, 'propose_create_resource');
+  assert.equal(result.steps[0].ok, true);
+}
 
 test('上游不支持 tools 时回退旧版 JSON 协议', async () => {
   updateSettings({

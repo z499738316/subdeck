@@ -327,7 +327,7 @@ test('更新时未提供 endpoints 保留已保存的端点配置', () => {
   assert.deepEqual(kept.value.endpoints, existing.endpoints);
 });
 
-test('端点配置接受相对路径与自定义类型，拒绝空数组、重复类型与非法路径', () => {
+function assertEndpointBasicRules() {
   const empty = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [],
@@ -374,7 +374,9 @@ test('端点配置接受相对路径与自定义类型，拒绝空数组、重�
   });
   assert.deepEqual(canonical.errors, []);
   assert.equal(canonical.value.endpoints[0].type, 'openai');
+}
 
+function assertEndpointRejectionRules() {
   const duplicateCustom = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [
@@ -427,6 +429,11 @@ test('端点配置接受相对路径与自定义类型，拒绝空数组、重�
     apiKey: 'sk-test',
   });
   assert.ok(query.errors.some((message) => message.includes('查询串')));
+}
+
+test('端点配置接受相对路径与自定义类型，拒绝空数组、重复类型与非法路径', () => {
+  assertEndpointBasicRules();
+  assertEndpointRejectionRules();
 });
 
 test('端点请求方法只接受 POST / GET，非法值回落默认值', () => {
@@ -439,7 +446,7 @@ test('端点请求方法只接受 POST / GET，非法值回落默认值', () => 
   assert.equal(result.value.endpoints[0].method, 'POST');
 });
 
-test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () => {
+function insertLegacyEndpointResources() {
   const legacy = insertResource({
     name: '旧 DeepSeek 上游',
     slug: 'legacy-deepseek-upstream',
@@ -483,7 +490,10 @@ test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () =>
   const explicitBefore = db
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
     .get(explicit.id);
+  return { legacy, explicit, explicitBefore };
+}
 
+function assertLegacyEndpointMigration({ legacy, explicit, explicitBefore }) {
   migrateAiEndpoints();
   const row = db
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
@@ -503,6 +513,10 @@ test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () =>
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
     .get(legacy.id);
   assert.deepEqual(again, row);
+}
+
+test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () => {
+  assertLegacyEndpointMigration(insertLegacyEndpointResources());
 });
 
 test('启动迁移保留自定义端点类型', () => {

@@ -139,10 +139,25 @@ test('六种聚合类型使用各自的公开路径', () => {
 });
 
 test('normalizeAggregateInput 校验六种聚合类型', () => {
+  runNormalizeAggregateInputKindsTest();
+});
+
+function runNormalizeAggregateInputKindsTest() {
+  const { rule, disabledRule, domainRule } = createNormalizeRuleFixtures();
+  assertNormalizeSubstoreInput();
+  assertNormalizeLegacySubstoreInput();
+  assertNormalizeRulesInput(rule, disabledRule, domainRule);
+  assertNormalizeWrongKindAndEmptyRules();
+}
+
+function createNormalizeRuleFixtures() {
   const rule = addRuleResource({ name: '启用规则' });
   const disabledRule = addRuleResource({ name: '停用规则', enabled: false });
   const domainRule = addRuleResource({ name: '域名规则', behavior: 'domain' });
+  return { rule, disabledRule, domainRule };
+}
 
+function assertNormalizeSubstoreInput() {
   const missingSubscriptions = normalizeAggregateInput({
     name: '订阅',
     slug: 'sub-a',
@@ -161,7 +176,9 @@ test('normalizeAggregateInput 校验六种聚合类型', () => {
   assert.equal(sub.value.collection, '');
   assert.deepEqual(sub.value.config.subscriptions, ['主订阅', '备用订阅']);
   assert.deepEqual(aggregateSubscriptionNames(sub.value), ['主订阅', '备用订阅']);
+}
 
+function assertNormalizeLegacySubstoreInput() {
   // 旧版 API 仍可只提交 collection，读取时由列表接口补充成员。
   const legacy = normalizeAggregateInput({
     name: '旧版订阅',
@@ -172,7 +189,9 @@ test('normalizeAggregateInput 校验六种聚合类型', () => {
   assert.deepEqual(legacy.errors, []);
   assert.equal(legacy.value.collection, '旧组合');
   assert.deepEqual(aggregateSubscriptionNames(legacy.value), []);
+}
 
+function assertNormalizeRulesInput(rule, disabledRule, domainRule) {
   const rules = normalizeAggregateInput({
     name: '规则聚合',
     slug: 'rules-a',
@@ -186,7 +205,9 @@ test('normalizeAggregateInput 校验六种聚合类型', () => {
   assert.match(rules.warnings.join('\n'), /已停用，暂不参与聚合/);
   assert.match(rules.warnings.join('\n'), /behavior 为 domain，与聚合输出 classical 不一致/);
   assert.match(rules.warnings.join('\n'), /#999999 不存在/);
+}
 
+function assertNormalizeWrongKindAndEmptyRules() {
   const wrongKind = normalizeAggregateInput({
     name: '错误类型',
     slug: 'bad-kind',
@@ -203,7 +224,7 @@ test('normalizeAggregateInput 校验六种聚合类型', () => {
     ruleIds: [],
   });
   assert.match(noRule.errors.join('\n'), /至少选择一个代理规则资源/);
-});
+}
 
 test('隐藏聚合不出现在聚合列表，但公开 slug 仍可解析', () => {
   const normalized = normalizeAggregateInput({
@@ -310,6 +331,17 @@ test('规则聚合兼容旧版 YAML payload 资源', () => {
 });
 
 test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', () => {
+  runRulesAggregateSkipTest();
+});
+
+function runRulesAggregateSkipTest() {
+  const { disabled, aggregate } = createRulesSkipFixture();
+  assertRulesAggregateDeduped(aggregate);
+  assertRulesAggregateYaml(aggregate);
+  assertRulesAggregateThrows(aggregate, disabled);
+}
+
+function createRulesSkipFixture() {
   const first = addRuleResource({
     name: '规则 A',
     content:
@@ -336,6 +368,10 @@ test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', (
     ruleIds: [first.id, second.id, disabled.id, domain.id],
     updatedAt: new Date().toISOString(),
   };
+  return { disabled, aggregate };
+}
+
+function assertRulesAggregateDeduped(aggregate) {
   const result = buildRulesAggregateContent(aggregate);
 
   assert.equal(result.stats.resources, 2);
@@ -350,14 +386,18 @@ test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', (
   assert.match(result.content, /已跳过「停用规则」：已停用/);
   assert.match(result.content, /已跳过「域名规则」：behavior 为 domain/);
   assert.equal(result.skipped.length, 2);
+}
 
+function assertRulesAggregateYaml(aggregate) {
   const yaml = buildRulesAggregateContent({
     ...aggregate,
     config: { behavior: 'classical', format: 'yaml' },
   });
   assert.equal(yaml.contentType, 'text/yaml; charset=utf-8');
   assert.match(yaml.content, /payload:\n {2}- "DOMAIN-SUFFIX,a\.example,PROXY"/);
+}
 
+function assertRulesAggregateThrows(aggregate, disabled) {
   assert.throws(
     () =>
       buildRulesAggregateContent({
@@ -370,14 +410,30 @@ test('规则聚合跳过停用与 behavior 不一致的资源并精确去重', (
     () => buildRulesAggregateContent({ ...aggregate, ruleIds: [] }),
     (err) => err instanceof HttpError && err.status === 502
   );
-});
+}
 
 test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥', () => {
+  runAiAggregateNormalizeTest();
+});
+
+function runAiAggregateNormalizeTest() {
+  const { enabled, disabled, noKey, rule } = createAiNormalizeFixtures();
+  const result = assertAiAggregateWarnings(enabled, disabled, noKey, rule);
+  assertAiExplicitTokenAndEmpty(enabled);
+  assertAiFirstStrategy(enabled, disabled);
+  assertAiInvalidStrategy(enabled);
+  assertAiSavedSerialize(result);
+}
+
+function createAiNormalizeFixtures() {
   const enabled = addAiResource({ name: '主模型' });
   const disabled = addAiResource({ name: '停用模型', enabled: false });
   const noKey = addAiResource({ name: '无密钥模型', aiKeyCipher: '' });
   const rule = addRuleResource({ name: '非 AI 资源' });
+  return { enabled, disabled, noKey, rule };
+}
 
+function assertAiAggregateWarnings(enabled, disabled, noKey, rule) {
   const result = normalizeAggregateInput({
     name: 'AI 网关',
     slug: 'ai-gateway',
@@ -407,7 +463,10 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.match(result.warnings.join('\n'), /#999999 不存在/);
   assert.match(result.warnings.join('\n'), /切换策略「轮询」已升级为「权重」/);
   assert.match(result.warnings.join('\n'), /已自动生成/);
+  return result;
+}
 
+function assertAiExplicitTokenAndEmpty(enabled) {
   const explicitToken = normalizeAggregateInput({
     name: 'AI 网关 2',
     slug: 'ai-gateway-2',
@@ -429,7 +488,9 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
     config: { modelIds: [] },
   });
   assert.match(empty.errors.join('\n'), /请至少选择一个 AI 模型/);
+}
 
+function assertAiFirstStrategy(enabled, disabled) {
   const firstOnly = normalizeAggregateInput({
     name: '只跑第一个',
     slug: 'ai-first',
@@ -467,7 +528,9 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.equal(firstFailover.value.config.failover, true);
   assert.deepEqual(firstFailover.value.config.modelWeights, { [String(enabled.id)]: 10 });
   assert.equal(serializeAggregate(insertAggregate(firstFailover.value)).stats.failover, true);
+}
 
+function assertAiInvalidStrategy(enabled) {
   const invalidStrategy = normalizeAggregateInput({
     name: '非法策略',
     slug: 'ai-invalid',
@@ -477,7 +540,9 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.equal(invalidStrategy.value.config.strategy, 'weighted');
   assert.match(invalidStrategy.warnings.join('\n'), /切换策略不合法，已使用权重/);
   assert.deepEqual(invalidStrategy.value.config.modelWeights, { [String(enabled.id)]: 10 });
+}
 
+function assertAiSavedSerialize(result) {
   const saved = insertAggregate(result.value);
   const renamed = normalizeAggregateInput({ name: 'AI 网关改名' }, saved);
   assert.deepEqual(renamed.value.config, result.value.config);
@@ -491,15 +556,34 @@ test('normalizeAggregateInput 处理 AI 聚合的模型、策略与自动密钥'
   assert.equal(serialized.stats.readyModels, 1);
   assert.equal(serialized.stats.strategy, 'weighted');
   assert.equal(serialized.stats.failover, false);
-});
+}
 
 test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
+  runAiAggregateWeightsTest();
+});
+
+function runAiAggregateWeightsTest() {
+  const { first, second, third, disabled, noKey } = createAiWeightFixtures();
+  const saved = assertAiWeightsNormalized(first, second, third, disabled, noKey);
+  assertAiWeightNumericStrings(first, second, third);
+  assertAiWeightDefaults(first, second);
+  assertAiWeightInvalid(first, second, third);
+  assertAiWeightEmpties(first, second, third);
+  assertAiWeightBadTypes(first, second, third);
+  assertAiWeightBadShape(first, second);
+  assertAiWeightUpdatePreserves(saved, first, second);
+}
+
+function createAiWeightFixtures() {
   const first = addAiResource({ name: '权重模型甲' });
   const second = addAiResource({ name: '权重模型乙' });
   const third = addAiResource({ name: '权重模型丙' });
   const disabled = addAiResource({ name: '停用权重模型', enabled: false });
   const noKey = addAiResource({ name: '缺密钥权重模型', aiKeyCipher: '' });
+  return { first, second, third, disabled, noKey };
+}
 
+function assertAiWeightsNormalized(first, second, third, disabled, noKey) {
   const saved = normalizeAggregateInput({
     name: '权重聚合',
     slug: 'ai-weighted',
@@ -532,7 +616,10 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
   assert.ok(
     !saved.warnings.some((warning) => /的权重不合法|模型权重格式不正确/.test(warning))
   );
+  return saved;
+}
 
+function assertAiWeightNumericStrings(first, second, third) {
   // 数字字符串可接受，边界 1 / 100 保留。
   const numericStrings = normalizeAggregateInput({
     name: '数字字符串权重',
@@ -554,7 +641,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
     [String(second.id)]: 100,
     [String(third.id)]: 50,
   });
+}
 
+function assertAiWeightDefaults(first, second) {
   // 未配置 modelWeights → 全部默认 10。
   const defaults = normalizeAggregateInput({
     name: '默认权重',
@@ -567,7 +656,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
     [String(first.id)]: 10,
     [String(second.id)]: 10,
   });
+}
 
+function assertAiWeightInvalid(first, second, third) {
   // 0 / 负数 / 小数 / >100 / 非数字 → 10 + 逐项 warning，errors 仍为空（HTTP 不 400）。
   const invalid = normalizeAggregateInput({
     name: '非法权重',
@@ -593,7 +684,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
   assert.match(invalidWarnings, /「权重模型甲」的权重不合法，已使用默认权重 10/);
   assert.match(invalidWarnings, /「权重模型乙」的权重不合法，已使用默认权重 10/);
   assert.match(invalidWarnings, /「权重模型丙」的权重不合法，已使用默认权重 10/);
+}
 
+function assertAiWeightEmpties(first, second, third) {
   // null / 空字符串 / 纯空白 → 10，不告警。
   const empties = normalizeAggregateInput({
     name: '空权重',
@@ -616,7 +709,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
     [String(third.id)]: 10,
   });
   assert.ok(!empties.warnings.some((warning) => /权重/.test(warning)));
+}
 
+function assertAiWeightBadTypes(first, second, third) {
   // 布尔 / 对象 / 数组不能隐式转成权重。
   const badTypes = normalizeAggregateInput({
     name: '类型错误权重',
@@ -642,7 +737,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
     badTypes.warnings.filter((warning) => /的权重不合法，已使用默认权重 10/.test(warning)).length,
     3
   );
+}
 
+function assertAiWeightBadShape(first, second) {
   // 非法形状（数组）→ 全部 10 + 单条 warning。
   const badShape = normalizeAggregateInput({
     name: '形状错误权重',
@@ -664,7 +761,9 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
       .length,
     1
   );
+}
 
+function assertAiWeightUpdatePreserves(saved, first, second) {
   // AC-2.5：只改名不传 config 保留权重；传 config 缺 modelWeights → 全部 10。
   const inserted = insertAggregate(saved.value);
   assert.deepEqual(findAggregateById(inserted.id).config, saved.value.config);
@@ -681,9 +780,13 @@ test('AI 聚合权重按 1-100、默认 10 宽松归一化', () => {
     [String(first.id)]: 10,
     [String(second.id)]: 10,
   });
-});
+}
 
 test('旧 random / round_robin 读取归一化为权重且不写库', () => {
+  runLegacyAiStrategyReadTest();
+});
+
+function runLegacyAiStrategyReadTest() {
   const first = addAiResource({ name: '旧策略模型甲' });
   const second = addAiResource({ name: '旧策略模型乙' });
 
@@ -703,6 +806,13 @@ test('旧 random / round_robin 读取归一化为权重且不写库', () => {
     });
   }
 
+  const { randomRow } = assertLegacyRandomRead(insertLegacy, first, second);
+  const { roundRobinRow } = assertLegacyRoundRobinRead(insertLegacy, first, second);
+  const { invalidRow, badShapeRow } = assertLegacyInvalidWeightsRead(insertLegacy, first, second);
+  assertLegacyReadDoesNotWriteBack(first, second, randomRow, roundRobinRow, invalidRow, badShapeRow);
+}
+
+function assertLegacyRandomRead(insertLegacy, first, second) {
   const randomRow = insertLegacy('ai-legacy-random', {
     modelIds: [first.id, second.id],
     strategy: 'random',
@@ -717,7 +827,10 @@ test('旧 random / round_robin 读取归一化为权重且不写库', () => {
     [String(second.id)]: 10,
   });
   assert.equal(serializeAggregate(randomRead).stats.strategy, 'weighted');
+  return { randomRow };
+}
 
+function assertLegacyRoundRobinRead(insertLegacy, first, second) {
   const roundRobinRow = insertLegacy('ai-legacy-round-robin', {
     modelIds: [first.id, second.id],
     strategy: 'round_robin',
@@ -729,7 +842,10 @@ test('旧 random / round_robin 读取归一化为权重且不写库', () => {
     [String(first.id)]: 10,
     [String(second.id)]: 10,
   });
+  return { roundRobinRow };
+}
 
+function assertLegacyInvalidWeightsRead(insertLegacy, first, second) {
   // 库中非法权重读取时静默回退 10，不写库。
   const invalidRow = insertLegacy('ai-legacy-invalid-weights', {
     modelIds: [first.id, second.id],
@@ -750,7 +866,17 @@ test('旧 random / round_robin 读取归一化为权重且不写库', () => {
   assert.deepEqual(findAggregateById(badShapeRow.id).config.modelWeights, {
     [String(first.id)]: 10,
   });
+  return { invalidRow, badShapeRow };
+}
 
+function assertLegacyReadDoesNotWriteBack(
+  first,
+  second,
+  randomRow,
+  roundRobinRow,
+  invalidRow,
+  badShapeRow
+) {
   // 读取路径不得回写数据库，旧枚举仍在库中，等待编辑保存时升级。
   const rawConfig = (id) =>
     JSON.parse(db.prepare('SELECT config FROM aggregates WHERE id = ?').get(id).config);
@@ -765,7 +891,7 @@ test('旧 random / round_robin 读取归一化为权重且不写库', () => {
   });
   assert.equal(rawConfig(badShapeRow.id).strategy, 'random');
   assert.deepEqual(rawConfig(badShapeRow.id).modelWeights, [30]);
-});
+}
 
 test('写入旧策略与缺失策略时的归一化与 warning', () => {
   const model = addAiResource({ name: '写入策略模型' });
@@ -813,6 +939,17 @@ test('写入旧策略与缺失策略时的归一化与 warning', () => {
 });
 
 test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏密钥', async () => {
+  await runAiAggregatePreviewWeightsTest();
+});
+
+async function runAiAggregatePreviewWeightsTest() {
+  const { ready, noKey, disabled, input } = createAiPreviewFixtures();
+  await assertAiAggregateReadWeights(input, ready, noKey, disabled);
+  await assertAiAggregatePreviewWeights(input, ready, noKey, disabled);
+  await assertAiAggregateDefaultWeights(ready, noKey);
+}
+
+function createAiPreviewFixtures() {
   const ready = addAiResource({ name: '可用模型', aiKeyCipher: 'v1.secret.encrypted' });
   const noKey = addAiResource({ name: '缺密钥模型', aiKeyCipher: '' });
   const disabled = addAiResource({ name: '停用模型', enabled: false });
@@ -829,7 +966,10 @@ test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏�
       modelWeights: { [String(ready.id)]: 30, [String(noKey.id)]: 20, [String(disabled.id)]: 50 },
     },
   };
+  return { ready, noKey, disabled, input };
+}
 
+async function assertAiAggregateReadWeights(input, ready, noKey, disabled) {
   const normalized = normalizeAggregateInput(input);
   assert.deepEqual(normalized.errors, []);
   const inserted = insertAggregate(normalized.value);
@@ -843,7 +983,9 @@ test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏�
   const readJson = JSON.stringify(read);
   assert.doesNotMatch(readJson, /v1\.secret\.encrypted/);
   assert.doesNotMatch(readJson, /aiKeyCipher|baseUrl|apiKey/i);
+}
 
+async function assertAiAggregatePreviewWeights(input, ready, noKey, disabled) {
   const preview = await previewAggregateConfig(input, 'https://deck.example');
   assert.equal(preview.kind, 'ai');
   assert.equal(preview.stats.strategy, 'first');
@@ -860,7 +1002,9 @@ test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏�
   assert.equal(byId.get(disabled.id).enabled, false);
   assert.doesNotMatch(preview.content, /v1\.secret\.encrypted/);
   assert.doesNotMatch(preview.content, /aiKeyCipher|baseUrl|apiKey/i);
+}
 
+async function assertAiAggregateDefaultWeights(ready, noKey) {
   // 未配置权重时预览默认 10。
   const defaultPreview = await previewAggregateConfig(
     {
@@ -876,7 +1020,7 @@ test('AI 聚合读接口与预览为每个已选模型返回权重且不泄漏�
     JSON.parse(defaultPreview.content).models.map((model) => model.weight),
     [10, 10]
   );
-});
+}
 
 test('AI 聚合常规策略：保存/读取/统计/预览保留 normal，权重问题不提示', async () => {
   const first = addAiResource({ name: '同名模型甲' });
@@ -962,6 +1106,18 @@ test('AI 权重不新增数据库列，config 仍是 JSON', () => {
 });
 
 test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源使用公开链接', async () => {
+  await runTvboxIndexAggregateTest();
+});
+
+async function runTvboxIndexAggregateTest() {
+  const { single, multi } = createTvboxIndexFixtures();
+  const { aggregate, normalized, config } = await assertTvboxIndexBody(single, multi);
+  await assertTvboxIndexMemoryCache(aggregate, config);
+  assertTvboxIndexPreview(normalized, config);
+  await assertTvboxIndexForced(aggregate, config);
+}
+
+function createTvboxIndexFixtures() {
   const single = addTvboxResource({ name: '本机单源', slug: 'tvbox-single' });
   const multi = addTvboxResource({
     name: '多仓入口',
@@ -975,7 +1131,10 @@ test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源�
       ],
     }),
   });
+  return { single, multi };
+}
 
+async function assertTvboxIndexBody(single, multi) {
   const normalized = normalizeAggregateInput({
     name: 'TVBox 多仓索引',
     slug: 'tvbox-index',
@@ -1007,13 +1166,18 @@ test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源�
   assert.equal(first.stats.multiRepoChildren, 2);
   assert.equal(first.stats.urls, 3);
   assert.match(first.warnings.join('\n'), /地址重复/);
+  return { aggregate, normalized, config };
+}
 
+async function assertTvboxIndexMemoryCache(aggregate, config) {
   const second = await buildTvboxAggregateBody(aggregate, {
     publicBaseUrl: 'https://deck.example',
   });
   assert.equal(second.cache, 'memory');
   assert.deepEqual(JSON.parse(second.body), config);
+}
 
+function assertTvboxIndexPreview(normalized, config) {
   const preview = previewTvboxAggregate(normalized.value.config, 'https://deck.example');
   assert.deepEqual(preview.config, config);
   assert.deepEqual(
@@ -1024,14 +1188,16 @@ test('TVBox 聚合输出 urls 多仓索引，多仓资源展开、本机单源�
       ['multiRepo', 'name', 'resourceName', 'url'],
     ]
   );
+}
 
+async function assertTvboxIndexForced(aggregate, config) {
   const forced = await buildTvboxAggregateBody(aggregate, {
     force: true,
     publicBaseUrl: 'https://deck.example',
   });
   assert.equal(forced.cache, 'fresh');
   assert.deepEqual(JSON.parse(forced.body), config);
-});
+}
 test('TVBox 兼容单仓输出只合并本机源，不改变多仓主链接', async () => {
   const first = addTvboxResource({
     name: '单仓 A',
@@ -1089,6 +1255,19 @@ test('TVBox 兼容单仓输出只合并本机源，不改变多仓主链接', as
 });
 
 test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失效', async () => {
+  await runTvboxCacheInvalidationTest();
+});
+
+async function runTvboxCacheInvalidationTest() {
+  const { single, multi, aggregate } = createTvboxCacheFixtures();
+  await assertTvboxCacheWarmAndReuse(aggregate);
+  await assertTvboxCacheInvalidatedByRevision(aggregate, multi);
+  await assertTvboxCacheInvalidatedByDisable(aggregate, single);
+  await assertTvboxCacheInvalidatedByBaseUrl(aggregate);
+  assertTvboxCacheInfoAndSerialized(aggregate);
+}
+
+function createTvboxCacheFixtures() {
   const single = addTvboxResource({ name: '本机单源', slug: 'cache-single' });
   const multi = addTvboxResource({
     name: '多仓缓存',
@@ -1110,7 +1289,10 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
   globalThis.fetch = async () => {
     throw new Error('TVBox 多仓聚合不应访问上游地址');
   };
+  return { single, multi, aggregate };
+}
 
+async function assertTvboxCacheWarmAndReuse(aggregate) {
   const first = await buildTvboxAggregateBody(aggregate, {
     publicBaseUrl: 'https://deck.example',
   });
@@ -1124,7 +1306,9 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
     publicBaseUrl: 'https://deck.example',
   });
   assert.equal(second.cache, 'memory');
+}
 
+async function assertTvboxCacheInvalidatedByRevision(aggregate, multi) {
   const updatedMulti = updateResource(multi.id, {
     ...multi,
     content: JSON.stringify({
@@ -1141,7 +1325,9 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
     JSON.parse(afterRevision.body).urls.map((item) => item.name),
     ['本机单源', '版本 B']
   );
+}
 
+async function assertTvboxCacheInvalidatedByDisable(aggregate, single) {
   updateResource(single.id, { ...single, enabled: false });
   const afterDisable = await buildTvboxAggregateBody(aggregate, {
     publicBaseUrl: 'https://deck.example',
@@ -1151,7 +1337,9 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
     JSON.parse(afterDisable.body).urls.map((item) => item.name),
     ['版本 B']
   );
+}
 
+async function assertTvboxCacheInvalidatedByBaseUrl(aggregate) {
   const afterBaseChange = await buildTvboxAggregateBody(aggregate, {
     publicBaseUrl: 'https://other.example',
   });
@@ -1159,7 +1347,9 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
   assert.deepEqual(JSON.parse(afterBaseChange.body).urls, [
     { name: '版本 B', url: 'https://cdn.example.com/b.json' },
   ]);
+}
 
+function assertTvboxCacheInfoAndSerialized(aggregate) {
   const info = getTvboxCacheInfo(aggregate.id);
   assert.ok(info && info.bytes > 0);
 
@@ -1168,7 +1358,7 @@ test('TVBox 聚合缓存随本机源 revision、启停与公开地址变化失�
   assert.equal(serialized.stats.customResources, 2);
   assert.equal(serialized.stats.enabledCustomResources, 1);
   assert.ok(serialized.cache && serialized.cache.bytes > 0);
-});
+}
 
 test('TVBox 聚合跳过停用资源并保留旧版远程地址与访问密钥', async () => {
   const protectedResource = addTvboxResource({

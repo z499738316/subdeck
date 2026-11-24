@@ -104,16 +104,9 @@ test('迁移后的四组设置在原 /api/settings 接口可读写，非法值�
   const initial = await api('/api/settings');
   assert.equal(initial.response.status, 200, initial.text);
   assert.equal(initial.response.headers.get('cache-control'), 'no-store');
-  const defaults = initial.data.settings;
+  assertSettingsDefaults(initial.data.settings);
   // 订阅体检的读取端沿用 1.25.0 的 autoEnabled/intervalHours/flowThreshold/expireDays；
   // 写入端仍使用 checkAutoEnabled/checkIntervalHours/checkFlowThreshold/checkExpireDays。
-  assert.equal(defaults.autoEnabled, true);
-  assert.equal(defaults.intervalHours, 6);
-  assert.equal(defaults.flowThreshold, 80);
-  assert.equal(defaults.expireDays, 7);
-  assert.equal(defaults.bookSourceCheckAutoEnabled, false);
-  assert.equal(defaults.bookSourceCheckIntervalHours, 24);
-  assert.equal(defaults.logRetentionDays, '');
 
   const updated = await api('/api/settings', {
     method: 'PUT',
@@ -128,19 +121,10 @@ test('迁移后的四组设置在原 /api/settings 接口可读写，非法值�
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  assert.equal(updated.data.settings.autoEnabled, false);
-  assert.equal(updated.data.settings.intervalHours, 12);
-  assert.equal(updated.data.settings.flowThreshold, 92);
-  assert.equal(updated.data.settings.expireDays, 3);
-  assert.equal(updated.data.settings.bookSourceCheckAutoEnabled, true);
-  assert.equal(updated.data.settings.bookSourceCheckIntervalHours, 168);
-  assert.equal(updated.data.settings.logRetentionDays, '45');
+  assertSettingsUpdated(updated);
 
   const reread = await api('/api/settings');
-  assert.equal(reread.data.settings.autoEnabled, false);
-  assert.equal(reread.data.settings.intervalHours, 12);
-  assert.equal(reread.data.settings.flowThreshold, 92);
-  assert.equal(reread.data.settings.logRetentionDays, '45');
+  assertSettingsReread(reread);
 
   // 旧接口的宽松校验不变：越界值不写入，也不会清空已保存值。
   const ignored = await api('/api/settings', {
@@ -154,11 +138,7 @@ test('迁移后的四组设置在原 /api/settings 接口可读写，非法值�
     },
   });
   assert.equal(ignored.response.status, 200, ignored.text);
-  assert.equal(ignored.data.settings.intervalHours, 12);
-  assert.equal(ignored.data.settings.flowThreshold, 92);
-  assert.equal(ignored.data.settings.expireDays, 3);
-  assert.equal(ignored.data.settings.bookSourceCheckIntervalHours, 168);
-  assert.equal(ignored.data.settings.logRetentionDays, '45');
+  assertSettingsIgnored(ignored);
 
   const cleared = await api('/api/settings', {
     method: 'PUT',
@@ -169,3 +149,38 @@ test('迁移后的四组设置在原 /api/settings 接口可读写，非法值�
   const unauth = await api('/api/settings', { auth: false });
   assert.equal(unauth.response.status, 401);
 });
+
+function assertSettingsDefaults(defaults) {
+  assert.equal(defaults.autoEnabled, true);
+  assert.equal(defaults.intervalHours, 6);
+  assert.equal(defaults.flowThreshold, 80);
+  assert.equal(defaults.expireDays, 7);
+  assert.equal(defaults.bookSourceCheckAutoEnabled, false);
+  assert.equal(defaults.bookSourceCheckIntervalHours, 24);
+  assert.equal(defaults.logRetentionDays, '');
+}
+
+function assertSettingsUpdated(updated) {
+  assert.equal(updated.data.settings.autoEnabled, false);
+  assert.equal(updated.data.settings.intervalHours, 12);
+  assert.equal(updated.data.settings.flowThreshold, 92);
+  assert.equal(updated.data.settings.expireDays, 3);
+  assert.equal(updated.data.settings.bookSourceCheckAutoEnabled, true);
+  assert.equal(updated.data.settings.bookSourceCheckIntervalHours, 168);
+  assert.equal(updated.data.settings.logRetentionDays, '45');
+}
+
+function assertSettingsReread(reread) {
+  assert.equal(reread.data.settings.autoEnabled, false);
+  assert.equal(reread.data.settings.intervalHours, 12);
+  assert.equal(reread.data.settings.flowThreshold, 92);
+  assert.equal(reread.data.settings.logRetentionDays, '45');
+}
+
+function assertSettingsIgnored(ignored) {
+  assert.equal(ignored.data.settings.intervalHours, 12);
+  assert.equal(ignored.data.settings.flowThreshold, 92);
+  assert.equal(ignored.data.settings.expireDays, 3);
+  assert.equal(ignored.data.settings.bookSourceCheckIntervalHours, 168);
+  assert.equal(ignored.data.settings.logRetentionDays, '45');
+}

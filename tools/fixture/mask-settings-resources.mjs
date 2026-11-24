@@ -164,44 +164,49 @@ function maskSettingRow(row, out, ctx) {
     );
     return;
   }
+  if (maskUrlSettingKey(key, value, row, out, ctx)) return;
+  maskSettingValue(key, value, row, out, ctx);
+}
+
+function maskUrlSettingKey(key, value, row, out, ctx) {
   if (key === 'family_status_page_slug') {
     if (value) {
       ctx.bumpClass('name');
       const mapped = ctx.consistency.familySlug();
       setColumn(row, out, 'value', mapped || 'status-fixture', 'M');
     }
-    return;
+    return true;
   }
   if (key === 'public_base_url') {
     if (value) {
       ctx.bumpClass('url');
       setColumn(row, out, 'value', 'https://subdeck.example.test', 'S');
     }
-    return;
+    return true;
   }
   if (key === 'ai_base_url') {
     if (value) {
       ctx.bumpClass('url');
       setColumn(row, out, 'value', 'https://ai.example.test', 'S');
     }
-    return;
+    return true;
   }
   if (key === 'web_search_endpoint') {
     if (value) {
       ctx.bumpClass('url');
       setColumn(row, out, 'value', 'https://search.example.test', 'S');
     }
-    return;
+    return true;
   }
   if (key === 'icp_number') {
     if (value) setColumn(row, out, 'value', '京ICP备00000000号-1', 'S');
-    return;
+    return true;
   }
   if (key === 'police_number') {
     if (value) setColumn(row, out, 'value', '京公网安备11000000000000号', 'S');
-    return;
+    return true;
   }
-  maskSettingValue(key, value, row, out, ctx);
+  return false;
 }
 
 export function maskSettings(row, ctx) {

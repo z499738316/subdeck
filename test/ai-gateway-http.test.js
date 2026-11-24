@@ -106,839 +106,915 @@ async function gateway(pathname, { method = 'GET', headers = {}, body, slug = 'h
   return { response, text, json };
 }
 
-test.before(async () => {
-  mock = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
-    req.on('end', () => {
-      let body;
-      try {
-        body = raw ? JSON.parse(raw) : null;
-      } catch {
-        body = raw;
-      }
-      requests.push({ method: req.method, url: req.url, headers: req.headers, body });
-
-      // 常规策略测试专用：按 baseUrl 路径段区分同名资源，避免改动既有 mock 分支。
-      if (req.url.startsWith('/normal/')) {
-        const rest = req.url.slice('/normal/'.length);
-        const [tag] = rest.split('/');
-        if (rest.endsWith('/v1/messages/count_tokens')) {
-          sendJson(res, 200, { input_tokens: 231 });
-          return;
-        }
-        if (tag === 'a' || tag === 'f') {
-          sendJson(res, 500, { error: { message: 'normal upstream boom' } });
-          return;
-        }
-        if (tag === 'bad') {
-          sendJson(res, 400, { error: { message: 'normal upstream bad params' } });
-          return;
-        }
-        if (tag === 'oa') {
-          sendJson(res, 200, {
-            id: 'chatcmpl-normal',
-            object: 'chat.completion',
-            model: 'normal-model',
-            choices: [
-              {
-                index: 0,
-                message: { role: 'assistant', content: 'pong' },
-                finish_reason: 'stop',
-              },
-            ],
-            usage: { prompt_tokens: 5, completion_tokens: 1 },
-          });
-          return;
-        }
-        if (tag === 'resp') {
-          if (rest.endsWith('/v1/responses/compact')) {
-            sendJson(res, 200, {
-              id: 'normal-compact',
-              object: 'response.compaction',
-              status: 'completed',
-              model: 'normal-model',
-              output: [],
-            });
-            return;
-          }
-          sendJson(res, 200, {
-            id: 'normal-response',
-            object: 'response',
-            status: 'completed',
-            model: 'normal-model',
-            output: [
-              {
-                type: 'message',
-                role: 'assistant',
-                content: [{ type: 'output_text', text: 'pong' }],
-              },
-            ],
-            usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
-          });
-          return;
-        }
-        sendJson(res, 200, {
-          id: 'msg_normal',
-          type: 'message',
-          role: 'assistant',
-          model: 'normal-model',
-          content: [{ type: 'text', text: 'pong' }],
-          stop_reason: 'end_turn',
-          usage: { input_tokens: 5, output_tokens: 1 },
-        });
-        return;
-      }
-
-      if (req.url === '/v1/messages/count_tokens') {
-        if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
-          sendJson(res, 400, {
-            error: { message: 'thinking.type.disabled is not supported for this model' },
-          });
-          return;
-        }
-        if (upstreamMode === 'count-invalid') {
-          sendJson(res, 200, { input_tokens: null });
-          return;
-        }
-        sendJson(res, 200, { input_tokens: 231 });
-        return;
-      }
-
-      if (req.url === '/v1/responses' || req.url === '/v1/responses/compact') {
-        const origin = `http://127.0.0.1:${mockPort}`;
-        if (upstreamMode === 'responses-sse') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              'event: response.created',
-              'data: {"type":"response.created","response":{"id":"resp_sse","status":"in_progress","model":"resp-upstream-model"}}',
-              '',
-              'event: response.completed',
-              'data: {"type":"response.completed","response":{"id":"resp_sse","status":"completed","model":"resp-upstream-model","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15},"output":[]}}',
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'responses-error') {
-          sendJson(res, 400, {
-            error: {
-              message: `responses rejected sk-should-not-leak at ${origin}`,
-              type: 'invalid_request_error',
-            },
-          });
-          return;
-        }
-        if (req.url === '/v1/responses/compact') {
-          sendJson(res, 200, {
-            id: 'resp_compact_mock',
-            object: 'response.compaction',
-            status: 'completed',
-            model: 'resp-upstream-model',
-            output: [],
-          });
-          return;
-        }
-        sendJson(res, 200, {
-          id: 'resp_mock',
-          object: 'response',
-          status: 'completed',
-          model: 'resp-upstream-model',
-          output: [
-            {
-              type: 'message',
-              role: 'assistant',
-              content: [{ type: 'output_text', text: 'pong' }],
-            },
-          ],
-          usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
-        });
-        return;
-      }
-
-      if (req.url === '/v1/messages') {
-        if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
-          sendJson(res, 400, {
-            error: { message: 'thinking.type.disabled is not supported for this model' },
-          });
-          return;
-        }
-        if (upstreamMode === 'bad-request') {
-          sendJson(res, 400, {
-            error: { message: 'upstream rejected params sk-should-not-leak' },
-          });
-          return;
-        }
-        if (upstreamMode === 'ok-error') {
-          sendJson(res, 200, {
-            type: 'error',
-            error: {
-              type: 'api_error',
-              message: `upstream body error sk-should-not-leak at http://127.0.0.1:${mockPort}`,
-            },
-          });
-          return;
-        }
-        if (upstreamMode === 'sse-error-scalar') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end('event: error\ndata: "sk-should-not-leak at 127.0.0.1"\n\n');
-          return;
-        }
-        if (upstreamMode === 'sse-error-data-only-raw') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(`data: "sk-should-not-leak at ${origin}"\n\n`);
-          return;
-        }
-        if (upstreamMode === 'sse-error-data-only-array') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify([{ error: { message: `sk-should-not-leak at ${origin}` } }])}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-error-data-only-object') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({ delta: `sk-should-not-leak at ${origin}` })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-error-data-only-error-field') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              error: {
-                type: 'api_error',
-                message: `data-only-error sk-should-not-leak at ${origin}`,
-                token: 'sk-should-not-leak',
-              },
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-placeholder-error-message-typed') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: message\ndata: ${JSON.stringify({
-              type: 'message',
-              error: null,
-              message: `placeholder-typed sk-should-not-leak at ${origin}`,
-              token: 'sk-should-not-leak',
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-unknown-text-secret') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              `upstream proxy error sk-should-not-leak at ${origin}`,
-              `: comment sk-should-not-leak at ${origin}`,
-              `X-Secret: sk-should-not-leak at ${origin}`,
-              ` data: {"type":"message_start","message":"sk-should-not-leak at ${origin}"}`,
-              `{"error":"sk-should-not-leak at ${origin}"}`,
-              '',
-            ].join('\n\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-event-line-and-illegal-data') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              `event: message_start sk-should-not-leak at ${origin}`,
-              'data: {"type":"message_start","message":{"id":"msg_1"}}',
-              '',
-              'event: message_start',
-              `data: ["sk-should-not-leak","${origin}"]`,
-              '',
-              'event: message_start',
-              `data: upstream proxy error sk-should-not-leak at ${origin}`,
-              '',
-              'event: message_start',
-              'data: [DONE]',
-              `X-Secret: sk-should-not-leak at ${origin}`,
-              '',
-              'event: sk-should-not-leak',
-              'data: {"type":"ping"}',
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-named-nonobject-data') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              'event: message',
-              `data: ["sk-should-not-leak","${origin}"]`,
-              '',
-              'event: message',
-              `data: upstream proxy error sk-should-not-leak at ${origin}`,
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-mislabeled-json') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `mislabeled sk-should-not-leak at ${origin}`,
-              },
-              token: 'sk-should-not-leak',
-            })
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-done-only') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end('data: [DONE]\n\n');
-          return;
-        }
-        if (upstreamMode === 'sse-keepalive-ping') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              'event: message_start',
-              'data: {"type":"message_start","message":{"id":"msg_ping","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}',
-              '',
-              'data: ping',
-              '',
-              'event: content_block_delta',
-              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}',
-              '',
-              'event: message_stop',
-              'data: {"type":"message_stop"}',
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-success-placeholder-detail') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              'event: message_start',
-              'data: {"type":"message_start","message":{"id":"msg_placeholder","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}',
-              '',
-              'event: content_block_delta',
-              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"},"error":{"code":0,"detail":0}}',
-              '',
-              'event: message_delta',
-              'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1},"error":{"code":0,"detail":false}}',
-              '',
-              'event: message_stop',
-              'data: {"type":"message_stop"}',
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-named-done-no-blank') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_done","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\n\n' +
-              'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n' +
-              'event: message\ndata: [DONE]'
-          );
-          return;
-        }
-        if (upstreamMode === 'null-error-nonstring-message') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          sendJson(res, 200, {
-            error: { message: { detail: `boom sk-should-not-leak at ${origin}` } },
-            token: 'sk-should-not-leak',
-          });
-          return;
-        }
-        if (upstreamMode === 'object-error-200') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          sendJson(res, 200, {
-            object: 'error',
-            type: 'BadRequestError',
-            code: 400,
-            message: `boom sk-should-not-leak at ${origin}`,
-            token: 'sk-should-not-leak',
-          });
-          return;
-        }
-        if (upstreamMode === 'success-placeholder-detail') {
-          sendJson(res, 200, {
-            id: 'msg_mock',
-            type: 'message',
-            role: 'assistant',
-            model: 'mock-model',
-            content: [{ type: 'text', text: 'ok' }],
-            stop_reason: 'end_turn',
-            stop_sequence: null,
-            usage: { input_tokens: 5, output_tokens: 1 },
-            error: { code: 0, detail: 0 },
-          });
-          return;
-        }
-        if (upstreamMode === 'success-null-error-message') {
-          sendJson(res, 200, {
-            type: 'message',
-            role: 'assistant',
-            model: 'mock-model',
-            content: [{ type: 'text', text: 'hello' }],
-            stop_reason: 'end_turn',
-            usage: { input_tokens: 1, output_tokens: 1 },
-            error: null,
-            message: 'status ok',
-          });
-          return;
-        }
-        if (upstreamMode === 'success-type-real-error') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          sendJson(res, 200, {
-            id: 'msg_mock',
-            type: 'message',
-            role: 'assistant',
-            model: 'mock-model',
-            content: [{ type: 'text', text: 'should-not-show' }],
-            stop_reason: 'end_turn',
-            usage: { input_tokens: 1, output_tokens: 1 },
-            error: {
-              type: 'api_error',
-              message: `boom sk-should-not-leak at ${origin}`,
-            },
-            message: 'status ok',
-          });
-          return;
-        }
-        if (upstreamMode === 'null-error-message') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          sendJson(res, 200, {
-            error: null,
-            message: `null-error sk-should-not-leak at ${origin}`,
-          });
-          return;
-        }
-        if (upstreamMode === 'sse-error-plain-event' || upstreamMode === 'sse-error-empty-event') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            upstreamMode === 'sse-error-plain-event'
-              ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
-              : 'event: error\n\n'
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-error-event-mixed-case') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: Error\ndata: ${JSON.stringify({
-              type: 'Error',
-              message: `mixed-case sk-should-not-leak at ${origin}`,
-              token: 'sk-should-not-leak',
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-usage-last-wins') {
-          // AI 日志 e2e 专用：两帧 message_delta 携带递增的累计 output_tokens，
-          // 验证采集器按最后一帧为准（last-wins）；message_start 带 cache 用量。
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            [
-              'event: message_start',
-              'data: {"type":"message_start","message":{"id":"msg_usage","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":11,"output_tokens":0,"cache_read_input_tokens":7,"cache_creation_input_tokens":2}}}',
-              '',
-              'event: content_block_delta',
-              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}',
-              '',
-              'event: message_delta',
-              'data: {"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":3}}',
-              '',
-              'event: message_delta',
-              'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}',
-              '',
-              'event: message_stop',
-              'data: {"type":"message_stop"}',
-              '',
-            ].join('\n')
-          );
-          return;
-        }
-        if (upstreamMode === 'upstream-500') {
-          // AI 日志 e2e 专用：上游 5xx，验证 detail.error 三件套里的上游原始状态码。
-          sendJson(res, 500, { error: { message: 'mock upstream failure' } });
-          return;
-        }
-        if (upstreamMode === 'sse-ok-cr') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            'event: message_start\rdata: {"type":"message_start","message":{"id":"msg_cr","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\r\r' +
-              'event: content_block_delta\rdata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\r\r' +
-              'event: message_stop\rdata: {"type":"message_stop"}\r\r'
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-error-cr-only') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: error\rdata: ${JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `cr-only sk-should-not-leak at ${origin}`,
-                token: 'sk-should-not-leak',
-              },
-            })}\r\r`
-          );
-          return;
-        }
-        if (upstreamMode === 'sse-error-array' || upstreamMode === 'sse-error-nested' || upstreamMode === 'sse-error-data-only') {
-          const origin = `http://127.0.0.1:${mockPort}`;
-          let block;
-          if (upstreamMode === 'sse-error-array') {
-            block = `event: error\ndata: ${JSON.stringify({
-              type: 'error',
-              error: ['sk-should-not-leak', origin],
-            })}\n\n`;
-          } else if (upstreamMode === 'sse-error-nested') {
-            block = `event: error\ndata: ${JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `boom sk-should-not-leak at ${origin}`,
-                upstream: origin,
-                token: 'sk-should-not-leak',
-              },
-            })}\n\n`;
-          } else {
-            block = `data: ${JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `data-only sk-should-not-leak at ${origin}`,
-              },
-            })}\n\n`;
-          }
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(block);
-          return;
-        }
-        sendJson(res, 200, {
-          id: 'msg_mock',
-          type: 'message',
-          role: 'assistant',
-          model: 'mock-model',
-          content: [{ type: 'text', text: 'pong' }],
-          stop_reason: 'end_turn',
-          stop_sequence: null,
-          usage: { input_tokens: 5, output_tokens: 1 },
-        });
-        return;
-      }
-
-      if (req.url === '/v1/chat/completions') {
-        const origin = `http://127.0.0.1:${mockPort}`;
-        if (upstreamMode === 'chat-sse-error-event-only') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: error\ndata: ${JSON.stringify({
-              message: `event-only sk-should-not-leak at ${origin}`,
-              token: 'sk-should-not-leak',
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-scalar-event') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(`event: error\ndata: "sk-should-not-leak at ${origin}"\n\n`);
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-null-message') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              error: null,
-              message: `null-error sk-should-not-leak at ${origin}`,
-              token: 'sk-should-not-leak',
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-done') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end('event: error\ndata: [DONE]\n\n');
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-true') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              choices: [],
-              error: true,
-              token: 'sk-should-not-leak',
-              upstream: origin,
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-plain' || upstreamMode === 'chat-sse-error-empty') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            upstreamMode === 'chat-sse-error-plain'
-              ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
-              : 'event: error\n\n'
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-placeholder-error') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              choices: [{ index: 0, delta: { content: 'A' } }],
-              error: {},
-            })}\n\n` +
-              `data: ${JSON.stringify({
-                choices: [{ index: 0, delta: { content: 'B' } }],
-                error: { code: 0 },
-              })}\n\n` +
-              `data: ${JSON.stringify({
-                choices: [{ index: 0, delta: { content: 'C' } }],
-                error: { code: '0' },
-              })}\n\n` +
-              `data: ${JSON.stringify({
-                choices: [{ index: 0, delta: { content: 'D' } }],
-                error: { code: 0, detail: 0 },
-              })}\n\n` +
-              `data: ${JSON.stringify({
-                choices: [{ index: 0, delta: { content: 'E' } }],
-                error: { code: 0, detail: false },
-              })}\n\n` +
-              'data: [DONE]\n\n'
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-success-type-real-error') {
-          sendJson(res, 200, {
-            id: 'chatcmpl-mock',
-            object: 'chat.completion',
-            type: 'chat.completion',
-            choices: [
-              {
-                index: 0,
-                message: { role: 'assistant', content: 'should-not-show' },
-                finish_reason: 'stop',
-              },
-            ],
-            error: {
-              type: 'api_error',
-              message: `boom sk-should-not-leak at ${origin}`,
-            },
-            message: 'status ok',
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-success-placeholder-detail') {
-          sendJson(res, 200, {
-            id: 'chatcmpl-mock',
-            object: 'chat.completion',
-            choices: [
-              {
-                index: 0,
-                message: { role: 'assistant', content: 'ok' },
-                finish_reason: 'stop',
-              },
-            ],
-            error: { code: 0, detail: false },
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-success-null-error-message') {
-          sendJson(res, 200, {
-            id: 'chatcmpl-mock',
-            object: 'chat.completion',
-            type: 'chat.completion',
-            choices: [
-              {
-                index: 0,
-                message: { role: 'assistant', content: 'hello' },
-                finish_reason: 'stop',
-              },
-            ],
-            error: null,
-            message: 'status ok',
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-null-error-message') {
-          sendJson(res, 200, {
-            error: null,
-            message: `null-error sk-should-not-leak at ${origin}`,
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-sse-error-type-only') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              type: 'error',
-              message: `type-only sk-should-not-leak at ${origin}`,
-              upstream: origin,
-            })}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-named-nonobject-data') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: message\ndata: ["sk-should-not-leak","${origin}"]\n\n` +
-              `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-named-nonjson') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-mislabeled-json') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            JSON.stringify({
-              error: {
-                message: `mislabeled sk-should-not-leak at ${origin}`,
-              },
-              token: 'sk-should-not-leak',
-            })
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-done-only') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end('data: [DONE]\n\n');
-          return;
-        }
-        if (upstreamMode === 'chat-sse-keepalive-ping') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              id: 'chatcmpl-ping',
-              object: 'chat.completion.chunk',
-              choices: [{ index: 0, delta: { content: 'first' }, finish_reason: null }],
-            })}\n\n` +
-              'data: ping\n\n' +
-              `data: ${JSON.stringify({
-                id: 'chatcmpl-ping',
-                object: 'chat.completion.chunk',
-                choices: [{ index: 0, delta: { content: 'second' }, finish_reason: null }],
-              })}\n\n` +
-              'data: [DONE]\n\n'
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-sse-named-done-no-blank') {
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              id: 'chatcmpl-done',
-              object: 'chat.completion.chunk',
-              choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }],
-            })}\n\n` + 'event: message\ndata: [DONE]'
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-usage-ok') {
-          // AI 日志 e2e 专用：非流式 OpenAI 成功响应带 usage。model 故意与资源
-          // 配置的 mock-model 不同，验证 upstream_model 在协议转换前采集。
-          sendJson(res, 200, {
-            id: 'chatcmpl-usage',
-            object: 'chat.completion',
-            model: 'gpt-mock-real',
-            choices: [
-              { index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' },
-            ],
-            usage: {
-              prompt_tokens: 42,
-              completion_tokens: 8,
-              prompt_tokens_details: { cached_tokens: 4 },
-            },
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-sse-usage-penultimate') {
-          // AI 日志 e2e 专用：usage 出现在倒数第二帧（部分上游的行为），
-          // 验证逐帧 last-wins 采集不依赖 usage 一定在最后一帧。
-          res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(
-            `data: ${JSON.stringify({
-              id: 'chatcmpl-usage',
-              object: 'chat.completion.chunk',
-              choices: [{ index: 0, delta: { content: 'po' }, finish_reason: null }],
-            })}\n\n` +
-              `data: ${JSON.stringify({
-                id: 'chatcmpl-usage',
-                object: 'chat.completion.chunk',
-                choices: [],
-                usage: { prompt_tokens: 10, completion_tokens: 5 },
-              })}\n\n` +
-              `data: ${JSON.stringify({
-                id: 'chatcmpl-usage',
-                object: 'chat.completion.chunk',
-                choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-              })}\n\n` +
-              'data: [DONE]\n\n'
-          );
-          return;
-        }
-        if (upstreamMode === 'chat-object-error-200') {
-          sendJson(res, 200, {
-            object: 'error',
-            type: 'BadRequestError',
-            code: 400,
-            message: `boom sk-should-not-leak at ${origin}`,
-            token: 'sk-should-not-leak',
-          });
-          return;
-        }
-        if (upstreamMode === 'chat-error-message-object') {
-          sendJson(res, 200, {
-            error: { message: { detail: `boom sk-should-not-leak at ${origin}` } },
-            token: 'sk-should-not-leak',
-          });
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.end(
-          `data: ${JSON.stringify({
-            id: 'chatcmpl-mock',
-            object: 'chat.completion.chunk',
-            choices: [{ index: 0, delta: { content: 'pong' }, finish_reason: null }],
-          })}\n\ndata: [DONE]\n\n`
-        );
-        return;
-      }
-
-      sendJson(res, 404, { error: { message: 'not found' } });
-    });
+function handleMockRequest(req, res) {
+  let raw = '';
+  req.on('data', (chunk) => {
+    raw += chunk;
   });
-  await listen(mock);
-  mockPort = mock.address().port;
+  req.on('end', () => handleMockEnd(req, res, raw));
+}
 
+function handleMockEnd(req, res, raw) {
+  let body;
+  try {
+    body = raw ? JSON.parse(raw) : null;
+  } catch {
+    body = raw;
+  }
+  requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+  if (req.url.startsWith('/normal/')) {
+    handleMockNormal(req, res);
+    return;
+  }
+  if (req.url === '/v1/messages/count_tokens') {
+    handleMockCountTokens(res, body);
+    return;
+  }
+  if (req.url === '/v1/responses' || req.url === '/v1/responses/compact') {
+    handleMockResponses(req, res);
+    return;
+  }
+  if (req.url === '/v1/messages') {
+    handleMockMessagesPart1(res, body);
+    return;
+  }
+  if (req.url === '/v1/chat/completions') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    handleMockChatPart1(res, origin);
+    return;
+  }
+  sendJson(res, 404, { error: { message: 'not found' } });
+}
+
+function handleMockNormal(req, res) {
+  const rest = req.url.slice('/normal/'.length);
+  const [tag] = rest.split('/');
+  if (rest.endsWith('/v1/messages/count_tokens')) {
+    sendJson(res, 200, { input_tokens: 231 });
+    return;
+  }
+  if (tag === 'a' || tag === 'f') {
+    sendJson(res, 500, { error: { message: 'normal upstream boom' } });
+    return;
+  }
+  if (tag === 'bad') {
+    sendJson(res, 400, { error: { message: 'normal upstream bad params' } });
+    return;
+  }
+  if (tag === 'oa') {
+    handleMockNormalOa(res);
+    return;
+  }
+  if (tag === 'resp') {
+    handleMockNormalResp(res, rest);
+    return;
+  }
+  sendJson(res, 200, {
+    id: 'msg_normal',
+    type: 'message',
+    role: 'assistant',
+    model: 'normal-model',
+    content: [{ type: 'text', text: 'pong' }],
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 5, output_tokens: 1 },
+  });
+  return;
+}
+
+function handleMockNormalOa(res) {
+  sendJson(res, 200, {
+    id: 'chatcmpl-normal',
+    object: 'chat.completion',
+    model: 'normal-model',
+    choices: [
+      {
+        index: 0,
+        message: { role: 'assistant', content: 'pong' },
+        finish_reason: 'stop',
+      },
+    ],
+    usage: { prompt_tokens: 5, completion_tokens: 1 },
+  });
+  return;
+}
+
+function handleMockNormalResp(res, rest) {
+  if (rest.endsWith('/v1/responses/compact')) {
+    sendJson(res, 200, {
+      id: 'normal-compact',
+      object: 'response.compaction',
+      status: 'completed',
+      model: 'normal-model',
+      output: [],
+    });
+    return;
+  }
+  sendJson(res, 200, {
+    id: 'normal-response',
+    object: 'response',
+    status: 'completed',
+    model: 'normal-model',
+    output: [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'pong' }],
+      },
+    ],
+    usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+  });
+  return;
+}
+
+function handleMockCountTokens(res, body) {
+  if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
+    sendJson(res, 400, {
+      error: { message: 'thinking.type.disabled is not supported for this model' },
+    });
+    return;
+  }
+  if (upstreamMode === 'count-invalid') {
+    sendJson(res, 200, { input_tokens: null });
+    return;
+  }
+  sendJson(res, 200, { input_tokens: 231 });
+  return;
+}
+
+function handleMockResponses(req, res) {
+  const origin = `http://127.0.0.1:${mockPort}`;
+  if (upstreamMode === 'responses-sse') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        'event: response.created',
+        'data: {"type":"response.created","response":{"id":"resp_sse","status":"in_progress","model":"resp-upstream-model"}}',
+        '',
+        'event: response.completed',
+        'data: {"type":"response.completed","response":{"id":"resp_sse","status":"completed","model":"resp-upstream-model","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15},"output":[]}}',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'responses-error') {
+    sendJson(res, 400, {
+      error: {
+        message: `responses rejected sk-should-not-leak at ${origin}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  if (req.url === '/v1/responses/compact') {
+    sendJson(res, 200, {
+      id: 'resp_compact_mock',
+      object: 'response.compaction',
+      status: 'completed',
+      model: 'resp-upstream-model',
+      output: [],
+    });
+    return;
+  }
+  sendJson(res, 200, {
+    id: 'resp_mock',
+    object: 'response',
+    status: 'completed',
+    model: 'resp-upstream-model',
+    output: [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'pong' }],
+      },
+    ],
+    usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
+  });
+  return;
+}
+
+function handleMockMessagesPart1(res, body) {
+  if (upstreamMode === 'reject-thinking-disabled' && body?.thinking?.type === 'disabled') {
+    sendJson(res, 400, {
+      error: { message: 'thinking.type.disabled is not supported for this model' },
+    });
+    return;
+  }
+  if (upstreamMode === 'bad-request') {
+    sendJson(res, 400, {
+      error: { message: 'upstream rejected params sk-should-not-leak' },
+    });
+    return;
+  }
+  if (upstreamMode === 'ok-error') {
+    sendJson(res, 200, {
+      type: 'error',
+      error: {
+        type: 'api_error',
+        message: `upstream body error sk-should-not-leak at http://127.0.0.1:${mockPort}`,
+      },
+    });
+    return;
+  }
+  if (upstreamMode === 'sse-error-scalar') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('event: error\ndata: "sk-should-not-leak at 127.0.0.1"\n\n');
+    return;
+  }
+  if (upstreamMode === 'sse-error-data-only-raw') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`data: "sk-should-not-leak at ${origin}"\n\n`);
+    return;
+  }
+  if (upstreamMode === 'sse-error-data-only-array') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify([{ error: { message: `sk-should-not-leak at ${origin}` } }])}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-error-data-only-object') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({ delta: `sk-should-not-leak at ${origin}` })}\n\n`
+    );
+    return;
+  }
+  handleMockMessagesPart2(res);
+}
+
+function handleMockMessagesPart2(res) {
+  if (upstreamMode === 'sse-error-data-only-error-field') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        error: {
+          type: 'api_error',
+          message: `data-only-error sk-should-not-leak at ${origin}`,
+          token: 'sk-should-not-leak',
+        },
+      })}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-placeholder-error-message-typed') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: message\ndata: ${JSON.stringify({
+        type: 'message',
+        error: null,
+        message: `placeholder-typed sk-should-not-leak at ${origin}`,
+        token: 'sk-should-not-leak',
+      })}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-unknown-text-secret') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        `upstream proxy error sk-should-not-leak at ${origin}`,
+        `: comment sk-should-not-leak at ${origin}`,
+        `X-Secret: sk-should-not-leak at ${origin}`,
+        ` data: {"type":"message_start","message":"sk-should-not-leak at ${origin}"}`,
+        `{"error":"sk-should-not-leak at ${origin}"}`,
+        '',
+      ].join('\n\n')
+    );
+    return;
+  }
+  handleMockMessagesPart3(res);
+}
+
+function handleMockMessagesPart3(res) {
+  if (upstreamMode === 'sse-event-line-and-illegal-data') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        `event: message_start sk-should-not-leak at ${origin}`,
+        'data: {"type":"message_start","message":{"id":"msg_1"}}',
+        '',
+        'event: message_start',
+        `data: ["sk-should-not-leak","${origin}"]`,
+        '',
+        'event: message_start',
+        `data: upstream proxy error sk-should-not-leak at ${origin}`,
+        '',
+        'event: message_start',
+        'data: [DONE]',
+        `X-Secret: sk-should-not-leak at ${origin}`,
+        '',
+        'event: sk-should-not-leak',
+        'data: {"type":"ping"}',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-named-nonobject-data') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        'event: message',
+        `data: ["sk-should-not-leak","${origin}"]`,
+        '',
+        'event: message',
+        `data: upstream proxy error sk-should-not-leak at ${origin}`,
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-mislabeled-json') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: `mislabeled sk-should-not-leak at ${origin}`,
+        },
+        token: 'sk-should-not-leak',
+      })
+    );
+    return;
+  }
+  handleMockMessagesPart4(res);
+}
+
+function handleMockMessagesPart4(res) {
+  if (upstreamMode === 'sse-done-only') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('data: [DONE]\n\n');
+    return;
+  }
+  if (upstreamMode === 'sse-keepalive-ping') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        'event: message_start',
+        'data: {"type":"message_start","message":{"id":"msg_ping","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}',
+        '',
+        'data: ping',
+        '',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}',
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-success-placeholder-detail') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        'event: message_start',
+        'data: {"type":"message_start","message":{"id":"msg_placeholder","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}',
+        '',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"},"error":{"code":0,"detail":0}}',
+        '',
+        'event: message_delta',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1},"error":{"code":0,"detail":false}}',
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-named-done-no-blank') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_done","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\n\n' +
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n' +
+        'event: message\ndata: [DONE]'
+    );
+    return;
+  }
+  handleMockMessagesPart5(res);
+}
+
+function handleMockMessagesPart5(res) {
+  if (upstreamMode === 'null-error-nonstring-message') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    sendJson(res, 200, {
+      error: { message: { detail: `boom sk-should-not-leak at ${origin}` } },
+      token: 'sk-should-not-leak',
+    });
+    return;
+  }
+  if (upstreamMode === 'object-error-200') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    sendJson(res, 200, {
+      object: 'error',
+      type: 'BadRequestError',
+      code: 400,
+      message: `boom sk-should-not-leak at ${origin}`,
+      token: 'sk-should-not-leak',
+    });
+    return;
+  }
+  if (upstreamMode === 'success-placeholder-detail') {
+    sendJson(res, 200, {
+      id: 'msg_mock',
+      type: 'message',
+      role: 'assistant',
+      model: 'mock-model',
+      content: [{ type: 'text', text: 'ok' }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 5, output_tokens: 1 },
+      error: { code: 0, detail: 0 },
+    });
+    return;
+  }
+  if (upstreamMode === 'success-null-error-message') {
+    sendJson(res, 200, {
+      type: 'message',
+      role: 'assistant',
+      model: 'mock-model',
+      content: [{ type: 'text', text: 'hello' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      error: null,
+      message: 'status ok',
+    });
+    return;
+  }
+  handleMockMessagesPart6(res);
+}
+
+function handleMockMessagesPart6(res) {
+  if (upstreamMode === 'success-type-real-error') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    sendJson(res, 200, {
+      id: 'msg_mock',
+      type: 'message',
+      role: 'assistant',
+      model: 'mock-model',
+      content: [{ type: 'text', text: 'should-not-show' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      error: {
+        type: 'api_error',
+        message: `boom sk-should-not-leak at ${origin}`,
+      },
+      message: 'status ok',
+    });
+    return;
+  }
+  if (upstreamMode === 'null-error-message') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    sendJson(res, 200, {
+      error: null,
+      message: `null-error sk-should-not-leak at ${origin}`,
+    });
+    return;
+  }
+  if (upstreamMode === 'sse-error-plain-event' || upstreamMode === 'sse-error-empty-event') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      upstreamMode === 'sse-error-plain-event'
+        ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
+        : 'event: error\n\n'
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-error-event-mixed-case') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: Error\ndata: ${JSON.stringify({
+        type: 'Error',
+        message: `mixed-case sk-should-not-leak at ${origin}`,
+        token: 'sk-should-not-leak',
+      })}\n\n`
+    );
+    return;
+  }
+  handleMockMessagesPart7(res);
+}
+
+function handleMockMessagesPart7(res) {
+  if (upstreamMode === 'sse-usage-last-wins') {
+    // AI 日志 e2e 专用：两帧 message_delta 携带递增的累计 output_tokens，
+    // 验证采集器按最后一帧为准（last-wins）；message_start 带 cache 用量。
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      [
+        'event: message_start',
+        'data: {"type":"message_start","message":{"id":"msg_usage","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":11,"output_tokens":0,"cache_read_input_tokens":7,"cache_creation_input_tokens":2}}}',
+        '',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}',
+        '',
+        'event: message_delta',
+        'data: {"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":3}}',
+        '',
+        'event: message_delta',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}',
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+  if (upstreamMode === 'upstream-500') {
+    // AI 日志 e2e 专用：上游 5xx，验证 detail.error 三件套里的上游原始状态码。
+    sendJson(res, 500, { error: { message: 'mock upstream failure' } });
+    return;
+  }
+  if (upstreamMode === 'sse-ok-cr') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      'event: message_start\rdata: {"type":"message_start","message":{"id":"msg_cr","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\r\r' +
+        'event: content_block_delta\rdata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\r\r' +
+        'event: message_stop\rdata: {"type":"message_stop"}\r\r'
+    );
+    return;
+  }
+  if (upstreamMode === 'sse-error-cr-only') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: error\rdata: ${JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: `cr-only sk-should-not-leak at ${origin}`,
+          token: 'sk-should-not-leak',
+        },
+      })}\r\r`
+    );
+    return;
+  }
+  handleMockMessagesPart8(res);
+}
+
+function handleMockMessagesPart8(res) {
+  if (upstreamMode === 'sse-error-array' || upstreamMode === 'sse-error-nested' || upstreamMode === 'sse-error-data-only') {
+    const origin = `http://127.0.0.1:${mockPort}`;
+    let block;
+    if (upstreamMode === 'sse-error-array') {
+      block = `event: error\ndata: ${JSON.stringify({
+        type: 'error',
+        error: ['sk-should-not-leak', origin],
+      })}\n\n`;
+    } else if (upstreamMode === 'sse-error-nested') {
+      block = `event: error\ndata: ${JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: `boom sk-should-not-leak at ${origin}`,
+          upstream: origin,
+          token: 'sk-should-not-leak',
+        },
+      })}\n\n`;
+    } else {
+      block = `data: ${JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: `data-only sk-should-not-leak at ${origin}`,
+        },
+      })}\n\n`;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(block);
+    return;
+  }
+  sendJson(res, 200, {
+    id: 'msg_mock',
+    type: 'message',
+    role: 'assistant',
+    model: 'mock-model',
+    content: [{ type: 'text', text: 'pong' }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 5, output_tokens: 1 },
+  });
+  return;
+}
+
+function handleMockChatPart1(res, origin) {
+  if (upstreamMode === 'chat-sse-error-event-only') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: error\ndata: ${JSON.stringify({
+        message: `event-only sk-should-not-leak at ${origin}`,
+        token: 'sk-should-not-leak',
+      })}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-scalar-event') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`event: error\ndata: "sk-should-not-leak at ${origin}"\n\n`);
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-null-message') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        error: null,
+        message: `null-error sk-should-not-leak at ${origin}`,
+        token: 'sk-should-not-leak',
+      })}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-done') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('event: error\ndata: [DONE]\n\n');
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-true') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        choices: [],
+        error: true,
+        token: 'sk-should-not-leak',
+        upstream: origin,
+      })}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-plain' || upstreamMode === 'chat-sse-error-empty') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      upstreamMode === 'chat-sse-error-plain'
+        ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
+        : 'event: error\n\n'
+    );
+    return;
+  }
+  handleMockChatPart2(res, origin);
+}
+
+function handleMockChatPart2(res, origin) {
+  if (upstreamMode === 'chat-sse-placeholder-error') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        choices: [{ index: 0, delta: { content: 'A' } }],
+        error: {},
+      })}\n\n` +
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: { content: 'B' } }],
+          error: { code: 0 },
+        })}\n\n` +
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: { content: 'C' } }],
+          error: { code: '0' },
+        })}\n\n` +
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: { content: 'D' } }],
+          error: { code: 0, detail: 0 },
+        })}\n\n` +
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: { content: 'E' } }],
+          error: { code: 0, detail: false },
+        })}\n\n` +
+        'data: [DONE]\n\n'
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-success-type-real-error') {
+    sendJson(res, 200, {
+      id: 'chatcmpl-mock',
+      object: 'chat.completion',
+      type: 'chat.completion',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: 'should-not-show' },
+          finish_reason: 'stop',
+        },
+      ],
+      error: {
+        type: 'api_error',
+        message: `boom sk-should-not-leak at ${origin}`,
+      },
+      message: 'status ok',
+    });
+    return;
+  }
+  handleMockChatPart3(res, origin);
+}
+
+function handleMockChatPart3(res, origin) {
+  if (upstreamMode === 'chat-success-placeholder-detail') {
+    sendJson(res, 200, {
+      id: 'chatcmpl-mock',
+      object: 'chat.completion',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: 'ok' },
+          finish_reason: 'stop',
+        },
+      ],
+      error: { code: 0, detail: false },
+    });
+    return;
+  }
+  if (upstreamMode === 'chat-success-null-error-message') {
+    sendJson(res, 200, {
+      id: 'chatcmpl-mock',
+      object: 'chat.completion',
+      type: 'chat.completion',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: 'hello' },
+          finish_reason: 'stop',
+        },
+      ],
+      error: null,
+      message: 'status ok',
+    });
+    return;
+  }
+  if (upstreamMode === 'chat-null-error-message') {
+    sendJson(res, 200, {
+      error: null,
+      message: `null-error sk-should-not-leak at ${origin}`,
+    });
+    return;
+  }
+  if (upstreamMode === 'chat-sse-error-type-only') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        type: 'error',
+        message: `type-only sk-should-not-leak at ${origin}`,
+        upstream: origin,
+      })}\n\n`
+    );
+    return;
+  }
+  handleMockChatPart4(res, origin);
+}
+
+function handleMockChatPart4(res, origin) {
+  if (upstreamMode === 'chat-sse-named-nonobject-data') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: message\ndata: ["sk-should-not-leak","${origin}"]\n\n` +
+        `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-named-nonjson') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-mislabeled-json') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      JSON.stringify({
+        error: {
+          message: `mislabeled sk-should-not-leak at ${origin}`,
+        },
+        token: 'sk-should-not-leak',
+      })
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-sse-done-only') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('data: [DONE]\n\n');
+    return;
+  }
+  if (upstreamMode === 'chat-sse-keepalive-ping') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-ping',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: { content: 'first' }, finish_reason: null }],
+      })}\n\n` +
+        'data: ping\n\n' +
+        `data: ${JSON.stringify({
+          id: 'chatcmpl-ping',
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta: { content: 'second' }, finish_reason: null }],
+        })}\n\n` +
+        'data: [DONE]\n\n'
+    );
+    return;
+  }
+  handleMockChatPart5(res, origin);
+}
+
+function handleMockChatPart5(res, origin) {
+  if (upstreamMode === 'chat-sse-named-done-no-blank') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-done',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }],
+      })}\n\n` + 'event: message\ndata: [DONE]'
+    );
+    return;
+  }
+  if (upstreamMode === 'chat-usage-ok') {
+    // AI 日志 e2e 专用：非流式 OpenAI 成功响应带 usage。model 故意与资源
+    // 配置的 mock-model 不同，验证 upstream_model 在协议转换前采集。
+    sendJson(res, 200, {
+      id: 'chatcmpl-usage',
+      object: 'chat.completion',
+      model: 'gpt-mock-real',
+      choices: [
+        { index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' },
+      ],
+      usage: {
+        prompt_tokens: 42,
+        completion_tokens: 8,
+        prompt_tokens_details: { cached_tokens: 4 },
+      },
+    });
+    return;
+  }
+  if (upstreamMode === 'chat-sse-usage-penultimate') {
+    // AI 日志 e2e 专用：usage 出现在倒数第二帧（部分上游的行为），
+    // 验证逐帧 last-wins 采集不依赖 usage 一定在最后一帧。
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-usage',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: { content: 'po' }, finish_reason: null }],
+      })}\n\n` +
+        `data: ${JSON.stringify({
+          id: 'chatcmpl-usage',
+          object: 'chat.completion.chunk',
+          choices: [],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        })}\n\n` +
+        `data: ${JSON.stringify({
+          id: 'chatcmpl-usage',
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+        })}\n\n` +
+        'data: [DONE]\n\n'
+    );
+    return;
+  }
+  handleMockChatPart6(res, origin);
+}
+
+function handleMockChatPart6(res, origin) {
+  if (upstreamMode === 'chat-object-error-200') {
+    sendJson(res, 200, {
+      object: 'error',
+      type: 'BadRequestError',
+      code: 400,
+      message: `boom sk-should-not-leak at ${origin}`,
+      token: 'sk-should-not-leak',
+    });
+    return;
+  }
+  if (upstreamMode === 'chat-error-message-object') {
+    sendJson(res, 200, {
+      error: { message: { detail: `boom sk-should-not-leak at ${origin}` } },
+      token: 'sk-should-not-leak',
+    });
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.end(
+    `data: ${JSON.stringify({
+      id: 'chatcmpl-mock',
+      object: 'chat.completion.chunk',
+      choices: [{ index: 0, delta: { content: 'pong' }, finish_reason: null }],
+    })}\n\ndata: [DONE]\n\n`
+  );
+  return;
+}
+
+async function startHttpGateway() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -973,7 +1049,9 @@ test.before(async () => {
   assert.equal(setup.response.status, 201, setup.text);
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
   assert.ok(cookie);
+}
 
+async function createAnthropicResources() {
   const resource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -1007,7 +1085,9 @@ test.before(async () => {
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
+}
 
+async function createOpenAiResources() {
   const openaiResource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -1043,7 +1123,9 @@ test.before(async () => {
     },
   });
   assert.equal(openaiAggregate.response.status, 201, openaiAggregate.text);
+}
 
+async function createResponsesResources() {
   const responsesResource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -1086,7 +1168,9 @@ test.before(async () => {
     },
   });
   assert.equal(responsesAggregate.response.status, 201, responsesAggregate.text);
+}
 
+async function createNormalResources() {
   // 常规策略（normal）资源：按 /normal/<tag> 路径区分同名资源的行为。
   const createNormalResource = async (key, { ai: aiOverrides = {}, ...rest } = {}) => {
     const created = await api('/api/resources', {
@@ -1135,7 +1219,9 @@ test.before(async () => {
       ],
     },
   });
+}
 
+async function createNormalAggregates() {
   const createNormalAggregate = async (key, config) => {
     const id = (name) => normal.resources[name].id;
     const specs = {
@@ -1166,6 +1252,18 @@ test.before(async () => {
   for (const key of ['main', 'solo', 'nofail', 'count', 'bad', 'down', 'oa', 'resp', 'endpoint']) {
     await createNormalAggregate(key);
   }
+}
+
+test.before(async () => {
+  mock = http.createServer(handleMockRequest);
+  await listen(mock);
+  mockPort = mock.address().port;
+  await startHttpGateway();
+  await createAnthropicResources();
+  await createOpenAiResources();
+  await createResponsesResources();
+  await createNormalResources();
+  await createNormalAggregates();
 });
 
 test.after(async () => {
@@ -1552,6 +1650,29 @@ test('HTTP 网关：SSE 错误数组/嵌套字段/无 event 行都完成脱敏',
   assert.doesNotMatch(dataOnly.text, /should-not-leak|127\.0\.0\.1/);
 });
 
+async function runOpenAiStreamErrorVariants(base) {
+  upstreamMode = 'chat-sse-error-null-message';
+  const nullMessage = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    body: base,
+    slug: 'http-ai-openai',
+  });
+  assert.equal(nullMessage.response.status, 200, nullMessage.text);
+  assert.doesNotMatch(nullMessage.text, /should-not-leak|127\.0\.0\.1|"token"/);
+
+  upstreamMode = 'chat-sse-error-scalar-event';
+  const scalar = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    body: base,
+    slug: 'http-ai-openai',
+  });
+  assert.equal(scalar.response.status, 200, scalar.text);
+  assert.match(scalar.text, /\[redacted\]/);
+  assert.doesNotMatch(scalar.text, /should-not-leak|127\.0\.0\.1/);
+}
+
 test('HTTP 网关：OpenAI 上游 event: error 帧与无 error 字段错误都完成脱敏', async () => {
   const base = {
     model: 'client-model',
@@ -1580,28 +1701,7 @@ test('HTTP 网关：OpenAI 上游 event: error 帧与无 error 字段错误都�
   assert.equal(typeOnly.response.status, 200, typeOnly.text);
   assert.match(typeOnly.text, /type-only/);
   assert.doesNotMatch(typeOnly.text, /should-not-leak|127\.0\.0\.1|"upstream"/);
-
-  upstreamMode = 'chat-sse-error-null-message';
-  const nullMessage = await gateway('/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'x-api-key': TOKEN },
-    body: base,
-    slug: 'http-ai-openai',
-  });
-  assert.equal(nullMessage.response.status, 200, nullMessage.text);
-  assert.doesNotMatch(nullMessage.text, /should-not-leak|127\.0\.0\.1|"token"/);
-
-  upstreamMode = 'chat-sse-error-scalar-event';
-  const scalar = await gateway('/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'x-api-key': TOKEN },
-    body: base,
-    slug: 'http-ai-openai',
-  });
-  assert.equal(scalar.response.status, 200, scalar.text);
-  assert.match(scalar.text, /\[redacted\]/);
-  assert.doesNotMatch(scalar.text, /should-not-leak|127\.0\.0\.1/);
-
+  await runOpenAiStreamErrorVariants(base);
   // Anthropic 入站 → OpenAI 上游：event: error 帧转成 Anthropic SSE 后仍要脱敏。
   upstreamMode = 'chat-sse-error-event-only';
   const anthropicInbound = await gateway('/v1/messages', {
@@ -1991,6 +2091,38 @@ test('HTTP 网关：event 名与非法 data 不会原样回显', async () => {
   assert.doesNotMatch(result.text, /should-not-leak|127\.0\.0\.1/);
 });
 
+async function assertStreamTypeRealErrorCases(anthropicBody, openaiBody, assertSafe502) {
+  // 客户端请求流式、上游忽略 stream 返回普通 JSON：四条路径都要返回 502。
+  const streamCases = [
+    ['success-type-real-error', '/v1/messages', anthropicBody, 'http-ai'],
+    ['success-type-real-error', '/v1/chat/completions', openaiBody, 'http-ai'],
+    [
+      'chat-success-type-real-error',
+      '/v1/chat/completions',
+      openaiBody,
+      'http-ai-openai',
+    ],
+    [
+      'chat-success-type-real-error',
+      '/v1/messages',
+      anthropicBody,
+      'http-ai-openai',
+    ],
+  ];
+  for (const [mode, pathname, body, slug] of streamCases) {
+    upstreamMode = mode;
+    assertSafe502(
+      await gateway(pathname, {
+        method: 'POST',
+        headers: { 'x-api-key': TOKEN },
+        body: { ...body, stream: true },
+        slug,
+      }),
+      `stream ${mode} ${pathname}`
+    );
+  }
+}
+
 test('HTTP 网关：成功 type 附带真实 error 仍按 502 处理且不泄漏', async () => {
   const anthropicBody = {
     model: 'client-model',
@@ -2039,36 +2171,7 @@ test('HTTP 网关：成功 type 附带真实 error 仍按 502 处理且不泄漏
       `openai upstream ${pathname}`
     );
   }
-
-  // 客户端请求流式、上游忽略 stream 返回普通 JSON：四条路径都要返回 502。
-  const streamCases = [
-    ['success-type-real-error', '/v1/messages', anthropicBody, 'http-ai'],
-    ['success-type-real-error', '/v1/chat/completions', openaiBody, 'http-ai'],
-    [
-      'chat-success-type-real-error',
-      '/v1/chat/completions',
-      openaiBody,
-      'http-ai-openai',
-    ],
-    [
-      'chat-success-type-real-error',
-      '/v1/messages',
-      anthropicBody,
-      'http-ai-openai',
-    ],
-  ];
-  for (const [mode, pathname, body, slug] of streamCases) {
-    upstreamMode = mode;
-    assertSafe502(
-      await gateway(pathname, {
-        method: 'POST',
-        headers: { 'x-api-key': TOKEN },
-        body: { ...body, stream: true },
-        slug,
-      }),
-      `stream ${mode} ${pathname}`
-    );
-  }
+  await assertStreamTypeRealErrorCases(anthropicBody, openaiBody, assertSafe502);
 });
 
 test('HTTP 网关：OpenAI 上游成功响应附带 error:null + message 不会被误判为 502', async () => {
@@ -2508,36 +2611,7 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
  * 这条链路没被覆盖时，「改完之后 AI 调用不了了」的逃生开关本身可能是坏的，而没人会发现。
  * 放在文件末尾，因为它会改全局 DB 状态；结束时恢复 none 并验证默认行为回来了。
  */
-test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效且无需重启', async () => {
-  upstreamMode = 'ok';
-  const post = (body) =>
-    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body });
-  const putOverride = async (value) => {
-    // 只带 aiThinkingOverride，不带 aiBaseUrl / aiModel / aiApiKey：紧急情况下要能
-    // 只翻这一个字段，不该被同一 payload 里其他设置的校验或半编辑状态拖累。
-    const saved = await api('/api/settings', {
-      method: 'PUT',
-      body: { aiThinkingOverride: value },
-    });
-    assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
-  };
-
-  const initial = await api('/api/settings');
-  assert.equal(initial.response.status, 200, initial.text);
-  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
-
-  const largeBody = {
-    model: 'client-model',
-    max_tokens: 4096,
-    messages: [{ role: 'user', content: 'hello' }],
-  };
-  const smallBody = {
-    model: 'client-model',
-    max_tokens: 100,
-    messages: [{ role: 'user', content: 'hello' }],
-  };
-
+async function runThinkingOverrideChecks(putOverride, post, largeBody, smallBody) {
   // 基线：不覆盖 → 预算足够大时不注入，保留上游默认推理。
   const before = await post(largeBody);
   assert.equal(before.response.status, 200, before.text);
@@ -2569,7 +2643,38 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
   const passthrough = await post({ ...largeBody, thinking: explicit });
   assert.equal(passthrough.response.status, 200, passthrough.text);
   assert.deepEqual(requests.at(-1).body.thinking, explicit, '客户端显式 thinking 不该被覆盖');
+}
 
+test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效且无需重启', async () => {
+  upstreamMode = 'ok';
+  const post = (body) =>
+    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body });
+  const putOverride = async (value) => {
+    // 只带 aiThinkingOverride，不带 aiBaseUrl / aiModel / aiApiKey：紧急情况下要能
+    // 只翻这一个字段，不该被同一 payload 里其他设置的校验或半编辑状态拖累。
+    const saved = await api('/api/settings', {
+      method: 'PUT',
+      body: { aiThinkingOverride: value },
+    });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+
+  const initial = await api('/api/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
+
+  const largeBody = {
+    model: 'client-model',
+    max_tokens: 4096,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  const smallBody = {
+    model: 'client-model',
+    max_tokens: 100,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  await runThinkingOverrideChecks(putOverride, post, largeBody, smallBody);
   // 恢复现场：回到 none 后，默认阈值行为完全回来（小预算注入、大预算不注入）。
   assert.equal((await putOverride('none')).aiThinkingOverride, 'none');
   const restoredSmall = await post(smallBody);
@@ -2588,34 +2693,7 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
  * 且翻动后立即生效无需重启。放在文件末尾，因为它会改全局 DB 状态；结束时清空三个键并
  * 验证基线（小预算注入、大预算不注入）回来。
  */
-test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，紧急覆盖与每资源策略仍压过它', async () => {
-  upstreamMode = 'ok';
-  const post = (body, slug = 'http-ai') =>
-    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body, slug });
-  const putSettings = async (patch) => {
-    // 只带要翻动的字段，不带 aiBaseUrl / aiModel / aiApiKey：设置页每个控件都应能
-    // 单独保存生效，不被同一 payload 里其他字段的校验或半编辑状态拖累。
-    const saved = await api('/api/settings', { method: 'PUT', body: patch });
-    assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
-  };
-
-  const largeBody = { model: 'client-model', max_tokens: 4096, messages: [{ role: 'user', content: 'hello' }] };
-  const smallBody = { model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] };
-
-  // 起点：DB 三个键都未设置（回显空串），基线跟随 env=off + 默认阈值 1024。
-  const initial = await api('/api/settings');
-  assert.equal(initial.response.status, 200, initial.text);
-  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
-  assert.equal(initial.json.settings.aiThinkingMode, '');
-  assert.equal(initial.json.settings.aiThinkingMinMaxTokens, '');
-  let r = await post(largeBody);
-  assert.equal(r.response.status, 200, r.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
-  await post(smallBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '基线小预算应注入');
-
-  // 每资源策略资源：never / always，用来验证策略仍压过设置页的模式/阈值。
+async function createThinkingModeResources() {
   const mkResource = async (slug, thinkingPolicy) => {
     const created = await api('/api/resources', {
       method: 'POST',
@@ -2653,81 +2731,118 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
   };
   const neverSlug = await mkResource('http-mock-never', 'never');
   const alwaysSlug = await mkResource('http-mock-always', 'always');
+  return { neverSlug, alwaysSlug };
+}
 
+async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
+  let r;
+  // 模式 passthrough：小预算也不注入（DB 压过 env=off）。
+  assert.equal((await putSettings({ aiThinkingMode: 'passthrough' })).aiThinkingMode, 'passthrough');
+  r = await post(smallBody);
+  assert.equal(r.response.status, 200, r.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
+
+  // 模式翻回 off：小预算重新注入（证明可来回翻、立即生效、无需重启）。
+  assert.equal((await putSettings({ aiThinkingMode: 'off' })).aiThinkingMode, 'off');
+  await post(smallBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+  // 白名单外的模式被忽略，且不写坏现有设置（仍是 off，小预算仍注入）。
+  assert.equal((await putSettings({ aiThinkingMode: 'turbo' })).aiThinkingMode, 'off');
+  await post(smallBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+
+  // 清空模式（回落 env=off），改测阈值。
+  assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
+
+  // 阈值 999999：大预算（4096 < 999999）也注入（DB 压过默认 1024）。
+  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens, '999999');
+  await post(largeBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
+
+  // 非法阈值被忽略，不写坏现有设置（仍是 999999）。
+  assert.equal((await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens, '999999');
+  // 溢出安全整数的数字串同样被忽略（仍是 999999）。
+  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens, '999999');
+
+  // 阈值 0：小预算也从不注入。
+  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
+  await post(smallBody);
+  assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下小预算不该注入');
+  // 阈值 0 对 count_tokens 路径同样生效。
+  const ct = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    body: largeBody,
+  });
+  assert.equal(ct.response.status, 200, ct.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
+
+  // 清空阈值，改测优先级链。
+  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
+}
+
+async function runThinkingModeChecksB(post, putSettings, largeBody, smallBody, neverSlug, alwaysSlug) {
+  let r;
+  // 紧急覆盖压过设置页阈值：阈值 999999 下 override=never → 大预算也不注入。
+  await putSettings({ aiThinkingMinMaxTokens: '999999' });
+  await putSettings({ aiThinkingOverride: 'never' });
+  await post(largeBody);
+  assert.equal(requests.at(-1).body.thinking, undefined, 'override=never 应压过 DB 阈值');
+  await putSettings({ aiThinkingOverride: 'none' });
+
+  // 每资源策略压过设置页阈值：阈值 999999（会令 auto 大预算注入）下 never 资源不注入。
+  r = await post(largeBody, neverSlug);
+  assert.equal(r.response.status, 200, r.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, 'per-resource never 应压过 DB 阈值');
+  // auto 资源在同样阈值下应注入，佐证上一步的差异来自 per-resource 策略。
+  await post(largeBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  await putSettings({ aiThinkingMinMaxTokens: '' });
+
+  // 每资源策略压过设置页模式：模式 passthrough（会令 auto 不注入）下 always 资源仍注入。
+  await putSettings({ aiThinkingMode: 'passthrough' });
+  r = await post(largeBody, alwaysSlug);
+  assert.equal(r.response.status, 200, r.text);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, 'per-resource always 应压过 DB passthrough');
+  // auto 资源在 passthrough 下不注入，佐证差异来自 per-resource 策略。
+  await post(smallBody);
+  assert.equal(requests.at(-1).body.thinking, undefined);
+}
+
+async function runThinkingModeSettingsTest() {
+  upstreamMode = 'ok';
+  const post = (body, slug = 'http-ai') =>
+    gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body, slug });
+  const putSettings = async (patch) => {
+    // 只带要翻动的字段，不带 aiBaseUrl / aiModel / aiApiKey：设置页每个控件都应能
+    // 单独保存生效，不被同一 payload 里其他字段的校验或半编辑状态拖累。
+    const saved = await api('/api/settings', { method: 'PUT', body: patch });
+    assert.equal(saved.response.status, 200, saved.text);
+    return saved.json.settings;
+  };
+
+  const largeBody = { model: 'client-model', max_tokens: 4096, messages: [{ role: 'user', content: 'hello' }] };
+  const smallBody = { model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] };
+
+  // 起点：DB 三个键都未设置（回显空串），基线跟随 env=off + 默认阈值 1024。
+  const initial = await api('/api/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
+  assert.equal(initial.json.settings.aiThinkingMode, '');
+  assert.equal(initial.json.settings.aiThinkingMinMaxTokens, '');
+  let r = await post(largeBody);
+  assert.equal(r.response.status, 200, r.text);
+  assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
+  await post(smallBody);
+  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '基线小预算应注入');
+  const { neverSlug, alwaysSlug } = await createThinkingModeResources();
   try {
-    // 模式 passthrough：小预算也不注入（DB 压过 env=off）。
-    assert.equal((await putSettings({ aiThinkingMode: 'passthrough' })).aiThinkingMode, 'passthrough');
-    r = await post(smallBody);
-    assert.equal(r.response.status, 200, r.text);
-    assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
-
-    // 模式翻回 off：小预算重新注入（证明可来回翻、立即生效、无需重启）。
-    assert.equal((await putSettings({ aiThinkingMode: 'off' })).aiThinkingMode, 'off');
-    r = await post(smallBody);
-    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-
-    // 白名单外的模式被忽略，且不写坏现有设置（仍是 off，小预算仍注入）。
-    assert.equal((await putSettings({ aiThinkingMode: 'turbo' })).aiThinkingMode, 'off');
-    r = await post(smallBody);
-    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-
-    // 清空模式（回落 env=off），改测阈值。
-    assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
-
-    // 阈值 999999：大预算（4096 < 999999）也注入（DB 压过默认 1024）。
-    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens, '999999');
-    r = await post(largeBody);
-    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
-
-    // 非法阈值被忽略，不写坏现有设置（仍是 999999）。
-    assert.equal((await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens, '999999');
-    // 溢出安全整数的数字串同样被忽略（仍是 999999）。
-    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens, '999999');
-
-    // 阈值 0：小预算也从不注入。
-    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
-    r = await post(smallBody);
-    assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下小预算不该注入');
-    // 阈值 0 对 count_tokens 路径同样生效。
-    const ct = await gateway('/v1/messages/count_tokens', {
-      method: 'POST',
-      headers: { 'x-api-key': TOKEN },
-      body: largeBody,
-    });
-    assert.equal(ct.response.status, 200, ct.text);
-    assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
-
-    // 清空阈值，改测优先级链。
-    assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
-
-    // 紧急覆盖压过设置页阈值：阈值 999999 下 override=never → 大预算也不注入。
-    await putSettings({ aiThinkingMinMaxTokens: '999999' });
-    await putSettings({ aiThinkingOverride: 'never' });
-    r = await post(largeBody);
-    assert.equal(requests.at(-1).body.thinking, undefined, 'override=never 应压过 DB 阈值');
-    await putSettings({ aiThinkingOverride: 'none' });
-
-    // 每资源策略压过设置页阈值：阈值 999999（会令 auto 大预算注入）下 never 资源不注入。
-    r = await post(largeBody, neverSlug);
-    assert.equal(r.response.status, 200, r.text);
-    assert.equal(requests.at(-1).body.thinking, undefined, 'per-resource never 应压过 DB 阈值');
-    // auto 资源在同样阈值下应注入，佐证上一步的差异来自 per-resource 策略。
-    r = await post(largeBody);
-    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-    await putSettings({ aiThinkingMinMaxTokens: '' });
-
-    // 每资源策略压过设置页模式：模式 passthrough（会令 auto 不注入）下 always 资源仍注入。
-    await putSettings({ aiThinkingMode: 'passthrough' });
-    r = await post(largeBody, alwaysSlug);
-    assert.equal(r.response.status, 200, r.text);
-    assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, 'per-resource always 应压过 DB passthrough');
-    // auto 资源在 passthrough 下不注入，佐证差异来自 per-resource 策略。
-    r = await post(smallBody);
-    assert.equal(requests.at(-1).body.thinking, undefined);
+    await runThinkingModeChecksA(post, putSettings, largeBody, smallBody);
+    await runThinkingModeChecksB(post, putSettings, largeBody, smallBody, neverSlug, alwaysSlug);
   } finally {
     await putSettings({ aiThinkingOverride: 'none', aiThinkingMode: '', aiThinkingMinMaxTokens: '' });
   }
-
   // 恢复现场：清空三个键后，基线阈值行为完全回来（小预算注入、大预算不注入）。
   r = await post(smallBody);
   assert.equal(r.response.status, 200, r.text);
@@ -2735,6 +2850,10 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
   r = await post(largeBody);
   assert.equal(r.response.status, 200, r.text);
   assert.equal(requests.at(-1).body.thinking, undefined);
+}
+
+test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，紧急覆盖与每资源策略仍压过它', async () => {
+  await runThinkingModeSettingsTest();
 });
 
 /*
@@ -2772,54 +2891,7 @@ function assertNoSecrets(row) {
   assert.ok(!dump.includes(`http://127.0.0.1:${mockPort}`), '访问日志不得含上游地址');
 }
 
-test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏密钥', async () => {
-  // 专用资源 + 聚合：路径 /cc/http-ai-usage/... 唯一，行匹配不受既有测试影响。
-  const resource = await api('/api/resources', {
-    method: 'POST',
-    body: {
-      name: 'HTTP Mock Usage',
-      slug: 'http-mock-usage',
-      kind: 'ai_model',
-      enabled: true,
-      ai: {
-        protocol: 'anthropic',
-        baseUrl: `http://127.0.0.1:${mockPort}`,
-        model: 'mock-model',
-        auth: 'x-api-key',
-        allowPrivate: true,
-        apiKey: UPSTREAM_KEY,
-      },
-    },
-  });
-  assert.equal(resource.response.status, 201, resource.text);
-  const aggregate = await api('/api/aggregates', {
-    method: 'POST',
-    body: {
-      name: 'HTTP AI Usage',
-      slug: 'http-ai-usage',
-      kind: 'ai',
-      enabled: true,
-      accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
-    },
-  });
-  assert.equal(aggregate.response.status, 201, aggregate.text);
-
-  const messagesPath = '/cc/http-ai-usage/v1/messages';
-  const countPath = '/cc/http-ai-usage/v1/messages/count_tokens';
-  const postMessages = (extra = {}) =>
-    gateway('/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': TOKEN },
-      slug: 'http-ai-usage',
-      body: {
-        model: 'client-model',
-        max_tokens: 100,
-        messages: [{ role: 'user', content: 'hello' }],
-        ...extra,
-      },
-    });
-
+async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages) {
   // ① 非流式成功：body.usage / body.model 直接落列。
   upstreamMode = 'ok';
   const plain = await postMessages();
@@ -2872,7 +2944,9 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   assert.deepEqual(streamRow.detail.cache, { read_tokens: 7, creation_tokens: 2 });
   assert.equal(streamRow.detail.request_type, 'messages');
   assertNoSecrets(streamRow);
+}
 
+async function runAiLogUsageFiltersAndCount(messagesPath, countPath) {
   // ③ 查询过滤：model 精确匹配 + 只看流式。
   const filtered = await api('/api/logs/access?kind=ai&range=24h&pageSize=50&model=mock-model&stream=1');
   assert.equal(filtered.response.status, 200, filtered.text);
@@ -2920,7 +2994,9 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   assert.equal(fallbackRow.inputTokens, 0, '本地估算值不应写进 token 列');
   assert.equal(fallbackRow.model, '');
   assertNoSecrets(fallbackRow);
+}
 
+async function runAiLogUsageErrors(messagesPath, postMessages) {
   // ⑥ 上游 200 错误体 → 502：error 三件套 code=0（拿不到上游状态码）。
   //    先测这个，后面的 500 会让资源进冷却，避免影响本请求真正打到上游。
   upstreamMode = 'ok-error';
@@ -2961,7 +3037,103 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
   assert.equal(failRow.detail.error.type, 'upstream_error');
   assert.equal(failRow.detail.error.status_code, failed.response.status);
   assertNoSecrets(failRow);
+}
+
+test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏密钥', async () => {
+  const resource = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'HTTP Mock Usage',
+      slug: 'http-mock-usage',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        auth: 'x-api-key',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Usage',
+      slug: 'http-ai-usage',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  const messagesPath = '/cc/http-ai-usage/v1/messages';
+  const countPath = '/cc/http-ai-usage/v1/messages/count_tokens';
+  const postMessages = (extra = {}) =>
+    gateway('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': TOKEN },
+      slug: 'http-ai-usage',
+      body: {
+        model: 'client-model',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hello' }],
+        ...extra,
+      },
+    });
+  await runAiLogUsagePlainAndStream(resource, messagesPath, postMessages);
+  await runAiLogUsageFiltersAndCount(messagesPath, countPath);
+  await runAiLogUsageErrors(messagesPath, postMessages);
 });
+
+async function runAvailabilityRecordedCall(resourceId) {
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'HTTP AI Availability',
+      slug: 'http-ai-availability',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const messagesPath = '/cc/http-ai-availability/v1/messages';
+  const called = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-availability',
+    body: {
+      model: 'client-model',
+      max_tokens: 50,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(called.response.status, 200, called.text);
+
+  const row = await findAccessRow(messagesPath);
+  assert.ok(row, '成功请求应写入访问日志');
+  assert.equal(row.detail.resource_id, resourceId);
+  assert.equal(row.detail.resource_slug, 'http-mock-availability');
+
+  // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
+  const result = await api(`/api/resources/${resourceId}/availability?range=7d&tz=480`);
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.range, '7d');
+  assert.equal(result.json.buckets.length, 7);
+  assert.equal(result.json.totals.requests, 1);
+  assert.equal(result.json.totals.ok, 1);
+  assert.equal(result.json.totals.fail, 0);
+  assert.equal(result.json.totals.availability, 1);
+  assert.equal(result.json.current.availability, 1, '刚发生的调用应计入最近一小时');
+  assert.ok(result.json.totals.avgFirstByteMs >= 0);
+  assert.equal(typeof result.json.buckets[0].label, 'string');
+}
 
 test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返回当前/历史数据', async () => {
   // 未带会话：401，且不返回任何统计内容。
@@ -3015,51 +3187,38 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
   assert.equal(empty.json.buckets.length, 24);
   assert.equal(empty.json.totals.requests, 0);
   assert.equal(empty.json.totals.availability, null);
-
-  const aggregate = await api('/api/aggregates', {
-    method: 'POST',
-    body: {
-      name: 'HTTP AI Availability',
-      slug: 'http-ai-availability',
-      kind: 'ai',
-      enabled: true,
-      accessToken: TOKEN,
-      config: { modelIds: [resourceId], strategy: 'first', failover: false },
-    },
-  });
-  assert.equal(aggregate.response.status, 201, aggregate.text);
-
-  const messagesPath = '/cc/http-ai-availability/v1/messages';
-  const called = await gateway('/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': TOKEN },
-    slug: 'http-ai-availability',
-    body: {
-      model: 'client-model',
-      max_tokens: 50,
-      messages: [{ role: 'user', content: 'hello' }],
-    },
-  });
-  assert.equal(called.response.status, 200, called.text);
-
-  const row = await findAccessRow(messagesPath);
-  assert.ok(row, '成功请求应写入访问日志');
-  assert.equal(row.detail.resource_id, resourceId);
-  assert.equal(row.detail.resource_slug, 'http-mock-availability');
-
-  // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
-  const result = await api(`/api/resources/${resourceId}/availability?range=7d&tz=480`);
-  assert.equal(result.response.status, 200, result.text);
-  assert.equal(result.json.range, '7d');
-  assert.equal(result.json.buckets.length, 7);
-  assert.equal(result.json.totals.requests, 1);
-  assert.equal(result.json.totals.ok, 1);
-  assert.equal(result.json.totals.fail, 0);
-  assert.equal(result.json.totals.availability, 1);
-  assert.equal(result.json.current.availability, 1, '刚发生的调用应计入最近一小时');
-  assert.ok(result.json.totals.avgFirstByteMs >= 0);
-  assert.equal(typeof result.json.buckets[0].label, 'string');
+  await runAvailabilityRecordedCall(resourceId);
 });
+
+async function runOpenAiUsageLogChecks(chatPath, postChat) {
+  // ① 非流式：prompt/completion_tokens 映射 input/output，prompt_tokens_details
+  //    的 cached_tokens 进 detail.cache；upstream_model 取上游返回的实际模型名。
+  upstreamMode = 'chat-usage-ok';
+  const plain = await postChat();
+  assert.equal(plain.response.status, 200, plain.text);
+  const plainRow = await findAccessRow(chatPath, (entry) => !entry.isStream);
+  assert.ok(plainRow, 'OpenAI 非流式请求应写入访问日志');
+  assert.equal(plainRow.model, 'mock-model');
+  assert.equal(plainRow.upstreamModel, 'gpt-mock-real', 'upstream_model 应在协议转换前采集');
+  assert.equal(plainRow.inputTokens, 42);
+  assert.equal(plainRow.outputTokens, 8);
+  assert.equal(plainRow.detail.request_type, 'chat_completions');
+  assert.deepEqual(plainRow.detail.cache, { read_tokens: 4, creation_tokens: 0 });
+  assertNoSecrets(plainRow);
+
+  // ② 流式：usage 在倒数第二帧也能采到（逐帧 last-wins）。
+  upstreamMode = 'chat-sse-usage-penultimate';
+  const streamed = await postChat({ stream: true });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const streamRow = await findAccessRow(chatPath, (entry) => entry.isStream);
+  assert.ok(streamRow, 'OpenAI 流式请求应写入访问日志');
+  assert.equal(streamRow.inputTokens, 10);
+  assert.equal(streamRow.outputTokens, 5);
+  assert.equal(streamRow.isStream, true);
+  assert.ok(streamRow.firstByteMs >= 0);
+  assert.equal(streamRow.detail.request_type, 'chat_completions');
+  assertNoSecrets(streamRow);
+}
 
 test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型', async () => {
   const resource = await api('/api/resources', {
@@ -3105,38 +3264,10 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
         ...extra,
       },
     });
-
-  // ① 非流式：prompt/completion_tokens 映射 input/output，prompt_tokens_details
-  //    的 cached_tokens 进 detail.cache；upstream_model 取上游返回的实际模型名。
-  upstreamMode = 'chat-usage-ok';
-  const plain = await postChat();
-  assert.equal(plain.response.status, 200, plain.text);
-  const plainRow = await findAccessRow(chatPath, (entry) => !entry.isStream);
-  assert.ok(plainRow, 'OpenAI 非流式请求应写入访问日志');
-  assert.equal(plainRow.model, 'mock-model');
-  assert.equal(plainRow.upstreamModel, 'gpt-mock-real', 'upstream_model 应在协议转换前采集');
-  assert.equal(plainRow.inputTokens, 42);
-  assert.equal(plainRow.outputTokens, 8);
-  assert.equal(plainRow.detail.request_type, 'chat_completions');
-  assert.deepEqual(plainRow.detail.cache, { read_tokens: 4, creation_tokens: 0 });
-  assertNoSecrets(plainRow);
-
-  // ② 流式：usage 在倒数第二帧也能采到（逐帧 last-wins）。
-  upstreamMode = 'chat-sse-usage-penultimate';
-  const streamed = await postChat({ stream: true });
-  assert.equal(streamed.response.status, 200, streamed.text);
-  const streamRow = await findAccessRow(chatPath, (entry) => entry.isStream);
-  assert.ok(streamRow, 'OpenAI 流式请求应写入访问日志');
-  assert.equal(streamRow.inputTokens, 10);
-  assert.equal(streamRow.outputTokens, 5);
-  assert.equal(streamRow.isStream, true);
-  assert.ok(streamRow.firstByteMs >= 0);
-  assert.equal(streamRow.detail.request_type, 'chat_completions');
-  assertNoSecrets(streamRow);
+  await runOpenAiUsageLogChecks(chatPath, postChat);
 });
 
-test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传路径不注入', async () => {
-  // 专用资源 + 聚合（OpenAI 上游协议 + Anthropic 入站），路径唯一便于定位行。
+async function createXUsageResources() {
   const resource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -3169,7 +3300,43 @@ test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传�
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
   const messagesPath = '/cc/http-ai-xusage/v1/messages';
+  return messagesPath;
+}
 
+async function runXUsageNonStreamChecks() {
+  // ② 非流式转换路径不注入（非流式上游本来就回 usage，不动语义）。
+  upstreamMode = 'chat-usage-ok';
+  const plain = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-xusage',
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(plain.response.status, 200, plain.text);
+  assert.equal(requests.at(-1).body.stream_options, undefined, '非流式不该注入 stream_options');
+
+  // ③ 对照组：OpenAI→OpenAI 透传是纯中继，客户端没要 include_usage 就不注入。
+  upstreamMode = 'chat-sse-usage-penultimate';
+  const passthrough = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${TOKEN}` },
+    slug: 'http-ai-openai-usage',
+    body: {
+      model: 'client-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    },
+  });
+  assert.equal(passthrough.response.status, 200, passthrough.text);
+  assert.equal(requests.at(-1).body.stream_options, undefined, '透传路径不该注入 include_usage');
+}
+
+test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传路径不注入', async () => {
+  const messagesPath = await createXUsageResources();
   // ① Anthropic 入站 → OpenAI 上游流式：主动注入 stream_options.include_usage，
   //    否则 OpenAI 上游默认不回 usage 帧，Anthropic 客户端要求的 message_delta
   //    usage 与日志 token 指标都采不到（1.13.0 协议审查 minor-1）。
@@ -3201,40 +3368,10 @@ test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传�
   assert.equal(row.inputTokens, 10, 'include_usage 注入后应采到 usage 帧');
   assert.equal(row.outputTokens, 5);
   assertNoSecrets(row);
-
-  // ② 非流式转换路径不注入（非流式上游本来就回 usage，不动语义）。
-  upstreamMode = 'chat-usage-ok';
-  const plain = await gateway('/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': TOKEN },
-    slug: 'http-ai-xusage',
-    body: {
-      model: 'client-model',
-      max_tokens: 100,
-      messages: [{ role: 'user', content: 'hello' }],
-    },
-  });
-  assert.equal(plain.response.status, 200, plain.text);
-  assert.equal(requests.at(-1).body.stream_options, undefined, '非流式不该注入 stream_options');
-
-  // ③ 对照组：OpenAI→OpenAI 透传是纯中继，客户端没要 include_usage 就不注入。
-  upstreamMode = 'chat-sse-usage-penultimate';
-  const passthrough = await gateway('/v1/chat/completions', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${TOKEN}` },
-    slug: 'http-ai-openai-usage',
-    body: {
-      model: 'client-model',
-      messages: [{ role: 'user', content: 'hello' }],
-      stream: true,
-    },
-  });
-  assert.equal(passthrough.response.status, 200, passthrough.text);
-  assert.equal(requests.at(-1).body.stream_options, undefined, '透传路径不该注入 include_usage');
+  await runXUsageNonStreamChecks();
 });
 
-test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误帧打标', async () => {
-  // 专用资源 + 聚合（Anthropic 透传），路径唯一便于定位行。
+async function createObsResources() {
   const resource = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -3280,7 +3417,10 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
         ...extra,
       },
     });
+  return { messagesPath, countPath, postMessages };
+}
 
+async function runObsClientModelChecks(messagesPath, postMessages) {
   // ① messages 路径：client_model 记客户端原文（列 model 是映射后的
   //    mock-model，1.13.0 协议审查 minor-3 修订）；没带 safeguards → 不写键。
   upstreamMode = 'ok';
@@ -3321,7 +3461,9 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
   assert.ok(truncRow, '121 字符 model 应写入访问日志');
   assert.equal(truncRow.detail.client_model, 'x'.repeat(120), 'client_model 应截断到 120');
   assertNoSecrets(truncRow);
+}
 
+async function runObsCountAndChatChecks(countPath) {
   // ④ count_tokens 路径同样写 client_model。
   const counted = await gateway('/v1/messages/count_tokens', {
     method: 'POST',
@@ -3356,7 +3498,9 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
   assert.ok(chatRow, 'chat_completions 请求应写入带 client_model 的访问日志');
   assert.equal(chatRow.detail.request_type, 'chat_completions');
   assertNoSecrets(chatRow);
+}
 
+async function runObsHandlerErrorChecks(messagesPath, postMessages) {
   // ⑥ handler 校验 400（缺 max_tokens，不 throw 也不触发 reportUsage）：
   //    入站挂载保证失败路径也有 client_model（修订测试 a）。
   const invalid = await gateway('/v1/messages', {
@@ -3386,7 +3530,9 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
   assert.equal(errRow.detail.error, undefined, '未 throw 的中途错误不该记 error 三件套');
   assert.equal(errRow.detail.client_model, 'client-model', '流式错误帧路径也保留入站字段');
   assertNoSecrets(errRow);
+}
 
+async function runObsFailureChecks(messagesPath, postMessages) {
   // ⑧ 上游全候选失败（500 → throw 路径，修订测试 b）：recordGatewayError 与
   //    入站 context 浅合并，client_model + has_safeguards 不丢。放 obs 聚合的
   //    最后一步：500 retryable 会让资源进冷却。
@@ -3421,6 +3567,14 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
   );
   assert.ok(chatErrRow, 'OpenAI 透传路径中途错误帧也应打标');
   assertNoSecrets(chatErrRow);
+}
+
+test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误帧打标', async () => {
+  const { messagesPath, countPath, postMessages } = await createObsResources();
+  await runObsClientModelChecks(messagesPath, postMessages);
+  await runObsCountAndChatChecks(countPath);
+  await runObsHandlerErrorChecks(messagesPath, postMessages);
+  await runObsFailureChecks(messagesPath, postMessages);
 });
 
 /*
@@ -3637,12 +3791,7 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
   assert.equal(headers['x-api-key'], UPSTREAM_KEY);
 });
 
-test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', async () => {
-  upstreamMode = 'ok';
-  const dbPath = path.join(dataDir, 'subdeck.db');
-  const childDb = new Database(dbPath);
-  childDb.exec('PRAGMA busy_timeout = 5000;');
-  try {
+async function runLegacyAuthCreateCases() {
     // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。
     const legacyCases = ['x-api-key', 'bearer', '', 'foo'];
     for (const legacy of legacyCases) {
@@ -3669,7 +3818,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
       assert.equal(created.json.resource.ai.hasKey, true);
       assert.doesNotMatch(created.text, /未知的鉴权方式/);
     }
+}
 
+async function runAuthMissingCase() {
     // 不携带 auth 的新建默认 auto。
     const missing = await api('/api/resources', {
       method: 'POST',
@@ -3689,7 +3840,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     });
     assert.equal(missing.response.status, 201, missing.text);
     assert.equal(missing.json.resource.ai.auth, 'auto');
+}
 
+async function runAuthNoKeyCase() {
     // 新建 auto 且无 Key 仍是原有 400 文案，不因归一新增错误。
     const noKey = await api('/api/resources', {
       method: 'POST',
@@ -3710,7 +3863,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     assert.equal(noKey.response.status, 400, noKey.text);
     assert.match(noKey.text, /API Key/);
     assert.doesNotMatch(noKey.text, /未知的鉴权方式/);
+}
 
+async function runAuthNoneCases() {
     // none 保持；编辑不带 auth 仍是 none；显式空字符串变为 auto。
     const none = await api('/api/resources', {
       method: 'POST',
@@ -3750,7 +3905,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     });
     assert.equal(clearNone.response.status, 200, clearNone.text);
     assert.equal(clearNone.json.resource.ai.auth, 'auto');
+}
 
+async function runLegacyAuthReadCase(childDb) {
     // 直接写入旧值模拟旧库；读取 API 归一到 auto，且不回写数据库。
     const readLegacy = await api('/api/resources', {
       method: 'POST',
@@ -3780,7 +3937,10 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
       'bearer',
       '读取归一不应回写数据库'
     );
+  return readLegacyId;
+}
 
+async function runLegacyAuthGatewayCase(childDb, readLegacyId) {
     // 旧行进入网关时按实际端点协议发送（Anthropic → x-api-key）。
     const readAggregate = await api('/api/aggregates', {
       method: 'POST',
@@ -3810,7 +3970,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     assert.equal(legacyUpstream.headers.authorization, undefined);
     // 验证完旧行行为后恢复，便于最后检查“通过 API 保存的值”集合。
     childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('auto', readLegacyId);
+}
 
+async function runNoneWithKeyResourceCase(childDb, readLegacyId) {
     // none 即使库中存在 Key 也不发送鉴权头。
     const noneCall = await api('/api/resources', {
       method: 'POST',
@@ -3835,6 +3997,10 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
         `UPDATE resources SET ai_key = (SELECT ai_key FROM resources WHERE id = ?) WHERE id = ?`
       )
       .run(readLegacyId, noneCall.json.resource.id);
+  return noneCall.json.resource.id;
+}
+
+async function runNoneAuthGatewayCase(noneResourceId) {
     const noneAggregate = await api('/api/aggregates', {
       method: 'POST',
       body: {
@@ -3843,7 +4009,7 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
         kind: 'ai',
         enabled: true,
         accessToken: TOKEN,
-        config: { modelIds: [noneCall.json.resource.id], strategy: 'first', failover: false },
+        config: { modelIds: [noneResourceId], strategy: 'first', failover: false },
       },
     });
     assert.equal(noneAggregate.response.status, 201, noneAggregate.text);
@@ -3862,7 +4028,9 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     assert.equal(noneUpstream.headers['x-api-key'], undefined);
     assert.equal(noneUpstream.headers.authorization, undefined);
     assert.equal(noneGateway.text.includes(UPSTREAM_KEY), false);
+}
 
+function assertAuthValuesConverged(childDb) {
     // 所有通过 API 保存的 AI 模型，库里只出现 auto / none。
     const rawAuths = childDb
       .prepare(`SELECT DISTINCT ai_auth FROM resources WHERE kind = 'ai_model'`)
@@ -3871,9 +4039,30 @@ test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', asy
     for (const value of rawAuths) {
       assert.ok(value === 'auto' || value === 'none', `库中出现非收敛值：${value}`);
     }
+}
+
+async function runAuthNormalizationTest() {
+  upstreamMode = 'ok';
+  const dbPath = path.join(dataDir, 'subdeck.db');
+  const childDb = new Database(dbPath);
+  childDb.exec('PRAGMA busy_timeout = 5000;');
+  try {
+    await runLegacyAuthCreateCases();
+    await runAuthMissingCase();
+    await runAuthNoKeyCase();
+    await runAuthNoneCases();
+    const readLegacyId = await runLegacyAuthReadCase(childDb);
+    await runLegacyAuthGatewayCase(childDb, readLegacyId);
+    const noneResourceId = await runNoneWithKeyResourceCase(childDb, readLegacyId);
+    await runNoneAuthGatewayCase(noneResourceId);
+    assertAuthValuesConverged(childDb);
   } finally {
     childDb.close();
   }
+}
+
+test('HTTP 管理端：AI 鉴权方式保存与读取只出现 auto / none', async () => {
+  await runAuthNormalizationTest();
 });
 
 /* ------------------------------------------------------------------ */

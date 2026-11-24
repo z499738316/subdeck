@@ -254,12 +254,8 @@ function assertNoSecrets(value, label = '') {
   assert.ok(!/authorization/i.test(text), `${label} 结果不得包含 Authorization`);
 }
 
-test('AUD-01 五 provider 连接测试返回可试听音频、固定短句与 defaultVoice', async () => {
-  assert.equal(TTS_TEST_AUDIO_TEXT, '你好，这是 Subdeck TTS 试听');
-  assert.equal([...TTS_TEST_AUDIO_TEXT].length, 20, '固定短句必须恰好 20 个 Unicode 码点');
-  assert.equal(TTS_TEST_AUDIO_MAX_BYTES, 2 * 1024 * 1024);
-
-  const cases = [
+function buildTtsAuditionCases() {
+  return [
     {
       name: 'openai（无 defaultVoice → alloy）',
       provider: 'openai',
@@ -313,7 +309,9 @@ test('AUD-01 五 provider 连接测试返回可试听音频、固定短句与 de
       },
     },
   ];
+}
 
+async function runTtsAuditionCases(cases) {
   for (const item of cases) {
     const resource = providerResource(item.provider, item.typeConfig);
     const calls = stubFetch(item.response);
@@ -332,6 +330,14 @@ test('AUD-01 五 provider 连接测试返回可试听音频、固定短句与 de
     assert.equal(result.audioError, undefined, item.name);
     assertNoSecrets(result, item.name);
   }
+}
+
+test('AUD-01 五 provider 连接测试返回可试听音频、固定短句与 defaultVoice', async () => {
+  assert.equal(TTS_TEST_AUDIO_TEXT, '你好，这是 Subdeck TTS 试听');
+  assert.equal([...TTS_TEST_AUDIO_TEXT].length, 20, '固定短句必须恰好 20 个 Unicode 码点');
+  assert.equal(TTS_TEST_AUDIO_MAX_BYTES, 2 * 1024 * 1024);
+
+  await runTtsAuditionCases(buildTtsAuditionCases());
 });
 
 test('AUD-03 解码后超过 2MiB：HTTP 200 + audioError，不返回半截 Base64', async () => {

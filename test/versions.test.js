@@ -140,6 +140,21 @@ function storedPayload(row) {
 }
 
 test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标记与分页', () => {
+  runManualVersionBasicsTest();
+});
+
+function runManualVersionBasicsTest() {
+  const { resource, first } = createManualVersionFixture();
+  const metadata = assertManualVersionMetadataIgnored(resource);
+  const { second } = assertManualVersionLinesChange(resource, metadata);
+  const v3 = assertManualVersionRevert(resource, second);
+  const list = assertManualVersionList(resource, v3);
+  assertManualVersionIdenticalDiff(resource, first, v3);
+  assertManualVersionPaging(resource);
+  assertManualVersionClearedCurrent(resource, list);
+}
+
+function createManualVersionFixture() {
   const resource = makeResource('raw', { content: 'alpha\nbeta\n' });
   const first = recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
   assert.equal(first.created, true);
@@ -157,7 +172,10 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.equal(same.created, false);
   assert.equal(same.skipped, 'unchanged');
   assert.equal(versionRows(resource.id).length, 1);
+  return { resource, first };
+}
 
+function assertManualVersionMetadataIgnored(resource) {
   // 仅元数据/访问密钥/来源链接变化不生成版本，且 payload 不包含这些字段。
   const metadata = updateResource(resource.id, {
     ...resource,
@@ -187,7 +205,10 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.equal(payloadText.includes('sourceUrl'), false);
   assert.equal(payloadText.includes('accessToken'), false);
   assert.equal(payloadText.includes('enabled'), false);
+  return metadata;
+}
 
+function assertManualVersionLinesChange(resource, metadata) {
   // A -> B -> A：生成 v3，当前标记取最大 versionNo 的同哈希版本。
   const second = updateResource(resource.id, {
     ...metadata,
@@ -203,7 +224,10 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.equal(v2.version.summary.mode, 'lines');
   assert.equal(v2.version.summary.addedLines, 1);
   assert.equal(v2.version.summary.removedLines, 1);
+  return { second, v2 };
+}
 
+function assertManualVersionRevert(resource, second) {
   const third = updateResource(resource.id, { ...second, content: 'alpha\nbeta\n' });
   const v3 = recordVersionSafe(third, {
     source: 'manual',
@@ -212,7 +236,10 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   });
   assert.equal(v3.created, true);
   assert.equal(v3.version.versionNo, 3);
+  return v3;
+}
 
+function assertManualVersionList(resource, v3) {
   const list = listResourceVersions(resource.id);
   assert.equal(list.total, 3);
   assert.equal(list.page, 1);
@@ -245,7 +272,10 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.equal(listText.includes('payload_encrypted'), false);
   assert.equal(listText.includes('"content"'), false);
   assert.equal(listText.includes('alpha'), false);
+  return list;
+}
 
+function assertManualVersionIdenticalDiff(resource, first, v3) {
   // A -> B -> A 后 v1 与 v3 哈希相同：diff 应返回 identical，而不是伪造差异。
   const identical = diffResourceVersions(resource.id, first.version.id, v3.version.id);
   assert.equal(identical.identical, true);
@@ -253,7 +283,9 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.deepEqual(identical.lines, []);
   assert.deepEqual(identical.counts, { addedLines: 0, removedLines: 0, changedFields: 0 });
   assert.deepEqual(identical.redaction, { applied: false, sensitiveKeys: [] });
+}
 
+function assertManualVersionPaging(resource) {
   const page2 = listResourceVersions(resource.id, { page: 2, pageSize: 2 });
   assert.deepEqual(page2.items.map((item) => item.versionNo), [1]);
   assert.equal(page2.total, 3);
@@ -271,7 +303,9 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
     'invalid_parameter'
   );
   assertHttpError(() => listResourceVersions(999999), 404, 'resource_not_found');
+}
 
+function assertManualVersionClearedCurrent(resource, list) {
   // 模拟清理掉所有与当前哈希匹配的版本：当前标记为空，且不返回已删除 ID。
   const currentHash = list.currentVersionNo === null ? '' : list.items[0].contentHash;
   db.prepare('DELETE FROM resource_versions WHERE resource_id = ? AND content_hash = ?').run(
@@ -283,16 +317,25 @@ test('AC-D6-01/03 手动版本：创建、相同内容、元数据、当前标�
   assert.equal(cleared.currentVersionNo, null);
   assert.equal(cleared.items.some((item) => item.isCurrent), false);
   assert.equal(cleared.items.some((item) => item.versionNo === 3), false);
-});
+}
 
 test('AC-D6-01/04 代理规则仅改 behavior/format 生成精确字段摘要与 diff', () => {
+  runRulesFieldDiffTest();
+});
+
+function runRulesFieldDiffTest() {
   const resource = makeResource('rules', {
     content: 'DOMAIN,old.example\n',
     behavior: 'classical',
     format: 'text',
   });
   const v1 = recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
+  const { changed, v2 } = assertRulesBehaviorFieldDiff(resource, v1);
+  const v3 = assertRulesContentAndFieldDiff(resource, v1, changed, v2);
+  assertRulesDiffErrors(resource, v1, v2, v3);
+}
 
+function assertRulesBehaviorFieldDiff(resource, v1) {
   const changed = updateResource(resource.id, {
     ...resource,
     behavior: 'ipcidr',
@@ -318,7 +361,10 @@ test('AC-D6-01/04 代理规则仅改 behavior/format 生成精确字段摘要与
   assert.equal(diff.redaction.applied, false);
   assert.equal(diff.from.versionNo, 1);
   assert.equal(diff.to.versionNo, 2);
+  return { changed, v2 };
+}
 
+function assertRulesContentAndFieldDiff(resource, v1, changed, v2) {
   // 再改内容：字段 + 行级同时返回，旧→新方向。
   const thirdResource = updateResource(resource.id, {
     ...changed,
@@ -338,7 +384,10 @@ test('AC-D6-01/04 代理规则仅改 behavior/format 生成精确字段摘要与
   const diffContentOnly = diffResourceVersions(resource.id, v2.version.id, v3.version.id);
   assert.deepEqual(diffContentOnly.fields, []);
   assert.ok(diffContentOnly.lines.some((line) => line.type === 'add'));
+  return v3;
+}
 
+function assertRulesDiffErrors(resource, v1, v2, v3) {
   assertHttpError(
     () => diffResourceVersions(resource.id, v3.version.id, v2.version.id),
     400,
@@ -366,9 +415,24 @@ test('AC-D6-01/04 代理规则仅改 behavior/format 生成精确字段摘要与
     400,
     'invalid_parameter'
   );
-});
+}
 
 test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
+  runAiVersionLifecycleTest();
+});
+
+function runAiVersionLifecycleTest() {
+  const { aiResource, v1, keyOnly } = createAiVersionFixture();
+  const v2 = assertAiFlagsAndKeyIgnored(aiResource, keyOnly);
+  assertAiVersionListRedacted(aiResource);
+  assertAiVersionDiffRedacted(aiResource, v1, v2);
+  assertAiRestoreV1Warnings(aiResource, v1);
+  assertAiRestoreV2NoWarnings(aiResource, v2);
+  assertAiRestoreNoChangeAndConflict(aiResource, v1, v2);
+  assertAiRestoreBrokenPayload(aiResource, v1, v2);
+}
+
+function createAiVersionFixture() {
   const aiResource = makeResourceForAi();
   aiResource.resource = updateResource(aiResource.resource.id, {
     ...aiResource.resource,
@@ -399,7 +463,10 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.equal(keyOnlyResult.created, false);
   assert.equal(keyOnlyResult.skipped, 'unchanged');
   assert.equal(versionRows(aiResource.resource.id).length, 1);
+  return { aiResource, v1, keyOnly };
+}
 
+function assertAiFlagsAndKeyIgnored(aiResource, keyOnly) {
   // v2：关闭鉴权、关闭局域网，清空 Key；URL 查询参数含测试敏感串。
   const aiV2 = {
     ...aiResource.ai,
@@ -420,7 +487,10 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   });
   assert.deepEqual(v2.version.aiFlags, { allowPrivate: false, requiresAuth: false });
   assert.deepEqual(v2.version.summary.changedFields, ['baseUrl', 'model', 'auth', 'allowPrivate']);
+  return v2;
+}
 
+function assertAiVersionListRedacted(aiResource) {
   const list = listResourceVersions(aiResource.resource.id);
   assert.deepEqual(list.items.map((item) => item.aiFlags), [
     { allowPrivate: false, requiresAuth: false },
@@ -435,7 +505,9 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.equal(listText.includes('"none"'), false);
   assert.equal(listText.includes('ai_key'), false);
   assert.equal(listText.includes('apiKey'), false);
+}
 
+function assertAiVersionDiffRedacted(aiResource, v1, v2) {
   const diff = diffResourceVersions(aiResource.resource.id, v1.version.id, v2.version.id);
   assert.equal(diff.identical, false);
   assert.deepEqual(diff.fields.map((field) => field.key), [
@@ -454,7 +526,9 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   );
   assert.equal(diff.fields.find((field) => field.key === 'model').oldValue, 'gpt-4o');
   assert.equal(diff.fields.find((field) => field.key === 'model').newValue, 'gpt-4.1');
+}
 
+function assertAiRestoreV1Warnings(aiResource, v1) {
   // 恢复 v1：当前无 Key + 关闭 allowPrivate，两条警告都应出现；Key 不会被恢复。
   const before = findResourceById(aiResource.resource.id);
   const restored = restoreResourceVersion(aiResource.resource.id, v1.version.id, {
@@ -492,7 +566,9 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.equal(afterList.items[0].isCurrent, true);
   assert.equal(afterList.items.find((item) => item.versionNo === 1).isCurrent, false);
   assert.equal(afterList.items[0].contentHash, v1.version.contentHash);
+}
 
+function assertAiRestoreV2NoWarnings(aiResource, v2) {
   // 恢复 v2：目标 requiresAuth=false / allowPrivate=false，不显示两条警告。
   const current = findResourceById(aiResource.resource.id);
   const restoredV2 = restoreResourceVersion(aiResource.resource.id, v2.version.id, {
@@ -502,7 +578,9 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
   assert.deepEqual(restoredV2.warnings, []);
   assert.deepEqual(restoredV2.version.aiFlags, { allowPrivate: false, requiresAuth: false });
   assert.equal(restoredV2.version.restoredFromVersionNo, 2);
+}
 
+function assertAiRestoreNoChangeAndConflict(aiResource, v1, v2) {
   // 恢复相同的当前 payload：409 no_change，不生成版本。
   const currentAgain = findResourceById(aiResource.resource.id);
   const beforeCount = versionRows(aiResource.resource.id).length;
@@ -528,7 +606,9 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
     'revision_conflict'
   );
   assert.equal(findResourceById(aiResource.resource.id).ai.model, 'gpt-4.1');
+}
 
+function assertAiRestoreBrokenPayload(aiResource, v1, v2) {
   // 密文损坏：diff 与恢复均返回 422，当前内容不变。
   db.prepare('UPDATE resource_versions SET payload_encrypted = ? WHERE id = ?').run(
     'v1.broken.broken.broken',
@@ -568,7 +648,7 @@ test('AC-D6-02/03/05 AI 版本、aiFlags、Key 保留与恢复警告', () => {
     400,
     'invalid_parameter'
   );
-});
+}
 
 function insertLegacyAiVersion(resourceId, auth, { model = 'snapshot-model' } = {}) {
   const ai = {
@@ -666,6 +746,10 @@ test('AC-1 新版本快照只写 auto / none', () => {
 });
 
 test('AC-3 恢复旧鉴权方式快照：资源行与新快照归一，旧版本行保持原值', () => {
+  runLegacyAuthSnapshotRestoreTableTest();
+});
+
+function runLegacyAuthSnapshotRestoreTableTest() {
   const cases = [
     { include: true, value: 'x-api-key', expected: 'auto', requiresAuth: true },
     { include: true, value: 'bearer', expected: 'auto', requiresAuth: true },
@@ -675,61 +759,63 @@ test('AC-3 恢复旧鉴权方式快照：资源行与新快照归一，旧版本
     { include: true, value: 'none', expected: 'none', requiresAuth: false },
   ];
 
-  for (const item of cases) {
-    // 当前生效值与快照不同，确保每次恢复都真实发生。
-    const currentAuth = item.expected === 'none' ? 'auto' : 'none';
-    const resource = aiResourceWithAuth(currentAuth);
-    const legacy = insertLegacyAiVersion(resource.id, {
-      include: item.include,
-      value: item.value,
-    });
-    const beforeRows = versionRows(resource.id);
+  for (const item of cases) assertLegacyAuthSnapshotRestoreCase(item);
+}
 
-    const before = findResourceById(resource.id);
-    const restored = restoreResourceVersion(resource.id, legacy.id, {
-      revision: before.revision,
-      actor: '管理员',
-    });
+function assertLegacyAuthSnapshotRestoreCase(item) {
+  // 当前生效值与快照不同，确保每次恢复都真实发生。
+  const currentAuth = item.expected === 'none' ? 'auto' : 'none';
+  const resource = aiResourceWithAuth(currentAuth);
+  const legacy = insertLegacyAiVersion(resource.id, {
+    include: item.include,
+    value: item.value,
+  });
+  const beforeRows = versionRows(resource.id);
 
-    // 资源行归一。
-    assert.equal(
-      db.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(resource.id).ai_auth,
-      item.expected,
-      `auth=${JSON.stringify(item.value)}`
-    );
-    assert.equal(findResourceById(resource.id).ai.auth, item.expected);
+  const before = findResourceById(resource.id);
+  const restored = restoreResourceVersion(resource.id, legacy.id, {
+    revision: before.revision,
+    actor: '管理员',
+  });
 
-    // 恢复动作生成的新快照只写 auto / none，旧版本行不被改写。
-    const rows = versionRows(resource.id);
-    assert.equal(rows.length, beforeRows.length + 1);
-    const newRow = rows.find((row) => Number(row.id) === restored.version.id);
-    assert.equal(newRow.source, 'restore');
-    assert.equal(storedPayload(newRow).ai.auth, item.expected);
-    for (const oldRow of beforeRows) {
-      const after = rows.find((row) => Number(row.id) === Number(oldRow.id));
-      assert.ok(after, '旧版本行应保留');
-      assert.deepEqual(after, oldRow, '旧版本行内容与 ID 不应改变');
-    }
-    assert.deepEqual(storedPayload(rows.find((row) => Number(row.id) === legacy.id)), legacy.payload);
+  // 资源行归一。
+  assert.equal(
+    db.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(resource.id).ai_auth,
+    item.expected,
+    `auth=${JSON.stringify(item.value)}`
+  );
+  assert.equal(findResourceById(resource.id).ai.auth, item.expected);
 
-    // 版本列表仍可识别历史值：none 不需鉴权，其余需要。
-    const list = listResourceVersions(resource.id);
-    const legacyItem = list.items.find((entry) => entry.versionNo === legacy.versionNo);
-    assert.deepEqual(legacyItem.aiFlags, {
-      allowPrivate: false,
-      requiresAuth: item.requiresAuth,
-    });
-
-    // 差异展示保留历史原值，不归一成 auto。
-    const currentRow = rows.find((row) => Number(row.id) === restored.version.id);
-    const diff = diffResourceVersions(resource.id, legacy.id, Number(currentRow.id));
-    const authField = diff.fields.find((field) => field.key === 'auth');
-    if (item.include && item.value !== item.expected) {
-      assert.equal(authField.oldValue, item.value, '历史值应原样展示');
-      assert.equal(authField.newValue, item.expected);
-    }
+  // 恢复动作生成的新快照只写 auto / none，旧版本行不被改写。
+  const rows = versionRows(resource.id);
+  assert.equal(rows.length, beforeRows.length + 1);
+  const newRow = rows.find((row) => Number(row.id) === restored.version.id);
+  assert.equal(newRow.source, 'restore');
+  assert.equal(storedPayload(newRow).ai.auth, item.expected);
+  for (const oldRow of beforeRows) {
+    const after = rows.find((row) => Number(row.id) === Number(oldRow.id));
+    assert.ok(after, '旧版本行应保留');
+    assert.deepEqual(after, oldRow, '旧版本行内容与 ID 不应改变');
   }
-});
+  assert.deepEqual(storedPayload(rows.find((row) => Number(row.id) === legacy.id)), legacy.payload);
+
+  // 版本列表仍可识别历史值：none 不需鉴权，其余需要。
+  const list = listResourceVersions(resource.id);
+  const legacyItem = list.items.find((entry) => entry.versionNo === legacy.versionNo);
+  assert.deepEqual(legacyItem.aiFlags, {
+    allowPrivate: false,
+    requiresAuth: item.requiresAuth,
+  });
+
+  // 差异展示保留历史原值，不归一成 auto。
+  const currentRow = rows.find((row) => Number(row.id) === restored.version.id);
+  const diff = diffResourceVersions(resource.id, legacy.id, Number(currentRow.id));
+  const authField = diff.fields.find((field) => field.key === 'auth');
+  if (item.include && item.value !== item.expected) {
+    assert.equal(authField.oldValue, item.value, '历史值应原样展示');
+    assert.equal(authField.newValue, item.expected);
+  }
+}
 
 test('AC-3 旧快照仅鉴权原值不同也能恢复为 auto（no_change 用原始快照判断）', () => {
   const resource = aiResourceWithAuth('auto');
@@ -781,6 +867,10 @@ test('AC-D6-05/09 恢复 AI 版本保留当前 Key', () => {
 });
 
 test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱敏', () => {
+  runBookSourceSecretRedactionTest();
+});
+
+function runBookSourceSecretRedactionTest() {
   const secrets = {
     header: 'TEST_SECRET_HEADER_VALUE',
     header2: 'TEST_SECRET_HEADER_VALUE_2',
@@ -817,6 +907,14 @@ test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱
   }
 
   const resource = makeResource('legado_book_source', { content: bookContent(1) });
+  const { v1, v2 } = assertBookSourceSecretPayloadAndSummary(resource, bookContent, secrets);
+  assertBookSourceSecretListRedacted(resource, secrets);
+  assertBookSourceSecretDiffRedacted(resource, v1, v2, secrets);
+  const restored = assertBookSourceSecretRestoreRedacted(resource, v1, secrets);
+  assertBookSourceSecretAfterRestore(resource, v2, restored, bookContent, secrets);
+}
+
+function assertBookSourceSecretPayloadAndSummary(resource, bookContent, secrets) {
   const v1 = recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
   const changed = updateResource(resource.id, { ...resource, content: bookContent(2) });
   const v2 = recordResourceVersion(changed, {
@@ -840,14 +938,19 @@ test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱
   }
   // 密文可解密出完整 header，保证恢复后书源可用。
   assert.equal(storedPayload(rawRows[0]).content, bookContent(1));
+  return { v1, v2 };
+}
 
+function assertBookSourceSecretListRedacted(resource, secrets) {
   const list = listResourceVersions(resource.id);
   const listText = JSON.stringify(list);
   for (const secret of Object.values(secrets)) {
     assert.equal(listText.includes(secret), false, `列表不应包含 ${secret}`);
   }
   assert.equal(listText.includes('"content"'), false);
+}
 
+function assertBookSourceSecretDiffRedacted(resource, v1, v2, secrets) {
   const diff = diffResourceVersions(resource.id, v1.version.id, v2.version.id);
   const diffText = JSON.stringify(diff);
   for (const secret of Object.values(secrets)) {
@@ -878,7 +981,9 @@ test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱
     diff.redaction.sensitiveKeys.find((entry) => entry.key === 'token').changed,
     false
   );
+}
 
+function assertBookSourceSecretRestoreRedacted(resource, v1, secrets) {
   const before = findResourceById(resource.id);
   const restored = restoreResourceVersion(resource.id, v1.version.id, {
     revision: before.revision,
@@ -892,7 +997,10 @@ test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱
   assert.equal(restoredText.includes('sourceUrl'), false);
   assert.equal(restoredText.includes('accessToken'), false);
   assert.equal(restored.version.restoredFromVersionNo, 1);
+  return restored;
+}
 
+function assertBookSourceSecretAfterRestore(resource, v2, restored, bookContent, secrets) {
   // 登录态资源内容包含 header 原文，恢复正确；版本列表/diff 仍脱敏。
   const after = findResourceById(resource.id);
   assert.equal(after.content, bookContent(1));
@@ -907,7 +1015,7 @@ test('AC-D6-09 书源 header/密钥/来源 URL 加密保存，响应与恢复脱
     assert.equal(afterDiffText.includes(secret), false, `恢复后 diff 不应包含 ${secret}`);
   }
   assert.ok(afterDiffText.includes('••••'));
-});
+}
 
 test('AC-D6-04/09 URL 用户信息脱敏：JSON 值内、多个 URL、查询参数与原有开头场景', () => {
   // JSON 行内 URL：前缀有缩进、键名与引号，userinfo 必须整体替换，查询参数仍脱敏。
@@ -1014,9 +1122,19 @@ test('AC-D6-02 来源同步生成 sync 版本；无变化/写入失败不影响�
 });
 
 test('AC-D6-01/02 版本写入失败后回退到已记录内容仍生成版本；无变化不重复', () => {
+  runFailedVersionThenRevertTest();
+});
+
+function runFailedVersionThenRevertTest() {
   const resource = makeResource('raw', { content: 'alpha\n' });
   recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
 
+  const betaNow = assertFailedVersionInsertSkipped(resource);
+  const alphaAgain = assertRevertedContentRecorded(resource, betaNow);
+  assertMetadataOnlyRenameSkipped(resource, alphaAgain);
+}
+
+function assertFailedVersionInsertSkipped(resource) {
   db.exec(
     `CREATE TRIGGER fail_revert_version_insert
        BEFORE INSERT ON resource_versions
@@ -1053,6 +1171,10 @@ test('AC-D6-01/02 版本写入失败后回退到已记录内容仍生成版本�
   // 回退到 A：与更新前内容 B 比较，属于真实变化，必须补记 B→A。
   const betaNow = findResourceById(resource.id);
   assert.equal(betaNow.content, 'beta\n');
+  return betaNow;
+}
+
+function assertRevertedContentRecorded(resource, betaNow) {
   const alphaAgain = updateResource(resource.id, { ...betaNow, content: 'alpha\n' });
   const reverted = recordResourceVersion(alphaAgain, {
     source: 'manual',
@@ -1070,7 +1192,10 @@ test('AC-D6-01/02 版本写入失败后回退到已记录内容仍生成版本�
   assert.equal(list.items[0].summary.mode, 'lines');
   assert.equal(list.items[0].summary.addedLines, 1);
   assert.equal(list.items[0].summary.removedLines, 1);
+  return alphaAgain;
+}
 
+function assertMetadataOnlyRenameSkipped(resource, alphaAgain) {
   // 仅元数据变化（名称）不影响版本化 payload，不生成版本。
   const renamed = updateResource(resource.id, { ...alphaAgain, name: '重命名后的资源' });
   const metadataOnly = recordResourceVersion(renamed, {
@@ -1080,9 +1205,22 @@ test('AC-D6-01/02 版本写入失败后回退到已记录内容仍生成版本�
   });
   assert.equal(metadataOnly.skipped, 'unchanged');
   assert.equal(listResourceVersions(resource.id).total, 2);
-});
+}
 
 test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验', () => {
+  runVersionRetentionPolicyTest();
+});
+
+function runVersionRetentionPolicyTest() {
+  assertRetentionDefaultsAndValidation();
+  const resource = assertRetentionCountLimit();
+  assertRetentionDaysLimit();
+  assertRetentionBulkCleanup();
+  assertRetentionAllCleanup(resource);
+  assertRetentionCascadeDelete();
+}
+
+function assertRetentionDefaultsAndValidation() {
   // 默认值与校验。
   assert.deepEqual(readVersionRetention(), { count: 50, days: 180 });
   const settings = getSettingsForClient();
@@ -1109,7 +1247,9 @@ test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验'
   updateSettings({ versionRetentionCount: 20 });
   assert.deepEqual(readVersionRetention(), { count: 20, days: 90 });
   updateSettings({ versionRetentionCount: 50, versionRetentionDays: 180 });
+}
 
+function assertRetentionCountLimit() {
   // 数量超限：只保留最新 N 个，版本号不重排。
   const resource = makeResource('raw');
   for (let i = 0; i < 25; i += 1) {
@@ -1123,7 +1263,10 @@ test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验'
   const kept = versionRows(resource.id).map((row) => row.version_no);
   assert.deepEqual(kept, [16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
   assert.equal(findResourceById(resource.id).content, 'alpha\nbeta\n');
+  return resource;
+}
 
+function assertRetentionDaysLimit() {
   // 天数超限：即便数量未超也删除，且始终保留最新 1 个。
   const oldResource = makeResource('raw');
   const oldTime = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
@@ -1135,7 +1278,9 @@ test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验'
   }
   assert.equal(cleanupResourceVersions(oldResource.id, { count: 50, days: 180 }), 2);
   assert.deepEqual(versionRows(oldResource.id).map((row) => row.version_no), [3]);
+}
 
+function assertRetentionBulkCleanup() {
   // 1200+ 条：分批（每批 500）清到策略上限，且最新 1 个始终保留。
   const bulk = makeResource('raw');
   const insert = db.prepare(
@@ -1166,13 +1311,17 @@ test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验'
   assert.equal(bulkKept[0], 1151);
   assert.equal(bulkKept[49], 1200);
   assert.equal(findResourceById(bulk.id).content, 'alpha\nbeta\n');
+}
 
+function assertRetentionAllCleanup(resource) {
   // 全库清理只影响版本表。
   const all = cleanupAllResourceVersions({ count: 50, days: 180 });
   assert.ok(all.removed >= 0);
   assert.equal(all.failed, 0);
   assert.equal(findResourceById(resource.id).content, 'alpha\nbeta\n');
+}
 
+function assertRetentionCascadeDelete() {
   // 删除资源级联删除版本。
   const cascade = makeResource('raw');
   recordResourceVersion(cascade, { source: 'manual', actor: '管理员' });
@@ -1186,7 +1335,7 @@ test('AC-D6-07 保留策略：数量/天数/批次/保底/级联与设置校验'
   ).run(cascade.id, new Date().toISOString(), `cascade-hash-${cascade.id}`);
   deleteResource(cascade.id);
   assert.equal(versionRows(cascade.id).length, 0);
-});
+}
 
 test('AC-D6-08 迁移：版本表与索引幂等存在', () => {
   const columns = db.prepare('PRAGMA table_info(resource_versions)').all().map((row) => row.name);
@@ -1328,6 +1477,16 @@ test('S3-3a 版本写入成功路径不打日志', () => {
 });
 
 test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
+  runBuildVersionPayloadScopeTest();
+});
+
+function runBuildVersionPayloadScopeTest() {
+  const raw = assertBuildVersionPayloadRawAndRules();
+  assertBuildVersionPayloadAi();
+  assertVersionPayloadHashIgnoresMetadata(raw);
+}
+
+function assertBuildVersionPayloadRawAndRules() {
   const raw = {
     id: 1,
     kind: 'raw',
@@ -1357,7 +1516,10 @@ test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
     format: 'text',
     content: '[]',
   });
+  return raw;
+}
 
+function assertBuildVersionPayloadAi() {
   const ai = {
     kind: 'ai_model',
     content: 'ignored',
@@ -1387,11 +1549,14 @@ test('AC-D6-01/03 buildVersionPayload 只包含版本化字段', () => {
     buildVersionPayload({ ...ai, ai: { ...ai.ai, pricing: { input: 1 } } }).ai.pricing.request,
     0
   );
+}
+
+function assertVersionPayloadHashIgnoresMetadata(raw) {
   assert.equal(
     versionPayloadHash(buildVersionPayload(raw)),
     versionPayloadHash(buildVersionPayload({ ...raw, name: '另一个名称', enabled: true }))
   );
-});
+}
 
 test('AC-D6-02 旧版本 payload 缺少请求价格时恢复为 0 并写回', () => {
   const { resource, ai } = makeResourceForAi();
@@ -1426,6 +1591,16 @@ test('AC-D6-02 旧版本 payload 缺少请求价格时恢复为 0 并写回', ()
 });
 
 test('AC-4 版本快照保留计费方式/表达式，旧快照恢复降级并提示', () => {
+  runPricingSnapshotTest();
+});
+
+function runPricingSnapshotTest() {
+  assertPricingSnapshotNormalization();
+  assertPricingDiffFields();
+  assertLegacyPricingRestoreWarning();
+}
+
+function assertPricingSnapshotNormalization() {
   // 新快照：合法 mode/expression 原样写入；未知 mode / 非字符串表达式归一。
   const base = makeResource('ai_model');
   const normalized = buildVersionPayload({
@@ -1458,7 +1633,9 @@ test('AC-4 版本快照保留计费方式/表达式，旧快照恢复降级并�
   });
   assert.equal(missing.ai.pricing.mode, 'usage');
   assert.equal(missing.ai.pricing.expression, '');
+}
 
+function assertPricingDiffFields() {
   // diff：mode/expression 单独成行，其它价格字段仍合并为“计费”。
   const resource = makeResource('ai_model');
   const v1 = recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
@@ -1488,7 +1665,9 @@ test('AC-4 版本快照保留计费方式/表达式，旧快照恢复降级并�
     false,
     '仅 mode/expression 变化时不应产生“计费”汇总行'
   );
+}
 
+function assertLegacyPricingRestoreWarning() {
   // 旧快照（1.27 及更早）没有 mode/expression：恢复为按量 + 空表达式并提示。
   const legacyResource = makeResource('ai_model');
   const current = findResourceById(legacyResource.id);
@@ -1525,4 +1704,4 @@ test('AC-4 版本快照保留计费方式/表达式，旧快照恢复降级并�
   assert.equal(storedPayload(newRow).ai.pricing.expression, undefined);
   assert.equal(buildVersionPayload(after).ai.pricing.mode, 'usage');
   assert.equal(buildVersionPayload(after).ai.pricing.expression, '');
-});
+}

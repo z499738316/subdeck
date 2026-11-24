@@ -59,6 +59,12 @@ function expressionError(fn) {
 }
 
 test('表达式默认样例：token 变量单位、len、北京时间与峰谷边界', () => {
+  const at = createExpressionPreview();
+  assertPeakExpressionPreview(at);
+  assertExpressionBoundaries(at);
+});
+
+function createExpressionPreview() {
   const peak = [
     'weekday >= 1 && weekday <= 5 && !holiday',
     '&& ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18))',
@@ -66,9 +72,12 @@ test('表达式默认样例：token 变量单位、len、北京时间与峰谷�
     ': tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
   ].join(' ');
   const usage = { input: 1000, output: 500, cacheRead: 200, cacheWrite: 0 };
-
   const at = (time) =>
     previewPricingExpression({ expression: peak, usage, time });
+  return at;
+}
+
+function assertPeakExpressionPreview(at) {
   const peakResult = at('2026-01-05 09:00');
   assert.equal(peakResult.cost, 0.006008);
   assert.equal(peakResult.tier, 'peak');
@@ -102,7 +111,9 @@ test('表达式默认样例：token 变量单位、len、北京时间与峰谷�
       date: 20260105,
     }
   );
+}
 
+function assertExpressionBoundaries(at) {
   // UTC 01:00 = 北京 09:00；时间按 Asia/Shanghai 解释。
   const utc = at('2026-01-05T01:00:00.000Z');
   assert.equal(utc.cost, 0.006008);
@@ -149,7 +160,7 @@ test('表达式默认样例：token 变量单位、len、北京时间与峰谷�
     at('2028-01-03 10:00').warnings.some((message) => message.includes('2028 年节假日数据缺失')),
     '未知年份必须给出 warning'
   );
-});
+}
 
 test('workday 变体：调休补班周末按工作日计高峰', () => {
   const expression = [
@@ -399,6 +410,11 @@ test('试算接口错误：未知变量、非法样例与非法时间均带 inde
 });
 
 test('内置 2026/2027 节假日表逐日与调休口径正确', () => {
+  assertBuiltinHolidayTables();
+  assertHolidayWorkdayResolve();
+});
+
+function assertBuiltinHolidayTables() {
   assert.equal(BUILTIN_HOLIDAY_VERSION, 'builtin-2026-2027.1');
   assert.equal(BUILTIN_HOLIDAY_SOURCE, '国务院办公厅');
   assert.deepEqual(Object.keys(BUILTIN_HOLIDAYS).map(Number).sort(), DECLARED_YEARS);
@@ -447,7 +463,9 @@ test('内置 2026/2027 节假日表逐日与调休口径正确', () => {
       assert.ok(!holidays.has(date), `${date} 不能同时是 holiday 与 workday`);
     }
   }
+}
 
+function assertHolidayWorkdayResolve() {
   // 假期内周末仍是 holiday；调休补班 holiday=false、workday=true。
   for (const [date, holiday, workday] of [
     ['2026-01-01', true, false],
@@ -467,9 +485,15 @@ test('内置 2026/2027 节假日表逐日与调休口径正确', () => {
     assert.equal(resolved.workday, workday, `${date} workday`);
     assert.equal(resolved.missingYear, null, `${date} 不应缺失年份`);
   }
-});
+}
 
 test('节假日覆盖 JSON：校验、按年替换、非法值不覆盖旧数据、恢复内置', () => {
+  assertHolidayOverrideSave();
+  assertHolidayOverrideInvalidCases();
+  assertHolidayOverrideLimits();
+});
+
+function assertHolidayOverrideSave() {
   resetHolidayOverrides();
   const valid = {
     version: 'custom-2028.1',
@@ -503,7 +527,9 @@ test('节假日覆盖 JSON：校验、按年替换、非法值不覆盖旧数据
   assert.equal(jan3.missingYear, null, '覆盖 2028 后不再缺失');
   // 未覆盖的年份仍走内置表。
   assert.equal(resolveRequestDay('2026-10-01 10:00', calendar).holiday, true);
+}
 
+function assertHolidayOverrideInvalidCases() {
   const invalidCases = [
     ['not json', /JSON/],
     ['[]', /顶层/],
@@ -541,7 +567,9 @@ test('节假日覆盖 JSON：校验、按年替换、非法值不覆盖旧数据
       `${json.slice(0, 60)} 的错误消息：${result.errors.map((error) => error.message).join(' | ')}`
     );
   }
+}
 
+function assertHolidayOverrideLimits() {
   // 非法保存不能覆盖旧覆盖表。
   const failed = saveHolidayOverrides('{"version":"broken","years":{}}');
   assert.equal(failed.ok, false);
@@ -572,7 +600,7 @@ test('节假日覆盖 JSON：校验、按年替换、非法值不覆盖旧数据
   assert.equal(saveHolidayOverrides('').ok, true);
   assert.equal(describeHolidayCalendar().overrides, null);
   assert.match(describeHolidayCalendar().builtin.yearsText, /2026–2027/);
-});
+}
 
 test('北京时间解析与服务器 TZ 无关', () => {
   assert.deepEqual(

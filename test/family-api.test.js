@@ -73,7 +73,7 @@ function openDb() {
   return database;
 }
 
-test.before(async () => {
+async function startFakeAndSlowServers() {
   fake = await startFakeServer((req, res) => {
     if (req.url === '/ok') {
       sendJson(res, 200, { ok: true });
@@ -115,7 +115,9 @@ test.before(async () => {
     /* 接受连接但永不响应，触发 5 秒超时。 */
   });
   await new Promise((resolve) => slowServer.listen(slowPort, '127.0.0.1', resolve));
+}
 
+async function startFamilyServiceProcess() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -147,6 +149,11 @@ test.before(async () => {
   });
   assert.equal(setup.response.status, 201, setup.text);
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+}
+
+test.before(async () => {
+  await startFakeAndSlowServers();
+  await startFamilyServiceProcess();
 });
 
 // 临时 DATA_DIR 必须在 finally 里删除：原先等待 slowServer.close 回调（挂起连接未断开时永不触发），
@@ -362,7 +369,7 @@ test('D11 手动全部检查限频 60 秒，全局开关可关闭', async () => 
   assert.equal(on.json.probeEnabled, true);
 });
 
-test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用', async () => {
+async function seedPublicStatusPageServices() {
   const visible = await createService({ name: '公开 NAS', group: '公开分组', url: `${fake.url}/ok` });
   await checkService(visible.id);
   await createService({
@@ -389,7 +396,10 @@ test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用',
   assert.ok(!enabled.json.statusPage.maskedToken.includes(enabled.json.token));
   const firstToken = enabled.json.token;
   assert.ok(typeof firstToken === 'string' && firstToken.length >= 16);
+  return firstToken;
+}
 
+async function assertPublicStatusPage(firstToken) {
   const page = await fetch(`${base}/status/home-status?token=${encodeURIComponent(firstToken)}`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
@@ -435,7 +445,9 @@ test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用',
   assert.match(link.response.headers.get('cache-control') || '', /no-store/);
   assert.ok(link.json.url.includes('/status/home-status?token='));
   assert.ok(link.json.url.includes(firstToken));
+}
 
+async function assertStatusPageRotationAndDisable(firstToken) {
   const rotated = await api('/api/family/status-page', {
     method: 'PUT',
     body: { enabled: true, slug: 'home-status', rotateToken: true },
@@ -452,4 +464,10 @@ test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用',
   });
   assert.equal(disabled.json.statusPage.enabled, false);
   assert.equal((await fetch(`${base}/status/home-status?token=${encodeURIComponent(secondToken)}`)).status, 404);
+}
+
+test('D11 公开状态页：token、脱敏、ETag/304、HEAD、轮换与停用', async () => {
+  const firstToken = await seedPublicStatusPageServices();
+  await assertPublicStatusPage(firstToken);
+  await assertStatusPageRotationAndDisable(firstToken);
 });

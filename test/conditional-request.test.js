@@ -163,7 +163,7 @@ async function createResource(body) {
   return result.json.resource;
 }
 
-test('公开资源：弱 ETag/多值/通配 304，错误值 200，内容变化新 ETag，304 头完整', async () => {
+async function createConditionalRequestResource() {
   const resource = await createResource({
     name: '条件请求规则',
     slug: 'cond-rules',
@@ -186,7 +186,10 @@ test('公开资源：弱 ETag/多值/通配 304，错误值 200，内容变化�
   assert.ok(etag && etag.startsWith('"') && !etag.startsWith('W/'), '应用应发强 ETag');
   assert.equal(first.headers.get('cache-control'), 'no-cache');
   assert.equal(first.headers.get('access-control-allow-origin'), '*');
+  return { resource, publicPath, etag };
+}
 
+async function assertConditionalRequestBehavior(resource, publicPath, etag) {
   const strong = await publicGet(publicPath, { 'if-none-match': etag });
   assert.equal(strong.status, 304);
   assert.equal(await strong.text(), '');
@@ -229,6 +232,11 @@ test('公开资源：弱 ETag/多值/通配 304，错误值 200，内容变化�
   assert.ok(newEtag);
   assert.notEqual(newEtag, etag);
   assert.equal((await publicGet(publicPath, { 'if-none-match': newEtag })).status, 304);
+}
+
+test('公开资源：弱 ETag/多值/通配 304，错误值 200，内容变化新 ETag，304 头完整', async () => {
+  const { resource, publicPath, etag } = await createConditionalRequestResource();
+  await assertConditionalRequestBehavior(resource, publicPath, etag);
 });
 
 test('鉴权与 404 优先于 304：错误 token、停用资源、未知路径均 404', async () => {
@@ -283,7 +291,7 @@ test('鉴权与 404 优先于 304：错误 token、停用资源、未知路径�
   await apiResponse.text();
 });
 
-test('公开状态页：弱 ETag 304 保留 CSP/noindex/CORS，且无 token 泄露', async () => {
+async function createConditionalStatusPage() {
   const service = await api('/api/family/services', {
     method: 'POST',
     body: {
@@ -314,7 +322,10 @@ test('公开状态页：弱 ETag 304 保留 CSP/noindex/CORS，且无 token 泄�
   assert.ok(!html.includes(token));
   const etag = first.headers.get('etag');
   assert.ok(etag);
+  return { serviceId, token, publicPath, etag };
+}
 
+async function assertConditionalStatusPageHeaders({ serviceId, token, publicPath, etag }) {
   const notModified = await publicGet(publicPath, { 'if-none-match': `W/${etag}` });
   assert.equal(notModified.status, 304);
   assert.equal(await notModified.text(), '');
@@ -352,4 +363,9 @@ test('公开状态页：弱 ETag 304 保留 CSP/noindex/CORS，且无 token 泄�
   assert.ok(changedHtml.includes('条件状态页服务已更新'));
   assert.ok(!changedHtml.includes(token));
   assert.notEqual(changed.headers.get('etag'), etag);
+}
+
+test('公开状态页：弱 ETag 304 保留 CSP/noindex/CORS，且无 token 泄露', async () => {
+  const scenario = await createConditionalStatusPage();
+  await assertConditionalStatusPageHeaders(scenario);
 });

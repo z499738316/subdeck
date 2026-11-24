@@ -229,149 +229,161 @@ async function gateway(slug, pathname, { method = 'POST', headers = {}, body, ra
   return { response, buffer, text: buffer.toString('utf8'), json };
 }
 
-test.before(async () => {
-  mock = await startFakeServer((req, res, body, entry) => {
-    if (req.url === '/v1/embeddings' && req.method === 'POST') {
-      sendJson(res, 200, {
-        object: 'list',
-        data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2] }],
-        model: 'embedding-model',
-        usage: { prompt_tokens: 4, total_tokens: 4 },
-      });
-      return;
-    }
-    if (req.url === '/v1/rerank' && req.method === 'POST') {
-      sendJson(res, 200, { results: [{ index: 0, relevance_score: 0.8 }] });
-      return;
-    }
-    if (req.url === '/v1/audio/speech' && req.method === 'POST') {
-      res.writeHead(200, {
-        'content-type': 'audio/mpeg',
-        'content-length': String(AUDIO_BYTES.length),
-      });
-      res.end(AUDIO_BYTES);
-      return;
-    }
-    // Azure 走 deployment URL；快路径直接返回完整音频，慢路径分块发送用于验证断开取消。
-    if (req.url.startsWith('/openai/deployments/azure-deploy/audio/speech?')) {
-      res.writeHead(200, {
-        'content-type': 'audio/mpeg',
-        'content-length': String(AUDIO_BYTES.length),
-      });
-      res.end(AUDIO_BYTES);
-      return;
-    }
-    if (req.url.startsWith('/openai/deployments/azure-slow/audio/speech?')) {
-      let timer = null;
-      let sent = 0;
-      const finish = () => {
-        if (timer) clearInterval(timer);
-        timer = null;
-        slowAzureUpstreamClosedResolve?.();
-        slowAzureUpstreamClosedResolve = null;
-      };
-      res.writeHead(200, {
-        'content-type': 'audio/mpeg',
-        'content-length': String(AUDIO_BYTES.length * 4),
-      });
-      res.on('close', finish);
-      res.on('error', finish);
-      timer = setInterval(() => {
-        if (res.destroyed || res.writableEnded) {
-          finish();
-          return;
-        }
-        res.write(AUDIO_BYTES);
-        sent += 1;
-        if (sent >= 4) {
-          finish();
-          res.end();
-        }
-      }, 40);
-      return;
-    }
-    if (req.url === '/v1/audio/transcriptions' && req.method === 'POST') {
-      assert.match(entry.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
-      sendJson(res, 200, {
-        text: TRANSCRIPT_MARKER,
-        speakers: [{ speaker_id: SPEAKER_MARKER }],
-        segments: [{ speaker_id: SPEAKER_MARKER, text: TRANSCRIPT_MARKER }],
-      });
-      return;
-    }
-    if (req.url === '/v1/images/generations' && req.method === 'POST') {
-      sendJson(res, 200, { created: 1, data: [{ url: 'https://images.example/1.png' }] });
-      return;
-    }
-    if (req.url === '/v1/moderations' && req.method === 'POST') {
-      sendJson(res, 200, { results: [{ flagged: false }], usage: { prompt_tokens: 3 } });
-      return;
-    }
-    if (req.url === '/v1/videos' && req.method === 'POST') {
-      sendJson(res, 200, {
-        id: 'upstream-video-e2e',
-        object: 'video',
-        status: 'queued',
-        url: 'https://videos.example/e2e.mp4',
-        content_url: 'https://videos.example/e2e/content',
-        video_url: 'https://videos.example/e2e/video',
-        seconds: 2,
-      });
-      return;
-    }
-    if (req.url === '/v1/videos/upstream-video-e2e' && req.method === 'GET') {
-      sendJson(res, 200, {
-        id: 'upstream-video-e2e',
-        status: 'completed',
-        url: 'https://videos.example/e2e.mp4',
-        content_url: 'https://videos.example/e2e/content',
-      });
-      return;
-    }
-    if (req.url === '/v1/videos/upstream-video-e2e/content' && req.method === 'GET') {
-      res.writeHead(200, {
-        'content-type': 'video/mp4',
-        'content-length': String(VIDEO_BYTES.length),
-      });
-      res.end(VIDEO_BYTES);
-      return;
-    }
-    if (req.url === '/v1/chat/completions' && req.method === 'POST') {
-      sendJson(res, 200, {
-        id: 'chatcmpl-nonchat-e2e',
-        object: 'chat.completion',
-        model: 'chat-model',
-        choices: [
-          { index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' },
-        ],
-        usage: { prompt_tokens: 2, completion_tokens: 1 },
-      });
-      return;
-    }
-    // 火山 v1 错误体回显组合 Key 的第二段 token 与鉴权头形态，用于公开入口脱敏回归。
-    if (req.url === '/api/v1/tts' && req.method === 'POST') {
-      sendJson(res, 401, {
-        error: 'invalid token: token-test',
-        echo: 'Authorization: Bearer;token-test x-api-access-key: token-test app.token: token-test',
-        hint: 'appid-test',
-      });
-      return;
-    }
-    if (req.url === '/v1/messages' && req.method === 'POST') {
-      sendJson(res, 200, {
-        id: 'msg_nonchat_e2e',
-        type: 'message',
-        role: 'assistant',
-        model: 'chat-model',
-        content: [{ type: 'text', text: 'pong' }],
-        stop_reason: 'end_turn',
-        usage: { input_tokens: 2, output_tokens: 1 },
-      });
-      return;
-    }
-    sendJson(res, 404, { error: { message: 'mock not found' } });
-  });
+function handleNonChatUpstream(req, res, body, entry) {
+  if (req.url === '/v1/embeddings' && req.method === 'POST') {
+    sendJson(res, 200, {
+      object: 'list',
+      data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2] }],
+      model: 'embedding-model',
+      usage: { prompt_tokens: 4, total_tokens: 4 },
+    });
+    return;
+  }
+  if (req.url === '/v1/rerank' && req.method === 'POST') {
+    sendJson(res, 200, { results: [{ index: 0, relevance_score: 0.8 }] });
+    return;
+  }
+  if (req.url === '/v1/audio/speech' && req.method === 'POST') {
+    res.writeHead(200, {
+      'content-type': 'audio/mpeg',
+      'content-length': String(AUDIO_BYTES.length),
+    });
+    res.end(AUDIO_BYTES);
+    return;
+  }
+  // Azure 走 deployment URL；快路径直接返回完整音频，慢路径分块发送用于验证断开取消。
+  if (req.url.startsWith('/openai/deployments/azure-deploy/audio/speech?')) {
+    res.writeHead(200, {
+      'content-type': 'audio/mpeg',
+      'content-length': String(AUDIO_BYTES.length),
+    });
+    res.end(AUDIO_BYTES);
+    return;
+  }
+  handleNonChatUpstreamSlowAzure(req, res, body, entry);
+}
 
+function handleNonChatUpstreamSlowAzure(req, res, body, entry) {
+  if (req.url.startsWith('/openai/deployments/azure-slow/audio/speech?')) {
+    let timer = null;
+    let sent = 0;
+    const finish = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+      slowAzureUpstreamClosedResolve?.();
+      slowAzureUpstreamClosedResolve = null;
+    };
+    res.writeHead(200, {
+      'content-type': 'audio/mpeg',
+      'content-length': String(AUDIO_BYTES.length * 4),
+    });
+    res.on('close', finish);
+    res.on('error', finish);
+    timer = setInterval(() => {
+      if (res.destroyed || res.writableEnded) {
+        finish();
+        return;
+      }
+      res.write(AUDIO_BYTES);
+      sent += 1;
+      if (sent >= 4) {
+        finish();
+        res.end();
+      }
+    }, 40);
+    return;
+  }
+  handleNonChatUpstreamMedia(req, res, body, entry);
+}
+
+function handleNonChatUpstreamMedia(req, res, body, entry) {
+  if (req.url === '/v1/audio/transcriptions' && req.method === 'POST') {
+    assert.match(entry.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+    sendJson(res, 200, {
+      text: TRANSCRIPT_MARKER,
+      speakers: [{ speaker_id: SPEAKER_MARKER }],
+      segments: [{ speaker_id: SPEAKER_MARKER, text: TRANSCRIPT_MARKER }],
+    });
+    return;
+  }
+  if (req.url === '/v1/images/generations' && req.method === 'POST') {
+    sendJson(res, 200, { created: 1, data: [{ url: 'https://images.example/1.png' }] });
+    return;
+  }
+  if (req.url === '/v1/moderations' && req.method === 'POST') {
+    sendJson(res, 200, { results: [{ flagged: false }], usage: { prompt_tokens: 3 } });
+    return;
+  }
+  if (req.url === '/v1/videos' && req.method === 'POST') {
+    sendJson(res, 200, {
+      id: 'upstream-video-e2e',
+      object: 'video',
+      status: 'queued',
+      url: 'https://videos.example/e2e.mp4',
+      content_url: 'https://videos.example/e2e/content',
+      video_url: 'https://videos.example/e2e/video',
+      seconds: 2,
+    });
+    return;
+  }
+  if (req.url === '/v1/videos/upstream-video-e2e' && req.method === 'GET') {
+    sendJson(res, 200, {
+      id: 'upstream-video-e2e',
+      status: 'completed',
+      url: 'https://videos.example/e2e.mp4',
+      content_url: 'https://videos.example/e2e/content',
+    });
+    return;
+  }
+  if (req.url === '/v1/videos/upstream-video-e2e/content' && req.method === 'GET') {
+    res.writeHead(200, {
+      'content-type': 'video/mp4',
+      'content-length': String(VIDEO_BYTES.length),
+    });
+    res.end(VIDEO_BYTES);
+    return;
+  }
+  handleNonChatUpstreamChat(req, res);
+}
+
+function handleNonChatUpstreamChat(req, res) {
+  if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+    sendJson(res, 200, {
+      id: 'chatcmpl-nonchat-e2e',
+      object: 'chat.completion',
+      model: 'chat-model',
+      choices: [
+        { index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' },
+      ],
+      usage: { prompt_tokens: 2, completion_tokens: 1 },
+    });
+    return;
+  }
+  // 火山 v1 错误体回显组合 Key 的第二段 token 与鉴权头形态，用于公开入口脱敏回归。
+  if (req.url === '/api/v1/tts' && req.method === 'POST') {
+    sendJson(res, 401, {
+      error: 'invalid token: token-test',
+      echo: 'Authorization: Bearer;token-test x-api-access-key: token-test app.token: token-test',
+      hint: 'appid-test',
+    });
+    return;
+  }
+  if (req.url === '/v1/messages' && req.method === 'POST') {
+    sendJson(res, 200, {
+      id: 'msg_nonchat_e2e',
+      type: 'message',
+      role: 'assistant',
+      model: 'chat-model',
+      content: [{ type: 'text', text: 'pong' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 2, output_tokens: 1 },
+    });
+    return;
+  }
+  sendJson(res, 404, { error: { message: 'mock not found' } });
+}
+
+async function startNonChatHttpServer() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -408,33 +420,35 @@ test.before(async () => {
     .map((item) => item.split(';')[0])
     .join('; ');
   assert.ok(cookie);
+}
 
-  const createResource = async (key, modelType, model, endpoints, extraAi = {}) => {
-    const created = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: `非对话 ${key}`,
-        slug: `nonchat-res-${key}`,
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'openai',
-          modelType,
-          baseUrl: mock.url,
-          model,
-          auth: 'bearer',
-          allowPrivate: true,
-          apiKey: UPSTREAM_KEY,
-          endpoints,
-          ...extraAi,
-        },
+async function createResource(key, modelType, model, endpoints, extraAi = {}) {
+  const created = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: `非对话 ${key}`,
+      slug: `nonchat-res-${key}`,
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'openai',
+        modelType,
+        baseUrl: mock.url,
+        model,
+        auth: 'bearer',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
+        endpoints,
+        ...extraAi,
       },
-    });
-    assert.equal(created.response.status, 201, created.text);
-    ids[key] = created.json.resource.id;
-    return created.json.resource;
-  };
+    },
+  });
+  assert.equal(created.response.status, 201, created.text);
+  ids[key] = created.json.resource.id;
+  return created.json.resource;
+}
 
+async function createNonChatResources() {
   await createResource('embedding', 'embedding', 'embedding-model', [
     { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
   ]);
@@ -477,7 +491,9 @@ test.before(async () => {
     [{ type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' }],
     { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
   );
+}
 
+async function createNonChatVolcResource() {
   // 火山 v1 组合 Key：对外契约是 appid|access_token，公开错误体只能出现脱敏后的内容。
   const volcTts = await api('/api/resources', {
     method: 'POST',
@@ -507,7 +523,9 @@ test.before(async () => {
   });
   assert.equal(volcTts.response.status, 201, volcTts.text);
   ids.volcTts = volcTts.json.resource.id;
+}
 
+async function createNonChatAggregates() {
   const createAggregate = async (slug, modelIds, { enabled = true, scene = 'chat' } = {}) => {
     const created = await api('/api/aggregates', {
       method: 'POST',
@@ -558,6 +576,14 @@ test.before(async () => {
     body: { budget: { enabled: true, dailyTokens: 1 } },
   });
   assert.equal(saved.response.status, 200, saved.text);
+}
+
+test.before(async () => {
+  mock = await startFakeServer(handleNonChatUpstream);
+  await startNonChatHttpServer();
+  await createNonChatResources();
+  await createNonChatVolcResource();
+  await createNonChatAggregates();
 });
 
 test.after(async () => {
@@ -786,23 +812,8 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   assert.equal(mock.requests.length, beforeBad, '歧义头不得触达上游');
 });
 
-test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合法变体转发 canonical 头', async () => {
-  const wav = buildWav(1);
-  const rawWith = (boundary, { close = true, preamble = '', epilogue = '' } = {}) =>
-    Buffer.concat([
-      Buffer.from(preamble),
-      Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nattacker-supplied-model\r\n`
-      ),
-      Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
-      ),
-      wav,
-      Buffer.from(close ? `\r\n--${boundary}--\r\n` : '\r\n'),
-      Buffer.from(epilogue),
-    ]);
-
-  const badCases = [
+function buildAsrBadContentTypeCases(rawWith) {
+  return [
     [
       'xboundary 误导',
       `multipart/form-data; xboundary=EVIL; boundary=${BOUNDARY}`,
@@ -852,6 +863,9 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
       400,
     ],
   ];
+}
+
+async function runAsrBadContentTypeCases(badCases) {
   for (const [label, contentType, rawBody, status] of badCases) {
     const baseline = mock.requests.length;
     const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
@@ -862,7 +876,9 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
     assert.equal(result.response.status, status, `${label}: ${result.text}`);
     assert.equal(mock.requests.length, baseline, `${label} 不得触达上游`);
   }
+}
 
+async function runAsrCanonicalContentTypeCase(rawWith) {
   const baseline = mock.requests.length;
   const ok = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
     headers: auth,
@@ -880,6 +896,27 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
+}
+
+test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合法变体转发 canonical 头', async () => {
+  const wav = buildWav(1);
+  const rawWith = (boundary, { close = true, preamble = '', epilogue = '' } = {}) =>
+    Buffer.concat([
+      Buffer.from(preamble),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nattacker-supplied-model\r\n`
+      ),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+      ),
+      wav,
+      Buffer.from(close ? `\r\n--${boundary}--\r\n` : '\r\n'),
+      Buffer.from(epilogue),
+    ]);
+
+  const badCases = buildAsrBadContentTypeCases(rawWith);
+  await runAsrBadContentTypeCases(badCases);
+  await runAsrCanonicalContentTypeCase(rawWith);
 });
 
 test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变', async () => {

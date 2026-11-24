@@ -89,7 +89,7 @@ test('buildBuckets 生成完整且对齐的时间桶', () => {
   assert.equal(month[29].label, '03-10');
 });
 
-test('24 小时统计的总量与图表窗口一致', () => {
+function seedTrafficWindowRows() {
   resetLogs();
   const now = new Date(2026, 2, 10, 15, 30, 0).getTime();
   const first = new Date(now);
@@ -140,7 +140,10 @@ test('24 小时统计的总量与图表窗口一致', () => {
       bytes: 200,
     })
   );
+  return { now, first };
+}
 
+function assertTrafficWindowStats(now, first) {
   const stats = getTrafficStats({ range: '24h', now, tzMinutes: -new Date(now).getTimezoneOffset() });
   assert.equal(stats.range, '24h');
   assert.equal(new Date(stats.since).getTime(), first.getTime());
@@ -161,6 +164,11 @@ test('24 小时统计的总量与图表窗口一致', () => {
   assert.equal(stats.targets[0].bytes, 1500);
   assert.equal(stats.targets.length, 3);
   assert.ok(stats.variants.some((item) => item.kind === 'ai' && item.variant === '/v1/messages'));
+}
+
+test('24 小时统计的总量与图表窗口一致', () => {
+  const { now, first } = seedTrafficWindowRows();
+  assertTrafficWindowStats(now, first);
 });
 
 test('7 天与 30 天统计按本地日窗口筛选', () => {
@@ -270,7 +278,7 @@ test('字符串形式的合法 tz（查询参数原样透传）按整数解析',
   );
 });
 
-test('访问日志筛选、搜索转义与分页', () => {
+function seedAccessLogPages() {
   resetLogs();
   const now = Date.now();
 
@@ -322,7 +330,10 @@ test('访问日志筛选、搜索转义与分页', () => {
       status: 200,
     })
   );
+  return now;
+}
 
+function assertAccessLogFiltering(now) {
   const all = listAccessLogs({ pageSize: 10, now });
   assert.equal(all.total, 15);
   assert.equal(all.totalPages, 2);
@@ -353,32 +364,14 @@ test('访问日志筛选、搜索转义与分页', () => {
   // 非法筛选值回退到默认值，而不是拼接进 SQL。
   const fallback = listAccessLogs({ kind: 'DROP TABLE', status: 'weird', now });
   assert.equal(fallback.total, 15);
+}
+
+test('访问日志筛选、搜索转义与分页', () => {
+  const now = seedAccessLogPages();
+  assertAccessLogFiltering(now);
 });
 
-test('trackAccess 不记录查询串，并可用 bytesWritten 估算流量', () => {
-  resetLogs();
-  process.env.TRUST_PROXY = '127.0.0.1';
-
-  function fakeRequest(url = '/sub/demo?token=super-secret-value') {
-    return {
-      method: 'GET',
-      url,
-      headers: {
-        'user-agent': 'probe/1.0',
-        'x-forwarded-for': '203.0.113.9, 10.0.0.1',
-      },
-      socket: { remoteAddress: '127.0.0.1' },
-    };
-  }
-
-  function fakeResponse() {
-    const res = new EventEmitter();
-    res.statusCode = 200;
-    res.writableFinished = true;
-    res.socket = { bytesWritten: 100 };
-    return res;
-  }
-
+function assertFinishedAccessLog(fakeRequest, fakeResponse) {
   const req = fakeRequest();
   const res = fakeResponse();
   trackAccess(req, res);
@@ -407,7 +400,9 @@ test('trackAccess 不记录查询串，并可用 bytesWritten 估算流量', () 
   assert.equal(item.userAgent, 'probe/1.0');
   assert.equal(item.detail.model, 'demo-model');
   assert.ok(!JSON.stringify(item).includes('super-secret-value'));
+}
 
+function assertAbortedAccessLog(fakeRequest, fakeResponse) {
   const abortedRes = fakeResponse();
   abortedRes.writableFinished = false;
   trackAccess(fakeRequest('/cc/demo/v1/messages?api_key=secret'), abortedRes);
@@ -426,6 +421,34 @@ test('trackAccess 不记录查询串，并可用 bytesWritten 估算流量', () 
   assert.equal(afterAbort.items[0].status, 499);
   assert.equal(afterAbort.items[0].bytes, 42);
   assert.ok(!JSON.stringify(afterAbort.items[0]).includes('secret'));
+}
+
+test('trackAccess 不记录查询串，并可用 bytesWritten 估算流量', () => {
+  resetLogs();
+  process.env.TRUST_PROXY = '127.0.0.1';
+
+  function fakeRequest(url = '/sub/demo?token=super-secret-value') {
+    return {
+      method: 'GET',
+      url,
+      headers: {
+        'user-agent': 'probe/1.0',
+        'x-forwarded-for': '203.0.113.9, 10.0.0.1',
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+  }
+
+  function fakeResponse() {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.writableFinished = true;
+    res.socket = { bytesWritten: 100 };
+    return res;
+  }
+
+  assertFinishedAccessLog(fakeRequest, fakeResponse);
+  assertAbortedAccessLog(fakeRequest, fakeResponse);
 });
 
 test('访问日志脱敏：视频签名 ID 的编码写法与尾斜杠也不得泄漏 payload', () => {
@@ -694,7 +717,7 @@ test('listAccessLogs 支持模型精确过滤与只看流式', () => {
   assert.equal(listAccessLogs({ now }).retentionDays, 90);
 });
 
-test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
+function seedAiTrafficRows() {
   resetLogs();
   const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 11-05 04:00
   const base = {
@@ -746,7 +769,10 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   recordAccessLog(
     accessRow({ createdAt: '2026-11-04T19:20:00.000Z', kind: 'subscription', bytes: 10 })
   );
+  return now;
+}
 
+function assertAiTrafficTotals(now) {
   const stats = getTrafficStats({ range: '24h', now, tzMinutes: 480 });
   const ai = stats.ai;
   assert.equal(ai.requests, 3);
@@ -785,7 +811,10 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   assert.equal(firstBucket.bucket, '2026-11-05T02');
   // 非 AI 请求不进 ai 聚合，但进总量。
   assert.equal(stats.totals.requests, 4);
+  return ai;
+}
 
+function assertAiTrafficSeries(ai) {
   // 1.13.1 Token 消耗趋势：与 ai.tokens 同口径（排除 count_tokens），
   // 桶列表与上方图表完全对齐，桶内拆分输入/输出。
   assert.equal(ai.series.length, 24, '趋势图与 24h 图表桶数一致');
@@ -802,9 +831,15 @@ test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
   );
   const seriesTotals = ai.series.reduce((sum, point) => sum + point.total, 0);
   assert.equal(seriesTotals, 1800, '趋势图合计与 ai.tokens 总量一致');
+}
+
+test('getTrafficStats.ai 聚合 AI 消耗，与 tz 分桶共存', () => {
+  const now = seedAiTrafficRows();
+  const ai = assertAiTrafficTotals(now);
+  assertAiTrafficSeries(ai);
 });
 
-test('getResourceAvailability 按资源归属计算可用率、当前一小时与窗口合计', () => {
+function seedAvailabilityRows() {
   resetLogs();
   const now = Date.parse('2026-11-04T20:00:00.000Z'); // 北京时间 11-05 04:00
   const resource = {
@@ -839,7 +874,10 @@ test('getResourceAvailability 按资源归属计算可用率、当前一小时�
   // 最后一行连 slug/名称都撞上，但只要带了其他 resource_id，就以 ID 为准。
   recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:30:00.000Z', model: 'model-b', status: 200, detail: { upstream_resource: 'AI 可用性' } }));
   recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:40:00.000Z', model: 'model-a', status: 200, detail: { resource_id: 99, resource_slug: 'ai-avail', upstream_resource: 'AI 可用性' } }));
+  return { now, resource };
+}
 
+function assertAvailabilityTotals(now, resource) {
   const result = getResourceAvailability({ resource, range: '24h', now, tzMinutes: 480 });
   assert.equal(result.resourceId, 9);
   assert.equal(result.resourceName, 'AI 可用性');
@@ -865,7 +903,10 @@ test('getResourceAvailability 按资源归属计算可用率、当前一小时�
   assert.equal(result.current.attempted, 2);
   assert.equal(result.current.availability, 0.5);
   assert.equal(result.current.latencySamples, 0);
+  return result;
+}
 
+function assertAvailabilityBuckets(result) {
   // 桶对齐：18:10–18:50Z 在 tz=480 下都落 11-05 02 桶 → 成功 2 / 失败 3。
   const index = result.buckets.findIndex((point) => point.bucket === '2026-11-05T02');
   assert.notEqual(index, -1);
@@ -895,6 +936,12 @@ test('getResourceAvailability 按资源归属计算可用率、当前一小时�
   );
   // 无调用的桶 availability 为 null，前端显示空柱。
   assert.equal(result.buckets[0].availability, null);
+}
+
+test('getResourceAvailability 按资源归属计算可用率、当前一小时与窗口合计', () => {
+  const { now, resource } = seedAvailabilityRows();
+  const result = assertAvailabilityTotals(now, resource);
+  assertAvailabilityBuckets(result);
 });
 
 test('getResourceAvailability 跟随 7d 窗口并兼容空资源', () => {

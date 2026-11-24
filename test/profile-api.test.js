@@ -16,6 +16,7 @@ const { db, setSubscriptionAccessToken, setSubscriptionEnabled } = await import(
 const SUBSCRIPTION = '主订阅';
 const SUBSCRIPTION_TOKEN = 'sub-secret-token';
 const PROFILE_SLUG = 'home-profile';
+const PROFILE_PUBLIC_PATH = `/profile/${PROFILE_SLUG}.yaml`;
 let child = null;
 let base = '';
 let cookie = '';
@@ -165,7 +166,7 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async () => {
+async function createProfileAggregate() {
   const r1 = await createResource({
     name: 'D1 规则一',
     slug: 'd1-rule-one',
@@ -203,7 +204,10 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.equal(aggregate.stats.groups, 4);
   assert.equal(aggregate.config.final, 'PROXY');
   assert.match(created.json.warnings.join('\n'), /自动生成/);
+  return { r1, r2, aggregate };
+}
 
+async function assertProfilePreviewAndDownload(aggregate) {
   const versionList = await api(`/api/aggregates/${aggregate.id}/profile/versions`);
   assert.equal(versionList.response.status, 200, versionList.text);
   assert.equal(versionList.json.total, 1);
@@ -231,8 +235,10 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   );
   assert.equal(download.response.headers.get('cache-control'), 'no-store');
   assert.ok(download.text.includes(SUBSCRIPTION_TOKEN));
+}
 
-  const publicPath = `/profile/${PROFILE_SLUG}.yaml`;
+async function assertProfilePublicAccess(aggregate) {
+  const publicPath = PROFILE_PUBLIC_PATH;
   const anonymous = await publicGet(publicPath);
   assert.equal(anonymous.response.status, 404);
   const wrong = await publicGet(`${publicPath}?token=wrong-token`);
@@ -262,8 +268,11 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.equal(headerAuth.response.status, 200);
   const headerAuth2 = await publicGet(publicPath, { 'x-token': aggregate.accessToken });
   assert.equal(headerAuth2.response.status, 200);
+}
 
+async function assertProfileEnabledToggle(aggregate) {
   // 停用后公开链接 404，恢复后可用。
+  const publicPath = PROFILE_PUBLIC_PATH;
   const disabled = await api(`/api/aggregates/${aggregate.id}/enabled`, {
     method: 'PATCH',
     body: { enabled: false },
@@ -277,7 +286,9 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
     method: 'PATCH',
     body: { enabled: true },
   });
+}
 
+async function assertProfileMemberDisabledPreview(r1, r2, aggregate) {
   // 成员停用：预览仍可用但出现警告；全部停用 409。
   db.prepare('UPDATE resources SET enabled = 0 WHERE id IN (?, ?)').run(r1.id, r2.id);
   const partial = await api(`/api/aggregates/${aggregate.id}/profile/preview`);
@@ -290,7 +301,9 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.match(allDisabled.json.error.message, /没有可用成员/);
   setSubscriptionEnabled(SUBSCRIPTION, true);
   db.prepare('UPDATE resources SET enabled = 1 WHERE id IN (?, ?)').run(r1.id, r2.id);
+}
 
+async function updateProfileVersions(r1, r2, aggregate) {
   // 版本、diff、恢复。
   const getCurrent = await api(`/api/aggregates/${aggregate.id}`);
   const currentRevision = getCurrent.json.aggregate.revision;
@@ -321,6 +334,10 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.equal(versionsAfter.json.total, 3);
   const newest = versionsAfter.json.items[0];
   const oldest = versionsAfter.json.items[2];
+  return { oldest, newest, updateTwo };
+}
+
+async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest, updateTwo) {
   const diff = await api(
     `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`
   );
@@ -344,7 +361,9 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.equal(restored.json.version.source, 'restore');
   assert.equal(restored.json.version.versionNo, 4);
   assert.equal(restored.json.restoredFromVersionNo, 1);
+}
 
+async function assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newest) {
   // 删除成员后旧版本仍可查看与恢复。
   const deleted = await api(`/api/resources/${r1.id}`, { method: 'DELETE' });
   assert.equal(deleted.response.status, 200, deleted.text);
@@ -361,7 +380,9 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   );
   assert.equal(restoreAfterDelete.response.status, 200, restoreAfterDelete.text);
   assert.equal(restoreAfterDelete.json.version.restoredFromVersionNo, 1);
+}
 
+async function assertProfileLogsNoTokenLeak(aggregate) {
   // 审计/访问日志/版本配置不出现订阅 token 或聚合访问密钥。
   await new Promise((resolve) => setTimeout(resolve, 300));
   const auditRows = db.prepare('SELECT detail FROM audit_logs').all();
@@ -371,9 +392,21 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   assert.ok(!blob.includes(SUBSCRIPTION_TOKEN));
   assert.ok(!blob.includes(aggregate.accessToken));
   assert.ok(!accessRows.some((row) => String(row.path).includes('token=')));
+}
+
+test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async () => {
+  const { r1, r2, aggregate } = await createProfileAggregate();
+  await assertProfilePreviewAndDownload(aggregate);
+  await assertProfilePublicAccess(aggregate);
+  await assertProfileEnabledToggle(aggregate);
+  await assertProfileMemberDisabledPreview(r1, r2, aggregate);
+  const { oldest, newest, updateTwo } = await updateProfileVersions(r1, r2, aggregate);
+  await assertProfileVersionDiffAndRestore(aggregate, oldest, newest, updateTwo);
+  await assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newest);
+  await assertProfileLogsNoTokenLeak(aggregate);
 });
 
-test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
+async function createProfileValidationAggregate() {
   const r1 = await createResource({
     name: 'D1 校验规则',
     slug: 'd1-validate-rule',
@@ -396,8 +429,11 @@ test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
   const id = created.json.aggregate.id;
   const before = await api(`/api/aggregates/${id}`);
   const revision = before.json.aggregate.revision;
+  return { r1, id, before, revision };
+}
 
-  const cases = [
+function buildProfileValidationCases(r1) {
+  return [
     {
       name: '重复组名',
       config: profileConfig([r1.id], {
@@ -442,7 +478,9 @@ test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
       field: 'rules.0.id',
     },
   ];
+}
 
+async function assertProfileValidationRejects(id, revision, before, cases) {
   for (const item of cases) {
     const result = await api(`/api/aggregates/${id}`, {
       method: 'PUT',
@@ -458,6 +496,12 @@ test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
     assert.equal(after.json.aggregate.revision, revision, `${item.name} 不应写库`);
     assert.deepEqual(after.json.aggregate.config, before.json.aggregate.config);
   }
+}
+
+test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
+  const { r1, id, before, revision } = await createProfileValidationAggregate();
+  const cases = buildProfileValidationCases(r1);
+  await assertProfileValidationRejects(id, revision, before, cases);
 });
 
 test('AC-D1-07 旧规则公开链接保持原样', async () => {

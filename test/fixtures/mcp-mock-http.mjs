@@ -85,70 +85,78 @@ const streams = new Map();
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && mode === 'sse' && req.url.startsWith('/sse')) {
-    const session = `s${Date.now()}${Math.random().toString(16).slice(2)}`;
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-store',
-      Connection: 'keep-alive',
-    });
-    streams.set(session, res);
-    res.write(`event: endpoint\ndata: /messages?session=${session}\n\n`);
-    const timer = setInterval(() => {
-      try {
-        res.write(': ping\n\n');
-      } catch {
-        clearInterval(timer);
-      }
-    }, 5000);
-    timer.unref?.();
-    req.on('close', () => {
-      clearInterval(timer);
-      streams.delete(session);
-    });
+    handleSseStream(req, res);
     return;
   }
 
   if (req.method === 'POST') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    let message;
-    try {
-      message = JSON.parse(body);
-    } catch {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse' } }));
-      return;
-    }
-    if (mode === 'sse') {
-      const url = new URL(req.url, 'http://127.0.0.1');
-      const stream = streams.get(url.searchParams.get('session'));
-      if (!stream) {
-        res.writeHead(404).end();
-        return;
-      }
-      const response = rpc(message);
-      res.writeHead(202).end();
-      if (response) stream.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
-      return;
-    }
-    if (slowMs && (message.method === 'tools/call' || message.method === 'tools/list')) {
-      await new Promise((resolve) => setTimeout(resolve, slowMs));
-    }
-    const response = rpc(message);
-    if (!response) {
-      res.writeHead(202).end();
-      return;
-    }
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Mcp-Session-Id': 'mock-session',
-    });
-    res.end(JSON.stringify(response));
+    await handlePostRequest(req, res);
     return;
   }
 
   res.writeHead(405).end();
 });
+
+function handleSseStream(req, res) {
+  const session = `s${Date.now()}${Math.random().toString(16).slice(2)}`;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+  });
+  streams.set(session, res);
+  res.write(`event: endpoint\ndata: /messages?session=${session}\n\n`);
+  const timer = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(timer);
+    }
+  }, 5000);
+  timer.unref?.();
+  req.on('close', () => {
+    clearInterval(timer);
+    streams.delete(session);
+  });
+}
+
+async function handlePostRequest(req, res) {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  let message;
+  try {
+    message = JSON.parse(body);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse' } }));
+    return;
+  }
+  if (mode === 'sse') {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const stream = streams.get(url.searchParams.get('session'));
+    if (!stream) {
+      res.writeHead(404).end();
+      return;
+    }
+    const response = rpc(message);
+    res.writeHead(202).end();
+    if (response) stream.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
+    return;
+  }
+  if (slowMs && (message.method === 'tools/call' || message.method === 'tools/list')) {
+    await new Promise((resolve) => setTimeout(resolve, slowMs));
+  }
+  const response = rpc(message);
+  if (!response) {
+    res.writeHead(202).end();
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/json',
+    'Mcp-Session-Id': 'mock-session',
+  });
+  res.end(JSON.stringify(response));
+}
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`mcp mock ${mode} on ${port}`);

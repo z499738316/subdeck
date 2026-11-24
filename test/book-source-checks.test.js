@@ -267,6 +267,17 @@ function insertRunRow({
 }
 
 test('UA 与 L1/L2 构造：只接受 http(s)，不执行模板与 JS', () => {
+  runUserAgentAndTargetConstructionTest();
+});
+
+function runUserAgentAndTargetConstructionTest() {
+  assertUserAgentParsing();
+  assertBookSourceTargetProbeLevels();
+  assertBookSourceTargetRejectsInvalidUrls();
+  assertBookSourceTargetL2EdgeCases();
+}
+
+function assertUserAgentParsing() {
   assert.equal(parseBookSourceUserAgent({}), DEFAULT_BOOK_SOURCE_UA);
   assert.equal(
     parseBookSourceUserAgent({ header: JSON.stringify({ 'User-Agent': 'Legado/1.0' }) }),
@@ -283,7 +294,9 @@ test('UA 与 L1/L2 构造：只接受 http(s)，不执行模板与 JS', () => {
     parseBookSourceUserAgent({ header: JSON.stringify({ 'User-Agent': 'x'.repeat(800) }) }).length,
     512
   );
+}
 
+function assertBookSourceTargetProbeLevels() {
   const normal = analyzeBookSourceTarget(
     bookSource('https://www.example.com/site', {
       searchUrl: 'https://www.example.com/search?q={{key}}&page={{page}}',
@@ -298,7 +311,9 @@ test('UA 与 L1/L2 构造：只接受 http(s)，不执行模板与 JS', () => {
   const siteOnly = analyzeBookSourceTarget(bookSource('https://www.example.com/site'));
   assert.equal(siteOnly.probeLevel, 'site');
   assert.equal(siteOnly.l2.applicable, false);
+}
 
+function assertBookSourceTargetRejectsInvalidUrls() {
   for (const [url, reasonCode] of [
     ['', 'no_probe_target'],
     ['ftp://www.example.com/site', 'no_probe_target'],
@@ -312,7 +327,9 @@ test('UA 与 L1/L2 构造：只接受 http(s)，不执行模板与 JS', () => {
     assert.equal(target.probeable, false, url);
     assert.equal(target.reasonCode, reasonCode, url);
   }
+}
 
+function assertBookSourceTargetL2EdgeCases() {
   const unsupportedPlaceholder = analyzeBookSourceTarget(
     bookSource('https://www.example.com/site', {
       searchUrl: 'https://www.example.com/search?q={{bookName}}',
@@ -333,9 +350,13 @@ test('UA 与 L1/L2 构造：只接受 http(s)，不执行模板与 JS', () => {
   );
   assert.equal(unbuildable.l2.unbuildable, true);
   assert.equal(unbuildable.probeLevel, 'site_search');
-});
+}
 
 test('三态组合判定表覆盖 L1 × L2 与挑战优先级', () => {
+  runCombineProbeTableTest();
+});
+
+function runCombineProbeTableTest() {
   const probe = (kind, reasonCode = '', extra = {}) => ({
     kind,
     reasonCode,
@@ -346,6 +367,12 @@ test('三态组合判定表覆盖 L1 × L2 与挑战优先级', () => {
     ...extra,
   });
 
+  assertCombinePassCases(probe);
+  assertCombineL2OverrideCases(probe);
+  assertCombineL1SuspectCases(probe);
+}
+
+function assertCombinePassCases(probe) {
   const passNoL2 = combineBookSourceProbes({ l1: probe('pass') });
   assert.equal(passNoL2.status, 'pass');
   assert.equal(passNoL2.stage, 'l1');
@@ -383,7 +410,9 @@ test('三态组合判定表覆盖 L1 × L2 与挑战优先级', () => {
   });
   assert.equal(unbuildable.status, 'unknown');
   assert.equal(unbuildable.reasonCode, 'l2_unbuildable');
+}
 
+function assertCombineL2OverrideCases(probe) {
   const l1HardL2Pass = combineBookSourceProbes({
     l1: probe('suspect', 'http_404', { httpStatus: 404 }),
     l2: probe('pass', '', { httpStatus: 200 }),
@@ -416,7 +445,9 @@ test('三态组合判定表覆盖 L1 × L2 与挑战优先级', () => {
   });
   assert.equal(l1HardUnbuildable.status, 'unknown');
   assert.equal(l1HardUnbuildable.reasonCode, 'l2_unbuildable');
+}
 
+function assertCombineL1SuspectCases(probe) {
   const l1Soft = combineBookSourceProbes({
     l1: probe('suspect', 'connect_timeout'),
     l2: probe('pass'),
@@ -432,7 +463,7 @@ test('三态组合判定表覆盖 L1 × L2 与挑战优先级', () => {
   const noTarget = combineBookSourceProbes({});
   assert.equal(noTarget.status, 'unknown');
   assert.equal(noTarget.reasonCode, 'no_probe_target');
-});
+}
 
 test('登录/验证码/JS 挑战识别，登录优先于 JS 挑战', () => {
   assert.equal(
@@ -729,6 +760,16 @@ test('单批 200 条与 800 请求上限，未开始条目不覆盖旧结果', a
 });
 
 test('取消、批次超时与单书源超时都只写已开始条目', async () => {
+  await runBookSourceCheckCancelAndTimeoutTest();
+});
+
+async function runBookSourceCheckCancelAndTimeoutTest() {
+  await runBookSourceCheckCancelScenario();
+  await runBookSourceCheckRunBudgetScenario();
+  await runBookSourceCheckSingleSourceTimeoutScenario();
+}
+
+async function runBookSourceCheckCancelScenario() {
   setBookSourceCheckTimingForTest({ hostIntervalMs: 0, manualCooldownMs: 0 });
   const collection = addCollection(
     Array.from({ length: 6 }, (_, index) =>
@@ -739,19 +780,21 @@ test('取消、批次超时与单书源超时都只写已开始条目', async ()
     await delay(200, options.signal);
     return textResponse('ok');
   };
-  let started = await startBookSourceCheckRun({
+  const started = await startBookSourceCheckRun({
     scope: { mode: 'selected', resourceIds: [collection.id] },
   });
   const cancelled = cancelBookSourceCheckRun(started.runId);
   assert.equal(cancelled.cancelled, true);
-  let run = await waitRun(started.runId);
+  const run = await waitRun(started.runId);
   assert.equal(run.cancelled, true);
   assert.ok(run.checked < 6);
   assert.ok(run.notStarted > 0);
   assert.equal(run.checked + run.notStarted, 6);
   const count = db.prepare('SELECT COUNT(*) AS count FROM book_source_checks').get();
   assert.equal(Number(count.count), run.checked);
+}
 
+async function runBookSourceCheckRunBudgetScenario() {
   db.exec('DELETE FROM book_source_checks');
   db.exec('DELETE FROM book_source_check_runs');
   setBookSourceCheckTimingForTest({ runBudgetMs: 70, sourceBudgetMs: 2000 });
@@ -764,10 +807,10 @@ test('取消、批次超时与单书源超时都只写已开始条目', async ()
     await delay(300, options.signal);
     return textResponse('ok');
   };
-  started = await startBookSourceCheckRun({
+  const started = await startBookSourceCheckRun({
     scope: { mode: 'selected', resourceIds: [slow.id] },
   });
-  run = await waitRun(started.runId);
+  const run = await waitRun(started.runId);
   assert.equal(run.timedOut, true);
   assert.ok(run.checked < 6);
   assert.equal(run.checked + run.notStarted, 6);
@@ -775,7 +818,9 @@ test('取消、批次超时与单书源超时都只写已开始条目', async ()
     .prepare("SELECT COUNT(*) AS count FROM book_source_checks WHERE status = 'unknown'")
     .get();
   assert.ok(Number(incomplete.count) > 0);
+}
 
+async function runBookSourceCheckSingleSourceTimeoutScenario() {
   db.exec('DELETE FROM book_source_checks');
   db.exec('DELETE FROM book_source_check_runs');
   setBookSourceCheckTimingForTest({
@@ -786,17 +831,17 @@ test('取消、批次超时与单书源超时都只写已开始条目', async ()
   const singleCollection = addCollection([
     bookSource('https://11.11.11.42/slow', { bookSourceName: '单条超时' }),
   ]);
-  started = await startBookSourceCheckRun({
+  const started = await startBookSourceCheckRun({
     scope: { mode: 'selected', resourceIds: [singleCollection.id] },
   });
-  run = await waitRun(started.runId);
+  const run = await waitRun(started.runId);
   assert.equal(run.timedOut, false);
   assert.equal(run.checked, 1);
   assert.equal(run.unknown, 1);
   const row = db.prepare('SELECT status, reason_code FROM book_source_checks').get();
   assert.equal(row.status, 'unknown');
   assert.equal(row.reason_code, 'incomplete');
-});
+}
 
 test('单请求超时按白名单重试一次；非重试错误只请求一次', async () => {
   setBookSourceCheckTimingForTest({
@@ -878,6 +923,10 @@ test('手动批次/单条复检限频、空范围 400、运行中 409', async ()
 });
 
 test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
+  runBookSourceCheckBoardTest();
+});
+
+function runBookSourceCheckBoardTest() {
   const now = Date.now();
   const collection = addCollection([
     bookSource('https://11.11.11.70/a', { bookSourceName: '通过书源' }),
@@ -909,6 +958,12 @@ test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
     checkedAt: new Date(now - 40 * 24 * 3600 * 1000).toISOString(),
   });
 
+  assertBookSourceCheckOverviewSummary(now);
+  assertBookSourceCheckFilters(now, collection, passHash, suspectHash);
+  assertBookSourceCheckPagingAndDetail(now, expiredHash);
+}
+
+function assertBookSourceCheckOverviewSummary(now) {
   const overview = getBookSourceCheckOverview({ now });
   assert.equal(overview.summary.sourceTotal, 3);
   assert.equal(overview.summary.disabledSources, 1);
@@ -920,7 +975,9 @@ test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
   const disabled = overview.items.find((item) => item.hash === __test.hashOf('https://11.11.11.70/d'));
   assert.equal(disabled.status, 'disabled');
   assert.equal(disabled.statusLabel, '不参与');
+}
 
+function assertBookSourceCheckFilters(now, collection, passHash, suspectHash) {
   const suspectOnly = getBookSourceCheckOverview({ status: 'suspect', now });
   assert.equal(suspectOnly.total, 1);
   assert.equal(suspectOnly.items[0].hash, suspectHash);
@@ -933,7 +990,9 @@ test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
   assert.equal(byName.items[0].hash, passHash);
   const byCollection = getBookSourceCheckOverview({ q: collection.name, now });
   assert.equal(byCollection.total, 4);
+}
 
+function assertBookSourceCheckPagingAndDetail(now, expiredHash) {
   const paged = getBookSourceCheckOverview({ page: 2, pageSize: 2, now });
   assert.equal(paged.total, 4);
   assert.equal(paged.pageCount, 2);
@@ -951,7 +1010,7 @@ test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
     () => getBookSourceCheckDetail('not-a-hash', { now }),
     (err) => err instanceof HttpError && err.status === 404
   );
-});
+}
 
 test('3xx 原因码：不可跟随的 3xx 归 http_3xx，可跟随的 3xx 缺 Location 归 redirect_error', async () => {
   probeHandler = async () =>
@@ -1013,7 +1072,17 @@ test('过期疑似不计入排除；最新结果覆盖旧结论', () => {
 });
 
 test('保留策略：单书源 10 条/90 天且保底 1 条，批次 50 条/180 天，清理 ≤500', () => {
+  runBookSourceCheckRetentionTest();
+});
+
+function runBookSourceCheckRetentionTest() {
   const now = Date.now();
+  assertBookSourceChecksPerSourceRetention(now);
+  assertBookSourceRunsRetention(now);
+  assertBookSourceRunsInterrupted(now);
+}
+
+function assertBookSourceChecksPerSourceRetention(now) {
   const url = 'https://11.11.11.80/retain';
   for (let index = 0; index < 12; index += 1) {
     insertCheck({ url, status: 'pass', checkedAt: new Date(now - index * 1000).toISOString() });
@@ -1055,7 +1124,9 @@ test('保留策略：单书源 10 条/90 天且保底 1 条，批次 50 条/180 
       .get(__test.hashOf(keepLatestUrl)).count,
     1
   );
+}
 
+function assertBookSourceRunsRetention(now) {
   for (let index = 0; index < 55; index += 1) {
     insertRunRow({
       runId: `run-${String(index).padStart(3, '0')}`,
@@ -1073,7 +1144,9 @@ test('保留策略：单书源 10 条/90 天且保底 1 条，批次 50 条/180 
     .prepare('SELECT COUNT(*) AS count FROM book_source_check_runs WHERE run_id = ?')
     .get('old-run');
   assert.equal(oldRun.count, 0);
+}
 
+function assertBookSourceRunsInterrupted(now) {
   db.exec('DELETE FROM book_source_check_runs');
   const interruptedAt = new Date(now + 5000).toISOString();
   insertRunRow({
@@ -1092,9 +1165,13 @@ test('保留策略：单书源 10 条/90 天且保底 1 条，批次 50 条/180 
   assert.equal(interrupted.interrupted, true);
   assert.equal(interrupted.statusLabel, '中断');
   assert.equal(interrupted.notStarted, 6);
-});
+}
 
 test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新疑似，空结果 502', () => {
+  runBookSourceAggregateHealthFilterTest();
+});
+
+function runBookSourceAggregateHealthFilterTest() {
   const now = Date.now();
   const collection = addCollection([
     bookSource('https://11.11.11.90/unchecked'),
@@ -1121,6 +1198,13 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
     checkedAt: new Date(now - 40 * 24 * 3600 * 1000).toISOString(),
   });
 
+  assertLegacyAggregateHealthFilterDefault(collection);
+  assertInvalidHealthFilterFallsBack(collection);
+  assertReachableAggregateHealthFilter(collection);
+  assertReachableOnlySuspectsThrows();
+}
+
+function assertLegacyAggregateHealthFilterDefault(collection) {
   const legacy = normalizeAggregateInput({
     name: '旧书源聚合',
     slug: 'book-legacy',
@@ -1137,7 +1221,9 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
   assert.equal(legacyBuilt.stats.bookSources, 4);
   assert.equal(JSON.parse(legacyBuilt.content).length, 4);
   assert.ok(!('healthFilter' in JSON.parse(legacyBuilt.content)[0]));
+}
 
+function assertInvalidHealthFilterFallsBack(collection) {
   const invalid = normalizeAggregateInput({
     name: '非法过滤',
     slug: 'book-invalid',
@@ -1146,7 +1232,9 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
   });
   assert.match(invalid.warnings.join('\n'), /健康过滤参数不合法/);
   assert.equal(invalid.value.config.healthFilter, 'all');
+}
 
+function assertReachableAggregateHealthFilter(collection) {
   const reachable = normalizeAggregateInput({
     name: '网络可达',
     slug: 'book-reachable',
@@ -1189,7 +1277,9 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
   });
   assert.equal(emptyPreview.stats.merged, 0);
   assert.ok(emptyPreview.warnings.some((item) => item.includes('没有可体检')));
+}
 
+function assertReachableOnlySuspectsThrows() {
   db.exec('DELETE FROM resources');
   db.exec('DELETE FROM book_source_checks');
   const onlySuspect = addCollection([bookSource('https://11.11.11.91/only')]);
@@ -1214,7 +1304,7 @@ test('聚合 healthFilter：默认 all，reachable 只排除最近 30 天最新�
       }),
     (err) => err instanceof HttpError && err.status === 502
   );
-});
+}
 
 test('reachable 保留停用书源条目（30 天内 suspected 与过期均保留），预览统计一致', () => {
   const now = Date.now();

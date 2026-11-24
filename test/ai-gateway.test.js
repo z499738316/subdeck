@@ -353,6 +353,28 @@ test('weighted 故障转移：首个 500 后按抽样顺序尝试下一个且不
   assert.deepEqual(calls, [a.ai.model, b.ai.model], '同一请求内不重复尝试已失败模型');
 });
 
+async function runWeightedFailoverAbortCase(a, b) {
+  resetAiGatewayState();
+  const aborted = aiAggregateConfig([a.id, b.id]);
+  let abortedCalls = 0;
+  globalThis.fetch = async () => {
+    abortedCalls += 1;
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  setAiGatewayRandomSource(() => 0);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () => requestWithFailover(aborted, {
+      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+      stream: false,
+      signal: controller.signal,
+    }),
+    (err) => err instanceof HttpError && err.status === 499
+  );
+  assert.equal(abortedCalls, 0);
+}
+
 test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止', async () => {
   const a = addAiResource();
   const b = addAiResource();
@@ -392,26 +414,7 @@ test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止',
       (err) => err instanceof AiUpstreamError && err.status === 502
     );
     assert.equal(closedCalls, 1, 'failover=false 只尝试抽样第 1 个');
-
-    resetAiGatewayState();
-    const aborted = aiAggregateConfig([a.id, b.id]);
-    let abortedCalls = 0;
-    globalThis.fetch = async () => {
-      abortedCalls += 1;
-      return jsonResponse({ type: 'message', content: [] });
-    };
-    setAiGatewayRandomSource(() => 0);
-    const controller = new AbortController();
-    controller.abort();
-    await assert.rejects(
-      () => requestWithFailover(aborted, {
-        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-        stream: false,
-        signal: controller.signal,
-      }),
-      (err) => err instanceof HttpError && err.status === 499
-    );
-    assert.equal(abortedCalls, 0);
+    await runWeightedFailoverAbortCase(a, b);
   } finally {
     setAiGatewayRandomSource(null);
   }
@@ -949,49 +952,7 @@ test('validateAnthropicMessagesBody 校验最小 Anthropic 请求结构', () => 
   );
 });
 
-test('validateAnthropicMessagesBody 校验 thinking 与 tool_choice 冲突', () => {
-  const base = {
-    model: 'claude-test',
-    max_tokens: 1024,
-    messages: [{ role: 'user', content: 'hi' }],
-  };
-  assert.match(
-    validateAnthropicMessagesBody({ ...base, thinking: 'enabled' }),
-    /thinking 必须是对象/
-  );
-  assert.match(
-    validateAnthropicMessagesBody({ ...base, thinking: { type: 'auto' } }),
-    /thinking\.type/
-  );
-  assert.match(
-    validateAnthropicMessagesBody({ ...base, thinking: { type: 'enabled' } }),
-    /budget_tokens/
-  );
-  assert.match(
-    validateAnthropicMessagesBody({
-      ...base,
-      thinking: { type: 'enabled', budget_tokens: 0 },
-    }),
-    /budget_tokens/
-  );
-  assert.match(
-    validateAnthropicMessagesBody({
-      ...base,
-      thinking: { type: 'enabled', budget_tokens: 1024 },
-    }),
-    /小于 max_tokens/
-  );
-  assert.equal(
-    validateAnthropicMessagesBody({
-      ...base,
-      thinking: { type: 'enabled', budget_tokens: 512 },
-    }),
-    null
-  );
-  assert.equal(
-    validateAnthropicMessagesBody({ ...base, thinking: { type: 'disabled' } }),
-    null
-  );
+function assertThinkingPassthroughVariants(base) {
   // Claude 4.6+ 使用 adaptive，Sonnet 5.5 使用 between_tools；网关原样透传。
   for (const thinking of [{ type: 'adaptive' }, { type: 'adaptive', display: 'summarized' }, { type: 'between_tools' }]) {
     assert.equal(validateAnthropicMessagesBody({ ...base, thinking }), null);
@@ -1036,6 +997,52 @@ test('validateAnthropicMessagesBody 校验 thinking 与 tool_choice 冲突', () 
     ),
     null
   );
+}
+
+test('validateAnthropicMessagesBody 校验 thinking 与 tool_choice 冲突', () => {
+  const base = {
+    model: 'claude-test',
+    max_tokens: 1024,
+    messages: [{ role: 'user', content: 'hi' }],
+  };
+  assert.match(
+    validateAnthropicMessagesBody({ ...base, thinking: 'enabled' }),
+    /thinking 必须是对象/
+  );
+  assert.match(
+    validateAnthropicMessagesBody({ ...base, thinking: { type: 'auto' } }),
+    /thinking\.type/
+  );
+  assert.match(
+    validateAnthropicMessagesBody({ ...base, thinking: { type: 'enabled' } }),
+    /budget_tokens/
+  );
+  assert.match(
+    validateAnthropicMessagesBody({
+      ...base,
+      thinking: { type: 'enabled', budget_tokens: 0 },
+    }),
+    /budget_tokens/
+  );
+  assert.match(
+    validateAnthropicMessagesBody({
+      ...base,
+      thinking: { type: 'enabled', budget_tokens: 1024 },
+    }),
+    /小于 max_tokens/
+  );
+  assert.equal(
+    validateAnthropicMessagesBody({
+      ...base,
+      thinking: { type: 'enabled', budget_tokens: 512 },
+    }),
+    null
+  );
+  assert.equal(
+    validateAnthropicMessagesBody({ ...base, thinking: { type: 'disabled' } }),
+    null
+  );
+  assertThinkingPassthroughVariants(base);
 });
 
 test('handleMessagesRequest 在入口拦截无效参数与 thinking/tool_choice 冲突', async () => {
@@ -1126,21 +1133,7 @@ test('Anthropic 上游在预算过小时补 thinking.disabled，显式设置保�
   assert.equal(captured[4].thinking, undefined);
 });
 
-test('thinking 注入只在预算过小或强制工具选择时发生，阈值可配置', async () => {
-  const resource = addAiResource();
-  const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
-  const captured = [];
-  globalThis.fetch = async (url, init) => {
-    captured.push({ url: String(url), body: JSON.parse(init.body) });
-    return jsonResponse({ type: 'message', content: [] });
-  };
-  const send = (extra) =>
-    requestWithFailover(aggregate, {
-      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
-      stream: false,
-    });
-  const lastThinking = () => captured.at(-1).body.thinking;
-
+async function runThinkingDefaultBudgetChecks(send, lastThinking) {
   // 默认阈值 1024：低于阈值补 disabled，达到阈值保留上游默认（不注入），
   // 这样大预算的正常对话轮能看到思考流，而小预算的后台调用不会被思考耗光。
   await send({ max_tokens: 1023 });
@@ -1161,7 +1154,9 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
   // 客户端显式提供 thinking 时不受阈值影响，小预算也原样透传。
   await send({ max_tokens: 64, thinking: { type: 'adaptive' } });
   assert.deepEqual(lastThinking(), { type: 'adaptive' });
+}
 
+async function runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThinking) {
   // OpenAI 入站转换后补 max_tokens 4096，达到阈值不再注入。
   await requestWithFailover(aggregate, {
     inbound: 'openai',
@@ -1201,7 +1196,9 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
   });
   assert.equal(lastThinking(), undefined);
   assert.deepEqual(captured.at(-1).body.messages[1].content[0], replayedThinking);
+}
 
+async function runCountTokensInjectionChecks(aggregate, captured) {
   // count_tokens 转发前会删掉 max_tokens，拿不到预算，仍然注入。
   const messageFetch = async (url, init) => {
     captured.push({ url: String(url), body: JSON.parse(init.body) });
@@ -1226,7 +1223,10 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
   assert.deepEqual(captured.at(-1).body.thinking, { type: 'disabled' });
 
   globalThis.fetch = messageFetch;
+  return { messageFetch, sendCountTokens };
+}
 
+async function runThinkingEnvThresholdChecks(send, lastThinking, messageFetch, sendCountTokens, captured) {
   // 阈值可配置：调高后原本放行的预算重新注入；0 表示从不注入；非法值回落默认。
   process.env.AI_THINKING_MIN_MAX_TOKENS = '4096';
   try {
@@ -1254,6 +1254,9 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
     delete process.env.AI_THINKING_MIN_MAX_TOKENS;
     globalThis.fetch = messageFetch;
   }
+}
+
+async function runThinkingEnvInvalidChecks(send, lastThinking) {
   // 首尾空白按 trim 后接受；超出安全整数范围的值回落默认（parseInt 会得到 1e20，
   // 只有 Number.isSafeInteger 这道校验能拦住它）。
   process.env.AI_THINKING_MIN_MAX_TOKENS = '  2048  ';
@@ -1287,7 +1290,9 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
       delete process.env.AI_THINKING_MIN_MAX_TOKENS;
     }
   }
+}
 
+async function runThinkingOpenAiUpstreamCheck(lastThinking) {
   // OpenAI 上游无论预算大小都不注入。
   const openai = addAiResource({ protocol: 'openai' });
   const openaiAggregate = addAiAggregate([openai.id], { strategy: 'first', failover: false });
@@ -1296,32 +1301,35 @@ test('thinking 注入只在预算过小或强制工具选择时发生，阈值�
     stream: false,
   });
   assert.equal(lastThinking(), undefined);
-});
+}
 
-test('per-resource thinkingPolicy：always 总是注入，never 从不注入，auto 跟随全局阈值', async () => {
-  const always = addAiResource({ thinkingPolicy: 'always' });
-  const alwaysAgg = addAiAggregate([always.id], { strategy: 'first', failover: false });
-  const never = addAiResource({ thinkingPolicy: 'never' });
-  const neverAgg = addAiAggregate([never.id], { strategy: 'first', failover: false });
-  const auto = addAiResource();
-  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
-  // 写读路径都不能丢掉 thinkingPolicy：insertResource 落库后 findResourceById 原样取回。
-  assert.equal(findResourceById(always.id).ai.thinkingPolicy, 'always');
-  assert.equal(findResourceById(never.id).ai.thinkingPolicy, 'never');
-  assert.equal(findResourceById(auto.id).ai.thinkingPolicy, 'auto');
-
+async function runThinkingInjectionTest() {
+  const resource = addAiResource();
+  const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
   const captured = [];
   globalThis.fetch = async (url, init) => {
-    captured.push(JSON.parse(init.body));
+    captured.push({ url: String(url), body: JSON.parse(init.body) });
     return jsonResponse({ type: 'message', content: [] });
   };
-  const send = (aggregate, extra) =>
+  const send = (extra) =>
     requestWithFailover(aggregate, {
       body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
       stream: false,
     });
-  const lastThinking = () => captured.at(-1).thinking;
+  const lastThinking = () => captured.at(-1).body.thinking;
+  await runThinkingDefaultBudgetChecks(send, lastThinking);
+  await runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThinking);
+  const { messageFetch, sendCountTokens } = await runCountTokensInjectionChecks(aggregate, captured);
+  await runThinkingEnvThresholdChecks(send, lastThinking, messageFetch, sendCountTokens, captured);
+  await runThinkingEnvInvalidChecks(send, lastThinking);
+  await runThinkingOpenAiUpstreamCheck(lastThinking);
+}
 
+test('thinking 注入只在预算过小或强制工具选择时发生，阈值可配置', async () => {
+  await runThinkingInjectionTest();
+});
+
+async function runPerResourceAlwaysChecks(send, lastThinking, alwaysAgg) {
   // always：大预算、非强制工具选择也注入（开思考后单次响应过慢的模型用它关掉思考）。
   await send(alwaysAgg, { max_tokens: 32000 });
   assert.deepEqual(lastThinking(), { type: 'disabled' });
@@ -1333,6 +1341,9 @@ test('per-resource thinkingPolicy：always 总是注入，never 从不注入，a
   } finally {
     delete process.env.AI_THINKING_MODE;
   }
+}
+
+async function runPerResourceNeverAutoChecks(send, lastThinking, neverAgg, autoAgg, alwaysAgg) {
   // never：小预算也不注入（拒绝 thinking.disabled 的上游用它免掉白付的 400 + 重试）。
   await send(neverAgg, { max_tokens: 32 });
   assert.equal(lastThinking(), undefined);
@@ -1359,7 +1370,74 @@ test('per-resource thinkingPolicy：always 总是注入，never 从不注入，a
   const openaiAgg = addAiAggregate([openaiAlways.id], { strategy: 'first', failover: false });
   await send(openaiAgg, { max_tokens: 32 });
   assert.equal(lastThinking(), undefined);
+}
+
+test('per-resource thinkingPolicy：always 总是注入，never 从不注入，auto 跟随全局阈值', async () => {
+  const always = addAiResource({ thinkingPolicy: 'always' });
+  const alwaysAgg = addAiAggregate([always.id], { strategy: 'first', failover: false });
+  const never = addAiResource({ thinkingPolicy: 'never' });
+  const neverAgg = addAiAggregate([never.id], { strategy: 'first', failover: false });
+  const auto = addAiResource();
+  const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
+  // 写读路径都不能丢掉 thinkingPolicy：insertResource 落库后 findResourceById 原样取回。
+  assert.equal(findResourceById(always.id).ai.thinkingPolicy, 'always');
+  assert.equal(findResourceById(never.id).ai.thinkingPolicy, 'never');
+  assert.equal(findResourceById(auto.id).ai.thinkingPolicy, 'auto');
+
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push(JSON.parse(init.body));
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const send = (aggregate, extra) =>
+    requestWithFailover(aggregate, {
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }], ...extra },
+      stream: false,
+    });
+  const lastThinking = () => captured.at(-1).thinking;
+  await runPerResourceAlwaysChecks(send, lastThinking, alwaysAgg);
+  await runPerResourceNeverAutoChecks(send, lastThinking, neverAgg, autoAgg, alwaysAgg);
 });
+
+async function runGlobalOverrideAlwaysChecks(send, lastThinking, neverAgg) {
+  // override=always 压过 per-resource never。
+  setSetting('ai_thinking_override', 'always');
+  await send(neverAgg, { max_tokens: 32000 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  // override=always 也压过 env passthrough 与阈值 0（保底开关是最高优先级）。
+  process.env.AI_THINKING_MODE = 'passthrough';
+  await send(neverAgg, { max_tokens: 32000 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  delete process.env.AI_THINKING_MODE;
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '0';
+  await send(neverAgg, { max_tokens: 32 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+  // 但不覆盖客户端的显式 thinking。
+  await send(neverAgg, { max_tokens: 32000, thinking: { type: 'adaptive' } });
+  assert.deepEqual(lastThinking(), { type: 'adaptive' });
+}
+
+async function runGlobalOverrideRemainingChecks(send, lastThinking, neverAgg, alwaysAgg, autoAgg) {
+  // 直接改写 settings 表后下一个请求立即生效（没有缓存），压过 per-resource always。
+  setSetting('ai_thinking_override', 'never');
+  await send(alwaysAgg, { max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+
+  // 翻回 none 恢复 per-resource 策略。
+  setSetting('ai_thinking_override', 'none');
+  await send(alwaysAgg, { max_tokens: 32000 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send(neverAgg, { max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+
+  // 库里的非法值回落 none（不覆盖），auto 资源继续按阈值判定。
+  setSetting('ai_thinking_override', 'sometimes');
+  await send(autoAgg, { max_tokens: 32 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send(autoAgg, { max_tokens: 4096 });
+  assert.equal(lastThinking(), undefined);
+}
 
 test('全局 ai_thinking_override 压过 per-resource 策略与 env，运行时翻动立即生效', async () => {
   const never = addAiResource({ thinkingPolicy: 'never' });
@@ -1379,43 +1457,9 @@ test('全局 ai_thinking_override 压过 per-resource 策略与 env，运行时�
       stream: false,
     });
   const lastThinking = () => captured.at(-1).thinking;
-
   try {
-    // override=always 压过 per-resource never。
-    setSetting('ai_thinking_override', 'always');
-    await send(neverAgg, { max_tokens: 32000 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    // override=always 也压过 env passthrough 与阈值 0（保底开关是最高优先级）。
-    process.env.AI_THINKING_MODE = 'passthrough';
-    await send(neverAgg, { max_tokens: 32000 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    delete process.env.AI_THINKING_MODE;
-    process.env.AI_THINKING_MIN_MAX_TOKENS = '0';
-    await send(neverAgg, { max_tokens: 32 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
-    // 但不覆盖客户端的显式 thinking。
-    await send(neverAgg, { max_tokens: 32000, thinking: { type: 'adaptive' } });
-    assert.deepEqual(lastThinking(), { type: 'adaptive' });
-
-    // 直接改写 settings 表后下一个请求立即生效（没有缓存），压过 per-resource always。
-    setSetting('ai_thinking_override', 'never');
-    await send(alwaysAgg, { max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-
-    // 翻回 none 恢复 per-resource 策略。
-    setSetting('ai_thinking_override', 'none');
-    await send(alwaysAgg, { max_tokens: 32000 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    await send(neverAgg, { max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-
-    // 库里的非法值回落 none（不覆盖），auto 资源继续按阈值判定。
-    setSetting('ai_thinking_override', 'sometimes');
-    await send(autoAgg, { max_tokens: 32 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    await send(autoAgg, { max_tokens: 4096 });
-    assert.equal(lastThinking(), undefined);
+    await runGlobalOverrideAlwaysChecks(send, lastThinking, neverAgg);
+    await runGlobalOverrideRemainingChecks(send, lastThinking, neverAgg, alwaysAgg, autoAgg);
   } finally {
     setSetting('ai_thinking_override', 'none');
     delete process.env.AI_THINKING_MODE;
@@ -1467,6 +1511,77 @@ test('count_tokens 路径同样遵守全局 override 与 per-resource never', as
   }
 });
 
+async function runSettingsModeChecks(send, lastThinking) {
+  // DB passthrough 压过默认 off：小预算也不注入（生产够不着 env 时的设置页开关）。
+  setSetting('ai_thinking_mode', 'passthrough');
+  await send({ max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+  // DB off 压过 env passthrough：小预算注入。
+  setSetting('ai_thinking_mode', 'off');
+  process.env.AI_THINKING_MODE = 'passthrough';
+  await send({ max_tokens: 32 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  // DB 清空后回落 env passthrough：小预算不注入。
+  setSetting('ai_thinking_mode', '');
+  await send({ max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+  // DB 非法模式按未设置处理：仍回落 env passthrough。
+  setSetting('ai_thinking_mode', 'turbo');
+  await send({ max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+  // env 也没有 → 默认 off：小预算注入。
+  delete process.env.AI_THINKING_MODE;
+  await send({ max_tokens: 32 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  setSetting('ai_thinking_mode', '');
+}
+
+async function runSettingsThresholdChecks(send, lastThinking) {
+  // DB 阈值 999999 压过默认 1024：大预算也注入。
+  setSetting('ai_thinking_min_max_tokens', '999999');
+  await send({ max_tokens: 32000 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  // DB 阈值压过 env 阈值：DB 1024 + env 999999 → 预算 2048 不注入。
+  setSetting('ai_thinking_min_max_tokens', '1024');
+  process.env.AI_THINKING_MIN_MAX_TOKENS = '999999';
+  await send({ max_tokens: 2048 });
+  assert.equal(lastThinking(), undefined);
+  // DB 清空后回落 env 999999：预算 2048 注入。
+  setSetting('ai_thinking_min_max_tokens', '');
+  await send({ max_tokens: 2048 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  delete process.env.AI_THINKING_MIN_MAX_TOKENS;
+}
+
+async function runSettingsThresholdZeroChecks(send, lastThinking, autoAgg, captured, messageFetch) {
+  // DB 阈值 0 = 从不注入，消息与 count_tokens 两条路径都遵守。
+  setSetting('ai_thinking_min_max_tokens', '0');
+  await send({ max_tokens: 32 });
+  assert.equal(lastThinking(), undefined);
+  globalThis.fetch = async (url, init) => {
+    captured.push(JSON.parse(init.body));
+    return jsonResponse({ input_tokens: 7 });
+  };
+  const res = mockResponse();
+  await handleCountTokensRequest({
+    res,
+    aggregate: autoAgg,
+    body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+    clientHeaders: {},
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(captured.at(-1).thinking, undefined);
+  setSetting('ai_thinking_min_max_tokens', '');
+  globalThis.fetch = messageFetch;
+
+  // DB 非法阈值按未设置处理：回落默认 1024（512 注入、1024 放行）。
+  setSetting('ai_thinking_min_max_tokens', 'abc');
+  await send({ max_tokens: 512 });
+  assert.deepEqual(lastThinking(), { type: 'disabled' });
+  await send({ max_tokens: 1024 });
+  assert.equal(lastThinking(), undefined);
+}
+
 test('设置页 thinking 模式/阈值（DB）压过 env，未设置回落 env/默认', async () => {
   const auto = addAiResource();
   const autoAgg = addAiAggregate([auto.id], { strategy: 'first', failover: false });
@@ -1482,72 +1597,10 @@ test('设置页 thinking 模式/阈值（DB）压过 env，未设置回落 env/�
       stream: false,
     });
   const lastThinking = () => captured.at(-1).thinking;
-
   try {
-    // DB passthrough 压过默认 off：小预算也不注入（生产够不着 env 时的设置页开关）。
-    setSetting('ai_thinking_mode', 'passthrough');
-    await send({ max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-    // DB off 压过 env passthrough：小预算注入。
-    setSetting('ai_thinking_mode', 'off');
-    process.env.AI_THINKING_MODE = 'passthrough';
-    await send({ max_tokens: 32 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    // DB 清空后回落 env passthrough：小预算不注入。
-    setSetting('ai_thinking_mode', '');
-    await send({ max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-    // DB 非法模式按未设置处理：仍回落 env passthrough。
-    setSetting('ai_thinking_mode', 'turbo');
-    await send({ max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-    // env 也没有 → 默认 off：小预算注入。
-    delete process.env.AI_THINKING_MODE;
-    await send({ max_tokens: 32 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    setSetting('ai_thinking_mode', '');
-
-    // DB 阈值 999999 压过默认 1024：大预算也注入。
-    setSetting('ai_thinking_min_max_tokens', '999999');
-    await send({ max_tokens: 32000 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    // DB 阈值压过 env 阈值：DB 1024 + env 999999 → 预算 2048 不注入。
-    setSetting('ai_thinking_min_max_tokens', '1024');
-    process.env.AI_THINKING_MIN_MAX_TOKENS = '999999';
-    await send({ max_tokens: 2048 });
-    assert.equal(lastThinking(), undefined);
-    // DB 清空后回落 env 999999：预算 2048 注入。
-    setSetting('ai_thinking_min_max_tokens', '');
-    await send({ max_tokens: 2048 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    delete process.env.AI_THINKING_MIN_MAX_TOKENS;
-
-    // DB 阈值 0 = 从不注入，消息与 count_tokens 两条路径都遵守。
-    setSetting('ai_thinking_min_max_tokens', '0');
-    await send({ max_tokens: 32 });
-    assert.equal(lastThinking(), undefined);
-    globalThis.fetch = async (url, init) => {
-      captured.push(JSON.parse(init.body));
-      return jsonResponse({ input_tokens: 7 });
-    };
-    const res = mockResponse();
-    await handleCountTokensRequest({
-      res,
-      aggregate: autoAgg,
-      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
-      clientHeaders: {},
-    });
-    assert.equal(res.statusCode, 200);
-    assert.equal(captured.at(-1).thinking, undefined);
-    setSetting('ai_thinking_min_max_tokens', '');
-    globalThis.fetch = messageFetch;
-
-    // DB 非法阈值按未设置处理：回落默认 1024（512 注入、1024 放行）。
-    setSetting('ai_thinking_min_max_tokens', 'abc');
-    await send({ max_tokens: 512 });
-    assert.deepEqual(lastThinking(), { type: 'disabled' });
-    await send({ max_tokens: 1024 });
-    assert.equal(lastThinking(), undefined);
+    await runSettingsModeChecks(send, lastThinking);
+    await runSettingsThresholdChecks(send, lastThinking);
+    await runSettingsThresholdZeroChecks(send, lastThinking, autoAgg, captured, messageFetch);
   } finally {
     setSetting('ai_thinking_mode', '');
     setSetting('ai_thinking_min_max_tokens', '');
@@ -1755,6 +1808,28 @@ test('强制工具选择触发的注入被上游 400 拒绝时同样去掉字段
   assert.equal(bodies[1].max_tokens, 4096);
 });
 
+async function runNoInjectionRetryCheck(aggregate, bodies) {
+  // 第三种：预算足够大 → 网关根本没注入 thinking，此时即使上游 400 的文案里含
+  // "thinking"（例如抱怨客户端 messages 里回传的 thinking 块签名无效），也不该重试。
+  // 这条锁住「是否注入靠引用相等判定」的契约：如果 withDefaultThinkingDisabled 在
+  // 不注入的分支上多做一次浅拷贝，injectedThinking 会被误判为 true，白付一次
+  // 去字段重试往返（删不掉任何东西，上游照样 400）。
+  bodies.length = 0;
+  await assert.rejects(
+    () => requestWithFailover(aggregate, {
+      body: {
+        model: 'client-model',
+        max_tokens: 32000,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      stream: false,
+    }),
+    (err) => err instanceof AiUpstreamError && err.status === 400
+  );
+  assert.equal(bodies.length, 1, '未注入时不应触发去字段重试');
+  assert.equal(bodies[0].thinking, undefined, '大预算且未显式提供时上游体不该有 thinking');
+}
+
 test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重试', async () => {
   const resource = addAiResource();
   const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
@@ -1799,26 +1874,7 @@ test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重�
   );
   assert.equal(bodies.length, 1);
   assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
-
-  // 第三种：预算足够大 → 网关根本没注入 thinking，此时即使上游 400 的文案里含
-  // "thinking"（例如抱怨客户端 messages 里回传的 thinking 块签名无效），也不该重试。
-  // 这条锁住「是否注入靠引用相等判定」的契约：如果 withDefaultThinkingDisabled 在
-  // 不注入的分支上多做一次浅拷贝，injectedThinking 会被误判为 true，白付一次
-  // 去字段重试往返（删不掉任何东西，上游照样 400）。
-  bodies.length = 0;
-  await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: {
-        model: 'client-model',
-        max_tokens: 32000,
-        messages: [{ role: 'user', content: 'hi' }],
-      },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 400
-  );
-  assert.equal(bodies.length, 1, '未注入时不应触发去字段重试');
-  assert.equal(bodies[0].thinking, undefined, '大预算且未显式提供时上游体不该有 thinking');
+  await runNoInjectionRetryCheck(aggregate, bodies);
 });
 
 test('count_tokens 优先转发 Anthropic 上游并校验返回值', async () => {
@@ -2713,33 +2769,7 @@ test('sanitizeSseErrorBlock 拦截 event 名夹带敏感值与非法 data', () =
   );
 });
 
-test('sanitizeSseErrorBlock 任何非 error 事件下的 [DONE] 都按结束标记透传', () => {
-  // 与其他流式路径保持一致：具名但非 error 的事件 + [DONE] 不是错误。
-  assert.equal(
-    sanitizeSseErrorBlock('event: message\ndata: [DONE]'),
-    null
-  );
-  assert.equal(
-    sanitizeSseErrorBlock('event: message_start\ndata: [DONE]\n\n'),
-    null
-  );
-  // 块内夹带未知行时仍按合法字段重建，并丢弃敏感行。
-  const secret = 'custom-secret-xyz';
-  const origin = 'http://127.0.0.1:4567';
-  const out = sanitizeSseErrorBlock(
-    `event: message\ndata: [DONE]\nX-Secret: ${secret} at ${origin}`,
-    [origin],
-    [secret]
-  );
-  assert.ok(out);
-  assert.match(out, /^event: message/);
-  assert.match(out, /^data: \[DONE\]/m);
-  assert.doesNotMatch(out, /custom-secret|127\.0\.0\.1|X-Secret/);
-  // `event: error` + [DONE] 是矛盾形状，继续按错误降级。
-  const errorBlock = sanitizeSseErrorBlock('event: error\ndata: [DONE]');
-  assert.match(errorBlock, /^event: error/);
-  assert.match(errorBlock, /上游流式响应返回错误/);
-
+function assertSseDonePassThroughTail(secret, origin) {
   // 纯文本心跳不是错误：无额外行时原样透传，有额外行时按合法字段重建。
   assert.equal(sanitizeSseErrorBlock('data: ping'), null);
   assert.equal(sanitizeSseErrorBlock('event: message\ndata: HEARTBEAT'), null);
@@ -2774,6 +2804,36 @@ test('sanitizeSseErrorBlock 任何非 error 事件下的 [DONE] 都按结束标�
   const pingError = sanitizeSseErrorBlock(`event: error\ndata: ping ${secret} at ${origin}`, [origin], [secret]);
   assert.match(pingError, /^event: error/);
   assert.match(pingError, /上游流式响应返回错误/);
+}
+
+test('sanitizeSseErrorBlock 任何非 error 事件下的 [DONE] 都按结束标记透传', () => {
+  // 与其他流式路径保持一致：具名但非 error 的事件 + [DONE] 不是错误。
+  assert.equal(
+    sanitizeSseErrorBlock('event: message\ndata: [DONE]'),
+    null
+  );
+  assert.equal(
+    sanitizeSseErrorBlock('event: message_start\ndata: [DONE]\n\n'),
+    null
+  );
+  // 块内夹带未知行时仍按合法字段重建，并丢弃敏感行。
+  const secret = 'custom-secret-xyz';
+  const origin = 'http://127.0.0.1:4567';
+  const out = sanitizeSseErrorBlock(
+    `event: message\ndata: [DONE]\nX-Secret: ${secret} at ${origin}`,
+    [origin],
+    [secret]
+  );
+  assert.ok(out);
+  assert.match(out, /^event: message/);
+  assert.match(out, /^data: \[DONE\]/m);
+  assert.doesNotMatch(out, /custom-secret|127\.0\.0\.1|X-Secret/);
+  // `event: error` + [DONE] 是矛盾形状，继续按错误降级。
+  const errorBlock = sanitizeSseErrorBlock('event: error\ndata: [DONE]');
+  assert.match(errorBlock, /^event: error/);
+  assert.match(errorBlock, /上游流式响应返回错误/);
+
+  assertSseDonePassThroughTail(secret, origin);
 });
 
 test('isSseKeepAliveFrame 识别纯文本心跳并排除错误事件', () => {
@@ -3048,6 +3108,62 @@ test('hasMeaningfulUpstreamError 识别非字符串 message，忽略空占位字
 /* 常规策略（normal）                                                    */
 /* ------------------------------------------------------------------ */
 
+function assertNormalCandidatesInboundErrors(aggregate, resources) {
+  for (const inbound of ['anthropic', 'openai', 'responses', 'responses-compact']) {
+    assert.throws(
+      () => normalCandidates(aggregate, resources, '   ', Date.now(), { inbound }),
+      (err) =>
+        err instanceof HttpError &&
+        err.status === 400 &&
+        err.message === 'model 必须是非空字符串' &&
+        (inbound === 'anthropic'
+          ? !err.extra?.error
+          : err.extra?.error?.param === 'model')
+    );
+  }
+
+  assert.throws(
+    () => normalCandidates(aggregate, resources, 'missing-model'),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 404 &&
+      /模型「missing-model」不在该聚合的模型池中/.test(err.message) &&
+      !Object.hasOwn(err.extra || {}, 'error')
+  );
+  assert.throws(
+    () => normalCandidates(aggregate, resources, 'missing-model', Date.now(), { inbound: 'openai' }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 404 &&
+      err.extra?.error?.code === 'model_not_found'
+  );
+}
+
+function assertNormalCandidatesUnavailable(a, blank, disabled, noKey) {
+  // 空 modelIds / 只有空模型资源：都按无匹配返回 404。
+  assert.throws(
+    () => normalCandidates(aiAggregateConfig([], { strategy: 'normal' }), [a], 'gpt-normal'),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+  assert.throws(
+    () => normalCandidates(aiAggregateConfig([blank.id], { strategy: 'normal' }), [blank], 'gpt-normal'),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+
+  // 同名资源存在但全部停用 / 无 Key：503，而不是 404。
+  const downAggregate = aiAggregateConfig([disabled.id, noKey.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  assert.throws(
+    () => normalCandidates(downAggregate, [disabled, noKey], 'gpt-normal'),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 503 &&
+      err.message === '模型「gpt-normal」当前没有可用上游'
+  );
+}
+
 test('normalizeClientModel 与 normalCandidates：严格模型池、trim、区分大小写', () => {
   assert.equal(normalizeClientModel('  gpt-normal  '), 'gpt-normal');
   assert.equal(normalizeClientModel(''), '');
@@ -3089,58 +3205,8 @@ test('normalizeClientModel 与 normalCandidates：严格模型池、trim、区�
     !normalCandidates(aggregate, resources, 'gpt-normal').some((item) => item.id === outside.id),
     '聚合 modelIds 外的资源永远不参与'
   );
-
-  for (const inbound of ['anthropic', 'openai', 'responses', 'responses-compact']) {
-    assert.throws(
-      () => normalCandidates(aggregate, resources, '   ', Date.now(), { inbound }),
-      (err) =>
-        err instanceof HttpError &&
-        err.status === 400 &&
-        err.message === 'model 必须是非空字符串' &&
-        (inbound === 'anthropic'
-          ? !err.extra?.error
-          : err.extra?.error?.param === 'model')
-    );
-  }
-
-  assert.throws(
-    () => normalCandidates(aggregate, resources, 'missing-model'),
-    (err) =>
-      err instanceof HttpError &&
-      err.status === 404 &&
-      /模型「missing-model」不在该聚合的模型池中/.test(err.message) &&
-      !Object.hasOwn(err.extra || {}, 'error')
-  );
-  assert.throws(
-    () => normalCandidates(aggregate, resources, 'missing-model', Date.now(), { inbound: 'openai' }),
-    (err) =>
-      err instanceof HttpError &&
-      err.status === 404 &&
-      err.extra?.error?.code === 'model_not_found'
-  );
-
-  // 空 modelIds / 只有空模型资源：都按无匹配返回 404。
-  assert.throws(
-    () => normalCandidates(aiAggregateConfig([], { strategy: 'normal' }), [a], 'gpt-normal'),
-    (err) => err instanceof HttpError && err.status === 404
-  );
-  assert.throws(
-    () => normalCandidates(aiAggregateConfig([blank.id], { strategy: 'normal' }), [blank], 'gpt-normal'),
-    (err) => err instanceof HttpError && err.status === 404
-  );
-
-  // 同名资源存在但全部停用 / 无 Key：503，而不是 404。
-  const downAggregate = aiAggregateConfig([disabled.id, noKey.id], {
-    strategy: 'normal',
-    failover: true,
-  });
-  assert.throws(
-    () => normalCandidates(downAggregate, [disabled, noKey], 'gpt-normal'),
-    (err) =>
-      err instanceof HttpError &&
-      err.status === 503 &&
-      err.message === '模型「gpt-normal」当前没有可用上游'
-  );
+  assertNormalCandidatesInboundErrors(aggregate, resources);
+  assertNormalCandidatesUnavailable(a, blank, disabled, noKey);
 });
 
 test('normal：冷却资源排到同名候选末尾但仍会被尝试', async () => {
@@ -3166,6 +3232,44 @@ test('normal：冷却资源排到同名候选末尾但仍会被尝试', async ()
   const ordered = normalCandidates(aggregate, [a, b], 'cool-model').map((item) => item.id);
   assert.deepEqual(ordered, [b.id, a.id]);
 });
+
+async function runNormalFailoverSwitchCase(a, b, other, body, calls) {
+calls.length = 0;
+resetAiGatewayState();
+globalThis.fetch = async (url) => {
+  calls.push(String(url));
+  if (String(url).includes('a.example.com')) {
+    return jsonResponse({ error: { message: 'upstream boom' } }, 500);
+  }
+  return jsonResponse({ type: 'message', content: [] });
+};
+const failoverAggregate = aiAggregateConfig([a.id, b.id, other.id], {
+  strategy: 'normal',
+  failover: true,
+});
+const switched = await requestWithFailover(failoverAggregate, { body, stream: false });
+assert.equal(switched.resource.id, b.id);
+assert.equal(calls.length, 2);
+assert.ok(
+  calls.every((url) => !url.includes('other.example.com')),
+  '不会跨模型名回退'
+);
+
+calls.length = 0;
+resetAiGatewayState();
+globalThis.fetch = async (url) => {
+  calls.push(String(url));
+  return jsonResponse({ error: { message: 'bad params' } }, 400);
+};
+await assert.rejects(
+  requestWithFailover(failoverAggregate, { body, stream: false }),
+  (err) =>
+    err instanceof AiUpstreamError &&
+    err.status === 400 &&
+    err.retryable === false
+);
+assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
+}
 
 test('normal：只调用同名资源，failover=false 只尝试第一个，400 不切换', async () => {
   const a = addAiResource({ model: 'same-model', baseUrl: 'https://a.example.com' });
@@ -3196,42 +3300,7 @@ test('normal：只调用同名资源，failover=false 只尝试第一个，400 �
     (err) => err instanceof AiUpstreamError && err.status === 502
   );
   assert.deepEqual(calls, ['https://a.example.com/v1/messages'], 'failover=false 只尝试第一个');
-
-  calls.length = 0;
-  resetAiGatewayState();
-  globalThis.fetch = async (url) => {
-    calls.push(String(url));
-    if (String(url).includes('a.example.com')) {
-      return jsonResponse({ error: { message: 'upstream boom' } }, 500);
-    }
-    return jsonResponse({ type: 'message', content: [] });
-  };
-  const failoverAggregate = aiAggregateConfig([a.id, b.id, other.id], {
-    strategy: 'normal',
-    failover: true,
-  });
-  const switched = await requestWithFailover(failoverAggregate, { body, stream: false });
-  assert.equal(switched.resource.id, b.id);
-  assert.equal(calls.length, 2);
-  assert.ok(
-    calls.every((url) => !url.includes('other.example.com')),
-    '不会跨模型名回退'
-  );
-
-  calls.length = 0;
-  resetAiGatewayState();
-  globalThis.fetch = async (url) => {
-    calls.push(String(url));
-    return jsonResponse({ error: { message: 'bad params' } }, 400);
-  };
-  await assert.rejects(
-    requestWithFailover(failoverAggregate, { body, stream: false }),
-    (err) =>
-      err instanceof AiUpstreamError &&
-      err.status === 400 &&
-      err.retryable === false
-  );
-  assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
+  await runNormalFailoverSwitchCase(a, b, other, body, calls);
 });
 
 test('normal：failover=false 先按入站过滤端点，再取第一个同名资源', async () => {

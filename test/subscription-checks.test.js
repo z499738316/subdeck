@@ -401,9 +401,20 @@ test('探测限制 5 次重定向与 10 秒级超时', async () => {
 });
 
 test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
+  runClassifiedProbeErrorTest();
+});
+
+function runClassifiedProbeErrorTest() {
   const coded = (name, code, extra = {}) =>
     Object.assign(new Error('sensitive raw text'), { name, code, ...extra });
 
+  assertClassifyTlsCodes(coded);
+  assertClassifyConnectAndDnsCodes(coded);
+  assertClassifyWrappedErrors(coded);
+  assertProbeErrorWhitelist();
+}
+
+function assertClassifyTlsCodes(coded) {
   assert.deepEqual(classifyProbeError(coded('Error', 'DEPTH_ZERO_SELF_SIGNED_CERT')), {
     kind: 'tls',
     errorCode: 'DEPTH_ZERO_SELF_SIGNED_CERT',
@@ -425,7 +436,9 @@ test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
     kind: 'tls',
     errorCode: '',
   });
+}
 
+function assertClassifyConnectAndDnsCodes(coded) {
   assert.deepEqual(classifyProbeError(coded('Error', 'ECONNREFUSED')), {
     kind: 'connect',
     errorCode: 'ECONNREFUSED',
@@ -456,7 +469,9 @@ test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
     kind: 'connect',
     errorCode: '',
   });
+}
 
+function assertClassifyWrappedErrors(coded) {
   // undici 的包装链：fetch failed -> cause，及 AggregateError 多地址错误。
   const wrapped = new TypeError('fetch failed', {
     cause: coded('Error', 'UND_ERR_CONNECT_TIMEOUT'),
@@ -473,7 +488,9 @@ test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
     kind: 'connect',
     errorCode: 'ECONNREFUSED',
   });
+}
 
+function assertProbeErrorWhitelist() {
   for (const code of [
     'ECONNREFUSED',
     'ECONNRESET',
@@ -492,7 +509,7 @@ test('错误分类：TLS/连接/DNS/超时边界与白名单错误码', () => {
   ]) {
     assert.equal(PROBE_ERROR_CODES.has(code), true, `${code} 应在白名单`);
   }
-});
+}
 
 test('真实网络探测：关闭端口归 connect/ECONNREFUSED', async () => {
   await withRealFetch(async () => {

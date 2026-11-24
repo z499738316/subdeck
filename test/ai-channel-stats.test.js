@@ -77,7 +77,7 @@ function combos(overrides = {}, now = NOW) {
   return listAccessLogs({ range: '30d', pageSize: 100, now, ...overrides });
 }
 
-test('AI 消耗按渠道与模型组合分组：ID/slug 合并、同名不同渠道拆分、删除后回退历史名称', () => {
+function seedChannelGroupStats() {
   reset();
   const alpha = insertAiResource('alpha-channel', 'Alpha 渠道');
   const beta = insertAiResource('beta-channel', 'Beta 渠道');
@@ -121,7 +121,10 @@ test('AI 消耗按渠道与模型组合分组：ID/slug 合并、同名不同渠
   assert.equal(alphaX.errors, 1);
   assert.equal(alphaX.avgFirstByteMs, 200);
   assert.equal(alphaX.streamRequests, 1);
+  return { channels, stats, alpha, beta };
+}
 
+function assertChannelGroupsAfterDelete({ channels, stats, alpha, beta }) {
   const betaX = channels.find(
     (item) => item.channelKey === `id:${beta}` && item.model === 'gpt-x'
   );
@@ -154,6 +157,10 @@ test('AI 消耗按渠道与模型组合分组：ID/slug 合并、同名不同渠
   );
   assert.equal(renamed.channel, 'Alpha 新名称');
   assert.equal(renamed.requests, 3);
+}
+
+test('AI 消耗按渠道与模型组合分组：ID/slug 合并、同名不同渠道拆分、删除后回退历史名称', () => {
+  assertChannelGroupsAfterDelete(seedChannelGroupStats());
 });
 
 test('AI 渠道组合不截断，超过 12 组仍全部返回，便于前端保留已选组合', () => {

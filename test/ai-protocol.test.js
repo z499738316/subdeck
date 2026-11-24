@@ -89,7 +89,12 @@ test('buildAiEndpoint 兼容 base URL 的多种写法', () => {
 });
 
 test('anthropicToOpenAiRequest 转换 system、工具调用与工具结果', () => {
-  const request = anthropicToOpenAiRequest(
+  const request = convertAnthropicRequestFixture();
+  assertAnthropicRequestConversion(request);
+});
+
+function convertAnthropicRequestFixture() {
+  return anthropicToOpenAiRequest(
     {
       model: 'claude-sonnet-4-5',
       max_tokens: 1024,
@@ -127,7 +132,9 @@ test('anthropicToOpenAiRequest 转换 system、工具调用与工具结果', () 
     },
     'upstream-model'
   );
+}
 
+function assertAnthropicRequestConversion(request) {
   assert.equal(request.model, 'upstream-model');
   assert.equal(request.stream, true);
   assert.equal(request.messages[0].role, 'system');
@@ -151,7 +158,7 @@ test('anthropicToOpenAiRequest 转换 system、工具调用与工具结果', () 
   assert.equal(request.max_tokens, 1024);
   assert.deepEqual(request.stop, ['END']);
   assert.equal(request.user, 'user-1');
-});
+}
 
 test('anthropicToOpenAiRequest 转换图片与错误工具结果', () => {
   const request = anthropicToOpenAiRequest({
@@ -614,7 +621,12 @@ test('readSseRawBlocks 兼容 CR 与 CRLF 行终止符', async () => {
 });
 
 test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {
-  const request = openAiToAnthropicRequest({
+  const request = buildOpenAiAnthropicRequest();
+  assertOpenAiAnthropicRequest(request);
+});
+
+function buildOpenAiAnthropicRequest() {
+  return openAiToAnthropicRequest({
     model: 'client-model',
     max_completion_tokens: 128,
     temperature: 0.2,
@@ -659,7 +671,9 @@ test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {
     tool_choice: { type: 'function', function: { name: 'weather' } },
     parallel_tool_calls: false,
   }, 'upstream-model');
+}
 
+function assertOpenAiAnthropicRequest(request) {
   assert.equal(request.model, 'upstream-model');
   assert.equal(request.max_tokens, 128);
   assert.equal(request.temperature, 0.2);
@@ -707,7 +721,7 @@ test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {
     name: 'weather',
     disable_parallel_tool_use: true,
   });
-});
+}
 
 test('openAiToAnthropicRequest 默认 max_tokens 并支持 tool_choice=none', () => {
   const request = openAiToAnthropicRequest({
@@ -830,6 +844,11 @@ test('mapAnthropicStopReasonToOpenAi 覆盖常见结束原因', () => {
 });
 
 test('AnthropicToOpenAiStream 转换文本、思考与工具调用流', () => {
+  const { stream, out } = buildAnthropicToOpenAiStreamOutput();
+  assertAnthropicToOpenAiStreamOutput({ stream, out });
+});
+
+function buildAnthropicToOpenAiStreamOutput() {
   const stream = new AnthropicToOpenAiStream({
     model: 'claude-upstream',
     created: 123,
@@ -868,7 +887,10 @@ test('AnthropicToOpenAiStream 转换文本、思考与工具调用流', () => {
     usage: { output_tokens: 5 },
   });
   out += stream.finish();
+  return { stream, out };
+}
 
+function assertAnthropicToOpenAiStreamOutput({ stream, out }) {
   const events = parseOpenAiSse(out);
   assert.equal(events.at(-1), '[DONE]');
   const chunks = events.slice(0, -1);
@@ -905,7 +927,7 @@ test('AnthropicToOpenAiStream 转换文本、思考与工具调用流', () => {
     prompt_tokens_details: { cached_tokens: 2 },
   });
   assert.equal(stream.finish(), '');
-});
+}
 
 test('AnthropicToOpenAiStream 使用调用方 inputTokens 兜底并优先上游实际值', () => {
   const fallback = new AnthropicToOpenAiStream({
@@ -1094,6 +1116,11 @@ test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议
 });
 
 test('自定义端点类型按路径优先、类型名兜底推导协议', () => {
+  assertEndpointTypeNormalization();
+  assertEndpointSemanticSelection();
+});
+
+function assertEndpointTypeNormalization() {
   // 四个内置名称大小写不敏感，统一为 new-api 的小写键名。
   for (const type of ['openai', 'openai-response', 'openai-response-compact', 'anthropic']) {
     assert.equal(normalizeAiEndpointType(type).value, type);
@@ -1135,7 +1162,9 @@ test('自定义端点类型按路径优先、类型名兜底推导协议', () =>
   assert.equal(aiEndpointInfo('anthropic').label, 'Anthropic Messages');
   assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/messages' }), 'anthropic');
   assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/unknown' }), null);
+}
 
+function assertEndpointSemanticSelection() {
   const custom = {
     endpoints: [
       { type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
@@ -1159,4 +1188,4 @@ test('自定义端点类型按路径优先、类型名兜底推导协议', () =>
     ],
   };
   assert.equal(findAiEndpoint(both, 'anthropic').type, 'anthropic');
-});
+}

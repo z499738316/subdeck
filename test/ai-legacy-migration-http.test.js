@@ -165,191 +165,216 @@ function aiSnapshot(resource) {
   };
 }
 
+async function runLegacyMigrationHttpFlow() {
+  const ctx = {
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-legacy-http-')),
+    handle: null,
+  };
+  try {
+    await createLegacyMigrationResources(ctx);
+    await migrateLegacyChatResource(ctx);
+    await assertDescriptionSave(ctx, ctx.firstGet);
+    await assertFullPayloadSave(ctx);
+    await assertLegacyControlAndDatabase(ctx);
+  } finally {
+    await stopServer(ctx.handle);
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  }
+}
+
+async function createLegacyMigrationResources(ctx) {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  ctx.handle = await startServer(ctx.dataDir, port);
+
+  const setup = await fetch(`${base}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
+  });
+  await setup.text();
+  assert.ok([200, 201].includes(setup.status), `初始化管理员失败：${setup.status}`);
+  let cookie = await login(base);
+
+  const createdBge = await api(base, cookie, '/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'legacy-bge',
+      slug: 'legacy-bge',
+      kind: 'ai_model',
+      enabled: true,
+      description: 'legacy row',
+      ai: legacyAi('bge-m3', bgeKey),
+    },
+  });
+  assert.equal(createdBge.status, 201, createdBge.text);
+  const bgeId = createdBge.data.resource.id;
+
+  const createdGpt = await api(base, cookie, '/api/resources', {
+    method: 'POST',
+    body: {
+      name: 'legacy-gpt',
+      slug: 'legacy-gpt',
+      kind: 'ai_model',
+      enabled: true,
+      ai: legacyAi('gpt-4o-mini', gptKey),
+    },
+  });
+  assert.equal(createdGpt.status, 201, createdGpt.text);
+  const gptId = createdGpt.data.resource.id;
+
+  // 模拟 1.32.2 旧行：只有旧的对话端点与模型名，没有模型类型。
+  await stopServer(ctx.handle);
+  ctx.handle = null;
+  const db = new Database(path.join(ctx.dataDir, 'subdeck.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare("UPDATE resources SET ai_model_type = '' WHERE id IN (?, ?)").run(
+      bgeId,
+      gptId
+    );
+  } finally {
+    db.close();
+  }
+  ctx.base = base; ctx.port = port; ctx.cookie = cookie; ctx.bgeId = bgeId; ctx.gptId = gptId;
+}
+
+async function migrateLegacyChatResource(ctx) {
+  // 第一次启动触发迁移回填。
+  ctx.handle = await startServer(ctx.dataDir, ctx.port);
+  ctx.cookie = await login(ctx.base);
+  const firstGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`);
+  assert.equal(firstGet.status, 200, firstGet.text);
+  const firstAi = firstGet.data.resource.ai;
+  assert.equal(
+    firstAi.modelType,
+    'chat',
+    `对话端点必须优先于模型名推断：${JSON.stringify(firstAi.endpoints)} model=${firstAi.model}`
+  );
+  assert.deepEqual(firstAi.endpoints, legacyEndpoints, '迁移不得改端点');
+  assert.equal(firstAi.model, 'bge-m3');
+  assert.equal(firstAi.hasKey, true);
+  assert.equal(firstAi.pricing.mode, 'per_request');
+  assert.equal(firstAi.pricing.request, 0.02);
+  assert.equal(firstAi.pricing.multiplier, 1.5);
+  assert.equal(firstAi.budget.monthlyCost, 12.5);
+  assert.equal(firstAi.keyStrategy, 'first');
+
+  // 第二次启动：迁移幂等，字段完全不变。
+  await stopServer(ctx.handle);
+  ctx.handle = await startServer(ctx.dataDir, ctx.port);
+  ctx.cookie = await login(ctx.base);
+  const secondGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`);
+  assert.equal(secondGet.status, 200, secondGet.text);
+  assert.equal(secondGet.data.resource.ai.modelType, 'chat');
+  assert.deepEqual(
+    aiSnapshot(secondGet.data.resource),
+    aiSnapshot(firstGet.data.resource),
+    '重复启动不应改变迁移结果'
+  );
+  ctx.firstGet = firstGet;
+}
+
+async function assertDescriptionSave(ctx, firstGet) {
+  // AC-08：仅改描述保存。
+  const descriptionSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`, {
+    method: 'PUT',
+    body: { description: 'legacy row edited' },
+  });
+  assert.equal(
+    descriptionSave.status,
+    200,
+    `仅改描述必须 200：${descriptionSave.status} ${descriptionSave.text}`
+  );
+  assert.equal(descriptionSave.data.resource.description, 'legacy row edited');
+  assert.deepEqual(
+    aiSnapshot(descriptionSave.data.resource),
+    aiSnapshot(firstGet.data.resource),
+    '仅改描述不得丢失端点/Key/计费/预算/密钥策略'
+  );
+  ctx.descriptionResource = descriptionSave.data.resource;
+}
+
+async function assertFullPayloadSave(ctx) {
+  // 按 UI 实际提交的完整资源再保存一次。
+  const before = ctx.descriptionResource;
+  const fullBody = {
+    name: before.name,
+    slug: before.slug,
+    kind: before.kind,
+    enabled: before.enabled,
+    description: 'legacy row edited via full payload',
+    ai: {
+      protocol: before.ai.protocol,
+      endpoints: before.ai.endpoints,
+      baseUrl: before.ai.baseUrl,
+      model: before.ai.model,
+      auth: before.ai.auth,
+      allowPrivate: before.ai.allowPrivate,
+      modelType: before.ai.modelType,
+      capabilities: before.ai.capabilities,
+      typeConfig: before.ai.typeConfig,
+      limits: before.ai.limits,
+      pricing: before.ai.pricing,
+      budget: before.ai.budget,
+      keyStrategy: before.ai.keyStrategy,
+      thinkingPolicy: before.ai.thinkingPolicy,
+    },
+    revision: before.revision,
+  };
+  const fullSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`, {
+    method: 'PUT',
+    body: fullBody,
+  });
+  assert.equal(
+    fullSave.status,
+    200,
+    `UI 完整 payload 必须 200：${fullSave.status} ${fullSave.text}`
+  );
+  assert.equal(
+    fullSave.data.resource.description,
+    'legacy row edited via full payload'
+  );
+  assert.deepEqual(
+    aiSnapshot(fullSave.data.resource),
+    aiSnapshot(before),
+    '完整 payload 保存不得丢失端点/Key/计费/预算/密钥策略'
+  );
+}
+
+async function assertLegacyControlAndDatabase(ctx) {
+  // 对照：旧资源 gpt-4o-mini 仍为 chat 且可保存。
+  const gptGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.gptId}`);
+  assert.equal(gptGet.status, 200, gptGet.text);
+  assert.equal(gptGet.data.resource.ai.modelType, 'chat');
+  const gptSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.gptId}`, {
+    method: 'PUT',
+    body: { description: 'control edited' },
+  });
+  assert.equal(gptSave.status, 200, gptSave.text);
+
+  // 数据库落库类型与端点保持不变。
+  await stopServer(ctx.handle);
+  ctx.handle = null;
+  const verifyDb = new Database(path.join(ctx.dataDir, 'subdeck.db'));
+  try {
+    verifyDb.exec('PRAGMA busy_timeout = 5000');
+    const row = verifyDb
+      .prepare('SELECT ai_model_type, ai_endpoints, ai_model, ai_key FROM resources WHERE id = ?')
+      .get(ctx.bgeId);
+    assert.equal(row.ai_model_type, 'chat');
+    assert.equal(row.ai_model, 'bge-m3');
+    assert.ok(row.ai_key, 'Key 密文不得被保存流程清空');
+    assert.deepEqual(JSON.parse(row.ai_endpoints), legacyEndpoints);
+  } finally {
+    verifyDb.close();
+  }
+}
+
 test(
   'AC-08 迁移旧资源保留 chat 类型，仅改描述与完整 payload 均可保存',
   { timeout: 180_000 },
   async () => {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-legacy-http-'));
-    let handle = null;
-    try {
-      const port = await freePort();
-      const base = `http://127.0.0.1:${port}`;
-      handle = await startServer(dataDir, port);
-
-      const setup = await fetch(`${base}/api/auth/setup`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
-      });
-      await setup.text();
-      assert.ok([200, 201].includes(setup.status), `初始化管理员失败：${setup.status}`);
-      let cookie = await login(base);
-
-      const createdBge = await api(base, cookie, '/api/resources', {
-        method: 'POST',
-        body: {
-          name: 'legacy-bge',
-          slug: 'legacy-bge',
-          kind: 'ai_model',
-          enabled: true,
-          description: 'legacy row',
-          ai: legacyAi('bge-m3', bgeKey),
-        },
-      });
-      assert.equal(createdBge.status, 201, createdBge.text);
-      const bgeId = createdBge.data.resource.id;
-
-      const createdGpt = await api(base, cookie, '/api/resources', {
-        method: 'POST',
-        body: {
-          name: 'legacy-gpt',
-          slug: 'legacy-gpt',
-          kind: 'ai_model',
-          enabled: true,
-          ai: legacyAi('gpt-4o-mini', gptKey),
-        },
-      });
-      assert.equal(createdGpt.status, 201, createdGpt.text);
-      const gptId = createdGpt.data.resource.id;
-
-      // 模拟 1.32.2 旧行：只有旧的对话端点与模型名，没有模型类型。
-      await stopServer(handle);
-      handle = null;
-      const db = new Database(path.join(dataDir, 'subdeck.db'));
-      try {
-        db.exec('PRAGMA busy_timeout = 5000');
-        db.prepare("UPDATE resources SET ai_model_type = '' WHERE id IN (?, ?)").run(
-          bgeId,
-          gptId
-        );
-      } finally {
-        db.close();
-      }
-
-      // 第一次启动触发迁移回填。
-      handle = await startServer(dataDir, port);
-      cookie = await login(base);
-      const firstGet = await api(base, cookie, `/api/resources/${bgeId}`);
-      assert.equal(firstGet.status, 200, firstGet.text);
-      const firstAi = firstGet.data.resource.ai;
-      assert.equal(
-        firstAi.modelType,
-        'chat',
-        `对话端点必须优先于模型名推断：${JSON.stringify(firstAi.endpoints)} model=${firstAi.model}`
-      );
-      assert.deepEqual(firstAi.endpoints, legacyEndpoints, '迁移不得改端点');
-      assert.equal(firstAi.model, 'bge-m3');
-      assert.equal(firstAi.hasKey, true);
-      assert.equal(firstAi.pricing.mode, 'per_request');
-      assert.equal(firstAi.pricing.request, 0.02);
-      assert.equal(firstAi.pricing.multiplier, 1.5);
-      assert.equal(firstAi.budget.monthlyCost, 12.5);
-      assert.equal(firstAi.keyStrategy, 'first');
-
-      // 第二次启动：迁移幂等，字段完全不变。
-      await stopServer(handle);
-      handle = await startServer(dataDir, port);
-      cookie = await login(base);
-      const secondGet = await api(base, cookie, `/api/resources/${bgeId}`);
-      assert.equal(secondGet.status, 200, secondGet.text);
-      assert.equal(secondGet.data.resource.ai.modelType, 'chat');
-      assert.deepEqual(
-        aiSnapshot(secondGet.data.resource),
-        aiSnapshot(firstGet.data.resource),
-        '重复启动不应改变迁移结果'
-      );
-
-      // AC-08：仅改描述保存。
-      const descriptionSave = await api(base, cookie, `/api/resources/${bgeId}`, {
-        method: 'PUT',
-        body: { description: 'legacy row edited' },
-      });
-      assert.equal(
-        descriptionSave.status,
-        200,
-        `仅改描述必须 200：${descriptionSave.status} ${descriptionSave.text}`
-      );
-      assert.equal(descriptionSave.data.resource.description, 'legacy row edited');
-      assert.deepEqual(
-        aiSnapshot(descriptionSave.data.resource),
-        aiSnapshot(firstGet.data.resource),
-        '仅改描述不得丢失端点/Key/计费/预算/密钥策略'
-      );
-
-      // 按 UI 实际提交的完整资源再保存一次。
-      const before = descriptionSave.data.resource;
-      const fullBody = {
-        name: before.name,
-        slug: before.slug,
-        kind: before.kind,
-        enabled: before.enabled,
-        description: 'legacy row edited via full payload',
-        ai: {
-          protocol: before.ai.protocol,
-          endpoints: before.ai.endpoints,
-          baseUrl: before.ai.baseUrl,
-          model: before.ai.model,
-          auth: before.ai.auth,
-          allowPrivate: before.ai.allowPrivate,
-          modelType: before.ai.modelType,
-          capabilities: before.ai.capabilities,
-          typeConfig: before.ai.typeConfig,
-          limits: before.ai.limits,
-          pricing: before.ai.pricing,
-          budget: before.ai.budget,
-          keyStrategy: before.ai.keyStrategy,
-          thinkingPolicy: before.ai.thinkingPolicy,
-        },
-        revision: before.revision,
-      };
-      const fullSave = await api(base, cookie, `/api/resources/${bgeId}`, {
-        method: 'PUT',
-        body: fullBody,
-      });
-      assert.equal(
-        fullSave.status,
-        200,
-        `UI 完整 payload 必须 200：${fullSave.status} ${fullSave.text}`
-      );
-      assert.equal(
-        fullSave.data.resource.description,
-        'legacy row edited via full payload'
-      );
-      assert.deepEqual(
-        aiSnapshot(fullSave.data.resource),
-        aiSnapshot(before),
-        '完整 payload 保存不得丢失端点/Key/计费/预算/密钥策略'
-      );
-
-      // 对照：旧资源 gpt-4o-mini 仍为 chat 且可保存。
-      const gptGet = await api(base, cookie, `/api/resources/${gptId}`);
-      assert.equal(gptGet.status, 200, gptGet.text);
-      assert.equal(gptGet.data.resource.ai.modelType, 'chat');
-      const gptSave = await api(base, cookie, `/api/resources/${gptId}`, {
-        method: 'PUT',
-        body: { description: 'control edited' },
-      });
-      assert.equal(gptSave.status, 200, gptSave.text);
-
-      // 数据库落库类型与端点保持不变。
-      await stopServer(handle);
-      handle = null;
-      const verifyDb = new Database(path.join(dataDir, 'subdeck.db'));
-      try {
-        verifyDb.exec('PRAGMA busy_timeout = 5000');
-        const row = verifyDb
-          .prepare('SELECT ai_model_type, ai_endpoints, ai_model, ai_key FROM resources WHERE id = ?')
-          .get(bgeId);
-        assert.equal(row.ai_model_type, 'chat');
-        assert.equal(row.ai_model, 'bge-m3');
-        assert.ok(row.ai_key, 'Key 密文不得被保存流程清空');
-        assert.deepEqual(JSON.parse(row.ai_endpoints), legacyEndpoints);
-      } finally {
-        verifyDb.close();
-      }
-    } finally {
-      await stopServer(handle);
-      fs.rmSync(dataDir, { recursive: true, force: true });
-    }
+    await runLegacyMigrationHttpFlow();
   }
 );

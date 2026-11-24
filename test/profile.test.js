@@ -103,7 +103,7 @@ test('D1 默认模板与白名单设置', () => {
   assert.equal(config.settings.dns, undefined);
 });
 
-test('D1 字段级校验：重复组名、非法端口、最终规则、缺失成员、环', () => {
+function assertProfileDuplicateAndPortErrors() {
   const duplicate = { errors: [], warnings: [], fieldErrors: [] };
   profile.normalizeProfileConfig(
     {
@@ -128,7 +128,9 @@ test('D1 字段级校验：重复组名、非法端口、最终规则、缺失�
   const final = { errors: [], warnings: [], fieldErrors: [] };
   profile.normalizeProfileConfig({ ...baseConfig(), final: 'NOPE' }, final);
   assert.ok(final.fieldErrors.some((item) => item.field === 'final'));
+}
 
+function assertProfileReferenceAndCycleErrors() {
   const missingRef = { errors: [], warnings: [], fieldErrors: [] };
   profile.normalizeProfileConfig(
     {
@@ -167,6 +169,11 @@ test('D1 字段级校验：重复组名、非法端口、最终规则、缺失�
     cycle
   );
   assert.match(cycle.errors.join('\n'), /循环引用：A → B → A/);
+}
+
+test('D1 字段级校验：重复组名、非法端口、最终规则、缺失成员、环', () => {
+  assertProfileDuplicateAndPortErrors();
+  assertProfileReferenceAndCycleErrors();
 });
 
 test('AC-D1-01 生成四段 YAML、组引用/最终规则/规则顺序正确且字节确定', async () => {
@@ -268,7 +275,7 @@ test('AC-D1-05 成员停用跳过 / 全部停用 409', () => {
   assert.ok(generated.warnings.some((message) => message.includes('停用规则')));
 });
 
-test('AC-D1-06 三次保存三个版本、diff、恢复不改 slug/token、保留策略', () => {
+function createVersionedProfile() {
   const r1 = insertRule({ slug: 'profile-version-rule', name: '版本规则' });
   let created = createProfile(baseConfig([r1]), {
     slug: 'version-profile',
@@ -301,7 +308,10 @@ test('AC-D1-06 三次保存三个版本、diff、恢复不改 slug/token、保�
         : group
     ),
   });
+  return { r1, created, originalSlug, originalToken };
+}
 
+function assertProfileVersionHistory({ r1, created, originalSlug, originalToken }) {
   let list = versions.listAggregateVersions(created.id, { page: 1, pageSize: 20 });
   assert.equal(list.total, 3);
   const ids = list.items.map((item) => item.id);
@@ -341,6 +351,11 @@ test('AC-D1-06 三次保存三个版本、diff、恢复不改 slug/token、保�
   versions.cleanupAggregateVersions(created.id, { count: 2, days: 365 });
   list = versions.listAggregateVersions(created.id, { page: 1, pageSize: 20 });
   assert.equal(list.total, 2);
+}
+
+test('AC-D1-06 三次保存三个版本、diff、恢复不改 slug/token、保留策略', () => {
+  const { r1, created, originalSlug, originalToken } = createVersionedProfile();
+  assertProfileVersionHistory({ r1, created, originalSlug, originalToken });
 });
 
 test('隐藏订阅链接按名称稳定复用，且不写入 token 到配置', () => {

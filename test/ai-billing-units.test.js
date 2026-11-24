@@ -266,6 +266,11 @@ test('数据库迁移：资源 3 列 + 计数 5 列；非对话保留单位，�
 });
 
 test('per_unit 费用公式：单位除法、倍率与 6 位小数', () => {
+  const tts = assertPerUnitCostFormula();
+  assertEstimateRequestUnits(tts);
+});
+
+function assertPerUnitCostFormula() {
   const pricingValue = { unitSize: 10_000, unitPrice: 0.015, multiplier: 1 };
   assert.equal(perUnitModeCost(pricingValue, 10_000), 0.015);
   assert.equal(perUnitModeCost(pricingValue, 15_000), 0.0225);
@@ -289,7 +294,10 @@ test('per_unit 费用公式：单位除法、倍率与 6 位小数', () => {
     unit: 'characters',
     unitsQuantity: 15_000,
   });
+  return tts;
+}
 
+function assertEstimateRequestUnits(tts) {
   // 字符缺失：费用未知，不能当成 0。
   const unknown = estimateRequestCost({ resource: tts, usage: {} });
   assert.deepEqual(unknown, { cost: null, billable: true, costUnknown: true });
@@ -328,9 +336,14 @@ test('per_unit 费用公式：单位除法、倍率与 6 位小数', () => {
     billable: true,
     costUnknown: true,
   });
-});
+}
 
 test('表达式变量：chars/audioSeconds/images/videoSeconds/units/requests', () => {
+  assertBillingExpressionVariables();
+  assertBillingExpressionLegacyAndForced();
+});
+
+function assertBillingExpressionVariables() {
   const createdAt = '2026-01-05T01:00:00.000Z';
   const built = buildRequestVariables(
     {
@@ -376,7 +389,9 @@ test('表达式变量：chars/audioSeconds/images/videoSeconds/units/requests', 
   assert.equal(preview.variables.videoSeconds, 4);
   assert.equal(preview.variables.units, 5);
   assert.equal(preview.variables.requests, 1);
+}
 
+function assertBillingExpressionLegacyAndForced() {
   // 未提交单位样例时，旧试算响应变量形状保持不变。
   const legacy = previewPricingExpression({
     expression: 'p * 2 + c',
@@ -421,9 +436,14 @@ test('表达式变量：chars/audioSeconds/images/videoSeconds/units/requests', 
     usage: { units: { characters: 100 }, costUnknown: true },
   });
   assert.deepEqual(forced, { cost: null, billable: true, costUnknown: true });
-});
+}
 
 test('计量入账：五种单位、估算与未知计数', () => {
+  assertUsageAccountingCases();
+  assertUsageAccountingUnknownAndFree();
+});
+
+function assertUsageAccountingCases() {
   const cases = [
     {
       modelType: 'tts',
@@ -466,7 +486,9 @@ test('计量入账：五种单位、估算与未知计数', () => {
     }
     assert.equal(usage.billableRequests, 1);
   }
+}
 
+function assertUsageAccountingUnknownAndFree() {
   // 未知用量：requests 仍 +1、估算 +1、cost_unknown +1，费用保持 0。
   const asr = addModel({
     modelType: 'asr',
@@ -496,9 +518,17 @@ test('计量入账：五种单位、估算与未知计数', () => {
   assert.equal(free.billableRequests, 0);
   assert.equal(free.cost, 0);
   assert.equal(free.costUnknown, 1, '未配置计费沿用旧口径：费用未知但不可计费');
-});
+}
 
 test('预算：token 预算只对 tokens 生效，费用预算含估算、未知不计入', () => {
+  assertTokenBudgetApplicability();
+  const tts = assertTokenBudgetScopeChecks();
+  assertUsageReportTokenLimits(tts);
+  assertEstimatedCostBudgetBlock();
+  assertUnknownCostBudget();
+});
+
+function assertTokenBudgetApplicability() {
   assert.equal(tokenBudgetAppliesToModel({ ai: { modelType: 'chat' } }), true);
   for (const modelType of ['embedding', 'rerank', 'moderation']) {
     assert.equal(tokenBudgetAppliesToModel({ ai: { modelType } }), true, modelType);
@@ -529,7 +559,9 @@ test('预算：token 预算只对 tokens 生效，费用预算含估算、未知
     }),
     true
   );
+}
 
+function assertTokenBudgetScopeChecks() {
   assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'chat' } }), true);
   assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'embedding' } }), true);
   assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'speech' } }), false);
@@ -574,7 +606,10 @@ test('预算：token 预算只对 tokens 生效，费用预算含估算、未知
     tokenBudget: true,
   });
   assert.equal(blocked.metric, 'tokens');
+  return tts;
+}
 
+function assertUsageReportTokenLimits(tts) {
   const report = getAiUsageReport({ scope: 'model', period: 'day', now: NOW });
   const item = report.items.find((entry) => entry.scopeId === tts.id);
   assert.ok(item);
@@ -584,7 +619,9 @@ test('预算：token 预算只对 tokens 生效，费用预算含估算、未知
   assert.equal(item.characters, 1);
   assert.equal(item.tokens, 2_000_000);
   assert.equal(item.status, 'ok');
+}
 
+function assertEstimatedCostBudgetBlock() {
   // 估算费用计入费用预算；费用达到硬限额后阻断指标是 cost。
   const asrBudget = normalizeAiBudget({
     enabled: true,
@@ -617,7 +654,9 @@ test('预算：token 预算只对 tokens 生效，费用预算含估算、未知
     tokenBudget: false,
   });
   assert.equal(costBlock.metric, 'cost');
+}
 
+function assertUnknownCostBudget() {
   // 未知费用不计入：cost 0，不触发费用硬限额，但计数已记录。
   const unknownAsr = addModel({
     modelType: 'asr',
@@ -650,7 +689,7 @@ test('预算：token 预算只对 tokens 生效，费用预算含估算、未知
   assert.equal(unknownReport.cost, 0);
   assert.equal(unknownReport.costUnknown, 1);
   assert.equal(unknownReport.estimatedRequests, 1);
-});
+}
 
 test('版本快照包含单位字段，恢复写回单位/数量/单价；旧 chat 快照无单位键', () => {
   const tts = addModel({

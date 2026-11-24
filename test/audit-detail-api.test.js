@@ -102,7 +102,7 @@ function assertNoSecrets(detail, markers) {
   }
 }
 
-test.before(async () => {
+async function startAuditFakeEngine() {
   const enginePort = await freePort();
   engineBase = `http://127.0.0.1:${enginePort}`;
   const subscriptions = [];
@@ -146,7 +146,9 @@ test.before(async () => {
     }
   });
   await new Promise((resolve) => engine.listen(enginePort, '127.0.0.1', resolve));
+}
 
+async function startAuditServerProcess() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -177,6 +179,11 @@ test.before(async () => {
   });
   assert.equal(setup.response.status, 201, setup.text);
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+}
+
+test.before(async () => {
+  await startAuditFakeEngine();
+  await startAuditServerProcess();
 });
 
 test.after(async () => {
@@ -197,7 +204,7 @@ test('初始化日志写入创建快照', async () => {
   assert.equal(row.detail.changes.find((entry) => entry.field === 'username').to, 'audittest');
 });
 
-test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级明细', async () => {
+async function createAuditRuleResource() {
   const created = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -223,7 +230,10 @@ test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级�
   assert.equal(createDetail.content.versionNo, 1);
   assert.equal(createDetail.changes.find((entry) => entry.field === 'accessToken').change, 'set');
   assertNoSecrets(createDetail, ['BODY_SECRET_MARKER_ONE', 'RESOURCE_TOKEN_SECRET_MARKER_ONE']);
+  return { created, resourceId };
+}
 
+async function updateAuditRuleResource(created, resourceId) {
   const updated = await api(`/api/resources/${resourceId}`, {
     method: 'PUT',
     body: {
@@ -241,7 +251,7 @@ test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级�
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const updateDetail = latest(rows, 'resource.update', '审计规则 2').detail;
   const byField = (field) => updateDetail.changes.find((entry) => entry.field === field);
   assert.equal(byField('name').from, '审计规则');
@@ -256,10 +266,13 @@ test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级�
   assert.equal(updateDetail.content.versionNo, 2);
   assert.equal(updateDetail.content.previousVersionNo, 1);
   assertNoSecrets(updateDetail, ['BODY_SECRET_MARKER_TWO', 'RESOURCE_TOKEN_SECRET_MARKER_TWO']);
+  return updated;
+}
 
+async function duplicateAndRestoreAuditRule(resourceId, updated) {
   const duplicate = await api(`/api/resources/${resourceId}/duplicate`, { method: 'POST' });
   assert.equal(duplicate.response.status, 201, duplicate.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const duplicateDetail = latest(rows, 'resource.duplicate').detail;
   assert.equal(duplicateDetail.snapshot, true);
   assert.equal(duplicateDetail.copiedFrom, resourceId);
@@ -284,18 +297,27 @@ test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级�
   assert.equal(restoreDetail.newVersionNo, restore.data.version.versionNo);
   assert.equal(restoreDetail.content.versionNo, restore.data.version.versionNo);
   assertNoSecrets(restoreDetail, ['BODY_SECRET_MARKER_ONE', 'BODY_SECRET_MARKER_TWO']);
+}
 
+async function deleteAuditRuleResource(resourceId) {
   const deleted = await api(`/api/resources/${resourceId}`, { method: 'DELETE' });
   assert.equal(deleted.response.status, 200, deleted.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const deleteDetail = latest(rows, 'resource.delete', '审计规则 2').detail;
   assert.equal(deleteDetail.snapshot, true);
   assert.equal(deleteDetail.changes.find((entry) => entry.field === 'name').from, '审计规则 2');
   assert.ok(deleteDetail.content.versionNo >= 1);
   assertNoSecrets(deleteDetail, ['BODY_SECRET_MARKER_ONE', 'BODY_SECRET_MARKER_TWO']);
+}
+
+test('资源创建/更新/复制/恢复/删除通过真实 API 写入字段级明细', async () => {
+  const { created, resourceId } = await createAuditRuleResource();
+  const updated = await updateAuditRuleResource(created, resourceId);
+  await duplicateAndRestoreAuditRule(resourceId, updated);
+  await deleteAuditRuleResource(resourceId);
 });
 
-test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', async () => {
+async function createAuditAiModel() {
   const model = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -314,7 +336,7 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     },
   });
   assert.equal(model.response.status, 201, model.text);
-  let rows = await auditRows();
+  const rows = await auditRows();
   const modelCreate = latest(rows, 'resource.create', '审计模型').detail;
   assert.equal(modelCreate.changes.find((entry) => entry.field === 'ai.apiKey').change, 'set');
   assert.equal(
@@ -322,7 +344,10 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     'https://api.example.com/v1'
   );
   assertNoSecrets(modelCreate, ['sk-AI_MODEL_SECRET_MARKER_ONE', 'AI_URL_SECRET_MARKER']);
+  return model;
+}
 
+async function updateAuditAiModelSameKey(model) {
   const sameKey = await api(`/api/resources/${model.data.resource.id}`, {
     method: 'PUT',
     body: {
@@ -342,14 +367,17 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     },
   });
   assert.equal(sameKey.response.status, 200, sameKey.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const sameKeyUpdate = latest(rows, 'resource.update', '审计模型').detail;
   assert.equal(sameKeyUpdate.changes.find((entry) => entry.field === 'ai.apiKey'), undefined);
   assert.equal(sameKeyUpdate.changes.find((entry) => entry.field === 'ai.model').to, 'audit-model-2');
   assert.equal(sameKeyUpdate.changes.find((entry) => entry.field === 'ai.baseUrl').to, 'https://api.example.com/v2');
   assert.equal(sameKeyUpdate.aiKeyChanged, true);
   assertNoSecrets(sameKeyUpdate, ['sk-AI_MODEL_SECRET_MARKER_ONE']);
+  return sameKey;
+}
 
+async function updateAuditAiModelNewKey(model, sameKey) {
   const newKey = await api(`/api/resources/${model.data.resource.id}`, {
     method: 'PUT',
     body: {
@@ -369,11 +397,13 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     },
   });
   assert.equal(newKey.response.status, 200, newKey.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const newKeyUpdate = latest(rows, 'resource.update', '审计模型').detail;
   assert.equal(newKeyUpdate.changes.find((entry) => entry.field === 'ai.apiKey').change, 'updated');
   assertNoSecrets(newKeyUpdate, ['sk-AI_MODEL_SECRET_MARKER_TWO']);
+}
 
+async function updateAuditSettings() {
   const settings = await api('/api/settings', {
     method: 'PUT',
     body: {
@@ -386,7 +416,7 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     },
   });
   assert.equal(settings.response.status, 200, settings.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const settingsDetail = latest(rows, 'settings.update').detail;
   const settingsField = (field) => settingsDetail.changes.find((entry) => entry.field === field);
   assert.equal(settingsField('aiModel').to, 'settings-audit-model');
@@ -396,13 +426,15 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
   assert.equal(settingsDetail.aiKeyChanged, true);
   assert.deepEqual(settingsDetail.fields.sort(), ['aiApiKey', 'aiBaseUrl', 'aiModel', 'logRetentionDays', 'publicBaseUrl'].sort());
   assertNoSecrets(settingsDetail, ['sk-SETTINGS_SECRET_MARKER_ONE', 'PUBLIC_URL_SECRET_MARKER']);
+}
 
+async function updateAuditSettingsSameKey() {
   const sameSettingsKey = await api('/api/settings', {
     method: 'PUT',
     body: { aiApiKey: 'sk-SETTINGS_SECRET_MARKER_ONE', logRetentionDays: '31' },
   });
   assert.equal(sameSettingsKey.response.status, 200, sameSettingsKey.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const sameSettingsDetail = latest(rows, 'settings.update').detail;
   assert.equal(
     sameSettingsDetail.changes.find((entry) => entry.field === 'aiApiKey'),
@@ -411,22 +443,28 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
   assert.equal(sameSettingsDetail.changes.find((entry) => entry.field === 'logRetentionDays').to, '31');
   assert.equal(sameSettingsDetail.aiKeyChanged, true);
   assertNoSecrets(sameSettingsDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
+}
 
+async function clearAuditSettingsKey() {
   const clearSettingsKey = await api('/api/settings', {
     method: 'PUT',
     body: { aiApiKey: '' },
   });
   assert.equal(clearSettingsKey.response.status, 200, clearSettingsKey.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const clearDetail = latest(rows, 'settings.update').detail;
   assert.equal(clearDetail.changes.find((entry) => entry.field === 'aiApiKey').change, 'cleared');
   assertNoSecrets(clearDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
+}
 
+async function assertAuditSearchFilters() {
   const byField = await auditRows('ai.model');
   assert.ok(byField.length >= 1);
   const byValue = await auditRows('settings-audit-model');
   assert.ok(byValue.length >= 1);
+}
 
+async function assertInvalidPublicBaseUrlRejected() {
   // 1.32.0：publicBaseUrl 严格校验，带查询参数的地址整体拒绝，不写审计、不落库。
   const countSettingsUpdates = (items) =>
     items.filter((row) => row.action === 'settings.update').length;
@@ -451,9 +489,20 @@ test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', a
     '非法 publicBaseUrl 不应落库'
   );
   assert.equal((await auditRows('PUBLIC_URL_SECRET_MARKER')).length, 0);
+}
+
+test('AI 模型与系统设置的密钥只记录状态，URL 只记录掩码', async () => {
+  const model = await createAuditAiModel();
+  const sameKey = await updateAuditAiModelSameKey(model);
+  await updateAuditAiModelNewKey(model, sameKey);
+  await updateAuditSettings();
+  await updateAuditSettingsSameKey();
+  await clearAuditSettingsKey();
+  await assertAuditSearchFilters();
+  await assertInvalidPublicBaseUrlRejected();
 });
 
-test('系统设置记录订阅体检四项旧值→新值，未变化不写条目', async () => {
+async function updateCheckSettings() {
   const initial = await api('/api/settings');
   assert.equal(initial.response.status, 200, initial.text);
   const before = initial.data.settings;
@@ -472,7 +521,7 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
   assert.equal(updated.data.settings.flowThreshold, next.checkFlowThreshold);
   assert.equal(updated.data.settings.expireDays, next.checkExpireDays);
 
-  let rows = await auditRows();
+  const rows = await auditRows();
   const detail = latest(rows, 'settings.update').detail;
   const change = (field) => detail.changes.find((entry) => entry.field === field);
   const auto = change('checkAutoEnabled');
@@ -495,7 +544,10 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
   for (const label of ['订阅自动体检', '订阅体检间隔', '订阅流量阈值', '订阅到期提醒天数']) {
     assert.ok(detail.summary.includes(label), `摘要缺少标签：${label}`);
   }
+  return next;
+}
 
+async function assertCheckSettingsSearchAndPartial(next) {
   // 按字段键与中文标签搜索均可命中。
   assert.ok((await auditRows('checkAutoEnabled')).some((row) => row.action === 'settings.update'));
   assert.ok((await auditRows('订阅体检间隔')).some((row) => row.action === 'settings.update'));
@@ -507,7 +559,7 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
     body: { checkExpireDays: partialExpire },
   });
   assert.equal(partial.response.status, 200, partial.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const partialDetail = latest(rows, 'settings.update').detail;
   assert.deepEqual(partialDetail.changes.map((entry) => entry.field), ['checkExpireDays']);
   assert.equal(partialDetail.changes[0].from, next.checkExpireDays);
@@ -528,9 +580,14 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
   const unchangedDetail = latest(rows, 'settings.update').detail;
   assert.deepEqual(unchangedDetail.changes, []);
   assert.equal(unchangedDetail.summary, '无字段变化');
+}
+
+test('系统设置记录订阅体检四项旧值→新值，未变化不写条目', async () => {
+  const next = await updateCheckSettings();
+  await assertCheckSettingsSearchAndPartial(next);
 });
 
-test('聚合创建/更新/启停/删除记录成员与安全配置', async () => {
+async function createAggregateRuleResources() {
   const resourceA = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -559,7 +616,10 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
   });
   assert.equal(resourceA.response.status, 201, resourceA.text);
   assert.equal(resourceB.response.status, 201, resourceB.text);
+  return { resourceA, resourceB };
+}
 
+async function createAuditAggregate(resourceA) {
   const created = await api('/api/aggregates', {
     method: 'POST',
     body: {
@@ -573,7 +633,7 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  let rows = await auditRows();
+  const rows = await auditRows();
   const createDetail = latest(rows, 'aggregate.create', '审计规则聚合').detail;
   assert.equal(createDetail.snapshot, true);
   assert.equal(createDetail.subscriptions, 0);
@@ -583,7 +643,10 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
     ['聚合规则 A']
   );
   assertNoSecrets(createDetail, ['AGG_ACCESS_SECRET_MARKER']);
+  return created;
+}
 
+async function updateAuditAggregate(created, resourceA, resourceB) {
   const updated = await api(`/api/aggregates/${created.data.aggregate.id}`, {
     method: 'PUT',
     body: {
@@ -597,7 +660,7 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const updateDetail = latest(rows, 'aggregate.update', '审计规则聚合').detail;
   assert.deepEqual(
     updateDetail.changes.find((entry) => entry.field === 'ruleIds').added,
@@ -606,13 +669,16 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'accessToken'), undefined);
   assert.equal(updateDetail.enabled, true);
   assertNoSecrets(updateDetail, ['AGG_ACCESS_SECRET_MARKER']);
+  return updated;
+}
 
+async function toggleAndDeleteAuditAggregate(created, updated) {
   const disabled = await api(`/api/aggregates/${created.data.aggregate.id}/enabled`, {
     method: 'PATCH',
     body: { enabled: false, revision: updated.data.aggregate.revision },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const toggleDetail = latest(rows, 'aggregate.disable', '审计规则聚合').detail;
   assert.equal(toggleDetail.changes.find((entry) => entry.field === 'enabled').from, true);
   assert.equal(toggleDetail.changes.find((entry) => entry.field === 'enabled').to, false);
@@ -625,9 +691,16 @@ test('聚合创建/更新/启停/删除记录成员与安全配置', async () =>
   assert.equal(deleteDetail.snapshot, true);
   assert.equal(deleteDetail.changes.find((entry) => entry.field === 'ruleIds').from, 2);
   assertNoSecrets(deleteDetail, ['AGG_ACCESS_SECRET_MARKER']);
+}
+
+test('聚合创建/更新/启停/删除记录成员与安全配置', async () => {
+  const { resourceA, resourceB } = await createAggregateRuleResources();
+  const created = await createAuditAggregate(resourceA);
+  const updated = await updateAuditAggregate(created, resourceA, resourceB);
+  await toggleAndDeleteAuditAggregate(created, updated);
 });
 
-test('通知渠道只落目标掩码与密钥状态', async () => {
+async function createAuditNotificationChannel() {
   const created = await api('/api/notification-channels', {
     method: 'POST',
     body: {
@@ -643,7 +716,7 @@ test('通知渠道只落目标掩码与密钥状态', async () => {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  let rows = await auditRows();
+  const rows = await auditRows();
   const createDetail = latest(rows, 'notification.create', '审计 Webhook').detail;
   assert.equal(createDetail.snapshot, true);
   assert.equal(createDetail.changes.find((entry) => entry.field === 'target').to, `http://127.0.0.1:${new URL(base).port}/****`);
@@ -656,7 +729,10 @@ test('通知渠道只落目标掩码与密钥状态', async () => {
     'NOTIF_HEADER_SECRET_MARKER_ONE',
     'NOTIF_SIGNING_SECRET_MARKER_ONE',
   ]);
+  return created;
+}
 
+async function updateAuditNotificationChannel(created) {
   const updated = await api(`/api/notification-channels/${created.data.channel.id}`, {
     method: 'PUT',
     body: {
@@ -672,7 +748,7 @@ test('通知渠道只落目标掩码与密钥状态', async () => {
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const updateDetail = latest(rows, 'notification.update', '审计 Webhook 2').detail;
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'name').to, '审计 Webhook 2');
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'allowPrivate').to, false);
@@ -685,13 +761,15 @@ test('通知渠道只落目标掩码与密钥状态', async () => {
     'NOTIF_HEADER_SECRET_MARKER_TWO',
     'NOTIF_SIGNING_SECRET_MARKER_ONE',
   ]);
+}
 
+async function toggleAndDeleteAuditNotificationChannel(created) {
   const disabled = await api(`/api/notification-channels/${created.data.channel.id}/enabled`, {
     method: 'PATCH',
     body: { enabled: false },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const toggleDetail = latest(rows, 'notification.disable', '审计 Webhook 2').detail;
   assert.equal(toggleDetail.changes.find((entry) => entry.field === 'enabled').to, false);
 
@@ -706,9 +784,15 @@ test('通知渠道只落目标掩码与密钥状态', async () => {
     'NOTIF_HEADER_SECRET_MARKER_TWO',
     'NOTIF_SIGNING_SECRET_MARKER_ONE',
   ]);
+}
+
+test('通知渠道只落目标掩码与密钥状态', async () => {
+  const created = await createAuditNotificationChannel();
+  await updateAuditNotificationChannel(created);
+  await toggleAndDeleteAuditNotificationChannel(created);
 });
 
-test('代理订阅只记录 host、密钥状态与内容字节', async () => {
+async function createAuditSubscription() {
   const created = await api('/api/substore/subscriptions', {
     method: 'POST',
     body: {
@@ -723,7 +807,7 @@ test('代理订阅只记录 host、密钥状态与内容字节', async () => {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  let rows = await auditRows();
+  const rows = await auditRows();
   const createDetail = latest(rows, 'subscription.create', '审计订阅').detail;
   assert.equal(createDetail.snapshot, true);
   assert.equal(createDetail.changes.find((entry) => entry.field === 'sourceHost').to, 'sub.example.com');
@@ -734,7 +818,9 @@ test('代理订阅只记录 host、密钥状态与内容字节', async () => {
     'SUB_INFO_SECRET_MARKER_ONE',
     'SUB_ACCESS_SECRET_MARKER',
   ]);
+}
 
+async function updateAuditSubscription() {
   const updated = await api('/api/substore/subscriptions/审计订阅', {
     method: 'PUT',
     body: {
@@ -749,7 +835,7 @@ test('代理订阅只记录 host、密钥状态与内容字节', async () => {
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  rows = await auditRows();
+  const rows = await auditRows();
   const updateDetail = latest(rows, 'subscription.update', '审计订阅').detail;
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'displayName').to, '审计订阅显示名 2');
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'sourceHost').from, 'sub.example.com');
@@ -769,13 +855,15 @@ test('代理订阅只记录 host、密钥状态与内容字节', async () => {
     'SUB_INFO_SECRET_MARKER_TWO',
     'SUB_ACCESS_SECRET_MARKER',
   ]);
+}
 
+async function toggleAndDeleteAuditSubscription() {
   const disabled = await api('/api/substore/subscriptions/审计订阅/enabled', {
     method: 'PATCH',
     body: { enabled: false },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
-  rows = await auditRows();
+  let rows = await auditRows();
   const toggleDetail = latest(rows, 'subscription.disable', '审计订阅').detail;
   assert.equal(toggleDetail.changes.find((entry) => entry.field === 'enabled').from, true);
   assert.equal(toggleDetail.changes.find((entry) => entry.field === 'enabled').to, false);
@@ -791,9 +879,15 @@ test('代理订阅只记录 host、密钥状态与内容字节', async () => {
     'SUB_UA_SECRET_MARKER_TWO',
     'SUB_INFO_SECRET_MARKER_TWO',
   ]);
+}
+
+test('代理订阅只记录 host、密钥状态与内容字节', async () => {
+  await createAuditSubscription();
+  await updateAuditSubscription();
+  await toggleAndDeleteAuditSubscription();
 });
 
-test('更新账号凭据只记录用户名变化与密码已更新', async () => {
+async function changeAuditCredentials() {
   const changed = await api('/api/settings/password', {
     method: 'PUT',
     body: {
@@ -812,28 +906,32 @@ test('更新账号凭据只记录用户名变化与密码已更新', async () =>
   assert.equal(login.response.status, 200, login.text);
   cookie = login.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
 
-  let rows = await auditRows();
-  let detail = latest(rows, 'auth.credentials_update').detail;
+  const rows = await auditRows();
+  const detail = latest(rows, 'auth.credentials_update').detail;
   assert.equal(detail.changes.find((entry) => entry.field === 'username').from, 'audittest');
   assert.equal(detail.changes.find((entry) => entry.field === 'username').to, 'auditadmin');
   assert.equal(detail.changes.find((entry) => entry.field === 'password').change, 'updated');
   assert.equal(detail.usernameChanged, true);
   assert.equal(detail.passwordChanged, true);
   assertNoSecrets(detail, ['NEW-PASSWORD-SECRET-MARKER']);
+}
 
+async function changeAuditUsernameOnly() {
   const usernameOnly = await api('/api/settings/password', {
     method: 'PUT',
     body: { currentPassword: 'NEW-PASSWORD-SECRET-MARKER', username: 'auditadmin2' },
   });
   assert.equal(usernameOnly.response.status, 200, usernameOnly.text);
-  rows = await auditRows();
-  detail = latest(rows, 'auth.credentials_update').detail;
+  const rows = await auditRows();
+  const detail = latest(rows, 'auth.credentials_update').detail;
   assert.equal(detail.changes.find((entry) => entry.field === 'username').from, 'auditadmin');
   assert.equal(detail.changes.find((entry) => entry.field === 'username').to, 'auditadmin2');
   assert.equal(detail.changes.find((entry) => entry.field === 'password'), undefined);
   assert.equal(detail.usernameChanged, true);
   assert.equal(detail.passwordChanged, false);
+}
 
+async function changeAuditPasswordOnly() {
   const passwordOnly = await api('/api/settings/password', {
     method: 'PUT',
     body: { currentPassword: 'NEW-PASSWORD-SECRET-MARKER', newPassword: 'FINAL-PASSWORD-SECRET-MARKER' },
@@ -846,13 +944,19 @@ test('更新账号凭据只记录用户名变化与密码已更新', async () =>
   });
   assert.equal(finalLogin.response.status, 200, finalLogin.text);
   cookie = finalLogin.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
-  rows = await auditRows();
-  detail = latest(rows, 'auth.credentials_update').detail;
+  const rows = await auditRows();
+  const detail = latest(rows, 'auth.credentials_update').detail;
   assert.equal(detail.changes.find((entry) => entry.field === 'username'), undefined);
   assert.equal(detail.changes.find((entry) => entry.field === 'password').change, 'updated');
   assert.equal(detail.usernameChanged, false);
   assert.equal(detail.passwordChanged, true);
   assertNoSecrets(detail, ['NEW-PASSWORD-SECRET-MARKER', 'FINAL-PASSWORD-SECRET-MARKER']);
+}
+
+test('更新账号凭据只记录用户名变化与密码已更新', async () => {
+  await changeAuditCredentials();
+  await changeAuditUsernameOnly();
+  await changeAuditPasswordOnly();
 });
 
 test('旧格式、空详情与非法 JSON 日志在接口层安全降级，普通搜索不返回密钥值', async () => {

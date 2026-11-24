@@ -46,76 +46,88 @@ function write(message) {
 function handle(message) {
   const { id, method, params } = message;
   if (method === 'initialize') {
-    write({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion: '2025-06-18',
-        capabilities: { tools: {} },
-        serverInfo: { name: 'mock-stdio', version: '1.0.0' },
-      },
-    });
+    writeInitialize(id);
     return;
   }
   if (method === 'notifications/initialized') return;
   if (method === 'tools/list') {
-    write({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+    writeToolsList(id);
     return;
   }
   if (method === 'tools/call') {
-    const name = params?.name;
-    const args = params?.arguments || {};
-    if (name === 'slow') return; // 永不返回
-    if (name === 'huge') {
-      write({
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: 'x'.repeat(1024 * 1024 + 64) }] },
-      });
-      return;
-    }
-    if (name === 'cwd') {
-      write({
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: process.cwd() }] },
-      });
-      return;
-    }
-    if (name === 'env') {
-      write({
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: JSON.stringify(process.env) }] },
-      });
-      return;
-    }
-    if (name === 'echo') {
-      write({
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: String(args.text ?? '') }] },
-      });
-      return;
-    }
-    if (name === 'sum') {
-      write({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }],
-        },
-      });
-      return;
-    }
-    write({
-      jsonrpc: '2.0',
-      id,
-      result: { content: [{ type: 'text', text: `called:${name}` }] },
-    });
+    handleToolCall(id, params);
     return;
   }
   write({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
+}
+
+function writeInitialize(id) {
+  write({
+    jsonrpc: '2.0',
+    id,
+    result: {
+      protocolVersion: '2025-06-18',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'mock-stdio', version: '1.0.0' },
+    },
+  });
+}
+
+function writeToolsList(id) {
+  write({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+}
+
+function handleToolCall(id, params) {
+  const name = params?.name;
+  const args = params?.arguments || {};
+  if (name === 'slow') return; // 永不返回
+  if (name === 'huge') {
+    write({
+      jsonrpc: '2.0',
+      id,
+      result: { content: [{ type: 'text', text: 'x'.repeat(1024 * 1024 + 64) }] },
+    });
+    return;
+  }
+  if (name === 'cwd') {
+    write({
+      jsonrpc: '2.0',
+      id,
+      result: { content: [{ type: 'text', text: process.cwd() }] },
+    });
+    return;
+  }
+  if (name === 'env') {
+    write({
+      jsonrpc: '2.0',
+      id,
+      result: { content: [{ type: 'text', text: JSON.stringify(process.env) }] },
+    });
+    return;
+  }
+  if (name === 'echo') {
+    write({
+      jsonrpc: '2.0',
+      id,
+      result: { content: [{ type: 'text', text: String(args.text ?? '') }] },
+    });
+    return;
+  }
+  if (name === 'sum') {
+    write({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }],
+      },
+    });
+    return;
+  }
+  write({
+    jsonrpc: '2.0',
+    id,
+    result: { content: [{ type: 'text', text: `called:${name}` }] },
+  });
 }
 
 let buffer = '';

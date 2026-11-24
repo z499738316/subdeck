@@ -258,6 +258,14 @@ test.after(async () => {
 /* ------------------------- 内置服务 / 公开地址 ------------------------- */
 
 test('内置资源置顶、只允许启停；公开地址按配置/请求推导，伪造 Host 不采信', async () => {
+  await assertBuiltinResourceList();
+  await assertBuiltinWriteProtected();
+  await assertPublicUrlFromRequest();
+  await assertConfiguredPublicBaseUrl();
+  await assertRelativeExportWithoutPublicBaseUrl();
+});
+
+async function assertBuiltinResourceList() {
   const list = await api('/api/mcp/servers');
   assert.equal(list.response.status, 200, list.text);
   const builtin = list.json.items[0];
@@ -273,7 +281,9 @@ test('内置资源置顶、只允许启停；公开地址按配置/请求推导�
   assert.equal(builtin.readonlyToolCount, 12);
   assert.equal(builtin.availableToolCount, 21);
   assert.equal(list.json.builtinCount, 1);
+}
 
+async function assertBuiltinWriteProtected() {
   for (const [body, label] of [
     [{ name: 'x' }, 'name'],
     [{ url: 'https://evil.example/mcp' }, 'url'],
@@ -286,7 +296,9 @@ test('内置资源置顶、只允许启停；公开地址按配置/请求推导�
   const deleted = await api('/api/mcp/servers/0', { method: 'DELETE' });
   assert.equal(deleted.response.status, 400, deleted.text);
   assert.equal(deleted.json.error.code, 'builtin_locked');
+}
 
+async function assertPublicUrlFromRequest() {
   // 未配置公开地址：按请求 Host 推导；伪造 X-Forwarded-Host 不采信。
   const forged = await api('/api/mcp/servers', {
     headers: { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' },
@@ -300,7 +312,9 @@ test('内置资源置顶、只允许启停；公开地址按配置/请求推导�
   assert.equal(publicInfo.response.status, 200);
   assert.equal(publicInfo.json.urlSource, 'request');
   assert.equal(publicInfo.json.baseUrl, base);
+}
 
+async function assertConfiguredPublicBaseUrl() {
   const invalid = await api('/api/settings', {
     method: 'PUT',
     body: { publicBaseUrl: 'https://public.example.com/base?token=secret' },
@@ -328,7 +342,9 @@ test('内置资源置顶、只允许启停；公开地址按配置/请求推导�
     )
   );
   assert.equal(exportBuiltin.text.includes('sdk_'), false);
+}
 
+async function assertRelativeExportWithoutPublicBaseUrl() {
   // 清空配置后导出使用相对路径 + public_url_unavailable，不再出现旧 warning。
   await api('/api/settings', { method: 'PUT', body: { publicBaseUrl: '' } });
   const relative = await api('/api/mcp/export?target=resource&id=0');
@@ -340,14 +356,20 @@ test('内置资源置顶、只允许启停；公开地址按配置/请求推导�
     [],
     '按请求 Host 推导时不应告警'
   );
-});
+}
 
 /* --------------------- 内置端点协议 / 认证 / 错误 --------------------- */
 
 test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与错误码、Token 撤销', async () => {
   const created = await createToken('resource', 0, { profile: 'full' });
   const token = created.token;
+  await assertMcpAuthRejections(token);
+  await assertMcpProtocolBasics(token);
+  await assertMcpToolErrors(token);
+  await assertMcpTokenRevoked(created, token);
+});
 
+async function assertMcpAuthRejections(token) {
   const unauthorized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.equal(unauthorized.response.status, 401, unauthorized.text);
   assert.match(unauthorized.response.headers.get('www-authenticate') || '', /Bearer/);
@@ -378,7 +400,9 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
     { token }
   );
   assert.equal(tooLarge.response.status, 413);
+}
 
+async function assertMcpProtocolBasics(token) {
   const initialized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { token });
   assert.equal(initialized.response.status, 200, initialized.text);
   assert.equal(initialized.json.result.serverInfo.name, 'subdeck');
@@ -422,7 +446,9 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
   const batch = await rpc([{ jsonrpc: '2.0', id: 6, method: 'ping' }], { token });
   assert.equal(batch.response.status, 400);
   assert.equal(batch.json.error.data.error_code, 'invalid_request');
+}
 
+async function assertMcpToolErrors(token) {
   const writeTool = await rpc(toolCall('propose_create_resource'), { token });
   assert.equal(writeTool.json.error.data.error_code, 'tool_disabled');
 
@@ -439,7 +465,9 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
   assert.equal(ok.response.status, 200, ok.text);
   assert.equal(ok.json.result.isError, false);
   assert.equal(JSON.parse(ok.json.result.content[0].text).ok, true);
+}
 
+async function assertMcpTokenRevoked(created, token) {
   const revoked = await api(`/api/mcp/tokens/${created.item.id}/revoke`, {
     method: 'POST',
     body: { confirm: true },
@@ -447,7 +475,7 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
   assert.equal(revoked.response.status, 200, revoked.text);
   const blocked = await rpc({ jsonrpc: '2.0', id: 7, method: 'ping' }, { token });
   assert.equal(blocked.response.status, 401, blocked.text);
-});
+}
 
 test('内置 Token 工具范围：scope 外工具不可见且返回 tool_disabled', async () => {
   const created = await createToken('resource', 0, {
@@ -565,6 +593,17 @@ test('100 工具分页：nextCursor 偏移正确，非法 cursor 拒绝', async 
 /* ----------------------------- 聚合层 ----------------------------- */
 
 test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool>，停用成员隔离', async () => {
+  const { aggregation, tokenInfo, pathName } = await createAggregationWithEmptyTools();
+  const members = await addAggregationMembers(aggregation.id);
+  await enableAllAggregationTools(aggregation.id);
+  await assertAggregationToolNames(tokenInfo.token, pathName, members);
+  await assertAggregationToolCalls(tokenInfo.token, pathName, members);
+  await assertMemberDisableIsolation(aggregation.id, members, tokenInfo.token, pathName);
+  await assertAggregationTokenIsolation(tokenInfo.token);
+  await assertAggregationDeletion(aggregation.id, tokenInfo, pathName);
+});
+
+async function createAggregationWithEmptyTools() {
   const created = await api('/api/mcp/aggregations', {
     method: 'POST',
     body: { name: '聚合测试', slug: 'agg-test' },
@@ -578,10 +617,13 @@ test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool
   const empty = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
   assert.equal(empty.response.status, 200, empty.text);
   assert.deepEqual(empty.json.result.tools, []);
+  return { aggregation, tokenInfo, pathName };
+}
 
+async function addAggregationMembers(aggregationId) {
   const members = [];
   for (const name of ['成员一', '成员二']) {
-    const result = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
+    const result = await api(`/api/mcp/aggregations/${aggregationId}/servers`, {
       method: 'POST',
       body: {
         name,
@@ -595,20 +637,25 @@ test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool
     members.push(result.json.server);
   }
   assert.notEqual(members[0].slug, members[1].slug);
+  return members;
+}
 
-  const toolsConfig = await api(`/api/mcp/aggregations/${aggregation.id}/tools?refresh=1`);
+async function enableAllAggregationTools(aggregationId) {
+  const toolsConfig = await api(`/api/mcp/aggregations/${aggregationId}/tools?refresh=1`);
   assert.equal(toolsConfig.response.status, 200, toolsConfig.text);
   assert.equal(toolsConfig.json.toolCount, 4);
   assert.equal(toolsConfig.json.enabledCount, 0);
   assert.ok(toolsConfig.json.tools.every((tool) => tool.name.includes('__')));
   const draft = Object.fromEntries(toolsConfig.json.tools.map((tool) => [tool.name, true]));
-  const saved = await api(`/api/mcp/aggregations/${aggregation.id}/tools`, {
+  const saved = await api(`/api/mcp/aggregations/${aggregationId}/tools`, {
     method: 'PUT',
     body: { tools: draft },
   });
   assert.equal(saved.response.status, 200, saved.text);
+}
 
-  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+async function assertAggregationToolNames(token, pathName, members) {
+  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token, pathName });
   assert.equal(listed.response.status, 200, listed.text);
   const names = listed.json.result.tools.map((tool) => tool.name);
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
@@ -616,44 +663,52 @@ test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool
     assert.ok(names.includes(`${member.slug}__echo`));
     assert.ok(names.includes(`${member.slug}__sum`));
   }
+}
 
+async function assertAggregationToolCalls(token, pathName, members) {
   const called = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'hello' }), {
-    token: tokenInfo.token,
+    token,
     pathName,
   });
   assert.equal(called.response.status, 200, called.text);
   assert.equal(called.json.result.content[0].text, 'hello');
 
-  const noSeparator = await rpc(toolCall('echo'), { token: tokenInfo.token, pathName });
+  const noSeparator = await rpc(toolCall('echo'), { token, pathName });
   assert.equal(noSeparator.json.error.data.error_code, 'tool_not_found');
+}
 
+async function assertMemberDisableIsolation(aggregationId, members, token, pathName) {
   // 停用成员：工具从列表消失，调用返回 tool_not_found。
   const disabled = await api(
-    `/api/mcp/aggregations/${aggregation.id}/servers/${members[0].id}`,
+    `/api/mcp/aggregations/${aggregationId}/servers/${members[0].id}`,
     { method: 'PUT', body: { enabled: false } }
   );
   assert.equal(disabled.response.status, 200, disabled.text);
-  const afterDisable = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  const afterDisable = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token, pathName });
   assert.equal(afterDisable.json.result.tools.some((tool) => tool.name.startsWith(`${members[0].slug}__`)), false);
   const disabledCall = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'x' }), {
-    token: tokenInfo.token,
+    token,
     pathName,
   });
   assert.equal(disabledCall.json.error.data.error_code, 'tool_not_found');
+}
 
+async function assertAggregationTokenIsolation(token) {
   // Token 不跨层：聚合 Token 访问资源端点被拒。
   const cross = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, {
-    token: tokenInfo.token,
+    token,
     pathName: '/mcp',
   });
   assert.equal(cross.response.status, 403);
   assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
+}
 
+async function assertAggregationDeletion(aggregationId, tokenInfo, pathName) {
   // 删除需要确认；确认后端点 404。
-  const noConfirm = await api(`/api/mcp/aggregations/${aggregation.id}`, { method: 'DELETE' });
+  const noConfirm = await api(`/api/mcp/aggregations/${aggregationId}`, { method: 'DELETE' });
   assert.equal(noConfirm.response.status, 400, noConfirm.text);
   assert.equal(noConfirm.json.error.code, 'confirmation_required');
-  const removed = await api(`/api/mcp/aggregations/${aggregation.id}?confirm=1`, { method: 'DELETE' });
+  const removed = await api(`/api/mcp/aggregations/${aggregationId}?confirm=1`, { method: 'DELETE' });
   assert.equal(removed.response.status, 200, removed.text);
   const gone = await rpc({ jsonrpc: '2.0', id: 5, method: 'ping' }, {
     token: tokenInfo.token,
@@ -661,7 +716,7 @@ test('聚合 0/2+ 成员：空前缀工具为空，成员工具名 <slug>__<tool
   });
   assert.equal(gone.response.status, 404, gone.text);
   assert.equal(gone.json.error.data.error_code, 'endpoint_not_found');
-});
+}
 
 /* ------------------------------- 传输 ------------------------------- */
 
@@ -718,6 +773,13 @@ test('WebSocket 上游：真实握手、JSON 帧调用', async () => {
 });
 
 test('stdio 上游：正常调用、env 白名单、cwd 约束与无 shell', async () => {
+  const server = await createStdioNormalServer();
+  const { tokenInfo, pathName } = await prepareStdioEndpoint(server);
+  await assertStdioToolResults(tokenInfo.token, pathName);
+  await assertStdioConfigRejections();
+});
+
+async function createStdioNormalServer() {
   const server = await createResource({
     name: 'stdio 正常',
     transport: 'stdio',
@@ -730,30 +792,38 @@ test('stdio 上游：正常调用、env 白名单、cwd 约束与无 shell', asy
   assert.equal(server.transport, 'stdio');
   assert.equal(server.hasConfig, true);
   assert.deepEqual(server.envKeys, ['MOCK_ALLOWED']);
+  return server;
+}
 
+async function prepareStdioEndpoint(server) {
   const config = await enableResourceTools(server.id);
   assert.equal(config.toolCount, 6);
   assert.equal(config.tools.some((tool) => tool.name === 'cwd'), true);
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
+  return { tokenInfo, pathName };
+}
 
+async function assertStdioToolResults(token, pathName) {
   const echo = await rpc(toolCall('echo', { text: 'stdio-ok' }), {
-    token: tokenInfo.token,
+    token,
     pathName,
   });
   assert.equal(echo.response.status, 200, echo.text);
   assert.equal(echo.json.result.content[0].text, 'stdio-ok');
 
-  const env = await rpc(toolCall('env'), { token: tokenInfo.token, pathName });
+  const env = await rpc(toolCall('env'), { token, pathName });
   const envValues = JSON.parse(env.json.result.content[0].text);
   assert.equal(envValues.MOCK_ALLOWED, 'yes');
   assert.equal(envValues.MOCK_PARENT_SECRET, undefined, '不得继承无关父进程 env');
   assert.equal(envValues.PATH, '/usr/local/bin:/usr/bin:/bin');
   assert.equal(envValues.HOME, path.join(dataDir, 'mcp-home'));
 
-  const cwd = await rpc(toolCall('cwd'), { token: tokenInfo.token, pathName });
+  const cwd = await rpc(toolCall('cwd'), { token, pathName });
   assert.equal(cwd.json.result.content[0].text, path.join(dataDir, 'mcp-work'));
+}
 
+async function assertStdioConfigRejections() {
   // cwd 逃逸 / shell / -c 在配置阶段拒绝。
   const escape = await api('/api/mcp/servers', {
     method: 'POST',
@@ -781,9 +851,15 @@ test('stdio 上游：正常调用、env 白名单、cwd 约束与无 shell', asy
   });
   assert.equal(dashC.response.status, 400, dashC.text);
   assert.equal(dashC.json.error.code, 'unsafe_command');
-});
+}
 
 test('stdio 超时/巨量输出/忽略 SIGTERM：错误映射且无残留进程', async () => {
+  await assertStdioTimeout();
+  await assertStdioOutputTooLarge();
+  await assertStdioIgnoreSignalCleanup();
+});
+
+async function assertStdioTimeout() {
   const timeoutServer = await createResource({
     name: 'stdio 超时',
     transport: 'stdio',
@@ -798,7 +874,9 @@ test('stdio 超时/巨量输出/忽略 SIGTERM：错误映射且无残留进程'
   const timedOut = await rpc(toolCall('slow'), { token: timeoutToken.token, pathName: timeoutPath });
   assert.equal(timedOut.response.status, 200, timedOut.text);
   assert.equal(timedOut.json.error.data.error_code, 'upstream_timeout');
+}
 
+async function assertStdioOutputTooLarge() {
   const hugeServer = await createResource({
     name: 'stdio 巨量输出',
     transport: 'stdio',
@@ -813,7 +891,9 @@ test('stdio 超时/巨量输出/忽略 SIGTERM：错误映射且无残留进程'
   const huge = await rpc(toolCall('huge'), { token: hugeToken.token, pathName: hugePath });
   assert.equal(huge.response.status, 200, huge.text);
   assert.equal(huge.json.error?.data?.error_code, 'upstream_output_too_large', huge.text);
+}
 
+async function assertStdioIgnoreSignalCleanup() {
   const ignoreServer = await createResource({
     name: 'stdio 忽略 SIGTERM',
     transport: 'stdio',
@@ -843,7 +923,7 @@ test('stdio 超时/巨量输出/忽略 SIGTERM：错误映射且无残留进程'
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   assert.deepEqual(remaining, [], `忽略 SIGTERM 的 stdio 进程仍在：${remaining.join(' | ')}`);
-});
+}
 
 /* ------------------------- 限流 / SSE / 审计 ------------------------- */
 
@@ -952,10 +1032,21 @@ test('审计：记录端点/Token/工具/耗时，参数密钥脱敏且不含明
 /* --------------------- 跨层字段拒绝（A14 / D-01） --------------------- */
 
 test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，不静默忽略也不误拒直连开关', async () => {
+  const beforeIds = await fetchMcpServerIds();
+  await assertCamelAggregationIdRejected();
+  await assertSnakeAggregationIdRejected();
+  await assertOtherCrossLayerFieldsRejected();
+  await assertNoResourcesWritten(beforeIds);
+  await assertLegalResourceLifecycle();
+});
+
+async function fetchMcpServerIds() {
   const before = await api('/api/mcp/servers');
   assert.equal(before.response.status, 200, before.text);
-  const beforeIds = new Set(before.json.items.map((item) => item.id));
+  return new Set(before.json.items.map((item) => item.id));
+}
 
+async function assertCamelAggregationIdRejected() {
   const camel = await api('/api/mcp/servers', {
     method: 'POST',
     body: {
@@ -969,7 +1060,9 @@ test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，�
   assert.equal(camel.response.status, 400, camel.text);
   assert.equal(camel.json.error.code, 'invalid_field');
   assert.equal(camel.json.error.field, 'aggregationId');
+}
 
+async function assertSnakeAggregationIdRejected() {
   const snake = await api('/api/mcp/servers', {
     method: 'POST',
     body: {
@@ -983,7 +1076,9 @@ test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，�
   assert.equal(snake.response.status, 400, snake.text);
   assert.equal(snake.json.error.code, 'invalid_field');
   assert.equal(snake.json.error.field, 'aggregation_id');
+}
 
+async function assertOtherCrossLayerFieldsRejected() {
   // 其余资源层禁止的成员/聚合关联字段同样拒绝。
   for (const [index, field] of [
     'aggregationServerId',
@@ -1007,7 +1102,9 @@ test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，�
     assert.equal(result.json.error.code, 'invalid_field');
     assert.equal(result.json.error.field, field);
   }
+}
 
+async function assertNoResourcesWritten(beforeIds) {
   const after = await api('/api/mcp/servers');
   assert.equal(after.response.status, 200, after.text);
   assert.deepEqual(
@@ -1017,7 +1114,9 @@ test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，�
   );
   assert.equal(after.text.includes('cross-layer-resource-camel'), false);
   assert.equal(after.text.includes('cross-layer-resource-snake'), false);
+}
 
+async function assertLegalResourceLifecycle() {
   // 合法资源创建不受影响；PUT 同样拒绝跨层字段，但允许资源层 directEnabled。
   const server = await createHttpResource('跨层校验资源', httpPort, { slug: 'cross-layer-valid' });
   const rejectedUpdate = await api(`/api/mcp/servers/${server.id}`, {
@@ -1037,13 +1136,25 @@ test('资源接口拒绝跨层关联字段：创建/更新 400 invalid_field，�
 
   const removed = await api(`/api/mcp/servers/${server.id}`, { method: 'DELETE' });
   assert.equal(removed.response.status, 200, removed.text);
-});
+}
 
 test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field，成员校验与合法创建不变', async () => {
+  const beforeIds = await fetchMcpAggregationIds();
+  await assertAggregationLayerFieldsRejected();
+  await assertNoAggregationsWritten(beforeIds);
+  const aggregation = await createAggregationForCrossLayerCheck();
+  await assertAggregationUpdateRules(aggregation);
+  await assertMemberCrossLayerRejected(aggregation);
+  await assertLegalMemberAndDelete(aggregation);
+});
+
+async function fetchMcpAggregationIds() {
   const before = await api('/api/mcp/aggregations');
   assert.equal(before.response.status, 200, before.text);
-  const beforeIds = new Set(before.json.items.map((item) => item.id));
+  return new Set(before.json.items.map((item) => item.id));
+}
 
+async function assertAggregationLayerFieldsRejected() {
   for (const [index, field] of [
     'resourceId',
     'resource_id',
@@ -1064,7 +1175,9 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field
     assert.equal(result.json.error.code, 'invalid_field');
     assert.equal(result.json.error.field, field);
   }
+}
 
+async function assertNoAggregationsWritten(beforeIds) {
   const afterCreate = await api('/api/mcp/aggregations');
   assert.equal(afterCreate.response.status, 200, afterCreate.text);
   assert.deepEqual(
@@ -1072,15 +1185,19 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field
     [],
     '被拒绝的创建不得写入任何聚合'
   );
+}
 
+async function createAggregationForCrossLayerCheck() {
   // 合法创建 201、合法更新 200；PUT 携带资源层字段 400。
   const created = await api('/api/mcp/aggregations', {
     method: 'POST',
     body: { name: '跨层校验聚合', slug: 'cross-layer-valid-agg' },
   });
   assert.equal(created.response.status, 201, created.text);
-  const aggregation = created.json.aggregation;
+  return created.json.aggregation;
+}
 
+async function assertAggregationUpdateRules(aggregation) {
   const rejectedUpdate = await api(`/api/mcp/aggregations/${aggregation.id}`, {
     method: 'PUT',
     body: { resourceId: 1 },
@@ -1095,7 +1212,9 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field
   });
   assert.equal(legalUpdate.response.status, 200, legalUpdate.text);
   assert.equal(legalUpdate.json.aggregation.name, '跨层校验聚合-改名');
+}
 
+async function assertMemberCrossLayerRejected(aggregation) {
   // 成员接口既有校验保持不变：resourceId / aggregationId 均 400 invalid_field。
   for (const field of ['resourceId', 'aggregationId']) {
     const memberRejected = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
@@ -1112,7 +1231,9 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field
     assert.equal(memberRejected.json.error.code, 'invalid_field');
     assert.equal(memberRejected.json.error.field, field);
   }
+}
 
+async function assertLegalMemberAndDelete(aggregation) {
   // 合法成员创建仍 201。
   const member = await api(`/api/mcp/aggregations/${aggregation.id}/servers`, {
     method: 'POST',
@@ -1130,4 +1251,4 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 400 invalid_field
     method: 'DELETE',
   });
   assert.equal(removed.response.status, 200, removed.text);
-});
+}
