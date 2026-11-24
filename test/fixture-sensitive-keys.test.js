@@ -47,9 +47,17 @@ function open(dbPath, options = {}) {
   return new Database(dbPath, options);
 }
 
-test('N3 键名归一化覆盖 src/versions.js 敏感键集合并含常见变体', () => {
+test('N3 键名归一化覆盖 src/modules/versions/redact/index.js 敏感键集合并含常见变体', () => {
   const source = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'versions.js'),
+    path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      '..',
+      'src',
+      'modules',
+      'versions',
+      'redact',
+      'index.js',
+    ),
     'utf8',
   );
   const block = source.slice(
@@ -61,7 +69,7 @@ test('N3 键名归一化覆盖 src/versions.js 敏感键集合并含常见变体
   assert.ok(urlArray, '未解析到 SENSITIVE_URL_PARAMS');
   const urlKeys = [...urlArray[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
   const keys = [...jsonKeys, ...urlKeys];
-  assert.ok(keys.length >= 30, '未解析到 src/versions.js 敏感键集合');
+  assert.ok(keys.length >= 30, '未解析到 src/modules/versions/redact/index.js 敏感键集合');
   for (const key of keys) assert.equal(isSensitiveKey(key), true, `未覆盖键：${key}`);
   for (const key of [
     'x-api-key',

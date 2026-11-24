@@ -14,7 +14,7 @@ export function sha1Hex(value) {
   return crypto.createHash('sha1').update(String(value)).digest('hex');
 }
 
-/** 与 src/versions.js 的 stableStringify 逐字节一致，保证版本 hash 可复算。 */
+/** 与 src/modules/versions/shared.js 的 stableStringify 逐字节一致，保证版本 hash 可复算。 */
 export function stableStringify(value) {
   if (Array.isArray(value)) {
     return `[${value.map((item) => stableStringify(item)).join(',')}]`;

@@ -1,6 +1,6 @@
 // 敏感键判定：键名 lower + 去 `-`/`_`/空白 归一化，供 JSON/文本扫描/等值检查共用。
-// 基础集合与 src/versions.js 的 SENSITIVE_JSON_KEYS / SENSITIVE_URL_PARAMS 保持同步；
-// 不直接 import 业务模块（src/versions.js 会引入 db.js 等副作用），由测试静态对齐。
+// 基础集合与 src/modules/versions/redact/index.js 的 SENSITIVE_JSON_KEYS / SENSITIVE_URL_PARAMS 保持同步；
+// 不直接 import 业务模块，由测试静态对齐。
 
 export function normalizeKey(key) {
   return String(key ?? '')
@@ -8,7 +8,7 @@ export function normalizeKey(key) {
     .replace(/[-_\s]/g, '');
 }
 
-// 与 src/versions.js:397-428 一一对应；测试会从源码抽取键名做静态覆盖断言。
+// 与 src/modules/versions/redact/index.js:8-49 一一对应；测试会从源码抽取键名做静态覆盖断言。
 const VERSIONS_JSON_KEYS = [
   'header',
   'headers',
