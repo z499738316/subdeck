@@ -179,8 +179,8 @@ test('PRIVATE_DIRS 含新域条目（owner 根门面）且 src/db/ owner 不变'
     dir: 'src/modules/aggregate-versions/',
     owner: 'src/aggregate-versions.js',
   });
-  // S6-6 实测 52→53；后续批次新增私有目录时同步更新本断言。
-  assert.equal(PRIVATE_DIRS.length, 53);
+  // S6-6 实测 52→53；S6-6b-1 新增 7 个 core 目录后 53→60（后续批次同步更新本断言）。
+  assert.equal(PRIVATE_DIRS.length, 60);
   assert.equal(PRIVATE_DIRS.find((item) => item.dir === 'src/db/')?.owner, 'src/db.js');
   assert.equal(
     privateDirViolation('src/aggregate-versions.js', 'src/modules/aggregate-versions/shared.js'),
@@ -195,13 +195,18 @@ test('PRIVATE_DIRS 含新域条目（owner 根门面）且 src/db/ owner 不变'
   );
 });
 
-test('src/db.js 仅新增 re-export，包装函数与模块级启动调用保留', () => {
+test('src/db.js 仅做 re-export；包装函数与模块级启动调用在 src/db/bootstrap.js', () => {
   const source = read(path.join(ROOT, 'src/db.js'));
   assert.match(source, /from '\.\/db\/aggregate-versions\.js';/);
-  assert.match(source, /function migrateAiModelTypes\(/);
-  assert.match(source, /runMigrations\(DB_BOOT_DEPS\)/);
+  assert.match(source, /from '\.\/db\/bootstrap\.js';/);
+  assert.doesNotMatch(source, /function migrateAiModelTypes\(/);
+  assert.doesNotMatch(source, /runMigrations\(DB_BOOT_DEPS\)/);
+  const bootstrap = read(path.join(ROOT, 'src/db/bootstrap.js'));
+  assert.match(bootstrap, /function migrateAiModelTypes\(/);
+  assert.match(bootstrap, /runMigrations\(DB_BOOT_DEPS\)/);
   assert.ok(
-    source.indexOf('runMigrations(DB_BOOT_DEPS)') > source.indexOf('function migrateAiModelTypes('),
+    bootstrap.indexOf('runMigrations(DB_BOOT_DEPS)') >
+      bootstrap.indexOf('function migrateAiModelTypes('),
     '模块级启动调用应在包装函数之后',
   );
 });

@@ -43,7 +43,7 @@ const FIXTURE = {
     '',
   ].join('\n'),
   'README.md': '# Sub-Deck\n\n当前版本：**1.2.3**（以 `package.json` 为准）\n',
-  'src/mcp-server.js':
+  'src/modules/mcp-server/core/constants.js':
     "// 1.2.3 起新增兜底（历史注释不改）\nexport const V = packageInfo.version || '1.2.3';\n",
   'CHANGELOG.md': [
     '# 版本历史',
@@ -127,14 +127,17 @@ test('计划：5 类位点各恰好 1 处，lock 只改根与 packages[""] 两�
     const plan = planRelease({ root: dir, version: '1.3.0', date: DATE });
     const sites = plan.edits.map((e) => `${e.file}:${e.line}`).sort();
     const expected = ['README.md:3', 'package-lock.json:3', 'package-lock.json:8'];
-    expected.push('package.json:3', 'src/mcp-server.js:2');
+    expected.push('package.json:3', 'src/modules/mcp-server/core/constants.js:2');
     assert.deepEqual(sites, expected.sort());
     const lock = changedLines(FIXTURE['package-lock.json'], plan.files.get('package-lock.json'));
     assert.deepEqual(lock, [
       ['  "version": "1.2.3",', '  "version": "1.3.0",'],
       ['      "version": "1.2.3",', '      "version": "1.3.0",'],
     ]);
-    const mcp = changedLines(FIXTURE['src/mcp-server.js'], plan.files.get('src/mcp-server.js'));
+    const mcp = changedLines(
+      FIXTURE['src/modules/mcp-server/core/constants.js'],
+      plan.files.get('src/modules/mcp-server/core/constants.js'),
+    );
     assert.deepEqual(mcp, [
       [
         "export const V = packageInfo.version || '1.2.3';",
@@ -163,7 +166,8 @@ test('位点 0 匹配或多匹配：整体报错且不做任何部分写入', ()
   const cases = {
     'README 0 处': { 'README.md': '# Sub-Deck\n\n当前版本：1.2.3\n' },
     'mcp 多处': {
-      'src/mcp-server.js': "packageInfo.version || '1.2.3';\npackageInfo.version || '1.2.3';\n",
+      'src/modules/mcp-server/core/constants.js':
+        "packageInfo.version || '1.2.3';\npackageInfo.version || '1.2.3';\n",
     },
     'lock 根多处': {
       'package-lock.json': FIXTURE['package-lock.json'].replace(

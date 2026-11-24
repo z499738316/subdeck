@@ -1,8 +1,8 @@
-import { dbLogger } from './db/connection.js';
-import { runMigrations } from './db/migrations/index.js';
-import { migrateAiModelTypes as migrateAiModelTypesWithParser } from './db/migrations/ai-model-types.js';
-import { parseAiEndpointList } from './db/ai-mapping.js';
-
+/**
+ * 数据库门面（S6-6b-1）：本文件是 src/db/ 私有目录的唯一入口，只做 re-export；
+ * 启动装配（migrateAiModelTypes 包装 + runMigrations）移入 src/db/bootstrap.js，
+ * 并由最后一个 re-export 保证「其他 db 子模块 → bootstrap 求值 → runMigrations」的顺序不变。
+ */
 export { DB_PATH, db } from './db/connection.js';
 export { MCP_SCHEMA_VERSION, MCP_TABLES } from './db/migrations/mcp-schema.js';
 export { migrateAiEndpoints } from './db/migrations/ai-endpoints.js';
@@ -54,10 +54,13 @@ export {
   deleteAggregateVersionRowsByIds,
   listAggregateVersionAggregateIds,
 } from './db/aggregate-versions.js';
-
-export function migrateAiModelTypes({ logger = dbLogger } = {}) {
-  return migrateAiModelTypesWithParser({ logger, parseAiEndpointList });
-}
-
-const DB_BOOT_DEPS = Object.freeze({ parseAiEndpointList });
-runMigrations(DB_BOOT_DEPS);
+export {
+  listAggregateRows,
+  findAggregateRowById,
+  findAggregateRowBySlug,
+  findAggregateRowBySlugAndKind,
+  insertAggregateRow,
+  updateAggregateRow,
+  deleteAggregateRow,
+} from './db/aggregates.js';
+export { migrateAiModelTypes } from './db/bootstrap.js';

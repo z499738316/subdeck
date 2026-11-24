@@ -66,6 +66,7 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   subscription-checks/core/  体检 DB 行读写与查询/看板概览与详情 2 文件私有域（owner=src/subscription-checks.js）
   book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（看板、CSV 导出、详情/历史/聚合预览、保留策略、自动体检）（owner=src/book-source-checks.js）
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
+  {mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/  根门面化实现域（S6-6b-1；owner=对应根门面；core/shared-deps.js 承接同域既有私有目录的 owner 与桥接，只做 import/re-export）
 src/shared/               跨模块共享的纯函数/类型
 src/*.js                  30 个迁移中的 legacy 模块（db/auth/resources/...）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4

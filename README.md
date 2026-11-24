@@ -88,7 +88,7 @@ src/
   infra/                  # 配置、生命周期、日志、关闭
   modules/                # 领域模块（auth/resources/aggregates/ai-gateway/ai-tools/mcp/...）
   shared/                 # 无副作用共享工具
-  *.js                    # 46 个迁移中的 legacy 根模块（db/auth/resources/aggregates/mcp...）
+  *.js                    # 30 个迁移中的 legacy 根模块（db/auth/resources/aggregates/mcp...）
 web/                      # React 19 + Vite + TypeScript + Tailwind v4 源码
   src/{app,pages,components,lib,hooks,styles}
 public/                   # Vite 构建产物，不手写

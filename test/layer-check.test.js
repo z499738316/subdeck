@@ -180,10 +180,13 @@ test('checkLayers 读 git base：白名单增条失败、删条（违规仍在�
   assert.equal(missingBase.ok, false);
 });
 
+const RES_CORE_OWNER = 'src/modules/resources/core/shared-deps.js';
+const AGG_CORE_OWNER = 'src/modules/aggregates/core/shared-deps.js';
+
 const PRIVATE_FILES = {
-  'src/aggregates.js': "import './modules/aggregates/normalize/index.js';\n",
-  'src/resources.js':
-    "import './modules/resources/ai-config/model-config.js';\nexport { x } from './modules/resources/ai-config/common.js';\n",
+  [AGG_CORE_OWNER]: "import '../normalize/index.js';\n",
+  [RES_CORE_OWNER]:
+    "import '../ai-config/model-config.js';\nexport { x } from '../ai-config/common.js';\n",
   'src/modules/aggregates/normalize/index.js': "import './common.js';\n",
   'src/modules/aggregates/normalize/common.js': 'export const c = 1;\n',
   'src/modules/resources/ai-config/model-config.js':
@@ -208,10 +211,7 @@ const AI_CONFIG_RULE = 'private src/modules/resources/ai-config/';
 
 test('目录私有：入口文件与目录内部互引通过，同前缀的兄弟目录不受限', (t) => {
   assert.deepEqual(violationsOf(privateDir(t)), []);
-  assert.equal(
-    privateDirViolation('src/resources.js', 'src/modules/resources/ai-config/x.js'),
-    null,
-  );
+  assert.equal(privateDirViolation(RES_CORE_OWNER, 'src/modules/resources/ai-config/x.js'), null);
   assert.equal(
     privateDirViolation(
       'src/modules/aggregates/normalize/a.js',
@@ -240,6 +240,8 @@ test('目录私有：其他模块、legacy、handlers、交叉入口引用都被
     [
       `${AI_CONFIG_RULE}: src/aggregates.js -> src/modules/resources/ai-config/common.js`,
       `${AI_CONFIG_RULE}: src/modules/other/x.js -> src/modules/resources/ai-config/pricing.js`,
+      `${AI_CONFIG_RULE}: src/resources.js -> src/modules/resources/ai-config/model-config.js`,
+      `${NORMALIZE_RULE}: src/aggregates.js -> src/modules/aggregates/normalize/index.js`,
       `${NORMALIZE_RULE}: src/foo.js -> src/modules/aggregates/normalize/common.js`,
       `${NORMALIZE_RULE}: src/modules/ai-admin/handlers.js -> src/modules/aggregates/normalize/index.js`,
       `${NORMALIZE_RULE}: src/resources.js -> src/modules/aggregates/normalize/index.js`,
@@ -284,8 +286,7 @@ test('目录私有违规不能被白名单吞掉', () => {
 
 const RES_NORMALIZE_RULE = 'private src/modules/resources/normalize/';
 const RES_NORMALIZE_FILES = {
-  'src/resources.js':
-    "import './modules/resources/ai-config/model-config.js';\nimport './modules/resources/normalize/index.js';\n",
+  [RES_CORE_OWNER]: "import '../ai-config/model-config.js';\nimport '../normalize/index.js';\n",
   'src/legado.js': 'export const l = 1;\n',
   'src/modules/resources/normalize/index.js':
     "import './fields.js';\nimport '../normalize/tvbox.js';\nimport '../../../legado.js';\n",
@@ -296,10 +297,10 @@ const RES_NORMALIZE_FILES = {
     "import '../../resources.js';\nimport './normalize-x/a.js';\nimport './ai-config-extra/x.js';\n",
 };
 
-test('资源归一化目录私有（S4-5）：resources.js 与目录内部引用通过，normalize-x/ 不受限', (t) => {
+test('资源归一化目录私有（S4-5）：core 桥接与目录内部引用通过，normalize-x/ 不受限', (t) => {
   assert.deepEqual(violationsOf(privateDir(t, RES_NORMALIZE_FILES)), []);
   assert.equal(
-    privateDirViolation('src/resources.js', 'src/modules/resources/normalize/index.js'),
+    privateDirViolation(RES_CORE_OWNER, 'src/modules/resources/normalize/index.js'),
     null,
   );
   assert.equal(
@@ -329,6 +330,7 @@ test('资源归一化目录私有（S4-5）：同级模块、ai-tools、legacy�
   assert.deepEqual(
     violationsOf(dir).sort(),
     [
+      `${NORMALIZE_RULE}: src/aggregates.js -> src/modules/aggregates/normalize/index.js`,
       `${RES_NORMALIZE_RULE}: server.js -> ${to('index.js')}`,
       `${RES_NORMALIZE_RULE}: src/aggregates.js -> ${to('index.js')}`,
       `${RES_NORMALIZE_RULE}: src/app.js -> ${to('fields.js')}`,
@@ -361,7 +363,7 @@ test('资源归一化目录私有（S4-5）：normalize/ 直接引用 ai-config/
   );
 });
 
-test('仓库现状（S4-5）：只有 src/resources.js 引用 normalize/，normalize/ 不引用 resources.js 与 ai-config/', () => {
+test('仓库现状（S4-5）：只有 resources/core 桥接引用 normalize/，normalize/ 不反向引用根门面与 ai-config/', () => {
   const rel = (file) => path.relative(root, file).split(path.sep).join('/');
   const importers = new Set();
   const outgoing = new Set();
@@ -373,8 +375,9 @@ test('仓库现状（S4-5）：只有 src/resources.js 引用 normalize/，norma
       if (inside && !to.startsWith('src/modules/resources/normalize/')) outgoing.add(to);
     }
   }
-  assert.deepEqual([...importers], ['src/resources.js']);
+  assert.deepEqual([...importers], ['src/modules/resources/core/shared-deps.js']);
   assert.ok(!outgoing.has('src/resources.js'));
+  assert.ok(!outgoing.has('src/modules/resources/core/shared-deps.js'));
   assert.deepEqual(
     [...outgoing].filter((to) => to.startsWith('src/modules/resources/ai-config/')),
     [],
