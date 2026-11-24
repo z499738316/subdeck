@@ -40,6 +40,36 @@ export function EditorToolbar(props: EditorToolbarProps) {
   );
 }
 
+function validateFormatActions({
+  canFormat,
+  onValidate,
+  onFormat,
+}: {
+  canFormat: boolean;
+  onValidate: () => void;
+  onFormat: () => void;
+}) {
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={onValidate} data-testid="action-validate">
+        <ListChecks aria-hidden className="size-3.5" />
+        校验
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onFormat}
+        disabled={!canFormat}
+        title={canFormat ? '格式化 JSON' : '当前类型不支持本地格式化'}
+        data-testid="action-format"
+      >
+        <Braces aria-hidden className="size-3.5" />
+        格式化
+      </Button>
+    </>
+  );
+}
+
 function ContentActions({
   content,
   canFormat,
@@ -63,21 +93,7 @@ function ContentActions({
 
   return (
     <>
-      <Button variant="secondary" size="sm" onClick={onValidate} data-testid="action-validate">
-        <ListChecks aria-hidden className="size-3.5" />
-        校验
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={onFormat}
-        disabled={!canFormat}
-        title={canFormat ? '格式化 JSON' : '当前类型不支持本地格式化'}
-        data-testid="action-format"
-      >
-        <Braces aria-hidden className="size-3.5" />
-        格式化
-      </Button>
+      {validateFormatActions({ canFormat, onValidate, onFormat })}
       <Button
         variant="secondary"
         size="sm"

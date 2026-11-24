@@ -16,22 +16,16 @@ import type { ResourceDetail } from '@/lib/api-types';
 
 export type EditorPageState = ReturnType<typeof useEditorPage>;
 
-export function EditorPageView({
+function editorWorkspaceSection({
   resource,
-  reload,
   page,
 }: {
   resource: ResourceDetail;
-  reload: () => Promise<unknown>;
   page: EditorPageState;
 }) {
   const { dialogs, actions, guard } = page;
   return (
-    <div
-      data-testid={resource.kind === 'opml' ? 'page-opml' : 'page-editor'}
-      className="flex flex-col"
-    >
-      <EditorPageChrome resource={resource} page={page} />
+    <>
       <EditorWorkspace
         resource={resource}
         content={page.content}
@@ -57,6 +51,27 @@ export function EditorPageView({
         onOverwrite={() => void page.overwrite()}
         guard={guard}
       />
+    </>
+  );
+}
+
+export function EditorPageView({
+  resource,
+  reload,
+  page,
+}: {
+  resource: ResourceDetail;
+  reload: () => Promise<unknown>;
+  page: EditorPageState;
+}) {
+  const { dialogs } = page;
+  return (
+    <div
+      data-testid={resource.kind === 'opml' ? 'page-opml' : 'page-editor'}
+      className="flex flex-col"
+    >
+      <EditorPageChrome resource={resource} page={page} />
+      {editorWorkspaceSection({ resource, page })}
       <EditorSettingsDialogs
         resource={resource}
         form={page.form}
@@ -88,8 +103,48 @@ export function EditorPageView({
   );
 }
 
+function pageBanners({ page }: { page: EditorPageState }) {
+  const { actions, draft } = page;
+  return (
+    <>
+      {draft.draft ? (
+        <DraftBanner
+          savedAt={draft.draft.savedAt}
+          onRestore={draft.restore}
+          onDiscard={draft.discard}
+        />
+      ) : null}
+      <OneTimeTokenBanner token={page.oneTimeToken} onDismiss={page.dismissOneTimeToken} />
+      <EditorMessages
+        error={page.error}
+        warnings={page.warnings}
+        validationMessage={actions.validationMessage}
+        onClear={page.clearError}
+      />
+    </>
+  );
+}
+
+function checkPanels({ resource, page }: { resource: ResourceDetail; page: EditorPageState }) {
+  const { dialogs } = page;
+  return (
+    <>
+      {resource.kind === 'tvbox_json' && dialogs.tvboxOpen ? (
+        <div className="mb-3">
+          <TvboxCheckPanel resource={resource} />
+        </div>
+      ) : null}
+      {resource.kind === 'legado_book_source' && dialogs.bookSourceOpen ? (
+        <div className="mb-3">
+          <BookSourceCheckPanel resource={resource} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function EditorPageChrome({ resource, page }: { resource: ResourceDetail; page: EditorPageState }) {
-  const { dialogs, nav, actions, draft } = page;
+  const { dialogs, nav, actions } = page;
   const isTvbox = resource.kind === 'tvbox_json';
   const isBookSource = resource.kind === 'legado_book_source';
   const isProxyRules = resource.kind === 'rules' && resource.ruleType === 'proxy';
@@ -128,30 +183,8 @@ function EditorPageChrome({ resource, page }: { resource: ResourceDetail; page: 
           isBookSource ? () => dialogs.setBookSourceOpen(!dialogs.bookSourceOpen) : undefined
         }
       />
-      {draft.draft ? (
-        <DraftBanner
-          savedAt={draft.draft.savedAt}
-          onRestore={draft.restore}
-          onDiscard={draft.discard}
-        />
-      ) : null}
-      <OneTimeTokenBanner token={page.oneTimeToken} onDismiss={page.dismissOneTimeToken} />
-      <EditorMessages
-        error={page.error}
-        warnings={page.warnings}
-        validationMessage={actions.validationMessage}
-        onClear={page.clearError}
-      />
-      {isTvbox && dialogs.tvboxOpen ? (
-        <div className="mb-3">
-          <TvboxCheckPanel resource={resource} />
-        </div>
-      ) : null}
-      {isBookSource && dialogs.bookSourceOpen ? (
-        <div className="mb-3">
-          <BookSourceCheckPanel resource={resource} />
-        </div>
-      ) : null}
+      {pageBanners({ page })}
+      {checkPanels({ resource, page })}
     </>
   );
 }

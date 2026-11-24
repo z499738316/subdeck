@@ -17,6 +17,74 @@ import {
   type WizardTabId,
 } from './access-wizard-model';
 
+function renderWizardHeader({
+  targetName,
+  publicPath,
+  guide,
+}: {
+  targetName: string;
+  publicPath?: string;
+  guide: ClientGuideData | null;
+}) {
+  return (
+    <DialogHeader>
+      <DialogTitle>客户端接入</DialogTitle>
+      <DialogDescription>
+        {targetName || guide?.name || ''}
+        {publicPath ? ` · ${publicPath}` : ''}
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
+function renderWizardDialogBody({
+  activeTab,
+  onTabChange,
+  guide,
+  loading,
+  error,
+  copyingKind,
+  onRetry,
+  onSwitchPrimary,
+  onRequestCopy,
+}: {
+  activeTab: WizardTabId;
+  onTabChange: (tab: WizardTabId) => void;
+  guide: ClientGuideData | null;
+  loading: boolean;
+  error: unknown;
+  copyingKind: GuideCopyKind | null;
+  onRetry: () => void;
+  onSwitchPrimary: () => void;
+  onRequestCopy: (kind: GuideCopyKind) => void;
+}) {
+  return (
+    <DialogBody>
+      <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as WizardTabId)}>
+        <TabsList aria-label="客户端类型">
+          {WIZARD_TABS.map((tab) => (
+            <TabsTrigger key={tab.id} value={tab.id}>
+              {tab.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <div className="mt-3">
+        <WizardBody
+          guide={guide}
+          activeTab={activeTab}
+          loading={loading}
+          error={error}
+          copyingKind={copyingKind}
+          onRetry={onRetry}
+          onSwitchPrimary={onSwitchPrimary}
+          onRequestCopy={onRequestCopy}
+        />
+      </div>
+    </DialogBody>
+  );
+}
+
 export function WizardSurface({
   open,
   onOpenChange,
@@ -54,36 +122,18 @@ export function WizardSurface({
         data-testid="dialog-access-wizard"
         aria-describedby={undefined}
       >
-        <DialogHeader>
-          <DialogTitle>客户端接入</DialogTitle>
-          <DialogDescription>
-            {targetName || guide?.name || ''}
-            {publicPath ? ` · ${publicPath}` : ''}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as WizardTabId)}>
-            <TabsList aria-label="客户端类型">
-              {WIZARD_TABS.map((tab) => (
-                <TabsTrigger key={tab.id} value={tab.id}>
-                  {tab.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          <div className="mt-3">
-            <WizardBody
-              guide={guide}
-              activeTab={activeTab}
-              loading={loading}
-              error={error}
-              copyingKind={copyingKind}
-              onRetry={onRetry}
-              onSwitchPrimary={onSwitchPrimary}
-              onRequestCopy={onRequestCopy}
-            />
-          </div>
-        </DialogBody>
+        {renderWizardHeader({ targetName, publicPath, guide })}
+        {renderWizardDialogBody({
+          activeTab,
+          onTabChange,
+          guide,
+          loading,
+          error,
+          copyingKind,
+          onRetry,
+          onSwitchPrimary,
+          onRequestCopy,
+        })}
       </DialogContent>
     </Dialog>
   );

@@ -88,6 +88,45 @@ function AiEndpointFields({ form }: { form: UseFormReturn<NewResourceValues> }) 
   );
 }
 
+function aiSecurityToggles({
+  form,
+  noAuth,
+  allowPrivate,
+}: {
+  form: UseFormReturn<NewResourceValues>;
+  noAuth: boolean;
+  allowPrivate: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="new-resource-no-auth"
+          checked={noAuth}
+          onCheckedChange={(value) =>
+            form.setValue('noAuth', value === true, { shouldValidate: true })
+          }
+          data-testid="field-noAuth"
+        />
+        <Label htmlFor="new-resource-no-auth" className="text-body text-text-soft">
+          上游不需要鉴权（Ollama / LM Studio 等自建模型）
+        </Label>
+      </div>
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="new-resource-allow-private"
+          checked={allowPrivate}
+          onCheckedChange={(value) => form.setValue('allowPrivate', value === true)}
+          data-testid="field-allowPrivate"
+        />
+        <Label htmlFor="new-resource-allow-private" className="text-body text-text-soft">
+          允许访问本机与局域网地址（存在 SSRF 风险，仅自建模型时开启）
+        </Label>
+      </div>
+    </div>
+  );
+}
+
 function AiSecretFields({ form }: { form: UseFormReturn<NewResourceValues> }) {
   const type = form.watch('modelType');
   const noAuth = form.watch('noAuth');
@@ -117,32 +156,7 @@ function AiSecretFields({ form }: { form: UseFormReturn<NewResourceValues> }) {
           hint="鉴权头按端点协议自动选择；只保存在服务端加密存储中，页面不会回显。"
         />
       </div>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-start gap-2">
-          <Checkbox
-            id="new-resource-no-auth"
-            checked={noAuth}
-            onCheckedChange={(value) =>
-              form.setValue('noAuth', value === true, { shouldValidate: true })
-            }
-            data-testid="field-noAuth"
-          />
-          <Label htmlFor="new-resource-no-auth" className="text-body text-text-soft">
-            上游不需要鉴权（Ollama / LM Studio 等自建模型）
-          </Label>
-        </div>
-        <div className="flex items-start gap-2">
-          <Checkbox
-            id="new-resource-allow-private"
-            checked={allowPrivate}
-            onCheckedChange={(value) => form.setValue('allowPrivate', value === true)}
-            data-testid="field-allowPrivate"
-          />
-          <Label htmlFor="new-resource-allow-private" className="text-body text-text-soft">
-            允许访问本机与局域网地址（存在 SSRF 风险，仅自建模型时开启）
-          </Label>
-        </div>
-      </div>
+      {aiSecurityToggles({ form, noAuth, allowPrivate })}
       {type === 'chat' ? (
         <FormField
           label="thinking 策略"

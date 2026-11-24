@@ -118,6 +118,31 @@ function AvailabilityCharts({ data }: { data: AvailabilityData }) {
   );
 }
 
+function availabilityBody({
+  data,
+  isPending,
+  hasError,
+}: {
+  data: AvailabilityData | null;
+  isPending: boolean;
+  hasError: boolean;
+}) {
+  if (!data || isPending || hasError) return null;
+  return data.totals.attempted === 0 ? (
+    <div data-testid="availability-empty">
+      <EmptyState
+        title="所选范围内没有调用记录"
+        description="只有经过 AI 聚合网关且能识别到该模型的请求才会计入；直接访问上游不会出现在这里。"
+      />
+    </div>
+  ) : (
+    <>
+      <AvailabilitySummary data={data} />
+      <AvailabilityCharts data={data} />
+    </>
+  );
+}
+
 export function AvailabilityDialog({
   resource,
   open,
@@ -163,21 +188,11 @@ export function AvailabilityDialog({
               />
             </div>
           ) : null}
-          {data && !query.isPending && !query.error ? (
-            data.totals.attempted === 0 ? (
-              <div data-testid="availability-empty">
-                <EmptyState
-                  title="所选范围内没有调用记录"
-                  description="只有经过 AI 聚合网关且能识别到该模型的请求才会计入；直接访问上游不会出现在这里。"
-                />
-              </div>
-            ) : (
-              <>
-                <AvailabilitySummary data={data} />
-                <AvailabilityCharts data={data} />
-              </>
-            )
-          ) : null}
+          {availabilityBody({
+            data,
+            isPending: query.isPending,
+            hasError: Boolean(query.error),
+          })}
         </DialogBody>
       </DialogContent>
     </Dialog>

@@ -144,6 +144,27 @@ function ChannelClearConfirm({
   );
 }
 
+function ChannelDialogHeading({ channel }: { channel: NotificationChannel | null }) {
+  return (
+    <DialogHeader>
+      <DialogTitle>{channel ? '编辑通知渠道' : '添加通知渠道'}</DialogTitle>
+      <DialogDescription>
+        凭据只加密保存在服务端，页面仅显示掩码；测试最长 10 秒，关闭弹窗后已输入内容不再保留。
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
+function changeChannelType(
+  state: ReturnType<typeof useChannelDialogState>,
+  resetTypeFields: () => void,
+) {
+  resetTypeFields();
+  state.setClear({ ...EMPTY_CLEAR_FLAGS });
+  state.setPendingClear(null);
+  state.setNote(null);
+}
+
 function ChannelDialogForm({
   channel,
   existingNames,
@@ -167,22 +188,10 @@ function ChannelDialogForm({
   });
   const runDraftTest = useDraftTestChannel(form, channel, state.setTesting, state.setNote);
 
-  const changeType = () => {
-    resetTypeFields();
-    state.setClear({ ...EMPTY_CLEAR_FLAGS });
-    state.setPendingClear(null);
-    state.setNote(null);
-  };
-
   return (
     <>
       <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
-        <DialogHeader>
-          <DialogTitle>{channel ? '编辑通知渠道' : '添加通知渠道'}</DialogTitle>
-          <DialogDescription>
-            凭据只加密保存在服务端，页面仅显示掩码；测试最长 10 秒，关闭弹窗后已输入内容不再保留。
-          </DialogDescription>
-        </DialogHeader>
+        <ChannelDialogHeading channel={channel} />
         <ChannelDialogBody
           form={form}
           channel={channel}
@@ -190,7 +199,7 @@ function ChannelDialogForm({
           note={state.note}
           onRequestClear={state.setPendingClear}
           onCancelClear={(field) => state.setClear((previous) => ({ ...previous, [field]: false }))}
-          onTypeChange={changeType}
+          onTypeChange={() => changeChannelType(state, resetTypeFields)}
         />
         <ChannelDialogFooter
           channel={channel}

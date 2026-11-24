@@ -82,6 +82,41 @@ function AiFilters({
   );
 }
 
+function accessSearchClear({
+  q,
+  activeCount,
+  onQuery,
+  onClear,
+}: {
+  q: string;
+  activeCount: number;
+  onQuery: (value: string) => void;
+  onClear: () => void;
+}) {
+  return (
+    <>
+      <SearchInput
+        id="access-log-search"
+        value={q}
+        onChange={onQuery}
+        debounceMs={320}
+        placeholder="搜索名称、路径或请求 ID"
+        label="搜索访问日志"
+        className="min-w-[220px] lg:max-w-[320px]"
+      />
+      {activeCount > 0 ? (
+        <button
+          type="button"
+          onClick={onClear}
+          className="min-h-8 text-meta text-muted underline-offset-2 hover:text-text hover:underline"
+        >
+          清除筛选（{activeCount}）
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export interface AccessFiltersProps {
   range: AccessRange;
   kind: AccessKind;
@@ -146,24 +181,7 @@ export function AccessFilters({
             onStream={onStream}
           />
         ) : null}
-        <SearchInput
-          id="access-log-search"
-          value={q}
-          onChange={onQuery}
-          debounceMs={320}
-          placeholder="搜索名称、路径或请求 ID"
-          label="搜索访问日志"
-          className="min-w-[220px] lg:max-w-[320px]"
-        />
-        {activeCount > 0 ? (
-          <button
-            type="button"
-            onClick={onClear}
-            className="min-h-8 text-meta text-muted underline-offset-2 hover:text-text hover:underline"
-          >
-            清除筛选（{activeCount}）
-          </button>
-        ) : null}
+        {accessSearchClear({ q, activeCount, onQuery, onClear })}
       </div>
     </div>
   );

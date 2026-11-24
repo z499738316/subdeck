@@ -109,40 +109,40 @@ test('新前端页面/组件/CSS 超限失败', (t) => {
   }
 });
 
-test('新函数 60/61 行与 render 80/81 行', (t) => {
+test('新函数 60/61 行（含 render 命名）', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(dir, 'src/functions.js', functionSource('smallFn', 58));
   expectSize(dir, base, 0);
   write(dir, 'src/functions.js', functionSource('smallFn', 59));
   expectSize(dir, base, 1, 'smallFn 61 > 60');
-  write(dir, 'src/functions.js', functionSource('renderPanel', 78));
+  write(dir, 'src/functions.js', functionSource('renderPanel', 58));
   expectSize(dir, base, 0);
-  write(dir, 'src/functions.js', functionSource('renderPanel', 79));
-  expectSize(dir, base, 1, 'renderPanel 81 > 80');
+  write(dir, 'src/functions.js', functionSource('renderPanel', 59));
+  expectSize(dir, base, 1, 'renderPanel 61 > 60');
 });
 
-test('TS/TSX 函数同样按 60/80 行判定', (t) => {
+test('TS/TSX 函数同样按 60 行判定', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 58));
   expectSize(dir, base, 0);
   write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 59));
   expectSize(dir, base, 1, 'smallFn 61 > 60');
-  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 78));
+  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 58));
   write(dir, 'web/src/lib/functions.ts', tsFunctionSource('smallFn', 58));
   expectSize(dir, base, 0);
-  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 79));
-  expectSize(dir, base, 1, 'renderPanel 81 > 80');
+  write(dir, 'web/src/pages/demo/render.tsx', tsFunctionSource('renderPanel', 59));
+  expectSize(dir, base, 1, 'renderPanel 61 > 60');
 });
 
-test('TSX 大驼峰组件按 render 上限，普通 helper 仍按 60 行', (t) => {
+test('TSX 大驼峰组件与普通 helper 同按 60 行', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
-  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 78));
+  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 58));
   expectSize(dir, base, 0);
-  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 79));
-  expectSize(dir, base, 1, 'Panel 81 > 80');
+  write(dir, 'web/src/components/demo/panel.tsx', tsFunctionSource('Panel', 59));
+  expectSize(dir, base, 1, 'Panel 61 > 60');
   fs.rmSync(path.join(dir, 'web/src/components/demo/panel.tsx'));
   write(dir, 'web/src/components/demo/helper.tsx', tsFunctionSource('buildOptions', 59));
   expectSize(dir, base, 1, 'buildOptions 61 > 60');

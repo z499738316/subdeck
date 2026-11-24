@@ -24,6 +24,22 @@ function keyStatus(item: UpstreamKeyItem): {
   return { status: 'ok', label: '启用' };
 }
 
+function keyRowMeta(item: UpstreamKeyItem) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-muted">
+      <span>权重 {item.weight}</span>
+      <span>最近使用 {item.lastUsedAt ? formatDateTime(item.lastUsedAt) : '—'}</span>
+      {item.failureCount ? <span className="text-warn">失败 {item.failureCount} 次</span> : null}
+      {item.lastErrorCode ? (
+        <span className="text-danger">最后错误 {item.lastErrorCode}</span>
+      ) : null}
+      {item.cooling && item.cooldownUntil ? (
+        <span className="text-warn">冷却至 {formatDateTime(item.cooldownUntil)}</span>
+      ) : null}
+    </div>
+  );
+}
+
 function KeyRow({
   item,
   pending,
@@ -53,19 +69,7 @@ function KeyRow({
             {item.set === false ? '未设置' : item.mask || '••••••••'}
           </span>
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-muted">
-          <span>权重 {item.weight}</span>
-          <span>最近使用 {item.lastUsedAt ? formatDateTime(item.lastUsedAt) : '—'}</span>
-          {item.failureCount ? (
-            <span className="text-warn">失败 {item.failureCount} 次</span>
-          ) : null}
-          {item.lastErrorCode ? (
-            <span className="text-danger">最后错误 {item.lastErrorCode}</span>
-          ) : null}
-          {item.cooling && item.cooldownUntil ? (
-            <span className="text-warn">冷却至 {formatDateTime(item.cooldownUntil)}</span>
-          ) : null}
-        </div>
+        {keyRowMeta(item)}
       </div>
       {!item.isDefault ? (
         <div className="flex flex-wrap gap-1.5">
@@ -202,6 +206,35 @@ function KeyDialogs({ keys, controls }: { keys: UpstreamKeysEditor; controls: Ke
   );
 }
 
+function upstreamKeysHeader({
+  keys,
+  addReason,
+  onAdd,
+}: {
+  keys: UpstreamKeysEditor;
+  addReason: string | undefined;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-label font-medium text-text-soft">
+        上游密钥池 · {keys.data?.count ?? 0}/{keys.data?.max ?? UPSTREAM_KEY_MAX}
+      </span>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!keys.canAdd || keys.mutating}
+        title={addReason}
+        onClick={onAdd}
+        data-testid="action-add-upstream-key"
+      >
+        <Plus aria-hidden className="size-3.5" />
+        新增密钥
+      </Button>
+    </div>
+  );
+}
+
 export function UpstreamKeysPanel({ editor }: { editor: AiModelEditor }) {
   const keys = editor.keys;
   const [dialog, setDialog] = useState<KeyDialogControls['dialog']>(null);
@@ -217,22 +250,7 @@ export function UpstreamKeysPanel({ editor }: { editor: AiModelEditor }) {
   return (
     <div className="flex flex-col gap-3" data-testid="upstream-keys-panel">
       <KeyStrategy budget={editor.budget} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-label font-medium text-text-soft">
-          上游密钥池 · {keys.data?.count ?? 0}/{keys.data?.max ?? UPSTREAM_KEY_MAX}
-        </span>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={!keys.canAdd || keys.mutating}
-          title={addReason}
-          onClick={() => openDialog('create')}
-          data-testid="action-add-upstream-key"
-        >
-          <Plus aria-hidden className="size-3.5" />
-          新增密钥
-        </Button>
-      </div>
+      {upstreamKeysHeader({ keys, addReason, onAdd: () => openDialog('create') })}
       {addReason ? <p className="text-meta text-muted">{addReason}</p> : null}
       {keys.isLoading ? <LoadingState variant="form" rows={2} label="正在加载上游密钥" /> : null}
       {keys.queryError ? (

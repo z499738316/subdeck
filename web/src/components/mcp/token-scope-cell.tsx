@@ -5,6 +5,28 @@ import type { McpToken } from '@/lib/api-types';
 
 const NAME_LIMIT = 50;
 
+function renderInvalidScope() {
+  return (
+    <span className="block min-w-0">
+      <span className="block text-meta text-danger">未能读取工具范围，暂按全部已启用处理</span>
+    </span>
+  );
+}
+
+function renderAllEnabledScope() {
+  return (
+    <span className="block min-w-0">
+      <span className="block text-meta text-text-soft">全部已启用</span>
+      <Badge tone="warn" className="mt-1">
+        可调用全部已启用工具
+      </Badge>
+      <span className="mt-1 block text-meta text-muted">
+        该 Token 可调用全部已启用工具；Profile 不适用于外部端点。
+      </span>
+    </span>
+  );
+}
+
 /** 外部 Token 的“工具范围”单元格；空范围 = 全部已启用（AC-02）。 */
 export function TokenScopeCell({ token }: { token: McpToken }) {
   const raw = token.toolScope;
@@ -13,24 +35,10 @@ export function TokenScopeCell({ token }: { token: McpToken }) {
     ? raw.filter((name): name is string => typeof name === 'string')
     : [];
   if (invalid) {
-    return (
-      <span className="block min-w-0">
-        <span className="block text-meta text-danger">未能读取工具范围，暂按全部已启用处理</span>
-      </span>
-    );
+    return renderInvalidScope();
   }
   if (!names.length) {
-    return (
-      <span className="block min-w-0">
-        <span className="block text-meta text-text-soft">全部已启用</span>
-        <Badge tone="warn" className="mt-1">
-          可调用全部已启用工具
-        </Badge>
-        <span className="mt-1 block text-meta text-muted">
-          该 Token 可调用全部已启用工具；Profile 不适用于外部端点。
-        </span>
-      </span>
-    );
+    return renderAllEnabledScope();
   }
   const shown = names.slice(0, NAME_LIMIT);
   return (

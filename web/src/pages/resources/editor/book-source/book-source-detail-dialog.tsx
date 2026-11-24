@@ -19,6 +19,46 @@ import { toast } from '@/lib/toast';
 import { useBookSourceDetail } from './use-book-source-data';
 import { BookSourceDetailTabs } from './book-source-detail-body';
 
+function detailDialogFooter({
+  checking,
+  limited,
+  retrySeconds,
+  recheckDisabled,
+  onRecheck,
+  onClose,
+}: {
+  checking: boolean;
+  limited: boolean;
+  retrySeconds: number;
+  recheckDisabled: boolean | undefined;
+  onRecheck: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <DialogFooter>
+      <div className="mr-auto flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          size="sm"
+          loading={checking}
+          disabled={recheckDisabled}
+          onClick={onRecheck}
+          data-testid="action-recheck-book-source"
+        >
+          <RefreshCw aria-hidden className="size-3.5" />
+          单条复检
+        </Button>
+        {limited ? (
+          <span className="text-meta text-warn">约 {formatNumber(retrySeconds)} 秒后可复检</span>
+        ) : null}
+      </div>
+      <Button variant="secondary" onClick={onClose}>
+        关闭
+      </Button>
+    </DialogFooter>
+  );
+}
+
 export function BookSourceDetailDialog({
   open,
   onOpenChange,
@@ -64,29 +104,14 @@ export function BookSourceDetailDialog({
           ) : null}
           {item ? <BookSourceDetailTabs item={item} /> : null}
         </DialogBody>
-        <DialogFooter>
-          <div className="mr-auto flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              loading={checking}
-              disabled={limited || item?.disabled || Boolean(item?.status === 'disabled')}
-              onClick={() => void recheck()}
-              data-testid="action-recheck-book-source"
-            >
-              <RefreshCw aria-hidden className="size-3.5" />
-              单条复检
-            </Button>
-            {limited ? (
-              <span className="text-meta text-warn">
-                约 {formatNumber(item?.singleRateLimit?.retryAfterSeconds ?? 0)} 秒后可复检
-              </span>
-            ) : null}
-          </div>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            关闭
-          </Button>
-        </DialogFooter>
+        {detailDialogFooter({
+          checking,
+          limited,
+          retrySeconds: item?.singleRateLimit?.retryAfterSeconds ?? 0,
+          recheckDisabled: limited || item?.disabled || Boolean(item?.status === 'disabled'),
+          onRecheck: () => void recheck(),
+          onClose: () => onOpenChange(false),
+        })}
       </DialogContent>
     </Dialog>
   );

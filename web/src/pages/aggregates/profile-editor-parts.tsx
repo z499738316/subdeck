@@ -31,6 +31,50 @@ import { ProfileVersionDialog } from './profile-version-dialog';
 import { Alert, InlineNote } from './ui-bits';
 import type { ProfileDraft } from './profile-editor-state';
 
+function profileHeaderActions({
+  copy,
+  saving,
+  onHistory,
+  onWizard,
+  onPreview,
+  onSave,
+}: {
+  copy: ReturnType<typeof useProtectedCopy>;
+  saving: boolean;
+  onHistory: () => void;
+  onWizard: () => void;
+  onPreview: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <>
+      <Button variant="ghost" size="sm" onClick={onHistory}>
+        <History aria-hidden className="size-4" />
+        历史
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onWizard}>
+        <Wifi aria-hidden className="size-4" />
+        接入
+      </Button>
+      <ProtectedCopyButton
+        copy={copy}
+        protectedLabel="复制受保护链接"
+        publicLabel="复制受保护链接"
+        variant="secondary"
+        size="sm"
+      />
+      <Button variant="secondary" size="sm" onClick={onPreview}>
+        <Sparkles aria-hidden className="size-3.5" />
+        预览
+      </Button>
+      <Button variant="primary" size="sm" loading={saving} onClick={onSave}>
+        <Save aria-hidden className="size-3.5" />
+        保存
+      </Button>
+    </>
+  );
+}
+
 export function ProfileEditorHeader({
   aggregate,
   draft,
@@ -75,35 +119,76 @@ export function ProfileEditorHeader({
         </span>
       }
       back={{ to: '/aggregates?kind=profile', label: '返回聚合列表' }}
-      actions={
-        <>
-          <Button variant="ghost" size="sm" onClick={onHistory}>
-            <History aria-hidden className="size-4" />
-            历史
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onWizard}>
-            <Wifi aria-hidden className="size-4" />
-            接入
-          </Button>
-          <ProtectedCopyButton
-            copy={copy}
-            protectedLabel="复制受保护链接"
-            publicLabel="复制受保护链接"
-            variant="secondary"
-            size="sm"
-          />
-          <Button variant="secondary" size="sm" onClick={onPreview}>
-            <Sparkles aria-hidden className="size-3.5" />
-            预览
-          </Button>
-          <Button variant="primary" size="sm" loading={saving} onClick={onSave}>
-            <Save aria-hidden className="size-3.5" />
-            保存
-          </Button>
-        </>
-      }
+      actions={profileHeaderActions({ copy, saving, onHistory, onWizard, onPreview, onSave })}
     />
   );
+}
+
+function profileSettingsSection(config: ProfileConfig, onConfig: (config: ProfileConfig) => void) {
+  return (
+    <ProfileSettingsSection
+      config={config}
+      onChange={(settings) => onConfig({ ...config, settings })}
+    />
+  );
+}
+
+/** 分区内容：订阅、规则、策略组、设置、最终规则与预览。 */
+function profileConfigSection(options: {
+  section: ProfileSection;
+  config: ProfileConfig;
+  aggregate: Aggregate;
+  resources: Resource[];
+  aggregates: Aggregate[];
+  subscriptionNames: string[];
+  onConfig: (config: ProfileConfig) => void;
+  onDownload: () => void;
+}) {
+  const {
+    section,
+    config,
+    aggregate,
+    resources,
+    aggregates,
+    subscriptionNames,
+    onConfig,
+    onDownload,
+  } = options;
+  if (section === 'subscriptions') {
+    return (
+      <ProfileSubscriptionsSection
+        config={config}
+        subscriptionNames={subscriptionNames}
+        onChange={(subscriptions) => onConfig({ ...config, subscriptions })}
+      />
+    );
+  }
+  if (section === 'rules') {
+    return (
+      <ProfileRulesSection
+        config={config}
+        options={ruleOptions(resources, aggregates)}
+        onChange={(rules) => onConfig({ ...config, rules })}
+      />
+    );
+  }
+  if (section === 'groups') {
+    return (
+      <ProfileGroupsSection
+        config={config}
+        onChange={(groups) => onConfig({ ...config, groups })}
+      />
+    );
+  }
+  if (section === 'settings') {
+    return profileSettingsSection(config, onConfig);
+  }
+  if (section === 'final') {
+    return (
+      <ProfileFinalSection config={config} onChange={(final) => onConfig({ ...config, final })} />
+    );
+  }
+  return <ProfilePreviewSection aggregate={aggregate} active onDownload={onDownload} />;
 }
 
 function ProfileSectionContent({
@@ -139,46 +224,30 @@ function ProfileSectionContent({
       />
     );
   }
-  if (section === 'subscriptions') {
-    return (
-      <ProfileSubscriptionsSection
-        config={config}
-        subscriptionNames={subscriptionNames}
-        onChange={(subscriptions) => onConfig({ ...config, subscriptions })}
-      />
-    );
-  }
-  if (section === 'rules') {
-    return (
-      <ProfileRulesSection
-        config={config}
-        options={ruleOptions(resources, aggregates)}
-        onChange={(rules) => onConfig({ ...config, rules })}
-      />
-    );
-  }
-  if (section === 'groups') {
-    return (
-      <ProfileGroupsSection
-        config={config}
-        onChange={(groups) => onConfig({ ...config, groups })}
-      />
-    );
-  }
-  if (section === 'settings') {
-    return (
-      <ProfileSettingsSection
-        config={config}
-        onChange={(settings) => onConfig({ ...config, settings })}
-      />
-    );
-  }
-  if (section === 'final') {
-    return (
-      <ProfileFinalSection config={config} onChange={(final) => onConfig({ ...config, final })} />
-    );
-  }
-  return <ProfilePreviewSection aggregate={aggregate} active onDownload={onDownload} />;
+  return profileConfigSection({
+    section,
+    config,
+    aggregate,
+    resources,
+    aggregates,
+    subscriptionNames,
+    onConfig,
+    onDownload,
+  });
+}
+
+function profileSectionNavItems(stats: ReturnType<typeof profileStats>) {
+  return PROFILE_SECTIONS.map((item) => ({
+    ...item,
+    count:
+      item.key === 'subscriptions'
+        ? stats.subscriptions
+        : item.key === 'rules'
+          ? stats.rules
+          : item.key === 'groups'
+            ? stats.groups
+            : undefined,
+  }));
 }
 
 export function ProfileEditorGrid({
@@ -208,17 +277,7 @@ export function ProfileEditorGrid({
   return (
     <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
       <SectionNav
-        items={PROFILE_SECTIONS.map((item) => ({
-          ...item,
-          count:
-            item.key === 'subscriptions'
-              ? stats.subscriptions
-              : item.key === 'rules'
-                ? stats.rules
-                : item.key === 'groups'
-                  ? stats.groups
-                  : undefined,
-        }))}
+        items={profileSectionNavItems(stats)}
         value={section}
         onChange={(key) => onSectionChange(key as ProfileSection)}
         sticky
@@ -305,6 +364,85 @@ export function ProfileErrors({ errors }: { errors: string[] }) {
   );
 }
 
+function profileHistoryLayers({
+  aggregate,
+  historyOpen,
+  onHistoryOpenChange,
+  wizardOpen,
+  onWizardOpenChange,
+  onRestored,
+}: {
+  aggregate: AggregateDetail;
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
+  wizardOpen: boolean;
+  onWizardOpenChange: (open: boolean) => void;
+  onRestored: () => void;
+}) {
+  return (
+    <>
+      <ProfileVersionDialog
+        open={historyOpen}
+        onOpenChange={onHistoryOpenChange}
+        aggregateId={aggregate.id}
+        revision={aggregate.revision}
+        onRestored={onRestored}
+      />
+      <AccessWizard
+        open={wizardOpen}
+        onOpenChange={onWizardOpenChange}
+        targetType="aggregate"
+        targetId={aggregate.id}
+        targetName={aggregate.name}
+        publicPath={aggregate.publicPath}
+      />
+    </>
+  );
+}
+
+function profileConfirmLayers({
+  downloadOpen,
+  onDownloadOpenChange,
+  conflictOpen,
+  onConflictOpenChange,
+  saving,
+  onConfirmDownload,
+  onForceSave,
+}: {
+  downloadOpen: boolean;
+  onDownloadOpenChange: (open: boolean) => void;
+  conflictOpen: boolean;
+  onConflictOpenChange: (open: boolean) => void;
+  saving: boolean;
+  onConfirmDownload: () => void;
+  onForceSave: () => void;
+}) {
+  return (
+    <>
+      <ConfirmDialog
+        open={downloadOpen}
+        onOpenChange={onDownloadOpenChange}
+        title="下载完整 YAML？"
+        description="文件包含所有订阅链接的明文访问密钥；请只保存在可信位置。"
+        tone="danger"
+        confirmLabel="下载 YAML"
+        requireCheckbox="我了解下载文件包含明文密钥"
+        onConfirm={onConfirmDownload}
+      />
+      <ConfirmDialog
+        open={conflictOpen}
+        onOpenChange={onConflictOpenChange}
+        title="配置已在其他地方被修改"
+        description="继续保存会覆盖其他人的修改。确认覆盖？"
+        tone="danger"
+        confirmLabel="覆盖并保存"
+        loading={saving}
+        onConfirm={onForceSave}
+      />
+    </>
+  );
+}
+
 export function ProfileEditorDialogs({
   aggregate,
   historyOpen,
@@ -338,41 +476,23 @@ export function ProfileEditorDialogs({
 }) {
   return (
     <>
-      <ProfileVersionDialog
-        open={historyOpen}
-        onOpenChange={onHistoryOpenChange}
-        aggregateId={aggregate.id}
-        revision={aggregate.revision}
-        onRestored={onRestored}
-      />
-      <AccessWizard
-        open={wizardOpen}
-        onOpenChange={onWizardOpenChange}
-        targetType="aggregate"
-        targetId={aggregate.id}
-        targetName={aggregate.name}
-        publicPath={aggregate.publicPath}
-      />
-      <ConfirmDialog
-        open={downloadOpen}
-        onOpenChange={onDownloadOpenChange}
-        title="下载完整 YAML？"
-        description="文件包含所有订阅链接的明文访问密钥；请只保存在可信位置。"
-        tone="danger"
-        confirmLabel="下载 YAML"
-        requireCheckbox="我了解下载文件包含明文密钥"
-        onConfirm={onConfirmDownload}
-      />
-      <ConfirmDialog
-        open={conflictOpen}
-        onOpenChange={onConflictOpenChange}
-        title="配置已在其他地方被修改"
-        description="继续保存会覆盖其他人的修改。确认覆盖？"
-        tone="danger"
-        confirmLabel="覆盖并保存"
-        loading={saving}
-        onConfirm={onForceSave}
-      />
+      {profileHistoryLayers({
+        aggregate,
+        historyOpen,
+        onHistoryOpenChange,
+        wizardOpen,
+        onWizardOpenChange,
+        onRestored,
+      })}
+      {profileConfirmLayers({
+        downloadOpen,
+        onDownloadOpenChange,
+        conflictOpen,
+        onConflictOpenChange,
+        saving,
+        onConfirmDownload,
+        onForceSave,
+      })}
       {children}
     </>
   );

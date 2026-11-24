@@ -15,6 +15,82 @@ export interface StoredSecretProps {
   onClear?: () => void;
 }
 
+function renderStoredHeader({
+  label,
+  disabled,
+  reason,
+  reasonId,
+  onCopyLink,
+  onClear,
+  setRotateOpen,
+  setClearOpen,
+}: {
+  label: string;
+  disabled: boolean;
+  reason?: string;
+  reasonId: string;
+  onCopyLink?: () => void;
+  onClear?: () => void;
+  setRotateOpen: (open: boolean) => void;
+  setClearOpen: (open: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div className="text-label font-medium text-text-soft">{label}</div>
+        <div className="mt-1 flex items-center gap-2">
+          <span
+            aria-label="访问密钥已设置，已隐藏"
+            className="font-mono text-body tracking-[0.2em] text-muted"
+          >
+            ••••••••
+          </span>
+          <span className="rounded-xs border border-success/40 bg-success-soft px-1.5 py-0.5 text-meta text-success">
+            已设置
+          </span>
+        </div>
+      </div>
+      <StoredSecretActions
+        disabled={disabled}
+        copyDisabled={Boolean(reason)}
+        reasonText={reason}
+        reasonId={reasonId}
+        onCopyLink={onCopyLink}
+        onRotate={() => setRotateOpen(true)}
+        onClear={onClear ? () => setClearOpen(true) : undefined}
+      />
+    </div>
+  );
+}
+
+function renderStoredReason({
+  reason,
+  copyDisabledReason,
+  reasonId,
+  onCopyRetry,
+}: {
+  reason?: string;
+  copyDisabledReason?: string;
+  reasonId: string;
+  onCopyRetry?: () => void;
+}) {
+  if (!reason) return null;
+  return (
+    <p id={reasonId} className="text-meta text-warn">
+      {reason}
+      {copyDisabledReason && onCopyRetry ? (
+        <button
+          type="button"
+          className="ml-1 underline underline-offset-2 hover:text-text"
+          onClick={onCopyRetry}
+        >
+          重试
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 export function StoredSecret({
   label,
   hint,
@@ -33,45 +109,17 @@ export function StoredSecret({
 
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-label font-medium text-text-soft">{label}</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span
-              aria-label="访问密钥已设置，已隐藏"
-              className="font-mono text-body tracking-[0.2em] text-muted"
-            >
-              ••••••••
-            </span>
-            <span className="rounded-xs border border-success/40 bg-success-soft px-1.5 py-0.5 text-meta text-success">
-              已设置
-            </span>
-          </div>
-        </div>
-        <StoredSecretActions
-          disabled={disabled}
-          copyDisabled={Boolean(reason)}
-          reasonText={reason}
-          reasonId={reasonId}
-          onCopyLink={onCopyLink}
-          onRotate={() => setRotateOpen(true)}
-          onClear={onClear ? () => setClearOpen(true) : undefined}
-        />
-      </div>
-      {reason ? (
-        <p id={reasonId} className="text-meta text-warn">
-          {reason}
-          {copyDisabledReason && onCopyRetry ? (
-            <button
-              type="button"
-              className="ml-1 underline underline-offset-2 hover:text-text"
-              onClick={onCopyRetry}
-            >
-              重试
-            </button>
-          ) : null}
-        </p>
-      ) : null}
+      {renderStoredHeader({
+        label,
+        disabled,
+        reason,
+        reasonId,
+        onCopyLink,
+        onClear,
+        setRotateOpen,
+        setClearOpen,
+      })}
+      {renderStoredReason({ reason, copyDisabledReason, reasonId, onCopyRetry })}
       {hint ? <p className="text-meta text-muted">{hint}</p> : null}
       <StoredSecretDialogs
         rotateOpen={rotateOpen}

@@ -77,6 +77,37 @@ function BookPreview({
   );
 }
 
+function bookSourceOptions(resources: Resource[]): SelectorOption[] {
+  return resources
+    .filter((resource) => resource.kind === 'legado_book_source')
+    .map((resource) => ({
+      id: resource.id,
+      label: resource.name,
+      disabledReason: resource.enabled ? undefined : '资源已停用，暂不参与聚合',
+    }));
+}
+
+function bookSourceSelection(form: AggregateFormState, patch: Patch, options: SelectorOption[]) {
+  if (form.bookSourceMode === 'all') {
+    return (
+      <Alert tone="info" title="自动模式">
+        保存后动态读取全部书源合集，之后新增的书源会自动加入；当前无需勾选。
+      </Alert>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <SelectorList
+        options={options}
+        selected={form.bookSourceIds}
+        onChange={(next) => patch({ bookSourceIds: next.map(Number) })}
+        testId="aggregate-book-sources"
+      />
+      <InlineNote>按资源内部 ID 关联；重命名不影响成员。</InlineNote>
+    </div>
+  );
+}
+
 export function BookSourceFields({
   form,
   patch,
@@ -89,13 +120,7 @@ export function BookSourceFields({
   const [preview, setPreview] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
-  const options: SelectorOption[] = resources
-    .filter((resource) => resource.kind === 'legado_book_source')
-    .map((resource) => ({
-      id: resource.id,
-      label: resource.name,
-      disabledReason: resource.enabled ? undefined : '资源已停用，暂不参与聚合',
-    }));
+  const options: SelectorOption[] = bookSourceOptions(resources);
 
   const runPreview = async () => {
     setBusy(true);
@@ -117,21 +142,7 @@ export function BookSourceFields({
   return (
     <div className="flex flex-col gap-3">
       <BookSourceModes form={form} patch={patch} />
-      {form.bookSourceMode === 'all' ? (
-        <Alert tone="info" title="自动模式">
-          保存后动态读取全部书源合集，之后新增的书源会自动加入；当前无需勾选。
-        </Alert>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <SelectorList
-            options={options}
-            selected={form.bookSourceIds}
-            onChange={(next) => patch({ bookSourceIds: next.map(Number) })}
-            testId="aggregate-book-sources"
-          />
-          <InlineNote>按资源内部 ID 关联；重命名不影响成员。</InlineNote>
-        </div>
-      )}
+      {bookSourceSelection(form, patch, options)}
       <BookPreview
         preview={preview}
         error={error}

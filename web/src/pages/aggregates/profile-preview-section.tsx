@@ -31,6 +31,57 @@ function Stats({ stats }: { stats: JsonObject }) {
   );
 }
 
+function previewToolbar({
+  fetching,
+  content,
+  onRefresh,
+  onDownload,
+}: {
+  fetching: boolean;
+  content?: string;
+  onRefresh: () => void;
+  onDownload: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" size="sm" loading={fetching} onClick={onRefresh}>
+        <RefreshCw aria-hidden className="size-3.5" />
+        刷新预览
+      </Button>
+      <Button variant="secondary" size="sm" onClick={onDownload}>
+        <Download aria-hidden className="size-3.5" />
+        下载完整 YAML
+      </Button>
+      {content ? <CopyButton value={content} label="复制脱敏 YAML" variant="ghost" /> : null}
+      <InlineNote>预览始终脱敏；完整 YAML 含明文密钥，下载前需二次确认。</InlineNote>
+    </div>
+  );
+}
+
+function warningList(warnings: unknown[]) {
+  return (
+    <Alert tone="warn" title="生成警告">
+      <ul className="list-disc pl-4">
+        {warnings.map((warning, index) => (
+          <li key={index}>{String(warning)}</li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+function skippedList(items: unknown[]) {
+  return (
+    <Alert tone="info" title="已跳过">
+      <ul className="list-disc pl-4">
+        {items.map((item, index) => (
+          <li key={index}>{String(item)}</li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
 export function ProfilePreviewSection({
   aggregate,
   active,
@@ -47,25 +98,12 @@ export function ProfilePreviewSection({
   });
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={preview.isFetching}
-          onClick={() => void preview.refetch()}
-        >
-          <RefreshCw aria-hidden className="size-3.5" />
-          刷新预览
-        </Button>
-        <Button variant="secondary" size="sm" onClick={onDownload}>
-          <Download aria-hidden className="size-3.5" />
-          下载完整 YAML
-        </Button>
-        {preview.data?.content ? (
-          <CopyButton value={String(preview.data.content)} label="复制脱敏 YAML" variant="ghost" />
-        ) : null}
-        <InlineNote>预览始终脱敏；完整 YAML 含明文密钥，下载前需二次确认。</InlineNote>
-      </div>
+      {previewToolbar({
+        fetching: preview.isFetching,
+        content: preview.data?.content ? String(preview.data.content) : undefined,
+        onRefresh: () => void preview.refetch(),
+        onDownload,
+      })}
       {preview.isPending ? <LoadingState variant="form" rows={5} /> : null}
       {preview.isError ? (
         <ErrorState compact error={preview.error} onRetry={() => void preview.refetch()} />
@@ -73,24 +111,12 @@ export function ProfilePreviewSection({
       {preview.data ? (
         <>
           <Stats stats={(preview.data.stats as JsonObject) || {}} />
-          {Array.isArray(preview.data.warnings) && preview.data.warnings.length ? (
-            <Alert tone="warn" title="生成警告">
-              <ul className="list-disc pl-4">
-                {(preview.data.warnings as unknown[]).map((warning, index) => (
-                  <li key={index}>{String(warning)}</li>
-                ))}
-              </ul>
-            </Alert>
-          ) : null}
-          {Array.isArray(preview.data.skipped) && preview.data.skipped.length ? (
-            <Alert tone="info" title="已跳过">
-              <ul className="list-disc pl-4">
-                {(preview.data.skipped as unknown[]).map((item, index) => (
-                  <li key={index}>{String(item)}</li>
-                ))}
-              </ul>
-            </Alert>
-          ) : null}
+          {Array.isArray(preview.data.warnings) && preview.data.warnings.length
+            ? warningList(preview.data.warnings as unknown[])
+            : null}
+          {Array.isArray(preview.data.skipped) && preview.data.skipped.length
+            ? skippedList(preview.data.skipped as unknown[])
+            : null}
           <CodeEditor
             language="yaml"
             value={String(preview.data.content || '')}

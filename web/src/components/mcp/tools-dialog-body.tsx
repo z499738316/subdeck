@@ -12,12 +12,8 @@ import {
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { SearchInput } from '@/components/common/search-input';
-import { ToolGroupPanel } from './tools-dialog-parts';
-import {
-  ToolsBodyEmptyStates,
-  type PresetSummary,
-  type ToolsDialogBodyProps,
-} from './tools-body-parts';
+import { ToolsGroupsSection } from './tools-dialog-sections';
+import { type PresetSummary, type ToolsDialogBodyProps } from './tools-body-parts';
 import {
   filterGroups,
   groupsAllTools,
@@ -43,6 +39,28 @@ interface ToolsToolbarProps {
   onReset: () => void;
 }
 
+function renderOnlyEnabledToggle({
+  checked,
+  onOnlyEnabledChange,
+}: {
+  checked: boolean;
+  onOnlyEnabledChange: (value: boolean) => void;
+}) {
+  return (
+    <label
+      htmlFor="mcp-tools-only-enabled"
+      className="flex min-h-10 items-center gap-1.5 text-meta text-text-soft"
+    >
+      <Checkbox
+        id="mcp-tools-only-enabled"
+        checked={checked}
+        onCheckedChange={(value) => onOnlyEnabledChange(value === true)}
+      />
+      仅显示已启用
+    </label>
+  );
+}
+
 function ToolsToolbar(props: ToolsToolbarProps) {
   const filtered = isFilterActive(props.query, props.onlyEnabled);
   return (
@@ -56,17 +74,10 @@ function ToolsToolbar(props: ToolsToolbarProps) {
           label="搜索工具"
           className="min-w-[200px]"
         />
-        <label
-          htmlFor="mcp-tools-only-enabled"
-          className="flex min-h-10 items-center gap-1.5 text-meta text-text-soft"
-        >
-          <Checkbox
-            id="mcp-tools-only-enabled"
-            checked={props.onlyEnabled}
-            onCheckedChange={(value) => props.onOnlyEnabledChange(value === true)}
-          />
-          仅显示已启用
-        </label>
+        {renderOnlyEnabledToggle({
+          checked: props.onlyEnabled,
+          onOnlyEnabledChange: props.onOnlyEnabledChange,
+        })}
       </div>
       <div className="flex flex-wrap gap-1.5">
         <Button
@@ -186,41 +197,6 @@ function ToolsMeta({
   );
 }
 
-interface ToolsGroupsProps {
-  groups: ToolGroup[];
-  draft: EnabledMap;
-  saved: EnabledMap;
-  query: string;
-  onlyEnabled: boolean;
-  builtin: boolean;
-  canTestCall: boolean;
-  onToggleTool: (tool: ToolEntry, enabled: boolean) => void;
-  onToggleGroup: (group: ToolGroup, enabled: boolean) => void;
-  onTestCall: (tool: ToolEntry) => void;
-}
-
-function ToolsGroups(props: ToolsGroupsProps) {
-  return (
-    <div className="flex flex-col gap-2 p-0.5">
-      {props.groups.map((group) => (
-        <ToolGroupPanel
-          key={group.key}
-          group={group}
-          draft={props.draft}
-          saved={props.saved}
-          query={props.query}
-          onlyEnabled={props.onlyEnabled}
-          builtin={props.builtin}
-          canTestCall={props.canTestCall}
-          onToggleTool={props.onToggleTool}
-          onToggleGroup={props.onToggleGroup}
-          onTestCall={props.onTestCall}
-        />
-      ))}
-    </div>
-  );
-}
-
 function ToolsBodyContent(props: {
   body: ToolsDialogBodyProps;
   groups: ToolGroup[];
@@ -261,25 +237,13 @@ function ToolsBodyContent(props: {
         data={body.data as ToolsConfigData}
         filterActive={props.filterActive && !props.noneAtAll}
       />
-      <ToolsBodyEmptyStates
+      <ToolsGroupsSection
+        body={body}
+        groups={groups}
+        shownTools={shownTools}
         noneAtAll={props.noneAtAll}
         noMatches={props.noMatches}
-        onClearFilters={body.onClearFilters}
       />
-      {shownTools.length > 0 ? (
-        <ToolsGroups
-          groups={groups}
-          draft={body.draft}
-          saved={body.saved}
-          query={body.query}
-          onlyEnabled={body.onlyEnabled}
-          builtin={body.builtin}
-          canTestCall={body.canTestCall}
-          onToggleTool={body.onToggleTool}
-          onToggleGroup={body.onToggleGroup}
-          onTestCall={body.onTestCall}
-        />
-      ) : null}
     </>
   );
 }

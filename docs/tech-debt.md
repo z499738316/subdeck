@@ -59,8 +59,8 @@ S6-6b-1 逐文件证据（`wc -l` + espree 顶层语句分类，非白名单 0�
 
 - >60 行即债，全仓口径：`src/**`、`web/**`、`test/**`（含测试辅助/夹具）、`scripts/**`、`e2e/**`；不因测试辅助豁免。>190 行单独逐条列表。
 - 61–190 行按文件聚合登记（文件 → 个数、最长函数、域、批次）；完整逐条清单由 §0.7 的冻结命令复现，不逐条入库。
-- 当前基线：338 个（>190 的 7 个 + 61–190 的 331 个；非 test 160（src 0、web 154、tools 6）、test 171）；解析失败 0。base `84f88c1` 同口径复测 358（src 20、web 154、test 178、tools 6），S6-6b-1 分段 4 个后 −4；S6-6b-2 分段 5 个（`fetchRemoteText`/`buildBookSourceUniverse`/`buildItem`/`buildTvboxAggregateBody`/`buildTvboxMergedBody`）后 −5；S6-6b-3 分段 2 个（`mergeBookSources`/`mergeLegadoRules`）后 −2；S6-6c 分段 9 个（`normalizeOpmlContent`/`collectFeedItem`/`renderOpmlXml`/`runLiveEvaluation`/`runOfflineEvaluation`/`renderAdGuard`/`parseRuleSource`/`analyzeProxyRules`/`getClientStatus`）后 −9，src 9→0；旧记 357/361 为 S6-4/S6-0 时点值，S6-7 的 web 长函数行数变化导致 ±1，以本行为准。
-- Q2 未裁决前按方案 A（统一 >60）：`.tsx` render 61–80 行共 153 个（全部为 web 域），按方案 A 计入债、按方案 B 不计债；该数不改变 flat 361。方案 A 与 `docs/coding-standards.md` §5「单 render 函数 ≤80」存在阈值冲突，待 S6-7 前统一（建议同批把 §5 render 上限收紧为 60，保持单一事实源）；本文档不擅自修改 §5。
+- 当前基线：184 个（>190 的 7 个 + 61–190 的 177 个；非 test 6（src 0、web 0、tools 6）、test 171）；解析失败 0。base `84f88c1` 同口径复测 358（src 20、web 154、test 178、tools 6），S6-6b-1 分段 4 个后 −4；S6-6b-2 分段 5 个（`fetchRemoteText`/`buildBookSourceUniverse`/`buildItem`/`buildTvboxAggregateBody`/`buildTvboxMergedBody`）后 −5；S6-6b-3 分段 2 个（`mergeBookSources`/`mergeLegadoRules`）后 −2；S6-6c 分段 9 个（`normalizeOpmlContent`/`collectFeedItem`/`renderOpmlXml`/`runLiveEvaluation`/`runOfflineEvaluation`/`renderAdGuard`/`parseRuleSource`/`analyzeProxyRules`/`getClientStatus`）后 −9，src 9→0；S6-7b 分段 154 个（124 个 web 文件的 `.tsx` render 61–80 行函数全部按文件内模块顶层 helper/子组件拆分至 ≤60）后 −154，web 154→0、非 test 160→6；旧记 357/361 为 S6-4/S6-0 时点值，S6-7 的 web 长函数行数变化导致 ±1，以本行为准。
+- Q2 已裁决方案 A（统一 >60，2026-11-25）：S6-7b 同批把 `docs/coding-standards.md` §5「单 render 函数」上限由 80 收紧为 60（与单函数统一取严），`scripts/check-size.js#RENDER_MAX` 与 `test/check-size.test.js` 同步修改；web 域 `.tsx` render 61–80 行已清零（0 个），不再存在「按方案 B 不计债」的口径分歧。
 - 不为达标删测试、压行或放阈值；拆分保持公共导出名/typeof/arity 与行为不变。
 
 ### 0.3 口径三：a11y
@@ -79,8 +79,8 @@ S6-6b-1 逐文件证据（`wc -l` + espree 顶层语句分类，非白名单 0�
 ### 0.5 长函数登记方式（冻结）
 
 - >190：逐条 7 行，列文件、函数名#序号、起始行、行数、域、批次。
-- 61–190：按文件聚合，每个有 >60 函数的文件一行（文件、个数、最长函数名+行数、域、批次）；表尾给总数 355 与域汇总；不逐条铺开。
-- 非债项（仅 Q2=B 时可能存在）：`.tsx` render 61–80 行单列数量，不从 flat 362 中删除，避免统计口径混淆。
+- 61–190：按文件聚合，每个有 >60 函数的文件一行（文件、个数、最长函数名+行数、域、批次）；表尾给总数 184 与域汇总；不逐条铺开。
+- 非债项：Q2 已裁决方案 A、§5 已收紧为 60，web 域 `.tsx` render 61–80 行已为 0，本节不再设「按方案 B 不计债」条目。
 - 历史完成项（S4 已销项的 src >190 行函数）不以「待处理/待拆分」状态保留；只保留一行汇总，不逐条占表。
 - `node:test` 的回调函数由 `parseFunctions` 记为 `(anonymous)#序号`（按出现顺序编号），不是用例标题；需要定位时按文件 + 起始行检索。
 
@@ -96,8 +96,10 @@ S6-6b-1 逐文件证据（`wc -l` + espree 顶层语句分类，非白名单 0�
 
 ```bash
 find src -name '*.js' -print0 | xargs -0 wc -l | sort -rn | head -7
-# 输出摘要：1382 src/book-source-checks.js、1321 src/versions.js、1082 src/mcp.js、
-# 998 src/audit-detail.js、808 src/subscription-checks.js、752 src/substore.js；src 合计 74155 行（total）
+# 输出摘要：597 src/modules/proxy/service.js、549 src/modules/resources/source-eval.js、
+# 530 src/modules/clients/client-guide.js、406 src/modules/rule-formats/service.js、
+# 397 src/modules/ai-gateway/routing/failover.js、396 src/shared/ai/pricing/parser.js；
+# src 合计 77306 行（total）；src 下 >800 行文件 0（第 2、3 节）
 ```
 
 **全仓函数**（第 4 节）：在仓库根目录一次执行；基于 `scripts/lib/function-size.js` 的 `parseFunctions`（与 `check:size` 同源），用 `git ls-files` 枚举 `.js/.mjs/.cjs/.ts/.tsx`：
@@ -156,12 +158,12 @@ const tsxRender = band.filter((f) => f.file.endsWith(".tsx") && f.render);
 const tsxRender61to80 = tsxRender.filter((f) => f.length <= 80);
 const tsxRenderOver80 = tsxRender.filter((f) => f.length > 80);
 console.log("\n== Q2 参考：.tsx render 61-80 行 ==");
-console.log("数量:", tsxRender61to80.length, "（.tsx render 81-190 行另有", tsxRenderOver80.length, "个，本行不影响 flat 362）");
+console.log("数量:", tsxRender61to80.length, "（.tsx render 81-190 行另有", tsxRenderOver80.length, "个）");
 for (const f of tsxRender61to80.sort((a, b) => b.length - a.length || a.file.localeCompare(b.file))) console.log(`${f.file} | ${f.key} | ${f.length} 行`);
 '
-# 输出摘要：扫描文件数 1497、解析失败 0；>190 共 7 个（全部 test/）；
-# 61–190 共 355 个 / 200 个文件（src 25、web 153、tools 6、test 171）；>60 合计 362；
-# .tsx render 61–80 共 153 个（Q2 参考，不改变 flat 362）。
+# 输出摘要（S6-7b 后，含新增同目录 web parts/sections 文件）：扫描文件数 1663、解析失败 0；
+# >190 共 7 个（全部 test/）；61–190 共 177 个 / 61 个文件（src 0、web 0、tools 6、test 171）；
+# >60 合计 184；.tsx render 61–80 共 0 个。
 ```
 
 **根模块**（第 5 节）：
@@ -189,8 +191,7 @@ for (const [f, v] of Object.entries(size.files)) console.log(`  ${f} maxLines=${
 console.log("layer-allowlist:", layer.entries.length, "条");
 for (const e of layer.entries) console.log(`  ${e.from} -> ${e.to} task=${e.task}`);
 '
-# 输出摘要：size-exempt 2 条（book-source-checks 1382、subscription-checks 808）；
-# layer-allowlist 7 条（lifecycle→auth/mcp-server/settings/substore；shutdown→db/family/logs）。
+# 输出摘要：size-exempt 0 条；layer-allowlist 0 条（S6-4 删除最后一条 size 豁免、S6-5 消化全部 7 条分层白名单后为 0）。
 ```
 
 **a11y**（第 8 节）：
@@ -218,7 +219,7 @@ for (const [r, n] of [...rules.entries()].sort((a, b) => b[1] - a[1])) console.l
 
 ```bash
 node scripts/check-import-cycles.mjs
-# 输出：导入环检查通过：扫描 1142 个文件，0 个导入环。
+# 输出：导入环检查通过：扫描 1301 个文件，0 个导入环。
 ```
 
 **快照**（§0.6）：
@@ -264,9 +265,9 @@ S6-3 把 `src/mcp.js` 从 1082 行拆至 220 行；S6-4 把 `src/audit-detail.js
 
 S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998→503、`src/subscription-checks.js` 808→461，分别移入 `src/modules/audit-detail/core/` 与 `src/modules/subscription-checks/core/`（见 §1/§5）。本节暂无条目。
 
-## 4. 长函数（全仓 >60 行，338 个）
+## 4. 长函数（全仓 >60 行，184 个）
 
-统计口径见 §0.2/§0.7：`git ls-files` 枚举 1497 个 `.js/.mjs/.cjs/.ts/.tsx`，`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 361 基线。S6-1 把 `itemFromEntry#0`（79 行）迁入 `src/modules/book-source-checks/overview/` 并分段（最长 30 行），>60 计数 362→361。S6-2 把 `computeVersionSummary#0`（74 行）迁入 `src/modules/versions/summary/` 并按原求值顺序/返回键序分段（最长 58 行），>60 计数 361→360。S6-3 把 `saveAggregationToolPrefs#0`（69 行）迁入 `src/modules/mcp/core/prefs.js` 并按原求值顺序/异常/返回键序分段（25 行；分段 helper `collectAggregationToolChanges` 48 行），>60 计数 360→359。S6-4 把 `getSubscriptionCheckOverview#0`（101 行）与 `getSubscriptionCheckDetail#0`（82 行）迁入 `src/modules/subscription-checks/core/overview.js` 并按原求值顺序/异常文案/返回键序分段（43/51 行），>60 计数 359→357（`buildItem#0` 113 行留根，归 S6-6c）。S6-6b-1 把 `updateMcpToolPrefs#0`（78 行）、`builtinMcpServerItem#0`（71 行）迁入 `src/modules/mcp-server/core/{tool-prefs,builtin-server}.js` 并分段（14/54 行），把 `renderPublicContent#0`（93 行）、`computeStats#0`（79 行）迁入 `src/modules/resources/core/content.js` 并分段（27/29 行），>60 计数 358→354（base 同口径复测 358；旧记 357 为 S6-4 时点值，S6-7 a11y 改造后 web 行数变化 +1）。S6-6b-2 把 `fetchRemoteText#0`（66 行）迁入 `src/modules/tvbox/core/fetch.js`（拆 `requestOnce`）、`buildBookSourceUniverse#0`（73 行）迁入 `src/modules/book-source-checks/core/universe.js`（拆选择/收集两段）、`buildItem#0`（113 行）迁入 `src/modules/subscription-checks/core/item.js`（拆 context/流量/到期/阈值/TTFB/状态/限频/组装）、`buildTvboxAggregateBody#0`（85 行）与 `buildTvboxMergedBody#0`（64 行）迁入 `src/modules/tvbox-aggregates/core/{aggregate-body,merged-body}.js`（拆缓存命中/任务构建），每段 ≤60，>60 计数 354→349（src 16→11）。S6-6b-3 把 `mergeBookSources#0`（64 行）与 `mergeLegadoRules#0`（73 行）随根门面化迁入 `src/modules/legado/core/merge.js` 与 `src/modules/legado/rules/merge.js` 并按原求值顺序/异常文案/返回键序分段（收集/错误/组装，每段 ≤60），>60 计数 349→347（src 11→9）。S6-6c 对 src 剩余 9 个函数（`normalizeOpmlContent`、`feeds.forEach` 匿名回调提为 `collectFeedItem`、`renderOpmlXml`、`runLiveEvaluation`、`runOfflineEvaluation`、`renderAdGuard`、`parseRuleSource`、`analyzeProxyRules`、`getClientStatus`）全部在原文件内分段（导出名/typeof/arity、错误与 warning 文案及顺序、SQL 与返回键序不变；新增 helper 最长 45 行；`src/modules/proxy/service.js` 577→597 行仍 ≤600），>60 计数 347→338（src 9→0）。
+统计口径见 §0.2/§0.7：`git ls-files` 枚举 1663 个 `.js/.mjs/.cjs/.ts/.tsx`（S6-7b 后含新增 web 同目录文件），`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 361 基线。S6-1 把 `itemFromEntry#0`（79 行）迁入 `src/modules/book-source-checks/overview/` 并分段（最长 30 行），>60 计数 362→361。S6-2 把 `computeVersionSummary#0`（74 行）迁入 `src/modules/versions/summary/` 并按原求值顺序/返回键序分段（最长 58 行），>60 计数 361→360。S6-3 把 `saveAggregationToolPrefs#0`（69 行）迁入 `src/modules/mcp/core/prefs.js` 并按原求值顺序/异常/返回键序分段（25 行；分段 helper `collectAggregationToolChanges` 48 行），>60 计数 360→359。S6-4 把 `getSubscriptionCheckOverview#0`（101 行）与 `getSubscriptionCheckDetail#0`（82 行）迁入 `src/modules/subscription-checks/core/overview.js` 并按原求值顺序/异常文案/返回键序分段（43/51 行），>60 计数 359→357（`buildItem#0` 113 行留根，归 S6-6c）。S6-6b-1 把 `updateMcpToolPrefs#0`（78 行）、`builtinMcpServerItem#0`（71 行）迁入 `src/modules/mcp-server/core/{tool-prefs,builtin-server}.js` 并分段（14/54 行），把 `renderPublicContent#0`（93 行）、`computeStats#0`（79 行）迁入 `src/modules/resources/core/content.js` 并分段（27/29 行），>60 计数 358→354（base 同口径复测 358；旧记 357 为 S6-4 时点值，S6-7 a11y 改造后 web 行数变化 +1）。S6-6b-2 把 `fetchRemoteText#0`（66 行）迁入 `src/modules/tvbox/core/fetch.js`（拆 `requestOnce`）、`buildBookSourceUniverse#0`（73 行）迁入 `src/modules/book-source-checks/core/universe.js`（拆选择/收集两段）、`buildItem#0`（113 行）迁入 `src/modules/subscription-checks/core/item.js`（拆 context/流量/到期/阈值/TTFB/状态/限频/组装）、`buildTvboxAggregateBody#0`（85 行）与 `buildTvboxMergedBody#0`（64 行）迁入 `src/modules/tvbox-aggregates/core/{aggregate-body,merged-body}.js`（拆缓存命中/任务构建），每段 ≤60，>60 计数 354→349（src 16→11）。S6-6b-3 把 `mergeBookSources#0`（64 行）与 `mergeLegadoRules#0`（73 行）随根门面化迁入 `src/modules/legado/core/merge.js` 与 `src/modules/legado/rules/merge.js` 并按原求值顺序/异常文案/返回键序分段（收集/错误/组装，每段 ≤60），>60 计数 349→347（src 11→9）。S6-6c 对 src 剩余 9 个函数（`normalizeOpmlContent`、`feeds.forEach` 匿名回调提为 `collectFeedItem`、`renderOpmlXml`、`runLiveEvaluation`、`runOfflineEvaluation`、`renderAdGuard`、`parseRuleSource`、`analyzeProxyRules`、`getClientStatus`）全部在原文件内分段（导出名/typeof/arity、错误与 warning 文案及顺序、SQL 与返回键序不变；新增 helper 最长 45 行；`src/modules/proxy/service.js` 577→597 行仍 ≤600），>60 计数 347→338（src 9→0）。S6-7b 把 web 域 124 个文件的 154 个 `.tsx` render 长函数（61–80 行）全部按文件内提取模块顶层纯 JSX helper/子组件拆分至 ≤60（渲染输出、导出面、hooks 序列不变；新增 1 个同目录 sections 文件），>60 计数 338→184（web 154→0、非 test 160→6）。
 
 ### 4.1 >190 行函数（7 个，全部在 test/）
 
@@ -282,9 +283,9 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 
 > 7 条均为测试辅助匿名回调（`(anonymous)#序号`）：5 条为 `node:test` 用例回调，`test/ai-gateway-http.test.js` 的 `#6`、`#8` 分别为 `http.createServer` 与 `req.on('end')` 回调。分布：`test/ai-gateway-http.test.js` 4 条（1061/829/823/238）、`test/ai-gateway-nonchat-http.test.js` 1 条（330）、`test/profile-api.test.js` 1 条（207）、`test/versions.test.js` 1 条（201）。>190 域汇总：test 7；合计 7。
 
-### 4.2 61–190 行函数（331 个 / 185 个文件，按文件聚合）
+### 4.2 61–190 行函数（177 个 / 61 个文件，按文件聚合）
 
-每个有 >60 行函数的文件一行；最长函数取该文件 61–190 区间内的最长者。完整逐条清单用 §0.7 的冻结命令复现，不逐条入库。批次：src → S6-6c、web → S6-7b、test/tools → S6-7c（tools/ 属脚本类，归 S6-7c）。S6-6b-1 删除 `src/resources.js`、`src/mcp-server.js` 两行（4 个长函数分段后均 ≤60，根门面已无函数），文件数 198→196；base `84f88c1` 复测 61–190 区间 351 个（本批 −4 → 347），S6-7 后 web 三个文件的行数/个数变化（`tools-dialog-body`、`server-cards`、`client-rename-dialog`）已随本行同步。S6-6b-2 删除 `src/tvbox.js`、`src/book-source-checks.js`、`src/subscription-checks.js`、`src/tvbox-aggregates.js` 四行（5 个长函数分段后均 ≤60），个数 347→342、文件数 196→192。S6-6b-3 删除 `src/legado.js`、`src/legado-rules.js` 两行（2 个长函数分段后均 ≤60），个数 342→340、文件数 192→190。S6-6c 删除 `src/shared/opml.js`、`src/modules/resources/source-eval.js`、`src/modules/rule-formats/service.js`、`src/modules/proxy/service.js`、`src/modules/clients/client-guide.js` 五行（9 个长函数分段后均 ≤60），个数 340→331、文件数 190→185。
+每个有 >60 行函数的文件一行；最长函数取该文件 61–190 区间内的最长者。完整逐条清单用 §0.7 的冻结命令复现，不逐条入库。批次：src → S6-6c、web → S6-7b、test/tools → S6-7c（tools/ 属脚本类，归 S6-7c）。S6-6b-1 删除 `src/resources.js`、`src/mcp-server.js` 两行（4 个长函数分段后均 ≤60，根门面已无函数），文件数 198→196；base `84f88c1` 复测 61–190 区间 351 个（本批 −4 → 347），S6-7 后 web 三个文件的行数/个数变化（`tools-dialog-body`、`server-cards`、`client-rename-dialog`）已随本行同步。S6-6b-2 删除 `src/tvbox.js`、`src/book-source-checks.js`、`src/subscription-checks.js`、`src/tvbox-aggregates.js` 四行（5 个长函数分段后均 ≤60），个数 347→342、文件数 196→192。S6-6b-3 删除 `src/legado.js`、`src/legado-rules.js` 两行（2 个长函数分段后均 ≤60），个数 342→340、文件数 192→190。S6-6c 删除 `src/shared/opml.js`、`src/modules/resources/source-eval.js`、`src/modules/rule-formats/service.js`、`src/modules/proxy/service.js`、`src/modules/clients/client-guide.js` 五行（9 个长函数分段后均 ≤60），个数 340→331、文件数 190→185。S6-7b 删除 124 行 web 文件行（154 个 `.tsx` render 长函数全部拆分至 ≤60），个数 331→177、文件数 185→61。
 
 | 文件 | 个数 | 最长函数（行数） | 域 | 批次 |
 | --- | ---: | --- | --- | --- |
@@ -306,17 +307,12 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `test/ai-tools-p0.test.js` | 4 | `(anonymous)#18` 97 | test | S6-7c |
 | `test/ai-protocol.test.js` | 4 | `(anonymous)#40` 95 | test | S6-7c |
 | `test/notification-channels-new.test.js` | 4 | `(anonymous)#25` 86 | test | S6-7c |
-| `web/src/pages/aggregates/profile-editor-parts.tsx` | 4 | `ProfileEditorHeader#0` 74 | web | S6-7b |
 | `test/ai-tools.test.js` | 4 | `(anonymous)#26` 72 | test | S6-7c |
 | `test/ai-speech-gateway.test.js` | 3 | `(anonymous)#63` 121 | test | S6-7c |
 | `test/ai-expression.test.js` | 3 | `(anonymous)#35` 104 | test | S6-7c |
 | `test/book-source-checks-api.test.js` | 3 | `(anonymous)#17` 91 | test | S6-7c |
 | `test/subscription-access-token-api.test.js` | 3 | `startFakeEngine#0` 85 | test | S6-7c |
-| `web/src/pages/settings/notify/channel-type-extra-fields.tsx` | 3 | `NtfyOptionsFields#0` 80 | web | S6-7b |
-| `web/src/pages/services/status-page-panel.tsx` | 3 | `StatusPagePanel#0` 77 | web | S6-7b |
 | `test/ai-budget-e2e.test.js` | 3 | `(anonymous)#8` 76 | test | S6-7c |
-| `web/src/pages/mcp/servers/server-cards.tsx` | 2 | `BuiltinServerCard#0` 76 | web | S6-7b |
-| `web/src/pages/aggregates/ai-gateway-dialog.tsx` | 3 | `TokenPanel#0` 73 | web | S6-7b |
 | `test/ai-gateway-nonchat-http.test.js` | 2 | `(anonymous)#13` 141 | test | S6-7c |
 | `test/migration-130.test.js` | 2 | `(anonymous)#7` 132 | test | S6-7c |
 | `test/ai-resource.test.js` | 2 | `(anonymous)#26` 101 | test | S6-7c |
@@ -324,28 +320,10 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `test/notifications-api.test.js` | 2 | `(anonymous)#23` 92 | test | S6-7c |
 | `test/family-api.test.js` | 2 | `(anonymous)#24` 91 | test | S6-7c |
 | `test/mcp-upstream-resilience.test.js` | 2 | `startSseUpstream#0` 84 | test | S6-7c |
-| `web/src/components/mcp/token-dialog.tsx` | 2 | `McpTokenDialog#0` 80 | web | S6-7b |
-| `web/src/pages/ai/ai-action-card.tsx` | 2 | `AiActionCard#0` 80 | web | S6-7b |
-| `web/src/pages/resources/editor/resource-settings-dialog.tsx` | 2 | `SourceFields#0` 80 | web | S6-7b |
-| `web/src/pages/aggregates/aggregate-card.tsx` | 2 | `AggregateTypeAction#0` 79 | web | S6-7b |
-| `web/src/components/mcp/export-dialog.tsx` | 2 | `McpExportDialog#0` 77 | web | S6-7b |
-| `web/src/pages/resources/list/resources-page-list.tsx` | 2 | `ResourcesEmptyState#0` 77 | web | S6-7b |
-| `web/src/pages/aggregates/aggregate-editor-parts.tsx` | 2 | `EditorBody#0` 76 | web | S6-7b |
-| `web/src/pages/aggregates/profile-list-sections.tsx` | 2 | `ProfileSubscriptionsSection#0` 76 | web | S6-7b |
-| `web/src/pages/mcp/servers/server-editor-fields.tsx` | 2 | `IdentityFields#0` 76 | web | S6-7b |
 | `tools/fixture-audit.mjs` | 2 | `buildChecks#0` 75 | other | S6-7c |
-| `web/src/components/common/secret-field.tsx` | 2 | `SecretInput#0` 75 | web | S6-7b |
 | `test/profile.test.js` | 2 | `(anonymous)#17` 74 | test | S6-7c |
-| `web/src/pages/aggregates/aggregates-page.tsx` | 2 | `AggregatesPageDialogs#0` 74 | web | S6-7b |
-| `web/src/pages/mcp/aggregations/member-editor-fields.tsx` | 2 | `MemberIdentityFields#0` 74 | web | S6-7b |
-| `web/src/pages/resources/editor/editor-page-view.tsx` | 2 | `EditorPageView#0` 71 | web | S6-7b |
 | `test/conditional-request.test.js` | 2 | `(anonymous)#14` 70 | test | S6-7c |
-| `web/src/pages/aggregates/profile-sections.tsx` | 2 | `ProfileBaseSection#0` 69 | web | S6-7b |
 | `test/tvbox-checks-api.test.js` | 2 | `(anonymous)#12` 68 | test | S6-7c |
-| `web/src/pages/aggregates/aggregate-link-dialog.tsx` | 2 | `SubstoreFormats#0` 65 | web | S6-7b |
-| `web/src/pages/aggregates/kind-fields-ai.tsx` | 2 | `AiModelRow#0` 65 | web | S6-7b |
-| `web/src/components/mcp/tools-dialog-parts.tsx` | 2 | `ToolRow#0` 63 | web | S6-7b |
-| `web/src/pages/resources/ai-model/upstream-keys-panel.tsx` | 2 | `KeyRow#0` 61 | web | S6-7b |
 | `test/ai-legacy-migration-http.test.js` | 1 | `(anonymous)#10` 184 | test | S6-7c |
 | `test/ai-gateway-alerts-e2e.test.js` | 1 | `(anonymous)#5` 144 | test | S6-7c |
 | `test/family-status-page-clear.test.js` | 1 | `(anonymous)#13` 136 | test | S6-7c |
@@ -358,123 +336,22 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `test/profile-api.test.js` | 1 | `(anonymous)#16` 86 | test | S6-7c |
 | `test/client-guide-api.test.js` | 1 | `(anonymous)#22` 80 | test | S6-7c |
 | `tools/fixture/audit-content.mjs` | 1 | `auditSettingsValues#0` 80 | other | S6-7c |
-| `web/src/pages/aggregates/aggregate-editor-dialog.tsx` | 1 | `AggregateEditorDialog#0` 80 | web | S6-7b |
-| `web/src/pages/resources/list/new-resource-dialog.tsx` | 1 | `NewResourceDialog#0` 80 | web | S6-7b |
 | `test/ai-token-stats.test.js` | 1 | `(anonymous)#15` 79 | test | S6-7c |
 | `test/ai-tts-audition.test.js` | 1 | `(anonymous)#6` 79 | test | S6-7c |
-| `web/src/pages/services/family-history-dialog.tsx` | 1 | `HistoryPanel#0` 79 | web | S6-7b |
-| `web/src/pages/settings/notify/channel-row.tsx` | 1 | `ChannelRow#0` 79 | web | S6-7b |
 | `test/ai-channel-stats.test.js` | 1 | `(anonymous)#1` 78 | test | S6-7c |
 | `tools/fixture-snapshot.mjs` | 1 | `generateFixture#0` 78 | other | S6-7c |
-| `web/src/pages/resources/ai-model/capability-picker.tsx` | 1 | `CapabilityPicker#0` 78 | web | S6-7b |
-| `web/src/pages/resources/list/resource-card.tsx` | 1 | `ResourceCard#0` 78 | web | S6-7b |
-| `web/src/components/common/copy-button.tsx` | 1 | `CopyButton#0` 77 | web | S6-7b |
-| `web/src/pages/services/family-service-dialog.tsx` | 1 | `FamilyServiceInputs#0` 77 | web | S6-7b |
-| `web/src/components/common/data-table.tsx` | 1 | `DataTable#0` 76 | web | S6-7b |
-| `web/src/pages/aggregates/selector-list.tsx` | 1 | `SelectorList#0` 76 | web | S6-7b |
-| `web/src/pages/mcp/aggregations/member-list.tsx` | 1 | `MemberRow#0` 76 | web | S6-7b |
-| `web/src/pages/resources/list/resources-page-content.tsx` | 1 | `ResourcesPageContent#0` 76 | web | S6-7b |
-| `web/src/pages/services/client-rename-dialog.tsx` | 2 | `ClientRenameDialog#0` 76 | web | S6-7b |
 | `tools/feishu-pipeline.mjs` | 1 | `validateRequest#0` 75 | other | S6-7c |
-| `web/src/pages/resources/editor/editor-inspector.tsx` | 1 | `EditorInspector#0` 75 | web | S6-7b |
 | `test/ai-budget-config.test.js` | 1 | `(anonymous)#3` 74 | test | S6-7c |
 | `test/fixtures/mcp-mock-stdio.mjs` | 1 | `handle#0` 74 | test | S6-7c |
-| `web/src/components/mcp/tool-test-call-dialog.tsx` | 1 | `McpToolTestCallDialog#0` 74 | web | S6-7b |
-| `web/src/pages/resources/ai-model/billing/pricing-preview-panel.tsx` | 1 | `ExpressionPreview#0` 74 | web | S6-7b |
-| `web/src/pages/services/clients-section.tsx` | 1 | `ClientsSection#0` 74 | web | S6-7b |
-| `web/src/pages/logs/logs-page.tsx` | 1 | `LogsPage#0` 73 | web | S6-7b |
-| `web/src/pages/resources/editor/tvbox/tvbox-detail-dialog.tsx` | 1 | `ChecksTable#0` 73 | web | S6-7b |
-| `web/src/pages/settings/service/retention-panel.tsx` | 1 | `RetentionPanel#0` 73 | web | S6-7b |
-| `web/src/components/common/data-table-parts.tsx` | 1 | `TableBody#0` 72 | web | S6-7b |
-| `web/src/components/mcp/tools-dialog.tsx` | 1 | `McpToolsDialog#0` 72 | web | S6-7b |
-| `web/src/pages/aggregates/profile-preview-section.tsx` | 1 | `ProfilePreviewSection#0` 72 | web | S6-7b |
-| `web/src/pages/ai/ai-settings-dialog.tsx` | 1 | `AiSettingsDialog#0` 72 | web | S6-7b |
-| `web/src/pages/login/login-forms.tsx` | 1 | `SetupForm#0` 72 | web | S6-7b |
-| `web/src/pages/resources/editor/book-source/book-source-detail-dialog.tsx` | 1 | `BookSourceDetailDialog#0` 72 | web | S6-7b |
-| `web/src/pages/resources/editor/book-source/book-source-history-dialog.tsx` | 1 | `BookSourceHistoryDialog#0` 72 | web | S6-7b |
-| `web/src/pages/services/family-service-list.tsx` | 1 | `FamilyServiceList#0` 72 | web | S6-7b |
-| `web/src/components/access/access-wizard-surface.tsx` | 1 | `WizardSurface#0` 71 | web | S6-7b |
-| `web/src/pages/resources/list/resources-page-toolbar.tsx` | 1 | `ResourcesPageToolbar#0` 71 | web | S6-7b |
-| `web/src/components/common/confirm-dialog.tsx` | 1 | `ConfirmDialog#0` 70 | web | S6-7b |
-| `web/src/components/common/page-header.tsx` | 1 | `PageHeader#0` 70 | web | S6-7b |
-| `web/src/pages/logs/ai-budget-panel.tsx` | 1 | `AiBudgetPanel#0` 70 | web | S6-7b |
-| `web/src/pages/resources/book-source-check-panel.tsx` | 1 | `BookSourcePanelShell#0` 70 | web | S6-7b |
-| `web/src/pages/resources/editor/editor-toolbar.tsx` | 1 | `ContentActions#0` 70 | web | S6-7b |
-| `web/src/pages/resources/editor/tvbox/tvbox-dialogs.tsx` | 1 | `TvboxStartDialog#0` 70 | web | S6-7b |
-| `web/src/pages/resources/list/new-resource-ai-fields.tsx` | 1 | `AiSecretFields#0` 70 | web | S6-7b |
-| `web/src/pages/settings/ai-budget/ai-budget-section.tsx` | 1 | `AiBudgetSection#0` 70 | web | S6-7b |
-| `web/src/pages/settings/appearance/password-panel.tsx` | 1 | `CredentialFields#0` 70 | web | S6-7b |
-| `web/src/pages/settings/notify/channel-type-fields.tsx` | 1 | `WebhookFields#0` 70 | web | S6-7b |
 | `test/settings-migration-api.test.js` | 1 | `(anonymous)#10` 69 | test | S6-7c |
-| `web/src/components/common/secret-field-stored.tsx` | 1 | `StoredSecret#0` 69 | web | S6-7b |
-| `web/src/components/mcp/check-result-dialog.tsx` | 1 | `CheckResultDialog#0` 69 | web | S6-7b |
-| `web/src/pages/aggregates/profile-groups-section.tsx` | 1 | `GroupCard#0` 69 | web | S6-7b |
-| `web/src/pages/ai/ai-settings-fields.tsx` | 1 | `AiThinkingFields#0` 69 | web | S6-7b |
-| `web/src/pages/login/login-fields.tsx` | 1 | `PasswordField#0` 69 | web | S6-7b |
-| `web/src/pages/logs/log-settings-dialog.tsx` | 1 | `RetentionSettingsForm#0` 69 | web | S6-7b |
-| `web/src/pages/resources/editor/opml-editor.tsx` | 1 | `OpmlEditor#0` 69 | web | S6-7b |
-| `web/src/app/app-shell.tsx` | 1 | `AppShell#0` 68 | web | S6-7b |
-| `web/src/components/common/section-nav.tsx` | 1 | `SectionNav#0` 68 | web | S6-7b |
-| `web/src/pages/aggregates/kind-fields-tvbox.tsx` | 1 | `TvboxFields#0` 68 | web | S6-7b |
-| `web/src/pages/ai/ai-new-resource-card.tsx` | 1 | `AiNewResourceCard#0` 68 | web | S6-7b |
-| `web/src/pages/logs/access-filters.tsx` | 1 | `AccessFilters#0` 68 | web | S6-7b |
-| `web/src/pages/resources/list/validation-banner.tsx` | 1 | `ValidationBanner#0` 68 | web | S6-7b |
-| `web/src/pages/settings/ai-billing/holiday-remote-panel.tsx` | 1 | `RemoteControls#0` 68 | web | S6-7b |
 | `test/tvbox.test.js` | 1 | `(anonymous)#20` 67 | test | S6-7c |
-| `web/src/components/common/endpoint-row-editor.tsx` | 1 | `EndpointRowEditor#0` 67 | web | S6-7b |
-| `web/src/components/common/loading-state.tsx` | 1 | `LoadingState#0` 67 | web | S6-7b |
-| `web/src/components/mcp/check-feedback.tsx` | 1 | `CheckFeedbackPanel#0` 67 | web | S6-7b |
-| `web/src/pages/mcp/aggregations/aggregation-editor-dialog.tsx` | 1 | `AggregationEditorFields#0` 67 | web | S6-7b |
-| `web/src/pages/resources/ai-model/api-key-field.tsx` | 1 | `StoredKeyPanel#0` 67 | web | S6-7b |
-| `web/src/pages/resources/ai-model/test-result-panel.tsx` | 1 | `ResultSummary#0` 67 | web | S6-7b |
-| `web/src/pages/resources/editor/book-source/book-source-list.tsx` | 1 | `BookSourceRow#0` 67 | web | S6-7b |
-| `web/src/pages/resources/list/new-resource-fields.tsx` | 1 | `NewResourceFields#0` 67 | web | S6-7b |
 | `test/fixtures/mcp-mock-http.mjs` | 1 | `(anonymous)#0` 66 | test | S6-7c |
-| `web/src/components/access/access-wizard-parts.tsx` | 1 | `PrimaryGuidePanel#0` 66 | web | S6-7b |
-| `web/src/pages/aggregates/profile-editor-screen.tsx` | 1 | `ProfileEditorScreen#0` 66 | web | S6-7b |
-| `web/src/pages/login/login-page.tsx` | 1 | `LoginPage#0` 66 | web | S6-7b |
-| `web/src/pages/settings/notify/notify-policy-panel.tsx` | 1 | `NotifyPolicyPanel#0` 66 | web | S6-7b |
-| `web/src/pages/resources/ai-model/editor-header-actions.tsx` | 1 | `HeaderButtons#0` 65 | web | S6-7b |
-| `web/src/pages/resources/list/availability-dialog.tsx` | 1 | `AvailabilityDialog#0` 65 | web | S6-7b |
-| `web/src/pages/settings/notify/channel-dialog.tsx` | 1 | `ChannelDialogForm#0` 65 | web | S6-7b |
 | `test/ai-tts-migration.test.js` | 1 | `(anonymous)#4` 64 | test | S6-7c |
-| `web/src/app/shell-footer.tsx` | 1 | `ShellFooter#0` 64 | web | S6-7b |
-| `web/src/components/common/search-input.tsx` | 1 | `SearchInput#0` 64 | web | S6-7b |
-| `web/src/pages/aggregates/aggregate-grid.tsx` | 1 | `GridBody#0` 64 | web | S6-7b |
-| `web/src/pages/aggregates/kind-fields-book-source.tsx` | 1 | `BookSourceFields#0` 64 | web | S6-7b |
-| `web/src/pages/aggregates/kind-fields-rules.tsx` | 1 | `RulesBehaviorFields#0` 64 | web | S6-7b |
-| `web/src/pages/aggregates/subscription-editor-sheet.tsx` | 1 | `SubscriptionEditorSheet#0` 64 | web | S6-7b |
-| `web/src/pages/ai/ai-message-item.tsx` | 1 | `AiAssistantDetails#0` 64 | web | S6-7b |
-| `web/src/pages/settings/service/filing-panel.tsx` | 1 | `FilingPanel#0` 64 | web | S6-7b |
-| `web/src/components/common/filter-bar.tsx` | 1 | `FilterBar#0` 63 | web | S6-7b |
-| `web/src/components/common/form-field.tsx` | 1 | `FormField#0` 63 | web | S6-7b |
-| `web/src/components/mcp/tool-test-call-fields.tsx` | 1 | `SchemaFieldControl#0` 63 | web | S6-7b |
-| `web/src/pages/aggregates/subscription-editor-form.tsx` | 1 | `SubscriptionTokenFields#0` 63 | web | S6-7b |
-| `web/src/pages/aggregates/subscription-list.tsx` | 1 | `SubscriptionRow#0` 63 | web | S6-7b |
-| `web/src/pages/logs/audit-logs-tab.tsx` | 1 | `AuditLogsTab#0` 63 | web | S6-7b |
-| `web/src/pages/resources/ai-model/tts-config-fields.tsx` | 1 | `TtsProviderFields#0` 63 | web | S6-7b |
-| `web/src/pages/resources/editor/book-source/book-source-start-dialog.tsx` | 1 | `BookSourceStartDialog#0` 63 | web | S6-7b |
-| `web/src/pages/resources/editor/editor-bar.tsx` | 1 | `EditorMoreMenu#0` 63 | web | S6-7b |
-| `web/src/pages/resources/editor/version-history/version-list.tsx` | 1 | `VersionList#0` 63 | web | S6-7b |
-| `web/src/pages/resources/tvbox-check-panel.tsx` | 1 | `TvboxPanelShell#0` 63 | web | S6-7b |
-| `web/src/pages/services/family-services-section.tsx` | 1 | `FamilyServicesSection#0` 63 | web | S6-7b |
 | `test/ai-nonchat-gateway.test.js` | 1 | `(anonymous)#26` 62 | test | S6-7c |
 | `test/legado.test.js` | 1 | `(anonymous)#24` 62 | test | S6-7c |
 | `tools/fixture/mask-settings-resources.mjs` | 1 | `maskSettingRow#0` 62 | other | S6-7c |
-| `web/src/components/access/access-wizard.tsx` | 1 | `AccessWizard#0` 62 | web | S6-7b |
-| `web/src/components/mcp/tools-dialog-body.tsx` | 2 | `ToolsBodyContent#0` 62 | web | S6-7b |
-| `web/src/pages/mcp/aggregations/aggregation-card.tsx` | 1 | `McpCardActions#0` 62 | web | S6-7b |
-| `web/src/pages/resources/ai-model/billing/unit-pricing-fields.tsx` | 1 | `UnitPricingFields#0` 62 | web | S6-7b |
-| `web/src/components/common/chart-data-table.tsx` | 1 | `ChartDataTable#0` 61 | web | S6-7b |
-| `web/src/components/common/one-time-secret.tsx` | 1 | `OneTimeSecret#0` 61 | web | S6-7b |
-| `web/src/components/mcp/token-scope-cell.tsx` | 1 | `TokenScopeCell#0` 61 | web | S6-7b |
-| `web/src/pages/ai/ai-compose.tsx` | 1 | `AiCompose#0` 61 | web | S6-7b |
-| `web/src/pages/logs/notification-logs-tab.tsx` | 1 | `NotificationLogsTab#0` 61 | web | S6-7b |
-| `web/src/pages/mcp/servers/mcp-resources-view.tsx` | 1 | `McpResourcesView#0` 61 | web | S6-7b |
-| `web/src/pages/resources/editor/editor-page-dialogs.tsx` | 1 | `EditorSettingsDialogs#0` 61 | web | S6-7b |
-| `web/src/pages/settings/service/validation-panel.tsx` | 1 | `ValidationPanel#0` 61 | web | S6-7b |
 
-> 61–190 域汇总：src 0、web 154、tools 6、test 171；非 test 160 + test 171 = 331；聚合文件数 185；>60 合计 338（7 + 331）；解析失败 0。`.tsx` render 61–80 共 153 个（全部为 web 域，Q2 参考；Q2=A 计入债、Q2=B 不计债，flat 338 不变）。
+> 61–190 域汇总：src 0、web 0、tools 6、test 171；非 test 6 + test 171 = 177；聚合文件数 61；>60 合计 184（7 + 177）；解析失败 0。`.tsx` render 61–80 共 0 个（S6-7b 清零；Q2 已裁决方案 A、§5 已收紧为 60）。
 
 ## 5. legacy 根模块（`src/*.js`，30 个）
 
@@ -640,7 +517,7 @@ minor 本轮 0 条。
 | 8 | S6-6b | 根模块收尾（全部非门面根，含 errors/db/mcp-upstream/legado/legado-rules） | §5 非门面行 0 | 全部 ≤100 纯门面或整迁 | 已完成（S6-6b-1 销项 8 根，免债门面 6→14、债 24→16、PRIVATE_DIRS 53→60；S6-6b-2 销项体检/版本/TVBox 组 8 根，免债门面 14→22、债 16→8、PRIVATE_DIRS 60→64；S6-6b-3 销项最后 8 根，免债门面 22→30、债 8→0、PRIVATE_DIRS 64→69，根表 0 待办） |
 | 9 | S6-6c | src 61–190 长函数清零（S6-1~6 未顺手拆完的残量） | 适用上限 0 | — | 已完成（9 个函数全部同文件分段至 ≤60，src >60 = 0；§0.2 347→338、§4.2 340→331/190→185 已同步） |
 | 10 | S6-7 | a11y 存量清理 | critical/serious 0；jsx-a11y 106→0 | — | 已完成（jsx-a11y 0/0、非 a11y warning 25=base；axe 六页 critical/serious 0、`BASELINE=[]`；例外 3 类 7 条） |
-| 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 提议·待用户确认 |
+| 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 已完成（124 文件 / 154 个 render 长函数全部 ≤60，web >60 = 0；§0.2 338→184、§4.2 331/185→177/61 已同步） |
 | 12 | S6-7c | test/scripts/e2e 长函数清零（61–190 + 7 个 >190） | 适用上限 0 | — | 提议·待用户确认 |
 | 13 | S6-8 | 收官核验 + 报告 | 四表 0 + 五条规模目标 + 逐项销项 | — | S6-plan |
 | 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | S6-0~8 后 |
@@ -650,7 +527,7 @@ minor 本轮 0 条。
 - 取严规则：S6-plan 完成标准只写「`src` 下 >800 行文件 0」；S6-4 单列 `subscription-checks` ≤600，两处阈值冲突取严 ≤600，`audit-detail` 仍 ≤800。其余阈值冲突同样取严。
 - 中间门槛与终态：S6-1~4 的 ≤800/≤600 是行数中间门槛，不代表根表销项；每个根文件最终必须 ≤100 纯门面或整迁，未在本批达成的明确转入 S6-6b。
 - prep 预估口径：预计根文件行数 = 留存业务行 + 门面结构性开销 25–40 行；写入该批 01/03，一次冻结。后续不得以「实际拆出更多行」上调目标或新增/放大豁免；超目标只能继续拆或另立批次。
-- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b-1/2/3 已全部完成（根表 0 待办），S6-6c 已完成（src >60 = 0），S6-7b/7c 仍为「提议·待用户确认」，均必须在 S6-8 前全部完成。
+- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b-1/2/3 已全部完成（根表 0 待办），S6-6c 已完成（src >60 = 0），S6-7b 已完成（web >60 = 0），S6-7c 仍为「提议·待用户确认」，必须在 S6-8 前完成。
 - S6-7 取严（serious 0 + jsx-a11y 0）依据「S6 之后清空所有技术债」与 S6-plan 完成标准第 7 条；若工作量超预期，可在 S6-7 prep 拆成两个任务，但不得留到 S6-8 后。
 - S6-Opt-1~6 在 S6-0~8 全部完成后启动，避免拆完结构后重复优化。
 

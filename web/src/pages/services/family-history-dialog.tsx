@@ -61,43 +61,7 @@ export function FamilyHistoryDialog({
   );
 }
 
-function HistoryPanel({
-  items,
-  loading,
-  error,
-  onRetry,
-}: {
-  items: ReturnType<typeof normalizeFamilyChecks>;
-  loading: boolean;
-  error: unknown;
-  onRetry: () => void;
-}) {
-  if (loading) {
-    return (
-      <div data-testid="state-loading">
-        <LoadingState variant="table" rows={4} />
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <div data-testid="state-error">
-        <ErrorState compact error={error} onRetry={onRetry} />
-      </div>
-    );
-  }
-  if (!items.length) {
-    return (
-      <div data-testid="state-empty">
-        <EmptyState
-          compact
-          icon={<History aria-hidden className="size-5" />}
-          title="还没有检查记录"
-          description="手动检查或等待下一次定时探测后，这里会出现结果。"
-        />
-      </div>
-    );
-  }
+function HistoryTable({ items }: { items: ReturnType<typeof normalizeFamilyChecks> }) {
   return (
     <div className="overflow-hidden rounded-sm border border-border-soft">
       <table className="w-full text-left text-meta">
@@ -139,4 +103,44 @@ function HistoryPanel({
       </table>
     </div>
   );
+}
+
+function HistoryPanel({
+  items,
+  loading,
+  error,
+  onRetry,
+}: {
+  items: ReturnType<typeof normalizeFamilyChecks>;
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  if (loading) {
+    return (
+      <div data-testid="state-loading">
+        <LoadingState variant="table" rows={4} />
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div data-testid="state-error">
+        <ErrorState compact error={error} onRetry={onRetry} />
+      </div>
+    );
+  }
+  if (!items.length) {
+    return (
+      <div data-testid="state-empty">
+        <EmptyState
+          compact
+          icon={<History aria-hidden className="size-5" />}
+          title="还没有检查记录"
+          description="手动检查或等待下一次定时探测后，这里会出现结果。"
+        />
+      </div>
+    );
+  }
+  return <HistoryTable items={items} />;
 }

@@ -25,6 +25,64 @@ import { useTvboxTemplateForm } from './use-tvbox-template';
 import type { TvboxRun, TvboxTemplateInfo, TvboxTemplatePreview } from './types';
 import { runProgress, runStatusLabel } from './types';
 
+function tvboxStartContent({
+  mode,
+  sample,
+  resourceName,
+  busy,
+  error,
+  onMode,
+  onSample,
+  onClose,
+  onSubmit,
+}: {
+  mode: 'all' | 'selected';
+  sample: boolean;
+  resourceName: string;
+  busy: boolean;
+  error: string | null;
+  onMode: (mode: 'all' | 'selected') => void;
+  onSample: (sample: boolean) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>开始 TVBox 体检</DialogTitle>
+        <DialogDescription>
+          体检会请求资源中的站点与直播地址；同一时间只允许一个批次。
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody className="flex flex-col gap-3">
+        <TvboxStartOptions
+          mode={mode}
+          sample={sample}
+          resourceName={resourceName}
+          onMode={onMode}
+          onSample={onSample}
+        />
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-meta text-danger"
+          >
+            {error}
+          </p>
+        ) : null}
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="secondary" onClick={onClose} disabled={busy}>
+          取消
+        </Button>
+        <Button variant="primary" loading={busy} onClick={onSubmit}>
+          开始体检
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 export function TvboxStartDialog({
   open,
   onOpenChange,
@@ -60,37 +118,17 @@ export function TvboxStartDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md" data-testid="dialog-tvbox-start">
-        <DialogHeader>
-          <DialogTitle>开始 TVBox 体检</DialogTitle>
-          <DialogDescription>
-            体检会请求资源中的站点与直播地址；同一时间只允许一个批次。
-          </DialogDescription>
-        </DialogHeader>
-        <DialogBody className="flex flex-col gap-3">
-          <TvboxStartOptions
-            mode={mode}
-            sample={sample}
-            resourceName={resource.name}
-            onMode={setMode}
-            onSample={setSample}
-          />
-          {error ? (
-            <p
-              role="alert"
-              className="rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-meta text-danger"
-            >
-              {error}
-            </p>
-          ) : null}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void submit()}>
-            开始体检
-          </Button>
-        </DialogFooter>
+        {tvboxStartContent({
+          mode,
+          sample,
+          resourceName: resource.name,
+          busy,
+          error,
+          onMode: setMode,
+          onSample: setSample,
+          onClose: () => onOpenChange(false),
+          onSubmit: () => void submit(),
+        })}
       </DialogContent>
     </Dialog>
   );

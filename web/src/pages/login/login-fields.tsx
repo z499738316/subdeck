@@ -46,6 +46,22 @@ export function FieldHint({ id, error, hint }: { id: string; error?: string; hin
   return null;
 }
 
+function passwordVisibilityToggle(visible: boolean, onToggle: () => void) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-lg"
+      className="absolute right-0 top-1/2 -translate-y-1/2 text-muted hover:text-text max-lg:size-11"
+      aria-label={visible ? '隐藏密码' : '显示密码'}
+      aria-pressed={visible}
+      onClick={onToggle}
+    >
+      {visible ? <EyeOff aria-hidden className="size-4" /> : <Eye aria-hidden className="size-4" />}
+    </Button>
+  );
+}
+
 export function PasswordField({
   id,
   label,
@@ -92,21 +108,7 @@ export function PasswordField({
           className="h-10 pr-12 max-lg:h-11"
           {...registration}
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          className="absolute right-0 top-1/2 -translate-y-1/2 text-muted hover:text-text max-lg:size-11"
-          aria-label={visible ? '隐藏密码' : '显示密码'}
-          aria-pressed={visible}
-          onClick={() => setVisible((value) => !value)}
-        >
-          {visible ? (
-            <EyeOff aria-hidden className="size-4" />
-          ) : (
-            <Eye aria-hidden className="size-4" />
-          )}
-        </Button>
+        {passwordVisibilityToggle(visible, () => setVisible((value) => !value))}
       </div>
       <FieldHint id={id} error={error} hint={hint} />
     </div>

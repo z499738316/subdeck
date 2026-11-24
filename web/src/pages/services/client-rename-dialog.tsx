@@ -23,6 +23,36 @@ export interface ClientRenameDialogProps {
   onSaved: () => void;
 }
 
+function ClientRenameHeader() {
+  return (
+    <DialogHeader>
+      <DialogTitle>修改客户端显示名</DialogTitle>
+      <DialogDescription>只影响展示名，不改变客户端上报、访问日志或聚合统计。</DialogDescription>
+    </DialogHeader>
+  );
+}
+
+function ClientRenameFooter({
+  saving,
+  disabled,
+  onCancel,
+}: {
+  saving: boolean;
+  disabled: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <DialogFooter>
+      <Button variant="secondary" onClick={onCancel} disabled={saving}>
+        取消
+      </Button>
+      <Button type="submit" variant="primary" loading={saving} disabled={disabled}>
+        保存显示名
+      </Button>
+    </DialogFooter>
+  );
+}
+
 export function ClientRenameDialog({
   open,
   onOpenChange,
@@ -59,12 +89,7 @@ export function ClientRenameDialog({
             void submit();
           }}
         >
-          <DialogHeader>
-            <DialogTitle>修改客户端显示名</DialogTitle>
-            <DialogDescription>
-              只影响展示名，不改变客户端上报、访问日志或聚合统计。
-            </DialogDescription>
-          </DialogHeader>
+          <ClientRenameHeader />
           <DialogBody>
             <ClientRenameFields
               family={target?.family || ''}
@@ -77,26 +102,29 @@ export function ClientRenameDialog({
               onConfirmed={fields.changeConfirmed}
             />
           </DialogBody>
-          <DialogFooter>
-            <Button
-              variant="secondary"
-              onClick={() => onOpenChange(false)}
-              disabled={fields.saving}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              loading={fields.saving}
-              disabled={!fields.confirmed || fields.invalid}
-            >
-              保存显示名
-            </Button>
-          </DialogFooter>
+          <ClientRenameFooter
+            saving={fields.saving}
+            disabled={!fields.confirmed || fields.invalid}
+            onCancel={() => onOpenChange(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ClientRenameMeta({ family, defaultLabel }: { family: string; defaultLabel: string }) {
+  return (
+    <div className="grid grid-cols-2 gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta">
+      <div>
+        <div className="text-dim">客户端类型码</div>
+        <code className="font-mono text-text-soft">{family || '—'}</code>
+      </div>
+      <div>
+        <div className="text-dim">默认名称</div>
+        <span className="text-text-soft">{defaultLabel || '—'}</span>
+      </div>
+    </div>
   );
 }
 
@@ -121,16 +149,7 @@ function ClientRenameFields({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta">
-        <div>
-          <div className="text-dim">客户端类型码</div>
-          <code className="font-mono text-text-soft">{family || '—'}</code>
-        </div>
-        <div>
-          <div className="text-dim">默认名称</div>
-          <span className="text-text-soft">{defaultLabel || '—'}</span>
-        </div>
-      </div>
+      <ClientRenameMeta family={family} defaultLabel={defaultLabel} />
       <FormField
         label="显示名"
         required

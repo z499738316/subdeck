@@ -26,6 +26,69 @@ export interface ConfirmDialogProps {
   children?: React.ReactNode;
 }
 
+function renderRequireCheckbox({
+  label,
+  checked,
+  onCheckedChange,
+}: {
+  label: string;
+  checked: boolean;
+  onCheckedChange: (value: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
+      <Checkbox
+        id="confirm-checkbox"
+        checked={checked}
+        onCheckedChange={(value) => onCheckedChange(value === true)}
+      />
+      <Label htmlFor="confirm-checkbox" className="text-body leading-snug text-text-soft">
+        {label}
+      </Label>
+    </div>
+  );
+}
+
+function renderDialogActions({
+  loading,
+  tone,
+  blocked,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+}: {
+  loading?: boolean;
+  tone: 'default' | 'danger';
+  blocked: boolean;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <AlertDialogCancel asChild>
+        <Button variant="secondary" disabled={loading}>
+          {cancelLabel}
+        </Button>
+      </AlertDialogCancel>
+      <AlertDialogAction asChild>
+        <Button
+          variant={tone === 'danger' ? 'danger' : 'primary'}
+          onClick={(event) => {
+            event.preventDefault();
+            onConfirm();
+          }}
+          disabled={blocked || loading}
+          loading={loading}
+          title={blocked ? '请先勾选确认项' : undefined}
+        >
+          {loading ? '处理中…' : confirmLabel}
+        </Button>
+      </AlertDialogAction>
+    </div>
+  );
+}
+
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -51,18 +114,9 @@ export function ConfirmDialog({
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {children}
-        {requireCheckbox ? (
-          <div className="flex items-start gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
-            <Checkbox
-              id="confirm-checkbox"
-              checked={checked}
-              onCheckedChange={(value) => setChecked(value === true)}
-            />
-            <Label htmlFor="confirm-checkbox" className="text-body leading-snug text-text-soft">
-              {requireCheckbox}
-            </Label>
-          </div>
-        ) : null}
+        {requireCheckbox
+          ? renderRequireCheckbox({ label: requireCheckbox, checked, onCheckedChange: setChecked })
+          : null}
         {error ? (
           <p
             role="alert"
@@ -71,27 +125,14 @@ export function ConfirmDialog({
             {error}
           </p>
         ) : null}
-        <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <AlertDialogCancel asChild>
-            <Button variant="secondary" disabled={loading}>
-              {cancelLabel}
-            </Button>
-          </AlertDialogCancel>
-          <AlertDialogAction asChild>
-            <Button
-              variant={tone === 'danger' ? 'danger' : 'primary'}
-              onClick={(event) => {
-                event.preventDefault();
-                onConfirm();
-              }}
-              disabled={blocked || loading}
-              loading={loading}
-              title={blocked ? '请先勾选确认项' : undefined}
-            >
-              {loading ? '处理中…' : confirmLabel}
-            </Button>
-          </AlertDialogAction>
-        </div>
+        {renderDialogActions({
+          loading,
+          tone,
+          blocked,
+          confirmLabel,
+          cancelLabel,
+          onConfirm,
+        })}
       </AlertDialogContent>
     </AlertDialog>
   );

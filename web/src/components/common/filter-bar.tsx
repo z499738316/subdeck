@@ -18,6 +18,74 @@ export interface FilterBarProps {
   className?: string;
 }
 
+function renderMobileFilterTrigger({
+  activeCount,
+  onClear,
+  onOpen,
+}: {
+  activeCount: number;
+  onClear?: () => void;
+  onOpen: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 lg:hidden">
+      <Button variant="secondary" size="sm" onClick={onOpen}>
+        <SlidersHorizontal aria-hidden className="size-3.5" />
+        筛选{activeCount ? `（${activeCount}）` : ''}
+      </Button>
+      {activeCount > 0 && onClear ? (
+        <Button variant="ghost" size="sm" onClick={onClear}>
+          清除
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function renderMobileFilterSheet({
+  open,
+  onOpenChange,
+  activeCount,
+  onClear,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  activeCount: number;
+  onClear?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        size="md"
+        className="max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-auto max-lg:max-h-[85dvh] max-lg:translate-y-0 max-lg:rounded-t-lg max-lg:rounded-b-none"
+      >
+        <DialogHeader>
+          <DialogTitle>筛选</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="flex flex-col gap-3">{children}</DialogBody>
+        <div className="flex gap-2 border-t border-border-soft p-3">
+          {onClear ? (
+            <Button
+              variant="secondary"
+              className="flex-1"
+              onClick={onClear}
+              disabled={!activeCount}
+            >
+              <X aria-hidden className="size-3.5" />
+              清除
+            </Button>
+          ) : null}
+          <Button className="flex-1" onClick={() => onOpenChange(false)}>
+            完成
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function FilterBar({
   children,
   activeCount = 0,
@@ -36,48 +104,18 @@ export function FilterBar({
           </Button>
         ) : null}
       </div>
-      {mobileSheet ? (
-        <div className="flex items-center gap-2 lg:hidden">
-          <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
-            <SlidersHorizontal aria-hidden className="size-3.5" />
-            筛选{activeCount ? `（${activeCount}）` : ''}
-          </Button>
-          {activeCount > 0 && onClear ? (
-            <Button variant="ghost" size="sm" onClick={onClear}>
-              清除
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {mobileSheet ? (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent
-            size="md"
-            className="max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-auto max-lg:max-h-[85dvh] max-lg:translate-y-0 max-lg:rounded-t-lg max-lg:rounded-b-none"
-          >
-            <DialogHeader>
-              <DialogTitle>筛选</DialogTitle>
-            </DialogHeader>
-            <DialogBody className="flex flex-col gap-3">{children}</DialogBody>
-            <div className="flex gap-2 border-t border-border-soft p-3">
-              {onClear ? (
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={onClear}
-                  disabled={!activeCount}
-                >
-                  <X aria-hidden className="size-3.5" />
-                  清除
-                </Button>
-              ) : null}
-              <Button className="flex-1" onClick={() => setOpen(false)}>
-                完成
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      {mobileSheet
+        ? renderMobileFilterTrigger({ activeCount, onClear, onOpen: () => setOpen(true) })
+        : null}
+      {mobileSheet
+        ? renderMobileFilterSheet({
+            open,
+            onOpenChange: setOpen,
+            activeCount,
+            onClear,
+            children,
+          })
+        : null}
     </>
   );
 }

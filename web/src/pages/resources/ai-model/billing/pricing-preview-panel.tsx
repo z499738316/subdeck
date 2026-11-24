@@ -79,6 +79,39 @@ function ErrorSnippet({
   );
 }
 
+function pricingPreviewInputs(preview: PricingPreviewState) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <FormField label="输入 tokens">
+        <Input
+          value={preview.sampleInput}
+          inputMode="numeric"
+          onChange={(event) => preview.setSampleInput(event.target.value)}
+        />
+      </FormField>
+      <FormField label="输出 tokens">
+        <Input
+          value={preview.sampleOutput}
+          inputMode="numeric"
+          onChange={(event) => preview.setSampleOutput(event.target.value)}
+        />
+      </FormField>
+      <FormField label="北京时间">
+        <NativeSelect
+          value={preview.time}
+          onChange={(event) => preview.setTime(event.target.value)}
+        >
+          {preview.presets.map((preset) => (
+            <option key={preset.label} value={preset.value}>
+              {preset.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </FormField>
+    </div>
+  );
+}
+
 function ExpressionPreview({
   editor,
   preview,
@@ -89,34 +122,7 @@ function ExpressionPreview({
   return (
     <div className="flex flex-col gap-2 border-t border-border-soft pt-3">
       <div className="text-label font-medium text-text-soft">表达式试算</div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <FormField label="输入 tokens">
-          <Input
-            value={preview.sampleInput}
-            inputMode="numeric"
-            onChange={(event) => preview.setSampleInput(event.target.value)}
-          />
-        </FormField>
-        <FormField label="输出 tokens">
-          <Input
-            value={preview.sampleOutput}
-            inputMode="numeric"
-            onChange={(event) => preview.setSampleOutput(event.target.value)}
-          />
-        </FormField>
-        <FormField label="北京时间">
-          <NativeSelect
-            value={preview.time}
-            onChange={(event) => preview.setTime(event.target.value)}
-          >
-            {preview.presets.map((preset) => (
-              <option key={preset.label} value={preset.value}>
-                {preset.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </FormField>
-      </div>
+      {pricingPreviewInputs(preview)}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"

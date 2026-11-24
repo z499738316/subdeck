@@ -104,6 +104,44 @@ function SkeletonRows<T extends RowData>({
   );
 }
 
+function renderBodyRows<T extends RowData>({
+  rows,
+  dense,
+  onRowOpen,
+  rowLabel,
+}: {
+  rows: Row<Features, T>[];
+  dense?: boolean;
+  onRowOpen?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+}) {
+  return rows.map((row) => (
+    <tr key={row.id} className="border-b border-border-soft last:border-b-0 hover:bg-surface-hover">
+      {row.getAllCells().map((cell) => {
+        const meta = cell.column.columnDef.meta;
+        return (
+          <td
+            key={cell.id}
+            className={cn(
+              'px-3 align-middle text-text-soft',
+              dense ? 'py-1.5' : 'py-2.5',
+              meta?.align && alignClass[meta.align],
+              meta?.className,
+            )}
+          >
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </td>
+        );
+      })}
+      {onRowOpen ? (
+        <td className={cn('px-3 text-right', dense ? 'py-1' : 'py-2')}>
+          <RowAction row={row.original} rowLabel={rowLabel} onRowOpen={onRowOpen} />
+        </td>
+      ) : null}
+    </tr>
+  ));
+}
+
 export function TableBody<T extends RowData>({
   rows,
   columns,
@@ -144,34 +182,7 @@ export function TableBody<T extends RowData>({
           </td>
         </tr>
       ) : (
-        rows.map((row) => (
-          <tr
-            key={row.id}
-            className="border-b border-border-soft last:border-b-0 hover:bg-surface-hover"
-          >
-            {row.getAllCells().map((cell) => {
-              const meta = cell.column.columnDef.meta;
-              return (
-                <td
-                  key={cell.id}
-                  className={cn(
-                    'px-3 align-middle text-text-soft',
-                    dense ? 'py-1.5' : 'py-2.5',
-                    meta?.align && alignClass[meta.align],
-                    meta?.className,
-                  )}
-                >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </td>
-              );
-            })}
-            {onRowOpen ? (
-              <td className={cn('px-3 text-right', dense ? 'py-1' : 'py-2')}>
-                <RowAction row={row.original} rowLabel={rowLabel} onRowOpen={onRowOpen} />
-              </td>
-            ) : null}
-          </tr>
-        ))
+        renderBodyRows({ rows, dense, onRowOpen, rowLabel })
       )}
     </tbody>
   );

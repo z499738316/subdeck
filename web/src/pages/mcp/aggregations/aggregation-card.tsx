@@ -73,6 +73,64 @@ function McpManageActions({
   );
 }
 
+function McpCardLeftActions({
+  aggregation,
+  checking,
+  callbacks,
+  link,
+}: {
+  aggregation: McpAggregation;
+  checking: boolean;
+  callbacks: AggregationCallbacks;
+  link: ReturnType<typeof aggregationLink>;
+}) {
+  return (
+    <>
+      <CopyButton
+        value={link.display}
+        label="复制聚合地址"
+        objectLabel={aggregation.name}
+        variant="ghost"
+        size="icon-sm"
+        disabled={!link.copyable}
+        title={link.copyable ? '复制聚合地址' : link.reason}
+        aria-describedby={link.copyable ? undefined : `mcp-url-reason-${aggregation.id}`}
+        data-testid={`action-copy-${aggregation.id}`}
+      />
+      {link.copyable ? null : (
+        <span id={`mcp-url-reason-${aggregation.id}`} className="sr-only">
+          {link.reason}，无法复制
+        </span>
+      )}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        loading={checking}
+        aria-label={`检查 MCP 聚合 ${aggregation.name}`}
+        title="检查"
+        onClick={() => callbacks.onCheck(aggregation)}
+        data-testid={`action-check-${aggregation.id}`}
+      >
+        {checking ? undefined : <RefreshCw aria-hidden className="size-4" />}
+      </Button>
+      <Button
+        asChild
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`管理 MCP 聚合 ${aggregation.name}`}
+        title="管理"
+      >
+        <Link
+          to={`/aggregates/mcp/${aggregation.id}`}
+          data-testid={`action-manage-${aggregation.id}`}
+        >
+          <ExternalLink aria-hidden className="size-4" />
+        </Link>
+      </Button>
+    </>
+  );
+}
+
 function McpCardActions({
   aggregation,
   checking,
@@ -87,49 +145,12 @@ function McpCardActions({
     <CardActions
       testId={`card-actions-${aggregation.id}`}
       left={
-        <>
-          <CopyButton
-            value={link.display}
-            label="复制聚合地址"
-            objectLabel={aggregation.name}
-            variant="ghost"
-            size="icon-sm"
-            disabled={!link.copyable}
-            title={link.copyable ? '复制聚合地址' : link.reason}
-            aria-describedby={link.copyable ? undefined : `mcp-url-reason-${aggregation.id}`}
-            data-testid={`action-copy-${aggregation.id}`}
-          />
-          {link.copyable ? null : (
-            <span id={`mcp-url-reason-${aggregation.id}`} className="sr-only">
-              {link.reason}，无法复制
-            </span>
-          )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            loading={checking}
-            aria-label={`检查 MCP 聚合 ${aggregation.name}`}
-            title="检查"
-            onClick={() => callbacks.onCheck(aggregation)}
-            data-testid={`action-check-${aggregation.id}`}
-          >
-            {checking ? undefined : <RefreshCw aria-hidden className="size-4" />}
-          </Button>
-          <Button
-            asChild
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`管理 MCP 聚合 ${aggregation.name}`}
-            title="管理"
-          >
-            <Link
-              to={`/aggregates/mcp/${aggregation.id}`}
-              data-testid={`action-manage-${aggregation.id}`}
-            >
-              <ExternalLink aria-hidden className="size-4" />
-            </Link>
-          </Button>
-        </>
+        <McpCardLeftActions
+          aggregation={aggregation}
+          checking={checking}
+          callbacks={callbacks}
+          link={link}
+        />
       }
       right={<McpManageActions aggregation={aggregation} callbacks={callbacks} />}
     />

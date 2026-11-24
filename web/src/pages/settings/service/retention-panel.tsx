@@ -51,6 +51,25 @@ function RetentionFields({ form }: { form: UseFormReturn<RetentionValues> }) {
   );
 }
 
+function RetentionActions({ saving, onReset }: { saving: boolean; onReset: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onReset}
+        data-testid="action-reset-retention"
+      >
+        恢复默认
+      </Button>
+      <Button type="submit" variant="primary" loading={saving} data-testid="action-save-retention">
+        保存
+      </Button>
+    </div>
+  );
+}
+
 export function RetentionPanel({ settings }: { settings: Settings }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -88,25 +107,7 @@ export function RetentionPanel({ settings }: { settings: Settings }) {
             {note.text}
           </p>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={resetDefaults}
-            data-testid="action-reset-retention"
-          >
-            恢复默认
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={saving}
-            data-testid="action-save-retention"
-          >
-            保存
-          </Button>
-        </div>
+        <RetentionActions saving={saving} onReset={resetDefaults} />
       </form>
       <ConfirmDialog
         open={confirmOpen}

@@ -15,6 +15,34 @@ export interface SearchInputProps {
   id?: string;
 }
 
+function renderClearButton({
+  setDraft,
+  lastPushed,
+  onChange,
+  onClear,
+}: {
+  setDraft: (value: string) => void;
+  lastPushed: { current: string };
+  onChange: (value: string) => void;
+  onClear?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label="清除搜索"
+      onClick={() => {
+        setDraft('');
+        lastPushed.current = '';
+        onChange('');
+        onClear?.();
+      }}
+      className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-dim hover:bg-surface-hover hover:text-text max-lg:size-9"
+    >
+      <X aria-hidden className="size-3.5" />
+    </button>
+  );
+}
+
 export function SearchInput({
   value,
   onChange,
@@ -61,21 +89,7 @@ export function SearchInput({
         onChange={(event) => setDraft(event.target.value)}
         className="pl-8 pr-8"
       />
-      {draft ? (
-        <button
-          type="button"
-          aria-label="清除搜索"
-          onClick={() => {
-            setDraft('');
-            lastPushed.current = '';
-            onChange('');
-            onClear?.();
-          }}
-          className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-dim hover:bg-surface-hover hover:text-text max-lg:size-9"
-        >
-          <X aria-hidden className="size-3.5" />
-        </button>
-      ) : null}
+      {draft ? renderClearButton({ setDraft, lastPushed, onChange, onClear }) : null}
     </div>
   );
 }

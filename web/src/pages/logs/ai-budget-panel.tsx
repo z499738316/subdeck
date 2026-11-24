@@ -126,6 +126,36 @@ function BudgetEmpty() {
   );
 }
 
+function budgetScopeActions({
+  scope,
+  period,
+  onScope,
+  onPeriod,
+}: {
+  scope: 'aggregate' | 'model';
+  period: 'day' | 'month';
+  onScope: (value: 'aggregate' | 'model') => void;
+  onPeriod: (value: 'day' | 'month') => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <FilterChip active={scope === 'aggregate'} onClick={() => onScope('aggregate')}>
+        聚合
+      </FilterChip>
+      <FilterChip active={scope === 'model'} onClick={() => onScope('model')}>
+        模型
+      </FilterChip>
+      <span aria-hidden className="mx-1 h-4 w-px bg-border-soft" />
+      <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
+        日
+      </FilterChip>
+      <FilterChip active={period === 'month'} onClick={() => onPeriod('month')}>
+        月
+      </FilterChip>
+    </div>
+  );
+}
+
 export function AiBudgetPanel({
   data,
   loading,
@@ -149,23 +179,7 @@ export function AiBudgetPanel({
     <SectionPanel
       title="预算与限额"
       meta={data ? `${data.items.length} 项 · 周期 ${data.periodKey || '—'}` : '已配置预算的作用域'}
-      actions={
-        <div className="flex flex-wrap items-center gap-1">
-          <FilterChip active={scope === 'aggregate'} onClick={() => onScope('aggregate')}>
-            聚合
-          </FilterChip>
-          <FilterChip active={scope === 'model'} onClick={() => onScope('model')}>
-            模型
-          </FilterChip>
-          <span aria-hidden className="mx-1 h-4 w-px bg-border-soft" />
-          <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
-            日
-          </FilterChip>
-          <FilterChip active={period === 'month'} onClick={() => onPeriod('month')}>
-            月
-          </FilterChip>
-        </div>
-      }
+      actions={budgetScopeActions({ scope, period, onScope, onPeriod })}
     >
       {loading ? <LoadingState variant="line" label="正在读取预算用量" /> : null}
       {error ? (

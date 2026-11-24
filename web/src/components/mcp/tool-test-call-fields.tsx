@@ -28,6 +28,59 @@ interface TestCallFieldsProps {
   modeError: string | null;
 }
 
+function renderEnumControl({
+  label,
+  enumValues,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  enumValues: NonNullable<SchemaField['enumValues']>;
+  value: FormValue;
+  disabled: boolean;
+  onChange: (value: FormValue) => void;
+}) {
+  return (
+    <NativeSelect
+      aria-label={label}
+      value={typeof value === 'string' ? value : ''}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">请选择</option>
+      {enumValues.map((option) => (
+        <option key={String(option)} value={String(option)}>
+          {String(option)}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
+function renderStructuredControl({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  field: SchemaField;
+  value: FormValue;
+  disabled: boolean;
+  onChange: (value: FormValue) => void;
+}) {
+  return (
+    <Textarea
+      aria-label={field.label}
+      className="min-h-24 font-mono"
+      placeholder={field.type === 'array' ? '[]' : '{}'}
+      value={typeof value === 'string' ? value : ''}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
 function SchemaFieldControl({
   field,
   value,
@@ -53,33 +106,16 @@ function SchemaFieldControl({
     );
   }
   if (field.enumValues) {
-    return (
-      <NativeSelect
-        aria-label={field.label}
-        value={typeof value === 'string' ? value : ''}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">请选择</option>
-        {field.enumValues.map((option) => (
-          <option key={String(option)} value={String(option)}>
-            {String(option)}
-          </option>
-        ))}
-      </NativeSelect>
-    );
+    return renderEnumControl({
+      label: field.label,
+      enumValues: field.enumValues,
+      value,
+      disabled,
+      onChange,
+    });
   }
   if (field.type === 'array' || field.type === 'object') {
-    return (
-      <Textarea
-        aria-label={field.label}
-        className="min-h-24 font-mono"
-        placeholder={field.type === 'array' ? '[]' : '{}'}
-        value={typeof value === 'string' ? value : ''}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    );
+    return renderStructuredControl({ field, value, disabled, onChange });
   }
   return (
     <Input

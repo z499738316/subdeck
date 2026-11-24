@@ -124,6 +124,61 @@ function GroupFields({
   );
 }
 
+function GroupCardActions({
+  group,
+  index,
+  count,
+  onMove,
+  onRemove,
+}: {
+  group: ProfileGroup;
+  index: number;
+  count: number;
+  onMove: (from: number, to: number) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="ml-auto flex gap-1">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="上移策略组"
+        disabled={index === 0}
+        onClick={(event) => {
+          event.preventDefault();
+          onMove(index, index - 1);
+        }}
+      >
+        <ArrowUp aria-hidden className="size-3.5" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="下移策略组"
+        disabled={index >= count - 1}
+        onClick={(event) => {
+          event.preventDefault();
+          onMove(index, index + 1);
+        }}
+      >
+        <ArrowDown aria-hidden className="size-3.5" />
+      </Button>
+      <Button
+        variant="danger-outline"
+        size="icon-sm"
+        aria-label="删除策略组"
+        disabled={group.builtin}
+        onClick={(event) => {
+          event.preventDefault();
+          onRemove();
+        }}
+      >
+        <Trash2 aria-hidden className="size-3.5" />
+      </Button>
+    </span>
+  );
+}
+
 function GroupCard({
   group,
   index,
@@ -148,44 +203,13 @@ function GroupCard({
         <span className="font-semibold text-text">{group.name}</span>
         <span className="text-meta text-muted">{group.builtin ? '内置' : group.type}</span>
         <span className="text-meta text-dim">{group.members.length} 成员</span>
-        <span className="ml-auto flex gap-1">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="上移策略组"
-            disabled={index === 0}
-            onClick={(event) => {
-              event.preventDefault();
-              onMove(index, index - 1);
-            }}
-          >
-            <ArrowUp aria-hidden className="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="下移策略组"
-            disabled={index >= count - 1}
-            onClick={(event) => {
-              event.preventDefault();
-              onMove(index, index + 1);
-            }}
-          >
-            <ArrowDown aria-hidden className="size-3.5" />
-          </Button>
-          <Button
-            variant="danger-outline"
-            size="icon-sm"
-            aria-label="删除策略组"
-            disabled={group.builtin}
-            onClick={(event) => {
-              event.preventDefault();
-              onRemove();
-            }}
-          >
-            <Trash2 aria-hidden className="size-3.5" />
-          </Button>
-        </span>
+        <GroupCardActions
+          group={group}
+          index={index}
+          count={count}
+          onMove={onMove}
+          onRemove={onRemove}
+        />
       </summary>
       <div className="border-t border-border-soft p-3">
         <GroupFields group={group} index={index} onChange={onChange} />

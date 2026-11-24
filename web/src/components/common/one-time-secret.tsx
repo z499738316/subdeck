@@ -106,6 +106,36 @@ function OneTimeSecretRow({
   );
 }
 
+function renderSecretRows({
+  rows,
+  revealed,
+  copied,
+  onToggleReveal,
+  onCopy,
+}: {
+  rows: OneTimeSecretItem[];
+  revealed: Set<number>;
+  copied: Set<number>;
+  onToggleReveal: (index: number) => void;
+  onCopy: (row: OneTimeSecretItem, index: number) => void;
+}) {
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {rows.map((row, index) => (
+        <OneTimeSecretRow
+          key={`${row.label}-${index}`}
+          row={row}
+          index={index}
+          revealed={revealed.has(index)}
+          copied={copied.has(index)}
+          onToggleReveal={onToggleReveal}
+          onCopy={onCopy}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function OneTimeSecret({
   value,
   label,
@@ -150,19 +180,13 @@ export function OneTimeSecret({
         heading={title ?? label ?? '新密钥（仅显示一次）'}
         description={description}
       />
-      <div className="mt-2 flex flex-col gap-2">
-        {rows.map((row, index) => (
-          <OneTimeSecretRow
-            key={`${row.label}-${index}`}
-            row={row}
-            index={index}
-            revealed={revealed.has(index)}
-            copied={copied.has(index)}
-            onToggleReveal={toggleReveal}
-            onCopy={handleCopy}
-          />
-        ))}
-      </div>
+      {renderSecretRows({
+        rows,
+        revealed,
+        copied,
+        onToggleReveal: toggleReveal,
+        onCopy: handleCopy,
+      })}
       <OneTimeSecretFooter copied={copied.size > 0} onClose={onClose} />
     </div>
   );

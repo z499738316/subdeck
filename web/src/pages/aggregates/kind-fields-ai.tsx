@@ -55,6 +55,76 @@ function AiSceneFields({ form, patch }: { form: AggregateFormState; patch: Patch
   );
 }
 
+function AiWeightField({
+  id,
+  index,
+  weight,
+  weightsDisabled,
+  onWeight,
+}: {
+  id: number;
+  index: number;
+  weight: string;
+  weightsDisabled: boolean;
+  onWeight: (value: string) => void;
+}) {
+  return (
+    <label
+      htmlFor={`ai-model-weight-${id}`}
+      className="flex items-center gap-1 text-meta text-muted"
+    >
+      权重
+      <Input
+        id={`ai-model-weight-${id}`}
+        aria-label={`模型 ${index + 1} 权重`}
+        className="w-16"
+        inputMode="numeric"
+        value={weight}
+        disabled={weightsDisabled}
+        onChange={(event) => onWeight(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function AiOrderActions({
+  index,
+  count,
+  onMove,
+  onRemove,
+}: {
+  index: number;
+  count: number;
+  onMove: (offset: number) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="上移"
+        disabled={index === 0}
+        onClick={() => onMove(-1)}
+      >
+        <ArrowUp aria-hidden className="size-3.5" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="下移"
+        disabled={index === count - 1}
+        onClick={() => onMove(1)}
+      >
+        <ArrowDown aria-hidden className="size-3.5" />
+      </Button>
+      <Button variant="danger-outline" size="icon-sm" aria-label="移除模型" onClick={onRemove}>
+        <Trash2 aria-hidden className="size-3.5" />
+      </Button>
+    </>
+  );
+}
+
 function AiModelRow({
   id,
   index,
@@ -85,42 +155,14 @@ function AiModelRow({
           {resource ? modelTypeOf(resource) : 'chat'}
         </span>
       </span>
-      <label
-        htmlFor={`ai-model-weight-${id}`}
-        className="flex items-center gap-1 text-meta text-muted"
-      >
-        权重
-        <Input
-          id={`ai-model-weight-${id}`}
-          aria-label={`模型 ${index + 1} 权重`}
-          className="w-16"
-          inputMode="numeric"
-          value={weight}
-          disabled={weightsDisabled}
-          onChange={(event) => onWeight(event.target.value)}
-        />
-      </label>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="上移"
-        disabled={index === 0}
-        onClick={() => onMove(-1)}
-      >
-        <ArrowUp aria-hidden className="size-3.5" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="下移"
-        disabled={index === count - 1}
-        onClick={() => onMove(1)}
-      >
-        <ArrowDown aria-hidden className="size-3.5" />
-      </Button>
-      <Button variant="danger-outline" size="icon-sm" aria-label="移除模型" onClick={onRemove}>
-        <Trash2 aria-hidden className="size-3.5" />
-      </Button>
+      <AiWeightField
+        id={id}
+        index={index}
+        weight={weight}
+        weightsDisabled={weightsDisabled}
+        onWeight={onWeight}
+      />
+      <AiOrderActions index={index} count={count} onMove={onMove} onRemove={onRemove} />
     </div>
   );
 }
@@ -224,6 +266,35 @@ function AiBudgetSection({ form, patch }: { form: AggregateFormState; patch: Pat
   );
 }
 
+function AiModelList({
+  form,
+  modelMap,
+  patch,
+}: {
+  form: AggregateFormState;
+  modelMap: Map<Resource['id'], Resource>;
+  patch: Patch;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      {form.aiModelIds.map((id, index) => (
+        <AiModelRow
+          key={id}
+          id={id}
+          index={index}
+          count={form.aiModelIds.length}
+          resource={modelMap.get(id)}
+          weight={form.aiWeights[String(id)] ?? '10'}
+          weightsDisabled={form.aiStrategy === 'normal'}
+          onWeight={(value) => patch({ aiWeights: { ...form.aiWeights, [String(id)]: value } })}
+          onMove={(offset) => patch({ aiModelIds: move(form.aiModelIds, index, offset) })}
+          onRemove={() => patch({ aiModelIds: form.aiModelIds.filter((item) => item !== id) })}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function AiFields({
   form,
   patch,
@@ -265,22 +336,7 @@ export function AiFields({
         testId="aggregate-ai-models"
       />
       <InlineNote>按资源内部 ID 关联；模型改名不影响引用。</InlineNote>
-      <div className="flex flex-col gap-1">
-        {form.aiModelIds.map((id, index) => (
-          <AiModelRow
-            key={id}
-            id={id}
-            index={index}
-            count={form.aiModelIds.length}
-            resource={modelMap.get(id)}
-            weight={form.aiWeights[String(id)] ?? '10'}
-            weightsDisabled={form.aiStrategy === 'normal'}
-            onWeight={(value) => patch({ aiWeights: { ...form.aiWeights, [String(id)]: value } })}
-            onMove={(offset) => patch({ aiModelIds: move(form.aiModelIds, index, offset) })}
-            onRemove={() => patch({ aiModelIds: form.aiModelIds.filter((item) => item !== id) })}
-          />
-        ))}
-      </div>
+      <AiModelList form={form} modelMap={modelMap} patch={patch} />
       <InlineNote>
         「常规」策略不使用权重；权重按相对比例分配，缺省为 10。服务端会再次校验场景兼容性。
       </InlineNote>

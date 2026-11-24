@@ -38,6 +38,38 @@ function AiMessageMeta({ message }: { message: ChatMessage }) {
   );
 }
 
+function aiMessageContent({
+  message,
+  busy,
+  onRetry,
+}: {
+  message: ChatMessage;
+  busy: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <div
+        className={
+          message.failed
+            ? 'whitespace-pre-wrap break-words rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-body text-danger'
+            : 'whitespace-pre-wrap break-words text-body text-text'
+        }
+      >
+        {message.content}
+      </div>
+      {message.failed ? (
+        <div>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
+            <RefreshCw aria-hidden className="size-3.5" />
+            重试
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function AiAssistantDetails({
   message,
   actions,
@@ -64,23 +96,7 @@ function AiAssistantDetails({
     <>
       <AiBudgetBlock budget={message.budget} onContinue={onContinue} onDiagnose={onDiagnose} />
       <AiSteps steps={message.steps} />
-      <div
-        className={
-          message.failed
-            ? 'whitespace-pre-wrap break-words rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-body text-danger'
-            : 'whitespace-pre-wrap break-words text-body text-text'
-        }
-      >
-        {message.content}
-      </div>
-      {message.failed ? (
-        <div>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
-            <RefreshCw aria-hidden className="size-3.5" />
-            重试
-          </Button>
-        </div>
-      ) : null}
+      {aiMessageContent({ message, busy, onRetry })}
       {message.actions.map((action) => (
         <AiActionCard
           key={action.id}

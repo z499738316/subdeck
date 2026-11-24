@@ -108,6 +108,50 @@ function useMcpResourcesController(params: ResourcePageParams, data: ResourcePag
 
 type McpResourcesController = ReturnType<typeof useMcpResourcesController>;
 
+function McpResourcesHeader({
+  params,
+  data,
+  controller,
+  ready,
+  visible,
+}: {
+  params: ResourcePageParams;
+  data: ResourcePageData;
+  controller: McpResourcesController;
+  ready: boolean;
+  visible: McpServer[];
+}) {
+  const { external, total, serversQuery } = controller;
+  return (
+    <div className="flex flex-col">
+      <ResourcesPageHeader
+        counts={data.counts}
+        resultCount={0}
+        mcp={{ total, external: external.length, ready }}
+        onCreateMcp={() => controller.openEditor(null)}
+      />
+      <ResourcesPageToolbar
+        filter={params.filter}
+        query={params.query}
+        onQueryChange={params.setQuery}
+        aiType={params.aiType}
+        onAiTypeChange={params.setAiType}
+        counts={data.counts}
+        aiCounts={data.aiCounts}
+        view={params.view}
+        onViewChange={params.setView}
+        resultCount={0}
+        loading={serversQuery.isPending}
+        mcp={{
+          total: serversQuery.isError ? 0 : total,
+          filtered: visible.length,
+          pending: serversQuery.isPending,
+        }}
+      />
+    </div>
+  );
+}
+
 function McpResourcesDialogs({ controller }: { controller: McpResourcesController }) {
   const { editorOpen, setEditorOpen, editing, setEditing, deleteMutation, deleteTarget } =
     controller;
@@ -152,36 +196,17 @@ export function McpResourcesView({
   data: ResourcePageData;
 }) {
   const controller = useMcpResourcesController(params, data);
-  const { builtin, external, total, serversQuery, visible, feedback, actions } = controller;
+  const { builtin, external, serversQuery, visible, feedback, actions } = controller;
   const ready = Boolean(serversQuery.data) && !serversQuery.isError;
   return (
     <div className="flex flex-col" data-testid="page-mcp">
-      <div className="flex flex-col">
-        <ResourcesPageHeader
-          counts={data.counts}
-          resultCount={0}
-          mcp={{ total, external: external.length, ready }}
-          onCreateMcp={() => controller.openEditor(null)}
-        />
-        <ResourcesPageToolbar
-          filter={params.filter}
-          query={params.query}
-          onQueryChange={params.setQuery}
-          aiType={params.aiType}
-          onAiTypeChange={params.setAiType}
-          counts={data.counts}
-          aiCounts={data.aiCounts}
-          view={params.view}
-          onViewChange={params.setView}
-          resultCount={0}
-          loading={serversQuery.isPending}
-          mcp={{
-            total: serversQuery.isError ? 0 : total,
-            filtered: visible.length,
-            pending: serversQuery.isPending,
-          }}
-        />
-      </div>
+      <McpResourcesHeader
+        params={params}
+        data={data}
+        controller={controller}
+        ready={ready}
+        visible={visible}
+      />
       <div className="mt-4 flex flex-col gap-3">
         <McpNotifyHint visible={serversQuery.isSuccess && external.length > 0} />
         <ServerListSection

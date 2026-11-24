@@ -59,6 +59,43 @@ function PushplusFields({ form, channel, saved, clear, onRequestClear, onCancelC
   );
 }
 
+function WebhookAuthFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField
+        label="鉴权头名称"
+        htmlFor="channel-header-name"
+        error={errorOf(form, 'headerName')}
+        hint="可选，例如 Authorization。"
+      >
+        <Input
+          id="channel-header-name"
+          data-testid="field-channel-header-name"
+          maxLength={100}
+          autoComplete="off"
+          spellCheck={false}
+          {...form.register('headerName')}
+        />
+      </FormField>
+      <ChannelSecretField
+        id="channel-header-value"
+        testId="field-channel-header-value"
+        label="鉴权头值"
+        value={form.watch('headerValue')}
+        onChange={(value) => form.setValue('headerValue', value)}
+        saved={saved && metaFlag(channel, 'hasHeaderValue')}
+        clear={clear.headerValue}
+        onRequestClear={() => onRequestClear('headerValue')}
+        onCancelClear={() => onCancelClear('headerValue')}
+        error={errorOf(form, 'headerValue')}
+        hint="可选，值会加密保存。"
+        newPlaceholder="可选，加密保存"
+        maxLength={2048}
+      />
+    </div>
+  );
+}
+
 function WebhookFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
   const savedUrl = saved && Boolean(savedMask(channel));
   return (
@@ -80,38 +117,14 @@ function WebhookFields({ form, channel, saved, clear, onRequestClear, onCancelCl
         savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
         maxLength={2048}
       />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          label="鉴权头名称"
-          htmlFor="channel-header-name"
-          error={errorOf(form, 'headerName')}
-          hint="可选，例如 Authorization。"
-        >
-          <Input
-            id="channel-header-name"
-            data-testid="field-channel-header-name"
-            maxLength={100}
-            autoComplete="off"
-            spellCheck={false}
-            {...form.register('headerName')}
-          />
-        </FormField>
-        <ChannelSecretField
-          id="channel-header-value"
-          testId="field-channel-header-value"
-          label="鉴权头值"
-          value={form.watch('headerValue')}
-          onChange={(value) => form.setValue('headerValue', value)}
-          saved={saved && metaFlag(channel, 'hasHeaderValue')}
-          clear={clear.headerValue}
-          onRequestClear={() => onRequestClear('headerValue')}
-          onCancelClear={() => onCancelClear('headerValue')}
-          error={errorOf(form, 'headerValue')}
-          hint="可选，值会加密保存。"
-          newPlaceholder="可选，加密保存"
-          maxLength={2048}
-        />
-      </div>
+      <WebhookAuthFields
+        form={form}
+        channel={channel}
+        saved={saved}
+        clear={clear}
+        onRequestClear={onRequestClear}
+        onCancelClear={onCancelClear}
+      />
       <ChannelSecretField
         id="channel-signing-secret"
         testId="field-channel-signing-secret"

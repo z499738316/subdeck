@@ -9,9 +9,16 @@ import {
   guideRequestType,
   normalizeClientGuide,
   wizardTab,
+  type ClientGuideData,
   type WizardTabId,
 } from './access-wizard-model';
 import type { AccessWizardProps } from './types';
+
+function switchToGuideTab(guide: ClientGuideData | null, setActiveTab: (tab: WizardTabId) => void) {
+  if (!guide) return;
+  const tab = wizardTab(guide.clientType);
+  if (tab) setActiveTab(tab.id);
+}
 
 export function AccessWizard({
   open,
@@ -41,11 +48,7 @@ export function AccessWizard({
     if (tab) setActiveTab(tab.id);
   }, [open, guide]);
 
-  const switchPrimary = () => {
-    if (!guide) return;
-    const tab = wizardTab(guide.clientType);
-    if (tab) setActiveTab(tab.id);
-  };
+  const switchPrimary = () => switchToGuideTab(guide, setActiveTab);
 
   return (
     <>

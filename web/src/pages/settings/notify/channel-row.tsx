@@ -119,6 +119,58 @@ function ChannelSummary({ view, toggling, note, onToggle }: SummaryProps) {
   );
 }
 
+function ChannelRowActions({
+  view,
+  testing,
+  cooldown,
+  onEdit,
+  onTest,
+  onDelete,
+}: {
+  view: ChannelView;
+  testing: boolean;
+  cooldown: boolean;
+  onEdit: () => void;
+  onTest: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onEdit}
+        data-testid={`action-edit-channel-${view.id}`}
+      >
+        <Pencil aria-hidden className="size-3.5" />
+        编辑
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        loading={testing}
+        disabled={testing || cooldown || view.legacy}
+        title={cooldown ? '10 秒内只能测试一次' : undefined}
+        onClick={onTest}
+        data-testid={`action-test-channel-${view.id}`}
+      >
+        <Zap aria-hidden className="size-3.5" />
+        {cooldown ? '稍后可测' : '发送测试'}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-danger"
+        onClick={onDelete}
+        data-testid={`action-delete-channel-${view.id}`}
+      >
+        <Trash2 aria-hidden className="size-3.5" />
+        删除
+      </Button>
+    </div>
+  );
+}
+
 export function ChannelRow({
   channel,
   onEdit,
@@ -150,39 +202,14 @@ export function ChannelRow({
       data-testid={`channel-row-${view.id}`}
     >
       <ChannelSummary view={view} toggling={toggling} note={note} onToggle={toggle} />
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onEdit}
-          data-testid={`action-edit-channel-${view.id}`}
-        >
-          <Pencil aria-hidden className="size-3.5" />
-          编辑
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          loading={testing}
-          disabled={testing || cooldown || view.legacy}
-          title={cooldown ? '10 秒内只能测试一次' : undefined}
-          onClick={runTest}
-          data-testid={`action-test-channel-${view.id}`}
-        >
-          <Zap aria-hidden className="size-3.5" />
-          {cooldown ? '稍后可测' : '发送测试'}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-danger"
-          onClick={() => setConfirmOpen(true)}
-          data-testid={`action-delete-channel-${view.id}`}
-        >
-          <Trash2 aria-hidden className="size-3.5" />
-          删除
-        </Button>
-      </div>
+      <ChannelRowActions
+        view={view}
+        testing={testing}
+        cooldown={cooldown}
+        onEdit={onEdit}
+        onTest={runTest}
+        onDelete={() => setConfirmOpen(true)}
+      />
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}

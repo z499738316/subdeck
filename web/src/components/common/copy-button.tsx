@@ -23,6 +23,75 @@ export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'value'> 
   stopPropagation?: boolean;
 }
 
+interface CopyButtonRenderProps {
+  size: ButtonProps['size'];
+  variant: ButtonProps['variant'];
+  className?: string;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  ariaLabel: string;
+  copied: boolean;
+  label: string;
+  children?: React.ReactNode;
+  buttonProps: ButtonProps;
+  protectedLink?: boolean;
+  confirmOpen: boolean;
+  onConfirmOpenChange: (open: boolean) => void;
+  doCopy: () => Promise<void>;
+  onConfirm?: () => void;
+}
+
+function renderCopyButton({
+  size,
+  variant,
+  className,
+  onClick,
+  ariaLabel,
+  copied,
+  label,
+  children,
+  buttonProps,
+  protectedLink,
+  confirmOpen,
+  onConfirmOpenChange,
+  doCopy,
+  onConfirm,
+}: CopyButtonRenderProps) {
+  return (
+    <>
+      <Button
+        type="button"
+        size={size}
+        variant={variant}
+        className={className}
+        onClick={onClick}
+        aria-label={ariaLabel}
+        {...buttonProps}
+      >
+        {copied ? (
+          <Check aria-hidden className="size-3.5 text-success" />
+        ) : (
+          <Copy aria-hidden className="size-3.5" />
+        )}
+        {children ?? (String(size ?? 'sm').startsWith('icon') ? null : label)}
+      </Button>
+      {protectedLink ? (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={onConfirmOpenChange}
+          title="复制受保护的链接？"
+          description="链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。"
+          confirmLabel="复制链接"
+          onConfirm={() => {
+            onConfirmOpenChange(false);
+            onConfirm?.();
+            void doCopy();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function CopyButton({
   value,
   getValue,
@@ -65,40 +134,22 @@ export function CopyButton({
     void doCopy();
   };
 
-  return (
-    <>
-      <Button
-        type="button"
-        size={size}
-        variant={variant}
-        className={className}
-        onClick={handleClick}
-        aria-label={copyAriaLabel(label, objectLabel)}
-        {...props}
-      >
-        {copied ? (
-          <Check aria-hidden className="size-3.5 text-success" />
-        ) : (
-          <Copy aria-hidden className="size-3.5" />
-        )}
-        {children ?? (String(size ?? 'sm').startsWith('icon') ? null : label)}
-      </Button>
-      {protectedLink ? (
-        <ConfirmDialog
-          open={confirmOpen}
-          onOpenChange={setConfirmOpen}
-          title="复制受保护的链接？"
-          description="链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。"
-          confirmLabel="复制链接"
-          onConfirm={() => {
-            setConfirmOpen(false);
-            onConfirm?.();
-            void doCopy();
-          }}
-        />
-      ) : null}
-    </>
-  );
+  return renderCopyButton({
+    size,
+    variant,
+    className,
+    onClick: handleClick,
+    ariaLabel: copyAriaLabel(label, objectLabel),
+    copied,
+    label,
+    children,
+    buttonProps: props,
+    protectedLink,
+    confirmOpen,
+    onConfirmOpenChange: setConfirmOpen,
+    doCopy,
+    onConfirm,
+  });
 }
 
 export function ProtectedCopyConfirm({

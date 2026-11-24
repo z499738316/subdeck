@@ -83,25 +83,29 @@ function AiSettingsBody({
   );
 }
 
+interface AiSettingsConfirmsProps {
+  discardOpen: boolean;
+  setDiscardOpen: (open: boolean) => void;
+  clearOpen: boolean;
+  setClearOpen: (open: boolean) => void;
+  clearError: string | null;
+  setClearError: (message: string | null) => void;
+  saving: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClearKey: () => void;
+}
+
 function AiSettingsConfirms({
   discardOpen,
   setDiscardOpen,
   clearOpen,
+  setClearOpen,
   clearError,
+  setClearError,
   saving,
-  onDiscard,
+  onOpenChange,
   onClearKey,
-  onClearOpenChange,
-}: {
-  discardOpen: boolean;
-  setDiscardOpen: (open: boolean) => void;
-  clearOpen: boolean;
-  clearError: string | null;
-  saving: boolean;
-  onDiscard: () => void;
-  onClearKey: () => void;
-  onClearOpenChange: (open: boolean) => void;
-}) {
+}: AiSettingsConfirmsProps) {
   return (
     <>
       <ConfirmDialog
@@ -112,11 +116,17 @@ function AiSettingsConfirms({
         confirmLabel="放弃"
         cancelLabel="继续编辑"
         tone="danger"
-        onConfirm={onDiscard}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          onOpenChange(false);
+        }}
       />
       <ConfirmDialog
         open={clearOpen}
-        onOpenChange={onClearOpenChange}
+        onOpenChange={(next) => {
+          setClearOpen(next);
+          if (next) setClearError(null);
+        }}
         title="清除 API Key"
         description="清除后 AI 助手将无法使用，直到重新填写密钥。"
         confirmLabel="清除密钥"
@@ -127,6 +137,44 @@ function AiSettingsConfirms({
         onConfirm={onClearKey}
       />
     </>
+  );
+}
+
+function aiSettingsDialogFrame({
+  open,
+  onOpenChange,
+  editor,
+  onClose,
+  onSaveTest,
+  onSave,
+  onClearKey,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editor: ReturnType<typeof useAiSettingsForm>;
+  onClose: () => void;
+  onSaveTest: () => void;
+  onSave: () => void;
+  onClearKey: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" data-testid="dialog-ai-settings">
+        <DialogHeader>
+          <DialogTitle>AI 设置</DialogTitle>
+          <DialogDescription>
+            兼容 OpenAI Chat Completions 协议：DeepSeek、OpenAI、Moonshot、各类中转站均可。
+          </DialogDescription>
+        </DialogHeader>
+        <AiSettingsBody editor={editor} onClearKey={onClearKey} />
+        <AiSettingsFooter
+          saving={editor.saving}
+          onClose={onClose}
+          onSaveTest={onSaveTest}
+          onSave={onSave}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -160,44 +208,28 @@ export function AiSettingsDialog({ open, onOpenChange, settings, onSaved }: AiSe
 
   return (
     <>
-      <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent size="lg" data-testid="dialog-ai-settings">
-          <DialogHeader>
-            <DialogTitle>AI 设置</DialogTitle>
-            <DialogDescription>
-              兼容 OpenAI Chat Completions 协议：DeepSeek、OpenAI、Moonshot、各类中转站均可。
-            </DialogDescription>
-          </DialogHeader>
-          <AiSettingsBody
-            editor={editor}
-            onClearKey={() => {
-              setClearError(null);
-              setClearOpen(true);
-            }}
-          />
-          <AiSettingsFooter
-            saving={editor.saving}
-            onClose={requestClose}
-            onSaveTest={() => void handleSave(true)}
-            onSave={() => void handleSave(false)}
-          />
-        </DialogContent>
-      </Dialog>
+      {aiSettingsDialogFrame({
+        open,
+        onOpenChange: handleOpenChange,
+        editor,
+        onClose: requestClose,
+        onSaveTest: () => void handleSave(true),
+        onSave: () => void handleSave(false),
+        onClearKey: () => {
+          setClearError(null);
+          setClearOpen(true);
+        },
+      })}
       <AiSettingsConfirms
         discardOpen={discardOpen}
         setDiscardOpen={setDiscardOpen}
         clearOpen={clearOpen}
+        setClearOpen={setClearOpen}
         clearError={clearError}
+        setClearError={setClearError}
         saving={editor.saving}
-        onDiscard={() => {
-          setDiscardOpen(false);
-          onOpenChange(false);
-        }}
+        onOpenChange={onOpenChange}
         onClearKey={() => void handleClearKey()}
-        onClearOpenChange={(next) => {
-          setClearOpen(next);
-          if (next) setClearError(null);
-        }}
       />
     </>
   );

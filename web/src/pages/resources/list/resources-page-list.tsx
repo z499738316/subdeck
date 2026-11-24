@@ -32,6 +32,81 @@ function ResourceSkeletons() {
   );
 }
 
+function aiEmptyState({
+  filtered,
+  onClear,
+  onCreate,
+}: {
+  filtered: boolean;
+  onClear: () => void;
+  onCreate: (kind?: CreateKind) => void;
+}) {
+  return (
+    <EmptyState
+      title="还没有 AI 模型"
+      description="新建模型后可在聚合配置中发布为 AI 网关，供客户端与 AI 助手使用。"
+      primary={
+        <Button size="sm" onClick={() => onCreate('ai_model')} data-testid="action-new-ai-model">
+          新建 AI 模型
+        </Button>
+      }
+      secondary={
+        filtered ? (
+          <Button size="sm" variant="ghost" onClick={onClear}>
+            清除筛选
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
+function filteredEmptyState({
+  onClear,
+  onCreate,
+}: {
+  onClear: () => void;
+  onCreate: (kind?: CreateKind) => void;
+}) {
+  return (
+    <EmptyState
+      title="没有匹配的资源"
+      description="换个关键词，或清除筛选与搜索条件后查看全部资源。"
+      primary={
+        <Button size="sm" variant="secondary" onClick={onClear}>
+          清除筛选
+        </Button>
+      }
+      secondary={
+        <Button size="sm" variant="ghost" onClick={() => onCreate()}>
+          新建资源
+        </Button>
+      }
+    />
+  );
+}
+
+function noResourcesEmptyState({ onCreate }: { onCreate: (kind?: CreateKind) => void }) {
+  return (
+    <div className="relative isolate">
+      <WarmParticles />
+      <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
+        <EmptyState
+          className="mx-auto w-full max-w-[640px]"
+          testId="empty-state-panel"
+          title="还没有资源"
+          description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
+          primary={
+            <Button size="sm" onClick={() => onCreate()} data-testid="action-create-first-resource">
+              新建第一条资源
+            </Button>
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
 function ResourcesEmptyState({
   filter,
   query,
@@ -48,64 +123,35 @@ function ResourcesEmptyState({
   const filtered = hasActiveFilter(filter, query, aiType);
   return (
     <div data-testid="state-empty">
-      {filter === 'ai_model' && !query ? (
-        <EmptyState
-          title="还没有 AI 模型"
-          description="新建模型后可在聚合配置中发布为 AI 网关，供客户端与 AI 助手使用。"
-          primary={
-            <Button
-              size="sm"
-              onClick={() => onCreate('ai_model')}
-              data-testid="action-new-ai-model"
-            >
-              新建 AI 模型
-            </Button>
-          }
-          secondary={
-            filtered ? (
-              <Button size="sm" variant="ghost" onClick={onClear}>
-                清除筛选
-              </Button>
-            ) : null
-          }
+      {filter === 'ai_model' && !query
+        ? aiEmptyState({ filtered, onClear, onCreate })
+        : filtered
+          ? filteredEmptyState({ onClear, onCreate })
+          : noResourcesEmptyState({ onCreate })}
+    </div>
+  );
+}
+
+function resourcesGrid({
+  items,
+  baseUrl,
+  handlers,
+}: {
+  items: Resource[];
+  baseUrl: string;
+  handlers: ResourceCardHandlers;
+}) {
+  return (
+    <div className={cn(GRID_CLASS, 'sd-list-enter')} data-testid="resources-grid">
+      {items.map((resource, index) => (
+        <ResourceCard
+          key={resource.id}
+          resource={resource}
+          baseUrl={baseUrl}
+          handlers={handlers}
+          style={{ '--sd-i': index } as CSSProperties}
         />
-      ) : filtered ? (
-        <EmptyState
-          title="没有匹配的资源"
-          description="换个关键词，或清除筛选与搜索条件后查看全部资源。"
-          primary={
-            <Button size="sm" variant="secondary" onClick={onClear}>
-              清除筛选
-            </Button>
-          }
-          secondary={
-            <Button size="sm" variant="ghost" onClick={() => onCreate()}>
-              新建资源
-            </Button>
-          }
-        />
-      ) : (
-        <div className="relative isolate">
-          <WarmParticles />
-          <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
-            <EmptyState
-              className="mx-auto w-full max-w-[640px]"
-              testId="empty-state-panel"
-              title="还没有资源"
-              description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
-              primary={
-                <Button
-                  size="sm"
-                  onClick={() => onCreate()}
-                  data-testid="action-create-first-resource"
-                >
-                  新建第一条资源
-                </Button>
-              }
-            />
-          </div>
-        </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -164,17 +210,5 @@ export function ResourcesPageList({
     );
   }
   if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
-  return (
-    <div className={cn(GRID_CLASS, 'sd-list-enter')} data-testid="resources-grid">
-      {items.map((resource, index) => (
-        <ResourceCard
-          key={resource.id}
-          resource={resource}
-          baseUrl={baseUrl}
-          handlers={handlers}
-          style={{ '--sd-i': index } as CSSProperties}
-        />
-      ))}
-    </div>
-  );
+  return resourcesGrid({ items, baseUrl, handlers });
 }

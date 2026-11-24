@@ -6,9 +6,22 @@ import { SearchInput } from '@/components/common/search-input';
 import type { JsonObject } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { AuditLogDetail } from './audit-log-detail';
-import { AUDIT_RANGES, auditActionLabel, auditActionTone, targetTypeLabel } from './logs-labels';
+import {
+  AUDIT_RANGES,
+  auditActionLabel,
+  auditActionTone,
+  targetTypeLabel,
+  type AuditRange,
+} from './logs-labels';
 import { useAuditLogs } from './logs-queries';
-import { enumParam, pageParam, pagePatch, stringParam, useLogsSearch } from './logs-url';
+import {
+  enumParam,
+  pageParam,
+  pagePatch,
+  stringParam,
+  useLogsSearch,
+  type LogsSearch,
+} from './logs-url';
 import { LogsPager } from './logs-pager';
 import { auditSummary, type AuditLog } from './log-model';
 import { RangeChips } from './range-chips';
@@ -96,6 +109,35 @@ const auditColumns: AuditColumn[] = [
   },
 ];
 
+function auditFilterRow({
+  range,
+  q,
+  patch,
+}: {
+  range: AuditRange;
+  q: string;
+  patch: LogsSearch['patch'];
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <RangeChips
+        value={range}
+        options={AUDIT_RANGES}
+        onChange={(value) => patch({ range: value === '7d' ? null : value, page: null })}
+      />
+      <SearchInput
+        id="audit-log-search"
+        value={q}
+        onChange={(value) => patch({ auditQ: value || null, page: null }, { replace: true })}
+        debounceMs={320}
+        placeholder="搜索操作、对象、字段或账号"
+        label="搜索操作日志"
+        className="min-w-[220px] lg:max-w-[360px]"
+      />
+    </div>
+  );
+}
+
 export function AuditLogsTab() {
   const { params, patch } = useLogsSearch();
   const range = enumParam(params, 'range', AUDIT_RANGES, '7d');
@@ -109,22 +151,7 @@ export function AuditLogsTab() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="tab-audit">
-      <div className="flex flex-wrap items-center gap-2">
-        <RangeChips
-          value={range}
-          options={AUDIT_RANGES}
-          onChange={(value) => patch({ range: value === '7d' ? null : value, page: null })}
-        />
-        <SearchInput
-          id="audit-log-search"
-          value={q}
-          onChange={(value) => patch({ auditQ: value || null, page: null }, { replace: true })}
-          debounceMs={320}
-          placeholder="搜索操作、对象、字段或账号"
-          label="搜索操作日志"
-          className="min-w-[220px] lg:max-w-[360px]"
-        />
-      </div>
+      {auditFilterRow({ range, q, patch })}
       <div className="rounded-md border border-border-soft bg-surface p-3">
         <DataTable
           columns={auditColumns}

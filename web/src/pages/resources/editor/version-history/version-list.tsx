@@ -10,6 +10,32 @@ import type { api } from '@/lib/api';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
+function versionListPager({
+  page,
+  hasMore,
+  currentPage,
+  onPage,
+}: {
+  page: number;
+  hasMore: boolean;
+  currentPage: number;
+  onPage: (page: number) => void;
+}) {
+  return (
+    <div className="mt-auto flex items-center justify-between gap-2">
+      <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+        <ChevronLeft aria-hidden className="size-3.5" />
+        上一页
+      </Button>
+      <span className="font-mono text-meta text-muted">第 {currentPage} 页</span>
+      <Button variant="secondary" size="sm" disabled={!hasMore} onClick={() => onPage(page + 1)}>
+        下一页
+        <ChevronRight aria-hidden className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
 export function VersionList({
   query,
   page,
@@ -54,22 +80,7 @@ export function VersionList({
           />
         ))}
       </ul>
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeft aria-hidden className="size-3.5" />
-          上一页
-        </Button>
-        <span className="font-mono text-meta text-muted">第 {data.page} 页</span>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={!data.hasMore}
-          onClick={() => onPage(page + 1)}
-        >
-          下一页
-          <ChevronRight aria-hidden className="size-3.5" />
-        </Button>
-      </div>
+      {versionListPager({ page, hasMore: data.hasMore, currentPage: data.page, onPage })}
     </div>
   );
 }

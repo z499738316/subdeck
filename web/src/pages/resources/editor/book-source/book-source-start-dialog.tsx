@@ -18,6 +18,29 @@ import type { BookSourceScope } from './use-book-source-panel';
 import type { BookSourceRateLimit } from './types';
 import { rateLimitLabel } from './types';
 
+function startDialogFooter({
+  busy,
+  blocked,
+  onClose,
+  onSubmit,
+}: {
+  busy: boolean;
+  blocked: boolean;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <DialogFooter>
+      <Button variant="secondary" onClick={onClose} disabled={busy}>
+        取消
+      </Button>
+      <Button variant="primary" loading={busy} disabled={blocked} onClick={onSubmit}>
+        开始体检
+      </Button>
+    </DialogFooter>
+  );
+}
+
 export function BookSourceStartDialog({
   open,
   onOpenChange,
@@ -64,19 +87,12 @@ export function BookSourceStartDialog({
             </p>
           ) : null}
         </DialogBody>
-        <DialogFooter>
-          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={form.busy}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            loading={form.busy}
-            disabled={form.blocked}
-            onClick={() => void form.submit()}
-          >
-            开始体检
-          </Button>
-        </DialogFooter>
+        {startDialogFooter({
+          busy: form.busy,
+          blocked: form.blocked,
+          onClose: () => onOpenChange(false),
+          onSubmit: () => void form.submit(),
+        })}
       </DialogContent>
     </Dialog>
   );

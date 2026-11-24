@@ -6,6 +6,7 @@ import {
   TTS_PROVIDER_MAP,
   TTS_PROVIDERS,
   TTS_SAMPLE_RATES,
+  type TtsProviderInfo,
 } from './constants';
 import { readTtsConfig, patchTtsConfig, changeTtsProvider, ttsProvider } from './form-mapping';
 import type { AiModelEditor } from './use-ai-model-editor';
@@ -20,6 +21,45 @@ function useTtsConfig(editor: AiModelEditor) {
     });
   };
   return { text, config, update };
+}
+
+function ttsFormatFields({
+  info,
+  config,
+  update,
+}: {
+  info: TtsProviderInfo | undefined;
+  config: ReturnType<typeof readTtsConfig>;
+  update: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <>
+      <FormField label="音频格式" hint="格式必须受当前供应商支持">
+        <NativeSelect
+          value={String(config.format ?? info?.formats[0] ?? 'mp3')}
+          onChange={(event) => update({ format: event.target.value })}
+        >
+          {(info?.formats ?? ['mp3']).map((format) => (
+            <option key={format} value={format}>
+              {format}
+            </option>
+          ))}
+        </NativeSelect>
+      </FormField>
+      <FormField label="采样率（Hz）">
+        <NativeSelect
+          value={String(config.sampleRate ?? 24000)}
+          onChange={(event) => update({ sampleRate: Number(event.target.value) })}
+        >
+          {TTS_SAMPLE_RATES.map((rate) => (
+            <option key={rate} value={rate}>
+              {rate}
+            </option>
+          ))}
+        </NativeSelect>
+      </FormField>
+    </>
+  );
 }
 
 function TtsProviderFields({ editor }: { editor: AiModelEditor }) {
@@ -50,30 +90,7 @@ function TtsProviderFields({ editor }: { editor: AiModelEditor }) {
           ))}
         </NativeSelect>
       </FormField>
-      <FormField label="音频格式" hint="格式必须受当前供应商支持">
-        <NativeSelect
-          value={String(config.format ?? info?.formats[0] ?? 'mp3')}
-          onChange={(event) => update({ format: event.target.value })}
-        >
-          {(info?.formats ?? ['mp3']).map((format) => (
-            <option key={format} value={format}>
-              {format}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
-      <FormField label="采样率（Hz）">
-        <NativeSelect
-          value={String(config.sampleRate ?? 24000)}
-          onChange={(event) => update({ sampleRate: Number(event.target.value) })}
-        >
-          {TTS_SAMPLE_RATES.map((rate) => (
-            <option key={rate} value={rate}>
-              {rate}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
+      {ttsFormatFields({ info, config, update })}
       <FormField label="默认音色" hint="写入 typeConfig.defaultVoice，可留空">
         <Input
           value={String(config.defaultVoice ?? '')}

@@ -10,6 +10,76 @@ import {
 } from './constants';
 import type { AiModelFormValues } from './schema';
 
+function capabilityOption({
+  capability,
+  modelType,
+  selected,
+  onToggle,
+}: {
+  capability: (typeof CAPABILITIES)[number];
+  modelType: string;
+  selected: Set<string>;
+  onToggle: (capability: string, checked: boolean) => void;
+}) {
+  const allowed = isCapabilityAllowed(modelType, capability.value);
+  const checked = selected.has(capability.value);
+  const id = `capability-${capability.value}`;
+  const reason = isCapabilityDisabledReason(modelType, capability.value);
+  return (
+    <div
+      key={capability.value}
+      title={allowed ? capability.description : reason}
+      className={cn(
+        'flex min-h-10 items-center gap-2 rounded-sm border px-2.5 py-1.5',
+        checked && allowed
+          ? 'border-accent-border bg-accent-soft'
+          : 'border-border bg-surface-sunken',
+        !allowed && 'opacity-60',
+      )}
+    >
+      <Checkbox
+        id={id}
+        checked={checked}
+        disabled={!allowed}
+        onCheckedChange={(value) => onToggle(capability.value, value === true)}
+        aria-describedby={allowed ? undefined : `${id}-reason`}
+      />
+      <Label htmlFor={id} className="cursor-pointer text-label text-text-soft">
+        {capability.label}
+      </Label>
+      {!allowed ? (
+        <span id={`${id}-reason`} className="sr-only">
+          {reason}
+        </span>
+      ) : null}
+      {!allowed ? <span className="text-meta text-dim">不支持</span> : null}
+    </div>
+  );
+}
+
+function capabilityGroup({
+  group,
+  modelType,
+  selected,
+  onToggle,
+}: {
+  group: (typeof CAPABILITY_GROUPS)[number];
+  modelType: string;
+  selected: Set<string>;
+  onToggle: (capability: string, checked: boolean) => void;
+}) {
+  return (
+    <div key={group.key} className="flex flex-col gap-1.5">
+      <span className="eyebrow">{group.label}</span>
+      <div className="flex flex-wrap gap-1.5">
+        {CAPABILITIES.filter((capability) => capability.group === group.key).map((capability) =>
+          capabilityOption({ capability, modelType, selected, onToggle }),
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CapabilityPicker({
   control,
   modelType,
@@ -35,51 +105,9 @@ export function CapabilityPicker({
           已选 {selected.size} / {CAPABILITIES.length}
         </span>
       </div>
-      {CAPABILITY_GROUPS.map((group) => (
-        <div key={group.key} className="flex flex-col gap-1.5">
-          <span className="eyebrow">{group.label}</span>
-          <div className="flex flex-wrap gap-1.5">
-            {CAPABILITIES.filter((capability) => capability.group === group.key).map(
-              (capability) => {
-                const allowed = isCapabilityAllowed(modelType, capability.value);
-                const checked = selected.has(capability.value);
-                const id = `capability-${capability.value}`;
-                const reason = isCapabilityDisabledReason(modelType, capability.value);
-                return (
-                  <div
-                    key={capability.value}
-                    title={allowed ? capability.description : reason}
-                    className={cn(
-                      'flex min-h-10 items-center gap-2 rounded-sm border px-2.5 py-1.5',
-                      checked && allowed
-                        ? 'border-accent-border bg-accent-soft'
-                        : 'border-border bg-surface-sunken',
-                      !allowed && 'opacity-60',
-                    )}
-                  >
-                    <Checkbox
-                      id={id}
-                      checked={checked}
-                      disabled={!allowed}
-                      onCheckedChange={(value) => toggle(capability.value, value === true)}
-                      aria-describedby={allowed ? undefined : `${id}-reason`}
-                    />
-                    <Label htmlFor={id} className="cursor-pointer text-label text-text-soft">
-                      {capability.label}
-                    </Label>
-                    {!allowed ? (
-                      <span id={`${id}-reason`} className="sr-only">
-                        {reason}
-                      </span>
-                    ) : null}
-                    {!allowed ? <span className="text-meta text-dim">不支持</span> : null}
-                  </div>
-                );
-              },
-            )}
-          </div>
-        </div>
-      ))}
+      {CAPABILITY_GROUPS.map((group) =>
+        capabilityGroup({ group, modelType, selected, onToggle: toggle }),
+      )}
       {fieldState.error ? (
         <p role="alert" className="text-meta text-danger">
           {fieldState.error.message}

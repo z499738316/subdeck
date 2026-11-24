@@ -91,6 +91,47 @@ function SubscriptionActions({
   );
 }
 
+function SubscriptionRowHeader({
+  subscription,
+  busy,
+  onToggle,
+}: {
+  subscription: SubscriptionSummary;
+  busy: boolean;
+  onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <TypeBadge code={subscription.source === 'local' ? 'local' : 'remote'} />
+          {subscription.hasAccessToken ? (
+            <span className="inline-flex items-center gap-1 text-meta text-success">
+              <KeyRound aria-hidden className="size-3" />
+              受保护
+            </span>
+          ) : null}
+          {!subscription.enabled ? (
+            <span className="rounded-xs border border-border-strong px-1 text-meta text-muted">
+              已停用
+            </span>
+          ) : null}
+        </div>
+        <h3 className="mt-1 truncate text-body font-semibold text-text">
+          {summaryTitle(subscription)}
+        </h3>
+        <p className="break-all font-mono text-meta text-muted">{subscription.name}</p>
+      </div>
+      <Switch
+        checked={subscription.enabled}
+        disabled={busy}
+        aria-label={subscription.enabled ? '停用订阅' : '启用订阅'}
+        onCheckedChange={(checked) => onToggle(subscription, checked === true)}
+      />
+    </div>
+  );
+}
+
 function SubscriptionRow({
   subscription,
   check,
@@ -107,34 +148,7 @@ function SubscriptionRow({
       className="flex min-w-0 flex-col gap-2 rounded-sm border border-border-soft bg-surface p-3"
       aria-label={`订阅 ${subscription.name}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <TypeBadge code={subscription.source === 'local' ? 'local' : 'remote'} />
-            {subscription.hasAccessToken ? (
-              <span className="inline-flex items-center gap-1 text-meta text-success">
-                <KeyRound aria-hidden className="size-3" />
-                受保护
-              </span>
-            ) : null}
-            {!subscription.enabled ? (
-              <span className="rounded-xs border border-border-strong px-1 text-meta text-muted">
-                已停用
-              </span>
-            ) : null}
-          </div>
-          <h3 className="mt-1 truncate text-body font-semibold text-text">
-            {summaryTitle(subscription)}
-          </h3>
-          <p className="break-all font-mono text-meta text-muted">{subscription.name}</p>
-        </div>
-        <Switch
-          checked={subscription.enabled}
-          disabled={busy}
-          aria-label={subscription.enabled ? '停用订阅' : '启用订阅'}
-          onCheckedChange={(checked) => onToggle(subscription, checked === true)}
-        />
-      </div>
+      <SubscriptionRowHeader subscription={subscription} busy={busy} onToggle={onToggle} />
       <SubscriptionMeta subscription={subscription} />
       <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
         <StatusLamp status={checkTone(state.status)} label={state.label} />

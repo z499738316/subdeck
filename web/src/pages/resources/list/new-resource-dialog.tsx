@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -19,6 +19,57 @@ import {
   type NewResourceValues,
 } from './new-resource-schema';
 import { useCreateResource } from './use-create-resource';
+
+function newResourceDialogView({
+  open,
+  requestClose,
+  discard,
+  form,
+  kind,
+  create,
+  onSubscription,
+}: {
+  open: boolean;
+  requestClose: (next: boolean) => void;
+  discard: { open: boolean; stay: () => void; confirm: () => void };
+  form: UseFormReturn<NewResourceValues>;
+  kind: CreateKind;
+  create: ReturnType<typeof useCreateResource>;
+  onSubscription: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={requestClose}>
+      <DialogContent
+        size="lg"
+        data-testid="dialog-new-resource"
+        aria-describedby="new-resource-desc"
+      >
+        <DialogHeader>
+          <DialogTitle>新建资源</DialogTitle>
+          <DialogDescription id="new-resource-desc">
+            选择类型并命名，创建后进入编辑器。类型与规则子类型创建后不可更改。
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <NewResourceDialogBody
+            form={form}
+            kind={kind}
+            importNote={create.importNote}
+            error={create.error}
+            onSubscription={onSubscription}
+            onSubmit={form.handleSubmit(create.submit)}
+          />
+        </DialogBody>
+        <NewResourceDialogFooter
+          kind={kind}
+          busy={create.busy}
+          onCancel={() => requestClose(false)}
+        />
+      </DialogContent>
+      <DirtyGuardDialog open={discard.open} onStay={discard.stay} onDiscard={discard.confirm} />
+    </Dialog>
+  );
+}
 
 export function NewResourceDialog({
   open,
@@ -60,43 +111,20 @@ export function NewResourceDialog({
     navigate('/aggregates?kind=substore');
   };
 
-  return (
-    <Dialog open={open} onOpenChange={requestClose}>
-      <DialogContent
-        size="lg"
-        data-testid="dialog-new-resource"
-        aria-describedby="new-resource-desc"
-      >
-        <DialogHeader>
-          <DialogTitle>新建资源</DialogTitle>
-          <DialogDescription id="new-resource-desc">
-            选择类型并命名，创建后进入编辑器。类型与规则子类型创建后不可更改。
-          </DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <NewResourceDialogBody
-            form={form}
-            kind={kind}
-            importNote={create.importNote}
-            error={create.error}
-            onSubscription={subscription}
-            onSubmit={form.handleSubmit(create.submit)}
-          />
-        </DialogBody>
-        <NewResourceDialogFooter
-          kind={kind}
-          busy={create.busy}
-          onCancel={() => requestClose(false)}
-        />
-      </DialogContent>
-      <DirtyGuardDialog
-        open={discardOpen}
-        onStay={() => setDiscardOpen(false)}
-        onDiscard={() => {
-          setDiscardOpen(false);
-          onOpenChange(false);
-        }}
-      />
-    </Dialog>
-  );
+  return newResourceDialogView({
+    open,
+    requestClose,
+    discard: {
+      open: discardOpen,
+      stay: () => setDiscardOpen(false),
+      confirm: () => {
+        setDiscardOpen(false);
+        onOpenChange(false);
+      },
+    },
+    form,
+    kind,
+    create,
+    onSubscription: subscription,
+  });
 }

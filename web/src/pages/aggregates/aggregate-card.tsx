@@ -73,6 +73,37 @@ function useCardCopy(aggregate: Aggregate) {
   });
 }
 
+function profileEditorAction(aggregate: Aggregate) {
+  return (
+    <Button
+      asChild
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`打开整包配置编辑器 ${aggregate.name}`}
+      title="编辑器"
+    >
+      <Link to={`/profile/${aggregate.id}`} data-testid={`action-edit-profile-${aggregate.id}`}>
+        <Pencil aria-hidden className="size-4" />
+      </Link>
+    </Button>
+  );
+}
+
+function substoreFormatsAction(aggregate: Aggregate, onFormats: (aggregate: Aggregate) => void) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`查看聚合格式 ${aggregate.name}`}
+      title="格式"
+      onClick={() => onFormats(aggregate)}
+      data-testid={`action-formats-${aggregate.id}`}
+    >
+      <Copy aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
 function AggregateTypeAction({
   aggregate,
   onFormats,
@@ -80,33 +111,10 @@ function AggregateTypeAction({
   onAiInfo,
 }: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck' | 'onAiInfo'>) {
   if (aggregate.kind === 'profile') {
-    return (
-      <Button
-        asChild
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`打开整包配置编辑器 ${aggregate.name}`}
-        title="编辑器"
-      >
-        <Link to={`/profile/${aggregate.id}`} data-testid={`action-edit-profile-${aggregate.id}`}>
-          <Pencil aria-hidden className="size-4" />
-        </Link>
-      </Button>
-    );
+    return profileEditorAction(aggregate);
   }
   if (aggregate.kind === 'substore') {
-    return (
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`查看聚合格式 ${aggregate.name}`}
-        title="格式"
-        onClick={() => onFormats(aggregate)}
-        data-testid={`action-formats-${aggregate.id}`}
-      >
-        <Copy aria-hidden className="size-4" />
-      </Button>
-    );
+    return substoreFormatsAction(aggregate, onFormats);
   }
   if (aggregate.kind === 'rules' && aggregate.config?.ruleType === 'proxy') {
     return (
@@ -211,6 +219,40 @@ function AggregateToggle({
   );
 }
 
+/** 底部右固定：删除与编辑。 */
+function CardDangerActions({
+  aggregate,
+  onDelete,
+  onEdit,
+}: Pick<AggregateCardProps, 'aggregate' | 'onDelete' | 'onEdit'>) {
+  return (
+    <>
+      <Button
+        variant="danger-outline"
+        size="icon-sm"
+        aria-label={`删除聚合 ${aggregate.name}`}
+        title={`删除聚合 ${aggregate.name}`}
+        onClick={() => onDelete(aggregate)}
+        data-testid={`action-delete-${aggregate.id}`}
+      >
+        <Trash2 aria-hidden className="size-4" />
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="max-lg:w-10 max-lg:px-0"
+        aria-label={`编辑聚合 ${aggregate.name}`}
+        title={`编辑聚合 ${aggregate.name}`}
+        onClick={() => onEdit(aggregate)}
+        data-testid={`action-edit-${aggregate.id}`}
+      >
+        <Pencil aria-hidden className="size-3.5" />
+        <span className="max-lg:sr-only">编辑</span>
+      </Button>
+    </>
+  );
+}
+
 /** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
 export function AggregateCard({
   aggregate,
@@ -256,32 +298,7 @@ export function AggregateCard({
             onAiInfo={onAiInfo}
           />
         }
-        right={
-          <>
-            <Button
-              variant="danger-outline"
-              size="icon-sm"
-              aria-label={`删除聚合 ${aggregate.name}`}
-              title={`删除聚合 ${aggregate.name}`}
-              onClick={() => onDelete(aggregate)}
-              data-testid={`action-delete-${aggregate.id}`}
-            >
-              <Trash2 aria-hidden className="size-4" />
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="max-lg:w-10 max-lg:px-0"
-              aria-label={`编辑聚合 ${aggregate.name}`}
-              title={`编辑聚合 ${aggregate.name}`}
-              onClick={() => onEdit(aggregate)}
-              data-testid={`action-edit-${aggregate.id}`}
-            >
-              <Pencil aria-hidden className="size-3.5" />
-              <span className="max-lg:sr-only">编辑</span>
-            </Button>
-          </>
-        }
+        right={<CardDangerActions aggregate={aggregate} onDelete={onDelete} onEdit={onEdit} />}
       />
     </CardShell>
   );

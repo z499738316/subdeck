@@ -10,6 +10,32 @@ import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { applySettingsResponse } from '../settings-cache';
 
+function BudgetEnforcementToggle({
+  enabled,
+  onEnabledChange,
+}: {
+  enabled: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-sm border border-border-soft bg-surface-sunken px-3 py-3">
+      <div>
+        <p className="text-body font-semibold text-text">启用预算执行</p>
+        <p className="mt-1 text-meta text-muted">
+          关闭后不返回 429、不发送预算告警，但 token、费用与请求用量继续计数；重新开启立即恢复。
+          这里不会删除任何聚合或模型的预算配置。
+        </p>
+      </div>
+      <Switch
+        checked={enabled}
+        onCheckedChange={onEnabledChange}
+        aria-label="启用预算执行"
+        data-testid="field-ai-budget-enforcement"
+      />
+    </div>
+  );
+}
+
 export function AiBudgetSection({ defaultEnabled }: { defaultEnabled: boolean }) {
   const queryClient = useQueryClient();
   const [enabled, setEnabled] = useState(defaultEnabled !== false);
@@ -34,21 +60,7 @@ export function AiBudgetSection({ defaultEnabled }: { defaultEnabled: boolean })
   return (
     <div data-testid="section-ai-budget" className="flex flex-col gap-4">
       <SectionPanel title="预算执行开关（全局）" meta="默认开启" data-testid="panel-ai-budget">
-        <div className="flex items-start justify-between gap-4 rounded-sm border border-border-soft bg-surface-sunken px-3 py-3">
-          <div>
-            <p className="text-body font-semibold text-text">启用预算执行</p>
-            <p className="mt-1 text-meta text-muted">
-              关闭后不返回 429、不发送预算告警，但 token、费用与请求用量继续计数；重新开启立即恢复。
-              这里不会删除任何聚合或模型的预算配置。
-            </p>
-          </div>
-          <Switch
-            checked={enabled}
-            onCheckedChange={setEnabled}
-            aria-label="启用预算执行"
-            data-testid="field-ai-budget-enforcement"
-          />
-        </div>
+        <BudgetEnforcementToggle enabled={enabled} onEnabledChange={setEnabled} />
         {note ? (
           <p
             role={note.tone === 'error' ? 'alert' : 'status'}

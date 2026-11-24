@@ -109,6 +109,53 @@ function AiKeyFields({
   );
 }
 
+function aiThinkingSelects({
+  form,
+  disabled,
+  onField,
+}: Pick<AiSettingsFieldsProps, 'form' | 'disabled' | 'onField'>) {
+  return (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <FormField
+        label="thinking 紧急覆盖"
+        htmlFor="ai-thinking-override"
+        hint="保底开关，优先级高于单个模型策略与下面的模式/阈值。"
+      >
+        <NativeSelect
+          id="ai-thinking-override"
+          value={form.thinkingOverride}
+          disabled={disabled}
+          onChange={(event) => onField('thinkingOverride', event.target.value)}
+        >
+          {THINKING_OVERRIDES.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+      </FormField>
+      <FormField
+        label="thinking 模式"
+        htmlFor="ai-thinking-mode"
+        hint="「按阈值自动禁用」在预算过小或强制工具选择时补 thinking disabled。"
+      >
+        <NativeSelect
+          id="ai-thinking-mode"
+          value={form.thinkingMode}
+          disabled={disabled}
+          onChange={(event) => onField('thinkingMode', event.target.value)}
+        >
+          {THINKING_MODES.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+      </FormField>
+    </div>
+  );
+}
+
 function AiThinkingFields({
   form,
   disabled,
@@ -116,44 +163,7 @@ function AiThinkingFields({
 }: Pick<AiSettingsFieldsProps, 'form' | 'disabled' | 'onField'>) {
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <FormField
-          label="thinking 紧急覆盖"
-          htmlFor="ai-thinking-override"
-          hint="保底开关，优先级高于单个模型策略与下面的模式/阈值。"
-        >
-          <NativeSelect
-            id="ai-thinking-override"
-            value={form.thinkingOverride}
-            disabled={disabled}
-            onChange={(event) => onField('thinkingOverride', event.target.value)}
-          >
-            {THINKING_OVERRIDES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-        </FormField>
-        <FormField
-          label="thinking 模式"
-          htmlFor="ai-thinking-mode"
-          hint="「按阈值自动禁用」在预算过小或强制工具选择时补 thinking disabled。"
-        >
-          <NativeSelect
-            id="ai-thinking-mode"
-            value={form.thinkingMode}
-            disabled={disabled}
-            onChange={(event) => onField('thinkingMode', event.target.value)}
-          >
-            {THINKING_MODES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-        </FormField>
-      </div>
+      {aiThinkingSelects({ form, disabled, onField })}
       <FormField
         label="thinking 预算阈值"
         htmlFor="ai-thinking-threshold"

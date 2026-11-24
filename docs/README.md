@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-14
+updated: 2026-11-25
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -33,7 +33,7 @@ supersedes: []
 | `CHANGELOG.md` | 版本历史 | 按版本记录变更；只追加，不改写已发布版本 |
 | `docs/README.md` | 文档索引 | 本页 |
 | `docs/architecture.md` | runtime-architecture（运行架构） | 进程/端口/目录/数据流/仓库地图/公开端点摘要 |
-| `docs/coding-standards.md` | 代码规范 | v3.1；后端/前端/测试/门禁/AI 研发约定 |
+| `docs/coding-standards.md` | 代码规范 | v3.2；后端/前端/测试/门禁/AI 研发约定 |
 | `docs/usage.md` | 使用说明 | 部署、初始化、资源/聚合/MCP/AI 网关、反代、备份等操作说明 |
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |

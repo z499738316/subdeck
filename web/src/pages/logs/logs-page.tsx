@@ -18,7 +18,7 @@ import { AuditLogsTab } from './audit-logs-tab';
 import { LogSettingsDialog } from './log-settings-dialog';
 import { LOG_TABS, type LogTab } from './logs-labels';
 import { useRefreshLogs } from './logs-queries';
-import { useLogsSearch } from './logs-url';
+import { useLogsSearch, type LogsSearch } from './logs-url';
 import { NotificationLogsTab } from './notification-logs-tab';
 import { TrafficTab } from './traffic-tab';
 
@@ -94,6 +94,45 @@ function LogsHeaderActions({
   );
 }
 
+function logsTabs({
+  tab,
+  patch,
+  refreshToken,
+}: {
+  tab: LogTab;
+  patch: LogsSearch['patch'];
+  refreshToken: number;
+}) {
+  return (
+    <Tabs value={tab} onValueChange={(value) => patch(tabPatch(value as LogTab))}>
+      <TabsList aria-label="统计与日志分区">
+        {TAB_META.map((item) => (
+          <TabsTrigger key={item.value} value={item.value} data-testid={`logs-tab-${item.value}`}>
+            <span className="font-mono text-meta text-dim">{item.index}</span>
+            {item.icon}
+            {item.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <TabsContent value="traffic">
+        <TrafficTab />
+      </TabsContent>
+      <TabsContent value="ai">
+        <AiUsageTab />
+      </TabsContent>
+      <TabsContent value="access">
+        <AccessLogsTab />
+      </TabsContent>
+      <TabsContent value="audit">
+        <AuditLogsTab />
+      </TabsContent>
+      <TabsContent value="notify">
+        <NotificationLogsTab refreshToken={refreshToken} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
 export default function LogsPage() {
   const { params, patch } = useLogsSearch();
   const tab = readTab(params);
@@ -130,32 +169,7 @@ export default function LogsPage() {
           />
         }
       />
-      <Tabs value={tab} onValueChange={(value) => patch(tabPatch(value as LogTab))}>
-        <TabsList aria-label="统计与日志分区">
-          {TAB_META.map((item) => (
-            <TabsTrigger key={item.value} value={item.value} data-testid={`logs-tab-${item.value}`}>
-              <span className="font-mono text-meta text-dim">{item.index}</span>
-              {item.icon}
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="traffic">
-          <TrafficTab />
-        </TabsContent>
-        <TabsContent value="ai">
-          <AiUsageTab />
-        </TabsContent>
-        <TabsContent value="access">
-          <AccessLogsTab />
-        </TabsContent>
-        <TabsContent value="audit">
-          <AuditLogsTab />
-        </TabsContent>
-        <TabsContent value="notify">
-          <NotificationLogsTab refreshToken={refreshToken} />
-        </TabsContent>
-      </Tabs>
+      {logsTabs({ tab, patch, refreshToken })}
       <LogSettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

@@ -251,6 +251,47 @@ function ResourceContentActions({
   );
 }
 
+function resourceCardActions({
+  resource,
+  handlers,
+  copy,
+}: {
+  resource: Resource;
+  handlers: ResourceCardHandlers;
+  copy: ProtectedCopyController;
+}) {
+  return (
+    <CardActions
+      testId={`card-actions-${resource.id}`}
+      left={<ResourceContentActions resource={resource} handlers={handlers} copy={copy} />}
+      right={
+        <>
+          <Button
+            variant="danger-outline"
+            size="icon-sm"
+            aria-label={`删除资源 ${resource.name}`}
+            title={`删除资源 ${resource.name}`}
+            onClick={() => handlers.onDelete(resource)}
+            data-testid={`action-delete-${resource.id}`}
+          >
+            <Trash2 aria-hidden className="size-4" />
+          </Button>
+          <Link
+            to={`/r/${resource.id}`}
+            className="inline-flex h-[28px] items-center gap-1 whitespace-nowrap rounded-sm border border-border-control bg-surface-raised px-2.5 text-label font-semibold text-text hover:border-border-control-hover hover:bg-surface-hover max-lg:h-10 max-lg:w-10 max-lg:justify-center max-lg:px-0"
+            aria-label={`编辑资源 ${resource.name}`}
+            title={`编辑资源 ${resource.name}`}
+            data-testid={`action-edit-resource-${resource.id}`}
+          >
+            <Pencil aria-hidden className="size-3.5" />
+            <span className="max-lg:sr-only">编辑</span>
+          </Link>
+        </>
+      }
+    />
+  );
+}
+
 /** 资源卡：固定外框 + 顶部启停 + 底部左内容操作、右删除/编辑（编辑最右）。 */
 export function ResourceCard({
   resource,
@@ -299,34 +340,7 @@ export function ResourceCard({
         {description}
       </CardDesc>
       <ResourceCardMeta resource={resource} />
-      <CardActions
-        testId={`card-actions-${resource.id}`}
-        left={<ResourceContentActions resource={resource} handlers={handlers} copy={copy} />}
-        right={
-          <>
-            <Button
-              variant="danger-outline"
-              size="icon-sm"
-              aria-label={`删除资源 ${resource.name}`}
-              title={`删除资源 ${resource.name}`}
-              onClick={() => handlers.onDelete(resource)}
-              data-testid={`action-delete-${resource.id}`}
-            >
-              <Trash2 aria-hidden className="size-4" />
-            </Button>
-            <Link
-              to={`/r/${resource.id}`}
-              className="inline-flex h-[28px] items-center gap-1 whitespace-nowrap rounded-sm border border-border-control bg-surface-raised px-2.5 text-label font-semibold text-text hover:border-border-control-hover hover:bg-surface-hover max-lg:h-10 max-lg:w-10 max-lg:justify-center max-lg:px-0"
-              aria-label={`编辑资源 ${resource.name}`}
-              title={`编辑资源 ${resource.name}`}
-              data-testid={`action-edit-resource-${resource.id}`}
-            >
-              <Pencil aria-hidden className="size-3.5" />
-              <span className="max-lg:sr-only">编辑</span>
-            </Link>
-          </>
-        }
-      />
+      {resourceCardActions({ resource, handlers, copy })}
     </CardShell>
   );
 }

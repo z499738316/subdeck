@@ -16,6 +16,51 @@ export interface AiNewResourceCardProps {
   actions: AiActionsState;
 }
 
+function aiNewResourceActions({
+  previewOpen,
+  copying,
+  creating,
+  created,
+  onTogglePreview,
+  onCopy,
+  onCreate,
+}: {
+  previewOpen: boolean;
+  copying: boolean;
+  creating: boolean;
+  created: boolean;
+  onTogglePreview: () => void;
+  onCopy: () => void;
+  onCreate: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <Button variant="ghost" size="sm" aria-expanded={previewOpen} onClick={onTogglePreview}>
+        {previewOpen ? (
+          <EyeOff aria-hidden className="size-3.5" />
+        ) : (
+          <Eye aria-hidden className="size-3.5" />
+        )}
+        {previewOpen ? '收起预览' : '预览内容'}
+      </Button>
+      <Button variant="ghost" size="sm" loading={copying} onClick={onCopy}>
+        <Copy aria-hidden className="size-3.5" />
+        复制内容
+      </Button>
+      <Button
+        variant="primary"
+        size="sm"
+        loading={creating}
+        loadingLabel="创建中…"
+        disabled={created}
+        onClick={onCreate}
+      >
+        {created ? '已创建' : '创建资源'}
+      </Button>
+    </div>
+  );
+}
+
 export function AiNewResourceCard({
   messageId,
   message,
@@ -50,35 +95,15 @@ export function AiNewResourceCard({
         </span>
         <TypeBadge code={resource.kind} label={kindLabel(resource.kind, resource.ruleType)} />
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={previewOpen}
-          onClick={() => setPreviewOpen((current) => !current)}
-        >
-          {previewOpen ? (
-            <EyeOff aria-hidden className="size-3.5" />
-          ) : (
-            <Eye aria-hidden className="size-3.5" />
-          )}
-          {previewOpen ? '收起预览' : '预览内容'}
-        </Button>
-        <Button variant="ghost" size="sm" loading={copying} onClick={() => void handleCopy()}>
-          <Copy aria-hidden className="size-3.5" />
-          复制内容
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          loading={pending === 'create'}
-          loadingLabel="创建中…"
-          disabled={created}
-          onClick={() => void actions.createNewResource(messageId, resource)}
-        >
-          {created ? '已创建' : '创建资源'}
-        </Button>
-      </div>
+      {aiNewResourceActions({
+        previewOpen,
+        copying,
+        creating: pending === 'create',
+        created,
+        onTogglePreview: () => setPreviewOpen((current) => !current),
+        onCopy: () => void handleCopy(),
+        onCreate: () => void actions.createNewResource(messageId, resource),
+      })}
       {error ? <AiErrorLine message={error} /> : null}
       <AiPreviewPanel open={previewOpen} content={resource.content} />
     </AiCardShell>

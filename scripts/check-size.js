@@ -23,7 +23,8 @@ import { checkExemptGrowth } from './lib/size-exempt-guard.js';
 
 const ROOT = process.cwd();
 const FUNCTION_MAX = 60;
-const RENDER_MAX = 80;
+// S6-7b（2026-11-25）起 render 上限由 80 收紧为 60，与单函数统一取严（用户裁决方案 A）。
+const RENDER_MAX = 60;
 // 新文件与存量文件使用不同阈值：规范允许存量 600 行后端文件存在，但不能越线。
 const LIMITS = {
   backend: { newCap: 400, existingCap: 600 },
@@ -37,6 +38,7 @@ const LIMITS = {
   test: { newCap: Infinity, existingCap: Infinity },
 };
 // 函数上限按分类覆盖；tooling 的请求校验函数较长，允许 90 行但仍受增长限制。
+// tooling 90 行保留不动（tools/ 属脚本类，归 S6-7c 评估），不在 S6-7b 的 render 收紧范围内。
 const FUNCTION_CAPS = {
   tooling: { functionCap: 90, renderCap: 90 },
 };
@@ -45,8 +47,8 @@ function limitsFor(category) {
   return FUNCTION_CAPS[category] || { functionCap: FUNCTION_MAX, renderCap: RENDER_MAX };
 }
 
-// React 函数组件就是渲染函数：.tsx 中大驼峰命名的函数按 render 上限（80 行）判定，
-// 普通 helper/handler 仍按 60 行严判。
+// React 函数组件就是渲染函数：.tsx 中大驼峰命名的函数按 render 上限（60 行）判定，
+// 普通 helper/handler 同按 60 行严判（S6-7b 起两者统一）。
 export function isRenderFunction(rel, name) {
   if (name.startsWith('render')) return true;
   return rel.endsWith('.tsx') && /^[A-Z]/.test(name);

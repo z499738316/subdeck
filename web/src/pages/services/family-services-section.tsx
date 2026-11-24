@@ -14,6 +14,17 @@ import { StatusPagePanel } from './status-page-panel';
 import { useCheckAllCooldown } from './use-check-all-cooldown';
 import { familySummaryMeta, type FamilyServiceRow } from './services-model';
 
+function FamilyStatusPagePanel({ data }: { data: ReturnType<typeof useFamilyData> }) {
+  return (
+    <StatusPagePanel
+      statusPage={data.statusQuery.data ? data.summary.statusPage : data.list.statusPage}
+      loading={data.statusQuery.isPending}
+      error={data.statusQuery.isError ? data.statusQuery.error : null}
+      onRetry={() => void data.statusQuery.refetch()}
+    />
+  );
+}
+
 export function FamilyServicesSection() {
   const data = useFamilyData();
   const dialogs = useFamilyDialogs();
@@ -35,7 +46,6 @@ export function FamilyServicesSection() {
     },
   };
   const probeEnabled = data.statusQuery.data ? data.summary.probeEnabled : data.list.probeEnabled;
-  const statusPage = data.statusQuery.data ? data.summary.statusPage : data.list.statusPage;
   const checkingId = checkMutation.isPending ? (checkMutation.variables?.id ?? null) : null;
   const togglingId = updateMutation.isPending
     ? (updateMutation.variables?.service.id ?? null)
@@ -43,12 +53,7 @@ export function FamilyServicesSection() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="family-services">
-      <StatusPagePanel
-        statusPage={statusPage}
-        loading={data.statusQuery.isPending}
-        error={data.statusQuery.isError ? data.statusQuery.error : null}
-        onRetry={() => void data.statusQuery.refetch()}
-      />
+      <FamilyStatusPagePanel data={data} />
       <SectionPanel title="家庭服务" meta={familySummaryMeta(data.summary)}>
         <FamilyToolbar
           probeEnabled={probeEnabled}

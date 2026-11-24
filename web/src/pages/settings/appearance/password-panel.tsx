@@ -9,54 +9,60 @@ import { Input } from '@/components/ui/input';
 import { passwordSchema, type PasswordValues } from './password-model';
 import { usePasswordSubmit, type PasswordNote } from './use-password-submit';
 
-function CredentialFields({ form }: { form: UseFormReturn<PasswordValues> }) {
+function CredentialInputs({ form }: { form: UseFormReturn<PasswordValues> }) {
   const errors = form.formState.errors;
   return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField label="管理员账号" htmlFor="pw-username" error={errors.username?.message}>
+        <Input
+          id="pw-username"
+          data-testid="field-pw-username"
+          autoComplete="username"
+          spellCheck={false}
+          maxLength={32}
+          {...form.register('username')}
+        />
+      </FormField>
+      <FormField label="当前密码" htmlFor="pw-current" error={errors.currentPassword?.message}>
+        <Input
+          id="pw-current"
+          data-testid="field-pw-current"
+          type="password"
+          autoComplete="current-password"
+          {...form.register('currentPassword')}
+        />
+      </FormField>
+      <FormField
+        label="新密码（留空则不修改）"
+        htmlFor="pw-new"
+        error={errors.newPassword?.message}
+        hint="至少 6 个字符；修改密码后所有会话立即失效。"
+      >
+        <Input
+          id="pw-new"
+          data-testid="field-pw-new"
+          type="password"
+          autoComplete="new-password"
+          {...form.register('newPassword')}
+        />
+      </FormField>
+      <FormField label="确认新密码" htmlFor="pw-confirm" error={errors.confirmPassword?.message}>
+        <Input
+          id="pw-confirm"
+          data-testid="field-pw-confirm"
+          type="password"
+          autoComplete="new-password"
+          {...form.register('confirmPassword')}
+        />
+      </FormField>
+    </div>
+  );
+}
+
+function CredentialFields({ form }: { form: UseFormReturn<PasswordValues> }) {
+  return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField label="管理员账号" htmlFor="pw-username" error={errors.username?.message}>
-          <Input
-            id="pw-username"
-            data-testid="field-pw-username"
-            autoComplete="username"
-            spellCheck={false}
-            maxLength={32}
-            {...form.register('username')}
-          />
-        </FormField>
-        <FormField label="当前密码" htmlFor="pw-current" error={errors.currentPassword?.message}>
-          <Input
-            id="pw-current"
-            data-testid="field-pw-current"
-            type="password"
-            autoComplete="current-password"
-            {...form.register('currentPassword')}
-          />
-        </FormField>
-        <FormField
-          label="新密码（留空则不修改）"
-          htmlFor="pw-new"
-          error={errors.newPassword?.message}
-          hint="至少 6 个字符；修改密码后所有会话立即失效。"
-        >
-          <Input
-            id="pw-new"
-            data-testid="field-pw-new"
-            type="password"
-            autoComplete="new-password"
-            {...form.register('newPassword')}
-          />
-        </FormField>
-        <FormField label="确认新密码" htmlFor="pw-confirm" error={errors.confirmPassword?.message}>
-          <Input
-            id="pw-confirm"
-            data-testid="field-pw-confirm"
-            type="password"
-            autoComplete="new-password"
-            {...form.register('confirmPassword')}
-          />
-        </FormField>
-      </div>
+      <CredentialInputs form={form} />
       <Controller
         control={form.control}
         name="revokeAck"

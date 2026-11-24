@@ -100,6 +100,54 @@ function ToolTestCall({
   );
 }
 
+function renderToolInfo({
+  tool,
+  enabled,
+  savedEnabled,
+  builtin,
+  canTestCall,
+  onTestCall,
+}: {
+  tool: ToolEntry;
+  enabled: boolean;
+  savedEnabled: boolean;
+  builtin: boolean;
+  canTestCall: boolean;
+  onTestCall: (tool: ToolEntry) => void;
+}) {
+  const unavailable = isToolUnavailable(tool);
+  return (
+    <div className="min-w-0 flex-1 py-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="break-all font-mono text-meta text-text">{toolDisplayName(tool)}</span>
+        {tool.finalName && tool.name !== tool.finalName ? (
+          <span className="text-meta text-dim">原名 {tool.name}</span>
+        ) : null}
+        <ToolBadges tool={tool} enabled={enabled} builtin={builtin} />
+        {unavailable && tool.unavailableReason ? (
+          <span className="text-meta text-warn">{tool.unavailableReason}</span>
+        ) : null}
+      </div>
+      {tool.title && tool.title !== toolDisplayName(tool) ? (
+        <div className="text-meta text-text-soft">{tool.title}</div>
+      ) : null}
+      {tool.description ? (
+        <p className="mt-0.5 line-clamp-2 text-meta text-muted">{tool.description}</p>
+      ) : null}
+      {tool.lastUsedAt ? (
+        <p className="mt-0.5 text-meta text-dim">最近使用 {tool.lastUsedAt}</p>
+      ) : null}
+      <ToolTestCall
+        tool={tool}
+        enabled={enabled}
+        savedEnabled={savedEnabled}
+        canTestCall={canTestCall}
+        onTestCall={onTestCall}
+      />
+    </div>
+  );
+}
+
 export function ToolRow({
   tool,
   enabled,
@@ -118,7 +166,6 @@ export function ToolRow({
   onTestCall: (tool: ToolEntry) => void;
 }) {
   const id = React.useId();
-  const unavailable = isToolUnavailable(tool);
   return (
     <div className="flex items-start gap-2 border-t border-border-soft px-2 py-1.5 first:border-t-0">
       <label
@@ -132,34 +179,7 @@ export function ToolRow({
           onCheckedChange={(value) => onToggle(value === true)}
         />
       </label>
-      <div className="min-w-0 flex-1 py-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="break-all font-mono text-meta text-text">{toolDisplayName(tool)}</span>
-          {tool.finalName && tool.name !== tool.finalName ? (
-            <span className="text-meta text-dim">原名 {tool.name}</span>
-          ) : null}
-          <ToolBadges tool={tool} enabled={enabled} builtin={builtin} />
-          {unavailable && tool.unavailableReason ? (
-            <span className="text-meta text-warn">{tool.unavailableReason}</span>
-          ) : null}
-        </div>
-        {tool.title && tool.title !== toolDisplayName(tool) ? (
-          <div className="text-meta text-text-soft">{tool.title}</div>
-        ) : null}
-        {tool.description ? (
-          <p className="mt-0.5 line-clamp-2 text-meta text-muted">{tool.description}</p>
-        ) : null}
-        {tool.lastUsedAt ? (
-          <p className="mt-0.5 text-meta text-dim">最近使用 {tool.lastUsedAt}</p>
-        ) : null}
-        <ToolTestCall
-          tool={tool}
-          enabled={enabled}
-          savedEnabled={savedEnabled}
-          canTestCall={canTestCall}
-          onTestCall={onTestCall}
-        />
-      </div>
+      {renderToolInfo({ tool, enabled, savedEnabled, builtin, canTestCall, onTestCall })}
     </div>
   );
 }
@@ -208,6 +228,46 @@ function ToolGroupHeader(props: {
   );
 }
 
+function renderGroupTools({
+  group,
+  draft,
+  saved,
+  builtin,
+  canTestCall,
+  onToggleTool,
+  onTestCall,
+}: {
+  group: ToolGroup;
+  draft: EnabledMap;
+  saved: EnabledMap;
+  builtin: boolean;
+  canTestCall: boolean;
+  onToggleTool: (tool: ToolEntry, enabled: boolean) => void;
+  onTestCall: (tool: ToolEntry) => void;
+}) {
+  return (
+    <CollapsibleContent>
+      {group.description ? (
+        <p className="border-t border-border-soft px-3 py-1.5 text-meta text-dim">
+          {group.description}
+        </p>
+      ) : null}
+      {group.tools.map((tool) => (
+        <ToolRow
+          key={`${group.key}:${toolKey(tool)}`}
+          tool={tool}
+          enabled={Boolean(draft[toolKey(tool)])}
+          savedEnabled={Boolean(saved[toolKey(tool)])}
+          builtin={builtin}
+          canTestCall={canTestCall}
+          onToggle={(enabled) => onToggleTool(tool, enabled)}
+          onTestCall={onTestCall}
+        />
+      ))}
+    </CollapsibleContent>
+  );
+}
+
 export function ToolGroupPanel({
   group,
   draft,
@@ -246,25 +306,15 @@ export function ToolGroupPanel({
           onlyEnabled={onlyEnabled}
           onToggleGroup={onToggleGroup}
         />
-        <CollapsibleContent>
-          {group.description ? (
-            <p className="border-t border-border-soft px-3 py-1.5 text-meta text-dim">
-              {group.description}
-            </p>
-          ) : null}
-          {group.tools.map((tool) => (
-            <ToolRow
-              key={`${group.key}:${toolKey(tool)}`}
-              tool={tool}
-              enabled={Boolean(draft[toolKey(tool)])}
-              savedEnabled={Boolean(saved[toolKey(tool)])}
-              builtin={builtin}
-              canTestCall={canTestCall}
-              onToggle={(enabled) => onToggleTool(tool, enabled)}
-              onTestCall={onTestCall}
-            />
-          ))}
-        </CollapsibleContent>
+        {renderGroupTools({
+          group,
+          draft,
+          saved,
+          builtin,
+          canTestCall,
+          onToggleTool,
+          onTestCall,
+        })}
       </div>
     </Collapsible>
   );

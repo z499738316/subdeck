@@ -37,6 +37,45 @@ export interface MemberFieldProps {
   editing: boolean;
 }
 
+function MemberTransportFields(props: MemberFieldProps) {
+  const { form, errors, onPatch } = props;
+  return (
+    <>
+      <FormField label="传输方式" required error={errors.transport}>
+        <Select
+          value={form.transport}
+          onValueChange={(value) => onPatch({ transport: value as MemberTransport })}
+        >
+          <SelectTrigger>
+            <SelectValue placeholder="选择传输方式" />
+          </SelectTrigger>
+          <SelectContent>
+            {MEMBER_TRANSPORTS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label} · {item.hint}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </FormField>
+      <FormField
+        label="调用超时（秒）"
+        required
+        error={errors.timeout}
+        hint={`${MEMBER_TIMEOUT_MIN}–${MEMBER_TIMEOUT_MAX} 秒`}
+      >
+        <Input
+          type="number"
+          min={MEMBER_TIMEOUT_MIN}
+          max={MEMBER_TIMEOUT_MAX}
+          value={form.timeout}
+          onChange={(event) => onPatch({ timeout: event.target.value })}
+        />
+      </FormField>
+    </>
+  );
+}
+
 export function MemberIdentityFields(props: MemberFieldProps) {
   const { form, errors, onPatch, onSlugInput, onNameInput, editing } = props;
   return (
@@ -76,71 +115,50 @@ export function MemberIdentityFields(props: MemberFieldProps) {
           }}
         />
       </FormField>
-      <FormField label="传输方式" required error={errors.transport}>
-        <Select
-          value={form.transport}
-          onValueChange={(value) => onPatch({ transport: value as MemberTransport })}
-        >
-          <SelectTrigger>
-            <SelectValue placeholder="选择传输方式" />
-          </SelectTrigger>
-          <SelectContent>
-            {MEMBER_TRANSPORTS.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label} · {item.hint}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </FormField>
-      <FormField
-        label="调用超时（秒）"
-        required
-        error={errors.timeout}
-        hint={`${MEMBER_TIMEOUT_MIN}–${MEMBER_TIMEOUT_MAX} 秒`}
-      >
-        <Input
-          type="number"
-          min={MEMBER_TIMEOUT_MIN}
-          max={MEMBER_TIMEOUT_MAX}
-          value={form.timeout}
-          onChange={(event) => onPatch({ timeout: event.target.value })}
-        />
-      </FormField>
+      <MemberTransportFields {...props} />
     </div>
   );
 }
 
+function MemberCommandFields(props: MemberFieldProps) {
+  const { form, errors, onPatch, editing } = props;
+  return (
+    <>
+      <FormField
+        label="命令"
+        required={!editing}
+        error={errors.command}
+        hint={editing ? '留空保持当前命令' : '例如：npx、uvx 或绝对路径'}
+        counter={`${form.command.length}/${MEMBER_COMMAND_MAX}`}
+      >
+        <Input
+          value={form.command}
+          maxLength={MEMBER_COMMAND_MAX}
+          spellCheck={false}
+          placeholder={editing ? '留空保持当前命令' : 'npx'}
+          className="font-mono"
+          onChange={(event) => onPatch({ command: event.target.value })}
+        />
+      </FormField>
+      <FormField label="cwd" error={errors.cwd} hint="可选，必须是绝对路径；留空保持当前值">
+        <Input
+          value={form.cwd}
+          spellCheck={false}
+          placeholder="/data/mcp-server"
+          className="font-mono"
+          onChange={(event) => onPatch({ cwd: event.target.value })}
+        />
+      </FormField>
+    </>
+  );
+}
+
 export function MemberStdioFields(props: MemberFieldProps) {
-  const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear, editing } = props;
+  const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear } = props;
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          label="命令"
-          required={!editing}
-          error={errors.command}
-          hint={editing ? '留空保持当前命令' : '例如：npx、uvx 或绝对路径'}
-          counter={`${form.command.length}/${MEMBER_COMMAND_MAX}`}
-        >
-          <Input
-            value={form.command}
-            maxLength={MEMBER_COMMAND_MAX}
-            spellCheck={false}
-            placeholder={editing ? '留空保持当前命令' : 'npx'}
-            className="font-mono"
-            onChange={(event) => onPatch({ command: event.target.value })}
-          />
-        </FormField>
-        <FormField label="cwd" error={errors.cwd} hint="可选，必须是绝对路径；留空保持当前值">
-          <Input
-            value={form.cwd}
-            spellCheck={false}
-            placeholder="/data/mcp-server"
-            className="font-mono"
-            onChange={(event) => onPatch({ cwd: event.target.value })}
-          />
-        </FormField>
+        <MemberCommandFields {...props} />
       </div>
       <FormField
         label="参数"

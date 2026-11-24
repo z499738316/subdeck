@@ -31,6 +31,36 @@ interface OneTimeToken {
   value: string;
 }
 
+function renderOneTimeToken({
+  oneTime,
+  onDismissOneTime,
+}: {
+  oneTime: OneTimeToken | null;
+  onDismissOneTime: () => void;
+}) {
+  if (!oneTime) return null;
+  return (
+    <OneTimeSecret
+      value={oneTime.value}
+      label={`${oneTime.name} 的新 Token`}
+      description="旧值已立即失效；关闭此面板后无法再次查看。"
+      onClose={onDismissOneTime}
+    />
+  );
+}
+
+function renderTokenActionError(actionError: string | null) {
+  if (!actionError) return null;
+  return (
+    <p
+      role="alert"
+      className="rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-body text-danger"
+    >
+      {actionError}
+    </p>
+  );
+}
+
 function TokenDialogBody({
   loading,
   error,
@@ -69,22 +99,8 @@ function TokenDialogBody({
         </div>
       ) : null}
       {data ? <TokenSummary summary={data.summary} /> : null}
-      {oneTime ? (
-        <OneTimeSecret
-          value={oneTime.value}
-          label={`${oneTime.name} 的新 Token`}
-          description="旧值已立即失效；关闭此面板后无法再次查看。"
-          onClose={onDismissOneTime}
-        />
-      ) : null}
-      {actionError ? (
-        <p
-          role="alert"
-          className="rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-body text-danger"
-        >
-          {actionError}
-        </p>
-      ) : null}
+      {renderOneTimeToken({ oneTime, onDismissOneTime })}
+      {renderTokenActionError(actionError)}
       {data ? (
         <TokenTable
           tokens={data.items}
@@ -214,6 +230,102 @@ function TokenDialogFooter({ onClose, onCreate }: { onClose: () => void; onCreat
   );
 }
 
+interface TokenListQueryLike {
+  data: McpTokenListResponse | undefined;
+  isPending: boolean;
+  isError: boolean;
+  error: Error | null;
+  refetch: () => unknown;
+}
+
+interface TokenDialogRenderProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  close: () => void;
+  endpoint: McpDialogProps['endpoint'];
+  tokensQuery: TokenListQueryLike;
+  tokens: McpToken[];
+  builtin: boolean;
+  oneTime: OneTimeToken | null;
+  setOneTime: (value: OneTimeToken | null) => void;
+  previewToken: McpToken | null;
+  setPreviewToken: (value: McpToken | null) => void;
+  rotateTarget: McpToken | null;
+  setRotateTarget: (value: McpToken | null) => void;
+  revokeTarget: McpToken | null;
+  setRevokeTarget: (value: McpToken | null) => void;
+  actionError: string | null;
+  setActionError: (value: string | null) => void;
+  rotateMutation: ReturnType<typeof useTokenActions>['rotateMutation'];
+  revokeMutation: ReturnType<typeof useTokenActions>['revokeMutation'];
+  createOpen: boolean;
+  setCreateOpen: (open: boolean) => void;
+}
+
+function renderTokenConfirmations(props: TokenDialogRenderProps) {
+  return (
+    <TokenConfirmations
+      rotateTarget={props.rotateTarget}
+      revokeTarget={props.revokeTarget}
+      lastActive={props.revokeTarget ? isLastActiveToken(props.tokens, props.revokeTarget) : false}
+      actionError={props.actionError}
+      rotating={props.rotateMutation.isPending}
+      revoking={props.revokeMutation.isPending}
+      onRotateOpenChange={(next) => !next && props.setRotateTarget(null)}
+      onRevokeOpenChange={(next) => !next && props.setRevokeTarget(null)}
+      onConfirmRotate={() => props.rotateTarget && props.rotateMutation.mutate(props.rotateTarget)}
+      onConfirmRevoke={() => props.revokeTarget && props.revokeMutation.mutate(props.revokeTarget)}
+    />
+  );
+}
+
+function renderTokenDialog(props: TokenDialogRenderProps) {
+  const resetAction = () => props.setActionError(null);
+  return (
+    <Dialog
+      open={props.open}
+      onOpenChange={(next) => (next ? props.onOpenChange(true) : props.close())}
+    >
+      <DialogContent size="xl" data-testid="dialog-mcp-token">
+        <TokenDialogHeader name={props.endpoint.name} />
+        <TokenDialogBody
+          loading={props.tokensQuery.isPending}
+          error={props.tokensQuery.isError ? props.tokensQuery.error : null}
+          data={props.tokensQuery.data}
+          builtin={props.builtin}
+          oneTime={props.oneTime}
+          actionError={props.actionError}
+          onRetry={() => void props.tokensQuery.refetch()}
+          onDismissOneTime={() => props.setOneTime(null)}
+          onRotate={(token) => {
+            resetAction();
+            props.setRotateTarget(token);
+          }}
+          onRevoke={(token) => {
+            resetAction();
+            props.setRevokeTarget(token);
+          }}
+          onPreview={props.setPreviewToken}
+        />
+        <TokenDialogFooter onClose={props.close} onCreate={() => props.setCreateOpen(true)} />
+      </DialogContent>
+      <TokenAuxDialogs
+        createOpen={props.createOpen}
+        onCreateOpenChange={props.setCreateOpen}
+        endpoint={props.endpoint}
+        profiles={props.tokensQuery.data?.profiles ?? []}
+        onCreated={(value, name) => {
+          props.setOneTime({ name, value });
+          void props.tokensQuery.refetch();
+        }}
+        previewToken={props.previewToken}
+        onPreviewChange={props.setPreviewToken}
+      />
+      {renderTokenConfirmations(props)}
+    </Dialog>
+  );
+}
+
 export function McpTokenDialog({ open, onOpenChange, endpoint }: McpDialogProps) {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [oneTime, setOneTime] = React.useState<OneTimeToken | null>(null);
@@ -240,57 +352,28 @@ export function McpTokenDialog({ open, onOpenChange, endpoint }: McpDialogProps)
     setOneTime(null);
     onOpenChange(false);
   };
-  const resetAction = () => setActionError(null);
   const builtin = endpoint.type === 'server' && Number(endpoint.id) === 0;
-  return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
-      <DialogContent size="xl" data-testid="dialog-mcp-token">
-        <TokenDialogHeader name={endpoint.name} />
-        <TokenDialogBody
-          loading={tokensQuery.isPending}
-          error={tokensQuery.isError ? tokensQuery.error : null}
-          data={tokensQuery.data}
-          builtin={builtin}
-          oneTime={oneTime}
-          actionError={actionError}
-          onRetry={() => void tokensQuery.refetch()}
-          onDismissOneTime={() => setOneTime(null)}
-          onRotate={(token) => {
-            resetAction();
-            setRotateTarget(token);
-          }}
-          onRevoke={(token) => {
-            resetAction();
-            setRevokeTarget(token);
-          }}
-          onPreview={setPreviewToken}
-        />
-        <TokenDialogFooter onClose={close} onCreate={() => setCreateOpen(true)} />
-      </DialogContent>
-      <TokenAuxDialogs
-        createOpen={createOpen}
-        onCreateOpenChange={setCreateOpen}
-        endpoint={endpoint}
-        profiles={tokensQuery.data?.profiles ?? []}
-        onCreated={(value, name) => {
-          setOneTime({ name, value });
-          void tokensQuery.refetch();
-        }}
-        previewToken={previewToken}
-        onPreviewChange={setPreviewToken}
-      />
-      <TokenConfirmations
-        rotateTarget={rotateTarget}
-        revokeTarget={revokeTarget}
-        lastActive={revokeTarget ? isLastActiveToken(tokens, revokeTarget) : false}
-        actionError={actionError}
-        rotating={rotateMutation.isPending}
-        revoking={revokeMutation.isPending}
-        onRotateOpenChange={(next) => !next && setRotateTarget(null)}
-        onRevokeOpenChange={(next) => !next && setRevokeTarget(null)}
-        onConfirmRotate={() => rotateTarget && rotateMutation.mutate(rotateTarget)}
-        onConfirmRevoke={() => revokeTarget && revokeMutation.mutate(revokeTarget)}
-      />
-    </Dialog>
-  );
+  return renderTokenDialog({
+    open,
+    onOpenChange,
+    close,
+    endpoint,
+    tokensQuery,
+    tokens,
+    builtin,
+    oneTime,
+    setOneTime,
+    previewToken,
+    setPreviewToken,
+    rotateTarget,
+    setRotateTarget,
+    revokeTarget,
+    setRevokeTarget,
+    actionError,
+    setActionError,
+    rotateMutation,
+    revokeMutation,
+    createOpen,
+    setCreateOpen,
+  });
 }

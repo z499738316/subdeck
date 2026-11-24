@@ -108,6 +108,102 @@ function TestCallDialogFooter(props: {
   );
 }
 
+interface TestCallDialogRenderProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  pending: boolean;
+  tool: ToolEntry;
+  model: SchemaModel;
+  supported: boolean;
+  serverEnabled: boolean;
+  readOnly: boolean;
+  result: TestCallOutcome | null;
+  form: TestCallForm;
+  submit: () => void;
+  confirmOpen: boolean;
+  setConfirmOpen: (open: boolean) => void;
+  pendingArgs: Record<string, unknown> | null;
+  runner: ReturnType<typeof useTestCallRunner>;
+}
+
+function renderTestCallConfirm({
+  confirmOpen,
+  setConfirmOpen,
+  pendingArgs,
+  runner,
+}: {
+  confirmOpen: boolean;
+  setConfirmOpen: (open: boolean) => void;
+  pendingArgs: Record<string, unknown> | null;
+  runner: ReturnType<typeof useTestCallRunner>;
+}) {
+  return (
+    <ConfirmDialog
+      open={confirmOpen}
+      onOpenChange={setConfirmOpen}
+      title="确认执行写操作工具？"
+      description="该工具未声明只读，可能修改上游数据；将使用当前参数真实调用一次。"
+      confirmLabel="确认执行"
+      tone="danger"
+      onConfirm={() => {
+        setConfirmOpen(false);
+        if (pendingArgs) runner.run(pendingArgs);
+      }}
+    />
+  );
+}
+
+function renderTestCallDialog({
+  open,
+  onOpenChange,
+  pending,
+  tool,
+  model,
+  supported,
+  serverEnabled,
+  readOnly,
+  result,
+  form,
+  submit,
+  confirmOpen,
+  setConfirmOpen,
+  pendingArgs,
+  runner,
+}: TestCallDialogRenderProps) {
+  return (
+    <>
+      <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+        <DialogContent size="lg" data-testid="dialog-mcp-test-call">
+          <DialogHeader>
+            <DialogTitle>试调用 · {tool.title || tool.name}</DialogTitle>
+            <DialogDescription>
+              会真实调用上游工具；结果不保存、不写入通知。审计只记录参数键名。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="flex flex-col gap-3">
+            <TestCallContent
+              model={model}
+              supported={supported}
+              serverEnabled={serverEnabled}
+              readOnly={readOnly}
+              pending={pending}
+              result={result}
+              form={form}
+            />
+          </DialogBody>
+          <TestCallDialogFooter
+            pending={pending}
+            supported={supported}
+            onClose={() => onOpenChange(false)}
+            onSubmit={submit}
+          />
+        </DialogContent>
+      </Dialog>
+      {renderTestCallConfirm({ confirmOpen, setConfirmOpen, pendingArgs, runner })}
+    </>
+  );
+}
+
 export function McpToolTestCallDialog(props: McpToolTestCallDialogProps) {
   const { open, onOpenChange, endpoint, tool, serverEnabled } = props;
   const supported = endpoint.type === 'server' && Number(endpoint.id) !== 0 && Boolean(tool);
@@ -138,47 +234,21 @@ export function McpToolTestCallDialog(props: McpToolTestCallDialogProps) {
       },
     });
   const pending = runner.pending;
-  return (
-    <>
-      <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-        <DialogContent size="lg" data-testid="dialog-mcp-test-call">
-          <DialogHeader>
-            <DialogTitle>试调用 · {tool.title || tool.name}</DialogTitle>
-            <DialogDescription>
-              会真实调用上游工具；结果不保存、不写入通知。审计只记录参数键名。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="flex flex-col gap-3">
-            <TestCallContent
-              model={model}
-              supported={supported}
-              serverEnabled={serverEnabled}
-              readOnly={readOnly}
-              pending={pending}
-              result={runner.result}
-              form={form}
-            />
-          </DialogBody>
-          <TestCallDialogFooter
-            pending={pending}
-            supported={supported}
-            onClose={() => onOpenChange(false)}
-            onSubmit={submit}
-          />
-        </DialogContent>
-      </Dialog>
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="确认执行写操作工具？"
-        description="该工具未声明只读，可能修改上游数据；将使用当前参数真实调用一次。"
-        confirmLabel="确认执行"
-        tone="danger"
-        onConfirm={() => {
-          setConfirmOpen(false);
-          if (pendingArgs) runner.run(pendingArgs);
-        }}
-      />
-    </>
-  );
+  return renderTestCallDialog({
+    open,
+    onOpenChange,
+    pending,
+    tool,
+    model,
+    supported,
+    serverEnabled,
+    readOnly,
+    result: runner.result,
+    form,
+    submit,
+    confirmOpen,
+    setConfirmOpen,
+    pendingArgs,
+    runner,
+  });
 }

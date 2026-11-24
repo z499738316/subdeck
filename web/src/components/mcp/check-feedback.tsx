@@ -59,6 +59,62 @@ function DiffNames({ names, tone }: { names: string[]; tone: 'info' | 'warn' }) 
   );
 }
 
+interface FeedbackBodyProps {
+  outcome: CheckOutcome;
+  title: string;
+  note: string;
+  category: string;
+  added: string[];
+  removed: string[];
+  onDismiss: () => void;
+}
+
+function renderFeedbackBody(props: FeedbackBodyProps) {
+  return (
+    <div className="flex items-start gap-2">
+      {props.outcome.status === 'bad' ? (
+        <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
+      ) : (
+        <CheckCircle2 aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-text">{props.title}</p>
+        {props.category ? <p className="text-text-soft">错误类别：{props.category}</p> : null}
+        {props.note ? <p className="text-text-soft">{props.note}</p> : null}
+        {props.added.length ? (
+          <div className="mt-1">
+            <p className="text-info">新增 {props.added.length} 个工具，默认关闭</p>
+            <DiffNames names={props.added} tone="info" />
+          </div>
+        ) : null}
+        {props.removed.length ? (
+          <div className="mt-1">
+            <p className="text-warn">删除 {props.removed.length} 个工具，开关已清理</p>
+            <DiffNames names={props.removed} tone="warn" />
+          </div>
+        ) : null}
+        {props.outcome.diff ? (
+          <p className="mt-1 text-muted">
+            当前工具总数 {props.outcome.diff.toolCount ?? props.outcome.toolCount}
+          </p>
+        ) : null}
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="关闭检查结果"
+        className="shrink-0 max-lg:size-10"
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onDismiss();
+        }}
+      >
+        <X aria-hidden className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
 export function CheckFeedbackPanel({
   outcome,
   onDismiss,
@@ -81,47 +137,7 @@ export function CheckFeedbackPanel({
       className={`mt-2 rounded-sm border px-2.5 py-2 text-meta ${toneClasses(outcome)}`}
       data-testid={`check-feedback-${outcome.key}`}
     >
-      <div className="flex items-start gap-2">
-        {outcome.status === 'bad' ? (
-          <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
-        ) : (
-          <CheckCircle2 aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="font-medium text-text">{title}</p>
-          {category ? <p className="text-text-soft">错误类别：{category}</p> : null}
-          {note ? <p className="text-text-soft">{note}</p> : null}
-          {added.length ? (
-            <div className="mt-1">
-              <p className="text-info">新增 {added.length} 个工具，默认关闭</p>
-              <DiffNames names={added} tone="info" />
-            </div>
-          ) : null}
-          {removed.length ? (
-            <div className="mt-1">
-              <p className="text-warn">删除 {removed.length} 个工具，开关已清理</p>
-              <DiffNames names={removed} tone="warn" />
-            </div>
-          ) : null}
-          {outcome.diff ? (
-            <p className="mt-1 text-muted">
-              当前工具总数 {outcome.diff.toolCount ?? outcome.toolCount}
-            </p>
-          ) : null}
-        </div>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="关闭检查结果"
-          className="shrink-0 max-lg:size-10"
-          onClick={(event) => {
-            event.stopPropagation();
-            onDismiss();
-          }}
-        >
-          <X aria-hidden className="size-3.5" />
-        </Button>
-      </div>
+      {renderFeedbackBody({ outcome, title, note, category, added, removed, onDismiss })}
     </div>
   );
 }

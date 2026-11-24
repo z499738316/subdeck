@@ -15,6 +15,59 @@ function useDesktopAutoFocus(): boolean {
   return finePointer;
 }
 
+function setupAccountField({
+  autoFocus,
+  form,
+}: {
+  autoFocus: boolean;
+  form: UseFormReturn<SetupValues>;
+}) {
+  return (
+    <Field
+      label="管理员账号"
+      error={form.formState.errors.username?.message}
+      hint="3–32 个字符，不能包含空格"
+    >
+      {(id, describedBy) => (
+        <Input
+          id={id}
+          className="h-10 max-lg:h-11"
+          autoComplete="username"
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入初始化页即聚焦管理员账号；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
+          autoFocus={autoFocus}
+          aria-describedby={describedBy}
+          aria-invalid={Boolean(form.formState.errors.username) || undefined}
+          {...form.register('username')}
+        />
+      )}
+    </Field>
+  );
+}
+
+function authSubmitButton({
+  busy,
+  loadingLabel,
+  idleLabel,
+}: {
+  busy: boolean;
+  loadingLabel: string;
+  idleLabel: string;
+}) {
+  return (
+    <Button
+      type="submit"
+      variant="primary"
+      size="lg"
+      loading={busy}
+      loadingLabel={loadingLabel}
+      className="mt-1 w-full"
+    >
+      {busy ? null : <LogIn aria-hidden className="size-4" />}
+      {busy ? loadingLabel : idleLabel}
+    </Button>
+  );
+}
+
 export function LoginPanel({
   isSetup,
   initialized,
@@ -177,17 +230,7 @@ export function LoginForm({
         busy={busy}
         registration={form.register('password')}
       />
-      <Button
-        type="submit"
-        variant="primary"
-        size="lg"
-        loading={busy}
-        loadingLabel="登录中…"
-        className="mt-1 w-full"
-      >
-        {busy ? null : <LogIn aria-hidden className="size-4" />}
-        {busy ? '登录中…' : '登录'}
-      </Button>
+      {authSubmitButton({ busy, loadingLabel: '登录中…', idleLabel: '登录' })}
       <FormErrorBanner message={formError} />
       <SecurityLine />
       {!initialized ? <SwitchLink isSetup={false} onClick={onSwitch} /> : null}
@@ -216,24 +259,7 @@ export function SetupForm({
   return (
     <form className="mt-6 flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
       <InfoNotice message={notice} />
-      <Field
-        label="管理员账号"
-        error={form.formState.errors.username?.message}
-        hint="3–32 个字符，不能包含空格"
-      >
-        {(id, describedBy) => (
-          <Input
-            id={id}
-            className="h-10 max-lg:h-11"
-            autoComplete="username"
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入初始化页即聚焦管理员账号；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
-            autoFocus={autoFocus}
-            aria-describedby={describedBy}
-            aria-invalid={Boolean(form.formState.errors.username) || undefined}
-            {...form.register('username')}
-          />
-        )}
-      </Field>
+      {setupAccountField({ autoFocus, form })}
       <PasswordField
         id="setup-password"
         label="密码"
@@ -251,17 +277,11 @@ export function SetupForm({
         busy={busy}
         registration={form.register('confirmPassword')}
       />
-      <Button
-        type="submit"
-        variant="primary"
-        size="lg"
-        loading={busy}
-        loadingLabel="初始化中…"
-        className="mt-1 w-full"
-      >
-        {busy ? null : <LogIn aria-hidden className="size-4" />}
-        {busy ? '初始化中…' : '初始化并进入'}
-      </Button>
+      {authSubmitButton({
+        busy,
+        loadingLabel: '初始化中…',
+        idleLabel: '初始化并进入',
+      })}
       <FormErrorBanner message={formError} />
       <SecurityLine />
       {!initialized ? <SwitchLink isSetup onClick={onSwitch} /> : null}

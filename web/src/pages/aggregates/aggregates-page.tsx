@@ -20,6 +20,53 @@ type AggregatesTargets = ReturnType<typeof useAggregateTargets>;
 type AggregatesMutations = ReturnType<typeof useAggregateMutations>;
 type McpMutations = ReturnType<typeof useMcpAggregationMutations>;
 
+/** MCP 编辑器、删除确认与体检结果。 */
+function McpAggregationLayers({
+  data,
+  targets,
+  mcpMutations,
+}: {
+  data: AggregatesData;
+  targets: AggregatesTargets;
+  mcpMutations: McpMutations;
+}) {
+  return (
+    <>
+      <McpAggregationEditorDialog
+        open={targets.mcpEditorOpen}
+        onOpenChange={(next) => {
+          targets.setMcpEditorOpen(next);
+          if (!next) targets.setMcpEditing(null);
+        }}
+        aggregation={targets.mcpEditing}
+        onSaved={(_aggregation, created) => {
+          if (created) data.setKind('mcp');
+        }}
+      />
+      <DeleteAggregationConfirm
+        target={targets.mcpDeleteTarget}
+        pending={mcpMutations.deleteMutation.isPending}
+        error={
+          mcpMutations.deleteMutation.error ? errorMessage(mcpMutations.deleteMutation.error) : null
+        }
+        onClose={() => targets.setMcpDeleteTarget(null)}
+        onConfirm={() => {
+          const target = targets.mcpDeleteTarget;
+          if (target) mcpMutations.deleteMutation.mutate(target);
+        }}
+      />
+      <CheckResultDialog
+        open={Boolean(mcpMutations.checkResult)}
+        onOpenChange={(next) => {
+          if (!next) mcpMutations.dismissCheckOutcomes();
+        }}
+        aggregationName={mcpMutations.checkResult?.name || ''}
+        outcomes={mcpMutations.checkResult?.outcomes ?? []}
+      />
+    </>
+  );
+}
+
 /** 普通聚合编辑器、类型弹窗、MCP 编辑器与 MCP 删除确认。 */
 function AggregatesPageDialogs({
   data,
@@ -61,38 +108,84 @@ function AggregatesPageDialogs({
         deleting={mutations.deleting}
         onDeleteConfirm={() => void mutations.remove()}
       />
-      <McpAggregationEditorDialog
-        open={targets.mcpEditorOpen}
-        onOpenChange={(next) => {
-          targets.setMcpEditorOpen(next);
-          if (!next) targets.setMcpEditing(null);
-        }}
-        aggregation={targets.mcpEditing}
-        onSaved={(_aggregation, created) => {
-          if (created) data.setKind('mcp');
-        }}
-      />
-      <DeleteAggregationConfirm
-        target={targets.mcpDeleteTarget}
-        pending={mcpMutations.deleteMutation.isPending}
-        error={
-          mcpMutations.deleteMutation.error ? errorMessage(mcpMutations.deleteMutation.error) : null
-        }
-        onClose={() => targets.setMcpDeleteTarget(null)}
-        onConfirm={() => {
-          const target = targets.mcpDeleteTarget;
-          if (target) mcpMutations.deleteMutation.mutate(target);
-        }}
-      />
-      <CheckResultDialog
-        open={Boolean(mcpMutations.checkResult)}
-        onOpenChange={(next) => {
-          if (!next) mcpMutations.dismissCheckOutcomes();
-        }}
-        aggregationName={mcpMutations.checkResult?.name || ''}
-        outcomes={mcpMutations.checkResult?.outcomes ?? []}
-      />
+      <McpAggregationLayers data={data} targets={targets} mcpMutations={mcpMutations} />
     </>
+  );
+}
+
+function aggregatesToolbar({
+  data,
+  targets,
+}: {
+  data: AggregatesData;
+  targets: AggregatesTargets;
+}) {
+  return (
+    <AggregateToolbar
+      kind={data.kind}
+      counts={data.counts}
+      stats={data.totals}
+      normalState={data.normalState}
+      mcpState={data.mcpState}
+      resultCount={data.resultCount}
+      search={data.search}
+      refreshing={data.aggregates.isFetching || data.mcpAggregations.isFetching}
+      onKindChange={data.setKind}
+      onSearchChange={data.setSearch}
+      onRefresh={data.refreshAll}
+      onCreate={() => targets.openEditor(null)}
+    />
+  );
+}
+
+/** 工具栏与聚合网格。 */
+function aggregatesMain({
+  data,
+  targets,
+  mutations,
+  mcpMutations,
+}: {
+  data: AggregatesData;
+  targets: AggregatesTargets;
+  mutations: AggregatesMutations;
+  mcpMutations: McpMutations;
+}) {
+  return (
+    <div className="flex flex-col">
+      {aggregatesToolbar({ data, targets })}
+      <AggregateGrid
+        aggregates={data.filtered}
+        mcpAggregations={data.filteredMcp}
+        kind={data.kind}
+        search={data.search}
+        loading={data.aggregates.isPending}
+        error={data.aggregates.error}
+        mcpLoading={data.mcpAggregations.isPending}
+        mcpError={data.mcpAggregations.error}
+        mcpWarning={data.mcpWarning}
+        togglingId={mutations.togglingId}
+        mcpTogglingId={mcpMutations.togglingId}
+        checkingId={mcpMutations.checkingId}
+        onRetry={() => void data.aggregates.refetch()}
+        onRetryMcp={() => void data.mcpAggregations.refetch()}
+        onClearFilters={data.clearFilters}
+        onEdit={targets.openEditor}
+        onWizard={targets.setWizardTarget}
+        onFormats={targets.setFormatsTarget}
+        onTvboxCheck={targets.setChecksTarget}
+        onAiInfo={targets.setAiTarget}
+        onDelete={targets.setDeleteTarget}
+        onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
+        onMcpEdit={(aggregation) => targets.openMcpEditor(aggregation)}
+        onMcpDelete={targets.setMcpDeleteTarget}
+        onMcpCheck={(aggregation) => mcpMutations.checkMutation.mutate(aggregation)}
+        onMcpToggle={(aggregation, enabled) =>
+          mcpMutations.toggleMutation.mutate({ id: aggregation.id, enabled })
+        }
+        onCreate={() => targets.openEditor(null)}
+        onCreateMcp={() => targets.openEditor(null)}
+      />
+    </div>
   );
 }
 
@@ -108,54 +201,7 @@ export default function AggregatesPage() {
   const mcpMutations = useMcpAggregationMutations(() => targets.setMcpDeleteTarget(null));
   return (
     <div data-testid="page-aggregates" className="flex flex-col gap-3">
-      <div className="flex flex-col">
-        <AggregateToolbar
-          kind={data.kind}
-          counts={data.counts}
-          stats={data.totals}
-          normalState={data.normalState}
-          mcpState={data.mcpState}
-          resultCount={data.resultCount}
-          search={data.search}
-          refreshing={data.aggregates.isFetching || data.mcpAggregations.isFetching}
-          onKindChange={data.setKind}
-          onSearchChange={data.setSearch}
-          onRefresh={data.refreshAll}
-          onCreate={() => targets.openEditor(null)}
-        />
-        <AggregateGrid
-          aggregates={data.filtered}
-          mcpAggregations={data.filteredMcp}
-          kind={data.kind}
-          search={data.search}
-          loading={data.aggregates.isPending}
-          error={data.aggregates.error}
-          mcpLoading={data.mcpAggregations.isPending}
-          mcpError={data.mcpAggregations.error}
-          mcpWarning={data.mcpWarning}
-          togglingId={mutations.togglingId}
-          mcpTogglingId={mcpMutations.togglingId}
-          checkingId={mcpMutations.checkingId}
-          onRetry={() => void data.aggregates.refetch()}
-          onRetryMcp={() => void data.mcpAggregations.refetch()}
-          onClearFilters={data.clearFilters}
-          onEdit={targets.openEditor}
-          onWizard={targets.setWizardTarget}
-          onFormats={targets.setFormatsTarget}
-          onTvboxCheck={targets.setChecksTarget}
-          onAiInfo={targets.setAiTarget}
-          onDelete={targets.setDeleteTarget}
-          onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
-          onMcpEdit={(aggregation) => targets.openMcpEditor(aggregation)}
-          onMcpDelete={targets.setMcpDeleteTarget}
-          onMcpCheck={(aggregation) => mcpMutations.checkMutation.mutate(aggregation)}
-          onMcpToggle={(aggregation, enabled) =>
-            mcpMutations.toggleMutation.mutate({ id: aggregation.id, enabled })
-          }
-          onCreate={() => targets.openEditor(null)}
-          onCreateMcp={() => targets.openEditor(null)}
-        />
-      </div>
+      {aggregatesMain({ data, targets, mutations, mcpMutations })}
       <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
         <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
         <ManageSubscriptionsButton onOpen={() => targets.setSubscriptionsOpen(true)} />

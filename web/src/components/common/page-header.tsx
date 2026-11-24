@@ -92,6 +92,65 @@ function BreadcrumbNav({ items }: { items: { label: string; to?: string }[] }) {
   );
 }
 
+interface HeaderRowProps {
+  index?: string;
+  eyebrow?: string;
+  title: string;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  back?: { to: string; label: string };
+  backPlacement: 'block' | 'inline';
+  variant: 'page' | 'compact';
+  indexClassName?: string;
+  descriptionClassName?: string;
+  actionsClassName?: string;
+  metaExtra?: React.ReactNode;
+}
+
+function renderHeaderRow(props: HeaderRowProps) {
+  return (
+    <div
+      className={cn(
+        'sd-header-row flex flex-wrap items-end justify-between gap-3',
+        props.variant === 'compact' && 'items-center',
+      )}
+    >
+      <div className="min-w-0">
+        <HeaderMeta
+          index={props.index}
+          eyebrow={props.eyebrow}
+          indexClassName={props.indexClassName}
+          back={props.backPlacement === 'inline' ? props.back : undefined}
+          metaExtra={props.metaExtra}
+        />
+        <h1
+          className={cn(
+            'font-bold text-text',
+            props.variant === 'page' ? 'text-title-lg' : 'text-title',
+          )}
+        >
+          {props.title}
+        </h1>
+        {props.description ? (
+          <p className={cn('mt-1 max-w-[760px] text-body text-muted', props.descriptionClassName)}>
+            {props.description}
+          </p>
+        ) : null}
+      </div>
+      {props.actions ? (
+        <div
+          className={cn(
+            'flex shrink-0 flex-wrap items-center gap-2 max-lg:w-full',
+            props.actionsClassName,
+          )}
+        >
+          {props.actions}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function PageHeader({
   index,
   eyebrow,
@@ -120,45 +179,20 @@ export function PageHeader({
           {back.label}
         </Link>
       ) : null}
-      <div
-        className={cn(
-          'sd-header-row flex flex-wrap items-end justify-between gap-3',
-          variant === 'compact' && 'items-center',
-        )}
-      >
-        <div className="min-w-0">
-          <HeaderMeta
-            index={index}
-            eyebrow={eyebrow}
-            indexClassName={indexClassName}
-            back={backPlacement === 'inline' ? back : undefined}
-            metaExtra={metaExtra}
-          />
-          <h1
-            className={cn(
-              'font-bold text-text',
-              variant === 'page' ? 'text-title-lg' : 'text-title',
-            )}
-          >
-            {title}
-          </h1>
-          {description ? (
-            <p className={cn('mt-1 max-w-[760px] text-body text-muted', descriptionClassName)}>
-              {description}
-            </p>
-          ) : null}
-        </div>
-        {actions ? (
-          <div
-            className={cn(
-              'flex shrink-0 flex-wrap items-center gap-2 max-lg:w-full',
-              actionsClassName,
-            )}
-          >
-            {actions}
-          </div>
-        ) : null}
-      </div>
+      {renderHeaderRow({
+        index,
+        eyebrow,
+        title,
+        description,
+        actions,
+        back,
+        backPlacement,
+        variant,
+        indexClassName,
+        descriptionClassName,
+        actionsClassName,
+        metaExtra,
+      })}
     </header>
   );
 }

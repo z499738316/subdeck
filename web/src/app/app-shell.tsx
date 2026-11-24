@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type RefObject } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useSceneRuntime } from '@/components/effects/use-scene-effects';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
@@ -26,6 +26,41 @@ function pageWrapperClass(isEditor: boolean, isSettings: boolean): string {
     'sd-page-gutter mx-auto flex w-full flex-1 flex-col pt-4 lg:pt-5',
     isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
     isSettings && 'min-[1024px]:min-h-0',
+  );
+}
+
+function shellContentRegion({
+  isEditor,
+  isSettings,
+  mainRef,
+  pathname,
+}: {
+  isEditor: boolean;
+  isSettings: boolean;
+  mainRef: RefObject<HTMLElement | null>;
+  pathname: string;
+}) {
+  return (
+    <div data-testid="shell-content" className={shellContentClass(isSettings)}>
+      <main
+        ref={mainRef}
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-0 flex-1 flex-col pb-4 outline-none lg:pb-3"
+      >
+        <div className={pageWrapperClass(isEditor, isSettings)}>
+          <div
+            key={pathname}
+            className={cn(
+              'sd-page-enter flex-1',
+              isSettings && 'min-[1024px]:flex min-[1024px]:min-h-0',
+            )}
+          >
+            <Outlet />
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }
 
@@ -69,26 +104,12 @@ export function AppShell() {
         username={me.data?.username ?? ''}
         version={me.data?.version ?? ''}
       />
-      <div data-testid="shell-content" className={shellContentClass(isSettings)}>
-        <main
-          ref={mainRef}
-          id="main-content"
-          tabIndex={-1}
-          className="flex min-h-0 flex-1 flex-col pb-4 outline-none lg:pb-3"
-        >
-          <div className={pageWrapperClass(isEditor, isSettings)}>
-            <div
-              key={location.pathname}
-              className={cn(
-                'sd-page-enter flex-1',
-                isSettings && 'min-[1024px]:flex min-[1024px]:min-h-0',
-              )}
-            >
-              <Outlet />
-            </div>
-          </div>
-        </main>
-      </div>
+      {shellContentRegion({
+        isEditor,
+        isSettings,
+        mainRef,
+        pathname: location.pathname,
+      })}
       <MobileNav />
       <ShellFooter
         icpNumber={me.data?.icpNumber ?? ''}

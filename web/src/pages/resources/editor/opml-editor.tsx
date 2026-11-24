@@ -23,6 +23,53 @@ export interface OpmlEditorProps {
   onPreview?: () => void;
 }
 
+function opmlFeedsHeader({
+  feedCount,
+  issueCount,
+  onPreview,
+  onAdd,
+}: {
+  feedCount: number;
+  issueCount: number;
+  onPreview?: () => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="text-label font-medium text-text-soft">
+        Feeds
+        <span className="ml-2 font-mono text-meta text-muted">
+          {feedCount}/{OPML_MAX_FEEDS}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {onPreview ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onPreview}
+            disabled={issueCount > 0}
+            title={issueCount ? '请先修正 OPML 问题' : '预览 XML'}
+            data-testid="action-preview-opml"
+          >
+            预览
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={feedCount >= OPML_MAX_FEEDS}
+          onClick={onAdd}
+          data-testid="action-add-feed"
+        >
+          <Plus aria-hidden className="size-3.5" />
+          添加 Feed
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function OpmlEditor({ doc, issues, onChange, onPreview }: OpmlEditorProps) {
   const update = (patch: Partial<OpmlDoc>) => onChange({ ...doc, ...patch });
   const changeFeed = (index: number, patch: Partial<OpmlFeed>) =>
@@ -31,38 +78,12 @@ export function OpmlEditor({ doc, issues, onChange, onPreview }: OpmlEditorProps
     <div className="flex flex-col gap-3">
       <OmplTitle doc={doc} onChange={update} />
       <OpmlIssues issues={issues} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-label font-medium text-text-soft">
-          Feeds
-          <span className="ml-2 font-mono text-meta text-muted">
-            {doc.feeds.length}/{OPML_MAX_FEEDS}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {onPreview ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onPreview}
-              disabled={issues.length > 0}
-              title={issues.length ? '请先修正 OPML 问题' : '预览 XML'}
-              data-testid="action-preview-opml"
-            >
-              预览
-            </Button>
-          ) : null}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={doc.feeds.length >= OPML_MAX_FEEDS}
-            onClick={() => onChange(addOpmlFeed(doc))}
-            data-testid="action-add-feed"
-          >
-            <Plus aria-hidden className="size-3.5" />
-            添加 Feed
-          </Button>
-        </div>
-      </div>
+      {opmlFeedsHeader({
+        feedCount: doc.feeds.length,
+        issueCount: issues.length,
+        onPreview,
+        onAdd: () => onChange(addOpmlFeed(doc)),
+      })}
       {doc.feeds.length === 0 ? (
         <EmptyState
           compact

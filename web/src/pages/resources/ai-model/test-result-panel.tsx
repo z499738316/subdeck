@@ -5,6 +5,7 @@ import { LoadingState } from '@/components/common/loading-state';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatNumber } from '@/lib/format';
 import type { AiModelEditor } from './use-ai-model-editor';
+import type { TestEndpointResult } from './types';
 
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 
@@ -66,6 +67,29 @@ function AudioPreview({
   );
 }
 
+function endpointResults(results: TestEndpointResult[]) {
+  return (
+    <ul className="flex flex-col gap-1">
+      {results.map((item, index) => (
+        <li
+          key={`${item.type ?? 'endpoint'}-${index}`}
+          className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2 py-1.5 text-meta"
+        >
+          <span className="font-mono text-text-soft">{item.type ?? item.label ?? '端点'}</span>
+          <StatusLamp status={item.error ? 'error' : 'ok'} label={item.error ? '失败' : '通过'} />
+          {typeof item.status === 'number' ? (
+            <span className="text-muted">HTTP {item.status}</span>
+          ) : null}
+          {typeof item.latencyMs === 'number' ? (
+            <span className="text-muted">{item.latencyMs} ms</span>
+          ) : null}
+          {item.error ? <span className="text-danger">{item.error}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ResultSummary({ editor }: { editor: AiModelEditor }) {
   const result = editor.testResult;
   if (!result) return null;
@@ -90,29 +114,7 @@ function ResultSummary({ editor }: { editor: AiModelEditor }) {
           <span className="text-meta text-muted">HTTP {result.status}</span>
         ) : null}
       </div>
-      {result.results?.length ? (
-        <ul className="flex flex-col gap-1">
-          {result.results.map((item, index) => (
-            <li
-              key={`${item.type ?? 'endpoint'}-${index}`}
-              className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2 py-1.5 text-meta"
-            >
-              <span className="font-mono text-text-soft">{item.type ?? item.label ?? '端点'}</span>
-              <StatusLamp
-                status={item.error ? 'error' : 'ok'}
-                label={item.error ? '失败' : '通过'}
-              />
-              {typeof item.status === 'number' ? (
-                <span className="text-muted">HTTP {item.status}</span>
-              ) : null}
-              {typeof item.latencyMs === 'number' ? (
-                <span className="text-muted">{item.latencyMs} ms</span>
-              ) : null}
-              {item.error ? <span className="text-danger">{item.error}</span> : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {result.results?.length ? endpointResults(result.results) : null}
       {warnings.length ? (
         <ul className="list-disc space-y-0.5 pl-5 text-meta text-warn">
           {warnings.map((warning) => (

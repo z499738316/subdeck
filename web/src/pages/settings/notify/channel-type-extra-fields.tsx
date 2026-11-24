@@ -33,6 +33,51 @@ export function NtfyServerFields({
   );
 }
 
+function NtfyTopicTokenFields({
+  form,
+  channel,
+  saved,
+  clear,
+  onRequestClear,
+  onCancelClear,
+}: Shared) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField
+        label="topic"
+        htmlFor="channel-topic"
+        error={errorOf(form, 'topic')}
+        hint="1–64 个字符，仅字母、数字、下划线、短横线。"
+      >
+        <Input
+          id="channel-topic"
+          data-testid="field-channel-topic"
+          maxLength={64}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={saved ? '已保存，留空保持不变' : '例如：subdeck-alerts'}
+          {...form.register('topic')}
+        />
+      </FormField>
+      <ChannelSecretField
+        id="channel-token"
+        testId="field-channel-token"
+        label="Token"
+        value={form.watch('token')}
+        onChange={(value) => form.setValue('token', value)}
+        saved={saved && hasSecret(channel)}
+        clear={clear.token}
+        onRequestClear={() => onRequestClear('token')}
+        onCancelClear={() => onCancelClear('token')}
+        error={errorOf(form, 'token')}
+        hint="可选；填写后会以 Authorization: Bearer 发送。"
+        newPlaceholder="可选，私有 topic 的访问令牌"
+        maxLength={512}
+      />
+    </div>
+  );
+}
+
 export function NtfyOptionsFields({
   form,
   channel,
@@ -43,39 +88,14 @@ export function NtfyOptionsFields({
 }: Shared) {
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          label="topic"
-          htmlFor="channel-topic"
-          error={errorOf(form, 'topic')}
-          hint="1–64 个字符，仅字母、数字、下划线、短横线。"
-        >
-          <Input
-            id="channel-topic"
-            data-testid="field-channel-topic"
-            maxLength={64}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={saved ? '已保存，留空保持不变' : '例如：subdeck-alerts'}
-            {...form.register('topic')}
-          />
-        </FormField>
-        <ChannelSecretField
-          id="channel-token"
-          testId="field-channel-token"
-          label="Token"
-          value={form.watch('token')}
-          onChange={(value) => form.setValue('token', value)}
-          saved={saved && hasSecret(channel)}
-          clear={clear.token}
-          onRequestClear={() => onRequestClear('token')}
-          onCancelClear={() => onCancelClear('token')}
-          error={errorOf(form, 'token')}
-          hint="可选；填写后会以 Authorization: Bearer 发送。"
-          newPlaceholder="可选，私有 topic 的访问令牌"
-          maxLength={512}
-        />
-      </div>
+      <NtfyTopicTokenFields
+        form={form}
+        channel={channel}
+        saved={saved}
+        clear={clear}
+        onRequestClear={onRequestClear}
+        onCancelClear={onCancelClear}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField
           label="优先级"
@@ -123,44 +143,64 @@ export function NtfyFields(props: Shared) {
   );
 }
 
-export function BarkFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
+function BarkAddressKeyFields({
+  form,
+  channel,
+  saved,
+  clear,
+  onRequestClear,
+  onCancelClear,
+}: Shared) {
   const savedUrl = saved && Boolean(savedMask(channel));
   return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <ChannelSecretField
+        id="channel-url"
+        testId="field-channel-url"
+        label="服务器地址"
+        secret={false}
+        value={form.watch('url')}
+        onChange={(value) => form.setValue('url', value)}
+        saved={savedUrl}
+        clear={clear.url}
+        onRequestClear={() => onRequestClear('url')}
+        onCancelClear={() => onCancelClear('url')}
+        error={errorOf(form, 'url')}
+        hint="默认 https://api.day.app；支持自建 Bark 服务。"
+        newPlaceholder="https://api.day.app"
+        savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
+        maxLength={2048}
+      />
+      <ChannelSecretField
+        id="channel-key"
+        testId="field-channel-key"
+        label="device key"
+        value={form.watch('key')}
+        onChange={(value) => form.setValue('key', value)}
+        saved={saved && hasSecret(channel)}
+        clear={clear.key}
+        onRequestClear={() => onRequestClear('key')}
+        onCancelClear={() => onCancelClear('key')}
+        error={errorOf(form, 'key')}
+        hint="在 Bark App 首页复制设备 key。"
+        newPlaceholder="Bark App 中的设备 key"
+        maxLength={256}
+      />
+    </div>
+  );
+}
+
+export function BarkFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
+  return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <ChannelSecretField
-          id="channel-url"
-          testId="field-channel-url"
-          label="服务器地址"
-          secret={false}
-          value={form.watch('url')}
-          onChange={(value) => form.setValue('url', value)}
-          saved={savedUrl}
-          clear={clear.url}
-          onRequestClear={() => onRequestClear('url')}
-          onCancelClear={() => onCancelClear('url')}
-          error={errorOf(form, 'url')}
-          hint="默认 https://api.day.app；支持自建 Bark 服务。"
-          newPlaceholder="https://api.day.app"
-          savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
-          maxLength={2048}
-        />
-        <ChannelSecretField
-          id="channel-key"
-          testId="field-channel-key"
-          label="device key"
-          value={form.watch('key')}
-          onChange={(value) => form.setValue('key', value)}
-          saved={saved && hasSecret(channel)}
-          clear={clear.key}
-          onRequestClear={() => onRequestClear('key')}
-          onCancelClear={() => onCancelClear('key')}
-          error={errorOf(form, 'key')}
-          hint="在 Bark App 首页复制设备 key。"
-          newPlaceholder="Bark App 中的设备 key"
-          maxLength={256}
-        />
-      </div>
+      <BarkAddressKeyFields
+        form={form}
+        channel={channel}
+        saved={saved}
+        clear={clear}
+        onRequestClear={onRequestClear}
+        onCancelClear={onCancelClear}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField label="group" htmlFor="channel-group" error={errorOf(form, 'group')}>
           <Input
@@ -198,7 +238,7 @@ export function BarkFields({ form, channel, saved, clear, onRequestClear, onCanc
   );
 }
 
-export function GotifyFields({
+function GotifyAddressTokenFields({
   form,
   channel,
   saved,
@@ -208,41 +248,61 @@ export function GotifyFields({
 }: Shared) {
   const savedUrl = saved && Boolean(savedMask(channel));
   return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <ChannelSecretField
+        id="channel-url"
+        testId="field-channel-url"
+        label="服务器地址"
+        secret={false}
+        value={form.watch('url')}
+        onChange={(value) => form.setValue('url', value)}
+        saved={savedUrl}
+        clear={clear.url}
+        onRequestClear={() => onRequestClear('url')}
+        onCancelClear={() => onCancelClear('url')}
+        error={errorOf(form, 'url')}
+        hint="Gotify 服务根地址，不要带 /message。"
+        newPlaceholder="https://gotify.example"
+        savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
+        maxLength={2048}
+      />
+      <ChannelSecretField
+        id="channel-token"
+        testId="field-channel-token"
+        label="app token"
+        value={form.watch('token')}
+        onChange={(value) => form.setValue('token', value)}
+        saved={saved && hasSecret(channel)}
+        clear={clear.token}
+        onRequestClear={() => onRequestClear('token')}
+        onCancelClear={() => onCancelClear('token')}
+        error={errorOf(form, 'token')}
+        hint="在 Gotify 的 Apps 中创建应用后复制 token。"
+        newPlaceholder="Gotify 应用 token"
+        maxLength={512}
+      />
+    </div>
+  );
+}
+
+export function GotifyFields({
+  form,
+  channel,
+  saved,
+  clear,
+  onRequestClear,
+  onCancelClear,
+}: Shared) {
+  return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <ChannelSecretField
-          id="channel-url"
-          testId="field-channel-url"
-          label="服务器地址"
-          secret={false}
-          value={form.watch('url')}
-          onChange={(value) => form.setValue('url', value)}
-          saved={savedUrl}
-          clear={clear.url}
-          onRequestClear={() => onRequestClear('url')}
-          onCancelClear={() => onCancelClear('url')}
-          error={errorOf(form, 'url')}
-          hint="Gotify 服务根地址，不要带 /message。"
-          newPlaceholder="https://gotify.example"
-          savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
-          maxLength={2048}
-        />
-        <ChannelSecretField
-          id="channel-token"
-          testId="field-channel-token"
-          label="app token"
-          value={form.watch('token')}
-          onChange={(value) => form.setValue('token', value)}
-          saved={saved && hasSecret(channel)}
-          clear={clear.token}
-          onRequestClear={() => onRequestClear('token')}
-          onCancelClear={() => onCancelClear('token')}
-          error={errorOf(form, 'token')}
-          hint="在 Gotify 的 Apps 中创建应用后复制 token。"
-          newPlaceholder="Gotify 应用 token"
-          maxLength={512}
-        />
-      </div>
+      <GotifyAddressTokenFields
+        form={form}
+        channel={channel}
+        saved={saved}
+        clear={clear}
+        onRequestClear={onRequestClear}
+        onCancelClear={onCancelClear}
+      />
       <FormField
         label="优先级"
         htmlFor="channel-priority"

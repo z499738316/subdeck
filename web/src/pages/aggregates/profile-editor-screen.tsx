@@ -15,6 +15,7 @@ import {
   ProfileEditorDialogs,
 } from './profile-editor-parts';
 import { downloadProfile, useProfileDraft, useProfileSaveState } from './profile-editor-state';
+import type { ProfileDraft } from './profile-editor-state';
 
 function useProfileEditorData() {
   const resources = useQuery({ queryKey: queryKeys.resources, queryFn: () => api.resources() });
@@ -87,6 +88,56 @@ function ProfileEditorOverlays({
   );
 }
 
+/** 主区：错误提示、分区网格与固定保存条。 */
+function profileEditorMain(options: {
+  aggregate: AggregateDetail;
+  draft: ProfileDraft;
+  dirty: boolean;
+  data: ReturnType<typeof useProfileEditorData>;
+  saveState: ReturnType<typeof useProfileSaveState>;
+  section: ProfileSection;
+  onSectionChange: (section: ProfileSection) => void;
+  onDraft: (next: Partial<ProfileDraft>) => void;
+  onConfig: (config: ProfileDraft['config']) => void;
+  onDownload: () => void;
+}) {
+  const {
+    aggregate,
+    draft,
+    dirty,
+    data,
+    saveState,
+    section,
+    onSectionChange,
+    onDraft,
+    onConfig,
+    onDownload,
+  } = options;
+  return (
+    <>
+      <ProfileEditorGrid
+        section={section}
+        onSectionChange={onSectionChange}
+        aggregate={aggregate}
+        draft={draft}
+        resources={data.resources}
+        aggregates={data.aggregates}
+        subscriptionNames={data.subscriptionNames}
+        onDraft={onDraft}
+        onConfig={onConfig}
+        onDownload={onDownload}
+      />
+      <ProfileEditorFooter
+        draft={draft}
+        dirty={dirty}
+        errors={saveState.errors}
+        saving={saveState.saving}
+        onSave={() => void saveState.save()}
+      />
+    </>
+  );
+}
+
 export function ProfileEditorScreen({
   aggregate,
   onRefresh,
@@ -119,25 +170,18 @@ export function ProfileEditorScreen({
         onSave={() => void saveState.save()}
       />
       <ProfileErrors errors={saveState.errors} />
-      <ProfileEditorGrid
-        section={section}
-        onSectionChange={setSection}
-        aggregate={aggregate}
-        draft={draftState.draft}
-        resources={data.resources}
-        aggregates={data.aggregates}
-        subscriptionNames={data.subscriptionNames}
-        onDraft={draftState.patch}
-        onConfig={(config) => draftState.patch({ config })}
-        onDownload={() => setDownloadOpen(true)}
-      />
-      <ProfileEditorFooter
-        draft={draftState.draft}
-        dirty={draftState.dirty}
-        errors={saveState.errors}
-        saving={saveState.saving}
-        onSave={() => void saveState.save()}
-      />
+      {profileEditorMain({
+        aggregate,
+        draft: draftState.draft,
+        dirty: draftState.dirty,
+        data,
+        saveState,
+        section,
+        onSectionChange: setSection,
+        onDraft: draftState.patch,
+        onConfig: (config) => draftState.patch({ config }),
+        onDownload: () => setDownloadOpen(true),
+      })}
       <ProfileEditorOverlays
         aggregate={aggregate}
         historyOpen={historyOpen}

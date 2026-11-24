@@ -30,6 +30,39 @@ export interface EditorBodyProps {
   onMcp: () => void;
 }
 
+function editorErrorList(errors: string[]) {
+  return (
+    <Alert tone="danger" title="请修正以下问题">
+      <ul className="list-disc pl-4">
+        {errors.map((message) => (
+          <li key={message}>{message}</li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+function editorNameField(form: AggregateFormState, patch: Patch) {
+  return (
+    <FormField
+      label="名称"
+      htmlFor="aggregate-name"
+      required
+      counter={`${Array.from(form.name).length}/80`}
+    >
+      <Input
+        id="aggregate-name"
+        value={form.name}
+        maxLength={80}
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意的初始焦点：聚合编辑器打开即聚焦名称；Radix Dialog 默认聚焦首个可 Tab 元素（聚合类型单选），移除会把焦点移到类型单选并改变原有输入路径。AC-14 已登记。
+        autoFocus
+        placeholder="例如：家庭聚合"
+        onChange={(event) => patch({ name: event.target.value })}
+      />
+    </FormField>
+  );
+}
+
 export function EditorBody({
   form,
   patch,
@@ -50,31 +83,8 @@ export function EditorBody({
         onMcp={onMcp}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-4">
-        {errors.length ? (
-          <Alert tone="danger" title="请修正以下问题">
-            <ul className="list-disc pl-4">
-              {errors.map((message) => (
-                <li key={message}>{message}</li>
-              ))}
-            </ul>
-          </Alert>
-        ) : null}
-        <FormField
-          label="名称"
-          htmlFor="aggregate-name"
-          required
-          counter={`${Array.from(form.name).length}/80`}
-        >
-          <Input
-            id="aggregate-name"
-            value={form.name}
-            maxLength={80}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意的初始焦点：聚合编辑器打开即聚焦名称；Radix Dialog 默认聚焦首个可 Tab 元素（聚合类型单选），移除会把焦点移到类型单选并改变原有输入路径。AC-14 已登记。
-            autoFocus
-            placeholder="例如：家庭聚合"
-            onChange={(event) => patch({ name: event.target.value })}
-          />
-        </FormField>
+        {errors.length ? editorErrorList(errors) : null}
+        {editorNameField(form, patch)}
         {existing ? (
           <InlineNote>
             公开地址 <code className="break-all">{existing.publicPath}</code>{' '}
@@ -151,6 +161,34 @@ export function EditorFooter({
   );
 }
 
+function deleteAggregateConfirm({
+  existing,
+  deleteOpen,
+  onDeleteOpenChange,
+  deleting,
+  onDelete,
+}: {
+  existing?: Aggregate | null;
+  deleteOpen: boolean;
+  onDeleteOpenChange: (open: boolean) => void;
+  deleting: boolean;
+  onDelete: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      open={deleteOpen}
+      onOpenChange={onDeleteOpenChange}
+      title={`删除聚合「${existing?.name || ''}」？`}
+      description="公开链接会立即失效，配置、缓存和隐藏订阅链接都会被删除且不可恢复。"
+      tone="danger"
+      confirmLabel="删除聚合"
+      requireCheckbox="我了解该聚合的公开链接将立即失效且不可恢复"
+      loading={deleting}
+      onConfirm={onDelete}
+    />
+  );
+}
+
 export function EditorConfirms({
   existing,
   closeOpen,
@@ -199,17 +237,7 @@ export function EditorConfirms({
         loading={saving}
         onConfirm={onForceSave}
       />
-      <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={onDeleteOpenChange}
-        title={`删除聚合「${existing?.name || ''}」？`}
-        description="公开链接会立即失效，配置、缓存和隐藏订阅链接都会被删除且不可恢复。"
-        tone="danger"
-        confirmLabel="删除聚合"
-        requireCheckbox="我了解该聚合的公开链接将立即失效且不可恢复"
-        loading={deleting}
-        onConfirm={onDelete}
-      />
+      {deleteAggregateConfirm({ existing, deleteOpen, onDeleteOpenChange, deleting, onDelete })}
     </>
   );
 }

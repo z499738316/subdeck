@@ -63,6 +63,52 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
+function subscriptionRow(options: {
+  subscription: ProfileConfig['subscriptions'][number];
+  index: number;
+  count: number;
+  subscriptions: ProfileConfig['subscriptions'];
+  patch: (index: number, values: Partial<ProfileConfig['subscriptions'][number]>) => void;
+  onChange: (subscriptions: ProfileConfig['subscriptions']) => void;
+}) {
+  const { subscription, index, count, subscriptions, patch, onChange } = options;
+  return (
+    <div
+      key={`${subscription.name}-${index}`}
+      className="flex flex-wrap items-end gap-2 rounded-sm border border-border-soft bg-surface p-2"
+    >
+      <FormField label="订阅名称" htmlFor={`profile-sub-${index}`} className="min-w-[180px] flex-1">
+        <Input
+          id={`profile-sub-${index}`}
+          value={subscription.name}
+          onChange={(event) => patch(index, { name: event.target.value })}
+        />
+      </FormField>
+      <FormField label="更新间隔（秒）" htmlFor={`profile-sub-interval-${index}`}>
+        <Input
+          id={`profile-sub-interval-${index}`}
+          type="number"
+          min={INTERVAL_MIN}
+          max={INTERVAL_MAX}
+          value={subscription.interval}
+          onChange={(event) =>
+            patch(index, {
+              interval: clampInterval(event.target.value, 3600, INTERVAL_MIN, INTERVAL_MAX),
+            })
+          }
+        />
+      </FormField>
+      <RowActions
+        index={index}
+        count={count}
+        onMove={(from, to) => onChange(moveItem(subscriptions, from, to))}
+        onRemove={(target) => onChange(subscriptions.filter((_, i) => i !== target))}
+        removeLabel="移除订阅"
+      />
+    </div>
+  );
+}
+
 export function ProfileSubscriptionsSection({
   config,
   subscriptionNames,
@@ -97,45 +143,16 @@ export function ProfileSubscriptionsSection({
           description="从已存在的 Sub-Store 订阅中添加。"
         />
       ) : null}
-      {config.subscriptions.map((subscription, index) => (
-        <div
-          key={`${subscription.name}-${index}`}
-          className="flex flex-wrap items-end gap-2 rounded-sm border border-border-soft bg-surface p-2"
-        >
-          <FormField
-            label="订阅名称"
-            htmlFor={`profile-sub-${index}`}
-            className="min-w-[180px] flex-1"
-          >
-            <Input
-              id={`profile-sub-${index}`}
-              value={subscription.name}
-              onChange={(event) => patch(index, { name: event.target.value })}
-            />
-          </FormField>
-          <FormField label="更新间隔（秒）" htmlFor={`profile-sub-interval-${index}`}>
-            <Input
-              id={`profile-sub-interval-${index}`}
-              type="number"
-              min={INTERVAL_MIN}
-              max={INTERVAL_MAX}
-              value={subscription.interval}
-              onChange={(event) =>
-                patch(index, {
-                  interval: clampInterval(event.target.value, 3600, INTERVAL_MIN, INTERVAL_MAX),
-                })
-              }
-            />
-          </FormField>
-          <RowActions
-            index={index}
-            count={config.subscriptions.length}
-            onMove={(from, to) => onChange(moveItem(config.subscriptions, from, to))}
-            onRemove={(target) => onChange(config.subscriptions.filter((_, i) => i !== target))}
-            removeLabel="移除订阅"
-          />
-        </div>
-      ))}
+      {config.subscriptions.map((subscription, index) =>
+        subscriptionRow({
+          subscription,
+          index,
+          count: config.subscriptions.length,
+          subscriptions: config.subscriptions,
+          patch,
+          onChange,
+        }),
+      )}
     </div>
   );
 }
@@ -158,6 +175,42 @@ export function ruleOptions(resources: Resource[], aggregates: Aggregate[]): Rul
   return [...resourceOptions, ...aggregateOptions];
 }
 
+function ruleSourceField({
+  rule,
+  index,
+  options: choices,
+  onPatch,
+}: {
+  rule: ProfileRule;
+  index: number;
+  options: RuleOption[];
+  onPatch: (index: number, values: Partial<ProfileRule>) => void;
+}) {
+  const keyOf = (value: ProfileRule) => `${value.type}:${value.id}`;
+  return (
+    <FormField label="来源" htmlFor={`profile-rule-${index}`} className="min-w-[220px] flex-1">
+      <NativeSelect
+        id={`profile-rule-${index}`}
+        value={keyOf(rule)}
+        onChange={(event) => {
+          const [type, id] = event.target.value.split(':');
+          onPatch(index, {
+            type: type === 'aggregate' ? 'aggregate' : 'resource',
+            id: Number(id),
+            name: undefined,
+          });
+        }}
+      >
+        {choices.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </NativeSelect>
+    </FormField>
+  );
+}
+
 function ProfileRuleRow({
   rule,
   index,
@@ -175,29 +228,9 @@ function ProfileRuleRow({
   onMove: (from: number, to: number) => void;
   onRemove: (index: number) => void;
 }) {
-  const keyOf = (value: ProfileRule) => `${value.type}:${value.id}`;
   return (
     <div className="flex flex-wrap items-end gap-2 rounded-sm border border-border-soft bg-surface p-2">
-      <FormField label="来源" htmlFor={`profile-rule-${index}`} className="min-w-[220px] flex-1">
-        <NativeSelect
-          id={`profile-rule-${index}`}
-          value={keyOf(rule)}
-          onChange={(event) => {
-            const [type, id] = event.target.value.split(':');
-            onPatch(index, {
-              type: type === 'aggregate' ? 'aggregate' : 'resource',
-              id: Number(id),
-              name: undefined,
-            });
-          }}
-        >
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
+      {ruleSourceField({ rule, index, options, onPatch })}
       <FormField label="更新间隔（秒）" htmlFor={`profile-rule-interval-${index}`}>
         <Input
           id={`profile-rule-interval-${index}`}

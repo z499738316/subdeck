@@ -119,18 +119,14 @@ function FamilyServiceFields({
   );
 }
 
-function FamilyServiceInputs({
+function FamilyNameGroupFields({
   values,
   patch,
   errors,
-  editing,
-  host,
 }: {
   values: FamilyFormValues;
   patch: (next: Partial<FamilyFormValues>) => void;
   errors: FamilyFormErrors;
-  editing: boolean;
-  host: string;
 }) {
   return (
     <>
@@ -160,6 +156,26 @@ function FamilyServiceInputs({
           onChange={(event) => patch({ group: event.target.value })}
         />
       </FormField>
+    </>
+  );
+}
+
+function FamilyServiceInputs({
+  values,
+  patch,
+  errors,
+  editing,
+  host,
+}: {
+  values: FamilyFormValues;
+  patch: (next: Partial<FamilyFormValues>) => void;
+  errors: FamilyFormErrors;
+  editing: boolean;
+  host: string;
+}) {
+  return (
+    <>
+      <FamilyNameGroupFields values={values} patch={patch} errors={errors} />
       <FormField
         label="服务 URL"
         required={!editing}

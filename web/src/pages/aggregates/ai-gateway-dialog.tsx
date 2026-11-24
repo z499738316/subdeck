@@ -80,6 +80,37 @@ interface GatewayModel {
   weight: number;
 }
 
+function modelsTable(models: GatewayModel[]) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px] text-left text-body">
+        <thead className="text-meta text-muted">
+          <tr>
+            <th className="py-1 pr-3">名称</th>
+            <th className="py-1 pr-3">模型</th>
+            <th className="py-1 pr-3">协议</th>
+            <th className="py-1 pr-3">权重</th>
+            <th className="py-1">状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.map((model) => (
+            <tr key={model.id} className="border-t border-border-soft">
+              <td className="py-1.5 pr-3">{model.name}</td>
+              <td className="py-1.5 pr-3 font-mono text-meta">{model.model}</td>
+              <td className="py-1.5 pr-3 font-mono text-meta">{model.protocol}</td>
+              <td className="py-1.5 pr-3 font-mono text-meta">{model.weight}</td>
+              <td className="py-1.5 text-meta">
+                {!model.enabled ? '已停用' : model.hasKey ? '可用' : '缺少 Key'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Models({ aggregate }: { aggregate: Aggregate }) {
   const preview = useQuery({
     queryKey: ['aggregate', aggregate.id, 'gateway-preview'],
@@ -117,32 +148,7 @@ function Models({ aggregate }: { aggregate: Aggregate }) {
       {models.length === 0 ? (
         <Alert tone="warn">当前没有可用模型，请先在编辑器中添加。</Alert>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-body">
-            <thead className="text-meta text-muted">
-              <tr>
-                <th className="py-1 pr-3">名称</th>
-                <th className="py-1 pr-3">模型</th>
-                <th className="py-1 pr-3">协议</th>
-                <th className="py-1 pr-3">权重</th>
-                <th className="py-1">状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {models.map((model) => (
-                <tr key={model.id} className="border-t border-border-soft">
-                  <td className="py-1.5 pr-3">{model.name}</td>
-                  <td className="py-1.5 pr-3 font-mono text-meta">{model.model}</td>
-                  <td className="py-1.5 pr-3 font-mono text-meta">{model.protocol}</td>
-                  <td className="py-1.5 pr-3 font-mono text-meta">{model.weight}</td>
-                  <td className="py-1.5 text-meta">
-                    {!model.enabled ? '已停用' : model.hasKey ? '可用' : '缺少 Key'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        modelsTable(models)
       )}
     </div>
   );
@@ -253,6 +259,38 @@ function useGatewayCopy(aggregate: Aggregate) {
   });
 }
 
+function gatewayOneTimePanel({
+  aggregate,
+  oneTime,
+  onClose,
+}: {
+  aggregate: Aggregate;
+  oneTime: string;
+  onClose: () => void;
+}) {
+  return (
+    <OneTimeSecret
+      title="新网关密钥（仅显示一次）"
+      items={[
+        {
+          label: '新密钥',
+          value: oneTime,
+          masked: true,
+          copyLabel: '复制密钥',
+        },
+        {
+          label: '受保护链接',
+          value: withToken(aggregateUrl(aggregate.publicPath), oneTime),
+          masked: true,
+          copyLabel: '复制受保护链接',
+        },
+      ]}
+      description="旧密钥已立即失效；关闭后无法再次查看，请先复制需要的内容。"
+      onClose={onClose}
+    />
+  );
+}
+
 function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
   const token = useGatewayTokenRotation(aggregate);
   const key = aggregateSecretKey(aggregate.id);
@@ -289,27 +327,13 @@ function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
           </Button>
         </div>
       </div>
-      {token.oneTime ? (
-        <OneTimeSecret
-          title="新网关密钥（仅显示一次）"
-          items={[
-            {
-              label: '新密钥',
-              value: token.oneTime,
-              masked: true,
-              copyLabel: '复制密钥',
-            },
-            {
-              label: '受保护链接',
-              value: withToken(aggregateUrl(aggregate.publicPath), token.oneTime),
-              masked: true,
-              copyLabel: '复制受保护链接',
-            },
-          ]}
-          description="旧密钥已立即失效；关闭后无法再次查看，请先复制需要的内容。"
-          onClose={() => token.setOneTime('')}
-        />
-      ) : null}
+      {token.oneTime
+        ? gatewayOneTimePanel({
+            aggregate,
+            oneTime: token.oneTime,
+            onClose: () => token.setOneTime(''),
+          })
+        : null}
       <ConfirmDialog
         open={token.confirmOpen}
         onOpenChange={token.setConfirmOpen}
@@ -323,6 +347,35 @@ function TokenPanel({ aggregate }: { aggregate: Aggregate }) {
           void token.rotate();
         }}
       />
+    </div>
+  );
+}
+
+function gatewayTabBar({
+  tab,
+  onTabChange,
+}: {
+  tab: 'connect' | 'models' | 'budget';
+  onTabChange: (tab: 'connect' | 'models' | 'budget') => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {(
+        [
+          ['connect', '接入信息'],
+          ['models', '模型列表'],
+          ['budget', '预算与用量'],
+        ] as const
+      ).map(([key, label]) => (
+        <Button
+          key={key}
+          size="sm"
+          variant={tab === key ? 'primary' : 'secondary'}
+          onClick={() => onTabChange(key)}
+        >
+          {label}
+        </Button>
+      ))}
     </div>
   );
 }
@@ -355,24 +408,7 @@ export function AiGatewayDialog({
               {!aggregate.enabled ? (
                 <Alert tone="warn">聚合已停用，网关地址会返回 404。</Alert>
               ) : null}
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    ['connect', '接入信息'],
-                    ['models', '模型列表'],
-                    ['budget', '预算与用量'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <Button
-                    key={key}
-                    size="sm"
-                    variant={tab === key ? 'primary' : 'secondary'}
-                    onClick={() => setTab(key)}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
+              {gatewayTabBar({ tab, onTabChange: setTab })}
               {tab === 'connect' ? (
                 <>
                   <Snippet title="网关 Base URL" value={gatewayBase(aggregate)} />

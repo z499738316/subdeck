@@ -86,6 +86,24 @@ export function BookSourceList({
   );
 }
 
+function bookSourceRowMeta(item: BookSourceItem) {
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta">
+      <span className={cn('truncate', item.status === 'pass' ? 'text-success' : 'text-warn')}>
+        {item.reasonLabel ||
+          item.reasonCode ||
+          (item.status === 'unchecked' ? '尚未体检' : '无原因码')}
+      </span>
+      <span className="text-dim">耗时 {formatNumber(item.elapsedMs ?? 0)}ms</span>
+      {item.collections?.length ? (
+        <span className="truncate text-muted">
+          {item.collections.map((collection) => collection.name || `#${collection.id}`).join('、')}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function BookSourceRow({
   item,
   rechecking,
@@ -135,21 +153,7 @@ function BookSourceRow({
           </Button>
         </div>
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta">
-        <span className={cn('truncate', item.status === 'pass' ? 'text-success' : 'text-warn')}>
-          {item.reasonLabel ||
-            item.reasonCode ||
-            (item.status === 'unchecked' ? '尚未体检' : '无原因码')}
-        </span>
-        <span className="text-dim">耗时 {formatNumber(item.elapsedMs ?? 0)}ms</span>
-        {item.collections?.length ? (
-          <span className="truncate text-muted">
-            {item.collections
-              .map((collection) => collection.name || `#${collection.id}`)
-              .join('、')}
-          </span>
-        ) : null}
-      </div>
+      {bookSourceRowMeta(item)}
     </li>
   );
 }

@@ -15,6 +15,36 @@ export function TvboxCheckPanel({ resource }: ResourceAuxPanelProps) {
   return <TvboxPanelShell resource={resource} panel={panel} />;
 }
 
+function tvboxPanelActions({
+  panel,
+  disabled,
+}: {
+  panel: ReturnType<typeof useTvboxPanel>;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={() => panel.setStartOpen(true)}
+        disabled={disabled}
+      >
+        <Play aria-hidden className="size-3.5" />
+        立即体检
+      </Button>
+      <Button variant="secondary" size="sm" onClick={() => panel.setHistoryOpen(true)}>
+        <History aria-hidden className="size-3.5" />
+        历史
+      </Button>
+      <Button variant="secondary" size="sm" onClick={() => panel.setTemplateOpen(true)}>
+        <Settings2 aria-hidden className="size-3.5" />
+        模板
+      </Button>
+    </>
+  );
+}
+
 function TvboxPanelShell({
   resource,
   panel,
@@ -41,27 +71,7 @@ function TvboxPanelShell({
           </span>
         ) : null
       }
-      actions={
-        <>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => panel.setStartOpen(true)}
-            disabled={Boolean(data?.activeRun)}
-          >
-            <Play aria-hidden className="size-3.5" />
-            立即体检
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => panel.setHistoryOpen(true)}>
-            <History aria-hidden className="size-3.5" />
-            历史
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => panel.setTemplateOpen(true)}>
-            <Settings2 aria-hidden className="size-3.5" />
-            模板
-          </Button>
-        </>
-      }
+      actions={tvboxPanelActions({ panel, disabled: Boolean(data?.activeRun) })}
     >
       {summary.isPending ? <LoadingState variant="line" /> : null}
       {summary.isError ? (

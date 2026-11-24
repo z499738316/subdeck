@@ -71,6 +71,51 @@ function ClearArmedPanel({ onUndo }: { onUndo: () => void }) {
   );
 }
 
+function storedKeyHeader({
+  editor,
+  authNone,
+  onClear,
+}: {
+  editor: AiModelEditor;
+  authNone: boolean;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div className="text-label font-medium text-text-soft">API Key</div>
+        <div className="mt-1 flex items-center gap-2">
+          <span
+            aria-label="API Key 已设置，已隐藏"
+            className="font-mono text-body tracking-[0.2em] text-muted"
+          >
+            ••••••••
+          </span>
+          <span className="rounded-xs border border-success/40 bg-success-soft px-1.5 py-0.5 text-meta text-success">
+            已设置
+          </span>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <Button variant="secondary" size="sm" onClick={editor.startKeyRotation}>
+          <RefreshCw aria-hidden className="size-3.5" />
+          轮换
+        </Button>
+        <Button
+          variant="danger-outline"
+          size="sm"
+          disabled={!authNone}
+          title={authNone ? undefined : '请先把鉴权方式改为「上游不需要鉴权」'}
+          onClick={onClear}
+        >
+          <Trash2 aria-hidden className="size-3.5" />
+          清除
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function StoredKeyPanel({
   editor,
   authNone,
@@ -83,38 +128,7 @@ function StoredKeyPanel({
   const [clearOpen, setClearOpen] = useState(false);
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-label font-medium text-text-soft">API Key</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span
-              aria-label="API Key 已设置，已隐藏"
-              className="font-mono text-body tracking-[0.2em] text-muted"
-            >
-              ••••••••
-            </span>
-            <span className="rounded-xs border border-success/40 bg-success-soft px-1.5 py-0.5 text-meta text-success">
-              已设置
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Button variant="secondary" size="sm" onClick={editor.startKeyRotation}>
-            <RefreshCw aria-hidden className="size-3.5" />
-            轮换
-          </Button>
-          <Button
-            variant="danger-outline"
-            size="sm"
-            disabled={!authNone}
-            title={authNone ? undefined : '请先把鉴权方式改为「上游不需要鉴权」'}
-            onClick={() => setClearOpen(true)}
-          >
-            <Trash2 aria-hidden className="size-3.5" />
-            清除
-          </Button>
-        </div>
-      </div>
+      {storedKeyHeader({ editor, authNone, onClear: () => setClearOpen(true) })}
       {authNone ? (
         <p className="text-meta text-warn">
           上游不需要鉴权；清除后保存生效，已保存的 Key 不会回显。

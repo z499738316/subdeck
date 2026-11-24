@@ -158,6 +158,42 @@ function RunOverview({ run }: { run?: TvboxRun }) {
   );
 }
 
+function checkRow(check: TvboxCheckItem) {
+  return (
+    <tr
+      key={check.id ?? `${check.targetHash}-${check.targetName}`}
+      className="border-t border-border-soft"
+    >
+      <td className="max-w-[260px] px-2 py-1.5">
+        <div className="truncate text-text-soft">{check.targetName || '—'}</div>
+        <div className="truncate text-dim">
+          {check.targetTypeLabel || check.targetType} · {check.host || '—'}
+        </div>
+      </td>
+      <td className="px-2 py-1.5">
+        <span
+          className={cn(
+            'font-medium',
+            check.status === 'pass' && 'text-success',
+            check.status === 'suspect' && 'text-warn',
+            check.status === 'unknown' && 'text-muted',
+          )}
+        >
+          {check.statusLabel || check.status}
+        </span>
+      </td>
+      <td className="max-w-[220px] truncate px-2 py-1.5 text-muted">
+        {check.reasonLabel || check.reasonCode || '—'}
+      </td>
+      <td className="px-2 py-1.5 font-mono text-text-soft">{check.httpStatus || '—'}</td>
+      <td className="px-2 py-1.5 font-mono text-text-soft">
+        {formatNumber(check.elapsedMs ?? 0)}ms
+      </td>
+      <td className="px-2 py-1.5 font-mono text-text-soft">{formatBytes(check.bodyBytes ?? 0)}</td>
+    </tr>
+  );
+}
+
 function ChecksTable({ checks }: { checks: TvboxCheckItem[] }) {
   const [status, setStatus] = React.useState('all');
   const filtered = status === 'all' ? checks : checks.filter((check) => check.status === status);
@@ -189,43 +225,7 @@ function ChecksTable({ checks }: { checks: TvboxCheckItem[] }) {
               <th className="px-2 py-1.5 font-medium">大小</th>
             </tr>
           </thead>
-          <tbody>
-            {filtered.map((check) => (
-              <tr
-                key={check.id ?? `${check.targetHash}-${check.targetName}`}
-                className="border-t border-border-soft"
-              >
-                <td className="max-w-[260px] px-2 py-1.5">
-                  <div className="truncate text-text-soft">{check.targetName || '—'}</div>
-                  <div className="truncate text-dim">
-                    {check.targetTypeLabel || check.targetType} · {check.host || '—'}
-                  </div>
-                </td>
-                <td className="px-2 py-1.5">
-                  <span
-                    className={cn(
-                      'font-medium',
-                      check.status === 'pass' && 'text-success',
-                      check.status === 'suspect' && 'text-warn',
-                      check.status === 'unknown' && 'text-muted',
-                    )}
-                  >
-                    {check.statusLabel || check.status}
-                  </span>
-                </td>
-                <td className="max-w-[220px] truncate px-2 py-1.5 text-muted">
-                  {check.reasonLabel || check.reasonCode || '—'}
-                </td>
-                <td className="px-2 py-1.5 font-mono text-text-soft">{check.httpStatus || '—'}</td>
-                <td className="px-2 py-1.5 font-mono text-text-soft">
-                  {formatNumber(check.elapsedMs ?? 0)}ms
-                </td>
-                <td className="px-2 py-1.5 font-mono text-text-soft">
-                  {formatBytes(check.bodyBytes ?? 0)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          <tbody>{filtered.map((check) => checkRow(check))}</tbody>
         </table>
       </div>
     </div>

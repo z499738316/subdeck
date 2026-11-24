@@ -42,44 +42,51 @@ function AggregationEnabledToggle({
   );
 }
 
-function AggregationEditorFields({ editor, editing }: { editor: Editor; editing: boolean }) {
+function AggregationBasicsFields({ editor, editing }: { editor: Editor; editing: boolean }) {
   const { form, errors, patch, nameInput, onSlugInput } = editor;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField
+        label="名称"
+        required
+        error={errors.name}
+        counter={`${form.name.length}/${AGG_NAME_MAX}`}
+      >
+        <Input
+          value={form.name}
+          maxLength={AGG_NAME_MAX}
+          placeholder="例如：团队工具聚合"
+          onChange={(event) => nameInput(event.target.value)}
+        />
+      </FormField>
+      <FormField
+        label="slug"
+        error={errors.slug}
+        hint={editing ? '留空保持当前 slug；修改会改变公开地址' : '留空由后端按名称生成'}
+        counter={`${form.slug.length}/${AGG_SLUG_MAX}`}
+      >
+        <Input
+          value={form.slug}
+          maxLength={AGG_SLUG_MAX}
+          spellCheck={false}
+          placeholder="小写字母/数字/连字符"
+          className="font-mono"
+          onChange={(event) => {
+            onSlugInput();
+            patch({ slug: event.target.value });
+          }}
+        />
+      </FormField>
+    </div>
+  );
+}
+
+function AggregationEditorFields({ editor, editing }: { editor: Editor; editing: boolean }) {
+  const { form, errors, patch } = editor;
   const preview = form.slug.trim() || '（保存后由后端按名称生成）';
   return (
     <DialogBody className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          label="名称"
-          required
-          error={errors.name}
-          counter={`${form.name.length}/${AGG_NAME_MAX}`}
-        >
-          <Input
-            value={form.name}
-            maxLength={AGG_NAME_MAX}
-            placeholder="例如：团队工具聚合"
-            onChange={(event) => nameInput(event.target.value)}
-          />
-        </FormField>
-        <FormField
-          label="slug"
-          error={errors.slug}
-          hint={editing ? '留空保持当前 slug；修改会改变公开地址' : '留空由后端按名称生成'}
-          counter={`${form.slug.length}/${AGG_SLUG_MAX}`}
-        >
-          <Input
-            value={form.slug}
-            maxLength={AGG_SLUG_MAX}
-            spellCheck={false}
-            placeholder="小写字母/数字/连字符"
-            className="font-mono"
-            onChange={(event) => {
-              onSlugInput();
-              patch({ slug: event.target.value });
-            }}
-          />
-        </FormField>
-      </div>
+      <AggregationBasicsFields editor={editor} editing={editing} />
       <FormField
         label="说明"
         error={errors.description}

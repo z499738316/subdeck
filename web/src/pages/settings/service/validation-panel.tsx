@@ -47,6 +47,36 @@ function ValidationIssues({ view }: { view: NonNullable<ValidationPanelState['vi
   );
 }
 
+function ValidationRunBar({
+  checking,
+  view,
+  onRun,
+}: {
+  checking: boolean;
+  view: ValidationPanelState['view'];
+  onRun: () => void;
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onRun}
+        loading={checking}
+        data-testid="action-run-validation"
+      >
+        <ShieldCheck aria-hidden className="size-3.5" />
+        校验全部资源
+      </Button>
+      {view ? (
+        <span className="text-meta text-muted" data-testid="validation-summary">
+          {validationResultText(view)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function ValidationPanel() {
   const [state, setState] = useState<ValidationPanelState>({ status: 'unchecked' });
   const meta = VALIDATION_STATUS_META[state.status];
@@ -71,23 +101,11 @@ export function ValidationPanel() {
       <p className="text-meta text-muted">
         按当前保存规则重新扫描全部资源；只读，不修改任何内容。结果只显示资源名称与问题，不包含内容、来源链接或密钥。
       </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void run()}
-          loading={state.status === 'checking'}
-          data-testid="action-run-validation"
-        >
-          <ShieldCheck aria-hidden className="size-3.5" />
-          校验全部资源
-        </Button>
-        {state.view ? (
-          <span className="text-meta text-muted" data-testid="validation-summary">
-            {validationResultText(state.view)}
-          </span>
-        ) : null}
-      </div>
+      <ValidationRunBar
+        checking={state.status === 'checking'}
+        view={state.view}
+        onRun={() => void run()}
+      />
       {state.status === 'error' ? (
         <div
           role="alert"

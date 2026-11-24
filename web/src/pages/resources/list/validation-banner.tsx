@@ -10,6 +10,7 @@ import {
   normalizeValidation,
   validationStatus,
   type ValidationFinding,
+  type ValidationSummaryView,
   type ValidationView,
 } from './validation-model';
 
@@ -40,6 +41,73 @@ function ValidationFindings({ data }: { data: ValidationView }) {
   );
 }
 
+function validationStatusSpans({
+  status,
+  summary,
+  checkedAt,
+  error,
+}: {
+  status: keyof typeof STATUS_LABELS;
+  summary: ValidationSummaryView;
+  checkedAt: string | null | undefined;
+  error: unknown;
+}) {
+  return (
+    <>
+      {status === 'ok' ? (
+        <span className="text-meta text-muted">{summary.resources} 个资源全部通过</span>
+      ) : null}
+      {status === 'issues' ? (
+        <span className="flex items-center gap-1.5 text-meta">
+          <Badge tone="warn" outlined>
+            {summary.withIssues} 个资源有问题
+          </Badge>
+          {summary.errors ? <span className="text-danger">{summary.errors} 个错误</span> : null}
+          {summary.warnings ? <span className="text-warn">{summary.warnings} 个警告</span> : null}
+        </span>
+      ) : null}
+      {status === 'error' ? (
+        <span className="min-w-0 flex-1 truncate text-meta text-danger">{errorMessage(error)}</span>
+      ) : null}
+      {status === 'idle' && checkedAt ? (
+        <span className="text-meta text-muted">{formatDateTime(checkedAt)}</span>
+      ) : null}
+    </>
+  );
+}
+
+function validationBannerActions({
+  checkedAt,
+  status,
+  isFetching,
+  onRetry,
+}: {
+  checkedAt: string | null | undefined;
+  status: keyof typeof STATUS_LABELS;
+  isFetching: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <span className="ml-auto flex items-center gap-2">
+      {checkedAt ? (
+        <span className="hidden text-meta text-muted sm:inline">
+          上次 {formatDateTime(checkedAt)}
+        </span>
+      ) : null}
+      <Button
+        size="sm"
+        variant="ghost"
+        data-testid="action-run-validation"
+        loading={isFetching}
+        loadingLabel="校验中…"
+        onClick={onRetry}
+      >
+        {status === 'error' ? '重试' : '运行校验'}
+      </Button>
+    </span>
+  );
+}
+
 export function ValidationBanner() {
   const query = useQuery({
     queryKey: queryKeys.validation,
@@ -66,43 +134,13 @@ export function ValidationBanner() {
           status={status === 'issues' ? 'warn' : status}
           label={`资源格式校验 · ${STATUS_LABELS[status]}`}
         />
-        {status === 'ok' ? (
-          <span className="text-meta text-muted">{summary.resources} 个资源全部通过</span>
-        ) : null}
-        {status === 'issues' ? (
-          <span className="flex items-center gap-1.5 text-meta">
-            <Badge tone="warn" outlined>
-              {summary.withIssues} 个资源有问题
-            </Badge>
-            {summary.errors ? <span className="text-danger">{summary.errors} 个错误</span> : null}
-            {summary.warnings ? <span className="text-warn">{summary.warnings} 个警告</span> : null}
-          </span>
-        ) : null}
-        {status === 'error' ? (
-          <span className="min-w-0 flex-1 truncate text-meta text-danger">
-            {errorMessage(query.error)}
-          </span>
-        ) : null}
-        {status === 'idle' && data?.checkedAt ? (
-          <span className="text-meta text-muted">{formatDateTime(data.checkedAt)}</span>
-        ) : null}
-        <span className="ml-auto flex items-center gap-2">
-          {data?.checkedAt ? (
-            <span className="hidden text-meta text-muted sm:inline">
-              上次 {formatDateTime(data.checkedAt)}
-            </span>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="action-run-validation"
-            loading={query.isFetching}
-            loadingLabel="校验中…"
-            onClick={() => void query.refetch()}
-          >
-            {status === 'error' ? '重试' : '运行校验'}
-          </Button>
-        </span>
+        {validationStatusSpans({ status, summary, checkedAt: data?.checkedAt, error: query.error })}
+        {validationBannerActions({
+          checkedAt: data?.checkedAt,
+          status,
+          isFetching: query.isFetching,
+          onRetry: () => void query.refetch(),
+        })}
       </div>
       {status === 'issues' && data ? <ValidationFindings data={data} /> : null}
     </div>

@@ -27,6 +27,74 @@ function ruleOptions(form: AggregateFormState, candidates: Resource[]): Selector
   });
 }
 
+function ruleSubtypeField(
+  form: AggregateFormState,
+  patch: (next: Partial<AggregateFormState>) => void,
+  lockType: boolean,
+) {
+  return (
+    <FormField
+      label="规则子类型"
+      htmlFor="agg-rule-type"
+      hint={lockType ? '子类型创建后不可变更，公开地址保持固定。' : undefined}
+    >
+      <NativeSelect
+        id="agg-rule-type"
+        value={form.ruleType}
+        disabled={lockType}
+        onChange={(event) => {
+          if (lockType) return;
+          patch({ ruleType: event.target.value, ruleIds: [], rulePolicies: {} });
+        }}
+      >
+        {RULE_TYPES.map((type) => (
+          <option key={type} value={type}>
+            {RULE_TYPE_LABELS[type]}
+          </option>
+        ))}
+      </NativeSelect>
+    </FormField>
+  );
+}
+
+function ruleOutputFields(
+  form: AggregateFormState,
+  patch: (next: Partial<AggregateFormState>) => void,
+) {
+  if (form.ruleType === 'proxy') {
+    return (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FormField label="规则 behavior" htmlFor="agg-rule-behavior" hint="需与成员资源一致">
+          <NativeSelect
+            id="agg-rule-behavior"
+            value={form.behavior}
+            onChange={(event) => patch({ behavior: event.target.value })}
+          >
+            <option value="classical">classical</option>
+            <option value="domain">domain</option>
+            <option value="ipcidr">ipcidr</option>
+          </NativeSelect>
+        </FormField>
+        <FormField label="输出格式" htmlFor="agg-rule-format">
+          <NativeSelect
+            id="agg-rule-format"
+            value={form.format}
+            onChange={(event) => patch({ format: event.target.value })}
+          >
+            <option value="text">text</option>
+            <option value="yaml">yaml</option>
+          </NativeSelect>
+        </FormField>
+      </div>
+    );
+  }
+  return (
+    <Alert tone="info" title={RULE_TYPE_LABELS[form.ruleType]}>
+      该子类型不输出代理规则，只输出 Legado 规则 JSON；behavior 与格式不适用。
+    </Alert>
+  );
+}
+
 function RulesBehaviorFields({
   form,
   patch,
@@ -38,56 +106,8 @@ function RulesBehaviorFields({
 }) {
   return (
     <>
-      <FormField
-        label="规则子类型"
-        htmlFor="agg-rule-type"
-        hint={lockType ? '子类型创建后不可变更，公开地址保持固定。' : undefined}
-      >
-        <NativeSelect
-          id="agg-rule-type"
-          value={form.ruleType}
-          disabled={lockType}
-          onChange={(event) => {
-            if (lockType) return;
-            patch({ ruleType: event.target.value, ruleIds: [], rulePolicies: {} });
-          }}
-        >
-          {RULE_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {RULE_TYPE_LABELS[type]}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
-      {form.ruleType === 'proxy' ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormField label="规则 behavior" htmlFor="agg-rule-behavior" hint="需与成员资源一致">
-            <NativeSelect
-              id="agg-rule-behavior"
-              value={form.behavior}
-              onChange={(event) => patch({ behavior: event.target.value })}
-            >
-              <option value="classical">classical</option>
-              <option value="domain">domain</option>
-              <option value="ipcidr">ipcidr</option>
-            </NativeSelect>
-          </FormField>
-          <FormField label="输出格式" htmlFor="agg-rule-format">
-            <NativeSelect
-              id="agg-rule-format"
-              value={form.format}
-              onChange={(event) => patch({ format: event.target.value })}
-            >
-              <option value="text">text</option>
-              <option value="yaml">yaml</option>
-            </NativeSelect>
-          </FormField>
-        </div>
-      ) : (
-        <Alert tone="info" title={RULE_TYPE_LABELS[form.ruleType]}>
-          该子类型不输出代理规则，只输出 Legado 规则 JSON；behavior 与格式不适用。
-        </Alert>
-      )}
+      {ruleSubtypeField(form, patch, lockType)}
+      {ruleOutputFields(form, patch)}
     </>
   );
 }

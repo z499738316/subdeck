@@ -15,6 +15,36 @@ export function BookSourceCheckPanel({ resource }: ResourceAuxPanelProps) {
   return <BookSourcePanelShell resource={resource} panel={panel} />;
 }
 
+function bookSourcePanelActions({
+  panel,
+  disabled,
+}: {
+  panel: ReturnType<typeof useBookSourcePanel>;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={() => panel.setStartOpen(true)}
+        disabled={disabled}
+      >
+        <Play aria-hidden className="size-3.5" />
+        立即体检
+      </Button>
+      <Button variant="secondary" size="sm" onClick={() => panel.setHistoryOpen(true)}>
+        <History aria-hidden className="size-3.5" />
+        历史
+      </Button>
+      <Button variant="secondary" size="sm" onClick={() => panel.setSettingsOpen(true)}>
+        <Settings2 aria-hidden className="size-3.5" />
+        设置
+      </Button>
+    </>
+  );
+}
+
 function BookSourcePanelShell({
   resource,
   panel,
@@ -35,27 +65,7 @@ function BookSourcePanelShell({
         </span>
       }
       meta={data ? `${formatNumber(data.summary.sourceTotal ?? 0)} 个书源` : null}
-      actions={
-        <>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => panel.setStartOpen(true)}
-            disabled={Boolean(data?.activeRun)}
-          >
-            <Play aria-hidden className="size-3.5" />
-            立即体检
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => panel.setHistoryOpen(true)}>
-            <History aria-hidden className="size-3.5" />
-            历史
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => panel.setSettingsOpen(true)}>
-            <Settings2 aria-hidden className="size-3.5" />
-            设置
-          </Button>
-        </>
-      }
+      actions={bookSourcePanelActions({ panel, disabled: Boolean(data?.activeRun) })}
     >
       {overview.isPending ? <LoadingState variant="table" rows={6} /> : null}
       {overview.isError ? (

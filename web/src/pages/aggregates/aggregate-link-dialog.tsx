@@ -115,8 +115,44 @@ function FormatRows({
   );
 }
 
+type SubstoreOptions = {
+  includeUnsupportedProxy: boolean;
+  prettyYaml: boolean;
+  noFlow: boolean;
+};
+
+function SubstoreOptionToggles({
+  options,
+  onChange,
+}: {
+  options: SubstoreOptions;
+  onChange: (next: SubstoreOptions) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-3 text-meta text-text-soft">
+      {(
+        [
+          ['includeUnsupportedProxy', '含不支持的协议'],
+          ['prettyYaml', '更易读的 YAML'],
+          ['noFlow', '不查询订阅流量'],
+        ] as const
+      ).map(([key, label]) => (
+        <label key={key} className="flex min-h-8 items-center gap-1.5">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--color-accent-fill)]"
+            checked={options[key]}
+            onChange={(event) => onChange({ ...options, [key]: event.target.checked })}
+          />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats: RuleFormat[] }) {
-  const [options, setOptions] = React.useState({
+  const [options, setOptions] = React.useState<SubstoreOptions>({
     includeUnsupportedProxy: false,
     prettyYaml: false,
     noFlow: false,
@@ -146,25 +182,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
         所有格式由订阅引擎原样输出，订阅控制台不额外注入规则或代理组。
         {aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'}
       </p>
-      <div className="flex flex-wrap gap-3 text-meta text-text-soft">
-        {(
-          [
-            ['includeUnsupportedProxy', '含不支持的协议'],
-            ['prettyYaml', '更易读的 YAML'],
-            ['noFlow', '不查询订阅流量'],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key} className="flex min-h-8 items-center gap-1.5">
-            <input
-              type="checkbox"
-              className="size-4 accent-[var(--color-accent-fill)]"
-              checked={options[key]}
-              onChange={(event) => setOptions({ ...options, [key]: event.target.checked })}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
+      <SubstoreOptionToggles options={options} onChange={setOptions} />
       <FormatRows aggregate={aggregate} formats={formats} options={options} />
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" loading={busy} onClick={() => void runPreview()}>
@@ -177,6 +195,44 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
           {preview}
         </pre>
       ) : null}
+    </div>
+  );
+}
+
+function RulePreviewControls({
+  format,
+  onFormatChange,
+  strategy,
+  onStrategyChange,
+}: {
+  format: string;
+  onFormatChange: (value: string) => void;
+  strategy: string;
+  onStrategyChange: (value: string) => void;
+}) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <label className="flex flex-col gap-1 text-label">
+        输出格式
+        <NativeSelect value={format} onChange={(event) => onFormatChange(event.target.value)}>
+          {RULE_FORMATS.map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      <label htmlFor="aggregate-merge-strategy" className="flex flex-col gap-1 text-label">
+        合并策略
+        <NativeSelect
+          id="aggregate-merge-strategy"
+          value={strategy}
+          onChange={(event) => onStrategyChange(event.target.value)}
+        >
+          <option value="merge">合并</option>
+          <option value="dedupe">去重</option>
+        </NativeSelect>
+      </label>
     </div>
   );
 }
@@ -200,29 +256,12 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
   };
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-label">
-          输出格式
-          <NativeSelect value={format} onChange={(event) => setFormat(event.target.value)}>
-            {RULE_FORMATS.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label htmlFor="aggregate-merge-strategy" className="flex flex-col gap-1 text-label">
-          合并策略
-          <NativeSelect
-            id="aggregate-merge-strategy"
-            value={strategy}
-            onChange={(event) => setStrategy(event.target.value)}
-          >
-            <option value="merge">合并</option>
-            <option value="dedupe">去重</option>
-          </NativeSelect>
-        </label>
-      </div>
+      <RulePreviewControls
+        format={format}
+        onFormatChange={setFormat}
+        strategy={strategy}
+        onStrategyChange={setStrategy}
+      />
       <div>
         <Button variant="secondary" size="sm" loading={busy} onClick={() => void run()}>
           生成预览

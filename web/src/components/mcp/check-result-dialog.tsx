@@ -42,6 +42,45 @@ function DiffDetails({ label, names }: { label: string; names: string[] }) {
   );
 }
 
+function renderOutcomeCards({ outcomes }: { outcomes: CheckOutcome[] }) {
+  return outcomes.map((outcome) => {
+    const category = checkCategory(outcome.errorCode);
+    return (
+      <div
+        key={outcome.key}
+        className="rounded-sm border border-border-soft bg-surface px-2.5 py-2"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 break-all text-label font-medium text-text">
+            {outcome.name}
+          </span>
+          {statusBadge(outcome)}
+          <span className="font-mono text-meta text-muted">
+            工具 {outcome.status === 'on' ? outcome.toolCount : '—'}
+          </span>
+          {outcome.diff ? (
+            <span className="font-mono text-meta text-info">
+              新增 {outcome.diff.added.length} / 删除 {outcome.diff.removed.length}
+            </span>
+          ) : null}
+        </div>
+        {category ? <p className="mt-1 text-meta text-text-soft">错误类别：{category}</p> : null}
+        {outcome.status === 'bad' ? (
+          <p className="mt-1 text-meta text-text-soft">本次未更新缓存</p>
+        ) : null}
+        {outcome.status === 'warn' ? (
+          <p className="mt-1 text-meta text-text-soft">未计算删除</p>
+        ) : null}
+        {outcome.recovered ? (
+          <p className="mt-1 text-meta text-success">上游已恢复，工具缓存已更新。</p>
+        ) : null}
+        <DiffDetails label="新增" names={outcome.diff?.added ?? []} />
+        <DiffDetails label="删除" names={outcome.diff?.removed ?? []} />
+      </div>
+    );
+  });
+}
+
 export function CheckResultDialog({
   open,
   onOpenChange,
@@ -62,46 +101,7 @@ export function CheckResultDialog({
             本次检查包含 {outcomes.length} 个成员；仅展示本次结果，关闭后不保留。
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="flex flex-col gap-2">
-          {outcomes.map((outcome) => {
-            const category = checkCategory(outcome.errorCode);
-            return (
-              <div
-                key={outcome.key}
-                className="rounded-sm border border-border-soft bg-surface px-2.5 py-2"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 break-all text-label font-medium text-text">
-                    {outcome.name}
-                  </span>
-                  {statusBadge(outcome)}
-                  <span className="font-mono text-meta text-muted">
-                    工具 {outcome.status === 'on' ? outcome.toolCount : '—'}
-                  </span>
-                  {outcome.diff ? (
-                    <span className="font-mono text-meta text-info">
-                      新增 {outcome.diff.added.length} / 删除 {outcome.diff.removed.length}
-                    </span>
-                  ) : null}
-                </div>
-                {category ? (
-                  <p className="mt-1 text-meta text-text-soft">错误类别：{category}</p>
-                ) : null}
-                {outcome.status === 'bad' ? (
-                  <p className="mt-1 text-meta text-text-soft">本次未更新缓存</p>
-                ) : null}
-                {outcome.status === 'warn' ? (
-                  <p className="mt-1 text-meta text-text-soft">未计算删除</p>
-                ) : null}
-                {outcome.recovered ? (
-                  <p className="mt-1 text-meta text-success">上游已恢复，工具缓存已更新。</p>
-                ) : null}
-                <DiffDetails label="新增" names={outcome.diff?.added ?? []} />
-                <DiffDetails label="删除" names={outcome.diff?.removed ?? []} />
-              </div>
-            );
-          })}
-        </DialogBody>
+        <DialogBody className="flex flex-col gap-2">{renderOutcomeCards({ outcomes })}</DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             关闭

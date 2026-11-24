@@ -84,6 +84,58 @@ function MemberRowActions({
   );
 }
 
+function MemberRowHeader({
+  member,
+  status,
+  checkStatus,
+  category,
+  updating,
+  callbacks,
+}: {
+  member: AggregationMember;
+  status: ReturnType<typeof memberStatus>;
+  checkStatus: string;
+  category: string;
+  updating: boolean;
+  callbacks: MemberCallbacks;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <TypeBadge code={member.transport} />
+          <Badge tone={member.enabled ? 'success' : 'neutral'}>
+            {member.enabled ? '已启用' : '已停用'}
+          </Badge>
+          <StatusLamp status={healthLamp(member.health?.status)} label={status.label} />
+          {checkStatus === 'bad' ? (
+            <>
+              <Badge tone="danger">检查失败</Badge>
+              {category ? <Badge>{category}</Badge> : null}
+            </>
+          ) : null}
+          {checkStatus === 'warn' ? (
+            <>
+              <Badge tone="warn">有警告</Badge>
+              <Badge>{category || '工具列表不完整'}</Badge>
+            </>
+          ) : null}
+        </div>
+        <h3 className="mt-1 break-all text-body font-semibold text-text">{member.name}</h3>
+        <p className="mt-0.5 break-all font-mono text-meta text-muted">
+          {member.slug} · 工具前缀 {memberPrefix(member)}
+        </p>
+      </div>
+      <Switch
+        checked={member.enabled}
+        disabled={updating}
+        aria-label={`启用成员 ${member.name}`}
+        onCheckedChange={(checked) => callbacks.onToggleEnabled(member, checked)}
+      />
+    </div>
+  );
+}
+
 function MemberRow({
   member,
   checking,
@@ -108,39 +160,14 @@ function MemberRow({
       className="min-h-10 rounded-md border border-border-soft bg-surface-sunken p-3"
       data-testid={`mcp-member-row-${member.id}`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <TypeBadge code={member.transport} />
-            <Badge tone={member.enabled ? 'success' : 'neutral'}>
-              {member.enabled ? '已启用' : '已停用'}
-            </Badge>
-            <StatusLamp status={healthLamp(member.health?.status)} label={status.label} />
-            {checkStatus === 'bad' ? (
-              <>
-                <Badge tone="danger">检查失败</Badge>
-                {category ? <Badge>{category}</Badge> : null}
-              </>
-            ) : null}
-            {checkStatus === 'warn' ? (
-              <>
-                <Badge tone="warn">有警告</Badge>
-                <Badge>{category || '工具列表不完整'}</Badge>
-              </>
-            ) : null}
-          </div>
-          <h3 className="mt-1 break-all text-body font-semibold text-text">{member.name}</h3>
-          <p className="mt-0.5 break-all font-mono text-meta text-muted">
-            {member.slug} · 工具前缀 {memberPrefix(member)}
-          </p>
-        </div>
-        <Switch
-          checked={member.enabled}
-          disabled={updating}
-          aria-label={`启用成员 ${member.name}`}
-          onCheckedChange={(checked) => callbacks.onToggleEnabled(member, checked)}
-        />
-      </div>
+      <MemberRowHeader
+        member={member}
+        status={status}
+        checkStatus={checkStatus}
+        category={category}
+        updating={updating}
+        callbacks={callbacks}
+      />
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-meta text-muted">
         <span>工具 {formatNumber(member.toolCount)}</span>
         <span>最近检查 {checkTimeLabel(member.health?.lastCheckAt || member.lastCheckAt)}</span>

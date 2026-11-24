@@ -216,6 +216,39 @@ function SubscriptionEditorDialogs({
   );
 }
 
+function subscriptionEditorBody({ editor }: { editor: ReturnType<typeof useSubscriptionEditor> }) {
+  return (
+    <DialogBody className="flex flex-col gap-4">
+      <ErrorList errors={editor.state.errors} />
+      {editor.oneTimeLink ? (
+        <OneTimeSecret
+          title="一次性订阅链接"
+          items={[
+            {
+              label: '订阅链接',
+              value: editor.oneTimeLink,
+              masked: true,
+              copyLabel: '复制链接',
+            },
+          ]}
+          description="包含访问密钥，关闭后不再显示；请立即复制。"
+          onCopied={() => editor.setOneTimeCopied(true)}
+          onClose={editor.finishOneTime}
+        />
+      ) : null}
+      <SubscriptionEditorBody
+        loading={editor.loading}
+        form={editor.state.form}
+        patch={editor.state.patch}
+        hasStored={editor.hasStored}
+        preview={editor.state.preview}
+        previewing={editor.state.previewing}
+        onPreview={editor.doPreview}
+      />
+    </DialogBody>
+  );
+}
+
 export function SubscriptionEditorSheet({
   open,
   onOpenChange,
@@ -238,34 +271,7 @@ export function SubscriptionEditorSheet({
               {subscription ? subscription.name : '订阅名称必须唯一；保存后可创建独立公开链接。'}
             </DialogDescription>
           </DialogHeader>
-          <DialogBody className="flex flex-col gap-4">
-            <ErrorList errors={editor.state.errors} />
-            {editor.oneTimeLink ? (
-              <OneTimeSecret
-                title="一次性订阅链接"
-                items={[
-                  {
-                    label: '订阅链接',
-                    value: editor.oneTimeLink,
-                    masked: true,
-                    copyLabel: '复制链接',
-                  },
-                ]}
-                description="包含访问密钥，关闭后不再显示；请立即复制。"
-                onCopied={() => editor.setOneTimeCopied(true)}
-                onClose={editor.finishOneTime}
-              />
-            ) : null}
-            <SubscriptionEditorBody
-              loading={editor.loading}
-              form={editor.state.form}
-              patch={editor.state.patch}
-              hasStored={editor.hasStored}
-              preview={editor.state.preview}
-              previewing={editor.state.previewing}
-              onPreview={editor.doPreview}
-            />
-          </DialogBody>
+          {subscriptionEditorBody({ editor })}
           <DialogFooter>
             <Button variant="secondary" onClick={editor.requestClose} disabled={editor.saving}>
               取消

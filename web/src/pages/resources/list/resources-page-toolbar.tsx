@@ -97,6 +97,62 @@ function McpToolbarBand(props: McpToolbarBandProps) {
   );
 }
 
+function resourceToolbarBand({
+  filter,
+  query,
+  onQueryChange,
+  aiType,
+  onAiTypeChange,
+  counts,
+  aiCounts,
+  view,
+  onViewChange,
+  resultCount,
+  loading,
+}: {
+  filter: FilterKey;
+  query: string;
+  onQueryChange: (value: string) => void;
+  aiType: AiTypeFilter;
+  onAiTypeChange: (value: AiTypeFilter) => void;
+  counts: FilterCounts;
+  aiCounts: Record<AiTypeFilter, number | string>;
+  view: ResourceView;
+  onViewChange: (view: ResourceView) => void;
+  resultCount: number;
+  loading: boolean;
+}) {
+  return (
+    <ConsoleBand className="flex flex-col gap-2">
+      <ResourcesFilterBar
+        filter={filter}
+        aiType={aiType}
+        counts={counts}
+        aiCounts={aiCounts}
+        onAiTypeChange={onAiTypeChange}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        {filter === 'subscriptions' ? null : (
+          <>
+            <SearchInput
+              id="resource-search"
+              value={query}
+              onChange={onQueryChange}
+              placeholder={searchPlaceholder(filter)}
+              label="搜索资源"
+              className="max-w-[380px]"
+            />
+            <span className="text-meta text-muted" aria-live="polite">
+              {loading ? '加载中…' : `${resultCount} 个结果`}
+            </span>
+            <ViewToggle view={view} onChange={onViewChange} />
+          </>
+        )}
+      </div>
+    </ConsoleBand>
+  );
+}
+
 /** 资源配置页与 MCP 类型子视图共用工具栏；MCP 只有卡片视图，隐藏表格切换。 */
 export function ResourcesPageToolbar({
   filter,
@@ -139,33 +195,17 @@ export function ResourcesPageToolbar({
       />
     );
   }
-  return (
-    <ConsoleBand className="flex flex-col gap-2">
-      <ResourcesFilterBar
-        filter={filter}
-        aiType={aiType}
-        counts={counts}
-        aiCounts={aiCounts}
-        onAiTypeChange={onAiTypeChange}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        {filter === 'subscriptions' ? null : (
-          <>
-            <SearchInput
-              id="resource-search"
-              value={query}
-              onChange={onQueryChange}
-              placeholder={searchPlaceholder(filter)}
-              label="搜索资源"
-              className="max-w-[380px]"
-            />
-            <span className="text-meta text-muted" aria-live="polite">
-              {loading ? '加载中…' : `${resultCount} 个结果`}
-            </span>
-            <ViewToggle view={view} onChange={onViewChange} />
-          </>
-        )}
-      </div>
-    </ConsoleBand>
-  );
+  return resourceToolbarBand({
+    filter,
+    query,
+    onQueryChange,
+    aiType,
+    onAiTypeChange,
+    counts,
+    aiCounts,
+    view,
+    onViewChange,
+    resultCount,
+    loading,
+  });
 }

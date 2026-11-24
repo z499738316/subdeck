@@ -78,6 +78,46 @@ function UnavailablePanel({ guide }: { guide: ClientGuideData }) {
   );
 }
 
+function GuideCopyActions({
+  enabled,
+  hasAccessToken,
+  copyingKind,
+  onRequestCopy,
+}: {
+  enabled: boolean;
+  hasAccessToken: boolean;
+  copyingKind: GuideCopyKind | null;
+  onRequestCopy: (kind: GuideCopyKind) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <GuideCopyButton
+        kind="link"
+        icon={<Copy aria-hidden className="size-3.5" />}
+        copyingKind={copyingKind}
+        disabled={!enabled}
+        onRequestCopy={onRequestCopy}
+      />
+      {hasAccessToken ? (
+        <GuideCopyButton
+          kind="token"
+          icon={<KeyRound aria-hidden className="size-3.5" />}
+          copyingKind={copyingKind}
+          disabled={!enabled}
+          onRequestCopy={onRequestCopy}
+        />
+      ) : null}
+      <GuideCopyButton
+        kind="snippet"
+        icon={<Copy aria-hidden className="size-3.5" />}
+        copyingKind={copyingKind}
+        disabled={!enabled}
+        onRequestCopy={onRequestCopy}
+      />
+    </div>
+  );
+}
+
 function PrimaryGuidePanel({
   guide,
   copyingKind,
@@ -115,31 +155,12 @@ function PrimaryGuidePanel({
       </section>
       <GuideSteps steps={guide.steps} />
       <GuideSnippet snippet={guide.snippetMasked} />
-      <div className="flex flex-wrap gap-1.5">
-        <GuideCopyButton
-          kind="link"
-          icon={<Copy aria-hidden className="size-3.5" />}
-          copyingKind={copyingKind}
-          disabled={!guide.enabled}
-          onRequestCopy={onRequestCopy}
-        />
-        {guide.hasAccessToken ? (
-          <GuideCopyButton
-            kind="token"
-            icon={<KeyRound aria-hidden className="size-3.5" />}
-            copyingKind={copyingKind}
-            disabled={!guide.enabled}
-            onRequestCopy={onRequestCopy}
-          />
-        ) : null}
-        <GuideCopyButton
-          kind="snippet"
-          icon={<Copy aria-hidden className="size-3.5" />}
-          copyingKind={copyingKind}
-          disabled={!guide.enabled}
-          onRequestCopy={onRequestCopy}
-        />
-      </div>
+      <GuideCopyActions
+        enabled={guide.enabled}
+        hasAccessToken={guide.hasAccessToken}
+        copyingKind={copyingKind}
+        onRequestCopy={onRequestCopy}
+      />
       <p className="text-meta text-muted">完整值只进剪贴板，不写页面/存储/日志。</p>
     </div>
   );

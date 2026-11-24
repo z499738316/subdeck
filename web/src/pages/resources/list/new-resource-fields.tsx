@@ -6,6 +6,25 @@ import { RuleTypePicker, type CreateKind } from './new-resource-kind-picker';
 import type { NewResourceValues } from './new-resource-schema';
 import { publicPathHint } from './slug-preview';
 
+function sourceUrlField({ form }: { form: UseFormReturn<NewResourceValues> }) {
+  return (
+    <FormField
+      label="第三方链接（可选）"
+      error={form.formState.errors.sourceUrl?.message}
+      hint="填写后创建时从链接拉取内容；也可以留空，创建后在编辑器中编写。"
+    >
+      <Input
+        {...form.register('sourceUrl')}
+        data-testid="field-sourceUrl"
+        type="url"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="https://example.com/config.json"
+      />
+    </FormField>
+  );
+}
+
 export function NewResourceFields({
   form,
   kind,
@@ -48,22 +67,7 @@ export function NewResourceFields({
           }
         />
       ) : null}
-      {showSource ? (
-        <FormField
-          label="第三方链接（可选）"
-          error={form.formState.errors.sourceUrl?.message}
-          hint="填写后创建时从链接拉取内容；也可以留空，创建后在编辑器中编写。"
-        >
-          <Input
-            {...form.register('sourceUrl')}
-            data-testid="field-sourceUrl"
-            type="url"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="https://example.com/config.json"
-          />
-        </FormField>
-      ) : null}
+      {showSource ? sourceUrlField({ form }) : null}
       {kind === 'ai_model' ? (
         <NewResourceAiFields form={form} />
       ) : (

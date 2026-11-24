@@ -27,6 +27,27 @@ function FixedRules() {
   );
 }
 
+function NotifyPolicyActions({ saving }: { saving: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button asChild variant="ghost" size="sm">
+        <Link to="/booksources" data-testid="action-open-book-checks">
+          <BookOpen aria-hidden className="size-3.5" />
+          书源体检设置
+        </Link>
+      </Button>
+      <Button
+        type="submit"
+        variant="primary"
+        loading={saving}
+        data-testid="action-save-notify-policy"
+      >
+        保存通知设置
+      </Button>
+    </div>
+  );
+}
+
 export function NotifyPolicyPanel({ defaultDedupe }: { defaultDedupe: number }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<NotifyPolicyNote>(null);
@@ -73,22 +94,7 @@ export function NotifyPolicyPanel({ defaultDedupe }: { defaultDedupe: number }) 
             {note.text}
           </p>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="ghost" size="sm">
-            <Link to="/booksources" data-testid="action-open-book-checks">
-              <BookOpen aria-hidden className="size-3.5" />
-              书源体检设置
-            </Link>
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={saving}
-            data-testid="action-save-notify-policy"
-          >
-            保存通知设置
-          </Button>
-        </div>
+        <NotifyPolicyActions saving={saving} />
       </form>
     </SectionPanel>
   );

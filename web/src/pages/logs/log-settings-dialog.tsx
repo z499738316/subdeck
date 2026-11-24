@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { api } from '@/lib/api';
+import type { Settings } from '@/lib/api-types';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
@@ -109,6 +110,49 @@ function LogSettingsFooter({
   );
 }
 
+function retentionDialogBody({
+  query,
+  settings,
+  value,
+  error,
+  pending,
+  setValue,
+  setValidationError,
+}: {
+  query: ReturnType<typeof useSettingsQuery>;
+  settings: Settings | undefined;
+  value: string;
+  error: string | null;
+  pending: boolean;
+  setValue: (value: string) => void;
+  setValidationError: (value: string | null) => void;
+}) {
+  return (
+    <DialogBody>
+      {query.isLoading ? <LoadingState variant="form" rows={2} /> : null}
+      {query.isError ? (
+        <ErrorState
+          compact
+          title="无法读取日志设置"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      ) : null}
+      {settings ? (
+        <RetentionFields
+          value={value}
+          error={error}
+          disabled={pending}
+          onChange={(next) => {
+            setValue(next);
+            setValidationError(null);
+          }}
+        />
+      ) : null}
+    </DialogBody>
+  );
+}
+
 function RetentionSettingsForm({
   onCancel,
   onSaved,
@@ -147,28 +191,15 @@ function RetentionSettingsForm({
 
   return (
     <>
-      <DialogBody>
-        {settingsQuery.isLoading ? <LoadingState variant="form" rows={2} /> : null}
-        {settingsQuery.isError ? (
-          <ErrorState
-            compact
-            title="无法读取日志设置"
-            error={settingsQuery.error}
-            onRetry={() => void settingsQuery.refetch()}
-          />
-        ) : null}
-        {settings ? (
-          <RetentionFields
-            value={value}
-            error={error}
-            disabled={mutation.isPending}
-            onChange={(next) => {
-              setValue(next);
-              setValidationError(null);
-            }}
-          />
-        ) : null}
-      </DialogBody>
+      {retentionDialogBody({
+        query: settingsQuery,
+        settings,
+        value,
+        error,
+        pending: mutation.isPending,
+        setValue,
+        setValidationError,
+      })}
       <LogSettingsFooter
         error={mutationError}
         pending={mutation.isPending}

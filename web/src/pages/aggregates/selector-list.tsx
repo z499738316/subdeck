@@ -125,6 +125,94 @@ function SelectedChips({
   );
 }
 
+function selectorToolbar({
+  searchable,
+  query,
+  onQueryChange,
+  optionCount,
+  enabledOptions,
+  selectedCount,
+  allSelected,
+  onChange,
+}: {
+  searchable: boolean;
+  query: string;
+  onQueryChange: (value: string) => void;
+  optionCount: number;
+  enabledOptions: SelectorOption[];
+  selectedCount: number;
+  allSelected: boolean;
+  onChange: (next: Array<number | string>) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {searchable && optionCount > 6 ? (
+        <SearchInput
+          value={query}
+          onChange={onQueryChange}
+          placeholder="搜索名称或 ID"
+          className="min-w-[150px]"
+        />
+      ) : null}
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!enabledOptions.length}
+        onClick={() => onChange(allSelected ? [] : enabledOptions.map((option) => option.id))}
+      >
+        {allSelected ? '全不选' : '全选可用'}
+      </Button>
+      <span className="text-meta text-muted">
+        已选 {selectedCount} / {optionCount}
+      </span>
+    </div>
+  );
+}
+
+function selectorListBox({
+  filtered,
+  selected,
+  showId,
+  testId,
+  emptyText,
+  query,
+  maxHeight,
+  onChange,
+}: {
+  filtered: SelectorOption[];
+  selected: Array<number | string>;
+  showId: boolean;
+  testId?: string;
+  emptyText: string;
+  query: string;
+  maxHeight: number;
+  onChange: (next: Array<number | string>) => void;
+}) {
+  return (
+    <div
+      className="flex flex-col gap-1 overflow-y-auto rounded-sm border border-border-soft bg-surface-sunken p-1"
+      style={{ maxHeight }}
+    >
+      {filtered.length ? (
+        filtered.map((option) => (
+          <SelectorRow
+            key={option.id}
+            option={option}
+            checked={selected.includes(option.id)}
+            id={`selector-${testId || 'list'}-${option.id}`}
+            showId={showId}
+            onToggle={() => onChange(toggle(selected, option.id))}
+          />
+        ))
+      ) : (
+        <p className="px-2 py-4 text-center text-meta text-muted">
+          {query.trim() ? '没有匹配的资源' : emptyText}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function SelectorList({
   options,
   selected,
@@ -149,27 +237,16 @@ export function SelectorList({
     enabledOptions.length > 0 && enabledOptions.every((option) => selected.includes(option.id));
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
-      <div className="flex flex-wrap items-center gap-2">
-        {searchable && options.length > 6 ? (
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            placeholder="搜索名称或 ID"
-            className="min-w-[150px]"
-          />
-        ) : null}
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={!enabledOptions.length}
-          onClick={() => onChange(allSelected ? [] : enabledOptions.map((option) => option.id))}
-        >
-          {allSelected ? '全不选' : '全选可用'}
-        </Button>
-        <span className="text-meta text-muted">
-          已选 {selected.length} / {options.length}
-        </span>
-      </div>
+      {selectorToolbar({
+        searchable,
+        query,
+        onQueryChange: setQuery,
+        optionCount: options.length,
+        enabledOptions,
+        selectedCount: selected.length,
+        allSelected,
+        onChange,
+      })}
       <SelectedChips
         options={options}
         selected={selected}
@@ -177,27 +254,16 @@ export function SelectorList({
         onChange={onChange}
         testId={testId}
       />
-      <div
-        className="flex flex-col gap-1 overflow-y-auto rounded-sm border border-border-soft bg-surface-sunken p-1"
-        style={{ maxHeight }}
-      >
-        {filtered.length ? (
-          filtered.map((option) => (
-            <SelectorRow
-              key={option.id}
-              option={option}
-              checked={selected.includes(option.id)}
-              id={`selector-${testId || 'list'}-${option.id}`}
-              showId={showId}
-              onToggle={() => onChange(toggle(selected, option.id))}
-            />
-          ))
-        ) : (
-          <p className="px-2 py-4 text-center text-meta text-muted">
-            {query.trim() ? '没有匹配的资源' : emptyText}
-          </p>
-        )}
-      </div>
+      {selectorListBox({
+        filtered,
+        selected,
+        showId,
+        testId,
+        emptyText,
+        query,
+        maxHeight,
+        onChange,
+      })}
     </div>
   );
 }

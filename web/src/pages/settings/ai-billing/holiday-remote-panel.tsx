@@ -66,6 +66,50 @@ interface ControlsProps {
   onClear: () => void;
 }
 
+function RemoteActionButtons({
+  enabled,
+  refreshing,
+  working,
+  cooldownLeft,
+  onRefresh,
+  onClear,
+}: {
+  enabled: boolean;
+  refreshing: boolean;
+  working: boolean;
+  cooldownLeft: number;
+  onRefresh: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <>
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        loading={refreshing}
+        disabled={working || !enabled || cooldownLeft > 0}
+        onClick={onRefresh}
+        data-testid="action-refresh-holidays"
+      >
+        <RefreshCw aria-hidden className="size-3.5" />
+        {!enabled ? '已关闭' : cooldownLeft > 0 ? `${cooldownLeft}s 后可再次刷新` : '立即刷新'}
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={working}
+        onClick={onClear}
+        data-testid="action-clear-holiday-cache"
+      >
+        <Trash2 aria-hidden className="size-3.5" />
+        清除远程缓存
+      </Button>
+    </>
+  );
+}
+
 function RemoteControls({
   remote,
   busy,
@@ -108,33 +152,14 @@ function RemoteControls({
           ))}
         </NativeSelect>
       </label>
-      <Button
-        type="button"
-        variant="primary"
-        size="sm"
-        loading={busy === 'refresh'}
-        disabled={working || !remote.enabled || cooldownLeft > 0}
-        onClick={onRefresh}
-        data-testid="action-refresh-holidays"
-      >
-        <RefreshCw aria-hidden className="size-3.5" />
-        {!remote.enabled
-          ? '已关闭'
-          : cooldownLeft > 0
-            ? `${cooldownLeft}s 后可再次刷新`
-            : '立即刷新'}
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={working}
-        onClick={onClear}
-        data-testid="action-clear-holiday-cache"
-      >
-        <Trash2 aria-hidden className="size-3.5" />
-        清除远程缓存
-      </Button>
+      <RemoteActionButtons
+        enabled={remote.enabled}
+        refreshing={busy === 'refresh'}
+        working={working}
+        cooldownLeft={cooldownLeft}
+        onRefresh={onRefresh}
+        onClear={onClear}
+      />
     </div>
   );
 }

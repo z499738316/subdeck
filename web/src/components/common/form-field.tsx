@@ -14,6 +14,37 @@ export interface FormFieldProps {
   hideLabel?: boolean;
 }
 
+function renderFieldLabel({
+  id,
+  label,
+  hideLabel,
+  required,
+  counter,
+}: {
+  id: string;
+  label: string;
+  hideLabel?: boolean;
+  required?: boolean;
+  counter?: string;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-2">
+      <label
+        htmlFor={id}
+        className={cn('text-label font-medium text-text-soft', hideLabel && 'sr-only')}
+      >
+        {label}
+        {required ? (
+          <span className="ml-0.5 text-danger" aria-hidden>
+            *
+          </span>
+        ) : null}
+      </label>
+      {counter ? <span className="font-mono text-meta text-dim num">{counter}</span> : null}
+    </div>
+  );
+}
+
 export function FormField({
   label,
   htmlFor,
@@ -45,20 +76,7 @@ export function FormField({
 
   return (
     <div className={cn('flex min-w-0 flex-col gap-1', className)}>
-      <div className="flex items-baseline justify-between gap-2">
-        <label
-          htmlFor={id}
-          className={cn('text-label font-medium text-text-soft', hideLabel && 'sr-only')}
-        >
-          {label}
-          {required ? (
-            <span className="ml-0.5 text-danger" aria-hidden>
-              *
-            </span>
-          ) : null}
-        </label>
-        {counter ? <span className="font-mono text-meta text-dim num">{counter}</span> : null}
-      </div>
+      {renderFieldLabel({ id, label, hideLabel, required, counter })}
       {control}
       {disabledReason ? (
         <p id={hintId} className="text-meta text-warn">

@@ -27,6 +27,25 @@ export interface FamilyServiceActions {
   onRetry: () => void;
 }
 
+function FamilyServiceEmpty({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div data-testid="state-empty" className="pt-3">
+      <EmptyState
+        compact
+        icon={<Plus aria-hidden className="size-5" />}
+        title="还没有家庭服务"
+        description="添加 NAS、路由器或自建服务，定期探测在线状态。"
+        primary={
+          <Button variant="primary" size="sm" onClick={onCreate}>
+            <Plus aria-hidden className="size-3.5" />
+            新建服务
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
 export function FamilyServiceList({
   items,
   loading,
@@ -57,22 +76,7 @@ export function FamilyServiceList({
     );
   }
   if (!items.length) {
-    return (
-      <div data-testid="state-empty" className="pt-3">
-        <EmptyState
-          compact
-          icon={<Plus aria-hidden className="size-5" />}
-          title="还没有家庭服务"
-          description="添加 NAS、路由器或自建服务，定期探测在线状态。"
-          primary={
-            <Button variant="primary" size="sm" onClick={actions.onCreate}>
-              <Plus aria-hidden className="size-3.5" />
-              新建服务
-            </Button>
-          }
-        />
-      </div>
-    );
+    return <FamilyServiceEmpty onCreate={actions.onCreate} />;
   }
   const groups = groupFamilyServices(items);
   return (

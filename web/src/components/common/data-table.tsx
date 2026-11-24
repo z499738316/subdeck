@@ -3,6 +3,7 @@ import {
   useTable,
   type Column,
   type ColumnDef,
+  type HeaderGroup,
   type Row,
   type RowData,
 } from '@tanstack/react-table';
@@ -94,6 +95,69 @@ function MobileCardList<T extends RowData>({
   );
 }
 
+interface DataTableRegionProps<T extends RowData> {
+  ariaLabel: string;
+  tableClassName?: string;
+  caption?: string;
+  headerGroups: HeaderGroup<typeof dataTableFeatures, T>[];
+  rows: Row<typeof dataTableFeatures, T>[];
+  leafColumns: Column<typeof dataTableFeatures, T>[];
+  columnCount: number;
+  isLoading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  empty?: React.ReactNode;
+  onRowOpen?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+  dense?: boolean;
+  mobileCards: boolean;
+}
+
+function renderDataTableRegion<T extends RowData>(props: DataTableRegionProps<T>) {
+  return (
+    <div
+      role="region"
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可横向滚动的数据表区域：键盘用户必须能聚焦后用方向键滚动（WCAG 2.1.1）；role=region 无点击语义，不构成控件。
+      tabIndex={0}
+      aria-label={`${props.ariaLabel}，可横向滚动`}
+      className="sd-scroll-x rounded-lg border border-border-soft bg-surface"
+    >
+      <table
+        className={cn(
+          'w-full border-collapse text-body max-lg:hidden',
+          props.tableClassName ?? 'min-w-[640px]',
+        )}
+      >
+        {props.caption ? <caption className="sr-only">{props.caption}</caption> : null}
+        <TableHead headerGroups={props.headerGroups} showAction={Boolean(props.onRowOpen)} />
+        <TableBody
+          rows={props.rows}
+          columns={props.leafColumns}
+          columnCount={props.columnCount}
+          isLoading={props.isLoading}
+          error={props.error}
+          onRetry={props.onRetry}
+          empty={props.empty}
+          onRowOpen={props.onRowOpen}
+          rowLabel={props.rowLabel}
+          dense={props.dense}
+        />
+      </table>
+      <MobileCardList
+        rows={props.rows}
+        columns={props.leafColumns}
+        isLoading={props.isLoading}
+        error={props.error}
+        onRetry={props.onRetry}
+        empty={props.empty}
+        mobileCards={props.mobileCards}
+        onRowOpen={props.onRowOpen}
+        rowLabel={props.rowLabel}
+      />
+    </div>
+  );
+}
+
 export function DataTable<T extends RowData>({
   columns,
   data,
@@ -122,46 +186,23 @@ export function DataTable<T extends RowData>({
 
   return (
     <div className={cn('flex flex-col gap-2', className)} data-testid={testId}>
-      <div
-        role="region"
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可横向滚动的数据表区域：键盘用户必须能聚焦后用方向键滚动（WCAG 2.1.1）；role=region 无点击语义，不构成控件。
-        tabIndex={0}
-        aria-label={`${ariaLabel}，可横向滚动`}
-        className="sd-scroll-x rounded-lg border border-border-soft bg-surface"
-      >
-        <table
-          className={cn(
-            'w-full border-collapse text-body max-lg:hidden',
-            tableClassName ?? 'min-w-[640px]',
-          )}
-        >
-          {caption ? <caption className="sr-only">{caption}</caption> : null}
-          <TableHead headerGroups={table.getHeaderGroups()} showAction={Boolean(onRowOpen)} />
-          <TableBody
-            rows={rows}
-            columns={leafColumns}
-            columnCount={columnCount}
-            isLoading={isLoading}
-            error={error}
-            onRetry={onRetry}
-            empty={empty}
-            onRowOpen={onRowOpen}
-            rowLabel={rowLabel}
-            dense={dense}
-          />
-        </table>
-        <MobileCardList
-          rows={rows}
-          columns={leafColumns}
-          isLoading={isLoading}
-          error={error}
-          onRetry={onRetry}
-          empty={empty}
-          mobileCards={mobileCards}
-          onRowOpen={onRowOpen}
-          rowLabel={rowLabel}
-        />
-      </div>
+      {renderDataTableRegion({
+        ariaLabel,
+        tableClassName,
+        caption,
+        headerGroups: table.getHeaderGroups(),
+        rows,
+        leafColumns,
+        columnCount,
+        isLoading,
+        error,
+        onRetry,
+        empty,
+        onRowOpen,
+        rowLabel,
+        dense,
+        mobileCards,
+      })}
       <PaginationRow
         count={data.length}
         page={page}

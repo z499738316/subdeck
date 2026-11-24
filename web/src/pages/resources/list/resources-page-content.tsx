@@ -72,6 +72,52 @@ function clearResourceFilters(
   navigate('/');
 }
 
+function resourcesMainBody({
+  params,
+  data,
+  handlers,
+  onCreate,
+  onClear,
+}: {
+  params: ReturnType<typeof useResourcePageParams>;
+  data: ReturnType<typeof useResourcePageData>;
+  handlers: ResourceCardHandlers;
+  onCreate: (kind?: Resource['kind']) => void;
+  onClear: () => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-col">
+        <ResourcesPageHeader
+          counts={data.counts}
+          resultCount={data.filtered.length}
+          onCreate={() => onCreate()}
+        />
+        <ResourcesPageToolbar
+          filter={params.filter}
+          query={params.query}
+          onQueryChange={params.setQuery}
+          aiType={params.aiType}
+          onAiTypeChange={params.setAiType}
+          counts={data.counts}
+          aiCounts={data.aiCounts}
+          view={params.view}
+          onViewChange={params.setView}
+          resultCount={data.filtered.length}
+          loading={data.resources.isPending}
+        />
+      </div>
+      <ResourcesPageListSection
+        params={params}
+        data={data}
+        handlers={handlers}
+        onCreate={onCreate}
+        onClear={onClear}
+      />
+    </>
+  );
+}
+
 export function ResourcesPageContent() {
   const navigate = useNavigate();
   const params = useResourcePageParams();
@@ -82,14 +128,11 @@ export function ResourcesPageContent() {
   const [availability, setAvailability] = useState<Resource | null>(null);
   const [access, setAccess] = useState<Resource | null>(null);
   const [range, setRange] = useState<AvailabilityRange>('24h');
-  const handlers = buildHandlers(
-    actions,
-    (resource) => {
-      setRange('24h');
-      setAvailability(resource);
-    },
-    setAccess,
-  );
+  const openAvailability = (resource: Resource) => {
+    setRange('24h');
+    setAvailability(resource);
+  };
+  const handlers = buildHandlers(actions, openAvailability, setAccess);
   const openCreate = (kind: Resource['kind'] = 'rules') => {
     setNewKind(kind);
     setNewOpen(true);
@@ -100,33 +143,13 @@ export function ResourcesPageContent() {
         <McpResourcesView params={params} data={data} />
       ) : (
         <>
-          <div className="flex flex-col">
-            <ResourcesPageHeader
-              counts={data.counts}
-              resultCount={data.filtered.length}
-              onCreate={() => openCreate()}
-            />
-            <ResourcesPageToolbar
-              filter={params.filter}
-              query={params.query}
-              onQueryChange={params.setQuery}
-              aiType={params.aiType}
-              onAiTypeChange={params.setAiType}
-              counts={data.counts}
-              aiCounts={data.aiCounts}
-              view={params.view}
-              onViewChange={params.setView}
-              resultCount={data.filtered.length}
-              loading={data.resources.isPending}
-            />
-          </div>
-          <ResourcesPageListSection
-            params={params}
-            data={data}
-            handlers={handlers}
-            onCreate={openCreate}
-            onClear={() => clearResourceFilters(params, navigate)}
-          />
+          {resourcesMainBody({
+            params,
+            data,
+            handlers,
+            onCreate: openCreate,
+            onClear: () => clearResourceFilters(params, navigate),
+          })}
           <ResourcesPageDialogs
             newOpen={newOpen}
             onNewOpenChange={setNewOpen}

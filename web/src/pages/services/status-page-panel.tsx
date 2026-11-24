@@ -64,6 +64,50 @@ function StatusPageLinkConfirms(props: StatusPageLinkConfirmsProps) {
   );
 }
 
+function StatusPagePanelMeta({ enabled }: { enabled: boolean }) {
+  return <Badge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已启用' : '未启用'}</Badge>;
+}
+
+interface StatusPageTokenConfirmsProps {
+  rotateOpen: boolean;
+  onRotateOpenChange: (open: boolean) => void;
+  onRotate: () => void;
+  clearOpen: boolean;
+  onClearOpenChange: (open: boolean) => void;
+  onClear: () => void;
+}
+
+function StatusPageTokenConfirms(props: StatusPageTokenConfirmsProps) {
+  return (
+    <>
+      <ConfirmDialog
+        open={props.rotateOpen}
+        onOpenChange={props.onRotateOpenChange}
+        title="轮换访问密钥？"
+        description="旧 token 立即失效，已分发的状态页链接需要更新；新 token 只显示一次。"
+        tone="danger"
+        confirmLabel="轮换 token"
+        onConfirm={() => {
+          props.onRotateOpenChange(false);
+          props.onRotate();
+        }}
+      />
+      <ConfirmDialog
+        open={props.clearOpen}
+        onOpenChange={props.onClearOpenChange}
+        title="清除访问密钥？"
+        description="会删除访问密钥并停用公开状态页，此操作不可恢复。"
+        tone="danger"
+        confirmLabel="清除并停用"
+        onConfirm={() => {
+          props.onClearOpenChange(false);
+          props.onClear();
+        }}
+      />
+    </>
+  );
+}
+
 export function StatusPagePanel({ statusPage, loading, error, onRetry }: StatusPagePanelProps) {
   const controller = useStatusPageController(statusPage);
   const [rotateOpen, setRotateOpen] = React.useState(false);
@@ -76,11 +120,7 @@ export function StatusPagePanel({ statusPage, loading, error, onRetry }: StatusP
       <SectionPanel
         data-testid="status-page-panel"
         title="公开状态页"
-        meta={
-          <Badge tone={statusPage.enabled ? 'success' : 'neutral'}>
-            {statusPage.enabled ? '已启用' : '未启用'}
-          </Badge>
-        }
+        meta={<StatusPagePanelMeta enabled={statusPage.enabled} />}
       >
         {loading ? (
           <div data-testid="state-loading">
@@ -106,29 +146,13 @@ export function StatusPagePanel({ statusPage, loading, error, onRetry }: StatusP
           />
         )}
       </SectionPanel>
-      <ConfirmDialog
-        open={rotateOpen}
-        onOpenChange={setRotateOpen}
-        title="轮换访问密钥？"
-        description="旧 token 立即失效，已分发的状态页链接需要更新；新 token 只显示一次。"
-        tone="danger"
-        confirmLabel="轮换 token"
-        onConfirm={() => {
-          setRotateOpen(false);
-          controller.rotateAction();
-        }}
-      />
-      <ConfirmDialog
-        open={clearOpen}
-        onOpenChange={setClearOpen}
-        title="清除访问密钥？"
-        description="会删除访问密钥并停用公开状态页，此操作不可恢复。"
-        tone="danger"
-        confirmLabel="清除并停用"
-        onConfirm={() => {
-          setClearOpen(false);
-          controller.clearAction();
-        }}
+      <StatusPageTokenConfirms
+        rotateOpen={rotateOpen}
+        onRotateOpenChange={setRotateOpen}
+        onRotate={controller.rotateAction}
+        clearOpen={clearOpen}
+        onClearOpenChange={setClearOpen}
+        onClear={controller.clearAction}
       />
       <StatusPageLinkConfirms
         previewOpen={previewOpen}
@@ -154,6 +178,57 @@ interface StatusPageContentProps {
   onCopy: () => void;
   onPreview: () => void;
   onDismissToken: () => void;
+}
+
+function StatusPageActions({
+  savePending,
+  linkPending,
+  canLink,
+  onSave,
+  onCopy,
+  onPreview,
+}: {
+  savePending: boolean;
+  linkPending: boolean;
+  canLink: boolean;
+  onSave: () => void;
+  onCopy: () => void;
+  onPreview: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 max-[390px]:flex-col max-[390px]:items-stretch">
+      <Button
+        variant="primary"
+        loading={savePending}
+        onClick={onSave}
+        data-testid="action-save-status-page"
+      >
+        <Save aria-hidden className="size-3.5" />
+        保存设置
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        data-testid="action-copy-status-link"
+        disabled={!canLink || linkPending}
+        onClick={onCopy}
+      >
+        <Link2 aria-hidden className="size-3.5" />
+        复制访问链接
+      </Button>
+      <span className="text-meta text-muted">复制不会轮换密钥</span>
+      <Button
+        variant="secondary"
+        size="sm"
+        data-testid="action-preview-status-page"
+        disabled={!canLink || linkPending}
+        onClick={onPreview}
+      >
+        <Eye aria-hidden className="size-3.5" />
+        预览
+      </Button>
+    </div>
+  );
 }
 
 function StatusPageContent({
@@ -188,38 +263,14 @@ function StatusPageContent({
         onClear={onClear}
       />
       {oneTime ? <StatusPageOneTime oneTime={oneTime} onDismiss={onDismissToken} /> : null}
-      <div className="flex flex-wrap items-center gap-2 max-[390px]:flex-col max-[390px]:items-stretch">
-        <Button
-          variant="primary"
-          loading={savePending}
-          onClick={onSave}
-          data-testid="action-save-status-page"
-        >
-          <Save aria-hidden className="size-3.5" />
-          保存设置
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="action-copy-status-link"
-          disabled={!canLink || linkPending}
-          onClick={onCopy}
-        >
-          <Link2 aria-hidden className="size-3.5" />
-          复制访问链接
-        </Button>
-        <span className="text-meta text-muted">复制不会轮换密钥</span>
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="action-preview-status-page"
-          disabled={!canLink || linkPending}
-          onClick={onPreview}
-        >
-          <Eye aria-hidden className="size-3.5" />
-          预览
-        </Button>
-      </div>
+      <StatusPageActions
+        savePending={savePending}
+        linkPending={linkPending}
+        canLink={canLink}
+        onSave={onSave}
+        onCopy={onCopy}
+        onPreview={onPreview}
+      />
       <EmptyStateNotice enabled={form.enabled} hasToken={statusPage.hasToken} />
     </div>
   );
@@ -253,6 +304,58 @@ function StatusPageOneTime({
       description="用于访问公开状态页；关闭后无法再次查看。"
       onClose={onDismiss}
     />
+  );
+}
+
+function StatusPageSlugField({
+  slug,
+  slugError,
+  disabled,
+  onSlugChange,
+  onSlugBlur,
+}: {
+  slug: string;
+  slugError: string | null;
+  disabled: boolean;
+  onSlugChange: (slug: string) => void;
+  onSlugBlur: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor="status-page-slug" className="text-label font-medium text-text-soft">
+          状态页路径
+        </label>
+        <span className="font-mono text-meta text-dim num">
+          {slug.trim().length}/{STATUS_SLUG_MAX}
+        </span>
+      </div>
+      <div className="flex items-stretch">
+        <span className="inline-flex h-[34px] items-center rounded-l-sm border border-r-0 border-border-control bg-surface-active px-2 font-mono text-meta text-muted max-lg:h-11">
+          /status/
+        </span>
+        <Input
+          id="status-page-slug"
+          value={slug}
+          maxLength={STATUS_SLUG_MAX}
+          placeholder="status"
+          spellCheck={false}
+          disabled={disabled}
+          className="rounded-l-none font-mono"
+          onChange={(event) => onSlugChange(event.target.value)}
+          onBlur={onSlugBlur}
+        />
+      </div>
+      {slugError ? (
+        <p role="alert" className="text-meta text-danger">
+          {slugError}
+        </p>
+      ) : (
+        <p className="text-meta text-muted">
+          留空使用默认 status；保存后旧路径立即 404。仅允许小写字母、数字和短横线。
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -293,41 +396,13 @@ function StatusPageConfigFields({
           onCheckedChange={onEnabledChange}
         />
       </label>
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor="status-page-slug" className="text-label font-medium text-text-soft">
-            状态页路径
-          </label>
-          <span className="font-mono text-meta text-dim num">
-            {slug.trim().length}/{STATUS_SLUG_MAX}
-          </span>
-        </div>
-        <div className="flex items-stretch">
-          <span className="inline-flex h-[34px] items-center rounded-l-sm border border-r-0 border-border-control bg-surface-active px-2 font-mono text-meta text-muted max-lg:h-11">
-            /status/
-          </span>
-          <Input
-            id="status-page-slug"
-            value={slug}
-            maxLength={STATUS_SLUG_MAX}
-            placeholder="status"
-            spellCheck={false}
-            disabled={disabled}
-            className="rounded-l-none font-mono"
-            onChange={(event) => onSlugChange(event.target.value)}
-            onBlur={onSlugBlur}
-          />
-        </div>
-        {slugError ? (
-          <p role="alert" className="text-meta text-danger">
-            {slugError}
-          </p>
-        ) : (
-          <p className="text-meta text-muted">
-            留空使用默认 status；保存后旧路径立即 404。仅允许小写字母、数字和短横线。
-          </p>
-        )}
-      </div>
+      <StatusPageSlugField
+        slug={slug}
+        slugError={slugError}
+        disabled={disabled}
+        onSlugChange={onSlugChange}
+        onSlugBlur={onSlugBlur}
+      />
     </>
   );
 }

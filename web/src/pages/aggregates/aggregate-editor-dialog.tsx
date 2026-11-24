@@ -64,6 +64,69 @@ function EditorConfirmLayer({
   );
 }
 
+type EditorSectionOptions = {
+  state: ReturnType<typeof useAggregateEditorState>;
+  actions: ReturnType<typeof useAggregateEditorActions>;
+  existing?: Aggregate | null;
+  resources: Resource[];
+  subscriptions: JsonObject[];
+  overview?: SubStoreOverview;
+  onOpenChange: (open: boolean) => void;
+  setPendingMcp: (value: boolean) => void;
+};
+
+/** 弹窗内容：标题、主体与底部操作条。 */
+function editorDialogSections(options: EditorSectionOptions) {
+  return (
+    <>
+      <EditorHeader editing={Boolean(options.existing)} />
+      {editorBodySection(options)}
+      <EditorFooter
+        editing={Boolean(options.existing)}
+        saving={options.state.saving}
+        onDelete={() => options.state.setDeleteOpen(true)}
+        onCancel={options.actions.requestClose}
+        onSave={() => options.actions.save()}
+      />
+    </>
+  );
+}
+
+/** 编辑器主体：类型选择、名称、来源字段与发布开关。 */
+function editorBodySection(options: EditorSectionOptions) {
+  const {
+    state,
+    actions,
+    existing,
+    resources,
+    subscriptions,
+    overview,
+    onOpenChange,
+    setPendingMcp,
+  } = options;
+  return (
+    <EditorBody
+      form={state.form}
+      patch={state.patch}
+      existing={existing}
+      resources={resources}
+      subscriptions={subscriptions}
+      overview={overview}
+      errors={state.errors}
+      onKindChange={state.setKind}
+      onMcp={() => {
+        if (state.dirty) {
+          setPendingMcp(true);
+          state.setCloseOpen(true);
+          return;
+        }
+        onOpenChange(false);
+        actions.switchToMcp();
+      }}
+    />
+  );
+}
+
 export function AggregateEditorDialog({
   open,
   onOpenChange,
@@ -87,6 +150,17 @@ export function AggregateEditorDialog({
   useEffect(() => {
     if (!open) setPendingMcp(false);
   }, [open]);
+  const sections = {
+    state,
+    actions,
+    existing,
+    resources,
+    subscriptions,
+    overview,
+    onOpenChange,
+    setPendingMcp,
+  };
+  const confirmOptions = { existing, state, actions, pendingMcp, setPendingMcp, onOpenChange };
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : actions.requestClose())}>
@@ -104,43 +178,10 @@ export function AggregateEditorDialog({
             }
           }}
         >
-          <EditorHeader editing={Boolean(existing)} />
-          <EditorBody
-            form={state.form}
-            patch={state.patch}
-            existing={existing}
-            resources={resources}
-            subscriptions={subscriptions}
-            overview={overview}
-            errors={state.errors}
-            onKindChange={state.setKind}
-            onMcp={() => {
-              if (state.dirty) {
-                setPendingMcp(true);
-                state.setCloseOpen(true);
-                return;
-              }
-              onOpenChange(false);
-              actions.switchToMcp();
-            }}
-          />
-          <EditorFooter
-            editing={Boolean(existing)}
-            saving={state.saving}
-            onDelete={() => state.setDeleteOpen(true)}
-            onCancel={actions.requestClose}
-            onSave={() => actions.save()}
-          />
+          {editorDialogSections(sections)}
         </DialogContent>
       </Dialog>
-      <EditorConfirmLayer
-        existing={existing}
-        state={state}
-        actions={actions}
-        pendingMcp={pendingMcp}
-        setPendingMcp={setPendingMcp}
-        onOpenChange={onOpenChange}
-      />
+      <EditorConfirmLayer {...confirmOptions} />
     </>
   );
 }

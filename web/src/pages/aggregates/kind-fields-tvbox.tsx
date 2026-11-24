@@ -89,6 +89,47 @@ function TvboxSourceRow({
   );
 }
 
+function TvboxRemoteSources({ form, patch }: { form: AggregateFormState; patch: Patch }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-label font-semibold text-text">远程源</div>
+          <p className="text-meta text-muted">支持多仓索引或单配置 URL，最多 20 个。</p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={form.tvboxSources.length >= 20}
+          onClick={() =>
+            patch({ tvboxSources: [...form.tvboxSources, { name: '', url: '', enabled: true }] })
+          }
+        >
+          添加源
+        </Button>
+      </div>
+      {form.tvboxSources.length === 0 ? (
+        <Alert tone="info">尚未添加远程源，可以只选择下方 TVBox 资源。</Alert>
+      ) : null}
+      {form.tvboxSources.map((source, index) => (
+        <TvboxSourceRow
+          key={index}
+          index={index}
+          source={source}
+          onChange={(values) =>
+            patch({ tvboxSources: updateSource(form.tvboxSources, index, values) })
+          }
+          onRemove={() =>
+            patch({
+              tvboxSources: form.tvboxSources.filter((_source, position) => position !== index),
+            })
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
 export function TvboxFields({
   form,
   patch,
@@ -107,42 +148,7 @@ export function TvboxFields({
     }));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-label font-semibold text-text">远程源</div>
-            <p className="text-meta text-muted">支持多仓索引或单配置 URL，最多 20 个。</p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={form.tvboxSources.length >= 20}
-            onClick={() =>
-              patch({ tvboxSources: [...form.tvboxSources, { name: '', url: '', enabled: true }] })
-            }
-          >
-            添加源
-          </Button>
-        </div>
-        {form.tvboxSources.length === 0 ? (
-          <Alert tone="info">尚未添加远程源，可以只选择下方 TVBox 资源。</Alert>
-        ) : null}
-        {form.tvboxSources.map((source, index) => (
-          <TvboxSourceRow
-            key={index}
-            index={index}
-            source={source}
-            onChange={(values) =>
-              patch({ tvboxSources: updateSource(form.tvboxSources, index, values) })
-            }
-            onRemove={() =>
-              patch({
-                tvboxSources: form.tvboxSources.filter((_source, position) => position !== index),
-              })
-            }
-          />
-        ))}
-      </div>
+      <TvboxRemoteSources form={form} patch={patch} />
       <div>
         <div className="mb-1 text-label font-semibold text-text">TVBox 资源</div>
         <SelectorList

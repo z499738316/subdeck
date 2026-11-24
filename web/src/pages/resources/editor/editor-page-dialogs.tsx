@@ -9,6 +9,40 @@ import { RuleFormatDialog } from '../rule-format-dialog';
 import { ResourceVersionsDialog } from '../resource-versions-dialog';
 import { SaveConflictDialog } from './save-conflict-dialog';
 
+function settingsSecondaryDialogs({
+  versionsOpen,
+  onVersionsOpenChange,
+  resource,
+  onSynced,
+  ruleFormatOpen,
+  onRuleFormatOpenChange,
+}: {
+  versionsOpen: boolean;
+  onVersionsOpenChange: (open: boolean) => void;
+  resource: ResourceDetail;
+  onSynced: () => Promise<unknown>;
+  ruleFormatOpen: boolean;
+  onRuleFormatOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <>
+      <ResourceVersionsDialog
+        open={versionsOpen}
+        onOpenChange={onVersionsOpenChange}
+        resourceId={resource.id}
+        onRestored={() => void onSynced()}
+      />
+      {resource.kind === 'rules' && resource.ruleType === 'proxy' ? (
+        <RuleFormatDialog
+          open={ruleFormatOpen}
+          onOpenChange={onRuleFormatOpenChange}
+          resource={resource}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function EditorSettingsDialogs({
   resource,
   form,
@@ -54,19 +88,14 @@ export function EditorSettingsDialogs({
         onSubmit={onSubmit}
         onSynced={onSynced}
       />
-      <ResourceVersionsDialog
-        open={versionsOpen}
-        onOpenChange={onVersionsOpenChange}
-        resourceId={resource.id}
-        onRestored={() => void onSynced()}
-      />
-      {resource.kind === 'rules' && resource.ruleType === 'proxy' ? (
-        <RuleFormatDialog
-          open={ruleFormatOpen}
-          onOpenChange={onRuleFormatOpenChange}
-          resource={resource}
-        />
-      ) : null}
+      {settingsSecondaryDialogs({
+        versionsOpen,
+        onVersionsOpenChange,
+        resource,
+        onSynced,
+        ruleFormatOpen,
+        onRuleFormatOpenChange,
+      })}
     </>
   );
 }

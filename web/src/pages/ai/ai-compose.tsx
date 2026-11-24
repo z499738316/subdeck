@@ -103,6 +103,19 @@ function AiComposeFooter({
   );
 }
 
+function handleComposeKeyDown(
+  event: KeyboardEvent<HTMLTextAreaElement>,
+  busy: boolean,
+  configured: boolean,
+  onSend: () => void,
+) {
+  if (event.key !== 'Enter' || event.shiftKey) return;
+  if (event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  if (busy || !configured) return;
+  onSend();
+}
+
 export function AiCompose({
   value,
   onChange,
@@ -124,11 +137,7 @@ export function AiCompose({
   }, [value, textareaRef]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== 'Enter' || event.shiftKey) return;
-    if (event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    if (busy || !configured) return;
-    onSend();
+    handleComposeKeyDown(event, busy, configured, onSend);
   }
 
   return (

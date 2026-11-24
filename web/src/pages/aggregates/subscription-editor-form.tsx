@@ -210,6 +210,54 @@ function SubscriptionAdvanced({ form, patch }: { form: SubscriptionFormState; pa
   );
 }
 
+function subscriptionTokenBody({
+  form,
+  patch,
+  hasStored,
+  rotate,
+  clear,
+}: {
+  form: SubscriptionFormState;
+  patch: Patch;
+  hasStored: boolean;
+  rotate: () => void;
+  clear: () => void;
+}) {
+  return (
+    <>
+      {!form.tokenEnabled ? (
+        <InlineNote>公开链接不鉴权；保存后立即生效。</InlineNote>
+      ) : hasStored && form.tokenKind === 'keep' ? (
+        <SecretField
+          mode="stored"
+          label="已保存的访问密钥"
+          hasValue
+          hint="密钥不可回显；如需复制请轮换并保存。"
+          onRotate={rotate}
+          onClear={clear}
+        />
+      ) : (
+        <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
+          <SecretField
+            mode="new"
+            label={hasStored ? '新访问密钥（待保存）' : '访问密钥'}
+            value={form.tokenValue}
+            minLength={6}
+            onChange={(value) => patch({ tokenKind: value ? 'set' : 'keep', tokenValue: value })}
+            hint="保存后只在一次性链接中展示，页面不会回显；请保存后在一次性面板复制。"
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm" onClick={rotate}>
+              <RefreshCw aria-hidden className="size-3.5" />
+              重新生成
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function SubscriptionTokenFields({
   form,
   patch,
@@ -245,35 +293,7 @@ function SubscriptionTokenFields({
           }
         />
       </label>
-      {!form.tokenEnabled ? (
-        <InlineNote>公开链接不鉴权；保存后立即生效。</InlineNote>
-      ) : hasStored && form.tokenKind === 'keep' ? (
-        <SecretField
-          mode="stored"
-          label="已保存的访问密钥"
-          hasValue
-          hint="密钥不可回显；如需复制请轮换并保存。"
-          onRotate={rotate}
-          onClear={clear}
-        />
-      ) : (
-        <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-3">
-          <SecretField
-            mode="new"
-            label={hasStored ? '新访问密钥（待保存）' : '访问密钥'}
-            value={form.tokenValue}
-            minLength={6}
-            onChange={(value) => patch({ tokenKind: value ? 'set' : 'keep', tokenValue: value })}
-            hint="保存后只在一次性链接中展示，页面不会回显；请保存后在一次性面板复制。"
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" size="sm" onClick={rotate}>
-              <RefreshCw aria-hidden className="size-3.5" />
-              重新生成
-            </Button>
-          </div>
-        </div>
-      )}
+      {subscriptionTokenBody({ form, patch, hasStored, rotate, clear })}
     </div>
   );
 }

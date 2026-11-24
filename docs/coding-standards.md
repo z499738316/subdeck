@@ -1,12 +1,12 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-24
+updated: 2026-11-25
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
 
-# Sub-Deck 代码规范 v3.1
+# Sub-Deck 代码规范 v3.2
 
 - 生效日期：2026-11-11
 - 适用范围：`server.js`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
@@ -14,6 +14,7 @@ supersedes: []
 - 存量代码：不要求一次性改完；**新代码必须达标，改动存量文件时不得恶化**
 - v3 变更：前端改为 Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui；新增前端构建/类型/测试门禁；删除原生 `public/js`、`public/css` 规范
 - v3.1 变更（2026-11-11）：新增第 26 节「AI 工具注册与双入口暴露」硬规则
+- v3.2 变更（2026-11-25）：S6-7b 把单 render 函数上限由 80 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js` 同批；第 5 节）
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -204,17 +205,17 @@ public               # 只存构建产物，不手写页面代码
 | 前端单文件（含 hooks/lib） | ≤ 400 | 同上 |
 | CSS/样式单文件 | ≤ 800 | 同上 |
 | 单函数行数 | ≤ 60 | 修改超过 50 行时先拆分；存量超长函数不得变长（例外见下方豁免登记） |
-| 单 render 函数 | ≤ 80 | 超过先拆 section |
+| 单 render 函数 | ≤ 60（与单函数统一取严） | 超过先拆 section |
 | 函数参数 | ≤ 4；更多用 options 对象 | 同上 |
 | 嵌套层级 | ≤ 3（`if/for/try` 合计） | 不再新增第 4 层 |
 | 圈复杂度 | ≤ 15 | 超标函数加注释并登记拆分任务 |
-| 测试文件（`test/**/*.js`、`e2e/**/*.ts`、`web/src/**/*.{test,spec}.{ts,tsx}`、`web/src/test/**`） | 不设行数上限；单函数仍按 ≤ 60 / render ≤ 80 | 同左 |
+| 测试文件（`test/**/*.js`、`e2e/**/*.ts`、`web/src/**/*.{test,spec}.{ts,tsx}`、`web/src/test/**`） | 不设行数上限；单函数仍按 ≤ 60（render 同） | 同左 |
 
 规则：
 
 - 不得为满足规模门禁而压行或牺牲可读性（一行多条语句、把多行对象/调用挤成一行、删必要注释等）；`src/**` 由 eslint `max-statements-per-line: 1` 强制。确需增长时在 `.quality/size-exempt.json` 登记豁免，由拆分任务（S4）消化，拆分后删除条目：
   - 文件级：>1000 行存量文件增长，登记 `maxLines`（精确到改后实际行数）、`baseLines`、`task`、`reason`；只放宽文件行数，不豁免函数规模。
-  - 函数级：存量超长函数（base 已超 60/80 行）因还原压行/格式化变长，在该文件条目下登记 `functions: { "<函数名>#<同名序号>": { maxLines, baseLines, reason } }`，`maxLines` 精确到实际行数；只放宽这一个函数的行数上限，同文件其他函数、新增函数、新增文件照常严判。
+  - 函数级：存量超长函数（base 已超 60 行）因还原压行/格式化变长，在该文件条目下登记 `functions: { "<函数名>#<同名序号>": { maxLines, baseLines, reason } }`，`maxLines` 精确到实际行数；只放宽这一个函数的行数上限，同文件其他函数、新增函数、新增文件照常严判。
   - 两种豁免都只登记本任务触及的存量文件/函数，新增文件登记无效；新条目不得使用 `skip`。
   - 只减不增（S3-6c 起，`check:size` 与门禁 base 版本的 `.quality/size-exempt.json` 对比，文件级与函数级都适用）：已有条目的 `maxLines` 只能减少或删除条目；新增条目或放大 `maxLines` 必须同时满足 `task` 精确等于**当前任务短码**（区分大小写，不认完整流水线 id）且 `maxLines` 等于实际行数（文件按 `countLines`，函数按实际函数行数；函数条目可写自己的 `task`，否则取文件条目的 `task`）。当前任务短码来源顺序：环境变量 `SIZE_EXEMPT_TASK`（非空即用）→ `.claude/pipeline/current` 指向任务的 `state.json`（`status` 为 `active`）`title` 首个空格前片段；都没有时任何新增/放大一律失败。`skip: true` 整文件豁免同样适用：新增 skip 条目或把已有条目改为 skip 都算新增/放大，`task` 必须等于当前任务短码（skip 无行数可比，只校验 `task`）；删除 skip 或去掉 skip 标记允许。拿不到 base（非 git 仓库、`GATE_BASE_REF` 无效、base 读取失败）时失败关闭（exit 2）。
 - 测试文件规模与 `check:size` 一致：test 类不设文件行数上限，只检查函数行数；`test/**/*.mjs`（fixtures/helpers）当前被 `check:size` 归为 backend 类（400/600 行），口径差异登记在 `docs/tech-debt.md`。

@@ -5,7 +5,7 @@ import { errorMessage } from '@/lib/errors';
 import { TypeBadge } from '@/components/common/type-badge';
 import { Button } from '@/components/ui/button';
 import { AiCardShell, AiErrorLine, AiPreviewPanel, AiWarningLine } from './ai-card-shell';
-import { diffLines, diffStats } from './ai-diff';
+import { diffLines, diffStats, type DiffRow } from './ai-diff';
 import { actionKey, type AiActionsState } from './use-ai-actions';
 import { useAiApply } from './use-ai-apply';
 import {
@@ -26,6 +26,76 @@ export interface AiActionCardProps {
   message: ChatMessage;
   action: AiAction;
   actions: AiActionsState;
+}
+
+function aiActionPreviewButtons({
+  previewOpen,
+  diffOpen,
+  isCreate,
+  onTogglePreview,
+  onToggleDiff,
+}: {
+  previewOpen: boolean;
+  diffOpen: boolean;
+  isCreate: boolean;
+  onTogglePreview: () => void;
+  onToggleDiff: () => void;
+}) {
+  return (
+    <>
+      <Button variant="ghost" size="sm" aria-expanded={previewOpen} onClick={onTogglePreview}>
+        {previewOpen ? (
+          <EyeOff aria-hidden className="size-3.5" />
+        ) : (
+          <Eye aria-hidden className="size-3.5" />
+        )}
+        {previewOpen ? '收起预览' : '预览内容'}
+      </Button>
+      {isCreate ? null : (
+        <Button variant="ghost" size="sm" aria-expanded={diffOpen} onClick={onToggleDiff}>
+          {diffOpen ? '收起差异' : '查看差异'}
+        </Button>
+      )}
+    </>
+  );
+}
+
+function aiActionCommitButtons({
+  isCreate,
+  pending,
+  disabled,
+  saved,
+  created,
+  onApply,
+  onPrimary,
+}: {
+  isCreate: boolean;
+  pending: AiActionsState['pending'][string];
+  disabled: boolean;
+  saved: boolean;
+  created: boolean;
+  onApply: () => void;
+  onPrimary: () => void;
+}) {
+  return (
+    <>
+      {isCreate ? null : (
+        <Button variant="secondary" size="sm" disabled={disabled} onClick={onApply}>
+          应用到编辑器
+        </Button>
+      )}
+      <Button
+        variant="primary"
+        size="sm"
+        loading={pending === (isCreate ? 'create' : 'save')}
+        loadingLabel={isCreate ? '创建中…' : '保存中…'}
+        disabled={disabled}
+        onClick={onPrimary}
+      >
+        {isCreate ? (created ? '已创建' : '创建资源') : saved ? '已保存' : '保存修改'}
+      </Button>
+    </>
+  );
 }
 
 export function AiActionCard({ messageId, message, action, actions }: AiActionCardProps) {
@@ -56,49 +126,22 @@ export function AiActionCard({ messageId, message, action, actions }: AiActionCa
     >
       <AiActionDetails action={action} />
       <div className="flex flex-wrap gap-1.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={previewOpen}
-          onClick={() => setPreviewOpen((current) => !current)}
-        >
-          {previewOpen ? (
-            <EyeOff aria-hidden className="size-3.5" />
-          ) : (
-            <Eye aria-hidden className="size-3.5" />
-          )}
-          {previewOpen ? '收起预览' : '预览内容'}
-        </Button>
-        {isCreate ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-expanded={diffOpen}
-            onClick={() => setDiffOpen((current) => !current)}
-          >
-            {diffOpen ? '收起差异' : '查看差异'}
-          </Button>
-        )}
-        {isCreate ? null : (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={disabled}
-            onClick={() => applyToEditor(action.resourceId, action.content)}
-          >
-            应用到编辑器
-          </Button>
-        )}
-        <Button
-          variant="primary"
-          size="sm"
-          loading={pending === (isCreate ? 'create' : 'save')}
-          loadingLabel={isCreate ? '创建中…' : '保存中…'}
-          disabled={disabled}
-          onClick={handlePrimary}
-        >
-          {isCreate ? (created ? '已创建' : '创建资源') : saved ? '已保存' : '保存修改'}
-        </Button>
+        {aiActionPreviewButtons({
+          previewOpen,
+          diffOpen,
+          isCreate,
+          onTogglePreview: () => setPreviewOpen((current) => !current),
+          onToggleDiff: () => setDiffOpen((current) => !current),
+        })}
+        {aiActionCommitButtons({
+          isCreate,
+          pending,
+          disabled,
+          saved,
+          created,
+          onApply: () => applyToEditor(action.resourceId, action.content),
+          onPrimary: handlePrimary,
+        })}
       </div>
       {error ? <AiErrorLine message={error} /> : null}
       <AiPreviewPanel open={previewOpen} content={action.content} />
@@ -159,6 +202,37 @@ function AiActionDetails({ action }: { action: AiAction }) {
   );
 }
 
+function aiDiffRows({ rows, stats }: { rows: DiffRow[]; stats: { adds: number; dels: number } }) {
+  return (
+    <div data-testid="ai-diff" className="flex flex-col gap-1.5">
+      <p className="font-mono text-meta text-muted">
+        +{stats.adds} / −{stats.dels}
+      </p>
+      <div className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-2">
+        {rows.length ? (
+          rows.map((row, index) => (
+            <div
+              key={`${index}-${row.kind}`}
+              className={
+                row.kind === 'add'
+                  ? 'whitespace-pre-wrap break-words bg-success-soft px-1 font-mono text-code text-success'
+                  : row.kind === 'del'
+                    ? 'whitespace-pre-wrap break-words bg-danger-soft px-1 font-mono text-code text-danger'
+                    : 'whitespace-pre-wrap break-words px-1 font-mono text-code text-text-soft'
+              }
+            >
+              {row.kind === 'add' ? '+ ' : row.kind === 'del' ? '− ' : '  '}
+              {row.text || ' '}
+            </div>
+          ))
+        ) : (
+          <p className="text-meta text-muted">内容没有差异</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AiDiffPanel({
   open,
   resourceId,
@@ -204,32 +278,5 @@ function AiDiffPanel({
   if (!resourceId) return <AiErrorLine message="提案缺少资源 ID，无法比较差异" />;
   const rows = diffLines(previous ?? '', content ?? '');
   const stats = diffStats(rows);
-  return (
-    <div data-testid="ai-diff" className="flex flex-col gap-1.5">
-      <p className="font-mono text-meta text-muted">
-        +{stats.adds} / −{stats.dels}
-      </p>
-      <div className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-2">
-        {rows.length ? (
-          rows.map((row, index) => (
-            <div
-              key={`${index}-${row.kind}`}
-              className={
-                row.kind === 'add'
-                  ? 'whitespace-pre-wrap break-words bg-success-soft px-1 font-mono text-code text-success'
-                  : row.kind === 'del'
-                    ? 'whitespace-pre-wrap break-words bg-danger-soft px-1 font-mono text-code text-danger'
-                    : 'whitespace-pre-wrap break-words px-1 font-mono text-code text-text-soft'
-              }
-            >
-              {row.kind === 'add' ? '+ ' : row.kind === 'del' ? '− ' : '  '}
-              {row.text || ' '}
-            </div>
-          ))
-        ) : (
-          <p className="text-meta text-muted">内容没有差异</p>
-        )}
-      </div>
-    </div>
-  );
+  return aiDiffRows({ rows, stats });
 }

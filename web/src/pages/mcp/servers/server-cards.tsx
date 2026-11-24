@@ -228,6 +228,39 @@ function CompactServerCard({ server, actions, checking, feedback, className, sty
   );
 }
 
+function ServerCardHeader({
+  server,
+  actions,
+  updating,
+}: {
+  server: McpServer;
+  actions: ServerCallbacks;
+  updating: boolean;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <TypeBadge code={server.transport} />
+          <Badge tone={server.enabled ? 'success' : 'neutral'}>
+            {server.enabled ? '已启用' : '已停用'}
+          </Badge>
+        </div>
+        <h3 className="mt-1 break-all text-title-sm font-semibold text-text">{server.name}</h3>
+        <div className="break-all font-mono text-meta text-muted">/mcp/s/{server.slug}</div>
+      </div>
+      <div>
+        <Switch
+          checked={server.enabled}
+          disabled={updating}
+          aria-label={`启用 ${server.name}`}
+          onCheckedChange={(checked) => actions.onToggleEnabled(server, checked)}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function McpServerCard({
   server,
   actions,
@@ -259,26 +292,7 @@ export function McpServerCard({
       style={style}
       data-testid={`mcp-server-card-${server.id}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <TypeBadge code={server.transport} />
-            <Badge tone={server.enabled ? 'success' : 'neutral'}>
-              {server.enabled ? '已启用' : '已停用'}
-            </Badge>
-          </div>
-          <h3 className="mt-1 break-all text-title-sm font-semibold text-text">{server.name}</h3>
-          <div className="break-all font-mono text-meta text-muted">/mcp/s/{server.slug}</div>
-        </div>
-        <div>
-          <Switch
-            checked={server.enabled}
-            disabled={updating}
-            aria-label={`启用 ${server.name}`}
-            onCheckedChange={(checked) => actions.onToggleEnabled(server, checked)}
-          />
-        </div>
-      </div>
+      <ServerCardHeader server={server} actions={actions} updating={updating} />
       <div className="mt-2 flex min-w-0 items-center gap-1.5">
         <code className="min-w-0 break-all font-mono text-meta text-text-soft">
           {server.url || server.directPath}
@@ -301,6 +315,39 @@ export function McpServerCard({
   );
 }
 
+function BuiltinServerHeader({
+  server,
+  actions,
+  updating,
+}: {
+  server: McpServer;
+  actions: ServerCallbacks;
+  updating: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone="accent">内置</Badge>
+          <Badge>只读</Badge>
+          <TypeBadge code={server.transport} />
+        </div>
+        <h2 className="mt-1 text-title-sm font-semibold text-text">{server.name}</h2>
+        <div className="break-all font-mono text-meta text-muted">{server.directPath}</div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-meta text-muted">启用</span>
+        <Switch
+          checked={server.enabled}
+          disabled={updating}
+          aria-label="启用内置 MCP"
+          onCheckedChange={(checked) => actions.onToggleEnabled(server, checked)}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function BuiltinServerCard({
   server,
   actions,
@@ -315,26 +362,7 @@ export function BuiltinServerCard({
       className="rounded-lg border border-accent-border bg-accent-soft/20 p-3 shadow-panel"
       data-testid="mcp-builtin-card"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="accent">内置</Badge>
-            <Badge>只读</Badge>
-            <TypeBadge code={server.transport} />
-          </div>
-          <h2 className="mt-1 text-title-sm font-semibold text-text">{server.name}</h2>
-          <div className="break-all font-mono text-meta text-muted">{server.directPath}</div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-meta text-muted">启用</span>
-          <Switch
-            checked={server.enabled}
-            disabled={updating}
-            aria-label="启用内置 MCP"
-            onCheckedChange={(checked) => actions.onToggleEnabled(server, checked)}
-          />
-        </div>
-      </div>
+      <BuiltinServerHeader server={server} actions={actions} updating={updating} />
       <div className="mt-2 flex flex-wrap items-center gap-2 text-meta">
         <code className="break-all font-mono text-text-soft">{server.url}</code>
         <CopyButton value={server.url} label="复制直连地址" size="sm" />

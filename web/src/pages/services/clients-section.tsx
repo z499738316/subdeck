@@ -20,6 +20,41 @@ const DAY_OPTIONS = [
   { value: '30', label: '近 30 天' },
 ] as const;
 
+function ClientsToolbar({
+  days,
+  onDaysChange,
+  fetching,
+  onRefresh,
+}: {
+  days: '7' | '30';
+  onDaysChange: (days: '7' | '30') => void;
+  fetching: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <Toolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
+      <div className="flex items-center gap-1" role="group" aria-label="统计范围">
+        {DAY_OPTIONS.map((option) => (
+          <Button
+            key={option.value}
+            size="sm"
+            variant={days === option.value ? 'primary' : 'secondary'}
+            aria-pressed={days === option.value}
+            onClick={() => onDaysChange(option.value)}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+      <Button variant="secondary" size="sm" loading={fetching} onClick={onRefresh}>
+        <RefreshCw aria-hidden className="size-3.5" />
+        刷新
+      </Button>
+      <ToolbarSpacer />
+    </Toolbar>
+  );
+}
+
 export function ClientsSection() {
   const queryClient = useQueryClient();
   const [days, setDays] = React.useState<'7' | '30'>('7');
@@ -45,31 +80,12 @@ export function ClientsSection() {
     ]);
   return (
     <div className="flex flex-col gap-3" data-testid="clients-section">
-      <Toolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
-        <div className="flex items-center gap-1" role="group" aria-label="统计范围">
-          {DAY_OPTIONS.map((option) => (
-            <Button
-              key={option.value}
-              size="sm"
-              variant={days === option.value ? 'primary' : 'secondary'}
-              aria-pressed={days === option.value}
-              onClick={() => setDays(option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={statusQuery.isFetching}
-          onClick={() => void statusQuery.refetch()}
-        >
-          <RefreshCw aria-hidden className="size-3.5" />
-          刷新
-        </Button>
-        <ToolbarSpacer />
-      </Toolbar>
+      <ClientsToolbar
+        days={days}
+        onDaysChange={setDays}
+        fetching={statusQuery.isFetching}
+        onRefresh={() => void statusQuery.refetch()}
+      />
       <ClientSummary days={daysNumber} data={data} />
       <ClientTable
         data={data}

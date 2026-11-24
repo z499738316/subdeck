@@ -81,6 +81,35 @@ function NotifyEmpty() {
   );
 }
 
+function notifyListFooter({
+  visible,
+  total,
+  maxReached,
+  canShowMore,
+  onShowMore,
+}: {
+  visible: number;
+  total: number;
+  maxReached: boolean;
+  canShowMore: boolean;
+  onShowMore: () => void;
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <span className="text-meta text-muted">
+        已显示 {visible} / {total} 条（最多 100 条）
+      </span>
+      {canShowMore ? (
+        <Button variant="secondary" size="sm" onClick={onShowMore} data-testid="notify-show-more">
+          显示更多
+        </Button>
+      ) : maxReached ? (
+        <span className="text-meta text-dim">已达到 100 条上限</span>
+      ) : null}
+    </div>
+  );
+}
+
 export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: number }) {
   const query = useNotificationDeliveries();
   const [limit, setLimit] = React.useState(20);
@@ -117,23 +146,13 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
             caption="通知记录，包含事件、对象、渠道、结果与原因"
             testId="notification-logs-table"
           />
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-meta text-muted">
-              已显示 {visible.length} / {rows.length} 条（最多 100 条）
-            </span>
-            {canShowMore ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setLimit((value) => Math.min(100, value + 20))}
-                data-testid="notify-show-more"
-              >
-                显示更多
-              </Button>
-            ) : maxReached ? (
-              <span className="text-meta text-dim">已达到 100 条上限</span>
-            ) : null}
-          </div>
+          {notifyListFooter({
+            visible: visible.length,
+            total: rows.length,
+            maxReached,
+            canShowMore,
+            onShowMore: () => setLimit((value) => Math.min(100, value + 20)),
+          })}
         </div>
       )}
       <p className="text-meta text-muted">

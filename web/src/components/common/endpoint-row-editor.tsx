@@ -5,21 +5,23 @@ import { NativeSelect } from '@/components/ui/input';
 import { FormField } from './form-field';
 import type { EndpointRow } from './endpoint-editor';
 
-export function EndpointRowEditor({
-  row,
-  index,
-  locked,
-  typeOptions,
-  onChange,
-  onRemove,
-}: {
+interface EndpointRowEditorProps {
   row: EndpointRow;
   index: number;
   locked?: boolean;
   typeOptions: { value: string; label: string }[];
   onChange: (patch: Partial<EndpointRow>) => void;
   onRemove: () => void;
-}) {
+}
+
+function renderEndpointRow({
+  row,
+  index,
+  locked,
+  typeOptions,
+  onChange,
+  onRemove,
+}: EndpointRowEditorProps) {
   return (
     <div className="grid grid-cols-1 gap-1.5 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[140px_1fr_110px_auto]">
       <FormField label="类型" htmlFor={`endpoint-type-${index}`}>
@@ -71,4 +73,15 @@ export function EndpointRowEditor({
       </div>
     </div>
   );
+}
+
+export function EndpointRowEditor({
+  row,
+  index,
+  locked,
+  typeOptions,
+  onChange,
+  onRemove,
+}: EndpointRowEditorProps) {
+  return renderEndpointRow({ row, index, locked, typeOptions, onChange, onRemove });
 }

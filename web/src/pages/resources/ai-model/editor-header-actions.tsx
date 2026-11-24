@@ -6,6 +6,40 @@ import { ResourceVersionsDialog } from '../resource-versions-dialog';
 import { DeleteModelDialog, DuplicateModelDialog } from './editor-dialogs';
 import type { AiModelEditor } from './use-ai-model-editor';
 
+function headerSubmitButtons({
+  editor,
+  onDelete,
+}: {
+  editor: AiModelEditor;
+  onDelete: () => void;
+}) {
+  return (
+    <>
+      <Button
+        variant="primary"
+        size="sm"
+        loading={editor.saving}
+        disabled={!editor.dirty || editor.saving}
+        onClick={editor.submit}
+        data-testid="action-save-model"
+      >
+        <Save aria-hidden className="size-3.5" />
+        保存
+      </Button>
+      <Button
+        variant="danger-outline"
+        size="sm"
+        disabled={editor.saving}
+        onClick={onDelete}
+        data-testid="action-delete-model"
+      >
+        <Trash2 aria-hidden className="size-3.5" />
+        删除
+      </Button>
+    </>
+  );
+}
+
 function HeaderButtons({
   editor,
   video,
@@ -47,27 +81,7 @@ function HeaderButtons({
         <Copy aria-hidden className="size-3.5" />
         副本
       </Button>
-      <Button
-        variant="primary"
-        size="sm"
-        loading={editor.saving}
-        disabled={!editor.dirty || editor.saving}
-        onClick={editor.submit}
-        data-testid="action-save-model"
-      >
-        <Save aria-hidden className="size-3.5" />
-        保存
-      </Button>
-      <Button
-        variant="danger-outline"
-        size="sm"
-        disabled={editor.saving}
-        onClick={onDelete}
-        data-testid="action-delete-model"
-      >
-        <Trash2 aria-hidden className="size-3.5" />
-        删除
-      </Button>
+      {headerSubmitButtons({ editor, onDelete })}
     </>
   );
 }

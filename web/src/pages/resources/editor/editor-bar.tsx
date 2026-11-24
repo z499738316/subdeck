@@ -133,6 +133,31 @@ function EditorIdentity({ resource, dirty }: { resource: ResourceDetail; dirty: 
   );
 }
 
+function optionalMenuItems(menu: EditorBarMenuActions) {
+  return (
+    <>
+      {menu.onOpenRuleFormat ? (
+        <DropdownMenuItem onSelect={menu.onOpenRuleFormat}>
+          <FileCode2 aria-hidden className="size-3.5" />
+          规则格式预览
+        </DropdownMenuItem>
+      ) : null}
+      {menu.onOpenTvboxChecks ? (
+        <DropdownMenuItem onSelect={menu.onOpenTvboxChecks}>
+          <ShieldCheck aria-hidden className="size-3.5" />
+          TVBox 体检
+        </DropdownMenuItem>
+      ) : null}
+      {menu.onOpenBookSourceChecks ? (
+        <DropdownMenuItem onSelect={menu.onOpenBookSourceChecks}>
+          <ShieldCheck aria-hidden className="size-3.5" />
+          书源体检
+        </DropdownMenuItem>
+      ) : null}
+    </>
+  );
+}
+
 function EditorMoreMenu({
   resource,
   menu,
@@ -163,24 +188,7 @@ function EditorMoreMenu({
           <Settings aria-hidden className="size-3.5" />
           资源设置
         </DropdownMenuItem>
-        {menu.onOpenRuleFormat ? (
-          <DropdownMenuItem onSelect={menu.onOpenRuleFormat}>
-            <FileCode2 aria-hidden className="size-3.5" />
-            规则格式预览
-          </DropdownMenuItem>
-        ) : null}
-        {menu.onOpenTvboxChecks ? (
-          <DropdownMenuItem onSelect={menu.onOpenTvboxChecks}>
-            <ShieldCheck aria-hidden className="size-3.5" />
-            TVBox 体检
-          </DropdownMenuItem>
-        ) : null}
-        {menu.onOpenBookSourceChecks ? (
-          <DropdownMenuItem onSelect={menu.onOpenBookSourceChecks}>
-            <ShieldCheck aria-hidden className="size-3.5" />
-            书源体检
-          </DropdownMenuItem>
-        ) : null}
+        {optionalMenuItems(menu)}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={menu.onDuplicate}>
           <CopyPlus aria-hidden className="size-3.5" />

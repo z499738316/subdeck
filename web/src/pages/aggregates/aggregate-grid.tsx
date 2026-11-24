@@ -178,18 +178,11 @@ function GridCards({ props }: { props: AggregateGridProps }) {
   );
 }
 
-function GridBody({ props }: { props: AggregateGridProps }) {
+/** 警告与错误提示：合并视图用内联错误，单视图用整块错误态。 */
+function GridNotices({ props }: { props: AggregateGridProps }) {
   const showNormal = props.kind !== 'mcp';
   const showMcp = props.kind === 'all' || props.kind === 'mcp';
   const merged = showNormal && showMcp;
-  const normalCards = showNormal ? props.aggregates : [];
-  const mcpCards = showMcp ? props.mcpAggregations : [];
-  const cardCount = normalCards.length + mcpCards.length;
-  const anyLoading = (showNormal && props.loading) || (showMcp && props.mcpLoading);
-  const anyError = (showNormal && Boolean(props.error)) || (showMcp && Boolean(props.mcpError));
-  const showSkeletons = anyLoading && cardCount === 0;
-  const filtered = props.kind !== 'all' || Boolean(props.search.trim());
-
   return (
     <>
       {props.mcpWarning && showMcp ? (
@@ -228,6 +221,24 @@ function GridBody({ props }: { props: AggregateGridProps }) {
           <ErrorState error={props.mcpError} onRetry={props.onRetryMcp} />
         </div>
       ) : null}
+    </>
+  );
+}
+
+function GridBody({ props }: { props: AggregateGridProps }) {
+  const showNormal = props.kind !== 'mcp';
+  const showMcp = props.kind === 'all' || props.kind === 'mcp';
+  const normalCards = showNormal ? props.aggregates : [];
+  const mcpCards = showMcp ? props.mcpAggregations : [];
+  const cardCount = normalCards.length + mcpCards.length;
+  const anyLoading = (showNormal && props.loading) || (showMcp && props.mcpLoading);
+  const anyError = (showNormal && Boolean(props.error)) || (showMcp && Boolean(props.mcpError));
+  const showSkeletons = anyLoading && cardCount === 0;
+  const filtered = props.kind !== 'all' || Boolean(props.search.trim());
+
+  return (
+    <>
+      <GridNotices props={props} />
       {showSkeletons ? <AggregateSkeletons /> : null}
       {!showSkeletons && cardCount > 0 ? <GridCards props={props} /> : null}
       {!showSkeletons && cardCount === 0 && !anyError ? (

@@ -100,6 +100,50 @@ function useSettingsDialogState(props: ResourceSettingsDialogProps) {
   };
 }
 
+function dialogSecretSection({
+  secret,
+  tokenError,
+  hasStoredToken,
+  submitError,
+}: {
+  secret: ReturnType<typeof useSettingsDialogState>['secret'];
+  tokenError: string | null;
+  hasStoredToken: boolean;
+  submitError: string | null;
+}) {
+  return (
+    <>
+      <section className="flex flex-col gap-2">
+        <h3 className="text-title-sm font-semibold text-text">访问密钥</h3>
+        <SecretSettingsSection
+          enabled={secret.enabled}
+          hasStoredToken={hasStoredToken}
+          newToken={secret.newToken}
+          rotating={secret.rotating}
+          tokenError={tokenError}
+          onEnabledChange={secret.setEnabled}
+          onNewTokenChange={secret.setNewToken}
+          onRotate={() => secret.setRotating(true)}
+          onCancelRotate={() => secret.setRotating(false)}
+          onClear={() => {
+            secret.setEnabled(false);
+            secret.setNewToken('');
+            secret.setRotating(false);
+          }}
+        />
+      </section>
+      {submitError ? (
+        <p
+          role="alert"
+          className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
+        >
+          {submitError}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
   const state = useSettingsDialogState(props);
   return (
@@ -130,33 +174,12 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
               update={state.update}
               onSynced={props.onSynced}
             />
-            <section className="flex flex-col gap-2">
-              <h3 className="text-title-sm font-semibold text-text">访问密钥</h3>
-              <SecretSettingsSection
-                enabled={state.secret.enabled}
-                hasStoredToken={props.hasStoredToken}
-                newToken={state.secret.newToken}
-                rotating={state.secret.rotating}
-                tokenError={state.tokenError}
-                onEnabledChange={state.secret.setEnabled}
-                onNewTokenChange={state.secret.setNewToken}
-                onRotate={() => state.secret.setRotating(true)}
-                onCancelRotate={() => state.secret.setRotating(false)}
-                onClear={() => {
-                  state.secret.setEnabled(false);
-                  state.secret.setNewToken('');
-                  state.secret.setRotating(false);
-                }}
-              />
-            </section>
-            {props.submitError ? (
-              <p
-                role="alert"
-                className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
-              >
-                {props.submitError}
-              </p>
-            ) : null}
+            {dialogSecretSection({
+              secret: state.secret,
+              tokenError: state.tokenError,
+              hasStoredToken: props.hasStoredToken,
+              submitError: props.submitError,
+            })}
           </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
@@ -282,35 +305,44 @@ function useSourceSync(resource: ResourceDetail, onSynced: () => Promise<unknown
   return { confirmOpen, setConfirmOpen, syncing, error, run };
 }
 
-function SourceFields({
-  resource,
+function sourceUrlField({
   local,
   errors,
   update,
-  sync,
 }: {
-  resource: ResourceDetail;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
-  sync: ReturnType<typeof useSourceSync>;
+}) {
+  return (
+    <FormField
+      label="来源地址"
+      error={errors.sourceUrl}
+      hint="http(s)，不能包含凭据。"
+      className="lg:col-span-2"
+    >
+      <Input
+        value={local.sourceUrl}
+        maxLength={2048}
+        spellCheck={false}
+        onChange={(event) => update({ sourceUrl: event.target.value })}
+        data-testid="field-source-url"
+      />
+    </FormField>
+  );
+}
+
+function sourceIntervalFields({
+  local,
+  errors,
+  update,
+}: {
+  local: EditorForm;
+  errors: EditorFieldErrors;
+  update: (patch: Partial<EditorForm>) => void;
 }) {
   return (
     <>
-      <FormField
-        label="来源地址"
-        error={errors.sourceUrl}
-        hint="http(s)，不能包含凭据。"
-        className="lg:col-span-2"
-      >
-        <Input
-          value={local.sourceUrl}
-          maxLength={2048}
-          spellCheck={false}
-          onChange={(event) => update({ sourceUrl: event.target.value })}
-          data-testid="field-source-url"
-        />
-      </FormField>
       <FormField
         label="拉取间隔（秒）"
         error={errors.interval}
@@ -339,6 +371,51 @@ function SourceFields({
           data-testid="field-source-interval"
         />
       </FormField>
+    </>
+  );
+}
+
+function sourceSyncAction({
+  resource,
+  sync,
+}: {
+  resource: ResourceDetail;
+  sync: ReturnType<typeof useSourceSync>;
+}) {
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <Button
+        variant="secondary"
+        disabled={!resource.sourceUrl}
+        loading={sync.syncing}
+        onClick={() => sync.setConfirmOpen(true)}
+        data-testid="action-sync-source"
+      >
+        <RefreshCw aria-hidden className="size-3.5" />
+        立即同步
+      </Button>
+      {!resource.sourceUrl ? <span className="text-meta text-muted">先保存来源地址</span> : null}
+    </div>
+  );
+}
+
+function SourceFields({
+  resource,
+  local,
+  errors,
+  update,
+  sync,
+}: {
+  resource: ResourceDetail;
+  local: EditorForm;
+  errors: EditorFieldErrors;
+  update: (patch: Partial<EditorForm>) => void;
+  sync: ReturnType<typeof useSourceSync>;
+}) {
+  return (
+    <>
+      {sourceUrlField({ local, errors, update })}
+      {sourceIntervalFields({ local, errors, update })}
       <SwitchRow
         id="field-source-auto-update"
         title="自动更新来源"
@@ -346,19 +423,7 @@ function SourceFields({
         checked={local.sourceAutoUpdate}
         onCheckedChange={(checked) => update({ sourceAutoUpdate: checked })}
       />
-      <div className="flex flex-wrap items-end gap-2">
-        <Button
-          variant="secondary"
-          disabled={!resource.sourceUrl}
-          loading={sync.syncing}
-          onClick={() => sync.setConfirmOpen(true)}
-          data-testid="action-sync-source"
-        >
-          <RefreshCw aria-hidden className="size-3.5" />
-          立即同步
-        </Button>
-        {!resource.sourceUrl ? <span className="text-meta text-muted">先保存来源地址</span> : null}
-      </div>
+      {sourceSyncAction({ resource, sync })}
     </>
   );
 }

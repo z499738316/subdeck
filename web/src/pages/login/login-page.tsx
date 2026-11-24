@@ -49,31 +49,69 @@ export default function LoginPage() {
   if (me.isError) return <AuthUnavailable onRetry={() => void me.refetch()} />;
   if (me.data?.authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
 
+  return loginScreenElement({
+    isSetup,
+    initialized,
+    formError,
+    notice,
+    busy: loginMutation.isPending || setupMutation.isPending,
+    loginForm,
+    setupForm,
+    icpNumber: me.data?.icpNumber ?? '',
+    policeNumber: me.data?.policeNumber ?? '',
+    version: me.data?.version ?? '',
+    setNotice,
+    setSetupMode,
+    setFormError,
+    loginMutation,
+    setupMutation,
+  });
+}
+
+interface LoginScreenElementProps {
+  isSetup: boolean;
+  initialized: boolean;
+  formError: string | null;
+  notice: string | null;
+  busy: boolean;
+  loginForm: UseFormReturn<LoginValues>;
+  setupForm: UseFormReturn<SetupValues>;
+  icpNumber: string;
+  policeNumber: string;
+  version: string;
+  setNotice: (value: string | null) => void;
+  setSetupMode: (value: boolean) => void;
+  setFormError: (value: string | null) => void;
+  loginMutation: ReturnType<typeof useAuthMutations>['loginMutation'];
+  setupMutation: ReturnType<typeof useAuthMutations>['setupMutation'];
+}
+
+function loginScreenElement(props: LoginScreenElementProps) {
   return (
     <LoginScreen
-      isSetup={isSetup}
-      initialized={initialized}
-      formError={formError}
-      notice={notice}
-      busy={loginMutation.isPending || setupMutation.isPending}
-      loginForm={loginForm}
-      setupForm={setupForm}
-      icpNumber={me.data?.icpNumber ?? ''}
-      policeNumber={me.data?.policeNumber ?? ''}
-      version={me.data?.version ?? ''}
+      isSetup={props.isSetup}
+      initialized={props.initialized}
+      formError={props.formError}
+      notice={props.notice}
+      busy={props.busy}
+      loginForm={props.loginForm}
+      setupForm={props.setupForm}
+      icpNumber={props.icpNumber}
+      policeNumber={props.policeNumber}
+      version={props.version}
       onSwitch={(mode) => {
-        setNotice(null);
-        setSetupMode(mode);
+        props.setNotice(null);
+        props.setSetupMode(mode);
       }}
       onLogin={(values) => {
-        setFormError(null);
-        setNotice(null);
-        loginMutation.mutate(values);
+        props.setFormError(null);
+        props.setNotice(null);
+        props.loginMutation.mutate(values);
       }}
       onSetup={(values) => {
-        setFormError(null);
-        setNotice(null);
-        setupMutation.mutate(values);
+        props.setFormError(null);
+        props.setNotice(null);
+        props.setupMutation.mutate(values);
       }}
     />
   );
