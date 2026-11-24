@@ -58,6 +58,7 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查（owner=src/mcp-upstream.js）
   mcp/gateway/           MCP 路由/鉴权/限流/审计/SSE（owner=src/mcp-gateway.js）
   mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
+  mcp/core/              配置解析/行查询/序列化/工具缓存/资源与聚合 CRUD/工具开关 8 文件私有域（owner=src/mcp.js）
   subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=src/subscription-checks.js）
   subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=src/subscription-checks.js）
   book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（看板、CSV 导出、详情/历史/聚合预览、保留策略、自动体检）（owner=src/book-source-checks.js）
