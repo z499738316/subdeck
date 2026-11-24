@@ -1,15 +1,26 @@
 import fs from 'node:fs';
-import { db } from '../db.js';
-import { flushAccessLogs } from '../logs.js';
-import { stopFamilyChecks } from '../family.js';
 import { stopEmbeddedSubStore } from './substore-embedded.js';
+
+const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze(['db', 'flushAccessLogs', 'stopFamilyChecks']);
+
+// 关闭依赖由组装根 server.js 注入；缺失或类型不符时在注册信号前 fail-fast。
+function assertShutdownDeps(shutdown) {
+  const missing = SHUTDOWN_DEPENDENCY_NAMES.filter((name) => {
+    if (name === 'db') return typeof shutdown?.db?.close !== 'function';
+    return typeof shutdown?.[name] !== 'function';
+  });
+  if (missing.length) throw new Error(`关闭依赖未注入：${missing.join(', ')}`);
+  return shutdown;
+}
 
 /*
  * 优雅退出：先停定时任务，再关闭监听与代理 socket，最后刷访问日志、关库。
  * 5 秒兜底定时器防止订阅引擎停止卡住；无论 stopEmbeddedSubStore 成败都 exit(0)。
+ * 关闭依赖由组装根 server.js 注入，漏注入注册信号前即报错；返回内部关闭处理函数供测试驱动。
  */
-export function setupGracefulShutdown({ server, proxySocketServer, proxySocket }) {
-  const shutdown = () => {
+export function setupGracefulShutdown({ server, proxySocketServer, proxySocket, shutdown }) {
+  const { db, flushAccessLogs, stopFamilyChecks } = assertShutdownDeps(shutdown);
+  const handleShutdown = () => {
     console.log('\n[server] 正在关闭…');
     stopFamilyChecks();
     // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
@@ -55,6 +66,7 @@ export function setupGracefulShutdown({ server, proxySocketServer, proxySocket }
         process.exit(0);
       });
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', handleShutdown);
+  process.on('SIGTERM', handleShutdown);
+  return handleShutdown;
 }

@@ -1,16 +1,27 @@
 import { refreshTrustProxyHosts, TRUST_PROXY_HOST_REFRESH_MS } from './client-ip.js';
-import { ensureAdminPassword } from '../auth.js';
-import { ensureMcpProfiles } from '../mcp-server.js';
 import { getSecretKey } from './crypto.js';
 import { getEmbeddedSubStoreStatus, startEmbeddedSubStore } from './substore-embedded.js';
-import { isSubStoreConfigured, setSubStoreApiUrl } from '../substore.js';
-import { readAiConfig } from '../settings.js';
 import { DATA_DIR } from './paths.js';
 import { VERSION } from './config.js';
 import { startProxySocket } from './proxy-socket.js';
 import { assertBackgroundTasks, startBackgroundTasks } from './background-tasks.js';
 
-async function startEmbeddedEngine() {
+const STARTUP_DEPENDENCY_NAMES = Object.freeze([
+  'ensureAdminPassword',
+  'ensureMcpProfiles',
+  'readAiConfig',
+  'isSubStoreConfigured',
+  'setSubStoreApiUrl',
+]);
+
+// 启动依赖由组装根 server.js 注入；缺失或类型不符时在任何副作用前 fail-fast。
+function assertStartupDeps(startup) {
+  const missing = STARTUP_DEPENDENCY_NAMES.filter((name) => typeof startup?.[name] !== 'function');
+  if (missing.length) throw new Error(`启动依赖未注入：${missing.join(', ')}`);
+  return startup;
+}
+
+async function startEmbeddedEngine(setSubStoreApiUrl) {
   // 启动容器内的订阅转换核心；失败时仍保留工作台的其他功能。
   try {
     const embeddedUrl = await startEmbeddedSubStore();
@@ -42,7 +53,7 @@ async function setupTrustProxyHosts() {
   setInterval(refreshTrustHosts, TRUST_PROXY_HOST_REFRESH_MS).unref();
 }
 
-function logBanner(port, ai) {
+function logBanner(port, ai, isSubStoreConfigured) {
   console.log('');
   console.log(`  Sub-Deck v${VERSION} 已启动`);
   console.log(`  访问地址: http://localhost:${port}`);
@@ -60,7 +71,7 @@ function logBanner(port, ai) {
  * 启动编排：凭据 → MCP Profile → 本地密钥校验 → 可信代理解析 →
  * 内嵌订阅引擎 → 代理 socket → TCP 监听与后台任务。
  * 任一步的失败语义与基线保持一致（退出码 1 或降级继续）。
- * backgroundTasks 由组装根 server.js 注入，这里只校验并透传给 startBackgroundTasks。
+ * backgroundTasks 与 startup 由组装根 server.js 注入，这里只校验并使用。
  */
 export async function startApplication({
   server,
@@ -69,8 +80,16 @@ export async function startApplication({
   port,
   host,
   backgroundTasks,
+  startup,
 }) {
   assertBackgroundTasks(backgroundTasks);
+  const {
+    ensureAdminPassword,
+    ensureMcpProfiles,
+    readAiConfig,
+    isSubStoreConfigured,
+    setSubStoreApiUrl,
+  } = assertStartupDeps(startup);
   await ensureAdminPassword((line) => console.log(line));
   // 幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
   ensureMcpProfiles();
@@ -84,13 +103,13 @@ export async function startApplication({
   }
 
   await setupTrustProxyHosts();
-  await startEmbeddedEngine();
+  await startEmbeddedEngine(setSubStoreApiUrl);
   const proxySocketServer = startProxySocket(proxySocket, handleRequest);
 
   server.listen(port, host, () => {
     const ai = readAiConfig();
     startBackgroundTasks(backgroundTasks);
-    logBanner(port, ai);
+    logBanner(port, ai, isSubStoreConfigured);
   });
 
   server.on('error', (err) => {

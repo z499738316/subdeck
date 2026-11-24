@@ -89,6 +89,17 @@ function fakeServer() {
   return server;
 }
 
+// startApplication 的启动依赖（S6-5 起由组装根注入）；这里只给满足类型校验的 stub。
+function startupStubs() {
+  return {
+    ensureAdminPassword: async () => {},
+    ensureMcpProfiles: () => {},
+    readAiConfig: () => ({ apiKey: '', model: '' }),
+    isSubStoreConfigured: () => false,
+    setSubStoreApiUrl: () => {},
+  };
+}
+
 test('经 startApplication 注入：任务透传到 startBackgroundTasks 并按基线顺序调用', async () => {
   const { startApplication } = await import('../src/infra/lifecycle.js');
   const { tasks, calls } = spyTasks({ holidayEnabled: true });
@@ -100,6 +111,7 @@ test('经 startApplication 注入：任务透传到 startBackgroundTasks 并按�
     port: 0,
     host: '127.0.0.1',
     backgroundTasks: tasks,
+    startup: startupStubs(),
   });
   assert.equal(server.listened, true);
   assert.equal(state.server, server);
@@ -118,6 +130,7 @@ test('经 startApplication 漏注入时在启动编排前即失败，不监听�
       port: 0,
       host: '127.0.0.1',
       backgroundTasks: tasks,
+      startup: startupStubs(),
     }),
     /后台任务未注入：startFamilyChecks/,
   );

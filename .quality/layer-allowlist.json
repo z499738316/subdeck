@@ -1,48 +1,5 @@
 {
   "version": 1,
   "description": "分层检查存量违规白名单（coding-standards 2.2）：只减不增，违规消失后必须删除对应条目；新违规不得登记。",
-  "entries": [
-    {
-      "from": "src/infra/lifecycle.js",
-      "to": "src/auth.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
-      "to": "src/mcp-server.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
-      "to": "src/settings.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/lifecycle.js",
-      "to": "src/substore.js",
-      "reason": "启动编排依赖 legacy 凭据/密钥/设置/订阅引擎等，S4 目录迁移（db/paths/crypto/settings 归 infra，启动步骤改注入）后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/shutdown.js",
-      "to": "src/db.js",
-      "reason": "优雅退出依赖 legacy db/family/logs/订阅引擎，S4 关闭步骤改注入后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/shutdown.js",
-      "to": "src/family.js",
-      "reason": "优雅退出依赖 legacy db/family/logs/订阅引擎，S4 关闭步骤改注入后消化",
-      "task": "S4"
-    },
-    {
-      "from": "src/infra/shutdown.js",
-      "to": "src/logs.js",
-      "reason": "优雅退出依赖 legacy db/family/logs/订阅引擎，S4 关闭步骤改注入后消化",
-      "task": "S4"
-    }
-  ]
+  "entries": []
 }
