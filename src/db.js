@@ -42,6 +42,18 @@ export {
   markResourceSyncChecked,
   recordResourceSyncFailure,
 } from './db/resource-sync.js';
+export {
+  findLatestAggregateVersionRow,
+  findAggregateVersionRowByHash,
+  insertAggregateVersionRow,
+  countAggregateVersionRows,
+  listAggregateVersionRows,
+  findAggregateVersionRow,
+  listAggregateVersionRowsForDiff,
+  listAggregateVersionRowsForCleanup,
+  deleteAggregateVersionRowsByIds,
+  listAggregateVersionAggregateIds,
+} from './db/aggregate-versions.js';
 
 export function migrateAiModelTypes({ logger = dbLogger } = {}) {
   return migrateAiModelTypesWithParser({ logger, parseAiEndpointList });

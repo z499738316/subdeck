@@ -80,6 +80,7 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/resources/sync/', owner: 'src/resource-sync.js' },
   { dir: 'src/modules/legado/parse/', owner: 'src/legado.js' },
   { dir: 'src/modules/legado/rules/', owner: 'src/legado-rules.js' },
+  { dir: 'src/modules/aggregate-versions/', owner: 'src/aggregate-versions.js' },
 ];
 
 export function privateDirViolation(from, to) {
