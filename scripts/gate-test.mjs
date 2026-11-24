@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// npm run gate:test：复用判定 -> 不复用则跑 gate:dev（成功写记录）-> 串行跑全部测试步骤。
-// --explain：只打印复用判定并 exit 0，不执行任何步骤。
+// npm run gate:test：打印 gate:dev / gate:test 两级复用判定；test 级不复用时跑 gate:dev（可复用）
+// + test/test:web/e2e，全量输出 tee 到 .claude/pipeline/logs；全部成功且工作区干净时写 .tmp-gate-test.json。
+// --explain：只打印两级判定并 exit 0，不执行步骤、不写记录、不建日志。
 import {
   describeReuse,
   explainGateReuse,
@@ -8,19 +9,30 @@ import {
   runGateDev,
   runSteps,
 } from './lib/gate-steps.mjs';
+import { describeTestReuse, explainGateTestReuse, openGateTestRun } from './lib/gate-test-run.mjs';
 
 function main(argv) {
   const cwd = process.cwd();
   const env = process.env;
-  const decision = explainGateReuse({ cwd, env });
-  console.log(describeReuse(decision));
-  if (argv.includes('--explain')) return 0;
-  if (!decision.reuse) {
-    const rc = runGateDev({ cwd, env });
-    if (rc !== 0) return rc;
+  const dev = explainGateReuse({ cwd, env });
+  console.log(describeReuse(dev));
+  const test = explainGateTestReuse({ cwd, env });
+  console.log(describeTestReuse(test));
+  if (argv.includes('--explain') || test.reuse) return 0;
+  const run = openGateTestRun({ cwd, env });
+  if (!dev.reuse) {
+    const devRc = runGateDev({ cwd, env, log: run.log, tee: run.logPath });
+    if (devRc !== 0) return devRc;
   }
-  // 测试步骤任何情况下都不跳过。
-  return runSteps(GATE_TEST_STEPS, { cwd, env, label: 'gate:test' });
+  // 测试步骤任何情况下都不跳过；复用只发生在进入本函数之前。
+  const rc = runSteps(GATE_TEST_STEPS, {
+    cwd,
+    env,
+    label: 'gate:test',
+    log: run.log,
+    tee: run.logPath,
+  });
+  return rc === 0 ? run.finish() : rc;
 }
 
 process.exitCode = main(process.argv.slice(2));

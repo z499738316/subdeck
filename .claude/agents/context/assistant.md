@@ -25,18 +25,17 @@
 
 ## 只读 prep（助理可开子代理）
 
-- 研发期间 `test-planner` 写 `prep/test-plan.md`；测试期间 `deploy-preflight` 写 `prep/deploy-preflight.md`；代码可读后 `security-reviewer` 写 `prep/security-review.md`。需要核对多份资料时可开最多 5 个 `Explore` 并行。
+- 研发期间 `test-planner` 写 `prep/test-plan.md`；测试期间 `deploy-preflight` 写 `prep/deploy-preflight.md`；代码可读后 `security-reviewer` 写 `prep/security-review.md`。需要核对多份资料时可开最多 5 个 `Explore` 并行（只嵌套一层、前台，不用 `general-purpose`）。
 - 只在对应阶段未跳过时运行；回归任务通常 dev/deploy 都跳过。prep 必须与对应角色 Agent 同一条消息并行发出；漏发至少在 `finish dev`/`finish test` 前补跑并注明。
 - prep prompt 必带当前 git 快照（HEAD、origin/main、`git status --porcelain`），注明 `03-dev.md` 提交状态可能过期；正式阶段以最终 HEAD/diff 为准。
 - prep 只读或只写 `prep/`：不写 `01-05`、不改业务代码、不跑测试/部署/生产命令、不发群、不改阶段状态；结果由助理汇总给对应阶段引用。
-- 子代理只嵌套一层、前台执行；不要用 `general-purpose`。
 
 ## 必须做
 
 - 需求不清先问；每阶段真的 `start -> Agent -> finish -> feishu-role`，不能只在群里说“已交给研发”。
 - prompt 必含：任务 id、必读输入、输出产物、角色边界、完成标准。
 - 生产备份/发布/回滚是部署角色工作；助理只建任务、写 prompt、转达结果，群消息写“部署角色已完成”。
-- 部署前确认代码已提交推送：`git status --short` 为空，`git fetch origin main` 后 HEAD 与 `origin/main` 一致。
+- 部署前确认代码已提交推送：`git status --short` 为空，`git fetch origin main` 后 HEAD 与 `origin/main` 一致。研发完成后按提交时序在 `finish dev` 成功后、`start test` 前只提交本任务改动（逐项核对 `git status --short` 后 `git add` 任务文件，不改内容、不提交密钥/日志/任务产物、不 push），测试在干净提交上验收；无法提交则不承诺复用，测试照常全跑。
 - 部署成功自动启动发布后回归；用户确认发布即视为授权测试自建对象写操作，既有数据/真实通知/数据恢复仍需单独确认。
 - 生产写操作、删除、重启、改共享配置、回滚数据，先向用户确认再让部署执行。
 - 最终汇报写清“哪个角色做了什么”，单独列出「不兼容变更（旧 → 新）」。
@@ -73,6 +72,7 @@
 | 研发 | 只有纯文档/配置且无需改代码可 skip，写原因；不确定问用户 |
 | 测试 | 必做，不能 skip |
 | 部署 | 用户明确本次不上线可 skip，写原因；否则必须走 |
+| 发版任务（`R-*` / 版本火车） | 产品阶段只做一页核对：发版单 vs HEAD/区间/白名单位点一致 + smoke 清单位点，≤3 分钟，不写完整需求冻结；测试/部署保持完整 |
 
 快速通道（lane=quick）：产品一页需求、UI/部署通常跳过、研发必做、测试按影响面跑；只到“合并进版本火车”，不单独上生产。发布后回归：产品只写差异/授权边界/清理口径/通过标准，研发/部署默认跳过，prep 只在测试计划确有增量时跑。
 

@@ -1,4 +1,4 @@
-// gate:dev 结果复用：指纹计算与记录读写。只被 scripts/gate-*.mjs 与单测调用。
+// gate:dev / gate:test 结果复用：指纹计算与记录读写。只被 scripts/gate-*.mjs 与单测调用。
 // 指纹口径见 docs/coding-standards.md 24.1；记录文件位于仓库根且被 .gitignore 的 .tmp-* 覆盖。
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -7,12 +7,29 @@ import path from 'node:path';
 import { runGit, writeJsonFile } from './gate-common.js';
 
 export const GATE_RECORD_FILE = '.tmp-gate-dev.json';
+export const GATE_TEST_RECORD_FILE = '.tmp-gate-test.json';
 export const GATE_RECORD_VERSION = 1;
+// 工作区不干净时的固定失效原因：--explain 与全量运行都按此文案报告。
+export const DIRTY_WORKTREE_REASON = '不复用（工作区不干净）';
 const MAX_GIT_OUTPUT = 1024 * 1024 * 1024;
 const RECORD_FIELDS = ['version', 'fingerprint', 'head', 'baseRef', 'baseCommit', 'recordedAt'];
+const TEST_RECORD_FIELDS = [...RECORD_FIELDS, 'logPath'];
 
 export function gateRecordPath(cwd) {
   return path.join(cwd, GATE_RECORD_FILE);
+}
+
+export function gateTestRecordPath(cwd) {
+  return path.join(cwd, GATE_TEST_RECORD_FILE);
+}
+
+// 复用前提：工作区干净 = git status --porcelain 为空；gitignored 文件不算脏。
+export function worktreeStatus(cwd) {
+  const result = runGit(cwd, ['status', '--porcelain']);
+  if (!result.ok) {
+    return { ok: false, dirty: false, error: result.stderr.trim() || 'git status 失败' };
+  }
+  return { ok: true, dirty: result.stdout.trim() !== '' };
 }
 
 // 与 gate-common.resolveBase 同序（GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD），
@@ -131,8 +148,18 @@ export function readGateRecord(file) {
   return { ok: true, record: data };
 }
 
-export function writeGateRecord(file, current, now = new Date()) {
-  const record = {
+// test 记录比 dev 记录多 logPath；缺 logPath 视为不完整记录（无法引用机器门禁日志）。
+export function readGateTestRecord(file) {
+  const stored = readGateRecord(file);
+  if (!stored.ok) return stored;
+  if (typeof stored.record.logPath !== 'string' || !stored.record.logPath.trim()) {
+    return { ok: false, reason: '记录格式不对（缺 logPath）' };
+  }
+  return stored;
+}
+
+function buildRecord(current, now) {
+  return {
     version: GATE_RECORD_VERSION,
     fingerprint: current.fingerprint,
     head: current.head,
@@ -140,8 +167,21 @@ export function writeGateRecord(file, current, now = new Date()) {
     baseCommit: current.baseCommit,
     recordedAt: now.toISOString(),
   };
-  writeJsonFile(file, Object.fromEntries(RECORD_FIELDS.map((key) => [key, record[key]])));
+}
+
+function writeRecord(file, record, fields) {
+  writeJsonFile(file, Object.fromEntries(fields.map((key) => [key, record[key]])));
   return record;
+}
+
+export function writeGateRecord(file, current, now = new Date()) {
+  return writeRecord(file, buildRecord(current, now), RECORD_FIELDS);
+}
+
+// test 记录：同 dev 六字段 + logPath（仓库根相对路径）。
+export function writeGateTestRecord(file, current, logPath, now = new Date()) {
+  const record = { ...buildRecord(current, now), logPath };
+  return writeRecord(file, record, TEST_RECORD_FIELDS);
 }
 
 function mismatchReason(record, current) {
@@ -158,6 +198,25 @@ export function explainGateReuse({ cwd, env = process.env, recordPath } = {}) {
   const current = computeGateFingerprint({ cwd, env });
   if (!current.ok) return { reuse: false, reason: `无法计算指纹：${current.error}`, current };
   const stored = readGateRecord(file);
+  if (!stored.ok) return { reuse: false, reason: stored.reason, current };
+  if (stored.record.fingerprint !== current.fingerprint) {
+    return { reuse: false, reason: mismatchReason(stored.record, current), current };
+  }
+  return { reuse: true, reason: '指纹一致', current, record: stored.record };
+}
+
+// gate:test 复用判定：记录合法、指纹与 base 一致、工作区干净才复用。
+// 工作区脏优先报告固定文案，不因记录缺失/损坏掩盖“脏不复用”的安全前提。不抛异常。
+export function explainGateTestReuse({ cwd, env = process.env, recordPath } = {}) {
+  const file = recordPath || gateTestRecordPath(cwd);
+  const current = computeGateFingerprint({ cwd, env });
+  if (!current.ok) return { reuse: false, reason: `无法计算指纹：${current.error}`, current };
+  const status = worktreeStatus(cwd);
+  if (!status.ok) {
+    return { reuse: false, reason: `无法读取工作区状态：${status.error}`, current };
+  }
+  if (status.dirty) return { reuse: false, reason: DIRTY_WORKTREE_REASON, current, dirty: true };
+  const stored = readGateTestRecord(file);
   if (!stored.ok) return { reuse: false, reason: stored.reason, current };
   if (stored.record.fingerprint !== current.fingerprint) {
     return { reuse: false, reason: mismatchReason(stored.record, current), current };

@@ -1,20 +1,31 @@
 // 质量门禁步骤清单与执行器：gate-dev.mjs / gate-test.mjs 共用。
 // 步骤清单是 gate:dev / gate:test 的唯一事实来源；契约测试按本文件导出的数组断言实际步骤。
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { computeGateFingerprint, gateRecordPath, writeGateRecord } from './gate-fingerprint.mjs';
 import { decideWebStep } from './gate-web-changes.mjs';
 
 export {
   computeGateFingerprint,
+  DIRTY_WORKTREE_REASON,
   explainGateReuse,
-  gateRecordPath,
-  readGateRecord,
-  resolveGateBase,
-  writeGateRecord,
+  explainGateTestReuse,
   GATE_RECORD_FILE,
+  GATE_TEST_RECORD_FILE,
+  gateRecordPath,
+  gateTestRecordPath,
+  readGateRecord,
+  readGateTestRecord,
+  resolveGateBase,
+  worktreeStatus,
+  writeGateRecord,
+  writeGateTestRecord,
 } from './gate-fingerprint.mjs';
 
 export { decideWebStep, detectWebChanges } from './gate-web-changes.mjs';
+
+// tee 子进程：把步骤输出同时追加到日志并转发 stdout；tee 模式用 bash pipefail 保留原退出码。
+const TEE_HELPER = fileURLToPath(new URL('./gate-tee.mjs', import.meta.url));
 
 // when: 'web-changed' 表示条件步骤：相对门禁 base 改动了 web/ 才执行，否则跳过并打印原因；
 // 判定不了时照常执行。其余步骤无 when，总是执行。
@@ -44,7 +55,12 @@ export const GATE_TEST_STEPS = Object.freeze([
 
 // 串行执行；任一步失败立即返回该步退出码（信号/启动失败按 1），后续不跑。
 // 条件步骤合法跳过视为成功，不影响后续步骤与记录写入。
-export function runSteps(steps, { cwd, env = process.env, label = 'gate', log = console.log }) {
+// tee（gate:test 全量运行时传入日志路径）：步骤输出经 gate-tee 实时追加到日志，同时保留到 stdout；
+// 经 bash pipefail 透传步骤原退出码（依赖 bash + 同主机 node，仅本机门禁用）。
+export function runSteps(
+  steps,
+  { cwd, env = process.env, label = 'gate', log = console.log, tee } = {},
+) {
   for (const [index, item] of steps.entries()) {
     const tag = `[${label}] ${index + 1}/${steps.length}`;
     if (item.when === 'web-changed') {
@@ -53,7 +69,7 @@ export function runSteps(steps, { cwd, env = process.env, label = 'gate', log = 
       if (!decision.run) continue;
     }
     log(`${tag} ${item.name}: ${item.cmd} ${item.args.join(' ')}`);
-    const result = spawnSync(item.cmd, item.args, { cwd, env, stdio: 'inherit' });
+    const result = spawnStep(item, { cwd, env, tee });
     if (result.error || result.status !== 0) {
       const rc = typeof result.status === 'number' && result.status !== 0 ? result.status : 1;
       log(`[${label}] ${item.name} 失败（exit ${rc}），后续步骤不再执行`);
@@ -63,6 +79,17 @@ export function runSteps(steps, { cwd, env = process.env, label = 'gate', log = 
   return 0;
 }
 
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function spawnStep(item, { cwd, env, tee }) {
+  if (!tee) return spawnSync(item.cmd, item.args, { cwd, env, stdio: 'inherit' });
+  const command = [item.cmd, ...item.args].map(shellQuote).join(' ');
+  const script = `${command} 2>&1 | ${shellQuote(process.execPath)} ${shellQuote(TEE_HELPER)} ${shellQuote(tee)}`;
+  return spawnSync('bash', ['-o', 'pipefail', '-c', script], { cwd, env, stdio: 'inherit' });
+}
+
 // 执行 gate:dev 全部步骤；全部成功且运行前后指纹一致才写记录。返回退出码。
 export function runGateDev({
   cwd,
@@ -70,10 +97,11 @@ export function runGateDev({
   recordPath,
   steps = GATE_DEV_STEPS,
   log = console.log,
+  tee,
 }) {
   const file = recordPath || gateRecordPath(cwd);
   const before = computeGateFingerprint({ cwd, env });
-  const rc = runSteps(steps, { cwd, env, label: 'gate:dev', log });
+  const rc = runSteps(steps, { cwd, env, label: 'gate:dev', log, tee });
   if (rc !== 0) return rc;
   if (!before.ok) {
     log(`[gate:dev] 通过，但无法计算指纹（${before.error}），不写复用记录`);
