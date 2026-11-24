@@ -271,6 +271,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   // S1 门禁整顿：新增技术债清单。
   'docs/tech-debt.md',
   'docs/reports/ui-audit-2026-11-13.md',
+  // S6-8 收官核验：新增时点收官报告（任务 20261124210201-s6-8-收官核验与报告 授权）。
+  'docs/reports/s6-closing-2026-11-25.md',
   'docs/usage.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
   'docs/archive/product-mcp-gateway-next.md',

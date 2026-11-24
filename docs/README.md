@@ -45,6 +45,7 @@ supersedes: []
 以下报告是某一时点的只读审计记录，`status: archived`，不作为 current 规范；只列文件名，不做 Markdown 链接：
 
 - `docs/reports/ui-audit-2026-11-13.md`
+- `docs/reports/s6-closing-2026-11-25.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 
