@@ -101,7 +101,10 @@ export function computeGateFingerprint({ cwd, env = process.env } = {}) {
   const untracked = untrackedDigest(cwd);
   if (!untracked.ok) return untracked;
   const hash = crypto.createHash('sha256');
-  for (const part of [head.stdout.trim(), baseRef, base.base]) hash.update(`${part}\n`);
+  // 归一化口径（S6-Opt-6b）：只用解析后的 base commit 参与指纹。GATE_BASE_REF 原值
+  // （tag/短 sha/空=merge-base）只是"如何找到 base"的方式，同一 commit 的不同写法不应触发重跑；
+  // baseRef 仍写入记录供人查看。工作区不干净时 gate:test 级复用另有硬门槛。
+  for (const part of [head.stdout.trim(), base.base]) hash.update(`${part}\n`);
   for (const [label, data] of [
     ['worktree', worktree.data],
     ['staged', staged.data],
@@ -186,8 +189,8 @@ export function writeGateTestRecord(file, current, logPath, now = new Date()) {
 
 function mismatchReason(record, current) {
   if (record.head !== current.head) return 'HEAD 变化';
-  if (record.baseRef !== current.baseRef || record.baseCommit !== current.baseCommit) {
-    return 'base 变化（GATE_BASE_REF 或 merge-base）';
+  if (record.baseCommit !== current.baseCommit) {
+    return 'base 变化（解析后的 base commit 不同）';
   }
   return '指纹不同（已跟踪/暂存/删除/未跟踪文件内容有变化）';
 }

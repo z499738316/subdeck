@@ -109,14 +109,14 @@ for (const [name, mutate, changes] of CASES) {
   });
 }
 
-test('指纹：GATE_BASE_REF 变化（含未设 -> 设置）', () => {
+test('指纹：base 归一化为解析后的 commit（GATE_BASE_REF 写法不影响）', () => {
   const repo = makeRepo();
-  const none = fp(repo, {});
+  const full = fp(repo, { GATE_BASE_REF: repo.first });
+  const short = fp(repo, { GATE_BASE_REF: repo.first.slice(0, 7) });
   const head = fp(repo, { GATE_BASE_REF: 'HEAD' });
-  const first = fp(repo, { GATE_BASE_REF: repo.first });
-  assert.notEqual(none, head, 'ref 原值计入指纹');
-  assert.notEqual(head, first);
-  assert.equal(first, fp(repo, { GATE_BASE_REF: repo.first }));
+  assert.equal(full, short, '同一 commit 的完整/短 sha 写法 → 指纹相同');
+  assert.notEqual(head, full, '解析后的 base commit 不同 → 指纹不同');
+  assert.equal(full, fp(repo, { GATE_BASE_REF: repo.first }));
   const bad = computeGateFingerprint({ cwd: repo.cwd, env: { GATE_BASE_REF: 'nope-ref' } });
   assert.equal(bad.ok, false);
 });
@@ -358,7 +358,7 @@ test('gate:test 不复用：记录版本/格式不符、损坏或缺 logPath', (
   assert.match(explain(), /记录格式不对（缺 logPath）/);
 });
 
-test('gate:test 不复用：baseRef 变化', () => {
+test('gate:test 不复用：解析后的 base commit 变化', () => {
   const repo = makeRepo();
   const runner = makeRunner();
   seedTestRecord(repo, { env: { GATE_BASE_REF: repo.first } });
