@@ -52,6 +52,121 @@ function checkHttpUrl(value, { field, label, errors, errorDetails, index }) {
   }
 }
 
+function readListTitle(parsed, fallbackTitle, errors, errorDetails) {
+  const title = normalizeText(parsed.title) || normalizeText(fallbackTitle);
+  if (!title) {
+    errors.push('清单标题不能为空');
+    errorDetails.push({ field: 'title', message: '清单标题不能为空' });
+  } else if (title.length > OPML_MAX_TITLE) {
+    errors.push(`清单标题不能超过 ${OPML_MAX_TITLE} 个字符`);
+    errorDetails.push({ field: 'title', message: `清单标题不能超过 ${OPML_MAX_TITLE} 个字符` });
+  }
+  return title;
+}
+
+function checkFeedTitle(feed, index, field, errors, errorDetails) {
+  const feedTitle = normalizeText(feed.title);
+  if (!feedTitle) {
+    errors.push(`第 ${index + 1} 个 feed 标题不能为空`);
+    errorDetails.push({ field: `${field}.title`, index, message: 'feed 标题不能为空' });
+  } else if (feedTitle.length > OPML_MAX_TITLE) {
+    errors.push(`第 ${index + 1} 个 feed 标题不能超过 ${OPML_MAX_TITLE} 个字符`);
+    errorDetails.push({
+      field: `${field}.title`,
+      index,
+      message: `feed 标题不能超过 ${OPML_MAX_TITLE} 个字符`,
+    });
+  }
+  return feedTitle;
+}
+
+function readFeedCategory(feed, index, field, errors, errorDetails) {
+  if (feed.category === undefined || feed.category === null) return '';
+  if (typeof feed.category !== 'string') {
+    errors.push(`第 ${index + 1} 个 feed 的分类必须是字符串`);
+    errorDetails.push({
+      field: `${field}.category`,
+      index,
+      message: 'feed 分类必须是字符串',
+    });
+    return '';
+  }
+  const category = feed.category.trim();
+  if (category.length > OPML_MAX_CATEGORY) {
+    errors.push(`第 ${index + 1} 个 feed 的分类不能超过 ${OPML_MAX_CATEGORY} 个字符`);
+    errorDetails.push({
+      field: `${field}.category`,
+      index,
+      message: `feed 分类不能超过 ${OPML_MAX_CATEGORY} 个字符`,
+    });
+  }
+  return category;
+}
+
+/** 校验单个 feed 并（在合法且非重复时）追加到 state.feeds；返回去重计数 0/1。 */
+function collectFeedItem(feed, index, state) {
+  const { errors, errorDetails, feeds, seen } = state;
+  const field = `feeds[${index}]`;
+  if (!isPlainObject(feed)) {
+    errors.push(`第 ${index + 1} 个 feed 必须是对象`);
+    errorDetails.push({ field, index, message: `第 ${index + 1} 个 feed 必须是对象` });
+    return 0;
+  }
+  const feedTitle = checkFeedTitle(feed, index, field, errors, errorDetails);
+  const xmlUrl = normalizeText(feed.xmlUrl);
+  checkHttpUrl(xmlUrl, {
+    field: `${field}.xmlUrl`,
+    label: `第 ${index + 1} 个 feed 的 xmlUrl`,
+    errors,
+    errorDetails,
+    index,
+  });
+  const htmlUrl = normalizeText(feed.htmlUrl);
+  if (htmlUrl) {
+    checkHttpUrl(htmlUrl, {
+      field: `${field}.htmlUrl`,
+      label: `第 ${index + 1} 个 feed 的 htmlUrl`,
+      errors,
+      errorDetails,
+      index,
+    });
+  }
+  const category = readFeedCategory(feed, index, field, errors, errorDetails);
+  if (!xmlUrl || !feedTitle) return 0;
+  if (seen.has(xmlUrl)) return 1;
+  seen.add(xmlUrl);
+  const item = { title: feedTitle, xmlUrl };
+  if (htmlUrl) item.htmlUrl = htmlUrl;
+  if (category) item.category = category;
+  feeds.push(item);
+  return 0;
+}
+
+/** 校验 feeds 数组结构并逐条归一化；feeds 非数组时返回 null。 */
+function collectNormalizedFeeds(parsed, { errors, errorDetails, warnings }) {
+  if (!Array.isArray(parsed.feeds)) {
+    errors.push('feeds 字段必须是数组');
+    errorDetails.push({ field: 'feeds', message: 'feeds 字段必须是数组' });
+    return null;
+  }
+  if (parsed.feeds.length === 0) {
+    errors.push('订阅清单至少需要 1 个 feed');
+    errorDetails.push({ field: 'feeds', message: '订阅清单至少需要 1 个 feed' });
+  } else if (parsed.feeds.length > OPML_MAX_FEEDS) {
+    errors.push(`订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed`);
+    errorDetails.push({ field: 'feeds', message: `订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed` });
+  }
+  const state = { errors, errorDetails, feeds: [], seen: new Set() };
+  let duplicates = 0;
+  parsed.feeds.forEach((feed, index) => {
+    duplicates += collectFeedItem(feed, index, state);
+  });
+  if (duplicates > 0) {
+    warnings.push(`已按 xmlUrl 去重 ${duplicates} 条，保留首次出现的条目`);
+  }
+  return { feeds: state.feeds, duplicates };
+}
+
 /**
  * 校验并归一化 OPML 资源内容。
  * 返回 value 为规范化 JSON 字符串；校验失败时 errors 非空、value 为 null。
@@ -79,117 +194,15 @@ export function normalizeOpmlContent(raw, { fallbackTitle = '' } = {}) {
     errorDetails.push({ field: 'version', message: '订阅清单 version 只支持 1' });
   }
 
-  const title = normalizeText(parsed.title) || normalizeText(fallbackTitle);
-  if (!title) {
-    errors.push('清单标题不能为空');
-    errorDetails.push({ field: 'title', message: '清单标题不能为空' });
-  } else if (title.length > OPML_MAX_TITLE) {
-    errors.push(`清单标题不能超过 ${OPML_MAX_TITLE} 个字符`);
-    errorDetails.push({ field: 'title', message: `清单标题不能超过 ${OPML_MAX_TITLE} 个字符` });
-  }
-
-  if (!Array.isArray(parsed.feeds)) {
-    errors.push('feeds 字段必须是数组');
-    errorDetails.push({ field: 'feeds', message: 'feeds 字段必须是数组' });
-    return { errors, errorDetails, warnings, value: null };
-  }
-  if (parsed.feeds.length === 0) {
-    errors.push('订阅清单至少需要 1 个 feed');
-    errorDetails.push({ field: 'feeds', message: '订阅清单至少需要 1 个 feed' });
-  } else if (parsed.feeds.length > OPML_MAX_FEEDS) {
-    errors.push(`订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed`);
-    errorDetails.push({ field: 'feeds', message: `订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed` });
-  }
-
-  const feeds = [];
-  const seen = new Set();
-  let duplicates = 0;
-  parsed.feeds.forEach((feed, index) => {
-    const field = `feeds[${index}]`;
-    if (!isPlainObject(feed)) {
-      errors.push(`第 ${index + 1} 个 feed 必须是对象`);
-      errorDetails.push({ field, index, message: `第 ${index + 1} 个 feed 必须是对象` });
-      return;
-    }
-    const feedTitle = normalizeText(feed.title);
-    if (!feedTitle) {
-      errors.push(`第 ${index + 1} 个 feed 标题不能为空`);
-      errorDetails.push({ field: `${field}.title`, index, message: 'feed 标题不能为空' });
-    } else if (feedTitle.length > OPML_MAX_TITLE) {
-      errors.push(`第 ${index + 1} 个 feed 标题不能超过 ${OPML_MAX_TITLE} 个字符`);
-      errorDetails.push({
-        field: `${field}.title`,
-        index,
-        message: `feed 标题不能超过 ${OPML_MAX_TITLE} 个字符`,
-      });
-    }
-
-    const xmlUrl = normalizeText(feed.xmlUrl);
-    checkHttpUrl(xmlUrl, {
-      field: `${field}.xmlUrl`,
-      label: `第 ${index + 1} 个 feed 的 xmlUrl`,
-      errors,
-      errorDetails,
-      index,
-    });
-
-    const htmlUrl = normalizeText(feed.htmlUrl);
-    if (htmlUrl) {
-      checkHttpUrl(htmlUrl, {
-        field: `${field}.htmlUrl`,
-        label: `第 ${index + 1} 个 feed 的 htmlUrl`,
-        errors,
-        errorDetails,
-        index,
-      });
-    }
-
-    let category = '';
-    if (feed.category !== undefined && feed.category !== null) {
-      if (typeof feed.category !== 'string') {
-        errors.push(`第 ${index + 1} 个 feed 的分类必须是字符串`);
-        errorDetails.push({
-          field: `${field}.category`,
-          index,
-          message: 'feed 分类必须是字符串',
-        });
-      } else {
-        category = feed.category.trim();
-        if (category.length > OPML_MAX_CATEGORY) {
-          errors.push(`第 ${index + 1} 个 feed 的分类不能超过 ${OPML_MAX_CATEGORY} 个字符`);
-          errorDetails.push({
-            field: `${field}.category`,
-            index,
-            message: `feed 分类不能超过 ${OPML_MAX_CATEGORY} 个字符`,
-          });
-        }
-      }
-    }
-
-    if (!xmlUrl || !feedTitle) return;
-    if (seen.has(xmlUrl)) {
-      duplicates += 1;
-      return;
-    }
-    seen.add(xmlUrl);
-    const item = { title: feedTitle, xmlUrl };
-    if (htmlUrl) item.htmlUrl = htmlUrl;
-    if (category) item.category = category;
-    feeds.push(item);
-  });
-
-  if (duplicates > 0) {
-    warnings.push(`已按 xmlUrl 去重 ${duplicates} 条，保留首次出现的条目`);
-  }
-
-  if (errors.length) {
-    return { errors, errorDetails, warnings, value: null };
-  }
+  const title = readListTitle(parsed, fallbackTitle, errors, errorDetails);
+  const feedsResult = collectNormalizedFeeds(parsed, { errors, errorDetails, warnings });
+  if (!feedsResult) return { errors, errorDetails, warnings, value: null };
+  if (errors.length) return { errors, errorDetails, warnings, value: null };
 
   const value = {
     version: OPML_CONTENT_VERSION,
     title,
-    feeds,
+    feeds: feedsResult.feeds,
   };
   return {
     errors,
@@ -197,7 +210,7 @@ export function normalizeOpmlContent(raw, { fallbackTitle = '' } = {}) {
     warnings,
     value: `${JSON.stringify(value, null, 2)}\n`,
     parsed: value,
-    duplicates,
+    duplicates: feedsResult.duplicates,
   };
 }
 
@@ -250,13 +263,7 @@ function outlineAttrs(attrs) {
     .join(' ');
 }
 
-/**
- * 渲染 OPML 2.0。category 相同的 feed 归入同一个嵌套 outline；
- * 首个分类出现的顺序决定分类顺序，分类内部保持源顺序，无分类 feed 排在最前。
- */
-export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
-  const parsed = parseOpmlContent(raw);
-  const title = normalizeText(parsed?.title) || normalizeText(fallbackTitle) || '订阅清单';
+function collectRenderFeeds(parsed) {
   const rawFeeds = Array.isArray(parsed?.feeds) ? parsed.feeds : [];
   const feeds = [];
   for (const feed of rawFeeds) {
@@ -271,7 +278,10 @@ export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
       category: normalizeText(feed.category),
     });
   }
+  return feeds;
+}
 
+function groupFeedsByCategory(feeds) {
   const uncategorized = feeds.filter((feed) => !feed.category);
   const categoryOrder = [];
   const byCategory = new Map();
@@ -283,6 +293,37 @@ export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
     }
     byCategory.get(feed.category).push(feed);
   }
+  return { uncategorized, categoryOrder, byCategory };
+}
+
+function feedOutline(feed, indent) {
+  const attrs = outlineAttrs({
+    type: 'rss',
+    text: feed.title,
+    title: feed.title,
+    xmlUrl: feed.xmlUrl,
+    htmlUrl: feed.htmlUrl,
+  });
+  return `${indent}<outline ${attrs}/>`;
+}
+
+function categoryOutlineLines(category, feeds) {
+  const lines = [`    <outline ${outlineAttrs({ text: category, title: category })}>`];
+  for (const feed of feeds) lines.push(feedOutline(feed, '      '));
+  lines.push('    </outline>');
+  return lines;
+}
+
+/**
+ * 渲染 OPML 2.0。category 相同的 feed 归入同一个嵌套 outline；
+ * 首个分类出现的顺序决定分类顺序，分类内部保持源顺序，无分类 feed 排在最前。
+ */
+export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
+  const parsed = parseOpmlContent(raw);
+  const title = normalizeText(parsed?.title) || normalizeText(fallbackTitle) || '订阅清单';
+  const { uncategorized, categoryOrder, byCategory } = groupFeedsByCategory(
+    collectRenderFeeds(parsed)
+  );
 
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -294,32 +335,10 @@ export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
   ];
 
   for (const feed of uncategorized) {
-    lines.push(
-      `    <outline ${outlineAttrs({
-        type: 'rss',
-        text: feed.title,
-        title: feed.title,
-        xmlUrl: feed.xmlUrl,
-        htmlUrl: feed.htmlUrl,
-      })}/>`
-    );
+    lines.push(feedOutline(feed, '    '));
   }
   for (const category of categoryOrder) {
-    lines.push(
-      `    <outline ${outlineAttrs({ text: category, title: category })}>`
-    );
-    for (const feed of byCategory.get(category)) {
-      lines.push(
-        `      <outline ${outlineAttrs({
-          type: 'rss',
-          text: feed.title,
-          title: feed.title,
-          xmlUrl: feed.xmlUrl,
-          htmlUrl: feed.htmlUrl,
-        })}/>`
-      );
-    }
-    lines.push('    </outline>');
+    lines.push(...categoryOutlineLines(category, byCategory.get(category)));
   }
 
   lines.push('  </body>', '</opml>');

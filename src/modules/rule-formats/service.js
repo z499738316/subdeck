@@ -126,6 +126,60 @@ function skipReasonFor(type) {
   return SKIP_REASONS[type] || `AdGuard 不支持 ${type} 规则`;
 }
 
+function parseDomainRule(trimmed, lineNumber, { rules, skipped }) {
+  if (/\s/.test(trimmed)) {
+    skipped.push({
+      line: lineNumber,
+      type: 'DOMAIN-SUFFIX',
+      reason: '规则集条目包含空白字符',
+    });
+    return;
+  }
+  rules.push({
+    line: lineNumber,
+    type: 'DOMAIN-SUFFIX',
+    payload: trimmed,
+    policy: '',
+    implicit: true,
+  });
+}
+
+function parseIpCidrRule(trimmed, lineNumber, { rules }) {
+  const type = trimmed.includes(':') ? 'IP-CIDR6' : 'IP-CIDR';
+  rules.push({ line: lineNumber, type, payload: trimmed, policy: '', implicit: true });
+}
+
+function parseClassicalRule(trimmed, lineNumber, { rules, skipped }) {
+  const fields = splitRuleFields(trimmed);
+  const type = String(fields[0] || '').toUpperCase();
+  if (!type) return;
+  if (isLogicRule(type)) {
+    skipped.push({ line: lineNumber, type, reason: '逻辑规则无法安全转换为静态格式' });
+    return;
+  }
+  if (type === 'MATCH' || type === 'FINAL') {
+    rules.push({
+      line: lineNumber,
+      type,
+      payload: '',
+      policy: String(fields[1] || ''),
+      raw: trimmed,
+    });
+    return;
+  }
+  if (fields.length < 2) {
+    skipped.push({ line: lineNumber, type, reason: '规则格式不完整，缺少目标值' });
+    return;
+  }
+  rules.push({
+    line: lineNumber,
+    type,
+    payload: String(fields[1] || '').trim(),
+    policy: String(fields[2] || '').trim(),
+    raw: trimmed,
+  });
+}
+
 /**
  * 解析一份 mihomo 规则集，保留行号。
  * behavior=domain / ipcidr 是 Clash rule-provider 的两种纯值格式：
@@ -138,6 +192,7 @@ export function parseRuleSource(content, { behavior = 'classical' } = {}) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const rules = [];
   const skipped = [];
+  const state = { rules, skipped };
 
   lines.forEach((line, index) => {
     const lineNumber = index + 1;
@@ -146,57 +201,15 @@ export function parseRuleSource(content, { behavior = 'classical' } = {}) {
     if (trimmed.startsWith('#') || trimmed.startsWith('//') || trimmed.startsWith(';')) return;
 
     if (behavior === 'domain') {
-      if (/\s/.test(trimmed)) {
-        skipped.push({
-          line: lineNumber,
-          type: 'DOMAIN-SUFFIX',
-          reason: '规则集条目包含空白字符',
-        });
-        return;
-      }
-      rules.push({
-        line: lineNumber,
-        type: 'DOMAIN-SUFFIX',
-        payload: trimmed,
-        policy: '',
-        implicit: true,
-      });
+      parseDomainRule(trimmed, lineNumber, state);
       return;
     }
     if (behavior === 'ipcidr') {
-      const type = trimmed.includes(':') ? 'IP-CIDR6' : 'IP-CIDR';
-      rules.push({ line: lineNumber, type, payload: trimmed, policy: '', implicit: true });
+      parseIpCidrRule(trimmed, lineNumber, state);
       return;
     }
 
-    const fields = splitRuleFields(trimmed);
-    const type = String(fields[0] || '').toUpperCase();
-    if (!type) return;
-    if (isLogicRule(type)) {
-      skipped.push({ line: lineNumber, type, reason: '逻辑规则无法安全转换为静态格式' });
-      return;
-    }
-    if (type === 'MATCH' || type === 'FINAL') {
-      rules.push({
-        line: lineNumber,
-        type,
-        payload: '',
-        policy: String(fields[1] || ''),
-        raw: trimmed,
-      });
-      return;
-    }
-    if (fields.length < 2) {
-      skipped.push({ line: lineNumber, type, reason: '规则格式不完整，缺少目标值' });
-      return;
-    }
-    rules.push({
-      line: lineNumber,
-      type,
-      payload: String(fields[1] || '').trim(),
-      policy: String(fields[2] || '').trim(),
-      raw: trimmed,
-    });
+    parseClassicalRule(trimmed, lineNumber, state);
   });
 
   return { rules, skipped };
@@ -292,13 +305,60 @@ function renderSingBox(sources) {
   };
 }
 
+/** 单条规则转换为 AdGuard 行；返回 1 表示计入 converted，0 表示跳过/去重。 */
+function convertAdGuardRule(rule, sourceLabel, state) {
+  const { lines, skipped, seen, selected, wants } = state;
+  if (rule.type !== 'DOMAIN' && rule.type !== 'DOMAIN-SUFFIX') {
+    skipped.push({
+      line: rule.line,
+      type: rule.type,
+      reason: skipReasonFor(rule.type),
+      source: sourceLabel,
+    });
+    return 0;
+  }
+  if (!rule.policy) {
+    skipped.push({
+      line: rule.line,
+      type: rule.type,
+      reason: '规则没有策略，无法按 AdGuard 策略筛选',
+      source: sourceLabel,
+    });
+    return 0;
+  }
+  if (String(rule.policy).toUpperCase() !== wants) {
+    skipped.push({
+      line: rule.line,
+      type: rule.type,
+      reason: `策略为 ${rule.policy}，未纳入所选策略 ${selected}`,
+      source: sourceLabel,
+    });
+    return 0;
+  }
+  const cleaned = cleanDomainPayload(rule.type, rule.payload);
+  if (cleaned.error) {
+    skipped.push({
+      line: rule.line,
+      type: rule.type,
+      reason: cleaned.error,
+      source: sourceLabel,
+    });
+    return 0;
+  }
+  const line = rule.type === 'DOMAIN' ? `|${cleaned.value}^` : `||${cleaned.value}^`;
+  if (seen.has(line)) return 0;
+  seen.add(line);
+  lines.push(line);
+  return 1;
+}
+
 function renderAdGuard(sources, strategy) {
   const selected = normalizeStrategy(strategy);
   const lines = [];
   const skipped = [];
   const seen = new Set();
   let converted = 0;
-  const wants = selected.toUpperCase();
+  const state = { lines, skipped, seen, selected, wants: selected.toUpperCase() };
 
   for (const source of sources) {
     const parsed = parseRuleSource(source.content, { behavior: source.behavior });
@@ -306,52 +366,7 @@ function renderAdGuard(sources, strategy) {
       skipped.push({ ...item, source: source.label || '' });
     }
     for (const rule of parsed.rules) {
-      const sourceLabel = source.label || '';
-      if (rule.type !== 'DOMAIN' && rule.type !== 'DOMAIN-SUFFIX') {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: skipReasonFor(rule.type),
-          source: sourceLabel,
-        });
-        continue;
-      }
-      if (!rule.policy) {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: '规则没有策略，无法按 AdGuard 策略筛选',
-          source: sourceLabel,
-        });
-        continue;
-      }
-      if (String(rule.policy).toUpperCase() !== wants) {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: `策略为 ${rule.policy}，未纳入所选策略 ${selected}`,
-          source: sourceLabel,
-        });
-        continue;
-      }
-      const cleaned = cleanDomainPayload(rule.type, rule.payload);
-      if (cleaned.error) {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: cleaned.error,
-          source: sourceLabel,
-        });
-        continue;
-      }
-      const line =
-        rule.type === 'DOMAIN'
-          ? `|${cleaned.value}^`
-          : `||${cleaned.value}^`;
-      if (seen.has(line)) continue;
-      seen.add(line);
-      lines.push(line);
-      converted += 1;
+      converted += convertAdGuardRule(rule, source.label || '', state);
     }
   }
 

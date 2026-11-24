@@ -1,0 +1,125 @@
+/**
+ * S6-6c src 长函数清零静态守护（AC-01/AC-04/AC-08）。
+ *
+ * - 用 `git ls-files -z src`（与 docs/tech-debt.md §0.7 / check:size 同源）枚举
+ *   src/**\/*.{js,mjs,cjs}，全量 `parseFunctions`：>60 = 0、解析失败 0；
+ * - 5 个改造文件所有函数 ≤60；
+ * - 8 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；
+ * - 本测试自身函数 ≤60。
+ *
+ * 只读源码，不联网、不写仓库 data/、无全局副作用；负向自证在 /tmp 调用导出的
+ * `findFunctionViolations` 纯判定入口，不向仓库写入合成样本。git 枚举失败时
+ * 用例直接失败（不静默跳过），因此测试须在仓库内运行。
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { parseFunctions } from '../scripts/lib/function-size.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SRC_FILE_RE = /\.(js|mjs|cjs)$/;
+const MAX_FUNCTION_LINES = 60;
+
+const REFACTORED_FILES = [
+  'src/shared/opml.js',
+  'src/modules/resources/source-eval.js',
+  'src/modules/rule-formats/service.js',
+  'src/modules/proxy/service.js',
+  'src/modules/clients/client-guide.js',
+];
+
+const REQUIRED_FUNCTIONS = {
+  'src/shared/opml.js': ['normalizeOpmlContent', 'renderOpmlXml'],
+  'src/modules/resources/source-eval.js': ['runLiveEvaluation', 'runOfflineEvaluation'],
+  'src/modules/rule-formats/service.js': ['renderAdGuard', 'parseRuleSource'],
+  'src/modules/proxy/service.js': ['analyzeProxyRules'],
+  'src/modules/clients/client-guide.js': ['getClientStatus'],
+};
+
+// R-08/§0.7 口径：git ls-files 枚举受版本控制的 src 源码（与 check:size 同源）。
+// git 不可用/命令失败时 execFileSync 抛错 → 用例失败，不静默跳过。
+function listSrcFiles() {
+  const output = execFileSync('git', ['ls-files', '-z', 'src'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  return output
+    .split('\0')
+    .filter((rel) => SRC_FILE_RE.test(rel))
+    .map((rel) => path.join(ROOT, rel))
+    .sort();
+}
+
+function scanSourceFile(file) {
+  const rel = path.relative(ROOT, file).split(path.sep).join('/');
+  const result = parseFunctions(fs.readFileSync(file, 'utf8'), rel);
+  if (!result.ok) return { file: rel, error: result.error, functions: [] };
+  return { file: rel, error: null, functions: result.functions };
+}
+
+/**
+ * 纯判定入口：接受 [{file, error, functions:[{name, key, length}]}]，返回违规清单。
+ * 供测试与 /tmp 负向自证复用，不读取文件、不产生副作用。
+ */
+export function findFunctionViolations(records, maxLines = MAX_FUNCTION_LINES) {
+  const violations = [];
+  for (const record of records) {
+    if (record.error) {
+      violations.push(`${record.file}: 解析失败（${record.error}）`);
+      continue;
+    }
+    for (const fn of record.functions || []) {
+      if (fn.length > maxLines) {
+        const label = fn.name || fn.key || '(anonymous)';
+        violations.push(`${record.file}: ${label} ${fn.length} > ${maxLines}`);
+      }
+    }
+  }
+  return violations;
+}
+
+function scanSrcRecords() {
+  return listSrcFiles().map((file) => scanSourceFile(file));
+}
+
+test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {
+  const records = scanSrcRecords();
+  assert.ok(records.length > 0, 'src 扫描结果不能为空');
+  assert.deepEqual(findFunctionViolations(records), []);
+});
+
+test('5 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
+  for (const rel of REFACTORED_FILES) {
+    const record = scanSourceFile(path.join(ROOT, rel));
+    assert.equal(record.error, null, `${rel} 解析失败：${record.error}`);
+    assert.deepEqual(findFunctionViolations([record]), [], rel);
+  }
+});
+
+test('8 个具名原函数仍在各自文件中（AC-02/AC-08）', () => {
+  for (const [rel, names] of Object.entries(REQUIRED_FUNCTIONS)) {
+    const present = new Set(scanSourceFile(path.join(ROOT, rel)).functions.map((fn) => fn.name));
+    for (const name of names) assert.ok(present.has(name), `${rel} 缺少函数 ${name}`);
+  }
+});
+
+test('负向样本：61 行函数记录判定违规，60 行不违规（AC-08）', () => {
+  const record = {
+    file: 'synthetic.js',
+    error: null,
+    functions: [{ name: 'tooLong', key: 'tooLong#0', length: MAX_FUNCTION_LINES + 1 }],
+  };
+  const violations = findFunctionViolations([record]);
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /tooLong 61 > 60/);
+  const boundary = [{ ...record, functions: [{ name: 'ok', key: 'ok#0', length: 60 }] }];
+  assert.deepEqual(findFunctionViolations(boundary), []);
+});
+
+test('本测试文件自身函数 ≤60（AC-08）', () => {
+  const record = scanSourceFile(path.join(ROOT, 'test', 'function-size-s6-6c.test.js'));
+  assert.equal(record.error, null, `测试文件解析失败：${record.error}`);
+  assert.deepEqual(findFunctionViolations([record]), []);
+});

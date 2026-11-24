@@ -261,14 +261,7 @@ function statusClass(statusCode) {
   return 'unknown';
 }
 
-/**
- * 只读聚合访问日志：按 UA 家族汇总请求数、最近时间、最近状态与
- * 最多 5 个目标类型。返回值不含 IP、完整 UA 与查询串。
- */
-export function getClientStatus({ days: rawDays = 7 } = {}) {
-  const days = normalizeDays(rawDays);
-  flushAccessLogs();
-  const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+function queryClientStatusRows(cutoff) {
   const counts = db
     .prepare(
       `SELECT user_agent, COUNT(*) AS request_count, MAX(created_at) AS latest_at
@@ -300,14 +293,20 @@ export function getClientStatus({ days: rawDays = 7 } = {}) {
         GROUP BY user_agent, target_type`
     )
     .all(cutoff);
+  return { counts, latest, targets };
+}
 
+function indexUaLatestAndTargets(latest, targets) {
   const latestByUa = new Map(latest.map((item) => [item.user_agent, item]));
   const targetsByUa = new Map();
   for (const item of targets) {
     if (!targetsByUa.has(item.user_agent)) targetsByUa.set(item.user_agent, []);
     targetsByUa.get(item.user_agent).push(item);
   }
+  return { latestByUa, targetsByUa };
+}
 
+function aggregateClientFamilies(counts, latestByUa, targetsByUa) {
   const aggregated = new Map();
   for (const row of counts) {
     const family = classifyClientFamily(row.user_agent);
@@ -334,9 +333,12 @@ export function getClientStatus({ days: rawDays = 7 } = {}) {
       entry.targetTypes.set(type, (entry.targetTypes.get(type) || 0) + Number(target.target_count));
     }
   }
+  return aggregated;
+}
 
+function buildClientStatusEntries(aggregated) {
   const labels = new Map(getClientLabels().map((item) => [item.family, item]));
-  const entries = [...aggregated.values()]
+  return [...aggregated.values()]
     .map((item) => {
       const label = labels.get(item.family);
       const targetTypes = [...item.targetTypes.entries()]
@@ -363,6 +365,20 @@ export function getClientStatus({ days: rawDays = 7 } = {}) {
         (b.latestAt || '').localeCompare(a.latestAt || '') ||
         b.requestCount - a.requestCount
     );
+}
+
+/**
+ * 只读聚合访问日志：按 UA 家族汇总请求数、最近时间、最近状态与
+ * 最多 5 个目标类型。返回值不含 IP、完整 UA 与查询串。
+ */
+export function getClientStatus({ days: rawDays = 7 } = {}) {
+  const days = normalizeDays(rawDays);
+  flushAccessLogs();
+  const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  const { counts, latest, targets } = queryClientStatusRows(cutoff);
+  const { latestByUa, targetsByUa } = indexUaLatestAndTargets(latest, targets);
+  const aggregated = aggregateClientFamilies(counts, latestByUa, targetsByUa);
+  const entries = buildClientStatusEntries(aggregated);
 
   return {
     days,

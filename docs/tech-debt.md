@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-24
+updated: 2026-11-25
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -59,7 +59,7 @@ S6-6b-1 逐文件证据（`wc -l` + espree 顶层语句分类，非白名单 0�
 
 - >60 行即债，全仓口径：`src/**`、`web/**`、`test/**`（含测试辅助/夹具）、`scripts/**`、`e2e/**`；不因测试辅助豁免。>190 行单独逐条列表。
 - 61–190 行按文件聚合登记（文件 → 个数、最长函数、域、批次）；完整逐条清单由 §0.7 的冻结命令复现，不逐条入库。
-- 当前基线：347 个（>190 的 7 个 + 61–190 的 340 个；非 test 169（src 9、web 154、tools 6）、test 171）；解析失败 0。base `84f88c1` 同口径复测 358（src 20、web 154、test 178、tools 6），S6-6b-1 分段 4 个后 −4；S6-6b-2 分段 5 个（`fetchRemoteText`/`buildBookSourceUniverse`/`buildItem`/`buildTvboxAggregateBody`/`buildTvboxMergedBody`）后 −5；S6-6b-3 分段 2 个（`mergeBookSources`/`mergeLegadoRules`）后 −2；旧记 357/361 为 S6-4/S6-0 时点值，S6-7 的 web 长函数行数变化导致 ±1，以本行为准。
+- 当前基线：338 个（>190 的 7 个 + 61–190 的 331 个；非 test 160（src 0、web 154、tools 6）、test 171）；解析失败 0。base `84f88c1` 同口径复测 358（src 20、web 154、test 178、tools 6），S6-6b-1 分段 4 个后 −4；S6-6b-2 分段 5 个（`fetchRemoteText`/`buildBookSourceUniverse`/`buildItem`/`buildTvboxAggregateBody`/`buildTvboxMergedBody`）后 −5；S6-6b-3 分段 2 个（`mergeBookSources`/`mergeLegadoRules`）后 −2；S6-6c 分段 9 个（`normalizeOpmlContent`/`collectFeedItem`/`renderOpmlXml`/`runLiveEvaluation`/`runOfflineEvaluation`/`renderAdGuard`/`parseRuleSource`/`analyzeProxyRules`/`getClientStatus`）后 −9，src 9→0；旧记 357/361 为 S6-4/S6-0 时点值，S6-7 的 web 长函数行数变化导致 ±1，以本行为准。
 - Q2 未裁决前按方案 A（统一 >60）：`.tsx` render 61–80 行共 153 个（全部为 web 域），按方案 A 计入债、按方案 B 不计债；该数不改变 flat 361。方案 A 与 `docs/coding-standards.md` §5「单 render 函数 ≤80」存在阈值冲突，待 S6-7 前统一（建议同批把 §5 render 上限收紧为 60，保持单一事实源）；本文档不擅自修改 §5。
 - 不为达标删测试、压行或放阈值；拆分保持公共导出名/typeof/arity 与行为不变。
 
@@ -264,9 +264,9 @@ S6-3 把 `src/mcp.js` 从 1082 行拆至 220 行；S6-4 把 `src/audit-detail.js
 
 S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998→503、`src/subscription-checks.js` 808→461，分别移入 `src/modules/audit-detail/core/` 与 `src/modules/subscription-checks/core/`（见 §1/§5）。本节暂无条目。
 
-## 4. 长函数（全仓 >60 行，347 个）
+## 4. 长函数（全仓 >60 行，338 个）
 
-统计口径见 §0.2/§0.7：`git ls-files` 枚举 1497 个 `.js/.mjs/.cjs/.ts/.tsx`，`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 361 基线。S6-1 把 `itemFromEntry#0`（79 行）迁入 `src/modules/book-source-checks/overview/` 并分段（最长 30 行），>60 计数 362→361。S6-2 把 `computeVersionSummary#0`（74 行）迁入 `src/modules/versions/summary/` 并按原求值顺序/返回键序分段（最长 58 行），>60 计数 361→360。S6-3 把 `saveAggregationToolPrefs#0`（69 行）迁入 `src/modules/mcp/core/prefs.js` 并按原求值顺序/异常/返回键序分段（25 行；分段 helper `collectAggregationToolChanges` 48 行），>60 计数 360→359。S6-4 把 `getSubscriptionCheckOverview#0`（101 行）与 `getSubscriptionCheckDetail#0`（82 行）迁入 `src/modules/subscription-checks/core/overview.js` 并按原求值顺序/异常文案/返回键序分段（43/51 行），>60 计数 359→357（`buildItem#0` 113 行留根，归 S6-6c）。S6-6b-1 把 `updateMcpToolPrefs#0`（78 行）、`builtinMcpServerItem#0`（71 行）迁入 `src/modules/mcp-server/core/{tool-prefs,builtin-server}.js` 并分段（14/54 行），把 `renderPublicContent#0`（93 行）、`computeStats#0`（79 行）迁入 `src/modules/resources/core/content.js` 并分段（27/29 行），>60 计数 358→354（base 同口径复测 358；旧记 357 为 S6-4 时点值，S6-7 a11y 改造后 web 行数变化 +1）。S6-6b-2 把 `fetchRemoteText#0`（66 行）迁入 `src/modules/tvbox/core/fetch.js`（拆 `requestOnce`）、`buildBookSourceUniverse#0`（73 行）迁入 `src/modules/book-source-checks/core/universe.js`（拆选择/收集两段）、`buildItem#0`（113 行）迁入 `src/modules/subscription-checks/core/item.js`（拆 context/流量/到期/阈值/TTFB/状态/限频/组装）、`buildTvboxAggregateBody#0`（85 行）与 `buildTvboxMergedBody#0`（64 行）迁入 `src/modules/tvbox-aggregates/core/{aggregate-body,merged-body}.js`（拆缓存命中/任务构建），每段 ≤60，>60 计数 354→349（src 16→11）。S6-6b-3 把 `mergeBookSources#0`（64 行）与 `mergeLegadoRules#0`（73 行）随根门面化迁入 `src/modules/legado/core/merge.js` 与 `src/modules/legado/rules/merge.js` 并按原求值顺序/异常文案/返回键序分段（收集/错误/组装，每段 ≤60），>60 计数 349→347（src 11→9）。
+统计口径见 §0.2/§0.7：`git ls-files` 枚举 1497 个 `.js/.mjs/.cjs/.ts/.tsx`，`parseFunctions` 算物理行数，解析失败 0。历史完成项：S4 已销项的 src >190 行函数（旧表 14 行——`db`、`logs`、`profile`×2、`aggregates`、`tvbox`、`resources`×4、`book-source-checks`、`tvbox-aggregates`、`notifications`、`mcp`）均已标「已完成」，本文档只保留本行汇总，不逐条占表；旧口径称 13 个、旧表实列 14 行，差异属历史计数笔误，不影响当前 361 基线。S6-1 把 `itemFromEntry#0`（79 行）迁入 `src/modules/book-source-checks/overview/` 并分段（最长 30 行），>60 计数 362→361。S6-2 把 `computeVersionSummary#0`（74 行）迁入 `src/modules/versions/summary/` 并按原求值顺序/返回键序分段（最长 58 行），>60 计数 361→360。S6-3 把 `saveAggregationToolPrefs#0`（69 行）迁入 `src/modules/mcp/core/prefs.js` 并按原求值顺序/异常/返回键序分段（25 行；分段 helper `collectAggregationToolChanges` 48 行），>60 计数 360→359。S6-4 把 `getSubscriptionCheckOverview#0`（101 行）与 `getSubscriptionCheckDetail#0`（82 行）迁入 `src/modules/subscription-checks/core/overview.js` 并按原求值顺序/异常文案/返回键序分段（43/51 行），>60 计数 359→357（`buildItem#0` 113 行留根，归 S6-6c）。S6-6b-1 把 `updateMcpToolPrefs#0`（78 行）、`builtinMcpServerItem#0`（71 行）迁入 `src/modules/mcp-server/core/{tool-prefs,builtin-server}.js` 并分段（14/54 行），把 `renderPublicContent#0`（93 行）、`computeStats#0`（79 行）迁入 `src/modules/resources/core/content.js` 并分段（27/29 行），>60 计数 358→354（base 同口径复测 358；旧记 357 为 S6-4 时点值，S6-7 a11y 改造后 web 行数变化 +1）。S6-6b-2 把 `fetchRemoteText#0`（66 行）迁入 `src/modules/tvbox/core/fetch.js`（拆 `requestOnce`）、`buildBookSourceUniverse#0`（73 行）迁入 `src/modules/book-source-checks/core/universe.js`（拆选择/收集两段）、`buildItem#0`（113 行）迁入 `src/modules/subscription-checks/core/item.js`（拆 context/流量/到期/阈值/TTFB/状态/限频/组装）、`buildTvboxAggregateBody#0`（85 行）与 `buildTvboxMergedBody#0`（64 行）迁入 `src/modules/tvbox-aggregates/core/{aggregate-body,merged-body}.js`（拆缓存命中/任务构建），每段 ≤60，>60 计数 354→349（src 16→11）。S6-6b-3 把 `mergeBookSources#0`（64 行）与 `mergeLegadoRules#0`（73 行）随根门面化迁入 `src/modules/legado/core/merge.js` 与 `src/modules/legado/rules/merge.js` 并按原求值顺序/异常文案/返回键序分段（收集/错误/组装，每段 ≤60），>60 计数 349→347（src 11→9）。S6-6c 对 src 剩余 9 个函数（`normalizeOpmlContent`、`feeds.forEach` 匿名回调提为 `collectFeedItem`、`renderOpmlXml`、`runLiveEvaluation`、`runOfflineEvaluation`、`renderAdGuard`、`parseRuleSource`、`analyzeProxyRules`、`getClientStatus`）全部在原文件内分段（导出名/typeof/arity、错误与 warning 文案及顺序、SQL 与返回键序不变；新增 helper 最长 45 行；`src/modules/proxy/service.js` 577→597 行仍 ≤600），>60 计数 347→338（src 9→0）。
 
 ### 4.1 >190 行函数（7 个，全部在 test/）
 
@@ -282,9 +282,9 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 
 > 7 条均为测试辅助匿名回调（`(anonymous)#序号`）：5 条为 `node:test` 用例回调，`test/ai-gateway-http.test.js` 的 `#6`、`#8` 分别为 `http.createServer` 与 `req.on('end')` 回调。分布：`test/ai-gateway-http.test.js` 4 条（1061/829/823/238）、`test/ai-gateway-nonchat-http.test.js` 1 条（330）、`test/profile-api.test.js` 1 条（207）、`test/versions.test.js` 1 条（201）。>190 域汇总：test 7；合计 7。
 
-### 4.2 61–190 行函数（340 个 / 190 个文件，按文件聚合）
+### 4.2 61–190 行函数（331 个 / 185 个文件，按文件聚合）
 
-每个有 >60 行函数的文件一行；最长函数取该文件 61–190 区间内的最长者。完整逐条清单用 §0.7 的冻结命令复现，不逐条入库。批次：src → S6-6c、web → S6-7b、test/tools → S6-7c（tools/ 属脚本类，归 S6-7c）。S6-6b-1 删除 `src/resources.js`、`src/mcp-server.js` 两行（4 个长函数分段后均 ≤60，根门面已无函数），文件数 198→196；base `84f88c1` 复测 61–190 区间 351 个（本批 −4 → 347），S6-7 后 web 三个文件的行数/个数变化（`tools-dialog-body`、`server-cards`、`client-rename-dialog`）已随本行同步。S6-6b-2 删除 `src/tvbox.js`、`src/book-source-checks.js`、`src/subscription-checks.js`、`src/tvbox-aggregates.js` 四行（5 个长函数分段后均 ≤60），个数 347→342、文件数 196→192。S6-6b-3 删除 `src/legado.js`、`src/legado-rules.js` 两行（2 个长函数分段后均 ≤60），个数 342→340、文件数 192→190。
+每个有 >60 行函数的文件一行；最长函数取该文件 61–190 区间内的最长者。完整逐条清单用 §0.7 的冻结命令复现，不逐条入库。批次：src → S6-6c、web → S6-7b、test/tools → S6-7c（tools/ 属脚本类，归 S6-7c）。S6-6b-1 删除 `src/resources.js`、`src/mcp-server.js` 两行（4 个长函数分段后均 ≤60，根门面已无函数），文件数 198→196；base `84f88c1` 复测 61–190 区间 351 个（本批 −4 → 347），S6-7 后 web 三个文件的行数/个数变化（`tools-dialog-body`、`server-cards`、`client-rename-dialog`）已随本行同步。S6-6b-2 删除 `src/tvbox.js`、`src/book-source-checks.js`、`src/subscription-checks.js`、`src/tvbox-aggregates.js` 四行（5 个长函数分段后均 ≤60），个数 347→342、文件数 196→192。S6-6b-3 删除 `src/legado.js`、`src/legado-rules.js` 两行（2 个长函数分段后均 ≤60），个数 342→340、文件数 192→190。S6-6c 删除 `src/shared/opml.js`、`src/modules/resources/source-eval.js`、`src/modules/rule-formats/service.js`、`src/modules/proxy/service.js`、`src/modules/clients/client-guide.js` 五行（9 个长函数分段后均 ≤60），个数 340→331、文件数 190→185。
 
 | 文件 | 个数 | 最长函数（行数） | 域 | 批次 |
 | --- | ---: | --- | --- | --- |
@@ -308,7 +308,6 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `test/notification-channels-new.test.js` | 4 | `(anonymous)#25` 86 | test | S6-7c |
 | `web/src/pages/aggregates/profile-editor-parts.tsx` | 4 | `ProfileEditorHeader#0` 74 | web | S6-7b |
 | `test/ai-tools.test.js` | 4 | `(anonymous)#26` 72 | test | S6-7c |
-| `src/shared/opml.js` | 3 | `normalizeOpmlContent#0` 144 | src | S6-6c |
 | `test/ai-speech-gateway.test.js` | 3 | `(anonymous)#63` 121 | test | S6-7c |
 | `test/ai-expression.test.js` | 3 | `(anonymous)#35` 104 | test | S6-7c |
 | `test/book-source-checks-api.test.js` | 3 | `(anonymous)#17` 91 | test | S6-7c |
@@ -319,13 +318,11 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `web/src/pages/mcp/servers/server-cards.tsx` | 2 | `BuiltinServerCard#0` 76 | web | S6-7b |
 | `web/src/pages/aggregates/ai-gateway-dialog.tsx` | 3 | `TokenPanel#0` 73 | web | S6-7b |
 | `test/ai-gateway-nonchat-http.test.js` | 2 | `(anonymous)#13` 141 | test | S6-7c |
-| `src/modules/resources/source-eval.js` | 2 | `runLiveEvaluation#0` 140 | src | S6-6c |
 | `test/migration-130.test.js` | 2 | `(anonymous)#7` 132 | test | S6-7c |
 | `test/ai-resource.test.js` | 2 | `(anonymous)#26` 101 | test | S6-7c |
 | `test/ai-budget.test.js` | 2 | `(anonymous)#12` 98 | test | S6-7c |
 | `test/notifications-api.test.js` | 2 | `(anonymous)#23` 92 | test | S6-7c |
 | `test/family-api.test.js` | 2 | `(anonymous)#24` 91 | test | S6-7c |
-| `src/modules/rule-formats/service.js` | 2 | `renderAdGuard#0` 85 | src | S6-6c |
 | `test/mcp-upstream-resilience.test.js` | 2 | `startSseUpstream#0` 84 | test | S6-7c |
 | `web/src/components/mcp/token-dialog.tsx` | 2 | `McpTokenDialog#0` 80 | web | S6-7b |
 | `web/src/pages/ai/ai-action-card.tsx` | 2 | `AiActionCard#0` 80 | web | S6-7b |
@@ -350,13 +347,11 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `web/src/components/mcp/tools-dialog-parts.tsx` | 2 | `ToolRow#0` 63 | web | S6-7b |
 | `web/src/pages/resources/ai-model/upstream-keys-panel.tsx` | 2 | `KeyRow#0` 61 | web | S6-7b |
 | `test/ai-legacy-migration-http.test.js` | 1 | `(anonymous)#10` 184 | test | S6-7c |
-| `src/modules/proxy/service.js` | 1 | `analyzeProxyRules#0` 144 | src | S6-6c |
 | `test/ai-gateway-alerts-e2e.test.js` | 1 | `(anonymous)#5` 144 | test | S6-7c |
 | `test/family-status-page-clear.test.js` | 1 | `(anonymous)#13` 136 | test | S6-7c |
 | `test/mcp-migration.test.js` | 1 | `(anonymous)#7` 132 | test | S6-7c |
 | `test/mcp-delete-atomicity.test.js` | 1 | `(anonymous)#3` 117 | test | S6-7c |
 | `test/ai-model-types.test.js` | 1 | `(anonymous)#25` 109 | test | S6-7c |
-| `src/modules/clients/client-guide.js` | 1 | `getClientStatus#0` 106 | src | S6-6c |
 | `test/ai-video-gateway.test.js` | 1 | `(anonymous)#23` 97 | test | S6-7c |
 | `test/subscription-checks.test.js` | 1 | `(anonymous)#17` 93 | test | S6-7c |
 | `test/book-source-checks-export.test.js` | 1 | `(anonymous)#3` 90 | test | S6-7c |
@@ -479,7 +474,7 @@ S6-4 已把最后两个 800–1000 行文件拆出：`src/audit-detail.js` 998�
 | `web/src/pages/resources/editor/editor-page-dialogs.tsx` | 1 | `EditorSettingsDialogs#0` 61 | web | S6-7b |
 | `web/src/pages/settings/service/validation-panel.tsx` | 1 | `ValidationPanel#0` 61 | web | S6-7b |
 
-> 61–190 域汇总：src 9、web 154、tools 6、test 171；非 test 169 + test 171 = 340；聚合文件数 190；>60 合计 347（7 + 340）；解析失败 0。`.tsx` render 61–80 共 153 个（全部为 web 域，Q2 参考；Q2=A 计入债、Q2=B 不计债，flat 347 不变）。
+> 61–190 域汇总：src 0、web 154、tools 6、test 171；非 test 160 + test 171 = 331；聚合文件数 185；>60 合计 338（7 + 331）；解析失败 0。`.tsx` render 61–80 共 153 个（全部为 web 域，Q2 参考；Q2=A 计入债、Q2=B 不计债，flat 338 不变）。
 
 ## 5. legacy 根模块（`src/*.js`，30 个）
 
@@ -643,7 +638,7 @@ minor 本轮 0 条。
 | 6 | S6-5 | lifecycle/shutdown 依赖注入改造 | allowlist 7→0 | — | 已完成（8 符号注入、`entries = []`，顺序/文案/退出码不变） |
 | 7 | S6-6 | aggregate-versions 归属解法 | 对应行销项，p2cd 不破 | ≤100 纯门面或整迁 | 已完成（27 行纯门面；11 SQL 归 `src/db/aggregate-versions.js`，业务域 3 文件入 `src/modules/aggregate-versions/`，PRIVATE_DIRS 52→53，根表销项） |
 | 8 | S6-6b | 根模块收尾（全部非门面根，含 errors/db/mcp-upstream/legado/legado-rules） | §5 非门面行 0 | 全部 ≤100 纯门面或整迁 | 已完成（S6-6b-1 销项 8 根，免债门面 6→14、债 24→16、PRIVATE_DIRS 53→60；S6-6b-2 销项体检/版本/TVBox 组 8 根，免债门面 14→22、债 16→8、PRIVATE_DIRS 60→64；S6-6b-3 销项最后 8 根，免债门面 22→30、债 8→0、PRIVATE_DIRS 64→69，根表 0 待办） |
-| 9 | S6-6c | src 61–190 长函数清零（S6-1~6 未顺手拆完的残量） | 适用上限 0 | — | 提议·待用户确认 |
+| 9 | S6-6c | src 61–190 长函数清零（S6-1~6 未顺手拆完的残量） | 适用上限 0 | — | 已完成（9 个函数全部同文件分段至 ≤60，src >60 = 0；§0.2 347→338、§4.2 340→331/190→185 已同步） |
 | 10 | S6-7 | a11y 存量清理 | critical/serious 0；jsx-a11y 106→0 | — | 已完成（jsx-a11y 0/0、非 a11y warning 25=base；axe 六页 critical/serious 0、`BASELINE=[]`；例外 3 类 7 条） |
 | 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 提议·待用户确认 |
 | 12 | S6-7c | test/scripts/e2e 长函数清零（61–190 + 7 个 >190） | 适用上限 0 | — | 提议·待用户确认 |
@@ -655,7 +650,7 @@ minor 本轮 0 条。
 - 取严规则：S6-plan 完成标准只写「`src` 下 >800 行文件 0」；S6-4 单列 `subscription-checks` ≤600，两处阈值冲突取严 ≤600，`audit-detail` 仍 ≤800。其余阈值冲突同样取严。
 - 中间门槛与终态：S6-1~4 的 ≤800/≤600 是行数中间门槛，不代表根表销项；每个根文件最终必须 ≤100 纯门面或整迁，未在本批达成的明确转入 S6-6b。
 - prep 预估口径：预计根文件行数 = 留存业务行 + 门面结构性开销 25–40 行；写入该批 01/03，一次冻结。后续不得以「实际拆出更多行」上调目标或新增/放大豁免；超目标只能继续拆或另立批次。
-- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b 已按 prep 拆为 S6-6b-1/2/3（S6-6b-1 完成，余 16 根归 S6-6b-2/3），S6-6c/7b/7c 仍为「提议·待用户确认」，均必须在 S6-8 前全部完成。
+- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b-1/2/3 已全部完成（根表 0 待办），S6-6c 已完成（src >60 = 0），S6-7b/7c 仍为「提议·待用户确认」，均必须在 S6-8 前全部完成。
 - S6-7 取严（serious 0 + jsx-a11y 0）依据「S6 之后清空所有技术债」与 S6-plan 完成标准第 7 条；若工作量超预期，可在 S6-7 prep 拆成两个任务，但不得留到 S6-8 后。
 - S6-Opt-1~6 在 S6-0~8 全部完成后启动，避免拆完结构后重复优化。
 

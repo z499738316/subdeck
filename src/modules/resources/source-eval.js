@@ -277,6 +277,32 @@ export function currentCommit() {
   }
 }
 
+async function executeOfflineCase(item, now) {
+  const caseStarted = now();
+  let result;
+  try {
+    result = await executeAiTool(item.tool, item.args || {}, createAiToolContext());
+  } catch (err) {
+    result = { ok: false, error_code: 'eval_error', error: err?.message || '评测执行失败' };
+  }
+  const outcome = outcomeFromResult(result, item.expect);
+  return {
+    id: item.id,
+    entryId: item.entryId,
+    kind: item.kind,
+    tool: item.tool,
+    toolSelection: { expected: item.tool, actual: item.tool, match: true },
+    status: 'executed',
+    ok: outcome.ok,
+    verdict: outcome.verdict,
+    errorCode: outcome.errorCode,
+    error: result?.error || '',
+    stages: outcome.stages,
+    rounds: 1,
+    durationMs: Math.max(0, now() - caseStarted),
+  };
+}
+
 export async function runOfflineEvaluation({
   datasetPath = EVAL_DATASET_PATH,
   fixturePath = EVAL_OFFLINE_FIXTURES_PATH,
@@ -301,41 +327,13 @@ export async function runOfflineEvaluation({
   const cases = [];
   try {
     for (const item of manifest.cases) {
-      const caseStarted = now();
-      let result;
-      try {
-        result = await executeAiTool(item.tool, item.args || {}, createAiToolContext());
-      } catch (err) {
-        result = { ok: false, error_code: 'eval_error', error: err?.message || '评测执行失败' };
-      }
-      const outcome = outcomeFromResult(result, item.expect);
-      cases.push({
-        id: item.id,
-        entryId: item.entryId,
-        kind: item.kind,
-        tool: item.tool,
-        toolSelection: { expected: item.tool, actual: item.tool, match: true },
-        status: 'executed',
-        ok: outcome.ok,
-        verdict: outcome.verdict,
-        errorCode: outcome.errorCode,
-        error: result?.error || '',
-        stages: outcome.stages,
-        rounds: 1,
-        durationMs: Math.max(0, now() - caseStarted),
-      });
+      cases.push(await executeOfflineCase(item, now));
     }
   } finally {
     restoreFetch();
   }
   const durationMs = Math.max(0, now() - started);
-  const summary = summarizeCases({
-    cases,
-    dataset,
-    manifest,
-    durationMs,
-    fixtureRequests,
-  });
+  const summary = summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests });
   return {
     mode: 'offline',
     status: 'completed',
@@ -352,6 +350,123 @@ export async function runOfflineEvaluation({
   };
 }
 
+function notRunLiveResult({ dataset, datasetCheck, model, now }) {
+  const reason = 'live 模式默认不执行；需要用户确认网络访问与费用后显式传入 --allow-live。';
+  return {
+    mode: 'live',
+    status: 'not_run',
+    reason,
+    datasetVersion: dataset.version,
+    commit: currentCommit(),
+    startedAt: new Date(now()).toISOString(),
+    durationMs: 0,
+    model: { name: model, status: 'not_run', reason: '未提供模型 Key 或未确认费用' },
+    token: 'n/a',
+    results: dataset.entries.map((entry) => ({
+      id: entry.id,
+      kind: entry.kind,
+      status: 'not_run',
+      reason,
+    })),
+    summary: {
+      denominator: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      unreachable: 0,
+      notRun: dataset.entries.length,
+      successRate: null,
+      stagePassRate: {},
+      dataset: datasetCheck.summary,
+    },
+  };
+}
+
+function liveEvaluationArgs(entry, live) {
+  if (entry.kind === 'video') {
+    return { url: live.api, type: Number(live.type ?? 0), keyword: live.keyword || '测试' };
+  }
+  return { book_source: live.bookSource, keyword: live.keyword || '测试', max_items: 3 };
+}
+
+async function executeLiveEntry(entry, now) {
+  const live = entry.live || null;
+  if (!live || (entry.kind === 'video' && !live.api) || (entry.kind === 'novel' && !live.bookSource)) {
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      status: 'skipped',
+      reason: '候选站点未提供可用的采集接口或书源规则，需用户补充后再跑 live',
+    };
+  }
+  const startedAt = now();
+  const tool = entry.kind === 'video' ? 'test_tvbox_site' : 'test_legado_book_source';
+  let result;
+  try {
+    result = await executeAiTool(tool, liveEvaluationArgs(entry, live), createAiToolContext());
+  } catch (err) {
+    result = { ok: false, error_code: 'eval_error', error: err?.message || 'live 执行失败' };
+  }
+  const outcome = outcomeFromResult(result, {
+    verdict: 'pass',
+    stages:
+      entry.kind === 'video'
+        ? ['search', 'detail', 'play']
+        : ['search', 'detail', 'toc', 'content'],
+  });
+  const unreachable = ['target_blocked', 'timeout', 'network_error', 'upstream_error'].includes(
+    result?.error_code
+  );
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    tool,
+    status: unreachable ? 'unreachable' : outcome.ok ? 'pass' : 'fail',
+    verdict: outcome.verdict,
+    errorCode: outcome.errorCode,
+    error: result?.error || '',
+    stages: outcome.stages,
+    rounds: 1,
+    durationMs: Math.max(0, now() - startedAt),
+    reason: unreachable ? '站点不可达或网络请求失败' : '',
+  };
+}
+
+function summarizeLiveResults(results) {
+  const attempted = results.filter((item) => item.status === 'pass' || item.status === 'fail');
+  const passed = results.filter((item) => item.status === 'pass');
+  const failed = results.filter((item) => item.status === 'fail');
+  const skipped = results.filter((item) => item.status === 'skipped');
+  const unreachable = results.filter((item) => item.status === 'unreachable');
+  const stageTotals = {};
+  const stagePassed = {};
+  for (const item of attempted) {
+    for (const [stage, ok] of Object.entries(item.stages || {})) {
+      stageTotals[stage] = (stageTotals[stage] || 0) + 1;
+      if (ok) stagePassed[stage] = (stagePassed[stage] || 0) + 1;
+    }
+  }
+  return {
+    denominator: attempted.length,
+    passed: passed.length,
+    failed: failed.length,
+    skipped: skipped.length,
+    unreachable: unreachable.length,
+    notRun: 0,
+    successRate: attempted.length ? passed.length / attempted.length : null,
+    stagePassRate: Object.fromEntries(
+      Object.entries(stageTotals).map(([stage, total]) => [
+        stage,
+        {
+          passed: stagePassed[stage] || 0,
+          total,
+          rate: total ? (stagePassed[stage] || 0) / total : null,
+        },
+      ])
+    ),
+  };
+}
+
 export async function runLiveEvaluation({
   datasetPath = EVAL_DATASET_PATH,
   allowLive = false,
@@ -365,99 +480,13 @@ export async function runLiveEvaluation({
   }
 
   if (!allowLive) {
-    const reason =
-      'live 模式默认不执行；需要用户确认网络访问与费用后显式传入 --allow-live。';
-    return {
-      mode: 'live',
-      status: 'not_run',
-      reason,
-      datasetVersion: dataset.version,
-      commit: currentCommit(),
-      startedAt: new Date(now()).toISOString(),
-      durationMs: 0,
-      model: { name: model, status: 'not_run', reason: '未提供模型 Key 或未确认费用' },
-      token: 'n/a',
-      results: dataset.entries.map((entry) => ({
-        id: entry.id,
-        kind: entry.kind,
-        status: 'not_run',
-        reason,
-      })),
-      summary: {
-        denominator: 0,
-        passed: 0,
-        failed: 0,
-        skipped: 0,
-        unreachable: 0,
-        notRun: dataset.entries.length,
-        successRate: null,
-        stagePassRate: {},
-        dataset: datasetCheck.summary,
-      },
-    };
+    return notRunLiveResult({ dataset, datasetCheck, model, now });
   }
 
   const started = now();
   const results = [];
   for (const entry of dataset.entries) {
-    const live = entry.live || null;
-    if (!live || (entry.kind === 'video' && !live.api) || (entry.kind === 'novel' && !live.bookSource)) {
-      results.push({
-        id: entry.id,
-        kind: entry.kind,
-        status: 'skipped',
-        reason: '候选站点未提供可用的采集接口或书源规则，需用户补充后再跑 live',
-      });
-      continue;
-    }
-    const startedAt = now();
-    const args =
-      entry.kind === 'video'
-        ? { url: live.api, type: Number(live.type ?? 0), keyword: live.keyword || '测试' }
-        : { book_source: live.bookSource, keyword: live.keyword || '测试', max_items: 3 };
-    const tool = entry.kind === 'video' ? 'test_tvbox_site' : 'test_legado_book_source';
-    let result;
-    try {
-      result = await executeAiTool(tool, args, createAiToolContext());
-    } catch (err) {
-      result = { ok: false, error_code: 'eval_error', error: err?.message || 'live 执行失败' };
-    }
-    const outcome = outcomeFromResult(result, {
-      verdict: 'pass',
-      stages:
-        entry.kind === 'video'
-          ? ['search', 'detail', 'play']
-          : ['search', 'detail', 'toc', 'content'],
-    });
-    const unreachable = ['target_blocked', 'timeout', 'network_error', 'upstream_error'].includes(
-      result?.error_code
-    );
-    results.push({
-      id: entry.id,
-      kind: entry.kind,
-      tool,
-      status: unreachable ? 'unreachable' : outcome.ok ? 'pass' : 'fail',
-      verdict: outcome.verdict,
-      errorCode: outcome.errorCode,
-      error: result?.error || '',
-      stages: outcome.stages,
-      rounds: 1,
-      durationMs: Math.max(0, now() - startedAt),
-      reason: unreachable ? '站点不可达或网络请求失败' : '',
-    });
-  }
-  const attempted = results.filter((item) => item.status === 'pass' || item.status === 'fail');
-  const passed = results.filter((item) => item.status === 'pass');
-  const failed = results.filter((item) => item.status === 'fail');
-  const skipped = results.filter((item) => item.status === 'skipped');
-  const unreachable = results.filter((item) => item.status === 'unreachable');
-  const stageTotals = {};
-  const stagePassed = {};
-  for (const item of attempted) {
-    for (const [stage, ok] of Object.entries(item.stages || {})) {
-      stageTotals[stage] = (stageTotals[stage] || 0) + 1;
-      if (ok) stagePassed[stage] = (stagePassed[stage] || 0) + 1;
-    }
+    results.push(await executeLiveEntry(entry, now));
   }
   return {
     mode: 'live',
@@ -473,22 +502,7 @@ export async function runLiveEvaluation({
     },
     token: 'n/a',
     results,
-    summary: {
-      denominator: attempted.length,
-      passed: passed.length,
-      failed: failed.length,
-      skipped: skipped.length,
-      unreachable: unreachable.length,
-      notRun: 0,
-      successRate: attempted.length ? passed.length / attempted.length : null,
-      stagePassRate: Object.fromEntries(
-        Object.entries(stageTotals).map(([stage, total]) => [
-          stage,
-          { passed: stagePassed[stage] || 0, total, rate: total ? (stagePassed[stage] || 0) / total : null },
-        ])
-      ),
-      dataset: datasetCheck.summary,
-    },
+    summary: { ...summarizeLiveResults(results), dataset: datasetCheck.summary },
     errors: [],
   };
 }

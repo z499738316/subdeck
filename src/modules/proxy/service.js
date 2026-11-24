@@ -427,31 +427,8 @@ function analyzeIpCidrLine(line, issues, lineNumber) {
   }
 }
 
-/**
- * 分析代理规则内容。
- * @returns {{errors: string[], warnings: string[], stats: object}}
- */
-export function analyzeProxyRules(
-  content,
-  { behavior = 'classical', format = 'text' } = {}
-) {
-  const errors = [];
-  const warnings = [];
-  const source = String(content ?? '')
-    .replace(/^\uFEFF/, '')
-    .replace(/\r\n?/g, '\n');
-  const lines = source ? source.split('\n') : [];
-  const stats = {
-    lines: lines.length,
-    rules: 0,
-    comments: 0,
-    blank: 0,
-    duplicates: 0,
-    unknownTypes: 0,
-    invalidPayloads: 0,
-  };
-
-  const issues = {
+function createIssueCounters() {
+  return {
     missingComma: makeCounter(),
     missingType: makeCounter(),
     unknownType: makeCounter(),
@@ -465,8 +442,10 @@ export function analyzeProxyRules(
     yamlSyntax: makeCounter(),
     duplicate: makeCounter(),
   };
-  const seenRules = new Map();
+}
 
+function scanProxyRuleLines(lines, behavior, stats, issues) {
+  const seenRules = new Map();
   for (const [index, raw] of lines.entries()) {
     const lineNumber = index + 1;
     const line = raw.trim();
@@ -496,32 +475,10 @@ export function analyzeProxyRules(
     if (seenRules.has(key)) count(issues.duplicate, lineNumber);
     else seenRules.set(key, lineNumber);
   }
+}
 
-  stats.unknownTypes = issues.unknownType.count;
-  stats.invalidPayloads = issues.invalidPayload.count + issues.commaPayload.count;
-  stats.duplicates = issues.duplicate.count;
-
-  const commentWarning = warning(
-    issues.legacyComment,
-    '有规则行使用 // 或 ; 注释，建议改用 # 注释'
-  );
-  if (commentWarning) warnings.push(commentWarning);
-  const yamlWarning = warning(
-    issues.yamlSyntax,
-    '有规则行是 payload: / rules: 或 YAML 列表写法，应改为逐行规则'
-  );
-  if (yamlWarning) warnings.push(yamlWarning);
-  if (issues.missingComma.count) {
-    warnings.push(
-      warning(
-        issues.missingComma,
-        '有规则行不是完整的 classical 规则（缺少英文逗号）'
-      )
-    );
-  }
-  if (issues.missingType.count) {
-    warnings.push(warning(issues.missingType, '有规则行缺少规则类型'));
-  }
+function collectParseWarnings(issues, behavior) {
+  const warnings = [];
   if (issues.unknownType.count) {
     warnings.push(
       warning(
@@ -555,6 +512,11 @@ export function analyzeProxyRules(
       )
     );
   }
+  return warnings;
+}
+
+function collectPolicyWarnings(issues) {
+  const warnings = [];
   if (issues.missingPolicy.count) {
     warnings.push(
       warning(issues.missingPolicy, '有规则行缺少策略名（rule-provider 两字段写法可忽略）')
@@ -569,9 +531,67 @@ export function analyzeProxyRules(
   if (issues.duplicate.count) {
     warnings.push(warning(issues.duplicate, '有完全重复的规则行'));
   }
+  return warnings;
+}
+
+function collectProxyWarnings(issues, behavior, format, source) {
+  const warnings = [];
+  const commentWarning = warning(
+    issues.legacyComment,
+    '有规则行使用 // 或 ; 注释，建议改用 # 注释'
+  );
+  if (commentWarning) warnings.push(commentWarning);
+  const yamlWarning = warning(
+    issues.yamlSyntax,
+    '有规则行是 payload: / rules: 或 YAML 列表写法，应改为逐行规则'
+  );
+  if (yamlWarning) warnings.push(yamlWarning);
+  if (issues.missingComma.count) {
+    warnings.push(
+      warning(issues.missingComma, '有规则行不是完整的 classical 规则（缺少英文逗号）')
+    );
+  }
+  if (issues.missingType.count) {
+    warnings.push(warning(issues.missingType, '有规则行缺少规则类型'));
+  }
+  warnings.push(...collectParseWarnings(issues, behavior));
+  warnings.push(...collectPolicyWarnings(issues));
   if (format === 'yaml' && /^\s*(?:payload\s*:|-\s+)/im.test(source)) {
     warnings.push('内容包含 YAML 结构；规则集内容应逐行填写，由系统按 format 转换输出');
   }
+  return warnings;
+}
 
+/**
+ * 分析代理规则内容。
+ * @returns {{errors: string[], warnings: string[], stats: object}}
+ */
+export function analyzeProxyRules(
+  content,
+  { behavior = 'classical', format = 'text' } = {}
+) {
+  const errors = [];
+  const source = String(content ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n');
+  const lines = source ? source.split('\n') : [];
+  const stats = {
+    lines: lines.length,
+    rules: 0,
+    comments: 0,
+    blank: 0,
+    duplicates: 0,
+    unknownTypes: 0,
+    invalidPayloads: 0,
+  };
+
+  const issues = createIssueCounters();
+  scanProxyRuleLines(lines, behavior, stats, issues);
+
+  stats.unknownTypes = issues.unknownType.count;
+  stats.invalidPayloads = issues.invalidPayload.count + issues.commaPayload.count;
+  stats.duplicates = issues.duplicate.count;
+
+  const warnings = collectProxyWarnings(issues, behavior, format, source);
   return { errors, warnings, stats };
 }
