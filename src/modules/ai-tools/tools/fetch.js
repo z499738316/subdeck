@@ -1,5 +1,6 @@
 import { getSetting } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
+import { buildRedirectRequest, isFollowableRedirect } from '../../../shared/redirect-headers.js';
 import {
   FETCH_MAX_BYTES,
   FETCH_RAW_DEFAULT_BYTES,
@@ -214,6 +215,15 @@ export async function toolFetchRaw(args, ctx) {
 const webSearchProviders = new Map();
 const webSearchCache = new Map();
 
+/** searxng 手动跟随上限：初始请求 + 最多 3 次跟随（共最多 4 个请求）。 */
+const SEARXNG_MAX_REDIRECTS = 3;
+const SEARXNG_REQUEST_HEADERS = Object.freeze({
+  accept: 'application/json',
+  'user-agent': 'Sub-Deck-MCP/1.0',
+});
+/** 跳转目标被 io.assertSafeUrl 拒绝时的冻结文案（不透传原 message 中的 host/IP）。 */
+const REDIRECT_BLOCKED_MESSAGE = '重定向目标属于内网或非法地址，已阻止';
+
 /** 测试或部署时可注入 Provider；生产默认只有 searxng 适配位。 */
 export function registerWebSearchProvider(name, searchFn) {
   if (!name || typeof searchFn !== 'function') return;
@@ -231,6 +241,72 @@ function webSearchSettings() {
   };
 }
 
+async function discardResponseBody(response) {
+  if (response.body) await response.body.cancel().catch(() => {});
+}
+
+function searxngRedirectLocation(response) {
+  const location = response.headers.get('location');
+  if (!location) throw new Error('搜索服务重定向缺少 Location');
+  return location;
+}
+
+function resolveSearxngRedirect(location, current) {
+  try {
+    return new URL(location, current);
+  } catch {
+    throw new Error('搜索服务重定向地址无效');
+  }
+}
+
+/** 跳转目标逐跳校验；任何错误类型统一包装为固定文案（Q1 严格口径，不回显 host）。 */
+async function assertSearxngRedirect(target, io) {
+  try {
+    return await io.assertSafeUrl(target.href);
+  } catch {
+    throw new HttpError(403, REDIRECT_BLOCKED_MESSAGE);
+  }
+}
+
+/**
+ * 手动逐跳跟随 searxng 重定向：每跳 redirect:'manual'、先校验再发请求，
+ * 跨源按 shared/redirect-headers.js 剥离且不恢复；同一 AbortSignal 贯穿所有跳。
+ */
+async function fetchSearxngResponse(initial, io) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WEB_SEARCH_TIMEOUT_MS);
+  let current = initial;
+  let headers = { ...SEARXNG_REQUEST_HEADERS };
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      const response = await io.fetch(current.href, {
+        method: 'GET',
+        redirect: 'manual',
+        headers,
+        signal: controller.signal,
+      });
+      if (!isFollowableRedirect(response.status)) return response;
+      await discardResponseBody(response);
+      const location = searxngRedirectLocation(response);
+      if (attempt >= SEARXNG_MAX_REDIRECTS) throw new Error('搜索服务重定向次数过多');
+      const target = resolveSearxngRedirect(location, current);
+      const next = await assertSearxngRedirect(target, io);
+      const redirect = buildRedirectRequest({
+        status: response.status,
+        fromUrl: current,
+        toUrl: next,
+        method: 'GET',
+        headers,
+        safeDefaults: SEARXNG_REQUEST_HEADERS,
+      });
+      current = next;
+      headers = redirect.headers;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searxngSearch(
   { query, count, site, freshness },
   { endpoint, io = resolveToolIo() },
@@ -246,17 +322,7 @@ async function searxngSearch(
     );
   }
   const safe = await io.assertSafeUrl(url.href);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), WEB_SEARCH_TIMEOUT_MS);
-  let response;
-  try {
-    response = await io.fetch(safe.href, {
-      headers: { accept: 'application/json', 'user-agent': 'Sub-Deck-MCP/1.0' },
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  const response = await fetchSearxngResponse(safe, io);
   if (!response.ok) throw new Error(`搜索服务返回 HTTP ${response.status}`);
   const data = await response.json();
   const results = (Array.isArray(data.results) ? data.results : [])

@@ -86,14 +86,16 @@ function buildChatPayload({ config, messages, maxTokens, tools, toolChoice }) {
 }
 
 async function postChatCompletion(endpoint, apiKey, payload, timeoutMs) {
+  let response;
   try {
-    return await fetch(endpoint, {
+    response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(payload),
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -102,6 +104,12 @@ async function postChatCompletion(endpoint, apiKey, payload, timeoutMs) {
     }
     throw new HttpError(502, `无法连接 AI 接口：${err?.cause?.message || err.message}`);
   }
+  // 任何 3xx 一律拒绝：不跟随、不读 body，避免把 Key/对话发往未校验目标。
+  if (response.status >= 300 && response.status < 400) {
+    if (response.body) await response.body.cancel().catch(() => {});
+    throw new HttpError(502, `AI 接口返回重定向（HTTP ${response.status}），已拒绝跟随`);
+  }
+  return response;
 }
 
 function throwResponseError(status, text) {
