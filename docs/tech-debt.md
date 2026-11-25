@@ -520,8 +520,8 @@ minor 本轮 0 条。
 ### 10.6 S6-Opt-3 慢接口与启动优化（含 Opt-4，2026-11-25）
 
 - 索引：`access_logs` 3 个排序索引同名重建为含 `id DESC` 的定义（迁移 `run_upgradeAccessLogsSortIndexes`，事务化、按 `PRAGMA index_xinfo` 判定、第二次启动零 DDL）；Q1/Q2/Q3/Q7 的 `USE TEMP B-TREE FOR LAST TERM OF ORDER BY` 清零；Q5 的 `USE TEMP B-TREE FOR count(DISTINCT)` 为聚合语义、改前改后一致。
-- 查询：列表 `COUNT+SELECT` 合并实测 `COUNT(*) OVER()` 约 78–79 ms，远慢于拆分约 2 ms，未采纳；`channelResolver` 惰性化后非 AI 列表 `resources` 查询 0 次、AI 列表 1 次，列表输出哈希改前后一致。
-- 缓存：`traffic-stats` 10 条聚合结果进程内缓存（默认开启、TTL 10s、`SUB_DECK_STATS_CACHE=0` 关闭、错误不缓存、上限 32 条）；命中 p50 152.58 → 0.064 ms。
+- 查询：列表 `COUNT+SELECT` 合并实测 `COUNT(*) OVER()` p50 约 81 ms（正式采集首页 81.48 / 深页 82.693 ms，重复采集 80.76–81.48 / 82.69–82.84 ms，口径见报告 §4），远慢于拆分约 2 ms，未采纳；`channelResolver` 惰性化后非 AI 列表 `resources` 查询 0 次、AI 列表 1 次，列表输出哈希改前后一致。
+- 缓存：`traffic-stats` 10 条聚合结果进程内缓存（默认开启、TTL 10s、`SUB_DECK_STATS_CACHE=0` 关闭、错误不缓存、上限 32 条）；冷/未命中 p50 164.254 → 命中 p50 0.069 ms（p95 167.822 → 0.145 ms；口径见报告 §5）。
 - 启动：`SUB_DECK_STARTUP_TRACE=1` 输出 8 个固定阶段（默认零输出变化）；B2 并行化因可并行阶段合计约 3.8 ms（<5 ms 门槛）未采纳。
 - 前端：资源页可用性图表懒加载（首屏静态闭包 -507,816 B，不含 chart-panel）；CodeMirror 三语言包按需（code-editor 原始 396,598 → 342,955 B、gzip 129,358 → 109,966 B；bundle 总量 +0.132%）。C3 vendor 重排只评估未实施。
 - 工具：`scripts/perf-baseline.mjs` 扩为 startup / bundle / closure / db 四模式（`--trace` 分段、静态 import 闭包）；新增 `scripts/perf-query-bench.mjs` + `scripts/lib/perf-{metrics,synthetic-data}.js`；报告 `docs/reports/s6-opt-3-report-2026-11-25.md`。
