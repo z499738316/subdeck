@@ -37,6 +37,8 @@ process.env.AI_EXPRESSION_TIME_BUDGET_MS = '600000';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-traffic-char-'));
 process.env.DATA_DIR = dataDir;
+// S6-Opt-3：既有统计用例在关闭缓存下运行（缓存开启路径由 traffic-stats-cache.test.js 覆盖）。
+process.env.SUB_DECK_STATS_CACHE = '0';
 
 const { db, insertResource } = await import('../src/db.js');
 const { normalizeResourceInput } = await import('../src/resources.js');

@@ -63,6 +63,7 @@ import {
   run_ensureAccessLogsIsStreamColumn,
   run_ensureAccessLogsFirstByteMsColumn,
   run_createAccessLogsKindModelIndex,
+  run_upgradeAccessLogsSortIndexes,
 } from './schema-runtime-updates.js';
 
 function runSchemaMigrations() {
@@ -122,6 +123,7 @@ function runSchemaMigrations() {
   run_ensureAccessLogsIsStreamColumn();
   run_ensureAccessLogsFirstByteMsColumn();
   run_createAccessLogsKindModelIndex();
+  run_upgradeAccessLogsSortIndexes();
 }
 
 export function runMigrations({ parseAiEndpointList }) {

@@ -450,17 +450,16 @@ minor 本轮 0 条。
 | 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 已完成（124 文件 / 154 个 render 长函数全部 ≤60，web >60 = 0；§0.2 338→184、§4.2 331/185→177/61 已同步） |
 | 12 | S6-7c | test/scripts/e2e 长函数清零（61–190 + 7 个 >190） | 适用上限 0 | — | 已完成（184→0；test 178→0、tools 6→0；>190 7→0；全仓 >60 = 0） |
 | 13 | S6-8 | 收官核验 + 报告 | 四表 0 + 五条规模目标 + 逐项销项 | — | 已完成（2026-11-25：完成标准 1–8 全部达标、四表 0 待办；报告 `docs/reports/s6-closing-2026-11-25.md`；四表外残余单列） |
-| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | Opt-1/Opt-2 完成，Opt-3~6 待做（报告 `docs/reports/s6-opt-1-baseline-2026-11-25.md`） |
+| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | Opt-1~4 完成，Opt-5/6 待做（报告 `docs/reports/s6-opt-1-baseline-2026-11-25.md`、`docs/reports/s6-opt-3-report-2026-11-25.md`） |
 
 说明：
 
 - 取严规则：S6-plan 完成标准只写「`src` 下 >800 行文件 0」；S6-4 单列 `subscription-checks` ≤600，两处阈值冲突取严 ≤600，`audit-detail` 仍 ≤800。其余阈值冲突同样取严。
 - 中间门槛与终态：S6-1~4 的 ≤800/≤600 是行数中间门槛，不代表根表销项；每个根文件最终必须 ≤100 纯门面或整迁，未在本批达成的明确转入 S6-6b。
 - prep 预估口径：预计根文件行数 = 留存业务行 + 门面结构性开销 25–40 行；写入该批 01/03，一次冻结。后续不得以「实际拆出更多行」上调目标或新增/放大豁免；超目标只能继续拆或另立批次。
-- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b-1/2/3 已全部完成（根表 0 待办），S6-6c 已完成（src >60 = 0），S6-7b 已完成（web >60 = 0），S6-7c 已完成（184→0，全仓 >60 = 0）；S6-0~8 全部完成，S6-Opt-1~6 待启动。
+- 新增 4 批（S6-6b/6c/7b/7c）状态原为「提议·待用户确认」，只是承接 S6-plan 已写死的完成标准（>60 函数 0、legacy 根表 0 待办），不新增目标。S6-6b-1/2/3 已全部完成（根表 0 待办），S6-6c 已完成（src >60 = 0），S6-7b 已完成（web >60 = 0），S6-7c 已完成（184→0，全仓 >60 = 0）；S6-0~8 全部完成，S6-Opt-1~4 已完成，Opt-5/6 待启动。
 - S6-7 取严（serious 0 + jsx-a11y 0）依据「S6 之后清空所有技术债」与 S6-plan 完成标准第 7 条；若工作量超预期，可在 S6-7 prep 拆成两个任务，但不得留到 S6-8 后。
 - S6-Opt-1~6 在 S6-0~8 全部完成后启动，避免拆完结构后重复优化。
-
 ## 10. 遗留项登记（S6-0 冻结）
 
 ### 10.1 aggregate-versions 双锁（S6-6）
@@ -517,3 +516,12 @@ minor 本轮 0 条。
 - 生产 TOP 慢路由首位 `POST /cc/:slug/v1/messages` n=225,074 / p95 23,731 ms / max 809,112 ms；AI 首字节整体 p50 377 ms / p95 4,316 ms（流式 p50 334 / 非流式 p50 940）。
 - 报告（数字唯一出处、复现命令、只读声明与数据局限）：`docs/reports/s6-opt-1-baseline-2026-11-25.md`；S6-Opt-3/4 改进清单见报告第 7 节，本批不实施。
 - 基线工具：`scripts/perf-baseline.mjs`（startup / bundle / db 三模式，只读）+ `test/perf-baseline.test.js`；本地 `db` 模式内存聚合上限 200,000 行（超出 `degraded=true`）。
+
+### 10.6 S6-Opt-3 慢接口与启动优化（含 Opt-4，2026-11-25）
+
+- 索引：`access_logs` 3 个排序索引同名重建为含 `id DESC` 的定义（迁移 `run_upgradeAccessLogsSortIndexes`，事务化、按 `PRAGMA index_xinfo` 判定、第二次启动零 DDL）；Q1/Q2/Q3/Q7 的 `USE TEMP B-TREE FOR LAST TERM OF ORDER BY` 清零；Q5 的 `USE TEMP B-TREE FOR count(DISTINCT)` 为聚合语义、改前改后一致。
+- 查询：列表 `COUNT+SELECT` 合并实测 `COUNT(*) OVER()` 约 78–79 ms，远慢于拆分约 2 ms，未采纳；`channelResolver` 惰性化后非 AI 列表 `resources` 查询 0 次、AI 列表 1 次，列表输出哈希改前后一致。
+- 缓存：`traffic-stats` 10 条聚合结果进程内缓存（默认开启、TTL 10s、`SUB_DECK_STATS_CACHE=0` 关闭、错误不缓存、上限 32 条）；命中 p50 152.58 → 0.064 ms。
+- 启动：`SUB_DECK_STARTUP_TRACE=1` 输出 8 个固定阶段（默认零输出变化）；B2 并行化因可并行阶段合计约 3.8 ms（<5 ms 门槛）未采纳。
+- 前端：资源页可用性图表懒加载（首屏静态闭包 -507,816 B，不含 chart-panel）；CodeMirror 三语言包按需（code-editor 原始 396,598 → 342,955 B、gzip 129,358 → 109,966 B；bundle 总量 +0.132%）。C3 vendor 重排只评估未实施。
+- 工具：`scripts/perf-baseline.mjs` 扩为 startup / bundle / closure / db 四模式（`--trace` 分段、静态 import 闭包）；新增 `scripts/perf-query-bench.mjs` + `scripts/lib/perf-{metrics,synthetic-data}.js`；报告 `docs/reports/s6-opt-3-report-2026-11-25.md`。

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import {
@@ -8,7 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { ChartPanel } from '@/components/common/chart-panel';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
@@ -22,14 +22,33 @@ import {
   AVAILABILITY_RANGES,
   type AvailabilityRange,
 } from './constants';
-import {
-  availabilityChartData,
-  latencyChartData,
-  latencyReadout,
-  normalizeAvailability,
-  type AvailabilityData,
-} from './availability-model';
+import { latencyReadout, normalizeAvailability, type AvailabilityData } from './availability-model';
 import { latencyText, percentText } from './resource-stats';
+
+/*
+ * S6-Opt-3 C1：图表内容（chart-panel/recharts）按需加载，资源列表页首屏静态
+ * import 闭包不再包含 chart-panel。chunk 加载失败时返回局部 ErrorState 组件，
+ * 对话框内显示错误、页面其他操作不受影响（不冒泡到路由级 errorElement）。
+ */
+export function AvailabilityChartsFallback() {
+  return (
+    <ErrorState
+      compact
+      noRetry
+      title="可用性图表加载失败"
+      message="图表组件暂时无法加载，列表与其他操作不受影响。"
+    />
+  );
+}
+
+const AvailabilityCharts = lazy(async () => {
+  try {
+    const module = await import('./availability-charts');
+    return { default: module.AvailabilityCharts };
+  } catch {
+    return { default: AvailabilityChartsFallback };
+  }
+});
 
 function AvailabilityRangePicker({
   range,
@@ -91,33 +110,6 @@ function AvailabilitySummary({ data }: { data: AvailabilityData }) {
   );
 }
 
-function AvailabilityCharts({ data }: { data: AvailabilityData }) {
-  return (
-    <div className="grid gap-3 lg:grid-cols-2" data-testid="availability-chart">
-      <ChartPanel
-        title="可用性趋势"
-        summary="本地校验错误与客户端断开不计入分母"
-        range={`${data.totals.attempted} 次有效请求`}
-        data={availabilityChartData(data)}
-        series={[{ key: 'availabilityPct', label: '可用率 %', tone: 2 }]}
-        type="line"
-        empty="所选范围内没有有效请求。"
-        testId="availability-chart-availability"
-      />
-      <ChartPanel
-        title="首字延迟趋势"
-        summary="只统计有首字时间的请求"
-        range={`${data.buckets.reduce((sum, item) => sum + item.latencySamples, 0)} 次采样`}
-        data={latencyChartData(data)}
-        series={[{ key: 'firstByteMs', label: '首字延迟 ms', tone: 4 }]}
-        type="line"
-        empty="所选范围内没有首字延迟采样。"
-        testId="availability-chart-latency"
-      />
-    </div>
-  );
-}
-
 function availabilityBody({
   data,
   isPending,
@@ -138,7 +130,9 @@ function availabilityBody({
   ) : (
     <>
       <AvailabilitySummary data={data} />
-      <AvailabilityCharts data={data} />
+      <Suspense fallback={<LoadingState variant="chart" label="正在加载可用性图表" />}>
+        <AvailabilityCharts data={data} />
+      </Suspense>
     </>
   );
 }

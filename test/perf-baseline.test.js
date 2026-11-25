@@ -13,8 +13,11 @@ import {
   cutoffIso,
   openReadOnlyDb,
   parseArgs,
+  parseStartupTrace,
   percentile,
   routeTemplate,
+  staticImportClosure,
+  staticSpecifiers,
   summarize,
 } from '../scripts/perf-baseline.mjs';
 
@@ -80,11 +83,25 @@ const ACCESS_LOGS_DDL = `
     is_stream INTEGER NOT NULL DEFAULT 0,
     first_byte_ms INTEGER NOT NULL DEFAULT 0
   );
-  CREATE INDEX idx_access_logs_created ON access_logs(created_at DESC);
-  CREATE INDEX idx_access_logs_kind_created ON access_logs(kind, created_at DESC);
-  CREATE INDEX idx_access_logs_target_created ON access_logs(target_type, target_id, created_at DESC);
+  CREATE INDEX idx_access_logs_created ON access_logs(created_at DESC, id DESC);
+  CREATE INDEX idx_access_logs_kind_created ON access_logs(kind, created_at DESC, id DESC);
+  CREATE INDEX idx_access_logs_target_created ON access_logs(target_type, target_id, created_at DESC, id DESC);
   CREATE INDEX idx_access_logs_kind_model ON access_logs(kind, model);
 `;
+
+// S6-Opt-3 迁移前的旧索引定义（负向自证：旧库仍会出现 ORDER BY 临时 B 树）。
+const LEGACY_ACCESS_LOGS_DDL = ACCESS_LOGS_DDL.replace(
+  'CREATE INDEX idx_access_logs_created ON access_logs(created_at DESC, id DESC);',
+  'CREATE INDEX idx_access_logs_created ON access_logs(created_at DESC);',
+)
+  .replace(
+    'CREATE INDEX idx_access_logs_kind_created ON access_logs(kind, created_at DESC, id DESC);',
+    'CREATE INDEX idx_access_logs_kind_created ON access_logs(kind, created_at DESC);',
+  )
+  .replace(
+    'CREATE INDEX idx_access_logs_target_created ON access_logs(target_type, target_id, created_at DESC, id DESC);',
+    'CREATE INDEX idx_access_logs_target_created ON access_logs(target_type, target_id, created_at DESC);',
+  );
 
 function insertRows(db, sql, rows) {
   const statement = db.prepare(sql);
@@ -163,10 +180,10 @@ function sensitiveTail() {
   return [SENTINEL_IP, SENTINEL_UA, SENTINEL_DETAIL];
 }
 
-function createSyntheticDb(dir) {
+function createSyntheticDb(dir, ddl = ACCESS_LOGS_DDL) {
   const dbPath = path.join(dir, 'subdeck.db');
   const db = new Database(dbPath);
-  db.exec(ACCESS_LOGS_DDL);
+  db.exec(ddl);
   const rows = [
     ...aiRows().map((row) => [...row, ...sensitiveTail()]),
     ...routeRows().map((row) => [...row, '', 0, 0, ...sensitiveTail()]),
@@ -274,17 +291,24 @@ test('buildStartupEnv 只保留安全变量并显式绑定回环与临时目录'
   assert.equal(env.PATH, '/usr/bin:/bin');
 });
 
-test('parseArgs 解析三模式、默认值与 DB_PATH/DATA_DIR 回退', () => {
+test('parseArgs 解析四模式、默认值与 DB_PATH/DATA_DIR 回退', () => {
   assert.deepEqual(parseArgs(['startup'], {}), {
     mode: 'startup',
     runs: 5,
     dir: 'public/assets',
+    entry: 'resources-page-*.js',
     dbPath: '',
     days: 30,
+    trace: false,
   });
   assert.equal(parseArgs(['startup', '--runs', '3'], {}).runs, 3);
+  assert.equal(parseArgs(['startup', '--runs', '3', '--trace'], {}).trace, true);
   assert.equal(parseArgs(['bundle'], {}).dir, 'public/assets');
   assert.equal(parseArgs(['bundle', '--dir', '/tmp/assets'], {}).dir, '/tmp/assets');
+  assert.equal(
+    parseArgs(['closure', '--dir', '/tmp/assets', '--entry', 'logs-page-*.js'], {}).entry,
+    'logs-page-*.js',
+  );
   assert.equal(parseArgs(['db', '--db', '/tmp/x.db', '--days', '7'], {}).days, 7);
   assert.equal(parseArgs(['db', '--db', '/tmp/x.db'], {}).dbPath, path.resolve('/tmp/x.db'));
   assert.equal(parseArgs(['db'], { DB_PATH: '/tmp/env.db' }).dbPath, path.resolve('/tmp/env.db'));
@@ -301,9 +325,102 @@ test('parseArgs 解析三模式、默认值与 DB_PATH/DATA_DIR 回退', () => {
     ['db', '--days', '366'],
     ['startup', '--wat'],
     ['startup', '--runs'],
+    ['bundle', '--trace'],
     ['nope'],
   ];
   for (const argv of bad) assert.throws(() => parseArgs(argv, {}), /用法：/);
+});
+
+test('parseStartupTrace 只解析固定格式的阶段行', () => {
+  const output = [
+    '  Sub-Deck v2.5.12 已启动',
+    '[startup-trace] ensureAdminPassword 12.34ms',
+    '[startup-trace] listen 0.5ms',
+    '[startup-trace] bad-name 1ms',
+    '[startup-trace] total 88ms',
+    '[startup-trace] ensureMcpProfiles not-a-numberms',
+  ].join('\n');
+  assert.deepEqual(parseStartupTrace(output), {
+    ensureAdminPassword: 12.34,
+    listen: 0.5,
+    total: 88,
+  });
+  assert.deepEqual(parseStartupTrace(''), {});
+});
+
+test('staticSpecifiers 只取静态 import/export-from，跳过动态 import()', () => {
+  const source =
+    'import{a}from"./chunk-a.js";export{b}from"./chunk-b.js";import"./chunk-c.js";' +
+    'const lazy=()=>import("./chart-panel-dyn.js");import("./lang-json-dyn.js");' +
+    'const text="from \\"./not-an-import.js\\"";';
+  assert.deepEqual(staticSpecifiers(source).sort(), [
+    './chunk-a.js',
+    './chunk-b.js',
+    './chunk-c.js',
+  ]);
+});
+
+function writeClosureFixture(dir) {
+  fs.writeFileSync(
+    path.join(dir, 'resources-page-abc.js'),
+    'import{a}from"./chunk-a.js";export{b}from"./chunk-b.js";import("./chart-panel-dyn.js");',
+  );
+  fs.writeFileSync(path.join(dir, 'chunk-a.js'), 'import"./chunk-c.js";'.padEnd(80, ' '));
+  fs.writeFileSync(path.join(dir, 'chunk-b.js'), 'b'.repeat(120));
+  fs.writeFileSync(path.join(dir, 'chunk-c.js'), 'c'.repeat(40));
+  fs.writeFileSync(path.join(dir, 'chart-panel-dyn.js'), 'd'.repeat(10_000));
+  fs.writeFileSync(path.join(dir, 'unrelated.js'), 'u'.repeat(50));
+}
+
+test('staticImportClosure 汇总静态闭包、跳过动态 import 与符号链接', () => {
+  withTempDir('subdeck-perf-test-closure-', (dir) => {
+    writeClosureFixture(dir);
+    const closure = staticImportClosure(dir);
+    assert.deepEqual(closure.entries, ['resources-page-abc.js']);
+    assert.deepEqual(closure.files.map((file) => file.file).sort(), [
+      'chunk-a.js',
+      'chunk-b.js',
+      'chunk-c.js',
+      'resources-page-abc.js',
+    ]);
+    assert.equal(closure.fileCount, 4);
+    assert.equal(
+      closure.rawBytes,
+      closure.files.reduce((sum, file) => sum + file.raw, 0),
+    );
+    assert.ok(!JSON.stringify(closure).includes('chart-panel-dyn'));
+    assert.throws(
+      () => staticImportClosure(dir, { entryPattern: 'missing-*.js' }),
+      /closure_entry_missing/,
+    );
+
+    const outside = path.join(os.tmpdir(), `subdeck-perf-closure-sentinel-${process.pid}.js`);
+    fs.writeFileSync(outside, 'sentinel');
+    fs.symlinkSync(outside, path.join(dir, 'link.js'));
+    fs.writeFileSync(path.join(dir, 'resources-page-link.js'), 'import"./link.js";');
+    try {
+      assert.throws(
+        () => staticImportClosure(dir, { entryPattern: 'resources-page-link.js' }),
+        /closure_symlink/,
+      );
+    } finally {
+      fs.rmSync(outside, { force: true });
+    }
+  });
+});
+
+test('collectDbBaseline 旧索引负向自证：ORDER BY 仍出现临时 B 树', () => {
+  withTempDir('subdeck-perf-test-legacy-', (dir) => {
+    const dbPath = createSyntheticDb(dir, LEGACY_ACCESS_LOGS_DDL);
+    const report = collectDbBaseline(dbPath, { now: Date.parse('2026-11-25T00:00:00.000Z') });
+    assert.equal(report.indexes.length, 4);
+    assert.ok(
+      report.queryPlans.some((plan) =>
+        plan.plan.some((line) => line.includes('USE TEMP B-TREE FOR LAST TERM OF ORDER BY')),
+      ),
+      '旧索引下排序查询必须出现临时 B 树，证明新断言有效',
+    );
+  });
 });
 
 test('bundleStats 统计 js/css、跳过符号链接并给出入口', () => {
@@ -367,11 +484,13 @@ test('collectDbBaseline 只读聚合合成库且输出不含 sentinel 敏感值'
     assert.equal(report.indexes.length, 4);
     assert.ok(report.queryPlans.length >= 5);
     for (const plan of report.queryPlans) assert.ok(plan.plan.length > 0, plan.sql);
-    assert.ok(
-      report.queryPlans.some((plan) =>
-        plan.plan.some((line) => line.includes('USE TEMP B-TREE FOR LAST TERM OF ORDER BY')),
-      ),
-    );
+    // S6-Opt-3：排序索引带 id DESC 后，ORDER BY created_at DESC, id DESC 不再需要临时 B 树。
+    for (const plan of report.queryPlans) {
+      assert.ok(
+        !plan.plan.some((line) => line.includes('USE TEMP B-TREE')),
+        `${plan.sql} 不应出现 TEMP B-TREE：${plan.plan.join(' / ')}`,
+      );
+    }
     const subRoute = report.routes.top.find((row) => row.route === '/sub/:slug.yaml');
     assert.ok(subRoute, 'n>=10 的路由必须进入 TOP');
     assert.equal(subRoute.count, 12);

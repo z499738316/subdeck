@@ -640,6 +640,114 @@ function probe(dataDir, preload = '') {
   );
 }
 
+// S6-Opt-3：access_logs 3 个排序索引必须包含 id DESC 作为稳定排序 tiebreak。
+const EXPECTED_SORT_INDEX_COLUMNS = {
+  idx_access_logs_created: [
+    ['created_at', 1],
+    ['id', 1],
+  ],
+  idx_access_logs_kind_created: [
+    ['kind', 0],
+    ['created_at', 1],
+    ['id', 1],
+  ],
+  idx_access_logs_target_created: [
+    ['target_type', 0],
+    ['target_id', 0],
+    ['created_at', 1],
+    ['id', 1],
+  ],
+};
+
+function sortIndexColumns(db) {
+  return Object.fromEntries(
+    Object.keys(EXPECTED_SORT_INDEX_COLUMNS).map((name) => [
+      name,
+      db
+        .prepare(`PRAGMA index_xinfo(${name})`)
+        .all()
+        .filter((row) => Number(row.key) === 1)
+        .map((row) => [row.name, Number(row.desc)]),
+    ]),
+  );
+}
+
+function createLegacyAccessLogsDb(dataDir) {
+  withDb(dataDir, (db) => {
+    db.exec(`
+      CREATE TABLE access_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        target_type TEXT NOT NULL DEFAULT '',
+        target_id INTEGER
+      );
+      CREATE INDEX idx_access_logs_created ON access_logs(created_at DESC);
+      CREATE INDEX idx_access_logs_kind_created ON access_logs(kind, created_at DESC);
+      CREATE INDEX idx_access_logs_target_created ON access_logs(target_type, target_id, created_at DESC);
+    `);
+    const insert = db.prepare(
+      'INSERT INTO access_logs (created_at, kind, target_type, target_id) VALUES (?, ?, ?, ?)',
+    );
+    for (let index = 0; index < 200; index += 1) {
+      insert.run(
+        `2026-11-${String((index % 24) + 1).padStart(2, '0')}T00:00:00.000Z`,
+        index % 2 === 0 ? 'ai' : 'subscription',
+        index % 2 === 0 ? 'ai_model' : 'aggregate',
+        1,
+      );
+    }
+  });
+}
+
+function legacyDbSnapshot(dataDir) {
+  const since = '2026-01-01T00:00:00.000Z';
+  const planQueries = [
+    [
+      'SELECT id FROM access_logs WHERE kind=? AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT 50',
+      ['ai', since],
+    ],
+    [
+      'SELECT id FROM access_logs WHERE created_at>=? ORDER BY created_at DESC, id DESC LIMIT 50',
+      [since],
+    ],
+    [
+      'SELECT id FROM access_logs WHERE target_type=? AND target_id=? ORDER BY created_at DESC, id DESC LIMIT 10',
+      ['ai_model', 1],
+    ],
+  ];
+  return withDb(dataDir, (db) => ({
+    schemaVersion: Number(db.prepare('PRAGMA schema_version').get().schema_version),
+    columns: sortIndexColumns(db),
+    rows: Number(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n),
+    plans: planQueries.map(([sql, params]) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...params)
+        .map((row) => row.detail),
+    ),
+  }));
+}
+
+test('旧索引库：迁移重建含 id DESC 的排序索引，第二次加载零 DDL', () => {
+  withTempDir((dataDir) => {
+    createLegacyAccessLogsDb(dataDir);
+    probe(dataDir);
+    const afterFirst = legacyDbSnapshot(dataDir);
+    assert.deepEqual(afterFirst.columns, EXPECTED_SORT_INDEX_COLUMNS);
+    assert.equal(afterFirst.rows, 200);
+    for (const plan of afterFirst.plans) {
+      assert.ok(!plan.some((line) => line.includes('USE TEMP B-TREE')), plan.join(' / '));
+    }
+    probe(dataDir);
+    const afterSecond = legacyDbSnapshot(dataDir);
+    assert.equal(afterSecond.schemaVersion, afterFirst.schemaVersion, '第二次加载不得 DDL');
+    assert.deepEqual(afterSecond.columns, afterFirst.columns);
+    assert.equal(afterSecond.rows, 200);
+    assertIntegrity(dataDir);
+  });
+});
+
 function withTempDir(run) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-db-boot-'));
   try {
@@ -758,6 +866,7 @@ test('全新库：35 表、完整列属性和 35 索引，重复加载保持一�
     assertIntegrity(dataDir);
     probe(dataDir);
     assert.deepEqual(schemaSnapshot(dataDir).columns, EXPECTED_COLUMNS);
+    withDb(dataDir, (db) => assert.deepEqual(sortIndexColumns(db), EXPECTED_SORT_INDEX_COLUMNS));
     assertIntegrity(dataDir);
   });
 });

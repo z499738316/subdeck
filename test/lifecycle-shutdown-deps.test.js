@@ -332,6 +332,10 @@ test('T10 启动成功：顺序/await/横幅/返回值/密钥生成', async (t) 
   assert.equal(stat.mode & 0o777, 0o600);
   assert.deepEqual(mocks.errors, []);
   assert.deepEqual(mocks.exitCalls, []);
+  assert.ok(
+    mocks.logs.every((line) => !line.includes('[startup-trace]')),
+    '未设置 SUB_DECK_STARTUP_TRACE 时不得输出分段信息',
+  );
 });
 
 test('T11 启动错误：EADDRINUSE 与通用错误文案不变且 exit(1)', async (t) => {
@@ -351,6 +355,38 @@ test('T11 启动错误：EADDRINUSE 与通用错误文案不变且 exit(1)', asy
   );
   await runError(new Error('listen boom'));
   assert.ok(mocks.errors.some((line) => line.includes('[server] 启动失败:')));
+});
+
+test('T14 SUB_DECK_STARTUP_TRACE=1：只新增固定阶段名+毫秒，编排结果不变', async (t) => {
+  const mocks = mockAll(t);
+  const events = [];
+  process.env.SUB_DECK_STARTUP_TRACE = '1';
+  try {
+    const state = await startApplication(startParams(events));
+    assert.deepEqual(Object.keys(state).sort(), ['proxySocket', 'proxySocketServer', 'server']);
+    assert.equal(events.includes('ensureMcpProfiles'), true);
+    const traceLines = mocks.logs.filter((line) => line.startsWith('[startup-trace] '));
+    const phases = traceLines.map((line) => line.match(/^\[startup-trace\] ([A-Za-z]+) /)?.[1]);
+    assert.deepEqual([...new Set(phases)].sort(), [
+      'ensureAdminPassword',
+      'ensureMcpProfiles',
+      'getSecretKey',
+      'listen',
+      'setupTrustProxyHosts',
+      'startEmbeddedEngine',
+      'startProxySocket',
+      'total',
+    ]);
+    for (const line of traceLines) {
+      assert.match(line, /^\[startup-trace\] [A-Za-z]+ \d+(?:\.\d+)?ms$/);
+      assert.ok(!line.includes(dataDir), 'trace 不得输出数据目录');
+      assert.ok(!line.includes('secret'), 'trace 不得输出密钥信息');
+    }
+    assert.equal(mocks.errors.length, 0);
+    assert.deepEqual(mocks.exitCalls, []);
+  } finally {
+    delete process.env.SUB_DECK_STARTUP_TRACE;
+  }
 });
 
 test('T12/T13 导出面不变、无默认值/回退 import 与源码静态取证', () => {

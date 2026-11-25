@@ -37,6 +37,19 @@ function channelResolver() {
   return (detail) => channelNameOf(resourceById, resourceBySlug, detail);
 }
 
+/*
+ * S6-Opt-3：channelResolver 惰性化。只有 mapAccessRow 处理 kind='ai' 行时才会
+ * 第一次调用本函数，并在同一个列表查询内只解析一次 resources；非 AI 列表
+ * 不再产生 resources 查询（0 次），AI 列表仍只查 1 次。
+ */
+function lazyChannelResolver() {
+  let resolveChannel = null;
+  return (detail) => {
+    if (!resolveChannel) resolveChannel = channelResolver();
+    return resolveChannel(detail);
+  };
+}
+
 function mapAccessRow(row, channelOf) {
   const detail = parseDetail(row.detail);
   return {
@@ -101,7 +114,7 @@ export function queryAccessLogs({
   const totalPages = Math.ceil(total / size);
   const current = Math.min(Math.max(1, Number(page) || 1), Math.max(1, totalPages));
   const offset = (current - 1) * size;
-  const channelOf = channelResolver();
+  const channelOf = lazyChannelResolver();
   const items = db
     .prepare(
       `SELECT id, created_at, kind, target_type, target_id, target_name, slug,

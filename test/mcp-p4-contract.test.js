@@ -282,6 +282,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/reports/s6-closing-2026-11-25.md',
   // S6-Opt-1 依赖健康与性能基线：新增时点基线报告（任务 20261124214821-s6-opt-1-依赖健康与性能基线-含-opt 授权）。
   'docs/reports/s6-opt-1-baseline-2026-11-25.md',
+  // S6-Opt-3 慢接口与启动优化：新增时点优化报告（任务 20261124235149-s6-opt-3-慢接口与启动优化-含-opt 授权）。
+  'docs/reports/s6-opt-3-report-2026-11-25.md',
   'docs/usage.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
   'docs/archive/product-mcp-gateway-next.md',

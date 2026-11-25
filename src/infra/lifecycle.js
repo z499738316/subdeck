@@ -53,6 +53,36 @@ async function setupTrustProxyHosts() {
   setInterval(refreshTrustHosts, TRUST_PROXY_HOST_REFRESH_MS).unref();
 }
 
+/*
+ * S6-Opt-3 B1：SUB_DECK_STARTUP_TRACE 严格等于 '1' 时逐阶段输出
+ * `[startup-trace] <阶段名> <毫秒>ms`。阶段名只来自本文件的代码常量，
+ * 不输出路径/env/密钥；未设置时 trace=false，不产生额外 I/O 与任何日志行。
+ */
+function logStartupPhase(name, startedAt) {
+  const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
+  console.log(`[startup-trace] ${name} ${ms.toFixed(1)}ms`);
+}
+
+function runSyncPhase(name, fn, trace) {
+  if (!trace) return fn();
+  const startedAt = process.hrtime.bigint();
+  try {
+    return fn();
+  } finally {
+    logStartupPhase(name, startedAt);
+  }
+}
+
+async function runAsyncPhase(name, fn, trace) {
+  if (!trace) return fn();
+  const startedAt = process.hrtime.bigint();
+  try {
+    return await fn();
+  } finally {
+    logStartupPhase(name, startedAt);
+  }
+}
+
 function logBanner(port, ai, isSubStoreConfigured) {
   console.log('');
   console.log(`  Sub-Deck v${VERSION} 已启动`);
@@ -65,6 +95,38 @@ function logBanner(port, ai, isSubStoreConfigured) {
     console.log('  订阅引擎: 未启动（缺少 sub-store.bundle.cjs，可设置 SUBSTORE_BUNDLE_PATH）');
   }
   console.log('');
+}
+
+function verifySecretKey(trace) {
+  // 本地密钥异常（长度非 32 字节）时启动即失败，避免首次加密/视频签名时才报错。
+  runSyncPhase(
+    'getSecretKey',
+    () => {
+      try {
+        getSecretKey();
+      } catch (err) {
+        console.error(`[server] 本地密钥校验失败：${err.message}`);
+        process.exit(1);
+      }
+    },
+    trace,
+  );
+}
+
+function onListening({
+  port,
+  trace,
+  listenStartedAt,
+  totalStartedAt,
+  backgroundTasks,
+  readAiConfig,
+  isSubStoreConfigured,
+}) {
+  if (trace) logStartupPhase('listen', listenStartedAt);
+  const ai = readAiConfig();
+  startBackgroundTasks(backgroundTasks);
+  logBanner(port, ai, isSubStoreConfigured);
+  if (trace) logStartupPhase('total', totalStartedAt);
 }
 
 /**
@@ -90,27 +152,36 @@ export async function startApplication({
     isSubStoreConfigured,
     setSubStoreApiUrl,
   } = assertStartupDeps(startup);
-  await ensureAdminPassword((line) => console.log(line));
+  const trace = process.env.SUB_DECK_STARTUP_TRACE === '1';
+  const totalStartedAt = trace ? process.hrtime.bigint() : 0n;
+  await runAsyncPhase(
+    'ensureAdminPassword',
+    () => ensureAdminPassword((line) => console.log(line)),
+    trace,
+  );
   // 幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
-  ensureMcpProfiles();
+  runSyncPhase('ensureMcpProfiles', () => ensureMcpProfiles(), trace);
+  verifySecretKey(trace);
 
-  // 本地密钥异常（长度非 32 字节）时启动即失败，避免首次加密/视频签名时才报错。
-  try {
-    getSecretKey();
-  } catch (err) {
-    console.error(`[server] 本地密钥校验失败：${err.message}`);
-    process.exit(1);
-  }
+  await runAsyncPhase('setupTrustProxyHosts', () => setupTrustProxyHosts(), trace);
+  await runAsyncPhase('startEmbeddedEngine', () => startEmbeddedEngine(setSubStoreApiUrl), trace);
+  const proxySocketServer = runSyncPhase(
+    'startProxySocket',
+    () => startProxySocket(proxySocket, handleRequest),
+    trace,
+  );
 
-  await setupTrustProxyHosts();
-  await startEmbeddedEngine(setSubStoreApiUrl);
-  const proxySocketServer = startProxySocket(proxySocket, handleRequest);
-
-  server.listen(port, host, () => {
-    const ai = readAiConfig();
-    startBackgroundTasks(backgroundTasks);
-    logBanner(port, ai, isSubStoreConfigured);
-  });
+  const listenStartedAt = trace ? process.hrtime.bigint() : 0n;
+  const listenContext = {
+    port,
+    trace,
+    listenStartedAt,
+    totalStartedAt,
+    backgroundTasks,
+    readAiConfig,
+    isSubStoreConfigured,
+  };
+  server.listen(port, host, () => onListening(listenContext));
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

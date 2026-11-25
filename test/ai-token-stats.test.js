@@ -6,6 +6,8 @@ import test from 'node:test';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-token-test-'));
 process.env.DATA_DIR = dataDir;
+// S6-Opt-3：既有统计用例在关闭缓存下运行（缓存开启路径由 traffic-stats-cache.test.js 覆盖）。
+process.env.SUB_DECK_STATS_CACHE = '0';
 
 const { flushAccessLogs, getTrafficStats, recordAccessLog } = await import('../src/logs.js');
 const { db } = await import('../src/db.js');

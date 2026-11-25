@@ -30,6 +30,55 @@ import {
   summarizeAiCost,
 } from './ai-channels.js';
 
+/*
+ * S6-Opt-3：统计页的 10 条全窗口聚合结果做进程内短 TTL 缓存。
+ * - 默认开启；只有 String(process.env.SUB_DECK_STATS_CACHE) === '0' 才关闭（每次调用实时读取）。
+ * - 键 = 规范化 range + tz + 窗口起点 since；不含请求级数据（IP/UA/Cookie/session）。
+ * - 错误不缓存（computeStats 抛错时不会写 Map）；条目数硬上限，过期即删。
+ * - 命中只返回深克隆，避免同一个可变对象跨请求共享；调用方 getTrafficStats 仍先 flushAccessLogs。
+ */
+const STATS_CACHE_TTL_MS = 10_000;
+const STATS_CACHE_MAX_ENTRIES = 32;
+const statsCache = new Map();
+
+function statsCacheEnabled() {
+  return String(process.env.SUB_DECK_STATS_CACHE) !== '0';
+}
+
+export function trafficStatsCacheInfo() {
+  return {
+    ttlMs: STATS_CACHE_TTL_MS,
+    maxEntries: STATS_CACHE_MAX_ENTRIES,
+    size: statsCache.size,
+    enabled: statsCacheEnabled(),
+  };
+}
+
+export function clearTrafficStatsCache() {
+  statsCache.clear();
+}
+
+function readCachedStats(key, nowMs) {
+  const entry = statsCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs) {
+    statsCache.delete(key);
+    return null;
+  }
+  // 命中后移到队尾，淘汰时优先删除最久未使用的条目。
+  statsCache.delete(key);
+  statsCache.set(key, entry);
+  return structuredClone(entry.value);
+}
+
+function writeCachedStats(key, value, nowMs) {
+  statsCache.delete(key);
+  statsCache.set(key, { expiresAt: nowMs + STATS_CACHE_TTL_MS, value: structuredClone(value) });
+  while (statsCache.size > STATS_CACHE_MAX_ENTRIES) {
+    statsCache.delete(statsCache.keys().next().value);
+  }
+}
+
 function queryTotals(since) {
   return db
     .prepare(
@@ -263,9 +312,20 @@ function buildAiStats({ since, buckets, bucketExpr }) {
 export function computeTrafficStats({ range: rawRange, now, tzMinutes }) {
   const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
   const tz = normalizeTzMinutes(tzMinutes);
-  const buckets = buildBuckets(range, now, tz);
   // 总量与图表使用同一个窗口，避免边界上的请求只计入总量却不显示在图表里。
   const since = windowStart(range, now, tz).toISOString();
+  if (!statsCacheEnabled()) return computeStats({ range, since, now, tz });
+  const key = JSON.stringify([range, tz, since]);
+  const nowMs = Date.now();
+  const cached = readCachedStats(key, nowMs);
+  if (cached) return cached;
+  const stats = computeStats({ range, since, now, tz });
+  writeCachedStats(key, stats, nowMs);
+  return stats;
+}
+
+function computeStats({ range, since, now, tz }) {
+  const buckets = buildBuckets(range, now, tz);
   const totals = queryTotals(since);
   const bucketExpr = bucketExpression(range, tz);
   const series = querySeries(buckets, bucketExpr, since);

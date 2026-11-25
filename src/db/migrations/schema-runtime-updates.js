@@ -79,6 +79,69 @@ function createAccessLogsKindModelIndex() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_access_logs_kind_model ON access_logs(kind, model);');
 }
 
+/*
+ * S6-Opt-3：access_logs 的 3 个排序索引补 id DESC 作为稳定排序 tiebreak，
+ * 让 ORDER BY created_at DESC, id DESC 直接走索引、不再生成临时 B 树。
+ * 同名旧索引存在时 CREATE INDEX IF NOT EXISTS 不会升级定义，因此先按
+ * PRAGMA index_xinfo 比对列+方向：只有真的不匹配才在一个事务里 DROP+CREATE；
+ * 第二次启动零 DDL。DDL 全部是代码常量（不拼接外部输入）。
+ */
+const ACCESS_LOG_SORT_INDEXES = Object.freeze([
+  Object.freeze({ name: 'idx_access_logs_created', columns: 'created_at DESC, id DESC' }),
+  Object.freeze({
+    name: 'idx_access_logs_kind_created',
+    columns: 'kind, created_at DESC, id DESC',
+  }),
+  Object.freeze({
+    name: 'idx_access_logs_target_created',
+    columns: 'target_type, target_id, created_at DESC, id DESC',
+  }),
+]);
+const ACCESS_LOG_SORT_INDEX_NAMES = new Set(ACCESS_LOG_SORT_INDEXES.map((item) => item.name));
+
+function sortIndexSignature(name) {
+  if (!ACCESS_LOG_SORT_INDEX_NAMES.has(name)) throw new Error('unknown_index_name');
+  return db
+    .prepare(`PRAGMA index_xinfo(${name})`)
+    .all()
+    .filter((row) => Number(row.key) === 1)
+    .map((row) => `${String(row.name)}:${Number(row.desc) === 1 ? 'desc' : 'asc'}`);
+}
+
+function sortIndexNeedsUpgrade({ name, columns }) {
+  const expected = columns.split(', ').map((part) => {
+    const [column, direction] = part.split(' ');
+    return `${column}:${direction === 'DESC' ? 'desc' : 'asc'}`;
+  });
+  const actual = sortIndexSignature(name);
+  return (
+    actual.length !== expected.length || actual.some((item, index) => item !== expected[index])
+  );
+}
+
+function rebuildAccessLogSortIndexes() {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const { name } of ACCESS_LOG_SORT_INDEXES) db.exec(`DROP INDEX IF EXISTS ${name}`);
+    for (const { name, columns } of ACCESS_LOG_SORT_INDEXES) {
+      db.exec(`CREATE INDEX IF NOT EXISTS ${name} ON access_logs(${columns})`);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务已随错误回滚 */
+    }
+    throw err;
+  }
+}
+
+function upgradeAccessLogsSortIndexes() {
+  if (!ACCESS_LOG_SORT_INDEXES.some(sortIndexNeedsUpgrade)) return;
+  rebuildAccessLogSortIndexes();
+}
+
 export function run_ensureAiUsageCountersCharactersColumn() {
   ensureAiUsageCountersCharactersColumn();
 }
@@ -133,4 +196,8 @@ export function run_ensureAccessLogsFirstByteMsColumn() {
 
 export function run_createAccessLogsKindModelIndex() {
   createAccessLogsKindModelIndex();
+}
+
+export function run_upgradeAccessLogsSortIndexes() {
+  upgradeAccessLogsSortIndexes();
 }

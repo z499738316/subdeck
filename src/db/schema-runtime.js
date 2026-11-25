@@ -242,11 +242,11 @@ export const MAIN_SCHEMA_RUNTIME_SQL = `
     detail      TEXT NOT NULL DEFAULT '{}'
   );
 
-  CREATE INDEX IF NOT EXISTS idx_access_logs_created ON access_logs(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_access_logs_created ON access_logs(created_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_access_logs_kind_created
-    ON access_logs(kind, created_at DESC);
+    ON access_logs(kind, created_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_access_logs_target_created
-    ON access_logs(target_type, target_id, created_at DESC);
+    ON access_logs(target_type, target_id, created_at DESC, id DESC);
 
   CREATE TABLE IF NOT EXISTS audit_logs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
