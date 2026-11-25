@@ -27,6 +27,7 @@ const hostPaths = () => world.fetchCalls.map((call) => `${call.host}${call.path}
 const primary200 = () => jsonResponse(cnDocument(2026, [offDay('2026-01-01')]));
 
 test('C1 F01：空缓存 304 不伪造成功，保留 http_error 并取消 body', async () => {
+  setNow(NOW);
   const bodies = [];
   world.fetchHandler = () => {
     const body = notModifiedResponse();
