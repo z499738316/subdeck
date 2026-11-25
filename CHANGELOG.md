@@ -12,6 +12,18 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.14（2026-11-25）
+
+内部质量与安全版本：SSRF-1 两处重定向 SSRF 缺口修复（AI 助手与 searxng 网页搜索）与 S6-补漏 1-4（project-profile、role-cards、结构 lint 规则、Hooks 依赖告警清零）、S6-补漏 5（28 条 complexity/max-params 债务清零的等价重构）合班，无新功能。公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据 schema、配置项默认值与运行时依赖都没有变化，也没有数据迁移，客户端不需要改动；使用 AI 助手或网页搜索并依赖上游 3xx 跳转的配置需按下方「不兼容变更」调整。
+
+- **安全：SSRF-1（两处重定向缺口）**：AI 助手 `postChatCompletion` 改为 `redirect: 'manual'`，任何 3xx（300–399）一律不跟随、不读取响应体，直接返回 502「AI 接口返回重定向（HTTP <状态码>），已拒绝跟随」（文案只含状态码），初始 endpoint、超时与连接失败映射不变；searxng 网页搜索改为手动逐跳，每跳 `redirect: 'manual'` 并在发请求前 `assertSafeUrl`，只跟随 301/302/303/307/308，最多 3 次跟随（初始 + 3），跨源按共享规则剥离敏感头且不恢复，跳转被拒固定文案「重定向目标属于内网或非法地址，已阻止」且不回显目标 host/IP；新增 12 个特征用例覆盖 3xx 状态矩阵、第二目标 0 请求、跳数上限、缺/非法 Location、跨源头剥离与 3xx body 不解析；不提供兼容开关。
+- **内部：S6-补漏 1-4（流程资产与结构 lint）**：新增 `.claude/project-profile.json` 与 `.claude/agents/context/role-cards.md`；eslint 对 `src/**/*.js` 与 `web/src/**/*.{ts,tsx}` 启用 `complexity`（warn 30）与 `max-params`（warn 6），仅提示不阻断；清零 9 条 `react-hooks/exhaustive-deps`（5 个前端文件，行为等价）；docs 同步；无新增运行时依赖。
+- **内部：S6-补漏 5（结构 lint 债务清零）**：28 条 `complexity`（15）/`max-params`（13）告警逐函数等价拆分与参数对象化清零，覆盖 IP 分类/trust proxy、书源与节假日重定向、MCP 参数校验与 401、DB INSERT 绑定等高敏域；28/28 函数差异 0，3 个调用方仅调用表达式适配；无行为变化、无 schema/迁移。
+- **内部：合并回归**：最终 HEAD 以 `GATE_BASE_REF=v2.5.13` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死；版本号文本变化使设置页 4 张像素基线按 `docs/coding-standards.md` §24.3 更新流程重生成，差异仅限 `v2.5.13 → v2.5.14` 文本区域（1280 三处、390 一处），登录页 4 张基线未动。
+- **不兼容变更（旧 → 新）**：公开契约无变化（公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据 schema、配置项默认值、运行时依赖均不变，无数据迁移，无兼容开关），唯一版本可见变化为 `2.5.13 → 2.5.14`；以下工具行为与开发流程变化需知悉：AI 助手上游 3xx 由「运行时自动跟随」→「一律 502、不跟随」，依赖 302/307 跳转的 baseURL/代理需改为最终地址（直连、非 3xx 错误映射与超时不变）；searxng 搜索跳转由「初始校验后自动跟随」→「手动逐跳、最多 3 次跟随、逐跳 SSRF 校验」，超过 3 跳会失败（旧可能成功），内网/非法目标明确拒绝；eslint 告警构成变化（新增 `complexity`/`max-params` 提示，属开发流程，不阻断）；两处内部函数签名尾参对象化（MCP `sendRpcError`、书源体检 `finalizeSourceTimeoutWithDeps`，均为内部模块且调用方已同步），公开 API 与运行时行为不变。
+- **残余登记**：`docs/tech-debt.md` §7 仍有 4 项待处理（含通知 webhook 重定向方法口径这一安全类）与 axe moderate 11 条（`region` 10、`heading-order` 1），本版不修。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.5.14；`/health` 返回 `{"status":"ok","version":"2.5.14"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.13（2026-11-25）
 
 内部质量与优化版本：S6 结构整改收官（技术债四表清理、根模块门面化、长函数清零）与 S6-Opt 代码优化（依赖健康、只读性能基线、索引/缓存/启动/bundle 优化、死代码清理、门禁提速）合班。界面视觉、公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据语义和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
