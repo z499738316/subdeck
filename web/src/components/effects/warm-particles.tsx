@@ -43,16 +43,27 @@ function createParticle(width: number, height: number): Particle {
   };
 }
 
-function drawParticles(
-  context: CanvasRenderingContext2D,
-  canvas: HTMLCanvasElement,
-  particles: Particle[],
-  width: number,
-  height: number,
-  dpr: number,
-  color: string,
-  delta: number,
-): void {
+interface DrawParticlesOptions {
+  context: CanvasRenderingContext2D;
+  canvas: HTMLCanvasElement;
+  particles: Particle[];
+  width: number;
+  height: number;
+  dpr: number;
+  color: string;
+  delta: number;
+}
+
+function drawParticles({
+  context,
+  canvas,
+  particles,
+  width,
+  height,
+  dpr,
+  color,
+  delta,
+}: DrawParticlesOptions): void {
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.save();
   context.scale(dpr, dpr);
@@ -145,16 +156,16 @@ function createParticleLoop(
       const delta = state.lastDraw ? Math.min(now - state.lastDraw, 100) : FRAME_INTERVAL;
       state.lastDraw = now;
       if (state.width > 0 && state.height > 0 && state.particles.length) {
-        drawParticles(
-          ctx,
+        drawParticles({
+          context: ctx,
           canvas,
-          state.particles,
-          state.width,
-          state.height,
-          state.dpr,
+          particles: state.particles,
+          width: state.width,
+          height: state.height,
+          dpr: state.dpr,
           color,
           delta,
-        );
+        });
       }
     }
     schedule();

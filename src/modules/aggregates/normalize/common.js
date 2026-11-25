@@ -33,24 +33,31 @@ function readSubscriptionNames(value, errors) {
   return names;
 }
 
+function readNormalizeFields(input, existing, errors) {
+  return {
+    name: String(input.name ?? existing?.name ?? '').trim(),
+    // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
+    kind: String(existing ? existing.kind : (input.kind ?? 'substore')),
+    enabled:
+      input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled),
+    accessToken: String(input.accessToken ?? existing?.accessToken ?? '').trim(),
+    hidden: input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden),
+    collectionInput: String(input.collection ?? existing?.collection ?? '').trim(),
+    subscriptions: readSubscriptionNames(
+      input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
+      errors,
+    ),
+  };
+}
+
 /** 公共校验：错误顺序为 代理订阅 → 名称 → slug → 未知类型 → 访问密钥长度。 */
 export function createNormalizeContext(input, existing) {
   const errors = [];
   const warnings = [];
   const fieldErrors = [];
 
-  const name = String(input.name ?? existing?.name ?? '').trim();
-  // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
-  const kind = String(existing ? existing.kind : (input.kind ?? 'substore'));
-  const enabled =
-    input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled);
-  const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
-  const hidden = input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden);
-  const collectionInput = String(input.collection ?? existing?.collection ?? '').trim();
-  const subscriptions = readSubscriptionNames(
-    input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
-    errors,
-  );
+  const { name, kind, enabled, hidden, accessToken, collectionInput, subscriptions } =
+    readNormalizeFields(input, existing, errors);
 
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');

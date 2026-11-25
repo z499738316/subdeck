@@ -98,25 +98,25 @@ function collectDescribeYears(calendar, states, now) {
   return { windowYears, years };
 }
 
-function describeYearRow(calendar, year, states, config, now) {
-  const source = calendar.sources.get(year) || (calendar.years.has(year) ? 'builtin' : 'none');
-  const row = calendar.remoteSnapshot.rawRows.get(year) || calendar.remoteYears.get(year) || null;
-  const state = latestStateForYear(states, year);
-  const lastError = latestErrorForYear(states, year);
-  const sets = calendar.years.get(year);
-  const status = yearFetchStatus(calendar, year, state, config);
+function describeYearSource(calendar, year) {
+  return calendar.sources.get(year) || (calendar.years.has(year) ? 'builtin' : 'none');
+}
+
+function describeYearRemoteRow(calendar, year) {
+  return calendar.remoteSnapshot.rawRows.get(year) || calendar.remoteYears.get(year) || null;
+}
+
+function describeYearRemoteStatus(row, config, now) {
+  if (!row) return '';
+  if (row.status === 'conflict') return 'conflict';
   const freshBase = Math.max(
     Date.parse(row?.fetchedAt || '') || 0,
     Date.parse(row?.checkedAt || '') || 0,
   );
-  const remoteStatus =
-    row && row.status === 'conflict'
-      ? 'conflict'
-      : row
-        ? freshBase > 0 && now - freshBase <= config.refreshHours * 3600_000
-          ? 'fresh'
-          : 'stale'
-        : '';
+  return freshBase > 0 && now - freshBase <= config.refreshHours * 3600_000 ? 'fresh' : 'stale';
+}
+
+function describeYearWarnings(calendar, year, row, source) {
   const warnings = [];
   if (row?.status === 'conflict') {
     warnings.push('远程数据跨年冲突，已回退内置表');
@@ -127,12 +127,21 @@ function describeYearRow(calendar, year, states, config, now) {
   if (calendar.overrides?.years?.[String(year)] && row) {
     warnings.push('远程缓存已保留，但被手动覆盖');
   }
+  return warnings;
+}
+
+function describeYearRow(calendar, year, states, config, now) {
+  const source = describeYearSource(calendar, year);
+  const row = describeYearRemoteRow(calendar, year);
+  const state = latestStateForYear(states, year);
+  const lastError = latestErrorForYear(states, year);
+  const sets = calendar.years.get(year);
   return {
     year,
     source,
     sourceLabel: sourceLabel(source, row?.source),
-    status,
-    remoteStatus,
+    status: yearFetchStatus(calendar, year, state, config),
+    remoteStatus: describeYearRemoteStatus(row, config, now),
     remoteSource: row?.source || '',
     remoteActive: config.enabled && Boolean(row) && row.status !== 'conflict',
     remoteCovered: Boolean(calendar.overrides?.years?.[String(year)] && row),
@@ -145,7 +154,7 @@ function describeYearRow(calendar, year, states, config, now) {
     lastError,
     lastAttemptAt: state?.lastAttemptAt || '',
     nextRetryAt: state?.nextRetryAt || '',
-    warnings,
+    warnings: describeYearWarnings(calendar, year, row, source),
   };
 }
 

@@ -92,7 +92,7 @@ function documentFailure(response, currentHost, started, code, options = {}) {
   });
 }
 
-function notModifiedResult(response, source, year, currentHost, started, cacheRow, deps) {
+function notModifiedResult(response, currentHost, { source, year, started, cacheRow, deps }) {
   return {
     ok: true,
     notModified: true,
@@ -113,7 +113,13 @@ function notModifiedResult(response, source, year, currentHost, started, cacheRo
   };
 }
 
-async function fetchOnce(current, currentHost, controller, timer, started, source, cacheRow, deps) {
+async function fetchOnce(
+  current,
+  currentHost,
+  controller,
+  timer,
+  { source, cacheRow, started, deps },
+) {
   const conditionalHeaders = {};
   if (cacheRow && cacheRow.source === source) {
     if (cacheRow.etag) conditionalHeaders['if-none-match'] = cacheRow.etag;
@@ -142,7 +148,7 @@ async function fetchOnce(current, currentHost, controller, timer, started, sourc
   }
 }
 
-async function followRedirect(response, redirect, current, currentHost, source, started, deps) {
+async function followRedirect(response, redirect, current, currentHost, { source, started, deps }) {
   if (response.body) await response.body.cancel().catch(() => {});
   if (redirect >= deps.HOLIDAY_MAX_REDIRECTS) {
     return {
@@ -181,7 +187,7 @@ async function followRedirect(response, redirect, current, currentHost, source, 
   }
 }
 
-function successResult(response, document, source, year, currentHost, started, rawBytes, deps) {
+function successResult(response, document, currentHost, rawBytes, { source, year, started, deps }) {
   return {
     ok: true,
     code: '',
@@ -198,12 +204,14 @@ function successResult(response, document, source, year, currentHost, started, r
   };
 }
 
-async function handleNotModified(response, source, year, currentHost, started, cacheRow, deps) {
+async function handleNotModified(response, currentHost, context) {
   if (response.body) await response.body.cancel().catch(() => {});
-  if (!cacheRow || cacheRow.source !== source) {
-    return responseFailure(response, currentHost, started, 'http_error', { httpStatus: 304 });
+  if (!context.cacheRow || context.cacheRow.source !== context.source) {
+    return responseFailure(response, currentHost, context.started, 'http_error', {
+      httpStatus: 304,
+    });
   }
-  return notModifiedResult(response, source, year, currentHost, started, cacheRow, deps);
+  return notModifiedResult(response, currentHost, context);
 }
 
 async function parseResponse(response, source, year, currentHost, started, deps) {
@@ -237,12 +245,13 @@ async function parseResponse(response, source, year, currentHost, started, deps)
       notPublished: true,
     });
   }
-  return successResult(response, document, source, year, currentHost, started, rawBytes, deps);
+  return successResult(response, document, currentHost, rawBytes, { source, year, started, deps });
 }
 
 async function fetchFromTarget(target, source, year, { deadline, cacheRow = null }, deps, started) {
   let current = target;
   let currentHost = current.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const context = { source, year, started, cacheRow, deps };
   for (let redirect = 0; redirect <= deps.HOLIDAY_MAX_REDIRECTS; redirect += 1) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -253,31 +262,14 @@ async function fetchFromTarget(target, source, year, { deadline, cacheRow = null
       () => controller.abort(),
       Math.min(deps.HOLIDAY_FETCH_TIMEOUT_MS, remaining),
     );
-    const request = await fetchOnce(
-      current,
-      currentHost,
-      controller,
-      timer,
-      started,
-      source,
-      cacheRow,
-      deps,
-    );
+    const request = await fetchOnce(current, currentHost, controller, timer, context);
     if (request.failure) return request.failure;
     const { response } = request;
     if (response.status === 304) {
-      return handleNotModified(response, source, year, currentHost, started, cacheRow, deps);
+      return handleNotModified(response, currentHost, context);
     }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const followed = await followRedirect(
-        response,
-        redirect,
-        current,
-        currentHost,
-        source,
-        started,
-        deps,
-      );
+      const followed = await followRedirect(response, redirect, current, currentHost, context);
       if (followed.error) return followed.error;
       current = followed.current;
       currentHost = followed.currentHost;

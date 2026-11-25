@@ -41,6 +41,8 @@ const PROTOCOL_LABELS: Record<string, string> = {
   openai: 'OpenAI',
 };
 
+type DetailRow = [string, string];
+
 function formatMs(value: number): string {
   if (!value || !Number.isFinite(value)) return '—';
   if (value < 1000) return `${Math.round(value)} ms`;
@@ -52,48 +54,93 @@ function tokenLine(input: number, output: number): string {
   return `↓${formatNumber(input)} 输入 · ↑${formatNumber(output)} 输出`;
 }
 
-function aiRows(log: AccessLog): [string, string][] {
+function channelValue(log: AccessLog): string {
   const detail = log.detail;
-  const rows: [string, string][] = [];
-  rows.push(['首字时间', log.firstByteMs ? formatMs(log.firstByteMs) : '—']);
-  const channel =
+  return (
     log.channelName ||
     String(detail.upstream_resource || '') ||
     String(detail.modelName || '') ||
-    '未记录渠道';
-  rows.push(['渠道', channel]);
-  const model = log.model || String(detail.model || '');
-  const modelText =
-    model && log.upstreamModel && log.upstreamModel !== model
-      ? `${model} → ${log.upstreamModel}`
-      : model || '—';
-  rows.push(['模型', modelText]);
-  rows.push(['Tokens', tokenLine(log.inputTokens, log.outputTokens)]);
+    '未记录渠道'
+  );
+}
+
+function modelValue(log: AccessLog): string {
+  const model = log.model || String(log.detail.model || '');
+  return model && log.upstreamModel && log.upstreamModel !== model
+    ? `${model} → ${log.upstreamModel}`
+    : model || '—';
+}
+
+function cacheTokensRow(detail: Record<string, unknown>): DetailRow | null {
   const cache = detail.cache;
-  if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
-    const cacheRecord = cache as Record<string, unknown>;
-    const read = Number(cacheRecord.read_tokens) || 0;
-    const write = Number(cacheRecord.creation_tokens) || 0;
-    if (read || write)
-      rows.push(['缓存 Tokens', `读 ${formatNumber(read)} · 写 ${formatNumber(write)}`]);
-  }
-  rows.push(['传输方式', log.isStream ? '流式' : '非流式']);
+  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) return null;
+  const cacheRecord = cache as Record<string, unknown>;
+  const read = Number(cacheRecord.read_tokens) || 0;
+  const write = Number(cacheRecord.creation_tokens) || 0;
+  if (!read && !write) return null;
+  return ['缓存 Tokens', `读 ${formatNumber(read)} · 写 ${formatNumber(write)}`];
+}
+
+function requestTypeRow(detail: Record<string, unknown>): DetailRow | null {
   const requestType = String(detail.request_type || '');
-  if (requestType) rows.push(['请求类型', REQUEST_TYPE_LABELS[requestType] || requestType]);
+  if (!requestType) return null;
+  return ['请求类型', REQUEST_TYPE_LABELS[requestType] || requestType];
+}
+
+function protocolRow(detail: Record<string, unknown>): DetailRow | null {
   const protocol = String(detail.protocol || '');
-  if (protocol) rows.push(['协议', PROTOCOL_LABELS[protocol] || protocol]);
+  if (!protocol) return null;
+  return ['协议', PROTOCOL_LABELS[protocol] || protocol];
+}
+
+function endpointRow(detail: Record<string, unknown>): DetailRow | null {
   const endpoint = String(detail.endpoint_type || '');
-  if (endpoint) rows.push(['端点类型', endpoint]);
-  if (detail.request_id) rows.push(['请求 ID', String(detail.request_id)]);
-  if (detail.upstream_request_id) rows.push(['上游请求 ID', String(detail.upstream_request_id)]);
-  if (detail.no_usage_from_upstream) rows.push(['用量来源', '上游未报告，本地估算']);
+  if (!endpoint) return null;
+  return ['端点类型', endpoint];
+}
+
+function requestIdRow(detail: Record<string, unknown>): DetailRow | null {
+  return detail.request_id ? ['请求 ID', String(detail.request_id)] : null;
+}
+
+function upstreamRequestIdRow(detail: Record<string, unknown>): DetailRow | null {
+  return detail.upstream_request_id ? ['上游请求 ID', String(detail.upstream_request_id)] : null;
+}
+
+function usageSourceRow(detail: Record<string, unknown>): DetailRow | null {
+  return detail.no_usage_from_upstream ? ['用量来源', '上游未报告，本地估算'] : null;
+}
+
+function errorRow(detail: Record<string, unknown>): DetailRow | null {
   const error = detail.error;
-  if (error && typeof error === 'object' && !Array.isArray(error)) {
-    const errorRecord = error as Record<string, unknown>;
-    const type = String(errorRecord.type || '未知错误');
-    const code = errorRecord.code ? `，上游状态 ${String(errorRecord.code)}` : '';
-    rows.push(['错误', `${type}${code}（返回 ${String(errorRecord.status_code || 0)}）`]);
-  }
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return null;
+  const errorRecord = error as Record<string, unknown>;
+  const type = String(errorRecord.type || '未知错误');
+  const code = errorRecord.code ? `，上游状态 ${String(errorRecord.code)}` : '';
+  return ['错误', `${type}${code}（返回 ${String(errorRecord.status_code || 0)}）`];
+}
+
+function pushRow(rows: DetailRow[], row: DetailRow | null): void {
+  if (row) rows.push(row);
+}
+
+function aiRows(log: AccessLog): DetailRow[] {
+  const detail = log.detail;
+  const rows: DetailRow[] = [
+    ['首字时间', log.firstByteMs ? formatMs(log.firstByteMs) : '—'],
+    ['渠道', channelValue(log)],
+    ['模型', modelValue(log)],
+    ['Tokens', tokenLine(log.inputTokens, log.outputTokens)],
+  ];
+  pushRow(rows, cacheTokensRow(detail));
+  rows.push(['传输方式', log.isStream ? '流式' : '非流式']);
+  pushRow(rows, requestTypeRow(detail));
+  pushRow(rows, protocolRow(detail));
+  pushRow(rows, endpointRow(detail));
+  pushRow(rows, requestIdRow(detail));
+  pushRow(rows, upstreamRequestIdRow(detail));
+  pushRow(rows, usageSourceRow(detail));
+  pushRow(rows, errorRow(detail));
   return rows;
 }
 

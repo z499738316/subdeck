@@ -37,7 +37,14 @@ export function sendRpc(res, status, payload, headers = {}) {
   res.end(body);
 }
 
-export function sendRpcError(res, status, code, message, errorCode, extra = {}, headers = {}) {
+export function sendRpcError(
+  res,
+  status,
+  code,
+  message,
+  errorCode,
+  { extra = {}, headers = {} } = {},
+) {
   sendRpc(res, status, rpcError(code, message, errorCode, extra), headers);
 }
 
@@ -77,38 +84,57 @@ export function toolScopeAllows(scope, name) {
   return !scope.length || scope.includes(name);
 }
 
+function requiredArgumentsError(args, required) {
+  for (const key of required) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') return `缺少参数 ${key}`;
+  }
+  return '';
+}
+
+function unknownArgumentsError(args, properties) {
+  for (const key of Object.keys(args)) {
+    if (!(key in properties)) return `未知参数 ${key}`;
+  }
+  return '';
+}
+
+function argumentValueError(tool, key, value, definition) {
+  if (definition.type === 'string' && typeof value !== 'string') return `参数 ${key} 必须是字符串`;
+  if (definition.type === 'integer' && !Number.isInteger(value)) return `参数 ${key} 必须是整数`;
+  if (definition.type === 'object' && (typeof value !== 'object' || Array.isArray(value))) {
+    return `参数 ${key} 必须是对象`;
+  }
+  if (definition.type === 'array' && !Array.isArray(value)) return `参数 ${key} 必须是数组`;
+  // RG-20：validate_resource 的未知 kind 交给工具返回 unsupported_kind。
+  const skipEnum = tool.name === 'validate_resource' && key === 'kind';
+  if (definition.enum && !skipEnum && !definition.enum.includes(value)) {
+    return `参数 ${key} 不在允许范围`;
+  }
+  if (definition.type === 'integer') {
+    if (definition.minimum !== undefined && value < definition.minimum) {
+      return `参数 ${key} 小于最小值`;
+    }
+    if (definition.maximum !== undefined && value > definition.maximum) {
+      return `参数 ${key} 大于最大值`;
+    }
+  }
+  return '';
+}
+
 function validateToolArguments(tool, args) {
   const schema = tool.inputSchema || {};
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments 必须是对象';
   const properties = schema.properties || {};
   const required = Array.isArray(schema.required) ? schema.required : [];
-  for (const key of required) {
-    if (args[key] === undefined || args[key] === null || args[key] === '') return `缺少参数 ${key}`;
-  }
-  for (const key of Object.keys(args)) {
-    if (!(key in properties)) return `未知参数 ${key}`;
-  }
+  const requiredError = requiredArgumentsError(args, required);
+  if (requiredError) return requiredError;
+  const unknownError = unknownArgumentsError(args, properties);
+  if (unknownError) return unknownError;
   for (const [key, definition] of Object.entries(properties)) {
     const value = args[key];
     if (value === undefined || value === null) continue;
-    if (definition.type === 'string' && typeof value !== 'string')
-      return `参数 ${key} 必须是字符串`;
-    if (definition.type === 'integer' && !Number.isInteger(value)) return `参数 ${key} 必须是整数`;
-    if (definition.type === 'object' && (typeof value !== 'object' || Array.isArray(value))) {
-      return `参数 ${key} 必须是对象`;
-    }
-    if (definition.type === 'array' && !Array.isArray(value)) return `参数 ${key} 必须是数组`;
-    // RG-20：validate_resource 的未知 kind 交给工具返回 unsupported_kind。
-    const skipEnum = tool.name === 'validate_resource' && key === 'kind';
-    if (definition.enum && !skipEnum && !definition.enum.includes(value)) {
-      return `参数 ${key} 不在允许范围`;
-    }
-    if (definition.type === 'integer') {
-      if (definition.minimum !== undefined && value < definition.minimum)
-        return `参数 ${key} 小于最小值`;
-      if (definition.maximum !== undefined && value > definition.maximum)
-        return `参数 ${key} 大于最大值`;
-    }
+    const valueError = argumentValueError(tool, key, value, definition);
+    if (valueError) return valueError;
   }
   return '';
 }

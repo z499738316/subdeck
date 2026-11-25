@@ -51,8 +51,7 @@ async function deriveTargetOutcome(
   targetCtrl,
   targetStart,
   targetTimedOutBox,
-  deps,
-  runDeadlineAt,
+  { deps, runDeadlineAt },
 ) {
   const probe = await deps.probeTvboxTarget(target, {
     trigger: state.trigger === 'auto' ? 'auto' : 'batch',
@@ -194,8 +193,7 @@ function createRunWorker(state, queue, runDeadlineAt, deps) {
           targetCtrl,
           targetStart,
           targetTimedOutBox,
-          deps,
-          runDeadlineAt,
+          { deps, runDeadlineAt },
         );
         persistTargetOutcome(state, target, outcome, targetStart, deps);
       } catch (err) {

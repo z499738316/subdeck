@@ -84,6 +84,14 @@ export function getChannelRow(id) {
  * 审计专用状态：安全展示值 + 仅用于比较的原始秘密字段。
  * 调用方只能把 mask/状态交给 audit-detail；targetRaw/tokenRaw 等绝不可序列化。
  */
+function readRawString(config, field) {
+  return config && typeof config[field] === 'string' ? config[field] : '';
+}
+
+function readTypedRawString(config, type, expectedType, field) {
+  return type === expectedType ? readRawString(config, field) : '';
+}
+
 export function channelAuditState(idOrRow) {
   const row = idOrRow && typeof idOrRow === 'object' ? idOrRow : getChannelRow(idOrRow);
   if (!row) return null;
@@ -99,21 +107,14 @@ export function channelAuditState(idOrRow) {
     allowPrivate: channelAllowPrivate(type, row.allow_private, config),
     configAvailable: Boolean(config),
     targetMask: config ? fixedTarget(type, config) || maskChannelTarget(config) : '',
-    targetRaw: config && typeof config.url === 'string' ? config.url : '',
+    targetRaw: readRawString(config, 'url'),
     headerName,
-    headerValueRaw:
-      config && type === 'webhook' && typeof config.headerValue === 'string'
-        ? config.headerValue
-        : '',
-    tokenRaw: config && type === 'pushplus' && typeof config.token === 'string' ? config.token : '',
-    signingSecretRaw:
-      config && type === 'webhook' && typeof config.signingSecret === 'string'
-        ? config.signingSecret
-        : '',
+    headerValueRaw: readTypedRawString(config, type, 'webhook', 'headerValue'),
+    tokenRaw: readTypedRawString(config, type, 'pushplus', 'token'),
+    signingSecretRaw: readTypedRawString(config, type, 'webhook', 'signingSecret'),
     // 仅用于审计比较的秘密原文，绝不序列化到接口/日志。
-    ntfyTokenRaw: config && type === 'ntfy' && typeof config.token === 'string' ? config.token : '',
-    barkKeyRaw: config && type === 'bark' && typeof config.key === 'string' ? config.key : '',
-    gotifyTokenRaw:
-      config && type === 'gotify' && typeof config.token === 'string' ? config.token : '',
+    ntfyTokenRaw: readTypedRawString(config, type, 'ntfy', 'token'),
+    barkKeyRaw: readTypedRawString(config, type, 'bark', 'key'),
+    gotifyTokenRaw: readTypedRawString(config, type, 'gotify', 'token'),
   };
 }

@@ -136,8 +136,7 @@ function recordWorkerFailure(deps, state, entry, stage, sourceStart, err) {
     stage,
     Date.now() - sourceStart,
     state.trigger === 'auto' ? 'auto' : 'batch',
-    state.runId,
-    state.cancelled,
+    { runId: state.runId, cancelled: state.cancelled },
   );
   result.reasonCode = state.cancelled ? 'cancelled' : 'incomplete';
   deps.insertCheckRow(result);

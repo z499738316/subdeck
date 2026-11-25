@@ -11,7 +11,7 @@ export const EVAL_OFFLINE_FIXTURES_PATH = path.join(
   REPO_ROOT,
   'eval',
   'fixtures',
-  'offline-1.31.0.json'
+  'offline-1.31.0.json',
 );
 export const EVAL_BASELINE_REPORT_PATH = path.join(REPO_ROOT, 'eval', 'baseline-1.31.0.md');
 export const EVAL_TAGS = Object.freeze([
@@ -40,6 +40,41 @@ export function loadOfflineFixtures(filePath = EVAL_OFFLINE_FIXTURES_PATH) {
   return readJson(filePath);
 }
 
+function validateDatasetEntryBasics(entry, prefix, ids, kindCounts, errors) {
+  if (!nonEmptyString(entry?.id)) errors.push(`${prefix}: id 缺失`);
+  if (ids.has(entry?.id)) errors.push(`${prefix}: id 重复`);
+  ids.add(entry?.id);
+  if (!EVAL_KINDS.includes(entry?.kind)) errors.push(`${prefix}: kind 非法`);
+  else kindCounts[entry.kind] += 1;
+  if (!nonEmptyString(entry?.name)) errors.push(`${prefix}: name 缺失`);
+  if (!nonEmptyString(entry?.url) || !/^https:\/\//i.test(entry.url)) {
+    errors.push(`${prefix}: url 必须为 https 地址`);
+  }
+  const expectedType = entry?.kind === 'video' ? 'tvbox_json' : 'legado_book_source';
+  if (entry?.type !== expectedType) {
+    errors.push(`${prefix}: type 应为 ${expectedType}`);
+  }
+}
+
+function validateDatasetEntryDetails(entry, prefix, tagSeen, errors) {
+  if (!Array.isArray(entry?.tags) || entry.tags.length === 0) {
+    errors.push(`${prefix}: tags 为空`);
+  } else {
+    for (const tag of entry.tags) {
+      if (!EVAL_TAGS.includes(tag)) errors.push(`${prefix}: 未知标签 ${tag}`);
+      else tagSeen.add(tag);
+    }
+  }
+  if (!nonEmptyString(entry?.baseline)) errors.push(`${prefix}: baseline 缺失`);
+  if (!['candidate', 'verified'].includes(entry?.status)) {
+    errors.push(`${prefix}: status 必须是 candidate 或 verified`);
+  }
+  if (!nonEmptyString(entry?.notes)) errors.push(`${prefix}: notes 缺失`);
+  if (entry?.fixture !== undefined && !nonEmptyString(entry.fixture)) {
+    errors.push(`${prefix}: fixture 必须是非空字符串`);
+  }
+}
+
 export function validateDataset(dataset) {
   const errors = [];
   const entries = Array.isArray(dataset?.entries) ? dataset.entries : [];
@@ -50,35 +85,8 @@ export function validateDataset(dataset) {
   const tagSeen = new Set();
   for (const entry of entries) {
     const prefix = entry?.id || '(缺少 id)';
-    if (!nonEmptyString(entry?.id)) errors.push(`${prefix}: id 缺失`);
-    if (ids.has(entry?.id)) errors.push(`${prefix}: id 重复`);
-    ids.add(entry?.id);
-    if (!EVAL_KINDS.includes(entry?.kind)) errors.push(`${prefix}: kind 非法`);
-    else kindCounts[entry.kind] += 1;
-    if (!nonEmptyString(entry?.name)) errors.push(`${prefix}: name 缺失`);
-    if (!nonEmptyString(entry?.url) || !/^https:\/\//i.test(entry.url)) {
-      errors.push(`${prefix}: url 必须为 https 地址`);
-    }
-    const expectedType = entry?.kind === 'video' ? 'tvbox_json' : 'legado_book_source';
-    if (entry?.type !== expectedType) {
-      errors.push(`${prefix}: type 应为 ${expectedType}`);
-    }
-    if (!Array.isArray(entry?.tags) || entry.tags.length === 0) {
-      errors.push(`${prefix}: tags 为空`);
-    } else {
-      for (const tag of entry.tags) {
-        if (!EVAL_TAGS.includes(tag)) errors.push(`${prefix}: 未知标签 ${tag}`);
-        else tagSeen.add(tag);
-      }
-    }
-    if (!nonEmptyString(entry?.baseline)) errors.push(`${prefix}: baseline 缺失`);
-    if (!['candidate', 'verified'].includes(entry?.status)) {
-      errors.push(`${prefix}: status 必须是 candidate 或 verified`);
-    }
-    if (!nonEmptyString(entry?.notes)) errors.push(`${prefix}: notes 缺失`);
-    if (entry?.fixture !== undefined && !nonEmptyString(entry.fixture)) {
-      errors.push(`${prefix}: fixture 必须是非空字符串`);
-    }
+    validateDatasetEntryBasics(entry, prefix, ids, kindCounts, errors);
+    validateDatasetEntryDetails(entry, prefix, tagSeen, errors);
   }
   if (kindCounts.video !== 10) errors.push(`视频条目应为 10 条，实际 ${kindCounts.video} 条`);
   if (kindCounts.novel !== 10) errors.push(`小说条目应为 10 条，实际 ${kindCounts.novel} 条`);
@@ -99,6 +107,34 @@ export function validateDataset(dataset) {
   };
 }
 
+function validateFixtureCase(item, entryIds, kindCounts, caseIds, errors) {
+  const prefix = item?.id || '(缺少 id)';
+  if (!nonEmptyString(item?.id)) errors.push(`${prefix}: id 缺失`);
+  if (caseIds.has(item?.id)) errors.push(`${prefix}: id 重复`);
+  caseIds.add(item?.id);
+  if (!entryIds.has(item?.entryId)) errors.push(`${prefix}: entryId 不在数据集中`);
+  if (!EVAL_KINDS.includes(item?.kind)) errors.push(`${prefix}: kind 非法`);
+  else kindCounts[item.kind] += 1;
+  const expectedTool = item?.kind === 'video' ? 'test_tvbox_site' : 'test_legado_book_source';
+  if (item?.tool !== expectedTool) errors.push(`${prefix}: tool 应为 ${expectedTool}`);
+  const argsText = JSON.stringify(item?.args || {});
+  if (!argsText.includes(EVAL_FIXTURE_HOST)) {
+    errors.push(`${prefix}: 参数只能使用离线 fixture 地址`);
+  }
+  if (!item?.expect || !nonEmptyString(item.expect.verdict)) {
+    errors.push(`${prefix}: expect.verdict 缺失`);
+  }
+}
+
+function validateFixtureRoute(route, errors) {
+  const prefix = route?.path || '(缺少 path)';
+  if (!nonEmptyString(route?.path) || !route.path.startsWith('/')) {
+    errors.push(`${prefix}: path 必须以 / 开头`);
+  }
+  if (!nonEmptyString(route?.body)) errors.push(`${prefix}: body 缺失`);
+  if (!nonEmptyString(route?.contentType)) errors.push(`${prefix}: contentType 缺失`);
+}
+
 export function validateOfflineFixtures(manifest, dataset) {
   const errors = [];
   const entries = Array.isArray(dataset?.entries) ? dataset.entries : [];
@@ -113,32 +149,12 @@ export function validateOfflineFixtures(manifest, dataset) {
   const kindCounts = { video: 0, novel: 0 };
   const caseIds = new Set();
   for (const item of cases) {
-    const prefix = item?.id || '(缺少 id)';
-    if (!nonEmptyString(item?.id)) errors.push(`${prefix}: id 缺失`);
-    if (caseIds.has(item?.id)) errors.push(`${prefix}: id 重复`);
-    caseIds.add(item?.id);
-    if (!entryIds.has(item?.entryId)) errors.push(`${prefix}: entryId 不在数据集中`);
-    if (!EVAL_KINDS.includes(item?.kind)) errors.push(`${prefix}: kind 非法`);
-    else kindCounts[item.kind] += 1;
-    const expectedTool = item?.kind === 'video' ? 'test_tvbox_site' : 'test_legado_book_source';
-    if (item?.tool !== expectedTool) errors.push(`${prefix}: tool 应为 ${expectedTool}`);
-    const argsText = JSON.stringify(item?.args || {});
-    if (!argsText.includes(EVAL_FIXTURE_HOST)) {
-      errors.push(`${prefix}: 参数只能使用离线 fixture 地址`);
-    }
-    if (!item?.expect || !nonEmptyString(item.expect.verdict)) {
-      errors.push(`${prefix}: expect.verdict 缺失`);
-    }
+    validateFixtureCase(item, entryIds, kindCounts, caseIds, errors);
   }
   if (kindCounts.video < 2) errors.push(`视频 fixture 至少 2 个，实际 ${kindCounts.video} 个`);
   if (kindCounts.novel < 2) errors.push(`小说 fixture 至少 2 个，实际 ${kindCounts.novel} 个`);
   for (const route of routes) {
-    const prefix = route?.path || '(缺少 path)';
-    if (!nonEmptyString(route?.path) || !route.path.startsWith('/')) {
-      errors.push(`${prefix}: path 必须以 / 开头`);
-    }
-    if (!nonEmptyString(route?.body)) errors.push(`${prefix}: body 缺失`);
-    if (!nonEmptyString(route?.contentType)) errors.push(`${prefix}: contentType 缺失`);
+    validateFixtureRoute(route, errors);
   }
   if (!routes.length) errors.push('fixtures.routes 为空');
   return {
@@ -156,7 +172,7 @@ export function validateOfflineFixtures(manifest, dataset) {
 function queryMatches(expected, url) {
   if (!expected) return true;
   return Object.entries(expected).every(
-    ([key, value]) => url.searchParams.get(key) === String(value)
+    ([key, value]) => url.searchParams.get(key) === String(value),
   );
 }
 
@@ -176,7 +192,7 @@ function installFixtureFetch(manifest, onRequest) {
       return new Response('fixture host blocked', { status: 403 });
     }
     const route = routes.find(
-      (item) => item.path === url.pathname && queryMatches(item.query, url)
+      (item) => item.path === url.pathname && queryMatches(item.query, url),
     );
     if (!route) return new Response('fixture not found', { status: 404 });
     return new Response(route.body, {
@@ -201,10 +217,7 @@ function outcomeFromResult(result, expect = {}) {
   if (expect.error_code) {
     ok = result?.ok === false && result.error_code === expect.error_code;
   } else {
-    ok =
-      result?.ok !== false &&
-      (!expect.verdict || result.verdict === expect.verdict) &&
-      stagesOk;
+    ok = result?.ok !== false && (!expect.verdict || result.verdict === expect.verdict) && stagesOk;
   }
   return {
     ok,
@@ -214,11 +227,7 @@ function outcomeFromResult(result, expect = {}) {
   };
 }
 
-function summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests, skipped = [] }) {
-  const executed = cases.filter((item) => item.status === 'executed');
-  const passed = executed.filter((item) => item.ok);
-  const failed = executed.filter((item) => !item.ok);
-  const denominator = executed.length;
+function summarizeStagePassRate(executed) {
   const stageTotals = {};
   const stagePassed = {};
   for (const item of executed) {
@@ -227,7 +236,7 @@ function summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests,
       if (ok) stagePassed[stage] = (stagePassed[stage] || 0) + 1;
     }
   }
-  const stagePassRate = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(stageTotals).map(([stage, total]) => [
       stage,
       {
@@ -235,9 +244,32 @@ function summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests,
         total,
         rate: total ? (stagePassed[stage] || 0) / total : null,
       },
-    ])
+    ]),
   );
+}
+
+function summarizeDatasetCoverage(dataset, manifest, cases) {
   const covered = new Set(cases.map((item) => item.entryId).filter(Boolean));
+  return {
+    version: dataset?.version || '',
+    total: dataset?.entries?.length || 0,
+    video: dataset?.entries?.filter((entry) => entry.kind === 'video').length || 0,
+    novel: dataset?.entries?.filter((entry) => entry.kind === 'novel').length || 0,
+    candidate: dataset?.entries?.filter((entry) => entry.status === 'candidate').length || 0,
+    verified: dataset?.entries?.filter((entry) => entry.status === 'verified').length || 0,
+    fixtureCovered: covered.size,
+    uncovered: (dataset?.entries || [])
+      .filter((entry) => !covered.has(entry.id))
+      .map((entry) => entry.id),
+    fixtureCases: manifest?.cases?.length || 0,
+  };
+}
+
+function summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests, skipped = [] }) {
+  const executed = cases.filter((item) => item.status === 'executed');
+  const passed = executed.filter((item) => item.ok);
+  const failed = executed.filter((item) => !item.ok);
+  const denominator = executed.length;
   return {
     denominator,
     executed: denominator,
@@ -245,23 +277,11 @@ function summarizeCases({ cases, dataset, manifest, durationMs, fixtureRequests,
     failed: failed.length,
     skipped: skipped.length,
     successRate: denominator ? passed.length / denominator : null,
-    stagePassRate,
+    stagePassRate: summarizeStagePassRate(executed),
     rounds: executed.reduce((total, item) => total + (item.rounds || 0), 0),
     durationMs,
     fixtureRequests,
-    dataset: {
-      version: dataset?.version || '',
-      total: dataset?.entries?.length || 0,
-      video: dataset?.entries?.filter((entry) => entry.kind === 'video').length || 0,
-      novel: dataset?.entries?.filter((entry) => entry.kind === 'novel').length || 0,
-      candidate: dataset?.entries?.filter((entry) => entry.status === 'candidate').length || 0,
-      verified: dataset?.entries?.filter((entry) => entry.status === 'verified').length || 0,
-      fixtureCovered: covered.size,
-      uncovered: (dataset?.entries || [])
-        .filter((entry) => !covered.has(entry.id))
-        .map((entry) => entry.id),
-      fixtureCases: manifest?.cases?.length || 0,
-    },
+    dataset: summarizeDatasetCoverage(dataset, manifest, cases),
   };
 }
 
@@ -391,7 +411,11 @@ function liveEvaluationArgs(entry, live) {
 
 async function executeLiveEntry(entry, now) {
   const live = entry.live || null;
-  if (!live || (entry.kind === 'video' && !live.api) || (entry.kind === 'novel' && !live.bookSource)) {
+  if (
+    !live ||
+    (entry.kind === 'video' && !live.api) ||
+    (entry.kind === 'novel' && !live.bookSource)
+  ) {
     return {
       id: entry.id,
       kind: entry.kind,
@@ -415,7 +439,7 @@ async function executeLiveEntry(entry, now) {
         : ['search', 'detail', 'toc', 'content'],
   });
   const unreachable = ['target_blocked', 'timeout', 'network_error', 'upstream_error'].includes(
-    result?.error_code
+    result?.error_code,
   );
   return {
     id: entry.id,
@@ -462,7 +486,7 @@ function summarizeLiveResults(results) {
           total,
           rate: total ? (stagePassed[stage] || 0) / total : null,
         },
-      ])
+      ]),
     ),
   };
 }
@@ -516,23 +540,23 @@ export function formatHumanSummary(result) {
   if (result.mode === 'offline') {
     lines.push(`Sub-Deck 源站评测（offline，数据集 ${result.datasetVersion}）`);
     lines.push(
-      `数据集: ${result.summary.dataset.total} 条（视频 ${result.summary.dataset.video} / 小说 ${result.summary.dataset.novel}），候选 ${result.summary.dataset.candidate} / 已验证 ${result.summary.dataset.verified}`
+      `数据集: ${result.summary.dataset.total} 条（视频 ${result.summary.dataset.video} / 小说 ${result.summary.dataset.novel}），候选 ${result.summary.dataset.candidate} / 已验证 ${result.summary.dataset.verified}`,
     );
     lines.push(
-      `用例: ${result.summary.executed} 执行 / ${result.summary.passed} 通过 / ${result.summary.failed} 失败 / ${result.summary.skipped} 跳过`
+      `用例: ${result.summary.executed} 执行 / ${result.summary.passed} 通过 / ${result.summary.failed} 失败 / ${result.summary.skipped} 跳过`,
     );
     lines.push(
-      `成功率: ${percent(result.summary.successRate)}（${result.summary.passed}/${result.summary.denominator}，跳过不计入分母）`
+      `成功率: ${percent(result.summary.successRate)}（${result.summary.passed}/${result.summary.denominator}，跳过不计入分母）`,
     );
     const stages = Object.entries(result.summary.stagePassRate)
       .map(([stage, item]) => `${stage} ${item.passed}/${item.total}`)
       .join('，');
     lines.push(`分阶段: ${stages || 'n/a'}`);
     lines.push(
-      `轮次: ${result.summary.rounds} / 耗时: ${result.summary.durationMs}ms / token: ${result.token}`
+      `轮次: ${result.summary.rounds} / 耗时: ${result.summary.durationMs}ms / token: ${result.token}`,
     );
     lines.push(
-      `离线覆盖: ${result.summary.dataset.fixtureCovered}/${result.summary.dataset.total} 条（其余 ${result.summary.dataset.uncovered.length} 条仅候选，未离线覆盖）`
+      `离线覆盖: ${result.summary.dataset.fixtureCovered}/${result.summary.dataset.total} 条（其余 ${result.summary.dataset.uncovered.length} 条仅候选，未离线覆盖）`,
     );
     return lines.join('\n');
   }
@@ -541,7 +565,7 @@ export function formatHumanSummary(result) {
   }
   lines.push(`Sub-Deck 源站评测（live，数据集 ${result.datasetVersion}）`);
   lines.push(
-    `用例: ${result.summary.denominator} 计入分母 / ${result.summary.passed} 通过 / ${result.summary.failed} 失败 / ${result.summary.skipped} 跳过 / ${result.summary.unreachable} 不可达`
+    `用例: ${result.summary.denominator} 计入分母 / ${result.summary.passed} 通过 / ${result.summary.failed} 失败 / ${result.summary.skipped} 跳过 / ${result.summary.unreachable} 不可达`,
   );
   lines.push(`成功率: ${percent(result.summary.successRate)}（跳过与不可达不计入分母）`);
   lines.push(`模型: ${result.model.status}（${result.model.reason}） / token: ${result.token}`);

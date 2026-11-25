@@ -186,19 +186,21 @@ async function processHopResponse(deps, guard, request, current, redirects) {
     return { follow: nextUrl };
   }
   return {
-    result: await finalResponseOutcome(
-      deps,
-      guard,
-      request,
-      current,
-      redirects,
+    result: await finalResponseOutcome(deps, guard, request, current, redirects, {
       status,
       contentType,
-    ),
+    }),
   };
 }
 
-async function finalResponseOutcome(deps, guard, request, current, redirects, status, contentType) {
+async function finalResponseOutcome(
+  deps,
+  guard,
+  request,
+  current,
+  redirects,
+  { status, contentType },
+) {
   const body = await readBodyLimited(request.response, {
     deadlineAt: guard.deadlineAt,
     signal: request.controller.signal,

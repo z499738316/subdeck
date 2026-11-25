@@ -1,35 +1,44 @@
+function pricingModeValue(pricing) {
+  const mode = pricing?.mode;
+  if (mode === 'per_request' || mode === 'per_unit' || mode === 'expression') return mode;
+  return 'usage';
+}
+
+function pricingState(pricing) {
+  return {
+    mode: pricingModeValue(pricing),
+    expression: typeof pricing?.expression === 'string' ? pricing.expression : '',
+    input: Number(pricing?.input) || 0,
+    output: Number(pricing?.output) || 0,
+    cacheWrite: Number(pricing?.cacheWrite) || 0,
+    cacheRead: Number(pricing?.cacheRead) || 0,
+    request: Number(pricing?.request) || 0,
+    multiplier: pricing?.multiplier === undefined ? 1 : Number(pricing?.multiplier) || 0,
+    unit: typeof pricing?.unit === 'string' ? pricing.unit : '',
+    unitSize: Number(pricing?.unitSize) || 0,
+    unitPrice: Number(pricing?.unitPrice) || 0,
+    configured: Boolean(pricing?.configured),
+  };
+}
+
+function stringList(value) {
+  return Array.isArray(value) ? value.map((item) => String(item)) : [];
+}
+
 function resourceAiState(ai, { auditPlainObject, normalizeAiModelType }) {
   return {
     protocol: String(ai.protocol || ''),
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
     modelType: normalizeAiModelType(ai.modelType),
-    capabilities: Array.isArray(ai.capabilities) ? ai.capabilities.map((item) => String(item)) : [],
+    capabilities: stringList(ai.capabilities),
     typeConfig: auditPlainObject(ai.typeConfig),
     limits: auditPlainObject(ai.limits),
     auth: String(ai.auth || ''),
     thinkingPolicy: String(ai.thinkingPolicy || ''),
     allowPrivate: Boolean(ai.allowPrivate),
-    endpoints: Array.isArray(ai.endpoints) ? ai.endpoints.map((item) => String(item)) : [],
-    pricing: {
-      mode:
-        ai.pricing?.mode === 'per_request' ||
-        ai.pricing?.mode === 'per_unit' ||
-        ai.pricing?.mode === 'expression'
-          ? ai.pricing.mode
-          : 'usage',
-      expression: typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '',
-      input: Number(ai.pricing?.input) || 0,
-      output: Number(ai.pricing?.output) || 0,
-      cacheWrite: Number(ai.pricing?.cacheWrite) || 0,
-      cacheRead: Number(ai.pricing?.cacheRead) || 0,
-      request: Number(ai.pricing?.request) || 0,
-      multiplier: ai.pricing?.multiplier === undefined ? 1 : Number(ai.pricing?.multiplier) || 0,
-      unit: typeof ai.pricing?.unit === 'string' ? ai.pricing.unit : '',
-      unitSize: Number(ai.pricing?.unitSize) || 0,
-      unitPrice: Number(ai.pricing?.unitPrice) || 0,
-      configured: Boolean(ai.pricing?.configured),
-    },
+    endpoints: stringList(ai.endpoints),
+    pricing: pricingState(ai.pricing),
     hasKey: Boolean(ai.hasKey),
   };
 }

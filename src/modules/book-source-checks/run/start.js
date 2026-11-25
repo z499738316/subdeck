@@ -306,7 +306,7 @@ export function createBookSourceRunDomain(deps) {
   const probeBookSourceEntry = (entry, options = {}) =>
     probeBookSourceEntryWithDeps(deps, entry, options);
   const finalizeSourceTimeout = (entry, stage, elapsedMs, trigger, runId, cancelled) =>
-    finalizeSourceTimeoutWithDeps(deps, entry, stage, elapsedMs, trigger, runId, cancelled);
+    finalizeSourceTimeoutWithDeps(deps, entry, stage, elapsedMs, trigger, { runId, cancelled });
   // base 导出签名为解构首参（arity=1）；这里原样保留形参形态，公共 arity 不变。
   const buildBookSourceNotification = ({ checked, passed, suspect, collectionNames = [] }) =>
     buildBookSourceNotificationWithDeps(deps, { checked, passed, suspect, collectionNames });

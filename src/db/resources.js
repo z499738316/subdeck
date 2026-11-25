@@ -38,8 +38,8 @@ export function findResourceBySlug(slug) {
   return rowToResource(db.prepare('SELECT * FROM resources WHERE slug = ?').get(String(slug)));
 }
 
-function insertResourceValues(resource, fields) {
-  const { now, sourceUrl, ai, pricing, aiModelType, billingUnit, billingUnitSize } = fields;
+/** INSERT 前 14 个绑定值：资源基础字段与源同步时间。 */
+function resourceBaseValues(resource, sourceUrl, now) {
   return [
     resource.slug,
     resource.name,
@@ -55,6 +55,12 @@ function insertResourceValues(resource, fields) {
     Number(resource.sourceInterval) || 21600,
     sourceUrl ? now : null,
     sourceUrl ? now : null,
+  ];
+}
+
+/** INSERT 中段 12 个绑定值：AI 协议/端点/模型与鉴权、密钥、私有地址策略。 */
+function resourceAiValues(resource, ai, aiModelType) {
+  return [
     ai.protocol || '',
     JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
@@ -71,6 +77,12 @@ function insertResourceValues(resource, fields) {
     resource.aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,
     ai.thinkingPolicy || 'auto',
+  ];
+}
+
+/** INSERT 后段 12 个绑定值：计费价格、倍率、模式/表达式与计费单位。 */
+function resourcePricingValues(pricing, billingUnit, billingUnitSize) {
+  return [
     Number(pricing.input) || 0,
     Number(pricing.output) || 0,
     Number(pricing.cacheWrite) || 0,
@@ -83,6 +95,12 @@ function insertResourceValues(resource, fields) {
     billingUnit,
     billingUnitSize,
     Number(pricing.unitPrice) || 0,
+  ];
+}
+
+/** INSERT 末段 6 个绑定值：预算、key 策略、访问密钥、启用与时间戳。 */
+function resourceMetaValues(resource, ai, now) {
+  return [
     resource.kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
     ai.keyStrategy === 'first' ? 'first' : 'rotate',
     resource.accessToken || null,
@@ -90,6 +108,16 @@ function insertResourceValues(resource, fields) {
     now,
     now,
   ];
+}
+
+function insertResourceValues(resource, fields) {
+  const { now, sourceUrl, ai, pricing, aiModelType, billingUnit, billingUnitSize } = fields;
+  return [].concat(
+    resourceBaseValues(resource, sourceUrl, now),
+    resourceAiValues(resource, ai, aiModelType),
+    resourcePricingValues(pricing, billingUnit, billingUnitSize),
+    resourceMetaValues(resource, ai, now),
+  );
 }
 
 export function insertResource(resource) {

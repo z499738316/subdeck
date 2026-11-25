@@ -86,14 +86,7 @@ function persistProbeResult(deps, key, subscription, trigger, probed) {
 
 function notifyProbeResult(
   deps,
-  key,
-  subscription,
-  probe,
-  check,
-  noFlow,
-  skipNotify,
-  notify,
-  logger,
+  { key, subscription, probe, check, noFlow, skipNotify, notify, logger },
 ) {
   if (probe.status !== 'ok' || noFlow || skipNotify) return;
   try {
@@ -133,17 +126,16 @@ export async function runSubscriptionCheckWithDeps(
     const subscription = await readSubscriptionForRun(deps, key);
     const probed = await probeSubscription(deps, subscription, { allowPrivate, timeoutMs });
     const { noFlow, check } = persistProbeResult(deps, key, subscription, trigger, probed);
-    notifyProbeResult(
-      deps,
+    notifyProbeResult(deps, {
       key,
       subscription,
-      probed.probe,
+      probe: probed.probe,
       check,
       noFlow,
       skipNotify,
       notify,
       logger,
-    );
+    });
     return {
       ok: probed.probe.status === 'ok',
       check,

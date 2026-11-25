@@ -192,6 +192,31 @@ export function isTrustedProxyRequest(
 }
 
 /**
+ * 已确认来自可信代理通道时解析客户端地址：
+ * XFF 从右向左取第一个不在信任列表里的地址；不可解析项失败关闭；
+ * 无 XFF 时回退 X-Real-IP，再回退 socket 地址。
+ */
+function forwardedClientIp(req, socketIp, list) {
+  const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (let index = forwarded.length - 1; index >= 0; index -= 1) {
+    const address = normalizeIp(forwarded[index]);
+    if (!address) {
+      // 链中出现无法解析的条目时无法确认右侧地址，失败关闭：
+      // 宁可记录代理地址，也不把左侧可伪造的值当成客户端。
+      return socketIp || 'unknown';
+    }
+    if (!isTrusted(list, address)) return address;
+  }
+  if (forwarded.length) return normalizeIp(forwarded[0]) || socketIp || 'unknown';
+
+  const realIp = normalizeIp(req?.headers?.['x-real-ip'] || '');
+  return realIp || socketIp || 'unknown';
+}
+
+/**
  * 解析真实客户端 IP。
  *
  * 默认不信任 `X-Forwarded-For`：只有直连对端在 `TRUST_PROXY` 列表中时，
@@ -220,22 +245,5 @@ export function resolveClientIp(
   if (!trustedSocket && !trustedSecret && (!list || !socketIp || !isTrusted(list, socketIp))) {
     return socketIp || 'unknown';
   }
-
-  const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  for (let index = forwarded.length - 1; index >= 0; index -= 1) {
-    const address = normalizeIp(forwarded[index]);
-    if (!address) {
-      // 链中出现无法解析的条目时无法确认右侧地址，失败关闭：
-      // 宁可记录代理地址，也不把左侧可伪造的值当成客户端。
-      return socketIp || 'unknown';
-    }
-    if (!isTrusted(list, address)) return address;
-  }
-  if (forwarded.length) return normalizeIp(forwarded[0]) || socketIp || 'unknown';
-
-  const realIp = normalizeIp(req?.headers?.['x-real-ip'] || '');
-  return realIp || socketIp || 'unknown';
+  return forwardedClientIp(req, socketIp, list);
 }

@@ -23,10 +23,7 @@ function clearActiveRunId(runId) {
   if (activeRunId === runId) activeRunId = '';
 }
 
-function publicRun(row, state = null) {
-  if (!row && !state) return null;
-  const checked = Number(row?.checked ?? state?.checked ?? 0) || 0;
-  const total = Number(row?.total ?? state?.total ?? 0) || 0;
+function publicRunIdentity(row, state) {
   return {
     runId: row?.run_id || state?.runId || '',
     trigger: row?.trigger || state?.trigger || 'manual',
@@ -35,6 +32,13 @@ function publicRun(row, state = null) {
     startedAt: row?.started_at || state?.startedAt || '',
     finishedAt: row?.finished_at || state?.finishedAt || '',
     finished: Boolean(row?.finished_at || state?.finished),
+  };
+}
+
+function publicRunProgress(row, state) {
+  const checked = Number(row?.checked ?? state?.checked ?? 0) || 0;
+  const total = Number(row?.total ?? state?.total ?? 0) || 0;
+  return {
     total,
     checked,
     done: checked,
@@ -43,12 +47,23 @@ function publicRun(row, state = null) {
     unknown: Number(row?.unknown ?? state?.unknown ?? 0) || 0,
     notStarted: Number(row?.not_started ?? Math.max(0, total - checked)) || 0,
     remaining: Math.max(0, total - checked),
+  };
+}
+
+function publicRunOutcome(row, state) {
+  return {
     cancelled: Boolean(row?.cancelled ?? state?.cancelled),
     timedOut: Boolean(row?.timed_out ?? state?.timedOut),
     interrupted: Boolean(row?.interrupted),
     requestCount: Number(row?.request_count ?? state?.requestCount ?? 0) || 0,
     durationMs: Number(row?.duration_ms ?? 0) || 0,
   };
+}
+
+function publicRun(row, state = null) {
+  if (!row && !state) return null;
+  const progress = publicRunProgress(row, state);
+  return { ...publicRunIdentity(row, state), ...progress, ...publicRunOutcome(row, state) };
 }
 
 function parseJsonArray(value) {

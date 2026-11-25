@@ -142,7 +142,7 @@ function mergeDuplicateSite(existing, incoming, stats) {
   fillMissing(target, source);
 }
 
-function mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, stats, records) {
+function mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, { stats, records }) {
   const site = item.site;
   const identity = siteIdentity(site);
   const existing = byIdentity.get(identity);
@@ -193,7 +193,7 @@ function mergeSites(preparedSources, options, warnings) {
   for (const source of preparedSources) {
     for (const item of source.sites) {
       stats.input += 1;
-      mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, stats, records);
+      mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, { stats, records });
     }
   }
 

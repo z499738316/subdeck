@@ -98,15 +98,9 @@ function authorizeMcpEndpoint(req, res, endpoint) {
       { endpoint, token: null, ip, userAgent: req.headers['user-agent'] || '' },
       { reason: auth.reason, method: req.method },
     );
-    sendRpcError(
-      res,
-      401,
-      -32001,
-      'Unauthorized',
-      'unauthorized',
-      {},
-      { 'WWW-Authenticate': 'Bearer' },
-    );
+    sendRpcError(res, 401, -32001, 'Unauthorized', 'unauthorized', {
+      headers: { 'WWW-Authenticate': 'Bearer' },
+    });
     return null;
   }
   const token = auth.token;

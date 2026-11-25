@@ -28,7 +28,7 @@ function childSourceName(rawName, urlValue, index) {
  * name 是 TVBox 单资源的名称，url 是 TVBox 单资源地址；子地址支持相对路径，
  * 按多仓 JSON 的最终响应地址解析。
  */
-function normalizeChildEntry(item, index, base, seen, parentName, parentHeaders, warnings) {
+function normalizeChildEntry(item, index, base, seen, parentName, { parentHeaders, warnings }) {
   let rawUrl;
   let rawName = '';
   if (typeof item === 'string') {
@@ -89,7 +89,10 @@ function normalizeMultiRepoChildren(rawUrls, baseUrl, parentName, parentHeaders,
   }
 
   for (const [index, item] of rawUrls.entries()) {
-    const child = normalizeChildEntry(item, index, base, seen, parentName, parentHeaders, warnings);
+    const child = normalizeChildEntry(item, index, base, seen, parentName, {
+      parentHeaders,
+      warnings,
+    });
     if (child) children.push(child);
   }
   return children;

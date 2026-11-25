@@ -65,10 +65,7 @@ export function assertSubscriptionUrls(value) {
   return lines;
 }
 
-export function normalizeSubscriptionInput(input, { create = false } = {}) {
-  const source = input.source === 'local' ? 'local' : 'remote';
-  const data = {};
-
+function applySubscriptionNameFields(data, input, create) {
   if (create || input.name !== undefined) data.name = readName(input.name, '订阅名称');
   if (create || input.displayName !== undefined) {
     data.displayName = readText(input.displayName, 200)?.trim() || '';
@@ -76,6 +73,9 @@ export function normalizeSubscriptionInput(input, { create = false } = {}) {
   if (create || input.remark !== undefined) {
     data.remark = readText(input.remark, 2000)?.trim() || '';
   }
+}
+
+function applySubscriptionSourceFields(data, input, create, source) {
   if (create || input.source !== undefined) {
     const rawSource = String(input.source ?? '').trim();
     if (rawSource && rawSource !== 'local' && rawSource !== 'remote') {
@@ -90,12 +90,18 @@ export function normalizeSubscriptionInput(input, { create = false } = {}) {
   if (create || input.content !== undefined) {
     data.content = readText(input.content, 4 * 1024 * 1024) ?? '';
   }
+}
+
+function applySubscriptionBehaviorFields(data, input, create) {
   if (create || input.ua !== undefined) data.ua = readText(input.ua, 2000)?.trim() || '';
   if (create || input.subUserinfo !== undefined) {
     data.subUserinfo = readText(input.subUserinfo, 4000)?.trim() || '';
   }
   if (create || input.noCache !== undefined) data.noCache = Boolean(input.noCache);
   if (create || input.noFlow !== undefined) data.noFlow = Boolean(input.noFlow);
+}
+
+function applySubscriptionExtraFields(data, input, create) {
   if (create || input.mergeSources !== undefined) {
     const merge = String(input.mergeSources || '').trim();
     if (merge && !['localFirst', 'remoteFirst'].includes(merge)) {
@@ -105,6 +111,16 @@ export function normalizeSubscriptionInput(input, { create = false } = {}) {
   }
   if (create || input.tag !== undefined) data.tag = readStringArray(input.tag) || [];
   if (create || input.process !== undefined) data.process = readProcess(input.process) || [];
+}
+
+export function normalizeSubscriptionInput(input, { create = false } = {}) {
+  const source = input.source === 'local' ? 'local' : 'remote';
+  const data = {};
+
+  applySubscriptionNameFields(data, input, create);
+  applySubscriptionSourceFields(data, input, create, source);
+  applySubscriptionBehaviorFields(data, input, create);
+  applySubscriptionExtraFields(data, input, create);
 
   if (create && data.source === 'remote' && !data.url && !data.mergeSources) {
     throw new HttpError(400, '远程订阅必须填写订阅地址');

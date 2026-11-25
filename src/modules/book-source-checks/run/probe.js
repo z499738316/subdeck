@@ -287,7 +287,14 @@ async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
   return sourceItemResult(deps, entry, combined, Date.now() - started, trigger, runId);
 }
 
-function finalizeSourceTimeoutWithDeps(deps, entry, stage, elapsedMs, trigger, runId, cancelled) {
+function finalizeSourceTimeoutWithDeps(
+  deps,
+  entry,
+  stage,
+  elapsedMs,
+  trigger,
+  { runId, cancelled },
+) {
   return {
     runId,
     hash: entry.hash,
