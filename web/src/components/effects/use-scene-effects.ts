@@ -8,14 +8,14 @@ import type { ResolvedTheme } from '@/lib/theme';
  * 粒子/聚光/漂移/视差只在「浅色 + ≥900 + 非 reduced-motion + 非低端」启用；
  * 低端 = hardwareConcurrency ≤ 4、deviceMemory ≤ 4 或 saveData。
  */
-export const SCENE_DESKTOP_QUERY = '(min-width: 900px)';
+const SCENE_DESKTOP_QUERY = '(min-width: 900px)';
 
 type NavigatorWithHints = Navigator & {
   deviceMemory?: number;
   connection?: { saveData?: boolean };
 };
 
-export function isLowEndDevice(): boolean {
+function isLowEndDevice(): boolean {
   if (typeof navigator === 'undefined') return true;
   const nav = navigator as NavigatorWithHints;
   return (
@@ -31,7 +31,7 @@ function readTheme(): ResolvedTheme {
 }
 
 /** 监听 html[data-theme]，覆盖手动切换与 auto 跟随系统两种路径。 */
-export function useDocumentTheme(): ResolvedTheme {
+function useDocumentTheme(): ResolvedTheme {
   const [theme, setTheme] = useState<ResolvedTheme>(readTheme);
   useEffect(() => {
     const observer = new MutationObserver(() => setTheme(readTheme()));

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { PUBLIC_DIR } from '../infra/paths.js';
 
 /* 静态资源 MIME 与 CSP：工作台与公开页面共用同一套头部口径。 */
-export const MIME = {
+const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -19,14 +19,14 @@ export const MIME = {
   '.woff2': 'font/woff2',
 };
 
-export const CSP_BASE =
+const CSP_BASE =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'";
 
 export function isDeckPath(pathname) {
   return pathname === '/deck' || pathname.startsWith('/deck/');
 }
 
-export function cspFor() {
+function cspFor() {
   return `${CSP_BASE}; frame-src 'self'; frame-ancestors 'none'`;
 }
 

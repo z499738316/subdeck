@@ -13,6 +13,16 @@ import {
   TTS_SAMPLE_RATES,
 } from '../../constants.js';
 
+/** 入站 format → 上游 v1 编码（TTS 请求构造与 content-type 判定共用单副本，D9）。 */
+export const TTS_V1_FORMAT_MAP = {
+  mp3: 'mp3',
+  opus: 'ogg_opus',
+  aac: 'mp3',
+  flac: 'mp3',
+  wav: 'wav',
+  pcm: 'pcm',
+};
+
 export function countUnicodeCodePoints(value) {
   return [...String(value ?? '')].length;
 }

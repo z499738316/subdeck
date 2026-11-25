@@ -4,6 +4,7 @@
  * ../constants.js、../normalize/、../content/ 提供。本目录不反向 import 根门面。
  */
 import { sha1 } from '../../../infra/crypto.js';
+import { replaceBaseTemplate } from '../../../shared/string.js';
 import {
   defaultProfileGroups,
   defaultProfileSettings,
@@ -22,12 +23,9 @@ export function createDefaultProfileConfig() {
   };
 }
 
-/** 用 {{BASE}} 占位符替换为实际公开地址；占位符来自受控生成器。 */
+/** 用 {{BASE}} 占位符替换为实际公开地址；占位符来自受控生成器（D5 单副本）。 */
 export function renderProfileContent(content, baseUrl) {
-  const base = String(baseUrl || '')
-    .trim()
-    .replace(/\/+$/, '');
-  return String(content || '').replaceAll('{{BASE}}', () => base);
+  return replaceBaseTemplate(content, baseUrl);
 }
 
 /**

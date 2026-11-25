@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import type { BookSourceItem } from './types';
 import { statusTone } from './types';
 
-export const STATUS_FILTERS = [
+const STATUS_FILTERS = [
   { id: 'all', label: '全部' },
   { id: 'pass', label: '通过' },
   { id: 'suspect', label: '疑似' },

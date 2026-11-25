@@ -8,7 +8,7 @@ import {
 } from '../upstream-http.js';
 import { parseJsonMessage, parseSseBlock, requestHeaders } from './messages.js';
 
-export function createEndpointLatch(generation, controller) {
+function createEndpointLatch(generation, controller) {
   let settled = false;
   let resolveEndpoint;
   let rejectEndpoint;
@@ -26,7 +26,7 @@ export function createEndpointLatch(generation, controller) {
   return { ctx: { generation, settleEndpoint, controller }, endpointReady, endpointAborted };
 }
 
-export function dispatchResponseMessage(session, parsed) {
+function dispatchResponseMessage(session, parsed) {
   const message = parseJsonMessage(parsed.data);
   if (!message) return;
   const waiter = session.pending.get(message.id);
@@ -49,7 +49,7 @@ function failStream(session, ctx, error) {
   return { stop: true };
 }
 
-export async function handleEndpointEvent(session, parsed, ctx) {
+async function handleEndpointEvent(session, parsed, ctx) {
   let endpointError = null;
   let nextUrl = '';
   try {
@@ -72,7 +72,7 @@ export async function handleEndpointEvent(session, parsed, ctx) {
   return null;
 }
 
-export function handleOversizeEvent(session, parsed, ctx) {
+function handleOversizeEvent(session, parsed, ctx) {
   if (parsed.data.length <= session.deps.MCP_UPSTREAM_SSE_EVENT_LIMIT) return null;
   session.postUrl = '';
   session.streamFatal = {
@@ -102,7 +102,7 @@ async function handleSseBlock(session, block, ctx) {
   dispatchResponseMessage(session, parsed);
 }
 
-export function pumpSseStream(session, reader, ctx) {
+function pumpSseStream(session, reader, ctx) {
   return (async () => {
     const decoder = new TextDecoder();
     let buffer = '';

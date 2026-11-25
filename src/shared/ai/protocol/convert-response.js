@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
-import { newCompletionId, newMessageId } from './shared.js';
+import {
+  newCompletionId,
+  newMessageId,
+  openAiPartsToText,
+  parseToolInput,
+  usageToAnthropic,
+} from './shared.js';
 
 export function mapStopReason(reason) {
   switch (reason) {
@@ -17,44 +23,6 @@ export function mapStopReason(reason) {
     default:
       return reason ? 'end_turn' : null;
   }
-}
-
-function parseToolInput(value) {
-  if (value && typeof value === 'object') return value;
-  if (typeof value !== 'string' || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function openAiPartsToText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part) => {
-      if (typeof part === 'string') return part;
-      if (part?.type === 'text') return String(part.text || '');
-      return '';
-    })
-    .filter(Boolean)
-    .join('');
-}
-
-function usageToAnthropic(usage, fallbackOutput = 0) {
-  const prompt = Math.max(0, Number(usage?.prompt_tokens) || 0);
-  const cached = Math.max(
-    0,
-    Number(usage?.prompt_tokens_details?.cached_tokens) || Number(usage?.cached_tokens) || 0,
-  );
-  return {
-    input_tokens: Math.max(0, prompt - cached),
-    output_tokens: Math.max(0, Number(usage?.completion_tokens) || fallbackOutput),
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: cached,
-  };
 }
 
 export function openAiResponseToAnthropic(data = {}, { model } = {}) {

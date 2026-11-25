@@ -18,11 +18,7 @@ export function errName(err) {
   return typeof err?.name === 'string' ? err.name : 'Error';
 }
 
-export function parsePositiveInt(value, fallback = null) {
-  if (value === undefined || value === null || value === '') return fallback;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
+export { parsePositiveInt } from '../../shared/number.js';
 
 export function parseJson(text, fallback) {
   try {

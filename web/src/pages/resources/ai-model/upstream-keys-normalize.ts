@@ -16,7 +16,7 @@ function number(value: unknown, fallback = 0): number {
   return Number.isFinite(result) ? result : fallback;
 }
 
-export function normalizeUpstreamKey(raw: unknown): UpstreamKeyItem | null {
+function normalizeUpstreamKey(raw: unknown): UpstreamKeyItem | null {
   const item = record(raw);
   if (!item || item.id === undefined || item.id === null) return null;
   return {

@@ -15,7 +15,7 @@ export function tokenTone(status: string | undefined): BadgeTone {
   return 'neutral';
 }
 
-export function isActiveToken(token: McpToken): boolean {
+function isActiveToken(token: McpToken): boolean {
   return (token.status ?? 'active') === 'active';
 }
 
@@ -67,8 +67,8 @@ export const TOKEN_EXPIRY_OPTIONS: { value: ExpiryMode; label: string }[] = [
 
 export const TOKEN_RATE_MIN = 1;
 export const TOKEN_RATE_MAX = 600;
-export const TOKEN_RATE_DEFAULT = 60;
-export const TOKEN_NAME_MAX = 64;
+const TOKEN_RATE_DEFAULT = 60;
+const TOKEN_NAME_MAX = 64;
 
 export function defaultTokenValues(profile = 'readonly'): TokenCreateValues {
   return {

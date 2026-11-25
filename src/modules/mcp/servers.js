@@ -1,4 +1,5 @@
 import { HttpError } from '../../errors.js';
+import { bindHandler } from './helpers.js';
 import { recordAuditLog } from '../../logs.js';
 import {
   createMcpServer,
@@ -34,7 +35,7 @@ import { builtinCheckPayload, mcpListPayload, parseEndpointId, parseMcpId } from
  * 审计 detail 与迁移前逐字一致。handler 为顶层函数，deps 由工厂绑定。
  */
 export function createMcpServerHandlers(deps) {
-  const bind = (handler) => (req, res, options) => handler(deps, req, res, options);
+  const bind = bindHandler(deps);
   return {
     handleListMcpServers: bind(handleListMcpServers),
     handleGetMcpServer: bind(handleGetMcpServer),

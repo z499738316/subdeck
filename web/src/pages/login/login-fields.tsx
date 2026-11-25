@@ -28,7 +28,7 @@ export function Field({
   );
 }
 
-export function FieldHint({ id, error, hint }: { id: string; error?: string; hint?: string }) {
+function FieldHint({ id, error, hint }: { id: string; error?: string; hint?: string }) {
   if (error) {
     return (
       <p id={`${id}-error`} role="alert" className="text-meta text-danger">

@@ -9,7 +9,7 @@ import { applyTvboxTemplates } from '../../tvbox/service.js';
 import { claimRemoteUrl, pushCriticalError, sourceErrorMessage } from './context.js';
 
 /** 将一个配置作为 TVBox 单资源加入合并结果。 */
-export function loadSingleConfig(ctx, loaded) {
+function loadSingleConfig(ctx, loaded) {
   const { isTvboxMultiRepo, validateTvboxConfig, resolveRelativeTvboxUrls } = ctx.deps;
   const { TVBOX_MAX_EXPANDED_SOURCES } = ctx.deps;
   if (isTvboxMultiRepo(loaded.config)) {

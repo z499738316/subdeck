@@ -102,5 +102,3 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     </button>
   );
 });
-
-export { buttonVariants };

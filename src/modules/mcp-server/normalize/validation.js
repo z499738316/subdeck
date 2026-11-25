@@ -15,7 +15,7 @@ import path from 'node:path';
 
 export const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
-export const SHELL_COMMANDS = new Set([
+const SHELL_COMMANDS = new Set([
   'sh',
   'bash',
   'dash',

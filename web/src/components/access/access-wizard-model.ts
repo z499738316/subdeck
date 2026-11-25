@@ -1,4 +1,4 @@
-import { isRecord } from '@/lib/utils';
+import { asNumber, asText, isRecord } from '@/lib/utils';
 import type { AccessTargetType } from './types';
 
 export type WizardTabId = 'mihomo' | 'tvbox' | 'legado' | 'claude' | 'opml';
@@ -34,15 +34,6 @@ export interface ClientGuideData {
   hasAccessToken: boolean;
   maskedUrl: string;
   snippetMasked: string;
-}
-
-function asText(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
-}
-
-function asNumber(value: unknown, fallback = 0): number {
-  const num = Number(value);
-  return Number.isFinite(num) ? num : fallback;
 }
 
 /** 后端 guide 接口实际返回 `{ guide: {...} }`，共享 api 类型未包一层，这里两种都兼容。 */

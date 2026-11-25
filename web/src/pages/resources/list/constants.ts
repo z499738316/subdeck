@@ -164,7 +164,7 @@ export const RESOURCE_KIND_TILES: readonly {
   { kind: 'raw', label: '通用文件', description: '任意文本或配置文件', icon: 'FileText' },
 ];
 
-export const RESOURCE_TEMPLATES: Record<string, string> = {
+const RESOURCE_TEMPLATES: Record<string, string> = {
   'rules:proxy': `# mihomo / Clash 代理规则
 # 每行一条规则，以 # 开头的是注释
 # 示例：

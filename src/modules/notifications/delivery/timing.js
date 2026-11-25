@@ -22,6 +22,4 @@ export function resetNotificationTimingForTest() {
 
 export { timing };
 
-export function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+export { sleep } from '../../../shared/async.js';

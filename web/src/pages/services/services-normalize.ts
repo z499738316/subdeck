@@ -22,18 +22,9 @@ import {
 /* 空值安全读取                                                        */
 /* ------------------------------------------------------------------ */
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { asNumber, asText, isRecord } from '@/lib/utils';
 
-export function asText(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
-}
-
-export function asNumber(value: unknown, fallback = 0): number {
-  const num = Number(value);
-  return Number.isFinite(num) ? num : fallback;
-}
+export { asNumber, asText, isRecord } from '@/lib/utils';
 
 export function asBoolean(value: unknown): boolean {
   return value === true;

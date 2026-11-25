@@ -173,7 +173,7 @@ export function ProtectedCopyConfirm({
   );
 }
 
-export function ProtectedCopyReason({
+function ProtectedCopyReason({
   id,
   text,
   tone = 'warn',

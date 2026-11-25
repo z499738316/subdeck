@@ -14,6 +14,49 @@ export function systemToText(system) {
     .join('\n\n');
 }
 
+/**
+ * 工具参数解析（S6-Opt-5 D10 单副本）：对象原样返回，字符串按 JSON 对象解析，失败返回 {}。
+ */
+export function parseToolInput(value) {
+  if (value && typeof value === 'object') return value;
+  if (typeof value !== 'string' || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** OpenAI content 数组 → 文本（只取 text 块；S6-Opt-5 D10 单副本）。 */
+export function openAiPartsToText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part?.type === 'text') return String(part.text || '');
+      return '';
+    })
+    .filter(Boolean)
+    .join('');
+}
+
+/** OpenAI usage → Anthropic usage（S6-Opt-5 D10 单副本；cached 从 prompt 中扣除）。 */
+export function usageToAnthropic(usage, fallbackOutput = 0) {
+  const prompt = Math.max(0, Number(usage?.prompt_tokens) || 0);
+  const cached = Math.max(
+    0,
+    Number(usage?.prompt_tokens_details?.cached_tokens) || Number(usage?.cached_tokens) || 0,
+  );
+  return {
+    input_tokens: Math.max(0, prompt - cached),
+    output_tokens: Math.max(0, Number(usage?.completion_tokens) || fallbackOutput),
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: cached,
+  };
+}
+
 export function newMessageId() {
   return `msg_${crypto.randomUUID().replace(/-/g, '')}`;
 }

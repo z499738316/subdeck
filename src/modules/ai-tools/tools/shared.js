@@ -24,7 +24,7 @@ export function sanitizeKeyValue(value, fallback = 'ai_site') {
   return key || fallback;
 }
 
-export function keyFromApi(api) {
+function keyFromApi(api) {
   try {
     const url = new URL(String(api));
     return sanitizeKeyValue(`${url.hostname.replace(/^www\./i, '')}_${url.pathname}`, 'ai_site');
@@ -59,7 +59,7 @@ export function liveIdentity(live) {
     .toLowerCase()}`;
 }
 
-export function uniqueKey(base, usedKeys) {
+function uniqueKey(base, usedKeys) {
   let key = base || 'ai_site';
   let index = 2;
   while (usedKeys.has(key.toLowerCase())) {

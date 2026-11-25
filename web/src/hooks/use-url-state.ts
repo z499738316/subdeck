@@ -51,25 +51,3 @@ export function useStringParam(
 
   return [value, setValue];
 }
-
-export function useNumberParam(
-  key: string,
-  fallback: number,
-  options: UrlParamOptions & { min?: number; max?: number } = {},
-): [number, (value: number) => void] {
-  const [params, setParams] = useSearchParams();
-  const raw = Number(params.get(key));
-  const min = options.min ?? 1;
-  const max = options.max ?? Number.MAX_SAFE_INTEGER;
-  const value = Number.isFinite(raw) && raw >= min && raw <= max ? Math.floor(raw) : fallback;
-
-  const setValue = (next: number) => {
-    const search = new URLSearchParams(params);
-    const clamped = Math.min(max, Math.max(min, Math.floor(next)));
-    if (clamped === fallback) search.delete(key);
-    else search.set(key, String(clamped));
-    setParams(search, { replace: options.replace ?? false });
-  };
-
-  return [value, setValue];
-}

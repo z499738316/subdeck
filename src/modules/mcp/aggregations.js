@@ -1,4 +1,5 @@
 import { HttpError } from '../../errors.js';
+import { bindHandler } from './helpers.js';
 import { queryFlag } from '../../shared/query-flag.js';
 import {
   createAggregationServer,
@@ -30,7 +31,7 @@ import { mcpListPayload, parseMcpId } from './helpers.js';
  * 全部复用根级 src/mcp.js；handler 只做解析/审计/响应。debs 由工厂绑定。
  */
 export function createMcpAggregationHandlers(deps) {
-  const bind = (handler) => (req, res, options) => handler(deps, req, res, options);
+  const bind = bindHandler(deps);
   return {
     handleListMcpAggregations: bind(handleListMcpAggregations),
     handleCreateMcpAggregation: bind(handleCreateMcpAggregation),

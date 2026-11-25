@@ -7,7 +7,7 @@ import { resourcesApi } from './api/resources';
 import { servicesApi } from './api/services';
 import { settingsApi } from './api/settings';
 
-export { setUnauthorizedHandler, withQuery } from './api/client';
+export { setUnauthorizedHandler } from './api/client';
 
 export const api = {
   ...authApi,

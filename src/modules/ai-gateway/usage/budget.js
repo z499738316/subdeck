@@ -26,11 +26,11 @@ export const AI_BUDGET_SCOPE_LABELS = {
   model: '模型',
 };
 
-export function scopeLabel(scopeType) {
+function scopeLabel(scopeType) {
   return AI_BUDGET_SCOPE_LABELS[scopeType] || '作用域';
 }
 
-export function safeName(value, max = 80) {
+function safeName(value, max = 80) {
   const text = String(value ?? '')
     // eslint-disable-next-line no-control-regex -- 与原 ai-budget.js 一致：过滤 C0/DEL 控制字符
     .replace(/[\u0000-\u001f\u007f]/g, ' ')

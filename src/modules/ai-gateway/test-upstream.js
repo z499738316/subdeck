@@ -13,15 +13,11 @@ import {
   resolveTtsProvider,
   resolveTtsRequest,
 } from './providers/tts/index.js';
+import { ttsContentTypeForProvider } from './providers/tts/request.js';
 import { decryptSecret } from '../../infra/crypto.js';
 import { findResourceRowById } from '../../db.js';
 import { HttpError } from '../../errors.js';
-import {
-  TEST_TIMEOUT_MS,
-  TTS_FORMAT_CONTENT_TYPES,
-  TTS_TEST_AUDIO_MAX_BYTES,
-  TTS_TEST_AUDIO_TEXT,
-} from './constants.js';
+import { TEST_TIMEOUT_MS, TTS_TEST_AUDIO_MAX_BYTES, TTS_TEST_AUDIO_TEXT } from './constants.js';
 import { AiUpstreamError } from './errors.js';
 import {
   fetchAiUpstream,
@@ -42,30 +38,6 @@ import {
 import { endpointWire } from './routing/candidates.js';
 
 const CHAT_SEMANTICS = ['openai', 'anthropic', 'openai-response', 'openai-response-compact'];
-
-const TTS_V1_FORMAT_MAP = {
-  mp3: 'mp3',
-  opus: 'ogg_opus',
-  aac: 'mp3',
-  flac: 'mp3',
-  wav: 'wav',
-  pcm: 'pcm',
-};
-
-function ttsContentType(format) {
-  return TTS_FORMAT_CONTENT_TYPES[format] || 'audio/mpeg';
-}
-
-/** 入站 format → 网关返回的 content-type（v1/v3 有实际编码映射）。 */
-function ttsContentTypeForProvider(provider, format) {
-  if (provider === 'volcengine-v1') {
-    return ttsContentType(TTS_V1_FORMAT_MAP[format] || 'mp3');
-  }
-  if (provider === 'volcengine-v3') {
-    return ttsContentType(format === 'opus' ? 'ogg_opus' : format);
-  }
-  return ttsContentType(format);
-}
 
 async function resolveTestKey(resource, config, apiKey) {
   let key = String(apiKey || '');
@@ -356,10 +328,4 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
 }
 
 export { buildSilentWav } from './internal/test-probes.js';
-export {
-  buildTranscriptionProbe,
-  testEndpointBody,
-  typedProbe,
-  validateTestResponse,
-  validateTypedProbe,
-} from './internal/test-probes.js';
+export {} from './internal/test-probes.js';

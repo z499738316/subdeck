@@ -18,13 +18,7 @@ import {
  * 显式提交的 slug 原样保留，语法非法 400、命名空间冲突 409。
  */
 
-export const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
-
-/** 聚合表的下一个自增 id（SQLite 无 AUTOINCREMENT 时等同于 MAX(id)+1）。 */
-export function nextAggregateId() {
-  const row = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM aggregates').get();
-  return Number(row.next);
-}
+const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
 
 /** 资源表的下一个自增 id。 */
 export function nextResourceId() {
@@ -86,7 +80,7 @@ export function allocateResourceSlug({
 }
 
 /** 新建聚合随机 slug；资源/聚合共享同一公开命名空间。 */
-export function allocateAggregateSlug({
+function allocateAggregateSlug({
   kind,
   ruleType = '',
   exists = null,

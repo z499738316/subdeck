@@ -1,3 +1,4 @@
+import { isRecord } from '@/lib/utils';
 import type { JsonSchemaLike, JsonSchemaProperty } from '@/lib/api-types';
 
 /*
@@ -40,10 +41,6 @@ const FORM_TYPES = new Set<FieldType>([
 ]);
 const MAX_FORM_PROPERTIES = 12;
 const UNSUPPORTED_SCHEMA = '该工具的参数结构超出表单能力，请使用 JSON 模式填写。';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function orderedKeys(properties: Record<string, JsonSchemaProperty>): string[] {
   return Object.keys(properties);

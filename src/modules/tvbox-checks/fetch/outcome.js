@@ -1,6 +1,6 @@
 /* S4-22 C2：探测结果分类与受限正文读取（自 src/tvbox-checks.js 随迁，语义零改动）。 */
 
-export const BODY_LIMIT = 2 * 1024 * 1024;
+const BODY_LIMIT = 2 * 1024 * 1024;
 export const SNIFF_LIMIT = 64 * 1024;
 
 export function classifySafeUrlError(err) {

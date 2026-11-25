@@ -7,7 +7,7 @@ export function getActiveRunState() {
   return activeRunState.id ? activeRuns.get(activeRunState.id) || null : null;
 }
 
-export function parseJsonArray(value) {
+function parseJsonArray(value) {
   if (Array.isArray(value)) return value;
   try {
     const parsed = JSON.parse(String(value ?? '[]'));

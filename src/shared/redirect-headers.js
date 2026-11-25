@@ -3,7 +3,7 @@
 // src/modules/ai-tools/io.js）共用同一口径，避免凭据在跨源跳转时泄露给第三方。
 
 /** 只跟随这 5 个状态码；300/304/305/306 等不跟随。 */
-export const FOLLOWABLE_REDIRECT_STATUSES = Object.freeze([301, 302, 303, 307, 308]);
+const FOLLOWABLE_REDIRECT_STATUSES = Object.freeze([301, 302, 303, 307, 308]);
 
 /** 跨源后允许保留的头（只取调用方给出的系统默认值，不取用户配置值）。 */
 export const CROSS_ORIGIN_SAFE_HEADERS = Object.freeze([
@@ -14,7 +14,7 @@ export const CROSS_ORIGIN_SAFE_HEADERS = Object.freeze([
 ]);
 
 /** 方法改写为 GET 后必须删除的请求体相关头（fetch 规范 request-body-header）。 */
-export const REQUEST_BODY_HEADERS = Object.freeze([
+const REQUEST_BODY_HEADERS = Object.freeze([
   'content-type',
   'content-length',
   'content-encoding',

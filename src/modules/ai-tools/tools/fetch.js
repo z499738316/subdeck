@@ -23,7 +23,7 @@ export function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, Math.round(number)));
 }
 
-export const SECRET_PATTERNS = [
+const SECRET_PATTERNS = [
   // 敏感键值优先整体消费到行尾/对象结束，避免只吃掉 `Bearer` 而把 Token 尾部留下。
   /((?:(?:proxy-)?authorization|set-cookie|cookie|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|secret|password|passwd)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n}<&]+)/gi,
   // 没有键名的独立凭据（如 curl -H 内的值）整段替换，避免保留 scheme 前缀。

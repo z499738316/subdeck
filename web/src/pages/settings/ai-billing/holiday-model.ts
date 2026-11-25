@@ -2,9 +2,9 @@ import type { JsonObject } from '@/lib/api-types';
 import { ApiError } from '@/lib/errors';
 
 export const HOLIDAY_MAX_BYTES = 64 * 1024;
-export const HOLIDAY_MIN_YEAR = 2000;
-export const HOLIDAY_MAX_YEAR = 2100;
-export const HOLIDAY_MAX_DATES_PER_YEAR = 400;
+const HOLIDAY_MIN_YEAR = 2000;
+const HOLIDAY_MAX_YEAR = 2100;
+const HOLIDAY_MAX_DATES_PER_YEAR = 400;
 
 export interface HolidayErrorItem {
   message: string;
@@ -160,7 +160,7 @@ export function readHolidayCalendar(payload: JsonObject | null | undefined): Hol
   };
 }
 
-export const HOLIDAY_STATUS_META: Record<
+const HOLIDAY_STATUS_META: Record<
   string,
   { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' }
 > = {

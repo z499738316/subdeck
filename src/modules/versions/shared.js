@@ -53,11 +53,7 @@ export function versionError(status, code, message) {
   return new HttpError(status, message, { code });
 }
 
-export function parsePositiveInt(value, fallback = null) {
-  if (value === undefined || value === null || value === '') return fallback;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
+export { parsePositiveInt } from '../../shared/number.js';
 
 export function logVersionError(action, resourceId, err, logger = versionLogger) {
   const ctx = { resourceId: Number(resourceId) || 0, action, error: err?.name || 'Error' };

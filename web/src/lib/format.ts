@@ -45,11 +45,56 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
 }
 
-export function formatDate(value: string | null | undefined): string {
+function formatDate(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return dateFormatter.format(date);
+}
+
+export function formatMs(value: number): string {
+  if (!value) return '—';
+  if (value < 1000) return `${Math.round(value)} ms`;
+  return `${(value / 1000).toFixed(2)} 秒`;
+}
+
+/** 体检运行记录的公共最小形状（书源/TVBox 同构，S6-Opt-5 D14 单副本）。 */
+export interface RunLike {
+  finished?: boolean;
+  checked?: number;
+  cancelled?: boolean;
+  timedOut?: boolean;
+  interrupted?: boolean;
+  notStarted?: number;
+  total?: number;
+  durationMs?: number;
+  startedAt?: string;
+  finishedAt?: string;
+  [key: string]: unknown;
+}
+
+export function runStatusLabel(run: RunLike | null | undefined): string {
+  if (!run) return '未运行';
+  if (!run.finished) return run.checked ? '进行中' : '排队中';
+  if (run.cancelled) return '已取消';
+  if (run.timedOut) return '超时';
+  if (run.interrupted) return '已中断';
+  if (run.notStarted) return '部分完成';
+  return '已完成';
+}
+
+export function runProgress(run: RunLike | null | undefined): number {
+  if (!run?.total) return 0;
+  return Math.min(100, Math.round(((run.checked ?? 0) / run.total) * 100));
+}
+
+export function runDurationMs(run: RunLike | null | undefined): number {
+  if (!run) return 0;
+  if (run.durationMs) return run.durationMs;
+  const start = Date.parse(run.startedAt || '');
+  const end = Date.parse(run.finishedAt || '');
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, end - start);
 }
 
 export function formatDateTime(value: string | null | undefined): string {

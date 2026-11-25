@@ -5,13 +5,13 @@ import { AGG_NAME_MAX, validateAggregationSlug, type AggregationMember } from '.
 export const MEMBER_SLUG_MAX = 56;
 export const MEMBER_COMMAND_MAX = 512;
 export const MEMBER_ARGS_MAX = 50;
-export const MEMBER_ARG_MAX = 2048;
-export const MEMBER_ARGS_TOTAL_MAX = 8192;
-export const MEMBER_URL_MAX = 2048;
+const MEMBER_ARG_MAX = 2048;
+const MEMBER_ARGS_TOTAL_MAX = 8192;
+const MEMBER_URL_MAX = 2048;
 export const MEMBER_ENV_MAX = 30;
 export const MEMBER_HEADER_MAX = 20;
-export const MEMBER_VALUE_MAX = 4096;
-export const MEMBER_TIMEOUT_DEFAULT = 60;
+const MEMBER_VALUE_MAX = 4096;
+const MEMBER_TIMEOUT_DEFAULT = 60;
 export const MEMBER_TIMEOUT_MIN = 1;
 export const MEMBER_TIMEOUT_MAX = 300;
 
@@ -27,11 +27,7 @@ export type MemberTransport = (typeof MEMBER_TRANSPORTS)[number]['value'];
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
-export function isRemoteMember(transport: string): boolean {
-  return transport !== 'stdio';
-}
-
-export function parseArgs(text: string): string[] {
+function parseArgs(text: string): string[] {
   return text
     .split('\n')
     .map((line) => line.trim())

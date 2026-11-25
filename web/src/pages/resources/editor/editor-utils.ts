@@ -1,7 +1,7 @@
 import type { CodeLanguage } from '@/components/common/code-editor';
 import type { ResourceDetail } from '@/lib/api-types';
 
-export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 
 export function languageForResource(resource: ResourceDetail): CodeLanguage {
   if (resource.kind === 'opml') return 'xml';
@@ -12,10 +12,6 @@ export function languageForResource(resource: ResourceDetail): CodeLanguage {
 
 export function isOpmlResource(resource: ResourceDetail): boolean {
   return resource.kind === 'opml';
-}
-
-export function isProxyRules(resource: ResourceDetail): boolean {
-  return resource.kind === 'rules' && resource.ruleType === 'proxy';
 }
 
 export function publicAbsoluteUrl(publicPath: string): string {

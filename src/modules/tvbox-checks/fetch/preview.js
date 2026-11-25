@@ -42,7 +42,7 @@ function createPreviewWorker(
   };
 }
 
-export async function fetchLiveChannelsForPreview(resource, now, deps) {
+async function fetchLiveChannelsForPreview(resource, now, deps) {
   const extracted = deps.extractTvboxTargets(resource);
   if (extracted.multiRepo) {
     return {

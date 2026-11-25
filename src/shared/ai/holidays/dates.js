@@ -1,9 +1,7 @@
+import { pad2 } from '../../string.js';
+
 export const MIN_YEAR = 2000;
 export const MAX_YEAR = 2100;
-
-export function pad2(value) {
-  return String(value).padStart(2, '0');
-}
 
 export function formatDateParts(year, month, day) {
   return `${year}-${pad2(month)}-${pad2(day)}`;

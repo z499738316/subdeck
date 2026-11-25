@@ -136,7 +136,7 @@ export interface TrafficData {
   ai: TrafficAi;
 }
 
-export function parseTokens(value: unknown): AiTokenTotals {
+function parseTokens(value: unknown): AiTokenTotals {
   const tokens = record(value);
   return {
     input: num(tokens.input),

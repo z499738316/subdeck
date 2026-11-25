@@ -1,12 +1,5 @@
 /* S4-22 C2：M3U / TXT 直播列表解析（自 src/tvbox-checks.js 随迁，语义零改动）。 */
-
-export function hostOf(value) {
-  try {
-    return new URL(String(value)).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-}
+import { safeHost } from '../../../shared/net-guard.js';
 
 function isUrlLike(value) {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(String(value || '').trim());
@@ -56,7 +49,7 @@ export function parseM3u(text, deps) {
       name: deps.clampText(pending.name, 120),
       group,
       tvgId: deps.clampText(pending.tvgId, 120),
-      host: hostOf(line),
+      host: safeHost(line),
       _url: line,
     });
     pending = null;
@@ -103,7 +96,7 @@ export function parseTxt(text, deps) {
       name,
       group,
       tvgId: '',
-      host: hostOf(url),
+      host: safeHost(url),
       _url: url,
     });
   }

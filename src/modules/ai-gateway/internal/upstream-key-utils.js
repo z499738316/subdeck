@@ -44,16 +44,6 @@ export function normalizeWeight(value, fallback = AI_UPSTREAM_KEY_WEIGHT_DEFAULT
   return number;
 }
 
-export function normalizeEnabled(value, fallback = true) {
-  if (value === undefined || value === null) return fallback;
-  if (typeof value === 'string') {
-    const text = value.trim().toLowerCase();
-    if (text === 'false' || text === '0' || text === 'off') return false;
-    if (text === 'true' || text === '1' || text === 'on') return true;
-  }
-  return Boolean(value);
-}
-
 export function normalizeKey(value) {
   const key = String(value ?? '').trim();
   if (!key) return { error: '密钥不能为空' };

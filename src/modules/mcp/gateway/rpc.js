@@ -2,8 +2,8 @@ import { MCP_TOOLS_PAGE_SIZE } from '../../../mcp-server.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 
 export const MCP_BODY_LIMIT = 1024 * 1024;
-export const MCP_TOOL_RESULT_DEFAULT_CHARS = 20000;
-export const MCP_TOOL_RESULT_FETCH_CHARS = 64000;
+const MCP_TOOL_RESULT_DEFAULT_CHARS = 20000;
+const MCP_TOOL_RESULT_FETCH_CHARS = 64000;
 
 export function rpcError(code, message, errorCode, extra = {}) {
   return {
@@ -77,7 +77,7 @@ export function toolScopeAllows(scope, name) {
   return !scope.length || scope.includes(name);
 }
 
-export function validateToolArguments(tool, args) {
+function validateToolArguments(tool, args) {
   const schema = tool.inputSchema || {};
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments 必须是对象';
   const properties = schema.properties || {};
@@ -113,7 +113,7 @@ export function validateToolArguments(tool, args) {
   return '';
 }
 
-export function truncateToolResult(tool, result) {
+function truncateToolResult(tool, result) {
   const limit =
     tool.name === 'fetch_raw' || tool.name === 'fetch_url'
       ? MCP_TOOL_RESULT_FETCH_CHARS

@@ -1,4 +1,5 @@
 import { HttpError } from '../../errors.js';
+import { bindHandler } from './helpers.js';
 import {
   builtinMcpServerItem,
   getMcpToolConfigForClient,
@@ -17,7 +18,7 @@ import { toolPreviewPayload } from './helpers.js';
  * src/mcp-server.js 派生；模块只做响应拼装和审计，不复制工具定义。
  */
 export function createMcpToolHandlers(deps) {
-  const bind = (handler) => (req, res, options) => handler(deps, req, res, options);
+  const bind = bindHandler(deps);
   return {
     handleGetMcpTools: bind(handleGetMcpTools),
     handleUpdateMcpTools: bind(handleUpdateMcpTools),

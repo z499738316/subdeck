@@ -2,7 +2,7 @@
 // apiUrlOverride 可变单例只在本文件出现一次（server.js 经根门面的 setSubStoreApiUrl 写入）。
 import { HttpError } from '../../../errors.js';
 
-export const DEFAULT_TIMEOUT = 20 * 1000;
+const DEFAULT_TIMEOUT = 20 * 1000;
 export const DOWNLOAD_TIMEOUT = 90 * 1000;
 
 function trimBase(value) {
@@ -76,7 +76,7 @@ export async function request(
   }
 }
 
-export function parseEnvelope(text, label) {
+function parseEnvelope(text, label) {
   let parsed;
   try {
     parsed = JSON.parse(text);

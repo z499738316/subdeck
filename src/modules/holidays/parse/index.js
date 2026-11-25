@@ -108,7 +108,7 @@ function parseCnPapers(parsed) {
   return papers;
 }
 
-export function parseHolidayCnDocument(parsed, requestedYear) {
+function parseHolidayCnDocument(parsed, requestedYear) {
   const notPublished = validateCnEnvelope(parsed, requestedYear);
   if (notPublished) return notPublished;
   const records = parseCnRecords(parsed.days, requestedYear);
@@ -125,7 +125,7 @@ function timorKeyToDate(key, requestedYear) {
   return parseDateText(dateText);
 }
 
-export function parseTimorDocument(parsed, requestedYear) {
+function parseTimorDocument(parsed, requestedYear) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw invalidSchema('顶层必须是 JSON 对象');
   }

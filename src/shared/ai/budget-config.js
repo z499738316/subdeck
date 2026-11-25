@@ -7,6 +7,8 @@
  * 便于测试 23:59/00:00 与月末/月初。
  */
 
+import { pad2 } from '../string.js';
+
 export const AI_BUDGET_PERIODS = ['day', 'month'];
 export const AI_BUDGET_DEFAULT_SOFT_PERCENT = 80;
 export const AI_BUDGET_HARD_ACTIONS = ['reject', 'warn'];
@@ -26,10 +28,6 @@ export const DEFAULT_AI_BUDGET = Object.freeze({
   softPercent: AI_BUDGET_DEFAULT_SOFT_PERCENT,
   hardAction: AI_BUDGET_DEFAULT_HARD_ACTION,
 });
-
-function pad2(value) {
-  return String(value).padStart(2, '0');
-}
 
 function beijingParts(nowMs) {
   const date = new Date(Number(nowMs) + BEIJING_OFFSET_MS);
@@ -122,7 +120,7 @@ function normalizeLimit(value, { field, integer = false, max }) {
   return { value: number };
 }
 
-function normalizeBool(value, fallback) {
+export function normalizeBool(value, fallback) {
   if (value === undefined || value === null) return fallback;
   if (typeof value === 'string') {
     const text = value.trim().toLowerCase();

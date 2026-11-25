@@ -21,6 +21,4 @@ export const AI_MULTIPLIER_MAX_DECIMALS = 4;
 export const AI_UNIT_SIZE_MAX = 1_000_000_000;
 export const AI_UNIT_SIZE_MAX_DECIMALS = 0;
 
-export function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+export { isPlainObject } from '../../../shared/object.js';

@@ -22,8 +22,8 @@ import { errorMessage } from '@/lib/errors';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { useTvboxRuns } from './use-tvbox-data';
 import { useTvboxTemplateForm } from './use-tvbox-template';
-import type { TvboxRun, TvboxTemplateInfo, TvboxTemplatePreview } from './types';
-import { runProgress, runStatusLabel } from './types';
+import { runStatusLabel } from './types';
+import type { TvboxTemplateInfo, TvboxTemplatePreview } from './types';
 
 function tvboxStartContent({
   mode,
@@ -347,10 +347,6 @@ function TemplatePreview({ preview }: { preview: TvboxTemplatePreview | null }) 
       )}
     </div>
   );
-}
-
-export function useTvboxRunProgress(run: TvboxRun | null | undefined) {
-  return { progress: runProgress(run), label: runStatusLabel(run) };
 }
 
 export function TvboxCancelConfirm({

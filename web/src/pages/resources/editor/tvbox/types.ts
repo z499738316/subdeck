@@ -114,29 +114,7 @@ export interface TvboxTemplatePreview {
   resourceName?: string;
 }
 
-export function runProgress(run: TvboxRun | null | undefined): number {
-  if (!run?.total) return 0;
-  return Math.min(100, Math.round(((run.checked ?? 0) / run.total) * 100));
-}
-
-export function runStatusLabel(run: TvboxRun | null | undefined): string {
-  if (!run) return '未运行';
-  if (!run.finished) return run.checked ? '进行中' : '排队中';
-  if (run.cancelled) return '已取消';
-  if (run.timedOut) return '超时';
-  if (run.interrupted) return '已中断';
-  if (run.notStarted) return '部分完成';
-  return '已完成';
-}
-
-export function runDurationMs(run: TvboxRun | null | undefined): number {
-  if (!run) return 0;
-  if (run.durationMs) return run.durationMs;
-  const start = Date.parse(run.startedAt || '');
-  const end = Date.parse(run.finishedAt || '');
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
-  return Math.max(0, end - start);
-}
+export { runDurationMs, runProgress, runStatusLabel } from '@/lib/format';
 
 export function runScopeLabel(run: TvboxRun | null | undefined): string {
   if (!run) return '—';

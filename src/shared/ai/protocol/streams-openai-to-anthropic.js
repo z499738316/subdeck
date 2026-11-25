@@ -1,34 +1,7 @@
 import crypto from 'node:crypto';
 import { hasMeaningfulUpstreamError, sseEvent } from './sse.js';
 import { mapStopReason } from './convert-response.js';
-import { newMessageId } from './shared.js';
-
-function openAiPartsToText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part) => {
-      if (typeof part === 'string') return part;
-      if (part?.type === 'text') return String(part.text || '');
-      return '';
-    })
-    .filter(Boolean)
-    .join('');
-}
-
-function usageToAnthropic(usage, fallbackOutput = 0) {
-  const prompt = Math.max(0, Number(usage?.prompt_tokens) || 0);
-  const cached = Math.max(
-    0,
-    Number(usage?.prompt_tokens_details?.cached_tokens) || Number(usage?.cached_tokens) || 0,
-  );
-  return {
-    input_tokens: Math.max(0, prompt - cached),
-    output_tokens: Math.max(0, Number(usage?.completion_tokens) || fallbackOutput),
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: cached,
-  };
-}
+import { newMessageId, openAiPartsToText, usageToAnthropic } from './shared.js';
 
 export class OpenAiToAnthropicStream {
   constructor({ model, requestId, inputTokens = 0 } = {}) {

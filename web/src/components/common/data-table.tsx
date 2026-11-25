@@ -11,7 +11,6 @@ import { cn } from '@/lib/utils';
 import { MobileCards, TableBody, TableHead, TablePagination } from './data-table-parts';
 import { dataTableFeatures } from './data-table-features';
 
-export type { DataTableColumnMeta } from './data-table-features';
 export { dataTableFeatures } from './data-table-features';
 
 export interface DataTableProps<T extends RowData> {

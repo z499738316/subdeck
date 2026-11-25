@@ -1,4 +1,4 @@
-export function pushAggregateIdentityChanges(changes, beforeAggregate, afterAggregate, deps) {
+function pushAggregateIdentityChanges(changes, beforeAggregate, afterAggregate, deps) {
   const { pushValue, pushSecret, secretStatus } = deps;
   pushValue(changes, {
     field: 'name',

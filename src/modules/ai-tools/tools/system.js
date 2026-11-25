@@ -1,7 +1,7 @@
 import { db } from '../../../db.js';
 import { ACCESS_KINDS, flushAccessLogs } from '../../../logs.js';
 
-export const APP_HELP_SECTIONS = [
+const APP_HELP_SECTIONS = [
   {
     topic: '资源',
     body: '资源分为规则、TVBox 源、书源合集、通用文件和 AI 模型。规则按子类型发布：代理规则 /rules/proxy/<slug>.list、书源净化规则 /rules/replacerule/<slug>.json、书源目录规则 /rules/tocrule/<slug>.json；此外 TVBox /tvbox/<slug>.json、书源 /booksource/<slug>.json、通用文件 /raw/<slug>.txt。AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前四种资源，不能修改 AI 模型资源。',

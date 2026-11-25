@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils';
 
-export const RESOURCE_KIND_LABELS: Record<string, string> = {
+const RESOURCE_KIND_LABELS: Record<string, string> = {
   rules: '规则',
   tvbox_json: 'TVBox',
   legado_book_source: '书源',
@@ -15,7 +15,7 @@ export const RULE_TYPE_LABELS: Record<string, string> = {
   toc: '书源目录',
 };
 
-export const AGGREGATE_KIND_LABELS: Record<string, string> = {
+const AGGREGATE_KIND_LABELS: Record<string, string> = {
   substore: '代理订阅',
   rules: '规则',
   tvbox: 'TVBox',

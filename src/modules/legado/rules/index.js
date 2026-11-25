@@ -7,6 +7,7 @@
  * 不执行规则本身。
  */
 import { HttpError } from '../../../errors.js';
+import { isPlainObject } from '../../../shared/object.js';
 import { parseJsonDocument } from '../../../tvbox.js';
 
 export const LEGADO_RULE_TYPE_REPLACE = 'replace';
@@ -49,10 +50,6 @@ export function legadoRuleLabel(ruleType) {
     : ruleType === LEGADO_RULE_TYPE_TOC
       ? '书源目录规则'
       : '代理规则';
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function asString(value, fallback = '') {

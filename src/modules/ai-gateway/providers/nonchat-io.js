@@ -12,7 +12,7 @@ export function sendJsonText(res, status, text, contentType = 'application/json;
   res.end(text);
 }
 
-export function parseJsonObject(text) {
+function parseJsonObject(text) {
   try {
     const value = JSON.parse(text);
     return value && typeof value === 'object' ? value : null;

@@ -30,7 +30,7 @@ function existingResource(id) {
   return { row, config: decodeMcpConfig(row.config_cipher) };
 }
 
-export function createMcpServer(input) {
+function createMcpServer(input) {
   const result = normalizeMcpServerInput(input);
   failInput(result);
   const value = result.value;
@@ -73,7 +73,7 @@ export function createMcpServer(input) {
   return getMcpResource(Number(info.lastInsertRowid));
 }
 
-export function updateMcpServer(id, input) {
+function updateMcpServer(id, input) {
   const existing = existingResource(id);
   const result = normalizeMcpServerInput(input, existing);
   failInput(result);
@@ -121,7 +121,7 @@ export function updateMcpServer(id, input) {
   return getMcpResource(id);
 }
 
-export function deleteMcpServer(id) {
+function deleteMcpServer(id) {
   const existing = existingResource(id);
   let tokenIds;
   db.exec('BEGIN IMMEDIATE');

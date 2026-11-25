@@ -9,12 +9,7 @@ import { findResourceRowById } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { assertSafeUrl } from '../../../tvbox.js';
 import { AiUpstreamError } from '../errors.js';
-import {
-  ERROR_BODY_LIMIT,
-  GATEWAY_USER_AGENT,
-  MAX_UPSTREAM_BYTES,
-  UPSTREAM_TIMEOUT_MS,
-} from '../constants.js';
+import { ERROR_BODY_LIMIT, GATEWAY_USER_AGENT, MAX_UPSTREAM_BYTES } from '../constants.js';
 
 export function resourceKey(resource) {
   if (normalizeAiAuthMode(resource.ai?.auth) === 'none') return '';
@@ -315,5 +310,3 @@ export function buildUpstreamUrl(ai, endpoint, endpointPath) {
 export async function guardUpstreamUrl(ai, url) {
   await assertSafeUrl(url, { allowPrivate: Boolean(ai.allowPrivate) });
 }
-
-export { MAX_UPSTREAM_BYTES, UPSTREAM_TIMEOUT_MS };

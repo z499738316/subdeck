@@ -53,7 +53,7 @@ function assertAggregationConfirm(value) {
   }
 }
 
-export function normalizeAggregationInput(input, existing = null) {
+function normalizeAggregationInput(input, existing = null) {
   const source = input && typeof input === 'object' ? input : {};
   // 聚合是独立层：只接受自身字段，资源/成员关联字段必须显式报错而不是被静默忽略。
   const crossLayerFields = [
@@ -103,7 +103,7 @@ export function normalizeAggregationInput(input, existing = null) {
   return { name, slug, description, enabled };
 }
 
-export function createMcpAggregation(input) {
+function createMcpAggregation(input) {
   const value = normalizeAggregationInput(input);
   let slug = value.slug;
   if (!slug) {
@@ -124,7 +124,7 @@ export function createMcpAggregation(input) {
   return getMcpAggregation(Number(info.lastInsertRowid));
 }
 
-export function updateMcpAggregation(id, input) {
+function updateMcpAggregation(id, input) {
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const value = normalizeAggregationInput(input, row);
@@ -139,7 +139,7 @@ export function updateMcpAggregation(id, input) {
   return getMcpAggregation(id);
 }
 
-export function deleteMcpAggregation(id, { confirm } = {}) {
+function deleteMcpAggregation(id, { confirm } = {}) {
   assertAggregationConfirm(confirm);
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
@@ -171,13 +171,13 @@ export function deleteMcpAggregation(id, { confirm } = {}) {
   };
 }
 
-export function assertAggregationExists(id) {
+function assertAggregationExists(id) {
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   return row;
 }
 
-export function createAggregationServer(aggregationId, input) {
+function createAggregationServer(aggregationId, input) {
   const aggregation = assertAggregationExists(aggregationId);
   const result = normalizeMcpServerInput(input, null, { kind: 'member' });
   failInput(result);
@@ -221,7 +221,7 @@ export function createAggregationServer(aggregationId, input) {
   return serializeAggregationMember(getAggregationServerRow(aggregation.id, info.lastInsertRowid));
 }
 
-export function updateAggregationServer(aggregationId, serverId, input) {
+function updateAggregationServer(aggregationId, serverId, input) {
   assertAggregationExists(aggregationId);
   const row = getAggregationServerRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
@@ -276,7 +276,7 @@ export function updateAggregationServer(aggregationId, serverId, input) {
   return serializeAggregationMember(getAggregationServerRow(aggregationId, serverId));
 }
 
-export function deleteAggregationServer(aggregationId, serverId) {
+function deleteAggregationServer(aggregationId, serverId) {
   assertAggregationExists(aggregationId);
   const row = getAggregationServerRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });

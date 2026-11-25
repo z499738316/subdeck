@@ -159,10 +159,8 @@ export {
   missingEndpointMessage,
   modelWeightOf,
   normalizeClientModel,
-  normalizeModelWeight,
   orderByModelIds,
   resourceEndpointTypes,
-  weightedOrder,
 } from '../internal/candidates-common.js';
 export {
   NONCHAT_ENTRIES,

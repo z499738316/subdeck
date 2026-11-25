@@ -1,16 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeAiAuthMode } from '../../../../shared/ai/protocol/index.js';
 import { TTS_CONTROL_RE } from '../../constants.js';
-import { ttsConfigError } from './config.js';
-
-const TTS_V1_FORMAT_MAP = {
-  mp3: 'mp3',
-  opus: 'ogg_opus',
-  aac: 'mp3',
-  flac: 'mp3',
-  wav: 'wav',
-  pcm: 'pcm',
-};
+import { TTS_V1_FORMAT_MAP, ttsConfigError } from './config.js';
 
 /**
  * 适配型 provider（v1/v3/minimax）的上游状态映射（01-requirements §9.3）：

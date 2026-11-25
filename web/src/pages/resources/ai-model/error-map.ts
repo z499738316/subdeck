@@ -53,7 +53,7 @@ const PRICING_SERVER_PATHS: Record<string, string> = {
   'pricing.configured': 'pricingConfigured',
 };
 
-export function labelForPath(path: string): string {
+function labelForPath(path: string): string {
   const parts = path.split('.');
   const head = parts[0];
   if (head === 'endpoints') {

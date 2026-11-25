@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { mapAnthropicStopReasonToOpenAi } from './convert-response.js';
-import { newCompletionId, newMessageId } from './shared.js';
+import { newCompletionId, newMessageId, openAiPartsToText } from './shared.js';
 import { sseEvent } from './sse.js';
 
-export function buildOpenAiChunk(id, created, model, delta, finishReason = null, usage = null) {
+function buildOpenAiChunk(id, created, model, delta, finishReason = null, usage = null) {
   const chunk = {
     id,
     object: 'chat.completion.chunk',
@@ -22,7 +22,7 @@ export function buildOpenAiChunk(id, created, model, delta, finishReason = null,
   return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-export function buildOpenAiUsage(id, created, model, usage) {
+function buildOpenAiUsage(id, created, model, usage) {
   return `data: ${JSON.stringify({
     id,
     object: 'chat.completion.chunk',
@@ -251,19 +251,6 @@ export function openAiCompletionToSse(data = {}, { includeUsage = false } = {}) 
   }
   out += 'data: [DONE]\n\n';
   return out;
-}
-
-function openAiPartsToText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part) => {
-      if (typeof part === 'string') return part;
-      if (part?.type === 'text') return String(part.text || '');
-      return '';
-    })
-    .filter(Boolean)
-    .join('');
 }
 
 function messageStartSse(msg) {

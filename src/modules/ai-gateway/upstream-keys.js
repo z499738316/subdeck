@@ -1,6 +1,7 @@
 import { decryptSecret, encryptSecret, maskSecret } from '../../infra/crypto.js';
 import { db, findResourceById, findResourceRowById } from '../../db.js';
 import { HttpError } from '../../errors.js';
+import { normalizeBool } from '../../shared/ai/budget-config.js';
 import {
   AI_UPSTREAM_KEY_MAX,
   AI_UPSTREAM_KEY_MAX_ATTEMPTS,
@@ -10,7 +11,6 @@ import {
   getDefaultKeyState,
   keyEntries,
   nextRotateCursor,
-  normalizeEnabled,
   normalizeKey,
   normalizeWeight,
   nowIso,
@@ -39,7 +39,7 @@ export function normalizeUpstreamKeyInput(input = {}, { requireKey = false } = {
     name: safeName(input.name),
     key: '',
     weight: AI_UPSTREAM_KEY_WEIGHT_DEFAULT,
-    enabled: normalizeEnabled(input.enabled, true),
+    enabled: normalizeBool(input.enabled, true),
   };
   if (!value.name) errors.push('名称必须为 1–60 个字符，且不能包含控制字符');
   if (input.weight !== undefined) {

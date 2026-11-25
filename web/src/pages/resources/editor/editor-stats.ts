@@ -17,12 +17,12 @@ export function countLines(content: string): number {
   return content.split(/\r\n?|\n/).length;
 }
 
-export function byteLength(content: string): number {
+function byteLength(content: string): number {
   if (typeof TextEncoder === 'undefined') return content.length;
   return new TextEncoder().encode(content).length;
 }
 
-export function countJsonEntries(content: string, kind: string): number {
+function countJsonEntries(content: string, kind: string): number {
   try {
     const parsed: unknown = JSON.parse(content);
     if (kind === 'tvbox_json' && parsed && typeof parsed === 'object') {
@@ -54,7 +54,7 @@ export function computeContentStats(content: string, kind: string): ContentStats
   };
 }
 
-export function validateJson(content: string): ContentValidation {
+function validateJson(content: string): ContentValidation {
   if (!content.trim()) return { ok: false, message: '内容为空' };
   try {
     JSON.parse(content);
@@ -64,7 +64,7 @@ export function validateJson(content: string): ContentValidation {
   }
 }
 
-export function validateXml(content: string): ContentValidation {
+function validateXml(content: string): ContentValidation {
   if (!content.trim()) return { ok: false, message: '内容为空' };
   if (typeof DOMParser === 'undefined') return { ok: true };
   const doc = new DOMParser().parseFromString(content, 'application/xml');

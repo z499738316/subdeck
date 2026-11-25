@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 
-export const MIGRATION_NOTICE_KEY = 'subdeck:settings:migration-notice:1.26';
+const MIGRATION_NOTICE_KEY = 'subdeck:settings:migration-notice:1.26';
 
 function readDismissed(): boolean {
   try {

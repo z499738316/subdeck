@@ -42,7 +42,7 @@ export function isChannelType(value: string): value is ChannelType {
   return (CHANNEL_TYPES as readonly string[]).includes(value);
 }
 
-export function channelTypeLabel(type: string): string {
+function channelTypeLabel(type: string): string {
   return isChannelType(type) ? CHANNEL_TYPE_META[type].label : '旧类型（已下线）';
 }
 
@@ -138,10 +138,6 @@ export function toChannelView(channel: NotificationChannel): ChannelView {
     meta: readMeta(channel),
     lastTestAt: typeof channel.lastTestAt === 'string' ? channel.lastTestAt : '',
   };
-}
-
-export function channelFormValue(channel: NotificationChannel): string {
-  return String(channel.type ?? '');
 }
 
 export const channelFormSchema = z.object({
@@ -257,15 +253,6 @@ export function buildChannelPayload(
     if (values.priority.trim()) payload.priority = Number(values.priority);
   }
   return payload;
-}
-
-export function generateSigningSecret(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
 }
 
 export interface TestResultView {

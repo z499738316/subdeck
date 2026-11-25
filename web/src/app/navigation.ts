@@ -86,7 +86,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[] = [
+const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[] = [
   { match: (p) => p.startsWith('/r/'), label: '资源编辑器' },
   { match: (p) => p.startsWith('/profile/'), label: '整包编辑器' },
   { match: (p) => p === '/rules/proxy', label: '代理规则' },

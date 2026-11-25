@@ -90,7 +90,7 @@ export function hasCheckFeedback(outcome: CheckOutcome): boolean {
   );
 }
 
-export function diffCount(outcome: CheckOutcome): { added: number; removed: number } {
+function diffCount(outcome: CheckOutcome): { added: number; removed: number } {
   return {
     added: outcome.diff?.added.length ?? 0,
     removed: outcome.diff?.removed.length ?? 0,

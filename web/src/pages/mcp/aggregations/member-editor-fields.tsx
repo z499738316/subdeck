@@ -76,7 +76,7 @@ function MemberTransportFields(props: MemberFieldProps) {
   );
 }
 
-export function MemberIdentityFields(props: MemberFieldProps) {
+function MemberIdentityFields(props: MemberFieldProps) {
   const { form, errors, onPatch, onSlugInput, onNameInput, editing } = props;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -153,7 +153,7 @@ function MemberCommandFields(props: MemberFieldProps) {
   );
 }
 
-export function MemberStdioFields(props: MemberFieldProps) {
+function MemberStdioFields(props: MemberFieldProps) {
   const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear } = props;
   return (
     <div className="flex flex-col gap-3">
@@ -195,7 +195,7 @@ export function MemberStdioFields(props: MemberFieldProps) {
   );
 }
 
-export function MemberRemoteFields(props: MemberFieldProps) {
+function MemberRemoteFields(props: MemberFieldProps) {
   const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear, editing } = props;
   return (
     <div className="flex flex-col gap-3">
@@ -242,7 +242,7 @@ export function MemberRemoteFields(props: MemberFieldProps) {
   );
 }
 
-export function MemberToggles({
+function MemberToggles({
   form,
   onPatch,
   editing,

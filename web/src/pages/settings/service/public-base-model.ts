@@ -14,7 +14,7 @@ export function publicSourceLabel(source: string | undefined): string {
   return PUBLIC_SOURCE_LABELS[source ?? ''] ?? PUBLIC_SOURCE_LABELS.relative;
 }
 
-export function stripTrailingSlash(value: string): string {
+function stripTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
@@ -27,7 +27,7 @@ function hasControlChars(text: string): boolean {
 }
 
 /** 与后端 normalizePublicBaseUrl 保持同一组规则：http(s)、无凭据/查询/锚点、≤255。 */
-export function validatePublicBaseUrl(value: string): string | null {
+function validatePublicBaseUrl(value: string): string | null {
   const text = value.trim();
   if (!text) return null;
   if (text.length > 255) return PUBLIC_BASE_INVALID_MESSAGE;

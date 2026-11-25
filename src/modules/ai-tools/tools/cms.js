@@ -2,7 +2,7 @@ import { HEALTH_MAX_BYTES, HEALTH_TIMEOUT_MS } from '../constants.js';
 import { resolveToolIo } from '../io.js';
 import { clipText, decodeHtmlEntities, htmlToText } from './text.js';
 
-export function scoreApiCandidate(url, evidence) {
+function scoreApiCandidate(url, evidence) {
   const haystack = `${url} ${evidence}`;
   let score = 0;
   if (/provide\/vod/i.test(url)) score += 6;

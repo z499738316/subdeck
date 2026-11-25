@@ -155,7 +155,7 @@ function overviewSummary(items) {
 /**
  * 体检看板数据。引擎不可用时回退到最近一次落库结果，页面仍可查看历史。
  */
-export async function getSubscriptionCheckOverview({ now = Date.now() } = {}) {
+async function getSubscriptionCheckOverview({ now = Date.now() } = {}) {
   const settings = readCheckSettings();
   let subscriptions = [];
   let engineReady = true;
@@ -241,7 +241,7 @@ function detailHistory(rows, engineReady, currentSignature) {
 }
 
 /** 最近 10 条历史与当前订阅配置，供详情抽屉使用。 */
-export async function getSubscriptionCheckDetail(name, { now = Date.now() } = {}) {
+async function getSubscriptionCheckDetail(name, { now = Date.now() } = {}) {
   const key = String(name || '').trim();
   if (!key) throw new HttpError(400, '订阅名称不能为空');
   const settings = readCheckSettings();

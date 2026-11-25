@@ -15,8 +15,6 @@ import { useZeroConfirmation, type ZeroConfirmation } from './use-zero-confirmat
 import { useEditorActions } from './use-editor-actions';
 import type { TestResultPayload } from './types';
 
-export type { ZeroConfirmation };
-
 export interface AiModelEditor {
   resource: ResourceDetail;
   form: ReturnType<typeof useEditorForm>['form'];

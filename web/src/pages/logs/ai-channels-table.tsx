@@ -9,16 +9,10 @@ import {
 } from '@/components/ui/select';
 import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
 import { SectionPanel } from '@/components/common/section-panel';
-import { formatCompact, formatCost, formatNumber, formatPercent } from '@/lib/format';
+import { formatCompact, formatCost, formatMs, formatNumber, formatPercent } from '@/lib/format';
 import type { AiChannel } from './traffic-model';
 
 type ChannelColumn = ColumnDef<typeof dataTableFeatures, AiChannel>;
-
-function formatMs(value: number): string {
-  if (!value) return '—';
-  if (value < 1000) return `${Math.round(value)} ms`;
-  return `${(value / 1000).toFixed(2)} 秒`;
-}
 
 function channelKey(channel: AiChannel): string {
   return `${channel.channel}\u0000${channel.model}`;

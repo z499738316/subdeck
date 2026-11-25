@@ -206,7 +206,6 @@ function validateTestResponse(semantic, contentType, text) {
 
 export {
   NONCHAT_TEST_TIMEOUTS,
-  TEST_MULTIPART_BOUNDARY,
   TTS_TEST_AUDIO_FAILURE_CODES,
   buildTranscriptionProbe,
   testEndpointBody,

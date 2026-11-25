@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './paths.js';
 import { moduleLogger, redactUrls } from './logger.js';
+import { sleep } from '../shared/async.js';
 
 /* ------------------------------------------------------------------ */
 /* 内置订阅转换引擎                                                    */
@@ -96,10 +97,6 @@ async function probe(url) {
   }
 }
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function waitForReady(url, deadline) {
   while (Date.now() < deadline) {
     if (!child) {
@@ -107,7 +104,7 @@ async function waitForReady(url, deadline) {
       throw new Error(`内嵌订阅引擎进程已退出${tail ? `\n${tail}` : ''}`);
     }
     if (await probe(url)) return true;
-    await delay(READY_POLL_INTERVAL);
+    await sleep(READY_POLL_INTERVAL);
   }
   return false;
 }

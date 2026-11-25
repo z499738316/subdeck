@@ -133,7 +133,7 @@ export function suggestionsFor(
   return SUGGESTIONS[task].slice(0, 5);
 }
 
-export function makeId(prefix: string): string {
+function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -229,7 +229,7 @@ export function failedMessage(error: unknown, task: AiTask): ChatMessage {
   };
 }
 
-export function chatErrorMessage(error: unknown): string {
+function chatErrorMessage(error: unknown): string {
   const status = (error as { status?: number } | null)?.status;
   const base = error instanceof Error ? error.message || 'AI 请求失败' : 'AI 请求失败';
   const timedOut = status === 504 || status === 408 || /timeout|超时/i.test(base);

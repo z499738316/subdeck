@@ -11,7 +11,7 @@ export type AccessRange = (typeof ACCESS_RANGES)[number];
 export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'] as const;
 export type AuditRange = (typeof AUDIT_RANGES)[number];
 
-export const RANGE_LABELS: Record<string, string> = {
+const RANGE_LABELS: Record<string, string> = {
   '24h': '24 小时',
   '7d': '7 天',
   '30d': '30 天',
@@ -23,7 +23,7 @@ export function rangeLabel(range: string): string {
   return RANGE_LABELS[range] || range || '—';
 }
 
-export const ACCESS_KIND_LABELS: Record<string, string> = {
+const ACCESS_KIND_LABELS: Record<string, string> = {
   subscription: '订阅链接',
   rules: '代理规则',
   replacerule: '书源净化规则',
@@ -56,7 +56,7 @@ export const ACCESS_STATUS_OPTIONS = [
 ] as const;
 export type AccessStatus = (typeof ACCESS_STATUS_OPTIONS)[number][0];
 
-export const TARGET_TYPE_LABELS: Record<string, string> = {
+const TARGET_TYPE_LABELS: Record<string, string> = {
   ...ACCESS_KIND_LABELS,
   rules: '规则',
   mihomo_rules: '代理规则',
@@ -83,7 +83,7 @@ export function accessKindLabel(value: unknown): string {
   return ACCESS_KIND_LABELS[key] || key || '未知';
 }
 
-export const AUDIT_ACTION_LABELS: Record<string, string> = {
+const AUDIT_ACTION_LABELS: Record<string, string> = {
   'auth.setup': '初始化管理员',
   'auth.login': '登录成功',
   'auth.login_failed': '登录失败',
@@ -166,7 +166,7 @@ export function fieldLabel(entry: AuditChange): string {
   return text(entry.label) || FIELD_LABELS[text(entry.field)] || text(entry.field) || '字段';
 }
 
-export const SECRET_LABELS: Record<string, string> = {
+const SECRET_LABELS: Record<string, string> = {
   set: '已设置',
   updated: '已更新',
   cleared: '已清除',

@@ -7,13 +7,12 @@ export const MCP_NAME_MAX = 60;
 export const MCP_SLUG_MAX = 56;
 export const MCP_COMMAND_MAX = 512;
 export const MCP_ARGS_MAX = 50;
-export const MCP_ARG_MAX = 2048;
-export const MCP_ARGS_TOTAL_MAX = 8192;
-export const MCP_URL_MAX = 2048;
-export const MCP_ENV_MAX = 30;
-export const MCP_HEADER_MAX = 20;
-export const MCP_VALUE_MAX = 4096;
-export const MCP_TIMEOUT_DEFAULT = 60;
+const MCP_ARG_MAX = 2048;
+const MCP_ARGS_TOTAL_MAX = 8192;
+const MCP_URL_MAX = 2048;
+
+const MCP_VALUE_MAX = 4096;
+const MCP_TIMEOUT_DEFAULT = 60;
 export const MCP_TIMEOUT_MIN = 1;
 export const MCP_TIMEOUT_MAX = 300;
 
@@ -26,7 +25,7 @@ export const MCP_TRANSPORTS = [
 
 export type McpTransport = (typeof MCP_TRANSPORTS)[number]['value'];
 
-export const RESERVED_SLUGS = new Set([
+const RESERVED_SLUGS = new Set([
   'subdeck',
   'api',
   'deck',
@@ -46,10 +45,6 @@ export const RESERVED_SLUGS = new Set([
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const SLUG_SHAPE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-
-export function isRemoteTransport(transport: string): boolean {
-  return transport !== 'stdio';
-}
 
 /** 前端只做即时提示，最终 slug 由后端统一校验/生成；这里不做随机或静默截断。 */
 export function slugifyMcpName(name: string): string {
@@ -146,7 +141,7 @@ export interface PairBuild {
 }
 
 /** 三态载荷：{key}=保持、{key,value}=替换/新增、{key,remove:true}=清除。 */
-export function buildPairPayload(
+function buildPairPayload(
   rows: KeyValueRow[],
   originalKeys: string[],
   removedKeys: string[],

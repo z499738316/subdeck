@@ -1,3 +1,5 @@
+import { parseToolInput } from './shared.js';
+
 function openAiContentText(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -49,17 +51,6 @@ function openAiPartsToAnthropic(content) {
     // audio / file 等块暂不下发。
   }
   return parts;
-}
-
-function parseOpenAiToolInput(value) {
-  if (value && typeof value === 'object') return value;
-  if (typeof value !== 'string' || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
 }
 
 function openAiToolsToAnthropic(tools) {
@@ -167,7 +158,7 @@ function openAiAssistantBlocks(message, legacy) {
       type: 'tool_use',
       id: call.id ? String(call.id) : legacy.next(name),
       name,
-      input: parseOpenAiToolInput(fn.arguments),
+      input: parseToolInput(fn.arguments),
     });
   }
   return blocks;

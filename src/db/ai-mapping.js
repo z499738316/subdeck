@@ -1,3 +1,4 @@
+import { isPlainObject } from '../shared/object.js';
 import {
   aiBillingUnitCompatible,
   aiDefaultBillingUnit,
@@ -76,10 +77,6 @@ function parseAiJsonObject(value) {
   } catch {
     return {};
   }
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** 写入前归一模型类型；缺失时按 chat，保证旧调用不清空类型语义。 */

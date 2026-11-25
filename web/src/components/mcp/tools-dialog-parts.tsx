@@ -148,7 +148,7 @@ function renderToolInfo({
   );
 }
 
-export function ToolRow({
+function ToolRow({
   tool,
   enabled,
   savedEnabled,

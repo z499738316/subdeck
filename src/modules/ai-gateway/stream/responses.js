@@ -12,7 +12,7 @@ import {
 } from './common.js';
 
 /** 从 Responses SSE 的 response.completed 帧采集 usage。 */
-export function captureResponsesSseBlock(block, metrics) {
+function captureResponsesSseBlock(block, metrics) {
   if (!metrics) return;
   metrics.markFirstByte();
   if (!block.includes('"usage"') && !block.includes('response.completed')) return;

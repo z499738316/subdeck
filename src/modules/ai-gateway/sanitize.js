@@ -282,4 +282,4 @@ export function isSseKeepAliveFrame(frame) {
   return isKeepAliveData(frame.data);
 }
 
-export { genericSseErrorBlock, sanitizeErrorObject, sanitizeErrorText };
+export { sanitizeErrorText };

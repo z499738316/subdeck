@@ -8,7 +8,7 @@ import {
   writeFetchState,
 } from './state.js';
 
-export function sourceUrls(source, year, { HOLIDAY_PRIMARY_SOURCE }) {
+function sourceUrls(source, year, { HOLIDAY_PRIMARY_SOURCE }) {
   if (source === HOLIDAY_PRIMARY_SOURCE) {
     return [
       `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`,
@@ -89,7 +89,7 @@ async function fetchBackupForYear(
   return { ...backupError, requestedYear: year, primaryError };
 }
 
-export async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
+async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
   const primary = await fetchPrimaryForYear(deps, year, { now, deadline, refreshHours });
   const { primaryResult, primaryError, conditional } = primary;
   if (primaryResult) {

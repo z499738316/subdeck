@@ -11,7 +11,7 @@ import { aggregatePublicPath, findAggregateById } from '../../aggregates.js';
 import { resourcePublicPath } from '../../resources.js';
 import { flushAccessLogs } from '../../logs.js';
 
-export const CLIENT_FAMILIES = [
+const CLIENT_FAMILIES = [
   { id: 'mihomo', label: 'mihomo / Clash' },
   { id: 'singbox', label: 'sing-box' },
   { id: 'tvbox', label: 'TVBox / FongMi' },
@@ -129,7 +129,7 @@ function familyLabel(family) {
 }
 
 /** UA 家族识别只用于聚合统计，保存时不会落库。 */
-export function classifyClientFamily(userAgent) {
+function classifyClientFamily(userAgent) {
   const ua = String(userAgent || '');
   if (!ua.trim()) return 'unknown';
   if (/clash|mihomo|stash|meta\//i.test(ua)) return 'mihomo';
@@ -522,9 +522,4 @@ export function copyClientGuideValue({ type, id, kind: copyKind, baseUrl }) {
     return { kind: 'link', value: withToken(fullUrl, token) };
   }
   throw new HttpError(400, 'kind 只支持 link / token / snippet', { field: 'kind' });
-}
-
-/* 仅测试使用：暴露 UA 家族顺序，避免测试依赖实现细节。 */
-export function clientFamilyIds() {
-  return [...CLIENT_FAMILY_IDS];
 }

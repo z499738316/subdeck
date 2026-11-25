@@ -3,14 +3,7 @@ import { Input, NativeSelect } from '@/components/ui/input';
 import { ChannelSecretField } from './channel-secret-field';
 import { errorOf, hasSecret, savedMask, type Shared } from './channel-type-shared';
 
-export function NtfyServerFields({
-  form,
-  channel,
-  saved,
-  clear,
-  onRequestClear,
-  onCancelClear,
-}: Shared) {
+function NtfyServerFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
   const savedUrl = saved && Boolean(savedMask(channel));
   return (
     <ChannelSecretField
@@ -78,14 +71,7 @@ function NtfyTopicTokenFields({
   );
 }
 
-export function NtfyOptionsFields({
-  form,
-  channel,
-  saved,
-  clear,
-  onRequestClear,
-  onCancelClear,
-}: Shared) {
+function NtfyOptionsFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
   return (
     <>
       <NtfyTopicTokenFields

@@ -74,7 +74,7 @@ function TransportFields(props: Pick<EditorFieldProps, 'form' | 'errors' | 'onPa
   );
 }
 
-export function IdentityFields({
+function IdentityFields({
   form,
   errors,
   onPatch,
@@ -159,7 +159,7 @@ function CommandFields(props: Pick<EditorFieldProps, 'form' | 'errors' | 'onPatc
   );
 }
 
-export function StdioFields(props: EditorFieldProps) {
+function StdioFields(props: EditorFieldProps) {
   const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear, editing } = props;
   return (
     <div className="flex flex-col gap-3">
@@ -201,7 +201,7 @@ export function StdioFields(props: EditorFieldProps) {
   );
 }
 
-export function RemoteFields(props: EditorFieldProps) {
+function RemoteFields(props: EditorFieldProps) {
   const { form, errors, onPatch, onPairRows, onRequestReplace, onRequestClear, editing } = props;
   return (
     <div className="flex flex-col gap-3">
@@ -252,7 +252,7 @@ export function RemoteFields(props: EditorFieldProps) {
   );
 }
 
-export function EditorToggles({
+function EditorToggles({
   form,
   onPatch,
   editing,

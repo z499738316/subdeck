@@ -8,17 +8,12 @@ import {
   httpReason,
   readBodyLimitedText,
 } from './outcome.js';
+import { safeHost } from '../../../shared/net-guard.js';
 import { judgeTvboxBody } from './judge.js';
 
 export const MAX_REDIRECTS = 5;
 
-export function safeHost(value) {
-  try {
-    return new URL(String(value)).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-}
+export { safeHost };
 
 export function sleep(ms, signal) {
   if (ms <= 0) return Promise.resolve();

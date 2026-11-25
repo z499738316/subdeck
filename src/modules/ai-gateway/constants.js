@@ -89,14 +89,6 @@ const TTS_FORMATS_BY_PROVIDER = {
   'volcengine-v3': ['mp3', 'pcm', 'opus', 'ogg_opus'],
   minimax: ['mp3', 'pcm', 'flac', 'wav'],
 };
-const TTS_PROVIDER_PATHS = {
-  openai: '/v1/audio/speech',
-  // Azure 的真实路径由适配器用 deployment + apiVersion 拼接，端点行只做展示。
-  azure: '/openai/deployments/{model}/audio/speech',
-  'volcengine-v1': '/api/v1/tts',
-  'volcengine-v3': '/api/v3/tts/unidirectional',
-  minimax: '/v1/t2a_v2',
-};
 const TTS_OPENAI_VOICE_MAP = {
   alloy: 'zh_male_M392_conversation_wvae_bigtts',
   echo: 'zh_male_wenhao_mars_bigtts',
@@ -158,7 +150,6 @@ export {
   TTS_FORMAT_CONTENT_TYPES,
   TTS_FORMATS_BY_PROVIDER,
   TTS_OPENAI_VOICE_MAP,
-  TTS_PROVIDER_PATHS,
   TTS_PROVIDER_SET,
   TTS_SAMPLE_RATES,
   TTS_V3_RESOURCE_2,

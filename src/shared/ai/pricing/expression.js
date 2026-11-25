@@ -14,8 +14,6 @@ export {
   EXPRESSION_MAX_LITERAL,
   EXPRESSION_MAX_NODES,
   ExpressionError,
-  FUNCTION_ARITY,
-  VARIABLES,
   codePointLength,
 } from './expression-core.js';
 

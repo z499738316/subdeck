@@ -9,7 +9,7 @@
 import { resolveAggregateSlugInput } from '../../slug/service.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
 
-export function readSubscriptionNames(value, errors) {
+function readSubscriptionNames(value, errors) {
   if (value === undefined || value === null) return null;
   if (!Array.isArray(value)) {
     errors.push('代理订阅列表格式不正确');

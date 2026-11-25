@@ -1,5 +1,5 @@
 import type { Resource, ResourceAi, ResourceStats } from '@/lib/api-types';
-import { formatBytes, formatDateTime, formatRelative } from '@/lib/format';
+import { formatBytes, formatDateTime } from '@/lib/format';
 import {
   AI_CAPABILITY_LABELS,
   AI_MODEL_ENDPOINTS,
@@ -106,7 +106,7 @@ export function endpointShortList(ai: ResourceAi | null | undefined): string {
   return [...new Set(names)].join(' / ');
 }
 
-export function endpointPaths(ai: ResourceAi | null | undefined): string[] {
+function endpointPaths(ai: ResourceAi | null | undefined): string[] {
   const endpoints = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
   return endpoints.map((endpoint) => String(endpoint?.path || '')).filter(Boolean);
 }
@@ -152,20 +152,9 @@ export function sourceSummary(resource: Resource): string {
   return '';
 }
 
-export function formatSourceInterval(seconds: number): string {
-  const value = Number(seconds) || 0;
-  if (value >= 86400 && value % 86400 === 0) return `${value / 86400} 天`;
-  if (value >= 3600) return `${Number((value / 3600).toFixed(1))} 小时`;
-  return `${Math.max(1, Math.round(value / 60))} 分钟`;
-}
-
 export function updatedText(resource: Resource): string {
   if (!resource.updatedAt) return '—';
   return formatDateTime(resource.updatedAt);
-}
-
-export function relativeTime(value: string | null | undefined): string {
-  return value ? formatRelative(value) : '—';
 }
 
 export function percentText(value: number | null | undefined): string {

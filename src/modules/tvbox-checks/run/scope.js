@@ -2,7 +2,7 @@
 import { listResourcesByKind } from '../../../db.js';
 import { extractTvboxTargets } from './targets.js';
 
-export function normalizeScopeInput(scope = {}) {
+function normalizeScopeInput(scope = {}) {
   const mode = scope.mode === 'selected' ? 'selected' : 'all';
   const resourceIds = Array.isArray(scope.resourceIds)
     ? [...new Set(scope.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]

@@ -224,10 +224,4 @@ export function setGatewayRequestId(res, requestId = randomUUID()) {
   return id;
 }
 
-export {
-  THINKING_TYPES,
-  hasForcedToolChoice,
-  thinkingMinMaxTokens,
-  thinkingMode,
-  validateThinking,
-};
+export {};

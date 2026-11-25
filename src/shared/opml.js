@@ -6,6 +6,8 @@
  * 公开地址渲染 OPML 2.0 XML；不抓取 feed、不代理音频。
  */
 
+import { isPlainObject } from './object.js';
+
 export const OPML_KIND = 'opml';
 export const OPML_CONTENT_TYPE = 'application/xml; charset=utf-8';
 export const OPML_CONTENT_VERSION = 1;
@@ -13,10 +15,6 @@ export const OPML_MAX_FEEDS = 500;
 export const OPML_MAX_TITLE = 100;
 export const OPML_MAX_CATEGORY = 50;
 export const OPML_MAX_URL = 1000;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function normalizeText(value) {
   return typeof value === 'string' ? value.trim() : '';

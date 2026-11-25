@@ -159,7 +159,7 @@ function toRefreshResults(fetched, conflictYears) {
   });
 }
 
-export function logRefreshResult(result, logger, deps) {
+function logRefreshResult(result, logger, deps) {
   const status = result.ok ? 'ok' : result.notPublished ? 'not_published' : 'error';
   moduleLogger(deps.LOG_MODULE, logger).info('节假日刷新结果', {
     source: result.source || 'unknown',

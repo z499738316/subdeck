@@ -6,6 +6,7 @@
  * 只做 JSON 解析、字段校验和按 bookSourceUrl 去重，不执行书源中的任何 JS 规则。
  */
 import { HttpError } from '../../../errors.js';
+import { isPlainObject } from '../../../shared/object.js';
 import { parseJsonDocument } from '../../../tvbox.js';
 
 export const LEGADO_BOOK_SOURCE_MAX = 5000;
@@ -30,10 +31,6 @@ const BOOK_SOURCE_STRING_FIELDS = [
   'header',
 ];
 const BOOK_SOURCE_NUMBER_FIELDS = ['weight', 'customOrder', 'lastUpdateTime', 'respondTime'];
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** 书源去重键（trimmed bookSourceUrl）；门面 mergeBookSources 复用同一实现，域内单副本。 */
 export function sourceKey(item) {

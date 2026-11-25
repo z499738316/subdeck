@@ -5,6 +5,10 @@
  * 不反向引用门面，也不引用 normalize/ 等其他私有目录。
  */
 
+import { quote, replaceBaseTemplate } from '../../../shared/string.js';
+
+export { quote };
+
 export const AGGREGATE_GROUPS = {
   proxy: '🚀 节点选择',
   auto: '♻️ 自动选择',
@@ -27,10 +31,6 @@ const RESERVED_NODE_NAMES = new Set([
   'GLOBAL',
   'PASS',
 ]);
-
-export function quote(value) {
-  return JSON.stringify(String(value ?? ''));
-}
 
 export function comment(value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ');
@@ -66,8 +66,5 @@ export function pushGroup(lines, name, type, proxies, extra = []) {
 }
 
 export function renderAggregateContent(content, baseUrl) {
-  const base = String(baseUrl || '')
-    .trim()
-    .replace(/\/+$/, '');
-  return String(content || '').replaceAll('{{BASE}}', () => base);
+  return replaceBaseTemplate(content, baseUrl);
 }

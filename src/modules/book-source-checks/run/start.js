@@ -224,7 +224,7 @@ async function startBookSourceCheckRunWithDeps(
   };
 }
 
-export function getBookSourceCheckRun(runId) {
+function getBookSourceCheckRun(runId) {
   const id = String(runId || '');
   const state = activeRuns.get(id);
   const row = db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(id);
@@ -232,7 +232,7 @@ export function getBookSourceCheckRun(runId) {
   return publicRun(row, state || null);
 }
 
-export function cancelBookSourceCheckRun(runId) {
+function cancelBookSourceCheckRun(runId) {
   const id = String(runId || '');
   const state = activeRuns.get(id);
   if (!state || state.finished) {
@@ -248,7 +248,7 @@ export function cancelBookSourceCheckRun(runId) {
   return { runId: id, cancelled: true };
 }
 
-export async function runSingleBookSourceCheckWithDeps(deps, hash, { now = Date.now() } = {}) {
+async function runSingleBookSourceCheckWithDeps(deps, hash, { now = Date.now() } = {}) {
   const active = getActiveRunState();
   if (active && !active.finished) {
     throw new HttpError(409, '体检批次进行中，请稍后再试');

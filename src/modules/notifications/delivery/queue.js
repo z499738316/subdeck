@@ -11,7 +11,8 @@
 import { db } from '../../../db.js';
 import { readNotificationDedupeMinutes } from '../../../settings.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
-import { timing, sleep } from './timing.js';
+import { timing } from './timing.js';
+import { sleep } from '../../../shared/async.js';
 import { ERROR_MESSAGES, classifyFetchError, errorReason } from './errors.js';
 import { MAX_TITLE_LENGTH, MAX_MESSAGE_LENGTH } from './request.js';
 import { deliverOnceWithDeps } from './deliver.js';

@@ -6,6 +6,7 @@ import {
   formatCompact,
   formatCost,
   formatDuration,
+  formatMs,
   formatNumber,
   formatPercent,
 } from '@/lib/format';
@@ -18,12 +19,6 @@ const BILLING_MODE_LABELS: Record<string, string> = {
   per_unit: '按单位',
   expression: '表达式',
 };
-
-function formatMs(value: number): string {
-  if (!value) return '—';
-  if (value < 1000) return `${Math.round(value)} ms`;
-  return `${(value / 1000).toFixed(2)} 秒`;
-}
 
 function billingModeText(ai: TrafficAi): string {
   const modes = [...new Set(ai.channels.map((channel) => channel.billingMode).filter(Boolean))];

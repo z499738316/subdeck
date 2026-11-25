@@ -31,9 +31,7 @@ import { errorKindLabel, statusLabel } from './labels.js';
 import { createSubscriptionOverview } from './overview.js';
 import { createSubscriptionRows } from './rows.js';
 import {
-  classifyProbeError,
   createSubscriptionRunDomain,
-  PROBE_ERROR_CODES,
   parseSubscriptionUserInfo,
   probeSubscriptionUrlWithDeps,
 } from './shared-deps.js';
@@ -71,8 +69,6 @@ const {
 
 const itemDeps = Object.freeze({ rowToCheck, recentOkRows, latestManualCheckAt });
 const buildItemWithDeps = (input) => buildItem(input, itemDeps);
-
-export { PROBE_ERROR_CODES, classifyProbeError, parseSubscriptionUserInfo };
 
 function probeSubscriptionUrl(url, options = {}) {
   return probeSubscriptionUrlWithDeps(probeDeps, url, options);

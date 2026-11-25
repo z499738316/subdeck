@@ -1,6 +1,8 @@
 import { STATUS_LABELS } from './constants.js';
 import { tvboxReasonLabel, tvboxStatusLabel, tvboxTargetTypeLabel } from './labels.js';
 
+export { clampText } from '../../../shared/string.js';
+
 /* TVBox 体检共享小工具与行映射（S6-6b-2 自 src/tvbox-checks.js 原样移出）。 */
 
 export function nowIso() {
@@ -9,16 +11,6 @@ export function nowIso() {
 
 export function isoFrom(ms) {
   return new Date(ms).toISOString();
-}
-
-export function clampText(value, max) {
-  return (
-    String(value ?? '')
-      // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .trim()
-      .slice(0, max)
-  );
 }
 
 export function rowToCheck(row) {

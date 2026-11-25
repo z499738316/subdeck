@@ -1,3 +1,4 @@
+import { isRecord } from '@/lib/utils';
 import { aggregateSecretKey, resourceSecretKey, stripAccessToken } from '../secret-vault';
 import type {
   AggregateListResponse,
@@ -5,10 +6,6 @@ import type {
   ResourceListResponse,
   ResourceResponse,
 } from '../api-types';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function sanitizeResource<T extends Record<string, unknown>>(value: T): T {
   const token = value.accessToken;

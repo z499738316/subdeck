@@ -145,20 +145,6 @@ export function makeAuditLog(overrides: Record<string, unknown> = {}): Record<st
   };
 }
 
-export function makeLegacyAuditLog(): Record<string, unknown> {
-  return {
-    id: 202,
-    createdAt: CREATED_AT,
-    action: 'resource.update',
-    targetType: 'resource',
-    targetName: '旧资源',
-    username: 'admin',
-    ip: '192.168.1.31',
-    userAgent: 'Mozilla/5.0',
-    detail: { summary: '旧版摘要内容' },
-  };
-}
-
 export function makeAuditPage(
   options: {
     items?: Record<string, unknown>[];
@@ -180,7 +166,7 @@ export function makeAuditPage(
   };
 }
 
-export function makeDelivery(index: number): Record<string, unknown> {
+function makeDelivery(index: number): Record<string, unknown> {
   return {
     id: index,
     createdAt: CREATED_AT,

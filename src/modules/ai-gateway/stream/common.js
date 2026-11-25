@@ -84,6 +84,5 @@ export {
   markOpenAiChunkMetrics,
   parseUpstreamJsonText,
   readUpstreamJson,
-  upstreamPayloadError,
   writeSyntheticSse,
 };

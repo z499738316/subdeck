@@ -6,7 +6,6 @@ import {
   AI_TTS_PROVIDERS,
   CHAT_ENDPOINT_OPTIONS,
   templateFor,
-  type AiModelType,
 } from './constants';
 
 const CREATE_KINDS = [
@@ -151,8 +150,4 @@ export function buildCreateInput(values: NewResourceValues, importedContent?: st
     description: '',
     enabled: true,
   };
-}
-
-export function modelTypeLabel(type: AiModelType): string {
-  return AI_MODEL_ENDPOINTS[type].short;
 }

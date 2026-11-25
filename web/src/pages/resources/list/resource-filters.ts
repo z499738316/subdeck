@@ -46,7 +46,7 @@ export function mainFilterOf(filter: FilterKey): ResourceFilterKey {
   return filter;
 }
 
-export function ruleTypeOf(filter: FilterKey): RuleType | '' {
+function ruleTypeOf(filter: FilterKey): RuleType | '' {
   if (filter === 'rules:proxy') return 'proxy';
   if (filter === 'rules:replace') return 'replace';
   if (filter === 'rules:toc') return 'toc';

@@ -1,7 +1,7 @@
 import type { JsonObject } from '@/lib/api-types';
 import type { AiAccessChannel } from './traffic-model';
 
-export function comboValue(channelKey: string, model: string): string {
+function comboValue(channelKey: string, model: string): string {
   return JSON.stringify([channelKey || 'none', model || '']);
 }
 

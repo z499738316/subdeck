@@ -1,17 +1,11 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '@/components/ui/badge';
 import { type dataTableFeatures } from '@/components/common/data-table';
-import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
+import { formatBytes, formatDateTime, formatMs, formatNumber } from '@/lib/format';
 import { accessKindLabel } from './logs-labels';
 import type { AccessLog } from './log-model';
 
 export type AccessColumn = ColumnDef<typeof dataTableFeatures, AccessLog>;
-
-function formatMs(value: number): string {
-  if (!value) return '—';
-  if (value < 1000) return `${Math.round(value)} ms`;
-  return `${(value / 1000).toFixed(2)} 秒`;
-}
 
 function statusBadge(status: number) {
   if (!status) return <Badge tone="neutral">—</Badge>;

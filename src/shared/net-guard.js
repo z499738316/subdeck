@@ -2,6 +2,15 @@
 // 只依赖 node:net，不得反向 import 领域模块（避免导入环）。
 import net from 'node:net';
 
+/** 取 URL 主机名并转小写；解析失败返回空串（S6-Opt-5 D7 单副本）。 */
+export function safeHost(value) {
+  try {
+    return new URL(String(value)).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function isBlockedHostname(value) {
   const host = String(value || '')
     .replace(/^\[|\]$/g, '')

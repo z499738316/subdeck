@@ -2,7 +2,6 @@ import { moduleLogger } from '../../../infra/logger.js';
 import { dispatchEvent } from '../../../notifications.js';
 import { readCheckSettings } from '../../../settings.js';
 import { expireInfo, flowPercent, usedBytes } from './helpers.js';
-import { errorKindLabel, statusLabel } from './labels.js';
 
 /*
  * 订阅体检阈值与提醒（S6-6b-2 自 src/subscription-checks.js 移出）。
@@ -57,4 +56,4 @@ function notifyThreshold(name, displayName, check) {
   });
 }
 
-export { LOG_MODULE, errorKindLabel, notifyLogger, notifyThreshold, statusLabel };
+export { LOG_MODULE, notifyLogger, notifyThreshold };

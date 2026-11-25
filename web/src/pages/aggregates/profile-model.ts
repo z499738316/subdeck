@@ -1,5 +1,5 @@
 import type { Aggregate, JsonObject } from '@/lib/api-types';
-import { asNumberArray, asRecord, asStringArray, toText } from './aggregate-model';
+import { asNumberArray, asRecord, toText } from './aggregate-model';
 
 export interface ProfileMember {
   type?: string;
@@ -35,7 +35,7 @@ export interface ProfileConfig {
   final: string;
 }
 
-export const PROFILE_GROUP_TYPES = [
+const PROFILE_GROUP_TYPES = [
   { value: 'select', label: '手动选择' },
   { value: 'url-test', label: '自动测速' },
   { value: 'fallback', label: '故障转移' },
@@ -326,10 +326,6 @@ export function profileRuleName(
   return toText(resources.find((item) => Number(item.id) === rule.id)?.name, `资源 #${rule.id}`);
 }
 
-export function uniqueGroupNames(config: ProfileConfig): string[] {
-  return config.groups.map((group) => group.name).filter(Boolean);
-}
-
 export function clampInterval(value: string, fallback: number, min: number, max: number): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
@@ -338,8 +334,4 @@ export function clampInterval(value: string, fallback: number, min: number, max:
 
 export function idsOf(config: ProfileConfig): number[] {
   return asNumberArray(config.rules.map((rule) => rule.id));
-}
-
-export function tagLines(tags: unknown): string[] {
-  return asStringArray(tags);
 }

@@ -10,7 +10,7 @@ export function parseHtmlAttributes(text) {
   return attrs;
 }
 
-export function parseCompoundSelector(selector) {
+function parseCompoundSelector(selector) {
   let rest = String(selector ?? '').trim();
   const attrs = [];
   rest = rest.replace(
@@ -34,7 +34,7 @@ export function parseCompoundSelector(selector) {
   return { tag, id, classes, attrs };
 }
 
-export function htmlNodeMatches(node, compound) {
+function htmlNodeMatches(node, compound) {
   if (compound.tag && compound.tag !== '*' && node.tag !== compound.tag) return false;
   if (compound.id && node.attrs.id !== compound.id) return false;
   const classValue = String(node.attrs.class || '');
@@ -49,7 +49,7 @@ export function htmlNodeMatches(node, compound) {
   return true;
 }
 
-export function parseHtmlNodes(html, depth = 0, budget = { count: 0 }) {
+function parseHtmlNodes(html, depth = 0, budget = { count: 0 }) {
   const nodes = [];
   if (depth > 20 || budget.count > 5000) return nodes;
   const re = /<\s*([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)>([\s\S]*?)<\s*\/\s*\1\s*>/g;
@@ -70,7 +70,7 @@ export function parseHtmlNodes(html, depth = 0, budget = { count: 0 }) {
   return nodes;
 }
 
-export function splitSelectorAlternatives(selector) {
+function splitSelectorAlternatives(selector) {
   const parts = [];
   let current = '';
   let bracketDepth = 0;
@@ -124,14 +124,14 @@ export function nodeText(node) {
   return htmlToText(node.inner).trim();
 }
 
-export function nodeValue(node, mode) {
+function nodeValue(node, mode) {
   const key = String(mode || 'text').toLowerCase();
   if (!key || key === 'text') return nodeText(node);
   if (key === 'html') return node.inner;
   return node.attrs[key] ?? '';
 }
 
-export function evalJsonPath(data, path) {
+function evalJsonPath(data, path) {
   let current = [data];
   const tokens = String(path || '')
     .replace(/^\$\.?/, '')
@@ -173,7 +173,7 @@ export function evalJsonPath(data, path) {
   return current;
 }
 
-export function applyLegadoFilter(value, filters) {
+function applyLegadoFilter(value, filters) {
   let text = value;
   for (const filter of filters) {
     try {

@@ -14,10 +14,6 @@ export function isBuiltinEndpoint(endpoint: McpEndpointRef): boolean {
   return endpoint.type === 'server' && Number(endpoint.id) === 0;
 }
 
-export function endpointQueryKey(endpoint: McpEndpointRef): string[] {
-  return [endpoint.type, String(endpoint.id)];
-}
-
 export function listEndpointTokens(endpoint: McpEndpointRef) {
   return endpoint.type === 'aggregation'
     ? api.mcpAggregationTokens(endpoint.id)

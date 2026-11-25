@@ -49,7 +49,7 @@ export function useStatusPageForm(statusPage: StatusPageConfig) {
   };
 }
 
-export function useStatusPageSave(
+function useStatusPageSave(
   form: ReturnType<typeof useStatusPageForm>,
   onToken: (token: string, publicPath: string) => void,
 ) {
@@ -71,7 +71,7 @@ export function useStatusPageSave(
   });
 }
 
-export function useStatusPageClear(onDone: () => void) {
+function useStatusPageClear(onDone: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.clearStatusPage(),
@@ -84,7 +84,7 @@ export function useStatusPageClear(onDone: () => void) {
   });
 }
 
-export function useStatusPageLink() {
+function useStatusPageLink() {
   const [linkPending, setLinkPending] = React.useState(false);
   const runLink = async (mode: 'copy' | 'preview') => {
     setLinkPending(true);

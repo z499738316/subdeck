@@ -1,4 +1,6 @@
 /* S4-23 C2：单地址拉取；所有 host/SSRF、deadline 与缓存依赖由根门面冻结注入。 */
+import { safeHost } from '../../../shared/net-guard.js';
+
 function allowedHosts(
   source,
   { HOLIDAY_PRIMARY_SOURCE, HOLIDAY_PRIMARY_HOSTS, HOLIDAY_BACKUP_HOST },
@@ -69,14 +71,6 @@ function failure(
   { httpStatus = 0, host = '', durationMs = 0, bytes = 0, notPublished = false } = {},
 ) {
   return { ok: false, code, httpStatus, host, durationMs, bytes, notPublished };
-}
-
-function safeHostFromUrl(value) {
-  try {
-    return new URL(String(value)).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
 }
 
 async function responseFailure(response, currentHost, started, code, options = {}) {
@@ -310,7 +304,7 @@ export async function fetchHolidayDocument(source, url, year, options, deps) {
     target = await deps.assertSafeUrl(url, { allowPrivate: false });
   } catch (err) {
     const code = classifySafeUrlFailure(err);
-    return failure(code, { host: safeHostFromUrl(url), durationMs: Date.now() - started });
+    return failure(code, { host: safeHost(url), durationMs: Date.now() - started });
   }
   return fetchFromTarget(target, source, year, options, deps, started);
 }

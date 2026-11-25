@@ -69,7 +69,7 @@ export function normalizeToolScope(value) {
   return names;
 }
 
-export function parseToolScope(value) {
+function parseToolScope(value) {
   try {
     const parsed = JSON.parse(value || '[]');
     return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];

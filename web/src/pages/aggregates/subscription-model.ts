@@ -101,11 +101,6 @@ export function generateSubscriptionAccessToken(): string {
   return generateAccessToken().slice(0, 64);
 }
 
-export function setSubscriptionToken(patch: (next: Partial<SubscriptionFormState>) => void): void {
-  const token = generateAccessToken().slice(0, 64);
-  patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: token });
-}
-
 export function validateSubscriptionForm(
   form: SubscriptionFormState,
   editing: boolean,
@@ -198,10 +193,6 @@ export function checkTone(status: string): 'ok' | 'error' | 'warn' | 'idle' {
   if (status === 'failed') return 'error';
   if (status === 'unknown') return 'warn';
   return 'idle';
-}
-
-export function checkItemFor(items: JsonObject[], name: string): JsonObject | undefined {
-  return items.find((item) => toText(item.name) === name);
 }
 
 export function subscriptionEngineError(

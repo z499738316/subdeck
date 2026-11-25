@@ -1,4 +1,5 @@
 import { HttpError } from '../../errors.js';
+import { bindHandler } from './helpers.js';
 import { db } from '../../db.js';
 import { getMcpResourceRow, getToolCache, upstreamRow } from '../../mcp.js';
 import { UpstreamError, callUpstreamTool } from '../../mcp-upstream.js';
@@ -51,7 +52,7 @@ const UPSTREAM_ERROR_MAP = new Map([
 ]);
 
 export function createMcpTestCallHandlers(deps) {
-  const bind = (handler) => (req, res, options) => handler(deps, req, res, options);
+  const bind = bindHandler(deps);
   return {
     handleTestCallMcpServer: bind(handleTestCallMcpServer),
   };

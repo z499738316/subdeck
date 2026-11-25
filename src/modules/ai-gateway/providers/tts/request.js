@@ -11,6 +11,7 @@ import {
   TTS_V3_RESOURCE_2,
 } from '../../constants.js';
 import {
+  TTS_V1_FORMAT_MAP,
   countUnicodeCodePoints,
   isVolcV1Voice,
   resolveTtsProvider,
@@ -26,15 +27,6 @@ import {
   ttsV3Protocol,
   ttsVolcCluster,
 } from './config.js';
-
-const TTS_V1_FORMAT_MAP = {
-  mp3: 'mp3',
-  opus: 'ogg_opus',
-  aac: 'mp3',
-  flac: 'mp3',
-  wav: 'wav',
-  pcm: 'pcm',
-};
 
 export function ttsContentType(format) {
   return TTS_FORMAT_CONTENT_TYPES[format] || 'audio/mpeg';

@@ -7,6 +7,11 @@ import { builtinMcpServerItem, getEffectiveTools } from '../../mcp-server.js';
  * 只做参数解析与响应形状拼装，不直接访问数据库/网络；公共地址由
  * server.js 的 mcpPublicInfo(req) 注入，避免模块反向依赖入口。
  */
+/** MCP 管理端 handler 绑定：注入 deps 并保留 (req, res, options) 形参（S6-Opt-5 D12）。 */
+export function bindHandler(deps) {
+  return (handler) => (req, res, options) => handler(deps, req, res, options);
+}
+
 export function parseMcpId(raw, label = 'MCP 服务器') {
   const id = Number(raw);
   if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `${label} ID 无效`);

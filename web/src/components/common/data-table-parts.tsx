@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 
 type Features = typeof dataTableFeatures;
 
-export const alignClass = {
+const alignClass = {
   left: 'text-left',
   right: 'text-right',
   center: 'text-center',

@@ -131,6 +131,8 @@ test('db 子域无业务倒置依赖，业务域只经 ../../db.js 取数', () =
       'src/settings.js',
       'src/errors.js',
       'src/infra/logger.js',
+      // S6-Opt-5 D3：parsePositiveInt 收敛到 src/shared/number.js（shared 为最下层，非业务域）。
+      'src/shared/number.js',
     ].map((rel) => path.join(ROOT, rel)),
   );
   for (const file of listJsFiles(DOMAIN_DIR)) {

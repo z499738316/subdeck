@@ -1,4 +1,5 @@
 import { listMcpProfiles } from '../../mcp-server.js';
+import { bindHandler } from './helpers.js';
 import {
   createMcpToken,
   getMcpTokenSummary,
@@ -15,7 +16,7 @@ import { closeMcpStreamsForToken } from '../../mcp-gateway.js';
  * 不写 token_hash/明文。轮换/吊销后立即关闭该 Token 的 SSE 流。
  */
 export function createMcpTokenHandlers(deps) {
-  const bind = (handler) => (req, res, options) => handler(deps, req, res, options);
+  const bind = bindHandler(deps);
   return {
     handleListMcpTokens: bind(handleListMcpTokens),
     handleCreateMcpToken: bind(handleCreateMcpToken),

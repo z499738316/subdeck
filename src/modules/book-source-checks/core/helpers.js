@@ -1,5 +1,8 @@
 import { sha1 } from '../../../infra/crypto.js';
 
+export { safeHost } from '../../../shared/net-guard.js';
+export { clampText } from '../../../shared/string.js';
+
 /* 书源体检共享小工具（S6-6b-2 自 src/book-source-checks.js 原样移出）。 */
 
 export function nowIso() {
@@ -8,24 +11,6 @@ export function nowIso() {
 
 export function isoFrom(ms) {
   return new Date(ms).toISOString();
-}
-
-export function clampText(value, max) {
-  return (
-    String(value ?? '')
-      // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .trim()
-      .slice(0, max)
-  );
-}
-
-export function safeHost(value) {
-  try {
-    return new URL(String(value)).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
 }
 
 export function isRetryable(result) {

@@ -1,8 +1,7 @@
 /* 整包配置 YAML 输出的转义、文件名清洗与公开地址拼接。 */
+import { quote } from '../../../shared/string.js';
 
-export function quote(value) {
-  return JSON.stringify(String(value ?? ''));
-}
+export { quote };
 
 export function commentText(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' '); // eslint-disable-line no-control-regex -- 有意把连续 C0 控制字符和 DEL 合并成一个空格

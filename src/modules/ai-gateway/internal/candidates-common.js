@@ -1,10 +1,7 @@
 import {
   aiEndpointSemantic,
   defaultAiEndpoints,
-  findAiEndpoint,
-  inferAiModelType,
   normalizeAiAuthMode,
-  normalizeAiModelType,
 } from '../../../shared/ai/protocol/index.js';
 import { findResourceById } from '../../../db.js';
 import { hasEnabledExtraKeys } from '../upstream-keys.js';
@@ -156,5 +153,3 @@ export function weightedOrder(pool, aggregate) {
   }
   return ordered;
 }
-
-export { inferAiModelType, normalizeAiModelType, findAiEndpoint };

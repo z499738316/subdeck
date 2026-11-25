@@ -1,4 +1,4 @@
-import type { Aggregate, AggregateKind, JsonObject, Resource, RuleFormat } from '@/lib/api-types';
+import type { Aggregate, AggregateKind, JsonObject, Resource } from '@/lib/api-types';
 import {
   AI_SCENES,
   KIND_LABELS,
@@ -349,7 +349,7 @@ export function aggregateMeta(aggregate: Aggregate): string[] {
   ];
 }
 
-export function ruleTypeText(aggregate: Aggregate): string {
+function ruleTypeText(aggregate: Aggregate): string {
   if (aggregate.kind !== 'rules') return '';
   return RULE_TYPE_LABELS[toText(aggregate.config?.ruleType, 'proxy')] || '代理规则';
 }
@@ -367,15 +367,6 @@ export function withToken(url: string, token: string | null | undefined): string
 
 export function maskTokenUrl(url: string): string {
   return url.replace(/([?&]token=)[^&]*/i, '$1****');
-}
-
-export function formatsForAggregate(aggregate: Aggregate, formats: RuleFormat[]): RuleFormat[] {
-  if (aggregate.kind === 'substore') return formats;
-  return [];
-}
-
-export function resourcesOfKind(resources: Resource[], kind: Resource['kind']): Resource[] {
-  return resources.filter((resource) => resource.kind === kind);
 }
 
 export function modelTypeOf(resource: Resource): string {

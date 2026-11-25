@@ -1,5 +1,4 @@
 import {
-  AI_GATEWAY_ERROR_CATEGORY_ORDER,
   AI_GATEWAY_ERROR_EVENT,
   ALERT_NAME_MAX,
   ALERT_TITLE_MAX,
@@ -95,5 +94,3 @@ export function buildAiGatewayAlertNotification({
     message: lines.join('\n').slice(0, 1000),
   };
 }
-
-export { AI_GATEWAY_ERROR_CATEGORY_ORDER };

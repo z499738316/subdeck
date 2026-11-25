@@ -12,8 +12,8 @@ import { dispatchEvent } from '../../notifications.js';
  * 正文只包含对象名、类别、工具名与数量；不包含 URL、host、Token、参数值。
  */
 
-export const MCP_CHECK_FAILED_EVENT = 'mcp_check_failed';
-export const MCP_TOOLS_CHANGED_EVENT = 'mcp_tools_changed';
+const MCP_CHECK_FAILED_EVENT = 'mcp_check_failed';
+const MCP_TOOLS_CHANGED_EVENT = 'mcp_tools_changed';
 
 const CHECK_ERROR_CATEGORY = new Map([
   ['upstream_unavailable', '连接失败'],
@@ -41,7 +41,7 @@ const CHECK_ERROR_CATEGORY = new Map([
   ['no_tools', '工具为空'],
 ]);
 
-export function checkErrorCategory(result = {}) {
+function checkErrorCategory(result = {}) {
   const code = String(result.errorCode || '').trim();
   if (CHECK_ERROR_CATEGORY.has(code)) return CHECK_ERROR_CATEGORY.get(code);
   if (!code) return result.status === 'on' ? '工具为空' : '检查失败';

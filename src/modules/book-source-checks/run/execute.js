@@ -264,4 +264,4 @@ export function notifyCompletedRunWithDeps(
   }
 }
 
-export { executeRunWithDeps, insertRunRow, setRunCounts };
+export { executeRunWithDeps, insertRunRow };

@@ -46,7 +46,7 @@ export function toolDisplayName(tool: ToolEntry): string {
   return tool.finalName || tool.name;
 }
 
-export function originalToolName(tool: ToolEntry): string {
+function originalToolName(tool: ToolEntry): string {
   return tool.toolName || tool.originalName || tool.name;
 }
 
@@ -99,7 +99,7 @@ export function resetToDefaults(tools: ToolEntry[]): EnabledMap {
   return next;
 }
 
-export function externalToolPrefix(name: string): string | null {
+function externalToolPrefix(name: string): string | null {
   const index = String(name || '').indexOf('__');
   if (index <= 0) return null;
   return String(name).slice(0, index);

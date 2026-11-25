@@ -1,3 +1,4 @@
+import { isRecord } from '@/lib/utils';
 import { ApiError } from '@/lib/errors';
 import type { McpTestCallResponse } from '@/lib/api-types';
 
@@ -5,10 +6,6 @@ import type { McpTestCallResponse } from '@/lib/api-types';
  * 试调用结果归一化：成功 / 空结果 / 截断 / 超时 / 错误，文案只含稳定错误码，
  * 不透传上游 URL、host、Token 或原始响应头。
  */
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export type TestCallKind = 'success' | 'empty' | 'truncated' | 'timeout' | 'error';
 
@@ -22,7 +19,7 @@ export interface TestCallOutcome {
   resultChars?: number;
 }
 
-export const TEST_CALL_ERROR_MESSAGES: Record<string, string> = {
+const TEST_CALL_ERROR_MESSAGES: Record<string, string> = {
   tool_not_found: '工具不存在或已被移除，请刷新工具列表。',
   tool_disabled: '工具未启用，请先在工具列表中启用并保存。',
   confirmation_required: '该工具不是只读工具，需要二次确认。',
