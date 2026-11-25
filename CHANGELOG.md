@@ -12,6 +12,18 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.5.13（2026-11-25）
+
+内部质量与优化版本：S6 结构整改收官（技术债四表清理、根模块门面化、长函数清零）与 S6-Opt 代码优化（依赖健康、只读性能基线、索引/缓存/启动/bundle 优化、死代码清理、门禁提速）合班。界面视觉、公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据语义和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
+
+- **内部：结构组 S6-0~8（S6 技术债四表收官）**：技术债四表 0 待办并完成收官核验（报告 `docs/reports/s6-closing-2026-11-25.md`）；5 个千行文件续拆——`book-source-checks` 1382→724、`versions` 1321→290、`mcp` 1082→220、`audit-detail` 998→503、`subscription-checks` 808→461 行；`lifecycle`/`shutdown` 改为依赖注入，infra→legacy 分层白名单 7→0；`aggregate-versions` 11 处 SQL 归 `src/db/` 私有子域，根门面无 SQL；前端 a11y 存量清零——jsx-a11y 106→0 并转 error、axe serious 0（`BASELINE=[]`）；`src/*.js` 30 个根模块收敛为 ≤100 行纯 re-export 门面（路由/导出形状不变）；全仓 347 个长函数清零（`src` 9 + `web` 154 + `test`/`tools` 184，阈值 ≤60 行）。
+- **内部：优化组 S6-Opt（代码优化）**：20 个 devDependencies 做 minor/patch 升级（无 major）、`npm audit` 9 moderate→0，运行时依赖仍为 0；建立只读性能基线；3 个访问日志排序索引同名重建、增加末列 `id DESC`（启动时幂等迁移，本地 245,088 行首次 309.79 ms、二次 no-op），排序查询 p50 最高 −85.3%；流量统计加进程内 TTL 缓存（默认 10s，命中 p50 0.069 ms；`SUB_DECK_STATS_CACHE=0` 可关闭）；访问日志列表惰性解析；启动分段 trace（`SUB_DECK_STARTUP_TRACE=1`，默认关闭）；可用性图表与编辑器语言包改为按需加载（资源页首屏静态闭包 −26.9%）；死代码与重复清理 267 项、删 3 个死文件与 3 个未用 devDeps，净删除 783 行（含 `package-lock.json`；不含 lock −714）；`gate:test` 增加指纹复用，首跑约 9.3 分钟、复用 142 ms。
+- **内部：合并回归**：合并 HEAD 以 `GATE_BASE_REF=v2.5.12` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死。
+- **不兼容变更（旧 → 新）**：无（仅版本号 `2.5.12 → 2.5.13`）。
+- **内部结构变更（不构成公开契约变化）**：访问日志 3 个排序索引同名重建、末列加 `id DESC`，首次启动自动迁移，查询兼容、旧镜像回滚后新索引残留但仍兼容；新增可选环境变量 `SUB_DECK_STATS_CACHE=0`（关闭统计缓存，默认开启）与 `SUB_DECK_STARTUP_TRACE=1`（启动分段日志，默认关闭），未设置时默认行为不变；前端图表改 `React.lazy` 懒加载、编辑器语言包按需到达（`text` 无高亮，`json`/`xml`/`yaml` 到达后注入且不覆盖已输入内容），主路径与视觉不变；3 类 `aria-label` 补充可见文本（视觉不变，屏幕阅读器更准确）；仓库内部零入边文件与零引用导出的删除/合并仅供仓库内部，无外部引用。
+- **残余登记**：四表之外仍有残余，本版不修并另行跟踪——`docs/tech-debt.md` §7 六项（含 AI 助手上游重定向、searxng 逐跳两处 SSRF 遗留与通知 webhook 重定向方法口径）与 axe moderate 11 条（`region` 10、`heading-order` 1）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.5.13；`/health` 返回 `{"status":"ok","version":"2.5.13"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.12（2026-11-24）
 
 内部质量版本：S5 测试与门禁总包（S5-1～S5-4）与设计/动效 skills 文档合班，改动全部落在测试工具链、门禁判定与文档。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
