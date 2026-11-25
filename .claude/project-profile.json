@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "slug": "subdeck",
+  "displayName": "Subdeck",
+  "maturity": "L2",
+  "owner": "assistant",
+  "product": {
+    "summary": "自托管订阅聚合与 AI 网关管理台",
+    "users": ["站长本人与自托管个人或小团队"],
+    "criticality": "medium"
+  },
+  "stack": {
+    "backend": "node",
+    "frontend": "react",
+    "database": "sqlite",
+    "packageManager": "npm",
+    "runtime": "node>=26.13.0"
+  },
+  "paths": {
+    "source": "src",
+    "tests": "test",
+    "docs": "docs",
+    "pipeline": ".claude/pipeline",
+    "quality": ".quality"
+  },
+  "commands": {
+    "install": "npm ci",
+    "dev": "npm run dev",
+    "build": "npm run build:web",
+    "test": "npm test",
+    "gateDev": "npm run gate:dev",
+    "gateTest": "npm run gate:test",
+    "smoke": "curl -fsS http://127.0.0.1:${PORT:-8787}/health"
+  },
+  "riskPaths": [
+    "(^|/)src/(db|auth|mcp|routes)",
+    "^server\\.js$",
+    "(^|/)(nginx|deploy|billing|payment)"
+  ],
+  "autoUpgrade": {
+    "maxFiles": 8,
+    "maxLines": 400
+  },
+  "roles": {
+    "ui": true,
+    "deploy": true,
+    "security": true,
+    "architect": false
+  },
+  "environments": {
+    "production": {
+      "adapter": "docker-compose",
+      "host": "gow-deploy",
+      "directory": "/data/docker-compose/subdeck",
+      "image": "docker.gow.cc/subdeck:2.5.13",
+      "healthcheck": "curl -fsS https://subdeck.gow.cc/health",
+      "rollback": "改回上一镜像 tag 后执行 docker compose up -d；数据回滚仅在确认新版本破坏数据时按备份恢复，且先经用户确认"
+    }
+  }
+}

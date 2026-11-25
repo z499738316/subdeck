@@ -211,15 +211,16 @@ export function McpToolTestCallDialog(props: McpToolTestCallDialogProps) {
   const model = React.useMemo(() => analyzeSchema(tool?.inputSchema), [tool]);
   const form = useTestCallForm(model, open);
   const runner = useTestCallRunner(endpoint, tool, readOnly, form.timeoutSeconds);
+  const { setResult } = runner;
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [pendingArgs, setPendingArgs] = React.useState<Record<string, unknown> | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
-    runner.setResult(null);
+    setResult(null);
     setConfirmOpen(false);
     setPendingArgs(null);
-  }, [open, runner.setResult]);
+  }, [open, setResult]);
 
   if (!tool) return null;
   const submit = () =>

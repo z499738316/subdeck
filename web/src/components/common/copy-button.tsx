@@ -123,7 +123,7 @@ export function CopyButton({
     } else {
       toast.error(result.reason);
     }
-  }, [getValue, label, protectedLink, value]);
+  }, [getValue, value]);
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (stopPropagation) event.stopPropagation();

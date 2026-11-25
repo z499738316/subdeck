@@ -13,31 +13,38 @@ export interface BudgetControls {
 
 export function useBudgetControls(model: BudgetModelState): BudgetControls {
   const [saveError, setSaveError] = useState<string | null>(null);
+  // 从 model 解构出稳定函数作为依赖：useBudgetModel 每次渲染返回新对象，直接依赖 model 会放大回调身份变化。
+  const {
+    setField: modelSetField,
+    setKeyStrategy: modelSetKeyStrategy,
+    markSaved: modelMarkSaved,
+    reset: modelReset,
+  } = model;
   const setField = useCallback(
     <K extends keyof BudgetFormValues>(key: K, value: BudgetFormValues[K]) => {
-      model.setField(key, value);
+      modelSetField(key, value);
       setSaveError(null);
     },
-    [model.setField],
+    [modelSetField],
   );
   const setKeyStrategy = useCallback(
     (value: 'rotate' | 'first') => {
-      model.setKeyStrategy(value);
+      modelSetKeyStrategy(value);
       setSaveError(null);
     },
-    [model.setKeyStrategy],
+    [modelSetKeyStrategy],
   );
   const markSaved = useCallback(
     (budget: BudgetFormValues, strategy: 'rotate' | 'first') => {
-      model.markSaved(budget, strategy);
+      modelMarkSaved(budget, strategy);
       setSaveError(null);
     },
-    [model.markSaved],
+    [modelMarkSaved],
   );
   const reset = useCallback(() => {
-    model.reset();
+    modelReset();
     setSaveError(null);
-  }, [model.reset]);
+  }, [modelReset]);
 
   return { saveError, setSaveError, setField, setKeyStrategy, markSaved, reset };
 }

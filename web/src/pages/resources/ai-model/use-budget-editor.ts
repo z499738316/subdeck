@@ -44,12 +44,13 @@ export function useBudgetEditor(resource: ResourceDetail): BudgetEditor {
     return raw && typeof raw === 'object' ? (raw as BudgetUsageView) : null;
   }, [query.data]);
 
+  const { applyPayload, applyResource } = model;
   useEffect(() => {
-    model.applyPayload(query.data);
-  }, [model.applyPayload, query.data]);
+    applyPayload(query.data);
+  }, [applyPayload, query.data]);
   useEffect(() => {
-    model.applyResource();
-  }, [model.applyResource, resource.ai, resource.id, resource.revision]);
+    applyResource();
+  }, [applyResource, resource.ai, resource.id, resource.revision]);
 
   const refetch = useCallback(() => void query.refetch(), [query]);
   const { saving, save } = useBudgetSave(

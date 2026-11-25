@@ -39,6 +39,7 @@ supersedes: []
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
 | `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/legacy 根模块/导入环清单与拆分顺序；前端 a11y 存量登记（§8） |
+| `.claude/agents/context/role-cards.md` | 角色门槛速查 | 助理 + 5 角色的 DoR/DoD 速查；细则以各 playbook/context 为准 |
 
 ## 时点报告（非规范）
 

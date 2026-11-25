@@ -24,7 +24,10 @@ function useTokenEndpointTools(endpoint: McpEndpointRef, builtin: boolean, open:
     queryFn: () => listEndpointTools(endpoint),
     enabled: open && !builtin,
   });
-  const tools = (toolsQuery.data as { tools?: ToolEntry[] } | undefined)?.tools ?? [];
+  const tools = React.useMemo(
+    () => (toolsQuery.data as { tools?: ToolEntry[] } | undefined)?.tools ?? [],
+    [toolsQuery.data],
+  );
   const enabledTools = React.useMemo(
     () => tools.filter((tool) => tool.enabled && tool.mcpExposed !== false),
     [tools],
