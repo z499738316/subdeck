@@ -7,6 +7,10 @@ description: UI/交互角色执行手册。在 ui 阶段写 02-ui.md、做界面
 
 素材来源：SkillHub `anthropics-skills-frontend-design`（官方 frontend-design，9.5/A）的设计意图方法与 `bybren-llc-wtfb-safe-agentic-workflow` 的 `frontend-patterns`。Subdeck 已有唯一视觉契约，本文只保留「如何做设计决策 + 如何自检」；冲突时以 `DESIGN.md`、`web/src/styles/tokens.css`、`.claude/agents/context/ui.md` 为准。
 
+## 0. 文案与去 AI 味（2026-11-26 强制）
+
+写 02-ui.md 与实现时遵循 `docs/coding-standards.md §20.1`：文案三级制、字段 hint ≤20 字只说格式约束、禁口号徽章/营销词/Emoji 装饰/卡片套卡片/胶囊堆、渐进披露。评审逐条核对；违反将被测试或产品打回。
+
 ## 1. 输入契约
 
 开工按顺序读：
